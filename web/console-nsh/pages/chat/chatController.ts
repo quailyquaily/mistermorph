@@ -505,7 +505,15 @@ export function createChatController() {
   const topicNameRequests = signal<Set<string>>(new Set());
   const topicNameFailure = signal<{ key: string; message: string } | null>(null);
   const taskInput = signal("");
+  // One message's request is under way (a send, an edit): the composer waits for the runtime's
+  // answer to it, and no longer (claimSending).
   const sending = signal(false);
+  let sendingClaim = 0;
+  // Messages sent from this page, and how many had been sent when each history request under way
+  // went out (requestHistory): a refresh answered by a request made before a send does not have
+  // that message, and is dropped (refreshHistory).
+  let historySends = 0;
+  const historyAskedAt = new Map<string, number>();
   const err = signal("");
   const workspaceDir = signal("");
   // The home directory of the host the workspaces are on (`home_dir`, from that runtime), and the
@@ -616,13 +624,15 @@ export function createChatController() {
     return null;
   };
   const composerHasInput = () => String(taskInput() || "").trim() !== "";
-  // An edit sends text alone (its message's files go with it), and never turns Send into Stop.
-  const composerStopMode = () => !messageEdit() && Boolean(activeTaskItem()) && !composerHasInput();
+  // A reply under way changes nothing about Send: a message sent meanwhile goes to the runtime as
+  // any other, which steers the running task with it (or starts the next one once that finished).
+  // The frame shows the reply runs (its border beam); Send stays Send.
+  const composerRunning = () => Boolean(activeTaskItem());
+  // `sending` covers one message's request only (submitTask), never the reply that follows.
   const composerDisabled = () => Boolean(submitBlockedMessage()) || sending();
-  const sendDisabled = () =>
-    composerDisabled() || (!composerStopMode() && ((!messageEdit() && composerFilesPending()) || !composerHasInput()));
+  // An edit sends text alone (its message's files go with it).
+  const sendDisabled = () => composerDisabled() || (!messageEdit() && composerFilesPending()) || !composerHasInput();
   const composerActionLabel = () => {
-    if (composerStopMode()) return t("chat_action_stop");
     // Enter is named only where it sends (lib/shortcutPolicy.ts, as the composer decides it).
     const enter = shortcutsEligible() ? " (Enter)" : "";
     if (messageEdit()) return `${t("chat_message_edit_send")}${enter}`;
@@ -1519,7 +1529,7 @@ export function createChatController() {
     });
   }
 
-  // Entering a conversation, sending or stopping focuses the composer on desktops only: on a phone
+  // Entering a conversation or sending focuses the composer on desktops only: on a phone
   // focus raises the keyboard over the reply the user is about to read.
   function focusComposerOnDesktop() {
     if (!untracked(mobileMode)) focusComposer();
@@ -2964,7 +2974,7 @@ export function createChatController() {
           shownFromLastTime = true;
         }
       }
-      const data = await loadResource(key, () => runtimeApiFetchForEndpoint(endpointRef, path));
+      const data = await requestHistory(key, endpointRef, path);
       keepHistoryAnswer(key, data);
       if (!viewActive || version !== historyLoadVersion) return true;
       show(data);
@@ -2994,6 +3004,15 @@ export function createChatController() {
     }
   }
 
+  // A topic's history from the runtime. Loads and refreshes asked for while one request is under
+  // way share its answer (loadResource), so each request notes the sends made before it went out.
+  function requestHistory(key: string, endpointRef: string, path: string) {
+    return loadResource(key, () => {
+      historyAskedAt.set(key, historySends);
+      return runtimeApiFetchForEndpoint(endpointRef, path);
+    });
+  }
+
   // Reloads the topic's latest tasks in place, for what another device added meanwhile. Nothing is
   // cleared while it loads, and older loaded pages stay.
   async function refreshHistory() {
@@ -3004,16 +3023,27 @@ export function createChatController() {
     if (!path) return;
     const scope = historyScope();
     const version = historyLoadVersion;
+    const key = resourceKey("chat", "history", endpointRef, path);
     let data: any;
     try {
-      const key = resourceKey("chat", "history", endpointRef, path);
-      data = await loadResource(key, () => runtimeApiFetchForEndpoint(endpointRef, path));
+      data = await requestHistory(key, endpointRef, path);
       keepHistoryAnswer(key, data);
     } catch {
       // The tasks being followed keep their own polling; the next refresh tries again.
       return;
     }
-    if (!viewActive || untracked(sending) || untracked(historyLoadingOlder) || version !== historyLoadVersion || scope !== historyScope()) return;
+    if (
+      !viewActive ||
+      untracked(sending) ||
+      untracked(historyLoadingOlder) ||
+      version !== historyLoadVersion ||
+      scope !== historyScope() ||
+      // A message sent since the request went out: the answer does not have it, and would take it
+      // off the screen. The reply's own polling goes on; the next refresh has it.
+      historyAskedAt.get(key) !== historySends
+    ) {
+      return;
+    }
     const tasks = Array.isArray(data?.items) ? data.items : [];
     if (tasks.length === 0) return;
     const current = untracked(chatHistoryItems);
@@ -3443,7 +3473,18 @@ export function createChatController() {
     }
   }
 
-  /* ---------- selection, send, stop ---------- */
+  /* ---------- selection, send ---------- */
+
+  // Claims `sending` for one request and gives back its release, which clears it only while that
+  // claim is the latest: a send whose own follow-up (the topic list, the route, the first poll)
+  // ends after the next message was sent never clears that message's claim.
+  function claimSending() {
+    const claim = ++sendingClaim;
+    sending.set(true);
+    return () => {
+      if (claim === sendingClaim) sending.set(false);
+    };
+  }
 
   function selectTopic(topicID: string, options: { replace?: boolean } = {}) {
     const id = normalizeTopicID(topicID);
@@ -3509,28 +3550,6 @@ export function createChatController() {
     entryFocus.request(arrived, () => viewActive && untracked(creatingTopic) && !untracked(popupOpen) && !composer?.focused());
   }
 
-  async function stopActiveTask() {
-    const taskID = String(untracked(activeTaskItem)?.taskId || "").trim();
-    if (!taskID || untracked(sending)) return;
-    const endpointRef = String(untracked(submitEndpointRef) || "").trim();
-    if (!endpointRef) {
-      err.set(untracked(submitBlockedMessage) || t("msg_select_endpoint"));
-      return;
-    }
-    batch(() => {
-      sending.set(true);
-      err.set("");
-    });
-    try {
-      await runtimeApiFetchForEndpoint(endpointRef, `/tasks/${encodeURIComponent(taskID)}/stop`, { method: "POST" });
-    } catch (error) {
-      err.set(errorMessage(error, t("msg_load_failed")));
-    } finally {
-      sending.set(false);
-      focusComposerOnDesktop();
-    }
-  }
-
   // `keyboardDismissed`: Send lowered a touch keyboard, so the field is not focused again after the
   // send, even where the window is wide enough for the desktop layout.
   // `text`: send this text instead of the composer's draft (a message a worker could not take, sent
@@ -3575,13 +3594,25 @@ export function createChatController() {
 
     // The draft goes with this send: a drop still being read was made on it, not on the next one.
     if (!direct) composerDropGeneration += 1;
+    let releaseClaim = () => {};
     batch(() => {
-      sending.set(true);
+      releaseClaim = claimSending();
       err.set("");
       suppressDraftPersistence = true;
       if (!direct) taskInput.set("");
       if (usesTopics && !normalizeTopicID(untracked(selectedTopicID))) creatingTopic.set(true);
     });
+    // The composer is free again once the runtime has answered this message (taken or refused),
+    // not when the reply ends: the next message, typed meanwhile, goes to the runtime as this one
+    // did, which steers the running task with it.
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      suppressDraftPersistence = false;
+      releaseClaim();
+    };
+    historySends += 1;
 
     const userHistoryID = pushHistoryItem({
       role: "user",
@@ -3620,6 +3651,8 @@ export function createChatController() {
       }
       // A response belongs to the composer that submitted it, even after navigation.
       if (composerFileDraftKey(submittedScope) !== composerFileDraftKey(untracked(composerDraftScope))) return true;
+      release();
+      if (!options.keyboardDismissed && !direct) focusComposerOnDesktop();
       if (!steerTargetTaskID) applyComposerTopicLLMProfile(llmProfile);
       patchHistoryItem(userHistoryID, { taskId: taskID, files: normalizeHistoryFileReferences(fileReferences), endpointRef, topicID: submittedTopicID });
       let targetHistoryID = "";
@@ -3695,9 +3728,9 @@ export function createChatController() {
       patchHistoryItem(agentHistoryID, { status: "failed", text: message, rawJSON: "" });
       return accepted;
     } finally {
-      suppressDraftPersistence = false;
-      sending.set(false);
-      if (!options.keyboardDismissed && !direct) focusComposerOnDesktop();
+      release();
+      // A new topic's conversation may have replaced the composer asked for the focus above.
+      if (!options.keyboardDismissed && !direct && !composer?.focused()) focusComposerOnDesktop();
     }
   }
 
@@ -3820,10 +3853,12 @@ export function createChatController() {
     const llmProfile = String(untracked(composerLLMProfile) || "").trim();
     // The edit still belongs to the conversation on screen (the user may leave while it is sent).
     const current = () => viewActive && untracked(messageEdit) === edit && untracked(submitEndpointRef) === endpointRef;
+    let release = () => {};
     batch(() => {
-      sending.set(true);
+      release = claimSending();
       err.set("");
     });
+    historySends += 1;
     let submitted: any;
     try {
       const body: Record<string, any> = { task: text, topic_id: edit.topicID, trigger: { ...CONSOLE_CHAT_TRIGGER, event: "chat_edit" } };
@@ -3831,7 +3866,7 @@ export function createChatController() {
       submitted = await runtimeApiFetchForEndpoint(endpointRef, `/tasks/${encodeURIComponent(edit.taskID)}/replace`, { method: "POST", body });
       if (!String(submitted?.id || "").trim()) throw new Error(t("chat_missing_task_id"));
     } catch (error) {
-      sending.set(false);
+      release();
       if (!current()) return;
       err.set(errorMessage(error, t("msg_load_failed")));
       // What the runtime holds now: the conversation as it was after a refusal (the edit stays,
@@ -3878,10 +3913,13 @@ export function createChatController() {
       scrollHistoryToBottom({ smooth: true });
       void startTaskStream(taskID, agentHistoryID, endpointRef);
       void loadTopics({ preferredTopicID: edit.topicID, preserveSelection: true });
+      // The edit is on screen with its reply: a message sent now steers that reply, as any other.
+      release();
+      if (!options.keyboardDismissed) focusComposerOnDesktop();
       await pollTask(taskID, agentHistoryID, endpointRef);
     } finally {
-      sending.set(false);
-      if (!options.keyboardDismissed) focusComposerOnDesktop();
+      release();
+      if (!options.keyboardDismissed && !composer?.focused()) focusComposerOnDesktop();
     }
   }
 
@@ -4236,7 +4274,7 @@ export function createChatController() {
     readonlyReason,
     displayAgentName,
     composerUploading,
-    composerStopMode,
+    composerRunning,
     composerDisabled,
     sendDisabled,
     composerActionLabel,
@@ -4347,7 +4385,6 @@ export function createChatController() {
     submitTask,
     sendWorkerMessage,
     sendToMainAgent,
-    stopActiveTask,
     cancelMessageEdit,
     selectTopic,
     startNewTopic,

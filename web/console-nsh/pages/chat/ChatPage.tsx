@@ -45,7 +45,7 @@ function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (h
       placeholder={c.composerPlaceholder()}
       sendDisabled={c.sendDisabled()}
       sending={c.sending()}
-      stopMode={c.composerStopMode()}
+      running={c.composerRunning()}
       attachActive={c.composerAttachActive()}
       attachDisabled={c.composerAddDisabled()}
       addLabel={t("chat_composer_add")}
@@ -107,7 +107,6 @@ function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (h
         previewOff: t("chat_composer_voice_preview_off"),
       }}
       onSubmit={(options) => void c.submitTask(options)}
-      onStop={() => void c.stopActiveTask()}
       onAttach={() => c.openWorkspaceBrowser({ pending: true })}
       onUpload={() => void c.openComposerFilePicker()}
       onUploadFrom={(source) => void c.openComposerFilePicker(source)}

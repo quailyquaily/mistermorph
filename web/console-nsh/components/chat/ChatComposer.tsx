@@ -2,7 +2,7 @@
 // Enter (on desktops; Shift+Enter for a new line), `/` commands and `$` skills offered as you type
 // (arrows, Enter or Tab, Escape), Up and Down through what you sent before, attached files with
 // their upload state, the add menu (upload files, attach a workspace), the model picker, voice
-// input, and Send that turns into Stop while a reply runs.
+// input, and Send, which stays Send while a reply runs (a message sent then steers it).
 //
 // Not ported: the coloured overlay that marked command and skill tokens inside the text (a native
 // text field draws its own text; nothing can be laid exactly over it).
@@ -92,8 +92,13 @@ export interface ChatComposerProps {
   disabled?: boolean;
   placeholder?: string;
   sendDisabled?: boolean;
+  /** One message's request is under way: Send is busy until the runtime answers it. */
   sending?: boolean;
-  stopMode?: boolean;
+  /**
+   * A reply runs: the frame's border beam travels. Nothing else changes: Send stays Send, and a
+   * message sent now goes as any other (the runtime steers the running task with it).
+   */
+  running?: boolean;
   attachActive?: boolean;
   attachDisabled?: boolean;
   /** This composer never takes a workspace or a file (the Jobs list's): it has no add button at all. */
@@ -147,7 +152,6 @@ export interface ChatComposerProps {
   onEditCancel?: () => void;
   /** `keyboardDismissed`: Send lowered the touch keyboard, and the field should stay unfocused. */
   onSubmit?: (options?: { keyboardDismissed?: boolean }) => void;
-  onStop?: () => void;
   onAttach?: () => void;
   onUpload?: () => void;
   /**
@@ -678,21 +682,17 @@ export function ChatComposer(props: ChatComposerProps) {
     </If>
   );
 
-  // Send, a circle button through three states by its look rather than by swapping parts (the Vue
-  // console's `.chat-composer-send`): nothing to send, a hairline ring with a muted plane nudged down-left;
-  // ready, filled ink with the plane settled; running, the same fill with the plane crossfading into
-  // the stop square. While a message is being sent it is a busy primary button (BusyBeam, busyLook).
-  const sendBusy = () => !!props.sending && !props.stopMode;
-  const sendEmpty = () => !props.stopMode && value().trim() === "" && !(props.fileItems ?? []).length;
+  // Send, a circle button through two states by its look rather than by swapping parts (the Vue
+  // console's `.chat-composer-send`): nothing to send, a hairline ring with a muted plane nudged
+  // down-left; ready, filled ink with the plane settled. A running reply changes neither: Send is
+  // never Stop. While a message is being sent it is a busy primary button (BusyBeam, busyLook).
+  const sendBusy = () => !!props.sending;
+  const sendEmpty = () => value().trim() === "" && !(props.fileItems ?? []).length;
   // On touch screens a tap on Send lowers the keyboard, as messaging apps do, so the reply is not
   // under it; the draft stays the parent's to clear or keep. The parent is told, so that it does not
   // give the field the focus back after the send, whatever the window's width (a tablet lays the
-  // chat out as a desktop does). Stop, Enter and the desktops leave the keyboard as it is.
+  // chat out as a desktop does). Enter and the desktops leave the keyboard as it is.
   function send() {
-    if (props.stopMode) {
-      props.onStop?.();
-      return;
-    }
     if (!touchScreen()) {
       props.onSubmit?.();
       return;
@@ -703,7 +703,7 @@ export function ChatComposer(props: ChatComposerProps) {
   const sendControl = () => (
     <CircleButton
       onPress={send}
-      disabled={props.stopMode ? false : props.sendDisabled || sendBusy()}
+      disabled={props.sendDisabled || sendBusy()}
       busy={sendBusy()}
       title={props.sendLabel ?? ""}
       testID="chat-composer-send"
@@ -711,31 +711,19 @@ export function ChatComposer(props: ChatComposerProps) {
       // Ready, it is the solid primary circle (its finish; faded while it cannot send).
       class={sendBusy() ? `border ${busyLook("primary").box}` : ""}
     >
-      {/* The glyphs; while the drum turns (VoiceOrSend) it carries them instead. */}
+      {/* The glyph; while the drum turns (VoiceOrSend) it carries it instead. Its testID names its
+          look, for tests (no headless image query). */}
       <View class="absolute inset-0 items-center justify-center" style={{ opacity: drumTurning() ? 0 : 1 }}>
         <Image
           src={ICONS.PhPaperPlaneTilt}
           accessibilityElementsHidden
+          testID={`chat-composer-send-icon.PhPaperPlaneTilt.${sendBusy() ? "busy" : sendEmpty() ? "empty" : "ready"}`}
           class="overflow-hidden absolute transition duration-[260ms]"
           style={{
             width: 14,
             height: 14,
             tintColor: token(sendBusy() ? busyLook("primary").text : sendEmpty() ? "muted-foreground" : circleIconColor("primary")) as string,
-            opacity: props.stopMode ? 0 : 1,
-            scale: props.stopMode ? 0.6 : 1,
             translate: sendEmpty() ? [-1.5, 1.5] : [0, 0],
-          }}
-        />
-        <Image
-          src={ICONS.PhStop}
-          accessibilityElementsHidden
-          class="overflow-hidden absolute transition duration-[260ms]"
-          style={{
-            width: 14,
-            height: 14,
-            tintColor: token("primary-foreground") as string,
-            opacity: props.stopMode ? 1 : 0,
-            scale: props.stopMode ? 1 : 0.6,
           }}
         />
       </View>
@@ -827,8 +815,8 @@ export function ChatComposer(props: ChatComposerProps) {
   }
 
   // Voice and Send share the row's end: the mic while there is nothing to send (no text, no
-  // files) or while it records or transcribes, Send once there is something to send and while a
-  // task runs (it is Stop then). Both stay in place, one over the other; the hidden one takes no
+  // files) or while it records or transcribes, Send once there is something to send, whether or
+  // not a task runs. Both stay in place, one over the other; the hidden one takes no
   // presses and is hidden from screen readers. Without voice input it is always Send.
   //
   // Between the mic and Send the glyphs turn like a revolver's cylinder: chambers DRUM_STEP apart on
@@ -838,28 +826,22 @@ export function ChatComposer(props: ChatComposerProps) {
   // circle at rest; they cross-fade under the drum), the glyphs stay upright and are clipped to the
   // circle. A turn reversed half-way goes back from where it is. While the drum turns it carries
   // both glyphs and the buttons hide their own; at rest each button draws its own (its look:
-  // recording, busy, disabled). To and from Stop there is no turn (the plane is not what shows): the
-  // two cross-fade with a slight scale, as with reduced motion.
-  const voiceShown = () =>
-    !!props.voiceAvailable && !props.stopMode && (voiceActive() || (value().trim() === "" && !(props.fileItems ?? []).length));
+  // recording, busy, disabled). With reduced motion the two cross-fade with a slight scale.
+  const voiceShown = () => !!props.voiceAvailable && (voiceActive() || (value().trim() === "" && !(props.fileItems ?? []).length));
   // 0: the mic's chamber at the top; 1: Send's.
   const drum = createAnimatedValue(untracked(voiceShown) ? 0 : 1);
   const drumTurning = signal(false);
   let drumRun = 0;
-  let wasStop = untracked(() => !!props.stopMode);
   let wasVoice = untracked(voiceShown);
   effect(() => {
     const voice = voiceShown();
-    const stop = !!props.stopMode;
     untracked(() => {
       const changed = voice !== wasVoice;
-      const viaStop = stop || wasStop;
       wasVoice = voice;
-      wasStop = stop;
       if (!changed) return;
       const run = ++drumRun;
       const duration = motionMs(DRUM_TURN_MS);
-      if (viaStop || !props.voiceAvailable || duration === 0) {
+      if (!props.voiceAvailable || duration === 0) {
         drum.set(voice ? 0 : 1);
         drumTurning.set(false);
         return;
@@ -1228,8 +1210,9 @@ export function ChatComposer(props: ChatComposerProps) {
         <If when={dropOver()}>
           <ComposerDropMark label={props.dropLabel} />
         </If>
-        {/* While a task runs, the border beam travels the frame (design/ui-refresh.html §5). */}
-        <If when={props.stopMode}>
+        {/* While a task runs, the border beam travels the frame (design/ui-refresh.html §5); Send
+            is untouched by it. */}
+        <If when={props.running}>
           <BorderBeam length={96} radius={COMPOSER_RADIUS} testID="chat-composer-beam" />
         </If>
       </View>

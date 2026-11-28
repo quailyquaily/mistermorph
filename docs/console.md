@@ -328,6 +328,7 @@ Settings that only apply after a restart (`process_restart` and `runtime_restart
   - guides the user to finish provider/model/API key config, then refresh status
 - Chat (named "Topics" in the navigation and in its own title; the route stays `/chat`):
   - send task directly to current agent
+  - while a task runs, the composer's Send stays Send (its look, its name and Enter unchanged; the frame's border beam shows the task runs), and the composer has no Stop. Each message sent then goes to `POST /tasks` as any other, once and in order: the runtime steers the running task with it, or starts the next task when the running one has ended meanwhile. Only that message's own request makes Send busy (a refused one keeps its draft); following the reply never does. A TODO item's run keeps its own Stop (its toolbar), and the terminal chat its `/stop`
   - left secondary sidebar for topics, with one `New Topic` button, topic switching, current-topic delete, and a hidden system topic toggle exposed by clicking the topic sidebar title five times
   - topic title is seeded from the first prompt; once the new topic's task reaches the queue, a separate background LLM request names it and selects a theme icon from a fixed Phosphor catalog, without waiting for the task's reply
   - initial naming uses only the first user message, keeps its language, and does not invent a subject for greetings; request timeouts, retries, and fallback follow the configured LLM route

@@ -602,10 +602,9 @@ test("on a phone Send lowers the keyboard and sends once; a failed send keeps th
   expect(await fieldFocused(app)).toBe(false);
 });
 
-test("on a phone a sent message clears the field with the keyboard down, and Stop leaves the keyboard alone", async () => {
-  let posts = 0;
-  let stops = 0;
-  const { app } = await openConsole({
+test("on a phone a sent message clears the field with the keyboard down, and a follow-up while the reply runs does the same", async () => {
+  const posts: string[] = [];
+  const { app, calls } = await openConsole({
     platform: "android",
     safeArea: BARS,
     location: "/e/default/chat/topic-1",
@@ -614,14 +613,15 @@ test("on a phone a sent message clears the field with the keyboard down, and Sto
       "GET /proxy:/topics": TOPICS,
       "GET /proxy:/tasks": { body: { items: [] } },
       "GET /proxy:/llm/profiles": PROFILES,
-      "POST /proxy:/tasks": () => {
-        posts += 1;
-        return { body: { id: "task-1", status: "queued", topic_id: "topic-1" } };
+      "POST /proxy:/tasks": (request: ApiRequest) => {
+        posts.push(request.json.task);
+        return posts.length === 1
+          ? { body: { id: "task-1", status: "queued", topic_id: "topic-1" } }
+          : { body: { id: "task-2", status: "running", topic_id: "topic-1", steer_target_task_id: "task-1" } };
       },
       "GET /proxy:/tasks/task-1": { body: { id: "task-1", task: "Hello there", status: "running", topic_id: "topic-1", created_at: NOW } },
-      "POST /proxy:/tasks/task-1/stop": () => {
-        stops += 1;
-        return { body: { ok: true } };
+      "GET /proxy:/tasks/task-2": {
+        body: { id: "task-2", task: "Shorter, please", status: "running", topic_id: "topic-1", steer_target_task_id: "task-1", created_at: NOW },
       },
     },
   });
@@ -630,17 +630,22 @@ test("on a phone a sent message clears the field with the keyboard down, and Sto
   await app.press("id:chat-composer-send");
   await app.waitFor("Hello there");
   await app.waitUntil(() => app.value("id:chat-composer-input") === "");
-  expect(posts).toBe(1);
+  expect(posts).toEqual(["Hello there"]);
   expect(await fieldFocused(app)).toBe(false);
 
-  // While the reply runs Send is Stop: it stops the task and leaves a raised keyboard up.
-  await app.waitFor("label:Stop Task");
+  // While the reply runs Send is still Send: the follow-up goes as the first message did, and
+  // lowers the keyboard the same way.
+  await app.waitFor("id:chat-composer-beam");
   await app.press("id:chat-composer-input");
   expect(await fieldFocused(app)).toBe(true);
+  await app.type("id:chat-composer-input", "Shorter, please");
+  await app.waitFor("label:Send Task");
   await app.press("id:chat-composer-send");
-  await app.waitUntil(() => stops === 1);
-  expect(posts).toBe(1);
-  expect(await fieldFocused(app)).toBe(true);
+  await app.waitUntil(() => posts.length === 2);
+  expect(posts).toEqual(["Hello there", "Shorter, please"]);
+  await app.waitUntil(() => app.value("id:chat-composer-input") === "");
+  expect(await fieldFocused(app)).toBe(false);
+  expect(calls.some((call) => call.uri?.endsWith("/stop"))).toBe(false);
 });
 
 // A wide touch screen (a tablet, 1280 wide) lays the chat out as a desktop does, but Send still
@@ -682,7 +687,8 @@ test("on a wide touch screen Send lowers the keyboard and the send does not rais
   expect(await fieldFocused(app)).toBe(true);
   await app.press("id:chat-composer-send");
   await app.waitUntil(() => app.value("id:chat-composer-input") === "");
-  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  // Sent: Send is no longer busy, and with nothing to send it is the empty Send (the reply runs).
+  await app.waitUntil(() => app.count("id:chat-composer-send-icon.PhPaperPlaneTilt.empty") === 1);
   expect(bodies.map((body) => body.task)).toEqual(["hello", "hello"]);
   expect(await fieldFocused(app)).toBe(false);
 });
