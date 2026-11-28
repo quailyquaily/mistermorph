@@ -1,7 +1,7 @@
 // Solo's chips and where Back goes (FT188). The workspace, memory and journal chips under a Solo
 // reply open their details in a dialog, in place: what the reply's run did with the source, as the
 // runtime recorded it (an action and a count), and for a reply from before that was kept an honest
-// word that it was not. The thread and topic chips and a thread card's Open thread open the topic;
+// word that it was not. The thread and topic chips and a thread's card open the topic;
 // on a phone Back from it (the bar's arrow, Android's Back) returns to Solo, and only then: a topic
 // opened any other way, and every topic on the desktop layout, goes back as before.
 import type { App } from "nsh/test";
@@ -300,7 +300,7 @@ async function expectSolo(app: App) {
 const FROM_SOLO: { name: string; press: string; shows: string; at: string }[] = [
   { name: "a thread chip", press: "id:chat-solo-source-thread", shows: "text:Working on the report in the thread.", at: "/e/default/chat/thread-1" },
   { name: "a topic chip", press: "id:chat-solo-source-topic", shows: "text:Make a miso soup.", at: "/e/default/chat/topic-2" },
-  { name: "a thread card's Open thread", press: "id:chat-solo-thread.card.running >> id:chat-solo-thread-open", shows: "text:Working on the report in the thread.", at: "/e/default/chat/thread-1" },
+  { name: "a thread's card", press: "id:chat-solo-thread.card.running >> id:chat-solo-thread-title", shows: "text:Working on the report in the thread.", at: "/e/default/chat/thread-1" },
 ];
 
 for (const way of FROM_SOLO) {

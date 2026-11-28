@@ -248,8 +248,11 @@ test("a thread's card shows its task's subagent and coder live, and its summary 
   expect(app.count("id:chat-solo-source-participants")).toBe(1);
   await app.waitFor(`label:Thread: Build report. Worked on by: ${milo} (Coder, Failed), ${ada} (Subagent, Done)`);
 
-  // A participant is not pressed; Open thread and the chip still open the thread.
-  await app.press(`${CARD}.done >> id:chat-solo-thread-open`);
+  // A participant is no control of its own: pressed, it opens the thread as the rest of the card
+  // does. The chip still opens it too.
+  expect(app.count(`${CARD}.done >> id:chat-solo-participants >> role:button`)).toBe(0);
+  expect(app.count(`${CARD}.done >> id:chat-solo-participants >> role:link`)).toBe(0);
+  await app.press(`${CARD}.done >> id:chat-solo-participant.coder.failed`);
   await app.waitFor("text:Working on the report in the thread.");
   expect(calls.some((call) => call.uri?.includes("topic_id=thread-1"))).toBe(true);
   await app.press("id:chat-topic-_solo");

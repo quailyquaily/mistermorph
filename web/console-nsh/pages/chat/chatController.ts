@@ -1304,7 +1304,7 @@ export function createChatController() {
   }
 
   // Back to Solo on phones (FT188): a topic opened from Solo, by a thread or topic chip under a
-  // reply or a thread card's Open thread, remembers that it came from there, and Back from it (the
+  // reply or a thread's card, remembers that it came from there, and Back from it (the
   // bar's arrow, Android's Back, iOS's edge swipe) returns to Solo instead of the topic list. Only
   // that topic on that agent holds it, and only on the phone layout: opening any topic another way
   // (the list, a link, the route), a new topic, the topic list, another agent or the browser's own

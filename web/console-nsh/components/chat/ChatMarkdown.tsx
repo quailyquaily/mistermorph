@@ -52,7 +52,7 @@ function tokenColor(kind: string) {
   return kind === "plain" ? CODE_PANEL.text : CODE_TOKEN_COLORS[kind as keyof typeof CODE_TOKEN_COLORS];
 }
 
-function CodeBlock(props: { block: TextViewCodeBlock; copyLabel: string }) {
+function CodeBlock(props: { block: TextViewCodeBlock; copyLabel: string; selectable: boolean }) {
   const copied = signal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const language = () => String(props.block.language ?? "").trim();
@@ -66,7 +66,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; copyLabel: string }) {
   return (
     <View class={`group my-1.5 ${CARD_CORNERS}`} style={{ backgroundColor: CODE_PANEL.background }} testID="chat-code-block">
       <Scroll horizontal scrollbar={false}>
-        <View selectable style={{ paddingTop: 38.9, paddingBottom: 15.1, paddingLeft: 15.7, paddingRight: 46.9 }}>
+        <View selectable={props.selectable} style={{ paddingTop: 38.9, paddingBottom: 15.1, paddingLeft: 15.7, paddingRight: 46.9 }}>
           <Text class="font-mono" style={{ fontSize: CODE_SIZE, lineHeight: CODE_LINE, color: CODE_PANEL.text }}>
             <Each of={tokens()}>{(token) => <Text style={{ color: tokenColor(token().kind) }}>{token().text}</Text>}</Each>
           </Text>
@@ -117,14 +117,22 @@ export const CHAT_MARKDOWN_CLASSES = {
   link: "text-blue",
 } satisfies TextViewClasses;
 
-export function ChatMarkdown(props: { source: string; streaming?: boolean; class?: string; testID?: string; copyLabel?: string }) {
+export function ChatMarkdown(props: {
+  source: string;
+  streaming?: boolean;
+  class?: string;
+  testID?: string;
+  copyLabel?: string;
+  /** Whether its text can be selected (default). */
+  selectable?: boolean;
+}) {
   return (
     <TextView
       testID={props.testID}
       markdown={linkInlineCode(props.source)}
       options={{ streaming: props.streaming === true }}
-      selectable
-      renderCodeBlock={(block) => <CodeBlock block={block} copyLabel={props.copyLabel ?? "Copy"} />}
+      selectable={props.selectable !== false}
+      renderCodeBlock={(block) => <CodeBlock block={block} copyLabel={props.copyLabel ?? "Copy"} selectable={props.selectable !== false} />}
       onLinkPress={(event) => openChatLink(event.url)}
       class={`text-base text-foreground ${props.class ?? ""}`}
       classes={CHAT_MARKDOWN_CLASSES}

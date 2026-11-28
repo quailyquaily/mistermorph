@@ -1,6 +1,7 @@
 // A message's text: Markdown, with each ```artifact block (path= and dir_name= lines) shown as an
 // artifact preview card. Ported from web/console/src/components/ChatRichContent.js.
-import { View } from "nsh";
+import type { JSX } from "nsh";
+import { platform, View } from "nsh";
 import { ArtifactPreviewCard, type ArtifactFields, type ArtifactPreviews } from "./ArtifactPreviewCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 
@@ -64,6 +65,23 @@ export function hasArtifactBlock(raw: string) {
   return /(^|\n)(`{3,}|~{3,})[ \t]*artifact[^\n]*\n/iu.test(String(raw || ""));
 }
 
+// On Android a tap on selectable text stays in the text (nsh's TextBox), and never reaches the view
+// around it, so in the phone apps text in something pressed is not selectable. On the web and the
+// desktop a drag selects and a click presses.
+const TAPS_STAY_IN_TEXT = platform.os === "android" || platform.os === "ios";
+
+/**
+ * Keeps the presses on controls of its own (a disabled one's too, which would go to the view
+ * around) from the view they are in. It is no control itself.
+ */
+function ownPresses(content: () => JSX.Element) {
+  return (
+    <View role="group" focusable={false} accessible={false} class="cursor-auto" onPress={() => {}} testID="chat-rich-own-presses">
+      {content()}
+    </View>
+  );
+}
+
 export function ChatRichContent(props: {
   source: string;
   /** The key of the message, for the state of its artifact cards. */
@@ -74,7 +92,22 @@ export function ChatRichContent(props: {
   streaming?: boolean;
   previews: ArtifactPreviews;
   class?: string;
+  /**
+   * It is in a view that opens something when pressed (a work thread's card): presses on its text
+   * are that view's, those on its links and buttons, and anywhere on an artifact card, its own.
+   */
+  inPressable?: boolean;
 }) {
+  const artifactCard = (segment: () => RichSegment) => (
+    <ArtifactPreviewCard
+      artifact={segment().artifact ?? {}}
+      endpointRef={props.endpointRef}
+      fallbackTopicID={props.fallbackTopicID}
+      autoPreview={props.autoPreview}
+      stateKey={`${props.ownerKey}|${segment().key}`}
+      previews={props.previews}
+    />
+  );
   const segments = () => splitArtifactSegments(props.source);
   return (
     <View class={`gap-3 ${props.class ?? ""}`}>
@@ -82,16 +115,11 @@ export function ChatRichContent(props: {
         {(segment) => (
           <If
             when={segment().kind === "artifact"}
-            else={<ChatMarkdown source={segment().source ?? ""} streaming={props.streaming} />}
+            else={<ChatMarkdown source={segment().source ?? ""} streaming={props.streaming} selectable={!(props.inPressable && TAPS_STAY_IN_TEXT)} />}
           >
-            <ArtifactPreviewCard
-              artifact={segment().artifact ?? {}}
-              endpointRef={props.endpointRef}
-              fallbackTopicID={props.fallbackTopicID}
-              autoPreview={props.autoPreview}
-              stateKey={`${props.ownerKey}|${segment().key}`}
-              previews={props.previews}
-            />
+            <If when={props.inPressable} else={artifactCard(segment)}>
+              {ownPresses(() => artifactCard(segment))}
+            </If>
           </If>
         )}
       </Each>
