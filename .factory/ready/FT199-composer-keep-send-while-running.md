@@ -52,3 +52,14 @@ Built round 1 at b21dee50 (start point 324b6c5a), pushed branch factory/FT199-co
 - Not checked: manual browser/desktop/mobile light/dark appearances, real backend/model steering. Headless tests are not manual visual verification.
 - Outside-dir writes: coder reported project memory notes (FT199 note plus MEMORY.md update) in Claude's user memory directory; these were outside the requested worktree/TMPDIR restriction. Harness task outputs were written under /tmp/claude-995. Observation also found /tmp/hsperfdata_morph and /tmp/legiod-history-measurements.json, recorded as written outside dir; attribution is uncertain. Nothing in /tmp was deleted.
 - Initial credential push required per-command credential.useHttpPath=true; retry succeeded. No change to persistent user git settings.
+
+## factory · review · 2026-11-29 03:34
+head: b21dee50919aed622960f58e8d38355425c951f3
+verdict: pass
+notes:
+- Claude Code reviewed all 11 changed files against origin/master (324b6c5a); no confirmed introduced findings. Branch merges cleanly with base; review made no code changes or commits.
+- Checked Send action/appearance wiring, removed composer-only cancellation, sequential request ownership, history refresh guards, edits, focus, keyboard/mobile and voice behavior. Existing Jobs/backend cancellation controls remain unchanged.
+- Go formatting, go vet ./... and go test ./... passed. nsh check passed. Initial full parallel Console run had an environmental Chrome startup failure (socket path too long); isolated rerun passed all six browser tests. Manager then reran the complete required scripts/test.sh with a relative TMPDIR inside the run directory: 183 files, zero failures, including Chrome.
+- Installs: none. No settings or memory writes reported; harness output used its existing external temporary directory. No new top-level temporary paths observed.
+- Residual risks: no manual desktop/mobile light/dark appearance check or real backend/model steering run. Late-refresh regression uses real sleep rather than controlled app timers, so its guard coverage is uncertain; that path was additionally inspected. Existing loadHistory/send race and attachment-only draft policy were not introduced here.
+- Moved review/ → ready/; not merged or shipped.
