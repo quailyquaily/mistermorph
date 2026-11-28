@@ -41,3 +41,7 @@ Inspected latest fetched `origin/master` at `31a944fb9cea0666e25188cfd3ad3a76d1d
 ### Scope and ambiguity
 Requirements only. No application/native code, tests, existing requirements or factory configuration are changed by this intake. No implementation checks have been run.
 The owner's phrase "active mode/preference" has no dedicated counterpart in the inspected navigation code; the explicit Topics default and conditional reuse of a real existing Solo preference above are the intake interpretation. No new preference UI or persistence policy is requested. This is the only remaining product-model ambiguity; it does not authorize changing existing Back behavior within Topics/Solo.
+
+## factory · 2026-11-29 08:02
+
+Owner, quoted verbatim: “implement ft204”. Moved to `backlog/` so no factory build takes it: the owner has it implemented outside the factory, in their own checkout, as FT190 was. Since intake, the chat page has a real mode preference (Solo mode, `lib/stores/chatModeStore.js`, commit `cfbe7f40`), which is the "active mode/preference" this item asks for.
