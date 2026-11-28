@@ -34,6 +34,9 @@ const INFERENCE_PROVIDER_LOGOS = {
   openai_chat_compatible: { src: openAILogo, className: "is-openai" },
   openai_response_compatible: { src: openAILogo, className: "is-openai" },
   anthropic_compatible: { src: claudeLogo, className: "is-claude" },
+  // The names the config also takes for it (normalizeSetupProviderChoice).
+  claude_compatible: { src: claudeLogo, className: "is-claude" },
+  claude_ai_compatible: { src: claudeLogo, className: "is-claude" },
   typesafe: { src: typeSafeLogo, className: "is-typesafe" },
 };
 

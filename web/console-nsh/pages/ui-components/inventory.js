@@ -81,6 +81,7 @@ const FILES = {
   "components/shared/ContactAvatar.tsx": { group: "contacts", items: { ContactAvatar: null } },
   "components/shared/CutoutAvatar.tsx": { group: "contacts", items: { CutoutAvatar: null } },
   "components/shared/DateField.tsx": { group: "controls", items: { DateField: null } },
+  "components/shared/LogoMark.tsx": { group: "settings", items: { LogoMark: null } },
   "components/shared/MarkdownEditor.tsx": { group: "rich", items: { MarkdownEditor: null } },
   "components/shared/PickerList.tsx": { group: "overlays", items: { PickerList: null } },
   "components/shared/PopoverPicker.tsx": { group: "overlays", items: { PopoverPicker: null } },

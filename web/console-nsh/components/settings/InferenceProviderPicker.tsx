@@ -3,12 +3,13 @@
 // compatible), with a filter that searches every group.
 //
 // Vue to nsh: `modelValue` is `value`; `change` is `onChange(item)`.
-import { batch, Image, signal, Text, View } from "nsh";
+import { batch, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
 import { inferenceProviderLogo } from "../../lib/core/inference-provider-logos.js";
 import { Icon, Modal, Tabs, TextField } from "../ui";
-import { CARD_CORNERS, CONTROL_CORNERS, cornersClass, fittingRadius, RADIUS } from "../corners";
+import { LogoMark, type LogoShape } from "../shared/LogoMark";
+import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 
 /** The picker's trigger: a select-like field (44pt at least) with the controls' continuous corners. */
 export const PROVIDER_TRIGGER_CLASS = `min-h-11 flex-row items-center gap-3 ${CONTROL_CORNERS} border border-input bg-field px-2 hover:border-ring disabled:opacity-50`;
@@ -66,22 +67,16 @@ function providerLogo(item: ProviderItem | null): { src: any; className: string 
   return inferenceProviderLogo(value);
 }
 
-/** A provider's logo in a square tile, or its initials. */
-export function ProviderLogo(props: { item: ProviderItem | null; size?: number }) {
-  const size = () => props.size ?? 28;
+/** A provider's logo on its plate, or its initials; a square, or (an LLM profile's) a circle. */
+export function ProviderLogo(props: { item: ProviderItem | null; size?: number; shape?: LogoShape; testID?: string }) {
   return (
-    <View
-      class={`items-center justify-center overflow-hidden ${cornersClass(fittingRadius(RADIUS.control, size()))} border border-line-faint bg-card`}
-      style={{ width: size(), height: size() }}
-      accessibilityElementsHidden
-    >
-      <If
-        when={providerLogo(props.item).src}
-        else={<Text class="font-mono text-xs font-medium text-subtle">{props.item ? fallbackLogoText(props.item) : "LLM"}</Text>}
-      >
-        <Image class="overflow-hidden" src={providerLogo(props.item).src} style={{ width: size() * 0.72, height: size() * 0.72, objectFit: "contain" }} />
-      </If>
-    </View>
+    <LogoMark
+      src={providerLogo(props.item).src}
+      shape={props.shape ?? "square"}
+      size={props.size ?? 28}
+      fallbackText={props.item ? fallbackLogoText(props.item) : "LLM"}
+      testID={props.testID}
+    />
   );
 }
 
@@ -149,7 +144,7 @@ export function InferenceProviderPicker(props: InferenceProviderPickerProps) {
         testID={props.testID ? `${props.testID}-trigger` : "inference-provider-trigger"}
         class={PROVIDER_TRIGGER_CLASS}
       >
-        <ProviderLogo item={selectedItem()} />
+        <ProviderLogo item={selectedItem()} testID={`${props.testID ?? "inference-provider"}-logo`} />
         <Text class="flex-1 text-sm text-foreground" style={{ numberOfLines: 1 }}>
           {selectedTitle()}
         </Text>
@@ -185,7 +180,7 @@ export function InferenceProviderPicker(props: InferenceProviderPickerProps) {
                   isSelected(item()) ? "border-blue bg-selection" : "border-line-faint bg-card"
                 }`}
               >
-                <ProviderLogo item={item()} size={32} />
+                <ProviderLogo item={item()} size={32} testID={`inference-provider-logo-${item().value}`} />
                 <Text class="flex-1 text-sm text-foreground" style={{ numberOfLines: 2 }}>
                   {item().title}
                 </Text>

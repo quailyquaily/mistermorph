@@ -1,8 +1,9 @@
 // The model ledger of the Stats page: a costs table and a tokens table, a row per model, with the
 // model's vendor mark. Each table scrolls sideways on narrow windows.
-import { Image, Scroll, signal, Text, View, windowSize } from "nsh";
+import { Scroll, signal, Text, View, windowSize } from "nsh";
 import { modelVendorMeta } from "../../lib/core/model-vendor.js";
 import { SCROLLBAR } from "../motion";
+import { LogoMark } from "../shared/LogoMark";
 import { Icon } from "../ui";
 import { hint, t, wholeNumber } from "./parts";
 import {
@@ -68,15 +69,13 @@ function LedgerTable(props: { group: LedgerGroup; models: Totals[]; scope: strin
                 class={`flex-row items-start gap-2.5 bg-secondary px-3 pt-3.25 ${index() < props.models.length - 1 ? "border-b border-line-soft" : ""}`}
                 style={{ height: ROW_HEIGHT }}
               >
-                <View class="size-5.5 items-center justify-center overflow-hidden rounded-full border border-line-soft bg-white p-0.75">
-                  <If when={modelVendorMeta(model().model).icon} else={<Icon name="PhCpu" size={13} color="subtle" />}>
-                    <Image class="overflow-hidden"
-                      src={modelVendorMeta(model().model).icon as any}
-                      accessibilityLabel={modelVendorMeta(model().model).label}
-                      style={{ width: 14, height: 14, objectFit: "contain" }}
-                    />
-                  </If>
-                </View>
+                <LogoMark
+                  src={modelVendorMeta(model().model).icon}
+                  shape="circle"
+                  size={22}
+                  label={modelVendorMeta(model().model).icon ? modelVendorMeta(model().model).label : undefined}
+                  testID={`stats-ledger-${props.scope}-${props.group.key}-logo-${model().model}`}
+                />
                 <Text class="flex-1 font-mono text-sm font-semibold leading-[20.3px] text-foreground line-clamp-1" tooltip={hint(model().model)}>
                   {String(model().model ?? "")}
                 </Text>
