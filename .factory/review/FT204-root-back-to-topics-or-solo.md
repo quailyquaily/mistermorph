@@ -1,3 +1,7 @@
+---
+branch: factory/FT204-root-back-to-topics-or-solo
+round: 1
+---
 # Back from other navigation roots returns to Topics or Solo before app exit
 
 ## factory · 2026-11-29 07:42
@@ -45,3 +49,10 @@ The owner's phrase "active mode/preference" has no dedicated counterpart in the 
 ## factory · 2026-11-29 08:02
 
 Owner, quoted verbatim: “implement ft204”. Moved to `backlog/` so no factory build takes it: the owner has it implemented outside the factory, in their own checkout, as FT190 was. Since intake, the chat page has a real mode preference (Solo mode, `lib/stores/chatModeStore.js`, commit `cfbe7f40`), which is the "active mode/preference" this item asks for.
+
+## factory · 2026-11-29 08:28
+Owner, quoted verbatim: “finish? move to review/”. Built outside the factory, in the owner's checkout, by the session the owner asked ("implement ft204"). Commit ad6a695b on base cfbe7f40; pushed the item branch. Moved backlog/ → review/.
+What it does: `lib/systemBack.ts` gains a last-resort Back action (`setRootBack`), asked only when no registered action applies; `lib/shell.ts` sets it (`rootBackTarget`): on Android and iOS, on an endpoint-scoped navigation root that is not the chat page and has no detail open, Back opens that endpoint's chat page (`/e/<ref>/chat`) with `openParentPage`. The chat page resolves Topics or Solo itself from the Solo mode preference added in cfbe7f40 (`lib/stores/chatModeStore.js`) and from whether the agent has Solo; no remembered topic is reopened. Ineligible on the chat page, also while its address is still being opened.
+Decisions: the "active mode/preference" is the Solo mode of cfbe7f40, which did not exist at intake. The target is the chat page's own address rather than `/chat/_solo`, so a runtime without Solo falls back to Topics without extra code. 14 existing assertions that a non-primary root rejects Back were narrowed to "Back opens the chat page, the next Back is the system's" in android, mobile-back-subpages, page-transitions-back and contacts-todo-switch; `expectRoot` in mobile-back-subpages no longer presses Back on non-chat roots.
+Tests: nsh check passes; required Console parallel runner: 188 files, 0 failed, including new tests/mobile-root-back.test.tsx (17 tests: the seven roots, a wide Android window, root-to-root without walking history, a remembered topic not targeted, repeated Back while the old page slides out, Solo mode and missing Solo, a second endpoint, skill store → Skills → chat, a sheet first, Overview ineligible, browser narrow and wide unchanged, an iOS non-edge drag). No Go change.
+Not checked: any real Android or iOS device, native exit and predictive-back animation; the iOS edge swipe itself (the harness cannot perform one; it shares the decision code); loading and error content on the roots (empty lists only); a leave guard on a root beyond the existing Settings test; endpoint switching and submit-endpoint mapping beyond one test on a second endpoint. docs/console/page-transitions.md and web/console-nsh/PORTING.md were updated for the rule.
