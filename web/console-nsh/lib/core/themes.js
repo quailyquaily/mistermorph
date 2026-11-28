@@ -60,6 +60,11 @@ function palette(p) {
     "hover-soft": a(tint, dark ? "0a" : "0d"),
     "selection-strong": a(p.selection, dark ? "4d" : "29"),
     segment: p.segment,
+    // A contact avatar without a photo and its initial: white paper in a light theme, a raised
+    // surface in a dark one, where the initial is the brighter accent: it reads on the disc under
+    // the Contacts library's selection tint too.
+    avatar: dark ? p.segment : "#ffffff",
+    "avatar-foreground": dark ? p.ink : p.blue,
     press: dark ? "#ffffff14" : "#0000000d",
     "outline-bg": dark ? "#ffffff0d" : "#ffffffa3",
     "outline-bg-hover": dark ? "#ffffff17" : "#ffffffc7",

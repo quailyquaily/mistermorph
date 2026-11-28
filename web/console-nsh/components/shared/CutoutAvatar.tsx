@@ -25,6 +25,8 @@ export interface CutoutAvatarProps {
   background?: string;
   /** The inner hairline's colour (Vue: color-mix(in srgb, --q-c-dark 9%, transparent)). */
   hairline?: string;
+  /** The image is loaded: it is drawn from now on. */
+  onLoad?: () => void;
   /** The image could not be loaded. */
   onError?: () => void;
   class?: string;
@@ -46,7 +48,9 @@ export function CutoutAvatar(props: CutoutAvatarProps) {
       if (!src) return;
       Image.getSize(src).then(
         (size) => {
-          if (mine === ticket && size.width > 0 && size.height > 0) natural.set({ src, width: size.width, height: size.height });
+          if (mine !== ticket || !(size.width > 0 && size.height > 0)) return;
+          natural.set({ src, width: size.width, height: size.height });
+          props.onLoad?.();
         },
         () => {
           if (mine === ticket) props.onError?.();
