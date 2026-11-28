@@ -1,0 +1,29 @@
+# Thread cards: full-card navigation and beam loading indication
+
+## factory · 2026-11-29 07:32
+Recorded from the owner's Morph UI fix request. Requirements intake only: add to new/, commit and push; no implementation or shipping in this intake.
+
+### Owner request (verbatim)
+thread card: remove the 'Open thread' button; make the entire card clickable to enter the thread; remove loading status at the right side of the card, instead use beam-style loading indication.
+
+### Acceptance criteria
+- Remove the separate visible "Open thread" button. The whole thread card, including its padding, heading, title, workspace and other non-interactive content, opens the same thread exactly once via the existing navigation callback.
+- Provide keyboard-accessible full-card activation with appropriate navigation semantics, a meaningful accessible name including the thread title, a normal tab stop and a clearly visible focus indicator. Support the activation keys appropriate to the chosen semantic control; do not use a pointer-only click handler. Preserve screen-reader access to the thread's state and content.
+- Any nested interactive control or link, including controls rendered in summary content, keeps its own pointer/keyboard behavior and must not also trigger card navigation. Do not create invalid nested interactive semantics or turn passive participant badges into worker-navigation controls.
+- Replace the right-side running/loading status label and mark/spinner with a beam around the card, reusing the existing border-beam style/pattern rather than introducing a second animation system. There must be no separate right-side loading label or spinner while running. The beam must not intercept pointer events, obscure focus/content or alter card dimensions.
+- Show the beam only for the existing active/running state and remove it when the state changes. Respect reduced motion: retain a meaningful static indication without continuous movement, using the existing pattern. Keep loading state available to assistive technology without restoring the removed visible label.
+- Preserve appropriate non-loading state information: waiting-for-user indication and warning treatment, completion, failure/error details and canceled/stopped state must remain understandable. Do not blanket-remove the status container for every state or hide actionable/error information. Keep title, workspace, participant roster and summary content.
+- Apply consistently to both live thread cards and terminal summary cards rendered by the shared component; summaries navigate but have no running beam once terminal. Preserve existing desktop routing and mobile return-to-Solo/back behavior.
+- Verify pointer activation on multiple card regions, keyboard activation and visible focus, nested-control event isolation, absence of the separate button/right-side loading indicator, running-to-waiting/done/failed/canceled transitions, reduced motion, both themes and phone/desktop layouts. Add/update focused regression tests and retain source-chip and participant coverage. Run repository-required checks during implementation, and explicitly report visual/native checks not performed.
+
+### Relevant source and existing pattern
+Inspected origin/master at intake; these are source references, not an implementation plan:
+- `web/console-nsh/components/chat/ChatSoloThread.tsx`: `ChatSoloThread` renders both `kind: "card"` and `kind: "summary"`; its root is currently a non-pressable `View`, the heading's trailing status renders `StatusMark` plus `stateLabel()`, and the footer renders the `chat-solo-thread-open` button calling `props.onOpen`. Participant badges are passive; `props.children` supplies summary content.
+- `web/console-nsh/components/motion/BorderBeam.tsx`: existing decorative, pointer-transparent border beam. Uses `reduceMotion` for a static resting position rather than continuous animation. `components/chat/ChatComposer.tsx` already uses it around a running composer; `components/ui.tsx` exposes the button-oriented `BusyBeam` wrapper. Prefer the existing card-suitable border pattern; no new loading framework is needed.
+- `web/console-nsh/pages/chat/chatController.ts`: `openTopicFromSolo` and `soloReturn` retain mobile return provenance. Reuse the existing callback flow rather than adding a navigation route.
+- `web/console-nsh/tests/chat-solo.test.tsx`, `chat-solo-sources.test.tsx` and `chat-solo-participants.test.tsx` currently activate `chat-solo-thread-open` and/or assert the visible running status. Update those expectations to cover the card target while preserving their original behavior checks.
+
+### Scope, compatibility and interpretation
+- This intentionally supersedes FT189's instruction to preserve the separate Open thread button, and FT188's button-specific wording only. FT186 Solo behavior, FT188 mobile Back semantics and FT189 participant identity/roster behavior remain in force. Existing requirements are not edited.
+- "Thread card" is interpreted as both variants of the shared `ChatSoloThread`; "loading" means its current `running` state, not `waiting` for user input. The owner did not specify beam geometry or new colors: reuse current theme/corner conventions. These are recorded defaults, not unresolved blockers.
+- No backend changes, thread lifecycle redesign, participant navigation, unrelated UI redesign, code changes, test execution or shipping are authorized by this intake.
