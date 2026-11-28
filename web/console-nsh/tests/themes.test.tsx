@@ -1,5 +1,5 @@
 // The console's themes: Aojashin (light) by default whatever the system's appearance, another when
-// chosen in Settings › General › Change theme, kept on this device and applied before the first page
+// chosen in Settings › General › Theme, kept on this device and applied before the first page
 // shows. Each theme declares its own appearance; the status colours keep their meaning in each.
 import { expect, test } from "nsh/test";
 import { PAGE_COLORS, setPageColors, setThemeColor } from "../host.js";
@@ -45,7 +45,7 @@ function ground(app: App): string {
 
 /** Opens the Themes dialog from Settings › General and chooses `id`. */
 async function choose(app: App, id: string) {
-  await app.press("id:settings-theme-change");
+  await app.press("id:settings-theme-row");
   await app.waitFor(`id:settings-theme-${id}`);
   await app.press(`id:settings-theme-${id}`);
   await app.waitUntil(() => ground(app) === paper(id));
@@ -109,7 +109,7 @@ test("the console opens in Aojashin, also on a system that is dark", async () =>
   await app.waitFor("id:settings-theme");
   expect(ground(app)).toBe(paper("aojashin"));
   expect(app.shows("id:settings-theme >> text:Aojashin")).toBe(true);
-  expect(app.shows("id:settings-theme >> text:Light")).toBe(true);
+  expect(app.shows("id:settings-theme >> text:Light")).toBe(false);
   // No appearance option: a theme is light or dark by itself.
   expect(app.shows("text:Appearance")).toBe(false);
   expect(app.count("id:settings-appearance")).toBe(0);
@@ -121,7 +121,7 @@ test("Settings shows the current theme only; the Themes dialog shows all four, g
   await app.waitFor("id:settings-theme");
   expect(app.shows("id:settings-theme >> text:Slate blue on cool paper")).toBe(true);
   expect(app.shows("text:S.P.Q.R.")).toBe(false);
-  await app.press("id:settings-theme-change");
+  await app.press("id:settings-theme-row");
   await app.waitFor("id:settings-themes");
   for (const item of THEMES) expect(app.shows(`id:settings-theme-${item.id}`)).toBe(true);
   expect(app.shows("id:settings-themes >> text:LIGHT · 2") || app.shows("id:settings-themes >> text:Light · 2")).toBe(true);
@@ -136,7 +136,7 @@ test("Settings shows the current theme only; the Themes dialog shows all four, g
   await app.press("id:settings-themes >> label:Close");
   await app.waitFor("id:settings-themes", { state: "gone" });
   expect(app.shows("id:settings-theme >> text:Bunkō")).toBe(true);
-  expect(app.shows("id:settings-theme >> text:Dark")).toBe(true);
+  expect(app.shows("id:settings-theme >> text:Dark")).toBe(false);
   expect(writes(app)).toEqual(["bunko"]);
   await choose(app, "spqr");
   await choose(app, "midnight");
@@ -244,7 +244,7 @@ test("a stored theme opens the console in it; a stored dark appearance from befo
 test("the phone app keeps the choice in its storage and opens with it", async () => {
   const first = await openConsole({ ...SETTINGS, platform: "android" });
   await first.app.waitFor("id:settings-theme");
-  await first.app.press("id:settings-theme-change");
+  await first.app.press("id:settings-theme-row");
   await first.app.waitFor("id:settings-theme-midnight");
   await first.app.press("id:settings-theme-midnight");
   await first.app.waitUntil(() => first.app.storage()[KEY] === "midnight");
@@ -256,8 +256,8 @@ test("the phone app keeps the choice in its storage and opens with it", async ()
 test("the theme is named in the console's languages", async () => {
   const { app } = await openConsole({ ...SETTINGS, kv: { "quail-language": "zh" } });
   await app.waitFor("id:settings-theme");
-  expect(app.shows("id:settings-theme >> text:浅色")).toBe(true);
-  expect(app.shows("id:settings-theme >> text:更换主题")).toBe(true);
+  expect(app.shows("id:settings-theme >> text:主题")).toBe(true);
+  expect(app.shows("id:settings-theme >> text:浅色")).toBe(false);
   expect(app.shows("id:settings-theme >> text:冷色纸面上的石板蓝")).toBe(true);
 });
 
