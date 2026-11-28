@@ -1,3 +1,7 @@
+---
+branch: factory/FT203-thread-card-navigation-and-loading-beam
+round: 1
+---
 # Thread cards: full-card navigation and beam loading indication
 
 ## factory · 2026-11-29 07:32
@@ -27,3 +31,19 @@ Inspected origin/master at intake; these are source references, not an implement
 - This intentionally supersedes FT189's instruction to preserve the separate Open thread button, and FT188's button-specific wording only. FT186 Solo behavior, FT188 mobile Back semantics and FT189 participant identity/roster behavior remain in force. Existing requirements are not edited.
 - "Thread card" is interpreted as both variants of the shared `ChatSoloThread`; "loading" means its current `running` state, not `waiting` for user input. The owner did not specify beam geometry or new colors: reuse current theme/corner conventions. These are recorded defaults, not unresolved blockers.
 - No backend changes, thread lifecycle redesign, participant navigation, unrelated UI redesign, code changes, test execution or shipping are authorized by this intake.
+
+## factory · plan · 2026-11-29 08:08
+
+Behaviour: Both live and summary cards navigate through existing onOpen exactly once when any noninteractive region is activated. Remove visible Open thread button. Provide normal focusable, meaningfully named navigation control with supported keyboard activation and visible focus, without nesting interactive controls. Preserve summary links/controls independently and passive participants. Only running cards show existing BorderBeam; hide running right-side mark/label but keep accessible state. Waiting/done/failed/canceled retain meaningful state and details. State transitions remove beam, reduced motion uses existing static pattern. Preserve existing routing/mobile return.
+Scope: Shared ChatSoloThread, focused regression tests and affected existing tests; no backend/lifecycle/new routes/participant navigation or new animation framework.
+Decisions: Follow current nsh 0.6 APIs and semantic controls; prefer a sibling stretched navigation control/overlay with isolated content controls if feasible, otherwise use framework-supported accessible full-card structure without invalid nesting. Reuse BorderBeam length/corner/theme conventions; no new palette. Intake-only restrictions describe the earlier intake, not this authorized build.
+Checking: Exercise multiple card regions, keyboard/focus semantics, nested controls and summaries, all state transitions, absent old button/running label, roster/source regressions and reduced motion. Run nsh check and repository script full Console suite; gofmt/go vet/go test. Report unperformed browser/native/theme/phone visual checks honestly.
+
+## factory · 2026-11-29 08:08
+Built at ccb7fbfa. Full-card sibling navigation link plus non-focusable group press forwards noninteractive regions once; existing summary controls isolate their presses. Live running cards reuse BorderBeam; other states retain their marks/details. Source and participant regressions updated; native summary text made nonselectable to allow card taps. Routing unchanged.
+
+Checks: nsh check passed. Required full Console scripts/test.sh passed: 187 files, zero failures, no retries, including Chrome tests. Required gofmt/go vet/go test passed in coder verification and independent manager verification (initial manager attempt timed out; rerun passed). No forbidden paths changed; one item-specific commit verified. No installs.
+
+Browser fixture checked across four themes and phone/desktop widths; built Console with stubbed API checked light/dark, phone/desktop and mobile Back. Native Android/iOS/GPUI apps and screen readers were not exercised; failed/stopped visual states were not inspected in built Console. Native text selection behavior warrants review.
+
+Process deviations reported by coder: early focused tests/Chrome probes and one aborted preliminary full suite used normal HOME; final suite used throwaway HOME. Some early commands lacked TMPDIR. Claude wrote memory outside the run directory and harness files in its own user configuration and temporary area; manager recorded the reported external temporary directory in outside for owner inspection, without deletion. No owner settings changes were authorized. First branch push failed credential path resolution; command-scoped credential.useHttpPath retry succeeded. No shipping performed.
