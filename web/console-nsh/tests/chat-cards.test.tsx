@@ -1,5 +1,6 @@
 // What a reply carries besides its text: approvals, questions, password requests, the plan and
-// progress card, copy, stop, and the raw JSON behind a reply.
+// progress card, copy, and the raw JSON behind a reply. Send while a reply runs:
+// tests/chat-send-while-running.test.tsx.
 import { expect, test } from "nsh/test";
 import { openConsole, type ApiRequest } from "./harness";
 
@@ -181,29 +182,6 @@ test("the plan and progress open in the detail panel, the time shows the duratio
   await app.waitFor("2m5s");
   await app.press("id:chat-item-agent >> label:Copy");
   expect(app.clipboard()).toBe("All **done**.");
-});
-
-test("while a reply runs, Send becomes Stop and stops the task", async () => {
-  let stopped = false;
-  const running = task("t1", { status: "running" });
-  const { app } = await openConsole({
-    location: CHAT,
-    api: {
-      "GET /proxy:/topics": TOPICS,
-      "GET /proxy:/tasks": listOf(running),
-      "GET /proxy:/tasks/t1": () => ({ body: stopped ? task("t1", { status: "canceled", error: "Stopped." }) : running }),
-      "POST /proxy:/tasks/t1/stop": () => {
-        stopped = true;
-        return { body: {} };
-      },
-    },
-  });
-  await app.waitFor("id:chat-awaiting");
-  await app.waitFor("label:Stop Task");
-  await app.press("id:chat-composer-send");
-  await app.waitUntil(() => stopped);
-  await app.waitFor("Stopped.", { timeout: 6000 });
-  await app.waitFor("label:Send Task (Enter)");
 });
 
 test("five presses on a reply's time open its raw JSON", async () => {

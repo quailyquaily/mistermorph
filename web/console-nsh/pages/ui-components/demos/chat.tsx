@@ -41,8 +41,10 @@ const FILES: ComposerFileItem[] = [
   { id: "c3", name: "broken.zip", status: "failed", error: "Upload failed" },
 ];
 
-function ComposerDemo(props: { mode: "default" | "files" | "sending" | "disabled" | "voice" | "landing" }) {
-  const text = useText(props.mode === "files" ? "Three files attached." : props.mode === "sending" ? "A message on its way" : "");
+function ComposerDemo(props: { mode: "default" | "files" | "sending" | "running" | "disabled" | "voice" | "landing" }) {
+  const text = useText(
+    props.mode === "files" ? "Three files attached." : props.mode === "sending" ? "A message on its way" : props.mode === "running" ? "A follow-up while it works" : "",
+  );
   const profile = signal("default");
   const files = signal(FILES);
   const labels = {
@@ -60,7 +62,8 @@ function ComposerDemo(props: { mode: "default" | "files" | "sending" | "disabled
       placeholder={t("uig_fixture_placeholder")}
       disabled={props.mode === "disabled"}
       sending={props.mode === "sending"}
-      stopMode={props.mode === "sending"}
+      // A task runs: the frame's beam travels, and Send stays Send.
+      running={props.mode === "running"}
       landing={props.mode === "landing"}
       fileItems={props.mode === "files" ? files() : []}
       fileLabels={labels}
@@ -89,7 +92,6 @@ function ComposerDemo(props: { mode: "default" | "files" | "sending" | "disabled
         act("ChatComposer send", text.get());
         text.set("");
       }}
-      onStop={() => act("ChatComposer", "stop")}
       onAttach={() => act("ChatComposer", "attach")}
       onUpload={() => act("ChatComposer", "upload")}
       onUploadFrom={(source) => act("ChatComposer upload from", source)}
@@ -191,7 +193,7 @@ export const CHAT_DEMOS: DemoMap = {
   ChatComposer: {
     render: () => (
       <Col>
-        <Each of={["default", "files", "sending", "voice", "disabled", "landing"] as const} key={(mode) => mode}>
+        <Each of={["default", "files", "sending", "running", "voice", "disabled", "landing"] as const} key={(mode) => mode}>
           {(mode) => (
             <V l={mode()}>
               <View testID={`uig-composer-${mode()}`}>

@@ -103,3 +103,42 @@ for (const platform of ["linux", "android"] as const) {
     });
   }
 }
+
+// FT199: a running task changes neither the mic nor Send. The frame's beam travels; with nothing to
+// send the mic stays (recording and transcribing as ever), and with a draft Send is Send, ready,
+// sending on a press (lowering a touch keyboard), never Stop.
+for (const platform of ["linux", "android"] as const) {
+  test(`${platform}: while a task runs the mic and Send are as they are without one`, async () => {
+    const app = await open("./fixtures/voice-control-app.tsx", { width: 760, height: 600, locale: "en-US", platform });
+    const report = () =>
+      JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as { presses: number; sends: { text: string; keyboardDismissed: boolean }[] };
+    await app.waitFor("id:chat-composer-voice");
+    await app.press("id:toggle-running");
+    await app.waitFor("id:chat-composer-beam");
+    expectLook(app, IDLE);
+    expect(app.count("label:Voice input")).toBe(1);
+    expect(app.enabled("id:chat-composer-voice")).toBe(true);
+
+    await app.press("id:set-recording");
+    expectLook(app, RED);
+    await app.press("label:Stop and transcribe");
+    expect(report().presses).toBe(1);
+    await app.press("id:set-transcribing");
+    expectLook(app, BUSY);
+    await app.press("id:set-idle");
+    expectLook(app, IDLE);
+
+    await app.type("id:chat-composer-input", "one more thing");
+    await app.waitUntil(() => app.count("id:chat-composer-send-icon.PhPaperPlaneTilt.ready") === 1);
+    expect(app.count("label:Send Task")).toBe(1);
+    expect(app.count("label:Stop Task")).toBe(0);
+    expect(app.enabled("id:chat-composer-send")).toBe(true);
+    await app.press("id:chat-composer-send");
+    expect(report().sends).toEqual([{ text: "one more thing", keyboardDismissed: platform === "android" }]);
+    // Sent, the beam still travels (the task still runs) and the mic is back.
+    await app.waitUntil(() => app.value("id:chat-composer-input") === "");
+    expect(app.count("id:chat-composer-beam")).toBe(1);
+    await app.waitUntil(() => app.count(IDLE) === 1);
+    expect(report().presses).toBe(1);
+  });
+}
