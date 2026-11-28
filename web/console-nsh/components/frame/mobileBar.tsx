@@ -2,10 +2,10 @@
 // over the foot of the page, so each page's main list ends with MobileBarSpacer to scroll its last
 // row clear of it.
 import type { JSX } from "nsh";
-import { platform, safeArea, View } from "nsh";
+import { createAnimatedValue, platform, safeArea, View } from "nsh";
 import { shadowColor } from "../solidLook";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
-import { mobileBottomNavVisible, phoneWorkbenchOpen, systemInsets } from "../../lib/shell";
+import { mobileBottomNavVisible, mobileNavPeek, mobileNavSunk, phoneWorkbenchOpen, systemInsets } from "../../lib/shell";
 import { mobilePopupFrame, type MobilePopupFrame } from "../../lib/mobilePopup";
 import type { Edges } from "../../lib/systemInsets";
 
@@ -17,17 +17,30 @@ export const MOBILE_NAV_HEIGHT = 58;
  * capsule compacting or expanding never moves the page.
  */
 export const MOBILE_NAV_EXPANDED_HEIGHT = 64;
+/** The sunk navigation's strip (MobileNavPeek): its handle over the page's note. */
+export const MOBILE_NAV_PEEK_HEIGHT = 40;
+/** The handle above the navigation brought back up, which sends it down again. */
+export const MOBILE_NAV_HANDLE_HEIGHT = 22;
+/**
+ * The shift that carries what stands on that foot along with the
+ * navigation when it sinks or comes back (MOBILE_NAV_SINK_TRAVEL): the room changes at once, the page's foot (the chat's composer) is put back where it
+ * was by this shift, and the shift runs out with the navigation's own move (MobileBottomNav).
+ */
+export const mobileBarShift = createAnimatedValue(0);
 /** The capsule's gap above the bottom safe area. */
 export const BAR_BELOW = 8;
 /** Room left between the end of a page's list and the capsule's top. */
 const BAR_CLEARANCE = 12;
+/** The difference between the navigation's room brought back up (its handle included) and sunk. */
+export const MOBILE_NAV_SINK_TRAVEL =
+  MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + BAR_CLEARANCE + MOBILE_NAV_HANDLE_HEIGHT - MOBILE_NAV_PEEK_HEIGHT;
 
 /** The capsule's inset from the window's sides, its padding round the slots, and its hairline. */
 export const BAR_SIDE = 12;
 export const BAR_INSET = 4;
 const BAR_BORDER = 0.5;
 /** The capsule's outer shadow (none on Android, where it would not follow the corners). */
-const barShadow = () => `0 6px 20px ${shadowColor(0.1)}, 0 1px 3px ${shadowColor(0.06)}`;
+export const barShadow = () => `0 6px 20px ${shadowColor(0.1)}, 0 1px 3px ${shadowColor(0.06)}`;
 /** A slot's width where the window has room for it (the compact capsule). */
 export const NAV_SLOT_MAX = 60;
 /** A slot's width where the window has room for it, expanded: room for its label. */
@@ -68,7 +81,10 @@ export function mobileBarRoom() {
   if (!mobileBottomNavVisible()) return 0;
   // The bottom inset under the bar, unless the open workbench below the page takes it.
   const below = systemInsets() ? systemInsets()!.bottomNav : phoneWorkbenchOpen() ? 0 : safeArea().bottom;
-  return MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + below + BAR_CLEARANCE;
+  // Sunk, only its strip is left at the foot of the window (MobileNavPeek).
+  if (mobileNavSunk()) return MOBILE_NAV_PEEK_HEIGHT + below;
+  // Brought back up over a page that sinks it, it has its handle above it.
+  return MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + below + BAR_CLEARANCE + (mobileNavPeek() ? MOBILE_NAV_HANDLE_HEIGHT : 0);
 }
 
 /**

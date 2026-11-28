@@ -10,7 +10,7 @@ import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { ChatHistoryList, chatGutter } from "../../components/chat/ChatHistoryList";
 import { COMPOSER_RADIUS } from "../../components/chat/composerField";
 import { barRoom, underBar } from "../../components/frame/glassBar";
-import { MobileBarSpacer } from "../../components/frame/mobileBar";
+import { MobileBarSpacer, mobileBarShift } from "../../components/frame/mobileBar";
 import { glassEnabled } from "../../lib/glass";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { TodoJobBar } from "../../components/chat/TodoJobBar";
@@ -20,7 +20,7 @@ import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPi
 import { onSystemBack } from "../../lib/systemBack";
 import { ChatSoloSourceDialog } from "../../components/chat/ChatSoloSourceDialog";
 import { scrollAreaKey } from "../../lib/scrollMemory";
-import { markMobileDetail } from "../../lib/shell";
+import { markMobileDetail, markMobileNavPeek, mobileNavPeek } from "../../lib/shell";
 import { provideShortcut } from "../../lib/shortcuts";
 import { createChatController, type ChatController } from "./chatController";
 import { FilePreviewDialog } from "./FilePreviewDialog";
@@ -78,7 +78,8 @@ function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (h
       llmProfileValue={c.composerLLMProfile()}
       llmProfileLabel={t("chat_llm_profile_label")}
       onLLMProfileChange={(value) => c.setLLMProfile(value)}
-      footerText={props.landing ? "" : c.chatDisclaimer()}
+      // The sunk navigation's strip carries the note under Solo's composer on a phone.
+      footerText={props.landing || mobileNavPeek() ? "" : c.chatDisclaimer()}
       editQuote={c.messageEdit()?.text}
       editLabels={{
         title: t("chat_message_edit_title"),
@@ -303,7 +304,12 @@ function ChatMain(props: { c: ChatController; underBar?: boolean }) {
                 line stays readable); presses on the fade reach the history. */}
             <View
               class={`absolute bottom-0 left-0 right-0 pt-6 ${glassFloat() || glassJobBar() ? "" : "bg-linear-to-b from-transparent to-paper"}`}
-              style={glassFloat() ? { pointerEvents: "box-none", backgroundImage: floatFade() } : { pointerEvents: "box-none" }}
+              // The composer travels with the phone's navigation as it sinks or comes back (mobileBarShift).
+              style={{
+                pointerEvents: "box-none",
+                ...(glassFloat() ? { backgroundImage: floatFade() } : {}),
+                transform: [{ translateY: mobileBarShift }],
+              }}
               onLayout={({ bounds }) => composerRoom.set(bounds.size.height)}
               testID={glassFloat() || glassJobBar() ? "chat-composer-float.glass" : "chat-composer-float"}
             >
@@ -381,6 +387,12 @@ export function ChatPage() {
   // A conversation over the topic list (an open topic, a new one) is not the navigation's page:
   // the bottom navigation steps aside. Without topics the conversation is the page itself.
   markMobileDetail(() => c.mobileShowBack());
+  // Solo's conversation is a place to stay in: the navigation does not leave it but sinks under
+  // it, its top edge left as a strip with this page's note (components/frame/MobileBottomNav.tsx).
+  markMobileNavPeek(
+    () => c.mobileShowBack() && c.isSoloTopicID(c.selectedTopicID()) && !c.creatingTopic(),
+    () => c.chatDisclaimer(),
+  );
   // Android's Back from an open topic goes where the bar's back arrow does: to the topic list, or
   // to Solo from a topic opened there (FT188).
   onSystemBack(

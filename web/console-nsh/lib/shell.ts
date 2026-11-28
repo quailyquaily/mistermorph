@@ -3,6 +3,7 @@
 import { batch, cleanup, computed, effect, keyboardFrame, LayoutAnimation, platform, reduceMotion, safeArea, signal, untracked } from "nsh";
 import defaultEndpointAvatar from "../assets/images/app_logo_current.svg";
 import { lastTopicID } from "./core/chat-topic-memory.js";
+import { isSoloTopicID } from "./core/solo.js";
 import { endpointDisplayItem, visibleEndpoints } from "./core/endpoints.js";
 import { endpointPagePath, endpointRoutePath, endpointSwitchPath } from "./core/endpoint-routes.js";
 import { authValid, endpointState, ensureEndpointsLoaded, runtimeEndpointByRef, translate } from "./core/context.js";
@@ -132,13 +133,62 @@ export function markMobileDetail(when: () => boolean) {
 /** Whether a page shown now has one of its items open in place of its list (`markMobileDetail`). */
 export const mobileDetailOpen = computed(() => mobileDetails().some((when) => when()));
 
+// A detail the bottom navigation does not leave but sinks under: the navigation slides down out
+// of the window and its top edge stays at the foot of the page as a strip (MobileNavPeek) that
+// carries the page's note; a press on the strip brings the navigation back, and its handle sends
+// it down again. Solo's conversation is one (pages/chat/ChatPage.tsx): a place to stay in, whose
+// composer should have the room, with the other pages still a press away.
+const mobileNavPeeks = signal<{ when: () => boolean; note: () => string }[]>([]);
 /**
- * Whether the phone's bottom navigation shows: on a phone, on a navigation page's own list. Its
+ * While the calling component lives, `when` says its open detail keeps the bottom navigation,
+ * sunk; `note` is the line the strip shows (the page's own footer line, which it then leaves out).
+ */
+export function markMobileNavPeek(when: () => boolean, note: () => string) {
+  const shown = SystemBackScope();
+  const entry = { when: shown ? () => shown() && when() : when, note };
+  mobileNavPeeks.update((list) => [...list, entry]);
+  cleanup(() => mobileNavPeeks.update((list) => list.filter((item) => item !== entry)));
+}
+const mobileNavPeekEntry = computed(() => mobileNavPeeks().find((entry) => entry.when()) ?? null);
+// Solo's conversation is known by its address, so the navigation knows in the same tick as the
+// page changes that it sinks and does not leave: were it told a moment later by the page, it would
+// be taken away and put back, and its way down would never show.
+const soloAddress = computed(() => {
+  // `currentPath` is the address being opened while its guard still runs, which is when the page
+  // already shows the conversation.
+  const parts = String(currentPath() || "").split("/").filter(Boolean);
+  const at = parts.lastIndexOf("chat");
+  return at >= 0 && at === parts.length - 2 && isSoloTopicID(decodeURIComponent(parts[at + 1]));
+});
+/** Whether the page shown keeps the bottom navigation sunk under one of its items (Solo's conversation, `markMobileNavPeek`). */
+export const mobileNavPeek = computed(
+  () => isMobile() && !inStandalone() && !inShellless() && (soloAddress() || mobileNavPeekEntry() !== null),
+);
+/** The line the sunk navigation's strip shows. */
+export const mobileNavPeekNote = () => mobileNavPeekEntry()?.note() ?? "";
+// Whether the reader brought the sunk navigation back up. It goes down again by its handle, when
+// the keyboard comes (typing is when the room matters), and each time the page sinks it anew.
+const mobileNavRaised = signal(false);
+/** Whether the bottom navigation is sunk now: only its strip shows. */
+export const mobileNavSunk = computed(() => mobileNavPeek() && !mobileNavRaised());
+/** Brings the sunk navigation up (`true`) or sends it back down. */
+export function raiseMobileNav(up: boolean) {
+  mobileNavRaised.set(up);
+}
+effect(() => {
+  if (!mobileNavPeek() || keyboardFrame().height > 0) untracked(() => mobileNavRaised.set(false));
+});
+
+/**
+ * Whether the phone's bottom navigation shows: on a phone, on a navigation page's own list, or
+ * sunk under an item the page keeps it for (`markMobileNavPeek`). Its
  * room at the foot of the pages (components/frame/mobileBar.tsx) and Android's bottom inset
  * (`systemInsets`) follow the same answer.
  */
 export const mobileBottomNavVisible = computed(
-  () => isMobile() && !inStandalone() && !inShellless() && isMobileNavRoot(route()) && !mobileDetailOpen(),
+  // An open topic has an address of its own, which is not a navigation page's: the page that sinks
+  // the navigation under it says so itself.
+  () => isMobile() && !inStandalone() && !inShellless() && ((isMobileNavRoot(route()) && !mobileDetailOpen()) || mobileNavPeek()),
 );
 
 /** Whether a page has put something in the frame's workbench (components/frame/Workbench.tsx). */
