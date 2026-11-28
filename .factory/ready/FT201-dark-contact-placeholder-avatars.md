@@ -45,3 +45,14 @@ Checks: gofmt clean; go vet ./... passed. Full go test ./... FAILED: TestGrokSig
 Visual: coder inspected Chrome Contacts desktop/phone screenshots and 40–88pt avatar sheets. Pixel-sampled initial/background contrasts: Aojashin 5.88:1 (selected 5.05), S.P.Q.R. 9.48 (7.90), Midnight 7.68 (5.06), Bunko 12.23 (7.15). Dark screenshots were viewed before the final brighter initial; final contrast numbers were measured afterwards. Not checked: native Android/iOS/desktop, sidebar and mention picker by eye, high-DPI and reduced-transparency.
 
 Installs: none unpinned. No recovery needed. Early auth check required clone context; initial code push required per-command credential.useHttpPath=true, then succeeded. Coder reported agent-memory/harness writes outside permitted scope, some early shared-cache use, and one denied root-level write (nothing created); none committed. External temporary paths tracked locally for owner-confirmed clean; do not delete automatically.
+
+## factory · review · 2026-11-29 05:07
+head: a1edc2cb03db9abfbfa8f8af361f893bbfb12063
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/shared/ContactAvatar.tsx:102: changing endpointRef with a loaded, unchanged direct imageURL clears loaded without triggering a new image load. In a surviving notched avatar, the initial remains over the photo; plain transparent photos lose their white backing. Verified endpoint-selection fallback can retain the card instance; Chrome ep1 -> ep2 reproduction shows the initial on head, not base. Clear loaded only when the shown URL changes. Nonblocking, rare endpoint-fallback case.
+- Claude Code reviewed all eight changed files and shared-avatar callers against origin/master (324b6c5a). No P0/P1/P2 findings; clean merge with master; no tracked changes or commits during review.
+- Required checks passed: gofmt, go vet ./..., go test ./... (172 packages), nsh check, scripts/test.sh (183 files, zero failures, both Chrome checks). Prior TestGrokSignIn/api_key failure reproduced on head and baseline only with "placeholder" in the temporary path; passes with this review's path. Extra non-required lib tests: 327/328 pass; solo.test.mjs thread-record failure also reproduced on base.
+- Chrome visual review covered four themes, initials/CJK/?, plain/notched avatars, photos and 40–88pt sizes; contrast suite passes >=4.5:1 including selection tint. Native Android/iOS/desktop rendering, high-DPI, reduced transparency, real sidebar and mention picker by eye remain unchecked. Endpoint-fallback reachability verified headless; visual stuck-state reproduction verified separately in Chrome.
+- Installs: none unpinned. Automatic harness output outside worktree/TMPDIR was reported; external temporary paths recorded locally for owner-confirmed clean, not deleted. No recovery or numbering changes needed.
+- Moved review/ -> ready/; the P3 is advisory and does not block factory review.
