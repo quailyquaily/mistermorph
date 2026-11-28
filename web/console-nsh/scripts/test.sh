@@ -110,21 +110,25 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/calendar-runs.log"
   fi
 fi
-# And the pasted images in a real browser (`nsh test --target web`: the installed Chrome, Edge or
-# Chromium, headless), where a paste is a ClipboardEvent the page's runtime reads. WEB_TESTS=0
-# skips it on a machine without one, and says so. (A long TMPDIR makes Chrome refuse to start: its
-# socket path is too long; a short or relative one works.)
+# And in a real browser (`nsh test --target web`: the installed Chrome, Edge or Chromium, headless):
+# the pasted images, where a paste is a ClipboardEvent the page's runtime reads, and the contacts'
+# photos (tests/web/), which a headless run never loads. WEB_TESTS=0 skips them on a machine without
+# one, and says so. (A long TMPDIR makes Chrome refuse to start: its socket path is too long; a
+# short or relative one works.)
 if [ "$all" -eq 1 ]; then
-  if [ "${WEB_TESTS:-1}" = 0 ]; then
-    echo "skip  tests/chat-image-paste-web.test.tsx in Chrome (WEB_TESTS=0)"
-  elif nsh test --target web tests/chat-image-paste-web.test.tsx >"$logs/image-paste-web.log" 2>&1; then
-    echo "ok    tests/chat-image-paste-web.test.tsx in Chrome  $(tail -n 1 "$logs/image-paste-web.log" | sed "s/^[^(]*//")"
-  else
-    failed=$((failed + 1))
-    echo
-    echo "---- tests/chat-image-paste-web.test.tsx in Chrome"
-    cat "$logs/image-paste-web.log"
-  fi
+  for file in tests/chat-image-paste-web.test.tsx tests/web/*.test.tsx; do
+    log="$logs/web-$(basename "$file" .test.tsx).log"
+    if [ "${WEB_TESTS:-1}" = 0 ]; then
+      echo "skip  $file in Chrome (WEB_TESTS=0)"
+    elif nsh test --target web "$file" >"$log" 2>&1; then
+      echo "ok    $file in Chrome  $(tail -n 1 "$log" | sed "s/^[^(]*//")"
+    else
+      failed=$((failed + 1))
+      echo
+      echo "---- $file in Chrome"
+      cat "$log"
+    fi
+  done
 fi
 echo
 echo "$# files, $failed failed, $(($(date +%s) - started))s (output: $logs)"
