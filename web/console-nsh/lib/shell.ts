@@ -5,7 +5,7 @@ import defaultEndpointAvatar from "../assets/images/app_logo_current.svg";
 import { lastTopicID } from "./core/chat-topic-memory.js";
 import { isSoloTopicID } from "./core/solo.js";
 import { endpointDisplayItem, visibleEndpoints } from "./core/endpoints.js";
-import { endpointPagePath, endpointRoutePath, endpointSwitchPath } from "./core/endpoint-routes.js";
+import { endpointPagePath, endpointRefFromRouteParam, endpointRoutePath, endpointSwitchPath } from "./core/endpoint-routes.js";
 import { authValid, endpointState, ensureEndpointsLoaded, runtimeEndpointByRef, translate } from "./core/context.js";
 import { NAV_ITEMS_META, navigate, route, currentPath, type Route } from "./router";
 import { NAV_TAB_PATHS } from "./navOrder";
@@ -15,7 +15,7 @@ import { usePersonaStore } from "./stores/personaStore.js";
 import { isMobile, MOBILE_BREAKPOINT } from "./layout";
 import { localStore } from "./platform";
 import { frameInsets, rightSheetInsets, rightSheetPadding } from "./systemInsets";
-import { SystemBackScope } from "./systemBack";
+import { openParentPage, setRootBack, SystemBackScope } from "./systemBack";
 
 export { currentPath };
 
@@ -191,6 +191,34 @@ export const mobileBottomNavVisible = computed(
   // the navigation under it says so itself.
   () => isMobile() && !inStandalone() && !inShellless() && ((isMobileNavRoot(route()) && !mobileDetailOpen()) || mobileNavPeek()),
 );
+
+// Back's last resort in the phone apps (lib/systemBack.ts, FT204): from a navigation page's own
+// list that is not the chat page's (Contacts, TODO, Memories, Skills, Stats, Audit, Settings'
+// sections), Back opens the chat page of the same agent instead of leaving the app. That is the
+// topic list, or Solo's conversation in Solo mode: the chat page's own address, which the page
+// resolves by the mode in use and whether the agent has Solo (never a remembered topic, which
+// `goTo` would reopen). On the chat page it does not apply, also while that page is still being
+// opened, so Back leaves the app from there as before. The page decides, not the history: an
+// open item of a page, Settings' section over its sections, the skill store and Logs have their
+// own Back, which goes first. Not in a browser or on a desktop, whatever the window's width.
+const rootBackTarget = computed(() => {
+  if (platform.os !== "android" && platform.os !== "ios") return "";
+  const at = route();
+  if (!at || at.meta.endpointScoped !== true || inStandalone() || inShellless()) return "";
+  if (!isMobileNavRoot(at) || mobileDetailOpen()) return "";
+  const page = normalizeNavPath(endpointPagePath(at.path) || at.path);
+  const opening = normalizeNavPath(endpointPagePath(currentPath()) || currentPath());
+  if (page === "/chat" || opening === "/chat" || opening.startsWith("/chat/")) return "";
+  const ref = endpointRefFromRouteParam(at.params.endpoint_ref);
+  return ref ? String(endpointRoutePath(ref, "/chat") || "") : "";
+});
+setRootBack({
+  when: () => rootBackTarget() !== "",
+  run: () => {
+    const to = untracked(rootBackTarget);
+    if (to) void openParentPage(to);
+  },
+});
 
 /** Whether a page has put something in the frame's workbench (components/frame/Workbench.tsx). */
 const workbenchFilled = signal(false);

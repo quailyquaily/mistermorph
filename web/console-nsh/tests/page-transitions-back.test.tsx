@@ -39,6 +39,14 @@ async function expectSystemBack(app: App) {
   await expect(app.back()).rejects.toMatchObject({ code: "ERR_NSH_TEST_NO_BACK" });
 }
 
+/** Back on a navigation page's own list other than the chat page's opens the chat page (FT204); there it is the system's. */
+async function expectBackToChat(app: App) {
+  await app.back();
+  await app.waitUntil(() => location(app) === "/e/default/chat");
+  await expectSystemBack(app);
+  expect(location(app)).toBe("/e/default/chat");
+}
+
 async function openSystemSection() {
   const { app } = await openConsole({ platform: "android", location: "/e/default/settings", api: QUIET, slowSlides: true });
   await app.waitFor("id:settings-section-system");
@@ -72,8 +80,9 @@ test("Back from a settings section slides that section out, not the sections' fi
   await app.waitFor("id:settings-panel", { state: "gone" });
   expect(app.count("id:settings-persona")).toBe(0);
   expect(app.count("id:settings-index")).toBe(1);
-  // The section left the history with it: the next Back leaves the app.
-  await expectSystemBack(app);
+  // The section left the history with it: the next Back is the sections' own, to the chat page,
+  // not the section again.
+  await expectBackToChat(app);
 });
 
 test("Back while a settings section still slides in turns it round with that section on it", async () => {
@@ -88,10 +97,10 @@ test("Back while a settings section still slides in turns it round with that sec
   await endSlides(app, 843);
   await app.waitFor("id:settings-panel", { state: "gone" });
   expect(app.count("id:settings-persona")).toBe(0);
-  await expectSystemBack(app);
+  await expectBackToChat(app);
 });
 
-test("a page going out does not take Back: over a navigation page it is the system's, not the outgoing page's own back", async () => {
+test("a page going out does not take Back: over a navigation page it is that page's, to the chat page, not the outgoing page's own back", async () => {
   // The shortcut below needs the hardware keyboard the native part tells of (lib/shortcutPolicy.ts).
   const { app } = await openConsole({ platform: "android", location: "/e/default/skills?skill=weather", api: { ...QUIET, ...SKILLS }, slowSlides: true, keyboard: "connected" });
   await app.waitFor("id:skill-detail");
@@ -107,18 +116,18 @@ test("a page going out does not take Back: over a navigation page it is the syst
   expect(app.count("id:page-layer-out")).toBe(1);
   expect(app.count("id:skill-detail")).toBe(1);
 
-  // TODO's list takes no Back, and the skill going out no longer does: nothing in the app
-  // listens, as after the slide (closing the outgoing skill would have shown Skills' list in the
-  // layer going out; the history would have reopened Skills).
-  await expectSystemBack(app);
+  // The skill going out no longer takes Back: closing it would have shown Skills' list in the
+  // layer going out, and the history would have reopened Skills. Back is TODO's own, the page
+  // shown, and from its list it opens the chat page (FT204).
   expect(location(app)).toBe("/e/default/todo");
-  expect(app.count("id:page-layer-out")).toBe(1);
-  expect(app.count("id:skill-detail")).toBe(1);
   expect(app.count("id:todo-page")).toBe(1);
+  await app.back();
+  await app.waitUntil(() => location(app) === "/e/default/chat");
+  expect(app.count("id:skills-index")).toBe(0);
 
   await endSlides(app, 843);
   await app.waitFor("id:skill-detail", { state: "gone" });
-  expect(app.count("id:page-layer-out")).toBe(0);
-  expect(app.count("id:todo-page")).toBe(1);
+  // On the chat page nothing of the app's takes Back.
   await expectSystemBack(app);
+  expect(location(app)).toBe("/e/default/chat");
 });

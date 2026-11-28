@@ -466,8 +466,10 @@ Headless tests prove behaviour, not the look.
   `lib/systemBack.ts` listens only while a view registered with `onSystemBack` applies (a page
   whose phone layout has its own back arrow registers what the arrow does, with the arrow's own
   condition; `MobileBar` does it for its users). The run's history (`lib/mobileHost.ts`) never
-  makes it listen: a navigation page's own list has no arrow and takes no Back, however it was
-  reached. A new phone detail view with a back arrow registers too, and a page below another
+  makes it listen: a navigation page's own list has no arrow, however it was reached. From such a
+  list other than the chat page's, Back opens the chat page of the same agent (the topic list, or
+  Solo in Solo mode: `setRootBack`, set in `lib/shell.ts`), the last resort after every registered
+  action; from the chat page nothing listens and Back leaves the app. A new phone detail view with a back arrow registers too, and a page below another
   (the skill store, Logs) opens its parent with `openParentPage`, so it works when the app
   opened on it.
 - The surface runs under the status bar and the navigation bar (nsh draws Android edge to edge;

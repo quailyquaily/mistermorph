@@ -76,11 +76,15 @@ async function expectSystemBack(app: App) {
 
 const arrows = (app: App) => BACK_ARROWS.filter((id) => app.count(`id:${id}`) > 0);
 
-/** A navigation page's own list: no back arrow, and Back is not the app's. */
+/**
+ * A navigation page's own list: no back arrow. On the chat page's, Back is not the app's; on any
+ * other, Back opens the chat page (FT204, tests/mobile-root-back.test.tsx), so it is not pressed
+ * here, where the test goes on with the page it is on.
+ */
 async function expectRoot(app: App, android = true) {
   await app.waitFor(NAV);
   await app.waitUntil(() => arrows(app).length === 0);
-  if (android) await expectSystemBack(app);
+  if (android && location(app) === "/e/default/chat") await expectSystemBack(app);
   // Refusing Back changed nothing.
   expect(arrows(app)).toEqual([]);
   expect(app.count(NAV)).toBe(1);
@@ -261,20 +265,24 @@ test("a wide Android window has no phone arrows: Logs shows none and takes no Ba
   await expectSystemBack(app);
 });
 
-test("Back is gone at once on the list a page below it returned to, while that page still slides out", async () => {
+test("a page on its way out no longer takes Back: the list it returned to does, and goes on to the chat page once", async () => {
   const app = await openPhone("/e/default/skills/store", { slowSlides: true });
   await app.waitFor("id:store-back");
   await app.back();
   await app.waitUntil(() => location(app) === "/e/default/skills");
   await app.waitFor("id:skills-index");
-  // The store, with its arrow, is still on its way out: it no longer takes Back, and Skills,
-  // a root, never does.
+  // The store, with its arrow, is still on its way out: it no longer takes Back. Skills' own
+  // list is what Back sees, and from there it opens the chat page (FT204): once, not the store's
+  // back a second time, and not back to Skills.
   expect(app.count("id:page-layer-out")).toBe(1);
   expect(app.count("id:store-page")).toBe(1);
+  await app.back();
+  await app.waitUntil(() => location(app) === "/e/default/chat");
+  // On the chat page nothing of the app's takes Back, also while Skills still slides out.
   await expectSystemBack(app);
-  expect(location(app)).toBe("/e/default/skills");
+  expect(location(app)).toBe("/e/default/chat");
 
-  // A resize ends the slide (as a rotation would): the store and its arrow are gone.
+  // A resize ends the slides (as a rotation would): the store and its arrow are gone.
   await app.setViewport(390, 843);
   await app.waitFor("id:store-page", { state: "gone" });
   await expectRoot(app);

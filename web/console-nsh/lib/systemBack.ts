@@ -11,13 +11,17 @@
 //    back arrow does (the open topic back to the list, a settings section back to the sections,
 //    the skill store back to Skills, Logs back to Settings), or closing the phone's More and agent
 //    sheets.
-// With neither, nothing listens, and Back leaves the app.
+// 3. On a navigation page's own list other than the chat page's (Contacts, TODO, Memories, Skills,
+//    Stats, Audit, Settings' sections), the chat page opens: Topics, or Solo in Solo mode
+//    (`setRootBack`, lib/shell.ts). It is the last resort: anything above goes first.
+// With none of these, nothing listens, and Back leaves the app: that is the chat page's own list
+// (or Solo's conversation in Solo mode), the first screen.
 //
-// The page hierarchy decides, never the history: a navigation page's own list (Topics, Contacts,
-// TODO, ...) has no back arrow and takes no Back, however many pages were opened before it, and a
-// page below one (an open item, a page reached from another) has both, also when the app opened
-// on it. So a page that shows a back arrow registers the same action here with the same `when`,
-// and one without an arrow registers nothing.
+// The page hierarchy decides, never the history: a navigation page's own list has no back arrow,
+// however many pages were opened before it, and a page below one (an open item, a page reached
+// from another) has one, also when the app opened on it. So a page that shows a back arrow
+// registers the same action here with the same `when`. A navigation page's list registers
+// nothing: from there Back goes to the chat page by the rule above, and from the chat page out.
 //
 // iOS has no system Back: there the swipe in from the left edge of the screen is the app's own
 // (`edgeSwipeBack`), and runs the same action, so it goes back wherever a back arrow shows. Other
@@ -55,13 +59,22 @@ export function onSystemBack(when: () => boolean, run: () => void) {
   cleanup(() => actions.update((list) => list.filter((item) => item !== action)));
 }
 
-/** The action Back runs now, if any (the newest that applies). */
+// Where Back goes from a navigation page's own list that is not the first screen (lib/shell.ts
+// sets it: it knows the pages and the agent). Asked only when no registered action applies.
+const rootBack = signal<BackAction | null>(null);
+/** Sets the last resort of Back: `when` on a navigation page's list other than the first screen, `run` opens the first screen. */
+export function setRootBack(action: BackAction | null) {
+  rootBack.set(action);
+}
+
+/** The action Back runs now, if any: the newest registered one that applies, else the way to the first screen. */
 const currentAction = computed(() => {
   const list = actions();
   for (let i = list.length - 1; i >= 0; i -= 1) {
     if (list[i].when()) return list[i];
   }
-  return null;
+  const root = rootBack();
+  return root && root.when() ? root : null;
 });
 
 /** Whether Back stays in the app now: an action applies (the history alone never keeps it). */

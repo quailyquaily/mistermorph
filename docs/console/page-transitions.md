@@ -62,8 +62,9 @@ Only `translateX` moves, natively; slides take 280 ms on the Console's easing cu
   slide starts. Android's Back registered inside it no longer applies: a page going out gives its
   `onSystemBack` registrations a false `when` (`SystemBackScope`, provided per page layer), and a
   pane going out drops its bar's back (`onBack` undefined while `hidden`), so Back mid-slide goes
-  to the page coming in, and leaves the app when that page has no back action (a navigation
-  page's own list).
+  to the page coming in. When that page has no back action of its own (a navigation page's own
+  list), Back opens the chat page of the same agent, and from the chat page it leaves the app
+  (`setRootBack`, `tests/mobile-root-back.test.tsx`).
 - It never reacts to the next page's route: pages read their route with `currentRoute()`, which
   inside a page is that page instance's own (`PageRouteContext`), frozen once it goes out. Pages
   whose item clears with the route (Skills' `?skill=`, the context inspector's steps, a deleted
@@ -88,7 +89,8 @@ Only `translateX` moves, natively; slides take 280 ms on the Console's easing cu
   entrance, a chat topic in and out, a cancelled leave), `tests/page-transitions-back.test.tsx` (the
   real Console with every slide stretched to a minute by `tests/slowSlidesConsole.tsx`: Android's
   Back from a settings section, also mid-slide-in, keeps the section on the leaving pane; Back while
-  a page slides out over a navigation page is the system's, not the outgoing page's own back),
+  a page slides out over a navigation page is that page's own, to the chat page, not the outgoing
+  page's back),
   `tests/mobile-back-subpages.test.tsx` (which pages have a back action at all).
 - Headless steps do not wait for a slide on the system clock: a test that checks a page has gone
   right after a navigation waits for it (`app.waitFor(sel, { state: "gone" })`).

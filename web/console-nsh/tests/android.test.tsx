@@ -32,7 +32,18 @@ async function expectSystemBack(app: App) {
   await expect(app.back()).rejects.toMatchObject({ code: "ERR_NSH_TEST_NO_BACK" });
 }
 
-test("on a navigation page Back is the system's, also after moving between them", async () => {
+/**
+ * Back on a navigation page's own list other than the chat page's (FT204): it opens the chat page
+ * of the same agent, whatever pages were opened before, and from there Back is the system's.
+ */
+async function expectBackToChat(app: App) {
+  await app.back();
+  await app.waitUntil(() => location(app) === "/e/default/chat");
+  await expectSystemBack(app);
+  expect(location(app)).toBe("/e/default/chat");
+}
+
+test("on a navigation page other than the chat page Back opens the chat page, also after moving between them, and is the system's there", async () => {
   const { app } = await openConsole({
     platform: "android",
     safeArea: BARS,
@@ -41,7 +52,7 @@ test("on a navigation page Back is the system's, also after moving between them"
   });
   await app.waitFor("id:mobile-bottom-nav");
   await app.waitUntil(() => location(app) === "/e/default/todo");
-  await expectSystemBack(app);
+  await expectBackToChat(app);
 
   await app.press("id:mobile-nav-contacts");
   await app.waitUntil(() => location(app) === "/e/default/contacts");
@@ -50,11 +61,10 @@ test("on a navigation page Back is the system's, also after moving between them"
   await app.waitUntil(() => location(app) === "/e/default/memories");
   await app.waitFor("id:memories-index");
 
-  // The pages opened before are not where Back goes: Memories' list has no back arrow, so
-  // leaving is the system's there too.
-  await expectSystemBack(app);
-  expect(location(app)).toBe("/e/default/memories");
+  // The pages opened before are not where Back goes: Memories' list has no back arrow, and Back
+  // there opens the chat page, not Contacts or TODO again.
   expect(app.count("id:memories-index")).toBe(1);
+  await expectBackToChat(app);
 });
 
 test("Back closes the More and agent sheets before it leaves the page", async () => {
@@ -74,7 +84,9 @@ test("Back closes the More and agent sheets before it leaves the page", async ()
   await app.waitFor("id:mobile-agents-list");
   await app.back();
   await app.waitFor("id:mobile-agents-list", { state: "gone" });
-  await expectSystemBack(app);
+  // With the sheets shut, Back is the page's: from TODO's list to the chat page (FT204).
+  expect(location(app)).toBe("/e/default/todo");
+  await expectBackToChat(app);
 });
 
 test("Back from an open topic goes to the topic list, also when the app reopened on the topic", async () => {
@@ -102,7 +114,7 @@ test("Back from an open topic goes to the topic list, also when the app reopened
   await expectSystemBack(app);
 });
 
-test("Back from a settings section goes to the sections, and no further", async () => {
+test("Back from a settings section goes to the sections, then to the chat page, and no further", async () => {
   const { app } = await openConsole({
     platform: "android",
     location: "/e/default/todo",
@@ -121,11 +133,10 @@ test("Back from a settings section goes to the sections, and no further", async 
   await app.waitFor("id:settings-back", { state: "gone" });
   await app.waitFor("id:settings-section-agent");
   await app.waitUntil(() => location(app) === "/e/default/settings");
-  // The sections are a navigation page: the next Back is the system's, whatever came before
-  // them (TODO), and no press only changes the address.
-  await expectSystemBack(app);
-  expect(location(app)).toBe("/e/default/settings");
+  // The sections are a navigation page: the next Back opens the chat page, whatever came before
+  // them (TODO), and the one after is the system's.
   expect(app.count("id:settings-section-agent")).toBe(1);
+  await expectBackToChat(app);
 });
 
 test("Back steps up through the context inspector, then to its topic, also when the app reopened there", async () => {
@@ -197,7 +208,7 @@ test("Settings Back keeps the editor and draft on cancel, and leaves only after 
   await app.waitFor("id:settings-panel", { state: "gone" });
   expect(app.shows("id:settings-tool-web_search-switch")).toBe(false);
   expect(app.shows("id:settings-save-bar")).toBe(false);
-  await expectSystemBack(app);
+  await expectBackToChat(app);
 });
 
 for (const restored of [true, false]) {
@@ -355,5 +366,5 @@ test("turning the phone to landscape keeps what Back does", async () => {
   await app.waitUntil(() => location(app) === "/e/default/settings");
   await app.waitFor("id:settings-back", { state: "gone" });
   await app.waitFor("id:mobile-bottom-nav");
-  await expectSystemBack(app);
+  await expectBackToChat(app);
 });
