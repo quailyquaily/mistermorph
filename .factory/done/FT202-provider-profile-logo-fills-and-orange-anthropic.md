@@ -51,3 +51,8 @@ notes:
 - All active Anthropic aliases map to the orange SVG; no runtime reference to the old PNG. Provider controls retain permitted squares; profile marks use circles. Circle shape is confirmed in source but not directly asserted by new tests; PNG contrast was checked visually rather than by the contrast assertion.
 - Visual validation in this review was an HTML reproduction of all 18 logos at representative sizes in four themes, not the running application. Real app browser rendering, native platforms, Firefox/Safari, Setup visuals, device keyboard focus and real overflow-list visuals were not checked by this review.
 - Runtime-reported non-item temporary paths were recorded as written outside dir for owner inspection; no /tmp entries were deleted. Coder reported harness-owned cache/state writes outside the run directory, not item edits. No code was changed or pushed by this review. Moved review/ → ready/; not merged or shipped.
+
+## factory · 2026-11-29 07:14
+Shipped ready/ → done/. Merge commit: 6f31273db8ae06e0bed2fab000ea5c2a9fabf383. Tag: v0.3.148. Atomically pushed master and tag.
+Checks: each merge passed nsh check and affected Console tests; final merged base passed Go formatting, go vet ./... and go test ./..., plus the full Console runner (186 files, zero failures, including Chrome). Initial Go launch used a relative TMPDIR incompatible with cgo; rerun with an absolute run-local TMPDIR passed. No code fixes or coder calls were needed in this scheduled ship.
+Linked issues/PRs: none. Branch retained (ship configuration does not include clean). Installs: none. Manual/native UI and real-model steering checks were not performed by ship; prior review limitations and advisory notes remain.

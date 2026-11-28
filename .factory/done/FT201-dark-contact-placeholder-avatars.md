@@ -56,3 +56,8 @@ notes:
 - Chrome visual review covered four themes, initials/CJK/?, plain/notched avatars, photos and 40–88pt sizes; contrast suite passes >=4.5:1 including selection tint. Native Android/iOS/desktop rendering, high-DPI, reduced transparency, real sidebar and mention picker by eye remain unchecked. Endpoint-fallback reachability verified headless; visual stuck-state reproduction verified separately in Chrome.
 - Installs: none unpinned. Automatic harness output outside worktree/TMPDIR was reported; external temporary paths recorded locally for owner-confirmed clean, not deleted. No recovery or numbering changes needed.
 - Moved review/ -> ready/; the P3 is advisory and does not block factory review.
+
+## factory · 2026-11-29 07:14
+Shipped ready/ → done/. Merge commit: d81646096af7f7a9810e6ef040ede102ee95c5ed. Tag: v0.3.148. Atomically pushed master and tag.
+Checks: each merge passed nsh check and affected Console tests; final merged base passed Go formatting, go vet ./... and go test ./..., plus the full Console runner (186 files, zero failures, including Chrome). Initial Go launch used a relative TMPDIR incompatible with cgo; rerun with an absolute run-local TMPDIR passed. No code fixes or coder calls were needed in this scheduled ship.
+Linked issues/PRs: none. Branch retained (ship configuration does not include clean). Installs: none. Manual/native UI and real-model steering checks were not performed by ship; prior review limitations and advisory notes remain.

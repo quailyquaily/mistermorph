@@ -52,3 +52,8 @@ notes:
 - Not checked: physical devices, native apps, screen readers, dark-theme visual inspection, backdrop dismissal and runtime search highlighting. No base full-suite run; the two isolated retries are not changed tests.
 - Process notes: coder acknowledged initial read-only inspection without TMPDIR and tool help/version commands with real HOME. All checks/tests/probes used throwaway HOME and run-local TMPDIR. Runtime temporary state outside the run directory was recorded for owner-confirmed cleanup, not deleted. Manager snapshots found no new top-level temporary paths. Review worktree remained clean.
 - review/ → ready/; nothing merged or shipped.
+
+## factory · 2026-11-29 07:14
+Shipped ready/ → done/. Merge commit: cf8949468fff6ffa16f05374046d695c353ff653. Tag: v0.3.148. Atomically pushed master and tag.
+Checks: each merge passed nsh check and affected Console tests; final merged base passed Go formatting, go vet ./... and go test ./..., plus the full Console runner (186 files, zero failures, including Chrome). Initial Go launch used a relative TMPDIR incompatible with cgo; rerun with an absolute run-local TMPDIR passed. No code fixes or coder calls were needed in this scheduled ship.
+Linked issues/PRs: none. Branch retained (ship configuration does not include clean). Installs: none. Manual/native UI and real-model steering checks were not performed by ship; prior review limitations and advisory notes remain.

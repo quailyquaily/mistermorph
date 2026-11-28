@@ -63,3 +63,8 @@ notes:
 - Installs: none. No settings or memory writes reported; harness output used its existing external temporary directory. No new top-level temporary paths observed.
 - Residual risks: no manual desktop/mobile light/dark appearance check or real backend/model steering run. Late-refresh regression uses real sleep rather than controlled app timers, so its guard coverage is uncertain; that path was additionally inspected. Existing loadHistory/send race and attachment-only draft policy were not introduced here.
 - Moved review/ → ready/; not merged or shipped.
+
+## factory · 2026-11-29 07:14
+Shipped ready/ → done/. Merge commit: 9577765764e3eb7ae16f29a74fb94c7306cd5c7a. Tag: v0.3.148. Atomically pushed master and tag.
+Checks: each merge passed nsh check and affected Console tests; final merged base passed Go formatting, go vet ./... and go test ./..., plus the full Console runner (186 files, zero failures, including Chrome). Initial Go launch used a relative TMPDIR incompatible with cgo; rerun with an absolute run-local TMPDIR passed. No code fixes or coder calls were needed in this scheduled ship.
+Linked issues/PRs: none. Branch retained (ship configuration does not include clean). Installs: none. Manual/native UI and real-model steering checks were not performed by ship; prior review limitations and advisory notes remain.
