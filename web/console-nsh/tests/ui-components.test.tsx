@@ -9,6 +9,7 @@ import { NAV_ITEMS_META } from "../lib/navOrder";
 import { DEMOS } from "../pages/ui-components/demos";
 import { GALLERY_ENTRIES, GALLERY_GROUPS } from "../pages/ui-components/inventory.js";
 import { NSH_NAMES, TINT_HUES } from "../pages/ui-components/colorRules.js";
+import { themeOf } from "../lib/core/themes.js";
 import theme from "../theme.json";
 import { MOBILE_LOCATION_KEY, openConsole } from "./harness";
 
@@ -203,19 +204,30 @@ test("the logout control is busy while the logout runs: disabled, a second press
   expect(failing.busy()).toBe(false);
 });
 
-test("Logout fits the head beside the appearance and language controls: on a 360pt and a 390pt phone and on a desktop, light and dark", async () => {
+/** Chooses a theme by its name in the head's theme select. */
+async function chooseTheme(app: Awaited<ReturnType<typeof openConsole>>["app"], name: string) {
+  await app.press("id:uig-theme-select");
+  // A menu on a desktop; on a phone the shared floating list, whose rows are named by their titles.
+  const inMenu = `role:menuitemcheckbox[${name}]`;
+  const inList = `id:uig-theme-select-popup >> label:${name}`;
+  await app.waitUntil(() => app.count(inMenu) + app.count(inList) > 0);
+  await app.press(app.count(inMenu) > 0 ? inMenu : inList);
+  await app.waitFor(`id:uig-theme-select >> text:${name}`);
+}
+
+test("Logout fits the head beside the theme and language controls: on a 360pt and a 390pt phone and on a desktop, in a light and a dark theme", async () => {
   const check = async (app: Awaited<ReturnType<typeof openConsole>>["app"]) => {
     await app.waitFor("id:ui-components-page");
     // No demo on the page: what is left of these texts is the head's.
     await app.type("id:uig-filter", "no such component");
     await app.waitFor("id:uig-empty");
-    for (const scheme of ["Dark", "Light"]) {
-      await app.press(`id:uig-appearance >> label:${scheme}`);
+    for (const name of ["Midnight", "S.P.Q.R.", "Aojashin"]) {
+      await chooseTheme(app, name);
       // Laid out inside the window (a text past its right edge is not listed) and not covered.
-      for (const text of ["UI components", "Light", "Dark", "English", "中文", "日本語", "Logout"]) expect(app.texts()).toContain(text);
+      for (const text of ["UI components", name, "English", "中文", "日本語", "Logout"]) expect(app.texts()).toContain(text);
       expect(app.shows("id:uig-logout")).toBe(true);
       expect(app.enabled("id:uig-logout")).toBe(true);
-      expect(app.shows("id:uig-appearance")).toBe(true);
+      expect(app.shows("id:uig-theme")).toBe(true);
       expect(app.shows("id:uig-language")).toBe(true);
     }
   };
@@ -258,7 +270,7 @@ test("every inventory entry is on the page with its demo, and nothing else is", 
   expect(app.count("text:Not mounted here")).toBe(0);
 });
 
-test("the colour scheme is on the page: every token with its value, in the appearance shown, which the page's own switch changes", async () => {
+test("the colour scheme is on the page: every token with its value, in the theme shown, which the page's own select changes", async () => {
   const vars = (theme as { cssVars: Record<string, Record<string, string>> }).cssVars;
   const { app } = await openConsole({ location: PATH });
   await app.waitFor("id:ui-components-page");
@@ -268,7 +280,7 @@ test("the colour scheme is on the page: every token with its value, in the appea
   await app.waitFor("id:uig-group-colors");
   await app.waitFor("id:uig-group-controls", { state: "gone" });
   // Every token the two palettes share, each with the light palette's value.
-  const names = Object.keys(vars.light).filter((name) => name in vars.dark);
+  const names = Object.keys(vars.light);
   expect(app.shows(`id:uig-index-colors >> text:${names.length}`)).toBe(true);
   for (const name of names) expect(app.count(`id:uig-color-${name}`)).toBe(1);
   expect(app.shows(`id:uig-color-primary >> text:${vars.light.primary.toLowerCase()}`)).toBe(true);
@@ -278,8 +290,11 @@ test("the colour scheme is on the page: every token with its value, in the appea
   // The tints: a row per colour, its fills and borders at each step.
   for (const hue of TINT_HUES) expect(app.count(`id:uig-tint-${hue}`)).toBe(1);
   expect(app.shows("id:uig-colors-tints >> text:hover on a tint")).toBe(true);
-  // Dark is the console's own dark theme (Midnight): the values are the dark palette's, and the choice is kept.
-  await app.press("id:uig-appearance >> text:Dark");
+  // The theme is the console's own: every theme Settings offers is here, the values are the chosen
+  // theme's, and the choice is kept.
+  await chooseTheme(app, "Bunkō");
+  await app.waitFor(`id:uig-color-primary >> text:${String(themeOf("bunko").vars.primary).toLowerCase()}`);
+  await chooseTheme(app, "Midnight");
   await app.waitFor(`id:uig-color-primary >> text:${vars.dark.primary.toLowerCase()}`);
   expect(app.host.calls().filter((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.theme").map((call) => (call.data as any)?.value).at(-1)).toBe("midnight");
   // The filter by a token's name.
@@ -288,7 +303,7 @@ test("the colour scheme is on the page: every token with its value, in the appea
   expect(app.count("id:uig-color-blue-light")).toBe(1);
   expect(app.count("id:uig-color-blue-lighter")).toBe(1);
   expect(app.count("id:uig-colors-tints")).toBe(0);
-  await app.press("id:uig-appearance >> text:Light");
+  await chooseTheme(app, "Aojashin");
   await app.waitFor(`id:uig-color-blue-light >> text:${vars.light["blue-light"].toLowerCase()}`);
   // The tints by their colour's name.
   await app.clear("id:uig-filter");

@@ -2,7 +2,7 @@
 
 A testing page of the Console that shows its colour scheme and lists its reused UI components (the
 ones more than one area of the Console uses), for looking at them, pressing them and reading them
-in each language and in the built-in light and dark themes, on a desktop window and on a phone.
+in each language and in each theme, on a desktop window and on a phone.
 
 - **Address:** `/__ui-components` (under the Console's base path, for example
   `http://127.0.0.1:9080/__ui-components`), beside the other underscore testing pages
@@ -22,8 +22,7 @@ in each language and in the built-in light and dark themes, on a desktop window 
 
 ## What is on the page
 
-- A head with the theme control (Light or Dark: Aojashin or Midnight, the two palettes the app is
-  built with), the language control, the Logout button, a
+- A head with the theme control (a select of every theme Settings offers), the language control, the Logout button, a
   filter (by
   component name or file path, and by a colour token's name or value), the count of matching
   components, and the last local action.
@@ -31,7 +30,7 @@ in each language and in the built-in light and dark themes, on a desktop window 
   the components): every token of `theme.json`
   that both palettes have, in sections by what it is for (surfaces, text, primary and accent,
   status, lines and states, charts; `pages/ui-components/colors.ts`). Each is a swatch drawn in the
-  token as the app draws it now, with its name and its value in the appearance shown. A key that
+  token as the app draws it now, with its name and its value in the theme shown. A key that
   only nsh's own components read (shadcn's names: `background`, `border`, `destructive`, the
   `*-foreground` that equal `foreground`) also names the Console's token of the same colour, which
   the Console's code uses instead. Then the tints: a row per colour (blue, primary, info, ok, warn,

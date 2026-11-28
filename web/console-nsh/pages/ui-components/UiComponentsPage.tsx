@@ -16,13 +16,13 @@ import { computed, Scroll, signal, Text, token, untracked, View, windowSize } fr
 import { LANGUAGES } from "../../components/LanguageSelector";
 import { createSlidingSelection } from "../../components/motion/SlidingSelection";
 import { EdgeScroll } from "../../components/motion/ScrollEdges";
-import { Button, EmptyState, Icon, Tabs, TextField, TipButton } from "../../components/ui";
+import { Button, EmptyState, Icon, SelectField, Tabs, TextField, TipButton } from "../../components/ui";
 import { CARD_CORNERS } from "../../components/corners";
 import { createLogout } from "../../lib/logout";
 import { currentRoute } from "../../lib/router";
 import { localeState, themeState } from "../../lib/stores/index.js";
-import { themeOf } from "../../lib/core/themes.js";
-import { COLOR_SECTIONS, COLOR_TOKENS, NSH_NAMES, TINT_HUES, TINT_STEPS, type ColorSchemeName, type ColorToken } from "./colors";
+import { THEMES, themeOf } from "../../lib/core/themes.js";
+import { COLOR_SECTIONS, COLOR_TOKENS, NSH_NAMES, TINT_HUES, TINT_STEPS, type ColorToken } from "./colors";
 import { galleryAction, galleryActionCount, t, Wide } from "./demo";
 import { DEMOS } from "./demos";
 import { GALLERY_ENTRIES, GALLERY_GROUPS, type GalleryEntry } from "./inventory.js";
@@ -31,23 +31,26 @@ const ALL = "all";
 /** The colour scheme's section: not components, so not in the inventory. */
 const COLORS = "colors";
 
-/** A token of the colour scheme: its colour as the app draws it now, its name, and its value in the palette shown. */
-function ColorSwatch(props: { color: ColorToken; scheme: ColorSchemeName }) {
+/** A token of the colour scheme: its colour as the app draws it now, its name, and its value in the theme shown. */
+function ColorSwatch(props: { color: ColorToken; theme: string }) {
   return (
     <View class="w-52 flex-row items-center gap-2.5" testID={`uig-color-${props.color.name}`}>
       {/* On the page's ground, with a hairline: a translucent or near-white token still shows its edge. */}
       <View class="size-9 rounded-(--radius-control) border border-line-soft" style={{ backgroundColor: String(token(props.color.name as Parameters<typeof token>[0])) }} />
       <View class="min-w-0 flex-1">
         <Text class="font-mono text-xs text-foreground" style={{ numberOfLines: 1 }}>{props.color.name}</Text>
-        <Text class="font-mono text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>{swatchValue(props.color, props.scheme)}</Text>
+        <Text class="font-mono text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>{swatchValue(props.color, props.theme)}</Text>
       </View>
     </View>
   );
 }
 
 /** A swatch's second line: its value, and for one of nsh's names the console's token to use. */
-function swatchValue(color: ColorToken, scheme: ColorSchemeName) {
-  const value = color[scheme].toLowerCase();
+/** A token's value in the theme `theme` names. */
+const themeValue = (theme: string, name: string) => String((themeOf(theme).vars as Record<string, string>)[name] ?? "").toLowerCase();
+
+function swatchValue(color: ColorToken, theme: string) {
+  const value = themeValue(theme, color.name);
   const ours = (NSH_NAMES as Record<string, string>)[color.name];
   return ours ? `${value} · ${t("uig_color_use", { name: ours })}` : value;
 }
@@ -206,10 +209,10 @@ export function UiComponentsPage() {
   const group = signal(query.group === COLORS || GALLERY_GROUPS.some((item) => item.id === query.group) ? query.group : ALL);
   // The colour scheme: a section of its own in the index, shown alone (`All` is every component),
   // its tokens by the filter.
-  const scheme = (): ColorSchemeName => (themeOf(themeState.theme).scheme === "dark" ? "dark" : "light");
+  const theme = () => themeState.theme;
   const colorMatches = (color: ColorToken) => {
     const want = filter().trim().toLowerCase();
-    return !want || color.name.includes(want) || color.light.toLowerCase().includes(want) || color.dark.toLowerCase().includes(want);
+    return !want || color.name.includes(want) || themeValue(theme(), color.name).includes(want);
   };
   const shownColors = computed(() => COLOR_TOKENS.filter(colorMatches));
   const shownTints = computed(() => TINT_HUES.filter((hue) => hue.includes(filter().trim().toLowerCase())));
@@ -270,18 +273,16 @@ export function UiComponentsPage() {
             <Text class="text-xl leading-[24px] tracking-[-0.4px] text-foreground" role="header" testID="uig-title">{t("uig_title")}</Text>
             <Text class="text-xs leading-[17px] text-muted-foreground">{t("uig_subtitle")}</Text>
           </View>
-          {/* The console's own theme, as the language beside it is the console's own: the two the app
-              is built with, the light one and the dark one (theme.json). */}
-          <View testID="uig-appearance">
-            <Tabs
-              narrow
-              accessibilityLabel={t("settings_theme_title")}
-              items={[
-                { id: "light", label: t("settings_theme_light") },
-                { id: "dark", label: t("settings_theme_dark") },
-              ]}
-              value={scheme()}
-              onChange={(id) => themeState.setTheme(id === "dark" ? "midnight" : "aojashin")}
+          {/* The console's own theme, as the language beside it is the console's own: every theme
+              Settings offers (lib/core/themes.js), light and dark. */}
+          <View class="w-36" testID="uig-theme">
+            <SelectField
+              size="sm"
+              label={t("settings_theme_title")}
+              items={THEMES.map((item) => ({ value: item.id, label: item.name }))}
+              value={theme()}
+              onChange={(id) => themeState.setTheme(id)}
+              testID="uig-theme-select"
             />
           </View>
           <View class="flex-row items-center gap-2" testID="uig-language">
@@ -383,7 +384,7 @@ export function UiComponentsPage() {
                           <Each of={section().tokens} key={(color) => color.name}>
                             {(color) => (
                               <If when={colorMatches(color())}>
-                                <ColorSwatch color={color()} scheme={scheme()} />
+                                <ColorSwatch color={color()} theme={theme()} />
                               </If>
                             )}
                           </Each>

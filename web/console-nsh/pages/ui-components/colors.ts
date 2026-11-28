@@ -1,18 +1,15 @@
 // The gallery's colours (/__ui-components): every token of the console's colour scheme (theme.json),
-// in sections by what it is for, each with its value in the light and the dark palette. The page
-// draws a swatch per token in the appearance shown, and the tints (./colorRules.js).
+// in sections by what it is for. The page draws a swatch per token with its value in the theme
+// shown (lib/core/themes.js: every theme has every token), and the tints (./colorRules.js).
 import theme from "../../theme.json";
 import { NSH_NAMES, TINT_HUES, TINT_STEPS } from "./colorRules.js";
 
 export { NSH_NAMES, TINT_HUES, TINT_STEPS };
 
-const VARS = (theme as { cssVars: { light: Record<string, string>; dark: Record<string, string> } }).cssVars;
+const VARS = (theme as { cssVars: { light: Record<string, string> } }).cssVars;
 
-export type ColorSchemeName = "light" | "dark";
 export interface ColorToken {
   name: string;
-  light: string;
-  dark: string;
 }
 export interface ColorSection {
   id: string;
@@ -33,13 +30,13 @@ const SECTIONS: { id: string; test: (name: string) => boolean }[] = [
 /** The sections in the order the page shows them. */
 const ORDER = ["surface", "text", "accent", "status", "line", "chart"];
 
-/** The scheme's tokens by section; a token that only one palette has is left out (the palettes share their names). */
+/** The scheme's tokens by section (the themes share their names). */
 export const COLOR_SECTIONS: ColorSection[] = ORDER.map((id) => ({
   id,
   titleKey: `uig_colors_${id}`,
   tokens: Object.keys(VARS.light)
-    .filter((name) => name in VARS.dark && SECTIONS.find((section) => section.test(name))?.id === id)
-    .map((name) => ({ name, light: VARS.light[name], dark: VARS.dark[name] })),
+    .filter((name) => SECTIONS.find((section) => section.test(name))?.id === id)
+    .map((name) => ({ name })),
 })).filter((section) => section.tokens.length > 0);
 
 export const COLOR_TOKENS: ColorToken[] = COLOR_SECTIONS.flatMap((section) => section.tokens);
