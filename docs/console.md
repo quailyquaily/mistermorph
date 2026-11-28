@@ -194,8 +194,12 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   settings.
 - **Cards.** Solo shows a card for each thread it started: title, workspace and state
   (running, waiting for you, done, failed, stopped), followed live while the thread
-  runs; pressing Open thread opens it. When the thread's task ends, Solo gets its summary
-  (the start of the thread's reply, or why it failed or stopped) with the same link.
+  runs. Pressing the card anywhere opens the thread; the card is also one Tab stop, a link
+  named after the thread and its state. While the thread runs, the border beam travels the
+  card (with reduced motion it rests) and the heading shows no state; the other states keep
+  their mark and words there. When the thread's task ends, Solo gets its summary
+  (the start of the thread's reply, or why it failed or stopped), a card that opens the
+  thread the same way; the links and buttons in the summary's text keep their own presses.
   Cards and summaries are finished tasks of the Solo topic (`solothread_<task id>`,
   `solosummary_<task id>`, with `result.solo_thread`); the summary is written once, also
   when the thread ended while the runtime was down, however far back the thread started.
@@ -219,11 +223,11 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
 - **Participants.** A thread's card and its summary show the subagents and coders the
   thread's task started: avatar, name and state for the newest three, then `+N` for the
   rest. They are the task's workers, not the agent that runs the thread, and they only
-  show: the thread opens from Open thread as before. The card follows the task while it
-  runs (it is written when a worker starts or its status changes, not for what a worker
-  prints) and keeps what it had across a pause, the task's end and a restart; a worker
-  still marked running when its task ended shows the task's ending, one that failed
-  stays failed. `result.solo_thread` keeps them as `participants` (`id`, `name`,
+  show: pressing one opens the thread, as pressing the card anywhere does. The card
+  follows the task while it runs (it is written when a worker starts or its status
+  changes, not for what a worker prints) and keeps what it had across a pause, the
+  task's end and a restart; a worker still marked running when its task ended shows the
+  task's ending, one that failed stays failed. `result.solo_thread` keeps them as `participants` (`id`, `name`,
   `name_set`, `name_index`, `avatar_index`, `kind`, `status`; the newest 32) and
   `participants_omitted`, and nothing else of a worker: not what it was asked, its
   output, its result or its processes. Nested workers are listed like the others. A
@@ -235,7 +239,7 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   read the thread, or started work in it more than once), one whose card is not loaded,
   and every other kind of chip are unchanged.
 - **Back to Solo.** On the phone layout, Back from a topic opened from Solo (a thread or
-  topic chip, or a card's Open thread) returns to Solo: the bar's arrow, Android's Back
+  topic chip, or a thread's card) returns to Solo: the bar's arrow, Android's Back
   and the iPhone's edge swipe. A topic opened any other way goes back to the topic
   list. The desktop layout has no such Back.
 - **Context.** Solo keeps summaries and links; a thread's full working context stays in

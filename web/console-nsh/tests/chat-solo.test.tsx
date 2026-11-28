@@ -134,7 +134,11 @@ test("a thread's card follows the thread live, its summary comes in when it ends
   expect(app.shows("id:chat-solo-thread.card.running >> text:Build report")).toBe(true);
   expect(app.shows("id:chat-solo-thread.card.running >> text:~/proj")).toBe(true);
   expect(app.shows("id:chat-solo-thread.card.running >> text:Work thread started")).toBe(true);
-  expect(app.shows("id:chat-solo-thread.card.running >> text:Running")).toBe(true);
+  // Running is the beam around the card, with no mark or words; the card's link still says so.
+  expect(app.shows("id:chat-solo-thread.card.running >> id:chat-solo-thread-beam")).toBe(true);
+  expect(app.count("id:chat-solo-thread-state.running")).toBe(0);
+  expect(app.shows("id:chat-solo-thread.card.running >> text:Running")).toBe(false);
+  expect(app.shows("id:chat-solo-thread.card.running >> role:link[Open thread: Build report, Running]")).toBe(true);
   // The card's own line of text for the agent is not shown: the card stands in for it.
   expect(app.shows("text:/Started work thread/")).toBe(false);
 
@@ -143,6 +147,7 @@ test("a thread's card follows the thread live, its summary comes in when it ends
   await app.clock!.runFor(3000);
   await app.waitFor("id:chat-solo-thread.card.waiting");
   expect(app.shows("id:chat-solo-thread.card.waiting >> text:Waiting for you")).toBe(true);
+  expect(app.count("id:chat-solo-thread-beam")).toBe(0);
 
   // It ends: the card says done and the summary arrives, the thread's reply in it.
   state = "done";
@@ -156,8 +161,10 @@ test("a thread's card follows the thread live, its summary comes in when it ends
   await app.clock!.runFor(9000);
   expect(calls.filter((call) => call.uri?.includes("topic_id=_solo")).length).toBe(asked);
 
-  // Open thread on the summary opens the thread's own conversation.
-  await app.press("id:chat-solo-thread.summary.done >> id:chat-solo-thread-open");
+  // The summary's text opens the thread's own conversation, as the rest of the card does.
+  expect(app.count("id:chat-solo-thread-beam")).toBe(0);
+  expect(app.count("text:Open thread")).toBe(0);
+  await app.press("text:/Report ready/");
   await app.waitFor("text:Working on the report in the thread.");
   expect(calls.some((call) => call.uri?.includes("topic_id=thread-1"))).toBe(true);
 });
@@ -191,7 +198,7 @@ test("on a phone Solo heads the topic list, and its card opens the thread", asyn
   await app.press("id:chat-topic-_solo");
   await app.waitFor("id:chat-solo-thread.card.running");
   await app.waitFor("id:chat-solo-sources");
-  await app.press("id:chat-solo-thread.card.running >> id:chat-solo-thread-open");
+  await app.press("id:chat-solo-thread.card.running >> id:chat-solo-thread-workspace");
   await app.waitFor("text:Working on the report in the thread.");
 });
 
@@ -207,8 +214,8 @@ for (const lang of ["zh", "ja"]) {
     const { app } = await openConsole({ location: "/e/default/chat/_solo", clock: true, kv: { "quail-language": lang }, api: runtime(() => state) });
     await app.waitFor("id:chat-solo-thread.card.running");
     expect(app.shows(`id:chat-solo-thread.card.running >> text:${words.started}`)).toBe(true);
-    expect(app.shows(`id:chat-solo-thread.card.running >> text:${words.running}`)).toBe(true);
-    expect(app.shows(`id:chat-solo-thread.card.running >> text:${words.open}`)).toBe(true);
+    expect(app.shows(`id:chat-solo-thread.card.running >> text:${words.running}`)).toBe(false);
+    expect(app.shows(`id:chat-solo-thread.card.running >> role:link[${words.open}: Build report, ${words.running}]`)).toBe(true);
     await app.waitFor(`label:${words.workspace}`);
     expect(app.shows(`id:chat-solo-source-memory >> text:${words.memory}`)).toBe(true);
     await app.waitFor(`label:${words.from}`);

@@ -1,14 +1,22 @@
 // A work thread in Solo (FT186): the card Solo shows when it starts a thread, following the
 // thread's state (running, waiting for the person, done, failed, stopped), and the summary it gets
-// when the thread ends. Both name the thread and its workspace and open the thread when pressed;
-// the summary's text (the thread's own reply, or why it failed) comes as children.
+// when the thread ends. Both name the thread and its workspace and open the thread when pressed
+// anywhere; the summary's text (the thread's own reply, or why it failed) comes as children.
+// The whole card opens (FT203), in two parts, so that no control is nested in another: a link drawn
+// as large as the card, under its content and beside it in the tree, which is the one Tab stop, is
+// named after the thread and its state, and shows the focus; and the card's own press, for the
+// content drawn over that link. The card itself is a group, not a control, and the innermost press
+// wins, so the summary's links and buttons keep theirs and a press opens the thread once.
+// While the thread runs, the border beam travels the card and no state is drawn in its heading; its
+// state is in the link's and the group's name. Every other state keeps its mark and words.
 // Both also show who worked on the thread's task (FT189): its newest subagents and coders, each
 // with its avatar, name and state, and how many more there were. They are the task's workers, not
 // the agent that runs the thread, and they only show: the thread itself opens from the card.
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
-import { Button, Icon, StatusMark, type StatusState } from "../ui";
-import { CARD_CORNERS } from "../corners";
+import { Icon, StatusMark, type StatusState } from "../ui";
+import { CARD_CORNERS, RADIUS } from "../corners";
+import { BorderBeam } from "../motion/BorderBeam";
 import { localeState } from "../../lib/core/context.js";
 import { soloParticipantRoster } from "../../lib/core/solo.js";
 import { WorkerAvatar, WorkerStateDot, workerKindLabel, workerStateLabel } from "./ChatWorkerRoster";
@@ -121,20 +129,38 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
   const stateLabel = () => t(`chat_solo_thread_state_${thread().state}`);
   const title = () => thread().title || t("chat_topic_untitled");
   const roster = () => soloThreadRoster(thread());
+  // A summary comes when the thread has ended: it never runs.
+  const running = () => thread().kind === "card" && thread().state === "running";
   return (
     <View
-      class={`gap-2 ${CARD_CORNERS} border bg-card p-3 ${thread().state === "waiting" ? "border-warn" : "border-line-faint"}`}
+      class={`group relative gap-2 ${CARD_CORNERS} cursor-pointer border bg-card p-3 ${thread().state === "waiting" ? "border-warn" : "border-line-faint"}`}
+      // Takes the presses on the content, but is not a control of its own: the link below is
+      // (pressables are buttons by default).
+      role="group"
+      focusable={false}
+      accessible={false}
       accessibilityLabel={`${soloThreadKicker(thread())}: ${title()}, ${stateLabel()}`}
+      onPress={() => props.onOpen()}
       testID={`chat-solo-thread.${thread().kind}.${thread().state}`}
     >
+      {/* Under the content, as large as the card with its border: the focus ring is round the card, clear of the beam on its border. */}
+      <View
+        role="link"
+        accessibilityLabel={`${t("chat_solo_thread_open")}: ${title()}, ${stateLabel()}`}
+        onPress={() => props.onOpen()}
+        class={`absolute -inset-px ${CARD_CORNERS} cursor-pointer transition-colors duration-150 group-hover:bg-hover-soft focus:bg-hover-soft focus:ring-2 focus:ring-blue active:bg-hover`}
+        testID="chat-solo-thread-link"
+      />
       <View class="flex-row items-center gap-2">
         <Icon name="PhArrowsSplit" size={15} color="muted-foreground" />
         <Text class="min-w-0 shrink text-xs text-muted-foreground line-clamp-1">{soloThreadKicker(thread())}</Text>
         <View class="flex-1" />
-        <View class="flex-row items-center gap-1.5" testID={`chat-solo-thread-state.${thread().state}`}>
-          <StatusMark state={markState(thread().state)} size={7} />
-          <Text class="text-xs text-subtle">{stateLabel()}</Text>
-        </View>
+        <If when={!running()}>
+          <View class="flex-row items-center gap-1.5" testID={`chat-solo-thread-state.${thread().state}`}>
+            <StatusMark state={markState(thread().state)} size={7} />
+            <Text class="text-xs text-subtle">{stateLabel()}</Text>
+          </View>
+        </If>
       </View>
       <Text class="text-sm font-medium text-foreground" testID="chat-solo-thread-title">
         {title()}
@@ -151,16 +177,9 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
         <SoloParticipants roster={roster()} />
       </If>
       {props.children}
-      <View class="flex-row justify-end">
-        <Button
-          variant="plain"
-          size="xs"
-          label={t("chat_solo_thread_open")}
-          accessibilityLabel={`${t("chat_solo_thread_open")}: ${title()}`}
-          onPress={props.onOpen}
-          testID="chat-solo-thread-open"
-        />
-      </View>
+      <If when={running()}>
+        <BorderBeam length={96} radius={RADIUS.card} testID="chat-solo-thread-beam" />
+      </If>
     </View>
   );
 }

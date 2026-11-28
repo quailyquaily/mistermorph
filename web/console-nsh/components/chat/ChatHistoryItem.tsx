@@ -523,6 +523,7 @@ export function ChatHistoryItem(props: {
                 endpointRef={ctx.endpointRef()}
                 fallbackTopicID={thread().topicID}
                 previews={ctx.previews}
+                inPressable
               />
             </If>
           </ChatSoloThread>
