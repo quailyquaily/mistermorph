@@ -1799,6 +1799,7 @@ function llmProfileMenuItems(defaultRouteModel, profiles, vendorMeta) {
       title: t("todo_llm_profile_none"),
       subtitle: defaultRouteModel,
       value: "",
+      llmProfile: true,
       image: defaultVendor.icon || undefined,
       icon: defaultVendor.icon ? undefined : "PhCpu",
     },
@@ -1809,6 +1810,7 @@ function llmProfileMenuItems(defaultRouteModel, profiles, vendorMeta) {
         title: profile.name,
         subtitle: profile.modelName,
         value: profile.name,
+        llmProfile: true,
         image: vendor.icon || undefined,
         icon: vendor.icon ? undefined : "PhCpu",
       };
@@ -1826,6 +1828,7 @@ function llmProfileItem(items, task) {
       id: `llm-profile-unavailable-${profile}`,
       title: t("todo_llm_profile_unavailable", { profile }),
       value: profile,
+      llmProfile: true,
       icon: "PhCpu",
     }
   );

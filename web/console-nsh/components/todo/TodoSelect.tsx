@@ -6,27 +6,35 @@
 import { Image, signal, Text, untracked, View } from "nsh";
 import { Select } from "nsh/base";
 import { FadeText } from "../motion";
+import { LogoMark } from "../shared/LogoMark";
 import { Icon, type IconName, MENU_ITEM_BOX, MENU_ITEM_CORNERS, MENU_POPUP, MENU_POPUP_STYLE, PopupList, popupSheets } from "../ui";
 import { FIELD_FRAME, FIELD_PAD, FIELD_TRANSITION, Prepend } from "./TodoFields";
 import type { TodoMenuItem } from "./todo-state";
 
-/** An item's logo or icon on its round plate (Vue `.menu-image` / `.menu-icon`: 24pt, line-soft 62 %). */
+/** An LLM profile's mark in its filled circle. */
+function ProfileMedia(props: { item: TodoMenuItem; size: number }) {
+  return <LogoMark src={props.item.image} shape="circle" size={props.size} testID={`todo-profile-logo-${props.item.value || "default"}`} />;
+}
+
+/** An item's logo or icon on its round plate (Vue `.menu-image` / `.menu-icon`: 24pt, line-soft 62 %); an LLM profile's on its own. */
 function ItemMedia(props: { item: TodoMenuItem | undefined; size?: number }) {
   const size = () => props.size ?? 24;
   return (
     <If when={props.item?.image || props.item?.icon}>
-      <View
-        class="items-center justify-center rounded-full bg-line-soft/60"
-        style={{ width: size(), height: size() }}
-        accessibilityElementsHidden
-      >
-        <If
-          when={props.item?.image}
-          else={<Icon name={props.item!.icon as IconName} size={size() - 10} color="muted-foreground" />}
+      <If when={!props.item!.llmProfile} else={<ProfileMedia item={props.item!} size={size()} />}>
+        <View
+          class="items-center justify-center rounded-full bg-line-soft/60"
+          style={{ width: size(), height: size() }}
+          accessibilityElementsHidden
         >
-          <Image class="overflow-hidden" src={props.item!.image!} style={{ width: size(), height: size(), borderRadius: size() / 2 }} />
-        </If>
-      </View>
+          <If
+            when={props.item?.image}
+            else={<Icon name={props.item!.icon as IconName} size={size() - 10} color="muted-foreground" />}
+          >
+            <Image class="overflow-hidden" src={props.item!.image!} style={{ width: size(), height: size(), borderRadius: size() / 2 }} />
+          </If>
+        </View>
+      </If>
     </If>
   );
 }

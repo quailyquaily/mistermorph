@@ -11,6 +11,7 @@ import { cleanup, createAnimatedValue, effect, Image, Keyboard, keymap, platform
 import { Button as BaseButton, Input } from "nsh/base";
 import { BorderBeam } from "../motion/BorderBeam";
 import { motionMs } from "../motion/tokens";
+import { LogoMark } from "../shared/LogoMark";
 import { PopoverPicker } from "../shared/PopoverPicker";
 import { ICONS } from "../icons";
 import {
@@ -320,11 +321,10 @@ export function ChatComposer(props: ChatComposerProps) {
     const current = String(props.llmProfileValue ?? "").trim();
     return profiles().find((item) => String(item.value ?? "").trim() === current) ?? profiles()[0] ?? null;
   };
-  // A profile's mark, in the menu and on the picker: its model vendor's logo, else a chip.
-  const profileGlyph = (profile: ComposerProfileItem | null | undefined) => (
-    <If when={profile?.image} else={<Icon name="PhCpu" size={14} color="subtle" />}>
-      <Image class="overflow-hidden" src={profile?.image ?? ""} accessibilityElementsHidden style={{ width: 14, height: 14 }} />
-    </If>
+  // A profile's mark, in the menu and on the picker: its model vendor's logo, else a chip, in a
+  // filled circle.
+  const profileGlyph = (profile: ComposerProfileItem | null | undefined, testID: string) => (
+    <LogoMark src={profile?.image} shape="circle" size={22} testID={testID} />
   );
   const profileTitle = () => {
     const label = String(props.llmProfileLabel ?? "").trim();
@@ -780,11 +780,11 @@ export function ChatComposer(props: ChatComposerProps) {
   // the label and tip still name the profile), and a caret.
   const profilePill = () => (
     <View
-      class={`h-[38px] flex-row items-center gap-1.5 rounded-full px-3 transition-colors duration-[180ms] hover:bg-hover active:bg-press ${
+      class={`h-[38px] flex-row items-center gap-1.5 rounded-full pl-2 pr-3 transition-colors duration-[180ms] hover:bg-hover active:bg-press ${
         profileSheetOpen() ? "bg-hover" : ""
       }`}
     >
-      <View testID={`chat-composer-profile-icon.${selectedProfile()?.image ? "image" : "PhCpu"}`}>{profileGlyph(selectedProfile())}</View>
+      <View testID={`chat-composer-profile-icon.${selectedProfile()?.image ? "image" : "PhCpu"}`}>{profileGlyph(selectedProfile(), "chat-composer-profile-logo")}</View>
       <If when={!isMobile() && value().trim() === ""}>
         <Text testID="chat-composer-profile-name" class="max-w-40 text-xs text-subtle line-clamp-1">
           {selectedProfile()?.title || props.llmProfileLabel || ""}
@@ -805,7 +805,7 @@ export function ChatComposer(props: ChatComposerProps) {
           value: String(item.value ?? ""),
           title: item.title,
           subtitle: item.subtitle,
-          icon: profileGlyph(item),
+          icon: profileGlyph(item, `chat-composer-profile-logo-${item.value || "default"}`),
         }))}
         value={String(selectedProfile()?.value ?? "")}
         onChange={(next) => props.onLLMProfileChange?.(next.trim())}

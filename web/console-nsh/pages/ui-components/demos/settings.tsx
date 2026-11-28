@@ -3,6 +3,8 @@
 // props. Saving anywhere here only notes the action.
 import { signal, Text, View } from "nsh";
 import { LOGGING_LEVEL_OPTIONS } from "../../../lib/core/config-options.js";
+import { inferenceProviderLogo } from "../../../lib/core/inference-provider-logos.js";
+import { modelVendorMeta } from "../../../lib/core/model-vendor.js";
 import { SETUP_PROVIDER_OPTIONS } from "../../../lib/core/setup-contract.js";
 import { PokeDialog } from "../../../components/settings-page/PokeDialog";
 import { CodexAuthDialog, XAIAuthDialog } from "../../../components/settings/AuthDialogs";
@@ -14,12 +16,15 @@ import { InferenceProviderPicker, type ProviderItem } from "../../../components/
 import { SettingDialog } from "../../../components/settings/SettingDialog";
 import { SetupConnectionTestDialog } from "../../../components/settings/SetupConnectionTestDialog";
 import { SetupPickerDialog } from "../../../components/settings/SetupPickerDialog";
+import { LogoMark } from "../../../components/shared/LogoMark";
 import { Button, Muted, TextField } from "../../../components/ui";
 import { RawTextEditorDialog } from "../../repair/RawTextEditorDialog";
 import { InlineNotice as SetupInlineNotice } from "../../setup/InlineNotice";
 import { act, Col, type DemoMap, LONG_TEXT, LONG_WORD, Row, t, useFlag, useText, V } from "../demo";
 
 const PROVIDERS = SETUP_PROVIDER_OPTIONS as ProviderItem[];
+/** A model of each vendor whose mark the console has, and one of none. */
+const MODELS = ["claude-opus", "gpt-5", "gemini-3", "grok-4", "deepseek-v3", "kimi-k2", "glm-5", "mistral-large", "qwen-max", "muse-spark", "groq-compound", "fugu-1", "house-model"];
 
 const CONFIG_GROUPS = [
   {
@@ -216,6 +221,23 @@ export const SETTINGS_DEMOS: DemoMap = {
         <V s="busy"><ImageUploadField busy /></V>
         <V s="disabled"><ImageUploadField disabled /></V>
       </Row>
+    ),
+  },
+  LogoMark: {
+    render: () => (
+      <Col>
+        <V l="square 28" row>
+          <Each of={PROVIDERS} key={(item) => item.value}>
+            {(item) => <LogoMark src={inferenceProviderLogo(item().value).src} shape="square" size={28} fallbackText={item().title.slice(0, 2).toUpperCase()} />}
+          </Each>
+        </V>
+        <V l="circle 22" row>
+          <Each of={MODELS} key={(model) => model}>
+            {(model) => <LogoMark src={modelVendorMeta(model()).icon} shape="circle" size={22} testID={`uig-logo-${model()}`} />}
+          </Each>
+        </V>
+        <V s="empty" row><LogoMark shape="circle" size={22} /><LogoMark shape="circle" size={28} fallbackText="LLM" /><LogoMark shape="square" size={28} fallbackText="LLM" /></V>
+      </Col>
     ),
   },
   InferenceProviderPicker: {

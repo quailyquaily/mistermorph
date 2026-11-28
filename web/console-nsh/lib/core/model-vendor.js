@@ -1,5 +1,6 @@
 import modelVendorPrefixes from "./model-vendor-prefixes.json";
-import anthropicIcon from "../../assets/model-vendors/anthropic.png";
+// The one Anthropic mark, the orange one: inference-provider-logos.js shows the same.
+import anthropicIcon from "../../assets/model-vendors/claude.svg";
 import deepseekIcon from "../../assets/model-vendors/deepseek.png";
 import geminiIcon from "../../assets/model-vendors/gemini.png";
 import groqIcon from "../../assets/model-vendors/groq.svg";

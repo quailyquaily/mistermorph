@@ -19,10 +19,12 @@
   - 来源：`https://www.anthropic.com/`
   - 实际下载：`https://cdn.prod.website-files.com/67ce28cfec624e2b733f8a52/67d31dd7aa394792257596c5_webclip.png`
   - 说明：Anthropic 官网公开暴露的 256x256 webclip。
+  - Not shown by the Console: near black (`#141413`) on cream. The Anthropic mark of every provider, model and LLM profile is the orange `claude.svg`.
 - `claude.svg`
   - 来源：`https://lobehub.com/icons/claude`
   - 实际下载：`https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/claude-color.svg`
   - 说明：LobeHub 标注为 Claude official icon，来源站点为 `https://claude.ai`。
+  - The Console's one Anthropic mark (`#D97757`), in every theme.
 - `gemini.png`
   - 来源：Google 官方产品静态资源
   - 实际下载：`https://www.gstatic.com/images/branding/productlogos/gemini_2025/v1/web-24dp/logo_gemini_2025_color_2x_web_24dp.png`

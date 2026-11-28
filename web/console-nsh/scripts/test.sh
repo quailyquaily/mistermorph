@@ -99,6 +99,17 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/qr-scanner-page.log"
   fi
 fi
+# And the provider and model marks against their artwork and the themes (scripts/logo-marks.test.mjs).
+if [ "$all" -eq 1 ]; then
+  if node --test scripts/logo-marks.test.mjs >"$logs/logo-marks.log" 2>&1; then
+    echo "ok    scripts/logo-marks.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- scripts/logo-marks.test.mjs"
+    cat "$logs/logo-marks.log"
+  fi
+fi
 # And the job calendar's rules (components/todo/calendar-runs.js): what folds, what is planned.
 if [ "$all" -eq 1 ]; then
   if node --test components/todo/calendar-runs.test.mjs >"$logs/calendar-runs.log" 2>&1; then

@@ -46,7 +46,7 @@ function ProfileRow(props: { s: SettingsStore; profile: LLMProfile }) {
       <View
         accessibilityLabel={t(s.profileIsInUse(props.profile) ? "settings_agent_profile_status_in_use" : "settings_agent_profile_status_available")}
       >
-        <ProviderLogo item={provider()} size={28} />
+        <ProviderLogo item={provider()} size={28} shape="circle" testID={`settings-profile-logo-${props.profile.name || props.profile._key}`} />
         <If when={s.profileIsInUse(props.profile)}>
           <View class="absolute -bottom-[3px] -right-[3px] size-[11px] rounded-[1px] border-2 border-card bg-info" />
         </If>

@@ -137,6 +137,8 @@ export interface TodoMenuItem {
   subtitle?: string;
   image?: string;
   icon?: string;
+  /** An LLM profile: its mark sits in the profiles' filled circle. */
+  llmProfile?: boolean;
 }
 
 export interface CalendarSelection {

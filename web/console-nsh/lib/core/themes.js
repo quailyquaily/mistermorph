@@ -89,6 +89,9 @@ function palette(p) {
     "solid-sheen": dark ? "#ffffff2e" : "#ffffff38",
     "solid-shadow": dark ? "#00000066" : a(p.shadow, "26"),
     "solid-shadow-hover": dark ? "#0000009e" : a(p.shadow, "3d"),
+    // The plate under brand marks: light in every theme, since several marks are near black.
+    logo: dark ? "#eef1f6" : p.muted,
+    "logo-foreground": dark ? "#2c435c" : p.subtle,
     mainnav: p.mainnav.fill,
     "mainnav-foreground": p.mainnav.foreground,
     "mainnav-subtle": p.mainnav.subtle,
