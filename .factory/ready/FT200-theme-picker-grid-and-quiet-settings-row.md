@@ -40,3 +40,15 @@ Headless browser inspection reported at widths 320, 390, 980, 981 and 1280, with
 Known unchanged base behaviour: keyboard dismissal restores focus to the row; mouse dismissal leaves focus on the body. Opening Settings at desktop width then narrowing may close the dialog when Settings switches to its section list; opened at phone width the dialog remains open across resizes.
 Not checked: physical phones, Android/native desktop/iOS and screen readers.
 Process notes: coder reported initial commands before setting TMPDIR and initial nsh checks using the real HOME; a root-level write attempt was denied. A coder-runtime temporary path outside the run directory was recorded for owner-confirmed cleanup, not deleted. No additional top-level /tmp paths were observed by manager snapshots. These paths are operational notes, not committed source paths.
+
+## factory · review · 2026-11-29 04:08
+head: 913c136fbcf913968167fc4b70e3867901cc5804
+verdict: pass
+notes:
+- Claude Code reviewed origin/master (324b6c5a)...HEAD, all five changed files, against the request and plan. No qualifying findings; no source edits or commits.
+- Required gofmt gate, go vet ./... and go test ./... passed. nsh check passed. scripts/test.sh passed all 183 files, including Chrome image-paste; chat-attachments and dialog-sheet needed the runner's isolated retry and passed. No installs.
+- Chrome probes verified 2 columns at 500/980 and 3 at 981/1280, long names and partial rows. Narrow-width tests passed at 320/390/430. Actual Settings row checked at 320 in English, Chinese and Japanese. Selection, persistence/reload and keyboard activation/focus tests passed.
+- Head/base comparison confirmed mouse-dismiss focus and desktop-to-mobile Settings resize behaviour are pre-existing, not introduced here.
+- Not checked: physical devices, native apps, screen readers, dark-theme visual inspection, backdrop dismissal and runtime search highlighting. No base full-suite run; the two isolated retries are not changed tests.
+- Process notes: coder acknowledged initial read-only inspection without TMPDIR and tool help/version commands with real HOME. All checks/tests/probes used throwaway HOME and run-local TMPDIR. Runtime temporary state outside the run directory was recorded for owner-confirmed cleanup, not deleted. Manager snapshots found no new top-level temporary paths. Review worktree remained clean.
+- review/ → ready/; nothing merged or shipped.
