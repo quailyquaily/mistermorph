@@ -12,7 +12,7 @@
 // (AgentSwitcher's `AgentList`, the sidebar switcher's rows). Escape, Android's Back or a press
 // outside closes either.
 import type { JSX } from "nsh";
-import { cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, platform, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, PanResponder, platform, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
 import {
@@ -441,6 +441,8 @@ export function MobileBottomNav(
   const NAV_SINK_EASE: [number, number, number, number] = [0.5, 0, 0.3, 1];
   /** Room past the window's edge for the shadows, so nothing of the part that left still shows. */
   const OUT_MARGIN = 24;
+  /** How far the strip runs on below the window's foot, so its lower corners and edge are out of sight. */
+  const PEEK_UNDER = 28;
   const below = () => (systemInsets() ? systemInsets()!.bottomNav : phoneWorkbenchOpen() ? 0 : safeArea().bottom);
   const peekHeight = () => MOBILE_NAV_PEEK_HEIGHT + below();
   const stripHeight = signal(0);
@@ -461,18 +463,96 @@ export function MobileBottomNav(
   let sunkShown: boolean | null = null;
   let moving = false;
   // Whether the page shown before this change already sank the navigation: then the change is the
-  // reader's own (the strip pressed, the handle), on a page that stays, and the page's foot travels
-  // with the navigation. Coming to such a page or leaving it, the page itself is on its way.
+  // reader's own (the strip pressed or pulled, the handle), on a page that stays, and the page's
+  // foot travels with the navigation. Coming to such a page or leaving it, the page itself is on
+  // its way.
   let peekShown = false;
+  // Where a pull has the navigation now, 0 (up) to 1 (sunk), and how far that holds the page's foot
+  // from its place; null and 0 when no pull moved it.
+  let held: number | null = null;
+  let shiftNow = 0;
   const later = (ms: number, run: () => void) => {
     const seq = sinkSeq;
     sinkTimers.push(setTimeout(() => seq === sinkSeq && run(), ms));
+  };
+  const stopMoves = () => {
+    sinkSeq += 1;
+    for (const timer of sinkTimers) clearTimeout(timer);
+    sinkTimers = [];
+    moving = false;
   };
   const settle = (sunk: boolean) => {
     sinkY.set(sunk ? untracked(navOut) : 0);
     peekY.set(sunk ? 0 : untracked(peekOut));
     peekScale.set(1);
     peekInk.set(sunk ? 1 : 0);
+    mobileBarShift.set(0);
+    shiftNow = 0;
+    held = null;
+  };
+  /** The navigation, its strip and the page's foot as a pull holds them at `at` (0 up, 1 sunk). */
+  const place = (at: number, sunk: boolean) => {
+    const out = untracked(navOut);
+    sinkY.set(at * out);
+    // The strip shares the second half of the way: out of sight until the navigation is half down.
+    const share = Math.max(0, Math.min(1, at * 2 - 1));
+    peekY.set((1 - share) * untracked(peekOut));
+    peekScale.set(untracked(peekStartScale) + (1 - untracked(peekStartScale)) * share);
+    peekInk.set(share >= 1 ? 1 : 0);
+    // The page's foot stands where its room has it for the state the pull started from.
+    shiftNow = sunk ? -(1 - at) * MOBILE_NAV_SINK_TRAVEL : at * MOBILE_NAV_SINK_TRAVEL;
+    mobileBarShift.set(shiftNow);
+    held = at;
+  };
+  /**
+   * Moves to `sunk` from wherever things are: the whole way after a press, the rest of it after a
+   * pull (quicker, as less is left). `foot` is how far the page's foot is from its place for
+   * `sunk`, which the same move brings home.
+   */
+  const sinkTo = (sunk: boolean, foot: number) => {
+    stopMoves();
+    // How much of the way is left, for a pull let go part-way.
+    const left = held === null ? 1 : sunk ? 1 - held : held;
+    held = null;
+    if (motionMs(NAV_SINK_MS) <= 0) return settle(sunk);
+    const scale = Math.max(0.45, left);
+    moving = true;
+    later((NAV_SINK_MS + PEEK_RISE_MS + PEEK_INK_MS) * scale, () => {
+      moving = false;
+      // Where it belongs for the strip as it measures now.
+      if (sunkShown) sinkY.set(navOut());
+    });
+    shiftNow = 0;
+    if (sunk) {
+      const ms = NAV_SINK_MS * scale;
+      // In a tick of its own: started in the one that also changes the strip (its handle comes
+      // with the page that sinks it), the web runtime lands the move at once.
+      later(0, () => void sinkY.timing(navOut(), { duration: ms, easing: left < 1 ? MOTION_EASE : NAV_SINK_EASE }));
+      if (foot !== 0) {
+        mobileBarShift.set(foot);
+        later(0, () => void mobileBarShift.timing(0, { duration: ms, easing: left < 1 ? MOTION_EASE : NAV_SINK_EASE }));
+      } else mobileBarShift.set(0);
+      later(left < 1 ? 0 : NAV_SINK_MS / 2, () => {
+        if (left >= 1) {
+          peekScale.set(peekStartScale());
+          peekInk.set(0);
+        }
+        void peekY.timing(0, { duration: PEEK_RISE_MS * scale, easing: MOTION_EASE });
+        void peekScale.timing(1, { duration: PEEK_RISE_MS * scale, easing: MOTION_EASE });
+      });
+      later((left < 1 ? 0 : NAV_SINK_MS / 2) + PEEK_RISE_MS * scale - 60, () => void peekInk.timing(1, { duration: PEEK_INK_MS, easing: MOTION_EASE }));
+    } else {
+      void peekInk.timing(0, { duration: PEEK_INK_MS / 2, easing: MOTION_EXIT_EASE });
+      void peekY.timing(peekOut(), { duration: PEEK_DROP_MS, easing: MOTION_EXIT_EASE });
+      void peekScale.timing(peekStartScale(), { duration: PEEK_DROP_MS, easing: MOTION_EXIT_EASE });
+      const wait = left < 1 ? 0 : PEEK_DROP_MS / 2;
+      const ms = NAV_RISE_MS * scale;
+      later(wait, () => void sinkY.timing(0, { duration: ms, easing: MOTION_EASE }));
+      if (foot !== 0) {
+        mobileBarShift.set(foot);
+        later(wait, () => void mobileBarShift.timing(0, { duration: ms, easing: MOTION_EASE }));
+      } else mobileBarShift.set(0);
+    }
   };
   effect(() => {
     const sunk = mobileNavSunk();
@@ -488,53 +568,85 @@ export function MobileBottomNav(
       if (!changed) {
         // Never while it is on its way: the strip grows as its handle comes, in the first frames
         // of the way down, and setting the end there would land it at once.
-        if (sunk && !moving) sinkY.set(navOut());
+        if (sunk && !moving && held === null) sinkY.set(navOut());
         return;
       }
-      sinkSeq += 1;
-      for (const timer of sinkTimers) clearTimeout(timer);
-      sinkTimers = [];
-      moving = false;
-      mobileBarShift.set(0);
-      // Shown already sunk (the page opened there), or no motion wanted: no travel to show.
-      if (first || motionMs(NAV_SINK_MS) <= 0) return settle(sunk);
-      moving = true;
-      later(NAV_SINK_MS + PEEK_RISE_MS + PEEK_INK_MS, () => {
-        moving = false;
-        // Where it belongs for the strip as it measures now.
-        if (sunkShown) sinkY.set(navOut());
-      });
-      if (sunk) {
-        // In a tick of its own: started in the one that also changes the strip (its handle comes
-        // with the page that sinks it), the web runtime lands the move at once.
-        later(0, () => void sinkY.timing(navOut(), { duration: NAV_SINK_MS, easing: NAV_SINK_EASE }));
-        if (stays) {
-          mobileBarShift.set(-MOBILE_NAV_SINK_TRAVEL);
-          later(0, () => void mobileBarShift.timing(0, { duration: NAV_SINK_MS, easing: NAV_SINK_EASE }));
-        }
-        later(NAV_SINK_MS / 2, () => {
-          peekScale.set(peekStartScale());
-          peekInk.set(0);
-          void peekY.timing(0, { duration: PEEK_RISE_MS, easing: MOTION_EASE });
-          void peekScale.timing(1, { duration: PEEK_RISE_MS, easing: MOTION_EASE });
-        });
-        later(NAV_SINK_MS / 2 + PEEK_RISE_MS - 60, () => void peekInk.timing(1, { duration: PEEK_INK_MS, easing: MOTION_EASE }));
-      } else {
-        void peekInk.timing(0, { duration: PEEK_INK_MS / 2, easing: MOTION_EXIT_EASE });
-        void peekY.timing(peekOut(), { duration: PEEK_DROP_MS, easing: MOTION_EXIT_EASE });
-        void peekScale.timing(peekStartScale(), { duration: PEEK_DROP_MS, easing: MOTION_EXIT_EASE });
-        later(PEEK_DROP_MS / 2, () => void sinkY.timing(0, { duration: NAV_RISE_MS, easing: MOTION_EASE }));
-        if (stays) {
-          mobileBarShift.set(MOBILE_NAV_SINK_TRAVEL);
-          later(PEEK_DROP_MS / 2, () => void mobileBarShift.timing(0, { duration: NAV_RISE_MS, easing: MOTION_EASE }));
-        }
+      // Shown already sunk (the page opened there): no travel to show.
+      if (first) {
+        stopMoves();
+        return settle(sunk);
       }
+      // The room at the page's foot changed with the state: its foot is carried from where it
+      // stood (a pull may have moved it) to its new place.
+      const foot = stays ? shiftNow + (sunk ? -MOBILE_NAV_SINK_TRAVEL : MOBILE_NAV_SINK_TRAVEL) : 0;
+      sinkTo(sunk, foot);
     });
   });
-  cleanup(() => {
-    sinkSeq += 1;
-    for (const timer of sinkTimers) clearTimeout(timer);
-  });
+  cleanup(stopMoves);
+
+  /* --- pulling ---
+     The strip pulled up brings the navigation back; the navigation (its handle, or the capsule
+     itself) pulled down sinks it. The navigation follows the finger; let go, it goes on if it was
+     pulled a third of the way or flicked that way, and back otherwise. A press
+     that does not move is the strip's or the tab's own. */
+  const PULL_SLOP = 6;
+  const FLICK = 0.35;
+  const PULL_COMMIT = 1 / 3;
+  const pull = (fromSunk: boolean) => {
+    let drawn = false;
+    // The pull's own speed, from its last two moves: a finger that stopped before letting go has
+    // none, whatever speed the gesture last had.
+    let before = { dy: 0, at: 0 };
+    let last = { dy: 0, at: 0 };
+    const finish = () => {
+      if (!drawn) return;
+      drawn = false;
+      const at = held ?? (fromSunk ? 1 : 0);
+      const span = last.at - before.at;
+      const speed = Date.now() - last.at < 80 && span > 0 ? (last.dy - before.dy) / span : 0;
+      // Pulled a third of the way, it goes on: near the window's foot there is not the room to
+      // pull the navigation half-way down.
+      const gone = fromSunk ? 1 - at : at;
+      const toSunk = speed > FLICK ? true : speed < -FLICK ? false : gone > PULL_COMMIT ? !fromSunk : fromSunk;
+      if (toSunk === fromSunk) {
+        // Back where it was: the state stays, so the move is only this one.
+        const foot = shiftNow;
+        sinkTo(fromSunk, foot);
+      } else {
+        // The state changes; its effect carries everything on from where the pull left it.
+        raiseMobileNav(!toSunk);
+      }
+    };
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) =>
+        untracked(mobileNavPeek) &&
+        untracked(mobileNavSunk) === fromSunk &&
+        Math.abs(gesture.dy) > PULL_SLOP &&
+        Math.abs(gesture.dy) > Math.abs(gesture.dx) &&
+        (fromSunk ? gesture.dy < 0 : gesture.dy > 0),
+      onPanResponderGrant: (_event, gesture) => {
+        stopMoves();
+        drawn = true;
+        // The pull is taken once it has moved past the slop: that first stretch counts as a move
+        // of one frame, so a short quick flick still has its speed.
+        const now = Date.now();
+        before = { dy: 0, at: now - 16 };
+        last = { dy: gesture.dy, at: now };
+      },
+      onPanResponderMove: (_event, gesture) => {
+        if (!drawn) return;
+        before = last;
+        last = { dy: gesture.dy, at: Date.now() };
+        const way = untracked(navOut);
+        const at = Math.max(0, Math.min(1, (fromSunk ? 1 : 0) + gesture.dy / way));
+        place(at, fromSunk);
+      },
+      onPanResponderRelease: finish,
+      onPanResponderTerminate: finish,
+    });
+  };
+  const pullUp = pull(true);
+  const pullDown = pull(false);
 
   return [
     // The sunk navigation's top edge: a press brings the navigation back.
@@ -543,16 +655,20 @@ export function MobileBottomNav(
       accessibilityElementsHidden={!mobileNavSunk()}
       class="absolute bottom-0 left-0 right-0 z-50 items-center"
       style={{ paddingLeft: BAR_SIDE, paddingRight: BAR_SIDE, pointerEvents: "box-none", transform: [{ translateY: peekY }] }}
+      {...pullUp.panHandlers}
     >
       <BaseButton
         disabled={!mobileNavSunk()}
         onPress={() => raiseMobileNav(true)}
         accessibilityLabel={t("mobile_nav_show")}
         testID="mobile-nav-peek-button"
-        class={`w-full items-center rounded-t-[20px] border-[0.5px] border-b-0 border-line ${glassClass("nav")}`}
+        // Rounded and outlined all round, as the capsule is, with its lower part past the
+        // window's foot: Android cuts the corners of a box whose outline leaves one side out.
+        class={`w-full items-center rounded-[20px] border-[0.5px] border-line ${glassClass("nav")}`}
         style={{
-          height: peekHeight(),
-          paddingBottom: below(),
+          height: peekHeight() + PEEK_UNDER,
+          marginBottom: -PEEK_UNDER,
+          paddingBottom: below() + PEEK_UNDER,
           ...glassStyle(),
           boxShadow: platform.os === "android" ? undefined : barShadow(),
           transform: [{ scaleX: peekScale }],
@@ -590,6 +706,7 @@ export function MobileBottomNav(
         pointerEvents: "box-none",
         transform: [{ translateY: sinkY }],
       }}
+      {...pullDown.panHandlers}
     >
       {/* Over a page that sinks it, its handle: a press sends it down again. */}
       <If when={mobileNavPeek()}>

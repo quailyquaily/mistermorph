@@ -11,7 +11,7 @@ import { Scrollbar } from "nsh/base";
 import { SCROLLBAR } from "./components/motion/ScrollEdges";
 import { Shell } from "./components/Shell";
 import { authState, configureApiBase, endpointState, localeState } from "./lib/core/context.js";
-import { themeState } from "./lib/stores/index.js";
+import { chatModeState, themeState } from "./lib/stores/index.js";
 import { currentLocale } from "./lib/i18n/index.js";
 import { installSystemNotifications } from "./lib/core/system-notifications.js";
 import { startCache } from "./lib/cache";
@@ -90,6 +90,7 @@ async function start() {
   localeState.hydrateLanguage();
   // The theme this device chose, before the first page mounts: no light frame before a dark one.
   themeState.hydrateTheme();
+  chatModeState.hydrateMode();
   authState.hydrate();
   endpointState.hydrateEndpointSelection();
   // The pages' last answers, read before the first page mounts so it opens with them.

@@ -3,8 +3,10 @@
 // in the frame's workbench, docked under the window (components/frame/Workbench.tsx). On phones (≤ 980 points) the topic list and the
 // conversation are separate views, and the workspace panel is the right sheet. The behaviour is in
 // chatController.
-import { signal, Text, token, untracked, View } from "nsh";
-import { BackButton, Fab, Icon, Kicker, MessageDialog, Page, PageBar, Tip, TipButton } from "../../components/ui";
+import { createAnimatedValue, effect, signal, Text, token, untracked, View } from "nsh";
+import { BackButton, Button, Fab, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
+import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
+import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import { ChatComposer } from "../../components/chat/ChatComposer";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { ChatHistoryList, chatGutter } from "../../components/chat/ChatHistoryList";
@@ -18,6 +20,7 @@ import { t } from "../../components/chat/i18n";
 import { RawJsonDialog } from "../../components/shared/RawJsonDialog";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
 import { onSystemBack } from "../../lib/systemBack";
+import { isBrowser, onHistoryPop } from "../../lib/platform";
 import { ChatSoloSourceDialog } from "../../components/chat/ChatSoloSourceDialog";
 import { scrollAreaKey } from "../../lib/scrollMemory";
 import { markMobileDetail, markMobileNavPeek, mobileNavPeek } from "../../lib/shell";
@@ -389,7 +392,8 @@ export function ChatPage() {
   // Solo's conversation is a place to stay in: the navigation does not leave it but sinks under
   // it, its top edge left as a strip with this page's note (components/frame/MobileBottomNav.tsx).
   markMobileNavPeek(
-    () => c.mobileShowBack() && c.isSoloTopicID(c.selectedTopicID()) && !c.creatingTopic(),
+    // An open conversation in Topics mode; the page itself in Solo mode.
+    () => c.mobileTopicSplitEnabled() && (c.mobileShowBack() || c.soloMode()) && c.isSoloTopicID(c.selectedTopicID()) && !c.creatingTopic(),
     () => c.chatDisclaimer(),
   );
   // Android's Back from an open topic goes where the bar's back arrow does: to the topic list, or
@@ -415,14 +419,90 @@ export function ChatPage() {
     () => c.closeActivityDetail(),
   );
 
+  /* --- Solo mode (lib/stores/chatModeStore.js) ---
+     On a wide window the work threads stand at the right of Solo's conversation. Opening one
+     slides the view to the left: the threads cross to the conversation's left, where they are
+     the page's list (as the topics are in Topics mode), and the thread comes in from the right.
+     Back at Solo, the same the other way. The list is one component that changes sides; the
+     slide is drawn over its new place, from where it stood. */
+  const SIDE_WIDTH = 314;
+  const SLIDE_IN = 56;
+  const rowWidth = signal(0);
+  const sideX = createAnimatedValue(0);
+  const mainX = createAnimatedValue(0);
+  const mainInk = createAnimatedValue(1);
+  let sideAtRight: boolean | null = null;
+  effect(() => {
+    const wide = c.soloMode() && !c.mobileTopicSplitEnabled() && c.showTopicSidebar();
+    const atRight = c.soloThreadsAtRight();
+    untracked(() => {
+      const before = sideAtRight;
+      sideAtRight = wide ? atRight : null;
+      // Not a change of sides on this layout (the mode just chosen, the first threads, a phone).
+      if (!wide || before === null || before === atRight || motionMs(MOTION_SLOW) <= 0) {
+        sideX.set(0);
+        mainX.set(0);
+        mainInk.set(1);
+        return;
+      }
+      const across = Math.max(0, rowWidth() - SIDE_WIDTH);
+      // To the left (a thread opened): the list comes from the right edge, the thread from the right.
+      sideX.set(atRight ? -across : across);
+      mainX.set(atRight ? -SLIDE_IN : SLIDE_IN);
+      mainInk.set(0);
+      void sideX.timing(0, { duration: MOTION_SLOW, easing: MOTION_EASE });
+      void mainX.timing(0, { duration: MOTION_SLOW, easing: MOTION_EASE });
+      void mainInk.timing(1, { duration: MOTION_PAGE, easing: MOTION_EASE });
+    });
+  });
+  const soloWide = () => c.soloMode() && !c.mobileTopicSplitEnabled();
+  // On a phone the threads are a sheet over Solo's conversation, opened from its bar.
+  const threadsOpen = signal(false);
+  const threadsButton = () => c.soloConversationShown() && c.mobileTopicSplitEnabled() && c.soloThreads().length > 0;
+  // In a browser an open list has a history entry of its own, which it steps back over as it
+  // closes. A thread opened before that step would be the entry stepped back from, and the page
+  // would be at Solo again: so the thread opens once that step has come.
+  const afterListGone = (run: () => void) => {
+    // Only a browser has that history: everywhere else the thread opens at once.
+    if (!isBrowser()) return run();
+    let done = false;
+    let off: (() => void) | undefined;
+    const go = () => {
+      if (done) return;
+      done = true;
+      off?.();
+      run();
+    };
+    off = onHistoryPop(() => setTimeout(go, 0));
+    // The step comes when the list has slid out; should it never come, the thread still opens.
+    setTimeout(go, 900);
+  };
+
   const mobileLeading = () => (
     <View class="flex-1 flex-row items-center gap-2">
       <If when={barShowsBack()}>
         <BackButton title={barBackTitle()} onPress={() => c.mobileBack()} testID="chat-back" />
       </If>
-      <Text class="flex-1 text-xl leading-6 tracking-[-0.03em] text-foreground line-clamp-1" role="header">
+      <Text
+        class={`text-xl leading-6 tracking-[-0.03em] text-foreground line-clamp-1 ${c.soloConversationShown() ? "" : "flex-1"}`}
+        role="header"
+      >
         {barTitle()}
       </Text>
+      {/* Solo's own bar: the mode beside its name, and its threads at the right. */}
+      <If when={c.soloConversationShown() && c.mobileTopicSplitEnabled()}>
+        <ChatModeMenu testID="chat-mode-menu" />
+        <View class="flex-1" />
+        <If when={threadsButton()}>
+          <Button
+            variant="outlined"
+            size="xs"
+            label={t("chat_solo_threads_count", { n: c.soloThreads().length })}
+            onPress={() => threadsOpen.set(true)}
+            testID="chat-solo-threads-button"
+          />
+        </If>
+      </If>
       <If when={barShowsWorkspace()}>
         <WorkspaceToggle c={c} bare />
       </If>
@@ -452,12 +532,12 @@ export function ChatPage() {
           </View>
         }
       >
-        <View class="flex-1 flex-row">
-          <If when={panes.shown(0, c.showTopicSidebar())}>
+        <View class="flex-1 flex-row" onLayout={({ bounds }) => rowWidth.set(bounds.size.width)}>
+          <If when={panes.shown(0, c.showTopicSidebar()) && !c.soloThreadsAtRight()}>
             <TopicSidebar
               c={c}
               class={c.mobileTopicSplitEnabled() ? "flex-1" : "w-[314px] pr-1"}
-              style={panes.style(0)}
+              style={soloWide() ? { transform: [{ translateX: sideX }] } : panes.style(0)}
               hidden={panes.hidden(0)}
             />
           </If>
@@ -467,7 +547,7 @@ export function ChatPage() {
                 The test id says so (`chat-conversation-pane.paper`). */}
             <View
               class={`flex-1 ${panes.paper(1)}`}
-              style={panes.style(1)}
+              style={soloWide() ? { transform: [{ translateX: mainX }], opacity: mainInk } : panes.style(1)}
               accessibilityElementsHidden={panes.hidden(1) || undefined}
               importantForAccessibility={panes.hidden(1) ? "no-hide-descendants" : undefined}
               testID={conversationPaneTestID(panes.paper(1))}
@@ -478,6 +558,10 @@ export function ChatPage() {
               <ChatMain c={c} underBar={c.mobileMode()} />
             </View>
           </If>
+          {/* Solo mode: its work threads, at the right while the conversation is Solo's own. */}
+          <If when={c.showTopicSidebar() && c.soloThreadsAtRight()}>
+            <TopicSidebar c={c} class="w-[314px] pl-1" style={{ transform: [{ translateX: sideX }] }} />
+          </If>
           <If when={c.desktopRightPanelVisible()}>
             <View class="w-[314px] pl-1" testID="chat-right-panel">
               <WorkspacePanel c={c} class="flex-1" trailing={<WorkspaceToggle c={c} />} />
@@ -487,6 +571,16 @@ export function ChatPage() {
         <If when={c.showTopicSidebar() && c.mobileTopicSplitEnabled()}>
           <Fab label={t("chat_topic_new")} onPress={() => c.startNewTopic()} testID="chat-topic-new-fab" />
         </If>
+        {/* Solo mode on a phone: the work threads, in the phone's floating list over Solo's
+            conversation. */}
+        <PopupList
+          open={threadsOpen() && threadsButton()}
+          onClose={() => threadsOpen.set(false)}
+          label={t("chat_solo_threads_title")}
+          items={c.soloThreads().map((topic: any) => ({ value: String(topic?.id || ""), title: c.topicTitle(topic) }))}
+          onChoose={(id) => afterListGone(() => c.openTopicFromSolo(id))}
+          partID="chat-solo-threads"
+        />
         <WorkspaceSheet open={c.mobileWorkspaceSidebarVisible()} onClose={() => c.closeMobileWorkspaceSidebar()}>
           <WorkspacePanel c={c} class="flex-1" phone />
         </WorkspaceSheet>

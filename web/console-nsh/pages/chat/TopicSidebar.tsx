@@ -14,7 +14,7 @@
 // on a touch screen once a finger has rested on it (a swipe stays the list's scroll).
 import { cleanup, Image, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
+import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
 import { ContactAvatar } from "../../components/shared/ContactAvatar";
 import { gutterX, IndexSearch } from "../../components/knowledge/parts";
 import { FadeText } from "../../components/motion/FadeText";
@@ -33,6 +33,7 @@ import { createPullSearch } from "../../components/shared/pullSearch";
 import { createTopicDrag } from "./topicDrag";
 import { provideShortcut, shortcutLabel } from "../../lib/shortcuts";
 import { useScrollMemory } from "../../lib/scrollMemory";
+import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
 import { boundsFrame, createPartProbe, type LayoutBounds, type PartFrame, type PartLayoutListener } from "../../components/shared/partProbe";
 
 // A view toggle in the head: the standard round icon button (circleButtonClass, 38pt) with a 16pt
@@ -556,10 +557,20 @@ export function TopicSidebar(props: {
           class={`h-[57px] flex-row items-center ${c.mobileMode() ? "" : "pl-[25.6px]"}`}
           style={c.mobileMode() ? { paddingLeft: gutterX(), paddingRight: rightInset() } : { paddingRight: rightInset() }}
         >
-          <View class="mr-3 flex-1" onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
-            <Text class="text-xl leading-6 tracking-[-0.03em] text-foreground" role="header">
-              {t("chat_topics_title")}
-            </Text>
+          <View class="mr-3 flex-1 flex-row items-center gap-1">
+            {/* Solo mode with a thread open: the way back to Solo's conversation. */}
+            <If when={c.soloMode() && !c.soloConversationShown() && !c.mobileMode()}>
+              <BackButton title={t("chat_back_to_solo")} onPress={() => c.leaveConversation()} testID="chat-solo-back" />
+            </If>
+            <View onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
+              <Text class="text-xl leading-6 tracking-[-0.03em] text-foreground" role="header">
+                {c.soloMode() ? t("chat_solo_threads_title") : t("chat_topics_title")}
+              </Text>
+            </View>
+            {/* Solo or Topics, where the runtime has Solo. */}
+            <If when={c.soloTopic() !== null}>
+              <ChatModeMenu testID="chat-mode-menu" />
+            </If>
           </View>
           <If when={c.agentTopics().length > 0 || view() === "agents"}>
             <ViewToggle
@@ -574,29 +585,32 @@ export function TopicSidebar(props: {
               onIconFrame={headIconLayout("agents", () => false)}
             />
           </If>
-          <ViewToggle
-            icon="PhAlarm"
-            label={c.cronToggleLabel()}
-            title={c.cronToggleTitle()}
-            active={view() === "cron"}
-            running={c.cronRunning() > 0}
-            onPress={() => toggle("cron")}
-            testID="chat-topics-view-cron"
-            onCenter={placeToggle("cron")}
-            onFrame={headButtonLayout("cron", () => false)}
-            onIconFrame={headIconLayout("cron", () => false)}
-          />
-          <ViewToggle
-            icon="PhTag"
-            label={t("chat_topics_view_tags")}
-            title={view() === "tags" ? t("chat_topics_view_date") : t("chat_topics_view_tags")}
-            active={view() === "tags"}
-            onPress={() => toggle("tags")}
-            testID="chat-topics-view-tags"
-            onCenter={placeToggle("tags")}
-            onFrame={headButtonLayout("tags", () => c.mobileTopicSplitEnabled())}
-            onIconFrame={headIconLayout("tags", () => c.mobileTopicSplitEnabled())}
-          />
+          {/* Solo mode lists Solo's threads only: the scheduled topics and the tag view are Topics mode's. */}
+          <If when={!c.soloMode()}>
+            <ViewToggle
+              icon="PhAlarm"
+              label={c.cronToggleLabel()}
+              title={c.cronToggleTitle()}
+              active={view() === "cron"}
+              running={c.cronRunning() > 0}
+              onPress={() => toggle("cron")}
+              testID="chat-topics-view-cron"
+              onCenter={placeToggle("cron")}
+              onFrame={headButtonLayout("cron", () => false)}
+              onIconFrame={headIconLayout("cron", () => false)}
+            />
+            <ViewToggle
+              icon="PhTag"
+              label={t("chat_topics_view_tags")}
+              title={view() === "tags" ? t("chat_topics_view_date") : t("chat_topics_view_tags")}
+              active={view() === "tags"}
+              onPress={() => toggle("tags")}
+              testID="chat-topics-view-tags"
+              onCenter={placeToggle("tags")}
+              onFrame={headButtonLayout("tags", () => c.mobileTopicSplitEnabled())}
+              onIconFrame={headIconLayout("tags", () => c.mobileTopicSplitEnabled())}
+            />
+          </If>
           <If when={!c.mobileTopicSplitEnabled()}>
             <TipButton
               onPress={() => c.startNewTopic()}

@@ -4,7 +4,7 @@
 // installing the selected agent as an app.
 import { Text, View } from "nsh";
 import { Button } from "../../../components/ui";
-import { localeState } from "../../../lib/stores/index.js";
+import { chatModeState, localeState } from "../../../lib/stores/index.js";
 import { SettingSelect } from "../../../components/settings/SettingFields";
 import { ThemeSetting } from "../../../components/settings/ThemePicker";
 import { NetworkProxySetting } from "../../../components/settings/NetworkProxySetting";
@@ -45,6 +45,20 @@ export function GeneralSection(props: { s: SettingsStore }) {
             </View>
           </SettingRow>
           <ThemeSetting />
+          <SettingRow title={t("settings_chat_mode_title")} note={t("settings_chat_mode_hint")} copyClass={isMobile() ? "" : "max-w-72"}>
+            <View class={isMobile() ? "self-stretch" : "min-w-[180px]"}>
+              <SettingSelect
+                value={chatModeState.mode}
+                options={[
+                  { title: t("chat_topics_title"), value: "topics" },
+                  { title: t("chat_topic_solo"), value: "solo" },
+                ]}
+                onChange={(value) => chatModeState.setMode(value)}
+                label={t("settings_chat_mode_title")}
+                testID="settings-chat-mode"
+              />
+            </View>
+          </SettingRow>
           <View class="border-t border-line-soft">
             <TopicNotificationSetting />
           </View>

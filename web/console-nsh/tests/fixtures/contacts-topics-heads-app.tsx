@@ -57,6 +57,11 @@ const c = {
   topicActivityLabel: () => "",
   toggleTopicGroup: () => undefined,
   clickTopicSidebarTitle: () => undefined,
+  // Topics mode, on a runtime without Solo: no mode menu, no way back to Solo.
+  soloMode: () => false,
+  soloTopic: () => null,
+  soloConversationShown: () => false,
+  leaveConversation: () => undefined,
   agentTopics: () => topics.slice(1),
   cronToggleLabel: () => "Job runs",
   cronToggleTitle: () => "Job runs",

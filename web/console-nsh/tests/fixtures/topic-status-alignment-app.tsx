@@ -66,6 +66,11 @@ const c = {
   topicActivityLabel: (topic: any) => String(topic?.status ?? ""),
   toggleTopicGroup: () => undefined,
   clickTopicSidebarTitle: () => undefined,
+  // Topics mode, on a runtime without Solo: no mode menu, no way back to Solo.
+  soloMode: () => false,
+  soloTopic: () => null,
+  soloConversationShown: () => false,
+  leaveConversation: () => undefined,
   agentTopics: () => [],
   cronToggleLabel: () => "TODO",
   cronToggleTitle: () => "TODO",

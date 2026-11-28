@@ -66,6 +66,7 @@ import { invalidateResource, loadResource, peekResource, readResource, resourceK
 import { rememberRecentWorkspaceDir } from "../../lib/core/recent-workspace-dirs.js";
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
 import { topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
+import { chatModeState } from "../../lib/stores/index.js";
 import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
@@ -705,6 +706,14 @@ export function createChatController() {
   const soloTopic = computed(() => topics().find((topic) => isSoloTopicID(normalizeTopicID(topic?.id))) || null);
   const soloTopicGroup = computed(() => (soloTopic() ? { key: "solo", label: "", topics: [soloTopic()], solo: true } : null));
   const hasVisibleTopics = () => visibleTopics().length > 0 || soloTopic() !== null;
+  // Solo mode (lib/stores/chatModeStore.js): the chat page is Solo's conversation and the work
+  // threads it started, and nothing else of the topic list; Topics mode is the list as it was. One
+  // or the other. A runtime without Solo has no Solo mode, whatever this device chose.
+  const soloMode = computed(() => chatModeState.mode === "solo" && consoleTopicsEnabled() && soloTopic() !== null);
+  /** The work threads Solo started, newest first as the list has them. */
+  const soloThreads = computed(() => visibleTopics().filter((topic) => topicStartedFromSolo(topic)));
+  /** Whether Solo's own conversation is the one shown (not one of its threads, not a new topic). */
+  const soloConversationShown = () => soloMode() && !creatingTopic() && isSoloTopicID(normalizeTopicID(selectedTopicID()));
   const cronTopics = computed(() => cronTopicsOf(topics()));
   const cronModels = signal<any>(null);
   let cronModelsLoadSeq = 0;
@@ -757,7 +766,7 @@ export function createChatController() {
     });
   }
 
-  const hasSidebarTopics = () => hasVisibleTopics() || cronTopics().length > 0;
+  const hasSidebarTopics = () => (soloMode() ? soloThreads().length > 0 : hasVisibleTopics() || cronTopics().length > 0);
   const cronRunning = () => cronRunningCount(topicActivity());
   const cronToggleLabel = () =>
     cronRunning() > 0 ? t("chat_topics_view_cron_running", { count: cronRunning() }) : t("chat_topics_view_cron");
@@ -806,17 +815,25 @@ export function createChatController() {
   const mobileBarTitle = () => {
     if (!mobileTopicSplitEnabled()) return t("chat_title");
     if (!hasSidebarTopics()) return creatingTopic() ? t("chat_topic_new") : t("chat_title");
-    if (mobileTopicView() === "topics") return t("chat_topics_title");
+    if (mobileTopicView() === "topics" && !soloMode()) return t("chat_topics_title");
     if (creatingTopic()) return t("chat_topic_new");
     return selectedTopic() ? topicTitle(selectedTopic()) : t("chat_title");
   };
-  const mobileShowBack = () => mobileTopicSplitEnabled() && hasSidebarTopics() && mobileTopicView() === "chat";
+  // In Solo mode a phone shows a conversation always: Solo's, which is the page itself (no way
+  // back from it), or one of its threads over it; the threads are listed in a sheet, not a view.
+  const mobileShowBack = () =>
+    soloMode()
+      ? mobileTopicSplitEnabled() && !soloConversationShown()
+      : mobileTopicSplitEnabled() && hasSidebarTopics() && mobileTopicView() === "chat";
   const showTopicSidebar = () => {
     if (!consoleTopicsEnabled()) return false;
     if (!mobileTopicSplitEnabled()) return hasSidebarTopics();
+    if (soloMode()) return false;
     return mobileTopicView() === "topics";
   };
-  const showChatPane = () => !mobileTopicSplitEnabled() || mobileTopicView() === "chat";
+  const showChatPane = () => !mobileTopicSplitEnabled() || soloMode() || mobileTopicView() === "chat";
+  /** Solo mode on a wide window: the threads stand at the conversation's right while it is Solo's own, and become the list at its left once a thread is open. */
+  const soloThreadsAtRight = () => soloConversationShown() && !mobileTopicSplitEnabled();
 
   const workspaceTopicID = computed(() => {
     if (!consoleTopicsEnabled() || creatingTopic()) return "";
@@ -933,6 +950,12 @@ export function createChatController() {
       .sort((a, b) => String(b?.updated_at || "").localeCompare(String(a?.updated_at || ""))),
   );
   const topicSidebarGroups = computed((): any[] => {
+    // Solo mode: the threads Solo started, by day; Solo itself is the page, not a row.
+    if (soloMode()) {
+      return topicDayGroups()
+        .map((group) => ({ ...group, topics: group.topics.filter((topic: any) => topicStartedFromSolo(topic)) }))
+        .filter((group) => group.topics.length > 0);
+    }
     if (topicSidebarView() === "agents") return agentTopics().length > 0 ? [{ key: "agents", label: "", topics: agentTopics() }] : [];
     if (topicSidebarView() === "cron") return cronSidebarGroups(topics());
     const solo = soloTopicGroup() ? [soloTopicGroup()] : [];
@@ -1299,7 +1322,7 @@ export function createChatController() {
     );
   };
   /** What the phone bar's back arrow says it goes to. */
-  const mobileBackTitle = () => (mobileReturnsToSolo() ? t("chat_back_to_solo") : t("chat_topics_title"));
+  const mobileBackTitle = () => (soloMode() || mobileReturnsToSolo() ? t("chat_back_to_solo") : t("chat_topics_title"));
 
   /** Opens a topic from Solo's chips and thread cards; on a phone, Back from it returns to Solo. */
   function openTopicFromSolo(topicID: string) {
@@ -1311,9 +1334,25 @@ export function createChatController() {
     if (fromSolo) soloReturn.set({ endpointRef: String(untracked(submitEndpointRef) || "").trim(), topicID: id });
   }
 
+  // Solo mode opens on Solo: the chat page's own address (no topic named) shows its conversation,
+  // as it shows the topic list in Topics mode. Choosing the mode while a topic outside Solo's
+  // threads is open goes there too, since that topic is not on this page any more.
+  effect(() => {
+    if (!soloMode()) return;
+    const at = routeTopicID();
+    const making = creatingTopic();
+    const selected = normalizeTopicID(selectedTopicID());
+    untracked(() => {
+      if (making) return;
+      const shown = selected ? topics().find((topic) => normalizeTopicID(topic?.id) === selected) : null;
+      const outside = Boolean(selected) && !isSoloTopicID(selected) && shown !== undefined && shown !== null && !topicStartedFromSolo(shown);
+      if ((!at && !selected) || outside) selectTopic(SOLO_TOPIC_ID, { replace: true });
+    });
+  });
+
   /** Leaves the open conversation as Back does: to Solo when it was opened from there, else to the topic list. */
   function leaveConversation() {
-    if (untracked(mobileReturnsToSolo)) {
+    if (untracked(soloMode) || untracked(mobileReturnsToSolo)) {
       // Solo takes the topic's place in the history, as the topic list does when Back goes there.
       selectTopic(SOLO_TOPIC_ID, { replace: true });
       return;
@@ -4287,6 +4326,11 @@ export function createChatController() {
     mobileTopicSplitEnabled,
     mobileBarTitle,
     mobileShowBack,
+    soloMode,
+    soloTopic,
+    soloThreads,
+    soloConversationShown,
+    soloThreadsAtRight,
     showTopicSidebar,
     showChatPane,
     showChatPlaceholder,

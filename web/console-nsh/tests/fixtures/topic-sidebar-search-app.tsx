@@ -27,6 +27,11 @@ const shownRows = () => {
 const c = {
   agentTopics: () => [],
   clickTopicSidebarTitle: () => {},
+  // Topics mode, on a runtime without Solo: no mode menu, no way back to Solo.
+  soloMode: () => false,
+  soloTopic: () => null,
+  soloConversationShown: () => false,
+  leaveConversation: () => undefined,
   cronRunning: () => 0,
   cronToggleLabel: () => "Job runs",
   cronToggleTitle: () => "Job runs",

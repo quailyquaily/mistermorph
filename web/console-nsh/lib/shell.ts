@@ -9,6 +9,7 @@ import { endpointPagePath, endpointRoutePath, endpointSwitchPath } from "./core/
 import { authValid, endpointState, ensureEndpointsLoaded, runtimeEndpointByRef, translate } from "./core/context.js";
 import { NAV_ITEMS_META, navigate, route, currentPath, type Route } from "./router";
 import { NAV_TAB_PATHS } from "./navOrder";
+import { chatModeState } from "./stores/chatModeStore.js";
 import { useContactsStore } from "./stores/contactsStore.js";
 import { usePersonaStore } from "./stores/personaStore.js";
 import { isMobile, MOBILE_BREAKPOINT } from "./layout";
@@ -261,8 +262,10 @@ export const navItems = computed<NavItem[]>(() =>
       : {
           id: endpointRoutePath(endpointState.selectedRef, item.id),
           pagePath: item.id,
-          title: translate(item.titleKey),
-          icon: item.icon,
+          // The chat page is Solo's in Solo mode (lib/stores/chatModeStore.js): one item, named
+          // by the mode in use.
+          title: translate(item.id === "/chat" && chatModeState.mode === "solo" ? "chat_topic_solo" : item.titleKey),
+          icon: item.id === "/chat" && chatModeState.mode === "solo" ? "PhUserCircle" : item.icon,
         },
   ),
 );
