@@ -164,12 +164,15 @@ matrix; they have no setting. See [Tools](./tools.md#other-topics-and-workspaces
 
 ## Solo
 
-Solo is the owner's one conversation with the agent: a pinned entry, always first in
-the Console's topic list (date and tag views, on phones too), beside the ordinary
-topics, which work as before. Each agent has one, the reserved topic `_solo`, made the
-first time the topic list (or Solo itself) is asked for; it cannot be deleted or
-renamed, and the Console offers no tags for it. `GET /topics` puts it first on the first page,
-however many topics are newer, and leaves it out of the pages after. A runtime from before Solo lists none, and the Console shows none for it.
+Solo is the owner's one conversation with the agent. The chat page has two modes, Solo
+and Topics, chosen in the menu beside the page's title (or in Settings → General) and
+kept on the device. Topics mode lists the ordinary topics and the threads Solo started;
+Solo itself has no row in the topic list. Each agent has one Solo, the reserved topic
+`_solo`, made the first time the topic list (or Solo itself) is asked for; it cannot be
+deleted or renamed, and the Console offers no tags for it. `GET /topics` puts it first on
+the first page, however many topics are newer, and leaves it out of the pages after. A
+runtime from before Solo lists none, and the Console then has no mode menu and stays on
+topics.
 
 A Solo message is an owner chat run (it gets the tools in
 [Other topics and workspaces](#other-topics-and-workspaces)) with one tool more,

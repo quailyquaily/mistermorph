@@ -355,24 +355,16 @@ export function TopicSidebar(props: {
             when={view() === "agents"}
             else={
               <If
-                when={c.isSoloTopicID(row().topic?.id)}
+                when={c.isCronTopicID(row().topic?.id) && !row().topic?.icon}
                 else={
-                  <If
-                    when={c.isCronTopicID(row().topic?.id) && !row().topic?.icon}
-                    else={
-                      <Image class="overflow-hidden"
-                        src={c.topicIcon(row().topic)}
-                        accessibilityElementsHidden
-                        style={{ width: 20, height: 20, tintColor: token("subtle") as string }}
-                      />
-                    }
-                  >
-                    <Icon name="PhAlarm" size={20} color="subtle" />
-                  </If>
+                  <Image class="overflow-hidden"
+                    src={c.topicIcon(row().topic)}
+                    accessibilityElementsHidden
+                    style={{ width: 20, height: 20, tintColor: token("subtle") as string }}
+                  />
                 }
               >
-                {/* Solo (FT186), the owner's one conversation: always first, with its own mark. */}
-                <Icon name="PhUserCircle" size={20} color="subtle" testID="chat-topic-solo-icon" />
+                <Icon name="PhAlarm" size={20} color="subtle" />
               </If>
             }
           >

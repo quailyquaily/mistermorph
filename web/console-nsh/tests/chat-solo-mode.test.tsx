@@ -48,12 +48,13 @@ const lastLocation = (app: App) => {
   return String((writes.at(-1)?.data as any)?.url || "");
 };
 
-test("Topics mode is the default: the list with Solo pinned in it, as before", async () => {
+test("Topics mode is the default: the list of topics, without a row for Solo", async () => {
   const { app } = await openConsole({ location: "/e/default/chat", api: runtime() });
   await app.waitFor("id:chat-topic-sidebar");
   expect(app.shows("id:chat-topics-title >> text:Topics")).toBe(true);
   expect(app.shows("id:chat-topic-sidebar >> text:Trip plans")).toBe(true);
-  expect(app.shows("id:chat-topic-sidebar >> text:Solo")).toBe(true);
+  expect(app.shows("id:chat-topic-sidebar >> text:Build report")).toBe(true);
+  expect(app.count("id:chat-topic-row-_solo")).toBe(0);
   expect(app.shows("id:nav-chat >> text:Topics")).toBe(true);
 });
 
@@ -70,7 +71,7 @@ test("Solo mode on a desktop: the page opens on Solo, the navigation says Solo, 
   expect(app.count("id:chat-topic-new")).toBe(0);
   // Nothing else of the topic list: not the other topics, not Solo as a row.
   expect(app.shows("id:chat-topic-sidebar >> text:Trip plans")).toBe(false);
-  expect(app.count("id:chat-topic-solo-icon")).toBe(0);
+  expect(app.count("id:chat-topic-row-_solo")).toBe(0);
   // On Solo itself there is nowhere to go back to.
   expect(app.count("id:chat-solo-back")).toBe(0);
 });

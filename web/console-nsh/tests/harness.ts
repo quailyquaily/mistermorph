@@ -396,3 +396,18 @@ export function scrollProbe(app: App) {
     },
   };
 }
+
+/**
+ * Chooses Solo or Topics in the mode menu beside the page's title (components/chat/ChatModeMenu.tsx):
+ * a menu on a desktop, the floating list on a phone. `words` is the choice's label ("Solo", "Topics").
+ */
+export async function chooseChatMode(app: App, mode: "solo" | "topics", words = mode === "solo" ? "Solo" : "Topics") {
+  await app.waitFor("id:chat-mode-menu-trigger");
+  await app.press("id:chat-mode-menu-trigger");
+  const item = `role:menuitemcheckbox[${words}]`;
+  const row = `id:chat-mode-menu-popup-option-${mode}`;
+  await app.waitUntil(() => app.count(item) + app.count(row) > 0);
+  const choice = app.count(row) > 0 ? row : item;
+  await app.press(app.count(row) > 0 ? `${row} >> text:${words}` : item);
+  await app.waitFor(choice, { state: "gone" });
+}

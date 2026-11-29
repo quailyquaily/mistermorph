@@ -699,7 +699,7 @@ export function createChatController() {
         if (awarenessVisible) awarenessTopic = topic;
         continue;
       }
-      // Solo has its own place, first in the list (soloTopicGroup).
+      // Solo is not in the list: the mode menu goes to it (components/chat/ChatModeMenu.tsx).
       if (isAgentLinkTopicID(id) || isCronTopicID(id) || isSoloTopicID(id)) continue;
       items.push(topic);
     }
@@ -708,11 +708,13 @@ export function createChatController() {
     }
     return awarenessTopic ? [awarenessTopic, ...items] : items;
   });
-  // Solo (FT186), the owner's one conversation, pinned first in the date and tag views. The runtime
-  // puts it first on the first topics page however many topics are newer (consoleSoloTopics). A
-  // runtime from before Solo lists none, and the list has no Solo then.
+  // Solo (FT186), the owner's one conversation. The runtime puts it first on the first topics page
+  // however many topics are newer (consoleSoloTopics), and the Console keeps it there for the mode
+  // menu, Solo mode and the way back from a thread, though no view of the topic list has a row for
+  // it. A runtime from before Solo lists none, and there is no mode menu then.
   const soloTopic = computed(() => topics().find((topic) => isSoloTopicID(normalizeTopicID(topic?.id))) || null);
-  const soloTopicGroup = computed(() => (soloTopic() ? { key: "solo", label: "", topics: [soloTopic()], solo: true } : null));
+  // Solo counts though it has no row: with no topic beside it the list still shows, its head's mode
+  // menu being the way to it.
   const hasVisibleTopics = () => visibleTopics().length > 0 || soloTopic() !== null;
   // Solo mode (lib/stores/chatModeStore.js): the chat page is Solo's conversation and the work
   // threads it started, and nothing else of the topic list; Topics mode is the list as it was. One
@@ -1009,8 +1011,8 @@ export function createChatController() {
     }
     if (topicSidebarView() === "agents") return agentTopics().length > 0 ? [{ key: "agents", label: "", topics: agentTopics() }] : [];
     if (topicSidebarView() === "cron") return cronSidebarGroups(topics());
-    const solo = soloTopicGroup() ? [soloTopicGroup()] : [];
-    return topicSidebarView() === "tags" ? [...solo, ...topicTagGroups()] : [...solo, ...(pinnedTopicGroup() ? [pinnedTopicGroup()] : []), ...topicDayGroups()];
+    if (topicSidebarView() === "tags") return topicTagGroups();
+    return pinnedTopicGroup() ? [pinnedTopicGroup(), ...topicDayGroups()] : topicDayGroups();
   });
   const knownTags = computed(() => knownTopicTags(topics()));
   const selectedTopicOrdinaryTags = () => ordinaryTopicTags(selectedTopic());

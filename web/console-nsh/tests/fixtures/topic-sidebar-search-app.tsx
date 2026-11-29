@@ -39,7 +39,6 @@ const c = {
   cronToggleTitle: () => "Job runs",
   cronTopicModel: () => "",
   isCronTopicID: () => false,
-  isSoloTopicID: (id: any) => String(id ?? "").trim() === "_solo",
   topicStartedFromSolo: (topic: any) => topic?.started_from === "_solo",
   loadOlderTopics: async () => {},
   mobileMode: () => mobile(),
