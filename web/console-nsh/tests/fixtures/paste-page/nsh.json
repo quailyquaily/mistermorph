@@ -1,0 +1,8 @@
+{
+  "capabilities": {
+    "host": ["morph.*"]
+  },
+  "web": {
+    "host": "./host.js"
+  }
+}

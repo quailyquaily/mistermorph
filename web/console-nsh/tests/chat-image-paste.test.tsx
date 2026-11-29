@@ -230,6 +230,7 @@ function pasteHost(overrides: Partial<Parameters<typeof createComposerPaste>[0]>
   let blocked = "";
   const host = {
     draft: () => draft,
+    endpoint: () => "agent",
     blocked: () => blocked,
     pathsAvailable: () => false,
     resolve: async () => [],

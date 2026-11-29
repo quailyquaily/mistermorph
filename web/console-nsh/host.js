@@ -579,6 +579,65 @@ export async function clientPlatform(nav = globalThis.navigator) {
   return info;
 }
 
+/** What marks a paste among its `file:` URLs (lib/platform.ts `PASTE_MARK`). */
+const PASTE_MARK = "file:#morph-paste-";
+
+/**
+ * Tells the app of a paste with files as the user makes it (`morph.paste.start`, an id). The app's
+ * runtime reads the files' bytes before it hands the paste over (`onPaste`), and by then the app may
+ * show another draft, or have had a later paste. The id goes with the paste, as the first of its
+ * `file:` URLs: the runtime takes what `clipboardData` gives, which is the event's own but for that
+ * list and the reads of its files, known here to their end (`morph.paste.end`: the paste was handed
+ * over, or never will be). Nothing of the clipboard is told, kept or read here, and the browser's own
+ * insertion of the text is as it was.
+ */
+export function watchPastes(player, target = window) {
+  let seq = 0;
+  const onPaste = (event) => {
+    const data = event.clipboardData;
+    const files = [...(data?.files ?? [])];
+    if (files.length === 0) return;
+    const id = String((seq += 1));
+    const reads = [];
+    for (const file of files) {
+      const read = file.arrayBuffer;
+      Object.defineProperty(file, "arrayBuffer", {
+        configurable: true,
+        value: () => {
+          const bytes = read.call(file);
+          // To its end alone: the bytes are not held.
+          reads.push(bytes.then(() => undefined, () => undefined));
+          return bytes;
+        },
+      });
+    }
+    const marked = new Proxy(data, {
+      get(from, key) {
+        if (key === "files") return files;
+        if (key === "getData") {
+          return (type) => {
+            const held = from.getData(type);
+            return String(type).toLowerCase() === "text/uri-list" ? `${PASTE_MARK}${id}\r\n${held}` : held;
+          };
+        }
+        const value = Reflect.get(from, key, from);
+        return typeof value === "function" ? value.bind(from) : value;
+      },
+    });
+    Object.defineProperty(event, "clipboardData", { configurable: true, value: marked });
+    player.hostEvent("morph.paste.start", { id });
+    // After the event: what listens has begun its reads (none: nothing takes this paste's files). The
+    // runtime hands the paste over as they end, before the next task.
+    setTimeout(async () => {
+      await Promise.all(reads);
+      setTimeout(() => player.hostEvent("morph.paste.end", { id }));
+    });
+  };
+  // Before the field's own listener.
+  target.addEventListener("paste", onPaste, true);
+  return () => target.removeEventListener("paste", onPaste, true);
+}
+
 export function createHost(player) {
   const notifications = new Map();
   const voice = createVoiceRecorder(player);
@@ -595,6 +654,7 @@ export function createHost(player) {
   document.addEventListener("visibilitychange", sendVisibility);
   addEventListener("focus", sendVisibility);
   addEventListener("blur", sendVisibility);
+  watchPastes(player);
 
   const functions = new Map([
     [

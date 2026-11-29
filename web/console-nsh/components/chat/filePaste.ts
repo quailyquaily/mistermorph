@@ -24,10 +24,12 @@
 // refused, a later one that fits is taken.
 //
 // Order. Pastes are taken one after another as the user made them, each waiting for the one before,
-// and the files of one keep theirs. The draft is named when the paste comes; one whose draft is no
-// longer on screen when its check ends is dropped without a word, its files given back to the host.
+// and the files of one keep theirs. The draft, its agent and the paste's place are taken when the
+// paste is made: in a browser that is before its files' bytes are read (`start`, host.js
+// `watchPastes`), elsewhere the paste comes with them. One whose draft is no longer on screen, or
+// whose composer is gone, is dropped without a word, its files given back to the host.
 import { platform } from "nsh";
-import { hasFeature, isDesktop, type PastedReference, type PickedFile } from "../../lib/platform";
+import { hasFeature, isDesktop, pasteID, type PastedReference, type PickedFile } from "../../lib/platform";
 import { checkImage, HEAD, heldAsImage, isUnnamed, pasteRefusalLines, sniffImage, TAIL, type FileEdges, type PasteRefusal } from "./imagePaste";
 import { PASTE_BATCH_MAX_BYTES, UPLOAD_MAX_FILE_BYTES } from "./uploads";
 
@@ -38,15 +40,19 @@ export interface PastedContent {
   /** `file:` URLs of files copied in a file manager. */
   uris: string[];
   text: string;
+  /** The paste's id, when it was told as it was made and its bytes were read since (`start`). */
+  id?: string;
 }
 
 export function pastedContent(event: unknown): PastedContent {
   const { files, uris, text } = (event ?? {}) as { files?: unknown; uris?: unknown; text?: unknown };
-  return {
+  const content: PastedContent = {
     files: [...new Set(Array.isArray(files) ? (files as File[]).filter((file) => !!file && typeof file.size === "number") : [])],
     uris: Array.isArray(uris) ? uris.map((uri) => String(uri ?? "")).filter((uri) => uri !== "") : [],
     text: typeof text === "string" ? text : "",
   };
+  const id = content.files.length ? pasteID(content.uris) : "";
+  return id ? { ...content, uris: content.uris.slice(1), id } : content;
 }
 
 /** Whether a paste's paths can be looked at: the desktop app, with a host that does. */
@@ -208,8 +214,13 @@ export async function checkPastedFiles(files: PastedFile[], options: CheckOption
 
 /** What a composer's paste handling works with (the chat page's controller; fakes in tests). */
 export interface ComposerPasteHost {
-  /** Names the draft on screen now (as the drop's): a paste is applied only to the draft it was made in. */
+  /**
+   * Names the draft on screen now (as the drop's), "" once there is none (the page was left): a paste
+   * is applied only to the draft it was made in.
+   */
   draft: () => string;
+  /** The agent the draft's files are uploaded to now. */
+  endpoint: () => string;
   /** Why the composer takes no files now (editing, sending, no agent), or "". */
   blocked: () => string;
   /** Whether the paths of a paste can be looked at here (`filePasteAvailable`). */
@@ -218,8 +229,8 @@ export interface ComposerPasteHost {
   resolve: (entries: string[]) => Promise<PastedReference[]>;
   /** Gives a file the host holds back to it (`releaseFile`). */
   release: (file: PickedFile) => void;
-  /** Adds the files to the draft and uploads them, as picked files are; adds them before it returns. */
-  takeFiles: (files: (File | PickedFile)[]) => void;
+  /** Adds the files to the draft and uploads them to the paste's agent, as picked files are; adds them before it returns. */
+  takeFiles: (files: (File | PickedFile)[], endpoint: string) => void;
   /** Tells the user why files were not taken. */
   refuse: (text: string, type: "error" | "warning") => void;
   /** The words of a refusal (`pasteRefusalKey`). */
@@ -233,11 +244,22 @@ export type PasteOutcome = "taken" | "partial" | "refused" | "stale" | "text";
 
 const RESOLVE_TIMEOUT_MS = 10_000;
 
+/** A paste's place among the composer's, taken as it is made: what it was made in, then what it held. */
+interface PlacedPaste {
+  draft: string;
+  endpoint: string;
+  blocked: string;
+  /** What the paste held, or null when nothing of it comes. */
+  settle: (content: PastedContent | null) => void;
+  outcome: Promise<PasteOutcome>;
+}
+
 /**
  * A composer's handling of pastes: checked one after another, attached in the order of the pastes.
  * Delivered files that are not taken are refused with a reason; a paste that only names files is an
  * ordinary paste, in silence, unless every file it names can be had. Never sent. The returned
- * function resolves once the paste is handled.
+ * function resolves once the paste is handled. A browser's paste with files is told by its id before
+ * its bytes are read (`start`), and once nothing more comes of it (`end`); `close` ends them all.
  */
 export function createComposerPaste(host: ComposerPasteHost) {
   let queue: Promise<unknown> = Promise.resolve();
@@ -267,10 +289,12 @@ export function createComposerPaste(host: ComposerPasteHost) {
     });
   }
 
-  async function take(files: PastedFile[], draft: string): Promise<PasteOutcome> {
+  const current = (placed: PlacedPaste) => placed.draft !== "" && placed.draft === host.draft() && placed.endpoint === host.endpoint();
+
+  async function take(files: PastedFile[], placed: PlacedPaste): Promise<PasteOutcome> {
     const references = files.filter(isReference);
     const checked = await checkPastedFiles(files, { nextNumber });
-    if (draft !== host.draft()) {
+    if (!current(placed)) {
       giveBack(references);
       return "stale";
     }
@@ -285,33 +309,66 @@ export function createComposerPaste(host: ComposerPasteHost) {
     }
     const kept = new Set(checked.accepted.map((file) => (file as PickedFile).id));
     giveBack(references.filter((file) => !kept.has(file.id)));
-    if (checked.accepted.length) host.takeFiles(checked.accepted);
+    if (checked.accepted.length) host.takeFiles(checked.accepted, placed.endpoint);
     if (checked.refused.length) host.refuse(pasteRefusalLines(checked.refused, host.text).join("\n"), "error");
     if (!checked.accepted.length) return "refused";
     return checked.refused.length ? "partial" : "taken";
   }
 
-  return function paste(content: PastedContent): Promise<PasteOutcome> {
-    const { files } = content;
-    const entries = files.length === 0 && host.pathsAvailable() ? pastedPathEntries(content) : [];
-    if (files.length === 0 && entries.length === 0) return Promise.resolve("text");
-    // Named and checked as the paste comes: what the user pasted into is the draft on screen now.
-    const draft = host.draft();
-    const blocked = host.blocked();
-    if (blocked) {
-      if (files.length === 0) return Promise.resolve("text");
-      host.refuse(blocked, "warning");
-      return Promise.resolve("refused");
-    }
-    const run = queue.then(async (): Promise<PasteOutcome> => {
-      if (draft !== host.draft()) return "stale";
-      if (files.length) return take(files, draft);
+  // Told, and not yet here: by their ids.
+  const made = new Map<string, PlacedPaste>();
+
+  /** Takes the next place, in the draft on screen now. */
+  function place(): PlacedPaste {
+    let settle!: PlacedPaste["settle"];
+    const arrival = new Promise<PastedContent | null>((resolve) => {
+      settle = resolve;
+    });
+    const placed = { draft: host.draft(), endpoint: host.endpoint(), blocked: host.blocked(), settle } as PlacedPaste;
+    placed.outcome = queue.then(async (): Promise<PasteOutcome> => {
+      const content = await arrival;
+      if (!content || !current(placed)) return "stale";
+      if (content.files.length) return take(content.files, placed);
       // Blocked while it waited for the paste before it: the disk is not looked at.
       if (host.blocked()) return "text";
-      const references = await resolved(entries);
-      return references.length ? take(references, draft) : "text";
+      const references = await resolved(pastedPathEntries(content));
+      return references.length ? take(references, placed) : "text";
     });
-    queue = run.catch(() => undefined);
-    return run;
-  };
+    queue = placed.outcome.catch(() => undefined);
+    return placed;
+  }
+
+  function end(id: string) {
+    made.get(id)?.settle(null);
+    made.delete(id);
+  }
+
+  /** A paste with files is being made: what the user pastes into is the draft on screen now. */
+  function start(id: string) {
+    // One whose draft is gone comes to nothing, however long it is read: it holds up no other.
+    for (const [earlier, placed] of made) if (!current(placed)) end(earlier);
+    if (!made.has(id)) made.set(id, place());
+  }
+
+  /** The composer is gone: so is every paste still to come. */
+  function close() {
+    for (const id of [...made.keys()]) end(id);
+  }
+
+  function paste(content: PastedContent): Promise<PasteOutcome> {
+    const { files } = content;
+    if (files.length === 0 && !(host.pathsAvailable() && pastedPathEntries(content).length)) return Promise.resolve("text");
+    // Named and checked as the paste was made. An id that was not told here is of another page's time.
+    const placed = content.id ? made.get(content.id) : place();
+    if (content.id) made.delete(content.id);
+    if (!placed) return Promise.resolve("stale");
+    const blocked = current(placed) ? placed.blocked : "";
+    placed.settle(blocked || !current(placed) ? null : content);
+    if (!blocked) return placed.outcome;
+    if (files.length === 0) return Promise.resolve("text");
+    host.refuse(blocked, "warning");
+    return Promise.resolve("refused");
+  }
+
+  return Object.assign(paste, { start, end, close });
 }

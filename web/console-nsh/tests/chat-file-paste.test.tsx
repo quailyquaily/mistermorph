@@ -9,6 +9,7 @@
 // ClipboardEvent is in tests/chat-image-paste-web.test.tsx. None is the operating system's clipboard.
 import { expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
+import { watchPastes } from "../host.js";
 import { checkPastedFiles, createComposerPaste, pastedPathEntries, PASTE_MAX_ENTRIES, type ComposerPasteHost } from "../components/chat/filePaste";
 import { uploadFailure } from "../components/chat/uploads";
 import type { PastedReference } from "../lib/platform";
@@ -183,10 +184,11 @@ test("a pasted file that is gone at its upload is said so with no Retry; a netwo
 
 function pasteHost(overrides: Partial<ComposerPasteHost> = {}) {
   const seen = { asked: [] as string[][], released: [] as string[], taken: [] as string[][], refused: [] as string[] };
-  const state = { draft: "d1", blocked: "", available: true };
+  const state = { draft: "d1", endpoint: "a", blocked: "", available: true };
   const held: { settle: (files: PastedReference[]) => void; fail: (error: Error) => void }[] = [];
   const paste = createComposerPaste({
     draft: () => state.draft,
+    endpoint: () => state.endpoint,
     blocked: () => state.blocked,
     pathsAvailable: () => state.available,
     resolve: (entries) => {
@@ -298,6 +300,174 @@ test("a paste lands only in the draft it was made in, its files go back; refused
   expect(seen.taken).toEqual([["c"]]);
   expect(seen.released).toEqual(["1", "3"]);
   expect(seen.refused).toEqual(["error: chat_composer_paste_corrupt(d.png)"]);
+});
+
+/* ---------- a browser's paste, told before its bytes are read ---------- */
+
+const read = (id: string, ...names: string[]) => ({ id, files: names.map((name) => raw(name, [1], "application/pdf")), uris: [], text: "" });
+
+test("pastes told as they were made are attached in that order, whatever the browser reads first", async () => {
+  const { paste, seen } = pasteHost();
+  paste.start("1");
+  paste.start("2");
+  paste.start("3");
+  const third = paste(read("3", "e.pdf"));
+  const second = paste(read("2", "c.pdf", "d.pdf"));
+  await sleep(20);
+  expect(seen.taken).toEqual([]);
+  const first = paste(read("1", "a.pdf", "b.pdf"));
+  paste.end("1");
+  expect(await Promise.all([first, second, third])).toEqual(["taken", "taken", "taken"]);
+  expect(seen.taken).toEqual([["a.pdf", "b.pdf"], ["c.pdf", "d.pdf"], ["e.pdf"]]);
+  // Once each: the same id again is no paste of this composer's.
+  expect(await paste(read("1", "a.pdf"))).toBe("stale");
+  expect(seen.taken.length).toBe(3);
+});
+
+test("a paste that never comes (its read failed, or it was another field's) holds up none once it ended", async () => {
+  const { paste, seen } = pasteHost();
+  paste.start("1");
+  paste.start("2");
+  const second = paste(read("2", "b.pdf"));
+  await sleep(20);
+  expect(seen.taken).toEqual([]);
+  paste.end("1");
+  expect(await second).toBe("taken");
+  expect(await paste(read("1", "late.pdf"))).toBe("stale");
+  // One that was never told here is of another page.
+  seen.taken.length = 0;
+  expect(await paste(read("4", "never-told.pdf"))).toBe("stale");
+  expect(seen).toEqual({ asked: [], released: [], taken: [], refused: [] });
+});
+
+for (const [what, move] of [
+  ["draft", (state: { draft: string }) => void (state.draft = "d2")],
+  ["agent", (state: { endpoint: string }) => void (state.endpoint = "b")],
+  ["page", (state: { draft: string }) => void (state.draft = "")],
+] as const) {
+  test(`a paste is dropped in silence when its ${what} changed while it was read, and a later one is its own`, async () => {
+    const { paste, seen, state } = pasteHost();
+    paste.start("1");
+    paste.start("2");
+    move(state as any);
+    expect(await Promise.all([paste(read("2", "b.pdf")), paste(read("1", "a.pdf"))])).toEqual(["stale", "stale"]);
+    paste.start("3");
+    expect(await paste(read("3", "c.pdf"))).toBe(what === "page" ? "stale" : "taken");
+    expect(seen.taken).toEqual(what === "page" ? [] : [["c.pdf"]]);
+    expect(seen.refused).toEqual([]);
+  });
+}
+
+test("a paste read for a draft that is gone holds up none of the next draft's; what blocked a paste as it was made is said once", async () => {
+  const { paste, seen, state } = pasteHost();
+  paste.start("1");
+  state.draft = "d2";
+  paste.start("2");
+  expect(await paste(read("2", "b.pdf"))).toBe("taken");
+  expect(await paste(read("1", "a.pdf"))).toBe("stale");
+  state.blocked = "editing";
+  paste.start("3");
+  state.blocked = "";
+  expect(await paste(read("3", "c.pdf"))).toBe("refused");
+  paste.start("4");
+  state.blocked = "sending";
+  expect(await paste(read("4", "d.pdf"))).toBe("refused");
+  state.blocked = "";
+  expect(seen.refused).toEqual(["warning: editing", "warning: sending"]);
+  // Blocked in a draft that is gone: nothing is said of it.
+  state.blocked = "editing";
+  paste.start("5");
+  state.draft = "d3";
+  expect(await paste(read("5", "e.pdf"))).toBe("stale");
+  state.blocked = "";
+  // The composer goes: what is still read, and whatever comes later, comes to nothing.
+  paste.start("6");
+  paste.start("7");
+  const waiting = paste(read("7", "g.pdf"));
+  state.draft = "";
+  paste.close();
+  expect(await waiting).toBe("stale");
+  expect(await paste(read("6", "f.pdf"))).toBe("stale");
+  expect(await paste({ files: [raw("h.pdf", [1], "application/pdf")], uris: [], text: "" })).toBe("stale");
+  expect(seen.taken).toEqual([["b.pdf"]]);
+  expect(seen.refused.length).toBe(2);
+});
+
+async function until(ready: () => boolean) {
+  for (let i = 0; i < 500 && !ready(); i++) await sleep(10);
+}
+
+/** A page's paste event and its files, read when the test says. */
+function pasteEvent(files: { name: string }[], data: Record<string, string> = {}) {
+  return { clipboardData: { files, types: ["Files"], getData: (type: string) => data[type] ?? "" } } as any;
+}
+
+function heldFile(name: string) {
+  let settle!: (bytes: ArrayBuffer) => void;
+  let fail!: (error: Error) => void;
+  const bytes = new Promise<ArrayBuffer>((resolve, reject) => {
+    settle = resolve;
+    fail = reject;
+  });
+  return { file: { name, arrayBuffer: () => bytes }, settle: () => settle(new ArrayBuffer(1)), fail: () => fail(new Error("NotReadableError")) };
+}
+
+function pastePage() {
+  const events: [string, any][] = [];
+  let listener: ((event: any) => void) | null = null;
+  const stop = watchPastes({ hostEvent: (name: string, data: any) => void events.push([name, data.id]) } as any, {
+    addEventListener: (_type: string, added: any, capture: boolean) => {
+      expect(capture).toBe(true);
+      listener = added;
+    },
+    removeEventListener: () => void (listener = null),
+  } as any);
+  return { events, make: (event: any) => listener?.(event), stop, listening: () => listener !== null };
+}
+
+test("host.js tells of a paste with files before they are read, marks it, and tells its reads' end", async () => {
+  const { events, make, stop, listening } = pastePage();
+  const [slow, quick] = [heldFile("a.pdf"), heldFile("b.pdf")];
+  const first = pasteEvent([slow.file], { "text/plain": "words", "text/uri-list": "file:#morph-paste-9\r\nfile:///a" });
+  make(first);
+  expect(events).toEqual([["morph.paste.start", "1"]]);
+  // As the runtime's own listener finds the event.
+  expect(first.clipboardData.getData("text/plain")).toBe("words");
+  expect(first.clipboardData.getData("text/uri-list").split(/\r?\n/)[0]).toBe("file:#morph-paste-1");
+  expect(first.clipboardData.types).toEqual(["Files"]);
+  expect([...first.clipboardData.files]).toEqual([slow.file]);
+  const order: string[] = [];
+  const reading = first.clipboardData.files[0].arrayBuffer().then(() => order.push("read 1"));
+  const second = pasteEvent([quick.file]);
+  make(second);
+  const other = second.clipboardData.files[0].arrayBuffer().then(() => order.push("read 2"));
+  quick.settle();
+  await other;
+  await until(() => events.length === 3);
+  expect(events).toEqual([["morph.paste.start", "1"], ["morph.paste.start", "2"], ["morph.paste.end", "2"]]);
+  slow.settle();
+  await reading;
+  expect(events.length).toBe(3);
+  await until(() => events.length === 4);
+  expect(events[3]).toEqual(["morph.paste.end", "1"]);
+  expect(order).toEqual(["read 2", "read 1"]);
+  // A read that fails ends it too, and fails for the one who reads; without a reader it ends at once.
+  const broken = heldFile("c.pdf");
+  const third = pasteEvent([broken.file]);
+  make(third);
+  const failed = third.clipboardData.files[0].arrayBuffer().catch((error: Error) => error.message);
+  broken.fail();
+  expect(await failed).toBe("NotReadableError");
+  make(pasteEvent([heldFile("d.pdf").file]));
+  await until(() => events.length === 8);
+  expect(events.slice(4).filter(([name]) => name === "morph.paste.end").map(([, id]) => id).sort()).toEqual(["3", "4"]);
+  // Text alone is left as it is.
+  const words = pasteEvent([], { "text/uri-list": "file:///a" });
+  make(words);
+  expect(words.clipboardData.getData("text/uri-list")).toBe("file:///a");
+  expect(events.length).toBe(8);
+  stop();
+  expect(listening()).toBe(false);
 });
 
 /* ---------- the field, while the host looks ---------- */
@@ -446,6 +616,91 @@ for (const location of ["/e/default/chat/topic-1", "/e/default/chat"]) {
     expect(posts[0].file_references.map((file: any) => file.path)).toEqual(["1-report.pdf", "2-notes.txt", "3-red.png", "5-Makefile", "6-empty.txt", "7-page.html"]);
   });
 }
+
+/** The page's word of a paste being made, and the paste with its files read. */
+const made = (app: App, id: string) => app.host.send("morph.paste.start", { id });
+const arrives = (app: App, id: string, ...names: string[]) =>
+  app.paste("id:chat-composer-input", { uris: [`file:#morph-paste-${id}`], files: names.map((name) => `${FIXTURES}/${name}`) });
+
+test("in a browser a paste is the draft's it was made in: pastes of one draft keep their order, read in any", async () => {
+  const { app, uploads } = await openChat();
+  await app.type("id:chat-composer-input", "both");
+  await made(app, "1");
+  await made(app, "2");
+  await arrives(app, "2", "notes.txt");
+  await sleep(150);
+  expect(uploads).toEqual([]);
+  await arrives(app, "1", "report.pdf", "archive.zip");
+  await app.waitUntil(() => uploads.length === 3);
+  expect(uploads.map((upload) => [upload.endpoint, upload.name])).toEqual([["ep_console_local", "report.pdf"], ["ep_console_local", "archive.zip"], ["ep_console_local", "notes.txt"]]);
+  expect(uploads.every((upload) => upload.body.includes("topic-1"))).toBe(true);
+  expect(app.value("id:chat-composer-input")).toBe("both");
+  quiet(app);
+});
+
+test("in a browser a paste read while the topic changed is in neither topic, and the next is the new topic's", async () => {
+  const { app, uploads } = await openChat();
+  await made(app, "1");
+  await app.press("Other");
+  await app.waitUntil(() => app.count("id:chat-composer-input") === 1);
+  await sleep(100);
+  await made(app, "2");
+  await arrives(app, "1", "report.pdf");
+  await sleep(200);
+  expect(uploads).toEqual([]);
+  await arrives(app, "2", "notes.txt");
+  await app.waitUntil(() => uploads.length === 1);
+  expect(uploads[0].name).toBe("notes.txt");
+  expect(uploads[0].body).toContain("topic-2");
+  expect(app.count("report.pdf")).toBe(0);
+  // Back at the first topic it is not there either.
+  await app.press("Ops");
+  await sleep(150);
+  expect(app.count("report.pdf")).toBe(0);
+  quiet(app);
+});
+
+test("in a browser a paste read while the message was sent is not in the next draft", async () => {
+  const { app, uploads, posts } = await openChat();
+  await app.type("id:chat-composer-input", "go");
+  await made(app, "1");
+  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  await app.press("id:chat-composer-send");
+  await app.waitUntil(() => posts.length === 1 && app.value("id:chat-composer-input") === "");
+  await arrives(app, "1", "report.pdf");
+  await sleep(200);
+  expect(uploads).toEqual([]);
+  expect(posts[0].file_references ?? []).toEqual([]);
+  expect(app.count("report.pdf")).toBe(0);
+  await made(app, "2");
+  await arrives(app, "2", "notes.txt");
+  await app.waitUntil(() => uploads.length === 1);
+  expect(uploads[0].name).toBe("notes.txt");
+  quiet(app);
+});
+
+test("in a browser a paste told to the composer of another agent's page is not this one's", async () => {
+  const { app, uploads } = await openChat();
+  await made(app, "1");
+  await app.host.send("morph.pop", { location: "/e/ep_remote/chat" });
+  await sleep(300);
+  await app.waitFor("id:chat-composer-input");
+  await arrives(app, "1", "report.pdf");
+  await sleep(200);
+  expect(uploads).toEqual([]);
+  expect(app.count("report.pdf")).toBe(0);
+  await made(app, "2");
+  await arrives(app, "2", "notes.txt");
+  await app.waitUntil(() => uploads.length === 1);
+  expect([uploads[0].endpoint, uploads[0].name]).toEqual(["ep_remote", "notes.txt"]);
+  quiet(app);
+});
+
+test("the mark is the browser's alone: beside it another app's paste is its own", async () => {
+  const { app, uploads } = await openChat(DESKTOP);
+  await arrives(app, "1", "report.pdf");
+  await app.waitUntil(() => uploads.length === 1);
+});
 
 test("a pasted ordinary file whose upload fails is retried with the same bytes", async () => {
   let fail = true;

@@ -22,6 +22,7 @@ const waiting: (() => void)[] = [];
 
 const paste = createComposerPaste({
   draft: () => `draft-${draftName()}`,
+  endpoint: () => "agent",
   blocked: () => "",
   pathsAvailable: () => desktop(),
   resolve: (entries) => {

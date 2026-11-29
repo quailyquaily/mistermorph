@@ -6,3 +6,5 @@ dist/
 !/android/test/com/mistermorph/
 # Made by scripts/make-paste-fixtures.mjs (FT197): too large to commit.
 /tests/fixtures/paste/large/
+# Made by scripts/make-paste-fixtures.mjs from host.js (FT205).
+/tests/fixtures/paste-page/host.js

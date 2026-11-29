@@ -112,6 +112,7 @@ import {
   hasFocus,
   isVisible,
   localStore,
+  onPasteMade,
   onPasteRefused,
   onVisibilityChange,
   pickFiles,
@@ -600,6 +601,8 @@ export function createChatController() {
   // The draft a drop from the file manager was made on: another conversation, and a send, begin a
   // new one, and what the host answers for a drop on an earlier one is given back (dropOnComposer).
   let composerDropGeneration = 0;
+  // The topic's workspace was changed here: what was pasted for the one before is not for this one.
+  let workspaceChanges = 0;
   let workspaceRequestSeq = 0;
 
   /* ---------- derived ---------- */
@@ -1612,18 +1615,21 @@ export function createChatController() {
   // At most two of the composer's uploads run at once (components/chat/uploads.ts).
   const composerUploadGate = createUploadGate();
 
-  async function uploadComposerFileList(files: (PickedFile | File)[], retryID = "") {
+  /** `recipient`: the agent the files were meant for, when they come later than they were asked for (a paste). */
+  async function uploadComposerFileList(files: (PickedFile | File)[], retryID = "", recipient = "") {
     // Picked files that never reach a draft go back to the host at once.
     const dropPicked = () => {
       if (!retryID) for (const file of files) if (isPickedFile(file)) releaseFile(file);
     };
     if (files.length === 0) return;
-    if (untracked(composerDisabled)) return dropPicked();
+    // A page that was left has no draft: the agent chosen now is not the one it uploaded to.
+    if (!viewActive || untracked(composerDisabled)) return dropPicked();
     const endpointRef = String(untracked(submitEndpointRef) || "").trim();
     if (!endpointRef) {
       err.set(t("msg_select_endpoint"));
       return dropPicked();
     }
+    if (recipient && recipient !== endpointRef) return dropPicked();
     const scope = untracked(composerDraftScope);
     const uploadScope = { endpointRef: String(scope.endpointRef || "").trim(), topicID: normalizeTopicID(scope.topicID) };
     const retryItem = retryID
@@ -1826,18 +1832,22 @@ export function createChatController() {
    * Files pasted into the composer, or named by the paste on the desktop app: checked, then attached
    * in the order of the pastes through the upload every picked file takes. A paste the composer
    * cannot take now, or a file it refuses, says why; the draft's text and files stay as they are. A
-   * paste is the draft's it was made in, with the workspace chosen for it then.
+   * paste is the draft's it was made in, with its agent and the workspace chosen for it then, which a
+   * browser says before it reads the files (`onPasteMade`).
    */
   const composerPaste = createComposerPaste({
-    draft: () => `${composerDraftName()}:${String(untracked(pendingWorkspaceDir) || "").trim()}`,
+    draft: () => (viewActive ? `${composerDraftName()}:${workspaceChanges}:${String(untracked(pendingWorkspaceDir) || "").trim()}` : ""),
+    endpoint: () => String(untracked(submitEndpointRef) || "").trim(),
     blocked: composerPasteBlockedMessage,
     pathsAvailable: filePasteAvailable,
     resolve: resolvePastedPaths,
     release: releaseFile,
-    takeFiles: (files) => void uploadComposerFileList(files),
+    takeFiles: (files, endpoint) => void uploadComposerFileList(files, "", endpoint),
     refuse: (text, type) => pushNotice({ type, text }),
     text: (key, values) => t(key, values),
   });
+
+  cleanup(onPasteMade(composerPaste));
 
   function pasteOnComposer(content: PastedContent) {
     return composerPaste(content);
@@ -2267,6 +2277,7 @@ export function createChatController() {
       workspaceError.set("");
     });
     try {
+      workspaceChanges += 1;
       const data = await runtimeApiFetchForEndpoint(endpointRef, "/workspace", { method: "PUT", body: { topic_id: topicID, workspace_dir: next } });
       rememberRecentWorkspaceDir(String(data?.workspace_dir || next || "").trim());
       applyWorkspacePayload(data, endpointRef);
@@ -2288,6 +2299,7 @@ export function createChatController() {
       workspaceError.set("");
     });
     try {
+      workspaceChanges += 1;
       applyWorkspacePayload(await runtimeApiFetchForEndpoint(endpointRef, `/workspace?topic_id=${encodeURIComponent(topicID)}`, { method: "DELETE" }), endpointRef);
     } catch (error) {
       pushNotice({ type: "error", text: errorMessage(error, t("msg_save_failed")) });
@@ -4231,6 +4243,7 @@ export function createChatController() {
 
   cleanup(() => {
     viewActive = false;
+    composerPaste.close();
     topicActivityTracker.beginRequest();
     closeComposerFilePreview();
     // The drafts go with the controller: their picked files go back to the host.

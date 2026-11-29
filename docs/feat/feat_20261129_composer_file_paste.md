@@ -70,9 +70,33 @@ refused with the reason, as images were.
 - 128 MiB a file; 256 MiB a paste, ordinary files and images together, after the host counted a file
   named twice once. In the paste's order: one that would pass it is refused and named, a later one
   that fits is taken. Two uploads at once, as before.
-- Pastes are taken one after another. One whose draft (agent, topic, sent draft, page, the workspace
-  chosen for the next message) is no longer on screen is dropped without a word, its files given back
-  to the host; one still waiting then asks the host nothing.
+- Pastes are taken one after another, in the order they were made. One whose draft (agent, topic, sent
+  draft, page, the workspace chosen for the next message, the topic's workspace changed here) is no
+  longer on screen is dropped without a word, its files given back to the host; one still waiting then
+  asks the host nothing. The files are uploaded to the agent of the draft the paste was made in, or to
+  none: a page that was left uploads nothing.
+
+### When a paste is made (browsers)
+
+In a browser nsh's runtime reads a paste's files (`arrayBuffer`) and only then raises `onPaste`, to the
+field's handler of the time of the paste, which may be of a page left since. So the page's host
+(`host.js` `watchPastes`, a capturing `paste` listener) tells the app of a paste with files during the
+ClipboardEvent (`morph.paste.start`, an id; nothing of the clipboard). The controller takes the draft,
+the agent, what blocks the composer and the paste's place in the order there. The id goes with the
+paste as the first of its `file:` URLs (`file:#morph-paste-<id>`): the event's `clipboardData` is
+answered by the browser's own, but for that list and the reads of its files, which are known to their
+end (`morph.paste.end`).
+
+- A paste that comes with an id the composer was not told of, or whose draft, agent or page changed
+  since, attaches nothing and says nothing. Its text is in the field it was pasted into.
+- A later paste waits for an earlier one of the same draft, however long that is read; one of another
+  draft holds up none. One that ends without coming (a read that failed, another field's paste, a
+  field without `onPaste`) holds up none. A failed read is, as before, only in the browser's console.
+- A message sent while a paste is still read goes without its file.
+- Only a browser's page marks pastes, and only there is the mark looked at. On the desktop, Android and
+  iOS the platform reads the clipboard itself, on its user interface's thread, and raises `onPaste`
+  with the bytes: what the user does after a paste comes after it. A draft the app changes by itself
+  during such a read is not told apart (from the sources, not exercised).
 
 ## Decisions and limits
 
@@ -106,6 +130,8 @@ is from gpui-fast 0.1.17's sources.
 | Platform | Producer, trigger | What is delivered | Evidence |
 | --- | --- | --- | --- |
 | Chrome (Linux) | script ClipboardEvent with files | files with bytes | 8/8 pass with `nsh test --target web` |
+| Chrome (Linux) | script ClipboardEvent with files whose reads wait | the paste's id at the event, its files when they are read | 7/7 pass with `nsh test --target web`; the whole Console as below |
+| Firefox, Safari, mobile browsers | as above | the same standard event and its `clipboardData` | NOT TESTED |
 | Chrome (Linux) | script ClipboardEvent with a path or file URL as text | text, nothing asked | pass (as above) |
 | Any browser | real file-manager copy, Ctrl/Cmd+V or menu | the browser's files, when it delivers them | NOT TESTED |
 | Windows desktop | Explorer copy, Ctrl+V / menu | `CF_HDROP` as `file:` URLs | host's and the URL conversion's Windows code type-checked for x86_64-pc-windows-gnu, their path grammar unit-tested on Linux; NOT TESTED on Windows |
@@ -129,4 +155,14 @@ is from gpui-fast 0.1.17's sources.
 - `web/console-nsh/tests/chat-file-paste.test.tsx`: the grammar, the classes of files, budgets, order,
   one source, silence, staleness and release, typing while the host looks, and the console in a
   browser, the desktop app (current and older), Android and iOS.
+  And a browser's pastes told as they are made: read in any order, read across a topic, agent or page
+  change or a send, never read; `watchPastes` on its own.
 - `web/console-nsh/tests/chat-image-paste-web.test.tsx`: ordinary files and path text in Chrome.
+- `web/console-nsh/tests/web/chat-paste-reads.test.tsx`: in Chrome, with the runtime, `host.js` and the
+  paste handling as they are, and reads of files that wait for the test. All fail without
+  `watchPastes`.
+- By hand, the built Console in headless Chrome with a stand-in API and delayed reads (a script's
+  ClipboardEvents): with the agent switched while a PDF was read for 1.5 s, the topic switched (a
+  delayed PDF; two 110 MiB archives without any delay), the page left, or the message sent, no upload
+  is made, where the build before uploaded the files to the other agent, topic or draft; a small paste
+  after a slow one is uploaded after it. Not the system's clipboard, nor a slow disk.

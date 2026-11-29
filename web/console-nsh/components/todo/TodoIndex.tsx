@@ -12,7 +12,7 @@
 // - the head sits flush with the list at rest and draws its hairline only once something has
 //   scrolled under it; the list's hidden end fades (createScrollEdges);
 // - every marker lies on one edge of the margin and every name starts on one line (TODO_MARGIN).
-import { effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
 import { pushNotice } from "../../lib/core/notices.js";
@@ -166,6 +166,11 @@ export function TodoIndex(props: {
   onPartLayout?: PartLayoutListener;
 }) {
   const state = props.state;
+  // A paste's files may be handed over after the page was left: nothing is said of them then.
+  let here = true;
+  cleanup(() => {
+    here = false;
+  });
   const parts = createPartProbe(() => props.onPartLayout);
   const display = (task: TodoTask) => state.taskListDisplayTask(task) as TodoTask;
   const on = (task: TodoTask) => display(task).enabled !== false;
@@ -264,7 +269,7 @@ export function TodoIndex(props: {
                 attachHidden
                 // A pasted file is not taken: the paste's text still goes in, and this says why.
                 onPasteContent={(content) => {
-                  if (content.files.length) pushNotice({ type: "warning", text: t("todo_compose_paste_images") });
+                  if (content.files.length && here) pushNotice({ type: "warning", text: t("todo_compose_paste_images") });
                 }}
                 onSubmit={() => void state.composeJob()}
                 // A desktop: the other way to make a job, an empty form, is the toolbar's last

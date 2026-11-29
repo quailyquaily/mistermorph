@@ -555,6 +555,12 @@ Headless tests prove behaviour, not the look.
   (android/src/com/longbridge/nsh/InputBox.java). `nsh test --target web` runs `app.paste` as a
   real ClipboardEvent in Chrome; Chrome refuses to start under a long TMPDIR (its socket path), a
   short or relative one works. See `docs/feat/feat_20261128_composer_image_paste.md`.
+- The web runtime reads a paste's files before it raises `onPaste`, to the handler of the time of the
+  paste: the page, topic or agent may be another by then, the handler's component gone, and a later,
+  smaller paste already there. host.js `watchPastes` tells the app at the ClipboardEvent and marks the
+  paste with an id (`onPasteMade`, `pastedContent`). A test app takes a page's host (`nsh test --target
+  web`) only from the folder of its entry, which must hold its assets too: tests/fixtures/paste-page has
+  its own copy, written by scripts/make-paste-fixtures.mjs.
 - `Picker.pickFiles` leaves a file over 512 MiB unread (`file: null`, `status: "tooLarge"`);
   `lib/mobileHost.ts` leaves it out.
 - A tooltip goes out over a few frames as the next one comes in, so for a moment both show.
