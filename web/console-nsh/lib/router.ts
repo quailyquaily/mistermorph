@@ -371,6 +371,8 @@ export interface Navigation {
   /** A page or the app opened it, replaced the place, or a history step (back/forward buttons, Android's Back) came to it. */
   kind: "push" | "replace" | "pop";
   motion: PageMotion;
+  /** For a history step: which way it went, null when not known (and for every other navigation). */
+  step: "back" | "forward" | null;
 }
 
 const lastNavigation = signal<Navigation | null>(null);
@@ -424,6 +426,8 @@ interface Step {
   tab?: boolean;
   /** For a history step: the motion it replays, or null when not known. */
   motion?: PageMotion | null;
+  /** For a history step: which way it goes, or null when not known. */
+  way?: "back" | "forward" | null;
 }
 
 function commit(next: Route, mode: "push" | "replace" | "none", step: Step) {
@@ -435,7 +439,7 @@ function commit(next: Route, mode: "push" | "replace" | "none", step: Step) {
   else if (mode === "replace") motionHistory.replace(next.fullPath, motion);
   batch(() => {
     pending.set("");
-    lastNavigation.set({ seq: ++commitSeq, from, to: next, kind: step.kind, motion });
+    lastNavigation.set({ seq: ++commitSeq, from, to: next, kind: step.kind, motion, step: step.way ?? null });
     current.set(next);
   });
   if (mode !== "none") writeHistory(mode, next.fullPath);
@@ -561,8 +565,9 @@ export function startRouter() {
     // was just chosen in the dialog.
     if (untracked(pending) === "" && untracked(current)?.fullPath === historyLocation(location)) return;
     // The history moved already: note which way, whatever the leave guard says.
+    const way = motionHistory.stepTo(historyLocation(location));
     const motion = motionHistory.pop(historyLocation(location));
-    const step: Step = { kind: "pop", motion };
+    const step: Step = { kind: "pop", motion, way };
     if (leaveGuard) {
       const guardFn = leaveGuard;
       void Promise.resolve(guardFn(location)).then((leave) => {

@@ -124,7 +124,7 @@ import {
 import { createComposerDrop, fileDropAvailable, localDirectoryUsable } from "../../components/chat/fileDrop";
 import { createComposerPaste, draftImageLimitMessage, modelImageNote } from "../../components/chat/imagePaste";
 import { createUploadGate, formatLimit, missingReferenceIndexes, UPLOAD_MAX_FILE_BYTES, uploadFailure } from "../../components/chat/uploads";
-import { currentRoute, locationOf, router } from "../../lib/router";
+import { currentRoute, locationOf, navigation, router } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { dismissSoftKeyboard } from "../../lib/softKeyboard";
@@ -1376,8 +1376,11 @@ export function createChatController() {
     if (!id) return;
     const fromSolo =
       untracked(mobileTopicSplitEnabled) && !untracked(creatingTopic) && isSoloTopicID(normalizeTopicID(untracked(selectedTopicID))) && !isSoloTopicID(id);
-    selectTopic(id);
-    if (fromSolo) soloReturn.set({ endpointRef: String(untracked(submitEndpointRef) || "").trim(), topicID: id });
+    // One change: the topic is never shown for a moment as one opened another way.
+    batch(() => {
+      selectTopic(id, fromSolo ? { turn: "push" } : {});
+      if (fromSolo) soloReturn.set({ endpointRef: String(untracked(submitEndpointRef) || "").trim(), topicID: id });
+    });
   }
 
   // Solo mode opens on Solo: the chat page's own address (no topic named) shows its conversation,
@@ -1400,7 +1403,8 @@ export function createChatController() {
   function leaveConversation() {
     if (untracked(soloMode) || untracked(mobileReturnsToSolo)) {
       // Solo takes the topic's place in the history, as the topic list does when Back goes there.
-      selectTopic(SOLO_TOPIC_ID, { replace: true });
+      const topicID = normalizeTopicID(untracked(selectedTopicID));
+      selectTopic(SOLO_TOPIC_ID, { replace: true, ...(topicID && !isSoloTopicID(topicID) && !untracked(creatingTopic) ? { turn: "pop" as const } : {}) });
       return;
     }
     showTopicsView();
@@ -3594,10 +3598,41 @@ export function createChatController() {
     };
   }
 
-  function selectTopic(topicID: string, options: { replace?: boolean } = {}) {
+  // Solo ↔ one of its topics on a phone (FT208): both are the chat page's conversation, so the topic
+  // in it changing moves nothing by itself. The page has two places for a conversation
+  // (ChatPage's panes 1 and 2); a turn puts the next one in the other, in the same change as its
+  // topic, and the two slide past each other: "push" into a topic opened from Solo, "pop" back to
+  // Solo. Only those navigations turn it: any other change of topic stays where it is, as before.
+  // Solo is in the first and its topics in the second, where nothing else decided it (a pane over
+  // the other is then also the later of the two views, and no view has to be moved for it).
+  const firstSlot = () => (untracked(routeTopicID) && !isSoloTopicID(untracked(routeTopicID)) ? 2 : 1);
+  const conversationSlot = signal<1 | 2>(firstSlot());
+  let turnKind: "push" | "pop" = "push";
+  const conversationTurn = () => turnKind;
+  function turnConversation(kind: "push" | "pop") {
+    if (!untracked(mobileTopicSplitEnabled) || !untracked(showChatPane)) return;
+    turnKind = kind;
+    conversationSlot.set(untracked(conversationSlot) === 1 ? 2 : 1);
+  }
+  /** The topic list is there, with no conversation on screen: the next one opens where it would have at first. */
+  function resetConversationSlot() {
+    conversationSlot.set(firstSlot());
+  }
+  /** Which way the route's last step turns the conversation: a step of the history between Solo and another topic. */
+  function turnOfHistoryStep(topicID: string): "push" | "pop" | null {
+    const last = untracked(navigation);
+    const from = normalizeTopicID(untracked(selectedTopicID));
+    if (!last || last.kind !== "pop" || untracked(creatingTopic) || !from || !topicID || from === topicID) return null;
+    if (from === AWARENESS_TOPIC_ID || topicID === AWARENESS_TOPIC_ID) return null;
+    if (isSoloTopicID(topicID)) return last.step === "forward" ? null : "pop";
+    return isSoloTopicID(from) && last.step === "forward" ? "push" : null;
+  }
+
+  function selectTopic(topicID: string, options: { replace?: boolean; turn?: "push" | "pop" } = {}) {
     const id = normalizeTopicID(topicID);
     if (!id) return;
     cancelEntryFocus();
+    let loading: Promise<unknown> | null = null;
     batch(() => {
       soloReturn.set(null);
       topicDeleteError.set("");
@@ -3608,10 +3643,14 @@ export function createChatController() {
       workspaceBrowserPendingMode.set(false);
       selectedTopicID.set(id);
       applyComposerTopicLLMProfile("");
+      if (!options.turn) return;
+      turnConversation(options.turn);
+      // In the same change, so the conversation coming in never shows the other one's messages.
+      loading = loadHistory();
     });
     rememberTopicSelection(untracked(submitEndpointRef), id);
     syncMobileTopicView({ preferChat: true });
-    void loadHistory().finally(focusComposerOnDesktop);
+    void (loading ?? loadHistory()).finally(focusComposerOnDesktop);
     void syncChatRoute(id, options);
   }
 
@@ -4232,6 +4271,31 @@ export function createChatController() {
     conversationExit = next;
   }
 
+  // A step of the history between Solo and another topic: that conversation opens at once (the list
+  // and its messages load into it), as it does when it is opened by a press.
+  async function openHistoryStep(topicID: string, turn: "push" | "pop") {
+    cancelEntryFocus();
+    let loading: Promise<unknown> | null = null;
+    batch(() => {
+      // Opened another way than from Solo: it leads back to the list, as before.
+      if (soloReturn()?.topicID !== topicID) soloReturn.set(null);
+      topicSidebarView.set(topicSidebarViewFor(topicID, topicSidebarView()) as SidebarView);
+      creatingTopic.set(false);
+      selectedTopicID.set(topicID);
+      applyComposerTopicLLMProfile("");
+      turnConversation(turn);
+      loading = loadHistory();
+    });
+    rememberTopicSelection(untracked(submitEndpointRef), topicID);
+    syncMobileTopicView({ preferChat: true });
+    focusComposerOnDesktop();
+    await loading;
+    if (!viewActive || normalizeTopicID(untracked(selectedTopicID)) !== topicID || untracked(routeTopicID) !== topicID) return;
+    await loadTopics({ preferredTopicID: topicID, preserveSelection: true });
+    // The agent has it no more: the list, as an address naming a topic that is gone.
+    if (viewActive && untracked(routeTopicID) === topicID && !normalizeTopicID(untracked(selectedTopicID)) && !untracked(creatingTopic)) await loadHistory();
+  }
+
   let lastRouteTopic: string | undefined;
   effect(() => {
     const topicID = routeTopicID();
@@ -4242,6 +4306,11 @@ export function createChatController() {
       }
       if (lastRouteTopic === topicID) return;
       lastRouteTopic = topicID;
+      const turn = turnOfHistoryStep(topicID);
+      if (turn) {
+        void openHistoryStep(topicID, turn);
+        return;
+      }
       // The route went somewhere other than the topic opened from Solo (the browser's back or
       // forward, a link): that topic no longer leads back to Solo.
       if (soloReturn() && soloReturn()!.topicID !== topicID) soloReturn.set(null);
@@ -4399,6 +4468,9 @@ export function createChatController() {
     soloTopic,
     soloThreads,
     soloConversationShown,
+    conversationSlot,
+    conversationTurn,
+    resetConversationSlot,
     soloThreadsAtRight,
     soloDashboardOpen,
     soloDashboardAvailable,

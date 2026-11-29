@@ -204,6 +204,14 @@ export function goBack(): boolean {
 /** Where `goBack` would go (path, query and hash), or "" when it cannot. */
 export const previousLocation = () => (MOBILE ? mobileHost.previousEntry() : "");
 
+/**
+ * Takes the keyboard's focus off what is hidden from assistive technology (a pane going out). Only
+ * a browser keeps it on a control there; a text field's focus goes with `Keyboard.dismiss`.
+ */
+export function dropHiddenFocus() {
+  if (isBrowser()) void hostChannel.call("morph.dropHiddenFocus").catch(() => {});
+}
+
 export function setDocumentTitle(title: string) {
   if (hosted) void hostChannel.call("morph.title", { title }).catch(() => {});
 }

@@ -633,6 +633,14 @@ export function createHost(player) {
       },
     ],
     ["morph.title", ({ title }) => void (document.title = title)],
+    // A pane on its way out keeps no focus (lib/platform.ts `dropHiddenFocus`).
+    [
+      "morph.dropHiddenFocus",
+      () => {
+        const active = document.activeElement;
+        if (active?.closest?.('[aria-hidden="true"]')) active.blur();
+      },
+    ],
     // The browser's own chrome around the page follows the theme shown (lib/platform.ts).
     ["morph.themeColor", ({ color, theme }) => {
       setThemeColor(color);

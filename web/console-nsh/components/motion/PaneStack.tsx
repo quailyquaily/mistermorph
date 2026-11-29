@@ -76,12 +76,25 @@ export const PANE_ARRIVAL_MS = 500;
 
 export function createPaneStack(
   level: () => number | null,
-  options: { driver?: SlideDriver; arrivalMs?: number } = {},
+  options: {
+    driver?: SlideDriver;
+    arrivalMs?: number;
+    /** Which way a change of level slides, for levels that are not one further in than the other (default: to a higher level is further in). */
+    kind?: (prev: number, next: number) => "push" | "pop";
+    /**
+     * The panes are mounted in the order of their levels. A pane going out is then restacked only
+     * where that order is not the slide's: a browser puts the scrollers of a view it restacks back
+     * at their top.
+     */
+    inOrder?: boolean;
+  } = {},
 ): PaneStack {
   const bornAt = Date.now();
   const motions: Motion[] = Array.from({ length: LEVELS }, () => createMotion());
   const exiting = signal<number | null>(null);
   const sliding = signal<"push" | "pop" | null>(null);
+  // Whether the pane going out has to leave its place in the order to be under or over the other.
+  let restacks = true;
   // The level fully shown: the one before while a slide runs, the new one once it has ended.
   const shownLevel = signal<number | null>(untracked(level));
   let generation = 0;
@@ -140,8 +153,9 @@ export function createPaneStack(
           motion.reset();
         }
       });
-      const kind = next > prev ? "push" : "pop";
+      const kind = options.kind?.(prev, next) ?? (next > prev ? "push" : "pop");
       const frames = slideFrames(kind, windowSize().width);
+      restacks = !options.inOrder || (kind === "push") !== next > prev;
       // A text field of the pane going out keeps neither the focus nor the keyboard.
       Keyboard.dismiss();
       if (!moving.includes(next)) motions[next].translateX.set(frames.incoming[0]);
@@ -190,7 +204,7 @@ export function createPaneStack(
         ...motions[at].style,
         ...(out ? FILL : {}),
         // The pane that stays is never restacked (above).
-        zIndex: out ? (sliding() === "push" ? -1 : 1) : 0,
+        zIndex: out && restacks ? (sliding() === "push" ? -1 : 1) : 0,
         pointerEvents: out ? "none" : "auto",
       };
     },

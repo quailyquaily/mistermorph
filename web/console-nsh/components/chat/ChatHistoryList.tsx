@@ -293,7 +293,7 @@ export function ChatHistoryList(props: {
       return;
     }
     void node.measureScrollPosition().then((place) => {
-      if (!place || list !== node || awaiting || restoring || untracked(following) || untracked(topic) !== now) return;
+      if (!place || list !== node || awaiting || restoring || untracked(following) || untracked(topic) !== now || (pageShown && !untracked(pageShown))) return;
       const id = untracked(rows)[place.index];
       if (id) rememberScroll(memoryKey, { y, selection: now, anchor: { id, offset: place.offset } });
     });

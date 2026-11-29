@@ -121,7 +121,8 @@ test("Solo mode on a phone: Solo is the page, with no way back, the navigation s
   await app.waitFor("text:Working in the thread.");
   // A thread is a conversation over Solo: Back returns there, and the navigation is away.
   await app.waitFor("id:chat-back");
-  expect(app.count("id:chat-solo-threads-button")).toBe(0);
+  // (Solo, with its button, slides out from under it.)
+  await app.waitFor("id:chat-solo-threads-button", { state: "gone" });
   await app.press("id:chat-back");
   await app.waitFor("text:Solo answers here.");
   await app.waitFor("id:chat-back", { state: "gone" });
