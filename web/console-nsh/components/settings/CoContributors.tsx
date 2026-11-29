@@ -318,7 +318,7 @@ export function CreditTile(props: {
       onPress={() => props.onPress()}
       testID={props.testID}
       class={`min-h-29 min-w-0 items-center justify-center gap-2 ${CARD_CORNERS} border ${isMobile() ? "px-1.5" : "px-3"} py-3.5 transition-colors duration-160 hover:border-blue/35 hover:bg-hover focus:border-blue/35 focus:bg-hover ${
-        props.selected ? "border-blue/50 bg-selection" : "border-line/70 bg-paper/96"
+        props.selected ? "border-blue/45 bg-selection" : "border-line/70 bg-paper/96"
       }`}
     >
       <If when={props.external}>
