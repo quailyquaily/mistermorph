@@ -1,31 +1,20 @@
 // Images pasted into the chat composer (FT197): a screenshot or an image copied in another app,
 // pasted with Ctrl/Cmd+V, the edit menu's Paste, Android's long-press Paste or a keyboard's image
-// (Gboard's clipboard), or the iPhone's edit menu. The platform reads the clipboard when the user
-// pastes and gives the field's `onPaste` the images as `File`s (the browser's ClipboardEvent files on
-// the web; GPUI's, Android's and UIKit's clipboard on the apps); the app never reads the clipboard
-// itself. The text of a paste goes into the field as before (nsh's `pasteBehavior` "insert"): an
-// image paste adds attachments and never sends.
+// (Gboard's clipboard), or the iPhone's edit menu. This is the image's part of a paste: what its
+// bytes are and what it is attached as; filePaste.ts takes the paste itself (its order, the other
+// files, the paths, the budgets).
 //
 // What the platform says of a pasted file is not trusted: nsh names an image of unknown bytes
 // `image.png` (nsh-core `PastedFile::image`), a browser may give no name or a wrong type. The bytes
 // decide: PNG, JPEG and WebP (what the agent shows the model, internal/imagemime) are taken, named
 // with their own extension; GIF, BMP, TIFF, HEIC, AVIF and SVG are refused with the formats that
 // work (no conversion here; the desktop app turns BMP and TIFF into PNG before they get here); bytes
-// that are no image, an empty file or a truncated PNG/WebP are refused as unreadable. An image over
-// the upload budget (128 MiB, uploads.ts) is refused before it is uploaded, and a paste attaches at
-// most 256 MiB of images in all: the ones past that are refused, the others are taken. Size is
-// checked on what the platform delivered (after a native conversion, which may make it larger).
+// that are no image, an empty file or a truncated PNG/WebP are refused as unreadable.
 //
 // What the model is shown is another matter: a large original is attached all the same. The
 // console's agent shows the model at most three images of a message, each at most 5 MiB, and fails
 // a task with a larger one (cmd/mistermorph/consolecmd console_file_references.go), so the send
 // refuses such a draft (draftImageLimitMessage) and the pill says why (modelImageNote).
-//
-// Pastes are taken one after another in the order the user made them: each waits for the one
-// before, so a large first image read slowly never lands after a later small one, and the files of
-// one paste keep their order. The draft is named when the paste comes; a paste whose draft is no
-// longer on screen when its check ends (another conversation, a sent draft, a page left) is
-// dropped without a word.
 import { droppedNames } from "./fileDrop";
 import { formatLimit, PASTE_BATCH_MAX_BYTES, UPLOAD_MAX_FILE_BYTES } from "./uploads";
 
@@ -54,8 +43,8 @@ const FORMAT_NAMES: Record<string, string> = {
 };
 
 /** How many bytes of a file's start and end the check reads. */
-const HEAD = 64;
-const TAIL = 64;
+export const HEAD = 64;
+export const TAIL = 64;
 
 const ascii = (bytes: Uint8Array, at: number, text: string) => {
   if (bytes.length < at + text.length) return false;
@@ -113,20 +102,34 @@ export function isModelImageName(name: unknown): boolean {
 
 /** Names nsh and browsers give an image that had none: they say nothing of the image. */
 const GENERIC_NAME = /^(image|clipboard|unknown|untitled|blob)(\.[a-z0-9]+)?$/i;
+/** Those of them that stand for a payload without a name: no extension of another kind of file. */
+const UNNAMED = /^((image|clipboard|blob)(\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif|avif|svg))?)?$/i;
+const IMAGE_EXTENSION = /\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif|avif|svg)$/i;
+
+const GENERIC_TYPES = new Set(["", "application/octet-stream", "binary/octet-stream"]);
 
 /**
- * The pasted files that may be images: of an image type, of none or of the generic binary type (the
- * bytes decide). Files of another known type (a PDF copied in a file manager) are left as before.
+ * Whether a pasted file is held to be an image (and so must be one the model can be shown), by what
+ * it says it is and, for one that says nothing, by its bytes; else it is an ordinary file, attached
+ * as it is. An image's type or extension is a claim the bytes must keep; so is having neither a name
+ * nor a type (a clipboard's bare image). A named file of no known type is an image only when its
+ * first bytes are unmistakably one: two letters (BMP), a TIFF header (camera raws) or markup are not.
+ * `onDisk`: a file of this device, which is what its own name says.
  */
-export function pastedImageCandidates(event: unknown): File[] {
-  const files = (event as { files?: unknown } | null)?.files;
-  if (!Array.isArray(files)) return [];
-  return files.filter((file): file is File => {
-    if (!file || typeof (file as Blob).size !== "number") return false;
-    const type = String((file as File).type || "").trim().toLowerCase();
-    return type === "" || type === "application/octet-stream" || type.startsWith("image/");
-  });
+export function heldAsImage(file: { name: string; type: string; kind: ImageKind; onDisk?: boolean }): boolean {
+  const name = String(file.name || "").trim();
+  const type = String(file.type || "").split(";")[0].trim().toLowerCase();
+  if (file.onDisk) return IMAGE_EXTENSION.test(name);
+  const unnamed = UNNAMED.test(name);
+  if (type.startsWith("image/")) return true;
+  // `image.png` of a PDF's type is a file that came without a name (the web runtime's word for it).
+  if (unnamed) return GENERIC_TYPES.has(type);
+  if (IMAGE_EXTENSION.test(name)) return true;
+  return GENERIC_TYPES.has(type) && ["png", "jpeg", "webp", "gif"].includes(file.kind);
 }
+
+/** Whether a pasted file came without a name of its own. */
+export const isUnnamed = (name: unknown) => UNNAMED.test(String(name || "").trim());
 
 export type PasteRefusalReason = "empty" | "unreadable" | "unsupported" | "corrupt" | "too_large" | "batch_too_large";
 
@@ -137,99 +140,37 @@ export interface PasteRefusal {
   format?: string;
 }
 
-export interface CheckedPaste {
-  /** The images to attach, in the paste's order, named and typed after their bytes. */
-  accepted: File[];
-  refused: PasteRefusal[];
-}
-
-export interface CheckOptions {
-  /** The most bytes of one file (UPLOAD_MAX_FILE_BYTES). */
-  maxBytes?: number;
-  /** The most bytes of the paste's accepted files together (PASTE_BATCH_MAX_BYTES). */
-  maxBatchBytes?: number;
-  /** The number the next unnamed image is named after (`clipboard-image-<n>.png`). */
-  nextNumber?: () => number;
-}
-
-async function bytesOf(blob: Blob, start: number, end: number): Promise<Uint8Array> {
-  return new Uint8Array(await blob.slice(start, end).arrayBuffer());
-}
-
 /** The name an accepted image is attached as: its own stem with the extension of its bytes. */
-function imageName(name: string, extension: string, nextNumber: () => number): string {
+function imageName(name: string, extension: string, onDisk: boolean, nextNumber: () => number): string {
   const trimmed = String(name || "").trim().replace(/[\\/]/g, "_");
-  if (!trimmed || GENERIC_NAME.test(trimmed)) return `clipboard-image-${nextNumber()}.${extension}`;
+  if (!trimmed || (!onDisk && GENERIC_NAME.test(trimmed))) return `clipboard-image-${nextNumber()}.${extension}`;
+  const own = extension === "jpg" ? /\.jpe?g$/i : new RegExp(`\\.${extension}$`, "i");
+  if (onDisk && own.test(trimmed)) return trimmed;
   const dot = trimmed.lastIndexOf(".");
   const stem = dot > 0 ? trimmed.slice(0, dot) : trimmed;
   return `${stem}.${extension}`;
 }
 
-/**
- * Looks at the bytes of pasted files: PNG, JPEG and WebP images within the upload budget are
- * accepted (in their order, named and typed after their bytes) while the paste's total stays
- * within its budget; every other one is refused with its reason. Reads only the first and last
- * bytes of each file.
- */
-export async function checkPastedImages(files: File[], options: CheckOptions = {}): Promise<CheckedPaste> {
-  const maxBytes = options.maxBytes ?? UPLOAD_MAX_FILE_BYTES;
-  const maxBatchBytes = options.maxBatchBytes ?? PASTE_BATCH_MAX_BYTES;
-  let counter = 0;
-  const nextNumber = options.nextNumber ?? (() => ++counter);
-  const looks = await Promise.all(
-    files.map(async (file) => {
-      const name = String(file?.name || "").trim();
-      const size = Number(file?.size) || 0;
-      if (size <= 0) return { file, name, refusal: { name, reason: "empty" as const } };
-      try {
-        const head = await bytesOf(file, 0, Math.min(HEAD, size));
-        const tail = size > HEAD ? await bytesOf(file, Math.max(0, size - TAIL), size) : head;
-        return { file, name, size, kind: sniffImage(head), head, tail };
-      } catch {
-        return { file, name, refusal: { name, reason: "unreadable" as const } };
-      }
-    }),
-  );
-  const accepted: File[] = [];
-  const refused: PasteRefusal[] = [];
-  let total = 0;
-  for (const look of looks) {
-    if ("refusal" in look && look.refusal) {
-      refused.push(look.refusal);
-      continue;
-    }
-    const { file, name, size = 0, kind = "", head, tail } = look as {
-      file: File;
-      name: string;
-      size: number;
-      kind: ImageKind;
-      head: Uint8Array;
-      tail: Uint8Array;
-    };
-    const format = MODEL_FORMATS[kind];
-    if (!format) {
-      refused.push(kind && FORMAT_NAMES[kind] ? { name, reason: "unsupported", format: FORMAT_NAMES[kind] } : { name, reason: "corrupt" });
-      continue;
-    }
-    if (!imageIntact(kind, head, tail, size)) {
-      refused.push({ name, reason: "corrupt" });
-      continue;
-    }
-    if (size > maxBytes) {
-      refused.push({ name, reason: "too_large" });
-      continue;
-    }
-    // In the paste's order: one that would take the paste past its budget is refused, a later
-    // smaller one may still fit.
-    if (total + size > maxBatchBytes) {
-      refused.push({ name, reason: "batch_too_large" });
-      continue;
-    }
-    total += size;
-    const named = imageName(name, format.extension, nextNumber);
-    accepted.push(named === file.name && file.type === format.mime ? file : new File([file], named, { type: format.mime }));
+/** The bytes at a file's ends. */
+export interface FileEdges {
+  head: Uint8Array;
+  tail: Uint8Array;
+}
+
+/** What an image is attached as (its name, given once it is attached, and its type), or why it is not. */
+export type CheckedImage = { name: (nextNumber: () => number) => string; type: string } | { refusal: PasteRefusal };
+
+/** Looks at the first and last bytes of a file held to be an image. */
+export function checkImage(file: { name: string; size: number; edges: FileEdges; onDisk: boolean }): CheckedImage {
+  const { name, size, edges } = file;
+  if (size <= 0) return { refusal: { name, reason: "empty" } };
+  const kind = sniffImage(edges.head);
+  const format = MODEL_FORMATS[kind];
+  if (!format) {
+    return { refusal: kind && FORMAT_NAMES[kind] ? { name, reason: "unsupported", format: FORMAT_NAMES[kind] } : { name, reason: "corrupt" } };
   }
-  return { accepted, refused };
+  if (!imageIntact(kind, edges.head, edges.tail, size)) return { refusal: { name, reason: "corrupt" } };
+  return { name: (nextNumber) => imageName(name, format.extension, file.onDisk, nextNumber), type: format.mime };
 }
 
 /** The message key of a refusal reason (with `{names}`, and `{format}` for unsupported ones). */
@@ -242,19 +183,19 @@ export function pasteRefusalKey(reason: PasteRefusalReason): string {
     case "batch_too_large":
       return "chat_composer_paste_batch_too_large";
     case "unreadable":
-      return "chat_composer_paste_unreadable";
+      return "chat_composer_paste_file_unreadable";
     default:
       return "chat_composer_paste_corrupt";
   }
 }
 
-/** One line per reason, in the order the reasons first came, naming the files (unnamed: "image"). */
+/** One line per reason, in the order the reasons first came, naming the files (unnamed: "file"). */
 export function pasteRefusalLines(refused: PasteRefusal[], text: (key: string, values: Record<string, string>) => string): string[] {
   const groups = new Map<string, { names: string[]; formats: string[] }>();
   for (const refusal of refused) {
     const key = pasteRefusalKey(refusal.reason);
     const group = groups.get(key) ?? { names: [], formats: [] };
-    group.names.push(refusal.name || "image");
+    group.names.push(refusal.name || "file");
     if (refusal.format && !group.formats.includes(refusal.format)) group.formats.push(refusal.format);
     groups.set(key, group);
   }
@@ -266,61 +207,6 @@ export function pasteRefusalLines(refused: PasteRefusal[], text: (key: string, v
       batch: formatLimit(PASTE_BATCH_MAX_BYTES),
     }),
   );
-}
-
-/** What a composer's paste handling works with (the chat page's controller; fakes in tests). */
-export interface ComposerPasteHost {
-  /** Names the draft on screen now (as the drop's): a paste is applied only to the draft it was made in. */
-  draft: () => string;
-  /** Why the composer takes no images now (editing, sending, no agent, the TODO list), or "". */
-  blocked: () => string;
-  /** Adds the images to the draft and uploads them, as picked files are; adds them before it returns. */
-  takeFiles: (files: File[]) => void;
-  /** Tells the user why images were not taken. */
-  refuse: (text: string, type: "error" | "warning") => void;
-  /** The words of a refusal (`pasteRefusalKey`). */
-  text: (key: string, values: Record<string, string>) => string;
-}
-
-export type PasteOutcome = "taken" | "partial" | "refused" | "stale" | "empty";
-
-/**
- * A composer's handling of pasted images: checked one paste after another, attached in the order
- * of the pastes, refused with a reason, never sent. The returned function takes the paste's
- * candidate files (`pastedImageCandidates`) and resolves once the paste is handled.
- */
-export function createComposerPaste(host: ComposerPasteHost) {
-  let queue: Promise<unknown> = Promise.resolve();
-  let numbered = 0;
-  const nextNumber = () => ++numbered;
-  return function paste(files: File[]): Promise<PasteOutcome> {
-    const list = (Array.isArray(files) ? files : []).filter(Boolean);
-    if (list.length === 0) return Promise.resolve("empty");
-    // Named and checked as the paste comes: what the user pasted into is the draft on screen now.
-    const draft = host.draft();
-    const blocked = host.blocked();
-    if (blocked) {
-      host.refuse(blocked, "warning");
-      return Promise.resolve("refused");
-    }
-    const run = queue.then(async (): Promise<PasteOutcome> => {
-      if (draft !== host.draft()) return "stale";
-      const checked = await checkPastedImages(list, { nextNumber });
-      if (draft !== host.draft()) return "stale";
-      // What held as the paste came may not hold now (a send began, an edit opened).
-      const nowBlocked = host.blocked();
-      if (nowBlocked) {
-        host.refuse(nowBlocked, "warning");
-        return "refused";
-      }
-      if (checked.accepted.length) host.takeFiles(checked.accepted);
-      if (checked.refused.length) host.refuse(pasteRefusalLines(checked.refused, host.text).join("\n"), "error");
-      if (!checked.accepted.length) return "refused";
-      return checked.refused.length ? "partial" : "taken";
-    });
-    queue = run.catch(() => undefined);
-    return run;
-  };
 }
 
 /** What an attachment's pill says of the model: an image over its size is stored, not shown to it. */

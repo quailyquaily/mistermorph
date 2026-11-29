@@ -117,11 +117,13 @@ import {
   pickFiles,
   releaseFile,
   resolveDroppedFiles,
+  resolvePastedPaths,
   type PickedFile,
   type PickSource,
 } from "../../lib/platform";
 import { createComposerDrop, fileDropAvailable, localDirectoryUsable } from "../../components/chat/fileDrop";
-import { createComposerPaste, draftImageLimitMessage, modelImageNote } from "../../components/chat/imagePaste";
+import { createComposerPaste, filePasteAvailable, type PastedContent } from "../../components/chat/filePaste";
+import { draftImageLimitMessage, modelImageNote } from "../../components/chat/imagePaste";
 import { createUploadGate, formatLimit, missingReferenceIndexes, UPLOAD_MAX_FILE_BYTES, uploadFailure } from "../../components/chat/uploads";
 import { currentRoute, locationOf, router } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
@@ -1811,9 +1813,9 @@ export function createChatController() {
     if (composerFileDropEnabled) await composerDrop(uris);
   }
 
-  /* ---------- images pasted into the field (components/chat/imagePaste.ts) ---------- */
+  /* ---------- files pasted into the field (components/chat/filePaste.ts) ---------- */
 
-  /** Why the composer takes no pasted image now, or "": the add button's rule, said for a paste. */
+  /** Why the composer takes no pasted file now, or "": the add button's rule, said for a paste. */
   function composerPasteBlockedMessage(): string {
     if (untracked(messageEdit)) return t("chat_composer_paste_editing");
     if (untracked(sending)) return t("chat_composer_paste_busy");
@@ -1821,20 +1823,24 @@ export function createChatController() {
   }
 
   /**
-   * Images pasted into the composer: checked by their bytes and the model's limits, then attached
+   * Files pasted into the composer, or named by the paste on the desktop app: checked, then attached
    * in the order of the pastes through the upload every picked file takes. A paste the composer
-   * cannot take now, or an image it refuses, says why; the draft's text and files stay as they are.
+   * cannot take now, or a file it refuses, says why; the draft's text and files stay as they are. A
+   * paste is the draft's it was made in, with the workspace chosen for it then.
    */
   const composerPaste = createComposerPaste({
-    draft: composerDraftName,
+    draft: () => `${composerDraftName()}:${String(untracked(pendingWorkspaceDir) || "").trim()}`,
     blocked: composerPasteBlockedMessage,
+    pathsAvailable: filePasteAvailable,
+    resolve: resolvePastedPaths,
+    release: releaseFile,
     takeFiles: (files) => void uploadComposerFileList(files),
     refuse: (text, type) => pushNotice({ type, text }),
     text: (key, values) => t(key, values),
   });
 
-  function pasteOnComposer(files: File[]) {
-    return composerPaste(files);
+  function pasteOnComposer(content: PastedContent) {
+    return composerPaste(content);
   }
 
   // Images the phone app's runtime could not read, in a paste into a field (lib/platform's

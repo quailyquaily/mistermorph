@@ -50,7 +50,7 @@ import { AttachSourceSheet, type AttachSource, type AttachSourceLabels } from ".
 import { draftFilePillClass, fileIcon } from "./filePill";
 import { draftFilePreviewable } from "./filePreview";
 import { droppedURIs } from "./fileDrop";
-import { pastedImageCandidates } from "./imagePaste";
+import { pastedContent, type PastedContent } from "./filePaste";
 
 // Around the 38-point mic, for a 44-point touch target.
 /** The gap between the composer's edge and a list beyond it (the profile picker's, the add menu's). */
@@ -162,11 +162,11 @@ export interface ChatComposerProps {
   onUploadFrom?: (source: AttachSource) => void;
   uploadSourceLabels?: AttachSourceLabels;
   /**
-   * Images were pasted into the field (imagePaste.ts `pastedImageCandidates`: files of an image
-   * type or of none, in the paste's order), whatever the composer can take now: the handler checks
-   * them and says why it takes none. The paste's text goes into the field as before.
+   * The user pasted into the field: what the paste held (filePaste.ts), whatever the composer can
+   * take now; the handler checks it and says why it takes none of its files. The paste's text goes
+   * into the field as before.
    */
-  onPasteImages?: (files: File[]) => void;
+  onPasteContent?: (content: PastedContent) => void;
   /**
    * Files or directories dragged in from the system's file manager were dropped on the composer
    * (fileDrop.ts): their `file:` URLs, in the order of the drop. Set only where the host can read
@@ -1186,10 +1186,7 @@ export function ChatComposer(props: ChatComposerProps) {
                 syncSuggestions(untracked(value), end);
               }}
               onSubmit={onSubmitKey}
-              onPaste={(event) => {
-                const files = pastedImageCandidates(event);
-                if (files.length) props.onPasteImages?.(files);
-              }}
+              onPaste={(event) => props.onPasteContent?.(pastedContent(event))}
               class={COMPOSER_INPUT_CLASS}
               style={fieldBox()}
             />

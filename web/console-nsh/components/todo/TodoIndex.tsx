@@ -262,8 +262,10 @@ export function TodoIndex(props: {
                 // A job is written in words alone: no workspace or file to add, so no add button.
                 attachDisabled
                 attachHidden
-                // A pasted image is not taken: the paste's text still goes in, and this says why.
-                onPasteImages={() => pushNotice({ type: "warning", text: t("todo_compose_paste_images") })}
+                // A pasted file is not taken: the paste's text still goes in, and this says why.
+                onPasteContent={(content) => {
+                  if (content.files.length) pushNotice({ type: "warning", text: t("todo_compose_paste_images") });
+                }}
                 onSubmit={() => void state.composeJob()}
                 // A desktop: the other way to make a job, an empty form, is the toolbar's last
                 // button, a primary circle the size of Send (a phone has the floating Add).
