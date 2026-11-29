@@ -1,3 +1,7 @@
+---
+branch: factory/FT210-mobile-solo-bottom-nav-continuous-morph
+round: 1
+---
 # Mobile Solo: continuously morph the bottom navigation after page switching
 
 ## factory · 2026-11-29 18:28
@@ -53,3 +57,31 @@ Inspected factory.toml, AGENTS.md, existing requirements and origin/master at 2e
 
 ### Boundaries
 Morph only; one new requirement. No implementation or shipping in this intake, edits to unrelated requirements, new routing/history policy, backend behavior, disclaimer copy, destinations, extra gesture inventory or unrelated redesign. Future implementation must preserve concurrent factory work.
+
+
+## factory · plan · 2026-11-29 22:13
+
+### Behaviour
+Wait for committed destination presentation completion before sinking on entry to Solo; direct Solo entry starts stably sunk. Morph ONE material surface continuously between normal capsule and sunk upper extension, overlapping sink/growth; reveal existing disclaimer and handle together only after geometry completes. Reverse from current geometry on upper-edge tap/upward drag; preserve downward sink controls, bounded drag, cancellation to starting endpoint and press suppression. Latest navigation/endpoint/layout/reduced-motion state cancels obsolete work.
+### Scope
+Mobile nav presentation and minimal shared committed-presentation completion state, bar/composer room coordination, focused regression tests and English docs. Preserve routing/history, back semantics, popups, desktop and FT172. Do not merge pending FT207/208/209 branches or edit their requirements; inspect FT208 for compatible completion conventions only.
+### Decisions
+Separate peek/capsule material and independent timers cannot satisfy continuity; use one outline/material owner with internally positioned slots/content and one current-progress geometry driver. Use actual PageStack/PaneStack presentation completion including immediate navigation, not route mutation or guessed delay. Retain motion tokens and gesture thresholds unless documented adjustment is needed. Intake-only wording is historical intake, not a prohibition on this authorized build.
+### Checking
+Focused rendered interaction/completion tests, reversal/takeover/cancel/stale callback, reduced motion, layout/a11y regressions. Run configured Go gate, nsh check and required parallel scripts/test.sh. Capture browser intermediate-frame evidence both directions, including page-finish before sink and one continuous surface; check 360/390 widths and interruptions as practicable. Explicitly record visual/device/assistive checks not performed.
+
+
+## factory · 2026-11-29 22:13
+
+Built one continuous material surface for mobile Solo navigation, driven by current progress; destination presentation completion gates entry, geometry completes before joint disclaimer/handle reveal. Tap/drag reversal, cancellation, input/focus isolation and coordinated composer room implemented. Added 20 focused tests and English documentation. Also fixes page-layer restacking scroll reset and transient Solo nav removal at entry.
+
+head: e98da4c2
+Manager verified only this item commit against origin/master 2e3f142f; no forbidden paths changed and worktree clean. Independently passed configured gofmt/vet/go test gate and nsh check. Required parallel scripts/test.sh passed on committed tree: 190 files, 0 failed, 340 seconds. Initial manager run failed only Chrome Unix socket path length under the long temporary directory; reran using a shorter per-item temporary directory within the build run, all passed. No source fix needed.
+
+Coder browser checks: 29 scripted Chrome checks plus drag/cancel/takeover/focus/accessibility-tree probes. Captured intermediate light 390px and dark 360px filmstrips in both directions using stretched durations. Browser probes preceded final disclaimer sizing edit; manager's final full suite includes Chrome tests. Visual evidence was temporary and removed with run temporary artifacts, not committed.
+
+Decisions: single progress/surface instead of replacing peek/capsule; sink 390ms from existing choreography, rise 280ms, content reveal 160ms/withdrawal 80ms. Gesture thresholds unchanged. PageStack presentation completion and PaneStack still state, no arbitrary page-completion timeout. Disclaimer can scale to 0.8 at narrow widths. Direct entry stably sunk. No pending factory feature branches merged.
+
+NOT CHECKED: physical Android/iOS, native desktop window, OS gestures/device frame rate, real software keyboard mid-motion, screen readers (Chrome accessibility tree only), workbench opening mid-motion, FT209 enlarged text integration, Safari/Firefox, Chinese/Japanese disclaimer, fast Chrome flick, reduced motion toggled during page slide/reveal. Review integration with pending FT208 presentation and FT209 dynamic sizing before shipping; coder documented merge touchpoints. No merge or ship.
+
+Installs: none; no manifest changes. Recovery removed one stale item temporary directory. Observed a new system-temporary proxy-backlog path during the run; recorded in outside inventory without deleting it (attribution unknown). Coding harness also writes its own task output outside run directory. Initial branch push credential helper lacked repository path; one retry with per-command credential.useHttpPath succeeded. No persistent git settings changed.
