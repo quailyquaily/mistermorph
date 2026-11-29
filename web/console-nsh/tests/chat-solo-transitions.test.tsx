@@ -125,17 +125,18 @@ async function goingBack(app: App, text = THREAD) {
 
 const viaCard = (app: App) => app.press("id:chat-solo-thread.card.running >> text:Build report");
 const viaChip = (app: App) => app.press("id:chat-solo-source-thread");
-async function viaPopup(app: App) {
+async function viaSheet(app: App) {
   await app.press("id:chat-solo-threads-button");
-  await app.waitFor("id:chat-solo-threads-option-thread-1");
-  await app.press("id:chat-solo-threads-option-thread-1");
-  // In a browser the popup steps back over its history entry first.
+  await app.waitFor("id:chat-solo-threads >> id:chat-topic-thread-1");
+  await app.press("id:chat-solo-threads >> id:chat-topic-thread-1");
+  await app.waitFor("id:chat-solo-threads", { state: "gone" });
+  // In a browser the sheet steps back over its history entry first.
   await step(app, "/e/default/chat/_solo");
 }
 const ENTRIES: [string, (app: App) => Promise<unknown>, string][] = [
   ["a running thread's card", viaCard, THREAD],
   ["a thread chip", viaChip, THREAD],
-  ["the Threads popup", viaPopup, THREAD],
+  ["the threads sheet", viaSheet, THREAD],
   ["a topic chip", (app) => app.press("id:chat-solo-source-topic"), "Make a miso soup."],
 ];
 

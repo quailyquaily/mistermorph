@@ -42,10 +42,14 @@ export const HEAD_TAB_TOUCH = 44;
  * while the keyboard is on the tab. The fills follow the tab around it (`group-*`), which on a phone
  * is larger than the circle.
  */
-export const HEAD_TAB_CIRCLE_CLASS = `${circleButtonClass()
-  .split(/\s+/)
-  .map((cls) => (/^(hover|active):/.test(cls) ? `group-${cls}` : cls))
-  .join(" ")} border-2 border-transparent group-selected:${CIRCLE_BUTTON_ON_FILL} group-focus-visible:border-blue`;
+const headTabCircleClass = (size?: "md" | "sm") =>
+  `${circleButtonClass({ size })
+    .split(/\s+/)
+    .map((cls) => (/^(hover|active):/.test(cls) ? `group-${cls}` : cls))
+    .join(" ")} border-2 border-transparent group-selected:${CIRCLE_BUTTON_ON_FILL} group-focus-visible:border-blue`;
+export const HEAD_TAB_CIRCLE_CLASS = headTabCircleClass();
+/** The small tabs' circle (`size="sm"`): the toolbar pill's round buttons' size, beside which they sit. */
+export const HEAD_TAB_SMALL_SIZE = 32;
 
 /** The icons' colours: the current tab blue, the others quiet. */
 export const HEAD_TAB_ICON = { selected: "blue", idle: "subtle" } as const;
@@ -77,11 +81,11 @@ export function headTabsSagCenter(index: number, mobile: boolean, head?: { count
  * next one. Put it last in the head, which must be positioned and draw over what follows it
  * (`relative z-10`): the dip hangs 6pt below the head's edge.
  */
-export function HeadTabsRule(props: { center: () => number | null; color?: string; testID?: string }) {
+export function HeadTabsRule(props: { center: () => number | null; color?: string; testID?: string; /** The tabs' circle, when not the head's 38pt (the small tabs: HEAD_TAB_SMALL_SIZE). */ size?: number }) {
   return (
     <View class="absolute -bottom-[6px] left-0 right-0 h-[7px]" style={{ pointerEvents: "none" }} testID={props.testID}>
       {/* The line's middle lies 0.5pt down the canvas, which starts 1pt above the head's edge: it fills the head's last point. */}
-      <SagRule center={props.center} half={sagHalf(HEAD_TAB_SIZE)} color={props.color ?? "rgba(0, 0, 0, 0)"} line={0.5} class="h-[7px]" />
+      <SagRule center={props.center} half={sagHalf(props.size ?? HEAD_TAB_SIZE)} color={props.color ?? "rgba(0, 0, 0, 0)"} line={0.5} class="h-[7px]" />
     </View>
   );
 }
@@ -92,6 +96,8 @@ export function HeadTabs<T extends string>(props: {
   onChange: (id: T) => void;
   /** A phone: 44pt press targets. */
   mobile?: boolean;
+  /** `sm`: 32pt circles, the toolbar pill's buttons' size (the chat page's workspace panel). */
+  size?: "md" | "sm";
   /** The strip's test id; a tab's is `<name>-<id>`, and the view around it `<name>-<id>-selected` or `-idle`. */
   testID?: string;
   name: string;
@@ -102,7 +108,11 @@ export function HeadTabs<T extends string>(props: {
 }) {
   const parts = createPartProbe(() => props.onPartLayout);
   return (
-    <Tabs class="flex-row items-center" style={{ marginRight: -headTabsPull(!!props.mobile) }} testID={props.testID}>
+    <Tabs
+      class="flex-row items-center"
+      style={{ marginRight: props.mobile && props.size === "sm" ? -(HEAD_TAB_TOUCH - HEAD_TAB_SMALL_SIZE) / 2 : -headTabsPull(!!props.mobile) }}
+      testID={props.testID}
+    >
       <Each of={props.tabs as HeadTab<T>[]} key={(tab) => tab.id}>
         {(tab) => {
           const selected = () => props.value === tab().id;
@@ -135,10 +145,10 @@ export function HeadTabs<T extends string>(props: {
                   if (!selected()) props.onChange(tab().id);
                 }}
                 testID={`${props.name}-${tab().id}`}
-                class={`group items-center justify-center ${props.mobile ? "size-11" : "size-[38px]"}`}
+                class={`group items-center justify-center ${props.mobile ? "size-11" : props.size === "sm" ? "size-8" : "size-[38px]"}`}
               >
                 <View
-                  class={HEAD_TAB_CIRCLE_CLASS}
+                  class={props.size === "sm" ? headTabCircleClass("sm") : HEAD_TAB_CIRCLE_CLASS}
                   onLayout={(event) => {
                     box = boundsFrame(event);
                     report();

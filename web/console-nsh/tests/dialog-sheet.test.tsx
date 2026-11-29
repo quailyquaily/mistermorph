@@ -173,9 +173,12 @@ function expectSlideIn(samples: Sample[], panel: Frame) {
   // the first in sight is near it, not part way up. Samples come every 16ms or so, about 4% of the
   // way; a busy machine skips a frame now and then (some 23% in two), so near is the lower half.
   // From there it only rises, and it is never above its place.
+  // The sampler reads the motion's values a frame at a time, each read answered later: beside
+  // other test files on a busy machine its first answer can come after the slide has begun, so the
+  // frame out of sight was never read. Then the first read is that near one.
   const first = shown.findIndex((s) => s.y < out);
-  expect(first).toBeGreaterThan(0);
-  expect(shown[first - 1].y).toBeGreaterThanOrEqual(out);
+  expect(first).toBeGreaterThanOrEqual(0);
+  if (first > 0) expect(shown[first - 1].y).toBeGreaterThanOrEqual(out);
   expect(shown[first].y).toBeGreaterThan(out * 0.5);
   expect(shown.some((s) => s.y > 0 && s.y < out)).toBe(true);
   for (let i = 1; i < shown.length; i++) expect(shown[i].y).toBeLessThanOrEqual(shown[i - 1].y);

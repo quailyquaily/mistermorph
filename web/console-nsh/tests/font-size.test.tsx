@@ -1,6 +1,7 @@
 // The interface's font size: the five levels and their multiples, what is stored and what an unknown
-// value means, the slider in Settings and in Setup's appearance step (keys, presses, drags, focus),
-// and the text it changes all over the console at once.
+// value means, the fader in Settings and in Setup's appearance step (keys, presses, drags, focus;
+// one bar that fills to the level and reads its value out inside itself), and the text it changes
+// all over the console at once.
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { FONT_LEVELS, DEFAULT_FONT_LEVEL, clampFontLevel, fontLevelScale, scalePoints, sizeTokens, storedFontLevel } from "../lib/core/typography.js";
@@ -18,7 +19,8 @@ const THEME_KEY = "mistermorph.theme";
 const DONE_KEY = "mistermorph.setupAppearance";
 const SCALES = [0.9, 1, 1.15, 1.3, 1.5];
 const NAMES = ["Small", "Standard", "Large", "Extra large", "Largest"];
-const valueText = (level: number) => `${level} of 5 — ${NAMES[level - 1]}${level === 2 ? " (default)" : ""}`;
+// Inside the bar: the level's name alone (a screen reader hears "2 of 5 — Standard (default)").
+const valueText = (level: number) => NAMES[level - 1];
 
 /** The last value the app saved under `key`, undefined when it saved none. */
 function saved(app: App, key: string): string | undefined {
@@ -27,10 +29,10 @@ function saved(app: App, key: string): string | undefined {
 }
 /** A text's size (the core keeps it as a 32-bit float: to a hundredth of a point here). */
 const size = (app: App, selector: string) => Math.round(app.spanStyle(selector).fontSize * 100) / 100;
-/** The slider's level, as its thumb and its value say it. */
+/** The fader's level, as its fill and the value inside the bar say it. */
 async function at(app: App, level: number) {
-  await app.waitFor(`id:font-size-thumb-${level}`);
-  await app.waitFor(`id:font-size-value >> text:${valueText(level)}`);
+  await app.waitFor(`id:font-size-slider >> id:font-size-thumb-${level}`);
+  await app.waitFor(`id:font-size-slider >> id:font-size-value >> text:${valueText(level)}`);
   for (const other of [1, 2, 3, 4, 5]) expect(app.shows(`id:font-size-thumb-${other}`)).toBe(other === level);
 }
 const general = (kv: Record<string, string> = {}, extra = {}) => openConsole({ location: "/e/default/settings/general", kv, ...extra });
@@ -222,19 +224,34 @@ test("a press takes the stop under it, a drag every stop on the way, and no drag
   expect(app.shows("id:font-size-slider-focused")).toBe(true);
 });
 
-test("the slider is named and its stops are named where they fit, the ends where they do not", async () => {
+test("the fader is named, reads its level out inside the bar, and has no value line or row of names beside it", async () => {
   const wide = await general();
-  await wide.app.waitFor("id:font-size-names-all");
-  for (const name of NAMES) expect(wide.app.shows(`id:font-size-names-all >> text:${name}`)).toBe(true);
+  await at(wide.app, 2);
   expect(wide.app.shows("label:Font size")).toBe(true);
-  const phone = await general({ [FONT_KEY]: "5" }, { width: 320, height: 700 });
-  await phone.app.waitFor("id:font-size-names-ends");
-  for (const text of ["1", "2", "3", "4", "5", "Small", "Largest"]) expect(phone.app.shows(`id:font-size-names-ends >> text:${text}`)).toBe(true);
+  // To assistive technology it is one adjustable of that name.
+  expect(wide.app.count("role:adjustable[Font size]")).toBe(1);
+  for (const { app, level } of [
+    { app: wide.app, level: 2 },
+    { ...(await general({ [FONT_KEY]: "5" }, { width: 320, height: 700 })), level: 5 },
+    { ...(await general({ [FONT_KEY]: "4" }, { platform: "android", width: 320, height: 700 })), level: 4 },
+  ]) {
+    await at(app, level);
+    // One value, in the bar; the fill and the value are the only parts.
+    expect(app.count("id:font-size-value")).toBe(1);
+    expect(app.count(`id:font-size >> text:${valueText(level)}`)).toBe(1);
+    expect(app.count("id:font-size-names-all") + app.count("id:font-size-names-ends")).toBe(0);
+    // The other levels are not named anywhere in the control.
+    for (const [index, name] of NAMES.entries()) {
+      if (index + 1 !== level) expect(app.count(`id:font-size >> text:/^${name}$/`)).toBe(0);
+    }
+    // The sample is under it, as before.
+    expect(app.shows("id:font-size >> id:font-size-sample >> text:This is how messages and pages read.")).toBe(true);
+  }
 });
 
 for (const [lang, title, standard, largest] of [
-  ["zh", "字体大小", "第 2 档，共 5 档 — 标准（默认）", "第 5 档，共 5 档 — 最大"],
-  ["ja", "文字サイズ", "5 段階中 2 — 標準（既定）", "5 段階中 5 — 最大"],
+  ["zh", "字体大小", "标准", "最大"],
+  ["ja", "文字サイズ", "標準", "最大"],
 ] as const) {
   test(`the setting is translated (${lang})`, async () => {
     const { app } = await general({ "quail-language": lang });

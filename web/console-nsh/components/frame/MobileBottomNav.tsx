@@ -62,6 +62,7 @@ import {
   mobileNavPeekHeight,
   mobileNavSlots,
   navHandleInk,
+  navPanelShadow,
   navPanelFrame,
   navRevealRoom,
   navRoomAt,
@@ -753,6 +754,8 @@ export function MobileBottomNav(
               width: frame().width,
               height: frame().height,
               borderRadius: frame().radius,
+              // Lighter as it sinks (none on Android, as the capsule's).
+              boxShadow: platform.os === "android" ? undefined : navPanelShadow(progress()),
             }}
           >
             {row()}

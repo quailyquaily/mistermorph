@@ -78,6 +78,8 @@ const FILES = {
   "components/motion/ScrollEdges.tsx": { group: "motion", items: { EdgeScroll: null } },
   "components/shared/CapsuleBar.tsx": { group: "controls", items: { CapsuleNav: null, CapsuleToolbar: null, CapsuleButton: null } },
   "components/shared/HeadTabs.tsx": { group: "controls", items: { HeadTabs: null } },
+  "components/shared/ToolbarPill.tsx": { group: "controls", items: { ToolbarPill: null } },
+  "components/shared/Fader.tsx": { group: "controls", items: { Fader: null } },
   "components/shared/ContactAvatar.tsx": { group: "contacts", items: { ContactAvatar: null } },
   "components/shared/CutoutAvatar.tsx": { group: "contacts", items: { CutoutAvatar: null } },
   "components/shared/DateField.tsx": { group: "controls", items: { DateField: null } },

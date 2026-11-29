@@ -1,7 +1,9 @@
 // A test entry for tests/workspace-sheet.test.tsx: the chat's topic and workspace panel as the phone
 // sheet draws it (WorkspaceSheet, the phone tab row) inside a frame padded as the app's is
 // (App.tsx: `systemInsets()`), and the wide window's tab row beside it, with the frames they lay
-// out at read out as text. `pagePosition` is where a view is on the surface.
+// out at read out as text. `pagePosition` is where a view is on the surface. The tabs' parts
+// (`phone-tab-<id>`, its press target; `-box`, its circle; `-icon`; `wide-…` the same) are frames on
+// the surface, as the part probe reports them (`onPartLayout`).
 import type { Bounds } from "nsh";
 import { mount, signal, Text, View } from "nsh";
 import { systemInsets } from "../../lib/shell";
@@ -9,9 +11,10 @@ import { WorkspacePanelTabs, WorkspaceSheet } from "../../pages/chat/WorkspacePa
 
 type Frame = { x: number; y: number; w: number; h: number; px?: number; py?: number };
 
+// The chat page's tabs (pages/chat/chatController.ts `workspacePanelTabs`).
 const TABS = [
-  { id: "topic", label: "Topic" },
-  { id: "workspace", label: "Workspace" },
+  { id: "topic", label: "Topic", icon: "PhChats" as const },
+  { id: "workspace", label: "Workspace", icon: "PhCube" as const },
 ];
 
 const frames = signal<Record<string, Frame>>({});
@@ -69,8 +72,12 @@ function Gallery() {
               tabs={TABS}
               value={wideTab()}
               onChange={(id) => wideTab.set(id)}
-              onTabLayout={(id, event) => track(`wide-tab-${id}`)(event)}
-              trailing={<View class="size-[38px] border border-line-soft" />}
+              onPartLayout={(name, frame) => put(`wide-${name}`, frame)}
+              trailing={
+                <Measured name="wide-trailing">
+                  <View class="size-[38px] border border-line-soft" />
+                </Measured>
+              }
             />
           </Measured>
         </View>
@@ -78,7 +85,7 @@ function Gallery() {
           <Text testID="sheet-open-button" onPress={() => sheetOpen.set(true)}>
             Open
           </Text>
-          <Text testID="state">{`open=${sheetOpen()} tab=${phoneTab()} presses=${presses()}`}</Text>
+          <Text testID="state">{`open=${sheetOpen()} tab=${phoneTab()} presses=${presses()} wide=${wideTab()}`}</Text>
         </View>
         <Text>{JSON.stringify(frames())}</Text>
       </Measured>
@@ -93,7 +100,7 @@ function Gallery() {
                 presses.update((n) => n + 1);
                 phoneTab.set(id);
               }}
-              onTabLayout={(id, event) => track(`phone-tab-${id}`)(event)}
+              onPartLayout={(name, frame) => put(`phone-${name}`, frame)}
             />
           </Measured>
           <Text testID="sheet-content">{phoneTab() === "topic" ? "Topic body" : "Workspace body"}</Text>

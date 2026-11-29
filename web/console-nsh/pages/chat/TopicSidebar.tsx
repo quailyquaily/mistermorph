@@ -185,13 +185,17 @@ export function TopicSidebar(props: {
    * its icon), `status-<topic id>`, `title-<topic id>`, and `older`, `older-icon` and `older-label`
    * (the load-older row, its icon's box and its label). */
   onPartLayout?: PartLayoutListener;
+  /** Solo's dashboard as a phone's right sheet (ChatPage): the dashboard's list, from the sheet's top. */
+  sheet?: boolean;
+  /** A thread's row pressed there: the page closes the sheet, then opens the thread. */
+  onChooseTopic?: (id: string) => void;
 }) {
   const c = props.c;
   // Solo's dashboard (the column at the right of Solo's own conversation) has no head, only the
   // head's room: the chat page's toolbar pill lies over its top right corner. Its
   // threads listed at an open thread's left have the way back to Solo only: no title, mode menu,
   // view toggle or New, which are the topic list's.
-  const dashboard = () => c.soloThreadsAtRight();
+  const dashboard = () => Boolean(props.sheet) || c.soloThreadsAtRight();
   const view = () => c.topicSidebarView();
   const toggle = (next: SidebarView) => c.setTopicSidebarView(view() === next ? "date" : next);
   const edges = createScrollEdges({ start: false });
@@ -291,7 +295,9 @@ export function TopicSidebar(props: {
   const pull = createPullSearch({
     query: () => c.topicSearch(),
     revealed: c.topicSearchRevealed,
-    mobile: () => c.mobileMode(),
+    // In the sheet the search is there from the start, as in the wide window's dashboard: a pull
+    // to find it would be a pull on a sheet.
+    mobile: () => c.mobileMode() && !props.sheet,
     label: t("chat_topics_search"),
   });
   // The search: the loaded topics of this view whose title holds the text, as it is typed. The
@@ -343,7 +349,9 @@ export function TopicSidebar(props: {
         <TipButton
           selected={c.topicIsActive(row().topic)}
           onPress={() => {
-            if (!drag.pressTaken(key)) c.selectTopic(row().topic?.id);
+            if (drag.pressTaken(key)) return;
+            if (props.onChooseTopic) props.onChooseTopic(String(row().topic?.id || ""));
+            else c.selectTopic(row().topic?.id);
           }}
           accessibilityLabel={c.topicTitle(row().topic)}
           testID={`chat-topic-${normalizeTopicID(row().topic?.id)}`}
@@ -677,7 +685,7 @@ export function TopicSidebar(props: {
           }}
         >
           {/* The head's room, inside the content the rows are placed in (the drag's `contentInset`). */}
-          <If when={!dashboard()} else={<View class="h-[57px]" testID="chat-solo-dashboard-top" />}>
+          <If when={!dashboard()} else={<View class={props.sheet ? "h-3" : "h-[57px]"} testID="chat-solo-dashboard-top" />}>
             <BarRoom />
           </If>
           {/* The search (on a touch phone once pulled down): the list's first view, scrolling with

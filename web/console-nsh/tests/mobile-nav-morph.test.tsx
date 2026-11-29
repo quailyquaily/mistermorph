@@ -5,7 +5,8 @@
 // pixels, a touch the system takes away, reduced motion switched on part-way) is listed in
 // docs/console/mobile-bottom-nav.md.
 import { expect, test } from "nsh/test";
-import { navHandleInk, navPanelFrame, navRevealRoom, navRoomAt, navSinkWay, navSlotsOut, MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_PEEK_HEIGHT } from "../components/frame/mobileBar";
+import { barShadow, BAR_SIDE, mobileNavSlots, navHandleInk, navPanelFrame, navPanelShadow, navRevealRoom, navRoomAt, navSinkWay, navSlotsOut, MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_PEEK_HEIGHT } from "../components/frame/mobileBar";
+import { shadowColor } from "../components/solidLook";
 import { PANE_ARRIVAL_MS } from "../components/motion/PaneStack";
 import { navPanel, openConsole, type ApiHandler, type ApiRequest, type ConsoleOptions, type NavPanelReport } from "./harness";
 
@@ -65,9 +66,10 @@ function expectTurnsInPlace(all: NavPanelReport[]) {
 
 /* ---------- the outline ---------- */
 
+// The first two: the capsule spread out, as wide as the window less its 16pt sides (the composer's width).
 const CASES = [
-  { width: 320, rowWidth: 285, rowHeight: 56, below: 0 },
-  { width: 360, rowWidth: 325, rowHeight: 56, below: 24 },
+  { width: 320, rowWidth: mobileNavSlots(320, 5, true).rowWidth, rowHeight: 56, below: 0 },
+  { width: 360, rowWidth: mobileNavSlots(360, 5, true).rowWidth, rowHeight: 56, below: 24 },
   { width: 390, rowWidth: 300, rowHeight: 50, below: 34 },
   { width: 844, rowWidth: 380, rowHeight: 56, below: 21 },
 ];
@@ -80,7 +82,11 @@ test("the panel's outline goes from the capsule round its slots to the sunk pane
     // Its top stands over the inset, its lower edge and its slots are out of the window.
     expect(Math.round((sunk.bottom + sunk.height) * 100) / 100).toBe(MOBILE_NAV_PEEK_HEIGHT + at.below);
     expect(sunk.bottom + 9 + at.rowHeight).toBeLessThanOrEqual(0);
-    expect([sunk.left, sunk.width, sunk.radius]).toEqual([12, at.width - 24, 20]);
+    expect([sunk.left, sunk.width, sunk.radius]).toEqual([BAR_SIDE, at.width - 2 * BAR_SIDE, 20]);
+    // Up or sunk, it keeps the window's 16pt sides (the phone's chat gutter).
+    expect(BAR_SIDE).toBe(16);
+    expect(up.left).toBeGreaterThanOrEqual(BAR_SIDE);
+    expect(up.left + up.width).toBeLessThanOrEqual(at.width - BAR_SIDE);
     // Past the ends it stays at them.
     expect(navPanelFrame(-0.2, at)).toEqual(up);
     expect(navPanelFrame(1.2, at)).toEqual(sunk);
@@ -104,6 +110,31 @@ test("the panel's outline goes from the capsule round its slots to the sunk pane
     // It grows while it sinks, for most of the way.
     expect(overlapped).toBeGreaterThan(100);
   }
+  // Spread out, the capsule is the sunk panel's width: only its height, place and corners change.
+  const spread = navPanelFrame(0, CASES[0]);
+  expect([spread.left, spread.width]).toEqual([16, 288]);
+  // A row the window has no room for is held to the window's sides.
+  expect(navPanelFrame(0, { width: 320, rowWidth: 300, rowHeight: 56, below: 0 })).toMatchObject({ left: 16, width: 288 });
+});
+
+test("the panel's shadow is the capsule's while it is up, and lighter and closer as it sinks", () => {
+  expect(navPanelShadow(0)).toBe(barShadow());
+  expect(navPanelShadow(1)).toBe(`0 2px 8px ${shadowColor(0.035)}, 0 1px 3px ${shadowColor(0.025)}`);
+  // Past the ends it stays at them.
+  expect(navPanelShadow(-0.5)).toBe(navPanelShadow(0));
+  expect(navPanelShadow(1.5)).toBe(navPanelShadow(1));
+  // On the way: its offset and blur only shrink, never below the sunk panel's.
+  const size = (progress: number) => (/^0 ([\d.]+)px ([\d.]+)px /.exec(navPanelShadow(progress)) || []).slice(1).map(Number);
+  let before = size(0);
+  expect(before).toEqual([6, 20]);
+  for (let step = 1; step <= 20; step += 1) {
+    const now = size(step / 20);
+    expect(now[0]).toBeLessThan(before[0]);
+    expect(now[1]).toBeLessThan(before[1]);
+    before = now;
+  }
+  expect(before).toEqual([2, 8]);
+  expect(new Set(Array.from({ length: 21 }, (_, step) => navPanelShadow(step / 20))).size).toBe(21);
 });
 
 test("the handle and the note have room only near the end, the handle over the navigation only near the start", () => {

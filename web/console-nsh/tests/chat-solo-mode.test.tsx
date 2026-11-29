@@ -115,10 +115,19 @@ test("Solo mode on a phone: Solo is the page, with no way back, the navigation s
   expect(app.count("id:chat-topic-sidebar")).toBe(0);
   await app.waitFor("id:mobile-nav-peek-button");
   await app.waitFor("id:chat-solo-threads-button");
-  expect(app.shows("id:chat-solo-threads-button >> text:Threads · 1")).toBe(true);
+  // A round toggle in the bar's pill, named with the count.
+  expect(app.shows("id:chat-toolbar")).toBe(true);
+  expect(app.count("label:Threads · 1")).toBe(1);
+  expect(app.count("id:chat-solo-threads-button >> text:/Threads/")).toBe(0);
+  // It opens Solo's dashboard as a sheet: the search and the threads' rows, each with its second line.
   await app.press("id:chat-solo-threads-button");
-  await app.waitFor("id:chat-solo-threads-option-thread-1");
-  await app.press("id:chat-solo-threads-option-thread-1");
+  await app.waitFor("id:chat-solo-threads >> id:chat-topic-row-thread-1 >> id:chat-topic-thread-1");
+  expect(app.count("role:dialog")).toBe(1);
+  expect(app.count("id:chat-solo-threads >> id:chat-topics-search")).toBe(1);
+  expect(app.count("id:chat-solo-threads >> id:chat-solo-thread-note-thread-1")).toBe(1);
+  expect(app.shows("id:chat-solo-threads >> id:chat-topic-thread-1 >> text:Build report")).toBe(true);
+  await app.press("id:chat-solo-threads >> id:chat-topic-thread-1");
+  await app.waitFor("id:chat-solo-threads", { state: "gone" });
   await app.waitFor("text:Working in the thread.");
   // A thread is a conversation over Solo: Back returns there, and the navigation is away.
   await app.waitFor("id:chat-back");

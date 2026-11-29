@@ -5,7 +5,7 @@
 // the window less the bar's margins, above the bar, and no taller than its rows. When it expands
 // and compacts: tests/mobile-nav-scroll.test.tsx.
 import { expect, open, test } from "nsh/test";
-import { MOBILE_NAV_EXPANDED_HEIGHT, MOBILE_NAV_HEIGHT, mobileNavSlots, mobileSheetFrame, NAV_SLOT_EXPANDED_MAX, NAV_SLOT_MAX } from "../components/frame/mobileBar";
+import { BAR_SIDE, MOBILE_NAV_EXPANDED_HEIGHT, MOBILE_NAV_HEIGHT, mobileNavSlots, mobileSheetFrame, NAV_EXPANDED_MAX_WIDTH, NAV_SLOT_EXPANDED_MAX, NAV_SLOT_MAX } from "../components/frame/mobileBar";
 import { POPUP_GAP, POPUP_MAX_WIDTH } from "../lib/mobilePopup";
 
 type Frame = { x: number; y: number; w: number; h: number; from?: number };
@@ -39,23 +39,37 @@ async function openNav(width: number, height: number, extra: Record<string, unkn
   return { app, frames, sampled, resizes, setCompact };
 }
 
+/** The capsule's padding and hairline round its slots, both sides. */
+const EDGE = 2 * (4 + 0.5);
+/** The room the slots have in a window `width` wide: inside the capsule's 16pt sides, padding and hairline. */
+const slotRoom = (width: number) => width - 2 * BAR_SIDE - EDGE;
+/** The spread-out capsule's slot: tenths of a point, which the headless layout draws on whole points (55.8 as 55 or 56). */
+const SNAP = 1;
+
 /** The slots' frames side by side: each its own stretch of the row, as wide as a press needs. */
 function expectSeparateSlots(frames: Record<string, Frame>, width: number, compact = false) {
   const row = SLOTS.map((slot) => frames[slot]);
+  const { slot } = mobileNavSlots(width, SLOTS.length, !compact);
   for (const frame of row) {
     expect(frame).toBeDefined();
     expect(frame.w).toBeGreaterThanOrEqual(MIN_TARGET);
-    expect(frame.w).toBeLessThanOrEqual(compact ? NAV_SLOT_MAX : NAV_SLOT_EXPANDED_MAX);
+    if (compact) expect(frame.w).toBeLessThanOrEqual(NAV_SLOT_MAX);
+    expect(Math.abs(frame.w - slot)).toBeLessThanOrEqual(compact ? 0 : SNAP);
     expect(frame.h).toBeGreaterThanOrEqual(MIN_TARGET);
   }
   for (let i = 1; i < row.length; i++) {
     // No overlap and no gap: each slot starts where the one before it ends.
     expect(Math.abs(row[i].x - (row[i - 1].x + row[i - 1].w))).toBeLessThan(0.5);
-    expect(Math.abs(row[i].w - row[0].w)).toBeLessThan(0.5);
+    expect(Math.abs(row[i].w - row[0].w)).toBeLessThanOrEqual(compact ? 0 : SNAP);
   }
   expect(row[0].x).toBeGreaterThanOrEqual(0);
   // The whole row fits the window, inside the capsule's margins.
-  expect(row[0].w * row.length).toBeLessThanOrEqual(width - 2 * 12);
+  const last = row[row.length - 1];
+  const span = last.x + last.w - row[0].x;
+  expect(span).toBeLessThanOrEqual(slotRoom(width));
+  // Spread out, the slots share all of that room: the capsule is as wide as the composer over it
+  // (the window less its 16pt gutters, the chat column's width at most).
+  if (!compact) expect(Math.abs(span + EDGE - Math.min(width - 2 * BAR_SIDE, NAV_EXPANDED_MAX_WIDTH))).toBeLessThanOrEqual(SNAP);
 }
 
 /** The active pill lies exactly on slot `name`. */
@@ -75,24 +89,39 @@ test("the slots' geometry fits the strip without overlapping", () => {
     expect(slot).toBeLessThanOrEqual(NAV_SLOT_MAX);
     expect(Number.isInteger(slot)).toBe(true);
     expect(rowWidth).toBe(slot * 5);
-    // The row and the capsule's padding (4pt), hairline and side margins (12pt) fit the window.
-    expect(rowWidth + 2 * (12 + 4 + 0.5)).toBeLessThanOrEqual(width);
+    // The row and the capsule's padding (4pt), hairline and side margins (16pt, the chat gutter) fit the window.
+    expect(BAR_SIDE).toBe(16);
+    expect(rowWidth + 2 * (BAR_SIDE + 4 + 0.5)).toBeLessThanOrEqual(width);
     for (let i = 1; i < 5; i++) expect(left(i) - left(i - 1)).toBe(slot);
   }
-  expect(mobileNavSlots(320, 5).slot).toBe(57);
+  expect(mobileNavSlots(288, 5).slot).toBe(49);
+  expect(mobileNavSlots(320, 5).slot).toBe(55);
   expect(mobileNavSlots(360, 5).slot).toBe(NAV_SLOT_MAX);
   expect(mobileNavSlots(844, 5).slot).toBe(NAV_SLOT_MAX);
-  // Expanded, a slot takes the room its label needs, as far as the window has it.
-  for (const width of [288, 320, 360, 390, 740, 980]) {
-    const { slot, rowWidth } = mobileNavSlots(width, 5, true);
-    expect(slot).toBeGreaterThanOrEqual(mobileNavSlots(width, 5).slot);
-    expect(slot).toBeLessThanOrEqual(NAV_SLOT_EXPANDED_MAX);
-    expect(rowWidth + 2 * (12 + 4 + 0.5)).toBeLessThanOrEqual(width);
+  // Expanded, the slots share the composer's width: the window less its 16pt gutters, the chat
+  // column's (832pt) less them at most. In tenths of a point, so the capsule is that wide to within
+  // half a point and never wider.
+  for (const width of [288, 320, 360, 390, 620, 740, 844, 864, 980]) {
+    for (const count of [4, 5]) {
+      const { slot, rowWidth, left } = mobileNavSlots(width, count, true);
+      const capsule = Math.min(width - 2 * BAR_SIDE, NAV_EXPANDED_MAX_WIDTH);
+      expect(slot).toBeGreaterThanOrEqual(mobileNavSlots(width, count).slot);
+      expect(slot).toBeGreaterThanOrEqual(MIN_TARGET);
+      expect(Math.abs(slot * 10 - Math.round(slot * 10))).toBeLessThan(1e-6);
+      expect(rowWidth + EDGE).toBeLessThanOrEqual(capsule + 1e-9);
+      expect(capsule - (rowWidth + EDGE)).toBeLessThan(0.5);
+      expect(Math.abs(left(count - 1) - slot * (count - 1))).toBeLessThan(1e-9);
+    }
   }
-  expect(mobileNavSlots(320, 5, true).slot).toBe(57);
-  expect(mobileNavSlots(360, 5, true).slot).toBe(65);
-  expect(mobileNavSlots(390, 5, true).slot).toBe(71);
-  expect(mobileNavSlots(844, 5, true).slot).toBe(NAV_SLOT_EXPANDED_MAX);
+  expect(mobileNavSlots(320, 5, true).slot).toBe(55.8);
+  expect(mobileNavSlots(360, 5, true).slot).toBe(63.8);
+  expect(mobileNavSlots(390, 5, true).slot).toBe(69.8);
+  // No 76pt cap any more: past the chat column the capsule stays 800pt wide.
+  expect(NAV_EXPANDED_MAX_WIDTH).toBe(800);
+  expect(mobileNavSlots(844, 5, true).slot).toBe(158.2);
+  expect(mobileNavSlots(980, 5, true).slot).toBe(158.2);
+  // Before the capsule knows its slots: none, and the first guess of a slot.
+  expect(mobileNavSlots(390, 0, true)).toMatchObject({ slot: NAV_SLOT_EXPANDED_MAX, rowWidth: 0 });
 });
 
 for (const [label, width, height] of [
@@ -110,7 +139,6 @@ for (const [label, width, height] of [
       expect(app.shows(`id:${slot}-label.shown`)).toBe(true);
     }
     expect(app.count("id:mobile-nav-agent-label.shown") + app.count("id:mobile-nav-agent-label.folded")).toBe(0);
-    if (width >= 400) expect(frames()["mobile-nav-chat"].w).toBe(NAV_SLOT_EXPANDED_MAX);
     // Compact: the same slots, icons alone, as before the labels came.
     await setCompact(true);
     expectSeparateSlots(frames(), width, true);
@@ -156,14 +184,18 @@ async function expectPillOnExpandedMore(
 
 test("rotating the phone refits the slots", async () => {
   const { app, frames, setCompact } = await openNav(320, 640);
-  expect(frames()["mobile-nav-chat"].w).toBe(57);
+  const spread = (width: number) => mobileNavSlots(width, SLOTS.length, true).slot;
+  expectSeparateSlots(frames(), 320);
   await app.setViewport(640, 320);
-  await app.waitUntil(() => frames()["mobile-nav-chat"].w === NAV_SLOT_EXPANDED_MAX);
+  // Spread out over the wider window: 119.8pt slots, far past the old 76pt.
+  await app.waitUntil(() => Math.abs(frames()["mobile-nav-chat"].w - spread(640)) <= SNAP);
+  expect(spread(640)).toBe(119.8);
   expectSeparateSlots(frames(), 640);
   await setCompact(true);
   await app.waitUntil(() => frames()["mobile-nav-chat"].w === NAV_SLOT_MAX);
+  expectSeparateSlots(frames(), 640, true);
   await app.setViewport(320, 640);
-  await app.waitUntil(() => frames()["mobile-nav-chat"].w === 57);
+  await app.waitUntil(() => frames()["mobile-nav-chat"].w === 55);
   expectSeparateSlots(frames(), 320, true);
 });
 

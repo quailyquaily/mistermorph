@@ -6,10 +6,11 @@
 // start on; properties as rows of a 12pt label in an 88pt column beside a value on one 20pt line;
 // names at 15pt, values at 14pt, figures (dates, sizes, the window share) in mono at 12pt; icon
 // actions as 32pt squares.
-import type { Bounds } from "nsh";
-import { Image, List, Scroll, Text, View } from "nsh";
+import { Image, List, Scroll, Text, token, View } from "nsh";
 import { Sheet } from "nsh/base";
-import { Button, Icon, type IconName, Kicker, Tabs, Tip, TipButton, Toggle } from "../../components/ui";
+import { Button, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
+import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
+import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
 import { TopicTagsEditor } from "../../components/chat/TopicTagsEditor";
 import { WorkspacePathLine } from "../../components/chat/WorkspacePathLine";
@@ -375,13 +376,25 @@ export interface WorkspacePanelTab {
   icon?: IconName;
 }
 
+/** The tab row beside the conversation: as tall as a page's head, its 38pt circles 9pt down, centred on the toolbar pill's buttons' line (28pt down). */
+const PANEL_TABS_HEIGHT = 57;
+const PANEL_TABS_TOP = 9;
+/** Where the first tab starts: a wide window's circle 5pt in (its glyph on the 16pt gutter), a phone's 44pt target 2pt in (the same). */
+const PANEL_TABS_LEFT = { wide: 5, phone: 2 };
+
 /**
- * The panel's tab row: the console's tabs (`Tabs`), as icons with their names as tooltips.
+ * The panel's tab row: the shared head tabs (components/shared/HeadTabs.tsx) at their own size
+ * (38pt round icon buttons), the current one a blue icon on a blue tint; their names are their
+ * tooltips.
  *
- * - Beside the conversation (wide windows) it sits low in its row, its first icon's glyph on the
- *   panel's 16pt gutter, the toggle (`trailing`) at its right.
- * - In the phone's sheet (`phone`) the row is as tall as a page's bar (57pt), the control in its
- *   middle, on the panel's 16pt gutter, and spans the row: its options share it equally.
+ * - Beside the conversation (wide windows) the circles are centred on the pill's line (the pill is at the
+ *   page's top right corner, over this row's end: `trailing` keeps its room), the first icon's
+ *   glyph on the panel's 16pt gutter.
+ * - In the phone's sheet (`phone`) the row is as tall as a page's bar (57pt), the tabs in its
+ *   middle from the panel's 16pt gutter, each a 44pt press target.
+ *
+ * The row ends in a hairline that dips, in blue, under the current tab and glides to the other
+ * one when it changes (`HeadTabsRule`), as the Contacts and Jobs heads' tabs have.
  */
 export function WorkspacePanelTabs(props: {
   tabs: WorkspacePanelTab[];
@@ -389,25 +402,34 @@ export function WorkspacePanelTabs(props: {
   onChange: (id: string) => void;
   phone?: boolean;
   trailing?: any;
-  /** Each option's frame, as `onLayout` reports it (tests). */
-  onTabLayout?: (id: string, event: { bounds: Bounds }) => void;
+  /** Hears where the tabs lie (tests): `tab-<id>` (its press target), `tab-<id>-box` (its circle), `tab-<id>-icon`. */
+  onPartLayout?: PartLayoutListener;
 }) {
+  const left = () => (props.phone ? PANEL_TABS_LEFT.phone : PANEL_TABS_LEFT.wide);
+  const step = () => (props.phone ? HEAD_TAB_TOUCH : HEAD_TAB_SIZE);
+  // The x of the current tab's centre along the row, for the hairline's dip; none for no tab.
+  const sagCenter = () => {
+    const index = props.tabs.findIndex((tab) => tab.id === props.value);
+    return index < 0 ? null : left() + index * step() + step() / 2;
+  };
   return (
     <View
-      class={props.phone ? "flex-row items-center px-4" : "flex-row items-end gap-2 pl-1 pr-3 pt-2"}
-      style={props.phone ? { height: CHROME_BAR_HEIGHT } : undefined}
+      // Over what follows it: the dip hangs below the row's edge.
+      class={`relative z-10 ${props.phone ? "flex-row items-center pr-4" : "flex-row items-start pr-3"}`}
+      style={props.phone ? { height: CHROME_BAR_HEIGHT, paddingLeft: left() } : { height: PANEL_TABS_HEIGHT, paddingTop: PANEL_TABS_TOP, paddingLeft: left() }}
       testID="chat-workspace-tabs"
     >
-      <Tabs
-        class="flex-1"
-        equal={props.phone}
-        items={props.tabs.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon }))}
-        iconOnly
+      <HeadTabs
+        tabs={props.tabs.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon ?? "PhInfo" }))}
         value={props.value}
         onChange={(id) => props.onChange(id)}
-        onItemLayout={props.onTabLayout}
+        mobile={props.phone}
+        name="chat-workspace-tab"
+        onPartLayout={props.onPartLayout}
       />
+      <View class="flex-1" />
       {props.trailing}
+      <HeadTabsRule center={sagCenter} color={String(token("line-soft"))} testID="chat-workspace-tabs-rule" />
     </View>
   );
 }

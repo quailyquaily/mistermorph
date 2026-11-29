@@ -8,6 +8,10 @@ import type { EndpointItem } from "../../../lib/shell";
 import { KindAvatar } from "../../contacts/ContactCard";
 import { CAPSULE_COMPACT_SIZE, CapsuleButton, capsuleButtonLook, CapsuleNav, CapsuleToolbar, capsuleToolbarSize } from "../../../components/shared/CapsuleBar";
 import { type HeadTab, HeadTabs, HeadTabsRule, headTabsSagCenter } from "../../../components/shared/HeadTabs";
+import { Fader } from "../../../components/shared/Fader";
+import { ToolbarPill, ToolbarPillToggle } from "../../../components/shared/ToolbarPill";
+import { SettingPercent } from "../../../components/settings/SettingFields";
+import { Slider } from "nsh/base";
 import { act, Col, type DemoMap, LONG_TEXT, Row, t, useFlag, V } from "../demo";
 
 type HeadView = "list" | "calendar" | "flow";
@@ -140,6 +144,76 @@ export const FRAME_DEMOS: DemoMap = {
         </Each>
       </Col>
     ),
+  },
+  ToolbarPill: {
+    render: () => {
+      // As the chat page's: two columns at the right, one open at a time.
+      const open = signal<"" | "dashboard" | "panel">("dashboard");
+      const press = (id: "dashboard" | "panel") => {
+        open.set(open() === id ? "" : id);
+        act("ToolbarPill", open() || "none");
+      };
+      const tab = signal<HeadView>("list");
+      return (
+        <Row>
+          <V s="default" row>
+            <ToolbarPill testID="uig-toolbarpill">
+              <ToolbarPillToggle icon="PhSquaresFour" label="Dashboard" selected={open() === "dashboard"} onPress={() => press("dashboard")} testID="uig-toolbarpill-dashboard" />
+              <ToolbarPillToggle icon="PhSidebarSimple" mirrored label="Workspace" selected={open() === "panel"} onPress={() => press("panel")} testID="uig-toolbarpill-panel" />
+            </ToolbarPill>
+          </V>
+          <V l="one toggle" row>
+            <ToolbarPill>
+              <ToolbarPillToggle icon="PhSidebarSimple" mirrored label="Workspace" selected={open() === "panel"} onPress={() => press("panel")} />
+            </ToolbarPill>
+          </V>
+          <V l="beside head tabs">
+            {/* One height and one centre line: the pill is as tall as a tab's circle. */}
+            <View class="w-72 flex-row items-center justify-between">
+              <HeadTabs tabs={HEAD_VIEWS} value={tab()} onChange={(next) => tab.set(next)} name="uig-toolbarpill-tab" />
+              <ToolbarPill>
+                <ToolbarPillToggle icon="PhSquaresFour" label="Dashboard" selected={open() === "dashboard"} onPress={() => press("dashboard")} />
+                <ToolbarPillToggle icon="PhSidebarSimple" mirrored label="Workspace" selected={open() === "panel"} onPress={() => press("panel")} />
+              </ToolbarPill>
+            </View>
+          </V>
+        </Row>
+      );
+    },
+  },
+  Fader: {
+    render: () => {
+      const ratio = signal("0.8");
+      const level = signal(2);
+      const LEVELS = ["Small", "Standard", "Large", "Larger", "Largest"];
+      return (
+        <Col class="max-w-xl">
+          {/* A threshold: a 0–1 ratio (SettingPercent). */}
+          <V s="default" l="a ratio"><SettingPercent value={ratio()} onChange={(value) => ratio.set(value)} label="Threshold" testID="uig-fader" /></V>
+          <V l="at 0"><SettingPercent value="0" label="Threshold" /></V>
+          <V l="no value"><SettingPercent value="" label="Threshold" /></V>
+          <V s="disabled"><SettingPercent value="0.35" disabled label="Threshold" /></V>
+          {/* Levels: the fill ends at the level's column, and the bar reads its name out. */}
+          <V l="five levels">
+            <Fader fraction={level() / LEVELS.length} readout={<Text class="text-sm text-(--text-sm) font-medium text-foreground">{`${level()} of ${LEVELS.length} — ${LEVELS[level() - 1]}`}</Text>}>
+              <Slider
+                value={level()}
+                min={1}
+                max={LEVELS.length}
+                step={1}
+                accessibilityLabel="Level"
+                testID="uig-fader-levels"
+                onChange={({ value }) => level.set(Array.isArray(value) ? value[0] : value)}
+                trackClass="h-[38px] justify-center"
+                indicatorClass="h-[38px] bg-transparent"
+                rangeClass="bg-transparent"
+                thumbClass="h-[38px] w-6 bg-transparent"
+              />
+            </Fader>
+          </V>
+        </Col>
+      );
+    },
   },
   HeadTabs: {
     render: () => {

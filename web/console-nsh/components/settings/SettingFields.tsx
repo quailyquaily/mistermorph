@@ -16,6 +16,7 @@ import { t } from "./DialogShell";
 import { isMobile } from "../../lib/shell";
 import { Icon, PopupList, popupSheets, Tip, TipButton } from "../ui";
 import { CONTROL_CORNERS, cornersClass, nestedRadius, POPOVER_CORNERS, RADIUS } from "../corners";
+import { Fader } from "../shared/Fader";
 
 /** A choice in a settings list. `hint` shows beside the title, `one` is a unit's singular title. */
 export interface SettingOption {
@@ -809,9 +810,6 @@ export interface SettingPercentProps {
   testID?: string;
 }
 
-/** The least width of a fader's fill, so its handle shows at 0 too. */
-const FADER_MIN_FILL = 22;
-
 /**
  * A 0–1 ratio as a fader: one bar that fills to the value, a handle at the fill's edge and the
  * value read out inside the bar's far end. A ratio is a position on a scale, so there is nothing
@@ -835,23 +833,17 @@ export function SettingPercent(props: SettingPercentProps) {
     props.onChange?.(String(number / 100));
   };
   return (
-    <View class={`w-full overflow-hidden ${CONTROL_CORNERS} border border-input bg-muted transition-colors duration-120 ${props.disabled ? "opacity-50" : "hover:border-ink/32"}`}>
-      <View
-        class={`absolute inset-y-0 left-0 ${CONTROL_CORNERS} bg-foreground/12`}
-        style={{ width: `${percent() ?? 0}%`, minWidth: FADER_MIN_FILL, pointerEvents: "none" }}
-        accessibilityElementsHidden
-        testID={props.testID ? `${props.testID}-fill` : undefined}
-      >
-        <View class="absolute inset-y-0 right-2 justify-center">
-          <View class="h-5 w-1.5 rounded-full bg-foreground/40" />
-        </View>
-      </View>
-      <View class="absolute inset-y-0 right-4 flex-row items-center" style={{ pointerEvents: "none" }} accessibilityElementsHidden>
+    <Fader
+      fraction={(percent() ?? 0) / 100}
+      disabled={props.disabled}
+      fillTestID={props.testID ? `${props.testID}-fill` : undefined}
+      readout={
         <If when={percent() !== null} else={<Text class="font-mono text-base text-(--text-base) text-muted-foreground">—</Text>}>
           <Text class="font-mono text-base text-(--text-base) font-semibold tabular-nums text-foreground">{String(percent())}</Text>
           <Text class="ml-px font-mono text-xs text-(--text-xs) text-muted-foreground">%</Text>
         </If>
-      </View>
+      }
+    >
       <Slider
         value={percent() ?? 0}
         min={0}
@@ -861,12 +853,12 @@ export function SettingPercent(props: SettingPercentProps) {
         accessibilityLabel={props.label || undefined}
         testID={props.testID}
         onChange={({ value }) => update(Array.isArray(value) ? value[0] : value)}
-        trackClass="h-11 justify-center"
-        indicatorClass="h-11 bg-transparent"
+        trackClass="h-[38px] justify-center"
+        indicatorClass="h-[38px] bg-transparent"
         rangeClass="bg-transparent"
-        thumbClass={`h-11 w-6 ${CONTROL_CORNERS} bg-transparent focus-visible:bg-foreground/10`}
+        thumbClass={`h-[38px] w-6 ${CONTROL_CORNERS} bg-transparent focus-visible:bg-foreground/10`}
       />
-    </View>
+    </Fader>
   );
 }
 

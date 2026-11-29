@@ -46,8 +46,9 @@ export function GeneralSection(props: { s: SettingsStore }) {
           </SettingRow>
           <ThemeSetting />
           <FontSizeSetting />
-          <SettingRow title={t("settings_chat_mode_title")} note={t("settings_chat_mode_hint")} copyClass={isMobile() ? "" : "max-w-72"}>
-            <View class={isMobile() ? "self-stretch" : "min-w-[180px]"}>
+          {/* The Language row's columns: the two selects are one width, edge on edge. */}
+          <SettingRow title={t("settings_chat_mode_title")} note={t("settings_chat_mode_hint")} copyClass={isMobile() ? "" : "max-w-40"}>
+            <View class={isMobile() ? "self-stretch" : "min-w-[180px] flex-[3]"}>
               <SettingSelect
                 value={chatModeState.mode}
                 options={[

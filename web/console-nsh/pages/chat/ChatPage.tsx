@@ -6,6 +6,7 @@
 import { cleanup, computed, createAnimatedValue, effect, keyboardFrame, type ListRef, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import { BackButton, BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Fab, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
 import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
+import { ToolbarPill, ToolbarPillToggle, toolbarPillWidth } from "../../components/shared/ToolbarPill";
 import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import { ChatComposer, type ComposerHandle } from "../../components/chat/ChatComposer";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
@@ -174,6 +175,19 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
 // right.
 function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: boolean }) {
   const open = () => props.c.workspaceSidebarOpen();
+  // In the toolbar pill it is one of the pill's toggles.
+  if (props.pill) {
+    return (
+      <ToolbarPillToggle
+        icon="PhSidebarSimple"
+        mirrored
+        label={props.c.workspaceSidebarToggleLabel()}
+        selected={open()}
+        onPress={() => props.c.toggleWorkspaceSidebar()}
+        testID="chat-workspace-toggle"
+      />
+    );
+  }
   return (
     <TipButton
       selected={open()}
@@ -181,7 +195,7 @@ function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: bool
       tooltip={<Tip text={props.c.workspaceSidebarToggleLabel()} />}
       onPress={() => props.c.toggleWorkspaceSidebar()}
       testID="chat-workspace-toggle"
-      class={`${circleButtonClass({ size: props.bare || props.pill ? "sm" : "md" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
+      class={`${circleButtonClass({ size: props.bare ? "sm" : "md" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
     >
       <View style={{ scale: [-1, 1] }}>
         <Icon name="PhSidebarSimple" size={BAR_ICON_SIZE} color={open() ? "blue" : "subtle"} />
@@ -190,28 +204,20 @@ function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: bool
   );
 }
 
-/** The toolbar pill's box: its round buttons (32pt) 3pt in, 2pt apart. */
-export const CHAT_TOOLBAR_PAD = 3;
-export const CHAT_TOOLBAR_GAP = 2;
-/** How wide the pill is with `count` buttons (its hairline included). */
-export const chatToolbarWidth = (count: number) =>
-  count <= 0 ? 0 : count * CIRCLE_BUTTON_SIZES.sm + (count - 1) * CHAT_TOOLBAR_GAP + 2 * CHAT_TOOLBAR_PAD + 2;
+/** How wide the chat page's toolbar pill is with `count` toggles. */
+export const chatToolbarWidth = toolbarPillWidth;
 
-// Solo's dashboard toggle, in the toolbar pill before the panel toggle: the same round button. It
-// shows and hides the column at the right of Solo's own conversation (its work threads).
+// Solo's dashboard toggle, in the toolbar pill before the panel toggle. It shows and hides the
+// column at the right of Solo's own conversation (its work threads).
 function SoloDashboardToggle(props: { c: ChatController }) {
-  const open = () => props.c.soloDashboardOpen();
   return (
-    <TipButton
-      selected={open()}
-      accessibilityLabel={props.c.soloDashboardToggleLabel()}
-      tooltip={<Tip text={props.c.soloDashboardToggleLabel()} />}
+    <ToolbarPillToggle
+      icon="PhSquaresFour"
+      label={props.c.soloDashboardToggleLabel()}
+      selected={props.c.soloDashboardOpen()}
       onPress={() => props.c.toggleSoloDashboard()}
       testID="chat-solo-dashboard-toggle"
-      class={`${circleButtonClass({ size: "sm" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
-    >
-      <Icon name="PhSquaresFour" size={BAR_ICON_SIZE} color={open() ? "blue" : "subtle"} />
-    </TipButton>
+    />
   );
 }
 
@@ -624,22 +630,38 @@ export function ChatPage() {
       >
         {bar.title()}
       </Text>
-      {/* Solo's own bar: the mode beside its name, and its threads at the right. */}
+      {/* Solo's own bar: the mode beside its name. */}
       <If when={view.soloConversationShown() && view.mobileTopicSplitEnabled()}>
         <ChatModeMenu testID="chat-mode-menu" />
         <View class="flex-1" />
-        <If when={hasThreadsButton(view)}>
-          <Button
-            variant="outlined"
-            size="xs"
-            label={t("chat_solo_threads_count", { n: view.soloThreads().length })}
-            onPress={() => threadsOpen.set(true)}
-            testID="chat-solo-threads-button"
-          />
-        </If>
       </If>
-      <If when={bar.workspace()}>
-        <WorkspaceToggle c={view} bare />
+      {/* In Solo mode the bar ends in the toolbar pill, as the wide window's top right corner does:
+          Solo's threads (a floating list here) and the workspace panel. */}
+      <If
+        when={view.soloMode()}
+        else={
+          <If when={bar.workspace()}>
+            <WorkspaceToggle c={view} bare />
+          </If>
+        }
+      >
+        <If when={hasThreadsButton(view) || bar.workspace()}>
+          <ToolbarPill testID="chat-toolbar">
+            <If when={hasThreadsButton(view)}>
+              <ToolbarPillToggle
+                icon="PhSquaresFour"
+                plain
+                label={t("chat_solo_threads_count", { n: view.soloThreads().length })}
+                selected={threadsOpen()}
+                onPress={() => threadsOpen.set(true)}
+                testID="chat-solo-threads-button"
+              />
+            </If>
+            <If when={bar.workspace()}>
+              <WorkspaceToggle c={view} pill />
+            </If>
+          </ToolbarPill>
+        </If>
       </If>
     </View>
   );
@@ -774,33 +796,35 @@ export function ChatPage() {
               over whichever column is there (the conversation, the dashboard, the panel's tab row):
               it does not move as they come and go. */}
           <If when={toolbarCount() > 0}>
-            <View
-              class="absolute right-3 top-2 flex-row items-center rounded-full border border-line-faint bg-card"
-              style={{ padding: CHAT_TOOLBAR_PAD, gap: CHAT_TOOLBAR_GAP }}
-              testID="chat-toolbar"
-            >
+            <ToolbarPill class="absolute right-3 top-[9px]" testID="chat-toolbar">
               <If when={c.soloDashboardAvailable()}>
                 <SoloDashboardToggle c={c} />
               </If>
               <If when={workspaceToggleShown()}>
                 <WorkspaceToggle c={c} pill />
               </If>
-            </View>
+            </ToolbarPill>
           </If>
         </View>
         <If when={c.showTopicSidebar() && c.mobileTopicSplitEnabled()}>
           <Fab label={t("chat_topic_new")} onPress={() => c.startNewTopic()} testID="chat-topic-new-fab" />
         </If>
-        {/* Solo mode on a phone: the work threads, in the phone's floating list over Solo's
-            conversation. */}
-        <PopupList
-          open={threadsOpen() && threadsButton()}
-          onClose={() => threadsOpen.set(false)}
-          label={t("chat_solo_threads_title")}
-          items={c.soloThreads().map((topic: any) => ({ value: String(topic?.id || ""), title: c.topicTitle(topic) }))}
-          onChoose={chooseThread}
-          partID="chat-solo-threads"
-        />
+        {/* Solo mode on a phone: Solo's dashboard, the wide window's column, as a sheet from the
+            right over Solo's conversation, as the workspace panel is. */}
+        <WorkspaceSheet open={threadsOpen() && threadsButton()} onClose={() => threadsOpen.set(false)}>
+          <View class="flex-1" accessibilityLabel={t("chat_solo_threads_title")} testID="chat-solo-threads">
+            <TopicSidebar
+              c={c}
+              sheet
+              class="flex-1"
+              onChooseTopic={(id) => {
+                // The thread opens once the sheet has gone.
+                chooseThread(id);
+                threadsOpen.set(false);
+              }}
+            />
+          </View>
+        </WorkspaceSheet>
         <WorkspaceSheet open={c.mobileWorkspaceSidebarVisible()} onClose={() => c.closeMobileWorkspaceSidebar()}>
           <WorkspacePanel c={c} class="flex-1" phone />
         </WorkspaceSheet>

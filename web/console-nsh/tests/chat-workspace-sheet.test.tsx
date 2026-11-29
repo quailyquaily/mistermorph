@@ -1,7 +1,9 @@
-// The chat's topic and workspace panel on phones, a sheet from the right: its segmented tabs span
-// the 57pt row in equal halves, and on Android the sheet (a layer outside the app's frame)
-// keeps its tabs and content out from under the status bar and the navigation bar by itself, once.
-// The wide window's panel row keeps its layout. Frames come from tests/fixtures/workspace-sheet-app.tsx;
+// The chat's topic and workspace panel on phones, a sheet from the right: its tabs are round icon
+// tabs (components/shared/HeadTabs.tsx, 38pt circles) from the left of a 57pt row, each a 44pt press
+// target, and on Android the sheet (a layer outside the app's frame) keeps its tabs and content out
+// from under the status bar and the navigation bar by itself, once. The wide window's panel row has
+// the same circles on the toolbar pill's line, flush, with its trailing view at the right. Both rows
+// end in the head tabs' hairline, which dips under the current tab's circle. Frames come from tests/fixtures/workspace-sheet-app.tsx;
 // the rest runs the whole console (lib/systemInsets.ts, pages/chat/WorkspacePanel.tsx).
 import type { App, SafeArea } from "nsh/test";
 import { expect, open, test } from "nsh/test";
@@ -20,7 +22,8 @@ async function openGallery(options: { platform: "android" | "linux"; safeArea?: 
   const app = await open("./fixtures/workspace-sheet-app.tsx", { width: 390, height: 844, locale: "en-US", ...options });
   const frames = () => JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as Record<string, Frame>;
   const placed = (name: string) => frames()[name]?.py !== undefined;
-  await app.waitUntil(() => ["page", "sheet-body", "phone-row", "wide-row"].every(placed) && Boolean(frames()["phone-tab-workspace"]));
+  const PARTS = ["phone", "wide"].flatMap((row) => ["topic", "workspace"].flatMap((id) => ["", "-box", "-icon"].map((part) => `${row}-tab-${id}${part}`)));
+  await app.waitUntil(() => ["page", "sheet-body", "phone-row", "wide-row", "wide-trailing"].every(placed) && PARTS.every((name) => Boolean(frames()[name])));
   return { app, frames };
 }
 
@@ -52,56 +55,111 @@ test("off Android the sheet adds no inset", async () => {
   near(frames()["sheet-body"].h, 844);
 });
 
-test("the sheet's tabs are a 57pt row with the tabs across it in equal halves", async () => {
-  const { frames } = await openGallery({ platform: "android", safeArea: BARS });
+test("the sheet's tabs are a 57pt row of round icon tabs from its left: 44pt press targets, 38pt circles, the first glyph on the 16pt gutter", async () => {
+  const { app, frames } = await openGallery({ platform: "android", safeArea: BARS });
   const f = frames();
   const row = f["phone-row"];
-  const topicTab = f["phone-tab-topic"];
-  const workspaceTab = f["phone-tab-workspace"];
+  const left = row.px!;
+  const top = row.py!;
   // As tall as a page's bar, as wide as the sheet.
   near(row.h, 57);
   near(row.w, f["sheet-body"].w);
-  // The options share the row less its 16pt gutters equally, end to end (design/ui-refresh.html §1:
-  // tabs on a hairline, no outlined box).
-  const inner = row.w - 32;
-  near(topicTab.w, inner / 2);
-  near(workspaceTab.w, inner / 2);
-  near(topicTab.x, 0);
-  near(workspaceTab.x, topicTab.x + topicTab.w);
-  // 36pt options, in the middle of the row (to the half point it snaps to).
-  near(topicTab.h, 36);
-  near(workspaceTab.y, topicTab.y);
-  expect(Math.abs(topicTab.y - (row.h - topicTab.h) / 2)).toBeLessThanOrEqual(0.5);
+  for (const [index, id] of ["topic", "workspace"].entries()) {
+    const target = f[`phone-tab-${id}`];
+    const box = f[`phone-tab-${id}-box`];
+    const icon = f[`phone-tab-${id}-icon`];
+    // A 44pt press target, flush with the next, in the middle of the row.
+    near(target.w, 44);
+    near(target.h, 44);
+    near(target.x, left + 2 + 44 * index);
+    expect(Math.abs(target.y - (top + (row.h - 44) / 2))).toBeLessThanOrEqual(0.5);
+    // The head tabs' 38pt circle in its middle, the 16pt glyph in the circle's.
+    near(box.w, 38);
+    near(box.h, 38);
+    near(box.x, target.x + 3);
+    near(box.y, target.y + 3);
+    near(icon.w, 16);
+    near(icon.h, 16);
+    near(icon.x + icon.w / 2, box.x + 19);
+    near(icon.y + icon.h / 2, box.y + 19);
+    // Where the row's hairline dips for this tab (2 + 44 × index + 22 along the row): its circle's middle.
+    near(box.x + box.w / 2, left + 2 + 44 * index + 22);
+  }
+  // The hairline with its dip is the row's own, once.
+  expect(app.count("id:phone-row >> id:chat-workspace-tabs-rule")).toBe(1);
+  // The first glyph on the panel's 16pt gutter.
+  near(f["phone-tab-topic-icon"].x, left + 16);
+  // They keep to the left: the row is not shared between them.
+  expect(f["phone-tab-workspace"].x + 44).toBeLessThan(left + row.w / 2);
+  // A tab's name is its accessible name, never drawn.
+  expect(app.count("id:phone-row >> role:tab")).toBe(2);
+  expect(app.count("id:phone-row >> text:Topic")).toBe(0);
+  expect(app.count("id:phone-row >> text:Workspace")).toBe(0);
 });
 
-test("the wide window's panel row keeps its layout: low in its row, options as wide as their labels", async () => {
-  const { frames } = await openGallery({ platform: "linux", safeArea: undefined });
+test("the wide window's panel row: 57pt, the 38pt circles flush from 5pt at its left with their centres 28pt down, the trailing view at its right", async () => {
+  const { app, frames } = await openGallery({ platform: "linux", safeArea: undefined });
   const f = frames();
-  // 8pt above the 38pt toggle beside the 36pt tabs, nothing below.
-  near(f["wide-row"].h, 46);
-  near(f["wide-tab-topic"].y, 0);
-  near(f["wide-tab-topic"].x, 0);
-  near(f["wide-tab-workspace"].x, f["wide-tab-topic"].x + f["wide-tab-topic"].w);
-  // Not stretched: each option fits its label.
-  expect(f["wide-tab-workspace"].w).toBeGreaterThan(f["wide-tab-topic"].w);
-  expect(f["wide-tab-topic"].w + f["wide-tab-workspace"].w).toBeLessThan(314 - 24 - 38 - 8 - 6);
+  const row = f["wide-row"];
+  const left = row.px!;
+  const top = row.py!;
+  near(row.h, 57);
+  for (const [index, id] of ["topic", "workspace"].entries()) {
+    const target = f[`wide-tab-${id}`];
+    const box = f[`wide-tab-${id}-box`];
+    const icon = f[`wide-tab-${id}-icon`];
+    // The tab is its circle: flush, 9pt down, its centre on the toolbar pill's buttons' line (28pt).
+    near(box.w, 38);
+    near(box.h, 38);
+    near(box.x, left + 5 + 38 * index);
+    near(box.y, top + 9);
+    near(box.y + box.h / 2, top + 28);
+    for (const key of ["x", "y", "w", "h"] as const) near(target[key], box[key]);
+    near(icon.w, 16);
+    near(icon.x + icon.w / 2, box.x + 19);
+    near(icon.y + icon.h / 2, box.y + 19);
+    // Where the row's hairline dips for this tab (5 + 38 × index + 19 along the row): its circle's middle.
+    near(box.x + box.w / 2, left + 5 + 38 * index + 19);
+  }
+  expect(app.count("id:wide-row >> id:chat-workspace-tabs-rule")).toBe(1);
+  // The first glyph on the panel's 16pt gutter.
+  near(f["wide-tab-topic-icon"].x, left + 16);
+  // The trailing view ends 12pt from the row's right, clear of the tabs.
+  const trailing = f["wide-trailing"];
+  near(trailing.px! + trailing.w, left + row.w - 12);
+  expect(f["wide-tab-workspace-box"].x + 38).toBeLessThan(trailing.px!);
+  expect(app.count("id:wide-row >> text:Topic")).toBe(0);
 });
 
-test("a press on a sheet's tab selects it, and the selected label is the ink one", async () => {
+test("a press on a sheet's tab selects it once, and the pressed one is the selected tab", async () => {
   const { app } = await openGallery({ platform: "android", safeArea: BARS });
-  const label = (name: string) => app.spanStyle(`id:phone-row >> role:tab[${name}] >> text:${name}`);
-  const ink = label("Topic").color;
-  const muted = label("Workspace").color;
-  expect(ink).not.toBe(muted);
-  expect(label("Topic").fontSize).toBe(14);
+  const state = (id: string) => (app.count(`id:phone-row >> id:chat-workspace-tab-${id}-selected`) ? "selected" : app.count(`id:phone-row >> id:chat-workspace-tab-${id}-idle`) ? "idle" : "none");
+  expect([state("topic"), state("workspace")]).toEqual(["selected", "idle"]);
   await app.press("id:phone-row >> role:tab[Workspace]");
   await app.waitFor("text:Workspace body");
-  expect(app.texts()).toContain("open=true tab=workspace presses=1");
-  expect(label("Workspace").color).toBe(ink);
-  expect(label("Topic").color).toBe(muted);
+  expect(app.texts()).toContain("open=true tab=workspace presses=1 wide=topic");
+  expect([state("topic"), state("workspace")]).toEqual(["idle", "selected"]);
+  // The hairline stays the row's one rule (its dip, drawn on a canvas, is not read here).
+  expect(app.count("id:phone-row >> id:chat-workspace-tabs-rule")).toBe(1);
+  // The current tab pressed again changes nothing.
+  await app.press("id:phone-row >> id:chat-workspace-tab-workspace");
+  expect(app.texts()).toContain("open=true tab=workspace presses=1 wide=topic");
   await app.press("id:phone-row >> role:tab[Topic]");
   await app.waitFor("text:Topic body");
-  expect(label("Topic").color).toBe(ink);
+  expect(app.texts()).toContain("open=true tab=topic presses=2 wide=topic");
+  expect([state("topic"), state("workspace")]).toEqual(["selected", "idle"]);
+});
+
+test("the keyboard: the tabs are one Tab stop at the current tab, and the arrows choose the other", async () => {
+  const { app } = await openGallery({ platform: "linux" });
+  // The open sheet keeps the focus: its tab list is the first stop.
+  await app.keyboard.press("tab");
+  await app.keyboard.press("right");
+  await app.waitFor("text:Workspace body");
+  expect(app.count("id:phone-row >> id:chat-workspace-tab-workspace-selected")).toBe(1);
+  await app.keyboard.press("left");
+  await app.waitFor("text:Topic body");
+  expect(app.texts()).toContain("open=true tab=topic presses=2 wide=topic");
 });
 
 test("the right sheet's insets: the status bar, its side, the bottom bar unless the keyboard covers it; never its open side", () => {
@@ -142,6 +200,7 @@ for (const safeArea of [BARS, undefined]) {
     // A first open: the topic tab, with both tabs offered.
     await openTopic(app);
     expect(app.count("role:tab")).toBe(2);
+    expect(app.count("id:chat-workspace-tabs >> id:chat-workspace-tabs-rule")).toBe(1);
     await app.waitFor("id:chat-topic-panel");
     // The workspace tab: nothing attached yet, and attaching is offered.
     await app.press("role:tab[Workspace]");
