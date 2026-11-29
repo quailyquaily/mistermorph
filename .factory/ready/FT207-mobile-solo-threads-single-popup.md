@@ -60,3 +60,14 @@ Tests: manager independently ran configured gofmt/vet/go test gate on final head
 Installs: none; no manifest changes. NOT TESTED: physical devices, Android APK/iOS app, real software keyboard, Safari/Firefox, desktop native window, screen readers, owner's own data. Review shared popup lifecycle and browser history-state preservation, plus selection/dismissal ownership.
 
 Outside dir: harness command output observed under /tmp/claude-995; other observed shared temporary paths are recorded in the run outside list, not deleted. No shared temporary directory or cache cleanup performed. Moved new/ → review/; nothing merged or shipped.
+
+## factory · review · 2026-11-29 15:35
+head: c553427bfedc35ec7e51a93b4cd8415b25695f0e
+verdict: pass
+notes:
+- Claude Code reviewed all 10 changed files in origin/master...HEAD against the request and plan using review-code. No qualifying findings.
+- Merged origin/master 2e3f142f into the item branch, preserving both sides of the ChatPage import conflict, and pushed merge c553427b. Master's change is the Solo dashboard/toolbar, not FT208.
+- Required gofmt, go vet and go test -count=1 ./... passed (172 packages). nsh check passed. Required Console scripts/test.sh passed: 191 files, 0 failed. Earlier absolute-TMPDIR Chrome socket-path failures were resolved by using the same TMPDIR as a relative path; final full run passed without isolated reruns.
+- Reviewer independently reproduced polling-driven repeated opening transitions on base in headless Chromium at 390x844: four slide-ins over 17 seconds versus one on head. Frame sampling, dismissal/reopening, Back/Forward/reload, viewport changes, keyboard selection and touch drag checked; double-click at 360x780 checked. Playwright WebKit also checked; this is not Safari/device evidence. Scratch mutation checks failed 10/17 popup tests with base ui.tsx, 4/17 with base ChatPage.tsx.
+- Installs: none. NOT TESTED: physical Android/iOS, APK/iOS app, real software keyboard, screen readers, Safari itself, Firefox, native desktop window, owner's data, system-canceled touch. Polling cause is reproduced, but not proven to be the owner's exact device cause.
+- Outside dir: Claude harness temporary output recorded in the review run outside list; shared temporary paths not deleted. Recovered by removing the previous review-FT206 worktree. Moved review/ → ready/; no base merge, tag or release.
