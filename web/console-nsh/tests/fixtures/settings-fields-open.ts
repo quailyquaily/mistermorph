@@ -20,6 +20,8 @@ export async function openFixture(
     width?: number;
     height?: number;
     visual?: boolean;
+    /** linux (a desktop) by default; "android" is a phone. */
+    platform?: "linux" | "android";
     /** The Console language (en by default). */
     language?: string;
   } = {},
@@ -33,7 +35,7 @@ export async function openFixture(
   const app = await open("./fixtures/settings-fields-app.tsx", {
     width: options.width ?? 1100,
     height: options.height ?? 2400,
-    platform: "linux",
+    platform: options.platform ?? "linux",
     locale: "en-US",
     // `nsh test --target` draws the app for screenshots but plays no host: the fixture then boots
     // with defaults (no API) at "/", which shows every gallery.
