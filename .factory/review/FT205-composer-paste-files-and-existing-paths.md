@@ -1,6 +1,6 @@
 ---
 branch: factory/FT205-composer-paste-files-and-existing-paths
-round: 1
+round: 2
 ---
 # Composer: paste files and existing local file paths as attachments
 
@@ -86,3 +86,24 @@ notes:
 - Security residuals: Windows/macOS native paths read but not compiled/run; local link-swap TOCTOU, autofs mount access and growing/pseudo-files not fully validated. Actual OS clipboards/file managers/menu shortcuts, mobile devices/packages, real slow storage and manual UI remain NOT TESTED. Simulated delay is not real-device clipboard evidence.
 - Installs: 206 unpinned test dev crates resolved only into temporary CARGO_HOME, no persistent installs. Ignored build outputs remain in the review worktree. Harness /tmp/claude-* paths observed outside dir are recorded for owner-confirmed cleanup; no shared /tmp path deleted.
 - Round 1 of 3: returned to new/ for fixes. Nothing merged or shipped.
+
+
+## factory · plan · 2026-11-29 17:20
+
+Fix round 2: fix the latest review's P1 cross-endpoint disclosure and related P2 wrong-draft/order race. Capture agent, topic, draft generation, workspace and queue position at the original browser ClipboardEvent before asynchronous runtime byte reads; carry identity through the existing runtime boundary. Reject inactive/disposed/stale callbacks before admission; bind upload recipient to event-time agent and release stale handles. Preserve native compatibility, source text/caret, file/image guards and limits. Add delayed-read regressions for endpoint/topic switches, send/reset, page disposal and reversed completion order. No owner notes followed the last factory section.
+
+## factory · 2026-11-29 17:20
+
+Fix round 2 built and pushed at head: 7c78f76f7217466277ef2a8e11f5b593f89edcd0.
+
+Fixed inactive-controller paste admission and event-time upload recipient binding. Browser host captures the paste before runtime file reads and carries a marker through existing file-URI metadata without modifying the runtime. Event-time draft and queue reservations prevent wrong-topic/post-Send attachments and reversed order. TODO stale-page paste notices are also suppressed. Native behavior remains unchanged; no Rust or mobile source changed. Current origin/master merges cleanly; no merge needed.
+
+Validation: manager independently reran configured gofmt/vet/go test gate on final commit: PASS. Coder reports nsh check PASS; required scripts/test.sh rerun: 190 files, 0 failed, all four Chrome files passed. New Chrome regression: 7/7 fixed versus 0/7 with host capture removed. Whole built Console with unmodified runtime/stub API: delayed agent switch reproduced old wrong-recipient upload 4/4 versus 0/4 fixed; two 110 MiB files plus topic switch without added delay reproduced 3/3 old versus 0/3 fixed. Send, page-left and reversed-read-order probes also checked. Earlier suite failures under high machine load passed on rerun; no proven base comparison was made. No Rust checks rerun because native code unchanged.
+
+Decisions/limits: sending while bytes are being read excludes those files and drops the stale result; a never-finishing read blocks later pastes in that same draft. Native hosts retain their existing synchronous delivery behavior, evidenced in source only.
+
+NOT TESTED: real OS clipboard/file managers/menu operation; Firefox/Safari/mobile browsers; native desktop/Android/iOS devices/packages; real slow storage or remote agent; click-based agent/topic navigation (probes used history navigation); manual UI/screen-reader inspection. Workspace-change invalidation has no dedicated regression. Existing platform/security residuals from round 1 remain unless explicitly addressed above.
+
+Installs: none. Harness output observed outside dir under /tmp/claude-995; shared temporary observations retained in run outside list and not deleted. No shared cache cleanup. First code push needed command-local credential.useHttpPath=true and succeeded on the single retry. No merge to master, tag, deployment or shipping.
+
+Moved new/ → review/ for independent review; round 2 of 3. Inspect event-time browser bridge metadata, stale-controller isolation and queue cleanup.
