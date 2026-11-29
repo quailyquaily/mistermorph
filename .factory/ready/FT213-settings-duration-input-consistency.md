@@ -63,3 +63,15 @@ Built and pushed f704cd99 on factory/FT213-settings-duration-input-consistency (
 - UI coverage: headless Chrome with stubbed APIs at desktop/mobile widths; real desktop/native/mobile devices, screen reader, live backend, dark scheme and enlarged fonts NOT checked. Bare-gallery popup click oddity remains uninvestigated.
 - Process exceptions disclosed by coder: wrote its memory notes outside the worktree/TMPDIR; broad chrome process match used to clear a hung probe without checking affected processes, potentially terminating another headless session. No claim of harmlessness; future runs must avoid broad process termination and out-of-directory memory writes.
 - First branch push failed because credential helper lacked repository path; retry with command-local credential.useHttpPath=true succeeded. No base merge or ship performed.
+
+## factory · review · 2026-11-30 01:58
+head: f704cd99242eab53836716da3068c904a49cec16
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/settings/LLMConfigForm.tsx:630 (also :608; lib/core/duration.js:51): decimal Go durations now exposed through the shared profile controls can display floating-point noise and equivalent edits fail to restore original text. Verified example: request_timeout "1.1h" displays 3960.0000000000005 seconds; cache_ttl "4.1m" displays 245.99999999999997. Editing timeout to 3961 and back to 3960 leaves dirty state and saves "1h6m". Unedited values remain intact. Apply consistent tolerance in duration parsing/comparison and add decimal-duration regression tests. Existing config-panel display behavior predates this change; profile exposure is new.
+- Claude Code reviewed all 15 changed files against origin/master (66a976db), including callers and backend parsers. No P0/P1/P2 findings; no additional visible ordinary duration fields found. No code edits or commits during review.
+- Configured gofmt/vet/go tests pass; nsh 0.6.0 check passes. Official parallel Console script rerun exits 0: 198 headless files, 8 helper checks and 6 Chrome files; no failures, skips or isolated retries in final run. Initial Chrome launch failures were caused by absolute TMPDIR socket-path length, resolved using a relative path to the same permitted directory.
+- Core JS tests: 337/338; solo.test.mjs "a task's thread record" fails identically on base and is not introduced here. Duration/config focused tests pass. No unpinned installs or downloads.
+- Stubbed-API browser probes covered desktop and 390-point functional behavior. Real devices/native keyboards, screen readers, live backend, dark scheme, enlarged fonts and narrow-layout visual judgment remain unchecked. Builder popup oddity remains unproven.
+- No outside writes found from coder commands. Agent harness output writes outside the run directory were disclosed (Claude temporary/tool-result files); existing top-level Claude temporary directory recorded for owner inspection, never deleted. System apport log append status could not be verified. No broad process kills or memory-note writes reported in this review.
+- Moved review/ to ready/ under factory policy (no P0/P1); nothing merged or shipped.
