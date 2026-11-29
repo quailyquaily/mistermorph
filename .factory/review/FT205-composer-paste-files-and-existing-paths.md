@@ -1,3 +1,7 @@
+---
+branch: factory/FT205-composer-paste-files-and-existing-paths
+round: 1
+---
 # Composer: paste files and existing local file paths as attachments
 
 ## factory · 2026-11-29 12:49
@@ -43,3 +47,29 @@ Inspected origin/master at 7f5f95e3 and the current factory_board, including FT1
 
 ### Intake limitations
 Source inspection only: no implementation, build, tests, real OS clipboard operation, native-device or packaged-runtime validation. Desktop ExternalPaths support and the desktop resolver are evidenced in source, but OS/file-manager delivery and identity correspondence between clipboard representations remain to verify. General Android non-image content-URI ingestion and iOS file-reference APIs/grants are not established; implementation must prove any narrow adapter it adds and otherwise retain ordinary paste rather than fabricate capabilities.
+
+## factory · plan · 2026-11-29 13:34
+
+### Behaviour
+Process actual pasted ordinary files and byte-validated FT197 images in source order. Preserve all text insertion and caret/selection, never send. Dedicated desktop paste capability resolves whole absolute-path/file-URL batches atomically into readable regular-file handles. Unsupported browser/hosts/mobile preserve text without probes. Serialize admissions and bind asynchronous checks/uploads to endpoint/topic/workspace/draft; release stale handles.
+### Scope
+Composer adapter, validation/queue/controller, narrow desktop bridge, regression tests and honest platform coverage documentation. Preserve picker/drop/workspace behavior and backend/model limits; no broad mobile permissions or browser/backend path access.
+### Decisions
+Retain original path text after attachment. Dedicated paste capability avoids permissive directory-drop semantics. Reject remote/UNC/malformed/special-file candidates before reads; validate regular-file readability and recheck on upload. Invalid text batches fall back quietly and atomically. Prefer authoritative delivered bytes to speculative URI/text resolution when correspondence cannot be proved; no filename-only dedup. Unsupported mobile references remain unsupported. Intake-only restriction describes completed intake, not this build request.
+### Checking
+Tests for generic/PDF/text/archive/empty ordinary files, FT197 image guards, combined limits, order/dedup/repeated paste, quiet browser/path fallbacks, blocked/stale drafts and native resource release. Actual filesystem Rust tests for existence/readability/symlink/special/directory/UNC/percent and upload recheck. Run Go gate, nsh check, scripts/test.sh and focused Rust checks. Manual OS/native packaged-device clipboard behavior is NOT TESTED unless actually exercised; injection is not OS proof.
+
+## factory · 2026-11-29 13:34
+
+Built ordinary clipboard-file attachments and additive desktop local-path/file-URL paste through a dedicated regular-file-only host capability. Preserved original text, FT197 image guards, combined budgets, source ordering and draft scoping. Corrected vendored native clipboard path encoding to prevent wrong-file attachment. Delivered bytes take precedence over speculative references.
+
+head: e6a89145
+Tests: manager independently verified configured gofmt/vet/go test gate (exit 0). Coder reports nsh check and scripts/test.sh: 190 files, 0 failures; desktop tests: 122 passed, 5 ignored; simulated GPUI window clipboard regression passed and failed with old conversion restored. Vendored full suite: 308 passed, 8 failed, 1 ignored; the same eight failures reproduced on pre-fix sources. Windows host/conversion modules type-checked with stubs, not a full app build.
+
+Installs: no unpinned or persistent installs. Pinned Rust toolchains/targets were temporary and removed.
+
+NOT TESTED: real OS clipboard/file-manager/menu/shortcut on Windows/macOS/X11/Wayland/browser; manual UI inspection; full Windows/macOS builds; mobile devices/packages; real remote agent. Injection is not OS evidence. UNSUPPORTED: Linux text/uri-list-only copies, Android non-image content URIs, iOS file references. GPUI can discard unreadable source entries before delivery. POSIX mounted network filesystems count as local regular files. Existing drop/Clipboard.readFiles backslash conversion remains an out-of-scope follow-up risk.
+
+Review the dedicated desktop capability, mixed-file/image validation, stale-draft resource cleanup and URL encoding. Platform coverage is documented in docs/feat/feat_20261129_composer_file_paste.md.
+
+Outside dir: coder reported agent memory notes and harness output; observed shared temporary paths are recorded in the run outside list, not deleted. No shared temporary directory or cache cleanup was performed.
