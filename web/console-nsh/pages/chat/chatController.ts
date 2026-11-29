@@ -76,6 +76,7 @@ import {
   topicActivitySignature,
   TOPIC_ACTIVITY_DONE,
   TOPIC_ACTIVITY_PENDING,
+  TOPIC_ACTIVITY_RUNNING,
   TOPIC_ACTIVITY_WAITING,
 } from "../../lib/core/topic-activity.js";
 import { contextMeter } from "../../lib/core/context-meter.js";
@@ -200,6 +201,8 @@ const CONSOLE_CHAT_TRIGGER = Object.freeze({ source: "ui", event: "chat_submit",
 const WORKSPACE_SIDEBAR_OPEN_STORAGE_KEY = "mistermorph_console_workspace_sidebar_open_v1";
 const TOPIC_SIDEBAR_VIEW_STORAGE_KEY = "mistermorph.chat.topicSidebarView";
 const TOPIC_GROUPS_COLLAPSED_STORAGE_KEY = "mistermorph.chat.topicGroupsCollapsed";
+/** Whether Solo's dashboard (at the right of its conversation on a wide window) is shut. */
+const SOLO_DASHBOARD_STORAGE_KEY = "mistermorph.chat.soloDashboard";
 export const WORKSPACE_TAB_ID = "workspace";
 
 /** The panel at the right of the conversation: none, or the topic and workspace panel. */
@@ -766,6 +769,31 @@ export function createChatController() {
     });
   }
 
+  // Solo's dashboard: the column at the right of Solo's own conversation on a wide window (its
+  // threads for now). Open unless the reader shut it; the choice is kept on this device. One
+  // column stands at the conversation's right at a time: the workspace panel, while it is open,
+  // takes the dashboard's place, and opening either closes the other (the two toggles of the chat
+  // page's toolbar pill).
+  const soloDashboardWanted = signal(localStore.getItem(SOLO_DASHBOARD_STORAGE_KEY) !== "false");
+  const soloDashboardAvailable = () => soloConversationShown() && !mobileTopicSplitEnabled() && soloThreads().length > 0;
+  const soloDashboardOpen = () => soloDashboardWanted() && !(workspaceSidebarAvailable() && workspaceSidebarOpen());
+  const soloDashboardToggleLabel = () => (soloDashboardOpen() ? t("chat_solo_dashboard_close") : t("chat_solo_dashboard_open"));
+  function setSoloDashboardWanted(open: boolean) {
+    soloDashboardWanted.set(open);
+    localStore.setItem(SOLO_DASHBOARD_STORAGE_KEY, open ? "true" : "false");
+  }
+  function toggleSoloDashboard() {
+    const open = !untracked(soloDashboardOpen);
+    easeRightColumns();
+    batch(() => {
+      // Opened, it takes the workspace panel's place.
+      if (open && untracked(workspaceSidebarOpen)) {
+        rightPanel.set(RIGHT_PANEL_NONE);
+        rememberWorkspaceSidebarOpen(false);
+      }
+      setSoloDashboardWanted(open);
+    });
+  }
   const hasSidebarTopics = () => (soloMode() ? soloThreads().length > 0 : hasVisibleTopics() || cronTopics().length > 0);
   const cronRunning = () => cronRunningCount(topicActivity());
   const cronToggleLabel = () =>
@@ -827,7 +855,8 @@ export function createChatController() {
       : mobileTopicSplitEnabled() && hasSidebarTopics() && mobileTopicView() === "chat";
   const showTopicSidebar = () => {
     if (!consoleTopicsEnabled()) return false;
-    if (!mobileTopicSplitEnabled()) return hasSidebarTopics();
+    // On a wide window the list, except Solo's dashboard while it is shut.
+    if (!mobileTopicSplitEnabled()) return hasSidebarTopics() && !(soloConversationShown() && !soloDashboardOpen());
     if (soloMode()) return false;
     return mobileTopicView() === "topics";
   };
@@ -950,11 +979,28 @@ export function createChatController() {
       .sort((a, b) => String(b?.updated_at || "").localeCompare(String(a?.updated_at || ""))),
   );
   const topicSidebarGroups = computed((): any[] => {
-    // Solo mode: the threads Solo started, by day; Solo itself is the page, not a row.
+    // Solo mode: the threads Solo started, by what they ask of the reader: those waiting for the
+    // person first, then those running, then the rest by day. Solo itself is the page, not a row.
     if (soloMode()) {
-      return topicDayGroups()
-        .map((group) => ({ ...group, topics: group.topics.filter((topic: any) => topicStartedFromSolo(topic)) }))
-        .filter((group) => group.topics.length > 0);
+      const waiting: any[] = [];
+      const running: any[] = [];
+      const days: any[] = [];
+      for (const topic of soloThreads()) {
+        const state = soloThreadState(topic);
+        if (state === "waiting") waiting.push(topic);
+        else if (state === "running") running.push(topic);
+        else {
+          const dayKey = topicDayKey(topic);
+          const last = days[days.length - 1];
+          if (last && last.dayKey === dayKey) last.topics.push(topic);
+          else days.push({ key: `${dayKey}:${normalizeTopicID(topic?.id)}`, dayKey, label: topicDayLabel(topic), topics: [topic] });
+        }
+      }
+      return [
+        ...(waiting.length > 0 ? [{ key: "solo-waiting", label: t("chat_solo_group_waiting"), count: waiting.length, topics: waiting }] : []),
+        ...(running.length > 0 ? [{ key: "solo-running", label: t("chat_solo_group_running"), count: running.length, topics: running }] : []),
+        ...days,
+      ];
     }
     if (topicSidebarView() === "agents") return agentTopics().length > 0 ? [{ key: "agents", label: "", topics: agentTopics() }] : [];
     if (topicSidebarView() === "cron") return cronSidebarGroups(topics());
@@ -2041,15 +2087,19 @@ export function createChatController() {
   function setRightPanel(next: RightPanel) {
     const visible = (panel: RightPanel) =>
       !untracked(mobileMode) && untracked(showChatPane) && panel.kind === "workspace" && untracked(workspaceSidebarAvailable);
-    if (visible(untracked(rightPanel)) !== visible(next)) {
-      LayoutAnimation.configureNext({
-        duration: motionMs(MOTION_SLOW),
-        create: { type: "easeInEaseOut", property: "opacity" },
-        update: { type: "easeInEaseOut" },
-        delete: { type: "easeInEaseOut", property: "opacity" },
-      });
-    }
+    if (visible(untracked(rightPanel)) !== visible(next)) easeRightColumns();
     rightPanel.set(next);
+  }
+
+  /** The motion of a column coming or going at the conversation's right (the workspace panel, Solo's
+   * dashboard): it fades, and the columns beside it ease to their new widths. For the next commit. */
+  function easeRightColumns() {
+    LayoutAnimation.configureNext({
+      duration: motionMs(MOTION_SLOW),
+      create: { type: "easeInEaseOut", property: "opacity" },
+      update: { type: "easeInEaseOut" },
+      delete: { type: "easeInEaseOut", property: "opacity" },
+    });
   }
 
   /** Shows `next` in the detail panel (on wide windows the workbench slides in and out itself). */
@@ -2064,8 +2114,12 @@ export function createChatController() {
   function toggleWorkspaceSidebar() {
     if (!untracked(workspaceSidebarAvailable)) return;
     const open = !untracked(workspaceSidebarOpen);
-    setRightPanel(open ? RIGHT_PANEL_WORKSPACE : RIGHT_PANEL_NONE);
-    rememberWorkspaceSidebarOpen(open);
+    batch(() => {
+      setRightPanel(open ? RIGHT_PANEL_WORKSPACE : RIGHT_PANEL_NONE);
+      rememberWorkspaceSidebarOpen(open);
+      // Opened over Solo's dashboard, it takes its place: the dashboard is shut, not waiting under it.
+      if (open && untracked(soloDashboardAvailable) && untracked(soloDashboardWanted)) setSoloDashboardWanted(false);
+    });
   }
 
   function closeMobileWorkspaceSidebar() {
@@ -2476,6 +2530,21 @@ export function createChatController() {
 
   function topicActivityState(topic: any) {
     return topicActivity().get(normalizeTopicID(topic?.id))?.status || "";
+  }
+
+  /** A work thread's state for Solo's list: waiting for the person, running, or neither. */
+  function soloThreadState(topic: any): "waiting" | "running" | "" {
+    const status = topicActivityState(topic);
+    if (status === TOPIC_ACTIVITY_WAITING || status === TOPIC_ACTIVITY_PENDING) return "waiting";
+    return status === TOPIC_ACTIVITY_RUNNING ? "running" : "";
+  }
+
+  /** A work thread's second line in Solo's list: its state while it waits or runs, else when it last changed. */
+  function soloThreadNote(topic: any) {
+    const state = soloThreadState(topic);
+    if (state === "waiting") return t("chat_solo_thread_state_waiting");
+    if (state === "running") return t("chat_solo_thread_state_running");
+    return topicTimeLabel(topic);
   }
 
   function topicActivityLabel(topic: any) {
@@ -4331,6 +4400,11 @@ export function createChatController() {
     soloThreads,
     soloConversationShown,
     soloThreadsAtRight,
+    soloDashboardOpen,
+    soloDashboardAvailable,
+    soloDashboardToggleLabel,
+    toggleSoloDashboard,
+    soloThreadNote,
     showTopicSidebar,
     showChatPane,
     showChatPlaceholder,
