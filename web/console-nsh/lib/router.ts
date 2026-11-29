@@ -121,6 +121,9 @@ const ROUTES: RouteDef[] = [
   { pattern: `${ENDPOINT_SCOPE}/contacts`, page: "contacts", meta: { endpointScoped: true } },
   // A section's address stays when Back shows the sections list again (SettingsPage), so the page
   // itself says whether a section is open (markMobileDetail).
+  // A section's own pages (Credits' co-contributors, and one of them): the section's address, further in.
+  { pattern: `${ENDPOINT_SCOPE}/settings/:section/:view/:item`, page: "settings", meta: { endpointScoped: true, mobileBottomNav: true } },
+  { pattern: `${ENDPOINT_SCOPE}/settings/:section/:view`, page: "settings", meta: { endpointScoped: true, mobileBottomNav: true } },
   { pattern: `${ENDPOINT_SCOPE}/settings/:section`, page: "settings", meta: { endpointScoped: true, mobileBottomNav: true } },
   { pattern: `${ENDPOINT_SCOPE}/settings`, page: "settings", meta: { endpointScoped: true } },
   { pattern: "/setup", redirect: "/setup" },
@@ -144,6 +147,8 @@ const ROUTES: RouteDef[] = [
   { pattern: "/skills", redirect: "/skills" },
   { pattern: "/files", redirect: "/todo" },
   { pattern: "/contacts", redirect: "/contacts" },
+  { pattern: "/settings/:section/:view/:item", redirect: "/settings/:section/:view/:item" },
+  { pattern: "/settings/:section/:view", redirect: "/settings/:section/:view" },
   { pattern: "/settings/:section", redirect: "/settings/:section" },
   { pattern: "/settings", redirect: "/settings" },
   { pattern: "/", page: "root", meta: { shellless: true } },
@@ -176,6 +181,7 @@ const SETUP_FREE_PATHS = new Set([
   "/settings/console",
   "/settings/runtime",
   "/settings/credits",
+  "/settings/credits/co-contributors",
   ...extensionSetupFreePaths,
 ]);
 
@@ -341,7 +347,7 @@ async function guard(to: Route): Promise<true | string> {
       const { repair: _repair, ...query } = to.query;
       return withQuery(setupStagePath(setupState.stage, requestedEndpointRef || undefined), query, to.hash);
     }
-    if (SETUP_FREE_PATHS.has(toPagePath)) {
+    if (SETUP_FREE_PATHS.has(toPagePath) || toPagePath.startsWith("/settings/credits/co-contributors/")) {
       return true;
     }
     return withQuery(setupStagePath(setupState.stage), { redirect: to.fullPath });

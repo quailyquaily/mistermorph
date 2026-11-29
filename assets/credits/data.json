@@ -101,5 +101,42 @@
       "link": "https://github.com/keyvec",
       "summary": "Contributed the go install command fix."
     }
+  ],
+  "co_contributors": [
+    {
+      "id": "linhui0813-byte",
+      "name": "linhui0813-byte",
+      "link": "https://github.com/linhui0813-byte",
+      "consent": true,
+      "requests": [
+        {
+          "id": "desktop-proxy",
+          "summary": "Set an HTTP or SOCKS5 proxy for the app's connections.",
+          "scope": "Desktop",
+          "accepted_at": "2026-11-27",
+          "attribution": { "status": "maintainer_verified" },
+          "first_implementation": { "status": "verified", "sha": "1707f05c83911431fa8b621681ca7a5485268b23" },
+          "merge_sha": "289c27b31a72d3bee399dd0bb7c809cce7254789"
+        },
+        {
+          "id": "composer-drop",
+          "summary": "Drop files and folders onto the composer.",
+          "scope": "Desktop",
+          "accepted_at": "2026-11-28",
+          "attribution": { "status": "maintainer_verified" },
+          "first_implementation": { "status": "verified", "sha": "090424361c279aacd4ef0f4ebbe7683c92914263" },
+          "merge_sha": "edc867e91698084f894e916db21d96190575a90c"
+        },
+        {
+          "id": "clipboard-image",
+          "summary": "Paste an image from the clipboard into a message.",
+          "scope": "Console",
+          "accepted_at": "2026-11-28",
+          "attribution": { "status": "maintainer_verified" },
+          "first_implementation": { "status": "verified", "sha": "799dfcd62a4aa748489f2b84da7444ae71bba409" },
+          "merge_sha": "e987b3b3a036416f1921f1a21c7090d03d676cac"
+        }
+      ]
+    }
   ]
 }

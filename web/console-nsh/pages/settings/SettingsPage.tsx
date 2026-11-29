@@ -17,6 +17,7 @@ import { createPaneStack } from "../../components/motion/PaneStack";
 import { BackButton, confirm, Icon, type IconName, MessageDialog, Page, PageBar, PageTitle } from "../../components/ui";
 import { IndexColumn, IndexDivider, IndexSearch } from "../../components/knowledge/parts";
 import { createScrollEdges, createSlidingSelection, SCROLLBAR } from "../../components/motion";
+import { CARD_CORNERS } from "../../components/corners";
 import { SettingsSaveRegistryContext } from "../../components/settings/ConfigSettingsPanel";
 import { SettingsCanBrowsePaths } from "../../components/settings/SettingFields";
 import { SecretPicker } from "../../components/settings/SecretInput";
@@ -49,6 +50,19 @@ import { UnsupportedSection } from "./sections/UnsupportedSection";
 import { RuntimePanel } from "./RuntimePanel";
 import { ShortcutsPanel } from "../../components/settings/ShortcutsPanel";
 import { SettingsCreditsPanel } from "../../components/settings/SettingsCreditsPanel";
+import {
+  closeCoPerson,
+  closeCoWall,
+  coAddressFix,
+  CoContributorBody,
+  CoContributorPanel,
+  CoContributorWall,
+  coPerson,
+  coPersonID,
+  coWallOpen,
+  ensureCoContributors,
+  resetCoContributors,
+} from "../../components/settings/CoContributors";
 import { BarRoom, barRoom, underBar } from "../../components/frame/glassBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
@@ -143,6 +157,7 @@ export function SettingsPage() {
   cleanup(() => {
     disposed = true;
     s.dispose();
+    resetCoContributors();
   });
 
   const mobile = () => isMobile();
@@ -155,7 +170,19 @@ export function SettingsPage() {
   // the bottom navigation steps aside while one is open.
   markMobileDetail(mobileShowBack);
   // On phones the sections (0) and a section (1) are levels of the page that slide (PaneStack).
-  const panes = createPaneStack(() => (mobile() ? (mobilePanelVisible() ? 1 : 0) : null));
+  // Credits goes further in: its co-contributors' wall (2) and one of them (3).
+  const sectionLevel = () => (coPersonID() ? 3 : coWallOpen() ? 2 : 1);
+  const mobileLevel = () => (mobilePanelVisible() ? sectionLevel() : 0);
+  const panes = createPaneStack(() => (mobile() ? mobileLevel() : null));
+  // On a phone the wall and the person have no Credits section under them to load their people.
+  effect(() => {
+    if (mobile() && sectionLevel() > 1) untracked(ensureCoContributors);
+  });
+  // An address under Credits that names nothing (another page, a person no one is) opens what it can.
+  effect(() => {
+    const to = coAddressFix();
+    if (to) untracked(() => void navigate(to, { replace: true }));
+  });
   // Android's Back from a section goes to the sections, as the bar's back arrow does. A section
   // opened from the sections also goes back to their address, so the next Back leaves Settings
   // instead of only changing the address under the same screen.
@@ -164,6 +191,9 @@ export function SettingsPage() {
   // out keeps what it showed (panelKey) instead of turning into Persona as it slides.
   let backToIndex = false;
   onSystemBack(mobileShowBack, async () => {
+    // From a co-contributor to the wall, from the wall to Credits.
+    if (untracked(sectionLevel) === 3) return void closeCoPerson();
+    if (untracked(sectionLevel) === 2) return void closeCoWall();
     const indexPath = endpointRoutePath(endpointState.selectedRef, "/settings");
     if (previousLocation() === indexPath) {
       // Replacing with the previous entry removes this section from mobile history. Wait for
@@ -277,7 +307,8 @@ export function SettingsPage() {
   let scrollOffset = 0;
   // Where the section list and the open section are scrolled, across visits of the page.
   const indexMemory = useScrollMemory({ column: 2, area: "index" });
-  const sectionMemory = useScrollMemory({ column: 3, area: "section", selection: () => sectionID() });
+  // The wide wall takes the section's place in the same scroller: it has a place of its own.
+  const sectionMemory = useScrollMemory({ column: 3, area: "section", selection: () => `${sectionID()}${!mobile() && coWallOpen() ? "/wall" : ""}` });
   let revealSeq = 0;
 
   function openSearchDialog(dialog: string) {
@@ -484,6 +515,35 @@ export function SettingsPage() {
     </Scroll>
   );
 
+  // The person a phone's pane shows, kept while it slides out (the address has left it already).
+  const heldPerson = panes.held(3, coPerson);
+  const heldPersonName = () => heldPerson()?.name || t("settings_credits_co_title");
+  // A level of Credits further in on phones: a bar with Back to the level before, and its own scroll.
+  const deeperPane = (level: number, title: string, backTitle: string, onBack: () => void, testID: string, body: () => JSX.Element) => (
+    <View
+      class={`flex-1 ${panes.paper(level)}`}
+      style={panes.style(level)}
+      accessibilityElementsHidden={panes.hidden(level) || undefined}
+      importantForAccessibility={panes.hidden(level) ? "no-hide-descendants" : undefined}
+      testID={testID}
+    >
+      <PageBar
+        glass
+        leading={
+          <View class="flex-1 flex-row items-center gap-2">
+            <BackButton title={backTitle} onPress={() => !panes.hidden(level) && onBack()} testID={`${testID}-back`} />
+            <PageTitle text={title} />
+          </View>
+        }
+      />
+      <Scroll class="flex-1" contentClass="grow" scrollbar={SCROLLBAR} style={underBar()}>
+        <BarRoom />
+        <View class="grow gap-4 px-3 pb-4 pt-4">{body()}</View>
+        <MobileBarSpacer />
+      </Scroll>
+    </View>
+  );
+
   return (
     <SettingsSaveRegistryContext.Provider value={s.saveRegistry}>
       <SettingsCanBrowsePaths.Provider value={() => s.canBrowsePaths()}>
@@ -496,9 +556,9 @@ export function SettingsPage() {
                 <View class={`flex-1 flex-row ${mobile() ? "" : "gap-1"}`}>
                   {/* The list and the section meet with no gap (the section's cards are the list's
                       right edge); the side panes keep the workbench's 4pt gap. */}
-                  <View class="flex-1 flex-row">
+                  <View class="relative flex-1 flex-row">
                     <If when={panes.shown(0, showIndexPane())}>{index()}</If>
-                    <If when={panes.shown(1, showPanelPane())}>
+                    <If when={panes.shown(1, mobile() ? mobileLevel() === 1 : true)}>
                       <View
                         class="flex-1"
                         style={panes.style(1)}
@@ -519,7 +579,26 @@ export function SettingsPage() {
                         {content()}
                       </View>
                     </If>
+                    <If when={panes.shown(2, mobile() && mobileLevel() === 2)}>
+                      {deeperPane(2, t("settings_credits_co_title"), t("settings_credits_title"), () => void closeCoWall(), "settings-co-wall-pane", () => (
+                        <CoContributorWall />
+                      ))}
+                    </If>
+                    <If when={panes.shown(3, mobile() && mobileLevel() === 3)}>
+                      {deeperPane(3, heldPersonName(), t("settings_credits_co_title"), () => void closeCoPerson(), "settings-co-person-pane", () => (
+                        <If when={heldPerson()}>
+                          {(person) => (
+                            <View class={`${CARD_CORNERS} border border-line-soft bg-card`}>
+                              <CoContributorBody person={person()} />
+                            </View>
+                          )}
+                        </If>
+                      ))}
+                    </If>
                   </View>
+                  <If when={!mobile() && sectionID() === "credits"}>
+                    <CoContributorPanel />
+                  </If>
                   <If when={showPanelPane() && !mobile()}>
                     <PaneOutlet target={pane} />
                   </If>
