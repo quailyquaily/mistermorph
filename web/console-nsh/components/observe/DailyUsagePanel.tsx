@@ -22,6 +22,7 @@ import {
 } from "../../lib/core/daily-usage.js";
 import { ProgressBar, Tabs, TipButton } from "../ui";
 import { compactCost, compactNumber, exactCost as exactCostText, exactNumber, formatIntl, hint, ObserveSection, percentWhole, t } from "./parts";
+import { textEnlarged, textPoints, textScale } from "../../lib/stores/index.js";
 import { CONTROL_CORNERS, POPOVER_CORNERS } from "../corners";
 
 type Metric = "cost" | "tokens" | "cache";
@@ -245,7 +246,10 @@ export function DailyUsagePanel() {
   const shown = (key: string) => (key in rolled() ? rolled()[key] : figureTargets()[key]);
 
   // Vue's breakpoints are the window's.
-  const figureColumns = () => (windowSize().width <= 860 ? 3 : 6);
+  // The row's room in the text's own terms: enlarged, a narrow window's three columns would lay
+  // their figures over each other.
+  const figureRoom = () => windowSize().width / Math.max(1, textScale());
+  const figureColumns = () => (textEnlarged() && figureRoom() <= 320 ? 1 : textEnlarged() && figureRoom() <= 460 ? 2 : figureRoom() <= 860 ? 3 : 6);
   const figures = computed(() => {
     const s = series();
     const active = { key: "active", label: t("stats_daily_active"), value: `${s.activeDays}/${s.days.length}`, title: "", note: "" };
@@ -270,7 +274,7 @@ export function DailyUsagePanel() {
       // The two sources apart, in place of the one total and average: their costs are different
       // kinds of money (the agent's is billed, the coder's is a list price on a subscription).
       const listPrice = s.metric === "cost";
-      const narrow = figureColumns() === 3;
+      const narrow = figureColumns() <= 3;
       const sourceFigures = (source: Source) => {
         const name = sourceName(source);
         const marked = source === "coder" && listPrice;
@@ -621,7 +625,7 @@ export function DailyUsagePanel() {
           }
           onHoverChange={({ index }) => hovered.set(index)}
           class="mb-4.75 ml-13.5"
-          style={{ height: split() ? (phone() ? 210 : 260) : phone() ? 150 : 184 }}
+          style={{ height: (split() ? (phone() ? 210 : 260) : phone() ? 150 : 184) + Math.max(0, textPoints(40) - 40) }}
           testID="stats-daily-plot"
         >
           {/* A dashed rule at each tick above the base (Vue draws them from the same ticks). */}
@@ -656,10 +660,10 @@ export function DailyUsagePanel() {
         </Plot>
         {/* Which half is whose, at the two ends of the value axis. */}
         <If when={split()}>
-          <Text class={`absolute left-0 w-11 text-right ${AXIS_END}`} style={{ top: 13, pointerEvents: "none" }} testID="stats-daily-axis-agent">
+          <Text class={`absolute left-0 w-(--col-44) text-right ${AXIS_END}`} style={{ top: 13, pointerEvents: "none" }} testID="stats-daily-axis-agent">
             {sourceName("agent")}
           </Text>
-          <Text class={`absolute left-0 w-11 text-right ${AXIS_END}`} style={{ bottom: 32, pointerEvents: "none" }} testID="stats-daily-axis-coder">
+          <Text class={`absolute left-0 w-(--col-44) text-right ${AXIS_END}`} style={{ bottom: 32, pointerEvents: "none" }} testID="stats-daily-axis-coder">
             {sourceName("coder")}
           </Text>
         </If>

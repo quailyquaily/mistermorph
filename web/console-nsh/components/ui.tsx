@@ -36,6 +36,9 @@ import { recentPress } from "./motion/pressOrigin";
 import { createScrollEdges, EdgeScroll, SCROLLBAR } from "./motion/ScrollEdges";
 import { equalTabWidths, TAB_OVERFLOW_SLACK, tabRevealOffset, type TabBox } from "./shared/tabStrip";
 import { FadeText } from "./motion/FadeText";
+import { textEnlarged } from "../lib/stores/index.js";
+import { headMetaClass, headRowClass, headRowHeight } from "./shared/headRow";
+import { markdownClasses } from "./shared/markdownSizes";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "./frame/glassBar";
 import { CHROME_BAR_HEIGHT, gutterX, gutterY, pageGap, pageTop } from "./frame/metrics";
 import { dialogLayerInsets } from "../lib/systemInsets";
@@ -212,10 +215,10 @@ export function Markdown(props: {
   return (
     <TextView
       markdown={props.source}
-      classes={props.classes}
+      classes={markdownClasses(props.classes)}
       styles={props.styles}
       selectable={props.selectable ?? true}
-      class={`text-sm text-(--text-sm) text-foreground ${props.class ?? ""}`}
+      class={`text-sm text-(--text-sm) leading-(--leading-25-5) text-foreground ${props.class ?? ""}`}
       onLinkPress={props.onLinkPress ? (event) => props.onLinkPress?.(event.url) : undefined}
       codeBlockScrollbar
       tableScrollbar
@@ -507,6 +510,8 @@ export interface ButtonProps {
 
 /** A size's box for a wrapping label: its height as a minimum, with room above and below the lines. */
 const wrapBox = (box: string) => `${box.replace(/(^|\s)h-/, "$1min-h-")} py-2`;
+/** The same for enlarged text, whose one line keeps the size's own height where it fits. */
+const enlargedBox = (box: string) => `${box.replace(/(^|\s)h-/, "$1min-h-")} max-w-full py-1`;
 
 const ALIGN_SELF = { start: "self-start", center: "self-center", end: "self-end", stretch: "self-stretch", auto: "self-auto" } as const;
 
@@ -700,6 +705,8 @@ export function Button(props: ButtonProps) {
     loadingText() ? LOADING_TEXT_CLASS[loadingText()!] : props.selected && enabled() ? SELECTED_TEXT_CLASS[selectedText()] : variant().textClass;
   // A glyph is the whole face: the label is then the button's name, not drawn (ButtonProps.icon).
   const glyphFace = () => !!props.iconOnly || !!props.icon;
+  // Enlarged text (docs/console/font-size.md) that has no room wraps rather than being cut.
+  const wraps = () => (!!props.wrap || textEnlarged()) && !glyphFace();
   const square = () => !!props.iconOnly || (!!props.icon && !!props.label);
   // The tooltip: a glyph's label (what it would have read), else the title.
   const tip = () => (glyphFace() && props.label ? props.label : props.title);
@@ -713,7 +720,7 @@ export function Button(props: ButtonProps) {
       hitSlop={props.hitSlop}
       tooltip={tip() ? <Tip text={tip()!} /> : undefined}
       class={`group relative flex-row items-center justify-center ${props.loading ? "" : "overflow-hidden"} ${size().corners} border-transparent ${loadingFill() ?? (variant().solid && props.selected ? SELECTED_SOLID_BOX : variant().box)} ${variant().focus ?? ""} ${
-        square() && !props.block ? `${size().square} px-0` : props.wrap && !glyphFace() ? wrapBox(size().box) : size().box
+        square() && !props.block ? `${size().square} px-0` : props.wrap && !glyphFace() ? wrapBox(size().box) : wraps() ? enlargedBox(size().box) : size().box
       } ${props.block ? "self-stretch" : ALIGN_SELF[props.align ?? "start"]} ${props.selected ? (variant().selectedBox ?? "bg-selection") : ""} ${props.disabled && !props.loading ? DISABLED_OPACITY : ""} ${actions?.equal() ? "flex-1 min-w-0" : ""} ${props.class ?? ""}`}
       onLayout={props.onLayout}
       // Only the colours ease: a shadow changes at once (solidLook.ts), and nsh zeroes the easing
@@ -752,8 +759,8 @@ export function Button(props: ButtonProps) {
       </If>
       <If when={props.label && !glyphFace()}>
         <Text
-          class={`${size().text} font-medium tracking-[0.01em] transition-colors duration-180 ${textClass()} ${props.wrap ? "min-w-0 shrink text-center" : ""}`}
-          style={props.wrap ? undefined : { numberOfLines: 1 }}
+          class={`${size().text} font-medium tracking-[0.01em] transition-colors duration-180 ${textClass()} ${wraps() ? "min-w-0 shrink text-center" : ""}`}
+          style={wraps() ? undefined : { numberOfLines: 1 }}
         >
           {props.label}
         </Text>
@@ -1675,10 +1682,10 @@ function SectionVue(props: {
     >
       <If when={hasHead()}>
         <View
-          class={`flex-row items-center gap-2.5 ${props.children ? "border-b border-line-soft" : ""} ${
+          class={`flex-row items-center gap-2.5 ${headRowClass()} ${props.children ? "border-b border-line-soft" : ""} ${
             props.variant === "pane" ? "bg-paper" : ""
           }`}
-          style={{ height: framed() ? 48 : 44, paddingHorizontal: framed() ? pad() : 0 }}
+          style={{ ...headRowHeight(framed() ? 48 : 44), paddingHorizontal: framed() ? pad() : 0 }}
         >
           <If when={props.lead}>
             <View class="-ml-2 -mr-1 h-8 flex-row items-center">{props.lead}</View>
@@ -1694,7 +1701,7 @@ function SectionVue(props: {
               />
             </View>
           </If>
-          <View class="min-w-0 flex-1">
+          <View class={`min-w-0 ${headMetaClass()}`}>
             <If when={props.meta}>
               <If when={typeof props.meta === "string"} else={props.meta as JSX.Element}>
                 <FadeText text={String(props.meta ?? "")} class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" />
@@ -2630,7 +2637,7 @@ export function Modal(props: {
       <View class="min-h-11 flex-row items-stretch border-b border-line">
         <View class="flex-1 justify-center gap-0.5 py-2 pl-3 pr-2">
           <If when={props.title}>
-            <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground" role="header" style={{ numberOfLines: 1 }}>
+            <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground" role="header" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>
               {props.title}
             </Text>
           </If>

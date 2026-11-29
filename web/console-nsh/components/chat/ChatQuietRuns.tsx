@@ -63,7 +63,7 @@ export function ChatQuietRuns(props: {
                   class="-ml-1.5 flex-row items-center gap-3 rounded-(--radius) px-1.5 py-0.5 hover:bg-hover focus:bg-hover"
                   testID="chat-quiet-run"
                 >
-                  <Text class="min-w-10 font-mono text-(--text-11) leading-(--leading-20) tracking-[0.04em] text-muted-foreground" testID="chat-quiet-run-time">
+                  <Text class="min-w-(--col-40) font-mono text-(--text-11) leading-(--leading-20) tracking-[0.04em] text-muted-foreground" testID="chat-quiet-run-time">
                     {run().at}
                   </Text>
                   {/* Shown in full under the row, the reply is not said twice. */}

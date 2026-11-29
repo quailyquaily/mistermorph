@@ -6,6 +6,8 @@ import { Collapsible, Switch } from "nsh/base";
 import { isMobile } from "../../lib/shell";
 import { Icon, type IconName, SWITCH_THUMB_CLASS, SWITCH_TRACK_CLASS, switchThumbStyle, Tip, TipButton } from "../ui";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
+import { textEnlarged } from "../../lib/stores/index.js";
+import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 import { useRevealRow } from "./reveal";
 
 export { LoadingLine } from "../ui";
@@ -279,9 +281,8 @@ export function SettingsCard(props: {
     >
       <If when={hasHead()}>
         <View
-          class={`flex-row items-center gap-2.5 ${boxed() ? `h-12 ${pad()}` : "h-11"} ${
-            hasBody() ? "border-b border-line-soft" : ""
-          }`}
+          class={`flex-row items-center gap-2.5 ${headRowClass()} ${boxed() ? pad() : ""} ${hasBody() ? "border-b border-line-soft" : ""}`}
+          style={headRowHeight(boxed() ? 48 : 44)}
         >
           <If when={props.lead}>
             <View class="-ml-2 -mr-1 h-8 flex-row items-center">{props.lead}</View>
@@ -292,12 +293,12 @@ export function SettingsCard(props: {
               class={`shrink font-mono text-(--text-11) font-semibold leading-(--leading-15-4) text-subtle ${
                 props.literal ? "tracking-[0.02em]" : "uppercase tracking-[0.1em]"
               }`}
-              style={{ numberOfLines: 1 }}
+              style={{ numberOfLines: textEnlarged() ? 0 : 1 }}
             >
               {props.title}
             </Text>
           </If>
-          <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden">
+          <View class={`min-w-0 ${headMetaClass()} flex-row items-center gap-2 overflow-hidden`}>
             <If when={props.metaLead}>
               <View class="min-w-0 shrink flex-row items-center">{props.metaLead}</View>
             </If>
@@ -355,7 +356,7 @@ export function PlaceholderButton(props: { label: string; icon?: IconName; disab
  */
 export function PaneHead(props: { title: string; meta?: string; literal?: boolean; actions?: JSX.Element; lead?: JSX.Element }) {
   return (
-    <View class="h-[50px] flex-row items-center gap-2.5 border-b border-line-soft bg-paper px-4">
+    <View class={`flex-row items-center gap-2.5 ${headRowClass()} border-b border-line-soft bg-paper px-4`} style={headRowHeight(50)}>
       <If when={props.lead}>
         <View class="-ml-2 -mr-1 h-8 flex-row items-center">{props.lead}</View>
       </If>
@@ -364,11 +365,11 @@ export function PaneHead(props: { title: string; meta?: string; literal?: boolea
         class={`shrink font-mono text-(--text-11) font-semibold leading-(--leading-15-4) text-subtle ${
           props.literal ? "tracking-[0.02em]" : "uppercase tracking-[0.1em]"
         }`}
-        style={{ numberOfLines: 1 }}
+        style={{ numberOfLines: textEnlarged() ? 0 : 1 }}
       >
         {props.title}
       </Text>
-      <View class="min-w-0 flex-1">
+      <View class={`min-w-0 ${headMetaClass()}`}>
         <If when={props.meta}>
           <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" style={{ numberOfLines: 1 }}>
             {props.meta}

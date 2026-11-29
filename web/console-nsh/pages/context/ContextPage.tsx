@@ -359,7 +359,7 @@ export function ContextPage() {
               <Swatch kind={group().kind} />
               <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{partLabel(group().kind)}</Text>
               <Text class="font-mono text-xs text-(--text-xs) tabular-nums text-subtle">{formatTokens(group().tokens)}</Text>
-              <Text class="w-12 text-right font-mono text-xs text-(--text-xs) tabular-nums text-muted-foreground">{formatShare(group().share)}</Text>
+              <Text class="w-(--col-48) text-right font-mono text-xs text-(--text-xs) tabular-nums text-muted-foreground">{formatShare(group().share)}</Text>
               <If when={isPhone()}>
                 <Icon name="PhCaretRight" size={12} color="muted-foreground" />
               </If>
@@ -404,7 +404,7 @@ export function ContextPage() {
               <View class="h-1 w-14 overflow-hidden rounded-full bg-muted">
                 <View class={`h-1 ${partBg(group().kind)}`} style={{ width: `${entry().share * 100}%` }} />
               </View>
-              <Text class="w-14 text-right font-mono text-xs text-(--text-xs) tabular-nums text-subtle">{formatTokens(entry().tokens)}</Text>
+              <Text class="w-(--col-56) text-right font-mono text-xs text-(--text-xs) tabular-nums text-subtle">{formatTokens(entry().tokens)}</Text>
               <If when={isPhone()}>
                 <Icon name="PhCaretRight" size={12} color="muted-foreground" />
               </If>

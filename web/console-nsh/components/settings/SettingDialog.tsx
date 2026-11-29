@@ -8,6 +8,7 @@
 // Vue to nsh: `modelValue` is `open`, `update:modelValue` is `onOpenChange(open)`; `cancel` and
 // `save` are `onCancel()` and `onSave()`.
 import type { JSX } from "nsh";
+import { textEnlarged } from "../../lib/stores/index.js";
 import { Scroll, Text, View } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import { Button, DialogActions, DialogLayer, type DialogProbe, type ModalSize } from "../ui";
@@ -59,8 +60,8 @@ export function SettingDialog(props: SettingDialogProps) {
     >
       {/* SettingDialog.css: a 44pt title bar, a 20pt body (16 on phones), and the actions in a 60pt
           strip on the paper, Cancel at the left and Save at the right. */}
-      <View class={`h-11 justify-center border-b border-line ${isMobile() ? "px-4" : "px-5"}`}>
-        <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.02em] text-foreground" role="header" style={{ numberOfLines: 1 }}>
+      <View class={`min-h-11 justify-center border-b border-line ${textEnlarged() ? "py-2" : ""} ${isMobile() ? "px-4" : "px-5"}`}>
+        <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.02em] text-foreground" role="header" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>
           {props.title ?? ""}
         </Text>
       </View>

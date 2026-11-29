@@ -3,6 +3,7 @@
 import { batch, Canvas, effect, pixelRatio, signal, Text, token, untracked, View, windowSize } from "nsh";
 import type { CanvasRenderingContext2D } from "nsh";
 import { endpointState, formatShortTime, runtimeApiFetch } from "../../lib/core/context.js";
+import { textPoints } from "../../lib/stores/index.js";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { RollingNumber } from "../../components/shared/RollingNumber";
 import { CoderQuotaButton } from "../../components/observe/CoderQuotaButton";
@@ -85,7 +86,12 @@ export function StatsPage() {
   const pageGap = () => Math.round(Math.min(34, Math.max(20, windowSize().width * 0.026)));
   const sheetPad = () => Math.round(Math.min(24, Math.max(18, windowSize().width * 0.02)));
   // --font-size-hero: clamp(2.5rem, 2rem + 2vw, 4rem).
-  const heroSize = () => Math.round(Math.min(64, Math.max(40, 32 + windowSize().width * 0.02)));
+  const heroBase = () => Math.round(Math.min(64, Math.max(40, 32 + windowSize().width * 0.02)));
+  // At the font size shown; enlarged, no wider than a narrow window's sheet has room for.
+  const heroSize = () => {
+    const size = textPoints(heroBase());
+    return Math.round(size <= heroBase() ? size : Math.max(heroBase(), Math.min(size, (windowSize().width - 70) / 5)));
+  };
 
   // Where the page is scrolled, across visits (its one column, beside the sidebar).
   const memory = useScrollMemory({ column: 2, area: "body", ready: () => !loading() });

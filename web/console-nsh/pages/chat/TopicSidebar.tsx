@@ -579,7 +579,7 @@ export function TopicSidebar(props: {
               <BackButton title={t("chat_back_to_solo")} onPress={() => c.leaveConversation()} testID="chat-solo-back" />
             </If>
             <If when={!c.soloMode()}>
-            <View onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
+            <View class="min-h-6 justify-center" onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
               <Text class="text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.03em] text-foreground" role="header">
                 {c.soloMode() ? t("chat_solo_threads_title") : t("chat_topics_title")}
               </Text>

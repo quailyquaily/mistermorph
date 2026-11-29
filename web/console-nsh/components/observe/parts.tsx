@@ -7,7 +7,9 @@ import { Tip } from "../ui";
 import { currentLocale, translate } from "../../lib/core/context.js";
 import { formatCompactCost, formatExactCost } from "../../lib/core/cost-format.js";
 import { formatNumber as intlNumber } from "../../lib/core/intl-format.js";
+import { textEnlarged } from "../../lib/stores/index.js";
 import { CARD_CORNERS } from "../corners";
+import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 
 /** The console's strings (lib/i18n), typed for TSX: `t("stats_title")`, `t("x", { count })`. */
 export const t = translate as unknown as (key: string, vars?: Record<string, unknown>) => string;
@@ -142,18 +144,18 @@ export function ObserveSection(props: {
     >
       <If when={props.title || props.meta || props.actions || props.lead}>
         <View
-          class="flex-row items-center gap-2.5 border-b border-line-soft"
-          style={{ height: boxed() ? 48 : 44, paddingLeft: boxed() ? pad() : 0, paddingRight: boxed() ? pad() : 0 }}
+          class={`flex-row items-center gap-2.5 ${headRowClass()} border-b border-line-soft`}
+          style={{ ...headRowHeight(boxed() ? 48 : 44), paddingLeft: boxed() ? pad() : 0, paddingRight: boxed() ? pad() : 0 }}
         >
           <If when={props.lead}>
             <View class="-ml-2 -mr-1 flex-row items-center">{props.lead}</View>
           </If>
           <If when={props.title}>
-            <Text role="header" class="shrink-0 font-mono text-(--text-11) font-semibold uppercase leading-(--leading-15-4) tracking-[0.1em] text-subtle line-clamp-1">
+            <Text role="header" class={`${textEnlarged() ? "shrink" : "shrink-0 line-clamp-1"} font-mono text-(--text-11) font-semibold uppercase leading-(--leading-15-4) tracking-[0.1em] text-subtle`}>
               {props.title}
             </Text>
           </If>
-          <View class="flex-1 flex-row items-baseline overflow-hidden">{props.meta}</View>
+          <View class={`${headMetaClass()} flex-row items-baseline overflow-hidden`}>{props.meta}</View>
           <If when={props.actions}>
             <View class="-mr-1.5 flex-row items-center gap-1">{props.actions}</View>
           </If>

@@ -50,7 +50,7 @@ function Fold(props: { label: string; foldKey: string; folds: KeyedState<boolean
         class="max-w-full flex-row items-start gap-1.5 self-start rounded-(--radius) py-0.5 pr-1 hover:bg-hover"
       >
         {/* As tall as one line, so the caret stays by a wrapped summary's first line. */}
-        <View class="h-4 justify-center" {...parts.probe(() => `caret:${props.foldKey}`)}>
+        <View class="min-h-4 justify-center" {...parts.probe(() => `caret:${props.foldKey}`)}>
           <Icon name={open() ? "PhCaretDown" : "PhCaretRight"} size={11} color="muted-foreground" />
         </View>
         {props.summary ?? <Text class="text-xs text-(--text-xs) font-medium text-subtle">{props.label}</Text>}
@@ -65,7 +65,7 @@ function Fold(props: { label: string; foldKey: string; folds: KeyedState<boolean
 function Param(props: { name: string; children?: JSX.Element }) {
   return (
     <View class="flex-row gap-2">
-      <Text class="w-28 font-mono text-xs text-(--text-xs) text-muted-foreground">{props.name}</Text>
+      <Text class="w-(--col-112) font-mono text-xs text-(--text-xs) text-muted-foreground">{props.name}</Text>
       <View class="min-w-0 flex-1 gap-1">{props.children}</View>
     </View>
   );

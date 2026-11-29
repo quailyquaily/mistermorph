@@ -25,6 +25,7 @@ import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import { sagHalf, SagRule } from "../motion/Sag";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../frame/glassBar";
 import { MobileBarSpacer } from "../frame/mobileBar";
+import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 import { CHROME_BAR_HEIGHT, listTitleSize } from "../frame/metrics";
 
 /** translate with its variables typed (the JS default `vars = null` reads as `null` only). */
@@ -515,7 +516,7 @@ export function DetailCard(props: {
   const literal = () => props.literal !== false;
   return (
     <View testID={props.testID} class={`${CARD_CORNERS} border border-line-soft bg-paper/70 ${props.class ?? ""}`}>
-      <View class="h-12 flex-row items-center gap-2.5 border-b border-line-soft px-4">
+      <View class={`flex-row items-center gap-2.5 ${headRowClass()} border-b border-line-soft px-4`} style={headRowHeight(48)}>
         <View selectable class="shrink" style={{ minWidth: 0 }}>
           <FadeText
             role="header"
@@ -524,7 +525,7 @@ export function DetailCard(props: {
             class={`font-mono text-(--text-11) font-semibold leading-(--leading-15-4) text-subtle ${literal() ? "tracking-[0.02em]" : "uppercase tracking-[0.1em]"}`}
           />
         </View>
-        <View class="flex-1" style={{ minWidth: 0 }}>
+        <View class={headMetaClass()} style={{ minWidth: 0 }}>
           <If when={typeof props.meta === "string"} else={props.meta as JSX.Element}>
             <FadeText text={props.meta as string} fade={29} class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" />
           </If>
@@ -570,7 +571,7 @@ export function PropertyRow(props: { label: string; children?: JSX.Element; cent
       class={`flex-row border-b border-line-soft/80 py-[11px] ${props.center ? "items-center" : "items-start"} ${isMobile() ? "gap-3" : "gap-4"}`}
     >
       <Text
-        class={`text-xs text-(--text-xs) uppercase leading-(--leading-15-6) tracking-[0.04em] text-muted-foreground ${isMobile() ? "w-22" : "w-28"} ${props.center ? "" : "pt-[1.2px]"}`}
+        class={`text-xs text-(--text-xs) uppercase leading-(--leading-15-6) tracking-[0.04em] text-muted-foreground ${isMobile() ? "w-(--col-88)" : "w-(--col-112)"} ${props.center ? "" : "pt-[1.2px]"}`}
       >
         {props.label}
       </Text>

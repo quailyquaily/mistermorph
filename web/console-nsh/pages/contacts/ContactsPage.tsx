@@ -49,6 +49,7 @@ import { copyText } from "../../lib/platform";
 import { locationOf, navigate } from "../../lib/router";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { isMobile, markMobileDetail } from "../../lib/shell";
+import { textScale } from "../../lib/stores/index.js";
 import { useContactsStore } from "../../lib/stores/contactsStore.js";
 import {
   channelHandles,
@@ -67,10 +68,9 @@ import {
 } from "./contact-format";
 import { ContactKindTabs, contactKindSagCenter } from "./ContactKindTabs";
 import {
-  CARD_HEIGHT,
+  cardHeight,
   cardPlace,
   ChannelMark,
-  COMPACT_CARD_HEIGHT,
   ContactCard,
   contactID,
   KindAvatar,
@@ -97,8 +97,13 @@ const CARD_GAP = { desktop: 14, phone: 10 };
 const PHONE_COLUMNS = 3;
 const COMPACT_GAP = 8;
 
-/** The library's grid in a list `width` wide with `pad` at its sides. */
-export function libraryGeometry(width: number, pad: number, phone: boolean): LibraryGeometry {
+/** A compact card's least width once its text is enlarged, at the standard size. */
+const COMPACT_LEAST = 90;
+
+/** The library's grid in a list `width` wide with `pad` at its sides, its text at `scale`: enlarged
+ *  text takes wider and taller cards, and on a phone fewer a row. */
+export function libraryGeometry(width: number, pad: number, phone: boolean, scale = 1): LibraryGeometry {
+  const grown = Math.max(1, scale);
   const inner = Math.max(0, width - 2 * pad);
   const fit = (gap: number, least: number) => Math.max(1, Math.floor((inner + gap) / (least + gap)));
   const grid = (columns: number, gap: number, compact: boolean): LibraryGeometry => ({
@@ -106,12 +111,13 @@ export function libraryGeometry(width: number, pad: number, phone: boolean): Lib
     cell: Math.max(0, (inner - gap * (columns - 1)) / columns),
     pad,
     gap,
-    height: compact ? COMPACT_CARD_HEIGHT : CARD_HEIGHT,
+    height: cardHeight(compact, scale),
     compact,
   });
-  if (!phone) return grid(fit(CARD_GAP.desktop, CARD_MIN.desktop), CARD_GAP.desktop, false);
-  const columns = fit(CARD_GAP.phone, CARD_MIN.phone);
-  return columns >= PHONE_COLUMNS ? grid(columns, CARD_GAP.phone, false) : grid(PHONE_COLUMNS, COMPACT_GAP, true);
+  if (!phone) return grid(fit(CARD_GAP.desktop, CARD_MIN.desktop * grown), CARD_GAP.desktop, false);
+  const columns = fit(CARD_GAP.phone, CARD_MIN.phone * grown);
+  if (columns >= PHONE_COLUMNS) return grid(columns, CARD_GAP.phone, false);
+  return grid(grown > 1 ? Math.min(PHONE_COLUMNS, fit(COMPACT_GAP, COMPACT_LEAST * grown)) : PHONE_COLUMNS, COMPACT_GAP, true);
 }
 
 /** A section's head in the panel: the square mark in blue, the title as a mono label in brackets,
@@ -666,7 +672,7 @@ export function ContactsPage(props: {
   /* ---------- the grid ---------- */
 
   const listWidth = signal(0);
-  const geometry = computed<LibraryGeometry>(() => libraryGeometry(listWidth(), isMobile() ? gutterX() : 16, isMobile()));
+  const geometry = computed<LibraryGeometry>(() => libraryGeometry(listWidth(), isMobile() ? gutterX() : 16, isMobile(), textScale()));
 
   /* ---------- the selection (desktops) ---------- */
 
@@ -819,7 +825,7 @@ export function ContactsPage(props: {
           class={store.loading && !isMobile() ? "flex-row flex-wrap" : "hidden"}
           style={{ paddingLeft: geometry().pad, paddingRight: geometry().pad, gap: geometry().gap }}
         >
-          <Blocks count={4} height={CARD_HEIGHT} class="flex-1" />
+          <Blocks count={4} height={cardHeight(false, textScale())} class="flex-1" />
         </View>
         <View
           class={store.loading && isMobile() ? "flex-row" : "hidden"}

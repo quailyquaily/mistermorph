@@ -726,7 +726,7 @@ export function MemoriesPage() {
                                 class={`flex-row items-start gap-4 px-4 py-3 ${index() === 0 ? "" : "border-t border-line-soft"} ${sourcesOf() ? "bg-warn/10" : ""}`}
                                 testID={`journal-event:${event().id}`}
                               >
-                                <Text class="w-[72px] pt-0.5 font-mono text-xs text-(--text-xs) tabular-nums text-muted-foreground">{event().clock}</Text>
+                                <Text class="w-(--col-72) pt-0.5 font-mono text-xs text-(--text-xs) tabular-nums text-muted-foreground">{event().clock}</Text>
                                 <If when={!isMobile()}>
                                   <JournalAudience kind={event().audienceKind} text={event().audienceText} />
                                 </If>

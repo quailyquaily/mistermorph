@@ -57,8 +57,8 @@ import {
   mobileSheetFrame,
   MOBILE_NAV_HANDLE_HEIGHT,
   MOBILE_NAV_HEIGHT,
-  MOBILE_NAV_PEEK_HEIGHT,
-  MOBILE_NAV_SINK_TRAVEL,
+  mobileNavPeekHeight,
+  mobileNavSinkTravel,
   mobileBarShift,
   mobileNavSlots,
 } from "./mobileBar";
@@ -444,7 +444,7 @@ export function MobileBottomNav(
   /** How far the strip runs on below the window's foot, so its lower corners and edge are out of sight. */
   const PEEK_UNDER = 28;
   const below = () => (systemInsets() ? systemInsets()!.bottomNav : phoneWorkbenchOpen() ? 0 : safeArea().bottom);
-  const peekHeight = () => MOBILE_NAV_PEEK_HEIGHT + below();
+  const peekHeight = () => mobileNavPeekHeight() + below();
   const stripHeight = signal(0);
   const navOut = () => (stripHeight() || MOBILE_NAV_HEIGHT + BAR_BELOW + below()) + OUT_MARGIN;
   const peekOut = () => peekHeight() + OUT_MARGIN;
@@ -500,7 +500,7 @@ export function MobileBottomNav(
     peekScale.set(untracked(peekStartScale) + (1 - untracked(peekStartScale)) * share);
     peekInk.set(share >= 1 ? 1 : 0);
     // The page's foot stands where its room has it for the state the pull started from.
-    shiftNow = sunk ? -(1 - at) * MOBILE_NAV_SINK_TRAVEL : at * MOBILE_NAV_SINK_TRAVEL;
+    shiftNow = sunk ? -(1 - at) * untracked(mobileNavSinkTravel) : at * untracked(mobileNavSinkTravel);
     mobileBarShift.set(shiftNow);
     held = at;
   };
@@ -578,7 +578,7 @@ export function MobileBottomNav(
       }
       // The room at the page's foot changed with the state: its foot is carried from where it
       // stood (a pull may have moved it) to its new place.
-      const foot = stays ? shiftNow + (sunk ? -MOBILE_NAV_SINK_TRAVEL : MOBILE_NAV_SINK_TRAVEL) : 0;
+      const foot = stays ? shiftNow + (sunk ? -untracked(mobileNavSinkTravel) : untracked(mobileNavSinkTravel)) : 0;
       sinkTo(sunk, foot);
     });
   });

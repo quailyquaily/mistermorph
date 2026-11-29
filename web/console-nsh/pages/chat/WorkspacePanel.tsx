@@ -33,7 +33,7 @@ function ErrorNote(props: { text: string }) {
 function PropertyRow(props: { label: string; children?: any; title?: string; testID?: string }) {
   return (
     <View class="min-h-9 flex-row items-start gap-3 py-2" tooltip={props.title ? <Text class="text-xs text-(--text-xs)">{props.title}</Text> : undefined} testID={props.testID}>
-      <Text class="w-[88px] text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">{props.label}</Text>
+      <Text class="w-(--col-88) text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">{props.label}</Text>
       <View class="min-w-0 flex-1 gap-1.5">{props.children}</View>
     </View>
   );
@@ -58,7 +58,7 @@ function ContextMeter(props: { c: ChatController }) {
     <If when={progress()}>
       {(p) => (
         <PropertyRow label={t("chat_topic_context_ratio_label")} title={p().title}>
-          <View class="h-5 flex-row items-center gap-1">
+          <View class="min-h-5 flex-row items-center gap-1">
             <Figure strong testID="chat-topic-context-ratio">
               {p().label}
             </Figure>
@@ -323,7 +323,7 @@ function WorkspaceTab(props: { c: ChatController }) {
                   <Figure>{formatBytes(entry().size_bytes)}</Figure>
                 </PropertyRow>
                 <View class="min-h-9 flex-row items-center gap-3">
-                  <Text class="w-[88px] text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">{t("audit_action")}</Text>
+                  <Text class="w-(--col-88) text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">{t("audit_action")}</Text>
                   <View class="-ml-2 flex-row items-center">
                     <If when={!c.selectedTopicIsCron()}>
                       <Button

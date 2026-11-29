@@ -254,7 +254,7 @@ function EditButton(props: { editing: boolean; label: string; onPress: () => voi
  *  reply shows while it works. */
 function WaitingForAnswer() {
   return (
-    <View class="h-5 flex-row items-center gap-2" role="text" accessibilityLabel={t("chat_question_waiting")} testID="chat-waiting-answer">
+    <View class="min-h-5 flex-row items-center gap-2" role="text" accessibilityLabel={t("chat_question_waiting")} testID="chat-waiting-answer">
       <StatusMark state="pending" size={7} />
       <Text class="font-mono text-(--text-11) leading-(--leading-16) uppercase tracking-[0.04em] text-muted-foreground">{t("chat_question_waiting")}</Text>
     </View>

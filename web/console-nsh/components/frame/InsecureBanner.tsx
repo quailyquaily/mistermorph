@@ -9,6 +9,7 @@ import { computed, signal, Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import { endpointState, runtimeEndpointByRef, translate } from "../../lib/core/context.js";
 import { isDesktopRuntime } from "../../lib/core/desktop-runtime.js";
+import { textEnlarged } from "../../lib/stores/index.js";
 import { insecureHops } from "../../lib/core/endpoints.js";
 import { origin, secureContext } from "../../lib/platform";
 import { isMobile } from "../../lib/shell";
@@ -80,7 +81,7 @@ export function InsecureBanner() {
           }
           accessibilityLabel={text()}
         >
-          <Text class="text-xs text-(--text-xs) text-foreground line-clamp-1">{shortText()}</Text>
+          <Text class="text-xs text-(--text-xs) text-foreground" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>{shortText()}</Text>
         </View>
         <Button
           variant="plain"

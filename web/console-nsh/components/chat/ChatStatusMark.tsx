@@ -37,7 +37,7 @@ export function ChatStatusMark(props: {
       tooltip={props.duration ? <Text class="text-xs text-(--text-xs)">{props.label}</Text> : undefined}
       testID="chat-history-status"
       onLayout={props.onLayout}
-      class={`h-5 flex-row items-center ${PLACEMENT[props.placement]}`}
+      class={`min-h-5 flex-row items-center ${PLACEMENT[props.placement]}`}
     >
       <If when={props.duration}>
         <Icon name="PhChatCircleDots" size={13} color="muted-foreground" class="mr-[3px]" />

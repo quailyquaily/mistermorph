@@ -8,6 +8,7 @@ import type { ListRef } from "nsh";
 import { batch, cleanup, computed, effect, List, signal, Text, token, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { currentLocale, endpointState, formatBytes, formatShortTime, runtimeApiFetchForEndpoint } from "../../lib/core/context.js";
+import { textScale } from "../../lib/stores/index.js";
 import { filterLogEntries, logClock, logDayKey, logDayLabel, logFieldPreview, logSnapshotKey, parseLogLine } from "../../lib/core/logs.js";
 import { contentKeys, createArrivalTracker, createHighlightWindow } from "../../lib/core/arrivals.js";
 import { pushNotice } from "../../lib/core/notices.js";
@@ -56,8 +57,10 @@ const LEVEL_TEXT: Record<string, string> = {
   debug: "font-medium text-muted-foreground opacity-60",
 };
 // Vue's --logs-cols: time 96, level 68, the message, a 12pt chevron; 16 apart.
-const TIME_W = 96;
-const LEVEL_W = 68;
+/** The columns' widths: they grow with their text. */
+const wide = (points: number) => Math.round(points * Math.max(1, textScale()));
+const timeW = () => wide(96);
+const levelW = () => wide(68);
 const LABEL = "font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[0.12em]";
 const errorHatch = () => `repeating-linear-gradient(-45deg, color-mix(in srgb, ${token("danger")} 9%, transparent) 0 1px, transparent 1px 7px)`;
 
@@ -388,7 +391,7 @@ export function LogsPage() {
     const issue = () => props.level === "warn" || props.level === "error";
     const tone = () => LEVEL_TEXT[props.level] ?? "font-medium text-muted-foreground opacity-60";
     return (
-      <View class="flex-row items-baseline self-start" style={compact() ? undefined : { width: LEVEL_W }}>
+      <View class="flex-row items-baseline self-start" style={compact() ? undefined : { width: levelW() }}>
         <Text class={`font-mono text-(--text-11) leading-normal ${issue() ? tone() : "text-muted-foreground opacity-55"}`}>[</Text>
         <Text class={`mx-1.25 font-mono text-(--text-11) leading-normal tracking-[0.06em] ${tone()}`}>{levelLabel(props.level)}</Text>
         <Text class={`font-mono text-(--text-11) leading-normal ${issue() ? tone() : "text-muted-foreground opacity-55"}`}>]</Text>
@@ -449,7 +452,7 @@ export function LogsPage() {
               <>
                 <Text
                   class="font-mono text-xs text-(--text-xs) leading-normal text-muted-foreground tabular-nums"
-                  style={{ width: TIME_W }}
+                  style={{ width: timeW() }}
                   tooltip={hint(props.entry.time)}
                 >
                   {props.clock || "—"}
@@ -476,7 +479,7 @@ export function LogsPage() {
         <If when={isOpen()}>
           <View
             class="items-start gap-3 border-t border-dashed border-line-soft bg-paper pb-3.5 pt-3"
-            style={{ paddingLeft: compact() ? 10 : 16 + TIME_W + LEVEL_W + 32, paddingRight: compact() ? 10 : 16 }}
+            style={{ paddingLeft: compact() ? 10 : 16 + timeW() + levelW() + 32, paddingRight: compact() ? 10 : 16 }}
           >
             <If when={!props.entry.event}>
               <View selectable>
@@ -653,8 +656,8 @@ export function LogsPage() {
         >
           <If when={!compact()}>
             <View class="flex-row gap-4 border-b border-line-soft px-4 pb-2.25 pt-2.5" accessibilityElementsHidden>
-              <Text class={`${LABEL} text-muted-foreground`} style={{ width: TIME_W }}>{t("logs_timestamp")}</Text>
-              <Text class={`${LABEL} text-muted-foreground`} style={{ width: LEVEL_W }}>{t("logs_level_short")}</Text>
+              <Text class={`${LABEL} text-muted-foreground`} style={{ width: timeW() }}>{t("logs_timestamp")}</Text>
+              <Text class={`${LABEL} text-muted-foreground`} style={{ width: levelW() }}>{t("logs_level_short")}</Text>
               <Text class={`flex-1 ${LABEL} text-muted-foreground`}>{t("logs_event_message")}</Text>
               <View class="w-3" />
             </View>

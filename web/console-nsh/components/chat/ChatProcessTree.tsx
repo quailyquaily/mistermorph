@@ -214,7 +214,7 @@ export function ProcessRows(props: { nodes: ProcNode[]; stopping: Record<number,
                     disabled={Boolean(props.stopping[node().pid])}
                     accessibilityLabel={t("chat_processes_stop_label", { pid: node().pid })}
                     testID="chat-process-stop"
-                    class="h-5 items-center justify-center rounded-[2px] border px-1.5 hover:bg-white/8"
+                    class="min-h-5 items-center justify-center rounded-[2px] border px-1.5 hover:bg-white/8"
                     style={{ borderColor: `${NEON.fail}66` }}
                   >
                     <Text class="font-mono text-(--text-10) leading-(--leading-14)" style={{ color: NEON.fail }}>

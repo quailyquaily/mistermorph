@@ -153,7 +153,7 @@ function Column(props: { label: string; value?: string; selected: boolean; focus
       selected={props.selected}
       accessibilityLabel={props.label}
       testID={props.testID}
-      class="h-5 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-hover selected:bg-selection"
+      class="min-h-5 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-hover selected:bg-selection"
     >
       <Text class="font-mono text-(--text-11) leading-(--leading-16) uppercase text-muted-foreground">{props.label}</Text>
       <If when={props.value}>
@@ -221,7 +221,7 @@ export function ParamRow(props: { name: string; value: string; class?: string; l
       testID={props.testID ?? "chat-activity-param"}
       {...params.probe(() => `param:${props.name}=${props.value}`)}
     >
-      <Text class="w-[64px] shrink-0 font-mono text-(--text-11) leading-(--leading-18) line-clamp-1" style={{ color: NEON.key }}>
+      <Text class="w-(--col-64) shrink-0 font-mono text-(--text-11) leading-(--leading-18) line-clamp-1" style={{ color: NEON.key }}>
         {props.name}
       </Text>
       <View class="min-w-0 flex-1 flex-row items-start gap-1">

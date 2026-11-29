@@ -65,6 +65,17 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/color-steps.log"
   fi
 fi
+# And the text sizes, all of them tokens the font size setting scales (scripts/type-scale.test.mjs).
+if [ "$all" -eq 1 ]; then
+  if node --test scripts/type-scale.test.mjs >"$logs/type-scale.log" 2>&1; then
+    echo "ok    scripts/type-scale.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- scripts/type-scale.test.mjs"
+    cat "$logs/type-scale.log"
+  fi
+fi
 # And the TestFlight submission against a fake App Store Connect (scripts/testflight-submit.test.mjs).
 if [ "$all" -eq 1 ]; then
   if node --test scripts/testflight-submit.test.mjs >"$logs/testflight-submit.log" 2>&1; then

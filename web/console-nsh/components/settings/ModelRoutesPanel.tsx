@@ -803,7 +803,7 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
                       onLayout={scheduleMeasure}
                       accessibilityLabel={purpose().label}
                       testID={`route-${purpose().key}`}
-                      class={`gap-0.5 ${CARD_CORNERS} border bg-card px-2.5 py-2 transition duration-200 ${
+                      class={`min-h-9.5 gap-0.5 ${CARD_CORNERS} border bg-card px-2.5 py-2 transition duration-200 ${
                         selected() === purpose().key
                           ? "border-blue ring-2 ring-blue/22"
                           : problems(purpose()).length

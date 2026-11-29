@@ -49,6 +49,15 @@ export interface LibraryGeometry {
 /** The card's height, and the compact card's (a phone's three or more a row). */
 export const CARD_HEIGHT = 196;
 export const COMPACT_CARD_HEIGHT = 142;
+/** The lines of text in the card and in the compact one, at the standard font size. */
+const CARD_LINES = 19.5 + 14 + 16;
+const COMPACT_CARD_LINES = 17 + 12 + 14;
+
+/** A card's height with its text at `scale`: never less than at the standard size. */
+export function cardHeight(compact: boolean, scale = 1) {
+  const grow = Math.max(0, scale - 1);
+  return compact ? COMPACT_CARD_HEIGHT + Math.ceil(COMPACT_CARD_LINES * grow) : CARD_HEIGHT + Math.ceil(CARD_LINES * grow);
+}
 
 /** What differs between the card and the compact card. */
 const LOOK = {
