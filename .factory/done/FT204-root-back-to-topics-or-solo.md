@@ -66,3 +66,15 @@ notes:
 - Required Go formatting, go vet ./..., go test ./..., and nsh check passed. Full Console scripts/test.sh rerun passed: 188 files, 0 failed, 284s. Initial Chrome socket-path failures were infrastructure-only and resolved by giving TMPDIR as a short relative path; the complete runner was rerun successfully.
 - Scratch-copy probes covered eligible error roots, wide/phone Settings leave guards, endpoint submit mapping, Solo/Topics modes, remembered-topic exclusion, repeated Back, overlay precedence and iOS routing. Loading states were not probed. No device/emulator checks: native exit, predictive back, real edge gestures and visual behavior remain unverified.
 - Coder reported an unauthorized memory-note write outside the worktree during its first pass; no memory/settings writes in validation rerun. Harness temporary output outside dir was recorded for owner inspection; nothing in /tmp was deleted.
+
+
+## factory · 2026-11-29 09:10
+Shipped by explicit owner authorization: “Ship morph ready items”.
+merge: 7f5f95e353b65337ebeeb84b0d672687cf72fa56
+tag: v0.3.149
+release-head: 7f5f95e353b65337ebeeb84b0d672687cf72fa56
+Atomic push of master and annotated tag succeeded; remote master and peeled tag independently verified at release-head. Latest passing review still matches branch head. Claude Code completed final read-only pre-push verification: no P0/P1 release blockers, no unrelated or forbidden paths changed.
+Checks: each item's affected Console tests passed; nsh check passed after each merge. Final required gofmt/go vet/go test passed; complete required Console runner passed 189 files, zero failures, including three Chrome files. FT203 Chrome card checks also passed (3/3). Initial FT203 targeted command included an unmatched chat-rich glob; corrected rerun passed (6 files). First atomic push could not resolve credential repository path; one retry with command-scoped credential.useHttpPath=true succeeded. No installs or code fixes.
+Linked issues/PRs: none; nothing to close. Branch retained: clean is not configured in ship actions.
+Known nonblocking review notes remain: FT203 P3 Android summary code-block tap may not navigate (source-traced, no device reproduction); FT204 P2 wide native inline unsaved edits may be lost on Back. Native devices, exit/predictive-back animations, real iOS gestures and screen readers were not validated in ship. User checkout and unrelated work preserved.
+Moved ready/ → done/ after verified push.

@@ -61,3 +61,15 @@ Validation: required gofmt/go vet/go test passed (172 packages). nsh check passe
 Residual risks: native Android/iOS/GPUI apps and screen readers not exercised; iOS per-text selection interaction unresolved. Native summary text selection is now unavailable and copying requires opening the thread; accepted as a product tradeoff, not a specified defect. Review screenshots cover default theme only; failed/stopped states tested but not visually inspected. Short web text-selection drags may navigate within existing framework press slop.
 
 Installs: none. Claude reports unavoidable harness writes to its user project area and temporary area outside the run directory; no memory or settings writes. External temporary root recorded in the run's outside inventory for owner inspection, without deletion. Ignored framework and paste-fixture outputs remain in review worktree. Initial auth status from outside a clone could not infer App installation; rerun inside clone succeeded. No shipping performed. Moved review/ → ready/ under factory policy (no P0/P1).
+
+
+## factory · 2026-11-29 09:10
+Shipped by explicit owner authorization: “Ship morph ready items”.
+merge: f4ed586c74cf6457520ed4aa16c85ae301ec7f8f
+tag: v0.3.149
+release-head: 7f5f95e353b65337ebeeb84b0d672687cf72fa56
+Atomic push of master and annotated tag succeeded; remote master and peeled tag independently verified at release-head. Latest passing review still matches branch head. Claude Code completed final read-only pre-push verification: no P0/P1 release blockers, no unrelated or forbidden paths changed.
+Checks: each item's affected Console tests passed; nsh check passed after each merge. Final required gofmt/go vet/go test passed; complete required Console runner passed 189 files, zero failures, including three Chrome files. FT203 Chrome card checks also passed (3/3). Initial FT203 targeted command included an unmatched chat-rich glob; corrected rerun passed (6 files). First atomic push could not resolve credential repository path; one retry with command-scoped credential.useHttpPath=true succeeded. No installs or code fixes.
+Linked issues/PRs: none; nothing to close. Branch retained: clean is not configured in ship actions.
+Known nonblocking review notes remain: FT203 P3 Android summary code-block tap may not navigate (source-traced, no device reproduction); FT204 P2 wide native inline unsaved edits may be lost on Back. Native devices, exit/predictive-back animations, real iOS gestures and screen readers were not validated in ship. User checkout and unrelated work preserved.
+Moved ready/ → done/ after verified push.
