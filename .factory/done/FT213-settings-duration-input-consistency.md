@@ -75,3 +75,12 @@ notes:
 - Stubbed-API browser probes covered desktop and 390-point functional behavior. Real devices/native keyboards, screen readers, live backend, dark scheme, enlarged fonts and narrow-layout visual judgment remain unchecked. Builder popup oddity remains unproven.
 - No outside writes found from coder commands. Agent harness output writes outside the run directory were disclosed (Claude temporary/tool-result files); existing top-level Claude temporary directory recorded for owner inspection, never deleted. System apport log append status could not be verified. No broad process kills or memory-note writes reported in this review.
 - Moved review/ to ready/ under factory policy (no P0/P1); nothing merged or shipped.
+
+## factory · 2026-11-30 07:31
+Shipped in scheduled factory ship.
+- Merge commit: b098e8e71af025888bf0505494ce6664c86144c5; base: master; tag: v0.3.152. Base and tag pushed atomically.
+- Latest passing review head matched the remote item branch; no later owner notes.
+- Merged-base checks passed for each item: gofmt cleanliness, go vet ./..., go test ./..., nsh check and the official parallel Console script including Chrome. FT213: 198 files, 0 failed; FT214 combined base: 199 files, 0 failed. Final configured Go checks passed again.
+- Linked issues/PRs: none. No closes required. Branch retained (clean is not configured). No installs.
+- Existing non-blocking P3 review notes remain recorded; real-device/keyboard/accessibility/live-backend coverage not extended by this ship.
+- Moved ready/ → done/.

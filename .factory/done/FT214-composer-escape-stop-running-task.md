@@ -68,3 +68,12 @@ notes:
 - Installs: none. No tracked code changes or review commits. Ignored generated test output remains in the review worktree.
 - Process notes: scripted checks/builds used fresh HOME; Console test script used a relative TMPDIR resolving to the intended run directory to fit Chrome socket limits. Some read-only inspection/tool metadata commands used real HOME or lacked exported TMPDIR. Harness transcript/output writes outside the worktree/TMPDIR were reported; no auto-memory written. Existing /tmp/claude-995 is inventoried; concurrent /tmp/unused-reviews-test attribution is unestablished. No /tmp paths deleted.
 - Moved review/ → ready/. No merge, tag or release; P3 is non-blocking under factory policy.
+
+## factory · 2026-11-30 07:31
+Shipped in scheduled factory ship.
+- Merge commit: dabb976b2589cbbf6bcc8e15b30289801c57e8fd; base: master; tag: v0.3.152. Base and tag pushed atomically.
+- Latest passing review head matched the remote item branch; no later owner notes.
+- Merged-base checks passed for each item: gofmt cleanliness, go vet ./..., go test ./..., nsh check and the official parallel Console script including Chrome. FT213: 198 files, 0 failed; FT214 combined base: 199 files, 0 failed. Final configured Go checks passed again.
+- Linked issues/PRs: none. No closes required. Branch retained (clean is not configured). No installs.
+- Existing non-blocking P3 review notes remain recorded; real-device/keyboard/accessibility/live-backend coverage not extended by this ship.
+- Moved ready/ → done/.
