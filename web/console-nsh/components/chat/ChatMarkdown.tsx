@@ -20,6 +20,7 @@ import { CODE_PANEL, CODE_TOKEN_COLORS, expandTabs, highlightCode } from "./code
 import { t } from "./i18n";
 import { inlineCopyText, linkInlineCode } from "./inlineCopy";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
+import { markdownClasses } from "../shared/markdownSizes";
 
 export function openChatLink(url: string) {
   const code = inlineCopyText(url);
@@ -45,8 +46,7 @@ async function copyInlineCode(code: string) {
 
 // The Vue panel: code at 0.92 of the 14pt pre (12.88pt), in the pre's 1.62 lines of 14pt (22.68pt); padding 1.08em 1.12em, with
 // 2.78em on top for the language and 3.35em on the right for copy (em of 14pt).
-const CODE_SIZE = 12.88;
-const CODE_LINE = 22.68;
+const CODE_TEXT = "font-mono text-(--text-12-88) leading-(--leading-22-68)";
 
 function tokenColor(kind: string) {
   return kind === "plain" ? CODE_PANEL.text : CODE_TOKEN_COLORS[kind as keyof typeof CODE_TOKEN_COLORS];
@@ -67,7 +67,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; copyLabel: string; selecta
     <View class={`group my-1.5 ${CARD_CORNERS}`} style={{ backgroundColor: CODE_PANEL.background }} testID="chat-code-block">
       <Scroll horizontal scrollbar={false}>
         <View selectable={props.selectable} style={{ paddingTop: 38.9, paddingBottom: 15.1, paddingLeft: 15.7, paddingRight: 46.9 }}>
-          <Text class="font-mono" style={{ fontSize: CODE_SIZE, lineHeight: CODE_LINE, color: CODE_PANEL.text }}>
+          <Text class={CODE_TEXT} style={{ color: CODE_PANEL.text }}>
             <Each of={tokens()}>{(token) => <Text style={{ color: tokenColor(token().kind) }}>{token().text}</Text>}</Each>
           </Text>
         </View>
@@ -117,6 +117,8 @@ export const CHAT_MARKDOWN_CLASSES = {
   link: "text-blue",
 } satisfies TextViewClasses;
 
+const PARTS = markdownClasses(CHAT_MARKDOWN_CLASSES);
+
 export function ChatMarkdown(props: {
   source: string;
   streaming?: boolean;
@@ -135,7 +137,7 @@ export function ChatMarkdown(props: {
       renderCodeBlock={(block) => <CodeBlock block={block} copyLabel={props.copyLabel ?? "Copy"} selectable={props.selectable !== false} />}
       onLinkPress={(event) => openChatLink(event.url)}
       class={`text-base text-(--text-base) text-foreground ${props.class ?? ""}`}
-      classes={CHAT_MARKDOWN_CLASSES}
+      classes={PARTS}
     />
   );
 }

@@ -3,11 +3,11 @@
 // every theme's picture, grouped by light and dark, the current one outlined and ticked, in a grid
 // of two columns on phones and three on desktops (lib/layout.ts `isMobile`).
 // Choosing a theme shows it at once and keeps it on this device (lib/stores/themeStore.js).
-import { signal, Text, View } from "nsh";
+import { signal, Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
 import { THEMES, themeOf, themePreview } from "../../lib/core/themes.js";
-import { themeState } from "../../lib/stores/index.js";
+import { textScale, themeState } from "../../lib/stores/index.js";
 import { isMobile } from "../../lib/shell";
 import { Icon, Modal } from "../ui";
 import { CARD_CORNERS } from "../corners";
@@ -17,6 +17,9 @@ import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
 
 type Theme = (typeof THEMES)[number];
+
+/** At the standard size, a phone this wide and up has room for two cards beside each other. */
+const NARROW_PHONE = 300;
 
 /** A preview's width over its height (the old fixed 220 × 124 picture). */
 const PREVIEW_RATIO = 220 / 124;
@@ -96,41 +99,55 @@ function ThemeCard(props: { theme: Theme; onPartLayout?: PartLayoutListener }) {
   );
 }
 
+/** The grid's columns. Enlarged text on a narrow phone takes one: half its width cuts names in two. */
+function gridColumns() {
+  if (!isMobile()) return "grid-cols-3";
+  return windowSize().width < NARROW_PHONE * textScale() && textScale() > 1 ? "grid-cols-1" : "grid-cols-2";
+}
+
 /**
- * The Themes dialog: every theme, light ones first, then dark ones, each group a grid of two equal
- * columns on phones and three on desktops; a short last row starts at the left, its cards as wide
- * as the others. `themes` and `onPartLayout` are for tests (another list of themes; where the
+ * Every theme (the Themes dialog's, and Setup's appearance step's): light ones first, then dark
+ * ones, each group a grid of two equal columns on phones and three on desktops; a short last row
+ * starts at the left, its cards as wide as the others. `themes` and `onPartLayout` are for tests
+ * (another list of themes; where the
  * grids and cards lie on the page: `group:<scheme>`, `card:<id>`, `copy:<id>`).
  */
-function ThemesDialog(props: {
-  open: boolean;
-  onClose: () => void;
-  themes?: readonly Theme[];
-  onPartLayout?: PartLayoutListener;
-}) {
+export function ThemeGroups(props: { themes?: readonly Theme[]; onPartLayout?: PartLayoutListener }) {
   const groups = () =>
     (["light", "dark"] as const)
       .map((scheme) => ({ scheme, themes: (props.themes ?? THEMES).filter((theme) => theme.scheme === scheme) }))
       .filter((group) => group.themes.length > 0);
   const probe = createPartProbe(() => props.onPartLayout);
   return (
-    <Modal open={props.open} onClose={props.onClose} title={t("settings_themes_title")} size="lg" testID="settings-themes">
-      <View class="gap-4">
-        <Each of={groups()} key={(group) => group.scheme}>
-          {(group) => (
-            <View class="gap-2" testID={`settings-themes-${group().scheme}`}>
-              <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">
-                {`${t(group().scheme === "dark" ? "settings_theme_dark" : "settings_theme_light")} · ${group().themes.length}`}
-              </Text>
-              <View class={`grid gap-3 ${isMobile() ? "grid-cols-2" : "grid-cols-3"}`} {...probe.probe(() => `group:${group().scheme}`)}>
-                <Each of={group().themes} key={(theme) => theme.id}>
-                  {(theme) => <ThemeCard theme={theme()} onPartLayout={props.onPartLayout} />}
-                </Each>
-              </View>
+    <View class="gap-4">
+      <Each of={groups()} key={(group) => group.scheme}>
+        {(group) => (
+          <View class="gap-2" testID={`settings-themes-${group().scheme}`}>
+            <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">
+              {`${t(group().scheme === "dark" ? "settings_theme_dark" : "settings_theme_light")} · ${group().themes.length}`}
+            </Text>
+            <View class={`grid gap-3 ${gridColumns()}`} {...probe.probe(() => `group:${group().scheme}`)}>
+              <Each of={group().themes} key={(theme) => theme.id}>
+                {(theme) => <ThemeCard theme={theme()} onPartLayout={props.onPartLayout} />}
+              </Each>
             </View>
-          )}
-        </Each>
-      </View>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+/** The Themes dialog: the themes, opened from Settings' row. */
+function ThemesDialog(props: {
+  open: boolean;
+  onClose: () => void;
+  themes?: readonly Theme[];
+  onPartLayout?: PartLayoutListener;
+}) {
+  return (
+    <Modal open={props.open} onClose={props.onClose} title={t("settings_themes_title")} size="lg" testID="settings-themes">
+      <ThemeGroups themes={props.themes} onPartLayout={props.onPartLayout} />
     </Modal>
   );
 }

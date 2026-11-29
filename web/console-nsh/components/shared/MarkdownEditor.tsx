@@ -25,6 +25,7 @@ import { batch, effect, Image, platform, signal, Text, untracked, View } from "n
 import { Button as BaseButton, Editor, Input } from "nsh/base";
 import { activeChannelTab, channelTabs, itemsForChannelTab } from "../../lib/core/channel-tabs.js";
 import { endpointState, runtimeApiFetchForEndpoint, translate } from "../../lib/core/context.js";
+import { textPoints } from "../../lib/stores/index.js";
 import { useContactsStore } from "../../lib/stores/contactsStore.js";
 import { Icon, Markdown, Modal, TextField, Tip, TipButton, type IconName } from "../ui";
 import { CONTROL_CORNERS, cornersClass, nestedRadius, RADIUS } from "../corners";
@@ -307,8 +308,8 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
                 activeLine={false}
                 autoClose={false}
                 scrollBeyondLastLine={false}
-                fontSize={14}
-                lineHeight={24}
+                fontSize={textPoints(14)}
+                lineHeight={textPoints(24)}
                 accessibilityLabel={label()}
                 testID={props.testID ? `${props.testID}-source` : undefined}
                 class="flex-1"

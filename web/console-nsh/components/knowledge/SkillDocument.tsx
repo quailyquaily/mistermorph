@@ -4,6 +4,7 @@
 // file does not read as a second page title. Inline code keeps the renderer's warm chip; tables
 // are ruled with the soft hairline, their head tinted.
 import { TextView } from "nsh/base";
+import { markdownClasses } from "../shared/markdownSizes";
 
 export function SkillDocument(props: { source: string; onLinkPress?: (url: string) => void; testID?: string }) {
   return (
@@ -15,7 +16,7 @@ export function SkillDocument(props: { source: string; onLinkPress?: (url: strin
       codeBlockScrollbar
       tableScrollbar
       class="text-(--text-13) leading-(--leading-22-36) text-foreground"
-      classes={{
+      classes={markdownClasses({
         root: "gap-3",
         paragraph: "text-(--text-13) leading-(--leading-22-36)",
         heading: "font-semibold text-foreground",
@@ -34,7 +35,7 @@ export function SkillDocument(props: { source: string; onLinkPress?: (url: strin
         tableHeaderCell: "border-line-soft font-semibold text-foreground",
         link: "text-blue",
         rule: "bg-line-soft",
-      }}
+      })}
     />
   );
 }

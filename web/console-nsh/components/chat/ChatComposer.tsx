@@ -40,7 +40,8 @@ import {
 import { glassEnabled, glassStyle } from "../../lib/glass";
 import { isMobile } from "../../lib/shell";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
-import { COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_VOICE_BAR_CLASS, composerFieldBox, composerFrameClass, composerRowClass } from "./composerField";
+import { textPoints } from "../../lib/stores/index.js";
+import { COMPOSER_LINE_HEIGHT, COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_VOICE_BAR_CLASS, composerFieldBox, composerFrameClass, composerRowClass } from "./composerField";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { COMPOSER_INPUT_CLASS, ComposerFieldSlot, composerPlaceholderShown } from "./ComposerFieldSlot";
 import { ComposerMeasure, INITIAL_MEASURES } from "./ComposerMeasure";
@@ -342,11 +343,11 @@ export function ChatComposer(props: ChatComposerProps) {
   const multiRow = () => layout().rows === "two";
   // On one row the field is as tall as the controls with its line on their centre line
   // (composerField.ts); above them it is as tall as its text across the row.
-  const fieldBox = () => composerFieldBox(multiRow(), layout().height);
+  const fieldBox = () => composerFieldBox(multiRow(), layout().height, undefined, textPoints(COMPOSER_LINE_HEIGHT));
   // One line, cut with an ellipsis, over the field's first line (ComposerFieldSlot.tsx).
   const placeholderShown = () => composerPlaceholderShown(props.placeholder, value(), composing());
   // Rows change in one snap, heights above the controls ease; the history above moves with them.
-  followComposerLayout(layout, value, measures);
+  followComposerLayout(layout, value, measures, () => textPoints(COMPOSER_LINE_HEIGHT));
   // Enter sends where application shortcuts are on (lib/shortcutPolicy.ts) and is a new line where
   // they are off; while suggestions show it picks one, everywhere (the list is a popup).
   const enterSends = () => props.submitOnEnter !== false && shortcutsEligible();
