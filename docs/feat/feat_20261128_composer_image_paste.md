@@ -6,6 +6,10 @@ status: implemented (no real browser menu, desktop OS, device, deployment or pro
 
 # Pasting images into the chat composer
 
+Other files, and paths of local files, are attached by a paste too since FT205
+(`feat_20261129_composer_file_paste.md`): the paste's handling moved to
+`components/chat/filePaste.ts`, and its 256 MiB is of all its files.
+
 ## Behaviour
 
 A user pastes an image into the focused chat composer: a screenshot, or an image copied in a
@@ -27,8 +31,7 @@ controller (`pasteOnComposer`):
   ones as `clipboard-image-<n>.<ext>`). GIF, BMP, TIFF, HEIC, AVIF and SVG/HTML markup are refused,
   naming the formats that work and Upload Files for keeping the file as it is; an empty file,
   bytes that are no image and a truncated PNG or WebP are refused as unreadable. Nothing is
-  converted in the Console. Markup is never shown or run, a clipboard URL or path is never fetched
-  or opened, and a file of another known type (a PDF from a file manager) is left alone.
+  converted in the Console. Markup is never shown or run, and a clipboard URL is never fetched.
 - **Upload budgets, before any upload.** A file of up to 128 MiB (134,217,728 bytes) is admitted,
   pasted, picked or dropped alike (`components/chat/uploads.ts`); a larger one is refused on the
   device, with no upload and no Retry. A paste attaches up to 256 MiB (268,435,456 bytes) of images

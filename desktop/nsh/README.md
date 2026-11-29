@@ -13,6 +13,7 @@ stops it on quit.
 | `src/host.rs` | The `morph.*` host contract of `web/console-nsh/lib/platform.ts` (the browser's is `host.js`) |
 | `src/backend.rs` | Finding, downloading, starting, health-checking and stopping `morph console serve` |
 | `src/update.rs` | The update check (`internal/updatecheck` in Rust) |
+| `src/paste.rs` | The local files a paste names |
 | `src/files.rs` | Picked files, uploads (multipart or raw, with progress; avatar re-encoding), saves |
 | `src/config.rs`, `store.rs`, `window_state.rs`, `paths.rs`, `desktop_log.rs`, `notify.rs`, `startup_error.rs` | The small parts |
 
@@ -264,7 +265,16 @@ same on every platform (see `docs/feat/feat_20261128_composer_image_paste.md`).
   apps put both) pastes as its text alone, and no attachment is made. On X11 the image formats
   come first; on Windows the clipboard's first text, image and file list are all read. GPUI reads
   the whole image into memory before nsh sees it, so its size cannot be bounded earlier.
-- File-manager copies (`file:` URLs) are not attached by a paste; drop the files instead.
+
+## Pasting files and paths into the composer
+
+A file manager's copy, or text that is nothing but absolute local paths or `file:` URLs (a line each),
+attaches those files: `morph.file.paste` (feature `filePaste`, `src/paste.rs`) takes readable regular
+files of this device, all of a paste's or none, and looks at each again when it is uploaded. What it
+does not take is an ordinary paste; the text always goes into the field. It is not the drop: a
+directory is never a workspace, a share or mapped network drive is never asked. On Linux GPUI reads no
+`text/uri-list` from the clipboard, so a file manager's copy is the text it offers. See
+`docs/feat/feat_20261129_composer_file_paste.md`.
 
 ## Patches to nsh-platform-gpui
 

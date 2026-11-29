@@ -547,8 +547,9 @@ Headless tests prove behaviour, not the look.
 - A paste's `onPaste` files are `File`s with the platform's word for what they are, which is not
   to be trusted: nsh names an image of bytes it does not know `image.png` (`PastedFile::image`),
   so markup or noise arrive as a "PNG"; `nsh/test`'s `app.paste` types its files by a short
-  extension table (a `.bmp` or `.tiff` is `application/octet-stream`). The composer reads the
-  bytes (components/chat/imagePaste.ts). Android's runtime read a pasted image's content URI
+  extension table (a `.bmp`, `.tiff`, `.zip` or no extension is `application/octet-stream`). The
+  composer reads the bytes (components/chat/filePaste.ts, imagePaste.ts). The web runtime names a
+  file that came without a name `image.png`, whatever it is. Android's runtime read a pasted image's content URI
   whole, logged a failed read and went on, and before Android 12 its menu Paste left the URI to
   TextView's own paste: the app builds a patched InputBox
   (android/src/com/longbridge/nsh/InputBox.java). `nsh test --target web` runs `app.paste` as a
