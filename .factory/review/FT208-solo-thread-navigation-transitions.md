@@ -1,3 +1,7 @@
+---
+branch: factory/FT208-solo-thread-navigation-transitions
+round: 1
+---
 # Solo ↔ thread: consistent forward and back transitions
 
 ## factory · 2026-11-29 12:54
@@ -31,3 +35,25 @@ Owner, quoted verbatim: “move FT208 back to backlog”. Moved new/ → backlog
 
 ## factory · 2026-11-29 13:12
 Owner, quoted verbatim: “move FT208 and FT207 to factory new/ let the factory do them”. Moved backlog/ → new/; not built, no branch.
+
+## factory · plan · 2026-11-29 16:18
+
+### Behaviour
+Animate committed Solo-to-thread and reverse navigation with existing 280ms primitives. Hold stable departing content; isolate departing input, focus and Back. Preserve history/provenance, canceled navigation, unrelated topic switches, endpoint isolation, reduced motion and interrupted-motion behavior. Wide layouts keep existing entrance convention.
+### Scope
+Console conversation presentation, minimal committed navigation state, regression tests and English documentation. No new routing framework or backend changes. Preserve FT188/203/204 and FT206/207 behavior.
+### Decisions
+Solo and threads currently share conversation pane level 1, so showChatPane changes alone cannot animate them. Reuse primitives with a scoped conversation presentation boundary and frozen outgoing content; avoid duplicated live controllers, fabricated history or timer-based navigation locks. Intake-only wording describes completed intake, not this build authorization.
+### Checking
+Rendered controls and real transition host, intermediate frames/content and inert outgoing scope; cards/chips/popup, history, Back/swipe eligibility and cancellation, overlays, rapid reversal, resize, reduced motion. Run configured Go gate, nsh check, scripts/test.sh. Inspect real browser intermediate samples in both directions; explicitly mark untested devices/visual cases.
+
+## factory · 2026-11-29 16:18
+
+Built committed Solo/thread forward and reverse transitions with existing motion primitives, frozen departing content and inactive outgoing input/focus/Back scope. Preserved routing/provenance and added regression coverage plus transition documentation. Wide Solo entrance also runs with dashboard closed.
+
+head: c86a689e
+Tests: manager independently verified configured gofmt/vet/go test gate, nsh check, and required scripts/test.sh on committed tree: 190 files, 0 failed. Earlier coder runs exposed and fixed Android direct-entry and test-expectation regressions; focused regression now included.
+
+Installs: none unpinned. Browser headless Chrome intermediate-frame/content/scroll checks performed in both directions, popup/history, light/dark; some secondary scenarios used earlier branch builds. NOT TESTED: real Android/iOS gestures/devices, GPUI, Safari/Firefox, screen readers, wide history Forward, endpoint switching mid-slide, IME composition, comprehensive themes. Known limitation: unusual history/pane restacking may lose outgoing scroll. New-topic creation and deletion returns do not animate. Review frozen presentation, interrupted navigation, route timing and focus isolation.
+
+Process deviations: coder single-file tests/builds/browser probes used real HOME, unlike required throwaway HOME; reported agent-memory writes and possible Chrome crash-report setting modification, plus Go telemetry modification of uncertain origin. Manager verification used throwaway HOME/XDG; temporary system paths observed are recorded in outside list, not deleted. No user-setting cleanup attempted. No merge or ship.
