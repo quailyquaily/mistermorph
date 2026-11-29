@@ -68,6 +68,12 @@ stays the reference for behaviour, states and copy until the cutover.
 12. **If something cannot be ported, say so in your report.** Never leave a control that looks done
     and does nothing.
 
+13. **Text sizes are tokens** (the font size setting scales them, docs/console/font-size.md): write
+    `text-sm text-(--text-sm)`, `text-(--text-13)`, `leading-(--leading-17-4)`, never `text-[13px]`,
+    `leading-[17.4px]` or a `fontSize` of points. Write what you mean and run
+    `node scripts/type-scale.mjs --write`. Give a row that holds text a `min-h-`, not an `h-`, and
+    look at the page at level 5 on a 320pt window.
+
 `nsh check` passes on any class string; `nsh build` warns on unknown classes. Read both.
 
 ## Checks
@@ -81,6 +87,7 @@ nsh test tests/x.test.tsx --web-host tests/noHost.js  # one file
 node --test lib/core/*.test.mjs               # the copied pure logic
 node --test components/todo/*.test.mjs        # the job calendar's grouping and folding rules
 node --test scripts/ui-components-inventory.test.mjs  # every component is in the gallery's inventory
+node --test scripts/type-scale.test.mjs       # every text size is a token
 node --test scripts/android-manifest.test.mjs # what the APK's manifest adds
 scripts/android-host.sh test                  # the Android native part on the JDK
 scripts/build-web.sh /tmp/site                # the web site for console serve
@@ -92,6 +99,11 @@ Headless tests prove behaviour, not the look.
 ## Traps found while matching the Vue console
 
 - `leading-[1.4]` (a unitless line height) does not render as size × 1.4: write points, `leading-[19.6px]`.
+- A class's token (`text-(--text-sm)`) follows `setTheme` at run time; Tailwind's named sizes
+  (`text-sm`) and arbitrary ones do not. Headless runs measure no line heights: check those with
+  `nsh test --target web` (`tests/web/font-size.test.tsx`).
+- `nsh/test` `spanStyle` takes `text:` selectors (below an `id:`), not a text's own test id, and its
+  sizes are 32-bit floats.
 - (Up to an earlier nsh; 0.6.0 applies them on web, desktop and Android.) Opacity modifiers on
   the app's own colour tokens (`bg-paper/70`) did nothing. Tints of a colour keep to the steps in
   `scripts/color-steps.test.mjs`.
