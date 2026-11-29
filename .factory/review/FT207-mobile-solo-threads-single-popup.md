@@ -1,3 +1,7 @@
+---
+branch: factory/FT207-mobile-solo-threads-single-popup
+round: 1
+---
 # Mobile Solo: one Threads activation opens exactly one popup
 
 ## factory · 2026-11-29 12:52
@@ -33,3 +37,26 @@ Owner, quoted verbatim: “move FT207 back to backlog”. Moved new/ → backlog
 ## factory · 2026-11-29 13:12
 Owner, quoted verbatim: “move FT208 and FT207 to factory new/ let the factory do them”. Moved backlog/ → new/; not built, no branch.
 From a reproduction attempt in the owner's checkout before this move (no code changed): on master 7f5f95e3, headless Chrome at 390×844, Solo mode, three work threads, one touch tap and one mouse click on chat-solo-threads-button each gave one chat-solo-threads layer, one list and one slide-in, sampled every frame for 1.5 s. The duplicate was not reproduced there; the Android app, a real device, a focused composer with the keyboard up and the owner's own data were not tried.
+
+## factory · plan · 2026-11-29 15:09
+
+### Behaviour
+One mobile Solo Threads activation creates one interactive sheet/backdrop/open transition. Repeated activation while open does not stack; dismissal fully clears modal/history/back state; later activation reopens promptly. Thread selection navigates once after existing dismissal/history behavior. Mode/endpoint/layout changes discard stale popup state.
+### Scope
+Investigate rendered ChatPage, shared PopupList and runtime event/lifecycle paths. Fix evidenced duplicate-open or lifecycle defect narrowly, preserving wide layout, labels, scrolling, accessibility and unrelated popups. No debounce or blanket input suppression. Preserve FT208 navigation scope for its own item.
+### Decisions
+Intake-only wording describes previous intake, not this authorized build. Existing headless Chrome attempt did not reproduce the reported duplicate; investigate alternate actual render/lifecycle/layout paths and document reproduction limits honestly. Add regression coverage even if a physical device is unavailable; do not invent device proof.
+### Checking
+Rendered Solo integration at 360/390 phone layouts: count instances/backdrops and opening transitions throughout animation, compatibility input sequences, repeated cycles, one-time selection, dismissal routes and cleanup on mode/endpoint/layout change. Preserve desktop and empty states. Run configured gofmt/vet/go test gate, Console nsh check and scripts/test.sh. Explicitly report browser/runtime/input/viewport exercised and physical/native cases NOT TESTED.
+
+## factory · 2026-11-29 15:09
+
+Built and pushed head 116a536e (commits 40ab3698 and 116a536e). One activation now opens one mobile Solo Threads sheet without polling-driven repeat slide-ins. DialogLayer previously treated unchanged true open expressions as fresh openings after topic polls; reproduced in headless Chrome at 390x844: one tap over 30 seconds produced seven slide-ins on base, one with fix. This reproduces the symptom, not proof of the owner's exact device cause.
+
+Also fixed stale reopening after mode/agent/layout changes, duplicate row choices, browser dialog Back state overwritten during navigation, and a row-owned history listener causing the 900ms fallback delay. Shared DialogLayer/PickerList and browser history changes preserve existing primitives; no debounce or global event suppression. FT208 page transitions left unchanged.
+
+Tests: manager independently ran configured gofmt/vet/go test gate on final head: pass. Coder reports nsh check and required scripts/test.sh passed on final head (191 files, 0 failed); attachment parallel-test flake passed alone and reproduced on base (4/40 changed vs 3/40 base). Added 17 rendered Solo popup tests and three browser-history tests, with mutation checks. Headless Chrome sampled intermediate frames, polling, input, dismissal, navigation, resize and rotation at 390px and repeated cycles at 360px; Light and Midnight screenshots inspected. Simulated Android/iOS tests are not native-device evidence.
+
+Installs: none; no manifest changes. NOT TESTED: physical devices, Android APK/iOS app, real software keyboard, Safari/Firefox, desktop native window, screen readers, owner's own data. Review shared popup lifecycle and browser history-state preservation, plus selection/dismissal ownership.
+
+Outside dir: harness command output observed under /tmp/claude-995; other observed shared temporary paths are recorded in the run outside list, not deleted. No shared temporary directory or cache cleanup performed. Moved new/ → review/; nothing merged or shipped.
