@@ -212,7 +212,7 @@ function ShortcutRow(props: {
   const custom = () => props.binding.source !== "default";
   const state = () => t(`shortcuts_state_${props.binding.source}`);
   // What to know about the keys it has now (a browser feature they replace, a limit).
-  const issue = () => (props.binding.keys ? shortcutIssue(props.binding.keys, currentShortcutEnv(), appleKeys()) : null);
+  const issue = () => (props.binding.keys ? shortcutIssue(props.binding.keys, currentShortcutEnv(), appleKeys(), id()) : null);
   const issueText = () => {
     const current = issue();
     if (!current || current.level === "error") return "";
@@ -221,6 +221,11 @@ function ShortcutRow(props: {
   };
   const shadowText = () =>
     props.binding.shadowedBy ? t("shortcuts_shadowed", { other: shortcutActionTitle(props.binding.shadowedBy) }) : "";
+  // Where an action that does not act on its whole page does.
+  const noteText = () => {
+    const key = shortcutAction(id())?.noteKey;
+    return key ? t(key) : "";
+  };
   const conflict = () => (props.message?.kind === "conflict" ? props.message : null);
   const errorText = () => (props.message?.kind === "error" ? props.message.text : "");
   const part = idPart(props.binding.id);
@@ -234,6 +239,11 @@ function ShortcutRow(props: {
         <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID={`shortcut-state-${part}`}>
           {state()}
         </Text>
+        <If when={noteText()}>
+          <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID={`shortcut-note-${part}`}>
+            {noteText()}
+          </Text>
+        </If>
         <If when={props.recording}>
           <View android={{ accessibilityLiveRegion: "polite" }}>
             <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-ink" testID={`shortcut-recording-${part}`}>

@@ -4,7 +4,7 @@
 // conversation are separate views, and the workspace panel is the right sheet. The behaviour is in
 // chatController.
 import { cleanup, computed, createAnimatedValue, effect, keyboardFrame, type ListRef, reduceMotion, signal, Text, token, untracked, View } from "nsh";
-import { BackButton, BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Fab, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
+import { BackButton, BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Fab, holdEscape, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
 import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
 import { ToolbarPill, ToolbarPillToggle, toolbarPillWidth } from "../../components/shared/ToolbarPill";
 import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
@@ -114,6 +114,7 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
         quote: t("chat_message_edit_quote", { text: editQuoteLine(c.messageEdit()?.text) }),
       }}
       onEditCancel={() => c.cancelMessageEdit()}
+      stop={{ target: () => c.stopTarget(), run: (target) => void c.stopTask(target) }}
       voiceAvailable={c.voice.available()}
       voiceState={c.voice.state()}
       voiceLabel={
@@ -420,7 +421,7 @@ const CONVERSATION: Held<ChatController> = {
   actions: [
     "setTaskInput", "setComposerHandle", "setHistoryList", "setHistoryScroll", "setLLMProfile", "submitTask", "mobileBack",
     "openWorkspaceBrowser", "openComposerFilePicker", "pasteOnComposer", "dropOnComposer", "removePendingWorkspace", "retryComposerFile",
-    "cancelMessageEdit", "previewComposerFile", "removeComposerFile", "ensureComposerCommandsLoaded", "ensureComposerSkillsLoaded",
+    "cancelMessageEdit", "stopTask", "previewComposerFile", "removeComposerFile", "ensureComposerCommandsLoaded", "ensureComposerSkillsLoaded",
     "loadOlderHistory", "toggleWorkspaceSidebar", "viewTodoJob", "retryChatLoad",
   ],
   parts: {
@@ -502,6 +503,9 @@ export function ChatPage() {
     () => c.focusComposer(),
     () => c.showChatPane() && !c.chatReadonly(),
   );
+  // Escape in the message field is for the details while they are open, on a phone too (where
+  // Android makes it Back).
+  holdEscape(() => c.activityDetailVisible(), "pane");
   // With the details open, Back closes them first (a newer registration goes first).
   onSystemBack(
     () => c.activityDetailVisible(),

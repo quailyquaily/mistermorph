@@ -639,6 +639,22 @@ export function watchPastes(player, target = window) {
 }
 
 /**
+ * Tells the app of a key press that is already someone else's, before nsh matches the app's
+ * shortcuts to it (the window's own listener, after this one): one whose default was prevented (a
+ * browser extension, another script), or one the input method took (`keyCode` 229: Safari reports
+ * the Escape that ends a composition so, after the composition's end). nsh passes over a press that
+ * says it composes, and never sees one that stopped going up; these two it would match. Which key
+ * it was is not told, and nothing is listened to otherwise (lib/platform.ts `onKeyTaken`).
+ */
+export function watchTakenKeys(player, target = document) {
+  const onKeyDown = (event) => {
+    if (event.defaultPrevented || event.keyCode === 229) player.hostEvent("morph.key.taken", {});
+  };
+  target.addEventListener("keydown", onKeyDown);
+  return () => target.removeEventListener("keydown", onKeyDown);
+}
+
+/**
  * Writes the app's address to the tab's history, as a new entry or over the current one. nsh's
  * player notes its own place in the entries' state (`nsh`, how many dialogs deep; `nshSession`;
  * `nshIndex`) and goes by it when the user goes back from an open dialog's entry: an entry without
@@ -668,6 +684,7 @@ export function createHost(player) {
   addEventListener("focus", sendVisibility);
   addEventListener("blur", sendVisibility);
   watchPastes(player);
+  watchTakenKeys(player);
 
   const functions = new Map([
     [

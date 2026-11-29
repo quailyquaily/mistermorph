@@ -38,7 +38,7 @@
 import type { JSX, ViewRef } from "nsh";
 import { Canvas, effect, signal, token, untracked, View, windowSize } from "nsh";
 import { Popover } from "nsh/base";
-import { MENU_POPUP_STYLE, mobilePopups, PopupList, Tip } from "../ui";
+import { holdEscape, MENU_POPUP_STYLE, mobilePopups, PopupList, Tip } from "../ui";
 import { cornerReach, nestedRadius, POPOVER_CORNERS, RADIUS } from "../corners";
 
 export { PickerList, type PickerItem, type PickerProbe } from "./PickerList";
@@ -211,6 +211,8 @@ export function PopoverPicker(props: {
 }) {
   const ownOpen = signal(false);
   const open = () => props.open ?? ownOpen();
+  // Escape closes the list, also while the field it was opened from still has the focus.
+  holdEscape(open);
   const setOpen = (next: boolean) => {
     if (props.open === undefined) ownOpen.set(next);
     props.onOpenChange?.(next);

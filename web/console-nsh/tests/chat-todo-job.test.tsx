@@ -8,6 +8,7 @@
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
 import { effect, signal, untracked } from "nsh";
+import { claimStop, releaseStop, todoStopKey } from "../lib/stopRequests";
 import { createTodoJobControl, type TodoJobControl } from "../components/chat/todoJob";
 import { openConsole, type ApiRequest } from "./harness";
 
@@ -186,6 +187,28 @@ test("Stop names the running execution, once, and the run is shown until the run
   expect(t.job().stopping()).toBe(false);
   // The stop is all that was sent: the item and its schedule were not written.
   expect(t.calls.filter((call) => call.method !== "GET").map((call) => `${call.method} ${call.path}`)).toEqual(["POST /todo/tasks/job1/stop"]);
+});
+
+test("a Stop asked for elsewhere for the same run is not asked again here, and only for that run", async () => {
+  const t = setup();
+  await t.answer("/todo/tasks", TASKS([RUNNING]));
+  expect(t.view()).toMatchObject({ running: true, canStop: true });
+  // The TODO page asked for this run's stop (components/todo/todo-state.ts).
+  expect(claimStop(todoStopKey("ep", "job1", "run_a"))).toBe(true);
+  expect(t.view()).toMatchObject({ canStop: false });
+  void t.job().stop();
+  expect(t.asked("/todo/tasks/job1/stop", "POST").length).toBe(0);
+  releaseStop(todoStopKey("ep", "job1", "run_a"));
+  expect(claimStop(todoStopKey("ep", "job1", "run_b"))).toBe(true);
+  expect(t.view()).toMatchObject({ canStop: true });
+  void t.job().stop();
+  expect(t.asked("/todo/tasks/job1/stop", "POST").length).toBe(1);
+  // Its own claim, released as the request fails: it can be asked again, from anywhere.
+  expect(claimStop(todoStopKey("ep", "job1", "run_a"))).toBe(false);
+  await t.fail("/todo/tasks/job1/stop", failure(503, "busy"), "POST");
+  expect(claimStop(todoStopKey("ep", "job1", "run_a"))).toBe(true);
+  releaseStop(todoStopKey("ep", "job1", "run_a"));
+  releaseStop(todoStopKey("ep", "job1", "run_b"));
 });
 
 test("a failed Stop says why and can be pressed again; a run already gone is no error", async () => {

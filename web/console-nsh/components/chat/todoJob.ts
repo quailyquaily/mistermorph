@@ -13,6 +13,7 @@
 // GET /todo/runs is asked every few seconds while the topic is open and the page is visible. A
 // switch to another topic or agent, or the toolbar going away, drops every answer still on its way.
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
+import { claimStop, releaseStop, stopClaimed, todoStopKey } from "../../lib/stopRequests";
 import { normalizeTodoRuns, TODO_RUN_RUNNING } from "../../lib/core/todo-runs.js";
 
 /** none: no TODO topic; loading: the first answer is out; ready: the item is there; missing: it is not (deleted, or a one-time item that ran); error: it could not be loaded. */
@@ -185,7 +186,15 @@ export function createTodoJobControl(options: TodoJobOptions) {
   /** A stop is on its way: asked from here, or the runtime says the run is winding down. */
   const stopping = computed(() => pending() === "stop" || (running() && run()!.stopping));
   const canStart = computed(() => status() === "ready" && pending() === "" && !run());
-  const canStop = computed(() => running() && pending() === "" && !run()!.stopping && run()!.runID !== "");
+  // Nor while the same run's stop was asked for elsewhere (lib/stopRequests.ts).
+  const canStop = computed(
+    () =>
+      running() &&
+      pending() === "" &&
+      !run()!.stopping &&
+      run()!.runID !== "" &&
+      !stopClaimed(todoStopKey(endpointRef(), jobID(), run()!.runID)),
+  );
   /** The item's ID is known from the topic itself, so its page opens while it loads, and after a failed load. */
   const canView = computed(() => jobID() !== "" && endpointRef() !== "" && status() !== "missing" && status() !== "none");
 
@@ -229,6 +238,8 @@ export function createTodoJobControl(options: TodoJobOptions) {
     const target = untracked(run);
     if (!untracked(canStop) || !target) return;
     const { endpointRef: ref, taskID } = scope;
+    const claim = todoStopKey(ref, taskID, target.runID);
+    if (!claimStop(claim)) return;
     const gen = generation;
     batch(() => {
       pending.set("stop");
@@ -239,6 +250,7 @@ export function createTodoJobControl(options: TodoJobOptions) {
         method: "POST",
         body: { run_id: target.runID },
       });
+      releaseStop(claim);
       if (!current(gen)) return;
       if (text(data?.status) === "stopping") {
         // Taken, still winding down: Stop stays busy until the run is gone.
@@ -246,6 +258,7 @@ export function createTodoJobControl(options: TodoJobOptions) {
         if (now && now.runID === target.runID && !now.stopping) run.set({ ...now, stopping: true });
       }
     } catch (e) {
+      releaseStop(claim);
       if (!current(gen)) return;
       // 404: the runtime no longer holds that run, it ended. Anything else: still running as far as
       // we know, and Stop can be pressed again.
