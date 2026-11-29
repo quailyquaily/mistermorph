@@ -187,6 +187,11 @@ export function TopicSidebar(props: {
   onPartLayout?: PartLayoutListener;
 }) {
   const c = props.c;
+  // Solo's dashboard (the column at the right of Solo's own conversation) has no head, only the
+  // head's room: the chat page's toolbar pill lies over its top right corner. Its
+  // threads listed at an open thread's left have the way back to Solo only: no title, mode menu,
+  // view toggle or New, which are the topic list's.
+  const dashboard = () => c.soloThreadsAtRight();
   const view = () => c.topicSidebarView();
   const toggle = (next: SidebarView) => c.setTopicSidebarView(view() === next ? "date" : next);
   const edges = createScrollEdges({ start: false });
@@ -342,7 +347,7 @@ export function TopicSidebar(props: {
           }}
           accessibilityLabel={c.topicTitle(row().topic)}
           testID={`chat-topic-${normalizeTopicID(row().topic?.id)}`}
-          tooltip={c.topicTimeLabel(row().topic) && !drag.hidesTip(key) ? <Tip text={c.topicTimeLabel(row().topic)} /> : undefined}
+          tooltip={c.topicTimeLabel(row().topic) && !drag.hidesTip(key) && !c.soloMode() ? <Tip text={c.topicTimeLabel(row().topic)} /> : undefined}
           class={`${rowHeight()} flex-row items-center gap-2.5 rounded-(--radius) border border-transparent py-2 ${rowPadding()} transition-colors duration-[180ms] hover:bg-hover-soft`}
           style={{ paddingRight: topicRowPaddingRight(c.mobileMode()) }}
         >
@@ -384,9 +389,18 @@ export function TopicSidebar(props: {
             <If when={c.isCronTopicID(row().topic?.id)}>
               <FadeText text={c.cronTopicModel(row().topic)} class="font-mono text-xs text-muted-foreground" noTooltip />
             </If>
+            {/* Solo's list: a thread's state, or when it last changed, under its title. */}
+            <If when={c.soloMode() && c.soloThreadNote(row().topic)}>
+              <FadeText
+                text={c.soloThreadNote(row().topic)}
+                class="text-xs leading-4 text-muted-foreground"
+                noTooltip
+                testID={`chat-solo-thread-note-${normalizeTopicID(row().topic?.id)}`}
+              />
+            </If>
           </View>
-          {/* A work thread Solo started is marked as such. */}
-          <If when={c.topicStartedFromSolo(row().topic)}>
+          {/* A work thread Solo started is marked as such, where other topics are listed too. */}
+          <If when={c.topicStartedFromSolo(row().topic) && !c.soloMode()}>
             <View role="image" accessibilityLabel={t("chat_topic_from_solo")} tooltip={<Tip text={t("chat_topic_from_solo")} />} testID={`chat-topic-from-solo-${normalizeTopicID(row().topic?.id)}`}>
               <Icon name="PhArrowsSplit" size={13} color="muted-foreground" />
             </View>
@@ -484,7 +498,7 @@ export function TopicSidebar(props: {
       >
         {row().group.label}
       </Text>
-      <If when={row().collapsible && row().collapsed}>
+      <If when={(row().collapsible && row().collapsed) || row().group.count}>
         <Text class="font-mono text-[11px] leading-[15.4px] text-muted-foreground">{String(row().group.topics.length)}</Text>
       </If>
       <View class="h-px flex-1 bg-linear-to-r from-line-soft to-transparent" />
@@ -549,12 +563,14 @@ export function TopicSidebar(props: {
           have scrolled beneath, and sags softly under the view toggle that is on
           (design/ui-refresh.html §1). Where the window draws glass the head is glass, and the
           topics run on under it (components/frame/glassBar.tsx). */}
+      <If when={!dashboard()}>
       <View class={`relative z-10 ${glassBarClass()}`} style={glassBarStyle()}>
         <View
           ref={(node: ViewRef) => {
             headRow = node;
           }}
-          class={`h-[57px] flex-row items-center ${c.mobileMode() ? "" : "pl-[25.6px]"}`}
+          // Solo's list has the way back only, its button starting where the search field does.
+          class={`h-[57px] flex-row items-center ${c.mobileMode() ? "" : c.soloMode() ? "pl-4" : "pl-[25.6px]"}`}
           style={c.mobileMode() ? { paddingLeft: gutterX(), paddingRight: rightInset() } : { paddingRight: rightInset() }}
         >
           <View class="mr-3 flex-1 flex-row items-center gap-1">
@@ -562,6 +578,7 @@ export function TopicSidebar(props: {
             <If when={c.soloMode() && !c.soloConversationShown() && !c.mobileMode()}>
               <BackButton title={t("chat_back_to_solo")} onPress={() => c.leaveConversation()} testID="chat-solo-back" />
             </If>
+            <If when={!c.soloMode()}>
             <View onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
               <Text class="text-xl leading-6 tracking-[-0.03em] text-foreground" role="header">
                 {c.soloMode() ? t("chat_solo_threads_title") : t("chat_topics_title")}
@@ -571,8 +588,9 @@ export function TopicSidebar(props: {
             <If when={c.soloTopic() !== null}>
               <ChatModeMenu testID="chat-mode-menu" />
             </If>
+            </If>
           </View>
-          <If when={c.agentTopics().length > 0 || view() === "agents"}>
+          <If when={(c.agentTopics().length > 0 || view() === "agents") && !c.soloMode()}>
             <ViewToggle
               icon="PhRobot"
               label={t("chat_topics_view_agents")}
@@ -611,7 +629,7 @@ export function TopicSidebar(props: {
               onIconFrame={headIconLayout("tags", () => c.mobileTopicSplitEnabled())}
             />
           </If>
-          <If when={!c.mobileTopicSplitEnabled()}>
+          <If when={!c.mobileTopicSplitEnabled() && !c.soloMode()}>
             <TipButton
               onPress={() => c.startNewTopic()}
               accessibilityLabel={t("chat_topic_new")}
@@ -631,6 +649,7 @@ export function TopicSidebar(props: {
           class="absolute -bottom-[6px] left-0 right-0 h-[7px]"
         />
       </View>
+      </If>
       <Scroll
         class={`flex-1 ${c.topicsLoading() && !c.topicsFromLastTime() ? "opacity-70" : ""}`}
         testID="chat-topic-list"
@@ -648,7 +667,7 @@ export function TopicSidebar(props: {
           drag.onViewportLayout(event);
         }}
         scrollEventThrottle={edges.handlers.scrollEventThrottle}
-        style={{ ...edges.style(), ...underBar() }}
+        style={{ ...edges.style(), ...(dashboard() ? {} : underBar()) }}
         contentClass="grow"
         scrollbar={SCROLLBAR}
         refreshIndicator={pull.indicator}
@@ -666,7 +685,9 @@ export function TopicSidebar(props: {
           }}
         >
           {/* The head's room, inside the content the rows are placed in (the drag's `contentInset`). */}
-          <BarRoom />
+          <If when={!dashboard()} else={<View class="h-[57px]" testID="chat-solo-dashboard-top" />}>
+            <BarRoom />
+          </If>
           {/* The search (on a touch phone once pulled down): the list's first view, scrolling with
               it, at the head's foot while the list is at its top. It has its own gutter, so it sits
               outside the rows' one below. It stays while the topics load, fail or are none. */}

@@ -4,7 +4,7 @@
 // conversation are separate views, and the workspace panel is the right sheet. The behaviour is in
 // chatController.
 import { createAnimatedValue, effect, signal, Text, token, untracked, View } from "nsh";
-import { BackButton, Button, Fab, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
+import { BackButton, BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Fab, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
 import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
 import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import { ChatComposer } from "../../components/chat/ChatComposer";
@@ -149,7 +149,7 @@ function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (h
 // same place whether the panel is shut (over the conversation) or open (at the end of the panel's
 // tab row). Open, a blue icon on a blue tint. The drawn sidebar is mirrored: the panel opens on the
 // right.
-function WorkspaceToggle(props: { c: ChatController; bare?: boolean }) {
+function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: boolean }) {
   const open = () => props.c.workspaceSidebarOpen();
   return (
     <TipButton
@@ -158,11 +158,36 @@ function WorkspaceToggle(props: { c: ChatController; bare?: boolean }) {
       tooltip={<Tip text={props.c.workspaceSidebarToggleLabel()} />}
       onPress={() => props.c.toggleWorkspaceSidebar()}
       testID="chat-workspace-toggle"
-      class={`${props.bare ? "size-8" : "size-[38px]"} items-center justify-center rounded-(--radius) transition-colors duration-[180ms] hover:bg-hover-soft selected:bg-blue/12`}
+      class={`${circleButtonClass({ size: props.bare || props.pill ? "sm" : "md" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
     >
       <View style={{ scale: [-1, 1] }}>
-        <Icon name="PhSidebarSimple" size={props.bare ? 16 : 14} color={open() ? "blue" : "subtle"} />
+        <Icon name="PhSidebarSimple" size={BAR_ICON_SIZE} color={open() ? "blue" : "subtle"} />
       </View>
+    </TipButton>
+  );
+}
+
+/** The toolbar pill's box: its round buttons (32pt) 3pt in, 2pt apart. */
+export const CHAT_TOOLBAR_PAD = 3;
+export const CHAT_TOOLBAR_GAP = 2;
+/** How wide the pill is with `count` buttons (its hairline included). */
+export const chatToolbarWidth = (count: number) =>
+  count <= 0 ? 0 : count * CIRCLE_BUTTON_SIZES.sm + (count - 1) * CHAT_TOOLBAR_GAP + 2 * CHAT_TOOLBAR_PAD + 2;
+
+// Solo's dashboard toggle, in the toolbar pill before the panel toggle: the same round button. It
+// shows and hides the column at the right of Solo's own conversation (its work threads).
+function SoloDashboardToggle(props: { c: ChatController }) {
+  const open = () => props.c.soloDashboardOpen();
+  return (
+    <TipButton
+      selected={open()}
+      accessibilityLabel={props.c.soloDashboardToggleLabel()}
+      tooltip={<Tip text={props.c.soloDashboardToggleLabel()} />}
+      onPress={() => props.c.toggleSoloDashboard()}
+      testID="chat-solo-dashboard-toggle"
+      class={`${circleButtonClass({ size: "sm" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
+    >
+      <Icon name="PhSquaresFour" size={BAR_ICON_SIZE} color={open() ? "blue" : "subtle"} />
     </TipButton>
   );
 }
@@ -299,7 +324,7 @@ function ChatMain(props: { c: ChatController; underBar?: boolean }) {
         when={placeholder()}
         else={
           <View class="relative flex-1" style={underGlassBar() ? underBar() : undefined}>
-            <If when={c.chatLoadErrorFull()} else={<History c={c} topInset={(dockVisible() ? 64 : 20) + barInset()} endInset={composerRoom()} />}>
+            <If when={c.chatLoadErrorFull()} else={<History c={c} topInset={(dockVisible() || c.soloDashboardAvailable() ? 64 : 20) + barInset()} endInset={composerRoom()} />}>
               <LoadError c={c} testID="chat-load-error" />
             </If>
             {/* Over the history's foot, fading from it to the page (what scrolls behind the footer
@@ -344,11 +369,6 @@ function ChatMain(props: { c: ChatController; underBar?: boolean }) {
             <Text class="text-sm text-muted-foreground">{c.chatPlaceholderHint()}</Text>
           </View>
           <Composer c={c} landing />
-        </View>
-      </If>
-      <If when={dockVisible() && !c.desktopWorkspaceSidebarVisible()}>
-        <View class="absolute right-3 top-2">
-          <WorkspaceToggle c={c} />
         </View>
       </If>
       {/* On a phone the bottom navigation floats over the foot of a new topic (and of a chat without
@@ -456,6 +476,12 @@ export function ChatPage() {
     });
   });
   const soloWide = () => c.soloMode() && !c.mobileTopicSplitEnabled();
+  // The panel toggle shows on a wide window beside an open conversation, and while the panel is open.
+  const workspaceToggleShown = () =>
+    !c.mobileMode() &&
+    (c.desktopWorkspaceSidebarVisible() ||
+      (c.consoleTopicsEnabled() && c.workspaceSidebarAvailable() && c.showChatPane() && !(c.showChatPlaceholder() && !c.chatLoadErrorFull())));
+  const toolbarCount = () => (c.soloDashboardAvailable() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
   // On a phone the threads are a sheet over Solo's conversation, opened from its bar.
   const threadsOpen = signal(false);
   const threadsButton = () => c.soloConversationShown() && c.mobileTopicSplitEnabled() && c.soloThreads().length > 0;
@@ -559,12 +585,33 @@ export function ChatPage() {
             </View>
           </If>
           {/* Solo mode: its work threads, at the right while the conversation is Solo's own. */}
+          {/* One column at a time, with one motion as either comes or goes (the controller's
+              `easeRightColumns`). */}
           <If when={c.showTopicSidebar() && c.soloThreadsAtRight()}>
             <TopicSidebar c={c} class="w-[314px] pl-1" style={{ transform: [{ translateX: sideX }] }} />
           </If>
           <If when={c.desktopRightPanelVisible()}>
             <View class="w-[314px] pl-1" testID="chat-right-panel">
-              <WorkspacePanel c={c} class="flex-1" trailing={<WorkspaceToggle c={c} />} />
+              {/* The toolbar pill lies over the tab row's end: its room is kept there. */}
+              <WorkspacePanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />
+            </View>
+          </If>
+          {/* The toolbar pill: the toggles of the columns at the conversation's right, Solo's
+              dashboard then the workspace panel. One pill, always at the page's top right corner,
+              over whichever column is there (the conversation, the dashboard, the panel's tab row):
+              it does not move as they come and go. */}
+          <If when={toolbarCount() > 0}>
+            <View
+              class="absolute right-3 top-2 flex-row items-center rounded-full border border-line-faint bg-card"
+              style={{ padding: CHAT_TOOLBAR_PAD, gap: CHAT_TOOLBAR_GAP }}
+              testID="chat-toolbar"
+            >
+              <If when={c.soloDashboardAvailable()}>
+                <SoloDashboardToggle c={c} />
+              </If>
+              <If when={workspaceToggleShown()}>
+                <WorkspaceToggle c={c} pill />
+              </If>
             </View>
           </If>
         </View>
