@@ -148,6 +148,13 @@ export class MotionHistory {
     this.entries = [...this.entries.slice(0, this.index), { location, motion: kept === "none" ? motion : kept }];
   }
 
+  /** Which way a history step to `location` goes, as `pop` takes it: null when it is not a neighbour. */
+  stepTo(location: string): "back" | "forward" | null {
+    if (this.index > 0 && this.entries[this.index - 1].location === location) return "back";
+    if (this.index >= 0 && this.entries[this.index + 1]?.location === location) return "forward";
+    return null;
+  }
+
   /** A history step to `location`: its motion, or null when it is not a neighbour. */
   pop(location: string): PageMotion | null {
     const back = this.index > 0 ? this.entries[this.index - 1] : null;

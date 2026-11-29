@@ -233,7 +233,9 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         ? { "morph.fixture.room": null }
         : options.popupProbe
           ? { "morph.fixture.popup": null, "morph.fixture.mode": null, "morph.fixture.slowExits": null }
-          : {};
+          : options.slowSlides
+            ? { "morph.fixture.slide": null }
+            : {};
   if (options.platform === "android" || options.platform === "ios") {
     const app = await open(entry, {
       width: options.width ?? 390,
@@ -249,7 +251,7 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         ...(options.kv || {}),
       },
       host:
-        options.host || options.scrollProbe || options.barRooms || options.loginProbe || options.popupProbe || options.keyboard
+        options.host || options.slowSlides || options.scrollProbe || options.barRooms || options.loginProbe || options.popupProbe || options.keyboard
           ? { handlers: { ...probe, ...(options.keyboard ? { "morph.keyboard.state": { physical: options.keyboard } } : {}), ...(options.host || {}) } }
           : null,
       clock: options.clock ? {} : null,
@@ -283,6 +285,7 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         "morph.kv.set": null,
         "morph.history": null,
         "morph.title": null,
+        "morph.dropHiddenFocus": null,
         "morph.themeColor": null,
         "morph.favicon": null,
         "morph.language": null,

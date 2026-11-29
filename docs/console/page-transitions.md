@@ -18,6 +18,10 @@ On phones (the bottom-navigation layout, at most 980 points wide):
   Audit, Settings): to a later page the strip moves left, to an earlier one right. The browser's
   history steps between them replay the step reversed (back) or again (forward); Android's Back
   takes no part there (these pages have no back action, `lib/systemBack.ts`).
+- **Solo and the topics opened from it** (FT208): a thread or a topic opened from Solo (a thread's
+  card, a chip, the Threads popup) is further in, and the way back to Solo (the bar's back arrow,
+  Android's Back, iOS's edge swipe, the browser's back button) is back. The browser's forward
+  button into it again is further in too.
 - **No motion**: the first page of a run (also after a reload, and for the redirects that lead to
   it), the same page with other data (another topic opened from the topic list's page, another
   agent's copy of the page), the item a page arrives with (an address naming a settings section,
@@ -28,7 +32,9 @@ On phones (the bottom-navigation layout, at most 980 points wide):
 
 Wide windows (the sidebar layout) keep the Console's page entrance: a new top-level page rises 6
 points into place as it fades in; the old page goes at once. Their list and detail stand side by
-side, so nothing slides.
+side, so nothing slides. In Solo mode a thread opened there, and Solo again, come in a little from
+the side they are on (`SLIDE_IN`) as the threads' list crosses the window, both ways, also with Solo's
+dashboard shut (the conversation alone then). In Topics mode the item beside the list changes at once.
 
 Only navigations that commit move a page. A navigation whose guard is still running (the session
 check, a settings page's unsaved-changes question) moves nothing; one the guard cancels moves
@@ -50,6 +56,18 @@ nothing at all. Swipe gestures are not part of this.
   page moves its own panes (Chat, Settings, Memories, Audit, Skills, TODO, Contacts, the context
   inspector). Their phone bars that belong to the item (Chat's, TODO's, the knowledge pages'
   `MobileBar`) are inside the item's pane, so they move with it.
+- Solo and a topic opened from it are both Chat's conversation, so no level of the page changes
+  between them. Chat has two panes for a conversation (levels 1 and 2), one of them on screen. The
+  navigations above *turn* it (`chatController` `turnConversation`): in one batch with the topic, the
+  other pane takes the conversation, and the turn says which way the two slide (`createPaneStack`'s
+  `kind`). Every other change of topic, agent or mode stays in the pane it is in. A step of the
+  history is told by its way (`navigation().step`), not by the pages' depths, which are equal; such a
+  step opens its conversation at once, as a press does, and loads into it.
+- There is one chat controller, whose values are the conversation's on screen. A pane reads it
+  through `pages/chat/heldView.ts`: the controller itself while the pane has the conversation; after
+  that what it last read, and nothing it calls does anything. Its box keeps the height it had.
+- A browser puts the scrollers of a restacked view back at their top. Chat's panes are mounted in
+  the order of their levels (`inOrder`), so a pane going out keeps its place, and its scroll.
 
 Only `translateX` moves, natively; slides take 280 ms on the Console's easing curve.
 
@@ -91,7 +109,10 @@ Only `translateX` moves, natively; slides take 280 ms on the Console's easing cu
   Back from a settings section, also mid-slide-in, keeps the section on the leaving pane; Back while
   a page slides out over a navigation page is that page's own, to the chat page, not the outgoing
   page's back),
-  `tests/mobile-back-subpages.test.tsx` (which pages have a back action at all).
+  `tests/mobile-back-subpages.test.tsx` (which pages have a back action at all),
+  `tests/chat-solo-transitions.test.tsx` (Solo and its topics, in the real Console with its slides
+  held part-way: every way in, every way back, history steps, each pane's own content and draft,
+  loading, empty and failed threads, turned round and opened again, a resize, reduced motion).
 - Headless steps do not wait for a slide on the system clock: a test that checks a page has gone
   right after a navigation waits for it (`app.waitFor(sel, { state: "gone" })`).
 - Chrome (the real Console served by `console serve`, Playwright, 390×844 touch and 1280×800):
@@ -100,5 +121,9 @@ Only `translateX` moves, natively; slides take 280 ms on the Console's easing cu
   kept its own section and did not navigate), rapid taps and a rotation mid-slide, taps on the next
   topic 0–400 ms after Back, reduced motion, and before/after screenshots of nine pages on both
   layouts (identical but for clock text).
+- Chrome, Solo and its threads (a stubbed API, 390×844 and 360×844 touch, 1280×800): both panes'
+  positions, content and scroll sampled every frame for the card, the popup, the back arrow and the
+  history's two ways; slowed mid-slide screenshots, light and dark; a history step turned round
+  part-way; a rotation, a wide window and reduced motion mid-slide; a thread slow to load.
 - Not checked: an Android device or emulator (none on the build machine) and the desktop app's
-  GPUI window (no display); both run the same code, the Android app only the phone layout.
+  GPUI window (no display), nor iOS; they run the same code, the phone apps only the phone layout.

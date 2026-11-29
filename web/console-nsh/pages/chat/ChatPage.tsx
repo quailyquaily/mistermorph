@@ -3,41 +3,57 @@
 // in the frame's workbench, docked under the window (components/frame/Workbench.tsx). On phones (≤ 980 points) the topic list and the
 // conversation are separate views, and the workspace panel is the right sheet. The behaviour is in
 // chatController.
-import { cleanup, computed, createAnimatedValue, effect, signal, Text, token, untracked, View } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, keyboardFrame, type ListRef, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import { BackButton, BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Fab, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
 import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
 import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
-import { ChatComposer } from "../../components/chat/ChatComposer";
+import { ChatComposer, type ComposerHandle } from "../../components/chat/ChatComposer";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { ChatHistoryList, chatGutter } from "../../components/chat/ChatHistoryList";
 import { COMPOSER_RADIUS } from "../../components/chat/composerField";
 import { barRoom, underBar } from "../../components/frame/glassBar";
-import { MobileBarSpacer, mobileBarShift } from "../../components/frame/mobileBar";
+import { MobileBarSpacer, mobileBarRoom, mobileBarShift } from "../../components/frame/mobileBar";
 import { glassEnabled } from "../../lib/glass";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { TodoJobBar } from "../../components/chat/TodoJobBar";
 import { t } from "../../components/chat/i18n";
 import { RawJsonDialog } from "../../components/shared/RawJsonDialog";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
-import { onSystemBack } from "../../lib/systemBack";
-import { isBrowser, onHistoryPop } from "../../lib/platform";
+import { onSystemBack, SystemBackScope } from "../../lib/systemBack";
+import { dropHiddenFocus, isBrowser, onHistoryPop } from "../../lib/platform";
 import { currentRoute, historyLocation } from "../../lib/router";
 import { ChatSoloSourceDialog } from "../../components/chat/ChatSoloSourceDialog";
 import { scrollAreaKey } from "../../lib/scrollMemory";
 import { markMobileDetail, markMobileNavPeek, mobileNavPeek } from "../../lib/shell";
 import { provideShortcut } from "../../lib/shortcuts";
 import { createChatController, type ChatController } from "./chatController";
+import { heldView, type Held } from "./heldView";
 import { FilePreviewDialog } from "./FilePreviewDialog";
 import { TopicRenameDialog } from "./TopicRenameDialog";
 import { TopicSidebar } from "./TopicSidebar";
-import { createPaneStack } from "../../components/motion/PaneStack";
+import { createPaneStack, type PaneStack } from "../../components/motion/PaneStack";
 import { ActivityDetailPanel } from "./ActivityDetailPanel";
 import { WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
 import { useWorkbench } from "../../components/frame/Workbench";
 import { CARD_CORNERS } from "../../components/corners";
 
-function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (height: number) => void }) {
-  const c = props.c;
+/**
+ * A conversation's place in the page (ChatPage's panes 1 and 2) as its parts read it: the
+ * controller while the conversation shown is here; once the other place has it, what it was then
+ * (heldView.ts), so the pane going out keeps its topic, its messages and its draft, and does nothing.
+ */
+interface Conversation {
+  c: ChatController;
+  held: <T>(read: () => T) => () => T;
+  /** The list and the composer mounted here: the controller's while this place is the one shown. */
+  setList: (list: ListRef) => void;
+  setComposer: (handle: ComposerHandle) => void;
+}
+
+function Composer(props: { conversation: Conversation; landing?: boolean; onFootRoom?: (height: number) => void }) {
+  const c = props.conversation.c;
+  // Of this conversation, not of the address a history step is on its way to (lib/shell.ts).
+  const peek = props.conversation.held(() => c.isSoloTopicID(c.selectedTopicID()) && mobileNavPeek());
   return (
     <ChatComposer
       testID="chat-composer"
@@ -83,7 +99,7 @@ function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (h
       llmProfileLabel={t("chat_llm_profile_label")}
       onLLMProfileChange={(value) => c.setLLMProfile(value)}
       // The sunk navigation's strip carries the note under Solo's composer on a phone.
-      footerText={props.landing || mobileNavPeek() ? "" : c.chatDisclaimer()}
+      footerText={props.landing || peek() ? "" : c.chatDisclaimer()}
       editQuote={c.messageEdit()?.text}
       editLabels={{
         title: t("chat_message_edit_title"),
@@ -141,7 +157,7 @@ function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (h
       onRemoveFile={(item) => c.removeComposerFile(item)}
       onRequestCommands={() => void c.ensureComposerCommandsLoaded()}
       onRequestSkills={() => void c.ensureComposerSkillsLoaded()}
-      onReady={(handle) => c.setComposerHandle(handle)}
+      onReady={(handle) => props.conversation.setComposer(handle)}
     />
   );
 }
@@ -224,8 +240,8 @@ function DetailPanel(props: { c: ChatController; phone?: boolean; class?: string
   );
 }
 
-function History(props: { c: ChatController; topInset: number; endInset: number }) {
-  const c = props.c;
+function History(props: { conversation: Conversation; topInset: number; endInset: number }) {
+  const c = props.conversation.c;
   // Where the conversation was left scrolled up, across visits of the page.
   const memoryKey = scrollAreaKey(3, "history");
   return (
@@ -240,7 +256,7 @@ function History(props: { c: ChatController; topInset: number; endInset: number 
       olderLoadingLabel={t("chat_history_loading_older")}
       onLoadOlder={() => void c.loadOlderHistory()}
       ctx={c.rowContext}
-      onListRef={(list) => c.setHistoryList(list)}
+      onListRef={(list) => props.conversation.setList(list)}
       memoryKey={memoryKey}
       onScrollFromEnd={(distance, viewport) => c.setHistoryScroll(distance, viewport)}
       // The same room at the top whether the panel is open or not, so opening it never moves the
@@ -292,8 +308,12 @@ function TodoJobToolbar(props: { c: ChatController }) {
   );
 }
 
-function ChatMain(props: { c: ChatController; underBar?: boolean }) {
-  const c = props.c;
+function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
+  const c = props.conversation.c;
+  // None under an open topic, whose bar's back arrow has the navigation step aside; Solo's is the sunk one's.
+  const room = props.conversation.held(() =>
+    c.mobileShowBack() && c.selectedTopicID() && !c.isSoloTopicID(c.selectedTopicID()) ? 0 : mobileBarRoom(),
+  );
   // Not a failed load's panel, which is centred in the room under the bar.
   const underGlassBar = () => Boolean(props.underBar) && !c.chatLoadErrorFull();
   const barInset = () => (underGlassBar() ? barRoom() : 0);
@@ -325,7 +345,7 @@ function ChatMain(props: { c: ChatController; underBar?: boolean }) {
         when={placeholder()}
         else={
           <View class="relative flex-1" style={underGlassBar() ? underBar() : undefined}>
-            <If when={c.chatLoadErrorFull()} else={<History c={c} topInset={(dockVisible() || c.soloDashboardAvailable() ? 64 : 20) + barInset()} endInset={composerRoom()} />}>
+            <If when={c.chatLoadErrorFull()} else={<History conversation={props.conversation} topInset={(dockVisible() || c.soloDashboardAvailable() ? 64 : 20) + barInset()} endInset={composerRoom()} />}>
               <LoadError c={c} testID="chat-load-error" />
             </If>
             {/* Over the history's foot, fading from it to the page (what scrolls behind the footer
@@ -348,7 +368,7 @@ function ChatMain(props: { c: ChatController; underBar?: boolean }) {
                 <If
                   when={c.selectedTopicIsAgent()}
                   else={
-                    <If when={c.selectedTopicIsCron()} else={<Composer c={c} onFootRoom={(height) => footRoom.set(height)} />}>
+                    <If when={c.selectedTopicIsCron()} else={<Composer conversation={props.conversation} onFootRoom={(height) => footRoom.set(height)} />}>
                       <TodoJobToolbar c={c} />
                     </If>
                   }
@@ -369,31 +389,72 @@ function ChatMain(props: { c: ChatController; underBar?: boolean }) {
             </Text>
             <Text class="text-sm text-muted-foreground">{c.chatPlaceholderHint()}</Text>
           </View>
-          <Composer c={c} landing />
+          <Composer conversation={props.conversation} landing />
         </View>
       </If>
       {/* On a phone the bottom navigation floats over the foot of a new topic (and of a chat without
           topics; an open topic hides it): the new-topic form, centred above it, and the composer of a
           first send in flight or failed end clear of the bar, the keyboard and the safe area. */}
-      <MobileBarSpacer testID="chat-main-bar-room" />
+      <MobileBarSpacer testID="chat-main-bar-room" room={room()} />
     </View>
   );
 }
 
-/** The conversation pane's test id: `.paper` where it draws the page's paper (the phone's pane over the topic list). */
-export function conversationPaneTestID(paper: string) {
-  return paper ? "chat-conversation-pane.paper" : "chat-conversation-pane";
+/** The conversation pane's test id: `.paper` where it draws the page's paper (the phone's pane over the topic list), `-out` while it makes room for the other one. */
+export function conversationPaneTestID(paper: string, out = false) {
+  return `chat-conversation-pane${out ? "-out" : ""}${paper ? ".paper" : ""}`;
 }
+
+// What a conversation's parts do with the controller, as against what they read of it: nothing once
+// the conversation is another one (heldView.ts).
+const CONVERSATION: Held<ChatController> = {
+  actions: [
+    "setTaskInput", "setComposerHandle", "setHistoryList", "setHistoryScroll", "setLLMProfile", "submitTask", "mobileBack",
+    "openWorkspaceBrowser", "openComposerFilePicker", "pasteOnComposer", "dropOnComposer", "removePendingWorkspace", "retryComposerFile",
+    "cancelMessageEdit", "previewComposerFile", "removeComposerFile", "ensureComposerCommandsLoaded", "ensureComposerSkillsLoaded",
+    "loadOlderHistory", "toggleWorkspaceSidebar", "viewTodoJob", "retryChatLoad",
+  ],
+  parts: {
+    voice: { actions: ["toggle", "cancel", "togglePreview"] },
+    todoJob: { actions: ["start", "stop"] },
+    rowContext: {
+      actions: [
+        "onCopy", "onEdit", "onPreviewFile", "onOpenDetail", "onTimeClick", "onApprove", "onDeny", "onQuestionAnswer", "onElevationAnswer",
+        "onOpenTopic", "onOpenSoloSource",
+      ],
+      // Their states are by message: they are the same ones wherever the message shows.
+      shared: ["previews", "receivedFiles", "questions", "elevations", "folds"],
+    },
+  },
+};
 
 export function ChatPage() {
   const c = createChatController();
-  // On phones the topic list (0) and a conversation (1) are levels of the page: opening a topic
+  // On phones the topic list (0) and a conversation are levels of the page: opening a topic
   // slides it in, going back slides it out over the list. The conversation keeps its bar and its
-  // topic until it has gone.
-  const panes = createPaneStack(() => (c.mobileTopicSplitEnabled() ? (c.showChatPane() ? 1 : 0) : null));
+  // topic until it has gone. It is in one of two places (1 and 2) which take turns where Solo leads
+  // into one of its topics and back (chatController's `turnConversation`): which way they slide is
+  // the turn's, whichever place is the higher.
+  const panes = createPaneStack(() => (c.mobileTopicSplitEnabled() ? (c.showChatPane() ? c.conversationSlot() : 0) : null), {
+    inOrder: true,
+    kind: (prev, next) => (prev > 0 && next > 0 ? c.conversationTurn() : next > prev ? "push" : "pop"),
+  });
+  // Back at the list, once the conversation has gone (its slide starts in the effects of the same
+  // change, so look a microtask later).
+  effect(() => {
+    const atList = () => c.mobileTopicSplitEnabled() && !c.showChatPane();
+    if (!atList() || panes.exiting() !== null) return;
+    void Promise.resolve().then(() => {
+      if (untracked(atList) && untracked(panes.exiting) === null) c.resetConversationSlot();
+    });
+  });
+  // A conversation going out keeps no focus either (a text field's goes as its slide starts).
+  effect(() => {
+    if ((panes.exiting() ?? 0) > 0) untracked(dropHiddenFocus);
+  });
   // Asked as the route lets the topic go: the slide has started by then (or starts as the effects
   // of this change run), so look a microtask later.
-  c.setConversationExit(() => Promise.resolve().then(() => (untracked(panes.exiting) === 1 ? panes.settled() : undefined)));
+  c.setConversationExit(() => Promise.resolve().then(() => ((untracked(panes.exiting) ?? 0) > 0 ? panes.settled() : undefined)));
   // Asked a microtask after a new topic opens (the slide has started by then): while the
   // conversation slides in over the list, once it is in place; null when nothing slides.
   c.setConversationEntry(() => (untracked(panes.sliding) === "push" ? panes.settled() : null));
@@ -403,10 +464,6 @@ export function ChatPage() {
     () => c.detailSheetKey(),
     () => <DetailPanel c={c} phone={c.mobileMode()} class="flex-1" />,
   );
-  const barShowsBack = panes.held(1, () => c.mobileShowBack());
-  const barBackTitle = panes.held(1, () => c.mobileBackTitle());
-  const barTitle = panes.held(1, () => (c.mobileTopicSplitEnabled() ? c.mobileBarTitle() : t("chat_title")));
-  const barShowsWorkspace = panes.held(1, () => c.mobileTopicSplitEnabled() && c.showChatPane() && c.workspaceSidebarAvailable());
   // A conversation over the topic list (an open topic, a new one) is not the navigation's page:
   // the bottom navigation steps aside. Without topics the conversation is the page itself.
   markMobileDetail(() => c.mobileShowBack());
@@ -453,12 +510,20 @@ export function ChatPage() {
   const mainX = createAnimatedValue(0);
   const mainInk = createAnimatedValue(1);
   let sideAtRight: boolean | null = null;
+  let listThere = false;
   effect(() => {
-    const wide = c.soloMode() && !c.mobileTopicSplitEnabled() && c.showTopicSidebar();
+    const wide = c.soloMode() && !c.mobileTopicSplitEnabled() && c.hasSidebarTopics();
     const atRight = c.soloThreadsAtRight();
+    const listed = c.showTopicSidebar();
+    // Less motion asked for while one runs: it ends at once.
+    const still = reduceMotion();
     untracked(() => {
       const before = sideAtRight;
+      const listedBefore = listThere;
       sideAtRight = wide ? atRight : null;
+      listThere = listed;
+      // The list coming or going beside the same conversation moves nothing of this.
+      if (wide && before === atRight && !still) return;
       // Not a change of sides on this layout (the mode just chosen, the first threads, a phone).
       if (!wide || before === null || before === atRight || motionMs(MOTION_SLOW) <= 0) {
         sideX.set(0);
@@ -466,7 +531,8 @@ export function ChatPage() {
         mainInk.set(1);
         return;
       }
-      const across = Math.max(0, rowWidth() - SIDE_WIDTH);
+      // With Solo's dashboard shut there is no list to cross over: the conversation alone moves.
+      const across = listed && listedBefore ? Math.max(0, rowWidth() - SIDE_WIDTH) : 0;
       // To the left (a thread opened): the list comes from the right edge, the thread from the right.
       sideX.set(atRight ? -across : across);
       mainX.set(atRight ? -SLIDE_IN : SLIDE_IN);
@@ -485,7 +551,8 @@ export function ChatPage() {
   const toolbarCount = () => (c.soloDashboardAvailable() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
   // On a phone the threads are a sheet over Solo's conversation, opened from its bar.
   const threadsOpen = signal(false);
-  const threadsButton = () => c.soloConversationShown() && c.mobileTopicSplitEnabled() && c.soloThreads().length > 0;
+  const hasThreadsButton = (from: ChatController) => from.soloConversationShown() && from.mobileTopicSplitEnabled() && from.soloThreads().length > 0;
+  const threadsButton = () => hasThreadsButton(c);
   // The sheet belongs to the conversation it was opened over: once there is nothing to open it from
   // (Topics mode, a thread, a wide window, no threads), or another agent's Solo is the one shown, it
   // is closed, and does not come back on its own when Solo does.
@@ -534,36 +601,122 @@ export function ChatPage() {
     });
   };
 
-  const mobileLeading = () => (
+  // The phone's bar, over a conversation: `bar` is what its pane shows, `view` what it reads of the rest.
+  const barOf = (view: ChatController, slot: number) => ({
+    back: panes.held(slot, () => view.mobileShowBack()),
+    backTitle: panes.held(slot, () => view.mobileBackTitle()),
+    title: panes.held(slot, () => (view.mobileTopicSplitEnabled() ? view.mobileBarTitle() : t("chat_title"))),
+    workspace: panes.held(slot, () => view.mobileTopicSplitEnabled() && view.showChatPane() && view.workspaceSidebarAvailable()),
+  });
+  const mobileLeading = (view: ChatController, bar: ReturnType<typeof barOf>) => (
     <View class="flex-1 flex-row items-center gap-2">
-      <If when={barShowsBack()}>
-        <BackButton title={barBackTitle()} onPress={() => c.mobileBack()} testID="chat-back" />
+      <If when={bar.back()}>
+        <BackButton title={bar.backTitle()} onPress={() => view.mobileBack()} testID="chat-back" />
       </If>
       <Text
-        class={`text-xl leading-6 tracking-[-0.03em] text-foreground line-clamp-1 ${c.soloConversationShown() ? "" : "flex-1"}`}
+        class={`text-xl leading-6 tracking-[-0.03em] text-foreground line-clamp-1 ${view.soloConversationShown() ? "" : "flex-1"}`}
         role="header"
       >
-        {barTitle()}
+        {bar.title()}
       </Text>
       {/* Solo's own bar: the mode beside its name, and its threads at the right. */}
-      <If when={c.soloConversationShown() && c.mobileTopicSplitEnabled()}>
+      <If when={view.soloConversationShown() && view.mobileTopicSplitEnabled()}>
         <ChatModeMenu testID="chat-mode-menu" />
         <View class="flex-1" />
-        <If when={threadsButton()}>
+        <If when={hasThreadsButton(view)}>
           <Button
             variant="outlined"
             size="xs"
-            label={t("chat_solo_threads_count", { n: c.soloThreads().length })}
+            label={t("chat_solo_threads_count", { n: view.soloThreads().length })}
             onPress={() => threadsOpen.set(true)}
             testID="chat-solo-threads-button"
           />
         </If>
       </If>
-      <If when={barShowsWorkspace()}>
-        <WorkspaceToggle c={c} bare />
+      <If when={bar.workspace()}>
+        <WorkspaceToggle c={view} bare />
       </If>
     </View>
   );
+  const pageBar = barOf(c, 1);
+
+  // One of the two places of the conversation. Wide windows use one place, the one it was in.
+  const conversationPane = (slot: 1 | 2) => {
+    const current = () => c.conversationSlot() === slot;
+    const view = heldView(c, current, CONVERSATION);
+    const held: Conversation["held"] = (read) => heldView({ read }, current, {}).read as typeof read;
+    const bar = barOf(view, slot);
+    let list: ListRef | undefined;
+    let composer: ComposerHandle | undefined;
+    const conversation: Conversation = {
+      c: view,
+      held,
+      setList: (node) => {
+        list = node;
+        view.setHistoryList(node);
+      },
+      setComposer: (handle) => {
+        composer = handle;
+        view.setComposerHandle(handle);
+      },
+    };
+    const wanted = () => c.showChatPane() && current();
+    // Turned round part-way, this place's list and composer are the controller's again.
+    effect(() => {
+      if (!wanted()) return;
+      untracked(() => {
+        if (list) c.setHistoryList(list);
+        if (composer) c.setComposerHandle(composer);
+      });
+    });
+    // Another agent's conversation never stays to go out.
+    const shown = () => panes.shown(slot, wanted()) && (current() || view.submitEndpointRef() === c.submitEndpointRef());
+    // Its box as it was while it goes out: the navigation's room, which comes and goes with the
+    // conversation shown, does not move its foot. A keyboard going down is not waited for.
+    let height = 0;
+    let heldHeight: number | undefined;
+    const outHeight = () => {
+      if (current()) heldHeight = undefined;
+      else heldHeight ??= untracked(keyboardFrame).height > 0 ? 0 : height;
+      return heldHeight;
+    };
+    const scope = SystemBackScope();
+    return (
+      <If when={shown()}>
+        {/* The phone's conversation is a page over the topic list: on the page's paper, so the
+            list does not show through it as it slides in or out (a new topic is mostly empty).
+            The test id says so (`chat-conversation-pane.paper`). */}
+        <View
+          class={`flex-1 ${panes.paper(slot)}`}
+          style={
+            soloWide()
+              ? { transform: [{ translateX: mainX }], opacity: mainInk }
+              : { ...panes.style(slot), ...(outHeight() ? { height: outHeight(), bottom: undefined } : {}) }
+          }
+          onLayout={({ bounds }) => {
+            if (untracked(current)) height = bounds.size.height;
+          }}
+          accessibilityElementsHidden={panes.hidden(slot) || undefined}
+          importantForAccessibility={panes.hidden(slot) ? "no-hide-descendants" : undefined}
+          testID={conversationPaneTestID(panes.paper(slot), !current())}
+        >
+          {SystemBackScope.Provider({
+            value: () => (scope ? scope() : true) && current(),
+            get children() {
+              return (
+                <View class="flex-1">
+                  <If when={view.mobileMode() && view.mobileTopicSplitEnabled()}>
+                    <PageBar leading={mobileLeading(view, bar)} glass />
+                  </If>
+                  <ChatMain conversation={conversation} underBar={view.mobileMode()} />
+                </View>
+              );
+            },
+          })}
+        </View>
+      </If>
+    );
+  };
 
   return (
     <Page
@@ -574,7 +727,7 @@ export function ChatPage() {
       glassBar
       // With topics, the phone's bar belongs to the conversation (it slides with it), below.
       hideBar={!c.mobileMode() || (c.chatReadonly() ? c.showTopicSidebar() : c.mobileTopicSplitEnabled())}
-      leading={c.consoleTopicsEnabled() ? mobileLeading() : undefined}
+      leading={c.consoleTopicsEnabled() ? mobileLeading(c, pageBar) : undefined}
       testID="chat-page"
     >
       <If
@@ -597,23 +750,8 @@ export function ChatPage() {
               hidden={panes.hidden(0)}
             />
           </If>
-          <If when={panes.shown(1, c.showChatPane())}>
-            {/* The phone's conversation is a page over the topic list: on the page's paper, so the
-                list does not show through it as it slides in or out (a new topic is mostly empty).
-                The test id says so (`chat-conversation-pane.paper`). */}
-            <View
-              class={`flex-1 ${panes.paper(1)}`}
-              style={soloWide() ? { transform: [{ translateX: mainX }], opacity: mainInk } : panes.style(1)}
-              accessibilityElementsHidden={panes.hidden(1) || undefined}
-              importantForAccessibility={panes.hidden(1) ? "no-hide-descendants" : undefined}
-              testID={conversationPaneTestID(panes.paper(1))}
-            >
-              <If when={c.mobileMode() && c.mobileTopicSplitEnabled()}>
-                <PageBar leading={mobileLeading()} glass />
-              </If>
-              <ChatMain c={c} underBar={c.mobileMode()} />
-            </View>
-          </If>
+          {conversationPane(1)}
+          {conversationPane(2)}
           {/* Solo mode: its work threads, at the right while the conversation is Solo's own. */}
           {/* One column at a time, with one motion as either comes or goes (the controller's
               `easeRightColumns`). */}

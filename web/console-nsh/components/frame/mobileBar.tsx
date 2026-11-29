@@ -92,10 +92,11 @@ export function mobileBarRoom() {
  * scrolls clear of it. Put it last in the list's content (a `List`'s `footer`), or last in a column
  * whose foot holds a fixed control (the chat's composer); nothing shows while the bar is not there.
  */
-export function MobileBarSpacer(props: { testID?: string } = {}) {
+export function MobileBarSpacer(props: { testID?: string; /** The room, where it is not the bar's now (a pane going out keeps its own). */ room?: number } = {}) {
+  const room = () => props?.room ?? mobileBarRoom();
   return (
-    <If when={mobileBarRoom() > 0}>
-      <View accessibilityElementsHidden testID={props?.testID} style={{ height: mobileBarRoom() }} />
+    <If when={room() > 0}>
+      <View accessibilityElementsHidden testID={props?.testID} style={{ height: room() }} />
     </If>
   );
 }

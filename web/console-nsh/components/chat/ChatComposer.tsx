@@ -39,6 +39,7 @@ import {
 } from "../../lib/core/chat-composer-suggestions.js";
 import { glassEnabled, glassStyle } from "../../lib/glass";
 import { isMobile } from "../../lib/shell";
+import { SystemBackScope } from "../../lib/systemBack";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_VOICE_BAR_CLASS, composerFieldBox, composerFrameClass, composerRowClass } from "./composerField";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
@@ -393,7 +394,7 @@ export function ChatComposer(props: ChatComposerProps) {
   function focus(options: { preserveSelection?: boolean } = {}) {
     if (props.disabled) return;
     setTimeout(() => {
-      if (gone || props.disabled) return;
+      if (gone || props.disabled || untracked(leaving)) return;
       field?.focus();
       if (!options.preserveSelection) {
         const length = untracked(value).length;
@@ -465,11 +466,14 @@ export function ChatComposer(props: ChatComposerProps) {
   }
 
   // The suggestion list is a popup while its keys are bound (below): Escape is its own then.
-  trackPopup(() => focused() && !props.disabled && suggestionsVisible());
+  // Not for the composer of a pane or a page going out: its keys are no longer anyone's.
+  const shown = SystemBackScope();
+  const leaving = () => shown !== null && !shown();
+  trackPopup(() => focused() && !props.disabled && !leaving() && suggestionsVisible());
   // The keys the field lends: the suggestion list's while it shows, else Up and Down through the
   // messages sent before while the field is empty or showing one of them.
   effect(() => {
-    if (!focused() || props.disabled) return;
+    if (!focused() || props.disabled || leaving()) return;
     if (suggestionsVisible()) {
       const move = (step: number) => {
         const count = suggestionItems().length;
@@ -504,7 +508,7 @@ export function ChatComposer(props: ChatComposerProps) {
   // (trackPopup above): the binding is dropped meanwhile. Not while the edit is being sent.
   effect(() => {
     // An application shortcut too: off where those are (the edit's own Cancel button stays).
-    if (!shortcutsEligible() || props.editQuote === undefined || props.sending || popupOpen()) return;
+    if (!shortcutsEligible() || props.editQuote === undefined || props.sending || popupOpen() || leaving()) return;
     cleanup(keymap.bind("escape", () => props.onEditCancel?.(), { when: "always" }));
   });
 
