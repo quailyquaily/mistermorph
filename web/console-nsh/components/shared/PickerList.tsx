@@ -5,7 +5,7 @@
 // More's neighbours, and the menus, selects and pickers that are dropdowns on the desktops.
 // In a file of its own, without components/ui.tsx, so ui.tsx can show it too.
 import type { JSX } from "nsh";
-import { cleanup, effect, keymap, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { CONTINUOUS, nestedRadius, RADIUS } from "../corners";
 
@@ -135,8 +135,11 @@ export function PickerList(props: {
     if (!item || item.disabled) return;
     props.onChoose(item.value);
   }
+  // Only an opening, not a change of what the caller's `open` reads: that would clear the filter
+  // being typed and the row highlighted.
+  const isOpen = computed(() => !!props.open);
   effect(() => {
-    if (!props.open) return;
+    if (!isOpen()) return;
     untracked(() => {
       query.set("");
       const chosen = rows().findIndex((item) => item.value === props.value && !item.disabled);

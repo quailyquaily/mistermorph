@@ -103,6 +103,11 @@ export interface ConsoleOptions {
    * (tests/loginProbeConsole.tsx): read and drive them with `loginProbe(app)`.
    */
   loginProbe?: boolean;
+  /**
+   * The console reports every popup's transitions (tests/popupProbeConsole.tsx): read them with
+   * `popupMoves(app, name)`.
+   */
+  popupProbe?: boolean;
 }
 
 /** Where the phone app keeps the console server's address and its last location (lib/mobileHost.ts). */
@@ -203,7 +208,9 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
   const routes = { ...defaults(options), ...(options.api || {}) };
   // A bare "*" is a GET of any URL; each method needs its own catch-all.
   const network = Object.fromEntries(["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => [`${method} *`, answer]));
-  const entry = options.loginProbe
+  const entry = options.popupProbe
+    ? "./popupProbeConsole.tsx"
+    : options.loginProbe
     ? "./loginProbeConsole.tsx"
     : options.cacheFiles
     ? "./cacheFilesConsole.tsx"
@@ -224,7 +231,9 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
       ? { "morph.fixture.scroll": null, "morph.fixture.saved": null }
       : options.barRooms
         ? { "morph.fixture.room": null }
-        : {};
+        : options.popupProbe
+          ? { "morph.fixture.popup": null, "morph.fixture.mode": null, "morph.fixture.slowExits": null }
+          : {};
   if (options.platform === "android" || options.platform === "ios") {
     const app = await open(entry, {
       width: options.width ?? 390,
@@ -240,7 +249,7 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         ...(options.kv || {}),
       },
       host:
-        options.host || options.scrollProbe || options.barRooms || options.loginProbe || options.keyboard
+        options.host || options.scrollProbe || options.barRooms || options.loginProbe || options.popupProbe || options.keyboard
           ? { handlers: { ...probe, ...(options.keyboard ? { "morph.keyboard.state": { physical: options.keyboard } } : {}), ...(options.host || {}) } }
           : null,
       clock: options.clock ? {} : null,
@@ -298,6 +307,18 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
     }
     return { status: 404, body: { error: `no stub for ${keysFor(request).at(-1)}` } };
   }
+}
+
+/**
+ * Every move of a popup's paper so far, in order, as a console opened with `popupProbe` reports it:
+ * `below` (put out of sight under the window, where an opening starts; not after it slid out there),
+ * `in` and `out` (its slides).
+ */
+export function popupMoves(app: App, name: string): string[] {
+  return app.host
+    .posts()
+    .filter((post) => post.name === "morph.fixture.popup" && (post.data as any)?.name === name)
+    .map((post) => String((post.data as any).move));
 }
 
 /** A scroller's content start under its bar, as a console opened with `barRooms` reports it (components/frame/glassBar.tsx `BarRoomFrame`). */

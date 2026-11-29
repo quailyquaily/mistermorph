@@ -1007,8 +1007,10 @@ export const popupOpen = () => openPopups() > 0;
 
 /** Counts a popup as open while `open()` says so, until the component that tracks it goes. */
 export function trackPopup(open: () => boolean) {
+  // One opening is counted once, whatever else `open` reads and hears of meanwhile.
+  const isOpen = computed(() => !!open());
   effect(() => {
-    if (!open()) return;
+    if (!isOpen()) return;
     untracked(() => openPopups.set(untracked(openPopups) + 1));
     cleanup(() => openPopups.set(untracked(openPopups) - 1));
   });
@@ -2394,9 +2396,15 @@ export function DialogLayer(props: {
     void panel.play({ duration: ms, keyframes: { opacity: [{ value: 0, easing: MOTION_EASE }, 1], scale: [{ value: from, easing: MOTION_EASE }, 1] } });
   };
 
+  // The caller's `open` may read more than its own flag (a list's rows, the window's width), and
+  // this hears each change of those: only another answer is an opening or a closing. Taken as
+  // another opening, each sent the open paper below the window and slid it in again.
+  let wasOpen: boolean | undefined;
   effect(() => {
-    const open = props.open;
+    const open = !!props.open;
     untracked(() => {
+      if (open === wasOpen) return;
+      wasOpen = open;
       if (open) {
         fromBelow = !closing;
         closing = false;
