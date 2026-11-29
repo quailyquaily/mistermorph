@@ -1,0 +1,28 @@
+# Mobile Solo: one Threads activation opens exactly one popup
+
+## factory · 2026-11-29 12:52
+Recorded from the owner's NEW Morph UI fix request. Requirements only; commit and push factory_board. No implementation, build, review, release or shipping in this intake.
+
+### Reported defect and required behavior
+In Solo mode at a mobile viewport, clicking/tapping Threads reportedly opens its popup twice. One intentional activation must open exactly one Threads popup, with normal dismissal and repeatable reopening. The report does not establish whether this is duplicate input delivery, component mounting, transition behavior or another cause. Reproduce and identify the cause during implementation; do not prescribe event suppression or a debounce without evidence.
+
+### Acceptance criteria
+- With Solo and at least one work thread available, one Threads click/tap produces exactly one visible, interactive popup, one modal/backdrop layer and one opening transition. No stacked copy, second flash/reopen, doubled focus capture or duplicate overlay/back registration from the same activation.
+- While open, further trigger activation must not stack another instance. After dismissal, the next independent activation promptly opens exactly one popup again. No arbitrary cooldown, permanently consumed click, stuck open flag, or accumulating listeners/overlays across repeated cycles.
+- Preserve existing dismissal routes supported by this popup: outside/backdrop interaction, close/cancel if present, Escape where supported, and native/system Back where supported. One dismissal closes the popup fully, releases its modal/focus/back state, and does not immediately reopen it or navigate behind it from that same interaction.
+- Choosing a thread closes the popup and opens that thread exactly once, preserving existing mobile return-to-Solo/Back behavior. Scrolling or canceling a touch must not select a thread or activate content underneath. Preserve labels, thread contents/order, availability rules, focus/accessibility behavior and localization.
+- Switching mode/endpoint, navigating away or changing responsive layout while open must not leave an orphan/duplicate popup or stale handler. Returning to mobile Solo allows normal single-popup use. Preserve wide desktop Solo/thread layout and existing desktop navigation; do not introduce a mobile popup there.
+
+### Regression checks
+- Add an integration regression through the rendered Solo page and actual Threads trigger/popup, not only a mocked open callback. Assert instance/layer and opening-transition counts across the activation and animation interval, not just the final screenshot or final open boolean, so a transient duplicate cannot pass unnoticed.
+- At 360/390-wide phone layouts exercise touch/pointer activation and mouse click. Where the host delivers a touch/pointer sequence followed by a compatibility click for one physical tap, prove exactly one open. Also prove independent later clicks/taps after dismissal still work, including prompt reopen and several open/close cycles. Test the actual affected adapter if the cause is platform-specific; synthetic double dispatch alone is not evidence of device behavior.
+- Verify supported outside/close/Escape/system-Back dismissal paths, one-time thread selection/navigation, scroll/canceled gestures, no click-through, and cleanup after mode/endpoint/navigation/viewport changes. Preserve empty/no-thread trigger behavior and unrelated popup controls; do not suppress clicks globally.
+- Check wide desktop mouse and supported keyboard activation/navigation for nonregression, plus phone keyboard/focus behavior where supported. Include both themes and existing localized labels; no unrelated visual redesign.
+- During implementation run repository-required Go gates and Console nsh check plus scripts/test.sh as applicable, and focused adapter/native tests if changed. Record the browser/runtime, input type and actual viewport/device used for reproduction and verification; explicitly mark untested physical/native cases. A final stable screenshot or a single callback assertion is insufficient to prove no duplicate opening.
+
+### Source evidence, relationships and limits
+Inspected origin/master 7f5f95e353b65337ebeeb84b0d672687cf72fa56 and all existing factory item text/IDs at factory_board 10259e16. No existing item covers this exact defect; allocated after FT206, with prior maximum FT205.
+- web/console-nsh/pages/chat/ChatPage.tsx owns threadsOpen, threadsButton, the chat-solo-threads-button onPress and PopupList with partID chat-solo-threads. These are investigation entry points, not a verified root cause.
+- tests/chat-solo-mode.test.tsx already provides Solo/thread data and phone fixtures. Reuse/extend applicable mode and navigation coverage; inspect the current shared PopupList and host event paths during reproduction.
+- FT186 introduced Solo, FT188 covers mobile return-to-Solo, FT203 covers thread-card activation and FT204 covers root Back; none requests this Threads popup fix. Preserve those behaviors and historical done records. FT206 independently removes the special Solo row from Topics mode, not this popup or the mode dropdown.
+- No backend/thread lifecycle redesign, blanket event suppression, new popup system, implementation, tests or live-device reproduction in this intake. The duplicate-open symptom is owner-reported and has not been independently reproduced here.
