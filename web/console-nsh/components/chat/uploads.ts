@@ -4,7 +4,7 @@
 // The agent takes files of up to 128 MiB each, in requests of up to 129 MiB (internal/daemonruntime
 // upload_limits.go; the Console's proxy checks the same). The composer sends one file a request and
 // checks a file's size before sending it (a picked, dropped or pasted one alike), so a file over the
-// limit is refused on the device, with no upload. A paste takes up to 256 MiB of images in all. At
+// limit is refused on the device, with no upload. A paste takes up to 256 MiB of files in all. At
 // most two uploads of a composer run at once; the rest wait their turn in the order they were added.
 //
 // What the model is shown is another budget (imagePaste.ts MODEL_IMAGE_*): it decides what can be
@@ -14,7 +14,7 @@
 export const UPLOAD_MAX_FILE_BYTES = 128 * 1024 * 1024;
 /** The agent's budget for one upload request (daemonruntime.FileUploadMaxRequestBytes). */
 export const UPLOAD_MAX_REQUEST_BYTES = 129 * 1024 * 1024;
-/** The most bytes of images one paste attaches. */
+/** The most bytes one paste attaches, images and other files together. */
 export const PASTE_BATCH_MAX_BYTES = 256 * 1024 * 1024;
 /** How many of a composer's uploads run at once. */
 export const COMPOSER_UPLOAD_CONCURRENCY = 2;
@@ -59,6 +59,9 @@ export function createUploadGate(limit = COMPOSER_UPLOAD_CONCURRENCY) {
   };
 }
 
+/** How the desktop host says that a file a paste named cannot be uploaded any more. */
+const PASTED_FILE_UNAVAILABLE = "pasted_file_unavailable";
+
 export interface UploadFailure {
   message: string;
   /** Whether sending the same bytes again may work (a network failure, a busy or slow server). */
@@ -81,6 +84,9 @@ export function uploadFailure(
   const status = Number(err.status) || 0;
   const raw = String(err.message || "").trim();
   const message = looksLikeMarkup(raw) ? "" : raw;
+  // A file the paste named that is no longer there, or no longer a file that can be read: its handle
+  // is of no more use (desktop/nsh/src/paste.rs `UNAVAILABLE`).
+  if (status === 0 && raw.includes(PASTED_FILE_UNAVAILABLE)) return { message: text("chat_composer_paste_file_gone"), retryable: false };
   if (err.code === "upload_file_too_large") {
     return { message: text("chat_composer_upload_file_refused", { limit: formatLimit(UPLOAD_MAX_FILE_BYTES) }), retryable: false };
   }

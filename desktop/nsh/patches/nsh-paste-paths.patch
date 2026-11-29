@@ -1,0 +1,194 @@
+diff --git a/crates/gpui/nsh-platform-gpui/src/lib.rs b/crates/gpui/nsh-platform-gpui/src/lib.rs
+index 4437057..b4ad003 100644
+--- a/crates/gpui/nsh-platform-gpui/src/lib.rs
++++ b/crates/gpui/nsh-platform-gpui/src/lib.rs
+@@ -47,6 +47,7 @@ mod mount;
+ mod native;
+ mod navigation;
+ mod paste_image;
++mod paste_paths;
+ mod render;
+ mod rt;
+ mod scroll;
+diff --git a/crates/gpui/nsh-platform-gpui/src/paste_paths.rs b/crates/gpui/nsh-platform-gpui/src/paste_paths.rs
+new file mode 100644
+index 0000000..89c217e
+--- /dev/null
++++ b/crates/gpui/nsh-platform-gpui/src/paste_paths.rs
+@@ -0,0 +1,94 @@
++//! A copied file's path as `onPaste` hands it to the app (`PasteEvent::uris`).
++//!
++//! The URL must name exactly the file that was copied: the app may read it.
++//! `nsh_core::platform::clipboard::file_url` makes every `\` a `/` and every
++//! path text first, so outside Windows the URL of `a\b` names the file `b` of
++//! the folder `a`. Here the path's own bytes are percent-encoded on Unix,
++//! where `\` is a character of a name; on Windows, where it is the separator,
++//! a drive's path becomes a URL of `/`s. A path with no such URL (a share, a
++//! device, a relative path, a name that is not Unicode on Windows) becomes
++//! [`NO_FILE`], which names nothing, so a paste holding one is never taken for
++//! the rest of it or for its text. No file or network is looked at.
++
++use std::path::Path;
++
++/// The stand-in for a path that has no URL here: no path follows its scheme.
++pub(crate) const NO_FILE: &str = "file:";
++
++/// The `file:` URL of `path` on this device, or [`NO_FILE`].
++pub(crate) fn pasted_url(path: &Path) -> String {
++    #[cfg(windows)]
++    let url = path.to_str().and_then(drive_url);
++    #[cfg(unix)]
++    let url = unix_url(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()));
++    #[cfg(not(any(unix, windows)))]
++    let url = path.to_str().and_then(|path| unix_url(path.as_bytes()));
++    url.unwrap_or_else(|| NO_FILE.to_owned())
++}
++
++/// The URL of an absolute Unix path, from its bytes as they are.
++#[cfg_attr(windows, allow(dead_code))]
++fn unix_url(path: &[u8]) -> Option<String> {
++    // `//host` may name a share to a reader of the URL.
++    (path.starts_with(b"/") && !path.starts_with(b"//")).then(|| format!("file://{}", escaped(path)))
++}
++
++/// The URL of a drive's path (`C:\a`); no share, device or verbatim path.
++#[cfg_attr(not(windows), allow(dead_code))]
++fn drive_url(path: &str) -> Option<String> {
++    let bytes = path.as_bytes();
++    let drive = bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
++    drive.then(|| format!("file:///{}{}", &path[..2], escaped(path[2..].replace('\\', "/").as_bytes())))
++}
++
++/// `path` with every byte percent-encoded but the unreserved ones and `/`.
++fn escaped(path: &[u8]) -> String {
++    let mut out = String::with_capacity(path.len());
++    for &byte in path {
++        match byte {
++            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(byte as char),
++            _ => out.push_str(&format!("%{byte:02X}")),
++        }
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_unix_path_keeps_every_byte_of_its_name() {
++        let url = |path: &[u8]| unix_url(path);
++        assert_eq!(url(br"/tmp/a\b.txt").as_deref(), Some("file:///tmp/a%5Cb.txt"));
++        assert_eq!(url(b"/tmp/a/b.txt").as_deref(), Some("file:///tmp/a/b.txt"));
++        assert_eq!(url(br"/tmp/\\server\share").as_deref(), Some("file:///tmp/%5C%5Cserver%5Cshare"));
++        assert_eq!(url("/tmp/文 📁?#.txt".as_bytes()).as_deref(), Some("file:///tmp/%E6%96%87%20%F0%9F%93%81%3F%23.txt"));
++        // Percent signs of the name, an escape's look-alike too, are encoded once.
++        assert_eq!(url(b"/tmp/100%/a%5Cb%20").as_deref(), Some("file:///tmp/100%25/a%255Cb%2520"));
++        // A name's bytes, not a replacement for those that are no Unicode.
++        assert_eq!(url(b"/tmp/a\xff\n").as_deref(), Some("file:///tmp/a%FF%0A"));
++        assert_eq!(url(br"/C:\a").as_deref(), Some("file:///C%3A%5Ca"));
++        for none in [&b""[..], b"relative", br"\\server\share\a", b"//server/share/a"] {
++            assert_eq!(url(none), None);
++        }
++    }
++
++    #[test]
++    fn a_windows_path_is_a_drives() {
++        assert_eq!(drive_url(r"C:\Users\a b%5C\文.txt").as_deref(), Some("file:///C:/Users/a%20b%255C/%E6%96%87.txt"));
++        assert_eq!(drive_url("d:/a.txt").as_deref(), Some("file:///d:/a.txt"));
++        for none in ["", "C:", "C:a.txt", r"\a", r"\\server\share\a", "//server/share/a", r"\\?\C:\a", r"\\?\UNC\server\share\a", r"\\.\pipe\a", "/tmp/a"] {
++            assert_eq!(drive_url(none), None, "{none}");
++        }
++    }
++
++    #[test]
++    fn a_path_without_a_url_names_nothing() {
++        assert_eq!(pasted_url(Path::new("relative.txt")), NO_FILE);
++        assert_eq!(pasted_url(Path::new("//server/share/a")), NO_FILE);
++        assert_eq!(pasted_url(Path::new("")), NO_FILE);
++        let (path, url) = if cfg!(windows) { (r"C:\tmp\a b", "file:///C:/tmp/a%20b") } else { (r"/tmp/a\ b", "file:///tmp/a%5C%20b") };
++        assert_eq!(pasted_url(Path::new(path)), url);
++    }
++}
+diff --git a/crates/gpui/nsh-platform-gpui/src/tests.rs b/crates/gpui/nsh-platform-gpui/src/tests.rs
+index 58501fb..d2b6dee 100644
+--- a/crates/gpui/nsh-platform-gpui/src/tests.rs
++++ b/crates/gpui/nsh-platform-gpui/src/tests.rs
+@@ -192,6 +192,7 @@ fn windows(cx: &mut TestAppContext) {
+     menu_shortcuts_leave_a_focused_field_the_keys_it_uses(cx);
+     presses_carry_where_the_pointer_was(cx);
+     files_dropped_from_outside_reach_the_view_under_them(cx);
++    copied_files_are_pasted_as_the_urls_of_those_files(cx);
+     presses_carry_the_modifier_keys_and_click_count(cx);
+     mouse_events_carry_the_position_button_and_modifiers(cx);
+     a_view_removed_under_the_mouse_hears_no_leave(cx);
+@@ -1193,6 +1194,45 @@ mount(() => <View style={{ flex: 1 }}>
+     );
+ }
+ 
++/// GPUI's clipboard (not the system's) holding copied files: `onPaste` says
++/// each one's URL, whose name keeps its `\`, and a path without a URL is said
++/// too, as one that names nothing.
++fn copied_files_are_pasted_as_the_urls_of_those_files(cx: &mut TestAppContext) {
++    let source = r#"
++import { mount, signal, View } from "nsh";
++import { Input } from "nsh/base";
++const pasted = signal("none");
++mount(() => <View style={{ flex: 1 }}>
++  <Input autoFocus value={pasted()} pasteBehavior="report" onPaste={(e) => pasted.set(e.uris.join(" "))} style={{ height: 30 }} />
++</View>);
++"#;
++    let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
++    let (view, cx) =
++        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
++    view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
++    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
++    wait_for(&view, cx, "none");
++    let paths = [
++        crate::file_drop::test_path("a b%5C文.txt"),
++        crate::file_drop::test_path(r"dir\name.txt"),
++        "relative.txt".into(),
++        r"\\server\share\a.txt".into(),
++    ];
++    let paths = gpui::ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect());
++    cx.update(|_, cx| {
++        cx.write_to_clipboard(gpui::ClipboardItem {
++            entries: vec![gpui::ClipboardEntry::ExternalPaths(paths)],
++        });
++    });
++    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" });
++    let name = crate::file_drop::test_url(if cfg!(windows) { "dir/name.txt" } else { "dir%5Cname.txt" });
++    wait_for(
++        &view,
++        cx,
++        &format!("{} {name} file: file:", crate::file_drop::test_url("a%20b%255C%E6%96%87.txt")),
++    );
++}
++
+ fn presses_carry_where_the_pointer_was(cx: &mut TestAppContext) {
+     let (view, cx) =
+         cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+diff --git a/crates/gpui/nsh-platform-gpui/src/text_input.rs b/crates/gpui/nsh-platform-gpui/src/text_input.rs
+index 8aa5962..12d87fc 100644
+--- a/crates/gpui/nsh-platform-gpui/src/text_input.rs
++++ b/crates/gpui/nsh-platform-gpui/src/text_input.rs
+@@ -2405,7 +2405,8 @@ fn paste(surface: &Surface, view: &NshView) {
+ 
+ /// What clipboard `item` holds, for `onPaste`: `text`, its images and its
+ /// local files' `file:` URLs. An image is typed after the format GPUI read
+-/// it as, and a BMP or TIFF is made a PNG first (`crate::paste_image`).
++/// it as, and a BMP or TIFF is made a PNG first (`crate::paste_image`). Every
++/// path has its URL, which names that file or none (`crate::paste_paths`).
+ fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> nsh_core::PasteEvent {
+     let mut paste = nsh_core::PasteEvent::new(text.unwrap_or_default());
+     for entry in item.into_iter().flat_map(|item| item.into_entries()) {
+@@ -2430,8 +2431,7 @@ fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> ns
+                 paths
+                     .paths()
+                     .iter()
+-                    .filter(|path| path.is_absolute())
+-                    .map(|path| nsh_core::platform::clipboard::file_url(&path.to_string_lossy())),
++                    .map(|path| crate::paste_paths::pasted_url(path)),
+             ),
+             _ => {}
+         }

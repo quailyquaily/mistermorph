@@ -38,6 +38,7 @@ export async function uploadPickedFile(endpointRef: string, file: PickedFile, fi
     headers: authHeaders(),
     field: "files",
     fields,
+    ...(file.uploadName ? { name: file.uploadName } : {}),
   });
   if (!result.ok) {
     throw uploadError(result.status, result.statusText, result.body);

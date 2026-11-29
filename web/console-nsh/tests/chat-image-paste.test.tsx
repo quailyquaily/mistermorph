@@ -11,15 +11,13 @@
 // tests/chat-image-paste-web.test.tsx; no test here is the operating system's clipboard or menu.
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
+import { checkPastedFiles, createComposerPaste, pastedContent } from "../components/chat/filePaste";
 import {
-  checkPastedImages,
-  createComposerPaste,
   draftImageLimitMessage,
   imageIntact,
   isModelImageName,
   MODEL_IMAGE_MAX_BYTES,
   modelImageNote,
-  pastedImageCandidates,
   sniffImage,
 } from "../components/chat/imagePaste";
 import {
@@ -89,18 +87,16 @@ test("the bytes say what a pasted file is, whatever its name and type say", () =
   expect(["a.gif", "b.heic", "c.png.txt", "d"].some(isModelImageName)).toBe(false);
 });
 
-test("a paste's candidates are its files of an image type or of none; other files are left alone", () => {
+test("what a paste held is its files, each once, its URLs and its text", () => {
   const pdf = raw("a.pdf", [0x25, 0x50], "application/pdf");
-  const bare = raw("blob", [1], "");
-  const binary = raw("shot", [1], "application/octet-stream");
   const image = png("image.png");
-  expect(pastedImageCandidates({ text: "x", files: [pdf, bare, binary, image] })).toEqual([bare, binary, image]);
-  expect(pastedImageCandidates({ text: "only words", files: [] })).toEqual([]);
-  expect(pastedImageCandidates(null)).toEqual([]);
+  expect(pastedContent({ text: "x", files: [pdf, image, pdf], uris: ["file:///a", ""] })).toEqual({ files: [pdf, image], uris: ["file:///a"], text: "x" });
+  expect(pastedContent({ text: "only words", files: [] })).toEqual({ files: [], uris: [], text: "only words" });
+  expect(pastedContent(null)).toEqual({ files: [], uris: [], text: "" });
 });
 
 test("accepted images keep the paste's order and are named and typed after their bytes; the rest say why", async () => {
-  const checked = await checkPastedImages([
+  const checked = await checkPastedFiles([
     png("image.png"), // nsh's name for an image that had none
     jpeg("holiday.png", "image/png"), // a JPEG under a PNG's name and type
     raw("anim.gif", ascii("GIF89a\0\0\0\0\0\0"), "image/gif"),
@@ -122,7 +118,7 @@ test("accepted images keep the paste's order and are named and typed after their
   ]);
   // A file already named and typed right is taken as it is.
   const right = png("chart.png");
-  expect((await checkPastedImages([right])).accepted[0]).toBe(right);
+  expect((await checkPastedFiles([right])).accepted[0]).toBe(right);
 });
 
 /**
@@ -144,23 +140,23 @@ function pngOfSize(name: string, size: number): File {
 
 test("a pasted file of exactly 128 MiB is taken and one byte more is not, before any upload; the model's 5 MiB is no paste limit", async () => {
   expect(UPLOAD_MAX_FILE_BYTES).toBe(134_217_728);
-  const checked = await checkPastedImages([pngOfSize("max.png", 134_217_728), pngOfSize("over.png", 134_217_729), png("model-max.png", MODEL_IMAGE_MAX_BYTES + 1)]);
+  const checked = await checkPastedFiles([pngOfSize("max.png", 134_217_728), pngOfSize("over.png", 134_217_729), png("model-max.png", MODEL_IMAGE_MAX_BYTES + 1)]);
   expect(checked.accepted.map((file) => `${file.name}|${file.size}`)).toEqual(["max.png|134217728", `model-max.png|${MODEL_IMAGE_MAX_BYTES + 1}`]);
   expect(checked.refused).toEqual([{ name: "over.png", reason: "too_large" }]);
 });
 
-test("a paste attaches up to 256 MiB of images in all, in its order: exactly 256 MiB is taken, one byte more refuses the file that passes it", async () => {
+test("a paste attaches up to 256 MiB of files in all, in its order: exactly 256 MiB is taken, one byte more refuses the file that passes it", async () => {
   expect(PASTE_BATCH_MAX_BYTES).toBe(268_435_456);
   const half = 134_217_728;
-  const exact = await checkPastedImages([pngOfSize("a.png", half), pngOfSize("b.png", half)]);
+  const exact = await checkPastedFiles([pngOfSize("a.png", half), pngOfSize("b.png", half)]);
   expect(exact.accepted.map((file) => file.name)).toEqual(["a.png", "b.png"]);
   expect(exact.refused).toEqual([]);
-  const over = await checkPastedImages([pngOfSize("a.png", half), pngOfSize("b.png", half - 100), pngOfSize("c.png", 101), pngOfSize("d.png", 100)]);
+  const over = await checkPastedFiles([pngOfSize("a.png", half), pngOfSize("b.png", half - 100), pngOfSize("c.png", 101), pngOfSize("d.png", 100)]);
   // c takes the paste one byte past its budget: refused, and named; d, which still fits, is taken.
   expect(over.accepted.map((file) => file.name)).toEqual(["a.png", "b.png", "d.png"]);
   expect(over.refused).toEqual([{ name: "c.png", reason: "batch_too_large" }]);
   // Many images: no count limit at the paste (the send checks the model's three).
-  const many = await checkPastedImages([png("1.png"), png("2.png"), png("3.png"), png("4.png"), png("5.png")]);
+  const many = await checkPastedFiles([png("1.png"), png("2.png"), png("3.png"), png("4.png"), png("5.png")]);
   expect(many.accepted.length).toBe(5);
 });
 
@@ -210,7 +206,7 @@ test("uploads of a composer run two at a time in their order, and a refusal over
 test("a file whose bytes cannot be read is refused as unreadable, the others are still taken", async () => {
   const broken = png("gone.png");
   (broken as any).slice = () => ({ arrayBuffer: () => Promise.reject(new Error("the grant expired")) });
-  const checked = await checkPastedImages([broken, png("kept.png")]);
+  const checked = await checkPastedFiles([broken, png("kept.png")]);
   expect(checked.accepted.map((file) => file.name)).toEqual(["kept.png"]);
   expect(checked.refused).toEqual([{ name: "gone.png", reason: "unreadable" }]);
 });
@@ -234,14 +230,19 @@ function pasteHost(overrides: Partial<Parameters<typeof createComposerPaste>[0]>
   let blocked = "";
   const host = {
     draft: () => draft,
+    endpoint: () => "agent",
     blocked: () => blocked,
-    takeFiles: (files: File[]) => void taken.push(files.map((file) => file.name)),
+    pathsAvailable: () => false,
+    resolve: async () => [],
+    release: () => {},
+    takeFiles: (files: { name: string }[]) => void taken.push(files.map((file) => file.name)),
     refuse: (text: string, type: string) => void refused.push({ text, type }),
     text: (key: string, values: Record<string, string>) => `${key}(${values.names})`,
     ...overrides,
   };
+  const paste = createComposerPaste(host);
   return {
-    paste: createComposerPaste(host),
+    paste: (files: File[]) => paste({ files, uris: [], text: "" }),
     taken,
     refused,
     setDraft: (next: string) => void (draft = next),
@@ -291,7 +292,7 @@ test("a paste for a draft no longer on screen is dropped; one the composer canno
   expect(host.refused.at(-1)).toEqual({ text: "Wait until the message is sent.", type: "warning" });
   expect(host.taken).toEqual([]);
   // A paste of no files is nothing at all.
-  expect(await host.paste([])).toBe("empty");
+  expect(await host.paste([])).toBe("text");
 });
 
 test("a draft is not sent with an image over 5 MiB or with more than three images", () => {
@@ -619,7 +620,7 @@ test("while a message is edited a pasted image is refused with the reason, and t
   await app.press("id:chat-edit");
   await app.waitUntil(() => app.value("id:chat-composer-input") === "Where do foxes live?");
   await app.paste("id:chat-composer-input", { files: [`${FIXTURES}/red.png`] });
-  await app.waitFor("Finish or cancel the edit before pasting images: an edit sends text only.");
+  await app.waitFor("Finish or cancel the edit before pasting files: an edit sends text only.");
   expect(app.value("id:chat-composer-input")).toBe("Where do foxes live?");
   expect(app.count("label:Preview file: red.png")).toBe(0);
   await dismissNotices(app);
@@ -633,7 +634,7 @@ test("the TODO list's composer takes words only: a pasted image is refused with 
   const { app, calls } = await openConsole({ location: "/e/default/todo", api: { "GET /proxy:/todo/tasks": { body: { items: [] } } } });
   await app.waitFor("id:chat-composer-input");
   await app.paste("id:chat-composer-input", { text: "water the plants", files: [`${FIXTURES}/red.png`] });
-  await app.waitFor("A job is written in words: pasted images are not added.");
+  await app.waitFor("A job is written in words: pasted files are not added.");
   await app.waitUntil(() => app.value("id:chat-composer-input") === "water the plants");
   expect(calls.some((call) => call.uri === "/files/upload")).toBe(false);
 });

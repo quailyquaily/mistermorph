@@ -9,6 +9,7 @@ mod files;
 mod host;
 mod http;
 mod notify;
+mod paste;
 mod paths;
 mod proxy;
 mod proxy_secret;

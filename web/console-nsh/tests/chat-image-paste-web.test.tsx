@@ -80,6 +80,37 @@ test("pastes made one after another are attached in their order", async () => {
   expect(state(app, "attached")).toEqual(["green.jpg|image/jpeg|633", "red.png|image/png|78"]);
 });
 
+test("ordinary files are attached with their names, types and bytes, beside an image, in their order", async () => {
+  const app = await openComposer();
+  await app.paste("id:chat-composer-input", {
+    text: "these",
+    files: ["report.pdf", "red.png", "Makefile", "empty.txt", "archive.zip", "page.html"].map((name) => `${FIXTURES}/${name}`),
+  });
+  await app.waitUntil(() => state(app, "attached")?.length === 6);
+  expect(state(app, "attached").map((file: string) => file.replace("|application/octet-stream|", "||"))).toEqual([
+    "report.pdf|application/pdf|15",
+    "red.png|image/png|78",
+    "Makefile||11",
+    "empty.txt|text/plain|0",
+    "archive.zip||109",
+    "page.html||59",
+  ]);
+  expect(state(app, "refusals")).toEqual([]);
+  await app.waitUntil(() => state(app, "draft") === "these");
+  expect(state(app, "sent")).toBe(0);
+});
+
+test("text that is a path or a file URL stays text: nothing is asked, attached or said", async () => {
+  const app = await openComposer();
+  let draft = "";
+  for (const text of ["/etc/hostname", "file:///etc/hostname", "C:\\Users\\a.txt"]) {
+    await app.paste("id:chat-composer-input", { text });
+    draft += text;
+    await app.waitUntil(() => state(app, "draft") === draft);
+  }
+  expect([state(app, "asked"), state(app, "attached"), state(app, "refusals")]).toEqual([[], [], []]);
+});
+
 // A 19 MiB original, as a phone or camera makes them (scripts/make-paste-fixtures.mjs writes it;
 // scripts/test.sh runs that first): attached whole, its bytes as pasted, with no model limit at the
 // paste. In Chrome the ClipboardEvent carries all 19 MiB.

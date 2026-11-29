@@ -108,7 +108,7 @@ export const origin = () => config.origin;
 /** The browser's `isSecureContext`, or null when the host did not report it. */
 export const secureContext = (): boolean | null =>
   typeof config.secureContext === "boolean" ? config.secureContext : null;
-/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `openLog`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`. */
+/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `openLog`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`. */
 export const hasFeature = (name: string) => config.features.includes(name);
 
 /* ---------- the hardware keyboard (phone app) ---------- */
@@ -316,6 +316,31 @@ export function onPasteRefused(listener: (refused: { reason: "too_large" | "batc
     if ((reason === "too_large" || reason === "batch_too_large" || reason === "unreadable") && count > 0) listener({ reason, count });
   });
 }
+/** What marks a paste among its `file:` URLs, before its id (host.js `watchPastes`). */
+const PASTE_MARK = "file:#morph-paste-";
+
+/**
+ * The id the browser's page gave a paste as the user made it, which came with it; "" for a paste
+ * without one (every app but the browser's hands a paste over as it is made, with its bytes).
+ */
+export function pasteID(uris: string[]): string {
+  return !MOBILE && config.runtime === "web" && uris[0]?.startsWith(PASTE_MARK) ? uris[0].slice(PASTE_MARK.length) : "";
+}
+
+/**
+ * Hears a paste with files being made in the browser's page, in any field (`morph.paste.start`),
+ * before its bytes are read, and that its reads ended (`morph.paste.end`), after the paste was handed
+ * to a field's `onPaste` if it ever is.
+ */
+export function onPasteMade(listener: { start: (id: string) => void; end: (id: string) => void }) {
+  if (!hosted) return () => {};
+  const id = (data: unknown) => String((data as { id?: unknown } | null)?.id || "");
+  const stops = [
+    hostChannel.on("morph.paste.start", (data: unknown) => id(data) && listener.start(id(data))),
+    hostChannel.on("morph.paste.end", (data: unknown) => id(data) && listener.end(id(data))),
+  ];
+  return () => stops.forEach((stop) => stop());
+}
 /** Hears a press on a notification this app showed: its `id`. */
 export function onNotificationPress(listener: (id: string) => void) {
   if (!hosted) return () => {};
@@ -390,10 +415,14 @@ export interface PickedFile {
   size: number;
   type: string;
   preview: string;
+  /** The name to upload it under when it is not its own (a pasted image named after its bytes). */
+  uploadName?: string;
 }
 
 export interface UploadTarget {
   url: string;
+  /** Send the file under this name instead of its own (desktop hosts with `filePaste`). */
+  name?: string;
   method?: string;
   headers?: Record<string, string>;
   /** Send as multipart form data under this field name; without it the body is the file. */
@@ -478,6 +507,26 @@ export async function resolveDroppedFiles(uris: string[]): Promise<DroppedFiles>
     files: Array.isArray(answer.files) ? (answer.files as PickedFile[]) : [],
     directory: String(answer.directory || "").trim(),
   };
+}
+
+/** A local file a paste named: held by the host as a picked one is, with the first and last bytes of it. */
+export interface PastedReference extends PickedFile {
+  head: number[];
+  tail: number[];
+}
+
+/**
+ * Asks the host for the local files a paste names (`morph.file.paste`, feature `filePaste`: the
+ * desktop app), each an absolute path or a `file:` URL. All of them, in their order and each once, or
+ * none: the host takes readable regular files of this device alone, and says nothing of the rest.
+ * They are looked at again when they are uploaded; give back the unused with `releaseFile`.
+ */
+export async function resolvePastedPaths(entries: string[]): Promise<PastedReference[]> {
+  if (!isDesktop() || !hasFeature("filePaste")) return [];
+  const answer = ((await hostChannel.call("morph.file.paste", { entries }, { timeout: 0 })) ?? {}) as Record<string, unknown>;
+  if (answer.ok !== true || !Array.isArray(answer.files)) return [];
+  const bytes = (value: unknown) => (Array.isArray(value) ? value.map((byte) => Number(byte) & 0xff) : []);
+  return (answer.files as PastedReference[]).map((file) => ({ ...file, head: bytes(file.head), tail: bytes(file.tail) }));
 }
 
 const progressListeners = new Map<string, (loaded: number, total: number) => void>();

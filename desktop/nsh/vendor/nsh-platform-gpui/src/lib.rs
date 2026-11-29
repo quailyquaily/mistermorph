@@ -47,6 +47,7 @@ mod mount;
 mod native;
 mod navigation;
 mod paste_image;
+mod paste_paths;
 mod render;
 mod rt;
 mod scroll;
