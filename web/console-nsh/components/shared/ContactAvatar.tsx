@@ -122,7 +122,7 @@ export function ContactAvatar(props: ContactAvatarProps) {
 
   const initial = () => (
     <Text
-      class={`font-semibold leading-none text-avatar-foreground ${typeof props.size === "number" ? "" : props.size === "detail" ? "text-[22px]" : "text-[15px]"}`}
+      class={`font-semibold leading-none text-avatar-foreground ${typeof props.size === "number" ? "" : props.size === "detail" ? "text-(--text-22)" : "text-(--text-15)"}`}
       // A diameter of its own: the initial at the same share of it as the 64pt avatar's 22pt.
       style={typeof props.size === "number" ? { fontSize: Math.round(props.size * 0.34) } : undefined}
     >

@@ -5,7 +5,7 @@ import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, StatusMark, type StatusState } from "../ui";
 
-const TEXT_CLASS = "font-mono text-xs text-subtle";
+const TEXT_CLASS = "font-mono text-xs text-(--text-xs) text-subtle";
 
 export function ChatNoticeLine(props: {
   state: StatusState;
@@ -26,7 +26,7 @@ export function ChatNoticeLine(props: {
   );
   const detail = () => (
     <If when={props.detail}>
-      <Text class="font-mono text-xs text-muted-foreground">{props.detail}</Text>
+      <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{props.detail}</Text>
     </If>
   );
   return (

@@ -89,7 +89,7 @@ function SourceParticipants(props: { roster: SoloRoster }) {
         {(worker) => <WorkerAvatar avatarStyle={worker().avatarStyle} size={14} testID={`chat-solo-source-participant.${worker().kind}.${worker().avatarStyle}`} />}
       </Each>
       <If when={props.roster.more > 0}>
-        <Text class="text-xs text-muted-foreground" testID="chat-solo-source-participants-more">
+        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="chat-solo-source-participants-more">
           {t("chat_solo_participants_more", { count: props.roster.more })}
         </Text>
       </If>
@@ -125,7 +125,7 @@ export function ChatSoloSources(props: {
             else={
               <View class={CHIP} accessibilityLabel={soloSourceName(source())} testID={`chat-solo-source-${source().kind}`}>
                 <Icon name={ICON[source().kind]} size={12} color="muted-foreground" />
-                <Text class="min-w-0 shrink text-xs text-subtle line-clamp-1">{soloSourceText(source())}</Text>
+                <Text class="min-w-0 shrink text-xs text-(--text-xs) text-subtle line-clamp-1">{soloSourceText(source())}</Text>
               </View>
             }
           >
@@ -137,7 +137,7 @@ export function ChatSoloSources(props: {
               testID={`chat-solo-source-${source().kind}`}
             >
               <Icon name={ICON[source().kind]} size={12} color="muted-foreground" />
-              <Text class="min-w-0 shrink text-xs text-subtle line-clamp-1">{soloSourceText(source())}</Text>
+              <Text class="min-w-0 shrink text-xs text-(--text-xs) text-subtle line-clamp-1">{soloSourceText(source())}</Text>
               <If when={roster(source())}>{(found) => <SourceParticipants roster={found()} />}</If>
             </TipButton>
           </If>

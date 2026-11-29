@@ -507,7 +507,7 @@ export function TodoCalendar(props: TodoCalendarProps) {
         >
           <View class="mb-0.5 flex-row items-center gap-1.5">
             <View {...parts.probe(() => `number-${day().key}`)}>
-              <Text class={`font-mono text-xs leading-[16.2px] ${numberClass(day())}`}>{String(day().day)}</Text>
+              <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-16-2) ${numberClass(day())}`}>{String(day().day)}</Text>
             </View>
             {/* One line of marks, clipped rather than wrapped. */}
             <View
@@ -521,7 +521,7 @@ export function TodoCalendar(props: TodoCalendarProps) {
                   <View class="flex-row items-center gap-0.5" testID={`todo-calendar-mark-${mark().tone}`}>
                     <StatusMark state={mark().tone} size={5} corner={1.5} />
                     <If when={mark().count > 0}>
-                      <Text class="font-mono text-[10px] leading-[9px] text-muted-foreground">{String(mark().count)}</Text>
+                      <Text class="font-mono text-(--text-10) leading-(--leading-9) text-muted-foreground">{String(mark().count)}</Text>
                     </If>
                   </View>
                 )}
@@ -534,7 +534,7 @@ export function TodoCalendar(props: TodoCalendarProps) {
                 {(line) => (
                   <View class="flex-row items-center gap-1.5" style={{ paddingLeft: line().inset ? 10 : 0 }}>
                     <StatusMark state={tone(line().row)} size={6} corner={2} />
-                    <Text class={`min-w-0 flex-1 text-xs leading-[16px] ${lineClass(line().row)}`} style={{ numberOfLines: 1 }}>
+                    <Text class={`min-w-0 flex-1 text-xs text-(--text-xs) leading-(--leading-16) ${lineClass(line().row)}`} style={{ numberOfLines: 1 }}>
                       {rowTitle(line().row)}
                     </Text>
                   </View>
@@ -543,7 +543,7 @@ export function TodoCalendar(props: TodoCalendarProps) {
             </View>
           </If>
           <If when={cell().more > 0}>
-            <Text class="pl-3 font-mono text-[11px] leading-[15.4px] text-muted-foreground">{t("todo_calendar_more", { count: cell().more })}</Text>
+            <Text class="pl-3 font-mono text-(--text-11) leading-(--leading-15-4) text-muted-foreground">{t("todo_calendar_more", { count: cell().more })}</Text>
           </If>
         </BaseButton>
       </View>
@@ -563,7 +563,7 @@ export function TodoCalendar(props: TodoCalendarProps) {
           testID={`todo-calendar-day-${day().key}`}
           class={`h-[52px] items-center gap-[5px] rounded-b-lg pt-[7px] ${dayClass(day())}`}
         >
-          <Text class={`font-mono text-[13px] leading-[16px] ${numberClass(day())}`}>{String(day().day)}</Text>
+          <Text class={`font-mono text-(--text-13) leading-(--leading-16) ${numberClass(day())}`}>{String(day().day)}</Text>
           <View class="h-2 flex-row items-center gap-[3px]" accessibilityElementsHidden {...parts.probe(() => `marks-${day().key}`)}>
             <Each of={marks()}>
               {(mark) => (
@@ -612,12 +612,12 @@ export function TodoCalendar(props: TodoCalendarProps) {
         {/* A phone's head has room for the month or the page's name, not both beside the month's
             buttons and the views' tabs: the month is its title there (the navigation names the page). */}
         <If when={!props.mobile}>
-          <Text class="mr-3 text-xl font-normal leading-[24px] tracking-[-0.6px] text-foreground" role="header" style={{ numberOfLines: 1 }}>
+          <Text class="mr-3 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground" role="header" style={{ numberOfLines: 1 }}>
             {t("todo_title")}
           </Text>
         </If>
         <Text
-          class={`min-w-0 flex-1 text-xl font-normal leading-[24px] tracking-[-0.6px] ${props.mobile ? "text-foreground" : "text-muted-foreground"}`}
+          class={`min-w-0 flex-1 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] ${props.mobile ? "text-foreground" : "text-muted-foreground"}`}
           role={props.mobile ? "header" : undefined}
           style={{ numberOfLines: 1 }}
           testID="todo-calendar-month"
@@ -648,7 +648,7 @@ export function TodoCalendar(props: TodoCalendarProps) {
         </View>
         <If when={history.error()}>
           <View class="flex-row items-center gap-2 pb-1" style={{ paddingHorizontal: INSET }} testID="todo-calendar-error">
-            <Text class="min-w-0 flex-1 text-xs leading-[17.4px] text-danger">{t("todo_calendar_history_error", { error: history.error() })}</Text>
+            <Text class="min-w-0 flex-1 text-xs text-(--text-xs) leading-(--leading-17-4) text-danger">{t("todo_calendar_history_error", { error: history.error() })}</Text>
             <Button variant="plain" size="xs" label={t("todo_calendar_history_retry")} testID="todo-calendar-retry" onPress={history.reload} />
           </View>
         </If>
@@ -658,7 +658,7 @@ export function TodoCalendar(props: TodoCalendarProps) {
             {(label) => (
               <View class={`min-w-0 flex-1 ${props.mobile ? "items-center pb-1 pt-1.5" : "px-2 pb-1.5"}`}>
                 <Text
-                  class="font-mono text-[11px] font-medium uppercase leading-[15.4px] tracking-[1.32px] text-muted-foreground"
+                  class="font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[1.32px] text-muted-foreground"
                   style={{ numberOfLines: 1 }}
                 >
                   {label()}
@@ -701,8 +701,8 @@ export function TodoCalendar(props: TodoCalendarProps) {
                 class="absolute inset-0 items-center justify-center gap-[5px] bg-paper/70 p-6 backdrop-blur-[3px]"
                 style={{ pointerEvents: "none" }}
               >
-                <Text class="text-center text-base font-semibold text-foreground">{t("todo_calendar_empty")}</Text>
-                <Text class="text-center text-base text-muted-foreground">{t("todo_calendar_empty_hint")}</Text>
+                <Text class="text-center text-base text-(--text-base) font-semibold text-foreground">{t("todo_calendar_empty")}</Text>
+                <Text class="text-center text-base text-(--text-base) text-muted-foreground">{t("todo_calendar_empty_hint")}</Text>
               </View>
             </If>
           </View>

@@ -120,7 +120,7 @@ export function PersonaSection(props: { s: SettingsStore }) {
         </SettingField>
         <SettingField
           label={t("settings_persona_soul_title")}
-          right={<Text class="text-xs leading-[17.4px] text-muted-foreground">{s.personaEditorMeta()}</Text>}
+          right={<Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{s.personaEditorMeta()}</Text>}
         >
           <AppMarkdownEditor
             preview={false}

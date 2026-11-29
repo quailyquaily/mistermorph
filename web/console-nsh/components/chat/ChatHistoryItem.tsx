@@ -256,7 +256,7 @@ function WaitingForAnswer() {
   return (
     <View class="h-5 flex-row items-center gap-2" role="text" accessibilityLabel={t("chat_question_waiting")} testID="chat-waiting-answer">
       <StatusMark state="pending" size={7} />
-      <Text class="font-mono text-[11px] leading-4 uppercase tracking-[0.04em] text-muted-foreground">{t("chat_question_waiting")}</Text>
+      <Text class="font-mono text-(--text-11) leading-(--leading-16) uppercase tracking-[0.04em] text-muted-foreground">{t("chat_question_waiting")}</Text>
     </View>
   );
 }
@@ -562,13 +562,13 @@ export function ChatHistoryItem(props: {
         >
           <View class="flex-row items-center gap-2">
             <Icon name="PhShieldCheck" size={16} color={approvalPending() ? "warn-dark" : "muted-foreground"} />
-            <Text class="flex-1 text-sm font-medium text-foreground">{approvalHeading()}</Text>
+            <Text class="flex-1 text-sm text-(--text-sm) font-medium text-foreground">{approvalHeading()}</Text>
             <If when={approvalToolName()}>
-              <Text class="rounded-(--radius) bg-muted px-1.5 font-mono text-xs text-subtle">{approvalToolName()}</Text>
+              <Text class="rounded-(--radius) bg-muted px-1.5 font-mono text-xs text-(--text-xs) text-subtle">{approvalToolName()}</Text>
             </If>
           </View>
           <If when={approvalMessageVisible()}>
-            <Text class="text-sm text-subtle">{approvalMessage()}</Text>
+            <Text class="text-sm text-(--text-sm) text-subtle">{approvalMessage()}</Text>
           </If>
           <If when={skillInstall()}>
             {(preview) => <ChatSkillInstallPreview preview={preview()} foldKey={`${item()?.id}:skill`} folds={ctx.folds} />}
@@ -576,7 +576,7 @@ export function ChatHistoryItem(props: {
           <If when={approvalReasons().length && !skillInstall()}>
             <View class="gap-1">
               <Each of={approvalReasons()} key={(reason, index) => `${reason}:${index}`}>
-                {(reason) => <Text class="text-sm text-foreground">• {reason()}</Text>}
+                {(reason) => <Text class="text-sm text-(--text-sm) text-foreground">• {reason()}</Text>}
               </Each>
             </View>
           </If>
@@ -585,9 +585,9 @@ export function ChatHistoryItem(props: {
               <Each of={approvalParams()} key={(param) => param.name}>
                 {(param) => (
                   <View class={param().command || param().multiline ? "gap-1" : "flex-row gap-2"}>
-                    <Text class="font-mono text-xs text-muted-foreground">{param().name}</Text>
+                    <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{param().name}</Text>
                     <View selectable class={param().command || param().multiline ? `${CONTROL_CORNERS} bg-paper p-2` : "flex-1"}>
-                      <Text class="font-mono text-xs text-foreground">{param().value}</Text>
+                      <Text class="font-mono text-xs text-(--text-xs) text-foreground">{param().value}</Text>
                     </View>
                   </View>
                 )}
@@ -597,7 +597,7 @@ export function ChatHistoryItem(props: {
           <If when={item()?.approvalError}>
             <View role="alert" class="flex-row items-center gap-1.5">
               <Icon name="PhInfo" size={14} color="danger" />
-              <Text class="flex-1 text-xs text-danger">{String(item()?.approvalError ?? "")}</Text>
+              <Text class="flex-1 text-xs text-(--text-xs) text-danger">{String(item()?.approvalError ?? "")}</Text>
             </View>
           </If>
           <If when={approvalPending()}>
@@ -624,7 +624,7 @@ export function ChatHistoryItem(props: {
           {/* A message of files alone has no text block: no blank slab above them. */}
           <If when={textBlockVisible()}>
             <View selectable class={role() === "system" ? "" : "px-3.5 pb-[11px] pt-2.5"} testID="chat-message-text" {...parts.probe(() => "text")}>
-              <Text class="text-base leading-[28.5px] text-foreground">{String(item()?.text ?? "")}</Text>
+              <Text class="text-base text-(--text-base) leading-(--leading-28-5) text-foreground">{String(item()?.text ?? "")}</Text>
             </View>
           </If>
           <If when={userFiles().length}>
@@ -658,7 +658,7 @@ export function ChatHistoryItem(props: {
                   >
                     <Icon name={fileIcon(file().name)} size={13} color="muted-foreground" />
                     {/* The name with its extension says the type: no type label at the right. */}
-                    <Text class="min-w-0 flex-1 font-mono text-xs text-subtle line-clamp-1 group-hover/file:text-blue">{file().name}</Text>
+                    <Text class="min-w-0 flex-1 font-mono text-xs text-(--text-xs) text-subtle line-clamp-1 group-hover/file:text-blue">{file().name}</Text>
                   </TipButton>
                 )}
               </Each>
@@ -667,7 +667,7 @@ export function ChatHistoryItem(props: {
         </Bubble>
       </View>
       <If when={role() === "user" && item()?.reaction}>
-        <Text class="mr-2 text-base" accessibilityLabel="Agent reaction">
+        <Text class="mr-2 text-base text-(--text-base)" accessibilityLabel="Agent reaction">
           {String(item()?.reaction ?? "")}
         </Text>
       </If>

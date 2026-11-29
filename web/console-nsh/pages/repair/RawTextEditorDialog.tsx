@@ -45,7 +45,7 @@ export function RawTextEditorDialog(props: RawTextEditorDialogProps) {
     >
       <If when={props.path}>
         <View selectable>
-          <Text class="font-mono text-xs text-muted-foreground">{props.path}</Text>
+          <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{props.path}</Text>
         </View>
       </If>
       <If

@@ -211,7 +211,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       class={`flex-row items-center gap-1 ${TOOLBAR_CORNERS} px-2 py-1 hover:bg-hover selected:bg-selection`}
     >
       <Icon name={icon} size={13} color={mode() === id ? "foreground" : "muted-foreground"} />
-      <Text class={`text-xs ${mode() === id ? "font-medium text-foreground" : "text-subtle"}`}>{text}</Text>
+      <Text class={`text-xs text-(--text-xs) ${mode() === id ? "font-medium text-foreground" : "text-subtle"}`}>{text}</Text>
     </BaseButton>
   );
 
@@ -249,7 +249,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
               readonly={locked()}
               accessibilityLabel={label()}
               testID={props.testID ? `${props.testID}-source` : undefined}
-              class="min-h-0 flex-1 self-stretch px-4 py-3 text-sm leading-[21.7px] text-foreground placeholder:text-placeholder caret-blue selection:bg-blue/22"
+              class="min-h-0 flex-1 self-stretch px-4 py-3 text-sm text-(--text-sm) leading-(--leading-21-7) text-foreground placeholder:text-placeholder caret-blue selection:bg-blue/22"
               onFocus={() => {
                 focused.set(true);
                 for (const done of focusWaiters.slice()) done();
@@ -270,7 +270,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
               <View class="flex-1 overflow-hidden">
                 <If
                   when={String(props.value || "").trim()}
-                  else={<Text class="px-4 py-3 text-sm text-placeholder">{props.placeholder || ""}</Text>}
+                  else={<Text class="px-4 py-3 text-sm text-(--text-sm) text-placeholder">{props.placeholder || ""}</Text>}
                 >
                   <View class="flex-1 px-4 py-3">
                     <Markdown source={props.value || ""} />
@@ -329,7 +329,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         </If>
       </View>
       <If when={String(props.hint || "").trim()}>
-        <Text class="text-xs text-muted-foreground">{String(props.hint || "").trim()}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{String(props.hint || "").trim()}</Text>
       </If>
     </View>
   );
@@ -501,8 +501,8 @@ function PickerButton(props: {
       <Modal open={open()} onClose={() => open.set(false)} title={props.title} size="sm" testID={`${props.testID}-dialog`}>
         {props.header}
         <TextField value={filter()} onChange={(value) => filter.set(value)} placeholder={props.placeholder} leadingIcon="PhMagnifyingGlass" autoFocus />
-        <If when={!props.loading} else={<Text class="py-4 text-center text-sm text-muted-foreground">…</Text>}>
-          <If when={shown().length > 0} else={<Text class="py-4 text-center text-sm text-muted-foreground">{props.empty}</Text>}>
+        <If when={!props.loading} else={<Text class="py-4 text-center text-sm text-(--text-sm) text-muted-foreground">…</Text>}>
+          <If when={shown().length > 0} else={<Text class="py-4 text-center text-sm text-(--text-sm) text-muted-foreground">{props.empty}</Text>}>
             <View class="gap-0.5">
               <Each of={shown()} key={(item) => item.id}>
                 {(item) => (
@@ -516,11 +516,11 @@ function PickerButton(props: {
                   >
                     {props.avatar(item())}
                     <View class="flex-1 min-w-0">
-                      <Text class="text-sm text-foreground" style={{ numberOfLines: 1 }}>
+                      <Text class="text-sm text-(--text-sm) text-foreground" style={{ numberOfLines: 1 }}>
                         {item().title}
                       </Text>
                       <If when={item().subtitle}>
-                        <Text class="font-mono text-xs text-muted-foreground">{item().subtitle}</Text>
+                        <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{item().subtitle}</Text>
                       </If>
                     </View>
                   </BaseButton>
@@ -693,7 +693,7 @@ export function AppMarkdownEditor(props: AppMarkdownEditorProps) {
                         accessibilityLabel={tab().title}
                         class="-mb-px flex-1 items-center border-b-2 border-transparent py-2 hover:bg-hover selected:border-blue"
                       >
-                        <If when={CHANNEL_LOGOS[tab().id]} else={<Text class="text-xs text-subtle">{tab().title}</Text>}>
+                        <If when={CHANNEL_LOGOS[tab().id]} else={<Text class="text-xs text-(--text-xs) text-subtle">{tab().title}</Text>}>
                           <Image class="overflow-hidden" src={CHANNEL_LOGOS[tab().id]} style={{ width: 18, height: 18 }} />
                         </If>
                       </BaseButton>
@@ -706,7 +706,7 @@ export function AppMarkdownEditor(props: AppMarkdownEditorProps) {
               <View class="size-7 items-center justify-center overflow-hidden rounded-full bg-paper">
                 <If
                   when={item.channel && CHANNEL_LOGOS[item.channel]}
-                  else={<Text class="text-xs font-semibold text-blue">{Array.from(item.title)[0]?.toUpperCase() || "?"}</Text>}
+                  else={<Text class="text-xs text-(--text-xs) font-semibold text-blue">{Array.from(item.title)[0]?.toUpperCase() || "?"}</Text>}
                 >
                   <Image class="overflow-hidden" src={CHANNEL_LOGOS[item.channel || ""]} style={{ width: 18, height: 18 }} />
                 </If>

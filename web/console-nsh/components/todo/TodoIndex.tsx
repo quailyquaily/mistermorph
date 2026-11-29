@@ -128,11 +128,11 @@ function IndexItem(props: {
       </View>
       <View class="flex-1 gap-px border-b border-line-soft/60 pb-[11px] pt-2.5" {...props.titleProbe}>
         <Text
-          class={`text-base font-normal leading-[24px] tracking-[-0.2px] line-clamp-2 ${props.enabled ? "text-foreground" : "text-muted-foreground"}`}
+          class={`text-base text-(--text-base) font-normal leading-(--leading-24) tracking-[-0.2px] line-clamp-2 ${props.enabled ? "text-foreground" : "text-muted-foreground"}`}
         >
           {props.title}
         </Text>
-        <Text class="text-[13px] leading-[20px] text-muted-foreground line-clamp-2">
+        <Text class="text-(--text-13) leading-(--leading-20) text-muted-foreground line-clamp-2">
           {/* A waiting item says so (its orange mark alone is not a known sign); a running one has the ring. */}
           <If when={props.run && props.run.state !== TODO_RUN_RUNNING}>
             <Text class="text-subtle">{`${props.runLabel} · `}</Text>
@@ -148,7 +148,7 @@ function IndexItem(props: {
 function Divider(props: { label: string }) {
   return (
     <View class="pb-1.5 pt-6" style={{ paddingLeft: TODO_MARGIN }} role="header">
-      <Text class="font-mono text-[11px] font-medium uppercase leading-[15.4px] tracking-[1.32px] text-muted-foreground line-clamp-1">
+      <Text class="font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[1.32px] text-muted-foreground line-clamp-1">
         {props.label}
       </Text>
     </View>
@@ -208,7 +208,7 @@ export function TodoIndex(props: {
             one), so both keep their place whichever view shows. */}
         <View class="flex-1 flex-row items-center">
           <Text
-            class="flex-1 text-xl font-normal leading-[24px] tracking-[-0.6px] text-foreground line-clamp-1"
+            class="flex-1 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground line-clamp-1"
             role="header"
             {...parts.probe(() => "head-title")}
           >
@@ -275,9 +275,9 @@ export function TodoIndex(props: {
               />
               <If when={state.composeTopicID()}>
                 <View class="flex-row flex-wrap items-baseline gap-x-2 px-3" testID="todo-compose-note">
-                  <Text class="text-xs leading-[17.4px] text-muted-foreground">{t("todo_compose_sent")}</Text>
+                  <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{t("todo_compose_sent")}</Text>
                   <BaseButton onPress={state.openComposeTopic} accessibilityLabel={t("todo_action_open_topic")} testID="todo-compose-topic">
-                    <Text class="text-xs leading-[17.4px] text-blue">{t("todo_action_open_topic")}</Text>
+                    <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-blue">{t("todo_action_open_topic")}</Text>
                   </BaseButton>
                 </View>
               </If>
@@ -318,8 +318,8 @@ export function TodoIndex(props: {
                         hoverStyle={ROW_HOVER}
                       >
                         <View class="flex-1 gap-1" {...parts.probe(() => "empty-text")}>
-                          <Text class="text-sm leading-[15.1px] tracking-[-0.35px] text-subtle">{t("todo_empty_list")}</Text>
-                          <Text class="text-xs leading-[16.8px] text-muted-foreground">{t("todo_empty_list_hint")}</Text>
+                          <Text class="text-sm text-(--text-sm) leading-(--leading-15-1) tracking-[-0.35px] text-subtle">{t("todo_empty_list")}</Text>
+                          <Text class="text-xs text-(--text-xs) leading-(--leading-16-8) text-muted-foreground">{t("todo_empty_list_hint")}</Text>
                         </View>
                         <View class="items-center" style={{ width: TODO_MARKER_SLOT }} {...parts.probe(() => "empty-marker")}>
                           <Icon name="PhPlus" size={14} color="muted-foreground" />

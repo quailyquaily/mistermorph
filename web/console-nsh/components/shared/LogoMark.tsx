@@ -42,7 +42,7 @@ export function LogoMark(props: {
         else={
           <If when={props.fallbackText} else={<Icon name={props.fallbackIcon ?? "PhCpu"} size={mark()} color="logo-foreground" />}>
             {/* Three initials across a circle need the smaller size. */}
-            <Text class={`font-mono font-medium text-logo-foreground ${props.shape === "circle" ? "text-[10px]" : "text-xs"}`}>{props.fallbackText ?? ""}</Text>
+            <Text class={`font-mono font-medium text-logo-foreground ${props.shape === "circle" ? "text-(--text-10)" : "text-xs text-(--text-xs)"}`}>{props.fallbackText ?? ""}</Text>
           </If>
         }
       >

@@ -184,17 +184,17 @@ export function NetworkProxySetting() {
         status={
           <>
             <If when={state()}>
-              <Text class="text-xs leading-[20.3px] text-muted-foreground" testID="network-proxy-running">
+              <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground" testID="network-proxy-running">
                 {t("network_proxy_running", { proxy: runningProxyLabel(state()?.running) })}
               </Text>
             </If>
             <If when={state()?.pending}>
-              <Text class="text-xs font-medium leading-[20.3px] text-warn-dark" testID="network-proxy-pending">
+              <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-20-3) text-warn-dark" testID="network-proxy-pending">
                 {t("network_proxy_pending")}
               </Text>
             </If>
             <If when={loadError()}>
-              <Text class="text-xs leading-[20.3px] text-danger" role="alert" testID="network-proxy-load-error">
+              <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-danger" role="alert" testID="network-proxy-load-error">
                 {loadError()}
               </Text>
             </If>
@@ -271,7 +271,7 @@ function NetworkProxyEntryButton(props: { class?: string }) {
         testID="network-proxy-entry"
       >
         <Icon name="PhNetwork" size={14} color="muted-foreground" />
-        <Text class="text-xs text-subtle">{t("network_proxy_title")}</Text>
+        <Text class="text-xs text-(--text-xs) text-subtle">{t("network_proxy_title")}</Text>
         <If when={pending()}>
           <View class="size-1.5 rounded-full bg-warn" testID="network-proxy-entry-pending" />
         </If>
@@ -362,14 +362,14 @@ function NetworkProxyDialogs(props: { model: NetworkProxyModel; hostOnly?: boole
                 testID="network-proxy-password"
               />
               <If when={field("password")}>
-                <Text class="text-xs text-danger" role="alert" testID="network-proxy-password-error">
+                <Text class="text-xs text-(--text-xs) text-danger" role="alert" testID="network-proxy-password-error">
                   {field("password")}
                 </Text>
               </If>
               <If when={state()?.saved.hasPassword && !password()}>
                 <View class="flex-row flex-wrap items-center gap-2">
                   <If when={clearPassword()}>
-                    <Text class="min-w-0 shrink text-xs text-muted-foreground" testID="network-proxy-password-cleared">
+                    <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground" testID="network-proxy-password-cleared">
                       {t("network_proxy_password_cleared")}
                     </Text>
                   </If>
@@ -390,11 +390,11 @@ function NetworkProxyDialogs(props: { model: NetworkProxyModel; hostOnly?: boole
           </If>
           {/* What goes through the proxy, what does not, and what is blocked: not "all traffic". */}
           <View class="gap-1.5" testID="network-proxy-note">
-            <Text class="text-xs leading-normal text-muted-foreground">{t("network_proxy_note_apply")}</Text>
-            <Text class="text-xs leading-normal text-muted-foreground">{t("network_proxy_note_through")}</Text>
-            <Text class="text-xs leading-normal text-muted-foreground">{t("network_proxy_note_blocked")}</Text>
-            <Text class="text-xs leading-normal text-muted-foreground">{t("network_proxy_note_not")}</Text>
-            <Text class="text-xs leading-normal text-muted-foreground">{t("network_proxy_note_secret")}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("network_proxy_note_apply")}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("network_proxy_note_through")}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("network_proxy_note_blocked")}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("network_proxy_note_not")}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("network_proxy_note_secret")}</Text>
           </View>
         </View>
       </SettingDialog>

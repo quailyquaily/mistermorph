@@ -112,7 +112,7 @@ export function StatsPage() {
                         <If when={item().icon}>
                           <Icon name={item().icon!} size={14} color="subtle" />
                         </If>
-                        <Text class="font-mono text-xs leading-normal text-subtle tabular-nums">{item().text}</Text>
+                        <Text class="font-mono text-xs text-(--text-xs) leading-normal text-subtle tabular-nums">{item().text}</Text>
                       </View>
                     )}
                   </Each>
@@ -135,7 +135,7 @@ export function StatsPage() {
                       <View class="flex-1 gap-1" tooltip={hint(item().title)}>
                         <Text class={LABEL}>{item().label}</Text>
                         <Text
-                          class={`text-base leading-[17.3px] tabular-nums ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
+                          class={`text-base text-(--text-base) leading-(--leading-17-3) tabular-nums ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
                         >
                           {item().value}
                         </Text>
@@ -203,7 +203,7 @@ export function StatsPage() {
 }
 
 // Vue's .stats-*-label: mono meta caps, tracked.
-const LABEL = "font-mono text-xs font-medium uppercase leading-normal tracking-[0.12em] text-subtle";
+const LABEL = "font-mono text-xs text-(--text-xs) font-medium uppercase leading-normal tracking-[0.12em] text-subtle";
 
 function EmptyUsage() {
   return <Text class={`pt-1.5 ${LABEL}`}>{t("stats_no_data")}</Text>;
@@ -220,7 +220,7 @@ function BandHead(props: { icon: IconName; title: string }) {
   return (
     <View class="flex-row items-center gap-2">
       <Icon name={props.icon} size={15} color="ink" />
-      <Text class="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-foreground">{props.title}</Text>
+      <Text class="font-mono text-xs text-(--text-xs) font-semibold uppercase tracking-[0.14em] text-foreground">{props.title}</Text>
     </View>
   );
 }
@@ -242,7 +242,7 @@ function SummaryGroup(props: { icon: IconName; title: string; items: Metric[]; c
                         <>
                           <Text class={LABEL}>{metric().label}</Text>
                           <View class="self-start" tooltip={hint(metric().title)}>
-                            <RollingNumber value={metric().value} class="text-xs leading-[17.4px] text-subtle" />
+                            <RollingNumber value={metric().value} class="text-xs text-(--text-xs) leading-(--leading-17-4) text-subtle" />
                           </View>
                         </>
                       )}
@@ -277,7 +277,7 @@ function MetricBand(props: { icon: IconName; title: string; items: Metric[]; nar
                     <View class="self-start" tooltip={hint(item().title)}>
                       <RollingNumber
                         value={item().value}
-                        class={`text-base leading-[17.3px] ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
+                        class={`text-base text-(--text-base) leading-(--leading-17-3) ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
                       />
                     </View>
                   </View>
@@ -299,10 +299,10 @@ function HostBlock(props: { host: Totals; narrow: boolean }) {
       testID={`stats-host-${props.host.api_host}`}
       meta={
         <View class="flex-1 flex-row items-baseline">
-          <Text class="shrink font-mono text-sm font-semibold text-foreground line-clamp-1">{String(props.host.api_host ?? "")}</Text>
+          <Text class="shrink font-mono text-sm text-(--text-sm) font-semibold text-foreground line-clamp-1">{String(props.host.api_host ?? "")}</Text>
           <View class="ml-4 flex-row items-baseline gap-2">
             <Text class={LABEL}>{t("stats_requests")}</Text>
-            <Text class="text-base font-semibold leading-none text-foreground tabular-nums">{wholeNumber(props.host.requests)}</Text>
+            <Text class="text-base text-(--text-base) font-semibold leading-none text-foreground tabular-nums">{wholeNumber(props.host.requests)}</Text>
           </View>
         </View>
       }

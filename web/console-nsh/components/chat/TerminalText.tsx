@@ -182,7 +182,7 @@ export function statusTag(status: string): { label: string; color: string } {
 export function StatusTag(props: { status: string; testID?: string }) {
   const tag = () => statusTag(props.status);
   return (
-    <Text class="font-mono text-[11px] leading-[18px]" accessibilityLabel={tag().label.trim()} testID={props.testID}>
+    <Text class="font-mono text-(--text-11) leading-(--leading-18)" accessibilityLabel={tag().label.trim()} testID={props.testID}>
       <Text style={{ color: NEON.idle }}>[</Text>
       <Text style={{ color: tag().color }}>{tag().label}</Text>
       <Text style={{ color: NEON.idle }}>]</Text>
@@ -199,7 +199,7 @@ export function KindChip(props: { label: string; tone?: "cyan" | "violet" | "idl
   // written. The chip keeps its width in its row (shrink-0).
   return (
     <View class="shrink-0 self-center rounded-[2px] border px-1" style={{ borderColor: `${color()}66` }}>
-      <Text class="font-mono text-[10px] leading-[14px]" style={{ color: color() }}>
+      <Text class="font-mono text-(--text-10) leading-(--leading-14)" style={{ color: color() }}>
         {props.label.toLocaleUpperCase()}
       </Text>
     </View>

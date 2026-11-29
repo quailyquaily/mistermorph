@@ -32,7 +32,7 @@ const EMPTY: QuestionState = { draft: "", busy: false, error: "" };
 function Key(props: { label: string; reply?: boolean }) {
   return (
     <View class={`w-16 ${props.reply ? "pt-1.5" : ""}`}>
-      <Text class="font-mono text-xs uppercase text-muted-foreground">{props.label}</Text>
+      <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{props.label}</Text>
     </View>
   );
 }
@@ -108,12 +108,12 @@ export function ChatQuestionCard(props: {
           <View class="gap-1.5">
             <View class="flex-row gap-2">
               <Key label={t("chat_question_asked")} />
-              <Text class="flex-1 text-sm text-foreground">{String(props.question?.text ?? "")}</Text>
+              <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{String(props.question?.text ?? "")}</Text>
             </View>
             <View class="flex-row gap-2">
               <Key label={t("chat_question_you")} />
-              <If when={status() === "answered"} else={<Text class="font-mono text-xs uppercase text-muted-foreground">{t("chat_question_no_answer_tag")}</Text>}>
-                <Text class="flex-1 text-sm text-foreground">{answerText()}</Text>
+              <If when={status() === "answered"} else={<Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{t("chat_question_no_answer_tag")}</Text>}>
+                <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{answerText()}</Text>
               </If>
             </View>
           </View>
@@ -137,9 +137,9 @@ export function ChatQuestionCard(props: {
               >
                 <Key label={`[${index() + 1}]`} />
                 <View class="flex-1 gap-0.5">
-                  <Text class="text-sm font-medium text-foreground">{String(option()?.label ?? "")}</Text>
+                  <Text class="text-sm text-(--text-sm) font-medium text-foreground">{String(option()?.label ?? "")}</Text>
                   <If when={option()?.description}>
-                    <Text class="text-xs text-muted-foreground">{String(option()?.description ?? "")}</Text>
+                    <Text class="text-xs text-(--text-xs) text-muted-foreground">{String(option()?.description ?? "")}</Text>
                   </If>
                 </View>
               </View>
@@ -159,7 +159,7 @@ export function ChatQuestionCard(props: {
                   accessibilityLabel={placeholder()}
                   readonly={state().busy}
                   testID="chat-question-input"
-                  class={`flex-1 ${CONTROL_CORNERS} border border-input bg-field px-2.5 py-1.5 text-sm text-foreground placeholder:text-placeholder`}
+                  class={`flex-1 ${CONTROL_CORNERS} border border-input bg-field px-2.5 py-1.5 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder`}
                 />
                 <Button
                   variant="primary"
@@ -172,7 +172,7 @@ export function ChatQuestionCard(props: {
             </View>
           </If>
           <If when={state().error}>
-            <Text role="alert" class="text-xs text-danger">
+            <Text role="alert" class="text-xs text-(--text-xs) text-danger">
               {state().error}
             </Text>
           </If>

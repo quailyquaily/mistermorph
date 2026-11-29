@@ -96,7 +96,7 @@ export function Segmented<V extends string | number>(props: {
             testID={props.testID ? `${props.testID}-${item().id}` : undefined}
             class="-mb-px border-b-2 border-transparent px-2 py-1 hover:bg-hover selected:border-blue"
           >
-            <Text class={`text-sm ${props.value === item().id ? "font-medium text-foreground" : "text-subtle"}`}>{item().label}</Text>
+            <Text class={`text-sm text-(--text-sm) ${props.value === item().id ? "font-medium text-foreground" : "text-subtle"}`}>{item().label}</Text>
           </BaseButton>
         )}
       </Each>
@@ -149,7 +149,7 @@ export function ObserveSection(props: {
             <View class="-ml-2 -mr-1 flex-row items-center">{props.lead}</View>
           </If>
           <If when={props.title}>
-            <Text role="header" class="shrink-0 font-mono text-[11px] font-semibold uppercase leading-[15.4px] tracking-[0.1em] text-subtle line-clamp-1">
+            <Text role="header" class="shrink-0 font-mono text-(--text-11) font-semibold uppercase leading-(--leading-15-4) tracking-[0.1em] text-subtle line-clamp-1">
               {props.title}
             </Text>
           </If>
@@ -197,9 +197,9 @@ export function AuditBadge(props: { badge: AuditBadgeSpec; label: string; testID
   const filled = () => props.badge.variant === "filled";
   return (
     <View class={`flex-row items-baseline self-center py-px ${filled() ? `rounded-(--radius) px-1.5 ${tone().fill}` : ""}`} testID={props.testID}>
-      <Text class={`font-mono text-[11px] leading-[14.3px] ${tone().frame}`}>[</Text>
-      <Text class={`mx-3 font-mono text-[11px] font-semibold leading-[14.3px] tracking-[0.04em] ${tone().text}`}>{props.label}</Text>
-      <Text class={`font-mono text-[11px] leading-[14.3px] ${tone().frame}`}>]</Text>
+      <Text class={`font-mono text-(--text-11) leading-(--leading-14-3) ${tone().frame}`}>[</Text>
+      <Text class={`mx-3 font-mono text-(--text-11) font-semibold leading-(--leading-14-3) tracking-[0.04em] ${tone().text}`}>{props.label}</Text>
+      <Text class={`font-mono text-(--text-11) leading-(--leading-14-3) ${tone().frame}`}>]</Text>
     </View>
   );
 }

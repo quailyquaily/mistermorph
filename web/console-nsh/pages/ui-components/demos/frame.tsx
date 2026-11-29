@@ -37,7 +37,7 @@ function SwitcherDemo() {
         <View class="relative rounded-(--radius) border border-line-faint bg-nav">
           <AgentSwitcher items={AGENTS} selectedItem={current()} selectedName={current()?.title} onChange={(item) => choose(item.value)} onOverview={() => act("AgentSwitcher", "overview")} />
         </View>
-        <Text class="text-xs text-muted-foreground" testID="uig-agent-echo">{t("uig_fixture_echo", { value: selected() })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-agent-echo">{t("uig_fixture_echo", { value: selected() })}</Text>
       </V>
       <V l="compact" class="w-16">
         <View class="relative rounded-(--radius) border border-line-faint bg-nav">
@@ -166,7 +166,7 @@ export const FRAME_DEMOS: DemoMap = {
         <Row>
           <V s="default"><Head mobile={false} /></V>
           <V l="mobile"><Head mobile /></V>
-          <Text class="self-center text-xs text-muted-foreground" testID="uig-headtabs-echo">{t("uig_fixture_echo", { value: view() })}</Text>
+          <Text class="self-center text-xs text-(--text-xs) text-muted-foreground" testID="uig-headtabs-echo">{t("uig_fixture_echo", { value: view() })}</Text>
         </Row>
       );
     },

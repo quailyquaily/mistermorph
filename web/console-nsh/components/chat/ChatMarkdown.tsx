@@ -73,7 +73,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; copyLabel: string; selecta
         </View>
       </Scroll>
       <If when={language()}>
-        <Text class="absolute left-3.5 top-3 font-mono text-xs" style={{ color: CODE_PANEL.muted }} accessibilityElementsHidden>
+        <Text class="absolute left-3.5 top-3 font-mono text-xs text-(--text-xs)" style={{ color: CODE_PANEL.muted }} accessibilityElementsHidden>
           {language()}
         </Text>
       </If>
@@ -95,15 +95,15 @@ function CodeBlock(props: { block: TextViewCodeBlock; copyLabel: string; selecta
 
 /** The reply's look, by TextView part. */
 export const CHAT_MARKDOWN_CLASSES = {
-  root: "gap-2.5 leading-[27.2px]",
-  paragraph: "text-base leading-[27.2px]",
-  heading1: "text-xl font-semibold",
-  heading2: "text-lg font-semibold tracking-[-0.02em]",
-  heading3: "text-base font-semibold",
-  heading4: "text-base font-semibold",
+  root: "gap-2.5 leading-(--leading-27-2)",
+  paragraph: "text-base text-(--text-base) leading-(--leading-27-2)",
+  heading1: "text-xl text-(--text-xl) font-semibold",
+  heading2: "text-lg text-(--text-lg) font-semibold tracking-[-0.02em]",
+  heading3: "text-base text-(--text-base) font-semibold",
+  heading4: "text-base text-(--text-base) font-semibold",
   // Its own ink and no underline, so inline code pressed to copy (a link around it) does not
   // read as a link.
-  code: "font-mono text-[14px] text-foreground no-underline bg-selection",
+  code: "font-mono text-(--text-14) text-foreground no-underline bg-selection",
   strong: "font-semibold",
   blockquote: "border-l-[3px] border-blue/45 bg-hover-soft py-[12.8px] pl-4 pr-4 text-foreground",
   list: "gap-[3.5px]",
@@ -112,7 +112,7 @@ export const CHAT_MARKDOWN_CLASSES = {
   // Each row spans the cells: its right line is the frame's, at the cells' end.
   tableRow: "border-r border-line-soft",
   tableHead: "bg-line/12",
-  tableCell: "border-r-0 border-b-line/31 px-[11.5px] py-[9.3px] text-base leading-[27.2px] text-foreground",
+  tableCell: "border-r-0 border-b-line/31 px-[11.5px] py-[9.3px] text-base text-(--text-base) leading-(--leading-27-2) text-foreground",
   tableHeaderCell: "border-b-line-soft font-semibold",
   link: "text-blue",
 } satisfies TextViewClasses;
@@ -134,7 +134,7 @@ export function ChatMarkdown(props: {
       selectable={props.selectable !== false}
       renderCodeBlock={(block) => <CodeBlock block={block} copyLabel={props.copyLabel ?? "Copy"} selectable={props.selectable !== false} />}
       onLinkPress={(event) => openChatLink(event.url)}
-      class={`text-base text-foreground ${props.class ?? ""}`}
+      class={`text-base text-(--text-base) text-foreground ${props.class ?? ""}`}
       classes={CHAT_MARKDOWN_CLASSES}
     />
   );

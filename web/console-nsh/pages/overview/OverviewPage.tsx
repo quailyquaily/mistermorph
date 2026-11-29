@@ -623,10 +623,10 @@ export function OverviewPage() {
         <Private
           masked={titleMasked()}
           text={props.row.title}
-          class={`text-center text-base font-semibold ${props.row.connected || props.row.pending ? "text-foreground" : "text-subtle"}`}
+          class={`text-center text-base text-(--text-base) font-semibold ${props.row.connected || props.row.pending ? "text-foreground" : "text-subtle"}`}
         />
         <If when={props.row.detail}>
-          <Private masked={detailMasked()} text={props.row.detail} class={`text-center text-xs ${props.row.local ? "text-primary" : "text-subtle"}`} />
+          <Private masked={detailMasked()} text={props.row.detail} class={`text-center text-xs text-(--text-xs) ${props.row.local ? "text-primary" : "text-subtle"}`} />
         </If>
       </View>
     );
@@ -671,10 +671,10 @@ export function OverviewPage() {
           ) : undefined
         }
       >
-        <Text class="pr-1.25 font-mono text-[11px] uppercase leading-[15.4px] tracking-[0.12em] text-muted-foreground">{props.label}</Text>
+        <Text class="pr-1.25 font-mono text-(--text-11) uppercase leading-(--leading-15-4) tracking-[0.12em] text-muted-foreground">{props.label}</Text>
         <View class="mb-1 flex-1 border-b border-dotted border-muted-foreground/55" style={{ minWidth: 8 }} />
         <View class="pl-1.25">
-          <RollingNumber value={props.value} class="font-mono text-[11px] leading-[15.4px] text-foreground" />
+          <RollingNumber value={props.value} class="font-mono text-(--text-11) leading-(--leading-15-4) text-foreground" />
         </View>
       </View>
     );
@@ -702,9 +702,9 @@ export function OverviewPage() {
                 <Tip text={props.readout.model} />
               }
             >
-              <Text class="font-mono text-[11px] leading-[14.3px] text-ink opacity-55">[</Text>
-              <Text class="shrink font-mono text-[11px] leading-[14.3px] text-foreground line-clamp-1">{props.readout.model}</Text>
-              <Text class="font-mono text-[11px] leading-[14.3px] text-ink opacity-55">]</Text>
+              <Text class="font-mono text-(--text-11) leading-(--leading-14-3) text-ink opacity-55">[</Text>
+              <Text class="shrink font-mono text-(--text-11) leading-(--leading-14-3) text-foreground line-clamp-1">{props.readout.model}</Text>
+              <Text class="font-mono text-(--text-11) leading-(--leading-14-3) text-ink opacity-55">]</Text>
             </View>
           </If>
           <View class="ml-auto flex-row gap-1">
@@ -741,13 +741,13 @@ export function OverviewPage() {
               }
               class="flex-row items-center gap-1.5 border-t border-line-soft px-2 pb-2 pt-1.75"
             >
-              <Text class="font-mono text-[11px] uppercase leading-[15.4px] tracking-[0.12em] text-muted-foreground">{t("overview_readout_cache")}</Text>
+              <Text class="font-mono text-(--text-11) uppercase leading-(--leading-15-4) tracking-[0.12em] text-muted-foreground">{t("overview_readout_cache")}</Text>
               <View class="flex-1 flex-row gap-0.5" style={{ height: 7 }} accessibilityElementsHidden>
                 <Each of={Array.from({ length: METER_SEGMENTS }, (_, i) => i + 1)}>
                   {(segment) => <View class={`flex-1 ${segment() <= cache().lit ? "bg-primary" : "bg-line-soft"}`} />}
                 </Each>
               </View>
-              <RollingNumber value={cache().percent} class="font-mono text-[11px] leading-[15.4px] text-foreground" />
+              <RollingNumber value={cache().percent} class="font-mono text-(--text-11) leading-(--leading-15-4) text-foreground" />
             </View>
           )}
         </If>
@@ -895,10 +895,10 @@ export function OverviewPage() {
             </View>
           </View>
           <View class="w-full items-center gap-1.5">
-            <Text class="text-center text-base font-semibold text-foreground group-hover:text-primary">
+            <Text class="text-center text-base text-(--text-base) font-semibold text-foreground group-hover:text-primary">
               {t("overview_add_console")}
             </Text>
-            <Text class="text-center text-xs text-subtle">{t("overview_add_console_hint")}</Text>
+            <Text class="text-center text-xs text-(--text-xs) text-subtle">{t("overview_add_console_hint")}</Text>
           </View>
         </View>
       </View>
@@ -918,7 +918,7 @@ export function OverviewPage() {
           when={endpointRows().length > 0}
           else={
             <If when={!loading() && !err()}>
-              <Text class="text-center text-base text-subtle" testID="overview-empty">
+              <Text class="text-center text-base text-(--text-base) text-subtle" testID="overview-empty">
                 {t("no_endpoints")}
               </Text>
             </If>

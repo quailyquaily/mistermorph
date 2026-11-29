@@ -29,7 +29,7 @@ const STATUSES = ["open", "allowed", "declined", "expired", "rejected"];
 function Key(props: { label: string }) {
   return (
     <View class="w-20">
-      <Text class="font-mono text-xs uppercase text-muted-foreground">{props.label}</Text>
+      <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{props.label}</Text>
     </View>
   );
 }
@@ -114,11 +114,11 @@ export function ChatElevationCard(props: {
           <View class="gap-1.5">
             <View class="flex-row gap-2">
               <Key label={t("chat_elevation_command")} />
-              <Text class="flex-1 font-mono text-xs text-foreground">{String(props.elevation?.command ?? "")}</Text>
+              <Text class="flex-1 font-mono text-xs text-(--text-xs) text-foreground">{String(props.elevation?.command ?? "")}</Text>
             </View>
             <View class="flex-row gap-2">
               <Key label={t("chat_elevation_outcome")} />
-              <Text class="flex-1 text-sm text-foreground">{t(`chat_elevation_${status()}`)}</Text>
+              <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{t(`chat_elevation_${status()}`)}</Text>
             </View>
           </View>
         }
@@ -126,31 +126,31 @@ export function ChatElevationCard(props: {
         <View class="gap-2">
           <View class="flex-row items-center gap-2">
             <Key label={t("chat_elevation_label")} />
-            <Text class="flex-1 text-sm font-medium text-foreground">{t("chat_elevation_title")}</Text>
-            <Text role="timer" class="font-mono text-xs text-warn-dark">
+            <Text class="flex-1 text-sm text-(--text-sm) font-medium text-foreground">{t("chat_elevation_title")}</Text>
+            <Text role="timer" class="font-mono text-xs text-(--text-xs) text-warn-dark">
               {t("chat_elevation_time_left", { time: remainingText() })}
             </Text>
           </View>
           <View class="flex-row gap-2">
             <Key label={t("chat_elevation_command")} />
             <View selectable class="flex-1">
-              <Text class="font-mono text-xs text-foreground">{String(props.elevation?.command ?? "")}</Text>
+              <Text class="font-mono text-xs text-(--text-xs) text-foreground">{String(props.elevation?.command ?? "")}</Text>
             </View>
           </View>
           <If when={props.elevation?.cwd}>
             <View class="flex-row gap-2">
               <Key label={t("chat_elevation_cwd")} />
-              <Text class="flex-1 font-mono text-xs text-subtle">{String(props.elevation?.cwd ?? "")}</Text>
+              <Text class="flex-1 font-mono text-xs text-(--text-xs) text-subtle">{String(props.elevation?.cwd ?? "")}</Text>
             </View>
           </If>
           <If when={props.elevation?.host}>
             <View class="flex-row gap-2">
               <Key label={t("chat_elevation_host")} />
-              <Text class="flex-1 font-mono text-xs text-subtle">{String(props.elevation?.host ?? "")}</Text>
+              <Text class="flex-1 font-mono text-xs text-(--text-xs) text-subtle">{String(props.elevation?.host ?? "")}</Text>
             </View>
           </If>
           <If when={retry()}>
-            <Text role="alert" class="text-xs text-danger">
+            <Text role="alert" class="text-xs text-(--text-xs) text-danger">
               {t("chat_elevation_retry")}
             </Text>
           </If>
@@ -171,13 +171,13 @@ export function ChatElevationCard(props: {
               accessibilityLabel={t("chat_elevation_password_placeholder")}
               readonly={state().busy || remaining() <= 0}
               testID="chat-elevation-password"
-              class={`flex-1 ${CONTROL_CORNERS} border border-input bg-field px-2.5 py-1.5 text-sm text-foreground placeholder:text-placeholder`}
+              class={`flex-1 ${CONTROL_CORNERS} border border-input bg-field px-2.5 py-1.5 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder`}
             />
             <Button variant="primary" size="xs" label={t("chat_elevation_allow")} disabled={state().busy || remaining() <= 0} onPress={allow} />
             <Button variant="plain" size="xs" label={t("chat_elevation_decline")} disabled={state().busy} onPress={decline} />
           </View>
           <If when={state().error}>
-            <Text role="alert" class="text-xs text-danger">
+            <Text role="alert" class="text-xs text-(--text-xs) text-danger">
               {state().error}
             </Text>
           </If>

@@ -140,7 +140,7 @@ export function SkillFileTree(props: SkillFileTreeProps) {
                       >
                         <TurnCaret open={Boolean(row().open)} turn={90} icon="PhCaretRight" />
                         <Icon name={row().open ? "PhFolderOpen" : "PhFolder"} size={14} color="muted-foreground" />
-                        <Text class="flex-1 font-mono text-xs leading-normal text-subtle" style={{ numberOfLines: 1 }}>
+                        <Text class="flex-1 font-mono text-xs text-(--text-xs) leading-normal text-subtle" style={{ numberOfLines: 1 }}>
                           {row().entry?.name}
                         </Text>
                       </BaseButton>
@@ -161,46 +161,46 @@ export function SkillFileTree(props: SkillFileTreeProps) {
                         <View class="w-3" />
                         <Icon name="PhFileText" size={14} color="muted-foreground" />
                         <Text
-                          class={`flex-1 font-mono text-xs leading-normal ${row().path === props.selectedPath ? "text-foreground" : "text-subtle"}`}
+                          class={`flex-1 font-mono text-xs text-(--text-xs) leading-normal ${row().path === props.selectedPath ? "text-foreground" : "text-subtle"}`}
                           style={{ numberOfLines: 1 }}
                         >
                           {row().entry?.name}
                         </Text>
-                        <Text class="text-xs text-muted-foreground">{formatBytes(row().entry?.size ?? 0)}</Text>
+                        <Text class="text-xs text-(--text-xs) text-muted-foreground">{formatBytes(row().entry?.size ?? 0)}</Text>
                       </BaseButton>
                     </If>
                     <If when={row().type === "entry" && row().entry?.kind !== "dir" && row().entry?.kind !== "file"}>
                       <View class={ITEM}>
                         <View class="w-3" />
                         <Icon name={row().entry?.kind === "symlink" ? "PhLink" : "PhFile"} size={14} color="muted-foreground" />
-                        <Text class="flex-1 font-mono text-xs leading-normal text-muted-foreground" style={{ numberOfLines: 1 }}>
+                        <Text class="flex-1 font-mono text-xs text-(--text-xs) leading-normal text-muted-foreground" style={{ numberOfLines: 1 }}>
                           {row().entry?.name}
                         </Text>
-                        <Text class="text-xs text-muted-foreground">
+                        <Text class="text-xs text-(--text-xs) text-muted-foreground">
                           {row().entry?.kind === "symlink" ? t("skills_files_link") : t("skills_files_special")}
                         </Text>
                       </View>
                     </If>
                     <If when={row().type === "loading"}>
                       <View class={STATUS}>
-                        <Text class="text-xs text-muted-foreground">{t("skills_files_loading")}</Text>
+                        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("skills_files_loading")}</Text>
                       </View>
                     </If>
                     <If when={row().type === "empty"}>
                       <View class={STATUS}>
-                        <Text class="text-xs text-muted-foreground">{t("skills_files_empty_dir")}</Text>
+                        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("skills_files_empty_dir")}</Text>
                       </View>
                     </If>
                     <If when={row().type === "capped"}>
                       <View class={STATUS}>
-                        <Text class="text-xs text-muted-foreground">{t("skills_files_capped", { count: row().count })}</Text>
+                        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("skills_files_capped", { count: row().count })}</Text>
                       </View>
                     </If>
                     <If when={row().type === "error"}>
                       <View role="alert" class={STATUS}>
-                        <Text class="text-xs text-danger">{dirErrorText(row())}</Text>
+                        <Text class="text-xs text-(--text-xs) text-danger">{dirErrorText(row())}</Text>
                         <If when={row().error === "failed"}>
-                          <Text role="button" onPress={() => void loadDir(row().path)} class="text-xs text-blue hover:underline">
+                          <Text role="button" onPress={() => void loadDir(row().path)} class="text-xs text-(--text-xs) text-blue hover:underline">
                             {t("skills_files_retry")}
                           </Text>
                         </If>
@@ -214,14 +214,14 @@ export function SkillFileTree(props: SkillFileTreeProps) {
         }
       >
         <View class="gap-0.5">
-          <Text class="text-xs text-muted-foreground">{t("skills_files_unsupported")}</Text>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("skills_files_unsupported")}</Text>
           <Each of={props.fallbackFiles} key={(file) => file.path}>
             {(file) => (
               <View class="flex-row items-center justify-between gap-3">
-                <Text class="flex-1 font-mono text-xs text-foreground" style={{ numberOfLines: 1 }}>
+                <Text class="flex-1 font-mono text-xs text-(--text-xs) text-foreground" style={{ numberOfLines: 1 }}>
                   {file().path}
                 </Text>
-                <Text class="text-xs text-muted-foreground">{formatBytes(file().size ?? 0)}</Text>
+                <Text class="text-xs text-(--text-xs) text-muted-foreground">{formatBytes(file().size ?? 0)}</Text>
               </View>
             )}
           </Each>

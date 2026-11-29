@@ -23,8 +23,8 @@ function SubHeading(props: { title: string; note: string }) {
   return (
     <View ref={reveal.ref}
       style={reveal.style()} class={`gap-1 rounded-(--radius) ${reveal.ringed() ? "ring-2 ring-blue" : ""}`}>
-      <Text class="text-sm font-medium leading-[18.9px] text-foreground">{props.title}</Text>
-      <Text class="text-xs leading-[20.3px] text-muted-foreground">{props.note}</Text>
+      <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{props.title}</Text>
+      <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground">{props.note}</Text>
     </View>
   );
 }
@@ -52,8 +52,8 @@ function ProfileRow(props: { s: SettingsStore; profile: LLMProfile }) {
         </If>
       </View>
       <View class="flex-1 gap-0.5">
-        <Text class="text-sm font-medium text-foreground line-clamp-1">{props.profile.name || t("settings_agent_profile_placeholder")}</Text>
-        <Text class="text-xs text-muted-foreground line-clamp-1">{s.profileSummary(props.profile) || t("settings_agent_profile_not_set")}</Text>
+        <Text class="text-sm text-(--text-sm) font-medium text-foreground line-clamp-1">{props.profile.name || t("settings_agent_profile_placeholder")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{s.profileSummary(props.profile) || t("settings_agent_profile_not_set")}</Text>
       </View>
       <If when={s.profileDirty(props.profile)}>
         <DirtyDot label={t("settings_channel_unsaved")} testID="settings-profile-dirty" />
@@ -176,13 +176,13 @@ export function AgentSection(props: { s: SettingsStore }) {
           <SubHeading title={t("settings_agent_fallback_title")} note={t("settings_agent_fallback_note")} />
           <If
             when={s.profileOptions().length}
-            else={<Text class="text-xs leading-normal text-muted-foreground">{t("settings_agent_fallback_empty")}</Text>}
+            else={<Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("settings_agent_fallback_empty")}</Text>}
           >
             <View class="gap-2" testID="settings-fallback-list">
               <Each of={s.state.llm.fallback_profiles.map((name, index) => ({ name, index }))} key={(item) => `${item.index}:${item.name}`}>
                 {(item) => (
                   <View class="flex-row items-center gap-2">
-                    <Text class="w-5 font-mono text-xs text-muted-foreground">{String(item().index + 1)}</Text>
+                    <Text class="w-5 font-mono text-xs text-(--text-xs) text-muted-foreground">{String(item().index + 1)}</Text>
                     <SelectField
                       class="flex-1"
                       items={fallbackItems()}

@@ -85,7 +85,7 @@ function WorkerChip(props: { worker: any; selected: boolean; focus: boolean; onP
       class="flex-row items-center gap-1.5 rounded-full border border-line-faint bg-card py-0.5 pl-0.5 pr-2 hover:bg-hover selected:border-blue selected:bg-selection"
     >
       <WorkerAvatar avatarStyle={props.worker.avatarStyle} />
-      <Text class="text-xs text-foreground">{props.worker.displayName}</Text>
+      <Text class="text-xs text-(--text-xs) text-foreground">{props.worker.displayName}</Text>
       <WorkerStateDot state={props.worker.state} />
     </TipButton>
   );
@@ -118,7 +118,7 @@ export function ChatWorkerRoster(props: {
           )}
         </Each>
         <If when={omitted() > 0}>
-          <Text class="text-xs text-muted-foreground">{t("chat_workers_omitted", { count: omitted() })}</Text>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_workers_omitted", { count: omitted() })}</Text>
         </If>
       </View>
     </If>
@@ -136,14 +136,14 @@ function Speaker(props: { from: string; to: string; fromColor: string; toColor: 
   return (
     <View class="flex-row items-center gap-2" testID={props.testID}>
       {/* Upper-cased here, not with the `uppercase` style: the text is measured as written. */}
-      <Text class="font-mono text-[11px] leading-[18px]">
+      <Text class="font-mono text-(--text-11) leading-(--leading-18)">
         <Text style={{ color: props.fromColor }}>{props.from.toLocaleUpperCase()}</Text>
         <Text style={{ color: NEON.idle }}>{" > "}</Text>
         <Text style={{ color: props.toColor }}>{props.to.toLocaleUpperCase()}</Text>
       </Text>
       <View class="flex-1" />
       <If when={props.at}>
-        <Text class="font-mono text-[11px]" style={{ color: NEON.idle }}>
+        <Text class="font-mono text-(--text-11)" style={{ color: NEON.idle }}>
           {props.at}
         </Text>
       </If>
@@ -210,7 +210,7 @@ export function ChatWorkerOutput(props: {
         >
           {(process) => (
             <OverflowLine testID="chat-worker-process">
-              <TerminalText text={workerProcessLabel(process())} class={`shrink font-mono text-[11px] leading-[18px] ${TERMINAL_MUTED}`} />
+              <TerminalText text={workerProcessLabel(process())} class={`shrink font-mono text-(--text-11) leading-(--leading-18) ${TERMINAL_MUTED}`} />
             </OverflowLine>
           )}
         </Each>
@@ -222,7 +222,7 @@ export function ChatWorkerOutput(props: {
           <Speaker from={agent()} to={name()} fromColor={NEON.ok} toColor={tone()} at={clock(props.ask?.at ?? "")} />
           <If when={props.ask?.task}>
             <View selectable class="border-l-2 pl-2.5" style={{ borderColor: `${NEON.ok}80` }}>
-              <TerminalText text={props.ask?.task ?? ""} copyOnly class={`font-mono text-xs leading-[18px] ${TERMINAL_FG}`} testID="chat-worker-task" />
+              <TerminalText text={props.ask?.task ?? ""} copyOnly class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_FG}`} testID="chat-worker-task" />
             </View>
           </If>
           <Each of={props.ask?.settings ?? []} key={(setting) => setting.key}>
@@ -246,11 +246,11 @@ export function ChatWorkerOutput(props: {
             {(message) => (
               <View class="gap-1" testID={`chat-worker-message-item.${message().status}`}>
                 <View selectable class="border-l-2 pl-2.5" style={{ borderColor: `${NEON.amber}80` }}>
-                  <TerminalText text={message().text} copyOnly class={`font-mono text-xs leading-[18px] ${TERMINAL_FG}`} testID="chat-worker-message-text" />
+                  <TerminalText text={message().text} copyOnly class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_FG}`} testID="chat-worker-message-text" />
                 </View>
                 <View class="flex-row flex-wrap items-center gap-2 pl-3">
                   <Text
-                    class={`min-w-0 shrink font-mono text-[11px] leading-[18px] ${TERMINAL_MUTED}`}
+                    class={`min-w-0 shrink font-mono text-(--text-11) leading-(--leading-18) ${TERMINAL_MUTED}`}
                     style={message().status === "dropped" ? { color: NEON.fail } : message().status === "applied" ? { color: NEON.ok } : undefined}
                     testID={`chat-worker-message-status.${message().status}`}
                   >
@@ -264,7 +264,7 @@ export function ChatWorkerOutput(props: {
                       testID="chat-worker-message-resend"
                       class="rounded-full bg-white/8 px-2 py-0.5 hover:bg-white/16"
                     >
-                      <Text class={`text-[11px] ${TERMINAL_FG}`}>{t("chat_worker_message_to_parent")}</Text>
+                      <Text class={`text-(--text-11) ${TERMINAL_FG}`}>{t("chat_worker_message_to_parent")}</Text>
                     </TipButton>
                   </If>
                 </View>
@@ -280,7 +280,7 @@ export function ChatWorkerOutput(props: {
           <View class="gap-1">
             <Text class={TERMINAL_LABEL}>{t(`chat_worker_section_${section().kind}`)}</Text>
             <View selectable class="border-l-2 pl-2.5" style={{ borderColor: "#ffffff1f" }}>
-              <TerminalText text={section().text} copyOnly class={`font-mono leading-[18px] ${terminalNoteClass(false)}`} />
+              <TerminalText text={section().text} copyOnly class={`font-mono leading-(--leading-18) ${terminalNoteClass(false)}`} />
             </View>
           </View>
         )}
@@ -293,7 +293,7 @@ export function ChatWorkerOutput(props: {
         <If
           when={answer().length > 0}
           else={
-            <Text class={`pl-3 font-mono text-xs ${TERMINAL_MUTED}`}>
+            <Text class={`pl-3 font-mono text-xs text-(--text-xs) ${TERMINAL_MUTED}`}>
               {running() ? `${t("chat_worker_state_running")}…` : printed().length > 0 ? "—" : t("chat_worker_no_output")}
             </Text>
           }
@@ -309,7 +309,7 @@ export function ChatWorkerOutput(props: {
                   class="border-l-2 pl-2.5"
                   style={{ borderColor: section().kind === "error" ? `${NEON.fail}99` : `${tone()}80` }}
                 >
-                  <TerminalText text={section().text} copyOnly class={`font-mono leading-[18px] ${terminalNoteClass(section().kind === "error")}`} />
+                  <TerminalText text={section().text} copyOnly class={`font-mono leading-(--leading-18) ${terminalNoteClass(section().kind === "error")}`} />
                 </View>
               </View>
             )}

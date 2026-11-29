@@ -156,7 +156,7 @@ export function CapsuleNav(props: {
           testID={`${slot.testID}-label.${props.expansion?.expanded ? "shown" : "folded"}`}
         >
           <Text
-            class={`px-1 text-center text-[11px] font-medium leading-[14px] ${selected ? "text-primary" : "text-muted-foreground"}`}
+            class={`px-1 text-center text-(--text-11) font-medium leading-(--leading-14) ${selected ? "text-primary" : "text-muted-foreground"}`}
             style={{ marginTop: NAV_LABEL_GAP, numberOfLines: 1 }}
           >
             {slot.caption}

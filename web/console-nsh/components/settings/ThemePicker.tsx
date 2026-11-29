@@ -82,8 +82,8 @@ function ThemeCard(props: { theme: Theme; onPartLayout?: PartLayoutListener }) {
         <ThemePreview theme={props.theme} />
         <View class="flex-row items-start gap-2 px-0.5">
           <View class="min-w-0 flex-1 gap-0.5" {...probe.probe(() => `copy:${props.theme.id}`)}>
-            <Text class="text-sm font-semibold text-foreground">{props.theme.name}</Text>
-            <Text class="text-xs leading-[16px] text-muted-foreground">{t(props.theme.summaryKey)}</Text>
+            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{props.theme.name}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground">{t(props.theme.summaryKey)}</Text>
           </View>
           <If when={current()}>
             <View class="size-5 shrink-0 items-center justify-center rounded-full bg-primary" testID="settings-theme-current">
@@ -119,7 +119,7 @@ function ThemesDialog(props: {
         <Each of={groups()} key={(group) => group.scheme}>
           {(group) => (
             <View class="gap-2" testID={`settings-themes-${group().scheme}`}>
-              <Text class="font-mono text-xs uppercase text-muted-foreground">
+              <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">
                 {`${t(group().scheme === "dark" ? "settings_theme_dark" : "settings_theme_light")} · ${group().themes.length}`}
               </Text>
               <View class={`grid gap-3 ${isMobile() ? "grid-cols-2" : "grid-cols-3"}`} {...probe.probe(() => `group:${group().scheme}`)}>
@@ -159,13 +159,13 @@ export function ThemeSetting(props: { themes?: readonly Theme[]; onPartLayout?: 
         class="-mx-2 flex-row items-center gap-4 rounded-(--radius) px-2 py-3 transition-colors duration-120 hover:bg-hover focus-visible:bg-hover active:bg-selection"
       >
         <View class="min-w-0 flex-1 gap-1">
-          <Text class="text-sm font-medium leading-[18.9px] text-foreground" testID="settings-theme-label">
+          <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground" testID="settings-theme-label">
             {t("settings_theme_title")}
           </Text>
-          <Text class="text-[13px] leading-[17px] text-foreground" testID="settings-theme-name">
+          <Text class="text-(--text-13) leading-(--leading-17) text-foreground" testID="settings-theme-name">
             {theme().name}
           </Text>
-          <Text class="text-xs leading-[16px] text-muted-foreground">{t(theme().summaryKey)}</Text>
+          <Text class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground">{t(theme().summaryKey)}</Text>
         </View>
         <View class="shrink-0 flex-row items-center gap-3" testID="settings-theme-trailing">
           <ThemePreview theme={theme()} width={isMobile() ? 80 : 112} testID="settings-theme-preview" />

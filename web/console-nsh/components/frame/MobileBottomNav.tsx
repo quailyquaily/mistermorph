@@ -676,7 +676,7 @@ export function MobileBottomNav(
       >
         <View class="mt-1.5 h-1 w-9 rounded-full bg-line" accessibilityElementsHidden />
         <Text
-          class="mt-[7px] px-3 text-center font-mono text-[11px] leading-[15.4px] tracking-[0.02em] text-muted-foreground"
+          class="mt-[7px] px-3 text-center font-mono text-(--text-11) leading-(--leading-15-4) tracking-[0.02em] text-muted-foreground"
           style={{ numberOfLines: 1, opacity: peekInk }}
           testID="mobile-nav-peek-note"
         >

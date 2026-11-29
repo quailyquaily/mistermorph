@@ -26,7 +26,7 @@ import { UiComponentsPage } from "./ui-components/UiComponentsPage";
 function NotFound() {
   return (
     <View class="flex-1 items-center justify-center">
-      <Text class="text-sm text-muted-foreground">{currentRoute().path}</Text>
+      <Text class="text-sm text-(--text-sm) text-muted-foreground">{currentRoute().path}</Text>
     </View>
   );
 }

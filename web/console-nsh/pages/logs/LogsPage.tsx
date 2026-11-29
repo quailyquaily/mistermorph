@@ -58,7 +58,7 @@ const LEVEL_TEXT: Record<string, string> = {
 // Vue's --logs-cols: time 96, level 68, the message, a 12pt chevron; 16 apart.
 const TIME_W = 96;
 const LEVEL_W = 68;
-const LABEL = "font-mono text-[11px] font-medium uppercase leading-[15.4px] tracking-[0.12em]";
+const LABEL = "font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[0.12em]";
 const errorHatch = () => `repeating-linear-gradient(-45deg, color-mix(in srgb, ${token("danger")} 9%, transparent) 0 1px, transparent 1px 7px)`;
 
 export function LogsPage() {
@@ -389,9 +389,9 @@ export function LogsPage() {
     const tone = () => LEVEL_TEXT[props.level] ?? "font-medium text-muted-foreground opacity-60";
     return (
       <View class="flex-row items-baseline self-start" style={compact() ? undefined : { width: LEVEL_W }}>
-        <Text class={`font-mono text-[11px] leading-normal ${issue() ? tone() : "text-muted-foreground opacity-55"}`}>[</Text>
-        <Text class={`mx-1.25 font-mono text-[11px] leading-normal tracking-[0.06em] ${tone()}`}>{levelLabel(props.level)}</Text>
-        <Text class={`font-mono text-[11px] leading-normal ${issue() ? tone() : "text-muted-foreground opacity-55"}`}>]</Text>
+        <Text class={`font-mono text-(--text-11) leading-normal ${issue() ? tone() : "text-muted-foreground opacity-55"}`}>[</Text>
+        <Text class={`mx-1.25 font-mono text-(--text-11) leading-normal tracking-[0.06em] ${tone()}`}>{levelLabel(props.level)}</Text>
+        <Text class={`font-mono text-(--text-11) leading-normal ${issue() ? tone() : "text-muted-foreground opacity-55"}`}>]</Text>
       </View>
     );
   }
@@ -399,7 +399,7 @@ export function LogsPage() {
   function EntryRow(props: { entry: LogEntry; clock: string }) {
     const isOpen = () => Boolean(open()[props.entry.id]);
     const message = () => (
-      <Text class={`font-mono text-xs leading-normal text-muted-foreground line-clamp-1 ${compact() ? "" : "flex-1"}`}>
+      <Text class={`font-mono text-xs text-(--text-xs) leading-normal text-muted-foreground line-clamp-1 ${compact() ? "" : "flex-1"}`}>
         <Text class={props.entry.level === "error" ? "text-danger" : props.entry.event ? "text-foreground" : "text-subtle"}>{props.entry.msg}</Text>
         {props.entry.preview.map(([key, value]) => (
           <Text>
@@ -448,7 +448,7 @@ export function LogsPage() {
             else={
               <>
                 <Text
-                  class="font-mono text-xs leading-normal text-muted-foreground tabular-nums"
+                  class="font-mono text-xs text-(--text-xs) leading-normal text-muted-foreground tabular-nums"
                   style={{ width: TIME_W }}
                   tooltip={hint(props.entry.time)}
                 >
@@ -464,7 +464,7 @@ export function LogsPage() {
             <View class="flex-row items-center gap-3">
               <View class="flex-1 gap-0.5">
                 <View class="flex-row items-baseline gap-3">
-                  <Text class="font-mono text-xs leading-normal text-muted-foreground tabular-nums">{props.clock || "—"}</Text>
+                  <Text class="font-mono text-xs text-(--text-xs) leading-normal text-muted-foreground tabular-nums">{props.clock || "—"}</Text>
                   <Level level={props.entry.level} />
                 </View>
                 {message()}
@@ -480,7 +480,7 @@ export function LogsPage() {
           >
             <If when={!props.entry.event}>
               <View selectable>
-                <Text class="font-mono text-xs leading-[19.2px] text-foreground">{props.entry.msg}</Text>
+                <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-19-2) text-foreground">{props.entry.msg}</Text>
               </View>
             </If>
             <If when={props.entry.fields.length > 0}>
@@ -488,10 +488,10 @@ export function LogsPage() {
                 <Each of={props.entry.fields} key={(field) => field[0]}>
                   {(field) => (
                     <View class={compact() ? "mb-2" : "flex-row gap-6"}>
-                      <Text class="font-mono text-xs leading-[19.2px] text-muted-foreground" style={compact() ? undefined : { maxWidth: 220, minWidth: 96 }}>
+                      <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-19-2) text-muted-foreground" style={compact() ? undefined : { maxWidth: 220, minWidth: 96 }}>
                         {field()[0]}
                       </Text>
-                      <Text class="flex-1 font-mono text-xs leading-[19.2px] text-foreground">{field()[1]}</Text>
+                      <Text class="flex-1 font-mono text-xs text-(--text-xs) leading-(--leading-19-2) text-foreground">{field()[1]}</Text>
                     </View>
                   )}
                 </Each>
@@ -512,7 +512,7 @@ export function LogsPage() {
             </View>
             <If when={rawOpen()[props.entry.id]}>
               <View class={`${CARD_CORNERS} w-full border border-line-soft bg-card px-3 py-2.5`} selectable>
-                <Text class="font-mono text-xs leading-[19.2px] text-foreground">{props.entry.line}</Text>
+                <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-19-2) text-foreground">{props.entry.line}</Text>
               </View>
             </If>
           </View>
@@ -578,7 +578,7 @@ export function LogsPage() {
               testID="logs-filters-toggle"
             >
               <If when={activeFilterCount() > 0}>
-                <Text class="font-mono text-[11px] font-semibold text-blue tabular-nums">{String(activeFilterCount())}</Text>
+                <Text class="font-mono text-(--text-11) font-semibold text-blue tabular-nums">{String(activeFilterCount())}</Text>
               </If>
             </Button>
           </If>
@@ -636,7 +636,7 @@ export function LogsPage() {
         </If>
         <If when={hasNewer()}>
           <View class={`flex-row items-center justify-between gap-3 ${CARD_CORNERS} border border-blue/45 bg-blue/4 py-1.5 pl-3.5 pr-1.5`}>
-            <Text class="text-xs text-subtle">{t("logs_new_available")}</Text>
+            <Text class="text-xs text-(--text-xs) text-subtle">{t("logs_new_available")}</Text>
             <Button variant="outlined" size="sm" label={t("logs_latest")} disabled={loading() || loadingOlder()} onPress={resumeFollowing} />
           </View>
         </If>
@@ -648,7 +648,7 @@ export function LogsPage() {
           class="flex-1 bg-card"
           bodyClass="flex-1"
           title={t("logs_stream")}
-          meta={<Text class="font-mono text-xs leading-[20.3px] text-muted-foreground tabular-nums line-clamp-1">{metaText() || t("logs_meta_empty")}</Text>}
+          meta={<Text class="font-mono text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground tabular-nums line-clamp-1">{metaText() || t("logs_meta_empty")}</Text>}
           testID="logs-table"
         >
           <If when={!compact()}>
@@ -681,7 +681,7 @@ export function LogsPage() {
               <View class="opacity-45">
                 <Icon name="PhTerminalWindow" size={22} color="muted-foreground" />
               </View>
-              <Text class="mb-1.5 text-sm text-muted-foreground">{filterActive() && entries().length ? t("logs_no_matches") : emptyText()}</Text>
+              <Text class="mb-1.5 text-sm text-(--text-sm) text-muted-foreground">{filterActive() && entries().length ? t("logs_no_matches") : emptyText()}</Text>
               <If when={filterActive()}>
                 <Button variant="outlined" size="sm" label={t("logs_clear_filters")} onPress={clearFilters} />
               </If>
@@ -726,11 +726,11 @@ export function LogsPage() {
 
         <View class="min-h-11 flex-row items-center justify-between gap-3 pb-2 pt-0.5">
           <View class="flex-1 flex-row flex-wrap items-center gap-x-3 gap-y-1">
-            <Text class="font-mono text-xs text-subtle tabular-nums">
+            <Text class="font-mono text-xs text-(--text-xs) text-subtle tabular-nums">
               {t("logs_visible_count", { count: filteredEntries().length, total: entries().length })}
             </Text>
             <If when={filterActive()}>
-              <Text class="text-xs text-muted-foreground underline decoration-dotted" tooltip={hint(t("logs_time_hint"))}>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground underline decoration-dotted" tooltip={hint(t("logs_time_hint"))}>
                 {t("logs_filter_scope")}
               </Text>
               <Button variant="plain" size="xs" icon="PhX" label={t("logs_clear_filters")} onPress={clearFilters} testID="logs-clear" />
@@ -752,7 +752,7 @@ export function LogsPage() {
                 }`}
               >
                 <Text
-                  class={`font-mono text-[11px] tracking-[0.02em] tabular-nums ${
+                  class={`font-mono text-(--text-11) tracking-[0.02em] tabular-nums ${
                     limit() === value ? "font-semibold text-blue" : "text-muted-foreground group-hover:text-foreground"
                   }`}
                 >
@@ -771,7 +771,7 @@ export function LogsPage() {
     return (
       <View class={`flex-row items-center gap-3 pb-1.5 pt-3 ${compact() ? "px-2.5" : "px-4"} ${props.day ? "bg-card" : ""}`}>
         <Text
-          class={`font-mono text-[11px] font-medium leading-[15.4px] tabular-nums ${
+          class={`font-mono text-(--text-11) font-medium leading-(--leading-15-4) tabular-nums ${
             props.day ? "uppercase tracking-[0.12em] text-subtle" : "tracking-[0.02em] text-muted-foreground"
           }`}
         >

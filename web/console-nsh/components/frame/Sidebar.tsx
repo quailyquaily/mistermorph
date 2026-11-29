@@ -77,7 +77,7 @@ export function NavLink(props: {
       <Icon name={props.item.icon as IconName} size={props.mobile ? 16 : 14} color={props.mobile ? (active() ? "foreground" : "muted-foreground") : active() ? "mainnav-icon" : "mainnav-muted"} />
       <If when={!props.collapsed}>
         <Text
-          class={`flex-1 text-sm font-medium leading-[16.8px] ${
+          class={`flex-1 text-sm text-(--text-sm) font-medium leading-(--leading-16-8) ${
             props.mobile ? (active() ? "text-foreground" : "text-subtle") : active() ? "text-mainnav-foreground" : "text-mainnav-subtle"
           }`}
           style={{ numberOfLines: 1 }}

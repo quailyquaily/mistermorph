@@ -84,7 +84,7 @@ function PopoverPickerDemo() {
   const value = signal("alpha");
   const trigger = (label: string, testID?: string) => (state: { open: boolean }) => (
     <View class={`flex-row items-center gap-2 rounded-(--radius) border px-3 py-2 ${state.open ? "border-blue" : "border-line"}`} testID={testID}>
-      <Text class="text-sm text-foreground">{label}</Text>
+      <Text class="text-sm text-(--text-sm) text-foreground">{label}</Text>
       <Icon name="PhCaretDown" size={12} color="muted-foreground" />
     </View>
   );
@@ -105,7 +105,7 @@ function PopoverPickerDemo() {
           emptyText={t("uig_fixture_empty_title")}
           partID="uig-popoverpicker"
         />
-        <Text class="text-xs text-muted-foreground" testID="uig-popoverpicker-echo">{t("uig_fixture_echo", { value: value() })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-popoverpicker-echo">{t("uig_fixture_echo", { value: value() })}</Text>
       </V>
       <V l="placement top · align end" row>
         <PopoverPicker items={pickerItems().slice(0, 3)} value={value()} onChange={(next) => value.set(next)} trigger={trigger("top")} accessibilityLabel="top" placement="top" align="end" />
@@ -125,11 +125,11 @@ function DateFieldDemo() {
     <Row>
       <V s="default" l="date" class="w-64">
         <DateField value={day()} onChange={({ value }) => day.set(typeof value === "string" ? value : null)} accessibilityLabel={t("uig_fixture_choice")} testID="uig-datefield" />
-        <Text class="text-xs text-muted-foreground">{t("uig_fixture_echo", { value: day() ?? "" })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("uig_fixture_echo", { value: day() ?? "" })}</Text>
       </V>
       <V l="timePrecision minute" class="w-64">
         <DateField value={moment()} timePrecision="minute" onChange={({ value }) => moment.set(typeof value === "string" ? value : null)} accessibilityLabel={t("uig_fixture_choice")} />
-        <Text class="text-xs text-muted-foreground">{t("uig_fixture_echo", { value: moment() ?? "" })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("uig_fixture_echo", { value: moment() ?? "" })}</Text>
       </V>
       <V s="empty" class="w-64">
         <DateField value={none()} onChange={({ value }) => none.set(typeof value === "string" ? value : null)} accessibilityLabel={t("uig_fixture_choice")} />
@@ -174,14 +174,14 @@ function RollingDemo() {
   return (
     <Row>
       <V s="default">
-        <RollingNumber value={text()} class="text-3xl font-semibold text-foreground" testID="uig-rolling" />
+        <RollingNumber value={text()} class="text-3xl text-(--text-3xl) font-semibold text-foreground" testID="uig-rolling" />
         <View class="flex-row gap-2">
           <Button variant="outlined" size="xs" label="+987.65" onPress={() => value.update((v) => v + 987.65)} testID="uig-rolling-more" />
           <Button variant="plain" size="xs" label={t("uig_fixture_reset")} onPress={() => value.set(1234.5)} />
         </View>
       </V>
-      <V l="text-xs">
-        <RollingNumber value={`${Math.round(value())} tokens`} class="text-xs text-subtle" />
+      <V l="text-xs text-(--text-xs)">
+        <RollingNumber value={`${Math.round(value())} tokens`} class="text-xs text-(--text-xs) text-subtle" />
       </V>
     </Row>
   );
@@ -219,7 +219,7 @@ function ReplayDemo(props: { kind: "entrance" | "pixel" }) {
       >
         <Entrance watch={key()} rise={12}>
           <View class="rounded-(--radius) border border-line-faint bg-card px-3 py-2">
-            <Text class="text-sm text-foreground">{t("uig_fixture_option", { n: key() })}</Text>
+            <Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_option", { n: key() })}</Text>
           </View>
         </Entrance>
       </If>
@@ -279,9 +279,9 @@ export const MOTION_DEMOS: DemoMap = {
   FadeText: {
     render: () => (
       <Col>
-        <V s="default"><View class="w-64 flex-row"><FadeText text={t("uig_fixture_title")} class="flex-1 text-sm text-foreground" /></View></V>
-        <V s="long" l="w-64"><View class="w-64 flex-row"><FadeText text={LONG_TEXT} class="flex-1 text-sm text-foreground" /></View></V>
-        <V s="long" l="noTooltip · fade 80"><View class="w-64 flex-row"><FadeText text={LONG_WORD} noTooltip fade={80} class="flex-1 font-mono text-xs text-subtle" /></View></V>
+        <V s="default"><View class="w-64 flex-row"><FadeText text={t("uig_fixture_title")} class="flex-1 text-sm text-(--text-sm) text-foreground" /></View></V>
+        <V s="long" l="w-64"><View class="w-64 flex-row"><FadeText text={LONG_TEXT} class="flex-1 text-sm text-(--text-sm) text-foreground" /></View></V>
+        <V s="long" l="noTooltip · fade 80"><View class="w-64 flex-row"><FadeText text={LONG_WORD} noTooltip fade={80} class="flex-1 font-mono text-xs text-(--text-xs) text-subtle" /></View></V>
       </Col>
     ),
   },
@@ -298,7 +298,7 @@ export const MOTION_DEMOS: DemoMap = {
           <EdgeScroll horizontal class="rounded-(--radius) border border-line-faint" contentClass="flex-row gap-2 p-3">
             <Each of={Array.from({ length: 14 }, (_, i) => i + 1)}>
               {(n) => (
-                <View class="rounded-(--radius) bg-muted px-3 py-2"><Text class="text-sm text-foreground">{t("uig_fixture_option", { n: n() })}</Text></View>
+                <View class="rounded-(--radius) bg-muted px-3 py-2"><Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_option", { n: n() })}</Text></View>
               )}
             </Each>
           </EdgeScroll>

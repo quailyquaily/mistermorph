@@ -32,7 +32,7 @@ export const FIELD_TRANSITION = {
 /** The field's name inside it (`.todo-control-prepend`): text-1, 500 in a dropdown, 400 in an input. */
 export function Prepend(props: { children: string; medium?: boolean }) {
   return (
-    <Text class={`text-sm leading-[21px] tracking-[0.14px] text-subtle ${props.medium ? "font-medium" : "font-normal"}`} style={{ numberOfLines: 1 }}>
+    <Text class={`text-sm text-(--text-sm) leading-(--leading-21) tracking-[0.14px] text-subtle ${props.medium ? "font-medium" : "font-normal"}`} style={{ numberOfLines: 1 }}>
       {props.children}
     </Text>
   );
@@ -40,7 +40,7 @@ export function Prepend(props: { children: string; medium?: boolean }) {
 
 /** A note under a field (`.todo-field-note`): 12pt, text-2. */
 export function FieldNote(props: { children: string }) {
-  return <Text class="text-xs leading-[17.4px] text-muted-foreground">{props.children}</Text>;
+  return <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{props.children}</Text>;
 }
 
 /** A text input in the field frame, with its name before the value and buttons after it. */
@@ -79,7 +79,7 @@ export function TodoInput(props: {
         autoCorrect={false}
         accessibilityLabel={props.accessibilityLabel}
         testID={props.testID}
-        class={`flex-1 self-stretch py-1.5 ${props.prepend ? "pl-0.5" : "pl-3"} pr-1 text-sm text-foreground placeholder:text-placeholder caret-blue selection:bg-blue/22 ${
+        class={`flex-1 self-stretch py-1.5 ${props.prepend ? "pl-0.5" : "pl-3"} pr-1 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder caret-blue selection:bg-blue/22 ${
           props.strong ? "font-semibold" : ""
         } ${props.mono ? "font-mono" : ""}`}
       />

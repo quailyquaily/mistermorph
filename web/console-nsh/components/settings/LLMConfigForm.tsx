@@ -452,7 +452,7 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
               <If
                 when={credentialHelp()?.url}
                 else={
-                  <Text class="text-xs text-muted-foreground">{t(credentialHintPlainKey(), { provider: credentialHelp()?.title ?? "" })}</Text>
+                  <Text class="text-xs text-(--text-xs) text-muted-foreground">{t(credentialHintPlainKey(), { provider: credentialHelp()?.title ?? "" })}</Text>
                 }
               >
                 <BaseButton
@@ -462,7 +462,7 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
                   class="flex-row flex-wrap items-center self-start rounded-(--radius) hover:bg-hover"
                   testID="llm-credential-help"
                 >
-                  <Text class="text-xs text-muted-foreground">
+                  <Text class="text-xs text-(--text-xs) text-muted-foreground">
                     {credentialHelpParts().before}
                     <Text class="font-medium text-blue">{credentialHelp()?.title ?? ""}</Text>
                     {credentialHelpParts().after}

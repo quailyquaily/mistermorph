@@ -69,7 +69,7 @@ const REVEAL_MS = 30000;
 const MASK = "••••••••••••";
 // The mask on one line, as many dots as fit (cut, not wrapped or ellipsized), and never fewer than a
 // few: a long storage tag beside it is cut short first.
-const MASK_CLASS = "min-w-12 flex-1 overflow-hidden whitespace-nowrap text-clip line-clamp-1 text-sm tracking-widest";
+const MASK_CLASS = "min-w-12 flex-1 overflow-hidden whitespace-nowrap text-clip line-clamp-1 text-sm text-(--text-sm) tracking-widest";
 
 interface SecretInfo {
   reveal?: boolean;
@@ -179,14 +179,14 @@ function KindTag(props: { icon: IconName; label: string; tooltip?: string; warn?
       tooltip={
         props.tooltip ? (
           <Tooltip class="max-w-xs bg-foreground px-2 py-1">
-            <Text class="text-xs text-paper">{props.tooltip}</Text>
+            <Text class="text-xs text-(--text-xs) text-paper">{props.tooltip}</Text>
           </Tooltip>
         ) : undefined
       }
     >
       <Icon name={props.icon} size={13} color={props.warn ? "warn-dark" : "muted-foreground"} />
       <Text
-        class={`min-w-0 shrink font-mono text-xs font-medium uppercase tracking-wide ${props.warn ? "text-warn-dark" : "text-muted-foreground"}`}
+        class={`min-w-0 shrink font-mono text-xs text-(--text-xs) font-medium uppercase tracking-wide ${props.warn ? "text-warn-dark" : "text-muted-foreground"}`}
         style={{ numberOfLines: 1 }}
       >
         {props.label}
@@ -474,7 +474,7 @@ export function SecretInput(props: SecretInputProps) {
                 </Text>
               }
             >
-              <Text class="min-w-0 flex-1 font-mono text-sm text-foreground" style={{ numberOfLines: 1 }}>
+              <Text class="min-w-0 flex-1 font-mono text-sm text-(--text-sm) text-foreground" style={{ numberOfLines: 1 }}>
                 {picked()?.hint || "…"}
               </Text>
             </If>
@@ -524,7 +524,7 @@ export function SecretInput(props: SecretInputProps) {
               }
             >
               <View class="flex-1 min-w-0" selectable>
-                <Text class="font-mono text-sm text-foreground" style={{ numberOfLines: 1 }}>
+                <Text class="font-mono text-sm text-(--text-sm) text-foreground" style={{ numberOfLines: 1 }}>
                   {revealed() ?? ""}
                 </Text>
               </View>
@@ -610,7 +610,7 @@ export function SecretInput(props: SecretInputProps) {
         </View>
       </If>
       <If when={revealError()}>
-        <Text class="text-xs text-danger" role="alert">
+        <Text class="text-xs text-(--text-xs) text-danger" role="alert">
           {revealError()}
         </Text>
       </If>
@@ -755,15 +755,15 @@ export function SecretKeyPicker(props: SecretKeyPickerProps) {
   return (
     <Modal open={props.open} onClose={close} title={t("secret_picker_title")} size="md" testID="secret-key-picker">
       <If when={loading()}>
-        <Text class="text-sm text-muted-foreground">{t("secret_picker_loading")}</Text>
+        <Text class="text-sm text-(--text-sm) text-muted-foreground">{t("secret_picker_loading")}</Text>
       </If>
       <If when={!loading() && loadError()}>
-        <Text class="text-sm text-danger" role="alert">
+        <Text class="text-sm text-(--text-sm) text-danger" role="alert">
           {loadError()}
         </Text>
       </If>
       <If when={!loading() && !loadError() && offered().length === 0}>
-        <Text class="text-sm text-muted-foreground">{t("secret_picker_empty")}</Text>
+        <Text class="text-sm text-(--text-sm) text-muted-foreground">{t("secret_picker_empty")}</Text>
       </If>
       <If when={!loading() && !loadError() && offered().length > 0}>
         <View class="gap-1.5">
@@ -777,7 +777,7 @@ export function SecretKeyPicker(props: SecretKeyPickerProps) {
                   class={`gap-1 ${CARD_CORNERS} border border-line-faint bg-card px-3 py-2 hover:border-ring hover:bg-hover active:bg-selection disabled:opacity-50`}
                 >
                   <View class="flex-row items-center justify-between gap-3">
-                    <Text class="flex-1 font-mono text-sm text-foreground" style={{ numberOfLines: 1 }}>
+                    <Text class="flex-1 font-mono text-sm text-(--text-sm) text-foreground" style={{ numberOfLines: 1 }}>
                       {hintText(key())}
                     </Text>
                     <KindTag
@@ -786,7 +786,7 @@ export function SecretKeyPicker(props: SecretKeyPickerProps) {
                       warn={key().kind === "file"}
                     />
                   </View>
-                  <Text class="text-xs text-muted-foreground">{usedByText(key())}</Text>
+                  <Text class="text-xs text-(--text-xs) text-muted-foreground">{usedByText(key())}</Text>
                 </BaseButton>
                 <If when={asking() === key().id}>
                   <PasswordAsk
@@ -797,7 +797,7 @@ export function SecretKeyPicker(props: SecretKeyPickerProps) {
                     testID="secret-key-picker-password"
                   />
                   <If when={revealError()}>
-                    <Text class="text-xs text-danger" role="alert">
+                    <Text class="text-xs text-(--text-xs) text-danger" role="alert">
                       {revealError()}
                     </Text>
                   </If>
@@ -808,7 +808,7 @@ export function SecretKeyPicker(props: SecretKeyPickerProps) {
         </View>
       </If>
       <If when={revealError() && !asking()}>
-        <Text class="text-xs text-danger" role="alert">
+        <Text class="text-xs text-(--text-xs) text-danger" role="alert">
           {revealError()}
         </Text>
       </If>

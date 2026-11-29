@@ -163,13 +163,13 @@ export function ShortcutsPanel() {
           />
         }
       >
-        <Text class="pt-3 text-xs leading-[18px] text-muted-foreground" testID="shortcuts-hint">
+        <Text class="pt-3 text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground" testID="shortcuts-hint">
           {t("shortcuts_hint")}
         </Text>
         <Each of={SHORTCUT_GROUPS} key={(group) => group}>
           {(group) => (
             <View class="pt-3" testID={`shortcuts-group-${group()}`}>
-              <Text class="pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground" role="header">
+              <Text class="pb-1 text-xs text-(--text-xs) font-medium uppercase tracking-wide text-muted-foreground" role="header">
                 {t(`shortcuts_group_${group()}`)}
               </Text>
               <Each of={groupBindings(group())} key={(binding) => binding.id}>
@@ -230,20 +230,20 @@ function ShortcutRow(props: {
       testID={`shortcut-row-${part}`}
     >
       <View class="min-w-0 flex-1 gap-1">
-        <Text class="text-sm font-medium leading-[18.9px] text-foreground">{title()}</Text>
-        <Text class="text-xs leading-[17.4px] text-muted-foreground" testID={`shortcut-state-${part}`}>
+        <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{title()}</Text>
+        <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID={`shortcut-state-${part}`}>
           {state()}
         </Text>
         <If when={props.recording}>
           <View android={{ accessibilityLiveRegion: "polite" }}>
-            <Text class="text-xs leading-[17.4px] text-ink" testID={`shortcut-recording-${part}`}>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-ink" testID={`shortcut-recording-${part}`}>
               {t("shortcuts_recording")}
             </Text>
           </View>
         </If>
         <If when={errorText()}>
           <View android={{ accessibilityLiveRegion: "polite" }}>
-            <Text class="text-xs leading-[17.4px] text-danger" testID={`shortcut-error-${part}`}>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-danger" testID={`shortcut-error-${part}`}>
               {errorText()}
             </Text>
           </View>
@@ -251,7 +251,7 @@ function ShortcutRow(props: {
         <If when={conflict()}>
           {(current) => (
             <View class="gap-2" android={{ accessibilityLiveRegion: "polite" }} testID={`shortcut-conflict-${part}`}>
-              <Text class="text-xs leading-[17.4px] text-danger">
+              <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-danger">
                 {t("shortcuts_conflict", {
                   keys: keysLabel(current().keys),
                   other: shortcutActionTitle(current().other),
@@ -277,13 +277,13 @@ function ShortcutRow(props: {
           )}
         </If>
         <If when={shadowText()}>
-          <Text class="text-xs leading-[17.4px] text-danger" testID={`shortcut-shadowed-${part}`}>
+          <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-danger" testID={`shortcut-shadowed-${part}`}>
             {shadowText()}
           </Text>
         </If>
         <If when={issueText()}>
           <Text
-            class={`text-xs leading-[17.4px] ${issue()?.level === "warning" ? "text-warn-dark" : "text-muted-foreground"}`}
+            class={`text-xs text-(--text-xs) leading-(--leading-17-4) ${issue()?.level === "warning" ? "text-warn-dark" : "text-muted-foreground"}`}
             testID={`shortcut-issue-${part}`}
           >
             {issueText()}
@@ -298,7 +298,7 @@ function ShortcutRow(props: {
           accessibilityLabel={label() ? t("shortcuts_keys_label", { action: title(), keys: label() }) : t("shortcuts_none_label", { action: title() })}
           testID={`shortcut-keys-${part}`}
         >
-          <Text class={`font-mono text-xs ${label() ? "text-foreground" : "text-muted-foreground"}`}>
+          <Text class={`font-mono text-xs text-(--text-xs) ${label() ? "text-foreground" : "text-muted-foreground"}`}>
             {props.recording ? "…" : label() || t("shortcuts_none")}
           </Text>
         </View>

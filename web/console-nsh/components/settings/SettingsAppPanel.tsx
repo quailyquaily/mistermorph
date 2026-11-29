@@ -56,7 +56,7 @@ export function SettingsAppPanel() {
   return (
     <View class="gap-4" testID="settings-app">
       <SettingsCard title={t("settings_app_title")}>
-        <If when={agent()} else={<Text class="text-sm text-muted-foreground">{t("settings_app_no_agent")}</Text>}>
+        <If when={agent()} else={<Text class="text-sm text-(--text-sm) text-muted-foreground">{t("settings_app_no_agent")}</Text>}>
           {(current) => (
             <View class="flex-row flex-wrap items-center gap-3.5">
               <Image
@@ -66,10 +66,10 @@ export function SettingsAppPanel() {
                 style={{ width: 56, height: 56 }}
               />
               <View class="min-w-0 flex-1 gap-1">
-                <Text class="text-base font-semibold text-subtle" style={{ numberOfLines: 1 }}>
+                <Text class="text-base text-(--text-base) font-semibold text-subtle" style={{ numberOfLines: 1 }}>
                   {current().name}
                 </Text>
-                <Text class="text-xs leading-normal text-muted-foreground" testID="settings-app-hint">
+                <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground" testID="settings-app-hint">
                   {hint()}
                 </Text>
               </View>
@@ -449,7 +449,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
         status={
           // The view holds the test id, so a test reads which row says what (`id:… >> text:…`).
           <View testID={`settings-update-${which}-state`}>
-            <Text class={`text-xs leading-[17.4px] ${stateTone(which)}`}>{stateText(which)}</Text>
+            <Text class={`text-xs text-(--text-xs) leading-(--leading-17-4) ${stateTone(which)}`}>{stateText(which)}</Text>
           </View>
         }
       />
@@ -511,7 +511,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
         <If when={noteEntries().length > 0}>
           <View class="gap-3 border-t border-line-soft py-3" testID="settings-update-notes">
             <View class="flex-row items-center gap-2">
-              <Text role="header" class="min-w-0 flex-1 text-sm font-medium leading-[18.9px] text-foreground">
+              <Text role="header" class="min-w-0 flex-1 text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">
                 {t("settings_update_notes_title")}
               </Text>
               <Button
@@ -527,15 +527,15 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
               {(entry) => (
                 <View class="gap-1.5" testID="settings-update-note">
                   <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-                    <Text class="text-xs font-semibold text-subtle" testID="settings-update-note-title">
+                    <Text class="text-xs text-(--text-xs) font-semibold text-subtle" testID="settings-update-note-title">
                       {noteTitle(entry())}
                     </Text>
                     <If when={formatReleaseDate(entry().date)}>
-                      <Text class="text-xs text-muted-foreground">{formatReleaseDate(entry().date)}</Text>
+                      <Text class="text-xs text-(--text-xs) text-muted-foreground">{formatReleaseDate(entry().date)}</Text>
                     </If>
                   </View>
-                  <If when={entry().notes} else={<Text class="text-xs text-muted-foreground">{t("settings_desktop_update_changelog_empty")}</Text>}>
-                    <Markdown source={entry().notes} class="text-xs" />
+                  <If when={entry().notes} else={<Text class="text-xs text-(--text-xs) text-muted-foreground">{t("settings_desktop_update_changelog_empty")}</Text>}>
+                    <Markdown source={entry().notes} class="text-xs text-(--text-xs)" />
                   </If>
                 </View>
               )}
@@ -663,7 +663,7 @@ function ReleaseBox(props: {
     const testID = choice().kind === "choose" ? id(`download-${file.os}-${file.arch}`) : id("download");
     return (
       <View class={`flex-row items-center gap-2 ${isMobile() ? "" : "justify-end"}`} onLayout={probeButton(`${testID}-row`)} testID={`${testID}-row`}>
-        <Text class={`min-w-0 text-sm text-foreground ${isMobile() ? "flex-1" : "shrink"}`} testID={`${testID}-label`}>
+        <Text class={`min-w-0 text-sm text-(--text-sm) text-foreground ${isMobile() ? "flex-1" : "shrink"}`} testID={`${testID}-label`}>
           {fileLabel(file)}
         </Text>
         <Button
@@ -691,8 +691,8 @@ function ReleaseBox(props: {
             <If when={checksum()}>
               {/* The checksum is read as text; the button beside it copies it. */}
               <View class="flex-row items-center gap-1.5">
-                <Text class="text-xs text-subtle">SHA256</Text>
-                <Text class="font-mono text-xs text-foreground" testID={id("checksum-value")}>
+                <Text class="text-xs text-(--text-xs) text-subtle">SHA256</Text>
+                <Text class="font-mono text-xs text-(--text-xs) text-foreground" testID={id("checksum-value")}>
                   {checksumShort()}
                 </Text>
                 <Button
@@ -716,7 +716,7 @@ function ReleaseBox(props: {
           testID={id("downloads")}
         >
           <If when={downloadNote()}>
-            <Text class={`text-xs text-muted-foreground ${isMobile() ? "" : "max-w-60"}`} testID={id("download-note")}>
+            <Text class={`text-xs text-(--text-xs) text-muted-foreground ${isMobile() ? "" : "max-w-60"}`} testID={id("download-note")}>
               {downloadNote()}
             </Text>
           </If>

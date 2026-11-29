@@ -120,7 +120,7 @@ function SectionHead(props: { text: string }) {
   return (
     <View class="flex-row items-center gap-2">
       <View class="size-1.5 bg-blue" />
-      <Text role="header" class="font-mono text-[10.5px] font-medium uppercase leading-[14px] tracking-[0.16em] text-muted-foreground">
+      <Text role="header" class="font-mono text-(--text-10-5) font-medium uppercase leading-(--leading-14) tracking-[0.16em] text-muted-foreground">
         {`[${props.text}]`}
       </Text>
       <View class="h-px flex-1 bg-line-soft" />
@@ -145,12 +145,12 @@ function ActivityItem(props: { icon: IconName; label: string; value: string; tim
         <Icon name={props.icon} size={18} color="muted-foreground" />
       </View>
       <View class="flex-1 gap-0.5">
-        <Text class="text-xs leading-[18px] text-muted-foreground">{props.label}</Text>
-        <Text class="text-base font-bold leading-[22px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+        <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">{props.label}</Text>
+        <Text class="text-base text-(--text-base) font-bold leading-(--leading-22) text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
           {props.value}
         </Text>
         <If when={props.time}>
-          <Text class="font-mono text-[11.5px] leading-[17px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+          <Text class="font-mono text-(--text-11-5) leading-(--leading-17) text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
             {props.time}
           </Text>
         </If>
@@ -933,9 +933,9 @@ export function ContactsPage(props: {
           <KindAvatar item={contact()} size={PANEL_AVATAR} resolve={contactID(contact())} />
           <View class="flex-1 gap-[5px]" style={{ minWidth: 0, paddingRight: isMobile() ? 72 : 96 }} accessibilityLabel={kindText(contact())}>
             <View selectable style={{ minWidth: 0 }}>
-              <FadeText role="header" text={displayName(contact())} fade={26} class="text-[22px] font-bold leading-[27px] tracking-[-0.02em] text-foreground" />
+              <FadeText role="header" text={displayName(contact())} fade={26} class="text-(--text-22) font-bold leading-(--leading-27) tracking-[-0.02em] text-foreground" />
             </View>
-            <Text class="font-mono text-[10.5px] uppercase leading-[15px] tracking-[0.14em] text-muted-foreground">
+            <Text class="font-mono text-(--text-10-5) uppercase leading-(--leading-15) tracking-[0.14em] text-muted-foreground">
               {`${kindText(contact())} · ${channelLabel(contact().channel)}`}
             </Text>
             <If when={!editing()}>
@@ -995,8 +995,8 @@ export function ContactsPage(props: {
                       )}
                     </Each>
                     <View class="flex-1 gap-0.5">
-                      <Text class="text-sm font-medium leading-normal text-foreground">{t("contacts_owner_label")}</Text>
-                      <Text class="text-xs leading-normal text-muted-foreground">{t("contacts_owner_hint")}</Text>
+                      <Text class="text-sm text-(--text-sm) font-medium leading-normal text-foreground">{t("contacts_owner_label")}</Text>
+                      <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("contacts_owner_hint")}</Text>
                     </View>
                   </View>
                 </Rise>
@@ -1012,9 +1012,9 @@ export function ContactsPage(props: {
                           <ChannelMark channel={connection().channelKey} size={20} />
                         </View>
                         <View class="flex-1 gap-px" style={{ minWidth: 0 }}>
-                          <Text class="text-[13.5px] font-bold leading-[19px] text-foreground">{connection().channel}</Text>
+                          <Text class="text-(--text-13-5) font-bold leading-(--leading-19) text-foreground">{connection().channel}</Text>
                           <View selectable>
-                            <FadeText text={connection().full} fade={24} class="font-mono text-xs leading-[18px] text-muted-foreground" />
+                            <FadeText text={connection().full} fade={24} class="font-mono text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground" />
                           </View>
                         </View>
                         <View class="w-8 items-center">
@@ -1030,9 +1030,9 @@ export function ContactsPage(props: {
                       <Icon name="PhFingerprint" size={18} color="muted-foreground" />
                     </View>
                     <View class="flex-1 gap-px" style={{ minWidth: 0 }}>
-                      <Text class="text-xs leading-[17px] text-muted-foreground">{t("contacts_field_contact_id")}</Text>
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-17) text-muted-foreground">{t("contacts_field_contact_id")}</Text>
                       <View selectable>
-                        <FadeText text={contactID(contact())} fade={24} class="font-mono text-xs leading-[18px] text-muted-foreground" />
+                        <FadeText text={contactID(contact())} fade={24} class="font-mono text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground" />
                       </View>
                     </View>
                     <View class="w-8 items-center">
@@ -1056,8 +1056,8 @@ export function ContactsPage(props: {
                       <Each of={selectedMemories()} key={(memory) => memory.id}>
                         {(memory, index) => (
                           <View selectable class={`gap-0.5 py-[9px] ${index() === 0 ? "" : "border-t border-line-soft"}`}>
-                            <Text class="text-[12.5px] font-bold leading-[18px] text-foreground">{memory().description ?? ""}</Text>
-                            <Text class="text-[12.5px] leading-[19px] text-subtle">{memory().body ?? ""}</Text>
+                            <Text class="text-(--text-12-5) font-bold leading-(--leading-18) text-foreground">{memory().description ?? ""}</Text>
+                            <Text class="text-(--text-12-5) leading-(--leading-19) text-subtle">{memory().body ?? ""}</Text>
                           </View>
                         )}
                       </Each>

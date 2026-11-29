@@ -57,7 +57,7 @@ export function AttachSourceSheet(props: {
       // No handle: the paper is not dragged; Back, Escape and the scrim close it.
       panelClass={`w-full items-stretch gap-3 px-3 pb-3 pt-4 ${attachSourcePanelShape(dialogIsSheet())}`}
     >
-      <Text role="header" class="px-2 text-base font-semibold text-foreground">
+      <Text role="header" class="px-2 text-base text-(--text-base) font-semibold text-foreground">
         {labels().title}
       </Text>
       <View class={`overflow-hidden ${CARD_CORNERS} border border-line-faint bg-card`} testID={`${testID()}-choices`}>
@@ -73,8 +73,8 @@ export function AttachSourceSheet(props: {
                 <Icon name={choice().icon} size={20} color="on-accent" />
               </View>
               <View class="min-w-0 flex-1 gap-0.5">
-                <Text class="text-base font-medium text-foreground">{choice().label}</Text>
-                <Text class="text-sm text-muted-foreground line-clamp-2">{choice().hint}</Text>
+                <Text class="text-base text-(--text-base) font-medium text-foreground">{choice().label}</Text>
+                <Text class="text-sm text-(--text-sm) text-muted-foreground line-clamp-2">{choice().hint}</Text>
               </View>
             </BaseButton>
           )}

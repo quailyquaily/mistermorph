@@ -68,7 +68,7 @@ function SoloParticipants(props: { roster: SoloRoster }) {
             testID={`chat-solo-participant.${worker().kind}.${worker().state}`}
           >
             <WorkerAvatar avatarStyle={worker().avatarStyle} testID={`chat-solo-participant-avatar.${worker().avatarStyle}`} />
-            <Text class="min-w-0 shrink text-xs text-foreground line-clamp-1" testID="chat-solo-participant-name">
+            <Text class="min-w-0 shrink text-xs text-(--text-xs) text-foreground line-clamp-1" testID="chat-solo-participant-name">
               {worker().displayName}
             </Text>
             <WorkerStateDot state={worker().state} />
@@ -77,7 +77,7 @@ function SoloParticipants(props: { roster: SoloRoster }) {
       </Each>
       <If when={props.roster.more > 0}>
         <Text
-          class="text-xs text-muted-foreground"
+          class="text-xs text-(--text-xs) text-muted-foreground"
           accessibilityLabel={t("chat_solo_participants_more_label", { count: props.roster.more })}
           testID="chat-solo-participants-more"
         >
@@ -153,22 +153,22 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
       />
       <View class="flex-row items-center gap-2">
         <Icon name="PhArrowsSplit" size={15} color="muted-foreground" />
-        <Text class="min-w-0 shrink text-xs text-muted-foreground line-clamp-1">{soloThreadKicker(thread())}</Text>
+        <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{soloThreadKicker(thread())}</Text>
         <View class="flex-1" />
         <If when={!running()}>
           <View class="flex-row items-center gap-1.5" testID={`chat-solo-thread-state.${thread().state}`}>
             <StatusMark state={markState(thread().state)} size={7} />
-            <Text class="text-xs text-subtle">{stateLabel()}</Text>
+            <Text class="text-xs text-(--text-xs) text-subtle">{stateLabel()}</Text>
           </View>
         </If>
       </View>
-      <Text class="text-sm font-medium text-foreground" testID="chat-solo-thread-title">
+      <Text class="text-sm text-(--text-sm) font-medium text-foreground" testID="chat-solo-thread-title">
         {title()}
       </Text>
       <If when={thread().workspace}>
         <View class="flex-row items-center gap-1.5" accessibilityLabel={t("chat_solo_source_workspace", { name: thread().workspace })}>
           <Icon name="PhFolder" size={13} color="muted-foreground" />
-          <Text class="min-w-0 shrink font-mono text-xs text-subtle line-clamp-1" testID="chat-solo-thread-workspace">
+          <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-subtle line-clamp-1" testID="chat-solo-thread-workspace">
             {thread().workspace}
           </Text>
         </View>

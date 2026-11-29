@@ -93,7 +93,7 @@ export function SettingsCreditsPanel() {
       <SettingsCard title={t("settings_credits_contributors_title")}>
         <If
           when={contributors().length}
-          else={<Text class="text-xs leading-normal text-muted-foreground">{t("settings_credits_empty_contributors")}</Text>}
+          else={<Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("settings_credits_empty_contributors")}</Text>}
         >
           <View
             class={`grid gap-2.5 ${gridCols()}`}
@@ -113,7 +113,7 @@ export function SettingsCreditsPanel() {
                   <View class="size-11 items-center justify-center overflow-hidden rounded-full border border-line/72 bg-muted">
                     <If
                       when={contributorAvatarURL(item(), brokenAvatars())}
-                      else={<Text class="font-mono text-xs font-semibold tracking-[0.04em] text-subtle">{contributorInitials(item().name)}</Text>}
+                      else={<Text class="font-mono text-xs text-(--text-xs) font-semibold tracking-[0.04em] text-subtle">{contributorInitials(item().name)}</Text>}
                     >
                       <Image class="overflow-hidden"
                         src={contributorAvatarURL(item(), brokenAvatars())}
@@ -123,7 +123,7 @@ export function SettingsCreditsPanel() {
                       />
                     </If>
                   </View>
-                  <Text class="max-w-full text-center text-sm font-semibold leading-[18.9px] text-foreground">{item().name ?? ""}</Text>
+                  <Text class="max-w-full text-center text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-foreground">{item().name ?? ""}</Text>
                 </View>
               )}
             </Each>
@@ -134,7 +134,7 @@ export function SettingsCreditsPanel() {
       <SettingsCard title={t("settings_credits_open_source_title")} list>
         <If
           when={openSource().length}
-          else={<Text class="py-3 text-xs leading-normal text-muted-foreground">{t("settings_credits_empty_open_source")}</Text>}
+          else={<Text class="py-3 text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("settings_credits_empty_open_source")}</Text>}
         >
           <View>
             <Each of={openSource()} key={(item) => String(item.id ?? item.name)}>
@@ -142,20 +142,20 @@ export function SettingsCreditsPanel() {
                 <View class={`flex-row items-center gap-3.5 py-3 ${index() > 0 ? "border-t border-line-soft" : ""}`}>
                   <View class="min-w-0 flex-1 gap-1">
                     <View class="flex-row flex-wrap items-baseline gap-2">
-                      <Text class="text-sm font-semibold leading-[18.9px] text-foreground">{item().name ?? ""}</Text>
+                      <Text class="text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-foreground">{item().name ?? ""}</Text>
                       <If when={item().license}>
                         <View
                           tooltip={
                             <Tip text={t("settings_credits_license_label")} />
                           }
                         >
-                          <Text class="rounded-(--radius) border border-line/72 px-1 py-px font-mono text-xs leading-[16.2px] text-muted-foreground">
+                          <Text class="rounded-(--radius) border border-line/72 px-1 py-px font-mono text-xs text-(--text-xs) leading-(--leading-16-2) text-muted-foreground">
                             {item().license ?? ""}
                           </Text>
                         </View>
                       </If>
                     </View>
-                    <Text class="text-xs leading-normal text-muted-foreground">{item().summary ?? ""}</Text>
+                    <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{item().summary ?? ""}</Text>
                   </View>
                   <If when={item().link}>
                     <Button

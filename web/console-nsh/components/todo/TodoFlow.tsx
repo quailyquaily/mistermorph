@@ -349,9 +349,9 @@ function FlowJobBox(props: {
           <View class="min-w-0 flex-1">
             <FadeText
               text={props.look().job.title}
-              class={`text-[15px] leading-[20px] tracking-[-0.2px] ${props.look().job.enabled || props.look().reached ? "text-foreground" : "text-muted-foreground"}`}
+              class={`text-(--text-15) leading-(--leading-20) tracking-[-0.2px] ${props.look().job.enabled || props.look().reached ? "text-foreground" : "text-muted-foreground"}`}
             />
-            <FadeText text={props.look().note} class={`text-xs leading-[16.2px] ${props.look().failed ? "text-danger" : "text-muted-foreground"}`} />
+            <FadeText text={props.look().note} class={`text-xs text-(--text-xs) leading-(--leading-16-2) ${props.look().failed ? "text-danger" : "text-muted-foreground"}`} />
           </View>
         </View>
         {/* The border light: over the job's own border, with a soft halo. */}
@@ -407,7 +407,7 @@ function FlowJobBox(props: {
             <If
               when={props.look().joinEdits}
               else={
-                <Text class="px-1.5 py-px text-xs leading-[16.2px] text-primary" testID={`todo-flow-join-${id}`}>
+                <Text class="px-1.5 py-px text-xs text-(--text-xs) leading-(--leading-16-2) text-primary" testID={`todo-flow-join-${id}`}>
                   {t(props.look().job.join === "any" ? "todo_flow_join_any" : "todo_flow_join_all")}
                 </Text>
               }
@@ -422,7 +422,7 @@ function FlowJobBox(props: {
                 class="rounded-[4px] px-1.5 py-px hover:bg-hover focus-visible:bg-hover"
                 style={{ transitionProperty: "colors", transitionDuration: fade() }}
               >
-                <Text class="text-xs leading-[16.2px] text-primary">{t(props.look().job.join === "any" ? "todo_flow_join_any" : "todo_flow_join_all")}</Text>
+                <Text class="text-xs text-(--text-xs) leading-(--leading-16-2) text-primary">{t(props.look().job.join === "any" ? "todo_flow_join_any" : "todo_flow_join_all")}</Text>
               </View>
             </If>
           </View>
@@ -1191,7 +1191,7 @@ export function TodoFlow(props: TodoFlowProps): JSX.Element {
       {/* Link mode says what to do next, over the picture's top; screen readers hear it as it comes. */}
       <If when={linking()}>
         <View class="absolute left-0 right-0 top-0 bg-paper/95" style={{ paddingHorizontal: padX(), paddingVertical: 2, pointerEvents: "none" }}>
-          <Text role="alert" class="text-[13px] leading-[19px] text-muted-foreground" testID="todo-flow-hint">
+          <Text role="alert" class="text-(--text-13) leading-(--leading-19) text-muted-foreground" testID="todo-flow-hint">
             {t("todo_flow_link_hint", { job: linkingTitle() })}
           </Text>
         </View>

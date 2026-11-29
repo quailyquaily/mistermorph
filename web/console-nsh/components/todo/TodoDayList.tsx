@@ -95,7 +95,7 @@ export function TodoDayList(props: {
   /** The line where today turns from what has started to what is planned. */
   const NowLine = (lineProps: { text: string }) => (
     <View class={`flex-row items-center gap-2 ${props.mobile ? "py-2" : "px-1.5 py-[7px]"}`} testID="todo-day-now">
-      <Text class="font-mono text-[11px] font-semibold uppercase leading-[15.4px] tracking-[1.32px] text-warn-dark">{lineProps.text}</Text>
+      <Text class="font-mono text-(--text-11) font-semibold uppercase leading-(--leading-15-4) tracking-[1.32px] text-warn-dark">{lineProps.text}</Text>
       <View class="h-px flex-1 bg-warn" />
     </View>
   );
@@ -121,13 +121,13 @@ export function TodoDayList(props: {
         style={ROW_TRANSITION}
         hoverStyle={ROW_HOVER}
       >
-        <Text class="shrink-0 pt-2 text-right font-mono text-xs leading-[16.2px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+        <Text class="shrink-0 pt-2 text-right font-mono text-xs text-(--text-xs) leading-(--leading-16-2) text-muted-foreground" style={{ numberOfLines: 1 }}>
           {item().time}
         </Text>
         <View class="min-w-0 flex-1 gap-0.5 pb-[9px] pt-[7px]">
-          <Text class={`text-sm leading-[18px] ${titleClass(item())}`}>{item().title}</Text>
+          <Text class={`text-sm text-(--text-sm) leading-(--leading-18) ${titleClass(item())}`}>{item().title}</Text>
           <If when={item().cause}>
-            <Text class={`text-xs leading-[16.2px] ${causeClass(item())}`}>{item().cause}</Text>
+            <Text class={`text-xs text-(--text-xs) leading-(--leading-16-2) ${causeClass(item())}`}>{item().cause}</Text>
           </If>
         </View>
         {/* The rail's room; the spine itself lies over the row's left edge. A finished run's mark
@@ -152,12 +152,12 @@ export function TodoDayList(props: {
           <DayMark tone={item().tone} />
         </View>
         <View class="flex-1 py-1.5">
-          <Text class={`text-sm leading-[19px] ${titleClass(item())}`}>{item().title}</Text>
+          <Text class={`text-sm text-(--text-sm) leading-(--leading-19) ${titleClass(item())}`}>{item().title}</Text>
           <If when={item().cause}>
-            <Text class={`text-xs leading-[16.2px] ${causeClass(item())}`}>{item().cause}</Text>
+            <Text class={`text-xs text-(--text-xs) leading-(--leading-16-2) ${causeClass(item())}`}>{item().cause}</Text>
           </If>
         </View>
-        <Text class="font-mono text-xs leading-[16.2px] text-muted-foreground">{item().time}</Text>
+        <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-16-2) text-muted-foreground">{item().time}</Text>
       </BaseButton>
     );
   };
@@ -167,14 +167,14 @@ export function TodoDayList(props: {
       <View class={`flex-row items-baseline gap-2.5 ${props.mobile ? "" : "px-1.5"}`}>
         <Text
           role="header"
-          class={`flex-1 font-normal text-foreground ${props.mobile ? "text-lg leading-[24px] tracking-[-0.4px]" : "text-xl leading-[24px] tracking-[-0.6px]"}`}
+          class={`flex-1 font-normal text-foreground ${props.mobile ? "text-lg text-(--text-lg) leading-(--leading-24) tracking-[-0.4px]" : "text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.6px]"}`}
           testID="todo-day-title"
         >
           {props.day?.title ?? ""}
         </Text>
         {/* Beside the grid the chosen day is marked in it: only a phone's list names the date. */}
         <If when={props.mobile && props.day?.meta}>
-          <Text class="font-mono text-xs leading-[16.2px] text-muted-foreground">{props.day?.meta ?? ""}</Text>
+          <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-16-2) text-muted-foreground">{props.day?.meta ?? ""}</Text>
         </If>
       </View>
       <View>
@@ -192,7 +192,7 @@ export function TodoDayList(props: {
         </Each>
       </View>
       <If when={items().length === 0 && !props.day?.pending}>
-        <Text class={`text-[13px] leading-[19px] text-muted-foreground ${props.mobile ? "" : "px-1.5"}`}>{t("todo_calendar_day_empty")}</Text>
+        <Text class={`text-(--text-13) leading-(--leading-19) text-muted-foreground ${props.mobile ? "" : "px-1.5"}`}>{t("todo_calendar_day_empty")}</Text>
       </If>
     </View>
   );

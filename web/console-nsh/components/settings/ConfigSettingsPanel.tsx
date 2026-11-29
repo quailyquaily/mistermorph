@@ -449,12 +449,12 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
         }`}
       >
         <View class="flex-1 gap-1">
-          <Text class="text-sm font-medium leading-[18.9px] text-foreground">{field.label ?? ""}</Text>
+          <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{field.label ?? ""}</Text>
           <If when={field.note}>
-            <Text class="text-xs leading-[20.3px] text-muted-foreground">{field.note}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground">{field.note}</Text>
           </If>
           <If when={fieldInactive(field)}>
-            <Text class="text-xs italic text-muted-foreground">{dependencyNote(field)}</Text>
+            <Text class="text-xs text-(--text-xs) italic text-muted-foreground">{dependencyNote(field)}</Text>
           </If>
           <If when={restartRequired(field)}>{restartTag()}</If>
         </View>
@@ -474,7 +474,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
   const sourceRow = (field: ConfigField) => (
     <If when={sourceLabel(field) || showClear(field)}>
       <View class="min-h-6 flex-row items-center justify-between gap-3">
-        <Text class="flex-1 text-xs text-muted-foreground">{sourceLabel(field)}</Text>
+        <Text class="flex-1 text-xs text-(--text-xs) text-muted-foreground">{sourceLabel(field)}</Text>
         <If when={showClear(field)}>
           <Button
             variant="plain"
@@ -551,7 +551,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
       </If>
       <If when={validationError()}>
         <View class={`${CARD_CORNERS} border border-danger bg-card px-3 py-2`} role="alert">
-          <Text class="text-sm text-danger">{validationError()}</Text>
+          <Text class="text-sm text-(--text-sm) text-danger">{validationError()}</Text>
         </View>
       </If>
       <Each of={props.groups || []} key={(group) => group.id}>
@@ -565,7 +565,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
             }
           >
             <If when={groupInactiveNote(group())}>
-              <Text class="text-xs italic text-muted-foreground">{groupInactiveNote(group())}</Text>
+              <Text class="text-xs text-(--text-xs) italic text-muted-foreground">{groupInactiveNote(group())}</Text>
             </If>
             <View class={groupInactiveNote(group()) ? "opacity-60" : ""}>
               <SettingFieldGrid>

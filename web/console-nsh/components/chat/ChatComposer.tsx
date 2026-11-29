@@ -255,7 +255,7 @@ export function ComposerDropMark(props: { label?: string }) {
     >
       <If when={props.label}>
         <View class="rounded-full border border-line-faint bg-card px-3 py-1">
-          <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+          <Text class="text-sm text-(--text-sm) font-medium text-foreground">{props.label}</Text>
         </View>
       </If>
     </View>
@@ -774,7 +774,7 @@ export function ChatComposer(props: ChatComposerProps) {
     >
       <View testID={`chat-composer-profile-icon.${selectedProfile()?.image ? "image" : "PhCpu"}`}>{profileGlyph(selectedProfile(), "chat-composer-profile-logo")}</View>
       <If when={!isMobile() && value().trim() === ""}>
-        <Text testID="chat-composer-profile-name" class="max-w-40 text-xs text-subtle line-clamp-1">
+        <Text testID="chat-composer-profile-name" class="max-w-40 text-xs text-(--text-xs) text-subtle line-clamp-1">
           {selectedProfile()?.title || props.llmProfileLabel || ""}
         </Text>
       </If>
@@ -961,15 +961,15 @@ export function ChatComposer(props: ChatComposerProps) {
             android={{ accessibilityLiveRegion: "polite" }}
             testID="chat-composer-suggestions"
           >
-            <Text class="px-2 font-mono text-xs uppercase text-muted-foreground">{suggestionTitle()}</Text>
-            <Text class="px-2 py-1 text-xs text-muted-foreground" testID="chat-composer-suggestions-feedback">
+            <Text class="px-2 font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{suggestionTitle()}</Text>
+            <Text class="px-2 py-1 text-xs text-(--text-xs) text-muted-foreground" testID="chat-composer-suggestions-feedback">
               {suggestionFeedback()}
             </Text>
           </View>
         </If>
         <If when={suggestionsVisible() && suggestionItems().length > 0}>
           <View role="listbox" accessibilityLabel={suggestionTitle()} class="gap-0.5 border-b border-line-faint p-1.5" testID="chat-composer-suggestions">
-            <Text class="px-2 font-mono text-xs uppercase text-muted-foreground">{suggestionTitle()}</Text>
+            <Text class="px-2 font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{suggestionTitle()}</Text>
             <Each of={suggestionItems()} key={(item) => item.key}>
               {(item, index) => (
                 <BaseButton
@@ -979,9 +979,9 @@ export function ChatComposer(props: ChatComposerProps) {
                   accessibilityLabel={item().title}
                   class="flex-row items-baseline gap-2 rounded-(--radius) px-2 py-1 hover:bg-hover selected:bg-selection"
                 >
-                  <Text class="font-mono text-sm text-foreground">{item().title}</Text>
+                  <Text class="font-mono text-sm text-(--text-sm) text-foreground">{item().title}</Text>
                   <If when={item().description}>
-                    <Text class="flex-1 text-xs text-muted-foreground line-clamp-1">{item().description}</Text>
+                    <Text class="flex-1 text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{item().description}</Text>
                   </If>
                 </BaseButton>
               )}
@@ -1001,7 +1001,7 @@ export function ChatComposer(props: ChatComposerProps) {
                   class="min-w-0 shrink flex-row items-center gap-1.5"
                 >
                   <Icon name="PhCube" size={13} color="subtle" />
-                  <Text class="max-w-60 text-xs text-foreground line-clamp-1" testID="chat-composer-workspace-path">
+                  <Text class="max-w-60 text-xs text-(--text-xs) text-foreground line-clamp-1" testID="chat-composer-workspace-path">
                     {props.workspaceItem?.path}
                   </Text>
                 </View>
@@ -1038,15 +1038,15 @@ export function ChatComposer(props: ChatComposerProps) {
                       color={item().status === "failed" ? "danger" : "subtle"}
                     />
                     <View class="min-w-0 shrink gap-px">
-                      <Text class="max-w-48 text-xs text-foreground line-clamp-1">{item().name}</Text>
+                      <Text class="max-w-48 text-xs text-(--text-xs) text-foreground line-clamp-1">{item().name}</Text>
                       <If when={item().status === "uploading" || item().status === "failed"}>
-                        <Text class={`max-w-60 text-xs ${item().status === "failed" ? "text-danger" : "text-muted-foreground"} line-clamp-2`}>
+                        <Text class={`max-w-60 text-xs text-(--text-xs) ${item().status === "failed" ? "text-danger" : "text-muted-foreground"} line-clamp-2`}>
                           {item().status === "uploading" ? fileLabels().uploading : item().error || fileLabels().failed}
                         </Text>
                       </If>
                       {/* Stored, but not what the model is shown (an image over its size). */}
                       <If when={item().status === "ready" && item().note}>
-                        <Text class="max-w-60 text-xs text-warn-dark line-clamp-2" testID="chat-composer-file-note">
+                        <Text class="max-w-60 text-xs text-(--text-xs) text-warn-dark line-clamp-2" testID="chat-composer-file-note">
                           {String(item().note)}
                         </Text>
                       </If>
@@ -1090,8 +1090,8 @@ export function ChatComposer(props: ChatComposerProps) {
               class="min-w-0 flex-1 flex-row items-center gap-2"
               testID="chat-composer-edit-quote-line"
             >
-              <Text class="shrink-0 font-mono text-[11px] uppercase tracking-[0.04em] text-subtle">{editLabels().title}</Text>
-              <Text class="min-w-0 flex-1 text-sm text-muted-foreground line-clamp-1" testID="chat-composer-edit-quote-text">
+              <Text class="shrink-0 font-mono text-(--text-11) uppercase tracking-[0.04em] text-subtle">{editLabels().title}</Text>
+              <Text class="min-w-0 flex-1 text-sm text-(--text-sm) text-muted-foreground line-clamp-1" testID="chat-composer-edit-quote-text">
                 {editQuoteLine(props.editQuote)}
               </Text>
             </View>
@@ -1109,8 +1109,8 @@ export function ChatComposer(props: ChatComposerProps) {
         <If when={voiceActive()}>
           <View role="text" class={COMPOSER_VOICE_BAR_CLASS} testID="chat-composer-voice-strip">
             <View class={`size-2 rounded-full ${props.voiceState === "recording" ? "bg-danger" : "bg-status-pending"}`} />
-            <Text class="font-mono text-xs text-subtle">{voiceElapsedText()}</Text>
-            <Text class={`flex-1 text-sm ${props.voicePreview ? "text-foreground" : "text-muted-foreground"} line-clamp-2`}>
+            <Text class="font-mono text-xs text-(--text-xs) text-subtle">{voiceElapsedText()}</Text>
+            <Text class={`flex-1 text-sm text-(--text-sm) ${props.voicePreview ? "text-foreground" : "text-muted-foreground"} line-clamp-2`}>
               {voiceStatusText()}
             </Text>
             <If when={props.voicePreviewEnabled !== null && props.voicePreviewEnabled !== undefined && props.voiceState === "recording"}>
@@ -1224,7 +1224,7 @@ export function ChatComposer(props: ChatComposerProps) {
         labels={props.uploadSourceLabels}
       />
       <If when={props.footerText}>
-        <Text class="px-3 text-center font-mono text-[11px] leading-[15.4px] tracking-[0.02em] text-muted-foreground">{props.footerText}</Text>
+        <Text class="px-3 text-center font-mono text-(--text-11) leading-(--leading-15-4) tracking-[0.02em] text-muted-foreground">{props.footerText}</Text>
       </If>
     </View>
   );

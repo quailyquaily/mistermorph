@@ -714,7 +714,7 @@ export function MemoriesPage() {
                     </If>
                     <If when={journalSearched() && !days().length}>
                       <View class="items-center px-4 py-10">
-                        <Text class="text-center text-sm leading-normal text-muted-foreground">{t("memories_journal_empty")}</Text>
+                        <Text class="text-center text-sm text-(--text-sm) leading-normal text-muted-foreground">{t("memories_journal_empty")}</Text>
                       </View>
                     </If>
                     <Each of={days()} key={(day) => day.label}>
@@ -726,7 +726,7 @@ export function MemoriesPage() {
                                 class={`flex-row items-start gap-4 px-4 py-3 ${index() === 0 ? "" : "border-t border-line-soft"} ${sourcesOf() ? "bg-warn/10" : ""}`}
                                 testID={`journal-event:${event().id}`}
                               >
-                                <Text class="w-[72px] pt-0.5 font-mono text-xs tabular-nums text-muted-foreground">{event().clock}</Text>
+                                <Text class="w-[72px] pt-0.5 font-mono text-xs text-(--text-xs) tabular-nums text-muted-foreground">{event().clock}</Text>
                                 <If when={!isMobile()}>
                                   <JournalAudience kind={event().audienceKind} text={event().audienceText} />
                                 </If>
@@ -735,7 +735,7 @@ export function MemoriesPage() {
                                     <JournalAudience kind={event().audienceKind} text={event().audienceText} />
                                   </If>
                                   <View selectable>
-                                    <Text class="text-sm leading-[17.1px] text-foreground" style={{ numberOfLines: 4 }}>
+                                    <Text class="text-sm text-(--text-sm) leading-(--leading-17-1) text-foreground" style={{ numberOfLines: 4 }}>
                                       {event().text || t("memories_journal_no_text")}
                                     </Text>
                                   </View>
@@ -743,18 +743,18 @@ export function MemoriesPage() {
                                     <If when={event().chatPath}>
                                       <Text
                                         role="link"
-                                        class="font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                                        class="font-mono text-(--text-11) text-muted-foreground hover:text-foreground"
                                         onPress={() => void navigate(event().chatPath)}
                                       >
                                         {`${event().trace?.task_id || t("memories_open_chat")} ↗`}
                                       </Text>
                                     </If>
                                     <If when={!event().chatPath && event().trace?.task_id}>
-                                      <Text class="font-mono text-[11px] text-muted-foreground">{event().trace?.task_id ?? ""}</Text>
+                                      <Text class="font-mono text-(--text-11) text-muted-foreground">{event().trace?.task_id ?? ""}</Text>
                                     </If>
                                     <If when={event().memory}>
                                       {(memory) => (
-                                        <Text role="button" class="text-xs text-blue underline hover:text-ink" onPress={() => openMemory(memory())}>
+                                        <Text role="button" class="text-xs text-(--text-xs) text-blue underline hover:text-ink" onPress={() => openMemory(memory())}>
                                           {t("memories_remembered_as", { value: memory().description })}
                                         </Text>
                                       )}
@@ -778,23 +778,23 @@ export function MemoriesPage() {
                     {/* The phone's page bar names the subject already. */}
                     <If when={!isMobile()}>
                       <View selectable>
-                        <Text class="text-lg font-semibold leading-normal tracking-[-0.01em] text-foreground" role="header">
+                        <Text class="text-lg text-(--text-lg) font-semibold leading-normal tracking-[-0.01em] text-foreground" role="header">
                           {subject() ? subjectTitle(subject()) : t("memories_all_subjects")}
                         </Text>
                       </View>
                     </If>
-                    <Text class="max-w-[520px] text-xs leading-normal text-muted-foreground">{subjectLine(subject())}</Text>
+                    <Text class="max-w-[520px] text-xs text-(--text-xs) leading-normal text-muted-foreground">{subjectLine(subject())}</Text>
                   </View>
 
                   <If when={!items().length}>
                     <View class="items-center gap-2.5 px-4 py-14" testID="memories-empty">
                       <Icon name="PhBrain" size={28} color="muted-foreground" />
-                      <Text class="max-w-[360px] text-center text-sm leading-normal text-muted-foreground">{t("memories_empty")}</Text>
+                      <Text class="max-w-[360px] text-center text-sm text-(--text-sm) leading-normal text-muted-foreground">{t("memories_empty")}</Text>
                     </View>
                   </If>
                   <If when={items().length > 0 && !sections().length}>
                     <View class="items-center gap-2.5 px-4 py-10">
-                      <Text class="text-center text-sm leading-normal text-muted-foreground">{t("memories_no_match")}</Text>
+                      <Text class="text-center text-sm text-(--text-sm) leading-normal text-muted-foreground">{t("memories_no_match")}</Text>
                       <If when={filterActive()}>
                         <Button variant="outlined" size="sm" label={t("logs_clear_filters")} onPress={clearFilters} testID="memories-clear-filters" />
                       </If>
@@ -860,7 +860,7 @@ export function MemoriesPage() {
         <If when={editTarget()}>
           {(target) => (
             <View class="gap-3 pt-2">
-              <Text class="font-mono text-[11px] text-muted-foreground">{`${target().subject}/${target().name ?? ""}`}</Text>
+              <Text class="font-mono text-(--text-11) text-muted-foreground">{`${target().subject}/${target().name ?? ""}`}</Text>
               <View class={isMobile() ? "gap-3" : "flex-row gap-3"}>
                 <EditField label={t("memories_field_type")} half>
                   <SelectField
@@ -879,7 +879,7 @@ export function MemoriesPage() {
                   />
                 </EditField>
               </View>
-              <Text class="-mt-1 text-xs leading-normal text-muted-foreground">{t(`memories_visibility_hint_${draft().visibility}`)}</Text>
+              <Text class="-mt-1 text-xs text-(--text-xs) leading-normal text-muted-foreground">{t(`memories_visibility_hint_${draft().visibility}`)}</Text>
               <EditField label={t("memories_field_description")}>
                 <TextField
                   accessibilityLabel={t("memories_field_description")}
@@ -941,12 +941,12 @@ function Banner(props: { label: string; text: string; children?: JSX.Element }) 
   return (
     <View role="alert" class={`flex-row flex-wrap items-center gap-x-2.5 gap-y-1.5 ${CARD_CORNERS} border border-warn/45 bg-paper/70 px-3 py-2`}>
       <View class="size-[7px] rounded-[1px] bg-status-pending" />
-      <Text class="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-status-pending">
+      <Text class="font-mono text-(--text-11) font-medium uppercase tracking-[0.12em] text-status-pending">
         <Text class="opacity-45">[</Text>
         {props.label}
         <Text class="opacity-45">]</Text>
       </Text>
-      <Text class="min-w-65 flex-1 text-xs leading-normal text-foreground">{props.text}</Text>
+      <Text class="min-w-65 flex-1 text-xs text-(--text-xs) leading-normal text-foreground">{props.text}</Text>
       {props.children}
     </View>
   );
@@ -995,7 +995,7 @@ function MemoryRow(props: {
         <If when={!stacked()}>
           <View class="w-[104px] flex-row items-center gap-2 pt-0.5">
             <VisibilityMark value={props.item.visibility} />
-            <Text class="text-xs leading-normal text-muted-foreground">{t(`memories_visibility_${props.item.visibility}`)}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t(`memories_visibility_${props.item.visibility}`)}</Text>
           </View>
         </If>
         <View class={`flex-row items-start gap-4 ${stacked() ? "" : "flex-1"}`}>
@@ -1003,18 +1003,18 @@ function MemoryRow(props: {
             <If when={stacked()}>
               <View class="flex-row items-center gap-2">
                 <VisibilityMark value={props.item.visibility} />
-                <Text class="text-xs leading-normal text-muted-foreground">{t(`memories_visibility_${props.item.visibility}`)}</Text>
+                <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t(`memories_visibility_${props.item.visibility}`)}</Text>
               </View>
             </If>
-            <Text class="text-sm font-medium leading-[20.3px] text-foreground">{props.item.description}</Text>
-            <Text class="text-xs leading-[21.7px] text-subtle" style={{ numberOfLines: props.open ? 0 : 1 }}>
+            <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-20-3) text-foreground">{props.item.description}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-21-7) text-subtle" style={{ numberOfLines: props.open ? 0 : 1 }}>
               {props.claimText ? <Text class="font-semibold text-blue">{`${props.claimText} `}</Text> : null}
               {props.item.body}
             </Text>
             <View class="flex-row flex-wrap gap-x-3 gap-y-0.5">
-              <Text class="text-xs leading-normal tabular-nums text-muted-foreground">{t(`memories_type_${props.item.type}`)}</Text>
-              <Text class="text-xs leading-normal tabular-nums text-muted-foreground">{props.learnedText}</Text>
-              <Text class="text-xs leading-normal tabular-nums text-muted-foreground">{formatShortTime(props.item.updated_at)}</Text>
+              <Text class="text-xs text-(--text-xs) leading-normal tabular-nums text-muted-foreground">{t(`memories_type_${props.item.type}`)}</Text>
+              <Text class="text-xs text-(--text-xs) leading-normal tabular-nums text-muted-foreground">{props.learnedText}</Text>
+              <Text class="text-xs text-(--text-xs) leading-normal tabular-nums text-muted-foreground">{formatShortTime(props.item.updated_at)}</Text>
             </View>
           </View>
           <TurnCaret open={props.open} size={16} duration={MOTION_NORMAL} class="mt-0.5" />
@@ -1024,7 +1024,7 @@ function MemoryRow(props: {
       <If when={props.open}>
         <View class={`gap-3.5 bg-hover-soft pb-4 pr-4 pt-1 ${stacked() ? "pl-4" : "pl-[136px]"}`}>
           <View class="flex-row flex-wrap items-center gap-x-3 gap-y-2">
-            <Text class="text-xs font-medium text-muted-foreground">{t("memories_who_may_hear")}</Text>
+            <Text class="text-xs text-(--text-xs) font-medium text-muted-foreground">{t("memories_who_may_hear")}</Text>
             <View class={`${CONTROL_CORNERS} h-8 flex-row border border-line-soft bg-paper p-0.5`} accessibilityLabel={t("memories_field_visibility")}>
               <Each of={[...VISIBILITIES]}>
                 {(value) => (
@@ -1043,14 +1043,14 @@ function MemoryRow(props: {
                     }}
                   >
                     <VisibilityMark value={value()} dim={props.item.visibility !== value()} />
-                    <Text class={`text-xs font-medium ${props.item.visibility === value() ? "text-foreground" : "text-muted-foreground"}`}>
+                    <Text class={`text-xs text-(--text-xs) font-medium ${props.item.visibility === value() ? "text-foreground" : "text-muted-foreground"}`}>
                       {t(`memories_visibility_${value()}`)}
                     </Text>
                   </BaseButton>
                 )}
               </Each>
             </View>
-            <Text class="min-w-55 flex-1 text-xs leading-normal text-muted-foreground">{t(`memories_visibility_hint_${props.item.visibility}`)}</Text>
+            <Text class="min-w-55 flex-1 text-xs text-(--text-xs) leading-normal text-muted-foreground">{t(`memories_visibility_hint_${props.item.visibility}`)}</Text>
           </View>
 
           <If when={props.confirmingPublic}>
@@ -1078,7 +1078,7 @@ function MemoryRow(props: {
             <Button variant="outlined" size="sm" label={t("action_edit")} onPress={() => props.onEdit()} testID={`memory-edit:${props.item.id}`} />
             <Button variant="ghost-danger" size="sm" label={t("memories_forget")} onPress={() => props.onForget()} testID={`memory-forget:${props.item.id}`} />
             <View selectable class="ml-auto">
-              <Text class="font-mono text-[11px] text-muted-foreground">{`${props.item.subject}/${props.item.name ?? ""}`}</Text>
+              <Text class="font-mono text-(--text-11) text-muted-foreground">{`${props.item.subject}/${props.item.name ?? ""}`}</Text>
             </View>
           </View>
         </View>
@@ -1108,7 +1108,7 @@ function SinceField(props: { value: string; onChange: (value: string) => void })
       trigger={
         <View class={`h-9.5 min-w-36 flex-row items-center gap-2 ${CONTROL_CORNERS} border border-input bg-field px-2.5 hover:border-ring`}>
           <Icon name="PhCalendarBlank" size={14} color="muted-foreground" />
-          <Text class={`text-sm tabular-nums ${props.value ? "text-foreground" : "text-placeholder"}`}>
+          <Text class={`text-sm text-(--text-sm) tabular-nums ${props.value ? "text-foreground" : "text-placeholder"}`}>
             {props.value || t("memories_journal_since")}
           </Text>
         </View>
@@ -1122,7 +1122,7 @@ function JournalAudience(props: { kind?: string; text: string }) {
   return (
     <View class={`flex-row items-center gap-[7px] pt-[3px] ${isMobile() ? "" : "w-[150px]"}`}>
       <View class={`size-[7px] rounded-[1px] ${AUDIENCE_MARK[props.kind || "owner"] ?? "bg-blue"}`} />
-      <Text class="flex-1 font-mono text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+      <Text class="flex-1 font-mono text-(--text-11) text-muted-foreground" style={{ numberOfLines: 1 }}>
         {props.text}
       </Text>
     </View>
@@ -1133,7 +1133,7 @@ function JournalAudience(props: { kind?: string; text: string }) {
 function EditField(props: { label: string; half?: boolean; children?: JSX.Element }) {
   return (
     <View class={`gap-1.5 ${props.half && !isMobile() ? "flex-1" : ""}`} style={{ minWidth: 0 }}>
-      <Text class="font-mono text-[11px] font-medium uppercase leading-[15.4px] tracking-[0.04em] text-muted-foreground">{props.label}</Text>
+      <Text class="font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[0.04em] text-muted-foreground">{props.label}</Text>
       {props.children}
     </View>
   );

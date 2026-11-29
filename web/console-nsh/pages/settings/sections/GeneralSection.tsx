@@ -76,7 +76,7 @@ export function GeneralSection(props: { s: SettingsStore }) {
               testID="settings-logout"
             >
               <If when={!s.loggingOut()}>
-                <Text class="text-sm font-medium text-danger">{t("action_logout")}</Text>
+                <Text class="text-sm text-(--text-sm) font-medium text-danger">{t("action_logout")}</Text>
               </If>
             </Button>
           </SettingRow>

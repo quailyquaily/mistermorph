@@ -31,7 +31,7 @@ import { AuditBadge, t } from "./parts";
 const EMPTY: CoderQuotaPayload = { quotas: [], available: {}, errors: {} };
 
 /** The Usage page's mono label style: a window's name. */
-const LABEL = "font-mono text-xs font-medium uppercase leading-normal tracking-[0.12em] text-subtle";
+const LABEL = "font-mono text-xs text-(--text-xs) font-medium uppercase leading-normal tracking-[0.12em] text-subtle";
 
 export function CoderQuotaButton() {
   const payload = signal<CoderQuotaPayload>(EMPTY);
@@ -91,7 +91,7 @@ export function CoderQuotaButton() {
                   <Divider />
                 </If>
                 <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-                  <Text class="text-base font-semibold text-foreground">{coder().title}</Text>
+                  <Text class="text-base text-(--text-base) font-semibold text-foreground">{coder().title}</Text>
                   <If when={coder().quota?.plan}>
                     <Badge label={String(coder().quota?.plan ?? "").toUpperCase()} />
                   </If>
@@ -105,12 +105,12 @@ export function CoderQuotaButton() {
                   <View class="flex-1" />
                   <If when={reading() && coder().available} else={
                     <If when={coder().quota?.observed_at}>
-                      <Text class="font-mono text-xs text-subtle tabular-nums" testID={`stats-coder-${coder().backend}-observed`}>
+                      <Text class="font-mono text-xs text-(--text-xs) text-subtle tabular-nums" testID={`stats-coder-${coder().backend}-observed`}>
                         {t("stats_coders_observed", { time: formatShortTime(coder().quota?.observed_at ?? "") })}
                       </Text>
                     </If>
                   }>
-                    <Text class="font-mono text-xs text-subtle" testID={`stats-coder-${coder().backend}-reading`}>
+                    <Text class="font-mono text-xs text-(--text-xs) text-subtle" testID={`stats-coder-${coder().backend}-reading`}>
                       {t("stats_coders_reading")}
                     </Text>
                   </If>
@@ -122,7 +122,7 @@ export function CoderQuotaButton() {
                     <If
                       when={reading() && coder().available}
                       else={
-                        <Text class="text-sm text-subtle" testID={`stats-coder-${coder().backend}-empty`}>
+                        <Text class="text-sm text-(--text-sm) text-subtle" testID={`stats-coder-${coder().backend}-empty`}>
                           {t("stats_coders_empty")}
                         </Text>
                       }
@@ -141,9 +141,9 @@ export function CoderQuotaButton() {
                           {/* A model group's limits come under its name and the models that share them. */}
                           <If when={group().name}>
                             <View class="gap-0.5" testID={`stats-coder-${coder().backend}-group-${groupIndex()}`}>
-                              <Text class="text-sm font-medium text-foreground">{group().name}</Text>
+                              <Text class="text-sm text-(--text-sm) font-medium text-foreground">{group().name}</Text>
                               <If when={group().models.length > 0}>
-                                <Text class="text-xs text-subtle" testID={`stats-coder-${coder().backend}-group-${groupIndex()}-models`}>
+                                <Text class="text-xs text-(--text-xs) text-subtle" testID={`stats-coder-${coder().backend}-group-${groupIndex()}-models`}>
                                   {group().models.join(", ")}
                                 </Text>
                               </If>
@@ -191,7 +191,7 @@ function WindowRow(props: { window: QuotaWindow; reading: boolean; testID: strin
     <View class="gap-1.5" testID={props.testID}>
       <View class="flex-row items-end justify-between gap-3">
         <Text class={LABEL}>{windowLabel(props.window)}</Text>
-        <Text class={`text-lg font-semibold leading-none tabular-nums ${shareClass()}`} testID={`${props.testID}-used`}>
+        <Text class={`text-lg text-(--text-lg) font-semibold leading-none tabular-nums ${shareClass()}`} testID={`${props.testID}-used`}>
           {share()}
         </Text>
       </View>
@@ -208,7 +208,7 @@ function WindowRow(props: { window: QuotaWindow; reading: boolean; testID: strin
       >
         <ProgressBar indeterminate label={t("stats_coders_reading")} />
       </If>
-      <Text class="font-mono text-xs text-subtle tabular-nums" testID={`${props.testID}-detail`}>
+      <Text class="font-mono text-xs text-(--text-xs) text-subtle tabular-nums" testID={`${props.testID}-detail`}>
         {caption() || " "}
       </Text>
     </View>

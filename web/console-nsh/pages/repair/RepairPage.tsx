@@ -261,11 +261,11 @@ export function RepairPage() {
       >
         <View class="w-full gap-4" style={{ maxWidth: 760 }}>
           <View class="gap-2 p-2">
-            <Text class="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">{t("repair_kicker")}</Text>
-            <Text role="header" class="text-[32px] font-semibold leading-[34.6px] tracking-[-0.02em] text-foreground">
+            <Text class="text-xs text-(--text-xs) font-semibold uppercase tracking-[0.08em] text-muted-foreground">{t("repair_kicker")}</Text>
+            <Text role="header" class="text-(--text-32) font-semibold leading-(--leading-34-6) tracking-[-0.02em] text-foreground">
               {t("repair_title")}
             </Text>
-            <Text class="text-base leading-[49.6px] text-muted-foreground">{t("repair_intro")}</Text>
+            <Text class="text-base text-(--text-base) leading-(--leading-49-6) text-muted-foreground">{t("repair_intro")}</Text>
           </View>
 
           <If when={loading()}>
@@ -285,10 +285,10 @@ export function RepairPage() {
                     title={issueTitle(item())}
                     meta={
                       <View class="flex-1 flex-row items-center">
-                        <Text class="shrink text-xs text-subtle line-clamp-1">{item().name}</Text>
+                        <Text class="shrink text-xs text-(--text-xs) text-subtle line-clamp-1">{item().name}</Text>
                         <If when={fieldLabel(item())}>
                           <View class="ml-2.5 bg-primary/10 px-1.5 py-0.75">
-                            <Text class="font-mono text-xs text-primary">{fieldLabel(item())}</Text>
+                            <Text class="font-mono text-xs text-(--text-xs) text-primary">{fieldLabel(item())}</Text>
                           </View>
                         </If>
                       </View>
@@ -296,10 +296,10 @@ export function RepairPage() {
                     testID={`repair-item-${issueID(item())}`}
                   >
                     <View selectable>
-                      <Text class="font-mono text-xs text-muted-foreground line-clamp-1">{item().path}</Text>
+                      <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{item().path}</Text>
                     </View>
                     <View selectable class={`${CARD_CORNERS} border border-line-soft bg-line-soft/30 px-3 py-2.5`}>
-                      <Text class="font-mono text-base leading-normal text-subtle">{item().error}</Text>
+                      <Text class="font-mono text-base text-(--text-base) leading-normal text-subtle">{item().error}</Text>
                     </View>
                     <View class={phone() ? "gap-2.5" : "flex-row flex-wrap justify-end gap-2.5"}>
                       <If when={canRetry(item())}>
@@ -338,7 +338,7 @@ export function RepairPage() {
           </If>
 
           <If when={!loading() && !err() && items().length === 0}>
-            <Text class="px-2 text-xs text-muted-foreground" testID="repair-empty">
+            <Text class="px-2 text-xs text-(--text-xs) text-muted-foreground" testID="repair-empty">
               {t("repair_empty")}
             </Text>
           </If>
@@ -380,7 +380,7 @@ export function RepairPage() {
       >
         <View class="gap-1.5">
           <Kicker>{t("repair_secret_field_label")}</Kicker>
-          <Text class="font-mono text-sm text-foreground">{fieldLabel(replaceTarget())}</Text>
+          <Text class="font-mono text-sm text-(--text-sm) text-foreground">{fieldLabel(replaceTarget())}</Text>
         </View>
         <TextField
           value={secretValue()}

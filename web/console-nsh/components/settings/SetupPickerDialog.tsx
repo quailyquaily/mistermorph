@@ -253,10 +253,10 @@ export function SetupPickerDialogContent(props: SetupPickerDialogContentProps) {
       <>
         <If when={entryProps.entry.kind === "group"}>
           <View class="flex-row items-baseline justify-between gap-2 px-2 pb-1 pt-2.5">
-            <Text class="font-mono text-xs uppercase tracking-wide text-muted-foreground">
+            <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-wide text-muted-foreground">
               {(entryProps.entry as Extract<Entry, { kind: "group" }>).group?.title ?? ""}
             </Text>
-            <Text class="font-mono text-xs text-muted-foreground">
+            <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">
               {String((entryProps.entry as Extract<Entry, { kind: "group" }>).group?.items.length ?? "")}
             </Text>
           </View>
@@ -274,14 +274,14 @@ export function SetupPickerDialogContent(props: SetupPickerDialogContentProps) {
               active() === (entryProps.entry as Extract<Entry, { kind: "custom" }>).index ? "bg-hover" : ""
             }`}
           >
-            <Text class="flex-1 text-sm text-foreground">
+            <Text class="flex-1 text-sm text-(--text-sm) text-foreground">
               {customText((entryProps.entry as Extract<Entry, { kind: "custom" }>).value ?? "")}
             </Text>
-            <Text class="text-xs text-muted-foreground">↵</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">↵</Text>
           </View>
         </If>
         <If when={entryProps.entry.kind === "empty"}>
-          <Text class="px-2 py-3 text-sm text-muted-foreground" testID="setup-picker-empty">
+          <Text class="px-2 py-3 text-sm text-(--text-sm) text-muted-foreground" testID="setup-picker-empty">
             {props.emptyText ?? ""}
           </Text>
         </If>
@@ -312,21 +312,21 @@ export function SetupPickerDialogContent(props: SetupPickerDialogContentProps) {
       >
         <View class="flex-1 gap-0.5">
           <Text
-            class={`text-sm ${selected() ? "font-semibold text-foreground" : avoid() ? "text-muted-foreground" : "text-foreground"}`}
+            class={`text-sm text-(--text-sm) ${selected() ? "font-semibold text-foreground" : avoid() ? "text-muted-foreground" : "text-foreground"}`}
           >
             <Each of={parts()}>
               {(part) => <Text class={part().match ? "bg-selection" : ""}>{part().text}</Text>}
             </Each>
           </Text>
           <If when={row()?.item.note}>
-            <Text class="text-xs text-muted-foreground">{String(row()?.item.note ?? "")}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{String(row()?.item.note ?? "")}</Text>
           </If>
           <If when={props.showValue !== false && row()?.item.value}>
-            <Text class="font-mono text-xs text-muted-foreground line-clamp-1">{String(row()?.item.value ?? "")}</Text>
+            <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{String(row()?.item.value ?? "")}</Text>
           </If>
         </View>
         <If when={row()?.item.meta}>
-          <Text class="text-xs text-muted-foreground">{String(row()?.item.meta ?? "")}</Text>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">{String(row()?.item.meta ?? "")}</Text>
         </If>
         <If when={selected()}>
           <Icon name="PhCheck" size={16} color="blue" />

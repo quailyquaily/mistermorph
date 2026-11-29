@@ -152,7 +152,7 @@ function ChannelTile(props: { s: SettingsStore; item: { id: string; titleKey: st
           class={`overflow-hidden ${lit() ? "" : "grayscale"}`}
           style={{ width: 44, height: 44, opacity: props.item.configured ? 1 : hovered() ? 0.8 : 0.45 }}
         />
-        <Text class="max-w-full text-center text-xs leading-[16.2px] text-subtle">{t(props.item.titleKey)}</Text>
+        <Text class="max-w-full text-center text-xs text-(--text-xs) leading-(--leading-16-2) text-subtle">{t(props.item.titleKey)}</Text>
         <If when={props.item.running}>
           <View
             accessibilityLabel={t("settings_channel_state_running")}

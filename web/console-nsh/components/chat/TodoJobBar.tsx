@@ -135,12 +135,12 @@ export function TodoJobBar(props: TodoJobBarProps) {
     // The capsule sits as far above the foot as the navigation's does, and on a phone is as tall.
     <View class="w-full items-center gap-2 pt-2" style={{ pointerEvents: "box-none", paddingBottom: BAR_BELOW }} testID="chat-todo-job">
       <If when={props.error}>
-        <Text role="alert" class="max-w-full px-2 text-center text-sm text-danger" testID="chat-todo-job-error">
+        <Text role="alert" class="max-w-full px-2 text-center text-sm text-(--text-sm) text-danger" testID="chat-todo-job-error">
           {props.error}
         </Text>
       </If>
       <If when={props.note}>
-        <Text class="max-w-full px-2 text-center text-sm text-muted-foreground" testID="chat-todo-job-note">
+        <Text class="max-w-full px-2 text-center text-sm text-(--text-sm) text-muted-foreground" testID="chat-todo-job-note">
           {props.note}
         </Text>
       </If>

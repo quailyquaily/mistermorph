@@ -23,7 +23,7 @@ export function LanguageSelector(props: { class?: string }) {
       trigger={
         <View role="button" accessibilityLabel={current().label} class={`flex-row items-center gap-1.5 ${TRIGGER_CORNERS} px-2 py-1 hover:bg-hover ${props.class ?? ""}`}>
           <Icon name="PhGlobe" size={14} color="muted-foreground" />
-          <Text class="text-xs text-subtle">{current().label}</Text>
+          <Text class="text-xs text-(--text-xs) text-subtle">{current().label}</Text>
         </View>
       }
       items={LANGUAGES.map((item) => ({

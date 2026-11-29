@@ -62,11 +62,11 @@ export function ChatSoloSourceDialog(props: { open: boolean; source: SoloSource 
                 <Icon name={ICON[detailKind(now())]} size={16} color="muted-foreground" />
               </View>
               <View class="min-w-0 shrink gap-0.5">
-                <Text class={`text-sm font-medium text-foreground ${isWorkspace() ? "font-mono" : ""}`} testID="chat-solo-source-dialog-name">
+                <Text class={`text-sm text-(--text-sm) font-medium text-foreground ${isWorkspace() ? "font-mono" : ""}`} testID="chat-solo-source-dialog-name">
                   {soloSourceText(now())}
                 </Text>
                 <If when={fullPath()}>
-                  <Text class="font-mono text-xs text-subtle" accessibilityLabel={t("chat_solo_source_details_path", { path: fullPath() })} testID="chat-solo-source-dialog-path">
+                  <Text class="font-mono text-xs text-(--text-xs) text-subtle" accessibilityLabel={t("chat_solo_source_details_path", { path: fullPath() })} testID="chat-solo-source-dialog-path">
                     {fullPath()}
                   </Text>
                 </If>
@@ -75,17 +75,17 @@ export function ChatSoloSourceDialog(props: { open: boolean; source: SoloSource 
             <If
               when={uses().length > 0}
               else={
-                <Text class="text-sm text-subtle" testID="chat-solo-source-dialog-empty">
+                <Text class="text-sm text-(--text-sm) text-subtle" testID="chat-solo-source-dialog-empty">
                   {t("chat_solo_source_details_none")}
                 </Text>
               }
             >
               <View class="gap-2" testID="chat-solo-source-dialog-uses">
                 <View class="flex-row items-center gap-3">
-                  <Text class="min-w-0 flex-1 text-xs text-muted-foreground" role="header">
+                  <Text class="min-w-0 flex-1 text-xs text-(--text-xs) text-muted-foreground" role="header">
                     {t("chat_solo_source_details_uses")}
                   </Text>
-                  <Text class="text-xs text-muted-foreground">{t("chat_solo_source_details_calls")}</Text>
+                  <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_solo_source_details_calls")}</Text>
                 </View>
                 <Each of={uses()} key={(use) => use.action}>
                   {(use) => (
@@ -94,14 +94,14 @@ export function ChatSoloSourceDialog(props: { open: boolean; source: SoloSource 
                       accessibilityLabel={t("chat_solo_source_details_use_label", { use: soloSourceUseText(now(), use()), count: String(use().count) })}
                       testID={`chat-solo-source-use.${use().action}`}
                     >
-                      <Text class="min-w-0 flex-1 text-sm text-foreground">{soloSourceUseText(now(), use())}</Text>
-                      <Text class="text-sm tabular-nums text-subtle" testID={`chat-solo-source-use-count.${use().action}`}>
+                      <Text class="min-w-0 flex-1 text-sm text-(--text-sm) text-foreground">{soloSourceUseText(now(), use())}</Text>
+                      <Text class="text-sm text-(--text-sm) tabular-nums text-subtle" testID={`chat-solo-source-use-count.${use().action}`}>
                         {String(use().count)}
                       </Text>
                     </View>
                   )}
                 </Each>
-                <Text class="text-xs text-muted-foreground">{t("chat_solo_source_details_note")}</Text>
+                <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_solo_source_details_note")}</Text>
               </View>
             </If>
           </View>

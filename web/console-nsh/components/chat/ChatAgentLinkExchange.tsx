@@ -54,10 +54,10 @@ export function ChatAgentLinkExchange(props: {
           accessibilityLabel={t("chat_agentlink_title")}
           class="flex-row items-center gap-1.5 self-start rounded-(--radius) px-1.5 py-0.5 hover:bg-hover"
         >
-          <Text class="font-mono text-xs uppercase text-muted-foreground">{t("chat_agentlink_title")}</Text>
-          <Text class="text-xs text-foreground">{peers()}</Text>
+          <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{t("chat_agentlink_title")}</Text>
+          <Text class="text-xs text-(--text-xs) text-foreground">{peers()}</Text>
           <If when={count() > 0}>
-            <Text class="text-xs text-muted-foreground">{t("chat_agentlink_count", { count: count() })}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_agentlink_count", { count: count() })}</Text>
           </If>
           <Icon name={open() ? "PhCaretUp" : "PhCaretDown"} size={11} color="muted-foreground" />
         </BaseButton>
@@ -69,9 +69,9 @@ export function ChatAgentLinkExchange(props: {
                   <View class={`mt-1.5 size-2 border ${dotClass(message().direction)}`} />
                   <View class="flex-1 gap-1">
                     <View class="flex-row items-center gap-2">
-                      <Text class="text-xs font-medium text-subtle">{label(message())}</Text>
+                      <Text class="text-xs text-(--text-xs) font-medium text-subtle">{label(message())}</Text>
                       <If when={timeText(message().at)}>
-                        <Text class="font-mono text-xs text-muted-foreground">{timeText(message().at)}</Text>
+                        <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{timeText(message().at)}</Text>
                       </If>
                     </View>
                     <If when={message().text}>

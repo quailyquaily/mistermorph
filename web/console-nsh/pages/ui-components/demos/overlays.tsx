@@ -151,7 +151,7 @@ function DialogLayerDemo() {
       </V>
       <DialogLayer open={open() !== ""} onClose={close} sheet={open() === "sheet"} label={t("uig_fixture_title")} panelClass="w-full max-w-[420px]" testID="uig-dialoglayer">
         <View class="gap-2 p-4">
-          <Text class="text-base font-semibold text-foreground" role="header">{t("uig_fixture_title")}</Text>
+          <Text class="text-base text-(--text-base) font-semibold text-foreground" role="header">{t("uig_fixture_title")}</Text>
           <Muted>{t("uig_fixture_dialog_text")}</Muted>
         </View>
         <DialogActions class="flex-row items-center justify-end gap-3 border-t border-line px-4 py-2">
@@ -180,7 +180,7 @@ function SidePaneDemo() {
           <View class="min-w-0 flex-1 p-3"><Muted>{LONG_TEXT}</Muted></View>
           <SidePane open={column.on()} onClose={() => column.set(false)} label={t("uig_fixture_title")} class="w-56">
             <View class="gap-2 p-3" testID="uig-sidepane-body">
-              <Text class="text-sm font-medium text-foreground">{t("uig_fixture_title")}</Text>
+              <Text class="text-sm text-(--text-sm) font-medium text-foreground">{t("uig_fixture_title")}</Text>
               <Muted>{t("uig_fixture_hint")}</Muted>
             </View>
           </SidePane>
@@ -190,7 +190,7 @@ function SidePaneDemo() {
         <Button variant="outlined" label={t("uig_fixture_open")} onPress={() => sheet.set(true)} />
         <SidePane open={sheet.on()} onClose={() => sheet.set(false)} sheet label={t("uig_fixture_title")}>
           <View class="gap-3 p-4">
-            <Text class="text-base font-medium text-foreground">{t("uig_fixture_title")}</Text>
+            <Text class="text-base text-(--text-base) font-medium text-foreground">{t("uig_fixture_title")}</Text>
             <Muted>{t("uig_fixture_dialog_text")}</Muted>
             <Button variant="outlined" label={t("action_close")} onPress={() => sheet.set(false)} />
           </View>

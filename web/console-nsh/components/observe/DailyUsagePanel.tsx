@@ -468,7 +468,7 @@ export function DailyUsagePanel() {
       gap={14}
       testID="stats-daily"
       meta={
-        <Text class="font-mono text-[11px] leading-[15.4px] tracking-[0.06em] text-subtle line-clamp-1" tooltip={hint(t("stats_daily_zone", { zone: timeZone }))}>
+        <Text class="font-mono text-(--text-11) leading-(--leading-15-4) tracking-[0.06em] text-subtle line-clamp-1" tooltip={hint(t("stats_daily_zone", { zone: timeZone }))}>
           {timeZone}
         </Text>
       }
@@ -492,7 +492,7 @@ export function DailyUsagePanel() {
         <ProgressBar indeterminate label={t("runtime_loading")} />
       </If>
       <If when={err()}>
-        <Text class="text-xs text-danger" role="alert">
+        <Text class="text-xs text-(--text-xs) text-danger" role="alert">
           {err()}
         </Text>
       </If>
@@ -646,12 +646,12 @@ export function DailyUsagePanel() {
             placement="left"
             tickValues={series().ticks}
             format={(value) => axisValue(value)}
-            labelClass="pr-2.5 font-mono text-[11px] leading-none tabular-nums text-subtle"
+            labelClass="pr-2.5 font-mono text-(--text-11) leading-none tabular-nums text-subtle"
           />
           <PlotAxis
             tickValues={labelIndices()}
             format={(index) => series().days[index]?.label ?? ""}
-            labelClass="pt-1.5 font-mono text-[11px] leading-[13.2px] tabular-nums text-subtle"
+            labelClass="pt-1.5 font-mono text-(--text-11) leading-(--leading-13-2) tabular-nums text-subtle"
           />
         </Plot>
         {/* Which half is whose, at the two ends of the value axis. */}
@@ -727,9 +727,9 @@ export function DailyUsagePanel() {
 }
 
 // Vue's .stats-daily-key/.stats-daily-value face: mono label size.
-const MONO = "font-mono text-[11px] leading-[15.4px] tabular-nums";
+const MONO = "font-mono text-(--text-11) leading-(--leading-15-4) tabular-nums";
 // The source names at the ends of the value axis: smaller than its tick labels, in caps.
-const AXIS_END = "font-mono text-[9px] leading-[11px] uppercase tracking-[0.1em] text-subtle";
+const AXIS_END = "font-mono text-(--text-9) leading-(--leading-11) uppercase tracking-[0.1em] text-subtle";
 
 // A bar per series, and its hatched twin for today, for one half of the stack.
 function stackBars(prefix: string) {

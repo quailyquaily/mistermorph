@@ -311,7 +311,7 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
       foot={
         showFoot() ? (
           <>
-            <Text class={`flex-1 text-xs ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
+            <Text class={`flex-1 text-xs text-(--text-xs) ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
               {dialogError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
             </Text>
             <Button
@@ -387,7 +387,7 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
             />
             <View class="gap-2">
               <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-xs font-medium text-subtle">{t("settings_mcp_environment")}</Text>
+                <Text class="text-xs text-(--text-xs) font-medium text-subtle">{t("settings_mcp_environment")}</Text>
                 <Button
                   variant="plain"
                   icon="PhPlus"
@@ -414,7 +414,7 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
         />
         <View class="gap-2">
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-xs font-medium text-subtle">{t("settings_mcp_headers")}</Text>
+            <Text class="text-xs text-(--text-xs) font-medium text-subtle">{t("settings_mcp_headers")}</Text>
             <Button
               variant="plain"
               icon="PhPlus"
@@ -478,7 +478,7 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
         >
           <If when={props.readOnly}>
             <View class={`${CARD_CORNERS} border border-warn bg-card px-3 py-2.5`}>
-              <Text class="text-xs text-foreground">{props.readOnlyMessage ?? ""}</Text>
+              <Text class="text-xs text-(--text-xs) text-foreground">{props.readOnlyMessage ?? ""}</Text>
             </View>
           </If>
           {props.before}
@@ -493,7 +493,7 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
             </If>
             <If when={!props.readOnly && props.validationError}>
               <View class={`${CARD_CORNERS} border border-danger bg-card px-3 py-2.5`}>
-                <Text class="text-xs text-danger" testID="mcp-validation-error">
+                <Text class="text-xs text-(--text-xs) text-danger" testID="mcp-validation-error">
                   {props.validationError ?? ""}
                 </Text>
               </View>
@@ -510,8 +510,8 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
                       <View class="mb-1">
                         <Icon name="PhPlugsConnected" size={34} color="muted-foreground" />
                       </View>
-                      <Text class="text-base font-semibold text-subtle">{t("settings_mcp_empty")}</Text>
-                      <Text class="text-center text-base text-muted-foreground">{t("settings_mcp_empty_note")}</Text>
+                      <Text class="text-base text-(--text-base) font-semibold text-subtle">{t("settings_mcp_empty")}</Text>
+                      <Text class="text-center text-base text-(--text-base) text-muted-foreground">{t("settings_mcp_empty_note")}</Text>
                     </View>
                   }
                 >
@@ -531,12 +531,12 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
                             onPress={() => openEdit(index())}
                             class="group flex-1 gap-1 py-3"
                           >
-                            <Text class={`text-sm font-medium leading-[18.9px] ${paneOpen() && editingIndex() === index() ? "text-blue" : "text-foreground group-hover:text-blue"}`}>{server().name}</Text>
-                            <Text class="font-mono text-xs text-muted-foreground line-clamp-1">
+                            <Text class={`text-sm text-(--text-sm) font-medium leading-(--leading-18-9) ${paneOpen() && editingIndex() === index() ? "text-blue" : "text-foreground group-hover:text-blue"}`}>{server().name}</Text>
+                            <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground line-clamp-1">
                               {server().type === "http" ? server().url ?? "" : server().command ?? ""}
                             </Text>
                             <If when={server().on_demand}>
-                              <Text class="text-xs text-muted-foreground">{t("settings_mcp_on_demand_hint", { name: server().name })}</Text>
+                              <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("settings_mcp_on_demand_hint", { name: server().name })}</Text>
                             </If>
                           </View>
                           <SettingSwitch

@@ -150,7 +150,7 @@ function ButtonDemo() {
       </V>
       <V s="selected" row>
         <Button variant="outlined" icon="PhPushPin" title={t("uig_fixture_toggle")} selected={picked.on()} onPress={picked.toggle} testID="uig-button-selected" />
-        <Text class="text-xs text-muted-foreground" testID="uig-button-selected-state">{picked.on() ? t("uig_state_on") : t("uig_state_off")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-button-selected-state">{picked.on() ? t("uig_state_on") : t("uig_state_off")}</Text>
       </V>
       <V s="loading" row>
         <Button
@@ -217,7 +217,7 @@ function TextFieldDemo() {
       <Row>
         <V s="default" class="w-64">
           <TextField label={t("uig_fixture_name")} hint={t("uig_fixture_hint")} value={name.get()} onChange={name.set} testID="uig-textfield-name" />
-          <Text class="text-xs text-muted-foreground" testID="uig-textfield-echo">{t("uig_fixture_echo", { value: name.get() })}</Text>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-textfield-echo">{t("uig_fixture_echo", { value: name.get() })}</Text>
         </V>
         <V s="empty" class="w-64">
           <TextField label={t("uig_fixture_name")} placeholder={t("uig_fixture_placeholder")} value={empty.get()} onChange={empty.set} />
@@ -259,7 +259,7 @@ function ToggleDemo() {
     <Row>
       <V s="default" class="w-72">
         <Toggle checked={a.on()} onChange={a.set} label={t("uig_fixture_toggle")} hint={t("uig_fixture_hint")} testID="uig-toggle" />
-        <Text class="text-xs text-muted-foreground" testID="uig-toggle-state">{a.on() ? t("uig_state_on") : t("uig_state_off")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-toggle-state">{a.on() ? t("uig_state_on") : t("uig_state_off")}</Text>
       </V>
       <V s="long" class="w-72">
         <Toggle checked={b.on()} onChange={b.set} label={LONG_TEXT} hint={LONG_TEXT} />
@@ -291,7 +291,7 @@ function SelectDemo() {
     <Row>
       <V s="default" class="w-64">
         <SelectField label={t("uig_fixture_choice")} hint={t("uig_fixture_hint")} items={fruit()} value={one()} onChange={(value) => one.set(value)} testID="uig-select" />
-        <Text class="text-xs text-muted-foreground" testID="uig-select-echo">{t("uig_fixture_echo", { value: one() ?? "" })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-select-echo">{t("uig_fixture_echo", { value: one() ?? "" })}</Text>
       </V>
       <V s="empty" class="w-64">
         <SelectField label={t("uig_fixture_choice")} placeholder={t("uig_fixture_placeholder")} items={fruit()} value={none()} onChange={(value) => none.set(value)} />
@@ -323,7 +323,7 @@ function MenuDemo() {
     <Row>
       <V s="default" row>
         <DropdownMenu label={t("uig_fixture_choice")} trigger={<MenuIconTrigger label={t("uig_fixture_menu")} testID="uig-menu-trigger" />} items={entries()} />
-        <Text class="text-xs text-muted-foreground" testID="uig-menu-echo">{t("uig_fixture_echo", { value: sort() })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-menu-echo">{t("uig_fixture_echo", { value: sort() })}</Text>
       </V>
       <V l="MenuIconTrigger icon · align end" row>
         <DropdownMenu align="end" trigger={<MenuIconTrigger icon="PhFunnelSimple" label={t("uig_fixture_menu")} />} items={entries()} />
@@ -348,7 +348,7 @@ function TabsDemo() {
     <Col>
       <V s="default">
         <Wide><Tabs items={items()} value={tab()} onChange={(id) => tab.set(id)} accessibilityLabel={t("uig_fixture_choice")} /></Wide>
-        <Text class="text-xs text-muted-foreground" testID="uig-tabs-echo">{t("uig_fixture_echo", { value: tab() })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-tabs-echo">{t("uig_fixture_echo", { value: tab() })}</Text>
       </V>
       <V l="equal">
         <Tabs equal items={items()} value={tab()} onChange={(id) => tab.set(id)} />
@@ -403,8 +403,8 @@ function SectionDemo() {
       </Each>
       <V s="long" l="boxed · list · literal">
         <Section variant="boxed" list literal title={LONG_TEXT} meta={LONG_TEXT}>
-          <View class="px-4 py-2"><Text class="text-sm text-foreground">{t("uig_fixture_option", { n: 1 })}</Text></View>
-          <View class="px-4 py-2"><Text class="text-sm text-foreground">{t("uig_fixture_option", { n: 2 })}</Text></View>
+          <View class="px-4 py-2"><Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_option", { n: 1 })}</Text></View>
+          <View class="px-4 py-2"><Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_option", { n: 2 })}</Text></View>
         </Section>
       </V>
     </Col>
@@ -420,7 +420,7 @@ function ProgressDemo() {
         <View class="flex-row gap-2">
           <Button variant="outlined" size="xs" label="-15" onPress={() => value.update((v) => Math.max(0, v - 15))} />
           <Button variant="outlined" size="xs" label="+15" onPress={() => value.update((v) => Math.min(100, v + 15))} testID="uig-progress-more" />
-          <Text class="text-xs text-muted-foreground" testID="uig-progress-echo">{t("uig_fixture_progress", { percent: value() })}</Text>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-progress-echo">{t("uig_fixture_progress", { percent: value() })}</Text>
         </View>
       </V>
       <V s="loading" l="indeterminate">
@@ -445,12 +445,12 @@ export const CONTROL_DEMOS: DemoMap = {
       <Row>
         <V s="default" l="tooltip" row>
           <TipButton onPress={() => act("TipButton")} tooltip={<Tip text={t("uig_fixture_hint")} />} class="rounded-(--radius) border border-line px-3 py-2 hover:bg-hover">
-            <Text class="text-sm text-foreground">{t("uig_fixture_hover")}</Text>
+            <Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_hover")}</Text>
           </TipButton>
         </V>
         <V s="disabled" row>
           <TipButton disabled tooltip={<Tip text={t("uig_fixture_hint")} />} class="rounded-(--radius) border border-line px-3 py-2 opacity-50">
-            <Text class="text-sm text-foreground">{t("uig_fixture_hover")}</Text>
+            <Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_hover")}</Text>
           </TipButton>
         </V>
       </Row>
@@ -463,19 +463,19 @@ export const CONTROL_DEMOS: DemoMap = {
           {(side) => (
             <V l={side()} row>
               <View class="rounded-(--radius) border border-line-faint px-3 py-2" tooltip={<Tip text={t("uig_fixture_hint")} placement={side()} />}>
-                <Text class="text-sm text-foreground">{t("uig_fixture_hover")}</Text>
+                <Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_hover")}</Text>
               </View>
             </V>
           )}
         </Each>
         <V l="shortcut" row>
           <View class="rounded-(--radius) border border-line-faint px-3 py-2" tooltip={<Tip text={t("uig_fixture_hint")} shortcut="⇧⌘O" />}>
-            <Text class="text-sm text-foreground">{t("uig_fixture_hover")}</Text>
+            <Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_hover")}</Text>
           </View>
         </V>
         <V s="long" row>
           <View class="rounded-(--radius) border border-line-faint px-3 py-2" tooltip={<Tip text={LONG_TEXT} />}>
-            <Text class="text-sm text-foreground">{t("uig_fixture_hover")}</Text>
+            <Text class="text-sm text-(--text-sm) text-foreground">{t("uig_fixture_hover")}</Text>
           </View>
         </V>
       </Row>
@@ -488,7 +488,7 @@ export const CONTROL_DEMOS: DemoMap = {
           {(variant) => (
             <V s="busy" l={variant()}>
               <View class={`relative h-9.5 w-32 items-center justify-center ${CONTROL_CORNERS} border border-line-faint`}>
-                <Text class="text-xs text-muted-foreground">{variant()}</Text>
+                <Text class="text-xs text-(--text-xs) text-muted-foreground">{variant()}</Text>
                 <BusyBeam busy variant={variant()} />
               </View>
             </V>

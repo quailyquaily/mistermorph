@@ -54,7 +54,7 @@ export function boxClass(state: { disabled?: boolean; invalid?: boolean; open?: 
   } ${state.disabled ? "opacity-50" : ""}`;
 }
 
-const INPUT_CLASS = "flex-1 min-w-0 px-3 py-2 text-sm text-foreground placeholder:text-placeholder";
+const INPUT_CLASS = "flex-1 min-w-0 px-3 py-2 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder";
 const PART_CLASS = "flex-row items-center gap-1.5 px-3 hover:bg-blue/6 active:bg-blue/10 focus:bg-blue/10 disabled:opacity-50";
 // The popovers' continuous corners; an item's highlight is inset 4pt from the sides as from the top
 // and bottom (py-1), its corners nested by the hairline and the 4pt (12 - 5: 7pt), its text 12pt in.
@@ -106,7 +106,7 @@ function Part(props: {
         <Icon name={props.icon!} size={14} color={props.quiet ? "muted-foreground" : "subtle"} />
       </If>
       <If when={props.label && !props.icon}>
-        <Text class={`text-sm ${props.quiet ? "text-muted-foreground" : "text-subtle"}`} style={{ numberOfLines: 1 }}>
+        <Text class={`text-sm text-(--text-sm) ${props.quiet ? "text-muted-foreground" : "text-subtle"}`} style={{ numberOfLines: 1 }}>
           {props.label}
         </Text>
       </If>
@@ -169,7 +169,7 @@ export function SettingField(props: {
     >
       <If when={props.label || props.labelRight}>
         <View class="flex-row items-center justify-between gap-3">
-          <Text class="min-w-0 shrink text-sm font-medium leading-[18.9px] text-foreground">{props.label ?? ""}</Text>
+          <Text class="min-w-0 shrink text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{props.label ?? ""}</Text>
           <If when={props.labelRight}>
             <View class="shrink-0">{props.labelRight}</View>
           </If>
@@ -177,7 +177,7 @@ export function SettingField(props: {
       </If>
       {props.children}
       <If when={props.note}>
-        <Text class={`text-xs leading-normal text-muted-foreground ${props.noteItalic ? "italic" : ""}`}>{props.note}</Text>
+        <Text class={`text-xs text-(--text-xs) leading-normal text-muted-foreground ${props.noteItalic ? "italic" : ""}`}>{props.note}</Text>
       </If>
     </View>
   );
@@ -247,7 +247,7 @@ export function SettingMenu(props: SettingMenuProps) {
         value: String(index),
         title: item.title,
         disabled: item.disabled,
-        trailing: item.hint ? <Text class="font-mono text-xs text-muted-foreground">{item.hint}</Text> : undefined,
+        trailing: item.hint ? <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{item.hint}</Text> : undefined,
       }))}
       value={selectedIndex() ?? ""}
       onChoose={choose}
@@ -280,11 +280,11 @@ export function SettingMenu(props: SettingMenuProps) {
       trigger={typeof props.trigger === "function" ? props.trigger(() => props.open ?? shown()) : props.trigger}
       renderItem={(entry) => (
         <View class="flex-1 flex-row items-center justify-between gap-3">
-          <Text class="min-w-0 shrink text-sm text-foreground" style={{ numberOfLines: 1 }}>
+          <Text class="min-w-0 shrink text-sm text-(--text-sm) text-foreground" style={{ numberOfLines: 1 }}>
             {entry.title}
           </Text>
           <If when={props.items[entry.index]?.hint}>
-            <Text class="font-mono text-xs text-muted-foreground">{props.items[entry.index]?.hint ?? ""}</Text>
+            <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{props.items[entry.index]?.hint ?? ""}</Text>
           </If>
         </View>
       )}
@@ -356,7 +356,7 @@ export function SettingSelect(props: SettingSelectProps) {
           trigger={(open) => (
             <View class="flex-1 flex-row items-center gap-2 px-3 py-2">
               <Text
-                class={`flex-1 text-sm ${!current() && !props.value ? "text-placeholder" : "text-foreground"}`}
+                class={`flex-1 text-sm text-(--text-sm) ${!current() && !props.value ? "text-placeholder" : "text-foreground"}`}
                 style={{ numberOfLines: 1 }}
               >
                 {shownText() || placeholder()}
@@ -526,7 +526,7 @@ export function SettingQuantity(props: SettingQuantityProps) {
           }}
           trigger={(open) => (
             <View class="flex-row items-center gap-1.5 px-3 hover:bg-hover">
-              <Text class="text-sm text-subtle">{unitTitle()}</Text>
+              <Text class="text-sm text-(--text-sm) text-subtle">{unitTitle()}</Text>
               <MenuCaret open={open()} />
             </View>
           )}
@@ -702,7 +702,7 @@ export function SettingLimit(props: SettingLimitProps) {
               testID={props.testID}
               class="flex-1 flex-row items-center px-3 py-2 hover:bg-hover"
             >
-              <Text class="text-sm text-muted-foreground">{t("settings_limit_none")}</Text>
+              <Text class="text-sm text-(--text-sm) text-muted-foreground">{t("settings_limit_none")}</Text>
             </BaseButton>
             <Sep />
             <Part label={t("settings_limit_set")} disabled={props.disabled} onPress={() => setLimited(true)} />
@@ -793,7 +793,7 @@ export function SettingPath(props: SettingPathProps) {
         </If>
       </View>
       <If when={error()}>
-        <Text class="text-xs text-danger">{error()}</Text>
+        <Text class="text-xs text-(--text-xs) text-danger">{error()}</Text>
       </If>
     </View>
   );
@@ -847,9 +847,9 @@ export function SettingPercent(props: SettingPercentProps) {
         </View>
       </View>
       <View class="absolute inset-y-0 right-4 flex-row items-center" style={{ pointerEvents: "none" }} accessibilityElementsHidden>
-        <If when={percent() !== null} else={<Text class="font-mono text-base text-muted-foreground">—</Text>}>
-          <Text class="font-mono text-base font-semibold tabular-nums text-foreground">{String(percent())}</Text>
-          <Text class="ml-px font-mono text-xs text-muted-foreground">%</Text>
+        <If when={percent() !== null} else={<Text class="font-mono text-base text-(--text-base) text-muted-foreground">—</Text>}>
+          <Text class="font-mono text-base text-(--text-base) font-semibold tabular-nums text-foreground">{String(percent())}</Text>
+          <Text class="ml-px font-mono text-xs text-(--text-xs) text-muted-foreground">%</Text>
         </If>
       </View>
       <Slider
@@ -912,7 +912,7 @@ export function SettingChoices(props: SettingChoicesProps) {
             <If when={on(item())}>
               <Icon name="PhCheck" size={12} color="blue" />
             </If>
-            <Text class={`text-sm ${on(item()) ? "text-ink" : "text-subtle"}`}>{item()}</Text>
+            <Text class={`text-sm text-(--text-sm) ${on(item()) ? "text-ink" : "text-subtle"}`}>{item()}</Text>
           </Toggle>
         )}
       </Each>
@@ -1065,7 +1065,7 @@ export function SettingRows(props: SettingRowsProps) {
                           onSelect={(item) => updateCell(row()._id, column().key, item.value)}
                           trigger={(open) => (
                             <View class="flex-row items-center gap-1.5 px-3 hover:bg-hover">
-                              <Text class="text-sm text-foreground">{platformItem(row()[column().key]).title}</Text>
+                              <Text class="text-sm text-(--text-sm) text-foreground">{platformItem(row()[column().key]).title}</Text>
                               <MenuCaret open={open()} />
                             </View>
                           )}
@@ -1084,7 +1084,7 @@ export function SettingRows(props: SettingRowsProps) {
                 />
               </View>
               <If when={rowError(row())}>
-                <Text class="text-xs text-danger">{rowError(row())}</Text>
+                <Text class="text-xs text-(--text-xs) text-danger">{rowError(row())}</Text>
               </If>
             </View>
           )}

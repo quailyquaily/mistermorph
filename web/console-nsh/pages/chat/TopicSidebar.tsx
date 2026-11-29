@@ -134,7 +134,7 @@ export const TOPIC_GROUP_TOGGLE_CLASS =
 /** A topic row's title type: 14pt on a 20pt line, 15 on 22 on mobile. Exported for
  * tests/list-title-size.test.tsx. */
 export const topicTitleClass = (mobile: boolean) =>
-  `${listTitleSize(mobile)} ${mobile ? "leading-[22px]" : "leading-5"} tracking-[-0.025em] text-foreground`;
+  `${listTitleSize(mobile)} ${mobile ? "leading-(--leading-22)" : "leading-(--leading-20)"} tracking-[-0.025em] text-foreground`;
 
 // The head's last button (New, or the tag toggle where a phone's New floats over the list) ends the
 // right inset in from the sidebar's right edge: on a phone the pages' phone gutter (`gutterX`), the
@@ -387,13 +387,13 @@ export function TopicSidebar(props: {
           <View class="flex-1 gap-px" {...probe(() => `title-${normalizeTopicID(row().topic?.id)}`)}>
             <FadeText text={c.topicTitle(row().topic)} class={topicTitleClass(c.mobileMode())} noTooltip />
             <If when={c.isCronTopicID(row().topic?.id)}>
-              <FadeText text={c.cronTopicModel(row().topic)} class="font-mono text-xs text-muted-foreground" noTooltip />
+              <FadeText text={c.cronTopicModel(row().topic)} class="font-mono text-xs text-(--text-xs) text-muted-foreground" noTooltip />
             </If>
             {/* Solo's list: a thread's state, or when it last changed, under its title. */}
             <If when={c.soloMode() && c.soloThreadNote(row().topic)}>
               <FadeText
                 text={c.soloThreadNote(row().topic)}
-                class="text-xs leading-4 text-muted-foreground"
+                class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground"
                 noTooltip
                 testID={`chat-solo-thread-note-${normalizeTopicID(row().topic?.id)}`}
               />
@@ -472,7 +472,7 @@ export function TopicSidebar(props: {
           </If>
         </View>
         <View class="flex-1" {...probe(() => "older-label")}>
-          <Text class={`${listTitleSize(c.mobileMode())} ${c.mobileMode() ? "leading-[22px]" : "leading-5"} tracking-[-0.025em] ${failed() ? "text-danger" : "text-muted-foreground"}`}>
+          <Text class={`${listTitleSize(c.mobileMode())} ${c.mobileMode() ? "leading-(--leading-22)" : "leading-(--leading-20)"} tracking-[-0.025em] ${failed() ? "text-danger" : "text-muted-foreground"}`}>
             {label()}
           </Text>
         </View>
@@ -492,14 +492,14 @@ export function TopicSidebar(props: {
         <Icon name="PhPushPin" size={12} color="muted-foreground" />
       </If>
       <Text
-        class={`font-mono text-[11px] font-medium leading-[15.4px] text-muted-foreground line-clamp-1 ${
+        class={`font-mono text-(--text-11) font-medium leading-(--leading-15-4) text-muted-foreground line-clamp-1 ${
           view() === "tags" ? "tracking-[0.02em]" : "uppercase tracking-[0.12em]"
         }`}
       >
         {row().group.label}
       </Text>
       <If when={(row().collapsible && row().collapsed) || row().group.count}>
-        <Text class="font-mono text-[11px] leading-[15.4px] text-muted-foreground">{String(row().group.topics.length)}</Text>
+        <Text class="font-mono text-(--text-11) leading-(--leading-15-4) text-muted-foreground">{String(row().group.topics.length)}</Text>
       </If>
       <View class="h-px flex-1 bg-linear-to-r from-line-soft to-transparent" />
     </>
@@ -580,7 +580,7 @@ export function TopicSidebar(props: {
             </If>
             <If when={!c.soloMode()}>
             <View onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
-              <Text class="text-xl leading-6 tracking-[-0.03em] text-foreground" role="header">
+              <Text class="text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.03em] text-foreground" role="header">
                 {c.soloMode() ? t("chat_solo_threads_title") : t("chat_topics_title")}
               </Text>
             </View>
@@ -724,7 +724,7 @@ export function TopicSidebar(props: {
                       when={row().kind === "group"}
                       else={
                         <View class="px-3.5 pb-2.5 pt-1.5" ref={keepRowRef(row().key)}>
-                          <Text class="text-xs leading-[18px] text-muted-foreground">{(row() as Extract<TopicRow, { kind: "note" }>).text}</Text>
+                          <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">{(row() as Extract<TopicRow, { kind: "note" }>).text}</Text>
                         </View>
                       }
                     >

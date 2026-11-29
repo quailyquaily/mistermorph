@@ -215,11 +215,11 @@ export function ActivityDetailPanel(props: {
             <WorkerAvatar avatarStyle={worker()?.avatarStyle ?? ""} />
           </If>
         </If>
-        <Text class={`min-w-0 flex-1 text-[15px] font-semibold leading-[22px] line-clamp-1 ${props.dark ? TERMINAL_FG : "text-foreground"}`} role="header" testID="chat-detail-title">
+        <Text class={`min-w-0 flex-1 text-(--text-15) font-semibold leading-(--leading-22) line-clamp-1 ${props.dark ? TERMINAL_FG : "text-foreground"}`} role="header" testID="chat-detail-title">
           {title()}
         </Text>
         <If when={figure()}>
-          <Text class={`font-mono text-xs ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`} testID="chat-detail-figure">
+          <Text class={`font-mono text-xs text-(--text-xs) ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`} testID="chat-detail-figure">
             {figure()}
           </Text>
         </If>
@@ -228,7 +228,7 @@ export function ActivityDetailPanel(props: {
         </If>
       </View>
       <If when={showContext()}>
-        <Text class={`px-4 pb-2 text-xs leading-[18px] line-clamp-2 ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`} testID="chat-detail-context">
+        <Text class={`px-4 pb-2 text-xs text-(--text-xs) leading-(--leading-18) line-clamp-2 ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`} testID="chat-detail-context">
           {props.context}
         </Text>
       </If>
@@ -236,7 +236,7 @@ export function ActivityDetailPanel(props: {
         when={item() && has()}
         else={
           <View class="px-4 py-3" testID="chat-detail-empty">
-            <Text class={`text-sm ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`}>
+            <Text class={`text-sm text-(--text-sm) ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`}>
               {kind() === "worker" && item() ? t("chat_worker_no_output") : t("chat_detail_empty")}
             </Text>
           </View>
@@ -265,7 +265,7 @@ export function ActivityDetailPanel(props: {
               {/* As written, in the terminal's mono note style (no markdown), as progress is. */}
               <ChatTerminal flush={props.dark}>
                 <View selectable>
-                  <Text class={`font-mono text-xs leading-[19px] ${TERMINAL_NOTE}`} testID="chat-detail-reasoning-text">
+                  <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-19) ${TERMINAL_NOTE}`} testID="chat-detail-reasoning-text">
                     {reasoning()}
                   </Text>
                 </View>

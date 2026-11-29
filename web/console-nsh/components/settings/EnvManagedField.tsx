@@ -63,10 +63,10 @@ export function EnvManagedField(props: EnvManagedFieldProps) {
         class="flex-1 min-w-0 flex-row items-center gap-2 py-2 pl-3 pr-2"
       >
         <Icon name="PhLockSimple" size={15} color="muted-foreground" />
-        <Text class="min-w-0 flex-1 font-mono text-xs text-subtle" style={{ numberOfLines: 1 }}>
+        <Text class="min-w-0 flex-1 font-mono text-xs text-(--text-xs) text-subtle" style={{ numberOfLines: 1 }}>
           {label()}
         </Text>
-        <Text class={`shrink-0 font-mono text-xs uppercase tracking-wide ${copied() ? "text-ok" : "text-muted-foreground"}`}>
+        <Text class={`shrink-0 font-mono text-xs text-(--text-xs) uppercase tracking-wide ${copied() ? "text-ok" : "text-muted-foreground"}`}>
           {copied() ? t("settings_env_managed_copied") : t("settings_env_managed_tag")}
         </Text>
       </TipButton>

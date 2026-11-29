@@ -56,9 +56,9 @@ export function TopicNotificationSetting() {
   return (
     <View class={`gap-4 py-3 ${isMobile() ? "" : "flex-row items-center"}`} testID="topic-notifications">
       <View class="min-w-0 flex-1 gap-1">
-        <Text class="text-sm font-medium leading-[18.9px] text-foreground">{t("topic_notifications_title")}</Text>
-        <Text class="text-xs leading-[20.3px] text-muted-foreground">{t("topic_notifications_hint")}</Text>
-        <Text class="text-xs leading-[20.3px] text-muted-foreground" testID="topic-notifications-state">
+        <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{t("topic_notifications_title")}</Text>
+        <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground">{t("topic_notifications_hint")}</Text>
+        <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground" testID="topic-notifications-state">
           {t(stateKey(permission()))}
         </Text>
       </View>

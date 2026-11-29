@@ -31,7 +31,7 @@ export function FilePreviewDialog(props: { c: ChatController }) {
     >
       <View class="gap-3" style={{ minHeight: state().kind === "image" ? 120 : 420 }}>
         <If when={state().loading}>
-          <Text class="text-sm text-muted-foreground">{t("chat_composer_file_preview_loading")}</Text>
+          <Text class="text-sm text-(--text-sm) text-muted-foreground">{t("chat_composer_file_preview_loading")}</Text>
         </If>
         <If when={!state().loading && state().kind === "image" && state().url}>
           <Scroll style={{ maxHeight: 560 }}>
@@ -44,14 +44,14 @@ export function FilePreviewDialog(props: { c: ChatController }) {
         <If when={!state().loading && state().kind === "text"}>
           <Scroll class={`${CARD_CORNERS} border border-line-faint bg-paper`} style={{ maxHeight: 560 }}>
             <View selectable class="p-3">
-              <Text class="font-mono text-xs text-foreground" testID="chat-file-preview-text">
+              <Text class="font-mono text-xs text-(--text-xs) text-foreground" testID="chat-file-preview-text">
                 {state().text}
               </Text>
             </View>
           </Scroll>
         </If>
         <If when={!state().loading && !state().kind && state().error}>
-          <Text role="alert" class="text-sm text-danger" testID="chat-file-preview-error">
+          <Text role="alert" class="text-sm text-(--text-sm) text-danger" testID="chat-file-preview-error">
             {state().error}
           </Text>
         </If>
@@ -66,7 +66,7 @@ export function FilePreviewDialog(props: { c: ChatController }) {
             onPress={() => c.downloadPreviewedFile()}
           />
           <If when={download()?.error}>
-            <Text role="alert" class="text-xs text-danger">
+            <Text role="alert" class="text-xs text-(--text-xs) text-danger">
               {download()?.error}
             </Text>
           </If>

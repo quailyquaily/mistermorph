@@ -31,7 +31,7 @@ const t = translate as (key: string, vars?: Record<string, unknown> | null) => s
 // The preview and the bash environment are boxed (`.todo-task-preview`): line-soft 76 % on paper
 // 94 %, 4pt corners, 11/12/12 padding; their labels are 14pt semibold blue.
 const INSET_BOX = "rounded-[4px] border border-line-soft/75 bg-paper/95 px-3 pb-3 pt-[11px]";
-const INSET_LABEL = "text-sm font-semibold leading-[18.9px] text-blue";
+const INSET_LABEL = "text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-blue";
 
 
 /**
@@ -80,7 +80,7 @@ function WeekdayChip(props: { day: number; selected: boolean; disabled: boolean;
       style={{ transitionProperty: "colors", transitionDuration: 160, transitionTimingFunction: "ease" }}
     >
       <Text
-        class={`text-xs font-medium leading-[14.4px] ${props.selected ? "text-blue" : "text-subtle"}`}
+        class={`text-xs text-(--text-xs) font-medium leading-(--leading-14-4) ${props.selected ? "text-blue" : "text-subtle"}`}
         style={{ numberOfLines: 1 }}
       >
         {model.weekdayLabel(props.day) as string}
@@ -119,10 +119,10 @@ function RunAtField(props: { task: TodoTask; disabled: boolean; onChange: (value
       rowClass="flex-row justify-between"
       itemClass={CALENDAR_DAY_CLASS}
       timeClass="mt-2 flex-row items-center justify-between gap-3"
-      timeLabel={<Text class="text-sm text-subtle">{t("todo_field_time")}</Text>}
+      timeLabel={<Text class="text-sm text-(--text-sm) text-subtle">{t("todo_field_time")}</Text>}
       timeFieldClass={`h-9.5 flex-row items-center ${CONTROL_CORNERS} border border-input bg-field px-3`}
-      segmentClass="rounded-(--radius) px-0.5 text-sm text-foreground focus:bg-selection"
-      separatorClass="text-sm text-muted-foreground"
+      segmentClass="rounded-(--radius) px-0.5 text-sm text-(--text-sm) text-foreground focus:bg-selection"
+      separatorClass="text-sm text-(--text-sm) text-muted-foreground"
       trigger={
         <View
           class={`${FIELD_FRAME} ${FIELD_PAD} pr-3 hover:border-outline-line-hover ${props.disabled ? "opacity-50" : ""}`}
@@ -130,11 +130,11 @@ function RunAtField(props: { task: TodoTask; disabled: boolean; onChange: (value
         >
           <Prepend medium>{t("todo_field_at")}</Prepend>
           <View class="flex-1 flex-row items-center gap-2 pl-1">
-            <Text class="flex-1 text-sm tabular-nums text-foreground">{parts().date}</Text>
+            <Text class="flex-1 text-sm text-(--text-sm) tabular-nums text-foreground">{parts().date}</Text>
             <Icon name="PhCalendarBlank" size={16} color="foreground" />
           </View>
           <View class="flex-1 flex-row items-center gap-2 pl-4">
-            <Text class="flex-1 text-sm tabular-nums text-foreground">{parts().time}</Text>
+            <Text class="flex-1 text-sm text-(--text-sm) tabular-nums text-foreground">{parts().time}</Text>
           </View>
         </View>
       }
@@ -155,11 +155,11 @@ function RepeatTimeField(props: { value: string; disabled: boolean; onChange: (v
         testID="todo-repeat-time"
         onChange={({ value }) => props.onChange(value)}
         class="flex-1 flex-row items-center pl-0.5"
-        segmentClass="rounded-(--radius) text-sm tabular-nums text-foreground focus:bg-selection"
-        separatorClass="text-sm text-foreground"
+        segmentClass="rounded-(--radius) text-sm text-(--text-sm) tabular-nums text-foreground focus:bg-selection"
+        separatorClass="text-sm text-(--text-sm) text-foreground"
         // A space before AM / PM, as the browser's time field writes it.
         renderSegment={(entry) => (
-          <Text class="text-sm tabular-nums text-foreground">{entry.segment === "period" ? ` ${entry.label}` : entry.label}</Text>
+          <Text class="text-sm text-(--text-sm) tabular-nums text-foreground">{entry.segment === "period" ? ` ${entry.label}` : entry.label}</Text>
         )}
       />
     </View>
@@ -204,7 +204,7 @@ function SheetBlock(props: { label: string; stacked: boolean; children?: JSX.Ele
   return (
     <View class={props.stacked ? "gap-1.5" : "flex-row gap-4"} accessibilityLabel={props.label} role="group">
       <Text
-        class={`font-mono text-[11px] font-medium uppercase leading-[15.4px] tracking-[1.1px] text-muted-foreground ${props.stacked ? "" : "w-16 pt-[14px]"}`}
+        class={`font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[1.1px] text-muted-foreground ${props.stacked ? "" : "w-16 pt-[14px]"}`}
         role="header"
       >
         {props.label}
@@ -624,7 +624,7 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
               One cue for the words that come from the form: they are in the text colour, the rest
               is quiet. An invalid schedule is the same line in the danger colour. */}
           <View class="pl-[13.8px] pr-1" accessibilityLabel={t("todo_repeat_preview")} testID="todo-preview">
-            <Text class={`text-sm leading-[21.7px] ${previewError() ? "text-danger" : "text-muted-foreground"}`} role={previewError() ? "alert" : undefined}>
+            <Text class={`text-sm text-(--text-sm) leading-(--leading-21-7) ${previewError() ? "text-danger" : "text-muted-foreground"}`} role={previewError() ? "alert" : undefined}>
               <Each of={previewSegments()}>
                 {(part) => (
                   <If when={part().type === "mark"} else={<Text>{part().text}</Text>}>
@@ -642,7 +642,7 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
             {(lastRun) => (
               <Text
                 testID="todo-last-run"
-                class={`text-xs leading-[17.4px] ${lastRun().status === "failed" ? "text-danger" : "text-muted-foreground"}`}
+                class={`text-xs text-(--text-xs) leading-(--leading-17-4) ${lastRun().status === "failed" ? "text-danger" : "text-muted-foreground"}`}
               >
                 {lastRun().label}
               </Text>
@@ -765,7 +765,7 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
       <Each of={extras().map((item, index) => ({ item, index }))} key={(entry) => `${entry.index}:${entry.item.kind}:${entry.item.chat_id}:${entry.item.cron}:${entry.item.at}`}>
         {(entry) => (
           <View class="min-h-11 flex-row items-center gap-2" testID={`todo-trigger-${entry().index}`}>
-            <Text class="min-w-0 flex-1 text-sm leading-[21px] text-foreground">{state.triggerPhrase(entry().item)}</Text>
+            <Text class="min-w-0 flex-1 text-sm text-(--text-sm) leading-(--leading-21) text-foreground">{state.triggerPhrase(entry().item)}</Text>
             <Button
               variant="plain"
               size="sm"
@@ -794,7 +794,7 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
               accessibilityLabel={state.jobTitle(use().job_id)}
               class="min-h-11 min-w-0 flex-1 justify-center rounded-(--radius) px-1 hover:bg-hover-soft"
             >
-              <Text class="text-sm leading-[21px] text-foreground" style={{ numberOfLines: 1 }}>
+              <Text class="text-sm text-(--text-sm) leading-(--leading-21) text-foreground" style={{ numberOfLines: 1 }}>
                 {state.jobTitle(use().job_id)}
               </Text>
             </BaseButton>
@@ -825,7 +825,7 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
         </View>
       </If>
       <Each of={task().warnings ?? []}>
-        {(warning) => <Text class="text-xs leading-[17.4px] text-warn-dark" role="alert">{warning()}</Text>}
+        {(warning) => <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-warn-dark" role="alert">{warning()}</Text>}
       </Each>
       <If when={state.usableJobItems(task()).length > 0}>
         <View style={pickerStyle()}>
@@ -853,7 +853,7 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
             testID={`todo-used-by-${entry().id}`}
             class="min-h-11 flex-row items-center gap-3 rounded-(--radius) px-1 hover:bg-hover-soft"
           >
-            <Text class="min-w-0 flex-1 text-sm leading-[21px] text-foreground" style={{ numberOfLines: 1 }}>
+            <Text class="min-w-0 flex-1 text-sm text-(--text-sm) leading-(--leading-21) text-foreground" style={{ numberOfLines: 1 }}>
               {entry().title}
             </Text>
           </BaseButton>

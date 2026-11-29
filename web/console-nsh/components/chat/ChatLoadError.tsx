@@ -39,11 +39,11 @@ export function ChatLoadError(props: {
           <View class="w-full max-w-sm items-center gap-3" role="alert">
             {mark(32)}
             <View class="items-center gap-1">
-              <Text class="text-center text-base font-medium text-foreground" testID={props.testID ? `${props.testID}-title` : undefined}>
+              <Text class="text-center text-base text-(--text-base) font-medium text-foreground" testID={props.testID ? `${props.testID}-title` : undefined}>
                 {props.title}
               </Text>
               <If when={detail()}>
-                <Text class="text-center text-sm text-muted-foreground" testID={props.testID ? `${props.testID}-message` : undefined}>
+                <Text class="text-center text-sm text-(--text-sm) text-muted-foreground" testID={props.testID ? `${props.testID}-message` : undefined}>
                   {detail()}
                 </Text>
               </If>
@@ -58,7 +58,7 @@ export function ChatLoadError(props: {
         testID={props.testID}
       >
         {mark(14)}
-        <Text class="shrink text-center text-sm text-muted-foreground" testID={props.testID ? `${props.testID}-title` : undefined}>
+        <Text class="shrink text-center text-sm text-(--text-sm) text-muted-foreground" testID={props.testID ? `${props.testID}-title` : undefined}>
           {detail() ? `${props.title}: ${detail()}` : props.title}
         </Text>
       </View>

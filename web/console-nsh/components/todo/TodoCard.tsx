@@ -52,14 +52,14 @@ export function TodoCard(props: {
           <If when={props.title}>
             <Text
               role="header"
-              class="font-mono text-[11px] font-semibold uppercase leading-[15.4px] tracking-[1.1px] text-subtle line-clamp-1"
+              class="font-mono text-(--text-11) font-semibold uppercase leading-(--leading-15-4) tracking-[1.1px] text-subtle line-clamp-1"
             >
               {props.title}
             </Text>
           </If>
           <View class="flex-1">
             <If when={props.meta}>
-              <FadeText text={props.meta ?? ""} class="text-xs leading-[17.4px] text-muted-foreground" />
+              <FadeText text={props.meta ?? ""} class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" />
             </If>
           </View>
           <If when={props.actions}>

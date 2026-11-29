@@ -23,7 +23,7 @@ const CELL_WIDTH = 132;
 const REQUESTS_WIDTH = 112;
 const HEAD_HEIGHT = 38;
 const ROW_HEIGHT = 48;
-const LABEL = "font-mono text-xs font-medium uppercase leading-normal tracking-[0.12em] text-subtle";
+const LABEL = "font-mono text-xs text-(--text-xs) font-medium uppercase leading-normal tracking-[0.12em] text-subtle";
 
 export function ModelLedger(props: { models: Totals[]; scope: string }) {
   return (
@@ -56,7 +56,7 @@ function LedgerTable(props: { group: LedgerGroup; models: Totals[]; scope: strin
     <View class="border-y border-line-soft" testID={`stats-ledger-${props.scope}-${props.group.key}`}>
       <View class="flex-row items-center gap-2 border-b border-line-soft bg-blue/4 px-3" style={{ height: HEAD_HEIGHT }}>
         <Icon name={props.group.icon} size={14} color="ink" />
-        <Text class="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-foreground">{props.group.label}</Text>
+        <Text class="font-mono text-xs text-(--text-xs) font-semibold uppercase tracking-[0.14em] text-foreground">{props.group.label}</Text>
       </View>
       <View class="flex-row">
         <View class="border-r border-line-soft" style={{ width: stubWidth() }}>
@@ -76,7 +76,7 @@ function LedgerTable(props: { group: LedgerGroup; models: Totals[]; scope: strin
                   label={modelVendorMeta(model().model).icon ? modelVendorMeta(model().model).label : undefined}
                   testID={`stats-ledger-${props.scope}-${props.group.key}-logo-${model().model}`}
                 />
-                <Text class="flex-1 font-mono text-sm font-semibold leading-[20.3px] text-foreground line-clamp-1" tooltip={hint(model().model)}>
+                <Text class="flex-1 font-mono text-sm text-(--text-sm) font-semibold leading-(--leading-20-3) text-foreground line-clamp-1" tooltip={hint(model().model)}>
                   {String(model().model ?? "")}
                 </Text>
               </View>
@@ -122,7 +122,7 @@ function LedgerTable(props: { group: LedgerGroup; models: Totals[]; scope: strin
   );
 }
 
-const VALUE = "text-base leading-[16.8px] tabular-nums";
+const VALUE = "text-base text-(--text-base) leading-(--leading-16-8) tabular-nums";
 
 function HeadCell(props: { label: string; width: number; last?: boolean }) {
   return (

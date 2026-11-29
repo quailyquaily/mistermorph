@@ -117,14 +117,14 @@ export function SettingJson(props: SettingJsonProps) {
       <View class="min-w-0 flex-1 gap-1">
         <If when={props.label || props.labelRight}>
           <View class="flex-row items-center gap-3">
-            <Text class="min-w-0 shrink text-sm font-medium leading-[18.9px] text-foreground">{props.label ?? ""}</Text>
+            <Text class="min-w-0 shrink text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{props.label ?? ""}</Text>
             <If when={props.labelRight}>
               <View class="shrink-0">{props.labelRight}</View>
             </If>
           </View>
         </If>
         <If when={props.note}>
-          <Text class={`text-xs leading-normal text-muted-foreground ${props.noteItalic ? "italic" : ""}`}>{props.note}</Text>
+          <Text class={`text-xs text-(--text-xs) leading-normal text-muted-foreground ${props.noteItalic ? "italic" : ""}`}>{props.note}</Text>
         </If>
         {props.below}
       </View>
@@ -150,7 +150,7 @@ export function SettingJson(props: SettingJsonProps) {
       >
         <View class="gap-2">
           <If when={props.note && !props.noteItalic}>
-            <Text class="text-xs leading-normal text-muted-foreground">{props.note}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{props.note}</Text>
           </If>
           <TextField
             value={draft()}
@@ -170,7 +170,7 @@ export function SettingJson(props: SettingJsonProps) {
             testID={id("input")}
           />
           <If when={error()}>
-            <Text class="text-sm text-danger" role="alert" testID={id("error")}>
+            <Text class="text-sm text-(--text-sm) text-danger" role="alert" testID={id("error")}>
               {error()}
             </Text>
           </If>

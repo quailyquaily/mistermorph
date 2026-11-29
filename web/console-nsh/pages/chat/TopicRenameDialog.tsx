@@ -91,7 +91,7 @@ export function TopicRenameDialog(props: {
           />
         </View>
       </View>
-      <Text class="text-xs text-muted-foreground">{t("chat_topic_rename_note")}</Text>
+      <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_topic_rename_note")}</Text>
       <If when={r.error()}>
         <InlineNotice type="error" text={r.error()} testID="chat-topic-rename-error" />
       </If>

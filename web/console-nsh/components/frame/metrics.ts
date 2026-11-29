@@ -32,4 +32,4 @@ export const pageTop = computed(() => Math.round(clamp(14, windowSize().width * 
  * (the 15pt of the phone panels' titles). Each row sets its line height to match; meta lines stay
  * 12pt.
  */
-export const listTitleSize = (mobile: boolean) => (mobile ? "text-[15px]" : "text-sm");
+export const listTitleSize = (mobile: boolean) => (mobile ? "text-(--text-15)" : "text-sm text-(--text-sm)");

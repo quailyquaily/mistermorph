@@ -699,9 +699,9 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
         testID={`${testPrefix}-less-${name}`}
         class={STEP_BUTTON}
       >
-        <Text class="text-xs text-subtle">−</Text>
+        <Text class="text-xs text-(--text-xs) text-subtle">−</Text>
       </BaseButton>
-      <Text class="font-mono text-[11px] font-semibold leading-none text-blue">{share}%</Text>
+      <Text class="font-mono text-(--text-11) font-semibold leading-none text-blue">{share}%</Text>
       <BaseButton
         accessibilityLabel={`More to ${name}`}
         disabled={share >= 99}
@@ -709,7 +709,7 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
         testID={`${testPrefix}-more-${name}`}
         class={STEP_BUTTON}
       >
-        <Text class="text-xs text-subtle">+</Text>
+        <Text class="text-xs text-(--text-xs) text-subtle">+</Text>
       </BaseButton>
     </View>
   );
@@ -721,7 +721,7 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
       accessibilityLabel={label}
       class={`h-[26px] justify-center ${CONTROL_CORNERS} border border-input bg-field px-2 transition-colors duration-120 hover:border-blue active:bg-selection selected:border-dashed`}
     >
-      <Text class="text-xs text-subtle">{label}</Text>
+      <Text class="text-xs text-(--text-xs) text-subtle">{label}</Text>
     </BaseButton>
   );
 
@@ -746,19 +746,19 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
       <View class="gap-3" testID={props.testID}>
         <If when={validationError()}>
           <View class={`${CARD_CORNERS} border border-danger bg-card px-3 py-2`} role="alert">
-            <Text class="text-sm text-danger">{validationError()}</Text>
+            <Text class="text-sm text-(--text-sm) text-danger">{validationError()}</Text>
           </View>
         </If>
 
         <If when={selectedPurpose()}>
           {(purpose) => (
             <View class="mb-2 flex-row flex-wrap items-center gap-x-3 gap-y-2 border-l-2 border-blue bg-blue/4 px-3 py-2.5">
-              <Text class="text-sm font-semibold text-foreground">{purpose().label}</Text>
+              <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{purpose().label}</Text>
               <View class="flex-1 min-w-48">
                 <If
                   when={problems(purpose()).length}
                   else={
-                    <Text class="text-xs text-muted-foreground">
+                    <Text class="text-xs text-(--text-xs) text-muted-foreground">
                       {locked(purpose())
                         ? "This route is managed outside the settings file."
                         : purpose().single
@@ -767,7 +767,7 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
                     </Text>
                   }
                 >
-                  <Text class="text-xs text-danger" role="alert">
+                  <Text class="text-xs text-(--text-xs) text-danger" role="alert">
                     {problems(purpose()).join(" ")}
                   </Text>
                 </If>
@@ -812,16 +812,16 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
                       } ${selected() && selected() !== purpose().key ? "opacity-60" : ""}`}
                     >
                       <View class="flex-row flex-wrap items-baseline gap-1.5">
-                        <Text class="text-sm font-semibold text-foreground">{purpose().label}</Text>
+                        <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{purpose().label}</Text>
                         <If when={purpose().legacy}>
-                          <Text class="rounded-(--radius) border border-line px-[5px] font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">Legacy</Text>
+                          <Text class="rounded-(--radius) border border-line px-[5px] font-mono text-(--text-11) font-medium uppercase tracking-[0.06em] text-muted-foreground">Legacy</Text>
                         </If>
                         <If when={changed(purpose())}>
                           <View class="size-1.5 rounded-full bg-warn" accessibilityLabel="Unsaved" />
                         </If>
                       </View>
                       <If when={!isMobile()}>
-                        <Text class="text-xs leading-[15.4px] text-muted-foreground">{purpose().note}</Text>
+                        <Text class="text-xs text-(--text-xs) leading-(--leading-15-4) text-muted-foreground">{purpose().note}</Text>
                       </If>
                     </BaseButton>
                   </View>
@@ -856,16 +856,16 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
                       }`}
                     >
                       <View class="flex-row flex-wrap items-baseline gap-1.5">
-                        <Text class="font-mono text-sm font-semibold text-foreground">{node().name}</Text>
+                        <Text class="font-mono text-sm text-(--text-sm) font-semibold text-foreground">{node().name}</Text>
                         <If when={roleOf(node().name).role === "use"}>
-                          <Text class="rounded-(--radius) bg-blue/12 px-[5px] font-mono text-[11px] font-medium uppercase leading-[17.6px] tracking-[0.04em] text-blue">
+                          <Text class="rounded-(--radius) bg-blue/12 px-[5px] font-mono text-(--text-11) font-medium uppercase leading-(--leading-17-6) tracking-[0.04em] text-blue">
                             {roleOf(node().name).implicit ? "default" : "all"}
                           </Text>
                         </If>
                         {/* The share as a role chip; on phones, where the gap between the columns is too
                             narrow for the stepper on the line, a stepper in the node instead. */}
                         <If when={roleOf(node().name).role === "split" && !isMobile()}>
-                          <Text class="rounded-(--radius) bg-blue/12 px-[5px] font-mono text-[11px] font-medium uppercase leading-[17.6px] tracking-[0.04em] text-blue">
+                          <Text class="rounded-(--radius) bg-blue/12 px-[5px] font-mono text-(--text-11) font-medium uppercase leading-(--leading-17-6) tracking-[0.04em] text-blue">
                             {roleOf(node().name).share}%
                           </Text>
                         </If>
@@ -873,16 +873,16 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
                           {stepper(node().name, roleOf(node().name).share ?? 0, splitIndex(node().name), "node")}
                         </If>
                         <If when={roleOf(node().name).role === "fallback"}>
-                          <Text class="rounded-(--radius) bg-blue/12 px-[5px] font-mono text-[11px] font-medium uppercase leading-[17.6px] tracking-[0.04em] text-blue">
+                          <Text class="rounded-(--radius) bg-blue/12 px-[5px] font-mono text-(--text-11) font-medium uppercase leading-(--leading-17-6) tracking-[0.04em] text-blue">
                             fallback {roleOf(node().name).order}
                           </Text>
                         </If>
                       </View>
                       <If when={node().missing}>
-                        <Text class="text-xs text-danger">No profile has this name.</Text>
+                        <Text class="text-xs text-(--text-xs) text-danger">No profile has this name.</Text>
                       </If>
                       <If when={!node().missing && node().note}>
-                        <Text class="text-xs leading-[15.4px] text-muted-foreground">{node().note}</Text>
+                        <Text class="text-xs text-(--text-xs) leading-(--leading-15-4) text-muted-foreground">{node().note}</Text>
                       </If>
                       <If when={selectedPurpose() && !locked(selectedPurpose())}>
                         <View class="flex-row flex-wrap gap-1">
@@ -920,7 +920,7 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
               }}
             </Each>
             <If when={!selected() && hiddenProfiles() > 0}>
-              <Text class="text-xs text-muted-foreground" style={addEntrance()}>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground" style={addEntrance()}>
                 +{hiddenProfiles()} more profiles; select a route to use them
               </Text>
             </If>
@@ -950,7 +950,7 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
                     style={{ left: line().end.x - 8, top: line().end.y - 8, opacity: line().dim ? 0.25 : 1 }}
                     accessibilityLabel={`Fallback ${line().order}`}
                   >
-                    <Text class={`font-mono text-[11px] font-semibold leading-none ${line().active ? "text-blue" : "text-subtle"}`}>
+                    <Text class={`font-mono text-(--text-11) font-semibold leading-none ${line().active ? "text-blue" : "text-subtle"}`}>
                       {line().order}
                     </Text>
                   </View>
@@ -962,7 +962,7 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
                     style={{ left: line().mid.x - 40, top: line().mid.y - 8.8, opacity: line().dim ? 0.25 : 1, pointerEvents: "none" }}
                   >
                     <View class="rounded-(--radius) bg-card px-[5px]">
-                      <Text class="font-mono text-[11px] font-medium leading-[17.6px] text-subtle">{line().share}%</Text>
+                      <Text class="font-mono text-(--text-11) font-medium leading-(--leading-17-6) text-subtle">{line().share}%</Text>
                     </View>
                   </View>
                 </If>

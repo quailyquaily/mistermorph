@@ -43,7 +43,7 @@ const STAGE_ACCENT: Record<SetupStage, Token> = {
 const NARROW = 620;
 
 function FieldLabel(props: { children?: JSX.Element }) {
-  return <Text class="font-mono text-sm uppercase tracking-widest text-muted-foreground">{props.children}</Text>;
+  return <Text class="font-mono text-sm text-(--text-sm) uppercase tracking-widest text-muted-foreground">{props.children}</Text>;
 }
 
 /** A labelled field of the form. */
@@ -97,7 +97,7 @@ function AuthActionButton(props: {
       class={`min-h-9.5 min-w-9.5 flex-row items-center justify-center ${CONTROL_CORNERS} border px-3 active:opacity-80 disabled:opacity-50 ${tone().box}`}
     >
       <If when={props.needsLogin} else={<Icon name={icon()} size={16} color={tone().color} />}>
-        <Text class="text-sm font-medium text-blue">{props.loginLabel}</Text>
+        <Text class="text-sm text-(--text-sm) font-medium text-blue">{props.loginLabel}</Text>
       </If>
     </TipButton>
   );
@@ -255,7 +255,7 @@ function LLMStage(props: { s: SetupState }) {
                 <If
                   when={help().url}
                   else={
-                    <Text class="text-xs text-muted-foreground">{t(s.credentialHintPlainKey(), { provider: help().title })}</Text>
+                    <Text class="text-xs text-(--text-xs) text-muted-foreground">{t(s.credentialHintPlainKey(), { provider: help().title })}</Text>
                   }
                 >
                   <BaseButton
@@ -264,7 +264,7 @@ function LLMStage(props: { s: SetupState }) {
                     testID="setup-credential-help"
                     class="group flex-row items-center gap-1.5"
                   >
-                    <Text class="text-xs text-muted-foreground group-hover:text-foreground">
+                    <Text class="text-xs text-(--text-xs) text-muted-foreground group-hover:text-foreground">
                       {s.credentialHelpParts()?.before}
                       <Text class={`font-semibold text-${STAGE_ACCENT.llm}`}>{help().title}</Text>
                       {s.credentialHelpParts()?.after}
@@ -390,7 +390,7 @@ function UserStage(props: { s: SetupState }) {
         />
         <If when={s.userNameError()}>
           <View role="alert" testID="setup-user-name-error">
-            <Text class="text-sm text-danger">{s.userNameError()}</Text>
+            <Text class="text-sm text-(--text-sm) text-danger">{s.userNameError()}</Text>
           </View>
         </If>
       </Field>
@@ -586,9 +586,9 @@ function SoulStage(props: { s: SetupState }) {
                 >
                   <SoulSprite card={card()} tick={s.spriteTick()} />
                 </If>
-                <Text class="text-center text-base font-semibold text-foreground">{card().title}</Text>
+                <Text class="text-center text-base text-(--text-base) font-semibold text-foreground">{card().title}</Text>
                 <If when={card().note}>
-                  <Text class="max-w-72 text-center text-xs text-muted-foreground">{card().note}</Text>
+                  <Text class="max-w-72 text-center text-xs text-(--text-xs) text-muted-foreground">{card().note}</Text>
                 </If>
                 <If when={s.isCustomSoulSelected()}>
                   <Button
@@ -622,7 +622,7 @@ function SoulStage(props: { s: SetupState }) {
                       <Image class="overflow-hidden" src={card().faceSrc as ImageAsset} accessibilityElementsHidden style={{ width: 38, height: 38 }} />
                     </If>
                   </View>
-                  <Text class="text-center text-sm font-semibold text-foreground">{card().title}</Text>
+                  <Text class="text-center text-sm text-(--text-sm) font-semibold text-foreground">{card().title}</Text>
                 </BaseButton>
               )}
             </Each>
@@ -689,11 +689,11 @@ function DoneStage(props: { s: SetupState }) {
               <View class="flex-row items-center justify-between gap-3 border-b border-line-faint py-2.75">
                 <View class="flex-row items-center gap-2">
                   <Icon name={item().icon as IconName} size={16} color="muted-foreground" />
-                  <Text class="font-mono text-xs uppercase tracking-widest text-muted-foreground">{item().key}</Text>
+                  <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground">{item().key}</Text>
                 </View>
                 <View class="min-w-0 shrink flex-row items-center gap-2.5">
                   <View class="min-w-0 shrink" testID={`setup-done-value-${item().stage}`}>
-                    <Text class={`text-sm font-semibold text-${accent} line-clamp-1`}>{item().value}</Text>
+                    <Text class={`text-sm text-(--text-sm) font-semibold text-${accent} line-clamp-1`}>{item().value}</Text>
                   </View>
                   <Button
                     variant="plain"
@@ -749,7 +749,7 @@ export function SetupPage() {
                 onPress={() => void s.backToSettings()}
                 testID="setup-back-to-settings"
               />
-              <Text class="text-xs text-muted-foreground">{t("setup_reentry_note")}</Text>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("setup_reentry_note")}</Text>
             </View>
           </If>
           <View class="gap-2 p-2">
@@ -757,7 +757,7 @@ export function SetupPage() {
                 there in a browser or the phone app): the steps that reach a model provider may
                 need it, and it is the host's own setting, not the console's. */}
             <View class="flex-row items-center justify-between gap-2">
-              <Text class="min-w-0 shrink font-mono text-xs uppercase tracking-wide text-muted-foreground" testID="setup-kicker">
+              <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) uppercase tracking-wide text-muted-foreground" testID="setup-kicker">
                 {s.stageKicker()}
               </Text>
               <View class="-my-1 -mr-2 shrink-0">
@@ -769,11 +769,11 @@ export function SetupPage() {
                 {(step) => <View class={`h-1 flex-1 rounded-full ${step().active ? `bg-${accent()}` : "bg-line-faint"}`} />}
               </Each>
             </View>
-            <Text role="header" class="text-3xl font-semibold text-foreground" style={{ maxWidth: narrow() ? undefined : 360 }}>
+            <Text role="header" class="text-3xl text-(--text-3xl) font-semibold text-foreground" style={{ maxWidth: narrow() ? undefined : 360 }}>
               {s.stageTitle()}
             </Text>
             <If when={s.stageIntro()}>
-              <Text class="text-base text-muted-foreground">{s.stageIntro()}</Text>
+              <Text class="text-base text-(--text-base) text-muted-foreground">{s.stageIntro()}</Text>
             </If>
           </View>
 
