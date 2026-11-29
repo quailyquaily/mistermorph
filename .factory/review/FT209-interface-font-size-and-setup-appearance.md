@@ -1,3 +1,7 @@
+---
+branch: factory/FT209-interface-font-size-and-setup-appearance
+round: 1
+---
 # Five-level interface font size and Setup appearance step
 
 ## factory · 2026-11-29 15:28
@@ -33,3 +37,17 @@ Inspected factory configuration, existing requirements, AGENTS.md, and origin/ma
 
 ### Boundaries
 Morph only. No unrelated redesign, new font families/themes, alternate theme persistence, factory reset, auth/setup architecture rewrite, backend typography setting, other repository changes or shipping. Use the smallest shared typography/preference mechanism that works across current hosts; recheck current source before implementation and preserve concurrent factory items.
+
+## factory · plan · 2026-11-29 20:36
+Behaviour: Five discrete device-local font levels 0.90/1.00/1.15/1.30/1.50, default 2, safe missing/invalid hydration, immediate shared Settings/Setup appearance preference. Preserve existing theme migration, hierarchy, readiness, re-entry, drafts and accessibility zoom; enlarged text reflows without reducing touch targets.
+Scope: Console typography tokens, localized accessible slider, early Setup appearance, responsive layout fixes, tests and English docs. No backend or unrelated redesign.
+Decisions: Reuse nsh tokens/platform storage and existing themes; appearance must not make configured agents unready. Preserve resumed agent progress.
+Checking: Store/hydration, slider keyboard/semantics/pointer/touch, Setup/router/re-entry, actual metrics/layout; Go gate, nsh check and parallel Console runner; explicitly record untested devices/accessibility.
+
+## factory · 2026-11-29 20:36
+Recovered five commits from the stopped first build and added layout fixes; six item commits, clean branch at 34b7afff, pushed. Implemented shared font levels, localized Settings slider, Setup appearance, typography tokens and responsive text layouts. Documentation: docs/console/font-size.md. No protected paths changed.
+Tests: manager independently passed gofmt, go vet ./... and go test ./.... Claude Code passed nsh check and scripts/test.sh (190 files, zero failed; chat-attachments.test.tsx passed the runner's isolated retry).
+Headless Chrome: slider semantics/focus/keyboard/bounds/click/reload in Settings and Setup; touch in Setup. Layout: English all levels at 320/390/1280, 360 except level 2; Chinese/Japanese level 5 at 320/1280; landscape/resize and theme picker. Usage rechecked after last fix. A 640x400 viewport approximated zoom layout, NOT actual browser zoom.
+Review attention: old servers without user-name step and with preconfigured model may resume past appearance (still reachable by Back/link); long nav labels at level 5/320px shrink to fit; Usage total size is column-bounded. Check these against first-run and monotonic scaling requirements.
+Not checked: native/physical hosts, screen readers, real browser zoom, pinch zoom, OS text enlargement, keyboard-open composer, dark-theme visual coverage and dialogs beyond theme picker.
+Install: unpinned playwright-core via npm under task temporary storage, removed on cleanup. Pinned Go restores routine. Coder reported an agent-memory note and session output files outside worktree/task-temp: process violation, not committed; exact paths not supplied, no new top-level system-temp entries detected.
