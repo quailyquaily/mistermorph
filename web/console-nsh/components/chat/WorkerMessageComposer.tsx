@@ -153,7 +153,7 @@ export function WorkerMessageComposer(props: {
     <View class={`gap-2 border-t px-4 pb-3 pt-2.5 ${props.dark ? "border-white/10" : "border-line-faint"}`} testID="chat-worker-message" {...probe.probe(() => "worker-message")}>
       <If when={refusalText()}>
         <View class="gap-1.5" testID="chat-worker-message-refused">
-          <Text class={`text-xs leading-[18px] ${props.dark ? TERMINAL_ERROR : "text-danger"}`} testID="chat-worker-message-error">
+          <Text class={`text-xs text-(--text-xs) leading-(--leading-18) ${props.dark ? TERMINAL_ERROR : "text-danger"}`} testID="chat-worker-message-error">
             {refusalText()}
           </Text>
           <If when={offersParent()}>
@@ -170,7 +170,7 @@ export function WorkerMessageComposer(props: {
         </View>
       </If>
       <If when={notice()}>
-        <Text class={`text-xs ${muted()}`} testID="chat-worker-message-notice">
+        <Text class={`text-xs text-(--text-xs) ${muted()}`} testID="chat-worker-message-notice">
           {notice()}
         </Text>
       </If>
@@ -190,7 +190,7 @@ export function WorkerMessageComposer(props: {
             accessibilityLabel={t("chat_worker_message_placeholder", { name: props.name })}
             autoCapitalize="sentences"
             testID="chat-worker-message-input"
-            class={`min-w-0 self-stretch px-3 py-2 text-sm ${props.dark ? `${TERMINAL_FG} placeholder:text-[#d5e0ec80]` : "text-foreground placeholder:text-placeholder"} caret-blue`}
+            class={`min-w-0 self-stretch px-3 py-2 text-sm text-(--text-sm) ${props.dark ? `${TERMINAL_FG} placeholder:text-[#d5e0ec80]` : "text-foreground placeholder:text-placeholder"} caret-blue`}
           />
         </View>
         <View class="shrink-0" {...probe.probe(() => "worker-message-send")}>
@@ -222,7 +222,7 @@ export function WorkerMessageComposer(props: {
 export function WorkerMessageUnavailable(props: { name: string; dark?: boolean }) {
   return (
     <View class={`border-t px-4 pb-3 pt-2.5 ${props.dark ? "border-white/10" : "border-line-faint"}`} testID="chat-worker-message-coder">
-      <Text class={`text-xs leading-[18px] ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`}>{t("chat_worker_message_coder", { name: props.name })}</Text>
+      <Text class={`text-xs text-(--text-xs) leading-(--leading-18) ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`}>{t("chat_worker_message_coder", { name: props.name })}</Text>
     </View>
   );
 }

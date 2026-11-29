@@ -5,6 +5,7 @@
 // A theme is its palette (the tokens of theme.json, all of them), what it overrides of the shared
 // tokens (radii, fonts), and the few colours its preview is drawn from.
 import builtin from "../../theme.json" with { type: "json" };
+import { DEFAULT_FONT_LEVEL, sizeTokens } from "./typography.js";
 
 /** `hex` (#rrggbb) at `alpha` (two hex digits). */
 const a = (hex, alpha) => `${hex.slice(0, 7)}${alpha}`;
@@ -324,13 +325,16 @@ export function storedTheme(themeID, legacyScheme) {
 }
 
 /**
- * What nsh takes for a theme (`setTheme`): null for a built-in one (the app's own theme.json in
- * that appearance), else the palette for both appearances, so it shows whichever the system has
- * until the theme's own is set.
+ * What nsh takes for a theme (`setTheme`) with the text at a font size level (typography.js): null
+ * for a built-in one at the default level (the app's own theme.json in that appearance), else the
+ * palette for both appearances, so it shows whichever the system has until the theme's own is set.
  */
-export function nshTheme(theme) {
-  if (theme.builtIn) return null;
-  return { cssVars: { theme: { ...builtin.cssVars.theme, ...(theme.shared || {}) }, light: theme.vars, dark: theme.vars } };
+export function nshTheme(theme, level = DEFAULT_FONT_LEVEL) {
+  if (theme.builtIn && level === DEFAULT_FONT_LEVEL) return null;
+  const shared = { ...builtin.cssVars.theme, ...(theme.shared || {}), ...sizeTokens(level) };
+  // A built-in palette is theme.json's, light and dark.
+  if (theme.builtIn) return { cssVars: { theme: shared, light: builtin.cssVars.light, dark: builtin.cssVars.dark } };
+  return { cssVars: { theme: shared, light: theme.vars, dark: theme.vars } };
 }
 
 /** The colours a theme's small picture is drawn from. */

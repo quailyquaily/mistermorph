@@ -209,14 +209,14 @@ export function ServerDialog(props: { open: boolean; onClose: () => void; onSave
               <If
                 when={scanNote()}
                 else={
-                  <Text class="text-xs leading-[17.4px] text-muted-foreground" testID="login-server-scan-help">
+                  <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID="login-server-scan-help">
                     {t("login_scan_help")}
                   </Text>
                 }
               >
                 <Text
                   role={scanNote()?.failed ? "alert" : undefined}
-                  class={`text-xs leading-[17.4px] ${scanNote()?.failed ? "text-danger" : "text-foreground"}`}
+                  class={`text-xs text-(--text-xs) leading-(--leading-17-4) ${scanNote()?.failed ? "text-danger" : "text-foreground"}`}
                   testID={scanNote()?.failed ? "login-server-scan-error" : "login-server-scan-filled"}
                 >
                   {scanNote()?.text}
@@ -230,7 +230,7 @@ export function ServerDialog(props: { open: boolean; onClose: () => void; onSave
           <View class={`overflow-hidden ${CARD_CORNERS} border border-line-soft bg-[#111318]`} style={{ height: CAMERA_HEIGHT }}>
             <QrScanner onEvent={onScan} accessibilityLabel={t("login_scan_camera")} class="flex-1" testID="login-server-camera" />
           </View>
-          <Text class="text-xs leading-[17.4px] text-muted-foreground" testID="login-server-scan-status">
+          <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID="login-server-scan-status">
             {t(cameraReady() ? "login_scan_aim" : "login_scan_starting")}
           </Text>
         </View>

@@ -18,13 +18,13 @@ import {
   translate as t,
 } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
-import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupStagePath } from "../../lib/core/setup.js";
+import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
 import { isMobile, origin, serverAddress } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { ServerDialog } from "./ServerDialog";
 
 /** A field's label on the card: mono caps, as the section's title. */
-const FIELD_LABEL = "font-mono text-[11px] font-medium uppercase leading-[15.4px] tracking-[0.12em] text-muted-foreground";
+const FIELD_LABEL = "font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[0.12em] text-muted-foreground";
 
 type Frame = { origin: { x: number; y: number }; size: { width: number; height: number } };
 let loginWatcher: ((part: string, frame: Frame) => void) | null = null;
@@ -72,7 +72,7 @@ export function LoginPage() {
     const redirect = currentRoute().query.redirect || "/overview";
     if (setupState.stage !== "ready") {
       const keep = redirect && redirect !== "/overview" && redirect !== "/";
-      await navigate(locationOf(setupStagePath(setupState.stage), keep ? { redirect } : {}), { replace: true });
+      await navigate(locationOf(setupStagePath(setupEntryStage(setupState.stage)), keep ? { redirect } : {}), { replace: true });
       return;
     }
     const targetRef = consoleSetupTargetEndpointRef(setupState.setup);
@@ -191,7 +191,7 @@ export function LoginPage() {
               <Text class={FIELD_LABEL}>{t("login_server_label")}</Text>
               <View class="flex-row items-center gap-3">
                 <Text
-                  class={`min-w-0 flex-1 font-mono text-xs leading-[17.4px] line-clamp-3 ${server() ? "text-foreground" : "text-muted-foreground"}`}
+                  class={`min-w-0 flex-1 font-mono text-xs text-(--text-xs) leading-(--leading-17-4) line-clamp-3 ${server() ? "text-foreground" : "text-muted-foreground"}`}
                   testID="login-server-address"
                 >
                   {server() || t("login_server_none")}
@@ -211,7 +211,7 @@ export function LoginPage() {
                 </If>
               </View>
               <If when={isMobile()}>
-                <Text class="text-xs leading-[17.4px] text-muted-foreground">{t("login_server_note")}</Text>
+                <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{t("login_server_note")}</Text>
               </If>
             </View>
             <View>

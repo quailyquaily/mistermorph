@@ -9,6 +9,7 @@ import { Text, View, windowSize } from "nsh";
 import { shadowColor } from "../solidLook";
 import { FadeText } from "../motion";
 import { CARD_CORNERS } from "../corners";
+import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 
 /** AppSection's padding: 16, 12 under a 720 window. */
 export const cardPadding = () => (windowSize().width <= 720 ? 12 : 16);
@@ -45,21 +46,24 @@ export function TodoCard(props: {
       style={props.panel ? { boxShadow: panelShadow() } : undefined}
     >
       <If when={hasHead()}>
-        <View class="h-12 flex-row items-center gap-2.5 border-b border-line-soft" style={{ paddingHorizontal: cardPadding() }}>
+        <View
+          class={`flex-row items-center gap-2.5 ${headRowClass()} border-b border-line-soft`}
+          style={{ ...headRowHeight(48), paddingHorizontal: cardPadding() }}
+        >
           <If when={props.lead}>
             <View class="-mr-1 h-8 flex-row items-center">{props.lead}</View>
           </If>
           <If when={props.title}>
             <Text
               role="header"
-              class="font-mono text-[11px] font-semibold uppercase leading-[15.4px] tracking-[1.1px] text-subtle line-clamp-1"
+              class="font-mono text-(--text-11) font-semibold uppercase leading-(--leading-15-4) tracking-[1.1px] text-subtle line-clamp-1"
             >
               {props.title}
             </Text>
           </If>
-          <View class="flex-1">
+          <View class={headMetaClass()}>
             <If when={props.meta}>
-              <FadeText text={props.meta ?? ""} class="text-xs leading-[17.4px] text-muted-foreground" />
+              <FadeText text={props.meta ?? ""} class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" />
             </If>
           </View>
           <If when={props.actions}>

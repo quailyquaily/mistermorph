@@ -22,6 +22,7 @@ import {
 } from "../../lib/core/daily-usage.js";
 import { ProgressBar, Tabs, TipButton } from "../ui";
 import { compactCost, compactNumber, exactCost as exactCostText, exactNumber, formatIntl, hint, ObserveSection, percentWhole, t } from "./parts";
+import { textEnlarged, textPoints, textScale } from "../../lib/stores/index.js";
 import { CONTROL_CORNERS, POPOVER_CORNERS } from "../corners";
 
 type Metric = "cost" | "tokens" | "cache";
@@ -96,6 +97,9 @@ function browserTimeZone() {
   }
 }
 
+/** A date label's room under the plot at the standard size, and what of a phone's width is not the plot. */
+const DATE_ROOM = 42;
+const PLOT_INSET = 56;
 const ROLL_MS = 420;
 
 export function DailyUsagePanel() {
@@ -177,10 +181,15 @@ export function DailyUsagePanel() {
       return row;
     }),
   );
-  const labelIndices = () =>
-    series()
-      .days.map((day: any, index: number) => (day.showLabel ? index : -1))
-      .filter((index: number) => index >= 0);
+  // Enlarged, a phone has no room for every day's date: every second, third… one, the last always.
+  const labelIndices = () => {
+    const days = series().days;
+    const labelled = days.map((day: any, index: number) => (day.showLabel ? index : -1)).filter((index: number) => index >= 0);
+    if (!textEnlarged() || !phone()) return labelled;
+    const wide = textPoints(DATE_ROOM) * labelled.length;
+    const every = Math.max(1, Math.ceil(wide / Math.max(1, windowSize().width - PLOT_INSET - textPoints(44))));
+    return labelled.filter((_: number, at: number) => (labelled.length - 1 - at) % every === 0);
+  };
   const scaleMax = () => series().scaleMax || 1;
   const averageLine = () => {
     const { average, scaleMax: max } = series();
@@ -245,7 +254,10 @@ export function DailyUsagePanel() {
   const shown = (key: string) => (key in rolled() ? rolled()[key] : figureTargets()[key]);
 
   // Vue's breakpoints are the window's.
-  const figureColumns = () => (windowSize().width <= 860 ? 3 : 6);
+  // The row's room in the text's own terms: enlarged, a narrow window's three columns would lay
+  // their figures over each other.
+  const figureRoom = () => windowSize().width / Math.max(1, textScale());
+  const figureColumns = () => (textEnlarged() && figureRoom() <= 320 ? 1 : textEnlarged() && figureRoom() <= 460 ? 2 : figureRoom() <= 860 ? 3 : 6);
   const figures = computed(() => {
     const s = series();
     const active = { key: "active", label: t("stats_daily_active"), value: `${s.activeDays}/${s.days.length}`, title: "", note: "" };
@@ -270,7 +282,7 @@ export function DailyUsagePanel() {
       // The two sources apart, in place of the one total and average: their costs are different
       // kinds of money (the agent's is billed, the coder's is a list price on a subscription).
       const listPrice = s.metric === "cost";
-      const narrow = figureColumns() === 3;
+      const narrow = figureColumns() <= 3;
       const sourceFigures = (source: Source) => {
         const name = sourceName(source);
         const marked = source === "coder" && listPrice;
@@ -468,7 +480,7 @@ export function DailyUsagePanel() {
       gap={14}
       testID="stats-daily"
       meta={
-        <Text class="font-mono text-[11px] leading-[15.4px] tracking-[0.06em] text-subtle line-clamp-1" tooltip={hint(t("stats_daily_zone", { zone: timeZone }))}>
+        <Text class="font-mono text-(--text-11) leading-(--leading-15-4) tracking-[0.06em] text-subtle line-clamp-1" tooltip={hint(t("stats_daily_zone", { zone: timeZone }))}>
           {timeZone}
         </Text>
       }
@@ -492,7 +504,7 @@ export function DailyUsagePanel() {
         <ProgressBar indeterminate label={t("runtime_loading")} />
       </If>
       <If when={err()}>
-        <Text class="text-xs text-danger" role="alert">
+        <Text class="text-xs text-(--text-xs) text-danger" role="alert">
           {err()}
         </Text>
       </If>
@@ -530,27 +542,29 @@ export function DailyUsagePanel() {
                 </>
               }
             >
-              {/* Phones: two columns, the in/out pair across both. */}
+              {/* Phones: two columns, the in/out pair across both; enlarged, one. */}
               <If
                 when={day().sources}
                 else={
                   <>
-                    <View class="flex-row gap-3">
+                    <View class={readoutPair()}>
                       <ReadoutItem spread label={t("stats_daily_metric_cost")} value={cost(day().cost)} title={exactCost(day().cost)} />
                       <ReadoutItem spread label={t("stats_requests")} value={exactNumber(day().requests)} />
                     </View>
-                    <View class="flex-row gap-3">
+                    <View class={readoutPair()}>
                       <ReadoutItem spread label={t("stats_tokens")} value={compactNumber(day().tokens)} title={exactNumber(day().tokens)} />
-                      <View class="flex-1" />
+                      <If when={!textEnlarged()}>
+                        <View class="flex-1" />
+                      </If>
                     </View>
                   </>
                 }
               >
-                <View class="flex-row gap-3">
+                <View class={readoutPair()}>
                   <ReadoutItem spread label={sourceName("agent")} value={cost(day().sources.agent.cost)} title={exactCost(day().sources.agent.cost)} />
                   <ReadoutItem spread label={sourceName("coder")} value={cost(day().sources.coder.cost)} title={exactCost(day().sources.coder.cost)} />
                 </View>
-                <View class="flex-row gap-3">
+                <View class={readoutPair()}>
                   <ReadoutItem spread label={t("stats_requests")} value={exactNumber(day().requests)} />
                   <ReadoutItem spread label={t("stats_tokens")} value={compactNumber(day().tokens)} title={exactNumber(day().tokens)} />
                 </View>
@@ -560,9 +574,11 @@ export function DailyUsagePanel() {
                 label={`${t("stats_input")} / ${t("stats_output")}`}
                 value={`${compactNumber(day().inputTokens)} / ${compactNumber(day().outputTokens)}`}
               />
-              <View class="flex-row gap-3">
+              <View class={readoutPair()}>
                 <ReadoutItem spread label={t("stats_cache_rate")} value={percentWhole(day().cacheRate)} />
-                <View class="flex-1" />
+                <If when={!textEnlarged()}>
+                  <View class="flex-1" />
+                </If>
               </View>
             </If>
           </View>
@@ -621,7 +637,7 @@ export function DailyUsagePanel() {
           }
           onHoverChange={({ index }) => hovered.set(index)}
           class="mb-4.75 ml-13.5"
-          style={{ height: split() ? (phone() ? 210 : 260) : phone() ? 150 : 184 }}
+          style={{ height: (split() ? (phone() ? 210 : 260) : phone() ? 150 : 184) + Math.max(0, textPoints(40) - 40) }}
           testID="stats-daily-plot"
         >
           {/* A dashed rule at each tick above the base (Vue draws them from the same ticks). */}
@@ -646,20 +662,20 @@ export function DailyUsagePanel() {
             placement="left"
             tickValues={series().ticks}
             format={(value) => axisValue(value)}
-            labelClass="pr-2.5 font-mono text-[11px] leading-none tabular-nums text-subtle"
+            labelClass="pr-2.5 font-mono text-(--text-11) leading-none tabular-nums text-subtle"
           />
           <PlotAxis
             tickValues={labelIndices()}
             format={(index) => series().days[index]?.label ?? ""}
-            labelClass="pt-1.5 font-mono text-[11px] leading-[13.2px] tabular-nums text-subtle"
+            labelClass="pt-1.5 font-mono text-(--text-11) leading-(--leading-13-2) tabular-nums text-subtle"
           />
         </Plot>
         {/* Which half is whose, at the two ends of the value axis. */}
         <If when={split()}>
-          <Text class={`absolute left-0 w-11 text-right ${AXIS_END}`} style={{ top: 13, pointerEvents: "none" }} testID="stats-daily-axis-agent">
+          <Text class={`absolute left-0 w-(--col-44) text-right ${AXIS_END}`} style={{ top: 13, pointerEvents: "none" }} testID="stats-daily-axis-agent">
             {sourceName("agent")}
           </Text>
-          <Text class={`absolute left-0 w-11 text-right ${AXIS_END}`} style={{ bottom: 32, pointerEvents: "none" }} testID="stats-daily-axis-coder">
+          <Text class={`absolute left-0 w-(--col-44) text-right ${AXIS_END}`} style={{ bottom: 32, pointerEvents: "none" }} testID="stats-daily-axis-coder">
             {sourceName("coder")}
           </Text>
         </If>
@@ -681,12 +697,12 @@ export function DailyUsagePanel() {
                 accessibilityLabel={segmentName(item().key)}
                 tooltip={hint(legendTitle(item()))}
                 testID={`stats-daily-legend-${item().key}`}
-                class={`${CONTROL_CORNERS} min-h-6.5 flex-row items-center gap-1.75 border border-transparent px-2 py-0.5 transition-colors duration-150 selected:border-blue selected:bg-blue/10 ${
+                class={`${CONTROL_CORNERS} min-h-6.5 max-w-full flex-row items-center gap-1.75 border border-transparent px-2 py-0.5 transition-colors duration-150 selected:border-blue selected:bg-blue/10 ${
                   isCache() ? "" : "hover:bg-blue/6"
                 } ${isolate() && isolate() !== item().key ? "opacity-45" : ""}`}
               >
                 <View class={`size-2 ${swatchClass(item())}`} />
-                <Text class={`${MONO} text-subtle line-clamp-1`}>{segmentName(item().key)}</Text>
+                <Text class={`min-w-0 shrink ${MONO} text-subtle line-clamp-1`}>{segmentName(item().key)}</Text>
                 <Text class={`${MONO} text-foreground`}>{metricValue(item().value)}</Text>
               </TipButton>
             )}
@@ -727,9 +743,9 @@ export function DailyUsagePanel() {
 }
 
 // Vue's .stats-daily-key/.stats-daily-value face: mono label size.
-const MONO = "font-mono text-[11px] leading-[15.4px] tabular-nums";
+const MONO = "font-mono text-(--text-11) leading-(--leading-15-4) tabular-nums";
 // The source names at the ends of the value axis: smaller than its tick labels, in caps.
-const AXIS_END = "font-mono text-[9px] leading-[11px] uppercase tracking-[0.1em] text-subtle";
+const AXIS_END = "font-mono text-(--text-9) leading-(--leading-11) uppercase tracking-[0.1em] text-subtle";
 
 // A bar per series, and its hatched twin for today, for one half of the stack.
 function stackBars(prefix: string) {
@@ -765,9 +781,12 @@ function figureRows<T>(items: T[], size: number): T[][] {
   return rows;
 }
 
+/** Two readings beside each other; under each other where text is enlarged. */
+const readoutPair = () => (textEnlarged() ? "gap-y-1" : "flex-row gap-3");
+
 function ReadoutItem(props: { label: string; value: string; title?: string; spread?: boolean }) {
   return (
-    <View class={`flex-row items-baseline gap-1.5 ${props.spread ? "flex-1 justify-between" : ""}`} tooltip={hint(props.title)}>
+    <View class={`flex-row items-baseline gap-1.5 ${props.spread ? `${textEnlarged() ? "flex-wrap" : "flex-1"} justify-between` : ""}`} tooltip={hint(props.title)}>
       <Text class={`${MONO} uppercase tracking-[0.12em] text-subtle`}>{props.label}</Text>
       <Text class={`${MONO} text-foreground`}>{props.value}</Text>
     </View>

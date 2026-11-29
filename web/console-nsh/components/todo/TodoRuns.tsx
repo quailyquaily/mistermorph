@@ -184,12 +184,12 @@ export function TodoRuns(props: {
   return (
     <If when={available()}>
       <View class={`gap-2 ${props.class ?? ""}`} accessibilityLabel={props.title} testID={props.testID ?? "todo-runs"}>
-        <Text class="px-1.5 text-xl font-normal leading-[24px] tracking-[-0.6px] text-foreground" role="header">
+        <Text class="px-1.5 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground" role="header">
           {props.title}
         </Text>
         <If
           when={runs().length > 0}
-          else={<Text class="px-1.5 text-[13px] leading-[20px] text-muted-foreground">{t(today() ? "todo_runs_none_today" : "todo_last_run_never")}</Text>}
+          else={<Text class="px-1.5 text-(--text-13) leading-(--leading-20) text-muted-foreground">{t(today() ? "todo_runs_none_today" : "todo_last_run_never")}</Text>}
         >
           <View role="list">
             <Each of={rows()} key={(row) => row.run.run_id}>
@@ -206,12 +206,12 @@ export function TodoRuns(props: {
                   // a chained run), then what ran, the time at the right.
                   class="relative flex-row-reverse gap-2.5 rounded-(--radius) px-1.5 hover:bg-hover-soft disabled:hover:bg-transparent"
                 >
-                  <Text class="shrink-0 pt-2 text-right font-mono text-xs leading-[16.2px] text-muted-foreground">{timeText(run().queued_at, today())}</Text>
+                  <Text class="shrink-0 pt-2 text-right font-mono text-xs text-(--text-xs) leading-(--leading-16-2) text-muted-foreground">{timeText(run().queued_at, today())}</Text>
                   <View class="min-w-0 flex-1 gap-0.5 pb-[9px] pt-[7px]">
-                    <Text class="text-sm leading-[18px] text-foreground">
+                    <Text class="text-sm text-(--text-sm) leading-(--leading-18) text-foreground">
                       {today() ? props.jobTitle(run().job_id) : runCauseText(run().cause, props.jobTitle)}
                     </Text>
-                    <Text class={`text-xs leading-[16.2px] ${run().status === "failed" ? "text-danger" : "text-muted-foreground"}`}>
+                    <Text class={`text-xs text-(--text-xs) leading-(--leading-16-2) ${run().status === "failed" ? "text-danger" : "text-muted-foreground"}`}>
                       {[today() ? runCauseText(run().cause, props.jobTitle) : "", runOutcomeText(run()), run().status === "done" ? runDurationText(run()) : ""]
                         .filter(Boolean)
                         .join(t("todo_when_separator"))}

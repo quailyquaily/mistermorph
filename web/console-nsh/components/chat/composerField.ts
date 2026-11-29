@@ -9,12 +9,13 @@
 
 import { glassFill } from "../../lib/glassPolicy";
 
-/** The Vue field: IBM Plex Mono at 14pt in 1.58 lines. */
+/** The Vue field: IBM Plex Mono at 14pt in 1.58 lines. The functions below take the line at the
+ *  font size shown (`textPoints(COMPOSER_LINE_HEIGHT)`), this one unless they are given another. */
 export const COMPOSER_LINE_HEIGHT = 22.12;
 /** The add button and Send: 38pt squares (`size-[38px]` in ChatComposer). */
 export const COMPOSER_CONTROL_SIZE = 38;
 /** The field's text: its font and size (also the hidden copies' in ComposerMeasure.tsx). */
-export const COMPOSER_FIELD_TEXT = "font-mono text-sm";
+export const COMPOSER_FIELD_TEXT = "font-mono text-sm text-(--text-sm)";
 const DEFAULT_MAX_ROWS = 24;
 
 /** One row: add, the field, actions. Two rows: the field above a row of the controls. */
@@ -23,9 +24,9 @@ export function composerRowClass(multi: boolean): string {
 }
 
 /** The text's height: what the field reports, at least one line, at most the maximum rows. */
-export function composerContentHeight(measured: number, maxRows = DEFAULT_MAX_ROWS): number {
-  const height = Number.isFinite(measured) ? measured : COMPOSER_LINE_HEIGHT;
-  return Math.max(COMPOSER_LINE_HEIGHT, Math.min(height, maxRows * COMPOSER_LINE_HEIGHT));
+export function composerContentHeight(measured: number, maxRows = DEFAULT_MAX_ROWS, line = COMPOSER_LINE_HEIGHT): number {
+  const height = Number.isFinite(measured) ? measured : line;
+  return Math.max(line, Math.min(height, maxRows * line));
 }
 
 export interface ComposerFieldBox {
@@ -36,12 +37,12 @@ export interface ComposerFieldBox {
 }
 
 /** The field's height, vertical padding and line height for `measured` text height. */
-export function composerFieldBox(multi: boolean, measured: number, maxRows = DEFAULT_MAX_ROWS): ComposerFieldBox {
-  const content = composerContentHeight(measured, maxRows);
-  if (multi) return { height: content, paddingTop: 0, paddingBottom: 0, lineHeight: COMPOSER_LINE_HEIGHT };
-  const paddingTop = (COMPOSER_CONTROL_SIZE - COMPOSER_LINE_HEIGHT) / 2;
+export function composerFieldBox(multi: boolean, measured: number, maxRows = DEFAULT_MAX_ROWS, line = COMPOSER_LINE_HEIGHT): ComposerFieldBox {
+  const content = composerContentHeight(measured, maxRows, line);
+  if (multi) return { height: content, paddingTop: 0, paddingBottom: 0, lineHeight: line };
+  const paddingTop = Math.max(0, (COMPOSER_CONTROL_SIZE - line) / 2);
   const height = Math.max(COMPOSER_CONTROL_SIZE, paddingTop + content);
-  return { height, paddingTop, paddingBottom: height - paddingTop - content, lineHeight: COMPOSER_LINE_HEIGHT };
+  return { height, paddingTop, paddingBottom: height - paddingTop - content, lineHeight: line };
 }
 
 /** The colour of the composer's 1pt frame: on a phone, the design's composer border (`line`,

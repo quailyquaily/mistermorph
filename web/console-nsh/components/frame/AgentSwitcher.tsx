@@ -277,7 +277,7 @@ export function AgentSwitcher(props: AgentSwitcherProps) {
     >
       <AgentAvatar image={triggerAvatar()} size={24} />
       <If when={!props.compact}>
-        <FadeText text={triggerName()} class="flex-1 text-xs font-semibold leading-[14.4px] text-mainnav-foreground" />
+        <FadeText text={triggerName()} class="flex-1 text-xs text-(--text-xs) font-semibold leading-(--leading-14-4) text-mainnav-foreground" />
       </If>
       {/* The caret is the unfolded switcher's: folded, the avatar stands alone, open or not, whether
           or not an agent is selected. */}

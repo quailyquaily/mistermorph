@@ -66,10 +66,10 @@ function Placeholder(props: { state: TodoState; mobile?: boolean }) {
       }}
     >
       <View class="w-full max-w-xl items-center gap-2">
-        <Text class="max-w-55 text-center text-xl font-normal leading-[24px] tracking-[-0.6px] text-foreground" role="header">
+        <Text class="max-w-55 text-center text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground" role="header">
           {t("todo_detail_empty_title")}
         </Text>
-        <Text class="max-w-[34rem] text-center text-base leading-[25.9px] text-subtle">{t("todo_detail_empty_hint")}</Text>
+        <Text class="max-w-[34rem] text-center text-base text-(--text-base) leading-(--leading-25-9) text-subtle">{t("todo_detail_empty_hint")}</Text>
       </View>
       <View class="mt-4 flex-row items-center justify-center gap-2">
         <Button
@@ -256,7 +256,7 @@ export function TodoPage() {
               // the views' tabs keep their place.
               style={{ height: TODO_HEAD_HEIGHT, paddingLeft: gutterX(), paddingRight: gutterX() + flowSide() }}
             >
-              <Text class="min-w-0 flex-1 text-xl font-normal leading-[24px] tracking-[-0.6px] text-foreground" role="header" style={{ numberOfLines: 1 }}>
+              <Text class="min-w-0 flex-1 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground" role="header" style={{ numberOfLines: 1 }}>
                 {t("todo_title")}
               </Text>
               <TodoViewTabs value="flow" flow mobile={isMobile()} onChange={state.setTodoView} />

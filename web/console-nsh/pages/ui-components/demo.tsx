@@ -53,7 +53,7 @@ export function V(props: { s?: DemoState; l?: string; row?: boolean; class?: str
   const label = () => [props.s ? t(`uig_state_${props.s}`) : "", props.l ?? ""].filter(Boolean).join(" · ");
   return (
     <View class={`min-w-0 gap-1.5 ${props.class ?? ""}`}>
-      <Text class="font-mono text-[10px] uppercase tracking-[0.6px] text-muted-foreground">{label()}</Text>
+      <Text class="font-mono text-(--text-10) uppercase tracking-[0.6px] text-muted-foreground">{label()}</Text>
       <View class={props.row ? "flex-row flex-wrap items-center gap-2" : "gap-2"}>{props.children}</View>
     </View>
   );

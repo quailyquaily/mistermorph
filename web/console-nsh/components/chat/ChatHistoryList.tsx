@@ -356,7 +356,7 @@ export function ChatHistoryList(props: {
         )}
         empty={() => (
           <View class="w-full max-w-[832px] self-center py-6">
-            <Text class="text-base text-muted-foreground">{props.emptyText}</Text>
+            <Text class="text-base text-(--text-base) text-muted-foreground">{props.emptyText}</Text>
           </View>
         )}
       >

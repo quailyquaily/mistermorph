@@ -49,6 +49,15 @@ export interface LibraryGeometry {
 /** The card's height, and the compact card's (a phone's three or more a row). */
 export const CARD_HEIGHT = 196;
 export const COMPACT_CARD_HEIGHT = 142;
+/** The lines of text in the card and in the compact one, at the standard font size. */
+const CARD_LINES = 19.5 + 14 + 16;
+const COMPACT_CARD_LINES = 17 + 12 + 14;
+
+/** A card's height with its text at `scale`: never less than at the standard size. */
+export function cardHeight(compact: boolean, scale = 1) {
+  const grow = Math.max(0, scale - 1);
+  return compact ? COMPACT_CARD_HEIGHT + Math.ceil(COMPACT_CARD_LINES * grow) : CARD_HEIGHT + Math.ceil(CARD_LINES * grow);
+}
 
 /** What differs between the card and the compact card. */
 const LOOK = {
@@ -56,24 +65,24 @@ const LOOK = {
     avatar: 64,
     card: "px-3.5 pb-4 pt-[26px]",
     nameBox: "mt-4",
-    name: "text-[15px] font-bold leading-[19.5px] tracking-[-0.01em] text-foreground",
+    name: "text-(--text-15) font-bold leading-(--leading-19-5) tracking-[-0.01em] text-foreground",
     nameFade: 22,
-    kind: "mt-[3px] max-w-full font-mono text-[10px] uppercase leading-[14px] tracking-[0.14em] text-muted-foreground",
+    kind: "mt-[3px] max-w-full font-mono text-(--text-10) uppercase leading-(--leading-14) tracking-[0.14em] text-muted-foreground",
     foot: "gap-1.5 pt-2.5",
     mark: 13,
-    handle: "font-mono text-[11.5px] leading-[16px] text-muted-foreground",
+    handle: "font-mono text-(--text-11-5) leading-(--leading-16) text-muted-foreground",
     handleFade: 16,
   },
   compact: {
     avatar: 44,
     card: "px-2 pb-2.5 pt-4",
     nameBox: "mt-2.5",
-    name: "text-[13px] font-bold leading-[17px] tracking-[-0.01em] text-foreground",
+    name: "text-(--text-13) font-bold leading-(--leading-17) tracking-[-0.01em] text-foreground",
     nameFade: 14,
-    kind: "mt-0.5 max-w-full font-mono text-[9px] uppercase leading-[12px] tracking-[0.1em] text-muted-foreground",
+    kind: "mt-0.5 max-w-full font-mono text-(--text-9) uppercase leading-(--leading-12) tracking-[0.1em] text-muted-foreground",
     foot: "gap-1 pt-[7px]",
     mark: 11,
-    handle: "font-mono text-[10px] leading-[14px] text-muted-foreground",
+    handle: "font-mono text-(--text-10) leading-(--leading-14) text-muted-foreground",
     handleFade: 12,
   },
 };

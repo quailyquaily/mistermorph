@@ -6,6 +6,8 @@ import { Collapsible, Switch } from "nsh/base";
 import { isMobile } from "../../lib/shell";
 import { Icon, type IconName, SWITCH_THUMB_CLASS, SWITCH_TRACK_CLASS, switchThumbStyle, Tip, TipButton } from "../ui";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
+import { textEnlarged } from "../../lib/stores/index.js";
+import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 import { useRevealRow } from "./reveal";
 
 export { LoadingLine } from "../ui";
@@ -13,7 +15,7 @@ export { LoadingLine } from "../ui";
 /** "Restart required" beside a label or under a toggle's note (`.config-settings-restart`): quiet mono. */
 export function RestartTag(props: { label?: string }) {
   return (
-    <Text class="min-w-0 shrink font-mono text-[11px] tracking-[0.04em] text-muted-foreground" style={{ numberOfLines: 1 }}>
+    <Text class="min-w-0 shrink font-mono text-(--text-11) tracking-[0.04em] text-muted-foreground" style={{ numberOfLines: 1 }}>
       {props.label ?? "Restart required"}
     </Text>
   );
@@ -56,14 +58,14 @@ export function SettingField(props: { label: string; note?: string; children?: J
       testID={props.testID}
     >
       <View class="flex-row items-center justify-between gap-3">
-        <Text class="min-w-0 shrink text-sm font-medium leading-[18.9px] text-foreground">{props.label}</Text>
+        <Text class="min-w-0 shrink text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{props.label}</Text>
         <If when={props.right}>
           <View class="shrink-0">{props.right}</View>
         </If>
       </View>
       {props.children}
       <If when={props.note}>
-        <Text class="text-xs leading-normal text-muted-foreground">{props.note}</Text>
+        <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{props.note}</Text>
       </If>
     </View>
   );
@@ -97,9 +99,9 @@ export function SettingToggleRow(props: {
       <View class="min-w-0 flex-1 flex-row items-start gap-2.5">
         {props.leading}
         <View class="min-w-0 flex-1 gap-1">
-          <Text class="text-sm font-medium leading-[18.9px] text-foreground">{props.title}</Text>
+          <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{props.title}</Text>
           <If when={props.note}>
-            <Text class="text-xs leading-[20.3px] text-muted-foreground">{props.note}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground">{props.note}</Text>
           </If>
           {props.extra}
         </View>
@@ -142,9 +144,9 @@ export function SettingRow(props: {
       testID={props.testID}
     >
       <View class={`min-w-0 flex-1 gap-1 ${props.copyClass ?? ""}`}>
-        <Text class="text-sm font-medium leading-[18.9px] text-foreground">{props.title}</Text>
+        <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{props.title}</Text>
         <If when={props.note}>
-          <Text class="text-xs leading-[20.3px] text-muted-foreground">{props.note}</Text>
+          <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground">{props.note}</Text>
         </If>
         {props.status}
       </View>
@@ -184,9 +186,9 @@ export function Fold(props: {
           <Icon name="PhCaretRight" size={16} color="muted-foreground" />
         </View>
         <View class="flex-1 gap-1">
-          <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+          <Text class="text-sm text-(--text-sm) font-medium text-foreground">{props.title}</Text>
           <If when={props.note}>
-            <Text class="text-xs text-muted-foreground">{props.note}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.note}</Text>
           </If>
         </View>
       </View>
@@ -216,7 +218,7 @@ export function BoxFold(props: { open: boolean; onToggle: () => void; title: str
         testID={props.testID}
         class={BOX_FOLD_BAR_CLASS}
       >
-        <Text class="text-base font-semibold text-subtle">{props.title}</Text>
+        <Text class="text-base text-(--text-base) font-semibold text-subtle">{props.title}</Text>
         <View class="transition-transform duration-160" style={{ transform: [{ rotate: props.open ? "180deg" : "0deg" }] }}>
           <Icon name="PhCaretDown" size={16} color="subtle" />
         </View>
@@ -279,9 +281,8 @@ export function SettingsCard(props: {
     >
       <If when={hasHead()}>
         <View
-          class={`flex-row items-center gap-2.5 ${boxed() ? `h-12 ${pad()}` : "h-11"} ${
-            hasBody() ? "border-b border-line-soft" : ""
-          }`}
+          class={`flex-row items-center gap-2.5 ${headRowClass()} ${boxed() ? pad() : ""} ${hasBody() ? "border-b border-line-soft" : ""}`}
+          style={headRowHeight(boxed() ? 48 : 44)}
         >
           <If when={props.lead}>
             <View class="-ml-2 -mr-1 h-8 flex-row items-center">{props.lead}</View>
@@ -289,15 +290,15 @@ export function SettingsCard(props: {
           <If when={props.title}>
             <Text
               role="header"
-              class={`shrink font-mono text-[11px] font-semibold leading-[15.4px] text-subtle ${
+              class={`shrink font-mono text-(--text-11) font-semibold leading-(--leading-15-4) text-subtle ${
                 props.literal ? "tracking-[0.02em]" : "uppercase tracking-[0.1em]"
               }`}
-              style={{ numberOfLines: 1 }}
+              style={{ numberOfLines: textEnlarged() ? 0 : 1 }}
             >
               {props.title}
             </Text>
           </If>
-          <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden">
+          <View class={`min-w-0 ${headMetaClass()} flex-row items-center gap-2 overflow-hidden`}>
             <If when={props.metaLead}>
               <View class="min-w-0 shrink flex-row items-center">{props.metaLead}</View>
             </If>
@@ -321,7 +322,7 @@ export function SettingsCard(props: {
 
 /** A group's heading inside a card (`.settings-tool-group-title`): 12pt semibold caps. */
 export function GroupTitle(props: { text: string }) {
-  return <Text class="text-xs font-semibold uppercase tracking-[0.04em] text-subtle">{props.text}</Text>;
+  return <Text class="text-xs text-(--text-xs) font-semibold uppercase tracking-[0.04em] text-subtle">{props.text}</Text>;
 }
 
 /**
@@ -355,22 +356,22 @@ export function PlaceholderButton(props: { label: string; icon?: IconName; disab
  */
 export function PaneHead(props: { title: string; meta?: string; literal?: boolean; actions?: JSX.Element; lead?: JSX.Element }) {
   return (
-    <View class="h-[50px] flex-row items-center gap-2.5 border-b border-line-soft bg-paper px-4">
+    <View class={`flex-row items-center gap-2.5 ${headRowClass()} border-b border-line-soft bg-paper px-4`} style={headRowHeight(50)}>
       <If when={props.lead}>
         <View class="-ml-2 -mr-1 h-8 flex-row items-center">{props.lead}</View>
       </If>
       <Text
         role="header"
-        class={`shrink font-mono text-[11px] font-semibold leading-[15.4px] text-subtle ${
+        class={`shrink font-mono text-(--text-11) font-semibold leading-(--leading-15-4) text-subtle ${
           props.literal ? "tracking-[0.02em]" : "uppercase tracking-[0.1em]"
         }`}
-        style={{ numberOfLines: 1 }}
+        style={{ numberOfLines: textEnlarged() ? 0 : 1 }}
       >
         {props.title}
       </Text>
-      <View class="min-w-0 flex-1">
+      <View class={`min-w-0 ${headMetaClass()}`}>
         <If when={props.meta}>
-          <Text class="text-xs leading-[17.4px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" style={{ numberOfLines: 1 }}>
             {props.meta}
           </Text>
         </If>

@@ -9,6 +9,7 @@ import { computed, signal, Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import { endpointState, runtimeEndpointByRef, translate } from "../../lib/core/context.js";
 import { isDesktopRuntime } from "../../lib/core/desktop-runtime.js";
+import { textEnlarged } from "../../lib/stores/index.js";
 import { insecureHops } from "../../lib/core/endpoints.js";
 import { origin, secureContext } from "../../lib/platform";
 import { isMobile } from "../../lib/shell";
@@ -66,7 +67,7 @@ export function InsecureBanner() {
         class="flex-row items-center gap-2 border-b border-warn bg-card px-3 py-1"
       >
         <If when={!isMobile()}>
-          <Text class="font-mono text-xs uppercase tracking-wide text-warn-dark">
+          <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-wide text-warn-dark">
             {`[${t("connection_insecure_label")}]`}
           </Text>
         </If>
@@ -75,12 +76,12 @@ export function InsecureBanner() {
           class="flex-1"
           tooltip={
             <Tooltip class="max-w-96 bg-foreground px-2 py-1">
-              <Text class="text-xs text-paper">{text()}</Text>
+              <Text class="text-xs text-(--text-xs) text-paper">{text()}</Text>
             </Tooltip>
           }
           accessibilityLabel={text()}
         >
-          <Text class="text-xs text-foreground line-clamp-1">{shortText()}</Text>
+          <Text class="text-xs text-(--text-xs) text-foreground" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>{shortText()}</Text>
         </View>
         <Button
           variant="plain"

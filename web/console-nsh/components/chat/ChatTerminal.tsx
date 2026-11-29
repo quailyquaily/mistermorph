@@ -19,10 +19,10 @@ export const TERMINAL_VALUE = "text-[#d9e3ee]";
 export const TERMINAL_ERROR = "text-[#e08a9e]";
 
 /** A small uppercase label: an entry's kind, an output's section. */
-export const TERMINAL_LABEL = `font-mono text-xs uppercase ${TERMINAL_MUTED}`;
+export const TERMINAL_LABEL = `font-mono text-xs text-(--text-xs) uppercase ${TERMINAL_MUTED}`;
 /** Printed output, or the error that stands in for it. */
 export function terminalNoteClass(error?: boolean) {
-  return `text-xs ${error ? TERMINAL_ERROR : TERMINAL_NOTE}`;
+  return `text-xs text-(--text-xs) ${error ? TERMINAL_ERROR : TERMINAL_NOTE}`;
 }
 
 /**

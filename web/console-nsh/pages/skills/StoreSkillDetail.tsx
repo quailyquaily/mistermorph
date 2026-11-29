@@ -38,7 +38,7 @@ export function StoreSkillDetail(props: {
             <WorkspaceTitle text={props.skill.name} />
           </View>
           <If when={props.skill.description}>
-            <Text class="text-xs leading-normal text-subtle">{props.skill.description}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-subtle">{props.skill.description}</Text>
           </If>
         </View>
         <Button variant="plain" size="xs" iconOnly icon="PhX" title={t("action_close")} onPress={() => props.onClose()} testID="store-detail-close" />
@@ -73,7 +73,7 @@ export function StoreSkillDetail(props: {
             />
           </If>
           <If when={!props.skill.installed || props.skill.updateAvailable}>
-            <Text class="min-w-50 flex-1 text-xs leading-[17.4px] text-muted-foreground">{t("skills_store_install_note")}</Text>
+            <Text class="min-w-50 flex-1 text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{t("skills_store_install_note")}</Text>
           </If>
         </View>
         <If when={props.installErr}>
@@ -137,12 +137,12 @@ export function StoreSkillDetail(props: {
         </PropertyList>
 
         <View class="gap-2.5" accessibilityLabel="SKILL.md">
-          <Text class="font-mono text-xs uppercase tracking-[0.12em] text-muted-foreground">SKILL.md</Text>
+          <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-[0.12em] text-muted-foreground">SKILL.md</Text>
           <If when={props.doc.loading}>
             <Blocks count={1} height={120} />
           </If>
           <If when={!props.doc.loading && props.doc.failed}>
-            <Text class="text-xs text-muted-foreground" testID="store-doc-failed">
+            <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="store-doc-failed">
               {t("skills_store_doc_failed")}{" "}
               {props.links.folder ? (
                 <Text role="link" class="text-blue hover:underline" onPress={() => openExternal(props.links.folder)}>

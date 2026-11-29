@@ -435,3 +435,9 @@ export async function chooseChatMode(app: App, mode: "solo" | "topics", words = 
   await app.press(app.count(row) > 0 ? `${row} >> text:${words}` : item);
   await app.waitFor(choice, { state: "gone" });
 }
+
+/** Goes on from Setup's appearance step (the theme and the font size), which asks the server nothing. */
+export async function continueAppearance(app: App) {
+  await app.waitFor("id:setup-stage-appearance");
+  await app.press("id:setup-submit");
+}

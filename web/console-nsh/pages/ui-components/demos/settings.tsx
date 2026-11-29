@@ -94,7 +94,7 @@ function DialogsDemo() {
         {button("SetupPickerDialog loading")}
         {button("SetupPickerDialog error")}
         {button("SetupConnectionTestDialog")}
-        <Text class="text-xs text-muted-foreground">{t("uig_fixture_echo", { value: picked() })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("uig_fixture_echo", { value: picked() })}</Text>
       </V>
       <V l="CodexAuthDialog · XAIAuthDialog" row>
         {button("CodexAuthDialog")}
@@ -247,7 +247,7 @@ export const SETTINGS_DEMOS: DemoMap = {
         <Row>
           <V s="default" class="w-72">
             <InferenceProviderPicker value={value()} items={PROVIDERS} onChange={(item) => value.set(item.value)} testID="uig-provider-picker" />
-            <Text class="text-xs text-muted-foreground">{t("uig_fixture_echo", { value: value() })}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("uig_fixture_echo", { value: value() })}</Text>
           </V>
           <V s="empty" class="w-72"><InferenceProviderPicker value="" items={PROVIDERS} placeholder={t("uig_fixture_placeholder")} onChange={(item) => value.set(item.value)} /></V>
           <V s="disabled" class="w-72"><InferenceProviderPicker value={value()} items={PROVIDERS} disabled disabledReason={t("uig_fixture_hint")} /></V>

@@ -101,7 +101,7 @@ export function ChatProcessTree(props: {
   return (
     <View class="gap-3" testID="chat-process-tree">
       <If when={error()}>
-        <Text class={`font-mono text-xs leading-[18px] ${TERMINAL_ERROR}`} testID="chat-process-error">
+        <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_ERROR}`} testID="chat-process-error">
           {error()}
         </Text>
       </If>
@@ -109,17 +109,17 @@ export function ChatProcessTree(props: {
         {(data) => (
           <View class="gap-3">
             <If when={!data().supported}>
-              <Text class={`font-mono text-xs leading-[18px] ${TERMINAL_MUTED}`} testID="chat-process-unsupported">
+              <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-process-unsupported">
                 {t("chat_processes_unsupported")}
               </Text>
             </If>
             <If when={data().supported && !data().known}>
-              <Text class={`font-mono text-xs leading-[18px] ${TERMINAL_MUTED}`} testID="chat-process-unknown">
+              <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-process-unknown">
                 {t("chat_processes_unknown")}
               </Text>
             </If>
             <If when={data().supported && data().known && nothing()}>
-              <Text class={`font-mono text-xs leading-[18px] ${TERMINAL_MUTED}`} testID="chat-process-none">
+              <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-process-none">
                 {t("chat_processes_none")}
               </Text>
             </If>
@@ -128,10 +128,10 @@ export function ChatProcessTree(props: {
                 <View class="gap-1" testID="chat-process-group">
                   <View class="flex-row flex-wrap items-center gap-2">
                     <KindChip label={group().kind === "coder" ? t("chat_processes_kind_coder") : t("chat_processes_kind_shell")} tone={group().kind === "coder" ? "violet" : "cyan"} />
-                    <Text class={`font-mono text-[13px] font-medium leading-[18px] ${TERMINAL_FG}`}>{group().program}</Text>
-                    <Text class={`font-mono text-[11px] ${TERMINAL_MUTED}`}>{t("chat_processes_count", { count: countNodes(group().processes) })}</Text>
+                    <Text class={`font-mono text-(--text-13) font-medium leading-(--leading-18) ${TERMINAL_FG}`}>{group().program}</Text>
+                    <Text class={`font-mono text-(--text-11) ${TERMINAL_MUTED}`}>{t("chat_processes_count", { count: countNodes(group().processes) })}</Text>
                     <If when={group().keep}>
-                      <Text class="font-mono text-[11px]" style={{ color: NEON.amber }} testID="chat-process-kept">
+                      <Text class="font-mono text-(--text-11)" style={{ color: NEON.amber }} testID="chat-process-kept">
                         {t("chat_processes_kept")}
                       </Text>
                     </If>
@@ -152,15 +152,15 @@ export function ChatProcessTree(props: {
                 <Each of={stopped()} key={(entry) => `${entry.pid}:${entry.at}`}>
                   {(entry) => (
                     <View class="flex-row flex-wrap items-center gap-2">
-                      <Text class="font-mono text-[11px]" style={{ color: NEON.idle }}>
+                      <Text class="font-mono text-(--text-11)" style={{ color: NEON.idle }}>
                         {clock(entry().at)}
                       </Text>
-                      <Text class={`font-mono text-xs leading-[18px] ${TERMINAL_NOTE}`}>{`${entry().pid} ${entry().name}`}</Text>
-                      <Text class={`font-mono text-[11px] ${TERMINAL_MUTED}`}>
+                      <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_NOTE}`}>{`${entry().pid} ${entry().name}`}</Text>
+                      <Text class={`font-mono text-(--text-11) ${TERMINAL_MUTED}`}>
                         {entry().by === "user" ? t("chat_processes_by_user") : t("chat_processes_by_sweep")}
                       </Text>
                       <If when={entry().error}>
-                        <Text class={`font-mono text-[11px] ${TERMINAL_ERROR}`}>{entry().error}</Text>
+                        <Text class={`font-mono text-(--text-11) ${TERMINAL_ERROR}`}>{entry().error}</Text>
                       </If>
                     </View>
                   )}
@@ -198,14 +198,14 @@ export function ProcessRows(props: { nodes: ProcNode[]; stopping: Record<number,
                 <View class="flex-row flex-wrap items-center gap-2">
                   {/* The line's height, whatever wraps after the name: the branch points at its middle. */}
                   <View class="min-h-5 justify-center" {...treePart(() => `mark:${id()}`)}>
-                    <Text class={`font-mono text-xs leading-[18px] ${TERMINAL_FG}`}>{`${node().pid} ${node().name}`}</Text>
+                    <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_FG}`}>{`${node().pid} ${node().name}`}</Text>
                   </View>
                   <If when={node().orphan}>
-                    <Text class="font-mono text-[11px]" style={{ color: NEON.orange }} testID="chat-process-orphan">
+                    <Text class="font-mono text-(--text-11)" style={{ color: NEON.orange }} testID="chat-process-orphan">
                       {t("chat_processes_orphan")}
                     </Text>
                   </If>
-                  <Text class="font-mono text-[11px]" style={{ color: NEON.idle }}>
+                  <Text class="font-mono text-(--text-11)" style={{ color: NEON.idle }}>
                     {clock(node().started_at)}
                   </Text>
                   <View class="flex-1" />
@@ -214,17 +214,17 @@ export function ProcessRows(props: { nodes: ProcNode[]; stopping: Record<number,
                     disabled={Boolean(props.stopping[node().pid])}
                     accessibilityLabel={t("chat_processes_stop_label", { pid: node().pid })}
                     testID="chat-process-stop"
-                    class="h-5 items-center justify-center rounded-[2px] border px-1.5 hover:bg-white/8"
+                    class="min-h-5 items-center justify-center rounded-[2px] border px-1.5 hover:bg-white/8"
                     style={{ borderColor: `${NEON.fail}66` }}
                   >
-                    <Text class="font-mono text-[10px] leading-[14px]" style={{ color: NEON.fail }}>
+                    <Text class="font-mono text-(--text-10) leading-(--leading-14)" style={{ color: NEON.fail }}>
                       {props.stopping[node().pid] ? t("chat_processes_stopping") : t("chat_processes_stop")}
                     </Text>
                   </BaseButton>
                 </View>
                 <If when={node().command}>
                   <View selectable testID="chat-process-command" {...treePart(() => `command:${id()}`)}>
-                    <Text class={`font-mono text-[11px] leading-[16px] ${TERMINAL_MUTED}`}>{node().command}</Text>
+                    <Text class={`font-mono text-(--text-11) leading-(--leading-16) ${TERMINAL_MUTED}`}>{node().command}</Text>
                   </View>
                 </If>
                 <If when={(node().children ?? []).length > 0}>

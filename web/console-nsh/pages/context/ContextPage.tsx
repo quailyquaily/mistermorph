@@ -92,7 +92,7 @@ function Swatch(props: { kind: string }) {
 function CacheBadge(props: { cache: any }) {
   return (
     <View class="rounded-(--radius) border border-line px-1" tooltip={<Tip text={t("context_inspector_cache_key")} />}>
-      <Text class="font-mono text-xs text-subtle">{cacheLabel(props.cache)}</Text>
+      <Text class="font-mono text-xs text-(--text-xs) text-subtle">{cacheLabel(props.cache)}</Text>
     </View>
   );
 }
@@ -133,7 +133,7 @@ function Ring(props: { ring: any; ratio: unknown }) {
           cx.restore();
         }}
       />
-      <Text class="text-sm font-semibold text-foreground" testID="context-ring-value">
+      <Text class="text-sm text-(--text-sm) font-semibold text-foreground" testID="context-ring-value">
         {formatShare(props.ratio)}
       </Text>
     </View>
@@ -306,15 +306,15 @@ export function ContextPage() {
         <If when={ring()}>{(value) => <Ring ring={value()} ratio={grid()?.ratio} />}</If>
         <View class="flex-1 gap-1">
           <Text class="text-foreground" testID="context-total">
-            <Text class="text-2xl font-semibold">{formatTokens(grid()?.used)}</Text>
-            <Text class="text-xs text-muted-foreground"> {t("context_inspector_tokens")}</Text>
+            <Text class="text-2xl text-(--text-2xl) font-semibold">{formatTokens(grid()?.used)}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground"> {t("context_inspector_tokens")}</Text>
           </Text>
           <If when={grid()?.window}>
-            <Text class="text-xs text-muted-foreground">{t("context_inspector_of_window", { tokens: formatTokens(grid()?.window) })}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("context_inspector_of_window", { tokens: formatTokens(grid()?.window) })}</Text>
           </If>
           <If when={grid()?.trigger}>
             <View class="self-start rounded-(--radius) border border-line px-1.5 py-px">
-              <Text class="font-mono text-xs text-subtle">{t("context_inspector_trigger", { tokens: formatTokens(grid()?.trigger) })}</Text>
+              <Text class="font-mono text-xs text-(--text-xs) text-subtle">{t("context_inspector_trigger", { tokens: formatTokens(grid()?.trigger) })}</Text>
             </View>
           </If>
         </View>
@@ -343,7 +343,7 @@ export function ContextPage() {
       <If when={(grid()?.caches || []).length}>
         <View class="flex-row items-center gap-1.5">
           <View class="size-2.5 border-2 border-foreground" />
-          <Text class="text-xs text-muted-foreground">{t("context_inspector_cache_key")}</Text>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("context_inspector_cache_key")}</Text>
         </View>
       </If>
       <View class="gap-0.5">
@@ -357,9 +357,9 @@ export function ContextPage() {
               class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-hover selected:bg-selection"
             >
               <Swatch kind={group().kind} />
-              <Text class="flex-1 text-sm text-foreground">{partLabel(group().kind)}</Text>
-              <Text class="font-mono text-xs tabular-nums text-subtle">{formatTokens(group().tokens)}</Text>
-              <Text class="w-12 text-right font-mono text-xs tabular-nums text-muted-foreground">{formatShare(group().share)}</Text>
+              <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{partLabel(group().kind)}</Text>
+              <Text class="font-mono text-xs text-(--text-xs) tabular-nums text-subtle">{formatTokens(group().tokens)}</Text>
+              <Text class="w-(--col-48) text-right font-mono text-xs text-(--text-xs) tabular-nums text-muted-foreground">{formatShare(group().share)}</Text>
               <If when={isPhone()}>
                 <Icon name="PhCaretRight" size={12} color="muted-foreground" />
               </If>
@@ -368,8 +368,8 @@ export function ContextPage() {
         </Each>
       </View>
       <View class="gap-1">
-        <Text class="text-xs text-muted-foreground">{t("context_inspector_cell", { tokens: formatTokens(grid()?.cellTokens) })}</Text>
-        <Text class="text-xs text-muted-foreground">{methodNote()}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("context_inspector_cell", { tokens: formatTokens(grid()?.cellTokens) })}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{methodNote()}</Text>
       </View>
     </View>
   );
@@ -378,9 +378,9 @@ export function ContextPage() {
     <View class={`gap-1 ${isPhone() ? "" : "w-80"}`} accessibilityLabel={partLabel(group().kind)} testID="context-items">
       <View class="flex-row items-center gap-2 border-b border-line-faint pb-2">
         <Swatch kind={group().kind} />
-        <Text class="flex-1 text-sm font-semibold text-foreground">{partLabel(group().kind)}</Text>
-        <Text class="text-xs text-muted-foreground">{t("context_inspector_items", { count: group().items.length })}</Text>
-        <Text class="font-mono text-xs tabular-nums text-subtle">
+        <Text class="flex-1 text-sm text-(--text-sm) font-semibold text-foreground">{partLabel(group().kind)}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("context_inspector_items", { count: group().items.length })}</Text>
+        <Text class="font-mono text-xs text-(--text-xs) tabular-nums text-subtle">
           {formatTokens(group().tokens)} {t("context_inspector_tokens")}
         </Text>
       </View>
@@ -394,7 +394,7 @@ export function ContextPage() {
             class="gap-1 rounded-(--radius) px-2 py-1.5 hover:bg-hover selected:bg-selection"
           >
             <View class="flex-row items-center gap-2">
-              <Text class="flex-1 text-sm text-foreground line-clamp-1">{entryLabel(entry())}</Text>
+              <Text class="flex-1 text-sm text-(--text-sm) text-foreground line-clamp-1">{entryLabel(entry())}</Text>
               <If when={entry().cache && isPhone()}>
                 <View class="size-2 border-2 border-foreground" accessibilityLabel={cacheLabel(entry().cache)} />
               </If>
@@ -404,13 +404,13 @@ export function ContextPage() {
               <View class="h-1 w-14 overflow-hidden rounded-full bg-muted">
                 <View class={`h-1 ${partBg(group().kind)}`} style={{ width: `${entry().share * 100}%` }} />
               </View>
-              <Text class="w-14 text-right font-mono text-xs tabular-nums text-subtle">{formatTokens(entry().tokens)}</Text>
+              <Text class="w-(--col-56) text-right font-mono text-xs text-(--text-xs) tabular-nums text-subtle">{formatTokens(entry().tokens)}</Text>
               <If when={isPhone()}>
                 <Icon name="PhCaretRight" size={12} color="muted-foreground" />
               </If>
             </View>
             <If when={isPhone() && snippet(entry().part)}>
-              <Text class="text-xs text-muted-foreground line-clamp-2">{snippet(entry().part)}</Text>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground line-clamp-2">{snippet(entry().part)}</Text>
             </If>
           </BaseButton>
         )}
@@ -421,23 +421,23 @@ export function ContextPage() {
   const text = (entry: () => any) => (
     <View class="flex-1 gap-2" testID="context-text">
       <View class="flex-row items-center gap-2 border-b border-line-faint pb-2">
-        <Text class="flex-1 text-sm font-semibold text-foreground">{entryLabel(entry())}</Text>
+        <Text class="flex-1 text-sm text-(--text-sm) font-semibold text-foreground">{entryLabel(entry())}</Text>
         <If when={entry().cache}>
           <CacheBadge cache={entry().cache} />
         </If>
-        <Text class="font-mono text-xs tabular-nums text-subtle">
+        <Text class="font-mono text-xs text-(--text-xs) tabular-nums text-subtle">
           {formatTokens(entry().tokens)} {t("context_inspector_tokens")}
         </Text>
       </View>
       <Scroll horizontal class={`${CARD_CORNERS} border border-line-faint bg-paper`} contentClass="p-3">
         <View selectable>
-          <Text class="font-mono text-xs text-foreground" testID="context-text-body">
+          <Text class="font-mono text-xs text-(--text-xs) text-foreground" testID="context-text-body">
             {entry().part?.content || t("context_inspector_no_text")}
           </Text>
         </View>
       </Scroll>
       <If when={entry().part?.truncated}>
-        <Text class="text-xs text-muted-foreground">{t("context_inspector_truncated")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("context_inspector_truncated")}</Text>
       </If>
     </View>
   );
@@ -449,7 +449,7 @@ export function ContextPage() {
       leading={
         <View class="flex-1 flex-row items-center gap-2">
           <BackButton title={t("context_inspector_back")} onPress={back} desktopSize="xs" testID="context-back" />
-          <Text class="flex-1 text-lg font-semibold text-foreground line-clamp-1" role="header" testID="context-bar-title">
+          <Text class="flex-1 text-lg text-(--text-lg) font-semibold text-foreground line-clamp-1" role="header" testID="context-bar-title">
             {barTitle()}
           </Text>
         </View>
@@ -461,11 +461,11 @@ export function ContextPage() {
       <If when={!(loading() && !grid()) && error()}>
         <View role="alert" class="flex-row items-start gap-2 rounded-(--radius) border-l-2 border-danger bg-card px-3 py-2" testID="context-error">
           <Icon name="PhWarningCircle" size={16} color="danger" />
-          <Text class="flex-1 text-sm text-foreground">{error()}</Text>
+          <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{error()}</Text>
         </View>
       </If>
       <If when={!(loading() && !grid()) && !error() && snapshot() && !snapshot().available}>
-        <Text class="text-sm text-muted-foreground" testID="context-empty">
+        <Text class="text-sm text-(--text-sm) text-muted-foreground" testID="context-empty">
           {t("context_inspector_empty")}
         </Text>
       </If>
@@ -484,7 +484,7 @@ export function ContextPage() {
             when={shownSelected()}
             else={
               <If when={!isPhone()}>
-                <Text class="w-80 text-sm text-muted-foreground">{t("context_inspector_pick")}</Text>
+                <Text class="w-80 text-sm text-(--text-sm) text-muted-foreground">{t("context_inspector_pick")}</Text>
               </If>
             }
           >

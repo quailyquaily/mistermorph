@@ -10,6 +10,7 @@
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { textEnlarged } from "../../lib/stores/index.js";
 import { CACHE_TTL_OPTIONS, IMAGE_PARTS_OPTIONS, PROFILE_ABILITY_OPTIONS } from "../../lib/core/config-options.js";
 import { translate } from "../../lib/core/context.js";
 import {
@@ -452,17 +453,17 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
               <If
                 when={credentialHelp()?.url}
                 else={
-                  <Text class="text-xs text-muted-foreground">{t(credentialHintPlainKey(), { provider: credentialHelp()?.title ?? "" })}</Text>
+                  <Text class="text-xs text-(--text-xs) text-muted-foreground">{t(credentialHintPlainKey(), { provider: credentialHelp()?.title ?? "" })}</Text>
                 }
               >
                 <BaseButton
                   role="link"
                   onPress={() => openExternal(credentialHelp()?.url || "")}
                   accessibilityLabel={`${credentialHelpParts().before}${credentialHelp()?.title ?? ""}${credentialHelpParts().after}`}
-                  class="flex-row flex-wrap items-center self-start rounded-(--radius) hover:bg-hover"
+                  class={`min-h-4 flex-row flex-wrap items-center self-start rounded-(--radius) hover:bg-hover ${textEnlarged() ? "max-w-full" : ""}`}
                   testID="llm-credential-help"
                 >
-                  <Text class="text-xs text-muted-foreground">
+                  <Text class={`${textEnlarged() ? "min-w-0 shrink" : ""} text-xs text-(--text-xs) text-muted-foreground`}>
                     {credentialHelpParts().before}
                     <Text class="font-medium text-blue">{credentialHelp()?.title ?? ""}</Text>
                     {credentialHelpParts().after}

@@ -639,7 +639,7 @@ export function SkillsPage() {
                     trailing={
                       <View class="flex-row items-center gap-2.5">
                         <If when={updateFor(skill())}>
-                          <Text class="text-xs text-blue">{t("skills_update_available")}</Text>
+                          <Text class="text-xs text-(--text-xs) text-blue">{t("skills_update_available")}</Text>
                         </If>
                         <View class="w-4 items-center" accessibilityLabel={isOn(skill()) ? t("skills_on") : t("skills_off")}>
                           <View
@@ -739,7 +739,7 @@ export function SkillsPage() {
                   >
                     <If when={skill().description}>
                       <View selectable>
-                        <Text class="text-sm leading-[21.7px] text-subtle">{skill().description}</Text>
+                        <Text class="text-sm text-(--text-sm) leading-(--leading-21-7) text-subtle">{skill().description}</Text>
                       </View>
                     </If>
                     <If when={catalog().readOnly && catalog().readOnlyReason}>
@@ -751,7 +751,7 @@ export function SkillsPage() {
                     <If when={selectedUpdate()}>
                       {(entry) => (
                         <View class={`flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 ${CARD_CORNERS} border border-blue/35 bg-blue/6 px-2.5 py-2`}>
-                          <Text class="text-xs text-subtle">{t("skills_update_note", { version: entry().version })}</Text>
+                          <Text class="text-xs text-(--text-xs) text-subtle">{t("skills_update_note", { version: entry().version })}</Text>
                           <Button
                             variant="outlined"
                             size="xs"
@@ -769,7 +769,7 @@ export function SkillsPage() {
                         <View class="pt-px">
                           <Icon name="PhWarning" size={14} color="danger" />
                         </View>
-                        <Text class="flex-1 text-xs leading-[17.4px] text-danger">{t("skills_modified_since", { files: skill().modified.join(", ") })}</Text>
+                        <Text class="flex-1 text-xs text-(--text-xs) leading-(--leading-17-4) text-danger">{t("skills_modified_since", { files: skill().modified.join(", ") })}</Text>
                       </View>
                     </If>
 
@@ -783,7 +783,7 @@ export function SkillsPage() {
                             onChange={(value) => setLoaded(skill(), value)}
                             testID="skill-loaded"
                           />
-                          <Text class="text-xs leading-normal text-muted-foreground">{enabledNote()}</Text>
+                          <Text class="min-w-0 shrink text-xs text-(--text-xs) leading-normal text-muted-foreground">{enabledNote()}</Text>
                         </View>
                       </PropertyRow>
                       <If when={skillSourceText(skill())}>
@@ -815,7 +815,7 @@ export function SkillsPage() {
                             testID="skill-files-toggle"
                             class="group flex-row items-center gap-1.5 self-start"
                           >
-                            <Text class="text-xs leading-normal text-subtle group-hover:text-foreground" style={ROW_TRANSITION}>
+                            <Text class="text-xs text-(--text-xs) leading-normal text-subtle group-hover:text-foreground" style={ROW_TRANSITION}>
                               {filesSummary()}
                             </Text>
                             <TurnCaret open={filesExpanded()} />
@@ -842,7 +842,7 @@ export function SkillsPage() {
                             <View class="min-h-8 flex-row items-center gap-2.5">
                               <MonoLabel text="SKILL.md" />
                               <If when={documentSize()}>
-                                <Text class="text-xs text-muted-foreground">{documentSize()}</Text>
+                                <Text class="text-xs text-(--text-xs) text-muted-foreground">{documentSize()}</Text>
                               </If>
                               <View class="flex-1" />
                               <If
@@ -910,10 +910,10 @@ export function SkillsPage() {
                       >
                         <View class="min-h-8 flex-row items-center gap-2.5">
                           <View class="shrink" selectable style={{ minWidth: 0 }}>
-                            <FadeText text={viewPath()} fade={26} class="font-mono text-[11px] font-medium leading-[15.4px] text-muted-foreground" />
+                            <FadeText text={viewPath()} fade={26} class="font-mono text-(--text-11) font-medium leading-(--leading-15-4) text-muted-foreground" />
                           </View>
                           <If when={previewData(filePreview())}>
-                            {(data) => <Text class="text-xs text-muted-foreground">{formatBytes(data().size)}</Text>}
+                            {(data) => <Text class="text-xs text-(--text-xs) text-muted-foreground">{formatBytes(data().size)}</Text>}
                           </If>
                           <View class="flex-1" />
                           <Button
@@ -944,7 +944,7 @@ export function SkillsPage() {
                             contentClass="px-3.5 py-3"
                           >
                             <View selectable accessibilityLabel={viewPath()} testID="skill-file-preview">
-                              <Text class="font-mono text-sm leading-[21.7px] text-foreground">{previewData(filePreview())?.content ?? ""}</Text>
+                              <Text class="font-mono text-sm text-(--text-sm) leading-(--leading-21-7) text-foreground">{previewData(filePreview())?.content ?? ""}</Text>
                             </View>
                           </Scroll>
                         </If>

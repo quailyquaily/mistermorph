@@ -14,6 +14,7 @@
 // leave it out, and as wide as that row in both layouts.
 import { cleanup, effect, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { textPoints } from "../../lib/stores/index.js";
 import { COMPOSER_CONTROL_SIZE, COMPOSER_FIELD_TEXT, COMPOSER_LINE_HEIGHT, composerRowClass } from "./composerField";
 import type { ComposerMeasures } from "./composerRows";
 
@@ -68,7 +69,7 @@ export function ComposerMeasure(props: { text: string; actionsWidth: number; onM
       onContentSizeChange={({ size }) => report(Math.ceil(size.height))}
       onLayout={onWidth ? ({ bounds }) => onWidth(bounds.size.width) : undefined}
       class={`${COMPOSER_FIELD_TEXT} ${width}`}
-      style={{ height: COMPOSER_LINE_HEIGHT, paddingTop: 0, paddingBottom: 0, lineHeight: COMPOSER_LINE_HEIGHT }}
+      style={{ height: textPoints(COMPOSER_LINE_HEIGHT), paddingTop: 0, paddingBottom: 0, lineHeight: textPoints(COMPOSER_LINE_HEIGHT) }}
     />
   );
   return (

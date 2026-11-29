@@ -50,10 +50,10 @@ function Fold(props: { label: string; foldKey: string; folds: KeyedState<boolean
         class="max-w-full flex-row items-start gap-1.5 self-start rounded-(--radius) py-0.5 pr-1 hover:bg-hover"
       >
         {/* As tall as one line, so the caret stays by a wrapped summary's first line. */}
-        <View class="h-4 justify-center" {...parts.probe(() => `caret:${props.foldKey}`)}>
+        <View class="min-h-4 justify-center" {...parts.probe(() => `caret:${props.foldKey}`)}>
           <Icon name={open() ? "PhCaretDown" : "PhCaretRight"} size={11} color="muted-foreground" />
         </View>
-        {props.summary ?? <Text class="text-xs font-medium text-subtle">{props.label}</Text>}
+        {props.summary ?? <Text class="text-xs text-(--text-xs) font-medium text-subtle">{props.label}</Text>}
       </BaseButton>
       <If when={open()}>
         <View class="gap-1.5 pl-4">{props.children}</View>
@@ -65,7 +65,7 @@ function Fold(props: { label: string; foldKey: string; folds: KeyedState<boolean
 function Param(props: { name: string; children?: JSX.Element }) {
   return (
     <View class="flex-row gap-2">
-      <Text class="w-28 font-mono text-xs text-muted-foreground">{props.name}</Text>
+      <Text class="w-(--col-112) font-mono text-xs text-(--text-xs) text-muted-foreground">{props.name}</Text>
       <View class="min-w-0 flex-1 gap-1">{props.children}</View>
     </View>
   );
@@ -75,7 +75,7 @@ function ErrorLine(props: { text: string; icon?: IconName }) {
   return (
     <View role="alert" class="flex-row items-start gap-1.5">
       <Icon name={props.icon ?? "PhInfo"} size={14} color="danger" />
-      <Text class="min-w-0 flex-1 text-xs text-danger" {...parts.probe(() => `error:${props.icon ?? "PhInfo"}`)}>
+      <Text class="min-w-0 flex-1 text-xs text-(--text-xs) text-danger" {...parts.probe(() => `error:${props.icon ?? "PhInfo"}`)}>
         {props.text}
       </Text>
     </View>
@@ -101,14 +101,14 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
       summary={
         <View class="min-w-0 shrink flex-row flex-wrap items-center gap-1.5" {...parts.probe(() => `finding:${item().id}`)}>
           <Icon name={severityIcon(item().severity)} size={13} color={severityColor(item().severity)} />
-          <Text class="font-mono text-xs uppercase text-subtle" {...parts.probe(() => `finding-severity:${item().id}`)}>
+          <Text class="font-mono text-xs text-(--text-xs) uppercase text-subtle" {...parts.probe(() => `finding-severity:${item().id}`)}>
             {severityLabel(item().severity)}
           </Text>
-          <Text class="min-w-0 shrink text-xs text-foreground" {...parts.probe(() => `finding-title:${item().id}`)}>
+          <Text class="min-w-0 shrink text-xs text-(--text-xs) text-foreground" {...parts.probe(() => `finding-title:${item().id}`)}>
             {item().title}
           </Text>
           <If when={item().file}>
-            <Text class="min-w-0 shrink font-mono text-xs text-muted-foreground" {...parts.probe(() => `finding-place:${item().id}`)}>
+            <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground" {...parts.probe(() => `finding-place:${item().id}`)}>
               {findingPlace(item())}
             </Text>
           </If>
@@ -117,14 +117,14 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
     >
       <If when={item().evidence}>
         <View selectable class={`${CONTROL_CORNERS} bg-paper p-2`} {...parts.probe(() => `finding-evidence:${item().id}`)}>
-          <Text class="font-mono text-xs text-foreground">{item().evidence}</Text>
+          <Text class="font-mono text-xs text-(--text-xs) text-foreground">{item().evidence}</Text>
         </View>
       </If>
       <If when={item().rationale}>
-        <Text class="text-xs text-subtle">{item().rationale}</Text>
+        <Text class="text-xs text-(--text-xs) text-subtle">{item().rationale}</Text>
       </If>
       <If when={item().evidenceVerified === false}>
-        <Text class="text-xs text-muted-foreground">{t("chat_skill_evidence_unverified")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_skill_evidence_unverified")}</Text>
       </If>
     </Fold>
   );
@@ -142,13 +142,13 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
           <View class={`gap-1.5 ${CARD_CORNERS} border border-line-faint bg-paper p-2.5`} accessibilityLabel={t("chat_skill_assessment")}>
             <View class="flex-row items-center gap-2">
               <Icon name={severityIcon(p().assessment.level)} size={18} color={severityColor(p().assessment.level)} />
-              <Text class="text-sm font-semibold text-foreground">{t(`chat_skill_level_${p().assessment.level}`)}</Text>
-              <Text class="text-xs text-muted-foreground">{t("chat_skill_score", { score: p().assessment.score })}</Text>
+              <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{t(`chat_skill_level_${p().assessment.level}`)}</Text>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_skill_score", { score: p().assessment.score })}</Text>
             </View>
-            <Text class="text-xs text-subtle">{coverage()}</Text>
+            <Text class="text-xs text-(--text-xs) text-subtle">{coverage()}</Text>
             <If when={p().assessment.rubric}>
               <Fold label={t("chat_skill_rubric")} foldKey={`${props.foldKey}:rubric`} folds={props.folds}>
-                <Text class="text-xs text-subtle">{p().assessment.rubric}</Text>
+                <Text class="text-xs text-(--text-xs) text-subtle">{p().assessment.rubric}</Text>
               </Fold>
             </If>
           </View>
@@ -157,9 +157,9 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
           <ErrorLine icon="PhXCircle" text={t("chat_skill_preview_review_failed", { error: p().reviewError })} />
         </If>
         <View class="gap-0.5">
-          <Text class="text-sm font-semibold text-foreground">{p().name}</Text>
+          <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{p().name}</Text>
           <If when={p().description}>
-            <Text class="text-xs text-subtle">{p().description}</Text>
+            <Text class="text-xs text-(--text-xs) text-subtle">{p().description}</Text>
           </If>
         </View>
         <View class="gap-1.5">
@@ -167,37 +167,37 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
             <View class="flex-row flex-wrap items-center gap-1" {...parts.probe(() => "source-row")}>
               <Text
                 role="link"
-                class="min-w-0 shrink text-xs text-blue underline"
+                class="min-w-0 shrink text-xs text-(--text-xs) text-blue underline"
                 onPress={() => openChatLink(p().sourceURL)}
                 {...parts.probe(() => "source")}
               >
                 {p().sourceURL}
               </Text>
               <If when={p().commit}>
-                <Text class="min-w-0 shrink font-mono text-xs text-muted-foreground" {...parts.probe(() => "commit")}>
+                <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground" {...parts.probe(() => "commit")}>
                   @{p().commit}
                 </Text>
               </If>
             </View>
           </Param>
           <Param name={t("chat_skill_preview_files")}>
-            <Text class="text-xs text-foreground">
+            <Text class="text-xs text-(--text-xs) text-foreground">
               {t(p().fileCount === 1 ? "skills_files_summary_one" : "skills_files_summary", { count: p().fileCount, size: formatBytes(p().totalBytes) })}
             </Text>
           </Param>
           <If when={p().requirements.length}>
             <Param name={t("chat_skill_preview_requires")}>
-              <Text class="text-xs text-foreground">{p().requirements.join(", ")}</Text>
+              <Text class="text-xs text-(--text-xs) text-foreground">{p().requirements.join(", ")}</Text>
             </Param>
           </If>
           <If when={p().authProfiles.length}>
             <Param name={t("chat_skill_preview_auth")}>
-              <Text class="text-xs text-foreground">{p().authProfiles.join(", ")}</Text>
+              <Text class="text-xs text-(--text-xs) text-foreground">{p().authProfiles.join(", ")}</Text>
             </Param>
           </If>
           <If when={p().replaces}>
             <Param name={t("chat_skill_preview_replaces")}>
-              <Text class="text-xs text-foreground">
+              <Text class="text-xs text-(--text-xs) text-foreground">
                 {p().replace ? t("chat_skill_preview_replaces_yes", { dir: p().replaces }) : t("chat_skill_preview_replaces_no", { dir: p().replaces })}
               </Text>
             </Param>
@@ -205,47 +205,47 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
         </View>
         <If when={p().summary || p().capabilities.length}>
           <View class="gap-1">
-            <Text class="font-mono text-xs uppercase text-muted-foreground">{t("chat_skill_preview_review")}</Text>
+            <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{t("chat_skill_preview_review")}</Text>
             <If when={p().summary}>
-              <Text class="text-xs text-foreground">{p().summary}</Text>
+              <Text class="text-xs text-(--text-xs) text-foreground">{p().summary}</Text>
             </If>
             <Each of={p().capabilities as string[]} key={(item, index) => `cap:${index}:${item}`}>
-              {(item) => <Text class="text-xs text-foreground">• {item()}</Text>}
+              {(item) => <Text class="text-xs text-(--text-xs) text-foreground">• {item()}</Text>}
             </Each>
           </View>
         </If>
         <If when={!p().assessment.complete}>
           <View class="gap-1.5">
-            <Text class="font-mono text-xs uppercase text-muted-foreground">{t("chat_skill_assessment")}</Text>
+            <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{t("chat_skill_assessment")}</Text>
             <View class="flex-row items-start gap-1.5">
               <Icon name="PhQuestion" size={14} color="warn-dark" />
-              <Text class="min-w-0 flex-1 text-xs text-foreground">
+              <Text class="min-w-0 flex-1 text-xs text-(--text-xs) text-foreground">
                 <Text class="font-semibold">{t("chat_skill_not_fully_assessed")}.</Text> {t("chat_skill_incomplete_note")}
               </Text>
             </View>
             <If when={p().assessment.incompleteReasons.length}>
               <Param name={t("chat_skill_incomplete_why")}>
                 <Each of={p().assessment.incompleteReasons as string[]} key={(reason, index) => `why:${index}:${reason}`}>
-                  {(reason) => <Text class="text-xs text-foreground">• {reason()}</Text>}
+                  {(reason) => <Text class="text-xs text-(--text-xs) text-foreground">• {reason()}</Text>}
                 </Each>
               </Param>
             </If>
             <Param name={t("chat_skill_incomplete_coverage")}>
-              <Text class="text-xs text-foreground">{coverage()}</Text>
+              <Text class="text-xs text-(--text-xs) text-foreground">{coverage()}</Text>
             </Param>
             <If when={p().coverage.gaps.length}>
               <Param name={t("chat_skill_incomplete_gaps", { count: p().coverage.gaps.length })}>
                 <Each of={p().coverage.gaps as any[]} key={(gap) => gap.path}>
                   {(gap) => (
                     <View class="flex-row flex-wrap gap-1.5" {...parts.probe(() => `gap:${gap().path}`)}>
-                      <Text class="min-w-0 shrink font-mono text-xs text-foreground" {...parts.probe(() => `gap-path:${gap().path}`)}>
+                      <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-foreground" {...parts.probe(() => `gap-path:${gap().path}`)}>
                         {gap().path}
                       </Text>
-                      <Text class="min-w-0 shrink text-xs text-subtle" {...parts.probe(() => `gap-status:${gap().path}`)}>
+                      <Text class="min-w-0 shrink text-xs text-(--text-xs) text-subtle" {...parts.probe(() => `gap-status:${gap().path}`)}>
                         {t(`chat_skill_audit_${gap().status}`)}
                       </Text>
                       <If when={gap().note}>
-                        <Text class="min-w-0 shrink text-xs text-muted-foreground" {...parts.probe(() => `gap-note:${gap().path}`)}>
+                        <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground" {...parts.probe(() => `gap-note:${gap().path}`)}>
                           {gap().note}
                         </Text>
                       </If>
@@ -255,21 +255,21 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
               </Param>
             </If>
             <Param name={t("chat_skill_incomplete_score")}>
-              <Text class="text-xs text-foreground">
+              <Text class="text-xs text-(--text-xs) text-foreground">
                 {t("chat_skill_score_partial", { level: severityLabel(p().assessment.level), score: p().assessment.score })}
               </Text>
               <If when={p().assessment.rubric}>
                 <Fold label={t("chat_skill_rubric")} foldKey={`${props.foldKey}:rubric`} folds={props.folds}>
-                  <Text class="text-xs text-subtle">{p().assessment.rubric}</Text>
+                  <Text class="text-xs text-(--text-xs) text-subtle">{p().assessment.rubric}</Text>
                 </Fold>
               </If>
             </Param>
           </View>
         </If>
         <View class="gap-1.5">
-          <Text class="font-mono text-xs uppercase text-muted-foreground">{t("chat_skill_findings", { count: p().issues.length })}</Text>
+          <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{t("chat_skill_findings", { count: p().issues.length })}</Text>
           <If when={!p().issues.length}>
-            <Text class="text-xs text-subtle">{t("chat_skill_no_issues")}</Text>
+            <Text class="text-xs text-(--text-xs) text-subtle">{t("chat_skill_no_issues")}</Text>
           </If>
           <Each of={groups()} key={(group) => group.key}>
             {(group) => (
@@ -302,17 +302,17 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
               {(note) => (
                 <View class="flex-row flex-wrap items-center gap-1.5" {...parts.probe(() => `note:${note().id}`)}>
                   <Icon name="PhInfo" size={13} color="subtle" />
-                  <Text class="font-mono text-xs uppercase text-subtle">{severityLabel("info")}</Text>
-                  <Text class="min-w-0 shrink text-xs text-foreground" {...parts.probe(() => `note-title:${note().id}`)}>
+                  <Text class="font-mono text-xs text-(--text-xs) uppercase text-subtle">{severityLabel("info")}</Text>
+                  <Text class="min-w-0 shrink text-xs text-(--text-xs) text-foreground" {...parts.probe(() => `note-title:${note().id}`)}>
                     {note().title}
                   </Text>
                   <If when={note().file}>
-                    <Text class="min-w-0 shrink font-mono text-xs text-muted-foreground" {...parts.probe(() => `note-place:${note().id}`)}>
+                    <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground" {...parts.probe(() => `note-place:${note().id}`)}>
                       {findingPlace(note())}
                     </Text>
                   </If>
                   <If when={note().evidence}>
-                    <Text class="min-w-0 shrink text-xs text-muted-foreground" {...parts.probe(() => `note-evidence:${note().id}`)}>
+                    <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground" {...parts.probe(() => `note-evidence:${note().id}`)}>
                       {note().evidence}
                     </Text>
                   </If>
@@ -321,7 +321,7 @@ export function ChatSkillInstallPreview(props: { preview: any; foldKey: string; 
             </Each>
           </Fold>
         </If>
-        <Text class="text-xs text-muted-foreground">{t("chat_skill_preview_note")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_skill_preview_note")}</Text>
       </If>
     </View>
   );

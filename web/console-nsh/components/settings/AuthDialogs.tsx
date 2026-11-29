@@ -101,7 +101,7 @@ export function DeviceAuthDialogContent(props: DeviceAuthDialogContentProps) {
   return (
     <View class="gap-3" testID="device-auth">
       <If when={introText()}>
-        <Text class="text-sm text-subtle">{introText()}</Text>
+        <Text class="text-sm text-(--text-sm) text-subtle">{introText()}</Text>
       </If>
 
       <If when={props.error}>
@@ -110,12 +110,12 @@ export function DeviceAuthDialogContent(props: DeviceAuthDialogContentProps) {
 
       <View class={`flex-row items-center gap-3 ${CARD_CORNERS} border border-line-faint bg-card px-3 py-2.5`}>
         <View class="flex-1 gap-0.5">
-          <Text class="text-sm font-medium text-foreground">{tk(props.sessionKey)}</Text>
-          <Text class="text-xs text-muted-foreground">{loggedIn() ? tk(props.statusReadyKey) : tk(props.statusNeedsLoginKey)}</Text>
+          <Text class="text-sm text-(--text-sm) font-medium text-foreground">{tk(props.sessionKey)}</Text>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">{loggedIn() ? tk(props.statusReadyKey) : tk(props.statusNeedsLoginKey)}</Text>
         </View>
         <If
           when={props.loading || props.busy}
-          else={<Text class={`text-sm font-semibold ${statusTone()}`}>{props.summary ?? ""}</Text>}
+          else={<Text class={`text-sm text-(--text-sm) font-semibold ${statusTone()}`}>{props.summary ?? ""}</Text>}
         >
           <Spinner size={18} />
         </If>
@@ -126,18 +126,18 @@ export function DeviceAuthDialogContent(props: DeviceAuthDialogContentProps) {
       </If>
 
       <If when={!loggedIn() && !props.loginSession}>
-        <Text class="text-sm text-subtle">{tk(props.setDefaultNoteKey)}</Text>
+        <Text class="text-sm text-(--text-sm) text-subtle">{tk(props.setDefaultNoteKey)}</Text>
       </If>
 
       <If when={props.loginSession}>
         <View class={`gap-3 ${CARD_CORNERS} border border-line-faint bg-paper px-3 py-3`}>
           <View class="gap-1">
-            <Text class="font-mono text-xs uppercase tracking-wide text-muted-foreground">
+            <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-wide text-muted-foreground">
               {tk(props.userCodeKey || "settings_codex_auth_user_code")}
             </Text>
             <View class="flex-row items-center gap-2">
               <View selectable>
-                <Text class="font-mono text-xl font-semibold text-foreground" testID="device-auth-user-code">
+                <Text class="font-mono text-xl text-(--text-xl) font-semibold text-foreground" testID="device-auth-user-code">
                   {props.userCode ?? ""}
                 </Text>
               </View>
@@ -153,7 +153,7 @@ export function DeviceAuthDialogContent(props: DeviceAuthDialogContentProps) {
             </View>
           </View>
           <View class="gap-1">
-            <Text class="text-sm font-medium text-foreground">{tk(props.loginPendingKey)}</Text>
+            <Text class="text-sm text-(--text-sm) font-medium text-foreground">{tk(props.loginPendingKey)}</Text>
             <Button
               variant="plain"
               size="xs"
@@ -162,14 +162,14 @@ export function DeviceAuthDialogContent(props: DeviceAuthDialogContentProps) {
               title={props.verificationURL || undefined}
               onPress={openVerificationURL}
             />
-            <Text class="text-xs text-muted-foreground">{tk(props.loginExpiresKey, { time: props.loginExpiresLabel ?? "" })}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{tk(props.loginExpiresKey, { time: props.loginExpiresLabel ?? "" })}</Text>
           </View>
         </View>
       </If>
 
       <If when={props.loginSession && props.showSetDefaultToggle}>
         <View class="flex-row items-center justify-between gap-3">
-          <Text class="flex-1 text-sm text-foreground">{tk(props.setDefaultKey)}</Text>
+          <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{tk(props.setDefaultKey)}</Text>
           <Toggle
             checked={!!props.setDefault}
             disabled={props.busy}

@@ -74,7 +74,7 @@ export function ConsolePasswordPanel(props: ConsolePasswordPanelProps) {
       >
         <View class="gap-3">
           <If when={error()}>
-            <Text class="text-sm text-danger" role="alert" testID="console-password-error">
+            <Text class="text-sm text-(--text-sm) text-danger" role="alert" testID="console-password-error">
               {error()}
             </Text>
           </If>

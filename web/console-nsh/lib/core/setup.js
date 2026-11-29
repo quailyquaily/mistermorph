@@ -1,4 +1,4 @@
-import { sessionStore } from "../platform";
+import { localStore, sessionStore } from "../platform";
 import { consoleUserNameMissing, consoleUserNameSupported } from "./console-user";
 import { endpointApiFetch, runtimeApiFetchForEndpoint } from "./context";
 import { endpointRoutePath } from "./endpoint-routes";
@@ -66,6 +66,9 @@ function setupStagePath(stage, endpointRef = CONSOLE_LOCAL_ENDPOINT_REF) {
   if (stage === "user") {
     return endpointRoutePath(endpointRef, "/setup/user");
   }
+  if (stage === "appearance") {
+    return endpointRoutePath(endpointRef, "/setup/appearance");
+  }
   if (stage === "persona") {
     return endpointRoutePath(endpointRef, "/setup/persona");
   }
@@ -93,9 +96,9 @@ function isSetupReentryRoute(routeLike) {
 }
 
 // The first step setup shows when it is opened again: the name page where the server keeps a name
-// for the Console's user (lib/core/console-user.js), else the model.
+// for the Console's user (lib/core/console-user.js), else the appearance.
 function setupReentryFirstStage() {
-  return consoleUserNameSupported() ? "user" : "llm";
+  return consoleUserNameSupported() ? "user" : "appearance";
 }
 
 // Where Settings opens setup again for `endpointRef`: its first step, editable, with the marker.
@@ -386,6 +389,22 @@ function withConsoleUserStage(state) {
   return state;
 }
 
+// The appearance (stage "appearance": the theme and the font size) is this device's own and no part
+// of what an agent needs: it is never what makes a Setup unfinished, and a finished one is never
+// sent back for it. A Setup with nothing of the agent set up starts there, once on each device, so
+// that the rest of it is read in the size chosen. Under the "mistermorph" prefix (host.js).
+const SETUP_APPEARANCE_STORAGE_KEY = "mistermorph.setupAppearance";
+
+/** Continuing from the appearance step: this device is not shown it again on its own. */
+function markSetupAppearanceDone() {
+  localStore.setItem(SETUP_APPEARANCE_STORAGE_KEY, "1");
+}
+
+/** `stage`, or the appearance step before it where a Setup is to start there. */
+function setupEntryStage(stage) {
+  return stage === "llm" && localStore.getItem(SETUP_APPEARANCE_STORAGE_KEY) !== "1" ? "appearance" : stage;
+}
+
 /**
  * Whether a Setup page may not be opened yet because the name has not been asked: a step of a
  * Setup that starts at the name page, other than that page and the entry that leads to it.
@@ -450,8 +469,11 @@ export {
   isSetupReentryRoute,
   isSetupResumeRoute,
   isSetupStageBeforeUserName,
+  markSetupAppearanceDone,
   repairRouteForKey,
   resolveConsoleSetupStage,
+  SETUP_APPEARANCE_STORAGE_KEY,
+  setupEntryStage,
   setupReentryFirstStage,
   setupReentryPath,
   setupReentryReturnPath,

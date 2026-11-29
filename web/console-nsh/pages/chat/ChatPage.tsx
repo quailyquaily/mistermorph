@@ -373,7 +373,7 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
                     </If>
                   }
                 >
-                  <Text class="border-t border-line-soft px-3.5 py-3 text-center text-sm text-muted-foreground" testID="chat-readonly-topic">
+                  <Text class="border-t border-line-soft px-3.5 py-3 text-center text-sm text-(--text-sm) text-muted-foreground" testID="chat-readonly-topic">
                     {t("chat_topic_agent_readonly", { name: c.deskTitle() })}
                   </Text>
                 </If>
@@ -384,10 +384,10 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
       >
         <View class="w-full max-w-3xl flex-1 justify-center gap-5 self-center px-5" testID="chat-placeholder">
           <View class="gap-1.5">
-            <Text class="text-xl font-semibold text-foreground" role="header">
+            <Text class="text-xl text-(--text-xl) font-semibold text-foreground" role="header">
               {c.deskTitle()}
             </Text>
-            <Text class="text-sm text-muted-foreground">{c.chatPlaceholderHint()}</Text>
+            <Text class="text-sm text-(--text-sm) text-muted-foreground">{c.chatPlaceholderHint()}</Text>
           </View>
           <Composer conversation={props.conversation} landing />
         </View>
@@ -614,7 +614,7 @@ export function ChatPage() {
         <BackButton title={bar.backTitle()} onPress={() => view.mobileBack()} testID="chat-back" />
       </If>
       <Text
-        class={`text-xl leading-6 tracking-[-0.03em] text-foreground line-clamp-1 ${view.soloConversationShown() ? "" : "flex-1"}`}
+        class={`text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.03em] text-foreground line-clamp-1 ${view.soloConversationShown() ? "" : "flex-1"}`}
         role="header"
       >
         {bar.title()}
@@ -735,8 +735,8 @@ export function ChatPage() {
         else={
           <View class="flex-1 items-center justify-center p-6" testID="chat-readonly">
             <View class={`w-full max-w-md gap-2 ${CARD_CORNERS} border border-line-faint bg-card p-5`}>
-              <Kicker right={<Text class="font-mono text-xs uppercase text-muted-foreground">Read Only</Text>}>{c.readonlyKickerLeft()}</Kicker>
-              <Text class="text-sm text-subtle">{c.readonlyReason()}</Text>
+              <Kicker right={<Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">Read Only</Text>}>{c.readonlyKickerLeft()}</Kicker>
+              <Text class="text-sm text-(--text-sm) text-subtle">{c.readonlyReason()}</Text>
             </View>
           </View>
         }

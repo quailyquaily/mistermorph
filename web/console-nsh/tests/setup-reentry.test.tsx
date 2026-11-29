@@ -3,7 +3,7 @@
 // which agent it is all for, and the guards that still hold.
 import { expect, test } from "nsh/test";
 import type { ApiHandler, ApiRequest } from "./harness";
-import { LOCAL_REF, localEndpoint, openConsole } from "./harness";
+import { continueAppearance, LOCAL_REF, localEndpoint, openConsole } from "./harness";
 
 const REMOTE_REF = "ep_remote";
 
@@ -111,7 +111,7 @@ function writes(calls: ApiRequest[]) {
   return changing(calls).map((call) => `${call.method.toUpperCase()} ${call.uri ?? call.path}`);
 }
 
-test("Settings offers Setup for a set-up agent, and it opens the model step with what is saved", async () => {
+test("Settings offers Setup for a set-up agent: the appearance, then the model step with what is saved", async () => {
   const { api } = readyConsole();
   const { app, calls } = await openConsole({ location: "/e/default/settings/agent", api });
   await app.waitFor("id:settings-setup");
@@ -120,6 +120,9 @@ test("Settings offers Setup for a set-up agent, and it opens the model step with
   await app.press("id:settings-setup-open");
 
   // The first step, editable: not the Done page a set-up agent's bare /setup shows.
+  await app.waitFor("id:setup-stage-appearance");
+  expect(lastLocation(app)).toBe("/e/default/setup/appearance?reentry=settings");
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(lastLocation(app)).toBe("/e/default/setup/llm?reentry=settings");
   await app.waitUntil(() => app.value("id:setup-model") === "saved-model");
@@ -180,8 +183,8 @@ test("a reload stays in the reopened step; without the mark a set-up agent's set
 
   // The bare address with the mark starts at the first step.
   const bare = await openConsole({ location: "/e/default/setup?reentry=settings", api });
-  await bare.app.waitFor("id:setup-stage-llm");
-  expect(lastLocation(bare.app)).toBe("/e/default/setup/llm?reentry=settings");
+  await bare.app.waitFor("id:setup-stage-appearance");
+  expect(lastLocation(bare.app)).toBe("/e/default/setup/appearance?reentry=settings");
 
   // Without it nothing changed: Done, and no way "back" to a Settings it was not opened from.
   const plain = await openConsole({ location: "/e/default/setup", api });
@@ -239,6 +242,7 @@ test("with two agents, the reopened setup reads and saves the one Settings was o
   await app.waitFor("id:settings-setup");
   await app.waitUntil(() => app.enabled("id:settings-setup-open"));
   await app.press("id:settings-setup-open");
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/setup/llm?reentry=settings`);
   await app.waitUntil(() => app.value("id:setup-model") === "remote-model");
@@ -421,7 +425,7 @@ for (const [locale, label, row] of [
     await app.waitFor(`text:${row}`);
     await app.waitUntil(() => app.enabled("id:settings-setup-open"));
     await app.press("id:settings-setup-open");
-    await app.waitFor("id:setup-stage-llm");
+    await app.waitFor("id:setup-stage-appearance");
     await app.waitFor(`text:${label}`);
   });
 }

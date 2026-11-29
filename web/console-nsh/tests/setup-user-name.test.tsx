@@ -5,7 +5,7 @@ import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { CONSOLE_USER_NAME_MAX, normalizeConsoleUserName } from "../lib/core/console-user-name.js";
 import type { ApiRequest } from "./harness";
-import { localEndpoint, openConsole } from "./harness";
+import { continueAppearance, localEndpoint, openConsole } from "./harness";
 
 const NAME_KEY = "console.user_name";
 const DAY = 24 * 60 * 60 * 1000;
@@ -209,10 +209,11 @@ test("a fresh console asks the name first, saves it on Continue, then walks the 
   // Typing saves nothing.
   expect(state.consolePuts.length).toBe(0);
   await app.press("id:setup-submit");
+  await continueAppearance(app);
 
   await app.waitFor("id:setup-stage-llm");
   expect(lastLocation(app).startsWith("/e/default/setup/llm")).toBe(true);
-  await app.waitFor("text:/setup // step 2/i");
+  await app.waitFor("text:/setup // step 3/i");
   // One request, to the Console, with the name and nothing else; the name is in no address.
   expect(state.consolePuts).toEqual([{ config_changes: { [NAME_KEY]: "小明 🙂" } }]);
   expect(state.userName).toBe("小明 🙂");
@@ -222,13 +223,13 @@ test("a fresh console asks the name first, saves it on Continue, then walks the 
   await fillModel(app);
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-persona");
-  await app.waitFor("text:/setup // step 3/i");
+  await app.waitFor("text:/setup // step 4/i");
   // The agent's name is its own: the user's name is not offered for it.
   expect(app.value("id:setup-persona-name") || "").toBe("");
   await app.type("id:setup-persona-name", "Nova");
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-soul");
-  await app.waitFor("text:/setup // step 4/i");
+  await app.waitFor("text:/setup // step 5/i");
   await app.press("id:setup-soul-cat");
   await app.waitFor("id:setup-soul-spotlight");
   await app.press("id:setup-submit");
@@ -251,6 +252,7 @@ test("Enter in the name field continues like the button", async () => {
   await app.waitFor("id:setup-stage-user");
   await app.type("id:setup-user-name", "Lyra");
   await app.keyboard.press("enter");
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(state.consolePuts).toEqual([{ config_changes: { [NAME_KEY]: "Lyra" } }]);
 });
@@ -274,6 +276,7 @@ test("a Setup that was left after the model starts at the name page while no nam
   await app.waitFor("id:setup-stage-user");
   await app.type("id:setup-user-name", "Lyra");
   await app.press("id:setup-submit");
+  await continueAppearance(app);
   // Then the steps in their order; the saved model is there to continue with.
   await app.waitFor("id:setup-stage-llm");
   await app.waitUntil(() => app.value("id:setup-model") === "gpt-test");
@@ -282,16 +285,18 @@ test("a Setup that was left after the model starts at the name page while no nam
 test("a Setup resumed with a saved name goes on where it stopped, and Back reaches the name", async () => {
   const fresh = nameConsole({ userName: "Lyra" });
   const first = await openConsole({ location: "/", api: fresh.api });
-  await first.app.waitFor("id:setup-stage-llm");
-  expect(lastLocation(first.app).startsWith("/e/default/setup/llm")).toBe(true);
+  // Nothing of the agent is set up: the appearance comes first, on a device that has not seen it.
+  await first.app.waitFor("id:setup-stage-appearance");
+  expect(lastLocation(first.app).startsWith("/e/default/setup/appearance")).toBe(true);
   await first.app.waitFor("text:/setup // step 2/i");
-  // Back from the model is the name page, with the saved name to edit.
+  // Back from it is the name page, with the saved name to edit.
   await first.app.press("id:setup-previous");
   await first.app.waitFor("id:setup-stage-user");
   await first.app.waitUntil(() => first.app.value("id:setup-user-name") === "Lyra");
   expect(first.app.shows("id:setup-previous")).toBe(false);
   // Continuing with it unchanged is safe: the same name again, and on to the model.
   await first.app.press("id:setup-submit");
+  await continueAppearance(first.app);
   await first.app.waitFor("id:setup-stage-llm");
   expect(fresh.state.consolePuts).toEqual([{ config_changes: { [NAME_KEY]: "Lyra" } }]);
   expect(fresh.state.userName).toBe("Lyra");
@@ -300,7 +305,7 @@ test("a Setup resumed with a saved name goes on where it stopped, and Back reach
   const later = nameConsole({ userName: "Lyra", configured: true });
   const second = await openConsole({ location: "/e/default/setup", api: later.api });
   await second.app.waitFor("id:setup-stage-persona");
-  await second.app.waitFor("text:/setup // step 3/i");
+  await second.app.waitFor("text:/setup // step 4/i");
   await second.app.press("id:setup-previous");
   await second.app.waitFor("id:setup-stage-llm");
   expect(later.state.consolePuts.length).toBe(0);
@@ -327,6 +332,7 @@ test("a console set up before the name existed is not sent to Setup, and can add
   expect(opened.app.enabled("id:setup-submit")).toBe(false);
   await opened.app.type("id:setup-user-name", "Lyra");
   await opened.app.press("id:setup-submit");
+  await continueAppearance(opened.app);
   // The steps follow in order, each with what is saved.
   await opened.app.waitFor("id:setup-stage-llm");
   expect(state.userName).toBe("Lyra");
@@ -347,8 +353,9 @@ for (const entry of ["/e/default/setup", "/setup"]) {
     expect(writes(calls).length).toBe(0);
     // Continue with the name as it is: the same name again, and on through the saved steps.
     await app.press("id:setup-submit");
+    await continueAppearance(app);
     await app.waitFor("id:setup-stage-llm");
-    await app.waitFor("text:/setup // step 2/i");
+    await app.waitFor("text:/setup // step 3/i");
     await app.waitUntil(() => app.value("id:setup-model") === "gpt-test");
     expect(state.consolePuts).toEqual([{ config_changes: { [NAME_KEY]: "小明 🙂" } }]);
     expect(state.userName).toBe("小明 🙂");
@@ -372,7 +379,7 @@ test("a finished console is still not sent to Setup by itself, with or without a
 
 test("Setup opened at its entry while unfinished goes on where it stopped, not back to the name", async () => {
   const model = nameConsole({ userName: "Lyra" });
-  const first = await openConsole({ location: "/e/default/setup", api: model.api });
+  const first = await openConsole({ location: "/e/default/setup", api: model.api, kv: { "mistermorph.setupAppearance": "1" } });
   await first.app.waitFor("id:setup-stage-llm");
   const persona = nameConsole({ userName: "Lyra", configured: true });
   const second = await openConsole({ location: "/e/default/setup", api: persona.api });
@@ -400,19 +407,24 @@ test("the name page opened again shows the saved name, and leaving without Conti
   await away.app.waitUntil(() => away.app.value("id:setup-user-name") === "Lyra");
 });
 
-test("a server from before the name has the three steps it always had", async () => {
+test("a server from before the name starts at the appearance and has the steps after it", async () => {
   const { state, api } = nameConsole({ userName: null });
   const { app } = await openConsole({ location: "/", api });
-  await app.waitFor("id:setup-stage-llm");
-  expect(lastLocation(app).startsWith("/e/default/setup/llm")).toBe(true);
+  await app.waitFor("id:setup-stage-appearance");
   await app.waitFor("text:/setup // step 1/i");
   expect(app.shows("id:setup-previous")).toBe(false);
+  await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-llm");
+  expect(lastLocation(app).startsWith("/e/default/setup/llm")).toBe(true);
+  await app.waitFor("text:/setup // step 2/i");
   await fillModel(app);
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-persona");
-  await app.waitFor("text:/setup // step 2/i");
+  await app.waitFor("text:/setup // step 3/i");
   await app.press("id:setup-previous");
   await app.waitFor("id:setup-stage-llm");
+  await app.press("id:setup-previous");
+  await app.waitFor("id:setup-stage-appearance");
   expect(app.shows("id:setup-previous")).toBe(false);
   expect(state.consolePuts.length).toBe(0);
   // And its last page lists no name.
@@ -514,6 +526,7 @@ test("a name the server would refuse is refused on the page, with what to change
   await app.type("id:setup-user-name", EIGHTY_EMOJI);
   await app.waitUntil(() => !app.shows("id:setup-user-name-error") && app.enabled("id:setup-submit"));
   await app.press("id:setup-submit");
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(state.userName).toBe(EIGHTY_EMOJI);
 });
@@ -525,6 +538,7 @@ test("a name that looks like markup is saved and shown as the text it is", async
   await app.waitFor("id:setup-stage-user");
   await app.type("id:setup-user-name", markup);
   await app.press("id:setup-submit");
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(state.consolePuts).toEqual([{ config_changes: { [NAME_KEY]: markup } }]);
   const done = await openConsole({ location: "/e/default/setup/done", api });
@@ -561,6 +575,7 @@ test("a failed save stays on the page with what was typed, says why, and can be 
   state.saveError = "";
   await app.waitUntil(() => app.enabled("id:setup-submit"));
   await app.press("id:setup-submit");
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(state.userName).toBe("Lyra the 2nd");
   expect(app.shows("id:setup-error")).toBe(false);
@@ -619,8 +634,8 @@ test("the name is behind the session: signed out, the page is the login page", a
   state.userName = "Ming";
   await app.type("id:login-password", "secret");
   await app.press("role:button[Log in]");
-  // With a name saved the unfinished Setup goes on at the model; the name is one step back.
-  await app.waitFor("id:setup-stage-llm");
+  // With a name saved the unfinished Setup goes on at the appearance; the name is one step back.
+  await app.waitFor("id:setup-stage-appearance");
   await app.press("id:setup-previous");
   await app.waitFor("id:setup-stage-user");
   await app.waitUntil(() => app.value("id:setup-user-name") === "Ming");
@@ -649,6 +664,7 @@ test("Setup of another agent saves the name to the Console, never to that agent"
   expect(lastLocation(app).startsWith(`/e/${REMOTE}/setup/user`)).toBe(true);
   await app.type("id:setup-user-name", "Lyra");
   await app.press("id:setup-submit");
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(lastLocation(app).startsWith(`/e/${REMOTE}/setup/llm`)).toBe(true);
   expect(state.userName).toBe("Lyra");
@@ -712,6 +728,7 @@ for (const size of SIZES) {
     expect(app.shows("id:setup-submit")).toBe(true);
     await app.type("id:setup-user-name", "山田 太郎 🎌");
     await app.keyboard.press("enter");
+    await continueAppearance(app);
     await app.waitFor("id:setup-stage-llm");
     expect(state.userName).toBe("山田 太郎 🎌");
   });
@@ -767,6 +784,7 @@ test("a name saved in Setup shows at once, with no new login: the TODO destinati
   await app.waitFor("id:setup-stage-user");
   await app.type("id:setup-user-name", "Lyra");
   await app.press("id:setup-submit");
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(state.userName).toBe("Lyra");
   // On through the steps into the console, in the same session, and to the TODO page.

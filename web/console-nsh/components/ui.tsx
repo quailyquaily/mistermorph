@@ -36,6 +36,9 @@ import { recentPress } from "./motion/pressOrigin";
 import { createScrollEdges, EdgeScroll, SCROLLBAR } from "./motion/ScrollEdges";
 import { equalTabWidths, TAB_OVERFLOW_SLACK, tabRevealOffset, type TabBox } from "./shared/tabStrip";
 import { FadeText } from "./motion/FadeText";
+import { textEnlarged } from "../lib/stores/index.js";
+import { headMetaClass, headRowClass, headRowHeight } from "./shared/headRow";
+import { markdownClasses } from "./shared/markdownSizes";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "./frame/glassBar";
 import { CHROME_BAR_HEIGHT, gutterX, gutterY, pageGap, pageTop } from "./frame/metrics";
 import { dialogLayerInsets } from "../lib/systemInsets";
@@ -176,7 +179,7 @@ export function Spinner(props: { size?: number; class?: string }) {
 export function Kicker(props: { children?: JSX.Element; right?: JSX.Element; class?: string }) {
   return (
     <View class={`flex-row items-center justify-between gap-2 ${props.class ?? ""}`}>
-      <Text class="font-mono text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">{props.children}</Text>
+      <Text class="font-mono text-xs text-(--text-xs) font-medium uppercase tracking-[0.16em] text-muted-foreground">{props.children}</Text>
       {props.right}
     </View>
   );
@@ -184,14 +187,14 @@ export function Kicker(props: { children?: JSX.Element; right?: JSX.Element; cla
 
 /** A page's or a section's heading. */
 export function Heading(props: { children?: JSX.Element; level?: 1 | 2 | 3; class?: string }) {
-  const size = () => (props.level === 1 ? "text-xl" : props.level === 3 ? "text-base" : "text-lg");
+  const size = () => (props.level === 1 ? "text-xl text-(--text-xl)" : props.level === 3 ? "text-base text-(--text-base)" : "text-lg text-(--text-lg)");
   return <Text class={`${size()} font-semibold text-foreground ${props.class ?? ""}`}>{props.children}</Text>;
 }
 
 /** Secondary text: meta, hints, timestamps. */
 export function Muted(props: { children?: JSX.Element; class?: string; numberOfLines?: number }) {
   return (
-    <Text class={`text-xs text-muted-foreground ${props.class ?? ""}`} style={{ numberOfLines: props.numberOfLines ?? 0 }}>
+    <Text class={`text-xs text-(--text-xs) text-muted-foreground ${props.class ?? ""}`} style={{ numberOfLines: props.numberOfLines ?? 0 }}>
       {props.children}
     </Text>
   );
@@ -212,10 +215,10 @@ export function Markdown(props: {
   return (
     <TextView
       markdown={props.source}
-      classes={props.classes}
+      classes={markdownClasses(props.classes)}
       styles={props.styles}
       selectable={props.selectable ?? true}
-      class={`text-sm text-foreground ${props.class ?? ""}`}
+      class={`text-sm text-(--text-sm) leading-(--leading-25-5) text-foreground ${props.class ?? ""}`}
       onLinkPress={props.onLinkPress ? (event) => props.onLinkPress?.(event.url) : undefined}
       codeBlockScrollbar
       tableScrollbar
@@ -241,10 +244,10 @@ export function Tip(props: { text: string; shortcut?: string; placement?: "top" 
       endingClass="opacity-0"
       style={{ boxShadow: tipShadow(), transitionTimingFunction: MOTION_EASE_CSS }}
     >
-      <If when={props.shortcut} else={<Text class="text-xs leading-[17.4px] text-foreground">{props.text}</Text>}>
+      <If when={props.shortcut} else={<Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-foreground">{props.text}</Text>}>
         <View class="flex-row items-center gap-2">
-          <Text class="shrink text-xs leading-[17.4px] text-foreground">{props.text}</Text>
-          <Text class="shrink-0 text-xs leading-[17.4px] text-muted-foreground" testID="tip-shortcut">
+          <Text class="shrink text-xs text-(--text-xs) leading-(--leading-17-4) text-foreground">{props.text}</Text>
+          <Text class="shrink-0 text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID="tip-shortcut">
             {props.shortcut}
           </Text>
         </View>
@@ -442,10 +445,10 @@ export function buttonVariantLook(variant: ButtonVariant = "primary") {
 // controls' continuous 8pt; the 24pt xxs takes the largest radius whose curve fits it (7pt).
 const XXS_RADIUS = fittingRadius(RADIUS.control, 24);
 const BUTTON_SIZES: Record<ButtonSize, { box: string; text: string; icon: number; square: string; radius: number; corners: string }> = {
-  md: { box: "h-11 px-4 gap-2", text: "text-sm", icon: 16, square: "size-11", radius: RADIUS.control, corners: CONTROL_CORNERS },
-  sm: { box: "h-9.5 px-[12.8px] gap-2", text: "text-sm", icon: 16, square: "size-9.5", radius: RADIUS.control, corners: CONTROL_CORNERS },
-  xs: { box: "h-8 px-[12.8px] gap-2", text: "text-xs", icon: 16, square: "size-8", radius: RADIUS.control, corners: CONTROL_CORNERS },
-  xxs: { box: "h-6 px-[12.8px] gap-1.5", text: "text-[11.2px]", icon: 14, square: "size-6", radius: XXS_RADIUS, corners: cornersClass(XXS_RADIUS) },
+  md: { box: "h-11 px-4 gap-2", text: "text-sm text-(--text-sm)", icon: 16, square: "size-11", radius: RADIUS.control, corners: CONTROL_CORNERS },
+  sm: { box: "h-9.5 px-[12.8px] gap-2", text: "text-sm text-(--text-sm)", icon: 16, square: "size-9.5", radius: RADIUS.control, corners: CONTROL_CORNERS },
+  xs: { box: "h-8 px-[12.8px] gap-2", text: "text-xs text-(--text-xs)", icon: 16, square: "size-8", radius: RADIUS.control, corners: CONTROL_CORNERS },
+  xxs: { box: "h-6 px-[12.8px] gap-1.5", text: "text-(--text-11-2)", icon: 14, square: "size-6", radius: XXS_RADIUS, corners: cornersClass(XXS_RADIUS) },
 };
 
 /** A Button variant's finish (for tests): its solid tone if it is a solid one, its box classes and its press layer's. */
@@ -507,6 +510,8 @@ export interface ButtonProps {
 
 /** A size's box for a wrapping label: its height as a minimum, with room above and below the lines. */
 const wrapBox = (box: string) => `${box.replace(/(^|\s)h-/, "$1min-h-")} py-2`;
+/** The same for enlarged text, whose one line keeps the size's own height where it fits. */
+const enlargedBox = (box: string) => `${box.replace(/(^|\s)h-/, "$1min-h-")} max-w-full py-1`;
 
 const ALIGN_SELF = { start: "self-start", center: "self-center", end: "self-end", stretch: "self-stretch", auto: "self-auto" } as const;
 
@@ -700,6 +705,8 @@ export function Button(props: ButtonProps) {
     loadingText() ? LOADING_TEXT_CLASS[loadingText()!] : props.selected && enabled() ? SELECTED_TEXT_CLASS[selectedText()] : variant().textClass;
   // A glyph is the whole face: the label is then the button's name, not drawn (ButtonProps.icon).
   const glyphFace = () => !!props.iconOnly || !!props.icon;
+  // Enlarged text (docs/console/font-size.md) that has no room wraps rather than being cut.
+  const wraps = () => (!!props.wrap || textEnlarged()) && !glyphFace();
   const square = () => !!props.iconOnly || (!!props.icon && !!props.label);
   // The tooltip: a glyph's label (what it would have read), else the title.
   const tip = () => (glyphFace() && props.label ? props.label : props.title);
@@ -713,7 +720,7 @@ export function Button(props: ButtonProps) {
       hitSlop={props.hitSlop}
       tooltip={tip() ? <Tip text={tip()!} /> : undefined}
       class={`group relative flex-row items-center justify-center ${props.loading ? "" : "overflow-hidden"} ${size().corners} border-transparent ${loadingFill() ?? (variant().solid && props.selected ? SELECTED_SOLID_BOX : variant().box)} ${variant().focus ?? ""} ${
-        square() && !props.block ? `${size().square} px-0` : props.wrap && !glyphFace() ? wrapBox(size().box) : size().box
+        square() && !props.block ? `${size().square} px-0` : props.wrap && !glyphFace() ? wrapBox(size().box) : wraps() ? enlargedBox(size().box) : size().box
       } ${props.block ? "self-stretch" : ALIGN_SELF[props.align ?? "start"]} ${props.selected ? (variant().selectedBox ?? "bg-selection") : ""} ${props.disabled && !props.loading ? DISABLED_OPACITY : ""} ${actions?.equal() ? "flex-1 min-w-0" : ""} ${props.class ?? ""}`}
       onLayout={props.onLayout}
       // Only the colours ease: a shadow changes at once (solidLook.ts), and nsh zeroes the easing
@@ -752,8 +759,8 @@ export function Button(props: ButtonProps) {
       </If>
       <If when={props.label && !glyphFace()}>
         <Text
-          class={`${size().text} font-medium tracking-[0.01em] transition-colors duration-180 ${textClass()} ${props.wrap ? "min-w-0 shrink text-center" : ""}`}
-          style={props.wrap ? undefined : { numberOfLines: 1 }}
+          class={`${size().text} font-medium tracking-[0.01em] transition-colors duration-180 ${textClass()} ${wraps() ? "min-w-0 shrink text-center" : ""}`}
+          style={wraps() ? undefined : { numberOfLines: 1 }}
         >
           {props.label}
         </Text>
@@ -817,9 +824,9 @@ export interface TextFieldProps {
 // faint halo while focused, the controls' continuous corners (the halo follows them); 44pt tall
 // with 12pt padding, a textarea 12pt all round.
 const FIELD_SIZES = {
-  md: { box: "min-h-11", text: "text-sm", height: 44 },
-  sm: { box: "min-h-9.5", text: "text-sm", height: 38 },
-  xs: { box: "min-h-8", text: "text-xs", height: 32 },
+  md: { box: "min-h-11", text: "text-sm text-(--text-sm)", height: 44 },
+  sm: { box: "min-h-9.5", text: "text-sm text-(--text-sm)", height: 38 },
+  xs: { box: "min-h-8", text: "text-xs text-(--text-xs)", height: 32 },
 } as const;
 const CLEAR_SIZES = { md: 32, sm: 28, xs: 24 } as const;
 /** The clear button's corners, nested in the field's: the field's radius less the gap round it. */
@@ -843,7 +850,7 @@ export function TextField(props: TextFieldProps) {
   return (
     <View class={`gap-1 ${props.class ?? ""}`}>
       <If when={props.label}>
-        <Text class="text-xs font-medium text-subtle">{props.label}</Text>
+        <Text class="text-xs text-(--text-xs) font-medium text-subtle">{props.label}</Text>
       </If>
       <View
         class={`flex-row gap-2 ${CONTROL_CORNERS} border bg-field ${props.multiline ? "items-start" : `items-center ${size().box}`} ${
@@ -876,7 +883,7 @@ export function TextField(props: TextFieldProps) {
           autoCorrect={false}
           accessibilityLabel={props.accessibilityLabel || props.label || props.placeholder}
           testID={props.testID}
-          class={`min-w-0 flex-1 self-stretch ${props.multiline ? "p-3 leading-[18.2px]" : `${props.leadingIcon ? "pl-0.5" : "pl-3"} pr-3 py-1.5`} ${
+          class={`min-w-0 flex-1 self-stretch ${props.multiline ? "p-3 leading-(--leading-18-2)" : `${props.leadingIcon ? "pl-0.5" : "pl-3"} pr-3 py-1.5`} ${
             size().text
           } text-foreground placeholder:text-placeholder caret-blue selection:bg-blue/22 ${props.mono ? "font-mono" : ""} ${
             props.inputClass ?? ""
@@ -900,7 +907,7 @@ export function TextField(props: TextFieldProps) {
         {props.trailing}
       </View>
       <If when={props.error || props.hint}>
-        <Text class={`text-xs ${props.error ? "text-danger" : "text-muted-foreground"}`}>{props.error || props.hint}</Text>
+        <Text class={`text-xs text-(--text-xs) ${props.error ? "text-danger" : "text-muted-foreground"}`}>{props.error || props.hint}</Text>
       </If>
     </View>
   );
@@ -948,10 +955,10 @@ export function Toggle(props: {
       <If when={!props.hideLabel && (props.label || props.hint)}>
         <View class="flex-1 gap-0.5">
           <If when={props.label}>
-            <Text class="text-sm text-foreground">{props.label}</Text>
+            <Text class="text-sm text-(--text-sm) text-foreground">{props.label}</Text>
           </If>
           <If when={props.hint}>
-            <Text class="text-xs text-muted-foreground">{props.hint}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.hint}</Text>
           </If>
         </View>
       </If>
@@ -980,7 +987,7 @@ export function CheckboxField(props: {
       indicator={<Icon name="PhCheck" size={12} color="on-accent" />}
     >
       <If when={props.label}>
-        <Text class="text-sm text-foreground">{props.label}</Text>
+        <Text class="text-sm text-(--text-sm) text-foreground">{props.label}</Text>
       </If>
     </BaseCheckbox>
   );
@@ -1054,7 +1061,7 @@ export function SelectField(props: {
       props.size === "xs" ? "pl-[9.6px]" : "pl-[12.8px]"
     } pr-2 transition-colors duration-180`;
   const valueText = () => (
-    <Text class={`flex-1 ${props.size === "xs" ? "text-xs" : "text-sm"} ${current() ? "text-foreground" : "text-placeholder"} line-clamp-1`}>
+    <Text class={`flex-1 ${props.size === "xs" ? "text-xs text-(--text-xs)" : "text-sm text-(--text-sm)"} ${current() ? "text-foreground" : "text-placeholder"} line-clamp-1`}>
       {current()?.label ?? props.placeholder ?? ""}
     </Text>
   );
@@ -1131,9 +1138,9 @@ export function SelectField(props: {
             onSelect={() => props.onChange?.(item().value)}
             class={`${MENU_ITEM_BOX} py-2.5 hover:bg-hover focus:bg-hover disabled:opacity-50`}
           >
-            <Text class="text-sm leading-5 text-foreground">{item().label}</Text>
+            <Text class="text-sm text-(--text-sm) leading-(--leading-20) text-foreground">{item().label}</Text>
             <If when={item().description}>
-              <Text class="text-xs text-muted-foreground">{item().description}</Text>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground">{item().description}</Text>
             </If>
           </MenuItem>
         )}
@@ -1144,7 +1151,7 @@ export function SelectField(props: {
   return (
     <View class={`gap-1 ${props.class ?? ""}`}>
       <If when={props.label}>
-        <Text class="text-xs font-medium text-subtle">{props.label}</Text>
+        <Text class="text-xs text-(--text-xs) font-medium text-subtle">{props.label}</Text>
       </If>
       <If when={props.searchable && !props.disabled} else={
         <If when={!props.disabled} else={<View class={`${triggerClass()} border-input opacity-50`}>{valueText()}<Icon name="PhCaretDown" size={14} color="muted-foreground" class="opacity-50" /></View>}>
@@ -1169,11 +1176,11 @@ export function SelectField(props: {
         offset={4}
         popupClass={MENU_POPUP}
         popupStyle={MENU_POPUP_STYLE}
-        itemClass={`${MENU_ITEM_BOX} py-2 text-sm text-foreground hover:bg-hover focus:bg-hover selected:bg-selection`}
-        searchClass={`mx-2 mb-1 ${MENU_ITEM_CORNERS} border border-input px-2 py-1 text-sm`}
+        itemClass={`${MENU_ITEM_BOX} py-2 text-sm text-(--text-sm) text-foreground hover:bg-hover focus:bg-hover selected:bg-selection`}
+        searchClass={`mx-2 mb-1 ${MENU_ITEM_CORNERS} border border-input px-2 py-1 text-sm text-(--text-sm)`}
         trigger={
           <View class="flex-1 flex-row items-center justify-between gap-2">
-            <Text class={`flex-1 ${props.size === "xs" ? "text-xs" : "text-sm"} ${current() ? "text-foreground" : "text-placeholder"} line-clamp-1`}>
+            <Text class={`flex-1 ${props.size === "xs" ? "text-xs text-(--text-xs)" : "text-sm text-(--text-sm)"} ${current() ? "text-foreground" : "text-placeholder"} line-clamp-1`}>
               {current()?.label ?? props.placeholder ?? ""}
             </Text>
             <Icon name="PhCaretDown" size={14} color="muted-foreground" class={`opacity-50 transition duration-180 ${open() || sheetOpen() ? "rotate-180" : ""}`} />
@@ -1182,7 +1189,7 @@ export function SelectField(props: {
       />
       </If>
       <If when={props.hint}>
-        <Text class="text-xs text-muted-foreground">{props.hint}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.hint}</Text>
       </If>
       {sheet()}
     </View>
@@ -1327,9 +1334,9 @@ export function DropdownMenu(props: {
                 <Icon name={item().icon!} size={15} color={item().danger ? "danger" : "subtle"} />
               </If>
               <View class="flex-1">
-                <Text class={`text-sm ${item().danger ? "text-danger" : "text-foreground"}`}>{item().label}</Text>
+                <Text class={`text-sm text-(--text-sm) ${item().danger ? "text-danger" : "text-foreground"}`}>{item().label}</Text>
                 <If when={item().description}>
-                  <Text class="text-xs text-muted-foreground">{item().description}</Text>
+                  <Text class="text-xs text-(--text-xs) text-muted-foreground">{item().description}</Text>
                 </If>
               </View>
               <If when={item().checked}>
@@ -1374,7 +1381,7 @@ export function PopupTitle(props: { label: string }) {
   return (
     <View class="min-h-9.5 flex-row items-center gap-2 border-b border-line-soft px-4">
       <View class="size-1.5 bg-muted-foreground" accessibilityElementsHidden />
-      <Text class="shrink font-mono text-xs uppercase tracking-widest text-muted-foreground" style={{ numberOfLines: 1 }}>
+      <Text class="shrink font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground" style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
     </View>
@@ -1538,7 +1545,7 @@ export function Badge(props: { tone?: Tone; label?: string; children?: JSX.Eleme
   return (
     <View class={`flex-row items-center gap-1 self-start rounded-(--radius) border px-1.5 py-px ${cls().box} ${props.class ?? ""}`}>
       <If when={props.label}>
-        <Text class={`font-mono text-xs ${cls().text}`}>{props.label}</Text>
+        <Text class={`font-mono text-xs text-(--text-xs) ${cls().text}`}>{props.label}</Text>
       </If>
       {props.children}
     </View>
@@ -1621,11 +1628,11 @@ function LegacySection(props: { title?: string; meta?: string | JSX.Element; act
         <View class="flex-row items-center justify-between gap-3">
           <View class="flex-1 gap-0.5">
             <If when={props.title}>
-              <Text class="text-base font-semibold text-foreground">{props.title}</Text>
+              <Text class="text-base text-(--text-base) font-semibold text-foreground">{props.title}</Text>
             </If>
             <If when={props.meta}>
               <If when={typeof props.meta === "string"} else={props.meta as JSX.Element}>
-                <Text class="text-xs text-muted-foreground">{props.meta as string}</Text>
+                <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.meta as string}</Text>
               </If>
             </If>
           </View>
@@ -1677,10 +1684,10 @@ function SectionVue(props: {
     >
       <If when={hasHead()}>
         <View
-          class={`flex-row items-center gap-2.5 ${props.children ? "border-b border-line-soft" : ""} ${
+          class={`flex-row items-center gap-2.5 ${headRowClass()} ${props.children ? "border-b border-line-soft" : ""} ${
             props.variant === "pane" ? "bg-paper" : ""
           }`}
-          style={{ height: framed() ? 48 : 44, paddingHorizontal: framed() ? pad() : 0 }}
+          style={{ ...headRowHeight(framed() ? 48 : 44), paddingHorizontal: framed() ? pad() : 0 }}
         >
           <If when={props.lead}>
             <View class="-ml-2 -mr-1 h-8 flex-row items-center">{props.lead}</View>
@@ -1690,16 +1697,16 @@ function SectionVue(props: {
               <FadeText
                 text={props.title ?? ""}
                 role="header"
-                class={`font-mono text-[11px] font-semibold leading-[15.4px] text-subtle ${
+                class={`font-mono text-(--text-11) font-semibold leading-(--leading-15-4) text-subtle ${
                   props.literal ? "tracking-[0.22px]" : "uppercase tracking-[1.1px]"
                 }`}
               />
             </View>
           </If>
-          <View class="min-w-0 flex-1">
+          <View class={`min-w-0 ${headMetaClass()}`}>
             <If when={props.meta}>
               <If when={typeof props.meta === "string"} else={props.meta as JSX.Element}>
-                <FadeText text={String(props.meta ?? "")} class="text-xs leading-[17.4px] text-muted-foreground" />
+                <FadeText text={String(props.meta ?? "")} class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" />
               </If>
             </If>
           </View>
@@ -1744,9 +1751,9 @@ export function EmptyState(props: { title: string; text?: string; icon?: IconNam
       <If when={props.icon}>
         <Icon name={props.icon!} size={28} color="muted-foreground" />
       </If>
-      <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+      <Text class="text-sm text-(--text-sm) font-medium text-foreground">{props.title}</Text>
       <If when={props.text}>
-        <Text class="text-center text-xs text-muted-foreground">{props.text}</Text>
+        <Text class="text-center text-xs text-(--text-xs) text-muted-foreground">{props.text}</Text>
       </If>
       {props.action}
     </View>
@@ -2106,7 +2113,7 @@ export function Tabs(props: {
               </If>
               <If when={!(props.iconOnly && item().icon)}>
                 <Text
-                  class={`${narrow() ? "text-xs leading-[16.8px]" : "text-sm leading-[19.6px]"} font-medium transition-colors duration-120 ${
+                  class={`${narrow() ? "text-xs text-(--text-xs) leading-(--leading-16-8)" : "text-sm text-(--text-sm) leading-(--leading-19-6)"} font-medium transition-colors duration-120 ${
                     props.value === item().id ? "text-ink" : "text-muted-foreground group-hover:text-foreground"
                   }`}
                   style={{ numberOfLines: 1 }}
@@ -2115,7 +2122,7 @@ export function Tabs(props: {
                 </Text>
               </If>
               <If when={item().count !== undefined}>
-                <Text class="font-mono text-xs text-muted-foreground">{String(item().count)}</Text>
+                <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{String(item().count)}</Text>
               </If>
             </View>
           </View>
@@ -2638,12 +2645,12 @@ export function Modal(props: {
       <View class="min-h-11 flex-row items-stretch border-b border-line">
         <View class="flex-1 justify-center gap-0.5 py-2 pl-3 pr-2">
           <If when={props.title}>
-            <Text class="text-base font-semibold leading-[19.2px] tracking-[-0.32px] text-foreground" role="header" style={{ numberOfLines: 1 }}>
+            <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground" role="header" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>
               {props.title}
             </Text>
           </If>
           <If when={props.description}>
-            <Text class="text-xs text-muted-foreground">{props.description}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.description}</Text>
           </If>
         </View>
         {/* The close button: a round one, 6pt in from the top and the side, so it sits in the
@@ -2716,11 +2723,11 @@ export function MessageDialog(props: {
           <Icon name={props.icon!} size={32} color={props.tone === "danger" ? "danger" : "blue"} />
         </View>
       </If>
-      <Text class="mb-2 text-center text-base font-semibold text-foreground" role="header">
+      <Text class="mb-2 text-center text-base text-(--text-base) font-semibold text-foreground" role="header">
         {props.title}
       </Text>
       <If when={props.text}>
-        <Text class="mb-6 text-center text-sm text-subtle">{props.text}</Text>
+        <Text class="mb-6 text-center text-sm text-(--text-sm) text-subtle">{props.text}</Text>
       </If>
       {props.children}
       <View class="flex-row gap-4">
@@ -2821,10 +2828,10 @@ export function NoticeHost(props: { class?: string }) {
             <Icon name={icon(item().type)} size={16} color={color(item().type)} />
             <View class="flex-1 gap-0.5">
               <If when={item().label}>
-                <Text class="font-mono text-xs uppercase text-muted-foreground">{item().label}</Text>
+                <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{item().label}</Text>
               </If>
               <View selectable>
-                <Text class="text-sm text-foreground">{item().text}</Text>
+                <Text class="text-sm text-(--text-sm) text-foreground">{item().text}</Text>
               </View>
             </View>
             <Button variant="plain" size="xxs" iconOnly icon="PhX" title="Dismiss" onPress={() => dismissNotice(item().id)} />
@@ -2934,7 +2941,7 @@ export function PageTitle(props: { text: string; class?: string }) {
     <FadeText
       text={props.text}
       role="header"
-      class={`flex-1 pb-[2.4px] pt-[0.4px] text-xl font-normal leading-[22.8px] tracking-[-0.6px] text-foreground ${props.class ?? ""}`}
+      class={`flex-1 pb-[2.4px] pt-[0.4px] text-xl text-(--text-xl) font-normal leading-(--leading-22-8) tracking-[-0.6px] text-foreground ${props.class ?? ""}`}
     />
   );
 }

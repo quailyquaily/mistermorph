@@ -145,7 +145,7 @@ export function InferenceProviderPicker(props: InferenceProviderPickerProps) {
         class={PROVIDER_TRIGGER_CLASS}
       >
         <ProviderLogo item={selectedItem()} testID={`${props.testID ?? "inference-provider"}-logo`} />
-        <Text class="flex-1 text-sm text-foreground" style={{ numberOfLines: 1 }}>
+        <Text class="flex-1 text-sm text-(--text-sm) text-foreground" style={{ numberOfLines: 1 }}>
           {selectedTitle()}
         </Text>
         <Icon name="PhCaretDown" size={12} color="muted-foreground" />
@@ -181,17 +181,17 @@ export function InferenceProviderPicker(props: InferenceProviderPickerProps) {
                 }`}
               >
                 <ProviderLogo item={item()} size={32} testID={`inference-provider-logo-${item().value}`} />
-                <Text class="flex-1 text-sm text-foreground" style={{ numberOfLines: 2 }}>
+                <Text class="flex-1 text-sm text-(--text-sm) text-foreground" style={{ numberOfLines: 2 }}>
                   {item().title}
                 </Text>
                 <If when={isSelected(item())}>
-                  <Text class="font-mono text-xs uppercase text-blue">{t("settings_inference_provider_selected")}</Text>
+                  <Text class="font-mono text-xs text-(--text-xs) uppercase text-blue">{t("settings_inference_provider_selected")}</Text>
                 </If>
               </BaseButton>
             )}
           </Each>
           <If when={filteredItems().length === 0}>
-            <Text class="w-full py-6 text-center text-sm text-muted-foreground">{t("settings_inference_provider_empty")}</Text>
+            <Text class="w-full py-6 text-center text-sm text-(--text-sm) text-muted-foreground">{t("settings_inference_provider_empty")}</Text>
           </If>
         </View>
       </Modal>

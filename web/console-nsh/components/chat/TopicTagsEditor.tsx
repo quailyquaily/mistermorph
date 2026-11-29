@@ -119,7 +119,7 @@ export function TopicTagsEditor(props: {
         <Each of={props.tags} key={(tag) => tag}>
           {(tag, index) => (
             <View class="flex-row items-center gap-0.5 rounded-(--radius) bg-selection pl-1.5">
-              <Text class="text-xs text-foreground">{tag()}</Text>
+              <Text class="text-xs text-(--text-xs) text-foreground">{tag()}</Text>
               <Button
                 variant="plain"
                 size="xxs"
@@ -134,7 +134,7 @@ export function TopicTagsEditor(props: {
         </Each>
         <If
           when={!full()}
-          else={<Text class="text-xs text-muted-foreground">{t("chat_topic_tags_full", { max: MAX_TOPIC_TAGS })}</Text>}
+          else={<Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_topic_tags_full", { max: MAX_TOPIC_TAGS })}</Text>}
         >
           <Input
             ref={field}
@@ -176,7 +176,7 @@ export function TopicTagsEditor(props: {
               if (untracked(open) && untracked(active) >= 0) pick(untracked(suggestions)[untracked(active)]);
               else commit(untracked(draft));
             }}
-            class="min-w-24 flex-1 px-1 py-0.5 text-sm text-foreground placeholder:text-placeholder"
+            class="min-w-24 flex-1 px-1 py-0.5 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder"
           />
         </If>
       </View>
@@ -193,7 +193,7 @@ export function TopicTagsEditor(props: {
                 class={`mx-1 flex-row items-center gap-1.5 px-1.5 py-1 ${SUGGESTION_CORNERS} ${index() === active() ? "bg-selection" : "hover:bg-hover"}`}
               >
                 <Icon name="PhTag" size={12} color="subtle" />
-                <Text class="text-sm text-foreground">{tag()}</Text>
+                <Text class="text-sm text-(--text-sm) text-foreground">{tag()}</Text>
               </View>
             )}
           </Each>

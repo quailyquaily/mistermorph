@@ -1,11 +1,11 @@
 // General: this device's own settings, the same whichever agent is selected: the interface language,
-// the theme,
-// notifications, the desktop app's network proxy, the console session, and, in a web browser,
-// installing the selected agent as an app.
+// the theme and the font size, notifications, the desktop app's network proxy, the console session,
+// and, in a web browser, installing the selected agent as an app.
 import { Text, View } from "nsh";
 import { Button } from "../../../components/ui";
 import { chatModeState, localeState } from "../../../lib/stores/index.js";
 import { SettingSelect } from "../../../components/settings/SettingFields";
+import { FontSizeSetting } from "../../../components/settings/FontSize";
 import { ThemeSetting } from "../../../components/settings/ThemePicker";
 import { NetworkProxySetting } from "../../../components/settings/NetworkProxySetting";
 import { SettingsAppPanel } from "../../../components/settings/SettingsAppPanel";
@@ -45,6 +45,7 @@ export function GeneralSection(props: { s: SettingsStore }) {
             </View>
           </SettingRow>
           <ThemeSetting />
+          <FontSizeSetting />
           <SettingRow title={t("settings_chat_mode_title")} note={t("settings_chat_mode_hint")} copyClass={isMobile() ? "" : "max-w-72"}>
             <View class={isMobile() ? "self-stretch" : "min-w-[180px]"}>
               <SettingSelect
@@ -76,7 +77,7 @@ export function GeneralSection(props: { s: SettingsStore }) {
               testID="settings-logout"
             >
               <If when={!s.loggingOut()}>
-                <Text class="text-sm font-medium text-danger">{t("action_logout")}</Text>
+                <Text class="text-sm text-(--text-sm) font-medium text-danger">{t("action_logout")}</Text>
               </If>
             </Button>
           </SettingRow>

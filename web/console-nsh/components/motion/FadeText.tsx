@@ -46,7 +46,7 @@ export function FadeText(props: FadeTextProps) {
 function fullTextTip(props: FadeTextProps, cut: () => boolean) {
   return cut() && !props.noTooltip ? (
     <Tooltip class={`max-w-75 ${CONTROL_CORNERS} border border-line-soft bg-card px-2 pb-1.25 pt-1`}>
-      <Text class="text-xs text-foreground">{props.text}</Text>
+      <Text class="text-xs text-(--text-xs) text-foreground">{props.text}</Text>
     </Tooltip>
   ) : undefined;
 }

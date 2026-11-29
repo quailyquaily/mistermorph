@@ -23,7 +23,7 @@ export function InlineNotice(props: { type?: "error" | "warning" | "info" | "suc
     >
       <View class={`mt-1.5 size-1.5 ${tone().mark}`} accessibilityElementsHidden />
       <View class="flex-1" selectable>
-        <Text class={`text-sm ${tone().text}`}>{props.text}</Text>
+        <Text class={`text-sm text-(--text-sm) ${tone().text}`}>{props.text}</Text>
       </View>
     </View>
   );

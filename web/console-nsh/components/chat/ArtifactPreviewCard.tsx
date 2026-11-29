@@ -360,7 +360,7 @@ export function ArtifactPreviewCard(props: {
         }
       >
         <View class="absolute inset-0 items-center justify-center gap-3 bg-card p-4" testID={part(tall, "failed")}>
-          <Text role="alert" class="text-center text-sm text-danger">
+          <Text role="alert" class="text-center text-sm text-(--text-sm) text-danger">
             {state().pageError || t("artifact_preview_load_failed")}
           </Text>
           <Button
@@ -379,7 +379,7 @@ export function ArtifactPreviewCard(props: {
         <View class="absolute inset-x-0 top-0 items-center p-3" style={{ pointerEvents: "none" }} testID={part(tall, "loading")}>
           <View class="flex-row items-center gap-2 rounded-full border border-line-faint bg-card px-3 py-1.5">
             <Spinner size={16} />
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">
               {t("artifact_preview_loading")}
             </Text>
           </View>
@@ -391,9 +391,9 @@ export function ArtifactPreviewCard(props: {
   return (
     <View class={`gap-2 ${CARD_CORNERS} border border-line-faint bg-card p-3`} testID="chat-artifact">
       <View class="flex-row items-center gap-2">
-        <Text class="text-sm font-semibold text-foreground">{label()}</Text>
+        <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{label()}</Text>
         <If when={name()}>
-          <Text class="flex-1 font-mono text-xs text-muted-foreground line-clamp-1" tooltip={<Tip text={displayPath()} />}>
+          <Text class="flex-1 font-mono text-xs text-(--text-xs) text-muted-foreground line-clamp-1" tooltip={<Tip text={displayPath()} />}>
             {name()}
           </Text>
         </If>
@@ -431,7 +431,7 @@ export function ArtifactPreviewCard(props: {
         />
       </View>
       <If when={state().error}>
-        <Text role="alert" class="text-xs text-danger">
+        <Text role="alert" class="text-xs text-(--text-xs) text-danger">
           {state().error}
         </Text>
       </If>

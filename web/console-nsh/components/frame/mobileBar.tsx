@@ -3,6 +3,7 @@
 // row clear of it.
 import type { JSX } from "nsh";
 import { createAnimatedValue, platform, safeArea, View } from "nsh";
+import { textPoints } from "../../lib/stores/index.js";
 import { shadowColor } from "../solidLook";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
 import { mobileBottomNavVisible, mobileNavPeek, mobileNavSunk, phoneWorkbenchOpen, systemInsets } from "../../lib/shell";
@@ -17,6 +18,15 @@ export const MOBILE_NAV_HEIGHT = 58;
  * capsule compacting or expanding never moves the page.
  */
 export const MOBILE_NAV_EXPANDED_HEIGHT = 64;
+/** A label's line in the expanded capsule and what its text is drawn in, at the standard font size. */
+export const NAV_LABEL_LINE = 14;
+const PEEK_NOTE_LINE = 15.4;
+/** The room an enlarged line of text takes past the standard one (none when it is smaller). */
+const growth = (line: number) => Math.max(0, textPoints(line) - line);
+/** The expanded capsule's height at the font size shown: its labels' line grows it. */
+export const mobileNavExpandedHeight = () => MOBILE_NAV_EXPANDED_HEIGHT + growth(NAV_LABEL_LINE);
+/** The sunk strip's height at the font size shown: its note's line grows it. */
+export const mobileNavPeekHeight = () => MOBILE_NAV_PEEK_HEIGHT + growth(PEEK_NOTE_LINE);
 /** The sunk navigation's strip (MobileNavPeek): its handle over the page's note. */
 export const MOBILE_NAV_PEEK_HEIGHT = 40;
 /** The handle above the navigation brought back up, which sends it down again. */
@@ -34,6 +44,8 @@ const BAR_CLEARANCE = 12;
 /** The difference between the navigation's room brought back up (its handle included) and sunk. */
 export const MOBILE_NAV_SINK_TRAVEL =
   MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + BAR_CLEARANCE + MOBILE_NAV_HANDLE_HEIGHT - MOBILE_NAV_PEEK_HEIGHT;
+/** It at the font size shown. */
+export const mobileNavSinkTravel = () => MOBILE_NAV_SINK_TRAVEL + growth(NAV_LABEL_LINE) - growth(PEEK_NOTE_LINE);
 
 /** The capsule's inset from the window's sides, its padding round the slots, and its hairline. */
 export const BAR_SIDE = 12;
@@ -82,9 +94,9 @@ export function mobileBarRoom() {
   // The bottom inset under the bar, unless the open workbench below the page takes it.
   const below = systemInsets() ? systemInsets()!.bottomNav : phoneWorkbenchOpen() ? 0 : safeArea().bottom;
   // Sunk, only its strip is left at the foot of the window (MobileNavPeek).
-  if (mobileNavSunk()) return MOBILE_NAV_PEEK_HEIGHT + below;
+  if (mobileNavSunk()) return mobileNavPeekHeight() + below;
   // Brought back up over a page that sinks it, it has its handle above it.
-  return MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + below + BAR_CLEARANCE + (mobileNavPeek() ? MOBILE_NAV_HANDLE_HEIGHT : 0);
+  return mobileNavExpandedHeight() + BAR_BELOW + below + BAR_CLEARANCE + (mobileNavPeek() ? MOBILE_NAV_HANDLE_HEIGHT : 0);
 }
 
 /**

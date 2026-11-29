@@ -2,7 +2,7 @@
 // starts; and what it says when a request fails.
 import { expect, test } from "nsh/test";
 import type { ApiRequest } from "./harness";
-import { localEndpoint, openConsole } from "./harness";
+import { continueAppearance, localEndpoint, openConsole } from "./harness";
 
 /** The last location the app wrote to the address bar. */
 function lastLocation(app: { host: { calls(): { name: string; data: any }[] } }) {
@@ -91,10 +91,11 @@ function freshConsole(extra: Record<string, any> = {}, options: { legacy?: boole
 test("a fresh console walks through the model, the persona and the soul, then opens chat", async () => {
   const { state, api } = freshConsole();
   const { app, calls } = await openConsole({ location: "/", api });
-  // Nothing can chat yet: setup starts at the model.
+  // Nothing can chat yet: setup starts at the appearance, then the model.
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   expect(lastLocation(app).startsWith("/e/default/setup/llm")).toBe(true);
-  await app.waitFor("text:/setup // step 1/i");
+  await app.waitFor("text:/setup // step 2/i");
   expect(app.enabled("id:setup-submit")).toBe(false);
 
   await app.type("id:setup-endpoint", "https://api.example.com/v1");
@@ -243,6 +244,7 @@ test("on a runtime from before agent.db, setup saves identity.yaml and soul.md",
 test("a history step that stays on the page (a dialog closing in a browser) keeps what was chosen", async () => {
   const { api } = freshConsole();
   const { app, calls } = await openConsole({ location: "/", api });
+  await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
   await app.press("id:setup-provider-trigger");
   await app.waitFor("id:inference-provider-dialog");

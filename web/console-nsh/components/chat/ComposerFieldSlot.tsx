@@ -17,6 +17,7 @@
 // mouse wheel over an empty field can scroll those lines (as it scrolled the visible ones before).
 import type { Bounds, JSX, TextLayoutLine } from "nsh";
 import { Text, View } from "nsh";
+import { textPoints } from "../../lib/stores/index.js";
 import { COMPOSER_FIELD_TEXT, COMPOSER_LINE_HEIGHT } from "./composerField";
 import type { ComposerRows } from "./composerRows";
 
@@ -31,6 +32,7 @@ export const COMPOSER_INPUT_CLASS = `${COMPOSER_FIELD_TEXT} w-full text-foregrou
 
 /** The placeholder's text: one line at most, cut with an ellipsis at its end, in the field's line. */
 export const COMPOSER_PLACEHOLDER_STYLE = { numberOfLines: 1, textOverflow: "ellipsis", lineHeight: COMPOSER_LINE_HEIGHT } as const;
+const placeholderStyle = () => ({ ...COMPOSER_PLACEHOLDER_STYLE, lineHeight: textPoints(COMPOSER_LINE_HEIGHT) });
 
 /** Whether the placeholder shows: an empty draft, no composition under way, a placeholder to show. */
 export function composerPlaceholderShown(placeholder: string | null | undefined, value: string, composing: boolean): boolean {
@@ -59,14 +61,14 @@ export function ComposerFieldSlot(props: {
       <If when={props.shown}>
         <View
           class="pointer-events-none absolute inset-x-0"
-          style={{ top: props.lineTop, height: COMPOSER_LINE_HEIGHT }}
+          style={{ top: props.lineTop, height: textPoints(COMPOSER_LINE_HEIGHT) }}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           onLayout={props.onPlaceholderLayout ? ({ bounds }) => props.onPlaceholderLayout?.(bounds) : undefined}
         >
           <Text
             class={`${COMPOSER_FIELD_TEXT} text-muted-foreground`}
-            style={COMPOSER_PLACEHOLDER_STYLE}
+            style={placeholderStyle()}
             onTextLayout={props.onPlaceholderTextLayout ? ({ lines }) => props.onPlaceholderTextLayout?.(lines) : undefined}
             testID={props.testID}
           >

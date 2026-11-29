@@ -189,7 +189,7 @@ export function AuthProfilesPanel(props: AuthProfilesPanelProps) {
       <View class="gap-4" testID={props.testID}>
         <If when={error()}>
           <View class={`${CARD_CORNERS} border border-danger bg-card px-3 py-2`} role="alert">
-            <Text class="text-sm text-danger">{error()}</Text>
+            <Text class="text-sm text-(--text-sm) text-danger">{error()}</Text>
           </View>
         </If>
         <Each of={draft()} key={(item) => item._key}>
@@ -252,7 +252,7 @@ export function AuthProfilesPanel(props: AuthProfilesPanelProps) {
                     <Each of={Object.entries(bindingsFor(profile()))} key={(entry) => entry[0]}>
                       {(entry) => (
                         <View class="gap-2 border-l-2 border-line-faint pl-3">
-                          <Text class="font-mono text-xs font-medium text-subtle">{entry()[0]}</Text>
+                          <Text class="font-mono text-xs text-(--text-xs) font-medium text-subtle">{entry()[0]}</Text>
                           <SettingFieldGrid>
                             <SettingField label="Injection location">
                               <SettingSelect

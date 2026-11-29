@@ -38,8 +38,8 @@ function ColorSwatch(props: { color: ColorToken; theme: string }) {
       {/* On the page's ground, with a hairline: a translucent or near-white token still shows its edge. */}
       <View class="size-9 rounded-(--radius-control) border border-line-soft" style={{ backgroundColor: String(token(props.color.name as Parameters<typeof token>[0])) }} />
       <View class="min-w-0 flex-1">
-        <Text class="font-mono text-xs text-foreground" style={{ numberOfLines: 1 }}>{props.color.name}</Text>
-        <Text class="font-mono text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>{swatchValue(props.color, props.theme)}</Text>
+        <Text class="font-mono text-xs text-(--text-xs) text-foreground" style={{ numberOfLines: 1 }}>{props.color.name}</Text>
+        <Text class="font-mono text-(--text-11) text-muted-foreground" style={{ numberOfLines: 1 }}>{swatchValue(props.color, props.theme)}</Text>
       </View>
     </View>
   );
@@ -59,8 +59,8 @@ function swatchValue(color: ColorToken, theme: string) {
 function TintHead(props: { share: number; role: string }) {
   return (
     <View class="w-20 gap-0.5">
-      <Text class="font-mono text-xs text-foreground">{props.share}</Text>
-      <Text class="text-[10px] leading-[13px] text-muted-foreground">{t(props.role)}</Text>
+      <Text class="font-mono text-xs text-(--text-xs) text-foreground">{props.share}</Text>
+      <Text class="text-(--text-10) leading-(--leading-13) text-muted-foreground">{t(props.role)}</Text>
     </View>
   );
 }
@@ -82,7 +82,7 @@ function TintTable(props: { hues: string[] }) {
         <Each of={props.hues} key={(hue) => hue}>
           {(hue) => (
             <View class="flex-row items-center gap-2" testID={`uig-tint-${hue()}`}>
-              <Text class="w-16 font-mono text-xs text-foreground">{hue()}</Text>
+              <Text class="w-16 font-mono text-xs text-(--text-xs) text-foreground">{hue()}</Text>
               {TINT_STEPS.bg.map((step) => <View class={`h-9 w-20 rounded-(--radius-control) bg-${hue()}/${step.share}`} />)}
               <View class="w-2" />
               {TINT_STEPS.border.map((step) => <View class={`h-9 w-20 rounded-(--radius-control) border border-${hue()}/${step.share}`} />)}
@@ -141,8 +141,8 @@ function SectionRow(props: {
           props.active ? "hover:bg-blue/4" : "hover:bg-hover-soft"
         }`}
       >
-        <Text class="flex-1 text-sm leading-[18.2px] tracking-tight text-foreground line-clamp-2">{props.label}</Text>
-        <Text class="font-mono text-[11px] text-muted-foreground">{String(props.count)}</Text>
+        <Text class="flex-1 text-sm text-(--text-sm) leading-(--leading-18-2) tracking-tight text-foreground line-clamp-2">{props.label}</Text>
+        <Text class="font-mono text-(--text-11) text-muted-foreground">{String(props.count)}</Text>
       </TipButton>
     </View>
   );
@@ -183,8 +183,8 @@ function DemoCard(props: { entry: GalleryEntry; width: number; top: number; span
       }}
     >
       <View class="gap-0.5 border-b border-line-soft px-4 py-2.5">
-        <Text class="font-mono text-sm font-medium text-foreground" role="header">{props.entry.name}</Text>
-        <Text class="font-mono text-[11px] text-muted-foreground">{props.entry.file}</Text>
+        <Text class="font-mono text-sm text-(--text-sm) font-medium text-foreground" role="header">{props.entry.name}</Text>
+        <Text class="font-mono text-(--text-11) text-muted-foreground">{props.entry.file}</Text>
       </View>
       <If when={near()} else={<View style={{ height: held() }} testID={`uig-demo-away-${props.entry.id}`} />}>
         <View
@@ -270,8 +270,8 @@ export function UiComponentsPage() {
       <View class="gap-2.5 border-b border-line-soft bg-paper py-3" style={{ paddingHorizontal: pad() }}>
         <View class="flex-row flex-wrap items-center gap-x-4 gap-y-2">
           <View class="min-w-0 shrink grow gap-0.5">
-            <Text class="text-xl leading-[24px] tracking-[-0.4px] text-foreground" role="header" testID="uig-title">{t("uig_title")}</Text>
-            <Text class="text-xs leading-[17px] text-muted-foreground">{t("uig_subtitle")}</Text>
+            <Text class="text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.4px] text-foreground" role="header" testID="uig-title">{t("uig_title")}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-17) text-muted-foreground">{t("uig_subtitle")}</Text>
           </View>
           {/* The console's own theme, as the language beside it is the console's own: every theme
               Settings offers (lib/core/themes.js), light and dark. */}
@@ -316,8 +316,8 @@ export function UiComponentsPage() {
             clearLabel={t("uig_filter_clear")}
             testID="uig-filter"
           />
-          <Text class="text-xs text-muted-foreground" testID="uig-count">{countLabel()}</Text>
-          <Text class="min-w-0 shrink text-xs text-muted-foreground" testID="uig-last-action" style={{ numberOfLines: 1 }}>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-count">{countLabel()}</Text>
+          <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground" testID="uig-last-action" style={{ numberOfLines: 1 }}>
             {galleryActionCount() > 0 ? t("uig_last_action", { action: galleryAction(), count: galleryActionCount() }) : t("uig_no_action")}
           </Text>
         </View>
@@ -369,17 +369,17 @@ export function UiComponentsPage() {
           <If when={colorsVisible()}>
             <View class="gap-3" testID="uig-group-colors">
               <View class="gap-0.5">
-                <Text class="font-mono text-xs uppercase tracking-widest text-muted-foreground" role="header">
+                <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground" role="header">
                   {`${t("uig_group_colors")} · ${shownColors().length}`}
                 </Text>
-                <Text class="text-xs leading-[18px] text-subtle">{t("uig_group_colors_note")}</Text>
+                <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-subtle">{t("uig_group_colors_note")}</Text>
               </View>
               <View class={`gap-4 ${CARD_CORNERS} border border-line-faint bg-card p-4`}>
                 <Each of={COLOR_SECTIONS} key={(section) => section.id}>
                   {(section) => (
                     <If when={section().tokens.some(colorMatches)}>
                       <View class="gap-2.5" testID={`uig-colors-${section().id}`}>
-                        <Text class="font-mono text-[10px] uppercase tracking-[0.6px] text-muted-foreground">{t(section().titleKey)}</Text>
+                        <Text class="font-mono text-(--text-10) uppercase tracking-[0.6px] text-muted-foreground">{t(section().titleKey)}</Text>
                         <View class="flex-row flex-wrap gap-x-4 gap-y-3">
                           <Each of={section().tokens} key={(color) => color.name}>
                             {(color) => (
@@ -395,7 +395,7 @@ export function UiComponentsPage() {
                 </Each>
                 <If when={shownTints().length > 0}>
                   <View class="gap-2.5" testID="uig-colors-tints">
-                    <Text class="font-mono text-[10px] uppercase tracking-[0.6px] text-muted-foreground">{t("uig_colors_tints")}</Text>
+                    <Text class="font-mono text-(--text-10) uppercase tracking-[0.6px] text-muted-foreground">{t("uig_colors_tints")}</Text>
                     <TintTable hues={shownTints()} />
                   </View>
                 </If>
@@ -417,10 +417,10 @@ export function UiComponentsPage() {
               <If when={visibleGroups().some((visible) => visible.id === item().id)}>
                 <View class="gap-3" testID={`uig-group-${item().id}`} onLayout={({ bounds }) => place(`group:${item().id}`, bounds.origin.y)}>
                   <View class="gap-0.5">
-                    <Text class="font-mono text-xs uppercase tracking-widest text-muted-foreground" role="header">
+                    <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground" role="header">
                       {`${t(item().titleKey)} · ${inGroup(item().id).length}`}
                     </Text>
-                    <Text class="text-xs leading-[18px] text-subtle">{t(`${item().titleKey}_note`)}</Text>
+                    <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-subtle">{t(`${item().titleKey}_note`)}</Text>
                   </View>
                   <View class="flex-row flex-wrap items-start" style={{ gap }} onLayout={({ bounds }) => place(`cards:${item().id}`, bounds.origin.y)}>
                     <Each of={GALLERY_ENTRIES.filter((entry) => entry.group === item().id)} key={(entry) => entry.id}>

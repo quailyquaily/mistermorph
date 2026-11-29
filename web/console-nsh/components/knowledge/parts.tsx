@@ -12,6 +12,7 @@
 // so sweeping the pointer down a list does not flash every row it passes.
 import type { InputRef, JSX, ScrollRef, ViewRef } from "nsh";
 import { cleanup, effect, keymap, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
+import { textEnlarged } from "../../lib/stores/index.js";
 import { withAlpha } from "../motion/color";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
@@ -25,6 +26,7 @@ import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import { sagHalf, SagRule } from "../motion/Sag";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../frame/glassBar";
 import { MobileBarSpacer } from "../frame/mobileBar";
+import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 import { CHROME_BAR_HEIGHT, listTitleSize } from "../frame/metrics";
 
 /** translate with its variables typed (the JS default `vars = null` reads as `null` only). */
@@ -70,7 +72,7 @@ export function InlineNotice(props: { type?: "error" | "warning" | "info"; text:
         color={tone() === "error" ? "danger" : tone() === "warning" ? "warn-dark" : "blue"}
       />
       <View class="flex-1" selectable>
-        <Text class="text-sm text-foreground">{props.text}</Text>
+        <Text class="text-sm text-(--text-sm) text-foreground">{props.text}</Text>
       </View>
     </View>
   );
@@ -79,7 +81,7 @@ export function InlineNotice(props: { type?: "error" | "warning" | "info"; text:
 /** A quiet line of text: an empty list, a hint (12pt, text-2, as the pages' *-note classes). */
 export function Note(props: { text: string; class?: string; testID?: string }) {
   return (
-    <Text testID={props.testID} class={`text-xs leading-[17.4px] text-muted-foreground ${props.class ?? ""}`}>
+    <Text testID={props.testID} class={`text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground ${props.class ?? ""}`}>
       {props.text}
     </Text>
   );
@@ -110,7 +112,7 @@ export function SearchField(props: {
       accessibilityLabel={props.placeholder}
       leadingIcon={props.icon === false ? undefined : "PhMagnifyingGlass"}
       size="xs"
-      inputClass={props.large ? "text-base" : undefined}
+      inputClass={props.large ? "text-base text-(--text-base)" : undefined}
       testID={props.testID}
       class={props.class}
     />
@@ -189,7 +191,7 @@ export function IndexSearch(props: {
 /** The title of an index column or a page bar: the 20pt title face, regular, tight. */
 export function WorkspaceTitle(props: { text: string; class?: string }) {
   return (
-    <Text role="header" class={`text-xl font-normal leading-[24.0px] tracking-[-0.03em] text-foreground ${props.class ?? ""}`} style={{ numberOfLines: 1 }}>
+    <Text role="header" class={`text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.03em] text-foreground ${props.class ?? ""}`} style={{ numberOfLines: 1 }}>
       {props.text}
     </Text>
   );
@@ -393,7 +395,7 @@ export function IndexColumn(props: {
 export function IndexDivider(props: { label: string; class?: string }) {
   return (
     <View class={`flex-row items-center gap-2.5 px-3.5 pb-1 pt-2.5 ${props.class ?? ""}`}>
-      <Text role="header" class="font-mono text-[11px] font-medium uppercase leading-[15.4px] tracking-[0.12em] text-muted-foreground" style={{ numberOfLines: 1 }}>
+      <Text role="header" class="font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[0.12em] text-muted-foreground" style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
       <View class="h-px flex-1" style={{ backgroundImage: `linear-gradient(to right, ${token("line-soft")}, ${withAlpha(String(token("line-soft")), 0)})` }} />
@@ -434,7 +436,7 @@ export function IndexRow(props: {
         : "min-h-10 py-2 pr-[13px] pl-3.5";
   // The title's line: 15.1pt over a meta and 18.2 alone at 14pt, as much more at mobile's 15pt.
   const titleLeading = () =>
-    isMobile() ? (props.meta ? "leading-[16.2px]" : "leading-[19.5px]") : props.meta ? "leading-[15.1px]" : "leading-[18.2px]";
+    isMobile() ? (props.meta ? "leading-(--leading-16-2)" : "leading-(--leading-19-5)") : props.meta ? "leading-(--leading-15-1)" : "leading-(--leading-18-2)";
   // The selected row hovered deepens its fill to 13 %: over the gliding highlight a 3 % layer, on
   // a row that draws its own fill the stronger fill itself.
   const hover = () => (props.active ? (props.sliding ? "hover:bg-hover-soft" : "hover:bg-selection-strong") : "hover:bg-hover-soft");
@@ -465,12 +467,12 @@ export function IndexRow(props: {
           <If
             when={props.metaFade}
             else={
-              <Text class={`text-xs leading-[16.8px] ${props.active ? "text-subtle" : "text-muted-foreground"}`} style={{ numberOfLines: props.metaLines ?? 1 }}>
+              <Text class={`text-xs text-(--text-xs) leading-(--leading-16-8) ${props.active ? "text-subtle" : "text-muted-foreground"}`} style={{ numberOfLines: props.metaLines ?? 1 }}>
                 {props.meta}
               </Text>
             }
           >
-            <FadeText text={props.meta!} class={`text-xs leading-[16.8px] ${props.active ? "text-subtle" : "text-muted-foreground"}`} fade={29} />
+            <FadeText text={props.meta!} class={`text-xs text-(--text-xs) leading-(--leading-16-8) ${props.active ? "text-subtle" : "text-muted-foreground"}`} fade={29} />
           </If>
         </If>
       </View>
@@ -481,7 +483,7 @@ export function IndexRow(props: {
 
 /** The count at the end of an index row: mono 11pt, tabular. */
 export function RowCount(props: { value: number | string }) {
-  return <Text class="font-mono text-[11px] tabular-nums text-muted-foreground">{String(props.value)}</Text>;
+  return <Text class="font-mono text-(--text-11) tabular-nums text-muted-foreground">{String(props.value)}</Text>;
 }
 
 /** A loading placeholder of `count` blocks. */
@@ -515,18 +517,18 @@ export function DetailCard(props: {
   const literal = () => props.literal !== false;
   return (
     <View testID={props.testID} class={`${CARD_CORNERS} border border-line-soft bg-paper/70 ${props.class ?? ""}`}>
-      <View class="h-12 flex-row items-center gap-2.5 border-b border-line-soft px-4">
+      <View class={`flex-row items-center gap-2.5 ${headRowClass()} border-b border-line-soft px-4`} style={headRowHeight(48)}>
         <View selectable class="shrink" style={{ minWidth: 0 }}>
           <FadeText
             role="header"
             text={props.title}
             fade={26}
-            class={`font-mono text-[11px] font-semibold leading-[15.4px] text-subtle ${literal() ? "tracking-[0.02em]" : "uppercase tracking-[0.1em]"}`}
+            class={`font-mono text-(--text-11) font-semibold leading-(--leading-15-4) text-subtle ${literal() ? "tracking-[0.02em]" : "uppercase tracking-[0.1em]"}`}
           />
         </View>
-        <View class="flex-1" style={{ minWidth: 0 }}>
+        <View class={headMetaClass()} style={{ minWidth: 0 }}>
           <If when={typeof props.meta === "string"} else={props.meta as JSX.Element}>
-            <FadeText text={props.meta as string} fade={29} class="text-xs leading-[17.4px] text-muted-foreground" />
+            <FadeText text={props.meta as string} fade={29} class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" />
           </If>
         </View>
         <If when={props.actions}>
@@ -562,19 +564,23 @@ export function PropertyList(props: { children?: JSX.Element; testID?: string })
   );
 }
 
-/** A label and its value: 12pt caps label in a 112pt column (88 on phones), 12pt value. */
+/**
+ * A label and its value: 12pt caps label in a 112pt column (88 on phones), 12pt value. Enlarged, a
+ * phone's row has no room for both beside each other: the value lies under its label.
+ */
 export function PropertyRow(props: { label: string; children?: JSX.Element; center?: boolean; testID?: string }) {
+  const stacked = () => textEnlarged() && isMobile();
   return (
     <View
       testID={props.testID}
-      class={`flex-row border-b border-line-soft/80 py-[11px] ${props.center ? "items-center" : "items-start"} ${isMobile() ? "gap-3" : "gap-4"}`}
+      class={`border-b border-line-soft/80 py-[11px] ${stacked() ? "gap-1.5" : `flex-row ${props.center ? "items-center" : "items-start"} ${isMobile() ? "gap-3" : "gap-4"}`}`}
     >
       <Text
-        class={`text-xs uppercase leading-[15.6px] tracking-[0.04em] text-muted-foreground ${isMobile() ? "w-22" : "w-28"} ${props.center ? "" : "pt-[1.2px]"}`}
+        class={`text-xs text-(--text-xs) uppercase leading-(--leading-15-6) tracking-[0.04em] text-muted-foreground ${stacked() ? "" : isMobile() ? "w-(--col-88)" : "w-(--col-112)"} ${props.center ? "" : "pt-[1.2px]"}`}
       >
         {props.label}
       </Text>
-      <View class="flex-1 gap-2" style={{ minWidth: 0 }}>
+      <View class={stacked() ? "gap-2" : "flex-1 gap-2"} style={{ minWidth: 0 }}>
         {props.children}
       </View>
     </View>
@@ -586,8 +592,8 @@ export function PropertyRow(props: { label: string; children?: JSX.Element; cent
 export function PropertyText(props: { text: string; mono?: boolean; class?: string }) {
   return (
     <View selectable>
-      <If when={props.mono} else={<Text class={`text-xs leading-normal text-subtle ${props.class ?? ""}`}>{props.text}</Text>}>
-        <FadeText text={props.text} fade={29} class={`font-mono text-xs leading-normal text-foreground ${props.class ?? ""}`} />
+      <If when={props.mono} else={<Text class={`text-xs text-(--text-xs) leading-normal text-subtle ${props.class ?? ""}`}>{props.text}</Text>}>
+        <FadeText text={props.text} fade={29} class={`font-mono text-xs text-(--text-xs) leading-normal text-foreground ${props.class ?? ""}`} />
       </If>
     </View>
   );
@@ -596,7 +602,7 @@ export function PropertyText(props: { text: string; mono?: boolean; class?: stri
 /** A link inside a property: blue, underlined on hover; opens outside the app. */
 export function LinkText(props: { text: string; onPress: () => void; testID?: string }) {
   return (
-    <Text testID={props.testID} role="link" onPress={() => props.onPress()} class="text-xs leading-normal text-blue hover:underline">
+    <Text testID={props.testID} role="link" onPress={() => props.onPress()} class="text-xs text-(--text-xs) leading-normal text-blue hover:underline">
       {props.text}
     </Text>
   );
@@ -642,7 +648,7 @@ export function MobileBar(props: {
 export function SubHeading(props: { text: string; right?: JSX.Element }) {
   return (
     <View class="flex-row items-center justify-between gap-2">
-      <Text role="header" class="text-sm font-semibold leading-[18.9px] text-foreground">
+      <Text role="header" class="text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-foreground">
         {props.text}
       </Text>
       {props.right}
@@ -653,7 +659,7 @@ export function SubHeading(props: { text: string; right?: JSX.Element }) {
 /** A small mono caps label (SKILL.md's head, the store's doc label). */
 export function MonoLabel(props: { text: string; class?: string }) {
   return (
-    <Text class={`font-mono text-[11px] font-medium uppercase leading-none tracking-[0.12em] text-muted-foreground ${props.class ?? ""}`}>
+    <Text class={`font-mono text-(--text-11) font-medium uppercase leading-none tracking-[0.12em] text-muted-foreground ${props.class ?? ""}`}>
       {props.text}
     </Text>
   );

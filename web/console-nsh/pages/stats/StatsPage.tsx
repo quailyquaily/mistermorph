@@ -3,6 +3,7 @@
 import { batch, Canvas, effect, pixelRatio, signal, Text, token, untracked, View, windowSize } from "nsh";
 import type { CanvasRenderingContext2D } from "nsh";
 import { endpointState, formatShortTime, runtimeApiFetch } from "../../lib/core/context.js";
+import { textPoints } from "../../lib/stores/index.js";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { RollingNumber } from "../../components/shared/RollingNumber";
 import { CoderQuotaButton } from "../../components/observe/CoderQuotaButton";
@@ -85,7 +86,17 @@ export function StatsPage() {
   const pageGap = () => Math.round(Math.min(34, Math.max(20, windowSize().width * 0.026)));
   const sheetPad = () => Math.round(Math.min(24, Math.max(18, windowSize().width * 0.02)));
   // --font-size-hero: clamp(2.5rem, 2rem + 2vw, 4rem).
-  const heroSize = () => Math.round(Math.min(64, Math.max(40, 32 + windowSize().width * 0.02)));
+  const heroBase = () => Math.round(Math.min(64, Math.max(40, 32 + windowSize().width * 0.02)));
+  // At the font size shown; enlarged, no wider than a narrow window's sheet has room for.
+  // The spotlight column's width, which its figure does not change.
+  const heroRoom = signal(0);
+  const heroSize = () => {
+    const size = textPoints(heroBase());
+    if (size <= heroBase() || heroRoom() <= 0) return Math.round(Math.min(size, heroBase()));
+    // Enlarged, as far as its column holds the figure (a digit is some 0.6 of the size wide).
+    const fits = heroRoom() / (0.6 * Math.max(5, String(hero().primary.value).length));
+    return Math.round(Math.max(heroBase(), Math.min(size, fits)));
+  };
 
   // Where the page is scrolled, across visits (its one column, beside the sidebar).
   const memory = useScrollMemory({ column: 2, area: "body", ready: () => !loading() });
@@ -101,6 +112,7 @@ export function StatsPage() {
           <View class={wide() ? "flex-row" : ""} style={wide() ? { columnGap: sheetPad() + 10 } : { rowGap: 18 }}>
             <View
               class="justify-between"
+              onLayout={({ bounds }) => heroRoom.set(bounds.size.width)}
               style={{ rowGap: Math.round(Math.min(34, Math.max(18, windowSize().width * 0.024))), ...(wide() ? { flexGrow: 0.92, flexShrink: 1, flexBasis: 0 } : {}) }}
             >
 
@@ -112,7 +124,7 @@ export function StatsPage() {
                         <If when={item().icon}>
                           <Icon name={item().icon!} size={14} color="subtle" />
                         </If>
-                        <Text class="font-mono text-xs leading-normal text-subtle tabular-nums">{item().text}</Text>
+                        <Text class="font-mono text-xs text-(--text-xs) leading-normal text-subtle tabular-nums">{item().text}</Text>
                       </View>
                     )}
                   </Each>
@@ -135,7 +147,7 @@ export function StatsPage() {
                       <View class="flex-1 gap-1" tooltip={hint(item().title)}>
                         <Text class={LABEL}>{item().label}</Text>
                         <Text
-                          class={`text-base leading-[17.3px] tabular-nums ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
+                          class={`text-base text-(--text-base) leading-(--leading-17-3) tabular-nums ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
                         >
                           {item().value}
                         </Text>
@@ -203,7 +215,7 @@ export function StatsPage() {
 }
 
 // Vue's .stats-*-label: mono meta caps, tracked.
-const LABEL = "font-mono text-xs font-medium uppercase leading-normal tracking-[0.12em] text-subtle";
+const LABEL = "font-mono text-xs text-(--text-xs) font-medium uppercase leading-normal tracking-[0.12em] text-subtle";
 
 function EmptyUsage() {
   return <Text class={`pt-1.5 ${LABEL}`}>{t("stats_no_data")}</Text>;
@@ -220,7 +232,7 @@ function BandHead(props: { icon: IconName; title: string }) {
   return (
     <View class="flex-row items-center gap-2">
       <Icon name={props.icon} size={15} color="ink" />
-      <Text class="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-foreground">{props.title}</Text>
+      <Text class="font-mono text-xs text-(--text-xs) font-semibold uppercase tracking-[0.14em] text-foreground">{props.title}</Text>
     </View>
   );
 }
@@ -242,7 +254,7 @@ function SummaryGroup(props: { icon: IconName; title: string; items: Metric[]; c
                         <>
                           <Text class={LABEL}>{metric().label}</Text>
                           <View class="self-start" tooltip={hint(metric().title)}>
-                            <RollingNumber value={metric().value} class="text-xs leading-[17.4px] text-subtle" />
+                            <RollingNumber value={metric().value} class="text-xs text-(--text-xs) leading-(--leading-17-4) text-subtle" />
                           </View>
                         </>
                       )}
@@ -277,7 +289,7 @@ function MetricBand(props: { icon: IconName; title: string; items: Metric[]; nar
                     <View class="self-start" tooltip={hint(item().title)}>
                       <RollingNumber
                         value={item().value}
-                        class={`text-base leading-[17.3px] ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
+                        class={`text-base text-(--text-base) leading-(--leading-17-3) ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
                       />
                     </View>
                   </View>
@@ -299,10 +311,10 @@ function HostBlock(props: { host: Totals; narrow: boolean }) {
       testID={`stats-host-${props.host.api_host}`}
       meta={
         <View class="flex-1 flex-row items-baseline">
-          <Text class="shrink font-mono text-sm font-semibold text-foreground line-clamp-1">{String(props.host.api_host ?? "")}</Text>
+          <Text class="shrink font-mono text-sm text-(--text-sm) font-semibold text-foreground line-clamp-1">{String(props.host.api_host ?? "")}</Text>
           <View class="ml-4 flex-row items-baseline gap-2">
             <Text class={LABEL}>{t("stats_requests")}</Text>
-            <Text class="text-base font-semibold leading-none text-foreground tabular-nums">{wholeNumber(props.host.requests)}</Text>
+            <Text class="text-base text-(--text-base) font-semibold leading-none text-foreground tabular-nums">{wholeNumber(props.host.requests)}</Text>
           </View>
         </View>
       }

@@ -143,7 +143,7 @@ function SectionItem(props: {
         size={18}
         color={props.selected ? "blue" : hovered() ? "subtle" : "muted-foreground"}
       />
-      <Text class="flex-1 text-sm leading-[18.2px] tracking-tight text-foreground line-clamp-2">{props.item.title}</Text>
+      <Text class="flex-1 text-sm text-(--text-sm) leading-(--leading-18-2) tracking-tight text-foreground line-clamp-2">{props.item.title}</Text>
     </BaseButton>
     </View>
   );
@@ -422,7 +422,7 @@ export function SettingsPage() {
       >
         <View role="listbox" accessibilityLabel={t("settings_search_placeholder")} class="gap-0.5" testID="settings-search-results">
           <If when={results().length === 0}>
-            <Text class="my-1 text-xs text-muted-foreground">{t("settings_search_empty")}</Text>
+            <Text class="my-1 text-xs text-(--text-xs) text-muted-foreground">{t("settings_search_empty")}</Text>
           </If>
           <Each of={results()} key={(entry) => entry.id}>
             {(entry) => (
@@ -435,9 +435,9 @@ export function SettingsPage() {
                   activeResultID() === entry().id ? "bg-selection" : ""
                 }`}
               >
-                <Text class="text-sm leading-[15.1px] tracking-tight text-foreground line-clamp-2">{entry().title}</Text>
+                <Text class="text-sm text-(--text-sm) leading-(--leading-15-1) tracking-tight text-foreground line-clamp-2">{entry().title}</Text>
                 <If when={searchWhere(entry())}>
-                  <Text class={`text-xs leading-[16.8px] ${activeResultID() === entry().id ? "text-subtle" : "text-muted-foreground"}`}>
+                  <Text class={`text-xs text-(--text-xs) leading-(--leading-16-8) ${activeResultID() === entry().id ? "text-subtle" : "text-muted-foreground"}`}>
                     {searchWhere(entry())}
                   </Text>
                 </If>

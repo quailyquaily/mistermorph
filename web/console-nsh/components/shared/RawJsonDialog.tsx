@@ -32,7 +32,7 @@ export function RawJsonDialogContent(props: RawJsonDialogContentProps) {
       <Scroll class="shrink" contentClass="pb-3.5" scrollbar={SCROLLBAR}>
         <Scroll horizontal class="shrink" contentClass="px-3.5 pr-20 pt-12" scrollbar={SCROLLBAR}>
           <View selectable>
-            <Text class="font-mono text-base tabular-nums text-primary-foreground" style={{ lineHeight: 24.8 }}>
+            <Text class="font-mono text-base text-(--text-base) leading-(--leading-24-8) tabular-nums text-primary-foreground">
               {props.json ?? ""}
             </Text>
           </View>

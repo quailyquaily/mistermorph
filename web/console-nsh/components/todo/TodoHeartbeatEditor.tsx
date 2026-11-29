@@ -116,13 +116,13 @@ export function TodoHeartbeatEditor(props: { state: TodoState }) {
       <If when={state.heartbeatDisabled()}>
         <View class="flex-row items-center gap-2 rounded-(--radius) border-l-2 border-warn bg-paper px-3 py-2" role="alert">
           <Icon name="PhWarning" size={15} color="warn-dark" />
-          <Text class="flex-1 text-sm text-foreground">{t("todo_heartbeat_disabled_hint")}</Text>
+          <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{t("todo_heartbeat_disabled_hint")}</Text>
         </View>
       </If>
       <Scroll class="flex-1" scrollbar={SCROLLBAR}>
         <View class="gap-2" testID="todo-heartbeat-workflows">
           <If when={!state.heartbeatLoading() && items().length === 0}>
-            <Text class="text-sm text-muted-foreground" testID="todo-heartbeat-empty">
+            <Text class="text-sm text-(--text-sm) text-muted-foreground" testID="todo-heartbeat-empty">
               {t("todo_heartbeat_workflows_empty")}
             </Text>
           </If>

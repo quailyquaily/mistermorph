@@ -17,8 +17,8 @@ export function UnsupportedSection(props: { s: SettingsStore }) {
     >
       <View class="items-center gap-2 px-6 py-8">
         <Icon name="PhPlugs" size={28} color="muted-foreground" />
-        <Text class="text-sm font-medium text-foreground">{t("settings_agent_endpoint_unsupported")}</Text>
-        <Text class="text-center text-xs text-muted-foreground">{t("settings_agent_endpoint_unsupported_hint")}</Text>
+        <Text class="text-sm text-(--text-sm) font-medium text-foreground">{t("settings_agent_endpoint_unsupported")}</Text>
+        <Text class="text-center text-xs text-(--text-xs) text-muted-foreground">{t("settings_agent_endpoint_unsupported_hint")}</Text>
       </View>
     </SettingsCard>
   );

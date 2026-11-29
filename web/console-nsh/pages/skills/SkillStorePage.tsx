@@ -273,7 +273,7 @@ export function SkillStorePage() {
             </If>
             <If when={!unsupported() && error()}>
               <View class="flex-row items-center gap-2" testID="store-error">
-                <Text class="text-xs text-danger">{error()}</Text>
+                <Text class="text-xs text-(--text-xs) text-danger">{error()}</Text>
                 <Button variant="plain" size="xs" label={t("skills_store_retry")} onPress={() => void load()} testID="store-retry" />
               </View>
             </If>
@@ -297,17 +297,17 @@ export function SkillStorePage() {
                     style={{ width: cardWidth(), transitionProperty: "colors", transitionDuration: 120, transitionTimingFunction: "ease" }}
                   >
                     <View class="flex-row items-baseline justify-between gap-2">
-                      <Text class="shrink text-base font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                      <Text class="shrink text-base text-(--text-base) font-semibold text-foreground" style={{ numberOfLines: 1 }}>
                         {skill().name}
                       </Text>
                       <If when={skill().updateAvailable}>
-                        <Text class="text-xs text-blue">{t("skills_update_available")}</Text>
+                        <Text class="text-xs text-(--text-xs) text-blue">{t("skills_update_available")}</Text>
                       </If>
                       <If when={!skill().updateAvailable && skill().installed}>
-                        <Text class="text-xs text-muted-foreground">{t("skills_store_installed")}</Text>
+                        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("skills_store_installed")}</Text>
                       </If>
                     </View>
-                    <Text class="flex-1 text-xs leading-[23.2px] text-subtle" style={{ numberOfLines: 3 }}>
+                    <Text class="flex-1 text-xs text-(--text-xs) leading-(--leading-23-2) text-subtle" style={{ numberOfLines: 3 }}>
                       {skill().description}
                     </Text>
                     <View class="flex-row items-center justify-between gap-2">
@@ -315,14 +315,14 @@ export function SkillStorePage() {
                         <Each of={skill().tags.slice(0, CARD_TAGS)}>
                           {(item) => (
                             <View class="rounded-(--radius) bg-muted px-1.5 py-px">
-                              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                              <Text class="text-xs text-(--text-xs) text-muted-foreground" style={{ numberOfLines: 1 }}>
                                 {item()}
                               </Text>
                             </View>
                           )}
                         </Each>
                       </View>
-                      <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      <Text class="text-xs text-(--text-xs) text-muted-foreground" style={{ numberOfLines: 1 }}>
                         {`${skill().version ? `v${skill().version}` : ""}${skill().author ? ` · ${skill().author}` : ""}`}
                       </Text>
                     </View>
@@ -393,7 +393,7 @@ function TagChip(props: { label: string; active: boolean; onPress: () => void })
       }`}
       style={{ transitionProperty: "colors", transitionDuration: 120, transitionTimingFunction: "ease" }}
     >
-      <Text class={`text-xs ${props.active ? "text-blue" : "text-subtle"}`} style={{ transitionProperty: "colors", transitionDuration: 120 }}>
+      <Text class={`text-xs text-(--text-xs) ${props.active ? "text-blue" : "text-subtle"}`} style={{ transitionProperty: "colors", transitionDuration: 120 }}>
         {props.label}
       </Text>
     </BaseButton>

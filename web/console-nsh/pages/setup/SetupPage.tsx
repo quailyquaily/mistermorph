@@ -1,11 +1,14 @@
 // First-run setup (the Vue console's SetupView): its steps on one sheet, each its own route
-// (/e/<ref>/setup/user, /llm, /persona, /soul, then /done): how to address the user, the model and
-// its credentials, the agent's name and look, and its soul (a preset, or a document of one's own). Troubleshooting sends single
-// steps here with ?repair=<key>; those go back to it when saved. setup-state.ts holds the logic.
+// (/e/<ref>/setup/user, /appearance, /llm, /persona, /soul, then /done): how to address the user,
+// the theme and the font size, the model and its credentials, the agent's name and look, and its
+// soul (a preset, or a document of one's own). Troubleshooting sends single steps here with
+// ?repair=<key>; those go back to it when saved. setup-state.ts holds the logic.
 import type { ImageAsset, InputRef, JSX } from "nsh";
 import { Image, Scroll, Text, token, View, windowSize } from "nsh";
 import { shadowColor } from "../../components/solidLook";
 import { Button as BaseButton } from "nsh/base";
+import { FontSizeControl } from "../../components/settings/FontSize";
+import { ThemeGroups } from "../../components/settings/ThemePicker";
 import { CodexAuthDialog, XAIAuthDialog } from "../../components/settings/AuthDialogs";
 import { EnvManagedField } from "../../components/settings/EnvManagedField";
 import { ImageUploadField } from "../../components/settings/ImageUploadField";
@@ -17,6 +20,7 @@ import { SetupPickerDialog } from "../../components/settings/SetupPickerDialog";
 import { MarkdownEditor } from "../../components/shared/MarkdownEditor";
 import { withAlpha } from "../../components/motion/color";
 import { Button, Icon, TextField, Tip, TipButton, type IconName } from "../../components/ui";
+import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { isNetworkErrorMessage } from "../../lib/core/notices.js";
 import {
   PERSONA_AVATAR_MAX_SOURCE_BYTES,
@@ -34,6 +38,7 @@ type Token = "warn" | "warn-dark" | "ok" | "ink";
 /** Each step's accent, as the Vue sheet tinted it. */
 const STAGE_ACCENT: Record<SetupStage, Token> = {
   user: "ok",
+  appearance: "ink",
   llm: "warn",
   persona: "ok",
   soul: "warn-dark",
@@ -43,7 +48,7 @@ const STAGE_ACCENT: Record<SetupStage, Token> = {
 const NARROW = 620;
 
 function FieldLabel(props: { children?: JSX.Element }) {
-  return <Text class="font-mono text-sm uppercase tracking-widest text-muted-foreground">{props.children}</Text>;
+  return <Text class="font-mono text-sm text-(--text-sm) uppercase tracking-widest text-muted-foreground">{props.children}</Text>;
 }
 
 /** A labelled field of the form. */
@@ -97,7 +102,7 @@ function AuthActionButton(props: {
       class={`min-h-9.5 min-w-9.5 flex-row items-center justify-center ${CONTROL_CORNERS} border px-3 active:opacity-80 disabled:opacity-50 ${tone().box}`}
     >
       <If when={props.needsLogin} else={<Icon name={icon()} size={16} color={tone().color} />}>
-        <Text class="text-sm font-medium text-blue">{props.loginLabel}</Text>
+        <Text class="text-sm text-(--text-sm) font-medium text-blue">{props.loginLabel}</Text>
       </If>
     </TipButton>
   );
@@ -251,20 +256,20 @@ function LLMStage(props: { s: SetupState }) {
           </If>
           <If when={s.credentialHelp()}>
             {(help) => (
-              <View class="h-4 flex-row items-center justify-end">
+              <View class="min-h-4 flex-row items-center justify-end">
                 <If
                   when={help().url}
                   else={
-                    <Text class="text-xs text-muted-foreground">{t(s.credentialHintPlainKey(), { provider: help().title })}</Text>
+                    <Text class="text-xs text-(--text-xs) text-muted-foreground">{t(s.credentialHintPlainKey(), { provider: help().title })}</Text>
                   }
                 >
                   <BaseButton
                     onPress={() => s.openExternal(String(help().url))}
                     accessibilityLabel={`${s.credentialHelpParts()?.before ?? ""}${help().title}${s.credentialHelpParts()?.after ?? ""}`}
                     testID="setup-credential-help"
-                    class="group flex-row items-center gap-1.5"
+                    class={`group min-h-4 flex-row items-center gap-1.5 ${textEnlarged() ? "min-w-0 shrink" : ""}`}
                   >
-                    <Text class="text-xs text-muted-foreground group-hover:text-foreground">
+                    <Text class={`${textEnlarged() ? "min-w-0 shrink text-right" : ""} text-xs text-(--text-xs) text-muted-foreground group-hover:text-foreground`}>
                       {s.credentialHelpParts()?.before}
                       <Text class={`font-semibold text-${STAGE_ACCENT.llm}`}>{help().title}</Text>
                       {s.credentialHelpParts()?.after}
@@ -390,7 +395,7 @@ function UserStage(props: { s: SetupState }) {
         />
         <If when={s.userNameError()}>
           <View role="alert" testID="setup-user-name-error">
-            <Text class="text-sm text-danger">{s.userNameError()}</Text>
+            <Text class="text-sm text-(--text-sm) text-danger">{s.userNameError()}</Text>
           </View>
         </If>
       </Field>
@@ -404,10 +409,36 @@ function UserStage(props: { s: SetupState }) {
   );
 }
 
+/* ---------- the appearance ---------- */
+
+/** The theme and the font size, shown and kept as they are chosen: Continue saves nothing. */
+function AppearanceStage(props: { s: SetupState }) {
+  const s = props.s;
+  return (
+    <View class="gap-5 p-2" testID="setup-form-appearance">
+      <View class="gap-2.5" testID="setup-appearance-font-size">
+        <FieldLabel>{t("settings_font_size_title")}</FieldLabel>
+        <FontSizeControl />
+      </View>
+      <View class="gap-2.5" testID="setup-appearance-theme">
+        <FieldLabel>{t("settings_theme_title")}</FieldLabel>
+        <ThemeGroups />
+      </View>
+      <View class={`mt-1.5 gap-3 ${windowSize().width <= NARROW ? "" : "flex-row flex-wrap items-end justify-between"}`}>
+        <View class="flex-row">
+          <PreviousButton s={s} />
+        </View>
+        <SubmitButton s={s} disabled={false} onPress={() => void s.continueFromAppearance()} />
+      </View>
+    </View>
+  );
+}
+
 /* ---------- the persona ---------- */
 
 function PersonaStage(props: { s: SetupState }) {
   const s = props.s;
+  const stacked = () => textEnlarged() && windowSize().width <= NARROW;
   const field = (name: "name" | "emoji" | "creature", placeholderKey: string, testID: string, ref?: (node: InputRef) => void) => (
     <TextField
       value={s.personaForm()[name]}
@@ -468,8 +499,9 @@ function PersonaStage(props: { s: SetupState }) {
 
       <StageError s={s} />
 
-      <View class="mt-1.5 flex-row items-center gap-3">
-        <View class="flex-1 flex-row">
+      {/* Enlarged, the three buttons do not fit a phone's row: Continue takes the next. */}
+      <View class={`mt-1.5 flex-row items-center gap-3 ${stacked() ? "flex-wrap" : ""}`}>
+        <View class={stacked() ? "grow flex-row" : "flex-1 flex-row"}>
           <PreviousButton s={s} />
         </View>
         <Button
@@ -483,7 +515,7 @@ function PersonaStage(props: { s: SetupState }) {
           class="size-10"
           testID="setup-persona-random"
         />
-        <View class="flex-1 flex-row justify-end">
+        <View class={stacked() ? "w-full" : "flex-1 flex-row justify-end"}>
           <SubmitButton s={s} disabled={s.personaSaveDisabled()} onPress={() => void s.savePersona()} />
         </View>
       </View>
@@ -533,12 +565,18 @@ function SoulStage(props: { s: SetupState }) {
   const s = props.s;
   const accent = STAGE_ACCENT.soul;
   const cards = () => s.soulPresetCards();
+  // Enlarged, the cards lie beside each other, wide enough for their names, in as many rows as they need.
+  const spread = textEnlarged;
   const stackStyle = (active: boolean, order: number) => ({
-    width: Math.max(82, Math.min(118, windowSize().width * 0.17)),
-    minHeight: 168,
-    marginLeft: order === 0 ? 0 : -22,
+    width: spread() ? Math.min(118 * textScale(), windowSize().width - 100) : Math.max(82, Math.min(118, windowSize().width * 0.17)),
+    minHeight: spread() ? 120 : 168,
+    marginLeft: order === 0 || spread() ? 0 : -22,
     zIndex: active ? 40 : 10 + order,
-    transform: active ? [{ translateY: -12 }, { scale: 1.02 }] : [{ translateY: 18 }, { scale: 0.94 }],
+    transform: spread()
+      ? [{ translateY: 0 }, { scale: 1 }]
+      : active
+        ? [{ translateY: -12 }, { scale: 1.02 }]
+        : [{ translateY: 18 }, { scale: 0.94 }],
     // Vue .setup-soul-card (the paper at 78%, a soft drop) and .is-active (the accent's 8% tint, a
     // deeper drop in its colour).
     backgroundColor: active ? `color-mix(in srgb, ${token(accent)} 8%, ${paper(0.96)})` : paper(0.78),
@@ -586,9 +624,9 @@ function SoulStage(props: { s: SetupState }) {
                 >
                   <SoulSprite card={card()} tick={s.spriteTick()} />
                 </If>
-                <Text class="text-center text-base font-semibold text-foreground">{card().title}</Text>
+                <Text class="text-center text-base text-(--text-base) font-semibold text-foreground">{card().title}</Text>
                 <If when={card().note}>
-                  <Text class="max-w-72 text-center text-xs text-muted-foreground">{card().note}</Text>
+                  <Text class="max-w-72 text-center text-xs text-(--text-xs) text-muted-foreground">{card().note}</Text>
                 </If>
                 <If when={s.isCustomSoulSelected()}>
                   <Button
@@ -603,7 +641,7 @@ function SoulStage(props: { s: SetupState }) {
               </View>
             )}
           </If>
-          <View class="min-h-52 flex-row items-start justify-center px-2.5 pb-1.5 pt-3.5" testID="setup-soul-cards">
+          <View class={`min-h-52 flex-row items-start justify-center ${spread() ? "flex-wrap gap-2" : "px-2.5"} pb-1.5 pt-3.5`} testID="setup-soul-cards">
             <Each of={cards()} key={(card) => card.id}>
               {(card) => (
                 <BaseButton
@@ -622,7 +660,7 @@ function SoulStage(props: { s: SetupState }) {
                       <Image class="overflow-hidden" src={card().faceSrc as ImageAsset} accessibilityElementsHidden style={{ width: 38, height: 38 }} />
                     </If>
                   </View>
-                  <Text class="text-center text-sm font-semibold text-foreground">{card().title}</Text>
+                  <Text class="text-center text-sm text-(--text-sm) font-semibold text-foreground">{card().title}</Text>
                 </BaseButton>
               )}
             </Each>
@@ -686,14 +724,15 @@ function DoneStage(props: { s: SetupState }) {
         <View class="border-t border-line-faint">
           <Each of={s.doneStatusItems()} key={(item) => item.stage}>
             {(item) => (
-              <View class="flex-row items-center justify-between gap-3 border-b border-line-faint py-2.75">
-                <View class="flex-row items-center gap-2">
+              <View class={`flex-row items-center justify-between gap-3 ${textEnlarged() ? "flex-wrap gap-y-1" : ""} border-b border-line-faint py-2.75`}>
+                <View class="min-w-0 shrink flex-row items-center gap-2">
                   <Icon name={item().icon as IconName} size={16} color="muted-foreground" />
-                  <Text class="font-mono text-xs uppercase tracking-widest text-muted-foreground">{item().key}</Text>
+                  <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground">{item().key}</Text>
                 </View>
-                <View class="min-w-0 shrink flex-row items-center gap-2.5">
+                <View class={`min-w-0 shrink flex-row items-center gap-2.5 ${textEnlarged() ? "ml-auto" : ""}`}>
                   <View class="min-w-0 shrink" testID={`setup-done-value-${item().stage}`}>
-                    <Text class={`text-sm font-semibold text-${accent} line-clamp-1`}>{item().value}</Text>
+                    <Text class={`text-sm text-(--text-sm) font-semibold text-${accent}`} style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>
+                      {item().value}</Text>
                   </View>
                   <Button
                     variant="plain"
@@ -749,7 +788,7 @@ export function SetupPage() {
                 onPress={() => void s.backToSettings()}
                 testID="setup-back-to-settings"
               />
-              <Text class="text-xs text-muted-foreground">{t("setup_reentry_note")}</Text>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("setup_reentry_note")}</Text>
             </View>
           </If>
           <View class="gap-2 p-2">
@@ -757,7 +796,7 @@ export function SetupPage() {
                 there in a browser or the phone app): the steps that reach a model provider may
                 need it, and it is the host's own setting, not the console's. */}
             <View class="flex-row items-center justify-between gap-2">
-              <Text class="min-w-0 shrink font-mono text-xs uppercase tracking-wide text-muted-foreground" testID="setup-kicker">
+              <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) uppercase tracking-wide text-muted-foreground" testID="setup-kicker">
                 {s.stageKicker()}
               </Text>
               <View class="-my-1 -mr-2 shrink-0">
@@ -769,11 +808,11 @@ export function SetupPage() {
                 {(step) => <View class={`h-1 flex-1 rounded-full ${step().active ? `bg-${accent()}` : "bg-line-faint"}`} />}
               </Each>
             </View>
-            <Text role="header" class="text-3xl font-semibold text-foreground" style={{ maxWidth: narrow() ? undefined : 360 }}>
+            <Text role="header" class="text-3xl text-(--text-3xl) font-semibold text-foreground" style={{ maxWidth: narrow() ? undefined : 360 }}>
               {s.stageTitle()}
             </Text>
             <If when={s.stageIntro()}>
-              <Text class="text-base text-muted-foreground">{s.stageIntro()}</Text>
+              <Text class="text-base text-(--text-base) text-muted-foreground">{s.stageIntro()}</Text>
             </If>
           </View>
 
@@ -781,6 +820,8 @@ export function SetupPage() {
             {(stage) =>
               stage() === "user" ? (
                 <UserStage s={s} />
+              ) : stage() === "appearance" ? (
+                <AppearanceStage s={s} />
               ) : stage() === "llm" ? (
                 <LLMStage s={s} />
               ) : stage() === "persona" ? (

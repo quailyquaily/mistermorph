@@ -105,19 +105,19 @@ export function TodoSelect(props: {
       popupClass={`${MENU_POPUP} max-h-100`}
       popupStyle={MENU_POPUP_STYLE}
       itemClass={`min-h-10 justify-center ${MENU_ITEM_BOX} py-2 hover:bg-hover focus:bg-hover selected:bg-selection`}
-      searchClass={`mx-2 mb-2 h-9.5 ${MENU_ITEM_CORNERS} border border-input bg-field px-3 text-sm text-foreground`}
+      searchClass={`mx-2 mb-2 h-9.5 ${MENU_ITEM_CORNERS} border border-input bg-field px-3 text-sm text-(--text-sm) text-foreground`}
       empty={
         <View class="px-4 py-2">
-          <Text class="text-xs text-muted-foreground">{props.placeholder ?? ""}</Text>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.placeholder ?? ""}</Text>
         </View>
       }
       renderItem={(entry) => (
         <View class={`flex-row items-center gap-2.5 ${byValue().get(entry.value)?.subtitle ? "min-h-9" : ""}`}>
           <ItemMedia item={byValue().get(entry.value)} />
           <View class="flex-1 gap-0.5">
-            <Text class="text-sm text-foreground line-clamp-1">{entry.title}</Text>
+            <Text class="text-sm text-(--text-sm) text-foreground line-clamp-1">{entry.title}</Text>
             <If when={byValue().get(entry.value)?.subtitle}>
-              <Text class="text-xs leading-[15px] text-muted-foreground line-clamp-1">{byValue().get(entry.value)?.subtitle}</Text>
+              <Text class="text-xs text-(--text-xs) leading-(--leading-15) text-muted-foreground line-clamp-1">{byValue().get(entry.value)?.subtitle}</Text>
             </If>
           </View>
         </View>
@@ -130,7 +130,7 @@ export function TodoSelect(props: {
           </If>
           <FadeText
             text={props.current?.title ?? props.placeholder ?? ""}
-            class={`flex-1 text-sm ${props.current ? "text-foreground" : "text-placeholder"}`}
+            class={`flex-1 text-sm text-(--text-sm) ${props.current ? "text-foreground" : "text-placeholder"}`}
           />
           <Icon name="PhCaretDown" size={14} color="muted-foreground" class={`opacity-50 transition duration-180 ${shown() ? "rotate-180" : ""}`} />
         </View>

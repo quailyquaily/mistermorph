@@ -172,13 +172,13 @@ export function ReceivedFile(props: {
       <View class="flex-row items-center gap-2">
         <If
           when={previewable()}
-          else={<Text class="flex-1 text-sm text-foreground line-clamp-1">{props.file?.name}</Text>}
+          else={<Text class="flex-1 text-sm text-(--text-sm) text-foreground line-clamp-1">{props.file?.name}</Text>}
         >
           <Text
             role="button"
             onPress={openPreview}
             testID="chat-received-file-name"
-            class="flex-1 min-w-0 text-sm text-foreground line-clamp-1 hover:underline"
+            class="flex-1 min-w-0 text-sm text-(--text-sm) text-foreground line-clamp-1 hover:underline"
           >
             {props.file?.name}
           </Text>
@@ -214,7 +214,7 @@ export function ReceivedFile(props: {
         </If>
       </If>
       <If when={state().error}>
-        <Text role="alert" class="text-xs text-danger">
+        <Text role="alert" class="text-xs text-(--text-xs) text-danger">
           {state().error}
         </Text>
       </If>

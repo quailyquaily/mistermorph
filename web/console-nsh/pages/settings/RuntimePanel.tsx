@@ -296,7 +296,7 @@ function StatusLabel(props: { tone: Tone; text: string; testID?: string; small?:
   return (
     <View class="min-w-0 flex-row items-center gap-2" testID={props.testID}>
       <StatusMark state={MARK[props.tone]} />
-      <Text class={`min-w-0 shrink ${props.small ? "text-xs" : "text-sm"} text-foreground`}>{props.text}</Text>
+      <Text class={`min-w-0 shrink ${props.small ? "text-xs text-(--text-xs)" : "text-sm text-(--text-sm)"} text-foreground`}>{props.text}</Text>
     </View>
   );
 }
@@ -318,9 +318,9 @@ function Ledger(props: { rows: { key: string; label: string; value: string }[]; 
           // so baseline alignment lifts the value. Both are text-sm at the same line height, so their
           // first lines share one box from the top, and a value that wraps hangs below.
           <View class={`flex-row items-start gap-4 py-2.5 ${lastLine(index()) ? "" : "border-b border-line-soft"}`}>
-            <Text class={`min-w-0 ${isMobile() ? "flex-[2]" : "flex-1"} text-sm leading-normal text-subtle`}>{row().label}</Text>
+            <Text class={`min-w-0 ${isMobile() ? "flex-[2]" : "flex-1"} text-sm text-(--text-sm) leading-normal text-subtle`}>{row().label}</Text>
             <View selectable class={`min-w-0 ${isMobile() ? "flex-[3]" : "flex-[2]"}`}>
-              <Text class="font-mono text-sm leading-normal tabular-nums text-foreground">{row().value}</Text>
+              <Text class="font-mono text-sm text-(--text-sm) leading-normal tabular-nums text-foreground">{row().value}</Text>
             </View>
           </View>
         )}
@@ -359,7 +359,7 @@ function DatabaseLedger(props: { lines: DatabaseLine[]; testID?: string }) {
             class={`min-h-11 flex-row items-center gap-3 py-1.5 ${lastLine(index()) ? "" : "border-b border-line-soft"}`}
             testID={`runtime-db-${line().file}`}
           >
-            <Text class="min-w-0 flex-1 font-mono text-sm leading-normal text-foreground line-clamp-1">{line().file}</Text>
+            <Text class="min-w-0 flex-1 font-mono text-sm text-(--text-sm) leading-normal text-foreground line-clamp-1">{line().file}</Text>
             {/* The press area reaches past the figure by its padding, so the figure stays on the
                 column's edge and the hover tint has room around it. */}
             <BaseButton
@@ -376,7 +376,7 @@ function DatabaseLedger(props: { lines: DatabaseLine[]; testID?: string }) {
               class={`-mr-2 shrink-0 ${CONTROL_CORNERS} px-2 py-1 hover:bg-hover focus:bg-hover focus:ring-2 focus:ring-blue`}
             >
               <Text
-                class={`text-right text-sm leading-normal ${
+                class={`text-right text-sm text-(--text-sm) leading-normal ${
                   figure(line()).words ? "text-muted-foreground" : "font-mono tabular-nums text-foreground"
                 }`}
               >
@@ -414,9 +414,9 @@ function RuntimeEntry(props: {
       <View class="size-5 shrink-0 items-center justify-center">{props.logo}</View>
       {/* A floor for the name: the status beside it shrinks and wraps before it does. */}
       <View class="min-w-[88px] flex-1 gap-0.5">
-        <Text class="text-sm leading-normal text-foreground">{props.title}</Text>
+        <Text class="text-sm text-(--text-sm) leading-normal text-foreground">{props.title}</Text>
         <If when={props.tasks}>
-          <Text class="text-xs leading-normal tabular-nums text-subtle" testID={`runtime-entry-${props.id}-tasks`}>
+          <Text class="text-xs text-(--text-xs) leading-normal tabular-nums text-subtle" testID={`runtime-entry-${props.id}-tasks`}>
             {props.tasks}
           </Text>
         </If>
@@ -690,7 +690,7 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
         literal
         metaLead={
           <View class="flex-row items-center gap-3.5">
-            <Text class="text-xs text-muted-foreground">{modeLabel()}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{modeLabel()}</Text>
             <StatusLabel small tone={statusTone()} text={statusLabel()} testID="runtime-status" />
           </View>
         }
@@ -701,9 +701,9 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
         }
       >
         <If when={canPoke() && awarenessRunning()}>
-          <Text class="text-sm leading-normal text-subtle">{t("runtime_poke_busy")}</Text>
+          <Text class="text-sm text-(--text-sm) leading-normal text-subtle">{t("runtime_poke_busy")}</Text>
         </If>
-        <Text class="min-h-[21px] text-sm leading-normal text-subtle" testID="runtime-update">
+        <Text class="min-h-[21px] text-sm text-(--text-sm) leading-normal text-subtle" testID="runtime-update">
           {loading()
             ? t("runtime_loading")
             : hasData()
@@ -712,9 +712,9 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
         </Text>
         <If when={err()}>
           <View role="alert" class="gap-1" testID="runtime-error">
-            <Text class="text-sm text-danger">{err()}</Text>
+            <Text class="text-sm text-(--text-sm) text-danger">{err()}</Text>
             <If when={hasData()}>
-              <Text class="text-xs text-muted-foreground">{t("runtime_stale_hint")}</Text>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("runtime_stale_hint")}</Text>
             </If>
           </View>
         </If>
@@ -782,7 +782,7 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
                             accessibilityElementsHidden
                             style={{ width: 16, height: 16 }}
                           />
-                          <Text class="min-w-0 shrink text-sm leading-normal text-subtle">{item().title}</Text>
+                          <Text class="min-w-0 shrink text-sm text-(--text-sm) leading-normal text-subtle">{item().title}</Text>
                         </View>
                       )}
                     </Each>
@@ -803,7 +803,7 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
               <If
                 when={databaseLedger()}
                 else={
-                  <Text class="py-2.5 text-sm leading-normal text-subtle" testID="runtime-databases-unreported">
+                  <Text class="py-2.5 text-sm text-(--text-sm) leading-normal text-subtle" testID="runtime-databases-unreported">
                     {t("runtime_databases_unreported")}
                   </Text>
                 }

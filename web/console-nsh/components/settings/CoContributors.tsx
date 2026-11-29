@@ -282,7 +282,7 @@ export function CreditAvatar(props: { id: string; name: string; link: string; si
       class="shrink-0 items-center justify-center overflow-hidden rounded-full border border-line/72 bg-muted"
       style={{ width: size(), height: size() }}
     >
-      <If when={src()} else={<Text class="font-mono text-xs font-semibold tracking-[0.04em] text-subtle">{contributorInitials(props.name)}</Text>}>
+      <If when={src()} else={<Text class="font-mono text-xs text-(--text-xs) font-semibold tracking-[0.04em] text-subtle">{contributorInitials(props.name)}</Text>}>
         <Image class="overflow-hidden" src={src()} accessibilityLabel={props.name} onError={() => markBroken(key())} style={{ width: size(), height: size() }} />
       </If>
     </View>
@@ -328,11 +328,11 @@ export function CreditTile(props: {
       </If>
       <CreditAvatar id={props.id} name={props.name} link={props.link} />
       <View class="max-w-full items-center gap-0.5">
-        <Text class="max-w-full text-center text-sm font-semibold leading-[18.9px] text-foreground" style={{ numberOfLines: 2 }}>
+        <Text class="max-w-full text-center text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-foreground" style={{ numberOfLines: 2 }}>
           {props.name}
         </Text>
         <If when={props.note}>
-          <Text class="max-w-full text-center text-xs leading-4 text-muted-foreground" style={{ numberOfLines: 1 }}>
+          <Text class="max-w-full text-center text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground" style={{ numberOfLines: 1 }}>
             {props.note}
           </Text>
         </If>
@@ -377,7 +377,7 @@ export function CoContributorsRow() {
         testID="settings-credits-co-open"
         class={`h-12 flex-row items-center gap-3 ${CARD_CORNERS} border border-line-soft bg-card ${isMobile() ? "px-3" : "px-4"} transition-colors duration-160 hover:border-blue/35 hover:bg-hover focus:border-blue/35 focus:bg-hover`}
       >
-        <Text class="min-w-0 flex-1 text-sm font-medium leading-[18.9px] text-foreground">{t("settings_credits_co_title")}</Text>
+        <Text class="min-w-0 flex-1 text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{t("settings_credits_co_title")}</Text>
         <Icon name="PhCaretRight" size={16} color="muted-foreground" />
       </View>
     </If>
@@ -453,7 +453,7 @@ function CommitLink(props: { commit: CreditCommit }) {
       role="link"
       accessibilityLabel={`${t("settings_credits_open_commit")}: ${shortSHA(props.commit.sha)}`}
       onPress={() => openExternal(props.commit.url)}
-      class="shrink-0 font-mono text-xs leading-[19px] text-blue hover:underline"
+      class="shrink-0 font-mono text-xs text-(--text-xs) leading-(--leading-19) text-blue hover:underline"
     >
       {shortSHA(props.commit.sha)}
     </Text>
@@ -470,7 +470,7 @@ export function CoContributorBody(props: { person: CoContributor; onClose?: () =
         <View class="min-w-0 flex-1 gap-1">
           {/* A phone's bar carries the name. */}
           <If when={!isMobile()}>
-            <Text role="header" class="text-sm font-semibold leading-[18.9px] text-foreground">{props.person.name}</Text>
+            <Text role="header" class="text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-foreground">{props.person.name}</Text>
           </If>
         </View>
         <View class="flex-row items-center gap-1">
@@ -485,7 +485,7 @@ export function CoContributorBody(props: { person: CoContributor; onClose?: () =
       <Each of={sortRequests(props.person.requests)} key={(request) => request.id}>
         {(request) => (
           <View class={`flex-row items-start gap-3 border-t border-line-soft ${pad()} py-3`} testID={`co-request-${request().id}`}>
-            <Text class="min-w-0 flex-1 text-[13px] font-normal leading-[19px] text-foreground">{request().summary}</Text>
+            <Text class="min-w-0 flex-1 text-(--text-13) font-normal leading-(--leading-19) text-foreground">{request().summary}</Text>
             <If when={request().first_implementation}>{(first) => <CommitLink commit={first()} />}</If>
           </View>
         )}

@@ -80,10 +80,10 @@ function BoundRow(props: { label: string; id: string; children?: JSX.Element }) 
   return (
     <View class={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 ${CARD_CORNERS} border border-line-faint py-1.5 pl-3 pr-1.5`}>
       <View class="shrink gap-0.5">
-        <Text class="text-xs text-muted-foreground">{props.label}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.label}</Text>
         <If when={props.id}>
           <View selectable>
-            <Text class="font-mono text-sm text-foreground line-clamp-1">{props.id}</Text>
+            <Text class="font-mono text-sm text-(--text-sm) text-foreground line-clamp-1">{props.id}</Text>
           </View>
         </If>
       </View>
@@ -96,12 +96,12 @@ function Messages(props: { notice: string; error: string }) {
   return (
     <>
       <If when={props.notice}>
-        <Text class="text-xs text-ok" testID="channel-login-notice">
+        <Text class="text-xs text-(--text-xs) text-ok" testID="channel-login-notice">
           {props.notice}
         </Text>
       </If>
       <If when={props.error}>
-        <Text class="text-xs text-danger" role="alert" testID="channel-login-error">
+        <Text class="text-xs text-(--text-xs) text-danger" role="alert" testID="channel-login-error">
           {props.error}
         </Text>
       </If>
@@ -307,7 +307,7 @@ export function WeChatLoginPanel(props: WeChatLoginPanelProps) {
           <If when={qrURL()}>
             <QRCode text={qrURL()} label={t("settings_wechat_login_qr_alt")} />
           </If>
-          <Text class="text-center text-xs text-foreground" testID="wechat-login-status">
+          <Text class="text-center text-xs text-(--text-xs) text-foreground" testID="wechat-login-status">
             {statusText()}
           </Text>
           <If when={needsCode()}>
@@ -486,7 +486,7 @@ export function XLoginPanel(props: XLoginPanelProps) {
         }
       >
         <View class={`items-center gap-2.5 ${CARD_CORNERS} border border-line-faint p-4`}>
-          <Text class="text-center text-xs text-foreground">
+          <Text class="text-center text-xs text-(--text-xs) text-foreground">
             {t("settings_x_login_waiting")}
           </Text>
           <View class="flex-row flex-wrap gap-1">
@@ -498,7 +498,7 @@ export function XLoginPanel(props: XLoginPanelProps) {
         </View>
       </If>
       <If when={!props.ready && !sessionID()}>
-        <Text class="text-xs text-muted-foreground">{t("settings_x_login_needs_client_id")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("settings_x_login_needs_client_id")}</Text>
       </If>
       <Messages notice={notice()} error={error()} />
     </View>

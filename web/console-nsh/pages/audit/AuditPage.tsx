@@ -573,16 +573,16 @@ export function AuditPage() {
         accessibilityLabel={props.title}
         tooltip={hint(props.hint)}
         testID={props.testID}
-        class={`flex-row items-center gap-2.5 rounded-(--radius) border border-transparent pb-[11px] pl-3.5 pr-[13px] pt-3 ${
+        class={`min-h-10.5 flex-row items-center gap-2.5 rounded-(--radius) border border-transparent pb-[11px] pl-3.5 pr-[13px] pt-3 ${
           props.selected ? "hover:bg-hover-soft" : "hover:bg-hover-soft"
         }`}
         style={ROW_TRANSITION}
         hoverStyle={ROW_HOVER}
       >
         <View class="flex-1 gap-1">
-          <Text class="text-sm leading-[16.1px] tracking-[-0.35px] text-foreground line-clamp-2">{props.title}</Text>
+          <Text class="text-sm text-(--text-sm) leading-(--leading-16-1) tracking-[-0.35px] text-foreground line-clamp-2">{props.title}</Text>
           <If when={props.subtitle}>
-            <Text class="font-mono text-xs leading-[16.2px] text-muted-foreground line-clamp-1">{props.subtitle}</Text>
+            <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-16-2) text-muted-foreground line-clamp-1">{props.subtitle}</Text>
           </If>
         </View>
         <View class="w-4" />
@@ -604,7 +604,7 @@ export function AuditPage() {
           <AuditBadge badge={props.item.approvalBadge} label={props.item.approvalLabel} />
         </If>
         <If when={props.item.riskLabel !== "-"}>
-          <Text class={`text-xs ${RISK_TEXT[props.item.riskType]}`}>
+          <Text class={`text-xs text-(--text-xs) ${RISK_TEXT[props.item.riskType]}`}>
             {t("audit_risk")} · {props.item.riskLabel}
           </Text>
         </If>
@@ -616,7 +616,7 @@ export function AuditPage() {
     return (
       <View class="flex-row items-start gap-2 rounded-(--radius) border-l-2 border-danger bg-card px-3 py-2" role="alert">
         <Icon name="PhWarningCircle" size={16} color="danger" />
-        <Text class="flex-1 text-sm text-foreground">{props.text}</Text>
+        <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{props.text}</Text>
       </View>
     );
   }
@@ -626,12 +626,12 @@ export function AuditPage() {
     return (
       <View class={`flex-row items-baseline justify-between gap-3 border-b border-line py-2.5 ${props.first ? "" : "mt-6"}`}>
         <View class="flex-1 flex-row items-baseline gap-2">
-          <Text class="text-xs text-subtle">{t("audit_run")}</Text>
-          <Text class="flex-1 font-mono text-xs text-subtle line-clamp-1" tooltip={hint(props.group.title)}>
+          <Text class="text-xs text-(--text-xs) text-subtle">{t("audit_run")}</Text>
+          <Text class="flex-1 font-mono text-xs text-(--text-xs) text-subtle line-clamp-1" tooltip={hint(props.group.title)}>
             {props.group.title}
           </Text>
         </View>
-        <Text class="text-xs text-subtle tabular-nums">{t("audit_page_count", { count: props.group.items.length })}</Text>
+        <Text class="text-xs text-(--text-xs) text-subtle tabular-nums">{t("audit_page_count", { count: props.group.items.length })}</Text>
       </View>
     );
   }
@@ -650,29 +650,29 @@ export function AuditPage() {
       >
         <View class="flex-1 gap-1.5">
           <View class="flex-row flex-wrap items-center gap-x-2.5 gap-y-1.5">
-            <Text class="text-sm font-semibold leading-[19.6px] text-foreground">{props.item.parsed ? props.item.primaryTitle : t("audit_raw")}</Text>
+            <Text class="text-sm text-(--text-sm) font-semibold leading-(--leading-19-6) text-foreground">{props.item.parsed ? props.item.primaryTitle : t("audit_raw")}</Text>
             <If when={props.item.parsed}>
               <EventBadges item={props.item} />
             </If>
           </View>
           <If when={!props.item.parsed || props.item.summary !== "-"}>
-            <Text class="text-sm leading-normal text-subtle line-clamp-2">{props.item.parsed ? props.item.summary : props.item.raw}</Text>
+            <Text class="text-sm text-(--text-sm) leading-normal text-subtle line-clamp-2">{props.item.parsed ? props.item.summary : props.item.raw}</Text>
           </If>
           <If when={props.item.hasReasons}>
-            <Text class="text-sm leading-normal text-foreground line-clamp-2">{props.item.reasonsText}</Text>
+            <Text class="text-sm text-(--text-sm) leading-normal text-foreground line-clamp-2">{props.item.reasonsText}</Text>
           </If>
           <If when={props.item.parsed}>
             <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
               <If when={props.item.tsText !== "-"}>
-                <Text class="font-mono text-xs leading-normal tracking-[0.02em] text-subtle tabular-nums" tooltip={hint(props.item.tsFull)}>
+                <Text class="font-mono text-xs text-(--text-xs) leading-normal tracking-[0.02em] text-subtle tabular-nums" tooltip={hint(props.item.tsFull)}>
                   {props.item.tsText}
                 </Text>
               </If>
               <If when={props.item.toolName !== "-" && props.item.actionType !== "-"}>
-                <Text class="text-xs leading-normal text-subtle">{props.item.actionType}</Text>
+                <Text class="text-xs text-(--text-xs) leading-normal text-subtle">{props.item.actionType}</Text>
               </If>
               <If when={props.item.stepText !== "-"}>
-                <Text class="text-xs leading-normal text-subtle tabular-nums">
+                <Text class="text-xs text-(--text-xs) leading-normal text-subtle tabular-nums">
                   {t("audit_step")} {props.item.stepText}
                 </Text>
               </If>
@@ -694,12 +694,12 @@ export function AuditPage() {
         </If>
         <If when={updatedAt()}>
           <View class={`justify-between gap-x-4 gap-y-1 py-3.5 ${isMobile() ? "" : "flex-row flex-wrap"}`}>
-            <Text class="text-xs leading-normal text-subtle tabular-nums">
+            <Text class="text-xs text-(--text-xs) leading-normal text-subtle tabular-nums">
               {filterText()
                 ? t("audit_filtered_count", { count: filteredItems().length, total: auditItems().length })
                 : t("audit_page_count", { count: auditItems().length })}
             </Text>
-            <Text class="text-xs leading-normal text-subtle tabular-nums">{t("audit_updated", { value: updatedAt() })}</Text>
+            <Text class="text-xs text-(--text-xs) leading-normal text-subtle tabular-nums">{t("audit_updated", { value: updatedAt() })}</Text>
           </View>
         </If>
         <If when={loading() && auditItems().length === 0}>
@@ -788,13 +788,13 @@ export function AuditPage() {
                 style={{ transitionProperty: "colors", transitionDuration: isArrived(`task:${item().id}`) ? 0 : 1100 }}
               >
                 <View class={`flex-1 ${isMobile() ? "gap-1.5" : "flex-row items-center gap-4"}`}>
-                  <Text class={`text-sm leading-[19.6px] text-foreground ${isMobile() ? "font-semibold line-clamp-2" : "flex-1 font-medium line-clamp-1"}`}>
+                  <Text class={`text-sm text-(--text-sm) leading-(--leading-19-6) text-foreground ${isMobile() ? "font-semibold line-clamp-2" : "flex-1 font-medium line-clamp-1"}`}>
                     {taskTitle(item())}
                   </Text>
                   <View class={`flex-row items-center gap-x-3 gap-y-1 ${isMobile() ? "flex-wrap" : ""}`}>
                     <AuditBadge badge={taskStatusBadge(item())} label={taskStatusLabel(item())} />
-                    <Text class="text-xs leading-normal text-subtle">{taskSourceLabel(item())}</Text>
-                    <Text class="font-mono text-xs leading-normal tracking-[0.02em] text-subtle tabular-nums" tooltip={hint(formatTime(item().created_at))}>
+                    <Text class="text-xs text-(--text-xs) leading-normal text-subtle">{taskSourceLabel(item())}</Text>
+                    <Text class="font-mono text-xs text-(--text-xs) leading-normal tracking-[0.02em] text-subtle tabular-nums" tooltip={hint(formatTime(item().created_at))}>
                       {formatShortTime(item().created_at)}
                     </Text>
                   </View>
@@ -821,9 +821,9 @@ export function AuditPage() {
   function DetailField(props: { label: string; value: string; mono?: boolean; wide?: boolean }) {
     return (
       <View class="gap-1" style={{ width: props.wide || isMobile() ? "100%" : "47%" }}>
-        <Text class="text-xs leading-normal text-subtle">{props.label}</Text>
+        <Text class="text-xs text-(--text-xs) leading-normal text-subtle">{props.label}</Text>
         <View selectable>
-          <Text class={`text-sm leading-[22.4px] text-foreground ${props.mono ? "font-mono" : ""}`}>{props.value}</Text>
+          <Text class={`text-sm text-(--text-sm) leading-(--leading-22-4) text-foreground ${props.mono ? "font-mono" : ""}`}>{props.value}</Text>
         </View>
       </View>
     );
@@ -832,7 +832,7 @@ export function AuditPage() {
   function DetailSection(props: { title: string; children?: JSX.Element }) {
     return (
       <View class="gap-1">
-        <Text class="text-xs leading-normal text-subtle">{props.title}</Text>
+        <Text class="text-xs text-(--text-xs) leading-normal text-subtle">{props.title}</Text>
         {props.children}
       </View>
     );
@@ -842,11 +842,11 @@ export function AuditPage() {
     return (
       <View class="flex-row items-start gap-2 border-b border-line-faint px-4 py-3">
         <View class="flex-1 gap-0.5">
-          <Text class="text-base font-semibold text-foreground line-clamp-2" role="header">
+          <Text class="text-base text-(--text-base) font-semibold text-foreground line-clamp-2" role="header">
             {props.title}
           </Text>
           <If when={props.meta}>
-            <Text class="text-xs text-muted-foreground tabular-nums">{props.meta}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground tabular-nums">{props.meta}</Text>
           </If>
         </View>
         <Button variant="plain" size="xs" iconOnly icon="PhX" title={t("action_close")} onPress={closePane} testID="audit-pane-close" />
@@ -896,13 +896,13 @@ export function AuditPage() {
             <If when={props.item.summary !== "-"}>
               <DetailSection title={t("audit_summary")}>
                 <View selectable>
-                  <Text class="text-sm text-foreground">{props.item.summary}</Text>
+                  <Text class="text-sm text-(--text-sm) text-foreground">{props.item.summary}</Text>
                 </View>
               </DetailSection>
             </If>
             <If when={props.item.reasonsText !== "-"}>
               <DetailSection title={t("audit_reasons")}>
-                <Text class="text-sm text-foreground">{props.item.reasonsText}</Text>
+                <Text class="text-sm text-(--text-sm) text-foreground">{props.item.reasonsText}</Text>
               </DetailSection>
             </If>
           </If>
@@ -924,10 +924,10 @@ export function AuditPage() {
         <Scroll class="flex-1" contentClass="gap-4 p-4">
           <View class="flex-row flex-wrap items-center gap-2">
             <AuditBadge badge={taskStatusBadge(props.item)} label={taskStatusLabel(props.item)} />
-            <Text class="text-xs text-muted-foreground">{taskSourceLabel(props.item)}</Text>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground">{taskSourceLabel(props.item)}</Text>
           </View>
           <View selectable>
-            <Text class="text-sm text-foreground">{String(props.item.task ?? "")}</Text>
+            <Text class="text-sm text-(--text-sm) text-foreground">{String(props.item.task ?? "")}</Text>
           </View>
           <View class="flex-row flex-wrap justify-between gap-y-3.5">
             <DetailField label={t("tasks_task_id_label")} value={String(props.item.id ?? "")} mono wide />
@@ -977,7 +977,7 @@ export function AuditPage() {
               class={`flex-row items-center ${glassBarClass()}`}
               style={{ ...glassBarStyle(), height: HEAD_HEIGHT, paddingLeft: gutterX(), paddingRight: gutterX() }}
             >
-              <Text class="flex-1 text-xl font-normal leading-[24px] tracking-[-0.6px] text-foreground line-clamp-1" role="header">
+              <Text class="flex-1 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground line-clamp-1" role="header">
                 {t("audit_title")}
               </Text>
             </View>
@@ -1012,7 +1012,7 @@ export function AuditPage() {
                   )}
                 </Each>
                 <If when={!loading() && !err() && fileItems().length === 0}>
-                  <Text class="px-3.5 py-1.5 text-xs text-subtle">{t("audit_no_file")}</Text>
+                  <Text class="px-3.5 py-1.5 text-xs text-(--text-xs) text-subtle">{t("audit_no_file")}</Text>
                 </If>
                 <If when={archivedFiles().length > 0}>
                   {/* Vue's workspace-sidebar-divider as a disclosure: caret, mono label, count, rule. */}
@@ -1026,10 +1026,10 @@ export function AuditPage() {
                     <View style={{ transform: [{ rotate: archivesOpen() ? 90 : 0 }], transitionProperty: "transform", transitionDuration: 180 }}>
                       <Icon name="PhCaretRight" size={12} color="muted-foreground" />
                     </View>
-                    <Text class="font-mono text-[11px] font-medium uppercase leading-[15.4px] tracking-[1.32px] text-muted-foreground">
+                    <Text class="font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[1.32px] text-muted-foreground">
                       {t("audit_archives")}
                     </Text>
-                    <Text class="font-mono text-[11px] leading-[15.4px] text-muted-foreground tabular-nums">{String(archivedFiles().length)}</Text>
+                    <Text class="font-mono text-(--text-11) leading-(--leading-15-4) text-muted-foreground tabular-nums">{String(archivedFiles().length)}</Text>
                     <View class="h-px flex-1 bg-linear-to-r from-line-soft to-transparent" />
                   </BaseButton>
                   <If when={archivesOpen()}>
@@ -1080,7 +1080,7 @@ export function AuditPage() {
               title={isTasks() ? t("tasks_title") : selectedFileTitle()}
               meta={
                 <If when={!isTasks() && selectedFileItem()?.subtitle}>
-                  <Text class="text-xs leading-[17.4px] text-muted-foreground line-clamp-1">{selectedFileItem()?.subtitle}</Text>
+                  <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground line-clamp-1">{selectedFileItem()?.subtitle}</Text>
                 </If>
               }
               lead={
@@ -1119,7 +1119,7 @@ export function AuditPage() {
               >
                 <If
                   when={!isTasks()}
-                  else={<Text class="text-xs text-subtle tabular-nums">{t("audit_page_count", { count: taskItems().length })}</Text>}
+                  else={<Text class="text-xs text-(--text-xs) text-subtle tabular-nums">{t("audit_page_count", { count: taskItems().length })}</Text>}
                 >
                   <View class={`flex-row flex-wrap items-center gap-x-3 gap-y-1.5 ${isMobile() ? "w-full" : "flex-1"}`}>
                     <TextField
@@ -1132,7 +1132,7 @@ export function AuditPage() {
                       testID="audit-filter"
                     />
                     <If when={!isMobile()}>
-                      <Text class="text-xs text-subtle">{t("audit_filter_scope")}</Text>
+                      <Text class="text-xs text-(--text-xs) text-subtle">{t("audit_filter_scope")}</Text>
                     </If>
                   </View>
                 </If>
@@ -1147,7 +1147,7 @@ export function AuditPage() {
                     onPress={() => (untracked(isTasks) ? prevTaskPage() : void goPrev())}
                     testID="audit-newer"
                   />
-                  <Text class="min-w-13 text-center text-xs text-subtle tabular-nums">
+                  <Text class="min-w-13 text-center text-xs text-(--text-xs) text-subtle tabular-nums">
                     {t("audit_page_number", { page: isTasks() ? taskPageIndex() + 1 : pageValue() })}
                   </Text>
                   <Button

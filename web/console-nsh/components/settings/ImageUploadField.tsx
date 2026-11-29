@@ -462,9 +462,9 @@ export function ImageAdjustDialog(props: ImageAdjustDialogProps) {
             onPress={() => setZoom(untracked(zoom) / ZOOM_STEP)}
             testID="image-adjust-zoom-out"
           >
-            <Text class="text-base font-medium text-foreground">-</Text>
+            <Text class="text-base text-(--text-base) font-medium text-foreground">-</Text>
           </Button>
-          <Text class="w-14 text-center font-mono text-sm text-foreground" testID="image-adjust-zoom">
+          <Text class="w-(--col-56) text-center font-mono text-sm text-(--text-sm) text-foreground" testID="image-adjust-zoom">
             {zoomPercent()}
           </Text>
           <Button

@@ -195,7 +195,7 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
       foot={
         dirty() || editingName() === null || editorError() ? (
           <>
-            <Text class={`flex-1 text-xs ${editorError() ? "text-danger" : "text-muted-foreground"}`} testID="console-endpoint-foot">
+            <Text class={`flex-1 text-xs text-(--text-xs) ${editorError() ? "text-danger" : "text-muted-foreground"}`} testID="console-endpoint-foot">
               {editorError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
             </Text>
             <Button
@@ -231,7 +231,7 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
         testID="console-endpoint-url"
       />
       <View class="gap-1">
-        <Text class="text-xs font-medium text-subtle">{t("remote_access_token")}</Text>
+        <Text class="text-xs text-(--text-xs) font-medium text-subtle">{t("remote_access_token")}</Text>
         <SecretInput
           value={draft().auth_token}
           status={{ configured: draft().configured }}
@@ -240,7 +240,7 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
           onChange={(value) => updateDraft("auth_token", value)}
           testID="console-endpoint-token"
         />
-        <Text class="text-xs text-muted-foreground">{t("remote_token_note")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("remote_token_note")}</Text>
       </View>
       <If when={editingName() !== null}>
         <Button
@@ -263,7 +263,7 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
         <SettingsCard
           title={t("remote_agents_title")}
           list
-          metaLead={<Text class="font-mono text-xs font-semibold text-foreground">{String((props.endpoints || []).length)}</Text>}
+          metaLead={<Text class="font-mono text-xs text-(--text-xs) font-semibold text-foreground">{String((props.endpoints || []).length)}</Text>}
 
           actions={
             <Button
@@ -281,7 +281,7 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
             <LoadingLine />
           </If>
           <If when={!props.loading && !rows().length}>
-            <Text class="py-5 text-base text-muted-foreground" testID="console-endpoints-empty">
+            <Text class="py-5 text-base text-(--text-base) text-muted-foreground" testID="console-endpoints-empty">
               {t("remote_agents_empty")}
             </Text>
           </If>
@@ -299,15 +299,15 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
                   }`}
                 >
                   <View class="flex-row items-center justify-between gap-3">
-                    <Text class="flex-1 text-sm font-semibold text-foreground line-clamp-1">{endpoint().name}</Text>
+                    <Text class="flex-1 text-sm text-(--text-sm) font-semibold text-foreground line-clamp-1">{endpoint().name}</Text>
                     <View class="flex-row items-center gap-1.5">
                       <StatusMark
                         state={endpoint().status === "online" ? "on" : endpoint().status === "offline" ? "error" : endpoint().status === "checking" ? "pending" : "off"}
                       />
-                      <Text class="text-xs text-muted-foreground">{t(`remote_status_${endpoint().status}`)}</Text>
+                      <Text class="text-xs text-(--text-xs) text-muted-foreground">{t(`remote_status_${endpoint().status}`)}</Text>
                     </View>
                   </View>
-                  <Text class="font-mono text-xs text-subtle line-clamp-1">{endpoint().url}</Text>
+                  <Text class="font-mono text-xs text-(--text-xs) text-subtle line-clamp-1">{endpoint().url}</Text>
                 </View>
               )}
             </Each>
@@ -338,9 +338,9 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
           </>
         }
       >
-        <Text class="text-sm text-foreground">{t("remote_remove_confirm", { name: removeTarget()?.name || "" })}</Text>
+        <Text class="text-sm text-(--text-sm) text-foreground">{t("remote_remove_confirm", { name: removeTarget()?.name || "" })}</Text>
         <If when={removeError()}>
-          <Text class="text-sm text-danger" role="alert" testID="console-endpoint-remove-error">
+          <Text class="text-sm text-(--text-sm) text-danger" role="alert" testID="console-endpoint-remove-error">
             {removeError()}
           </Text>
         </If>

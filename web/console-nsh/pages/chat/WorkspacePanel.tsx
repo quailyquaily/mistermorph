@@ -24,7 +24,7 @@ function ErrorNote(props: { text: string }) {
   return (
     <View role="alert" class="flex-row items-start gap-2 rounded-(--radius) border-l-2 border-danger bg-card px-3 py-2">
       <Icon name="PhWarningCircle" size={14} color="danger" />
-      <Text class="flex-1 text-xs text-danger">{props.text}</Text>
+      <Text class="flex-1 text-xs text-(--text-xs) text-danger">{props.text}</Text>
     </View>
   );
 }
@@ -32,8 +32,8 @@ function ErrorNote(props: { text: string }) {
 /** A property: its label in the panel's label column, the value beside it on the same 20pt line. */
 function PropertyRow(props: { label: string; children?: any; title?: string; testID?: string }) {
   return (
-    <View class="min-h-9 flex-row items-start gap-3 py-2" tooltip={props.title ? <Text class="text-xs">{props.title}</Text> : undefined} testID={props.testID}>
-      <Text class="w-[88px] text-xs leading-5 text-muted-foreground">{props.label}</Text>
+    <View class="min-h-9 flex-row items-start gap-3 py-2" tooltip={props.title ? <Text class="text-xs text-(--text-xs)">{props.title}</Text> : undefined} testID={props.testID}>
+      <Text class="w-(--col-88) text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">{props.label}</Text>
       <View class="min-w-0 flex-1 gap-1.5">{props.children}</View>
     </View>
   );
@@ -42,7 +42,7 @@ function PropertyRow(props: { label: string; children?: any; title?: string; tes
 /** A figure in a property's value: a date, a size, a share. */
 function Figure(props: { children?: any; strong?: boolean; testID?: string }) {
   return (
-    <Text class={`font-mono text-xs leading-5 tracking-[0.02em] ${props.strong ? "font-medium text-foreground" : "text-foreground"}`} testID={props.testID}>
+    <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-20) tracking-[0.02em] ${props.strong ? "font-medium text-foreground" : "text-foreground"}`} testID={props.testID}>
       {props.children}
     </Text>
   );
@@ -58,7 +58,7 @@ function ContextMeter(props: { c: ChatController }) {
     <If when={progress()}>
       {(p) => (
         <PropertyRow label={t("chat_topic_context_ratio_label")} title={p().title}>
-          <View class="h-5 flex-row items-center gap-1">
+          <View class="min-h-5 flex-row items-center gap-1">
             <Figure strong testID="chat-topic-context-ratio">
               {p().label}
             </Figure>
@@ -112,7 +112,7 @@ function TopicTab(props: { c: ChatController }) {
         <ErrorNote text={c.topicDeleteError() || c.topicRegenerateError()} />
       </If>
       <View class="min-h-8 flex-row items-center gap-2">
-        <Text class="flex-1 text-[15px] font-semibold leading-[22px] text-foreground line-clamp-2" role="header" testID="chat-topic-panel-title">
+        <Text class="flex-1 text-(--text-15) font-semibold leading-(--leading-22) text-foreground line-clamp-2" role="header" testID="chat-topic-panel-title">
           {c.deskTitle()}
         </Text>
         <If when={c.topicRenameAvailable() || c.topicRegenerateAvailable()}>
@@ -177,7 +177,7 @@ function TopicTab(props: { c: ChatController }) {
               onChange={(tags) => void c.saveSelectedTopicTags(tags)}
             />
             <If when={c.topicTagsError()}>
-              <Text role="alert" class="text-xs text-danger">
+              <Text role="alert" class="text-xs text-(--text-xs) text-danger">
                 {c.topicTagsError()}
               </Text>
             </If>
@@ -204,9 +204,9 @@ function WorkspaceTab(props: { c: ChatController }) {
       when={c.workspaceReady()}
       else={
         <View class="gap-1 px-4 pb-4 pt-3">
-          <Text class="text-[15px] font-semibold leading-[22px] text-foreground">{t("chat_workspace_unavailable_title")}</Text>
+          <Text class="text-(--text-15) font-semibold leading-(--leading-22) text-foreground">{t("chat_workspace_unavailable_title")}</Text>
           <If when={c.workspaceHintText()}>
-            <Text class="text-xs leading-[18px] text-muted-foreground">{c.workspaceHintText()}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">{c.workspaceHintText()}</Text>
           </If>
         </View>
       }
@@ -219,7 +219,7 @@ function WorkspaceTab(props: { c: ChatController }) {
               <ErrorNote text={c.workspaceError()} />
             </If>
             <View class="min-h-8 justify-center">
-              <Text class="text-[15px] font-semibold leading-[22px] text-foreground">{t("chat_workspace_empty_title")}</Text>
+              <Text class="text-(--text-15) font-semibold leading-(--leading-22) text-foreground">{t("chat_workspace_empty_title")}</Text>
             </View>
             <If when={!c.selectedTopicIsCron()}>
               <Button
@@ -244,13 +244,13 @@ function WorkspaceTab(props: { c: ChatController }) {
               <WorkspacePathLine
                 path={c.workspaceDirDisplay().text}
                 leafStart={c.workspaceDirDisplay().leafStart}
-                textClass="font-mono text-xs leading-5"
+                textClass="font-mono text-xs text-(--text-xs) leading-(--leading-20)"
                 accessibilityLabel={c.workspaceDir()}
                 tooltip={<Tip text={c.workspaceDir()} />}
                 testID="chat-workspace-path"
               />
               <If when={c.workspaceHintText()}>
-                <Text class="text-xs leading-[18px] text-muted-foreground">{c.workspaceHintText()}</Text>
+                <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">{c.workspaceHintText()}</Text>
               </If>
             </View>
             <If when={!c.selectedTopicIsCron()}>
@@ -291,7 +291,7 @@ function WorkspaceTab(props: { c: ChatController }) {
           <If
             when={c.workspaceTreeRows().length > 0}
             else={
-              <Text class="px-4 py-2 text-xs leading-5 text-muted-foreground">
+              <Text class="px-4 py-2 text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
                 {c.workspaceTreeLoading() ? t("chat_workspace_tree_loading") : t("chat_workspace_tree_empty")}
               </Text>
             }
@@ -307,7 +307,7 @@ function WorkspaceTab(props: { c: ChatController }) {
                   style={{ paddingLeft: 8 + row().depth * 14 }}
                 >
                   <Image class="overflow-hidden" src={workspaceTreeIcon(row().entry, row().expanded)} accessibilityElementsHidden style={{ width: 16, height: 16 }} />
-                  <Text class="flex-1 text-sm leading-5 text-foreground line-clamp-1">{row().entry?.name}</Text>
+                  <Text class="flex-1 text-sm text-(--text-sm) leading-(--leading-20) text-foreground line-clamp-1">{row().entry?.name}</Text>
                 </TipButton>
               )}
             </List>
@@ -316,14 +316,14 @@ function WorkspaceTab(props: { c: ChatController }) {
             {(entry) => (
               <View class="border-t border-line-faint px-4 pb-3 pt-2" testID="chat-workspace-selection">
                 <View class="min-h-8 flex-row items-center gap-2">
-                  <Text class="flex-1 text-[15px] font-semibold leading-[22px] text-foreground line-clamp-1">{entry().name}</Text>
+                  <Text class="flex-1 text-(--text-15) font-semibold leading-(--leading-22) text-foreground line-clamp-1">{entry().name}</Text>
                   <Kicker>{entry().is_dir ? t("chat_workspace_kind_dir") : t("chat_workspace_kind_file")}</Kicker>
                 </View>
                 <PropertyRow label={t("audit_size")}>
                   <Figure>{formatBytes(entry().size_bytes)}</Figure>
                 </PropertyRow>
                 <View class="min-h-9 flex-row items-center gap-3">
-                  <Text class="w-[88px] text-xs leading-5 text-muted-foreground">{t("audit_action")}</Text>
+                  <Text class="w-(--col-88) text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">{t("audit_action")}</Text>
                   <View class="-ml-2 flex-row items-center">
                     <If when={!c.selectedTopicIsCron()}>
                       <Button

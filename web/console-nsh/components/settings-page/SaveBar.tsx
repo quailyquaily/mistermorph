@@ -68,16 +68,16 @@ export function SettingsSaveBar(props: {
               when={props.failed}
               else={
                 <>
-                  <Text class="text-sm font-semibold text-subtle" testID="settings-save-bar-count">
+                  <Text class="text-sm text-(--text-sm) font-semibold text-subtle" testID="settings-save-bar-count">
                     {t("settings_save_bar_count", { count: props.items.length })}
                   </Text>
-                  <Text class="min-w-0 shrink font-mono text-xs text-muted-foreground" style={{ numberOfLines: 1 }} testID="settings-save-bar-items">
+                  <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground" style={{ numberOfLines: 1 }} testID="settings-save-bar-items">
                     {props.items.join(" · ")}
                   </Text>
                 </>
               }
             >
-              <Text class="text-sm text-subtle" testID="settings-save-bar-failed">
+              <Text class="text-sm text-(--text-sm) text-subtle" testID="settings-save-bar-failed">
                 {t("settings_save_bar_failed", { items: props.failed })}
               </Text>
             </If>
@@ -122,7 +122,7 @@ export function SettingsRestartBanner(props: {
           <Icon name="PhArrowClockwise" size={18} color="warn" />
         </View>
         <View class="min-w-60 flex-1 gap-0.5">
-          <Text class="text-xs leading-[17.4px] text-foreground">
+          <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-foreground">
             {props.restarting
               ? t("settings_restart_restarting")
               : props.tasksRunning
@@ -130,7 +130,7 @@ export function SettingsRestartBanner(props: {
                 : t("settings_restart_pending")}
           </Text>
           <If when={props.error}>
-            <Text class="text-xs leading-[17.4px] text-danger">{props.error}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-danger">{props.error}</Text>
           </If>
         </View>
         <If when={!props.restarting}>

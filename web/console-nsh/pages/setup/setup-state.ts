@@ -45,14 +45,18 @@ import {
   savePersonaRecord,
 } from "../../lib/core/persona-profile.js";
 import { pickRandomPersonaSeed } from "../../lib/core/persona-seeds.js";
+import { themeOf } from "../../lib/core/themes.js";
+import { FONT_LEVELS } from "../../lib/core/typography.js";
 import { openReentrantDialog } from "../../lib/core/reentrant-dialog.js";
 import { llmSecretConfigPath } from "../../lib/core/secret-storage.js";
 import {
   invalidateConsoleSetupReadiness,
   isSetupReentryRoute,
   isSetupResumeRoute,
+  markSetupAppearanceDone,
   resolveConsoleSetupStage,
   SETUP_RESUME_QUERY,
+  setupEntryStage,
   setupReentryFirstStage,
   setupReentryReturnPath,
   setupResumePath,
@@ -80,22 +84,23 @@ import { modelPickerItemsFromPayload } from "../../lib/core/setup-picker.js";
 import { modelIDsFromPayload } from "../../lib/core/provider-models.js";
 import { createProviderModelFill } from "../../components/settings/providerModelFill";
 import { findSoulPreset, SOUL_PRESETS } from "../../lib/core/soul-presets.js";
-import { endpointState } from "../../lib/stores/index.js";
+import { endpointState, fontSizeState, themeState } from "../../lib/stores/index.js";
 import { openExternal } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { uploadPersonaAvatar } from "./avatar-upload";
 
 export const t = translate as (key: string, vars?: Record<string, unknown>) => string;
 
-export type SetupStage = "user" | "llm" | "persona" | "soul" | "done";
+export type SetupStage = "user" | "appearance" | "llm" | "persona" | "soul" | "done";
 
 /**
  * The steps in order. "user" (how to address the Console's user) is first on a Console whose
- * server keeps that name; a server from before it has the three steps it always had.
+ * server keeps that name; a server from before it starts at the next one. "appearance" (the theme
+ * and the font size, this device's own) comes before the agent's steps, so that they are read in it.
  */
-const AGENT_STEPS: SetupStage[] = ["llm", "persona", "soul"];
+const STEPS: SetupStage[] = ["appearance", "llm", "persona", "soul"];
 export function setupSteps(withUser: boolean): SetupStage[] {
-  return withUser ? ["user", ...AGENT_STEPS] : AGENT_STEPS;
+  return withUser ? ["user", ...STEPS] : STEPS;
 }
 
 export interface StageMeta {
@@ -108,6 +113,12 @@ export interface StageMeta {
 
 export const STAGE_META: Record<SetupStage, StageMeta> = {
   user: { titleKey: "setup_user_title", introKey: "setup_user_intro", submitKey: "setup_action_continue", tone: "user" },
+  appearance: {
+    titleKey: "setup_appearance_title",
+    introKey: "setup_appearance_intro",
+    submitKey: "setup_action_continue",
+    tone: "appearance",
+  },
   llm: { titleKey: "setup_llm_title", introKey: "setup_llm_intro", submitKey: "setup_action_continue", tone: "llm" },
   persona: {
     titleKey: "setup_persona_title",
@@ -209,7 +220,7 @@ function normalizePayload(data: any) {
 }
 
 export function normalizeStage(value: unknown): SetupStage {
-  return value === "user" || value === "persona" || value === "soul" || value === "done" ? value : "llm";
+  return value === "user" || value === "appearance" || value === "persona" || value === "soul" || value === "done" ? value : "llm";
 }
 
 export function resolveDoneGreetingKey(date = new Date()) {
@@ -588,6 +599,13 @@ export function useSetup() {
         ]
       : []),
     {
+      stage: "appearance" as SetupStage,
+      icon: "PhPaintBrush",
+      key: t("setup_appearance_label"),
+      value: `${themeOf(themeState.theme).name} · ${t(FONT_LEVELS[fontSizeState.level - 1].nameKey)}`,
+      action: t("setup_action_edit_appearance"),
+    },
+    {
       stage: "llm" as SetupStage,
       icon: "PhGearSix",
       key: t("settings_agent_provider_label"),
@@ -794,6 +812,14 @@ export function useSetup() {
 
   async function loadStageForm(stage: SetupStage) {
     if (stage === "user") return loadUserForm();
+    // The appearance is this device's and already shown: nothing is read from the server.
+    if (stage === "appearance") {
+      batch(() => {
+        err.set("");
+        loadFailedStage.set("");
+      });
+      return;
+    }
     if (stage === "llm") return loadLLMForm();
     if (stage === "persona") return loadPersonaForm();
     if (stage === "soul") return loadSoulForm();
@@ -837,7 +863,9 @@ export function useSetup() {
         : !isSetupResumeRoute(route) && consoleUserNameSupported()
           ? "user"
           : "done";
-      const target = setupStagePath(setupState.stage === "ready" ? readyStage : setupState.stage, endpointRef);
+      // A flow that only comes back goes on at what is unfinished; a person starts with the appearance.
+      const entry = isSetupResumeRoute(route) ? setupState.stage : setupEntryStage(setupState.stage);
+      const target = setupStagePath(setupState.stage === "ready" ? readyStage : entry, endpointRef);
       await replaceRoute(target, query);
       return;
     }
@@ -851,6 +879,12 @@ export function useSetup() {
     if (options.loadStage !== false) {
       await loadStageForm(untracked(routeStage));
     }
+  }
+
+  /** Goes on from the appearance: each choice was kept as it was made, so there is nothing to save. */
+  async function continueFromAppearance() {
+    markSetupAppearanceDone();
+    await finishStep();
   }
 
   async function finishStep() {
@@ -1570,6 +1604,7 @@ export function useSetup() {
     // derived
     setupEndpointRef,
     routeStage,
+    continueFromAppearance,
     stageMeta,
     stageTitle,
     stageIntro,

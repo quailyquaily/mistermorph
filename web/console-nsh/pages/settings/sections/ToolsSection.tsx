@@ -156,7 +156,7 @@ export function ToolsSection(props: { s: SettingsStore }) {
           <View class="gap-2">
             <View class="gap-0.5">
               <GroupTitle text={t("settings_tool_group_channels")} />
-              <Text class="text-xs leading-[17.4px] text-muted-foreground">{t("settings_tool_group_note_channels")}</Text>
+              <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{t("settings_tool_group_note_channels")}</Text>
             </View>
             <MatrixFrame>
               <View class="overflow-hidden border-t border-line-soft" testID="settings-tool-matrix">
@@ -171,7 +171,7 @@ export function ToolsSection(props: { s: SettingsStore }) {
                     <View class={`flex-row ${index() === 0 ? "" : "border-t border-line-soft"}`}>
                       <View class="w-44 flex-row items-center gap-2 px-1.5 py-2">
                         <Icon name={row().icon} size={14} color="subtle" />
-                        <Text class="font-mono text-xs text-foreground" style={{ numberOfLines: 1 }}>
+                        <Text class="font-mono text-xs text-(--text-xs) text-foreground" style={{ numberOfLines: 1 }}>
                           {row().id}
                         </Text>
                       </View>
@@ -181,7 +181,7 @@ export function ToolsSection(props: { s: SettingsStore }) {
                             <If
                               when={channel().tools.includes(row().id)}
                               else={
-                                <Text class="text-xs text-muted-foreground opacity-50" accessibilityElementsHidden>
+                                <Text class="text-xs text-(--text-xs) text-muted-foreground opacity-50" accessibilityElementsHidden>
                                   ·
                                 </Text>
                               }

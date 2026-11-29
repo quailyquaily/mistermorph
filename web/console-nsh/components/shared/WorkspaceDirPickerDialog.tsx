@@ -439,7 +439,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
       style={{ transitionProperty: "colors", transitionDuration: 180, transitionTimingFunction: "ease" }}
       hoverStyle={{ transitionDelay: 60 }}
     >
-      <Text class="text-sm leading-[18.2px] tracking-[-0.35px] text-foreground" style={{ numberOfLines: 1 }}>
+      <Text class="text-sm text-(--text-sm) leading-(--leading-18-2) tracking-[-0.35px] text-foreground" style={{ numberOfLines: 1 }}>
         {item.title}
       </Text>
     </TipButton>
@@ -447,7 +447,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
 
   /** A small mono caps label (`.ui-kicker`). */
   const Kicker = (kicker: { text: string }) => (
-    <Text class="font-mono text-xs font-medium uppercase tracking-[1.92px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+    <Text class="font-mono text-xs text-(--text-xs) font-medium uppercase tracking-[1.92px] text-muted-foreground" style={{ numberOfLines: 1 }}>
       {kicker.text}
     </Text>
   );
@@ -468,7 +468,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
       <View class="gap-4" style={{ height: pickerHeight() }}>
         <If when={error()}>
           <View class="rounded-(--radius) border-l-2 border-danger bg-paper px-3 py-2" role="alert">
-            <Text class="text-sm text-danger">{error()}</Text>
+            <Text class="text-sm text-(--text-sm) text-danger">{error()}</Text>
           </View>
         </If>
         <View class="flex-1 gap-3.5">
@@ -508,7 +508,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
                   <Kicker text={t("chat_workspace_dialog_create_in")} />
                   <FadeText
                     text={createParent() || t("chat_workspace_dialog_selection_empty")}
-                    class="flex-1 font-mono text-xs leading-[16.8px] text-subtle"
+                    class="flex-1 font-mono text-xs text-(--text-xs) leading-(--leading-16-8) text-subtle"
                     testID="workspace-create-parent"
                   />
                 </View>
@@ -570,7 +570,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
               <View class={`flex-1 overflow-hidden ${CARD_CORNERS} border border-line-soft/85 bg-paper`}>
                 <If
                   when={!(loading() && rows().length === 0)}
-                  else={<Text class="p-3.5 text-sm leading-[20.3px] text-muted-foreground">{t("chat_workspace_dialog_loading")}</Text>}
+                  else={<Text class="p-3.5 text-sm text-(--text-sm) leading-(--leading-20-3) text-muted-foreground">{t("chat_workspace_dialog_loading")}</Text>}
                 >
                   <List
                     each={rows()}
@@ -579,7 +579,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
                     contentClass="gap-0.5 p-1.5"
                     scrollbar={SCROLLBAR}
                     testID="workspace-tree"
-                    empty={<Text class="p-3.5 text-sm leading-[20.3px] text-muted-foreground">{emptyText()}</Text>}
+                    empty={<Text class="p-3.5 text-sm text-(--text-sm) leading-(--leading-20-3) text-muted-foreground">{emptyText()}</Text>}
                   >
                     {(row) => (
                       <View style={{ paddingLeft: row().depth * 14 }}>
@@ -612,15 +612,15 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
                               <FadeText
                                 text={row().entry.name}
                                 noTooltip
-                                class={`flex-1 text-sm leading-[20.3px] ${
+                                class={`flex-1 text-sm text-(--text-sm) leading-(--leading-20-3) ${
                                   selection() === text(row().entry.path) ? "text-foreground" : "text-subtle"
                                 }`}
                               />
                             }
                           >
                             <View class="flex-1 gap-0.5">
-                              <FadeText text={row().entry.name} noTooltip class="text-sm leading-[18.2px] text-foreground" />
-                              <FadeText text={row().entry.path} noTooltip class="text-xs leading-[15.6px] text-muted-foreground" />
+                              <FadeText text={row().entry.name} noTooltip class="text-sm text-(--text-sm) leading-(--leading-18-2) text-foreground" />
+                              <FadeText text={row().entry.path} noTooltip class="text-xs text-(--text-xs) leading-(--leading-15-6) text-muted-foreground" />
                             </View>
                           </If>
                         </TipButton>

@@ -181,12 +181,12 @@ export function PickerList(props: {
         <View class="flex-row items-center gap-2">
           <If when={item().icon}>{item().icon}</If>
           <View class="flex-1">
-            <Text class={`text-sm ${item().disabled ? "text-muted-foreground" : item().danger ? "text-danger" : "text-foreground"}`}>{item().title}</Text>
+            <Text class={`text-sm text-(--text-sm) ${item().disabled ? "text-muted-foreground" : item().danger ? "text-danger" : "text-foreground"}`}>{item().title}</Text>
             <If when={item().note}>
-              <Text class="text-xs text-muted-foreground">{item().note ?? ""}</Text>
+              <Text class="text-xs text-(--text-xs) text-muted-foreground">{item().note ?? ""}</Text>
             </If>
             <If when={item().subtitle}>
-              <Text class="font-mono text-xs text-muted-foreground">{item().subtitle ?? ""}</Text>
+              <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{item().subtitle ?? ""}</Text>
             </If>
           </View>
           <If when={item().trailing}>{item().trailing}</If>
@@ -211,12 +211,12 @@ export function PickerList(props: {
           autoFocus={props.filterAutoFocus !== false}
           testID={props.part("filter")}
           style={{ marginHorizontal: (props.inset ?? 0) + 4 }}
-          class="mb-1 rounded-full border border-input px-3 py-1.5 text-sm text-foreground placeholder:text-placeholder"
+          class="mb-1 rounded-full border border-input px-3 py-1.5 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder"
         />
       </If>
       <If when={props.label}>
         {/* Spaced capitals, upper-cased here: text is measured as written. */}
-        <Text class="px-3 pb-1 pt-1.5 font-mono text-[11px] tracking-[0.16em] text-muted-foreground" style={{ marginHorizontal: props.inset ?? 0 }}>
+        <Text class="px-3 pb-1 pt-1.5 font-mono text-(--text-11) tracking-[0.16em] text-muted-foreground" style={{ marginHorizontal: props.inset ?? 0 }}>
           {String(props.label ?? "").toLocaleUpperCase()}
         </Text>
       </If>
@@ -231,7 +231,7 @@ export function PickerList(props: {
             {(item, index) => row(item, index)}
           </Each>
           <If when={shown().length === 0}>
-            <Text class="px-3 py-2 text-sm text-muted-foreground">{props.emptyText ?? "—"}</Text>
+            <Text class="px-3 py-2 text-sm text-(--text-sm) text-muted-foreground">{props.emptyText ?? "—"}</Text>
           </If>
         </View>
       </Scroll>

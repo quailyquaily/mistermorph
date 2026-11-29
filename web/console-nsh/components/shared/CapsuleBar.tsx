@@ -15,7 +15,8 @@
 // Every control's name is its accessible name and its tooltip; none draws text.
 import type { JSX, token } from "nsh";
 import { computed, effect, Text, untracked, View } from "nsh";
-import { BAR_INSET, GlassCapsule, MOBILE_NAV_EXPANDED_HEIGHT, MOBILE_NAV_HEIGHT, mobileNavSlots, NAV_SLOT_MAX } from "../frame/mobileBar";
+import { textPoints, textScale } from "../../lib/stores/index.js";
+import { BAR_INSET, GlassCapsule, mobileNavExpandedHeight, MOBILE_NAV_HEIGHT, NAV_LABEL_LINE, mobileNavSlots, NAV_SLOT_MAX } from "../frame/mobileBar";
 import { motionMs } from "../motion/tokens";
 import type { IconName } from "../icons";
 import { BusyBeam, busyLook, type ButtonVariant, DISABLED_OPACITY, Icon, Tip, TipButton } from "../ui";
@@ -76,7 +77,6 @@ export interface CapsuleNavExpansion {
 }
 
 /** A caption's line under its icon, and the gap above it. */
-const NAV_LABEL_LINE = 14;
 const NAV_LABEL_GAP = 2;
 
 const between = (from: number, to: number, progress: number) => from + (to - from) * progress;
@@ -123,7 +123,7 @@ export function CapsuleNav(props: {
     return { slot, rowWidth: slot * count, left: (index: number) => slot * index };
   };
   const activeIndex = () => props.slots.findIndex((slot) => slot.id === props.active);
-  const height = () => between(MOBILE_NAV_HEIGHT, MOBILE_NAV_EXPANDED_HEIGHT, openness()) - BAR_INSET * 2;
+  const height = () => between(MOBILE_NAV_HEIGHT, mobileNavExpandedHeight(), openness()) - BAR_INSET * 2;
   // A selected slot's glyph is the primary buttons' colour, the others quiet.
   const tint = (selected: boolean): "primary" | "muted-foreground" => (selected ? "primary" : "muted-foreground");
   const report = (name: string) =>
@@ -152,12 +152,16 @@ export function CapsuleNav(props: {
           accessibilityElementsHidden
           class="self-stretch overflow-hidden"
           // The caption is gone by half-way down, and comes in over the second half up.
-          style={{ height: between(0, NAV_LABEL_GAP + NAV_LABEL_LINE, openness()), opacity: Math.max(0, openness() * 2 - 1) }}
+          style={{ height: between(0, NAV_LABEL_GAP + textPoints(NAV_LABEL_LINE), openness()), opacity: Math.max(0, openness() * 2 - 1) }}
           testID={`${slot.testID}-label.${props.expansion?.expanded ? "shown" : "folded"}`}
         >
           <Text
-            class={`px-1 text-center text-[11px] font-medium leading-[14px] ${selected ? "text-primary" : "text-muted-foreground"}`}
+            class={`${textScale() > 1 ? "px-0.5" : "px-1"} text-center text-(--text-11) font-medium leading-(--leading-14) ${selected ? "text-primary" : "text-muted-foreground"}`}
             style={{ marginTop: NAV_LABEL_GAP, numberOfLines: 1 }}
+            // Enlarged, a label wider than its slot is drawn as large as fits, never smaller than at
+            // the standard size (where a long one is cut).
+            adjustsFontSizeToFit={textScale() > 1}
+            minimumFontScale={1 / Math.max(1, textScale())}
           >
             {slot.caption}
           </Text>

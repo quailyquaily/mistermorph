@@ -34,15 +34,15 @@ export function ChatStatusMark(props: {
       role={props.onPress ? "button" : "text"}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      tooltip={props.duration ? <Text class="text-xs">{props.label}</Text> : undefined}
+      tooltip={props.duration ? <Text class="text-xs text-(--text-xs)">{props.label}</Text> : undefined}
       testID="chat-history-status"
       onLayout={props.onLayout}
-      class={`h-5 flex-row items-center ${PLACEMENT[props.placement]}`}
+      class={`min-h-5 flex-row items-center ${PLACEMENT[props.placement]}`}
     >
       <If when={props.duration}>
         <Icon name="PhChatCircleDots" size={13} color="muted-foreground" class="mr-[3px]" />
       </If>
-      <Text class="font-mono text-[11px] leading-4 tracking-[0.04em] text-muted-foreground">{props.text}</Text>
+      <Text class="font-mono text-(--text-11) leading-(--leading-16) tracking-[0.04em] text-muted-foreground">{props.text}</Text>
     </View>
   );
 }

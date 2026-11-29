@@ -153,11 +153,11 @@ function Column(props: { label: string; value?: string; selected: boolean; focus
       selected={props.selected}
       accessibilityLabel={props.label}
       testID={props.testID}
-      class="h-5 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-hover selected:bg-selection"
+      class="min-h-5 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-hover selected:bg-selection"
     >
-      <Text class="font-mono text-[11px] leading-4 uppercase text-muted-foreground">{props.label}</Text>
+      <Text class="font-mono text-(--text-11) leading-(--leading-16) uppercase text-muted-foreground">{props.label}</Text>
       <If when={props.value}>
-        <Text class="font-mono text-[11px] leading-4 text-foreground">{props.value}</Text>
+        <Text class="font-mono text-(--text-11) leading-(--leading-16) text-foreground">{props.value}</Text>
       </If>
       <Icon name="PhCaretRight" size={11} color={props.selected ? "blue" : "muted-foreground"} />
     </BaseButton>
@@ -182,14 +182,14 @@ export function ChatPlanSteps(props: { itemID: string; plan: any }) {
     <Each of={steps()} key={(_step, index) => `${props.itemID}:plan:${index}`}>
       {(step, index) => (
         <View class="flex-row items-start gap-2">
-          <Text class="font-mono text-[11px] leading-[18px]" style={{ color: NEON.idle }}>
+          <Text class="font-mono text-(--text-11) leading-(--leading-18)" style={{ color: NEON.idle }}>
             {String(index() + 1).padStart(2, "0")}
           </Text>
           <StatusTag status={normalizePlanStatus(step()?.status)} />
           <View selectable class="flex-1">
             <TerminalText
               text={String(step()?.step ?? "")}
-              class={`text-sm leading-[18px] ${normalizePlanStatus(step()?.status) === "completed" ? TERMINAL_MUTED : TERMINAL_FG}`}
+              class={`text-sm text-(--text-sm) leading-(--leading-18) ${normalizePlanStatus(step()?.status) === "completed" ? TERMINAL_MUTED : TERMINAL_FG}`}
             />
           </View>
         </View>
@@ -221,13 +221,13 @@ export function ParamRow(props: { name: string; value: string; class?: string; l
       testID={props.testID ?? "chat-activity-param"}
       {...params.probe(() => `param:${props.name}=${props.value}`)}
     >
-      <Text class="w-[64px] shrink-0 font-mono text-[11px] leading-[18px] line-clamp-1" style={{ color: NEON.key }}>
+      <Text class="w-(--col-64) shrink-0 font-mono text-(--text-11) leading-(--leading-18) line-clamp-1" style={{ color: NEON.key }}>
         {props.name}
       </Text>
       <View class="min-w-0 flex-1 flex-row items-start gap-1">
         <If when={command()}>
           <View class="shrink-0" testID="chat-activity-prompt" {...params.probe(() => `prompt:${props.name}=${props.value}`)}>
-            <Text class="font-mono text-xs leading-[18px]" style={{ color: NEON.ok }}>
+            <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-18)" style={{ color: NEON.ok }}>
               $
             </Text>
           </View>
@@ -236,7 +236,7 @@ export function ParamRow(props: { name: string; value: string; class?: string; l
           <TerminalText
             text={props.value}
             limit={props.limit ?? PARAM_LIMIT}
-            class={`font-mono text-xs leading-[18px] ${command() ? TERMINAL_FG : TERMINAL_VALUE}`}
+            class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${command() ? TERMINAL_FG : TERMINAL_VALUE}`}
             testID="chat-activity-param-value"
           />
         </View>
@@ -260,17 +260,17 @@ export function ChatActivityEntries(props: { itemID: string; activity: any }) {
             </If>
             <OverflowLine testID="chat-activity-title">
               {/* shrink: where lines wrap (OverflowWraps) the name takes the line's width and wraps. */}
-              <Text class={`shrink font-mono text-[13px] font-medium leading-[18px] ${TERMINAL_FG}`}>
+              <Text class={`shrink font-mono text-(--text-13) font-medium leading-(--leading-18) ${TERMINAL_FG}`}>
                 {entryTitle(entry())}
                 {activityWorkerLabel(entry(), localeState.lang) ? ` · ${activityWorkerLabel(entry(), localeState.lang)}` : ""}
               </Text>
             </OverflowLine>
             <If when={childCount(entry()) > 0}>
-              <Text class={`font-mono text-[11px] ${TERMINAL_MUTED}`}>{t("chat_activity_calls", { count: childCount(entry()) })}</Text>
+              <Text class={`font-mono text-(--text-11) ${TERMINAL_MUTED}`}>{t("chat_activity_calls", { count: childCount(entry()) })}</Text>
             </If>
             <View class="flex-1" />
             <If when={entryTime(entry())}>
-              <Text class="font-mono text-[11px]" style={{ color: NEON.idle }}>
+              <Text class="font-mono text-(--text-11)" style={{ color: NEON.idle }}>
                 {entryTime(entry())}
               </Text>
             </If>
@@ -295,7 +295,7 @@ export function ChatActivityEntries(props: { itemID: string; activity: any }) {
               <TerminalText
                 text={entryNote(entry())}
                 copyOnly
-                class={`font-mono leading-[18px] ${terminalNoteClass(Boolean(cleanText(entry()?.error)))}`}
+                class={`font-mono leading-(--leading-18) ${terminalNoteClass(Boolean(cleanText(entry()?.error)))}`}
               />
             </View>
           </If>
@@ -326,7 +326,7 @@ function ShellStream(props: { name: "stderr" | "stdout"; text: string; omitted: 
       <View class="flex-row items-center gap-2">
         <Text class={TERMINAL_LABEL}>{props.name}</Text>
         <If when={!text()}>
-          <Text class={`font-mono text-xs ${TERMINAL_MUTED}`} testID="chat-activity-stream-empty">
+          <Text class={`font-mono text-xs text-(--text-xs) ${TERMINAL_MUTED}`} testID="chat-activity-stream-empty">
             {t("chat_activity_stream_empty")}
           </Text>
         </If>
@@ -338,18 +338,18 @@ function ShellStream(props: { name: "stderr" | "stdout"; text: string; omitted: 
           style={{ borderColor: props.name === "stderr" ? `${NEON.fail}99` : "#ffffff1f" }}
         >
           <If when={props.omitted > 0}>
-            <Text class={`font-mono text-[11px] leading-[18px] ${TERMINAL_MUTED}`} testID="chat-activity-output-omitted">
+            <Text class={`font-mono text-(--text-11) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-activity-output-omitted">
               {`┆ ${t("chat_activity_output_omitted", { count: props.omitted })}`}
             </Text>
           </If>
           <TerminalText
             text={text()}
             copyOnly
-            class={`font-mono leading-[18px] ${terminalNoteClass(false)}`}
+            class={`font-mono leading-(--leading-18) ${terminalNoteClass(false)}`}
             testID={`chat-activity-${props.name}-text`}
           />
           <If when={props.truncated}>
-            <Text class={`font-mono text-[11px] leading-[18px] ${TERMINAL_MUTED}`} testID="chat-activity-output-truncated">
+            <Text class={`font-mono text-(--text-11) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-activity-output-truncated">
               {`┆ ${t("chat_activity_output_truncated")}`}
             </Text>
           </If>
@@ -376,17 +376,17 @@ export function ShellResult(props: { shell: any; command?: string }) {
       </If>
       <View class="flex-row items-center gap-2" testID="chat-activity-exit">
         <Text class={TERMINAL_LABEL}>{t("chat_activity_exit_code")}</Text>
-        <Text class="font-mono text-xs leading-[18px]" style={{ color: shell().exitCode === 0 ? NEON.ok : NEON.fail }} testID="chat-activity-exit-code">
+        <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-18)" style={{ color: shell().exitCode === 0 ? NEON.ok : NEON.fail }} testID="chat-activity-exit-code">
           {String(shell().exitCode)}
         </Text>
       </View>
       <If when={shell().reason}>
-        <TerminalText text={String(shell().reason)} copyOnly class={`font-mono text-xs leading-[18px] ${TERMINAL_ERROR}`} testID="chat-activity-shell-reason" />
+        <TerminalText text={String(shell().reason)} copyOnly class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_ERROR}`} testID="chat-activity-shell-reason" />
       </If>
       <If
         when={!silent()}
         else={
-          <Text class={`font-mono text-xs leading-[18px] ${TERMINAL_MUTED}`} testID="chat-activity-no-output">
+          <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-activity-no-output">
             {t("chat_activity_no_output")}
           </Text>
         }
@@ -413,7 +413,7 @@ export function ActivityCallTree(props: { itemID: string; calls: any[]; omitted?
       <If when={omitted() > 0}>
         <View class="flex-row" {...treePart(() => `row:${props.itemID}:omitted`)}>
           <TreeBranch mid={CALL_MID} last={false} elided id={`${props.itemID}:omitted`} />
-          <Text class={`min-w-0 flex-1 font-mono text-[11px] leading-[18px] ${TERMINAL_MUTED}`} testID="chat-activity-calls-omitted">
+          <Text class={`min-w-0 flex-1 font-mono text-(--text-11) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-activity-calls-omitted">
             {t("chat_activity_calls_omitted", { count: omitted() })}
           </Text>
         </View>
@@ -428,7 +428,7 @@ export function ActivityCallTree(props: { itemID: string; calls: any[]; omitted?
               <View class="min-w-0 flex-1 gap-0.5" style={{ paddingTop: pad() }} {...treePart(() => `content:${id()}`)}>
                 <View class="flex-row items-start gap-1.5">
                   <View class="h-[18px] justify-center" {...treePart(() => `mark:${id()}`)}>
-                    <Text class="font-mono text-xs leading-[18px]" style={{ color: statusTag(normalizeTaskStatus(child()?.status)).color }}>
+                    <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-18)" style={{ color: statusTag(normalizeTaskStatus(child()?.status)).color }}>
                       ●
                     </Text>
                   </View>
@@ -439,7 +439,7 @@ export function ActivityCallTree(props: { itemID: string; calls: any[]; omitted?
                     testID="chat-activity-call"
                     {...params.probe(() => `call:${entryTitle(child())}=${activityParams(child())[0]?.value ?? ""}`)}
                   >
-                    <Text class={`font-mono text-xs leading-[18px] ${TERMINAL_FG}`}>
+                    <Text class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_FG}`}>
                       {entryTitle(child())}
                       {activityWorkerLabel(child(), localeState.lang) ? ` · ${activityWorkerLabel(child(), localeState.lang)}` : ""}
                       <If when={activityParams(child())[0]?.value}>
@@ -462,7 +462,7 @@ export function ActivityCallTree(props: { itemID: string; calls: any[]; omitted?
                 </If>
                 <If when={!child()?.shell && child()?.error}>
                   <View {...treePart(() => `detail:${id()}`)}>
-                    <TerminalText text={String(child()?.error ?? "")} copyOnly class={`font-mono text-xs leading-[18px] ${TERMINAL_ERROR}`} />
+                    <TerminalText text={String(child()?.error ?? "")} copyOnly class={`font-mono text-xs text-(--text-xs) leading-(--leading-18) ${TERMINAL_ERROR}`} />
                   </View>
                 </If>
               </View>

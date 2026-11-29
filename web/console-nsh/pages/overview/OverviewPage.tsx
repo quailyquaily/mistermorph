@@ -43,6 +43,8 @@ import {
 import { endpointDisplayItem, isConsoleLocalEndpoint, visibleEndpoints } from "../../lib/core/endpoints.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { localStore } from "../../lib/platform";
+import { isMobile } from "../../lib/shell";
+import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { locationOf, navigate } from "../../lib/router";
 import telegramLogo from "../../assets/images/channels/telegram.svg";
 import slackLogo from "../../assets/images/channels/slack.svg";
@@ -623,10 +625,10 @@ export function OverviewPage() {
         <Private
           masked={titleMasked()}
           text={props.row.title}
-          class={`text-center text-base font-semibold ${props.row.connected || props.row.pending ? "text-foreground" : "text-subtle"}`}
+          class={`text-center text-base text-(--text-base) font-semibold ${props.row.connected || props.row.pending ? "text-foreground" : "text-subtle"}`}
         />
         <If when={props.row.detail}>
-          <Private masked={detailMasked()} text={props.row.detail} class={`text-center text-xs ${props.row.local ? "text-primary" : "text-subtle"}`} />
+          <Private masked={detailMasked()} text={props.row.detail} class={`text-center text-xs text-(--text-xs) ${props.row.local ? "text-primary" : "text-subtle"}`} />
         </If>
       </View>
     );
@@ -671,10 +673,10 @@ export function OverviewPage() {
           ) : undefined
         }
       >
-        <Text class="pr-1.25 font-mono text-[11px] uppercase leading-[15.4px] tracking-[0.12em] text-muted-foreground">{props.label}</Text>
+        <Text class="pr-1.25 font-mono text-(--text-11) uppercase leading-(--leading-15-4) tracking-[0.12em] text-muted-foreground">{props.label}</Text>
         <View class="mb-1 flex-1 border-b border-dotted border-muted-foreground/55" style={{ minWidth: 8 }} />
         <View class="pl-1.25">
-          <RollingNumber value={props.value} class="font-mono text-[11px] leading-[15.4px] text-foreground" />
+          <RollingNumber value={props.value} class="font-mono text-(--text-11) leading-(--leading-15-4) text-foreground" />
         </View>
       </View>
     );
@@ -702,9 +704,9 @@ export function OverviewPage() {
                 <Tip text={props.readout.model} />
               }
             >
-              <Text class="font-mono text-[11px] leading-[14.3px] text-ink opacity-55">[</Text>
-              <Text class="shrink font-mono text-[11px] leading-[14.3px] text-foreground line-clamp-1">{props.readout.model}</Text>
-              <Text class="font-mono text-[11px] leading-[14.3px] text-ink opacity-55">]</Text>
+              <Text class="font-mono text-(--text-11) leading-(--leading-14-3) text-ink opacity-55">[</Text>
+              <Text class="shrink font-mono text-(--text-11) leading-(--leading-14-3) text-foreground line-clamp-1">{props.readout.model}</Text>
+              <Text class="font-mono text-(--text-11) leading-(--leading-14-3) text-ink opacity-55">]</Text>
             </View>
           </If>
           <View class="ml-auto flex-row gap-1">
@@ -741,13 +743,13 @@ export function OverviewPage() {
               }
               class="flex-row items-center gap-1.5 border-t border-line-soft px-2 pb-2 pt-1.75"
             >
-              <Text class="font-mono text-[11px] uppercase leading-[15.4px] tracking-[0.12em] text-muted-foreground">{t("overview_readout_cache")}</Text>
+              <Text class="font-mono text-(--text-11) uppercase leading-(--leading-15-4) tracking-[0.12em] text-muted-foreground">{t("overview_readout_cache")}</Text>
               <View class="flex-1 flex-row gap-0.5" style={{ height: 7 }} accessibilityElementsHidden>
                 <Each of={Array.from({ length: METER_SEGMENTS }, (_, i) => i + 1)}>
                   {(segment) => <View class={`flex-1 ${segment() <= cache().lit ? "bg-primary" : "bg-line-soft"}`} />}
                 </Each>
               </View>
-              <RollingNumber value={cache().percent} class="font-mono text-[11px] leading-[15.4px] text-foreground" />
+              <RollingNumber value={cache().percent} class="font-mono text-(--text-11) leading-(--leading-15-4) text-foreground" />
             </View>
           )}
         </If>
@@ -823,6 +825,10 @@ export function OverviewPage() {
   const rowGap = () => Math.min(80, Math.max(48, Math.round(windowSize().width * 0.07)));
   // Too narrow for a centred portrait with the card beside it: the two sit side by side as a pair.
   const narrow = () => windowSize().width <= 600;
+  // Enlarged, a readout needs a row of its own on a phone: the nodes and their cards lie one under another.
+  const stacked = () => textEnlarged() && isMobile();
+  /** A node's and a readout's width, with the text in it. */
+  const nodeStyle = () => ({ width: 208 * Math.max(1, textScale()), maxWidth: stacked() ? ("100%" as const) : ("45%" as const) });
 
   /** A node, with its readout below it, or beside it for the console. */
   function Node(props: { row: EndpointRow; index: number }) {
@@ -832,7 +838,7 @@ export function OverviewPage() {
         when={props.row.local}
         else={
           <View
-            style={{ ...entrance(), width: 208, maxWidth: "45%" }}
+            style={{ ...entrance(), ...nodeStyle() }}
             onLayout={queueConnections}
             testID={`overview-item-${props.row.endpoint_ref}`}
           >
@@ -842,22 +848,26 @@ export function OverviewPage() {
         }
       >
         <View
-          class={`w-full flex-row items-end justify-center ${narrow() ? "gap-4" : "gap-6"}`}
+          class={`w-full ${stacked() ? "items-center" : `flex-row items-end justify-center ${narrow() ? "gap-4" : "gap-6"}`}`}
           style={entrance()}
           onLayout={queueConnections}
           testID={`overview-item-${props.row.endpoint_ref}`}
         >
-          <If when={!narrow()}>
+          <If when={!narrow() && !stacked()}>
             <View class="flex-1" />
           </If>
-          <View style={{ maxWidth: 192 }}>
+          <View style={{ maxWidth: stacked() ? "100%" : 192 }}>
             <NodeLink row={props.row} />
           </View>
-          <View class={narrow() ? "shrink items-start" : "flex-1 items-start"} style={narrow() ? { flexBasis: 208 } : undefined}>
+          <View
+            testID={stacked() ? "overview-console-below" : "overview-console-beside"}
+            class={stacked() ? "max-w-full" : narrow() ? "shrink items-start" : "flex-1 items-start"}
+            style={narrow() && !stacked() ? { flexBasis: 208 } : undefined}
+          >
             <If when={readoutFor(props.row)}>
               {(readout) => (
-                <View style={{ width: 208, maxWidth: "100%" }}>
-                  <ReadoutCard readout={readout()} leader="left" short={narrow()} />
+                <View style={{ ...nodeStyle(), maxWidth: "100%" }}>
+                  <ReadoutCard readout={readout()} leader={stacked() ? "top" : "left"} short={narrow()} />
                 </View>
               )}
             </If>
@@ -871,7 +881,7 @@ export function OverviewPage() {
     const entrance = nodeEntrance(untracked(() => props.index));
 
     return (
-      <View style={{ ...entrance(), width: 208, maxWidth: "45%" }} onLayout={queueConnections}>
+      <View style={{ ...entrance(), ...nodeStyle() }} onLayout={queueConnections}>
         <View
           role="link"
           accessibilityLabel={t("overview_add_console")}
@@ -895,10 +905,10 @@ export function OverviewPage() {
             </View>
           </View>
           <View class="w-full items-center gap-1.5">
-            <Text class="text-center text-base font-semibold text-foreground group-hover:text-primary">
+            <Text class="text-center text-base text-(--text-base) font-semibold text-foreground group-hover:text-primary">
               {t("overview_add_console")}
             </Text>
-            <Text class="text-center text-xs text-subtle">{t("overview_add_console_hint")}</Text>
+            <Text class="text-center text-xs text-(--text-xs) text-subtle">{t("overview_add_console_hint")}</Text>
           </View>
         </View>
       </View>
@@ -918,7 +928,7 @@ export function OverviewPage() {
           when={endpointRows().length > 0}
           else={
             <If when={!loading() && !err()}>
-              <Text class="text-center text-base text-subtle" testID="overview-empty">
+              <Text class="text-center text-base text-(--text-base) text-subtle" testID="overview-empty">
                 {t("no_endpoints")}
               </Text>
             </If>

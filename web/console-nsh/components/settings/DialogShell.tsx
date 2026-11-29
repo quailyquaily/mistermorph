@@ -74,7 +74,7 @@ export function InlineNotice(props: { type?: "error" | "warning" | "info" | "suc
       class={`${CARD_CORNERS} border bg-card px-3 py-2 ${box()}`}
     >
       <View selectable>
-        <Text class={`text-sm ${text()}`}>{props.text}</Text>
+        <Text class={`text-sm text-(--text-sm) ${text()}`}>{props.text}</Text>
       </View>
     </View>
   );
