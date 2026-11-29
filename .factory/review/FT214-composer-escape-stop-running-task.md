@@ -1,3 +1,7 @@
+---
+branch: factory/FT214-composer-escape-stop-running-task
+round: 1
+---
 # Escape in the focused composer stops its current running task
 
 ## factory · 2026-11-30 00:42
@@ -27,3 +31,28 @@ Inspected origin/master `66a976db`, repository AGENTS.md, `web/console-nsh/compo
 5. Hold Escape/repeat keydown and overlap another stop action while a request is unresolved: at most one request per target. Cover stop success/failure/retry, task finishing just before dispatch, navigation during request, and successor task arrival without stopping the successor.
 6. Confirm unchanged draft/attachments/selection/voice behavior and normal Enter/Shift+Enter behavior. Cover desktop web, narrow desktop native, ineligible mobile web, native mobile external keyboard connected/disconnected/unknown and live policy changes using established fixtures; report any untested hardware interactions.
 7. Tests cover default/help/customization persistence, rebind/clear/reset and conflicts without breaking existing shortcut overrides or dismissal Escape. Add focused composer/controller/action integration regressions; run repository-required Console checks/tests when implemented. Do not claim real-host keyboard verification from headless tests alone.
+
+## factory · plan · 2026-11-30 02:27
+### Behaviour
+The visible active conversation main composer may stop its one safely identifiable authorized running execution using the effective stop shortcut (default Escape). Missing, ambiguous, unavailable, idle, terminal or stopping targets are inert. Dialogs, menus, suggestions, editing cancellation, detail dismissal, composition and consumed events retain priority; dismissal cannot cascade into a stop. Capture endpoint/execution for each request, deduplicate overlapping controls, preserve draft, attachments, selection, voice and Send/steering.
+
+### Scope
+Console shortcut registration/customization/help, composer eligibility, controller task-stop transport, shared TODO stop deduplication and focused regression tests. No backend protocol changes, Stop button restoration, process/team cancellation or unrelated factory work.
+
+### Decisions
+Reuse shared live platform eligibility and effective bindings; reserve Escape generally except this scoped action. No independent window Escape action. Conservatively no-op without one safe current target. Existing authenticated task stop transport is used. Historical intake-only wording describes the intake task; this scheduled run explicitly requests implementation.
+
+### Checking
+Cover scope and target isolation, inert states, dismissal/event priority, IME/modifiers/repeat, failure/retry, pending/navigation/successor races, unchanged editing/send/voice, live platform policy and shortcut persistence/conflicts. Run nsh check, required parallel Console test script and repository Go checks; distinguish headless verification from hardware verification.
+
+## factory · 2026-11-30 02:27
+Built and pushed commit `217d387b` on `factory/FT214-composer-escape-stop-running-task`.
+
+- Added chat.stopTask (Escape default), localized Settings/help and scoped composer dispatch; introduced dismissal holds/settling and browser consumed-event/IME guards.
+- Controller resolves one connected conversation task, including Solo, and uses POST /tasks/{id}/stop. Shared endpoint/execution claims cover existing TODO Stop controls. TODO topics have no main composer, so the shortcut does not target TODO runs.
+- Conservative exclusions include queued/approval tasks, steering replies, Awareness and runtimes without topics. Accepted stops remain stopping until completion; failed/not-found requests can be retried. Rebound non-Escape keys may work while an edit/detail panel is open, without changing Escape dismissal.
+- Tests: coder reports nsh check passed; required Console script: 198 files, 0 failed, chat-attachments passed the script's isolated retry; focused tests rerun after comment-only changes: 52 chat-escape-stop and 8 shortcut-model passed; built Console Chrome checks 25/25. Manager independently reran required gofmt + go vet ./... + go test ./... successfully.
+- A lib/core node thread-record test outside the required Console script also fails on base, according to coder; not repaired here.
+- Installs: none; no dependency manifest/config changes.
+- Not verified: real device/OS keyboards, Safari and actual IMEs. On X11, a held dismissal Escape may appear as a new press when repeat metadata is absent; documented limitation. Headless Chrome is not real-host keyboard verification.
+- Process exceptions: coder reports writing project auto-memory outside the worktree and early checks/build/Chrome with real HOME, possibly updating caches; two early checks preceded TMPDIR setup. These are not approved factory storage locations for task notes. Harness /tmp/claude-995 and concurrently observed /tmp/unused-reviews-test were recorded in the run's outside inventory; attribution of concurrent paths is not established. No /tmp paths were deleted.
