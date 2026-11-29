@@ -12,7 +12,7 @@ import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { ChatHistoryList, chatGutter } from "../../components/chat/ChatHistoryList";
 import { COMPOSER_RADIUS } from "../../components/chat/composerField";
 import { barRoom, underBar } from "../../components/frame/glassBar";
-import { MobileBarSpacer, mobileBarRoom, mobileBarShift } from "../../components/frame/mobileBar";
+import { MobileBarSpacer, mobileFootRoom } from "../../components/frame/mobileBar";
 import { glassEnabled } from "../../lib/glass";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { TodoJobBar } from "../../components/chat/TodoJobBar";
@@ -37,6 +37,12 @@ import { WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
 import { useWorkbench } from "../../components/frame/Workbench";
 import { CARD_CORNERS } from "../../components/corners";
 
+/** `read` while the page is the one shown; on its way out, what it was then. */
+function heldOnWayOut<T>(read: () => T): () => T {
+  const shown = SystemBackScope();
+  return computed<T>((before) => (shown && !shown() && before !== undefined ? before : read()));
+}
+
 /**
  * A conversation's place in the page (ChatPage's panes 1 and 2) as its parts read it: the
  * controller while the conversation shown is here; once the other place has it, what it was then
@@ -53,7 +59,7 @@ interface Conversation {
 function Composer(props: { conversation: Conversation; landing?: boolean; onFootRoom?: (height: number) => void }) {
   const c = props.conversation.c;
   // Of this conversation, not of the address a history step is on its way to (lib/shell.ts).
-  const peek = props.conversation.held(() => c.isSoloTopicID(c.selectedTopicID()) && mobileNavPeek());
+  const peek = heldOnWayOut(props.conversation.held(() => c.isSoloTopicID(c.selectedTopicID()) && mobileNavPeek()));
   return (
     <ChatComposer
       testID="chat-composer"
@@ -98,7 +104,7 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       llmProfileValue={c.composerLLMProfile()}
       llmProfileLabel={t("chat_llm_profile_label")}
       onLLMProfileChange={(value) => c.setLLMProfile(value)}
-      // The sunk navigation's strip carries the note under Solo's composer on a phone.
+      // The sunk navigation's panel carries the note under Solo's composer on a phone.
       footerText={props.landing || peek() ? "" : c.chatDisclaimer()}
       editQuote={c.messageEdit()?.text}
       editLabels={{
@@ -310,9 +316,11 @@ function TodoJobToolbar(props: { c: ChatController }) {
 
 function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
   const c = props.conversation.c;
-  // None under an open topic, whose bar's back arrow has the navigation step aside; Solo's is the sunk one's.
-  const room = props.conversation.held(() =>
-    c.mobileShowBack() && c.selectedTopicID() && !c.isSoloTopicID(c.selectedTopicID()) ? 0 : mobileBarRoom(),
+  // None under an open topic, whose bar's back arrow has the navigation step aside; Solo's is the
+  // sunk one's. The page's foot goes with the phone's navigation as it sinks under Solo or comes
+  // back (mobileFootRoom); on its way out the page, like a pane, keeps the room it had.
+  const room = heldOnWayOut(
+    props.conversation.held(() => (c.mobileShowBack() && c.selectedTopicID() && !c.isSoloTopicID(c.selectedTopicID()) ? 0 : mobileFootRoom())),
   );
   // Not a failed load's panel, which is centred in the room under the bar.
   const underGlassBar = () => Boolean(props.underBar) && !c.chatLoadErrorFull();
@@ -352,12 +360,7 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
                 line stays readable); presses on the fade reach the history. */}
             <View
               class={`absolute bottom-0 left-0 right-0 pt-6 ${glassFloat() || glassJobBar() ? "" : "bg-linear-to-b from-transparent to-paper"}`}
-              // The composer travels with the phone's navigation as it sinks or comes back (mobileBarShift).
-              style={{
-                pointerEvents: "box-none",
-                ...(glassFloat() ? { backgroundImage: floatFade() } : {}),
-                transform: [{ translateY: mobileBarShift }],
-              }}
+              style={{ pointerEvents: "box-none", ...(glassFloat() ? { backgroundImage: floatFade() } : {}) }}
               onLayout={({ bounds }) => composerRoom.set(bounds.size.height)}
               testID={glassFloat() || glassJobBar() ? "chat-composer-float.glass" : "chat-composer-float"}
             >
@@ -468,11 +471,13 @@ export function ChatPage() {
   // the bottom navigation steps aside. Without topics the conversation is the page itself.
   markMobileDetail(() => c.mobileShowBack());
   // Solo's conversation is a place to stay in: the navigation does not leave it but sinks under
-  // it, its top edge left as a strip with this page's note (components/frame/MobileBottomNav.tsx).
+  // it, its panel's top left at the foot with this page's note (components/frame/MobileBottomNav.tsx).
   markMobileNavPeek(
     // An open conversation in Topics mode; the page itself in Solo mode.
     () => c.mobileTopicSplitEnabled() && (c.mobileShowBack() || c.soloMode()) && c.isSoloTopicID(c.selectedTopicID()) && !c.creatingTopic(),
     () => c.chatDisclaimer(),
+    // Over the topic list it slides in first (an address opens it a moment before the list moves).
+    () => panes.still() && (!c.mobileTopicSplitEnabled() || c.showChatPane()),
   );
   // Android's Back from an open topic goes where the bar's back arrow does: to the topic list, or
   // to Solo from a topic opened there (FT188).

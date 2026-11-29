@@ -69,7 +69,12 @@ nothing at all. Swipe gestures are not part of this.
 - A browser puts the scrollers of a restacked view back at their top. Chat's panes are mounted in
   the order of their levels (`inOrder`), so a pane going out keeps its place, and its scroll.
 
-Only `translateX` moves, natively; slides take 280 ms on the Console's easing curve.
+Only `translateX` moves, natively; slides take 280 ms on the Console's easing curve. A page layer
+keeps the place in the order it was mounted at: nsh orders siblings by moving their native views, and a
+browser puts the scrollers of a moved view back at their top (a conversation went blank as its
+slide ended). The page host says which page is in place (`onPresented`, `lib/pagePresented.ts`: null
+from a slide's start to its end), and a pane stack whether nothing of it slides (`still`); the phone's
+navigation waits for both before it sinks under Solo ([mobile-bottom-nav.md](mobile-bottom-nav.md)).
 
 ## The page going out
 

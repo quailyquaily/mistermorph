@@ -7,7 +7,8 @@ import { isSoloTopicID } from "./core/solo.js";
 import { endpointDisplayItem, visibleEndpoints } from "./core/endpoints.js";
 import { endpointPagePath, endpointRefFromRouteParam, endpointRoutePath, endpointSwitchPath } from "./core/endpoint-routes.js";
 import { authValid, endpointState, ensureEndpointsLoaded, runtimeEndpointByRef, translate } from "./core/context.js";
-import { NAV_ITEMS_META, navigate, route, currentPath, type Route } from "./router";
+import { NAV_ITEMS_META, navigate, pageInstanceKey, route, currentPath, type Route } from "./router";
+import { presentedPage } from "./pagePresented";
 import { NAV_TAB_PATHS } from "./navOrder";
 import { chatModeState } from "./stores/chatModeStore.js";
 import { useContactsStore } from "./stores/contactsStore.js";
@@ -134,30 +135,37 @@ export function markMobileDetail(when: () => boolean) {
 /** Whether a page shown now has one of its items open in place of its list (`markMobileDetail`). */
 export const mobileDetailOpen = computed(() => mobileDetails().some((when) => when()));
 
-// A detail the bottom navigation does not leave but sinks under: the navigation slides down out
-// of the window and its top edge stays at the foot of the page as a strip (MobileNavPeek) that
-// carries the page's note; a press on the strip brings the navigation back, and its handle sends
-// it down again. Solo's conversation is one (pages/chat/ChatPage.tsx): a place to stay in, whose
-// composer should have the room, with the other pages still a press away.
-const mobileNavPeeks = signal<{ when: () => boolean; note: () => string }[]>([]);
+// A detail the bottom navigation does not leave but sinks under: the navigation's own panel goes
+// down until its slots are out of the window, and grows a top that stays at the foot of the page
+// (components/frame/MobileBottomNav.tsx) with a handle and the page's note; a press on it brings the
+// navigation back, and the handle over the navigation sends it down again. Solo's conversation is
+// one (pages/chat/ChatPage.tsx): a place to stay in, whose composer should have the room, with the
+// other pages still a press away.
+const mobileNavPeeks = signal<{ when: () => boolean; note: () => string; still: () => boolean }[]>([]);
 /**
  * While the calling component lives, `when` says its open detail keeps the bottom navigation,
- * sunk; `note` is the line the strip shows (the page's own footer line, which it then leaves out).
+ * sunk; `note` is the line the sunk panel shows (the page's own footer line, which it then leaves
+ * out); `still`, whether the page shows it in place (not its list, nor sliding in over that).
  */
-export function markMobileNavPeek(when: () => boolean, note: () => string) {
+export function markMobileNavPeek(when: () => boolean, note: () => string, still: () => boolean = () => true) {
   const shown = SystemBackScope();
-  const entry = { when: shown ? () => shown() && when() : when, note };
+  const entry = { when: shown ? () => shown() && when() : when, note, still: shown ? () => !shown() || still() : still };
   mobileNavPeeks.update((list) => [...list, entry]);
   cleanup(() => mobileNavPeeks.update((list) => list.filter((item) => item !== entry)));
 }
 const mobileNavPeekEntry = computed(() => mobileNavPeeks().find((entry) => entry.when()) ?? null);
 // Solo's conversation is known by its address, so the navigation knows in the same tick as the
 // page changes that it sinks and does not leave: were it told a moment later by the page, it would
-// be taken away and put back, and its way down would never show.
+// be taken away and put back, and its way down would never show. Only of a chat page that is open:
+// an address asked for from another page is not where the app is until its guard lets it through.
+const chatPage = (path: string) => /^\/chat(\/|$)/.test(endpointPagePath(path) || path);
 const soloAddress = computed(() => {
-  // `currentPath` is the address being opened while its guard still runs, which is when the page
-  // already shows the conversation.
-  const parts = String(currentPath() || "").split("/").filter(Boolean);
+  // Within the chat page `currentPath` (the address being opened while its guard still runs) is
+  // what the page already shows; on the way to another page Solo stays until that page has come.
+  const committed = route()?.path || "";
+  if (committed && !chatPage(committed)) return false;
+  const path = committed && !chatPage(currentPath()) ? committed : currentPath();
+  const parts = String(path || "").split("/").filter(Boolean);
   const at = parts.lastIndexOf("chat");
   return at >= 0 && at === parts.length - 2 && isSoloTopicID(decodeURIComponent(parts[at + 1]));
 });
@@ -165,19 +173,29 @@ const soloAddress = computed(() => {
 export const mobileNavPeek = computed(
   () => isMobile() && !inStandalone() && !inShellless() && (soloAddress() || mobileNavPeekEntry() !== null),
 );
-/** The line the sunk navigation's strip shows. */
+/** The line the sunk navigation's panel shows. */
 export const mobileNavPeekNote = () => mobileNavPeekEntry()?.note() ?? "";
 // Whether the reader brought the sunk navigation back up. It goes down again by its handle, when
 // the keyboard comes (typing is when the room matters), and each time the page sinks it anew.
 const mobileNavRaised = signal(false);
-/** Whether the bottom navigation is sunk now: only its strip shows. */
-export const mobileNavSunk = computed(() => mobileNavPeek() && !mobileNavRaised());
 /** Brings the sunk navigation up (`true`) or sends it back down. */
 export function raiseMobileNav(up: boolean) {
   mobileNavRaised.set(up);
 }
 effect(() => {
   if (!mobileNavPeek() || keyboardFrame().height > 0) untracked(() => mobileNavRaised.set(false));
+});
+
+/**
+ * Whether the page the route names is in place: the page host has ended its slide (and a conversation
+ * over the topic list its own). Visual completion only: the page may still be loading its data. False
+ * in the very change of the route that starts a switch (lib/pagePresented.ts).
+ */
+const presentationStill = computed(() => {
+  const now = route();
+  const key = presentedPage();
+  if (key !== undefined && now && key !== pageInstanceKey(now)) return false;
+  return mobileNavPeeks().every((entry) => entry.still());
 });
 
 /**
@@ -191,6 +209,30 @@ export const mobileBottomNavVisible = computed(
   // the navigation under it says so itself.
   () => isMobile() && !inStandalone() && !inShellless() && ((isMobileNavRoot(route()) && !mobileDetailOpen()) || mobileNavPeek()),
 );
+
+/**
+ * Where the bottom navigation stands:
+ * - `none`: it does not show;
+ * - `up`: over a page of its own;
+ * - `entering`: Solo's conversation is the page now, reached with the navigation up, and still
+ *   on its way in: the navigation stays as it was until it has come;
+ * - `sunk`: under Solo's conversation, only its panel's top shows (also at once where the
+ *   navigation did not show before: a page opened there has no switch to wait for);
+ * - `raised`: brought back up by the reader over the same conversation.
+ * Derived, so a page switch that is cancelled or replaced leaves nothing behind to sink it later.
+ */
+export type MobileNavState = "none" | "up" | "entering" | "sunk" | "raised";
+export const mobileNavState = computed<MobileNavState>((before) => {
+  if (!mobileBottomNavVisible()) return "none";
+  if (!mobileNavPeek()) return "up";
+  if (mobileNavRaised()) return "raised";
+  return (before === "up" || before === "entering") && !presentationStill() ? "entering" : "sunk";
+});
+/** Whether the bottom navigation is sunk: only its panel's top shows. */
+export const mobileNavSunk = computed(() => mobileNavState() === "sunk");
+
+// Followed always: where it stood before is part of where it stands.
+effect(() => void mobileNavState());
 
 // Back's last resort in the phone apps (lib/systemBack.ts, FT204): from a navigation page's own
 // list that is not the chat page's (Contacts, TODO, Memories, Skills, Stats, Audit, Settings'

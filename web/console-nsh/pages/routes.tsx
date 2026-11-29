@@ -4,6 +4,7 @@ import type { JSX } from "nsh";
 import { Text, View } from "nsh";
 import type { PageKey } from "../lib/router";
 import { currentRoute, pageInstanceKey } from "../lib/router";
+import { notePresentedPage } from "../lib/pagePresented";
 import { isMobile } from "../lib/shell";
 import { PageStack } from "../components/frame/PageStack";
 import { AuditPage } from "./audit/AuditPage";
@@ -61,7 +62,7 @@ const PAGES: Record<PageKey, () => JSX.Element> = {
  * the next in as navigation goes (components/frame/PageStack.tsx).
  */
 export function PageView() {
-  return <PageStack keyOf={pageInstanceKey} render={(route) => PAGES[route.page]()} stacked={() => isMobile()} />;
+  return <PageStack keyOf={pageInstanceKey} render={(route) => PAGES[route.page]()} stacked={() => isMobile()} onPresented={notePresentedPage} />;
 }
 
 export { pageInstanceKey };

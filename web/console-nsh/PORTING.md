@@ -24,7 +24,8 @@ stays the reference for behaviour, states and copy until the cutover.
 | `lib/navMotion.ts` | Which way a navigation moves (further in, back, the navigation's order); `lib/navOrder.ts` is that order |
 | `lib/core/resource-cache.js`, `lib/cache.ts`, `lib/cacheFiles.ts` | The pages' last answers, shown while a page asks again: in memory everywhere, on disk in the phone apps. Pages use `peekResource` / `readResource` / `writeResource` from `lib/core/resources.js` (docs/feat/feat_20261120_console_local_cache.md) |
 | `lib/scrollMemory.ts` | Where a page's columns were scrolled, in memory only: `useScrollMemory({ column, area, selection, ready })` on a page's `Scroll` or `List` (docs/console/scroll-memory.md) |
-| `lib/shell.ts` | The frame's state: endpoints, nav items, mobile breakpoint |
+| `lib/shell.ts` | The frame's state: endpoints, nav items, mobile breakpoint, where the phone's navigation stands (`mobileNavState`) |
+| `lib/pagePresented.ts` | Which page the page host has in place: the visual end of a page switch |
 | `lib/systemBack.ts` | Android's Back (button and edge swipe): `onSystemBack` for a screen's own back; a screen without one takes none |
 | `lib/softKeyboard.ts` | Whether the software keyboard is up; a phone back arrow lowers it before it leaves |
 | `lib/systemInsets.ts` | The room Android's status and navigation bars take: the frame's, the bottom nav's, the dialogs' |

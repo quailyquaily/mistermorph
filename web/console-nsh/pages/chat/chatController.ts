@@ -856,9 +856,12 @@ export function createChatController() {
   };
   // In Solo mode a phone shows a conversation always: Solo's, which is the page itself (no way
   // back from it), or one of its threads over it; the threads are listed in a sheet, not a view.
+  // With nothing chosen yet (the page has just come, or its topics have) it is Solo's, opened in
+  // the same turn: no topic is over it, so the bottom navigation never steps aside in between.
+  const soloComing = () => !creatingTopic() && !normalizeTopicID(selectedTopicID()) && !routeTopicID();
   const mobileShowBack = () =>
     soloMode()
-      ? mobileTopicSplitEnabled() && !soloConversationShown()
+      ? mobileTopicSplitEnabled() && !soloConversationShown() && !soloComing()
       : mobileTopicSplitEnabled() && hasSidebarTopics() && mobileTopicView() === "chat";
   const showTopicSidebar = () => {
     if (!consoleTopicsEnabled()) return false;
