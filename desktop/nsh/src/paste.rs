@@ -300,8 +300,14 @@ pub fn answer(pasted: Option<Vec<Pasted>>, mut register: impl FnMut(Picked) -> S
     json!({ "ok": true, "files": files })
 }
 
+/// What a file manager's copy is told to the Console as.
+#[cfg(test)]
+#[path = "../vendor/nsh-platform-gpui/src/paste_paths.rs"]
+mod paste_paths;
+
 #[cfg(test)]
 mod tests {
+    use super::paste_paths::{NO_FILE, pasted_url};
     use super::*;
 
     fn dir(name: &str) -> tempfile::TempDir {
@@ -401,6 +407,57 @@ mod tests {
         // The same paste again is its own.
         assert_eq!(names(&[url.clone()]).unwrap().len(), 1);
         assert_eq!(names(&[url]).unwrap().len(), 1);
+    }
+
+    /// A copied file's URL names that file, whatever other file its name could be read as.
+    #[test]
+    fn the_url_of_a_copied_file_is_that_file() {
+        let root = dir("morph-paste-copied-");
+        let names: &[&str] = if cfg!(windows) { &["a b.txt", "100%.txt", "a%5Cb.txt", "a%2Fb.txt", "文 📁.txt", "x#y.txt"] } else { &["a b.txt", "100%.txt", "a%5Cb.txt", "a%2Fb.txt", "文 📁.txt", "x#y?.txt", "a\\b.txt", "\\\\server\\share", "C:\\a.txt"] };
+        // What a `\` made a `/`, or an escape decoded twice, would name instead.
+        for decoy in ["a", "server", "C:"] {
+            if !(cfg!(windows) && decoy.contains(':')) {
+                std::fs::create_dir(root.path().join(decoy)).unwrap();
+            }
+        }
+        for decoy in ["a/b.txt", "server/share", "C:/a.txt"] {
+            if !(cfg!(windows) && decoy.contains(':')) {
+                std::fs::write(root.path().join(decoy), b"another file").unwrap();
+            }
+        }
+        for name in names {
+            std::fs::write(root.path().join(name), name.as_bytes()).unwrap();
+        }
+        for name in names {
+            let path = root.path().join(name);
+            let found = resolve(&[pasted_url(&path)]).unwrap_or_else(|| panic!("{name} was not found"));
+            assert_eq!((found[0].file.path.as_path(), found[0].file.name.as_str(), found[0].head.as_slice()), (path.as_path(), *name, name.as_bytes()));
+        }
+        // Gone, its URL names nothing: never the file it could be read as.
+        for name in ["a b.txt", "a%5Cb.txt", "a\\b.txt", "\\\\server\\share", "C:\\a.txt"] {
+            if names.contains(&name) {
+                std::fs::remove_file(root.path().join(name)).unwrap();
+                assert!(resolve(&[pasted_url(&root.path().join(name))]).is_none(), "{name}");
+            }
+        }
+        // A path without a URL refuses the files copied with it.
+        let good = pasted_url(&root.path().join("100%.txt"));
+        assert!(resolve(&[good.clone()]).is_some());
+        for path in ["relative.txt", "//server/share/a.txt", "\\\\server\\share\\a.txt"] {
+            assert_eq!(pasted_url(Path::new(path)), NO_FILE, "{path}");
+            assert!(resolve(&[good.clone(), pasted_url(Path::new(path))]).is_none(), "{path}");
+        }
+        // The plain path of such a name is taken as it was.
+        #[cfg(unix)]
+        {
+            std::fs::write(root.path().join("a\\b.txt"), b"it").unwrap();
+            assert_eq!(resolve(&[words(&root.path().join("a\\b.txt"))]).unwrap()[0].head, b"it");
+        }
+        #[cfg(unix)]
+        if std::fs::write(root.path().join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"n\xff")), b"raw").is_ok() {
+            let raw = root.path().join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"n\xff"));
+            assert_eq!(resolve(&[pasted_url(&raw)]).unwrap()[0].head, b"raw");
+        }
     }
 
     #[test]

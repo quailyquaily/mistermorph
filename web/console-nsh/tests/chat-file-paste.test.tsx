@@ -57,6 +57,11 @@ test("only text that is nothing but absolute local paths or local file URLs name
   // A file manager's URLs name the files; the text beside them (the names, the paths) is text.
   expect(pastedPathEntries({ uris: ["file:///tmp/b", "file:///tmp/a"], text: "/tmp/c" }, false)).toEqual(["file:///tmp/b", "file:///tmp/a"]);
   expect(pastedPathEntries({ uris: ["file:///tmp/b", "file://server/a"], text: "/tmp/c" }, false)).toEqual([]);
+  // A name's own backslash and percent signs reach the host as the copy wrote them.
+  expect(pastedPathEntries({ uris: ["file:///tmp/a%5Cb.txt", "file:///tmp/100%25%2541"], text: "" }, false)).toEqual(["file:///tmp/a%5Cb.txt", "file:///tmp/100%25%2541"]);
+  // A copied path without a URL (the desktop app says `file:`) is not left out of the copy, nor is its text looked at instead.
+  expect(pastedPathEntries({ uris: ["file:///tmp/b", "file:"], text: "/tmp/c" }, false)).toEqual([]);
+  expect(pastedPathEntries({ uris: ["file:"], text: "/tmp/c" }, false)).toEqual([]);
   // As many as the host takes, no more.
   const many = (count: number) => Array.from({ length: count }, (_, n) => `/tmp/${n}`).join("\n");
   expect(unix(many(PASTE_MAX_ENTRIES)).length).toBe(PASTE_MAX_ENTRIES);
@@ -502,6 +507,20 @@ test("in the desktop app a file manager's copy attaches through its URLs, to a r
   expect(JSON.stringify(hostUploads)).not.toContain("/home/me");
   expect(app.value("id:chat-composer-input")).toBe("a b.pdf");
   await app.waitFor("a b.pdf");
+});
+
+test("in the desktop app a copied file whose name holds a backslash is asked for by that name, and no other file", async () => {
+  const { app, asked, hostUploads } = await openChat({ ...DESKTOP, disk: { "file:///home/me/a%5Cb.txt": { name: "a\\b.txt" }, "file:///home/me/a/b.txt": { name: "b.txt" }, "/home/me/a/b.txt": { name: "b.txt" } } });
+  await app.paste("id:chat-composer-input", { text: "a\\b.txt", uris: ["file:///home/me/a%5Cb.txt"] });
+  await app.waitUntil(() => hostUploads.length === 1);
+  expect(asked).toEqual([["file:///home/me/a%5Cb.txt"]]);
+  await app.waitFor("a\\b.txt");
+  // Beside a path the copy has no URL for, nothing is asked: not the rest, not the text.
+  await app.paste("id:chat-composer-input", { text: "/home/me/a/b.txt", uris: ["file:///home/me/a/b.txt", "file:"] });
+  await sleep(150);
+  expect(asked.length).toBe(1);
+  expect(hostUploads.length).toBe(1);
+  quiet(app);
 });
 
 test("in the desktop app everything else stays an ordinary paste: nothing is asked, uploaded, chosen or said", async () => {

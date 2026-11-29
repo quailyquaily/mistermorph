@@ -192,6 +192,7 @@ fn windows(cx: &mut TestAppContext) {
     menu_shortcuts_leave_a_focused_field_the_keys_it_uses(cx);
     presses_carry_where_the_pointer_was(cx);
     files_dropped_from_outside_reach_the_view_under_them(cx);
+    copied_files_are_pasted_as_the_urls_of_those_files(cx);
     presses_carry_the_modifier_keys_and_click_count(cx);
     mouse_events_carry_the_position_button_and_modifiers(cx);
     a_view_removed_under_the_mouse_hears_no_leave(cx);
@@ -1190,6 +1191,45 @@ mount(() => <View style={{ flex: 1 }}>
             "enter inner {dropped}, leave inner, enter outer {dropped}, drop outer {dropped}, leave outer, \
              enter inner {second}, leave inner, enter inner {final_file}, leave inner"
         ),
+    );
+}
+
+/// GPUI's clipboard (not the system's) holding copied files: `onPaste` says
+/// each one's URL, whose name keeps its `\`, and a path without a URL is said
+/// too, as one that names nothing.
+fn copied_files_are_pasted_as_the_urls_of_those_files(cx: &mut TestAppContext) {
+    let source = r#"
+import { mount, signal, View } from "nsh";
+import { Input } from "nsh/base";
+const pasted = signal("none");
+mount(() => <View style={{ flex: 1 }}>
+  <Input autoFocus value={pasted()} pasteBehavior="report" onPaste={(e) => pasted.set(e.uris.join(" "))} style={{ height: 30 }} />
+</View>);
+"#;
+    let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
+    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    wait_for(&view, cx, "none");
+    let paths = [
+        crate::file_drop::test_path("a b%5C文.txt"),
+        crate::file_drop::test_path(r"dir\name.txt"),
+        "relative.txt".into(),
+        r"\\server\share\a.txt".into(),
+    ];
+    let paths = gpui::ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect());
+    cx.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem {
+            entries: vec![gpui::ClipboardEntry::ExternalPaths(paths)],
+        });
+    });
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" });
+    let name = crate::file_drop::test_url(if cfg!(windows) { "dir/name.txt" } else { "dir%5Cname.txt" });
+    wait_for(
+        &view,
+        cx,
+        &format!("{} {name} file: file:", crate::file_drop::test_url("a%20b%255C%E6%96%87.txt")),
     );
 }
 

@@ -2405,7 +2405,8 @@ fn paste(surface: &Surface, view: &NshView) {
 
 /// What clipboard `item` holds, for `onPaste`: `text`, its images and its
 /// local files' `file:` URLs. An image is typed after the format GPUI read
-/// it as, and a BMP or TIFF is made a PNG first (`crate::paste_image`).
+/// it as, and a BMP or TIFF is made a PNG first (`crate::paste_image`). Every
+/// path has its URL, which names that file or none (`crate::paste_paths`).
 fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> nsh_core::PasteEvent {
     let mut paste = nsh_core::PasteEvent::new(text.unwrap_or_default());
     for entry in item.into_iter().flat_map(|item| item.into_entries()) {
@@ -2430,8 +2431,7 @@ fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> ns
                 paths
                     .paths()
                     .iter()
-                    .filter(|path| path.is_absolute())
-                    .map(|path| nsh_core::platform::clipboard::file_url(&path.to_string_lossy())),
+                    .map(|path| crate::paste_paths::pasted_url(path)),
             ),
             _ => {}
         }

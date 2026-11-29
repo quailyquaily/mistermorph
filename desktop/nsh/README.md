@@ -306,6 +306,13 @@ scratch git repo, `git apply` each patch in order, and copy the result back.
   and a BMP, TIFF or ICO is converted to PNG within decode limits (`src/paste_image.rs`; see
   "Pasting images into the composer"). Its tests also run with the app's `cargo test`
   (`tests/paste_image.rs` includes the module).
+- `nsh-paste-paths.patch`: the `file:` URL of a file copied in a file manager names exactly that file
+  (`src/paste_paths.rs`): upstream made every `\` a `/`, so on macOS the URL of `a\b` named the file
+  `b` of the folder `a`. A Unix path's bytes are percent-encoded as they are; on Windows only a
+  drive's path has a URL. A path without one (a share, a relative path) is said as `file:`, which
+  names nothing, so the Console takes none of that copy. Applied after `nsh-paste-images.patch`; its
+  tests run with the app's `cargo test` too (`src/paste.rs` includes the module). Drops
+  (`file_drop.rs`) and `Clipboard.readFiles` (`system.rs`) still use nsh's own conversion.
 
 `nsh-selection-copy.patch` (the copy keys copying a selected chat bubble's text while the composer
 had the focus) was dropped with nsh 0.5.1, which solves it its own way: selecting page text with

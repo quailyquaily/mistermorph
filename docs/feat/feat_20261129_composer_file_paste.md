@@ -80,8 +80,18 @@ refused with the reason, as images were.
   device and cannot be told from local ones by the path: they are taken, within the 10 seconds.
   Windows' mapped drives say they are remote and are refused.
 - A command that is nothing but an absolute path (`/bin/ls`) is a path.
-- macOS: nsh writes a `\` in a copied file's name as `/` in its URL, so a file with one in its name is
-  not found (or another file of that path is); drop it instead.
+- **A copied file's URL names exactly that file** (`desktop/nsh/patches/nsh-paste-paths.patch`,
+  `paste_paths.rs` of the vendored nsh-platform-gpui). nsh's conversion made every `\` a `/`, so a
+  macOS file named `a\b` was told as the file `b` of the folder `a`, which could have been attached
+  instead. A Unix path's bytes are now percent-encoded as they are (`\` is `%5C`, `%` is `%25`, Unicode
+  and other bytes too), and the host decodes them once to the same path. On Windows a drive's path is
+  a URL of `/`s; a share, device, verbatim or relative path has none. A path without a URL is told as
+  `file:`, so nothing of that copy is attached, nor is its text taken for a path. No file or network
+  is looked at to make a URL. A file manager's copy whose paths GPUI itself cannot read (a Windows
+  name that is not UTF-16, a macOS name UTF-8 cannot hold) is missing those files: GPUI leaves them
+  out before nsh sees them.
+- Files dragged onto the composer (FT195) still take nsh's conversion: a dropped file with a `\` in
+  its name, outside Windows, is told as another path. Not changed here.
 - Windows and macOS copies of several files without a text of their own: GPUI makes the pasted text of
   the paths one after another without a separator, which goes into the field as it did before.
 - The notices for an image's refusal are FT197's; "pasting images" became "pasting files" where it
@@ -98,8 +108,8 @@ is from gpui-fast 0.1.17's sources.
 | Chrome (Linux) | script ClipboardEvent with files | files with bytes | 8/8 pass with `nsh test --target web` |
 | Chrome (Linux) | script ClipboardEvent with a path or file URL as text | text, nothing asked | pass (as above) |
 | Any browser | real file-manager copy, Ctrl/Cmd+V or menu | the browser's files, when it delivers them | NOT TESTED |
-| Windows desktop | Explorer copy, Ctrl+V / menu | `CF_HDROP` as `file:` URLs | host's Windows code type-checked for x86_64-pc-windows-gnu, its path grammar unit-tested on Linux; NOT TESTED on Windows |
-| macOS desktop | Finder copy, Command+V / menu | `NSFilenamesPboardType` as `file:` URLs, and the pasteboard's text | NOT TESTED |
+| Windows desktop | Explorer copy, Ctrl+V / menu | `CF_HDROP` as `file:` URLs | host's and the URL conversion's Windows code type-checked for x86_64-pc-windows-gnu, their path grammar unit-tested on Linux; NOT TESTED on Windows |
+| macOS desktop | Finder copy, Command+V / menu | `NSFilenamesPboardType` as `file:` URLs, and the pasteboard's text | the Unix conversion and its resolution tested on Linux (test window, real files); NOT TESTED on macOS, its pasteboard and Finder included |
 | Linux X11 and Wayland desktop | file-manager copy | GPUI reads no `text/uri-list`: the copy's plain text, when the file manager offers one (paths or `file:` URLs, a line each) | host tested on a real file system; the clipboard NOT TESTED; a copy offering only `text/uri-list` or private formats is UNSUPPORTED |
 | Desktop | a path copied as text | text | headless with a stand-in host, and the host on a real Linux file system; NOT TESTED in a window |
 | Android | paste | files with bytes: images only (InputBox reads `image/*` content URIs) | an ordinary delivered File is attached (headless); another content URI is UNSUPPORTED (the runtime hands images over as bare bytes, without a name or type; what `coerceToText` makes of it is the paste's text); `file:` URIs and path text stay text |
@@ -110,7 +120,12 @@ is from gpui-fast 0.1.17's sources.
 - `desktop/nsh/src/paste.rs`, `files.rs`, `host.rs` (`cargo test`, real file system on Linux): the
   grammar for both hosts; order and one source; spaces, Unicode, `%`; links to files, folders, nothing
   and themselves; pipes and devices never opened; permissions; one bad entry refuses all; the check at
-  the upload; the uploaded bytes and name; what an answer registers, previews and tells.
+  the upload; the uploaded bytes and name; what an answer registers, previews and tells. The URL of a
+  copied file resolves to that file with files beside it that its name could be read as (`\`, `%5C`,
+  `%2F`, `\\server\share`, `C:\a`, Unicode, other bytes), and to nothing once it is gone.
+- The vendored crate's `paste_paths.rs` tests and, in a GPUI test window with GPUI's test clipboard,
+  `copied_files_are_pasted_as_the_urls_of_those_files` (`tests.rs`; not part of the app's
+  `cargo test`): it fails with nsh's conversion. Not the system's clipboard.
 - `web/console-nsh/tests/chat-file-paste.test.tsx`: the grammar, the classes of files, budgets, order,
   one source, silence, staleness and release, typing while the host looks, and the console in a
   browser, the desktop app (current and older), Android and iOS.
