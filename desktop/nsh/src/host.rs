@@ -26,8 +26,9 @@ use crate::{
 /// What the host features the app may use (`hasFeature`). `voiceRecord`: the microphone records
 /// for the agent to transcribe (src/voice.rs), as the browser's does. `networkProxy`: the app's
 /// own network proxy setting (src/proxy.rs). `fileDrop`: files and directories dragged in from the
-/// file manager are looked at here (`morph.file.drop`).
-pub const FEATURES: [&str; 11] = [
+/// file manager are looked at here (`morph.file.drop`). `filePaste`: so are the local files a paste
+/// names (`morph.file.paste`, src/paste.rs).
+pub const FEATURES: [&str; 12] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -39,6 +40,7 @@ pub const FEATURES: [&str; 11] = [
     "voiceRecord",
     "networkProxy",
     "fileDrop",
+    "filePaste",
 ];
 
 /// Work for the main thread, where the window and GPUI's dialogs are.
@@ -124,6 +126,19 @@ impl Desktop {
     pub fn register_file(&self, picked: crate::files::Picked) -> Value {
         let id = lock(&self.files).add(picked.clone());
         picked.to_json(&id)
+    }
+
+    fn register_pasted(&self, picked: crate::files::Picked) -> String {
+        lock(&self.files).add_pasted(picked)
+    }
+
+    /// The file held under `id`, for its upload. One a paste named is looked at again first.
+    fn file_for_upload(&self, id: &str) -> Result<crate::files::Picked, String> {
+        let (picked, pasted) = {
+            let files = lock(&self.files);
+            (files.get(id).ok_or("the file is gone")?, files.is_pasted(id))
+        };
+        if pasted { crate::paste::recheck(&picked.path) } else { Ok(picked) }
     }
 
     /// The app's boot data (`Boot` in platform.ts).
@@ -361,6 +376,17 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         });
     });
 
+    // The local files a paste names, on a thread of its own as well. A paste that names none is
+    // text: nothing is said or logged of it.
+    let d = desktop.clone();
+    host.handle("morph.file.paste", move |call| {
+        let d = d.clone();
+        on_thread(call, move |data| {
+            let entries: Vec<String> = serde_json::from_value(data.get("entries").cloned().unwrap_or_default()).unwrap_or_default();
+            Ok(crate::paste::answer(crate::paste::resolve(&entries), |file| d.register_pasted(file)))
+        });
+    });
+
     let d = desktop.clone();
     let channel = host.clone();
     host.handle("morph.file.upload", move |call| {
@@ -368,7 +394,7 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         let channel = channel.clone();
         on_thread(call, move |data| {
             let request: UploadRequest = serde_json::from_value(data).map_err(|e| e.to_string())?;
-            let picked = lock(&d.files).get(&request.id).ok_or("the file is gone")?;
+            let picked = d.file_for_upload(&request.id)?;
             let id = request.id.clone();
             crate::files::upload(&picked, &request, &d.origin(), move |loaded, total| {
                 let _ = channel.send("morph.file.progress", json!({ "id": id, "loaded": loaded, "total": total }));
@@ -550,13 +576,17 @@ mod tests {
         assert_eq!(list(&[]), ["en"]);
     }
 
-    #[test]
-    fn waits_for_a_console_login() {
+    fn test_desktop() -> Arc<Desktop> {
         let (ui, _rx) = futures::channel::mpsc::unbounded();
         let log = Arc::new(DesktopLog::none());
         let supervisor = Supervisor::spawn(crate::backend::BackendConfig::new(None), log.clone());
         let proxy = Arc::new(crate::proxy::Launch::new(Vec::new(), None, Arc::new(crate::proxy_secret::MemoryStore::default())));
-        let desktop = Arc::new(Desktop::new(log, Instant::now(), None, AutoUpdate::default(), supervisor, proxy, ui));
+        Arc::new(Desktop::new(log, Instant::now(), None, AutoUpdate::default(), supervisor, proxy, ui))
+    }
+
+    #[test]
+    fn waits_for_a_console_login() {
+        let desktop = test_desktop();
         let key = crate::config::CONSOLE_AUTH_KEY;
         desktop.set_value("local", key, None).unwrap();
         assert_eq!(desktop.console_token(), None);
@@ -577,6 +607,26 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_file_is_rechecked_for_its_upload_and_a_picked_one_is_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, b"one").unwrap();
+        let picked = crate::files::Picked::describe(&path).unwrap();
+        let desktop = test_desktop();
+        let plain = desktop.register_file(picked.clone())["id"].as_str().unwrap().to_owned();
+        let pasted = desktop.register_pasted(picked);
+        std::fs::write(&path, b"longer now").unwrap();
+        assert_eq!(desktop.file_for_upload(&pasted).unwrap().size, 10);
+        assert_eq!(desktop.file_for_upload(&plain).unwrap().size, 3);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(desktop.file_for_upload(&pasted).unwrap_err(), crate::paste::UNAVAILABLE);
+        assert!(desktop.file_for_upload(&plain).is_ok());
+        lock(&desktop.files).release(&pasted);
+        assert_eq!(desktop.file_for_upload(&pasted).unwrap_err(), "the file is gone");
+        assert!(!lock(&desktop.files).is_pasted(&pasted));
+    }
+
+    #[test]
     fn features_match_the_contract() {
         for feature in [
             "notifications",
@@ -590,6 +640,7 @@ mod tests {
             "voiceRecord",
             "networkProxy",
             "fileDrop",
+            "filePaste",
         ] {
             assert!(FEATURES.contains(&feature));
         }

@@ -1,7 +1,7 @@
 //! Files the user picked (`morph.file.pick`), their uploads (`morph.file.upload`) and saves
 //! (`morph.file.save`). As in the browser, a picked file's bytes stay here: the app holds an id.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Cursor, Read},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -63,6 +63,8 @@ pub const PREVIEW_MAX_BYTES: u64 = 16 << 20;
 pub struct Registry {
     next: u64,
     files: HashMap<String, Picked>,
+    /// The ids of files a paste named (src/paste.rs): looked at again when they are uploaded.
+    pasted: HashSet<String>,
 }
 
 impl Registry {
@@ -73,12 +75,24 @@ impl Registry {
         id
     }
 
+    /// [`Registry::add`] for a file a paste named.
+    pub fn add_pasted(&mut self, picked: Picked) -> String {
+        let id = self.add(picked);
+        self.pasted.insert(id.clone());
+        id
+    }
+
     pub fn get(&self, id: &str) -> Option<Picked> {
         self.files.get(id).cloned()
     }
 
+    pub fn is_pasted(&self, id: &str) -> bool {
+        self.pasted.contains(id)
+    }
+
     pub fn release(&mut self, id: &str) {
         self.files.remove(id);
+        self.pasted.remove(id);
     }
 }
 
@@ -209,6 +223,9 @@ pub fn drop_answer(dropped: Dropped, mut register: impl FnMut(Picked) -> Value) 
 pub struct UploadRequest {
     pub id: String,
     pub url: String,
+    /// The name to send the file under (and its type with it) instead of its own: a pasted JPEG
+    /// named `.png` goes as what it is.
+    pub name: String,
     pub method: Option<String>,
     pub headers: HashMap<String, String>,
     pub field: String,
@@ -362,8 +379,13 @@ pub fn upload(picked: &Picked, request: &UploadRequest, origin: &str, report: im
             (sent, Box::new(Cursor::new(bytes)))
         }
         None => {
-            let file = std::fs::File::open(&picked.path).map_err(|e| format!("the file is gone: {e}"))?;
-            (picked.clone(), Box::new(file))
+            let file = crate::paste::open_regular(&picked.path).map_err(|e| format!("the file is gone: {e}"))?;
+            let mut sent = picked.clone();
+            if !request.name.trim().is_empty() {
+                sent.name = suggested_name(&request.name);
+                sent.mime = mime_guess::from_path(&sent.name).first_raw().unwrap_or("").to_owned();
+            }
+            (sent, Box::new(file))
         }
     };
     let has_type = request.headers.keys().any(|k| k.eq_ignore_ascii_case("content-type"));
@@ -823,6 +845,28 @@ mod tests {
         let (loaded, total) = *seen.last().unwrap();
         assert_eq!(loaded, total);
         assert_eq!(total, body.len() as u64);
+    }
+
+    #[test]
+    fn uploads_the_exact_bytes_of_a_pasted_file_under_the_name_it_is_given() {
+        let content: Vec<u8> = (0..=255u8).cycle().take(70_000).collect();
+        let path = temp_file("pasted 文件.png", &content);
+        let pasted = crate::paste::resolve(&[path.to_str().unwrap().to_owned()]).unwrap().remove(0).file;
+        let picked = crate::paste::recheck(&pasted.path).unwrap();
+        let (origin, server) = serve_once();
+        let request = UploadRequest { url: format!("{origin}/files/upload"), field: "files".into(), name: "a/photo.jpg".into(), ..Default::default() };
+        assert_eq!(upload(&picked, &request, "", |_, _| {}).unwrap()["status"], 201);
+        let (_, body) = server.join().unwrap();
+        let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let head = String::from_utf8_lossy(&body[..start]);
+        assert!(head.contains("filename=\"a_photo.jpg\"\r\nContent-Type: image/jpeg"), "{head}");
+        assert_eq!(&body[start..start + content.len()], &content[..]);
+        assert!(body[start + content.len()..].starts_with(b"\r\n--"));
+        // Removed since: the upload fails, saying nothing of where it was.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(crate::paste::recheck(&pasted.path).unwrap_err(), crate::paste::UNAVAILABLE);
+        let failed = upload(&picked, &request, "", |_, _| {}).unwrap_err();
+        assert!(failed.starts_with("the file is gone") && !failed.contains("pasted"), "{failed}");
     }
 
     #[test]
