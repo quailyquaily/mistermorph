@@ -1,5 +1,7 @@
-// Topics mode's list has no row for Solo (FT206): the mode menu beside the list's title is the one
-// way between Solo and Topics. Only the reserved topic `_solo` is left out, by its ID: a topic of
+// Topics mode's list has no row for Solo (FT206): the mode menu beside the list's title is the
+// way from Topics to Solo. Back to Topics it is the menu in Solo's bar on a phone; a wide window in
+// Solo mode has no mode menu, and the mode is changed in Settings › General (`chooseChatMode` takes
+// whichever way there is). Only the reserved topic `_solo` is left out, by its ID: a topic of
 // the user's titled "Solo" is a topic as any other, and so are the threads Solo started. Solo itself
 // stays known to the page, so the menu is there with no other topic in the list.
 import type { App } from "nsh/test";
@@ -42,6 +44,11 @@ const api = (topics: unknown[] | ApiHandler = TOPICS): Record<string, ApiHandler
   "GET /proxy:/topics": typeof topics === "function" ? topics : { body: { items: topics } },
   "GET /proxy:/tasks": tasks,
 });
+
+/** Solo's page has its mode menu on a phone (in its bar), and none on a wide window. */
+function expectSoloMenu(app: App, phone: boolean) {
+  expect(app.count("id:chat-mode-menu-trigger")).toBe(phone ? 1 : 0);
+}
 
 /** The list has these topics' rows, each once, and neither another of the tests' topics' nor Solo's. */
 function expectRows(app: App, ids: string[]) {
@@ -201,8 +208,9 @@ for (const { name, width, height } of SCREENS) {
       await chooseChatMode(app, "solo");
       await app.waitFor("text:Solo answers here.");
       await app.waitUntil(() => lastURL(app) === "/e/default/chat/_solo");
+      expectSoloMenu(app, phone);
       await chooseChatMode(app, "topics");
-      // Solo's conversation stays open, over the list on a phone and beside it on a desktop.
+      // On a phone Solo's conversation stays open over the list; a desktop comes back from Settings.
       if (phone) {
         await app.press("id:chat-back");
         await app.waitFor("id:chat-back", { state: "gone" });
@@ -221,6 +229,7 @@ for (const { name, width, height } of SCREENS) {
     for (let round = 0; round < 2; round += 1) {
       await chooseChatMode(app, "solo");
       await app.waitFor("text:Solo answers here.");
+      expectSoloMenu(app, phone);
       await chooseChatMode(app, "topics");
       if (phone) {
         await app.press("id:chat-back");
@@ -228,6 +237,7 @@ for (const { name, width, height } of SCREENS) {
       }
       await app.waitFor("id:chat-topic-row-plain-1");
       expectRows(app, ORDINARY);
+      expect(app.count("id:chat-mode-menu-trigger")).toBe(1);
       await app.press("id:chat-topic-plain-1");
       await app.waitFor("text:Plant in May.");
       if (phone) {
@@ -246,6 +256,7 @@ test("each saved mode opens as it was left: the topics without Solo, or Solo, on
     const solo = await openConsole({ width, height, kv: { "mistermorph.chatMode": "solo" }, location: "/e/default/chat", api: api() });
     await solo.app.waitFor("text:Solo answers here.");
     expect(solo.app.count("id:chat-topic-row-_solo")).toBe(0);
+    expectSoloMenu(solo.app, width < 500);
     // The page opened in Solo mode with no topic named: its list is what Topics mode shows.
     await chooseChatMode(solo.app, "topics");
     await solo.app.waitFor("id:chat-topic-row-plain-1");
@@ -271,6 +282,8 @@ for (const { lang, topics } of WORDS) {
         expectRows(app, []);
         await chooseChatMode(app, "solo");
         await app.waitFor("text:Solo answers here.");
+        expectSoloMenu(app, width < 500);
+        // The same word names the choice in the phone's menu and in Settings.
         await chooseChatMode(app, "topics", topics);
         if (width < 500) await app.press("id:chat-back");
         await app.waitFor(`id:chat-topics-title >> text:${topics}`);
@@ -306,6 +319,8 @@ test("another agent without Solo lists its own topics with no mode menu, and the
     await app.waitFor("id:chat-topic-row-remote-1", { state: "gone" });
     if (mode === "solo") {
       await app.waitFor("text:Solo answers here.");
+      // A wide window in Solo mode: no menu, the mode is changed in Settings.
+      expectSoloMenu(app, false);
       await chooseChatMode(app, "topics");
     }
     await app.waitFor("id:chat-topic-row-plain-1");

@@ -464,8 +464,24 @@ export function scrollProbe(app: App) {
 /**
  * Chooses Solo or Topics in the mode menu beside the page's title (components/chat/ChatModeMenu.tsx):
  * a menu on a desktop, the floating list on a phone. `words` is the choice's label ("Solo", "Topics").
+ * A wide window in Solo mode has no mode menu (its dashboard and thread list have no head): there
+ * Topics is chosen in Settings › General, and the chat page is opened again from the sidebar.
  */
 export async function chooseChatMode(app: App, mode: "solo" | "topics", words = mode === "solo" ? "Solo" : "Topics") {
+  if (mode === "topics" && app.count("id:sidebar") > 0 && app.count("id:chat-mode-menu-trigger") === 0) {
+    await app.press("id:nav-settings");
+    await app.waitFor("id:settings-section-general");
+    await app.press("id:settings-section-general");
+    await app.waitFor("id:settings-chat-mode");
+    await app.press("id:settings-chat-mode");
+    const option = `role:option[${words}]`;
+    await app.waitFor(option);
+    await app.press(option);
+    await app.waitFor(`id:settings-chat-mode >> text:${words}`);
+    await app.press("id:nav-chat");
+    await app.waitFor("id:chat-topic-sidebar");
+    return;
+  }
   await app.waitFor("id:chat-mode-menu-trigger");
   await app.press("id:chat-mode-menu-trigger");
   const item = `role:menuitemcheckbox[${words}]`;
