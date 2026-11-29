@@ -396,3 +396,9 @@ export function scrollProbe(app: App) {
     },
   };
 }
+
+/** Goes on from Setup's appearance step (the theme and the font size), which asks the server nothing. */
+export async function continueAppearance(app: App) {
+  await app.waitFor("id:setup-stage-appearance");
+  await app.press("id:setup-submit");
+}

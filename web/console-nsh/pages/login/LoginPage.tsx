@@ -18,7 +18,7 @@ import {
   translate as t,
 } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
-import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupStagePath } from "../../lib/core/setup.js";
+import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
 import { isMobile, origin, serverAddress } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { ServerDialog } from "./ServerDialog";
@@ -72,7 +72,7 @@ export function LoginPage() {
     const redirect = currentRoute().query.redirect || "/overview";
     if (setupState.stage !== "ready") {
       const keep = redirect && redirect !== "/overview" && redirect !== "/";
-      await navigate(locationOf(setupStagePath(setupState.stage), keep ? { redirect } : {}), { replace: true });
+      await navigate(locationOf(setupStagePath(setupEntryStage(setupState.stage)), keep ? { redirect } : {}), { replace: true });
       return;
     }
     const targetRef = consoleSetupTargetEndpointRef(setupState.setup);

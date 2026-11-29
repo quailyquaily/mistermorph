@@ -15,6 +15,7 @@ import {
   isAllowedRepairSetupRoute,
   isSetupStageBeforeUserName,
   resolveConsoleSetupStage,
+  setupEntryStage,
   setupStagePath,
 } from "./core/setup.js";
 import { applyConsoleUserFromMe, clearConsoleUser } from "./core/console-user.js";
@@ -99,6 +100,7 @@ const ROUTES: RouteDef[] = [
   { pattern: "/overview", page: "overview" },
   { pattern: `${ENDPOINT_SCOPE}/setup`, page: "setup", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/setup/user`, page: "setup", meta: { endpointScoped: true, setupStage: "user" } },
+  { pattern: `${ENDPOINT_SCOPE}/setup/appearance`, page: "setup", meta: { endpointScoped: true, setupStage: "appearance" } },
   { pattern: `${ENDPOINT_SCOPE}/setup/llm`, page: "setup", meta: { endpointScoped: true, setupStage: "llm" } },
   { pattern: `${ENDPOINT_SCOPE}/setup/persona`, page: "setup", meta: { endpointScoped: true, setupStage: "persona" } },
   { pattern: `${ENDPOINT_SCOPE}/setup/soul`, page: "setup", meta: { endpointScoped: true, setupStage: "soul" } },
@@ -125,6 +127,7 @@ const ROUTES: RouteDef[] = [
   { pattern: `${ENDPOINT_SCOPE}/settings`, page: "settings", meta: { endpointScoped: true } },
   { pattern: "/setup", redirect: "/setup" },
   { pattern: "/setup/user", redirect: "/setup/user" },
+  { pattern: "/setup/appearance", redirect: "/setup/appearance" },
   { pattern: "/setup/llm", redirect: "/setup/llm" },
   { pattern: "/setup/persona", redirect: "/setup/persona" },
   { pattern: "/setup/soul", redirect: "/setup/soul" },
@@ -156,6 +159,7 @@ const extensionSetupFreePaths: string[] = Array.isArray(routeExtensions.setupFre
 const SETUP_FREE_PATHS = new Set([
   "/setup",
   "/setup/user",
+  "/setup/appearance",
   "/setup/llm",
   "/setup/persona",
   "/setup/soul",
@@ -344,7 +348,7 @@ async function guard(to: Route): Promise<true | string> {
     if (SETUP_FREE_PATHS.has(toPagePath)) {
       return true;
     }
-    return withQuery(setupStagePath(setupState.stage), { redirect: to.fullPath });
+    return withQuery(setupStagePath(setupEntryStage(setupState.stage)), { redirect: to.fullPath });
   }
   if (to.path === "/") {
     const endpoint = rootEntryEndpoint(endpointState.items);

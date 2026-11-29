@@ -1,11 +1,14 @@
 // First-run setup (the Vue console's SetupView): its steps on one sheet, each its own route
-// (/e/<ref>/setup/user, /llm, /persona, /soul, then /done): how to address the user, the model and
-// its credentials, the agent's name and look, and its soul (a preset, or a document of one's own). Troubleshooting sends single
-// steps here with ?repair=<key>; those go back to it when saved. setup-state.ts holds the logic.
+// (/e/<ref>/setup/user, /appearance, /llm, /persona, /soul, then /done): how to address the user,
+// the theme and the font size, the model and its credentials, the agent's name and look, and its
+// soul (a preset, or a document of one's own). Troubleshooting sends single steps here with
+// ?repair=<key>; those go back to it when saved. setup-state.ts holds the logic.
 import type { ImageAsset, InputRef, JSX } from "nsh";
 import { Image, Scroll, Text, token, View, windowSize } from "nsh";
 import { shadowColor } from "../../components/solidLook";
 import { Button as BaseButton } from "nsh/base";
+import { FontSizeControl } from "../../components/settings/FontSize";
+import { ThemeGroups } from "../../components/settings/ThemePicker";
 import { CodexAuthDialog, XAIAuthDialog } from "../../components/settings/AuthDialogs";
 import { EnvManagedField } from "../../components/settings/EnvManagedField";
 import { ImageUploadField } from "../../components/settings/ImageUploadField";
@@ -17,6 +20,7 @@ import { SetupPickerDialog } from "../../components/settings/SetupPickerDialog";
 import { MarkdownEditor } from "../../components/shared/MarkdownEditor";
 import { withAlpha } from "../../components/motion/color";
 import { Button, Icon, TextField, Tip, TipButton, type IconName } from "../../components/ui";
+import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { isNetworkErrorMessage } from "../../lib/core/notices.js";
 import {
   PERSONA_AVATAR_MAX_SOURCE_BYTES,
@@ -34,6 +38,7 @@ type Token = "warn" | "warn-dark" | "ok" | "ink";
 /** Each step's accent, as the Vue sheet tinted it. */
 const STAGE_ACCENT: Record<SetupStage, Token> = {
   user: "ok",
+  appearance: "ink",
   llm: "warn",
   persona: "ok",
   soul: "warn-dark",
@@ -251,7 +256,7 @@ function LLMStage(props: { s: SetupState }) {
           </If>
           <If when={s.credentialHelp()}>
             {(help) => (
-              <View class="h-4 flex-row items-center justify-end">
+              <View class="min-h-4 flex-row items-center justify-end">
                 <If
                   when={help().url}
                   else={
@@ -262,9 +267,9 @@ function LLMStage(props: { s: SetupState }) {
                     onPress={() => s.openExternal(String(help().url))}
                     accessibilityLabel={`${s.credentialHelpParts()?.before ?? ""}${help().title}${s.credentialHelpParts()?.after ?? ""}`}
                     testID="setup-credential-help"
-                    class="group flex-row items-center gap-1.5"
+                    class={`group min-h-4 flex-row items-center gap-1.5 ${textEnlarged() ? "min-w-0 shrink" : ""}`}
                   >
-                    <Text class="text-xs text-(--text-xs) text-muted-foreground group-hover:text-foreground">
+                    <Text class={`${textEnlarged() ? "min-w-0 shrink text-right" : ""} text-xs text-(--text-xs) text-muted-foreground group-hover:text-foreground`}>
                       {s.credentialHelpParts()?.before}
                       <Text class={`font-semibold text-${STAGE_ACCENT.llm}`}>{help().title}</Text>
                       {s.credentialHelpParts()?.after}
@@ -404,10 +409,36 @@ function UserStage(props: { s: SetupState }) {
   );
 }
 
+/* ---------- the appearance ---------- */
+
+/** The theme and the font size, shown and kept as they are chosen: Continue saves nothing. */
+function AppearanceStage(props: { s: SetupState }) {
+  const s = props.s;
+  return (
+    <View class="gap-5 p-2" testID="setup-form-appearance">
+      <View class="gap-2.5" testID="setup-appearance-font-size">
+        <FieldLabel>{t("settings_font_size_title")}</FieldLabel>
+        <FontSizeControl />
+      </View>
+      <View class="gap-2.5" testID="setup-appearance-theme">
+        <FieldLabel>{t("settings_theme_title")}</FieldLabel>
+        <ThemeGroups />
+      </View>
+      <View class={`mt-1.5 gap-3 ${windowSize().width <= NARROW ? "" : "flex-row flex-wrap items-end justify-between"}`}>
+        <View class="flex-row">
+          <PreviousButton s={s} />
+        </View>
+        <SubmitButton s={s} disabled={false} onPress={() => void s.continueFromAppearance()} />
+      </View>
+    </View>
+  );
+}
+
 /* ---------- the persona ---------- */
 
 function PersonaStage(props: { s: SetupState }) {
   const s = props.s;
+  const stacked = () => textEnlarged() && windowSize().width <= NARROW;
   const field = (name: "name" | "emoji" | "creature", placeholderKey: string, testID: string, ref?: (node: InputRef) => void) => (
     <TextField
       value={s.personaForm()[name]}
@@ -468,8 +499,9 @@ function PersonaStage(props: { s: SetupState }) {
 
       <StageError s={s} />
 
-      <View class="mt-1.5 flex-row items-center gap-3">
-        <View class="flex-1 flex-row">
+      {/* Enlarged, the three buttons do not fit a phone's row: Continue takes the next. */}
+      <View class={`mt-1.5 flex-row items-center gap-3 ${stacked() ? "flex-wrap" : ""}`}>
+        <View class={stacked() ? "grow flex-row" : "flex-1 flex-row"}>
           <PreviousButton s={s} />
         </View>
         <Button
@@ -483,7 +515,7 @@ function PersonaStage(props: { s: SetupState }) {
           class="size-10"
           testID="setup-persona-random"
         />
-        <View class="flex-1 flex-row justify-end">
+        <View class={stacked() ? "w-full" : "flex-1 flex-row justify-end"}>
           <SubmitButton s={s} disabled={s.personaSaveDisabled()} onPress={() => void s.savePersona()} />
         </View>
       </View>
@@ -533,12 +565,18 @@ function SoulStage(props: { s: SetupState }) {
   const s = props.s;
   const accent = STAGE_ACCENT.soul;
   const cards = () => s.soulPresetCards();
+  // Enlarged, the cards lie beside each other, wide enough for their names, in as many rows as they need.
+  const spread = textEnlarged;
   const stackStyle = (active: boolean, order: number) => ({
-    width: Math.max(82, Math.min(118, windowSize().width * 0.17)),
-    minHeight: 168,
-    marginLeft: order === 0 ? 0 : -22,
+    width: spread() ? Math.min(118 * textScale(), windowSize().width - 100) : Math.max(82, Math.min(118, windowSize().width * 0.17)),
+    minHeight: spread() ? 120 : 168,
+    marginLeft: order === 0 || spread() ? 0 : -22,
     zIndex: active ? 40 : 10 + order,
-    transform: active ? [{ translateY: -12 }, { scale: 1.02 }] : [{ translateY: 18 }, { scale: 0.94 }],
+    transform: spread()
+      ? [{ translateY: 0 }, { scale: 1 }]
+      : active
+        ? [{ translateY: -12 }, { scale: 1.02 }]
+        : [{ translateY: 18 }, { scale: 0.94 }],
     // Vue .setup-soul-card (the paper at 78%, a soft drop) and .is-active (the accent's 8% tint, a
     // deeper drop in its colour).
     backgroundColor: active ? `color-mix(in srgb, ${token(accent)} 8%, ${paper(0.96)})` : paper(0.78),
@@ -603,7 +641,7 @@ function SoulStage(props: { s: SetupState }) {
               </View>
             )}
           </If>
-          <View class="min-h-52 flex-row items-start justify-center px-2.5 pb-1.5 pt-3.5" testID="setup-soul-cards">
+          <View class={`min-h-52 flex-row items-start justify-center ${spread() ? "flex-wrap gap-2" : "px-2.5"} pb-1.5 pt-3.5`} testID="setup-soul-cards">
             <Each of={cards()} key={(card) => card.id}>
               {(card) => (
                 <BaseButton
@@ -686,14 +724,15 @@ function DoneStage(props: { s: SetupState }) {
         <View class="border-t border-line-faint">
           <Each of={s.doneStatusItems()} key={(item) => item.stage}>
             {(item) => (
-              <View class="flex-row items-center justify-between gap-3 border-b border-line-faint py-2.75">
-                <View class="flex-row items-center gap-2">
+              <View class={`flex-row items-center justify-between gap-3 ${textEnlarged() ? "flex-wrap gap-y-1" : ""} border-b border-line-faint py-2.75`}>
+                <View class="min-w-0 shrink flex-row items-center gap-2">
                   <Icon name={item().icon as IconName} size={16} color="muted-foreground" />
-                  <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground">{item().key}</Text>
+                  <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground">{item().key}</Text>
                 </View>
-                <View class="min-w-0 shrink flex-row items-center gap-2.5">
+                <View class={`min-w-0 shrink flex-row items-center gap-2.5 ${textEnlarged() ? "ml-auto" : ""}`}>
                   <View class="min-w-0 shrink" testID={`setup-done-value-${item().stage}`}>
-                    <Text class={`text-sm text-(--text-sm) font-semibold text-${accent} line-clamp-1`}>{item().value}</Text>
+                    <Text class={`text-sm text-(--text-sm) font-semibold text-${accent}`} style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>
+                      {item().value}</Text>
                   </View>
                   <Button
                     variant="plain"
@@ -781,6 +820,8 @@ export function SetupPage() {
             {(stage) =>
               stage() === "user" ? (
                 <UserStage s={s} />
+              ) : stage() === "appearance" ? (
+                <AppearanceStage s={s} />
               ) : stage() === "llm" ? (
                 <LLMStage s={s} />
               ) : stage() === "persona" ? (
