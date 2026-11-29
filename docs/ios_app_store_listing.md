@@ -23,7 +23,7 @@ Morph needs a Mister Morph server. Install Mister Morph on a Mac, Linux or Windo
 What you can do
 
 • Chat with your agent in topics, each with its own history and workspace
-• Use Solo: one pinned conversation where the agent answers, recalls what you discussed, or starts work in its own topic
+• Use Solo: one conversation where the agent answers, recalls what you discussed, or starts work in its own topic
 • Follow runs as they happen: the tools the agent calls, the files it writes, and what it is waiting on
 • Send photos and files, and receive the files the agent makes
 • Speak instead of typing, when your server has a transcription model

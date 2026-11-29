@@ -6,7 +6,7 @@
 // opened any other way, and every topic on the desktop layout, goes back as before.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
-import { MOBILE_LOCATION_KEY, openConsole, type ApiHandler, type ApiRequest } from "./harness";
+import { chooseChatMode, MOBILE_LOCATION_KEY, openConsole, type ApiHandler, type ApiRequest } from "./harness";
 import { soloSourcesOf, soloSourceUsesOf } from "../lib/core/solo";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
@@ -216,7 +216,7 @@ test("the workspace, memory and journal chips open their details in a dialog, in
   await app.press("id:chat-solo-source-topic");
   await app.waitFor("text:Make a miso soup.");
   expect(app.count(DIALOG)).toBe(0);
-  await app.press("id:chat-topic-_solo");
+  await chooseChatMode(app, "solo");
   await app.waitFor("id:chat-solo-source-thread");
   await app.press("id:chat-solo-source-thread");
   await app.waitFor("text:Working on the report in the thread.");
@@ -365,7 +365,7 @@ test("on a phone, a topic opened from the list goes back to the list, also after
   await app.waitFor("id:chat-back", { state: "gone" });
   await app.waitUntil(() => location(app) === "/e/default/chat");
 
-  // An ordinary topic, and Solo itself, from the list: the list is where Back goes.
+  // An ordinary topic from the list: the list is where Back goes.
   await app.press("id:chat-topic-topic-1");
   await app.waitFor("text:Try Lisbon.");
   await app.waitFor("label:Topics");
@@ -373,9 +373,12 @@ test("on a phone, a topic opened from the list goes back to the list, also after
   await app.waitFor("id:chat-topic-sidebar");
   await app.waitFor("id:chat-back", { state: "gone" });
 
-  // Opened from Solo once more, it leads back to Solo once more.
-  await app.press("id:chat-topic-_solo");
+  // Solo again by the mode menu, and Topics mode again with it open: a topic opened from it leads
+  // back to it once more.
+  await chooseChatMode(app, "solo");
   await app.waitFor("id:chat-solo-sources");
+  await chooseChatMode(app, "topics");
+  await app.waitFor("label:Topics");
   await app.press("id:chat-solo-source-topic");
   await app.waitFor("text:Make a miso soup.");
   await app.waitFor("label:Back to Solo");
@@ -409,7 +412,7 @@ test("on the desktop layout a topic opened from Solo keeps no way back, also whe
   await app.waitFor("text:Working on the report in the thread.");
   // As before: the thread is open beside the topic list, with no back arrow.
   expect(app.count("id:chat-back")).toBe(0);
-  expect(app.count("id:chat-topic-_solo")).toBe(1);
+  expect(app.count("id:chat-topic-row-thread-1")).toBe(1);
   await app.waitUntil(() => lastWrite(app).url === "/e/default/chat/thread-1");
   // Narrowed to a phone's width afterwards, its arrow goes to the topic list.
   await app.setViewport(390, 844);

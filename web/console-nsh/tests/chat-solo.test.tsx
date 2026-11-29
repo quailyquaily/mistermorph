@@ -1,10 +1,10 @@
-// Solo (FT186): the owner's one conversation, pinned first in the topic list; the cards of the work
+// Solo (FT186): the owner's one conversation, which the mode menu opens; the cards of the work
 // threads it starts, which follow the threads' state and open them; the summaries a thread sends
 // when it ends; the chips under a reply naming what its run used; on phones too, and in Chinese
 // and Japanese.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
-import { openConsole, type ApiHandler, type ApiRequest } from "./harness";
+import { chooseChatMode, openConsole, type ApiHandler, type ApiRequest } from "./harness";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
 const T1 = new Date(Date.now() - 50_000).toISOString();
@@ -99,23 +99,18 @@ function at(app: App, text: string) {
   return app.texts().indexOf(text);
 }
 
-test("Solo is pinned first in the date and tag views, and the threads it started are marked", async () => {
+test("Solo has no row in the date and tag views, and the threads it started are marked", async () => {
   const { app } = await openConsole({ location: "/e/default/chat", api: runtime(() => "running") });
-  await app.waitFor("id:chat-topic-_solo");
   await app.waitFor("PINNED");
-  await app.waitFor("id:chat-topic-solo-icon");
-  // First of all the rows, before the pinned group and the day's topics.
-  expect(at(app, "Solo")).toBeGreaterThanOrEqual(0);
-  expect(at(app, "Solo")).toBeLessThan(at(app, "PINNED"));
-  expect(at(app, "Solo")).toBeLessThan(at(app, "Recipes"));
-  expect(app.count("id:chat-topic-row-_solo")).toBe(1);
+  expect(app.count("id:chat-topic-row-_solo")).toBe(0);
+  expect(at(app, "PINNED")).toBeLessThan(at(app, "Recipes"));
   // A thread Solo started carries its mark; an ordinary topic does not.
   await app.waitFor("id:chat-topic-from-solo-thread-1");
   expect(app.shows("id:chat-topic-from-solo-topic-2")).toBe(false);
   await app.press("id:chat-topics-view-tags");
   await app.waitFor("food");
-  expect(at(app, "Solo")).toBeLessThan(at(app, "food"));
-  expect(app.count("id:chat-topic-row-_solo")).toBe(1);
+  expect(app.count("id:chat-topic-row-_solo")).toBe(0);
+  await app.waitFor("id:chat-topic-from-solo-thread-1");
 });
 
 test("a runtime without Solo lists no Solo", async () => {
@@ -123,7 +118,8 @@ test("a runtime without Solo lists no Solo", async () => {
   api["GET /proxy:/topics"] = { body: { items: TOPICS.filter((item) => item.id !== "_solo") } };
   const { app } = await openConsole({ location: "/e/default/chat", api });
   await app.waitFor("Recipes");
-  expect(app.shows("id:chat-topic-_solo")).toBe(false);
+  expect(app.count("id:chat-topic-_solo")).toBe(0);
+  expect(app.count("id:chat-mode-menu-trigger")).toBe(0);
 });
 
 test("a thread's card follows the thread live, its summary comes in when it ends, and both open it", async () => {
@@ -185,17 +181,17 @@ test("a reply's chips name what its run used, and its thread and topic chips ope
   await app.press("id:chat-solo-source-topic");
   await app.waitFor("text:Make a miso soup.");
   expect(calls.some((call) => call.uri?.includes("topic_id=topic-2"))).toBe(true);
-  await app.press("id:chat-topic-_solo");
+  await chooseChatMode(app, "solo");
   await app.waitFor("id:chat-solo-source-thread");
   await app.press("id:chat-solo-source-thread");
   await app.waitFor("text:Working on the report in the thread.");
 });
 
-test("on a phone Solo heads the topic list, and its card opens the thread", async () => {
+test("on a phone the mode menu opens Solo from the topic list, and its card opens the thread", async () => {
   const { app } = await openConsole({ location: "/e/default/chat", width: 390, height: 844, api: runtime(() => "running") });
-  await app.waitFor("id:chat-topic-_solo");
-  expect(at(app, "Solo")).toBeLessThan(at(app, "Recipes"));
-  await app.press("id:chat-topic-_solo");
+  await app.waitFor("id:chat-topic-row-topic-2");
+  expect(app.count("id:chat-topic-row-_solo")).toBe(0);
+  await chooseChatMode(app, "solo");
   await app.waitFor("id:chat-solo-thread.card.running");
   await app.waitFor("id:chat-solo-sources");
   await app.press("id:chat-solo-thread.card.running >> id:chat-solo-thread-workspace");

@@ -6,7 +6,7 @@
 // (the reply only read the thread, or started it twice), one whose card is not there, and every
 // other kind of chip stay as they were.
 import { expect, test } from "nsh/test";
-import { openConsole, type ApiHandler, type ApiRequest } from "./harness";
+import { chooseChatMode, openConsole, type ApiHandler, type ApiRequest } from "./harness";
 import { soloParticipantRoster, soloParticipantsOf, soloSourcesOf, soloThreadOf, soloThreadOfSource } from "../lib/core/solo";
 import { WORKER_NAME_POOLS, workerAvatarStyle } from "../lib/core/worker-identity";
 
@@ -255,7 +255,9 @@ test("a thread's card shows its task's subagent and coder live, and its summary 
   await app.press(`${CARD}.done >> id:chat-solo-participant.coder.failed`);
   await app.waitFor("text:Working on the report in the thread.");
   expect(calls.some((call) => call.uri?.includes("topic_id=thread-1"))).toBe(true);
-  await app.press("id:chat-topic-_solo");
+  await chooseChatMode(app, "solo");
+  // The thread is one of Solo's: Solo mode keeps it open, with the way back to Solo.
+  await app.press("id:chat-solo-back");
   await app.waitFor(`${CHIP} >> id:chat-solo-source-participants`);
   await app.press(CHIP);
   await app.waitFor("text:Working on the report in the thread.");

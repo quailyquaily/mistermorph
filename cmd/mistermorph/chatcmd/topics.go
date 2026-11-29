@@ -90,8 +90,8 @@ func (s *chatSession) localHistory(cursor string) (localHistoryMsg, error) {
 	return r, nil
 }
 
-// chatSoloCommand opens Solo, the owner's one conversation with the agent, as the Console's pinned
-// Solo entry does; `/topic switch _solo` opens it too.
+// chatSoloCommand opens Solo, the owner's one conversation with the agent, as the Console's
+// mode menu does; `/topic switch _solo` opens it too.
 const (
 	chatSoloCommand     = "/solo"
 	chatSoloDescription = "open Solo, your one conversation with the agent"

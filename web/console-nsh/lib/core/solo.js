@@ -1,4 +1,4 @@
-// Solo (FT186): the owner's one pinned conversation with the agent, the topic "_solo". The runtime
+// Solo (FT186): the owner's one conversation with the agent, the topic "_solo". The runtime
 // keeps there, as finished tasks of the topic, a card for each work thread Solo started
 // ("solothread_<thread task>") and the thread's summary when it ends ("solosummary_<thread task>"),
 // each with its thread in result.solo_thread; a Solo reply's result.solo_sources lists the
