@@ -99,6 +99,11 @@ export interface ConsoleOptions {
    */
   barRooms?: boolean;
   /**
+   * The console reports each moment of the phone navigation's panel (tests/navPanelConsole.tsx; with
+   * `slowSlides`, tests/navPanelSlowConsole.tsx): read them with `navPanel(app)`.
+   */
+  navPanel?: boolean;
+  /**
    * The console reports the login card's layout and stands in for the QR scanner's page
    * (tests/loginProbeConsole.tsx): read and drive them with `loginProbe(app)`.
    */
@@ -207,6 +212,10 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
     ? "./loginProbeConsole.tsx"
     : options.cacheFiles
     ? "./cacheFilesConsole.tsx"
+    : options.navPanel
+    ? options.slowSlides
+      ? "./navPanelSlowConsole.tsx"
+      : "./navPanelConsole.tsx"
     : options.slowSlides
     ? "./slowSlidesConsole.tsx"
     : options.scrollProbe
@@ -224,7 +233,9 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
       ? { "morph.fixture.scroll": null, "morph.fixture.saved": null }
       : options.barRooms
         ? { "morph.fixture.room": null }
-        : {};
+        : options.navPanel
+          ? { "morph.fixture.nav": null }
+          : {};
   if (options.platform === "android" || options.platform === "ios") {
     const app = await open(entry, {
       width: options.width ?? 390,
@@ -240,7 +251,7 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         ...(options.kv || {}),
       },
       host:
-        options.host || options.scrollProbe || options.barRooms || options.loginProbe || options.keyboard
+        options.host || options.scrollProbe || options.barRooms || options.navPanel || options.loginProbe || options.keyboard
           ? { handlers: { ...probe, ...(options.keyboard ? { "morph.keyboard.state": { physical: options.keyboard } } : {}), ...(options.host || {}) } }
           : null,
       clock: options.clock ? {} : null,
@@ -321,6 +332,35 @@ export function barRooms(app: App) {
     /** The last report since `mark()` that is at least `minWidth` wide, `null` when there is none. */
     last(minWidth = 1): BarRoomReport | null {
       return this.all().filter((frame) => frame.w >= minWidth).at(-1) ?? null;
+    },
+  };
+}
+
+/** A moment of the phone navigation's panel, as a console opened with `navPanel` reports it (components/frame/MobileBottomNav.tsx `NavPanelMoment`). */
+export type NavPanelReport = import("../components/frame/MobileBottomNav").NavPanelMoment & { still: boolean; t: number };
+
+/** What a console opened with `navPanel` reports of the phone navigation's panel. */
+export function navPanel(app: App) {
+  const posts = () => app.host.posts().filter((post) => post.name === "morph.fixture.nav");
+  let mark = 0;
+  return {
+    /** Forgets the reports so far. */
+    mark() {
+      mark = posts().length;
+    },
+    /** Every report since `mark()`, in order. */
+    all(): NavPanelReport[] {
+      return posts()
+        .slice(mark)
+        .map((post) => post.data as NavPanelReport);
+    },
+    /** Sends acts ahead, each `at` ms from now (tests/navPanelConsole.tsx). */
+    play(acts: { at: number; up?: boolean; go?: string }[]) {
+      return app.host.send("morph.fixture.nav.play", acts);
+    },
+    /** Where the panel is now. */
+    now(): NavPanelReport {
+      return posts().at(-1)!.data as NavPanelReport;
     },
   };
 }

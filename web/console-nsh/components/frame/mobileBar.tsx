@@ -2,10 +2,10 @@
 // over the foot of the page, so each page's main list ends with MobileBarSpacer to scroll its last
 // row clear of it.
 import type { JSX } from "nsh";
-import { createAnimatedValue, platform, safeArea, View } from "nsh";
+import { platform, safeArea, signal, untracked, View } from "nsh";
 import { shadowColor } from "../solidLook";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
-import { mobileBottomNavVisible, mobileNavPeek, mobileNavSunk, phoneWorkbenchOpen, systemInsets } from "../../lib/shell";
+import { mobileBottomNavVisible, mobileNavState, mobileNavSunk, phoneWorkbenchOpen, systemInsets } from "../../lib/shell";
 import { mobilePopupFrame, type MobilePopupFrame } from "../../lib/mobilePopup";
 import type { Edges } from "../../lib/systemInsets";
 
@@ -17,16 +17,19 @@ export const MOBILE_NAV_HEIGHT = 58;
  * capsule compacting or expanding never moves the page.
  */
 export const MOBILE_NAV_EXPANDED_HEIGHT = 64;
-/** The sunk navigation's strip (MobileNavPeek): its handle over the page's note. */
+/** What the sunk navigation's panel shows at the window's foot: its handle over the page's note. */
 export const MOBILE_NAV_PEEK_HEIGHT = 40;
 /** The handle above the navigation brought back up, which sends it down again. */
 export const MOBILE_NAV_HANDLE_HEIGHT = 22;
-/**
- * The shift that carries what stands on that foot along with the
- * navigation when it sinks or comes back (MOBILE_NAV_SINK_TRAVEL): the room changes at once, the page's foot (the chat's composer) is put back where it
- * was by this shift, and the shift runs out with the navigation's own move (MobileBottomNav).
- */
-export const mobileBarShift = createAnimatedValue(0);
+// The room the navigation has just now, without the bottom inset, while it is mounted (MobileBottomNav).
+const navRoomNow = signal<(() => number) | null>(null);
+/** The navigation, as it is mounted, says the room it has just now; the function returned lets go of it. */
+export function noteNavRoom(room: () => number) {
+  navRoomNow.set(room);
+  return () => {
+    if (untracked(navRoomNow) === room) navRoomNow.set(null);
+  };
+}
 /** The capsule's gap above the bottom safe area. */
 export const BAR_BELOW = 8;
 /** Room left between the end of a page's list and the capsule's top. */
@@ -34,6 +37,8 @@ const BAR_CLEARANCE = 12;
 /** The difference between the navigation's room brought back up (its handle included) and sunk. */
 export const MOBILE_NAV_SINK_TRAVEL =
   MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + BAR_CLEARANCE + MOBILE_NAV_HANDLE_HEIGHT - MOBILE_NAV_PEEK_HEIGHT;
+/** The room of the navigation up over a page of its own, without the bottom inset. */
+const MOBILE_NAV_UP_ROOM = MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + BAR_CLEARANCE;
 
 /** The capsule's inset from the window's sides, its padding round the slots, and its hairline. */
 export const BAR_SIDE = 12;
@@ -59,6 +64,75 @@ export function mobileNavSlots(width: number, count: number, expanded = false) {
   return { slot, rowWidth: slot * Math.max(0, count), left: (index: number) => slot * index };
 }
 
+/* ---------- the navigation's panel, up to sunk ---------- */
+
+/** The corners of the sunk navigation's panel. */
+const SUNK_RADIUS = 20;
+/** How far past the window's foot the sunk navigation's slots are. */
+const SINK_MARGIN = 8;
+/** The part of the way the sinking takes, and where on the way the growing starts: they overlap in between. */
+const SINK_END = 0.85;
+const GROW_START = 0.2;
+/** The end of the way over which the panel's handle and note have their room. */
+const REVEAL_START = 0.65;
+const NAV_EDGE = 2 * (BAR_INSET + BAR_BORDER);
+
+const part = (from: number, to: number, share: number) => from + (to - from) * share;
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+const smooth = (x: number) => x * x * (3 - 2 * x);
+
+/** The navigation's panel somewhere between up (0) and sunk (1), in a strip at the window's foot. */
+export interface NavPanelFrame {
+  left: number;
+  /** How far its lower edge is above the window's foot (below it, when negative). */
+  bottom: number;
+  width: number;
+  height: number;
+  radius: number;
+  /** The room it has grown at its top, over its slots: the handle's and the note's. */
+  top: number;
+}
+
+/** How far the navigation's slots go down to be out of the window. */
+export const navSinkWay = (rowHeight: number, below: number) => below + BAR_BELOW + rowHeight + NAV_EDGE + SINK_MARGIN;
+
+/**
+ * The outline of the navigation's one panel at `progress` (0: the capsule round its slots; 1: sunk,
+ * its slots out of the window and its grown top at the window's foot), for a strip `width` wide,
+ * slots `rowWidth` by `rowHeight` (whichever of the capsule's two sizes) and `below` of bottom inset
+ * under it. Every number of it changes continuously with `progress`: the panel goes down with its
+ * slots, and grows upward from them, wider and with the sunk panel's corners, while it still goes.
+ */
+export function navPanelFrame(progress: number, at: { width: number; rowWidth: number; rowHeight: number; below: number }): NavPanelFrame {
+  const p = clamp01(progress);
+  const sink = clamp01(p / SINK_END);
+  const grow = smooth(clamp01((p - GROW_START) / (1 - GROW_START)));
+  const way = navSinkWay(at.rowHeight, at.below);
+  const capsule = at.rowHeight + NAV_EDGE;
+  const bottom = at.below + BAR_BELOW - sink * way;
+  // Sunk, the panel's top stands MOBILE_NAV_PEEK_HEIGHT over the inset.
+  const top = grow * (MOBILE_NAV_PEEK_HEIGHT + SINK_MARGIN + at.below);
+  const full = Math.max(0, at.width - 2 * BAR_SIDE);
+  const width = part(Math.min(full, at.rowWidth + NAV_EDGE), full, grow);
+  return { left: (at.width - width) / 2, bottom, width, height: capsule + top, radius: part(capsule / 2, SUNK_RADIUS, grow), top };
+}
+
+/** Whether the navigation's slots are out of the window at `progress`. */
+export const navSlotsOut = (progress: number) => progress >= SINK_END;
+
+/** The most the panel's handle and note may show at `progress`: they are gone well before the navigation is up. */
+export const navRevealRoom = (progress: number) => clamp01((progress - REVEAL_START) / (1 - REVEAL_START));
+
+/** How much of the handle over the navigation (brought back up over Solo) shows at `progress`. */
+export const navHandleInk = (progress: number) => clamp01(1 - progress / (1 - REVEAL_START));
+
+/**
+ * The room the page's foot leaves the navigation at `progress`, without the bottom inset: from the
+ * capsule's (with `handle`, 0 to 1, of the room of the handle over it) to the sunk panel's.
+ */
+export const navRoomAt = (progress: number, handle: number) =>
+  part(MOBILE_NAV_UP_ROOM + handle * MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_PEEK_HEIGHT, clamp01(progress));
+
 /** The share of the page's height More's and the agents' popup may take. */
 export const SHEET_MAX_SHARE = 0.62;
 
@@ -73,18 +147,30 @@ export function mobileSheetFrame(width: number, height: number, barRoom: number,
   return mobilePopupFrame({ width, height, area, keyboard, below: barRoom, share: SHEET_MAX_SHARE });
 }
 
+/** The bottom inset under the bar, unless the open workbench below the page takes it. */
+export const barBelow = () => (systemInsets() ? systemInsets()!.bottomNav : phoneWorkbenchOpen() ? 0 : safeArea().bottom);
+
 /**
  * The room the floating bar takes at the foot of the window, clearance included (0 while it is not
  * shown): for the expanded capsule, the taller, whether it is expanded or compact now.
  */
 export function mobileBarRoom() {
   if (!mobileBottomNavVisible()) return 0;
-  // The bottom inset under the bar, unless the open workbench below the page takes it.
-  const below = systemInsets() ? systemInsets()!.bottomNav : phoneWorkbenchOpen() ? 0 : safeArea().bottom;
-  // Sunk, only its strip is left at the foot of the window (MobileNavPeek).
+  const below = barBelow();
+  // Sunk, only the top of its panel is left at the foot of the window (MobileBottomNav).
   if (mobileNavSunk()) return MOBILE_NAV_PEEK_HEIGHT + below;
   // Brought back up over a page that sinks it, it has its handle above it.
-  return MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + below + BAR_CLEARANCE + (mobileNavPeek() ? MOBILE_NAV_HANDLE_HEIGHT : 0);
+  return MOBILE_NAV_UP_ROOM + below + (mobileNavState() === "raised" ? MOBILE_NAV_HANDLE_HEIGHT : 0);
+}
+
+/**
+ * The room a foot that goes with the navigation leaves it (the chat's: its composer and the end of
+ * its history). `mobileBarRoom` changes at once as the navigation is told to sink or to come back;
+ * this is where the navigation is on its way there, so nothing on that foot jumps. The same at rest.
+ */
+export function mobileFootRoom() {
+  const room = navRoomNow();
+  return room && mobileBottomNavVisible() ? room() + barBelow() : mobileBarRoom();
 }
 
 /**
@@ -92,10 +178,11 @@ export function mobileBarRoom() {
  * scrolls clear of it. Put it last in the list's content (a `List`'s `footer`), or last in a column
  * whose foot holds a fixed control (the chat's composer); nothing shows while the bar is not there.
  */
-export function MobileBarSpacer(props: { testID?: string } = {}) {
+export function MobileBarSpacer(props: { testID?: string; /** The room, where it is not the bar's now (a page going out keeps its own). */ room?: number } = {}) {
+  const room = () => props?.room ?? mobileBarRoom();
   return (
-    <If when={mobileBarRoom() > 0}>
-      <View accessibilityElementsHidden testID={props?.testID} style={{ height: mobileBarRoom() }} />
+    <If when={room() > 0}>
+      <View accessibilityElementsHidden testID={props?.testID} style={{ height: room() }} />
     </If>
   );
 }

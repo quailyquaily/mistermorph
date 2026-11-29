@@ -62,8 +62,79 @@ tests drive).
 - The labels are hidden from assistive technology; each slot's accessible name is its button's
   own, as before, so nothing is read twice.
 
+## Under Solo: one panel that sinks and grows (FT210)
+
+Solo's conversation keeps the navigation but wants its room. The navigation's **one panel** goes down
+until its slots are out of the window, and while it goes it grows upward from them: wider, with the
+sunk panel's corners, its new top staying at the foot of the window with a handle and the
+disclaimer. There is no second surface and no crossfade: the outline, the fill, the hairline, the
+glass and the shadow are the same view's all the way (`GlassCapsule` in `MobileBottomNav.tsx`),
+the slots sit at its foot, the handle and the note in what it grew.
+
+### Order
+
+1. **The page first.** Pressing Solo on another page moves the pages as always
+   ([page-transitions.md](page-transitions.md)); the navigation stays as it is, its slots taking
+   presses, with no handle and no note.
+2. **Then the sinking**, as the page host says the page is in place (`lib/pagePresented.ts`) and,
+   over the topic list, the conversation's own slide has ended (`PaneStack.still`). That is the
+   visual end of the switch, not the route and not the data: a conversation still loading, empty or
+   failed sinks it too, and a guard still running does not.
+3. **The growing overlaps the sinking.** One number, `progress` (0 up, 1 sunk), is the whole
+   position; `navPanelFrame` (`mobileBar.tsx`) reads the outline off it: the panel sinks over the
+   first 85% and grows over the last 80%.
+4. **Then the handle and the note**, together, as one view's opacity.
+
+Back up (a press on the panel's top, or pulling it up) is the same way in reverse: the handle and
+the note go at once, the grown top contracts, the slots come back. Down again by the handle over the
+capsule, or by pulling the capsule or the handle down: the page does not move then, so nothing waits.
+
+### State
+
+`mobileNavState` (`lib/shell.ts`) is `none`, `up`, `entering`, `sunk` or `raised`. It is derived, with
+no timer: a page switch that is cancelled or replaced changes what it derives from, and nothing is
+left to sink the navigation later. Where the navigation did not show before (Solo opened directly or
+reloaded, back from a topic), there is no switch to wait for: it is sunk from the first moment.
+
+### Interruptions
+
+Every move starts from what is on screen (`progress`, the reveal, the handle), so a press, a pull or
+another page turns it round in place. Asking again for where it is going does nothing. What of the
+note has gone comes back only once the panel has its shape. Slots still in the window on the way down
+take presses; out of it they take neither presses nor focus. With reduced motion, also when it is
+switched on part-way, the panel and its content are there at once, after the page.
+
+### Choices
+
+- **Times**: down 390 ms (as long as the two overlapping moves it replaces, 150 + 240), up
+  `MOTION_SHEET_IN` (280 ms), the reveal 160 ms in and 80 ms out, as before. The whole way keeps the
+  navigation's own curve (slow start, soft landing); the rest of a way turned round takes
+  `MOTION_EASE`, shorter with less left.
+- **Pulls** keep the thresholds there were: 6 pt of slop, more up or down than sideways, a third of
+  the way or 0.35 pt/ms to go on. The distance is the pull's own, so a pull that takes over a move
+  part-way is judged by the finger. A touch the system takes away never goes on. Moves that come
+  in the same instant count as one for the speed.
+- **The page's foot** (the composer and the end of the history) keeps to the navigation frame by
+  frame (`mobileFootRoom`), in place of a room that changed at once and a shift of the composer
+  alone: the messages move with the composer, and a reader scrolled up stays where they are. Other
+  pages read `mobileBarRoom`, the room at rest. A page on its way out keeps the room it had.
+- **The reach of it**: the strip is cut off at its own foot, so what has sunk never lies over an
+  open workbench, and the bottom inset is under the panel once, up and sunk.
+- **Names**: the panel's top is the button "Show navigation" (not expanded), described by the note,
+  which is read there once (on a narrow phone it is drawn a little smaller, not cut off); the handle over the capsule is "Hide navigation" (expanded). The
+  keyboard's focus goes from one to the other as they change places.
+
 ## Tests
 
+- `web/console-nsh/tests/mobile-nav-morph.test.tsx`: the panel's outline, the order from another page
+  (also with slides a minute long, a slow guard, loading, empty and failed conversations, a compact
+  capsule and over the topic list), presses and pulls, turning round, leaving part-way, other topics
+  and the desktop, reduced motion, the bottom inset. `tests/navPanelConsole.tsx` reports every
+  moment of the panel. `tests/mobile-nav-sink.test.tsx`: what is there at rest.
+- Chrome (the built console, 390×844 and 360, 320 and 844 wide, touch): frames of both directions,
+  touches taken away by the system, reduced motion switched on part-way, a rotation and the desktop
+  layout part-way, the bottom inset, keyboard focus and the accessibility tree. Not checked: a
+  phone, a software keyboard, a screen reader.
 - `web/console-nsh/tests/mobile-nav-scroll.test.tsx`: thresholds and hysteresis, reversals,
   overscroll clamping, short content, scroller/route resets and restores (reducer), and the real
   console on a phone browser and Android: expanded start, compact on the way down, expanded on the

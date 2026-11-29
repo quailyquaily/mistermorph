@@ -57,6 +57,11 @@ export interface PaneStack {
   exiting(): number | null;
   /** The slide running now: `"push"` (further in) or `"pop"` (back), else null. */
   sliding(): "push" | "pop" | null;
+  /**
+   * Whether the pane wanted is in place and nothing slides (reactive): false from the very change of
+   * level that starts a slide, before its effects have started it, to the slide's end.
+   */
+  still(): boolean;
   /** Resolves once no pane is going out. */
   settled(): Promise<void>;
   /**
@@ -214,6 +219,7 @@ export function createPaneStack(
         return last;
       };
     },
+    still: () => exiting() === null && shownLevel() === level(),
     settled: () =>
       untracked(exiting) === null
         ? Promise.resolve()

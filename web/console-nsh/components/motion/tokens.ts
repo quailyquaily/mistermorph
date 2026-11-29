@@ -35,7 +35,7 @@ export function motionMs(ms: number) {
 
 // A cubic Bézier from (0,0) to (1,1), evaluated at time `t` (0..1): the progress there. Used to
 // know where a glide is between frames (the animation itself runs natively).
-function bezier(x1: number, y1: number, x2: number, y2: number) {
+export function bezier(x1: number, y1: number, x2: number, y2: number) {
   const cx = 3 * x1;
   const bx = 3 * (x2 - x1) - cx;
   const ax = 1 - cx - bx;

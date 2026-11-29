@@ -3,7 +3,7 @@
 // in the frame's workbench, docked under the window (components/frame/Workbench.tsx). On phones (≤ 980 points) the topic list and the
 // conversation are separate views, and the workspace panel is the right sheet. The behaviour is in
 // chatController.
-import { createAnimatedValue, effect, signal, Text, token, untracked, View } from "nsh";
+import { computed, createAnimatedValue, effect, signal, Text, token, untracked, View } from "nsh";
 import { BackButton, BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Fab, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
 import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
 import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
@@ -12,14 +12,14 @@ import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { ChatHistoryList, chatGutter } from "../../components/chat/ChatHistoryList";
 import { COMPOSER_RADIUS } from "../../components/chat/composerField";
 import { barRoom, underBar } from "../../components/frame/glassBar";
-import { MobileBarSpacer, mobileBarShift } from "../../components/frame/mobileBar";
+import { MobileBarSpacer, mobileFootRoom } from "../../components/frame/mobileBar";
 import { glassEnabled } from "../../lib/glass";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { TodoJobBar } from "../../components/chat/TodoJobBar";
 import { t } from "../../components/chat/i18n";
 import { RawJsonDialog } from "../../components/shared/RawJsonDialog";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
-import { onSystemBack } from "../../lib/systemBack";
+import { onSystemBack, SystemBackScope } from "../../lib/systemBack";
 import { isBrowser, onHistoryPop } from "../../lib/platform";
 import { ChatSoloSourceDialog } from "../../components/chat/ChatSoloSourceDialog";
 import { scrollAreaKey } from "../../lib/scrollMemory";
@@ -35,8 +35,15 @@ import { WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
 import { useWorkbench } from "../../components/frame/Workbench";
 import { CARD_CORNERS } from "../../components/corners";
 
+/** `read` while the page is the one shown; on its way out, what it was then. */
+function heldOnWayOut<T>(read: () => T): () => T {
+  const shown = SystemBackScope();
+  return computed<T>((before) => (shown && !shown() && before !== undefined ? before : read()));
+}
+
 function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (height: number) => void }) {
   const c = props.c;
+  const peek = heldOnWayOut(mobileNavPeek);
   return (
     <ChatComposer
       testID="chat-composer"
@@ -81,8 +88,8 @@ function Composer(props: { c: ChatController; landing?: boolean; onFootRoom?: (h
       llmProfileValue={c.composerLLMProfile()}
       llmProfileLabel={t("chat_llm_profile_label")}
       onLLMProfileChange={(value) => c.setLLMProfile(value)}
-      // The sunk navigation's strip carries the note under Solo's composer on a phone.
-      footerText={props.landing || mobileNavPeek() ? "" : c.chatDisclaimer()}
+      // The sunk navigation's panel carries the note under Solo's composer on a phone.
+      footerText={props.landing || peek() ? "" : c.chatDisclaimer()}
       editQuote={c.messageEdit()?.text}
       editLabels={{
         title: t("chat_message_edit_title"),
@@ -293,6 +300,9 @@ function TodoJobToolbar(props: { c: ChatController }) {
 
 function ChatMain(props: { c: ChatController; underBar?: boolean }) {
   const c = props.c;
+  // The page's foot goes with the phone's navigation as it sinks under Solo or comes back
+  // (mobileFootRoom); on its way out the page keeps the room it had.
+  const room = heldOnWayOut(mobileFootRoom);
   // Not a failed load's panel, which is centred in the room under the bar.
   const underGlassBar = () => Boolean(props.underBar) && !c.chatLoadErrorFull();
   const barInset = () => (underGlassBar() ? barRoom() : 0);
@@ -331,12 +341,7 @@ function ChatMain(props: { c: ChatController; underBar?: boolean }) {
                 line stays readable); presses on the fade reach the history. */}
             <View
               class={`absolute bottom-0 left-0 right-0 pt-6 ${glassFloat() || glassJobBar() ? "" : "bg-linear-to-b from-transparent to-paper"}`}
-              // The composer travels with the phone's navigation as it sinks or comes back (mobileBarShift).
-              style={{
-                pointerEvents: "box-none",
-                ...(glassFloat() ? { backgroundImage: floatFade() } : {}),
-                transform: [{ translateY: mobileBarShift }],
-              }}
+              style={{ pointerEvents: "box-none", ...(glassFloat() ? { backgroundImage: floatFade() } : {}) }}
               onLayout={({ bounds }) => composerRoom.set(bounds.size.height)}
               testID={glassFloat() || glassJobBar() ? "chat-composer-float.glass" : "chat-composer-float"}
             >
@@ -374,7 +379,7 @@ function ChatMain(props: { c: ChatController; underBar?: boolean }) {
       {/* On a phone the bottom navigation floats over the foot of a new topic (and of a chat without
           topics; an open topic hides it): the new-topic form, centred above it, and the composer of a
           first send in flight or failed end clear of the bar, the keyboard and the safe area. */}
-      <MobileBarSpacer testID="chat-main-bar-room" />
+      <MobileBarSpacer testID="chat-main-bar-room" room={room()} />
     </View>
   );
 }
@@ -410,11 +415,13 @@ export function ChatPage() {
   // the bottom navigation steps aside. Without topics the conversation is the page itself.
   markMobileDetail(() => c.mobileShowBack());
   // Solo's conversation is a place to stay in: the navigation does not leave it but sinks under
-  // it, its top edge left as a strip with this page's note (components/frame/MobileBottomNav.tsx).
+  // it, its panel's top left at the foot with this page's note (components/frame/MobileBottomNav.tsx).
   markMobileNavPeek(
     // An open conversation in Topics mode; the page itself in Solo mode.
     () => c.mobileTopicSplitEnabled() && (c.mobileShowBack() || c.soloMode()) && c.isSoloTopicID(c.selectedTopicID()) && !c.creatingTopic(),
     () => c.chatDisclaimer(),
+    // Over the topic list it slides in first (an address opens it a moment before the list moves).
+    () => panes.still() && (!c.mobileTopicSplitEnabled() || c.showChatPane()),
   );
   // Android's Back from an open topic goes where the bar's back arrow does: to the topic list, or
   // to Solo from a topic opened there (FT188).

@@ -17,7 +17,7 @@
 //
 // The frame around (sidebar, bottom navigation, banners) is outside this host and never moves.
 import type { JSX, Motion, Signal } from "nsh";
-import { computed, createMotion, effect, Keyboard, reduceMotion, signal, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, createMotion, effect, Keyboard, reduceMotion, signal, untracked, View, windowSize } from "nsh";
 import { navigation, PageRouteContext, route, type Route } from "../../lib/router";
 import { notePageSettled } from "../../lib/scrollMemory";
 import { SystemBackScope } from "../../lib/systemBack";
@@ -33,7 +33,8 @@ interface Layer {
   /** translateX it mounts at (the start of its slide). */
   startX: number;
   out: Signal<boolean>;
-  z: Signal<number>;
+  /** Its place over or under the others, from its mount on: never changed (see `show`). */
+  z: number;
   /** The route it shows: its own last one (see PageRouteContext). */
   path: string;
   motion: Promise<Motion>;
@@ -53,6 +54,11 @@ export interface PageStackProps {
   driver?: SlideDriver;
   /** The route followed (the router's by default; fixtures pass their own). */
   route?: () => Route | null;
+  /**
+   * Hears which page is in place and still, by its key: null as a slide begins, the page's key once
+   * it has ended (at once where nothing slides), undefined as the host goes.
+   */
+  onPresented?: (key: string | null | undefined) => void;
   /** How the route was reached (the router's last navigation by default). */
   motionOf?: (to: Route) => import("../../lib/navMotion").PageMotion;
 }
@@ -74,7 +80,15 @@ export function PageStack(props: PageStackProps) {
     const motion = new Promise<Motion>((resolve) => {
       setMotion = resolve;
     });
-    return { id: nextLayerID++, key, presentation, startX, out: signal(false), z: signal(z), path, motion, setMotion };
+    return { id: nextLayerID++, key, presentation, startX, out: signal(false), z, path, motion, setMotion };
+  }
+
+  /** The page shown, not one on its way out. */
+  const activeLayer = () => [...untracked(layers)].reverse().find((layer) => !untracked(layer.out)) || null;
+  /** Says which page is in place now (`onPresented`). */
+  function present() {
+    const active = activeLayer();
+    if (active) props.onPresented?.(running ? null : active.key);
   }
 
   /** Ends a running slide where it ends: the outgoing page goes, the incoming one is in place. */
@@ -87,7 +101,6 @@ export function PageStack(props: PageStackProps) {
         motion.stop();
         motion.reset();
       });
-      slide.incoming.z.set(0);
       notePageSettled();
     }
     if (untracked(layers).some((layer) => untracked(layer.out))) {
@@ -97,8 +110,7 @@ export function PageStack(props: PageStackProps) {
 
   function show(now: Route) {
     const key = props.keyOf(now);
-    const list = untracked(layers);
-    const active = [...list].reverse().find((layer) => !untracked(layer.out)) || null;
+    const active = activeLayer();
     if (active && active.key === key) {
       active.path = now.path;
       return;
@@ -113,6 +125,7 @@ export function PageStack(props: PageStackProps) {
     if (!active || !isSlide(presentation)) {
       settle();
       layers.set([makeLayer(key, presentation, 0, 0, now.path)]);
+      present();
       return;
     }
     // A slide still running ends here: its outgoing page goes at once; its incoming page (the one
@@ -123,12 +136,15 @@ export function PageStack(props: PageStackProps) {
     // A text field of the leaving page keeps neither the focus nor the keyboard.
     Keyboard.dismiss();
     const frames = slideFrames(presentation, width || windowSize().width);
-    const incoming = makeLayer(key, presentation, frames.incoming[0], frames.top === "incoming" ? 2 : 1, now.path);
-    active.z.set(frames.top === "outgoing" ? 2 : 1);
+    // Over the page leaving, under it, or beside it. A layer keeps the place it was given: nsh orders
+    // siblings by moving their native views, and a browser puts the scrollers of a view it moves back
+    // at their top (the conversation blank as its slide ended).
+    const incoming = makeLayer(key, presentation, frames.incoming[0], active.z + (frames.top === "incoming" ? 1 : frames.top === "outgoing" ? -1 : 0), now.path);
     active.out.set(true);
     layers.set([active, incoming]);
     const gen = generation;
     running = { gen, incoming, outgoing: active };
+    present();
     const driver = props.driver ?? nativeSlide;
     const duration = pageSlideMs();
     const outFrom = interrupted ? active.motion.then((motion) => currentX(motion)) : Promise.resolve(frames.outgoing[0]);
@@ -145,10 +161,10 @@ export function PageStack(props: PageStackProps) {
       .then(() => {
         if (gen !== generation) return;
         running = null;
-        incoming.z.set(0);
         layers.set(untracked(layers).filter((layer) => layer !== active));
-        // The page that arrived was moved (its order changed): its remembered places again.
+        // The page has arrived: its remembered places again.
         notePageSettled();
+        present();
       });
   }
 
@@ -166,9 +182,12 @@ export function PageStack(props: PageStackProps) {
     void props.stacked();
     void reduceMotion();
     untracked(() => {
-      if (running) settle();
+      if (!running) return;
+      settle();
+      present();
     });
   });
+  cleanup(() => props.onPresented?.(undefined));
 
   return (
     <View
@@ -204,7 +223,7 @@ function PageLayer(props: { layer: Layer; keyOf: (route: Route) => string; rende
   const out = () => layer.out();
   return (
     <View
-      style={{ ...motion.style, ...(out() ? FILL : { flex: 1 }), zIndex: layer.z(), pointerEvents: out() ? "none" : "auto" }}
+      style={{ ...motion.style, ...(out() ? FILL : { flex: 1 }), zIndex: layer.z, pointerEvents: out() ? "none" : "auto" }}
       accessibilityElementsHidden={out() ? OUTGOING_A11Y.accessibilityElementsHidden : undefined}
       importantForAccessibility={out() ? OUTGOING_A11Y.importantForAccessibility : undefined}
       testID={out() ? "page-layer-out" : `page-layer.in.${layer.presentation}`}

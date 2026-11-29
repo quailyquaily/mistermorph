@@ -107,6 +107,10 @@ export function CapsuleNav(props: {
   onSlotLayout?: (name: string, frame: CapsuleFrame) => void;
   /** Its two sizes and where it is between them; compact without one. */
   expansion?: CapsuleNavExpansion;
+  /** Draws the capsule round the row of slots (the phone's navigation, whose capsule grows: MobileBottomNav); its own capsule without one. */
+  frame?: (row: () => JSX.Element) => JSX.Element;
+  /** The slots are out of sight: they take no presses and no focus, and are hidden from assistive technology. */
+  inert?: boolean;
 }) {
   const openness = () => props.expansion?.openness ?? 0;
   // Whether slots take captions. The caller hands a new `expansion` on every frame of a glide: a
@@ -165,51 +169,59 @@ export function CapsuleNav(props: {
       </View>
     );
   };
-  return (
-    // Glass where the window draws it (lib/glass.ts): the page shows through, blurred; else the
-    // card's own fill, opaque (a tint alone left the page's text under the icons).
-    <GlassCapsule testID={props.testID} style={props.style}>
-      <View
-        class="relative flex-row"
-        style={{ width: geometry().rowWidth, height: height() }}
-        testID={props.expansion?.rowTestID ? `${props.expansion.rowTestID}.${props.expansion.expanded ? "expanded" : "compact"}` : undefined}
-      >
-        <If when={activeIndex() >= 0}>
-          <View
-            accessibilityElementsHidden
-            class="absolute bottom-0 left-0 top-0 rounded-full bg-blue/10"
-            style={{
-              width: geometry().slot,
-              transform: [{ translateX: geometry().left(activeIndex()) }],
-              transitionProperty: "transform",
-              // Gliding to another slot; with its slot, frame by frame, while the capsule resizes.
-              transitionDuration: props.expansion?.resizing ? 0 : motionMs(240),
-              transitionTimingFunction: "cubic-bezier(0.2, 0.7, 0.2, 1)",
-            }}
-          />
-        </If>
-        <Each of={props.slots} key={(slot) => slot.id}>
-          {(slot) => {
-            const selected = () => props.active === slot().id;
-            return (
-              <TipButton
-                selected={selected()}
-                onPress={() => props.onPress(slot().id)}
-                accessibilityLabel={slot().label}
-                testID={slot().testID}
-                tooltip={<Tip text={slot().label} />}
-                class={`items-center justify-center rounded-full ${slot().glyph ? "" : "active:bg-hover-soft transition-colors duration-160"}`}
-                style={{ width: geometry().slot }}
-                onLayout={report(slot().testID)}
-              >
-                <If when={slot().glyph} else={captioned() && slot().caption !== undefined ? face(slot(), selected()) : icon(slot(), selected())}>
-                  {slot().glyph!()}
-                </If>
-              </TipButton>
-            );
+  const row = () => (
+    <View
+      class="relative flex-row"
+      accessibilityElementsHidden={props.inert}
+      importantForAccessibility={props.inert ? "no-hide-descendants" : undefined}
+      style={{ width: geometry().rowWidth, height: height(), pointerEvents: props.inert ? "none" : undefined }}
+      testID={props.expansion?.rowTestID ? `${props.expansion.rowTestID}.${props.expansion.expanded ? "expanded" : "compact"}` : undefined}
+    >
+      <If when={activeIndex() >= 0}>
+        <View
+          accessibilityElementsHidden
+          class="absolute bottom-0 left-0 top-0 rounded-full bg-blue/10"
+          style={{
+            width: geometry().slot,
+            transform: [{ translateX: geometry().left(activeIndex()) }],
+            transitionProperty: "transform",
+            // Gliding to another slot; with its slot, frame by frame, while the capsule resizes.
+            transitionDuration: props.expansion?.resizing ? 0 : motionMs(240),
+            transitionTimingFunction: "cubic-bezier(0.2, 0.7, 0.2, 1)",
           }}
-        </Each>
-      </View>
+        />
+      </If>
+      <Each of={props.slots} key={(slot) => slot.id}>
+        {(slot) => {
+          const selected = () => props.active === slot().id;
+          return (
+            <TipButton
+              selected={selected()}
+              disabled={props.inert}
+              onPress={() => props.onPress(slot().id)}
+              accessibilityLabel={slot().label}
+              testID={slot().testID}
+              tooltip={<Tip text={slot().label} />}
+              class={`items-center justify-center rounded-full ${slot().glyph ? "" : "active:bg-hover-soft transition-colors duration-160"}`}
+              style={{ width: geometry().slot }}
+              onLayout={report(slot().testID)}
+            >
+              <If when={slot().glyph} else={captioned() && slot().caption !== undefined ? face(slot(), selected()) : icon(slot(), selected())}>
+                {slot().glyph!()}
+              </If>
+            </TipButton>
+          );
+        }}
+      </Each>
+    </View>
+  );
+  // Glass where the window draws it (lib/glass.ts): the page shows through, blurred; else the
+  // card's own fill, opaque (a tint alone left the page's text under the icons).
+  return props.frame ? (
+    props.frame(row)
+  ) : (
+    <GlassCapsule testID={props.testID} style={props.style}>
+      {row()}
     </GlassCapsule>
   );
 }
