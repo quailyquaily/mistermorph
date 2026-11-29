@@ -349,6 +349,31 @@ test("a draft is kept through 1, 5 and 2, and a resize keeps the level", async (
   }
 });
 
+test("a phone makes room for enlarged text, and keeps its layout at the standard size", async () => {
+  const days = Array.from({ length: 7 }, (_, index) => ({ date: `2026-11-0${index + 1}`, requests: 1, total_tokens: 10, input_tokens: 5, total_cost: 1, models: [] }));
+  const api = {
+    "GET /proxy:/overview": { body: { health: "ok", uptime_sec: 3700, llm: { model: "gpt-test" }, channel: {} } },
+    "GET /proxy:/stats/llm/usage": { body: { summary: { requests: 42, total_tokens: 12345, total_cost: 1.5 }, api_hosts: [], models: [] } },
+    "GET /proxy:/stats/llm/daily": { body: { to: "2026-11-07", days, summary: { requests: 7, total_cost: 7, cost_currency: "USD" }, models: [] } },
+  };
+  for (const [level, enlarged] of [["1", false], ["2", false], ["5", true]] as const) {
+    const opened = (location: string, width = 320) => openConsole({ location, api, width, height: 1600, kv: { [FONT_KEY]: level } });
+    // The console's readout under its portrait.
+    const overview = await opened("/overview");
+    await overview.app.waitFor(`id:overview-console-${enlarged ? "below" : "beside"} >> id:overview-readout`);
+    const wide = await opened("/overview", 1280);
+    await wide.app.waitFor("id:overview-console-beside >> id:overview-readout");
+    // The calendar's month under its head.
+    const calendar = await opened("/e/default/todo?view=calendar");
+    await calendar.app.waitFor("id:todo-calendar-month");
+    expect(calendar.app.shows("id:todo-calendar-month-room")).toBe(enlarged);
+    // The dates under the chart that fit, the last always.
+    const stats = await opened("/e/default/stats");
+    await stats.app.waitUntil(() => stats.app.texts().includes("11-07"));
+    for (const date of ["11-02", "11-03", "11-05", "11-06"]) expect(stats.app.texts().includes(date)).toBe(!enlarged);
+  }
+});
+
 /* ---------- Setup ---------- */
 
 interface SetupServer {

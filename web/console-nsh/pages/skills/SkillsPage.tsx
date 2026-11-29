@@ -783,7 +783,7 @@ export function SkillsPage() {
                             onChange={(value) => setLoaded(skill(), value)}
                             testID="skill-loaded"
                           />
-                          <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{enabledNote()}</Text>
+                          <Text class="min-w-0 shrink text-xs text-(--text-xs) leading-normal text-muted-foreground">{enabledNote()}</Text>
                         </View>
                       </PropertyRow>
                       <If when={skillSourceText(skill())}>

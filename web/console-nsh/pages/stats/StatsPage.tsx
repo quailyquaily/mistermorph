@@ -88,9 +88,14 @@ export function StatsPage() {
   // --font-size-hero: clamp(2.5rem, 2rem + 2vw, 4rem).
   const heroBase = () => Math.round(Math.min(64, Math.max(40, 32 + windowSize().width * 0.02)));
   // At the font size shown; enlarged, no wider than a narrow window's sheet has room for.
+  // The spotlight column's width, which its figure does not change.
+  const heroRoom = signal(0);
   const heroSize = () => {
     const size = textPoints(heroBase());
-    return Math.round(size <= heroBase() ? size : Math.max(heroBase(), Math.min(size, (windowSize().width - 70) / 5)));
+    if (size <= heroBase() || heroRoom() <= 0) return Math.round(Math.min(size, heroBase()));
+    // Enlarged, as far as its column holds the figure (a digit is some 0.6 of the size wide).
+    const fits = heroRoom() / (0.6 * Math.max(5, String(hero().primary.value).length));
+    return Math.round(Math.max(heroBase(), Math.min(size, fits)));
   };
 
   // Where the page is scrolled, across visits (its one column, beside the sidebar).
@@ -107,6 +112,7 @@ export function StatsPage() {
           <View class={wide() ? "flex-row" : ""} style={wide() ? { columnGap: sheetPad() + 10 } : { rowGap: 18 }}>
             <View
               class="justify-between"
+              onLayout={({ bounds }) => heroRoom.set(bounds.size.width)}
               style={{ rowGap: Math.round(Math.min(34, Math.max(18, windowSize().width * 0.024))), ...(wide() ? { flexGrow: 0.92, flexShrink: 1, flexBasis: 0 } : {}) }}
             >
 

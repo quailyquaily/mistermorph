@@ -15,6 +15,7 @@
 // schedule was written in (calendar-runs.js has the rule and the clock; the grid's days and
 // "today" are the same zone's).
 import { cleanup, computed, effect, signal, Text, untracked, View, type ViewRef, windowSize } from "nsh";
+import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { Button as BaseButton } from "nsh/base";
 import { currentLocale, translate } from "../../lib/core/context.js";
 import { formatDate } from "../../lib/core/intl-format.js";
@@ -267,6 +268,8 @@ export function TodoCalendar(props: TodoCalendarProps) {
     t("todo_weekday_fri"),
     t("todo_weekday_sat"),
   ];
+  // Enlarged, a phone's head has no room for the month beside its buttons: it goes under the head.
+  const monthBelow = () => props.mobile && textEnlarged() && windowSize().width < 340 * textScale();
   const monthTitle = () =>
     formatDate(activeMonth(), currentLocale(), { year: "numeric", month: props.mobile ? "short" : "long" });
   // The locale's clock, as the list's Today column and a job's runs write a time.
@@ -620,9 +623,10 @@ export function TodoCalendar(props: TodoCalendarProps) {
           class={`min-w-0 flex-1 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] ${props.mobile ? "text-foreground" : "text-muted-foreground"}`}
           role={props.mobile ? "header" : undefined}
           style={{ numberOfLines: 1 }}
-          testID="todo-calendar-month"
+          accessibilityElementsHidden={monthBelow()}
+          testID={monthBelow() ? "todo-calendar-month-room" : "todo-calendar-month"}
         >
-          {monthTitle()}
+          {monthBelow() ? "" : monthTitle()}
         </Text>
         <View class="mr-1">
           <Button variant="plain" size="xs" label={t("todo_calendar_today")} testID="todo-calendar-today" onPress={showToday} />
@@ -640,6 +644,11 @@ export function TodoCalendar(props: TodoCalendarProps) {
       </View>
 
       <View style={{ paddingHorizontal: props.mobile ? 12 : gutterX(), paddingBottom: props.mobile ? 0 : gutterY() }} class={props.mobile ? "" : "grow"}>
+        <If when={monthBelow()}>
+          <Text class="pt-2 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground" style={{ paddingHorizontal: INSET }} role="header" testID="todo-calendar-month">
+            {monthTitle()}
+          </Text>
+        </If>
         {/* Reading what ran: a hairline that moves, in room that is always there. */}
         <View class="h-0.5">
           <If when={history.loading()}>

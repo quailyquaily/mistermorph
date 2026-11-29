@@ -43,6 +43,8 @@ import {
 import { endpointDisplayItem, isConsoleLocalEndpoint, visibleEndpoints } from "../../lib/core/endpoints.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { localStore } from "../../lib/platform";
+import { isMobile } from "../../lib/shell";
+import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { locationOf, navigate } from "../../lib/router";
 import telegramLogo from "../../assets/images/channels/telegram.svg";
 import slackLogo from "../../assets/images/channels/slack.svg";
@@ -823,6 +825,10 @@ export function OverviewPage() {
   const rowGap = () => Math.min(80, Math.max(48, Math.round(windowSize().width * 0.07)));
   // Too narrow for a centred portrait with the card beside it: the two sit side by side as a pair.
   const narrow = () => windowSize().width <= 600;
+  // Enlarged, a readout needs a row of its own on a phone: the nodes and their cards lie one under another.
+  const stacked = () => textEnlarged() && isMobile();
+  /** A node's and a readout's width, with the text in it. */
+  const nodeStyle = () => ({ width: 208 * Math.max(1, textScale()), maxWidth: stacked() ? ("100%" as const) : ("45%" as const) });
 
   /** A node, with its readout below it, or beside it for the console. */
   function Node(props: { row: EndpointRow; index: number }) {
@@ -832,7 +838,7 @@ export function OverviewPage() {
         when={props.row.local}
         else={
           <View
-            style={{ ...entrance(), width: 208, maxWidth: "45%" }}
+            style={{ ...entrance(), ...nodeStyle() }}
             onLayout={queueConnections}
             testID={`overview-item-${props.row.endpoint_ref}`}
           >
@@ -842,22 +848,26 @@ export function OverviewPage() {
         }
       >
         <View
-          class={`w-full flex-row items-end justify-center ${narrow() ? "gap-4" : "gap-6"}`}
+          class={`w-full ${stacked() ? "items-center" : `flex-row items-end justify-center ${narrow() ? "gap-4" : "gap-6"}`}`}
           style={entrance()}
           onLayout={queueConnections}
           testID={`overview-item-${props.row.endpoint_ref}`}
         >
-          <If when={!narrow()}>
+          <If when={!narrow() && !stacked()}>
             <View class="flex-1" />
           </If>
-          <View style={{ maxWidth: 192 }}>
+          <View style={{ maxWidth: stacked() ? "100%" : 192 }}>
             <NodeLink row={props.row} />
           </View>
-          <View class={narrow() ? "shrink items-start" : "flex-1 items-start"} style={narrow() ? { flexBasis: 208 } : undefined}>
+          <View
+            testID={stacked() ? "overview-console-below" : "overview-console-beside"}
+            class={stacked() ? "max-w-full" : narrow() ? "shrink items-start" : "flex-1 items-start"}
+            style={narrow() && !stacked() ? { flexBasis: 208 } : undefined}
+          >
             <If when={readoutFor(props.row)}>
               {(readout) => (
-                <View style={{ width: 208, maxWidth: "100%" }}>
-                  <ReadoutCard readout={readout()} leader="left" short={narrow()} />
+                <View style={{ ...nodeStyle(), maxWidth: "100%" }}>
+                  <ReadoutCard readout={readout()} leader={stacked() ? "top" : "left"} short={narrow()} />
                 </View>
               )}
             </If>
@@ -871,7 +881,7 @@ export function OverviewPage() {
     const entrance = nodeEntrance(untracked(() => props.index));
 
     return (
-      <View style={{ ...entrance(), width: 208, maxWidth: "45%" }} onLayout={queueConnections}>
+      <View style={{ ...entrance(), ...nodeStyle() }} onLayout={queueConnections}>
         <View
           role="link"
           accessibilityLabel={t("overview_add_console")}

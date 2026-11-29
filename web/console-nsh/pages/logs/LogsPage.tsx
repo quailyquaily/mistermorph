@@ -8,7 +8,7 @@ import type { ListRef } from "nsh";
 import { batch, cleanup, computed, effect, List, signal, Text, token, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { currentLocale, endpointState, formatBytes, formatShortTime, runtimeApiFetchForEndpoint } from "../../lib/core/context.js";
-import { textScale } from "../../lib/stores/index.js";
+import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { filterLogEntries, logClock, logDayKey, logDayLabel, logFieldPreview, logSnapshotKey, parseLogLine } from "../../lib/core/logs.js";
 import { contentKeys, createArrivalTracker, createHighlightWindow } from "../../lib/core/arrivals.js";
 import { pushNotice } from "../../lib/core/notices.js";
@@ -651,7 +651,7 @@ export function LogsPage() {
           class="flex-1 bg-card"
           bodyClass="flex-1"
           title={t("logs_stream")}
-          meta={<Text class="font-mono text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground tabular-nums line-clamp-1">{metaText() || t("logs_meta_empty")}</Text>}
+          meta={<Text class="font-mono text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground tabular-nums min-w-0 shrink" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>{metaText() || t("logs_meta_empty")}</Text>}
           testID="logs-table"
         >
           <If when={!compact()}>

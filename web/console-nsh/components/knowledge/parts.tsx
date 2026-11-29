@@ -12,6 +12,7 @@
 // so sweeping the pointer down a list does not flash every row it passes.
 import type { InputRef, JSX, ScrollRef, ViewRef } from "nsh";
 import { cleanup, effect, keymap, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
+import { textEnlarged } from "../../lib/stores/index.js";
 import { withAlpha } from "../motion/color";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
@@ -563,19 +564,23 @@ export function PropertyList(props: { children?: JSX.Element; testID?: string })
   );
 }
 
-/** A label and its value: 12pt caps label in a 112pt column (88 on phones), 12pt value. */
+/**
+ * A label and its value: 12pt caps label in a 112pt column (88 on phones), 12pt value. Enlarged, a
+ * phone's row has no room for both beside each other: the value lies under its label.
+ */
 export function PropertyRow(props: { label: string; children?: JSX.Element; center?: boolean; testID?: string }) {
+  const stacked = () => textEnlarged() && isMobile();
   return (
     <View
       testID={props.testID}
-      class={`flex-row border-b border-line-soft/80 py-[11px] ${props.center ? "items-center" : "items-start"} ${isMobile() ? "gap-3" : "gap-4"}`}
+      class={`border-b border-line-soft/80 py-[11px] ${stacked() ? "gap-1.5" : `flex-row ${props.center ? "items-center" : "items-start"} ${isMobile() ? "gap-3" : "gap-4"}`}`}
     >
       <Text
-        class={`text-xs text-(--text-xs) uppercase leading-(--leading-15-6) tracking-[0.04em] text-muted-foreground ${isMobile() ? "w-(--col-88)" : "w-(--col-112)"} ${props.center ? "" : "pt-[1.2px]"}`}
+        class={`text-xs text-(--text-xs) uppercase leading-(--leading-15-6) tracking-[0.04em] text-muted-foreground ${stacked() ? "" : isMobile() ? "w-(--col-88)" : "w-(--col-112)"} ${props.center ? "" : "pt-[1.2px]"}`}
       >
         {props.label}
       </Text>
-      <View class="flex-1 gap-2" style={{ minWidth: 0 }}>
+      <View class={stacked() ? "gap-2" : "flex-1 gap-2"} style={{ minWidth: 0 }}>
         {props.children}
       </View>
     </View>
