@@ -119,3 +119,7 @@ notes:
 - Remaining documented behavior: sending during byte reads silently excludes the pending files, including a failed send; a never-ending read blocks later pastes in that draft. No new claims of native/mobile support.
 - Installs: none. Harness state/output and Cargo shared-cache metadata were written outside the worktree; observed temporary paths recorded in run outside list. No shared temporary paths or caches deleted.
 - Round 2 of 3: review/ → ready/. Nothing merged, tagged or shipped. Owner should inspect event-time browser metadata/queue handling and the nonblocking extensionless-filename edge case.
+
+## factory · 2026-11-29 23:01
+Shipped on the owner's word, with the other items in ready/ (FT205–FT210). Merge commit 47c847dc, tag v0.3.150, master pushed at d6ad8cfc. Merged cleanly.
+On the merged master: gofmt, go vet and go test ./... pass; nsh check passes; scripts/test.sh ran 197 files with one failure, scripts/color-steps.test.mjs on a border colour in master's own CoContributors.tsx, fixed in d6ad8cfc and re-run alone (the whole suite was not run again after that one-class change). No linked issue or pull request. Branch kept (ship has no clean action).
