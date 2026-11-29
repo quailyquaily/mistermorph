@@ -67,3 +67,6 @@ Claude Code 已调查最新远端 `origin/master` commit `2e3f142f4f5cea7ac799f8
 
 ## 调查副作用披露
 cc 曾误执行 `/opt/morph/morph version`，程序尝试打开默认数据库后因 schema 较新退出；未进一步核对该数据库，不能声称该操作绝无副作用。
+
+## factory · 2026-11-29 22:28
+Moved from backlog to stop on the owner's word. Parked: the factory ignores it until the owner moves it back.
