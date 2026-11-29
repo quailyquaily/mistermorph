@@ -26,3 +26,6 @@ Inspected origin/master 7f5f95e353b65337ebeeb84b0d672687cf72fa56 and all existin
 - tests/chat-solo-mode.test.tsx already provides Solo/thread data and phone fixtures. Reuse/extend applicable mode and navigation coverage; inspect the current shared PopupList and host event paths during reproduction.
 - FT186 introduced Solo, FT188 covers mobile return-to-Solo, FT203 covers thread-card activation and FT204 covers root Back; none requests this Threads popup fix. Preserve those behaviors and historical done records. FT206 independently removes the special Solo row from Topics mode, not this popup or the mode dropdown.
 - No backend/thread lifecycle redesign, blanket event suppression, new popup system, implementation, tests or live-device reproduction in this intake. The duplicate-open symptom is owner-reported and has not been independently reproduced here.
+
+## factory · 2026-11-29 13:10
+Owner, quoted verbatim: “move FT207 back to backlog”. Moved new/ → backlog/; not built, no branch.
