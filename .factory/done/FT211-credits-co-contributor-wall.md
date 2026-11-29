@@ -42,3 +42,13 @@ Generic profile draft: approved display name; GitHub link if authorized; disclai
 - web/console-nsh/pages/settings/SettingsPage.tsx and lib/router.ts
 - web/console-nsh/lib/i18n/index.js (Chinese/English/Japanese)
 Recheck latest architecture before implementation. Test schema/state/ID/SHA validation and exclusion of unapproved/private data, CLI/API consistency, old-response compatibility, empty/error states, avatar fallback, profile deep links and unknown IDs, desktop/mobile navigation and accessibility. Follow repository-required Go and NSH checks; manually inspect light/dark and mobile layouts. No implementation or tests were performed as part of this backlog intake.
+
+## factory · 2026-11-29 22:20
+Moved to done on the owner's word. The owner had it built directly on master, outside the factory's build and review runs: commit d50939b2 (2026-11-29), pushed. No item branch.
+
+What shipped differs from the proposal above, by the owner's decisions during the build:
+- The wall is a page of its own, /settings/credits/co-contributors, opened from one row on Credits; a person is /settings/credits/co-contributors/<id>, a panel at the right of the wall on wide windows (as Contacts' panel) and a level of the Settings page on phones, three tiles in a row.
+- The wall's order is the reader's: most requests (default), name, oldest or newest first.
+- A request shows its sentence and a link to the commit that first built it. The Console shows no scope tag, no follow-ups, no pending text and no sentence about asking versus coding; the CLI keeps them.
+- Requests carry accepted_at. Schema and entry rules: docs/console/credits-co-contributors.md.
+- First entry, added and named by the owner: linhui0813-byte, with FT191 (1707f05c), FT195 (09042436) and FT197 (799dfcd6) as the first implementations.
