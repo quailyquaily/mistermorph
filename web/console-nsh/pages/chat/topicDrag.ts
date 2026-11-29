@@ -20,6 +20,7 @@
 // in nsh 0.4.0). Letting go over one drops it there; anywhere else, Escape, a gesture the system
 // takes away, the tag view going or the row going, change nothing.
 import { cleanup, computed, effect, keymap, PanResponder, platform, signal, untracked, type ViewRef } from "nsh";
+import { holdEscape } from "../../components/ui";
 import type { TopicRow } from "./chatController";
 
 type Point = { x: number; y: number };
@@ -147,6 +148,8 @@ export function createTopicDrag(options: {
   // The row whose press a hold took (letting go of a lifted topic opens nothing), for a moment
   // after the hold ends: the press arrives after the touch's end.
   let pressTaken: { rowKey: string; stop: () => void } | null = null;
+
+  holdEscape(() => drag() !== null);
 
   // The pointer in the list's content, while it is over the list's viewport.
   const pointer = computed((): Point | null => {

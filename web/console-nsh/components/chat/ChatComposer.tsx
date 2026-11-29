@@ -47,6 +47,7 @@ import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { COMPOSER_INPUT_CLASS, ComposerFieldSlot, composerPlaceholderShown } from "./ComposerFieldSlot";
 import { ComposerMeasure, INITIAL_MEASURES } from "./ComposerMeasure";
 import { followComposerLayout, ONE_ROW, type ComposerLayout } from "./composerRows";
+import { provideComposerStop, type ComposerStop } from "./composerStop";
 import { t } from "./i18n";
 import { AttachSourceSheet, type AttachSource, type AttachSourceLabels } from "./AttachSourceSheet";
 import { draftFilePillClass, fileIcon } from "./filePill";
@@ -153,6 +154,11 @@ export interface ChatComposerProps {
   /** The quote bar's words: its title, Cancel, and the bar's name for screen readers. */
   editLabels?: { title: string; cancel: string; quote: string };
   onEditCancel?: () => void;
+  /**
+   * The conversation's message field: Escape in it (or the keys the user chose) stops its running
+   * task (composerStop.ts). Every other composer is without it.
+   */
+  stop?: ComposerStop;
   /** `keyboardDismissed`: Send lowered the touch keyboard, and the field should stay unfocused. */
   onSubmit?: (options?: { keyboardDismissed?: boolean }) => void;
   onAttach?: () => void;
@@ -511,6 +517,13 @@ export function ChatComposer(props: ChatComposerProps) {
     // An application shortcut too: off where those are (the edit's own Cancel button stays).
     if (!shortcutsEligible() || props.editQuote === undefined || props.sending || popupOpen() || leaving()) return;
     cleanup(keymap.bind("escape", () => props.onEditCancel?.(), { when: "always" }));
+  });
+
+  // Escape in the field stops the conversation's running task, where nothing else has the key.
+  provideComposerStop({
+    stop: () => props.stop,
+    free: () => shortcutsEligible() && focused() && !props.disabled && !leaving() && !composing() && !suggestionsVisible(),
+    editing: () => props.editQuote !== undefined,
   });
 
   // Typing other text leaves the sent message being browsed.

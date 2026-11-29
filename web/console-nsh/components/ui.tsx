@@ -1023,6 +1023,27 @@ export function trackPopup(open: () => boolean) {
   });
 }
 
+// What else Escape is for while it is there, beside the popups: a layer over the page (a sheet, the
+// phone navigation's sheet, a picker's list, a drag under way), or a panel beside the content that
+// Escape closes. The chat's own Escape (components/chat/composerStop.ts: stopping the running
+// task) holds back for them, as it does for a popup.
+const layerHolds = signal(0);
+const paneHolds = signal(0);
+
+/** Whether something takes `keys` before the message field's own use of them: a layer any keys, a panel plain Escape. */
+export const escapeHeld = (keys = "escape") => layerHolds() > 0 || (keys === "escape" && paneHolds() > 0);
+
+/** Counts a layer or a panel that Escape is for while `active()` says so, until the calling component goes. */
+export function holdEscape(active: () => boolean, kind: "layer" | "pane" = "layer") {
+  const holds = kind === "pane" ? paneHolds : layerHolds;
+  const held = computed(() => !!active());
+  effect(() => {
+    if (!held()) return;
+    untracked(() => holds.set(untracked(holds) + 1));
+    cleanup(() => holds.set(untracked(holds) - 1));
+  });
+}
+
 /**
  * Escape closes a panel beside the content (a `SidePane` column, a settings or store pane at the
  * right) while `active()` holds, but never while a popup is open over the page: the binding is
@@ -1033,6 +1054,7 @@ export function trackPopup(open: () => boolean) {
  * (lib/shortcutPolicy.ts); the panel's close or back button is there as ever.
  */
 export function bindPaneEscape(close: () => void, active: () => boolean = () => true, options?: KeyBindingOptions) {
+  holdEscape(active, "pane");
   effect(() => {
     if (!shortcutsEligible() || !active() || popupOpen()) return;
     cleanup(keymap.bind("escape", () => close(), options));

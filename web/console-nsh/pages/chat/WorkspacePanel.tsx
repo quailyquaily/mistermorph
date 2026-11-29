@@ -8,7 +8,7 @@
 // actions as 32pt squares.
 import { Image, List, Scroll, Text, token, View } from "nsh";
 import { Sheet } from "nsh/base";
-import { Button, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
+import { Button, holdEscape, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
 import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
@@ -444,6 +444,7 @@ export function WorkspacePanelTabs(props: {
  * take it away (there is no scrim beside it on a phone to press).
  */
 export function WorkspaceSheet(props: { open: boolean; onClose: () => void; children?: any }) {
+  holdEscape(() => props.open);
   return (
     <Sheet
       open={props.open}

@@ -12,6 +12,7 @@ import {
   serializeShortcutOverrides,
   SHORTCUT_ACTIONS,
   shortcutIssue,
+  STOP_TASK,
   type ShortcutEnv,
 } from "../lib/shortcuts";
 
@@ -55,7 +56,7 @@ test("every default can be used where it is the default: no clash, no browser ke
         expect(seen.has(binding.keys)).toBe(false);
         seen.add(binding.keys);
         expect(binding.shadowedBy).toBe(undefined);
-        const issue = shortcutIssue(binding.keys, env, apple);
+        const issue = shortcutIssue(binding.keys, env, apple, binding.id);
         // Only notes (Alt+Shift and Shift+/ type in a text field, so they act outside one).
         expect(issue === null || issue.level === "note").toBe(true);
         expect(issue?.reason === "shortcuts_note_editor").toBe(false);
@@ -63,7 +64,7 @@ test("every default can be used where it is the default: no clash, no browser ke
       }
     }
   }
-  expect(SHORTCUT_ACTIONS.length).toBe(13);
+  expect(SHORTCUT_ACTIONS.length).toBe(14);
 });
 
 test("keys the system, the browser or the Console keep are refused, with the reason", () => {
@@ -95,6 +96,36 @@ test("keys the system, the browser or the Console keep are refused, with the rea
   expect(reason("g", "desktop")).toEqual({ level: "note", reason: "shortcuts_note_typing" });
   expect(reason("alt+shift+9", "web")?.reason).toBe("shortcuts_note_typing");
   expect(reason("mod+shift+y", "web")).toBe(null);
+});
+
+test("Escape is kept for everything but stopping the task from the message field, whose keys the field must leave free", () => {
+  for (const env of ENVS) {
+    for (const apple of [false, true]) {
+      expect(keysOf(env, apple)[STOP_TASK]).toBe("escape");
+      for (const action of SHORTCUT_ACTIONS) {
+        const issue = shortcutIssue("escape", env, apple, action.id);
+        expect([action.id, issue?.reason ?? null]).toEqual([action.id, action.id === STOP_TASK ? null : "shortcuts_reason_moving"]);
+      }
+      const reason = (keys: string) => shortcutIssue(keys, env, apple, STOP_TASK)?.reason ?? null;
+      // Typing, moving and editing keys of the field are its own; they would never stop anything.
+      for (const keys of ["x", "shift+x", "alt+x", "shift+/", "ctrl+backspace", "alt+up", "ctrl+enter", "ctrl+home"]) expect([keys, reason(keys)]).toEqual([keys, "shortcuts_reason_field"]);
+      for (const keys of ["tab", "enter", "shift+enter", "up"]) expect(reason(keys)).toBe("shortcuts_reason_moving");
+      expect(reason("mod+c")).toBe("shortcuts_reason_editing");
+      // Those it leaves free are fine, with no word of other text fields.
+      for (const keys of ["ctrl+.", "mod+shift+u", "f8"]) expect([keys, reason(keys)]).toEqual([keys, null]);
+    }
+  }
+  // Saved as any other: changed, removed, and Escape for another action ignored.
+  const saved = (bindings: Record<string, string>) => parseShortcutOverrides(JSON.stringify({ version: 1, bindings }), "web", false);
+  expect(saved({ [STOP_TASK]: "ctrl+." })).toEqual({ [STOP_TASK]: "ctrl+." });
+  expect(saved({ [STOP_TASK]: "" })).toEqual({ [STOP_TASK]: "" });
+  expect(saved({ [STOP_TASK]: "x", "chat.newTopic": "escape", "nav.chat": "ctrl+shift+u" })).toEqual({ "nav.chat": "ctrl+shift+u" });
+  // Changes saved before this action was there stay as they were, beside its default.
+  expect(keysOf("web", false, saved({ "chat.newTopic": "ctrl+shift+u", "chat.searchTopics": "" }))).toMatchObject({
+    "chat.newTopic": "ctrl+shift+u",
+    "chat.searchTopics": "",
+    [STOP_TASK]: "escape",
+  });
 });
 
 test("saved changes: a removed shortcut stays removed, anything unreadable falls back to the default", () => {

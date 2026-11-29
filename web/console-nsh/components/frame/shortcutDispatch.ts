@@ -6,6 +6,11 @@
 // open (they own the keyboard) or while Settings records a new shortcut. A focused text editor
 // keeps its own keys: nsh puts the components' bindings after the app's.
 //
+// An action of the message field (`inField`: stopping the running task) is bound in the field too,
+// whatever its keys: the field provides it only while it has the focus and the key is free
+// (components/chat/composerStop.ts). Those have an effect of their own: they come and go with the
+// focus, and the rest stay bound meanwhile.
+//
 // Nothing at all is bound where application shortcuts are off (lib/shortcutPolicy.ts: a browser's
 // phone layout, the phone app without a known hardware keyboard): every key is then the page's,
 // the field's and the system's, as if the Console had no shortcuts. The effect follows the policy,
@@ -29,6 +34,7 @@ import {
   loadShortcuts,
   provideShortcut,
   SHORTCUT_ACTIONS,
+  shortcutAction,
   shortcutProvider,
   shortcutRecording,
 } from "../../lib/shortcuts";
@@ -70,20 +76,24 @@ export function startShortcutDispatch() {
     inWorkspace,
   );
 
-  effect(() => {
-    if (!shortcutsEligible()) return;
-    if (popupOpen() || shortcutRecording()) return;
-    for (const binding of effectiveShortcuts()) {
-      if (!binding.keys || binding.shadowedBy) continue;
-      const provider = shortcutProvider(binding.id);
-      if (!provider || !provider.available()) continue;
-      const run = provider.run;
-      try {
-        cleanup(keymap.bind(binding.keys, () => untracked(run)));
-      } catch (error) {
-        // nsh refuses keys the platform keeps; Settings never saves them, but say so if one gets here.
-        console.warn(`keyboard shortcuts: cannot bind ${binding.keys} (${binding.id}):`, (error as Error)?.message || error);
-      }
+  effect(() => bindShortcuts(false));
+  effect(() => bindShortcuts(true));
+}
+
+/** Binds the keys of the actions that can act now, for the calling effect's life. */
+function bindShortcuts(inField: boolean) {
+  if (!shortcutsEligible()) return;
+  if (popupOpen() || shortcutRecording()) return;
+  for (const binding of effectiveShortcuts()) {
+    if (!binding.keys || binding.shadowedBy || Boolean(shortcutAction(binding.id)?.inField) !== inField) continue;
+    const provider = shortcutProvider(binding.id);
+    if (!provider || !provider.available()) continue;
+    const run = provider.run;
+    try {
+      cleanup(keymap.bind(binding.keys, () => untracked(run), inField ? { when: "always" } : undefined));
+    } catch (error) {
+      // nsh refuses keys the platform keeps; Settings never saves them, but say so if one gets here.
+      console.warn(`keyboard shortcuts: cannot bind ${binding.keys} (${binding.id}):`, (error as Error)?.message || error);
     }
-  });
+  }
 }

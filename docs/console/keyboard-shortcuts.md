@@ -52,8 +52,8 @@ A key the Console itself gives to an action of the app or of a page:
 
 - the actions in the table below;
 - in the chat: Enter to send (Shift+Enter is a new line), Up and Down through
-  the messages sent before, Escape to leave an edit, and the number keys of a
-  question's choices;
+  the messages sent before, Escape to leave an edit, Escape to stop the
+  running task, and the number keys of a question's choices;
 - Escape closing a panel beside the content (an activity's details, a
   channel's settings, a skill in the store).
 
@@ -125,6 +125,7 @@ elsewhere.
 | New topic | `Mod+Shift+O` | `Mod+N` | on the Chat page |
 | Search topics | `Mod+K` | `Mod+K` | on the Chat page, while the topic list shows |
 | Go to the message field | `Mod+I` | `Mod+I` | on the Chat page, while a conversation shows |
+| Stop the running task | `Escape` | in the Chat page's message field, see below |
 | Go to Topics | `Alt+Shift+1` | `Mod+1` | on every page |
 | Go to Contacts | `Alt+Shift+2` | `Mod+2` | on every page |
 | Go to TODO | `Alt+Shift+3` | `Mod+3` | on every page |
@@ -146,6 +147,44 @@ No default replaces a browser feature people rely on (the address bar, find,
 print, reload, zoom, back and forward, ...), and none uses a key the text
 editor of Memories, Skills and TODO uses.
 
+### Stopping the running task
+
+Escape in the message field stops the task its conversation is running,
+Solo's included. It asks the runtime the topic belongs to once
+(`POST /tasks/{id}/stop`) and names that task, so nothing else is stopped: not
+another topic's task, a work thread, a TODO run, a background process, nor the
+task that runs next. The draft, its files, the caret, a recording and Send
+stay as they are; Send never becomes Stop.
+
+It acts only while all of this holds, and does nothing otherwise:
+
+- the message field has the focus, in the conversation shown (not in a
+  worker's message field, a search field or another page);
+- exactly one task of the conversation is running. A queued task, one that
+  waits on an approval, a message steered into the running task, and a task
+  that is already stopping do not count. With none or several, with the
+  conversation still loading or failed to load, with the agent away or
+  read-only, while a message is being sent, and in Awareness (whose runs are
+  background work), there is no target;
+- nothing else has Escape. A dialog, sheet, menu or list, the suggestions, an
+  input method, an edit, a panel over or beside the conversation, and a topic
+  being dragged take it first. The press that ends one of those never also
+  stops the task, nor do its repeats while the key stays down: press again.
+
+Once the runtime has taken the stop, the task counts as stopping until it has
+ended. A stop that failed is said as any other error of the page and can be
+asked again. A control that asked for the same execution's stop first is the
+only one to ask (`web/console-nsh/lib/stopRequests.ts`, which a TODO item's
+two Stop buttons share).
+
+The keys can be changed like any other, but not to ones the message field
+uses itself (typing, moving, editing). Other keys than Escape also act while
+an edit or a panel is open. Escape cannot be recorded (it cancels the
+recording): **Reset** gives it back.
+
+Limits: on an X11 desktop the system does not mark a held key's repeats, so
+holding the Escape that closed a dialog may count as a new press.
+
 ## When a shortcut acts
 
 - Once per press: holding the keys down does not repeat it.
@@ -153,6 +192,8 @@ editor of Memories, Skills and TODO uses.
   what the browser does with it elsewhere.
 - Not while a dialog, a menu, a list of choices or the composer's suggestions
   are open (they own the keyboard), and not while Settings records new keys.
+- A key press another script or a browser extension has already handled
+  (`preventDefault`) never stops a task.
 - In a text field, keys with Control or Command act (except the editing ones);
   keys without them type. So `Shift+/` types `?` in the message field, and in
   the browser the `Alt+Shift` page keys act only outside a text field (they
@@ -179,7 +220,8 @@ Keys that cannot be used are refused with the reason, and recording goes on:
 
 - Tab, Enter, Space, Escape, the arrows, Home, End, Page Up and Down,
   Backspace and Delete, alone or with Shift: the Console uses them to move,
-  press, scroll and edit.
+  press, scroll and edit. Escape is the default of stopping the running task
+  and of nothing else.
 - `Mod+A`, `Mod+C`, `Mod+V`, `Mod+X`, `Mod+Z`, `Mod+Y`, `Mod+Shift+Z`:
   editing.
 - What the system keeps: `⌘Q`, `⌘H`, `⌥⌘H`, `⌘M`, `⌃⌘F`, `⌘Tab`, `⌘Space`,
@@ -225,7 +267,7 @@ the other is shown as not active. A change saved in another window or tab
 applies at once.
 
 Action identifiers: `chat.newTopic`, `chat.searchTopics`,
-`chat.focusComposer`, `nav.chat`, `nav.contacts`, `nav.todo`, `nav.memories`,
+`chat.focusComposer`, `chat.stopTask`, `nav.chat`, `nav.contacts`, `nav.todo`, `nav.memories`,
 `nav.skills`, `nav.stats`, `nav.audit`, `nav.settings`,
 `frame.toggleSidebar`, `help.shortcuts`.
 
@@ -244,8 +286,13 @@ Action identifiers: `chat.newTopic`, `chat.searchTopics`,
   keys once through nsh's `keymap`, which keeps text fields' typing keys,
   ignores keys being composed, and does not repeat on held keys. A page says
   what an action does with `provideShortcut(id, run, available)`.
+- `web/console-nsh/components/chat/composerStop.ts`: when the message field
+  provides `chat.stopTask`. Anything new that Escape closes over or beside the
+  chat must count as a popup (`trackPopup`) or say so (`holdEscape`,
+  `bindPaneEscape`, `components/ui.tsx`).
 - `web/console-nsh/components/settings/ShortcutsPanel.tsx`: the Settings list.
 - Tests: `web/console-nsh/tests/keyboard-shortcuts-model.test.tsx`,
-  `keyboard-shortcuts.test.tsx` and `shortcut-eligibility.test.tsx`; the
+  `keyboard-shortcuts.test.tsx`, `shortcut-eligibility.test.tsx` and
+  `chat-escape-stop.test.tsx`; the
   Android decision in `web/console-nsh/android/test/.../HardwareKeyboardTest.java`
   (`scripts/android-host.sh test`).

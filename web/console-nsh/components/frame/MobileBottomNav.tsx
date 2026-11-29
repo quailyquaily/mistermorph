@@ -42,7 +42,7 @@ import { bezier, easeProgress, MOTION_EASE, MOTION_EXIT_EASE, MOTION_SHEET_IN, M
 import defaultEndpointAvatar from "../../assets/images/app_logo_current.svg";
 import { mobilePopupEntrance } from "../../lib/mobilePopup";
 import { CONTINUOUS } from "../corners";
-import { MENU_POPUP_STYLE, POPUP_RADIUS, POPUP_TITLE_HEIGHT, PopupTitle, type IconName } from "../ui";
+import { holdEscape, MENU_POPUP_STYLE, POPUP_RADIUS, POPUP_TITLE_HEIGHT, PopupTitle, type IconName } from "../ui";
 import { AgentAvatar, AgentList } from "./AgentSwitcher";
 import { usePersonaSummary } from "./personaSummary";
 import { NavList } from "./Sidebar";
@@ -196,6 +196,7 @@ function SheetLayer(props: {
   onBox: (box: { y: number; height: number }) => void;
 }) {
   keymap.bind("escape", () => props.onClose());
+  holdEscape(() => true);
   // Android's Back closes the sheet before it leaves the page.
   onSystemBack(() => !props.closing, () => props.onClose());
   // The page's size (the layer covers it), the window's until the layer's first layout.

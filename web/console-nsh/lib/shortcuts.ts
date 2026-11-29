@@ -3,7 +3,8 @@
 // it is saved. The keys themselves are bound in one place, components/frame/shortcutDispatch.ts,
 // through nsh's `keymap` (which already leaves text fields their typing and editing keys, ignores
 // keys an input method is composing, and fires once per press of a held key); pages say what an
-// action does with `provideShortcut`. docs/console/keyboard-shortcuts.md lists the defaults.
+// action does with `provideShortcut` (the message field's own: components/chat/composerStop.ts).
+// docs/console/keyboard-shortcuts.md lists the defaults.
 //
 // A keystroke is nsh's text (`"mod+shift+o"`, `"alt+shift+1"`): `mod` is Command on Apple
 // keyboards and Control elsewhere. Saved keystrokes are canonical (`"ctrl+shift+o"`), so a saved
@@ -26,7 +27,18 @@ export interface ShortcutAction {
   page?: string;
   /** Its keys when nothing was changed, per environment ("" for none). */
   defaults: Record<ShortcutEnv, string>;
+  /**
+   * It acts from the chat's message field, and only while that has the focus
+   * (components/chat/composerStop.ts): its keys are bound in the field too, plain Escape may be
+   * one of them, and keys the field types, moves or edits with may not.
+   */
+  inField?: boolean;
+  /** The i18n key of what its row in Settings says about where it acts. */
+  noteKey?: string;
 }
+
+/** Stops the task the chat's message field has running. */
+export const STOP_TASK = "chat.stopTask";
 
 // Browsers never pass Control/Command with N, T, W or a digit to the page (new window, tabs), so
 // the browser's defaults use Control/Command+Shift+O for a new topic and Alt+Shift with a digit for
@@ -36,6 +48,15 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   { id: "chat.newTopic", group: "chat", titleKey: "shortcuts_action_new_topic", defaults: { desktop: "mod+n", web: "mod+shift+o" } },
   { id: "chat.searchTopics", group: "chat", titleKey: "shortcuts_action_search_topics", defaults: { desktop: "mod+k", web: "mod+k" } },
   { id: "chat.focusComposer", group: "chat", titleKey: "shortcuts_action_focus_composer", defaults: { desktop: "mod+i", web: "mod+i" } },
+  // Escape is the Console's own everywhere else (dialogs, menus, panels), and theirs first here too.
+  {
+    id: STOP_TASK,
+    group: "chat",
+    titleKey: "shortcuts_action_stop_task",
+    noteKey: "shortcuts_note_stop_task",
+    defaults: { desktop: "escape", web: "escape" },
+    inField: true,
+  },
   { id: "nav.chat", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/chat", defaults: { desktop: "mod+1", web: "alt+shift+1" } },
   { id: "nav.contacts", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/contacts", defaults: { desktop: "mod+2", web: "alt+shift+2" } },
   { id: "nav.todo", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/todo", defaults: { desktop: "mod+3", web: "alt+shift+3" } },
@@ -242,18 +263,28 @@ const BROWSER_WARNINGS_OTHERS: [string, string[]][] = [
   ["shortcuts_browser_history", ["ctrl+h"]],
 ];
 
+/** Whether a text field uses the keystroke itself (nsh's `Keystroke::edits_text`). */
+function editsText(stroke: Stroke): boolean {
+  if (/^f[0-9]+$/.test(stroke.key)) return false;
+  if (stroke.key.length > 1) return true;
+  return !(stroke.ctrl || stroke.cmd) || EDITING_KEYS.has(stroke.key);
+}
+
 /**
  * What stands in the way of `keys` as a shortcut in `env` (`apple`: Apple's conventions): an
  * error (it cannot be used: the system, the browser or the Console keeps it), a warning (it works,
  * but replaces a browser feature while the Console has the focus), a note (it works with limits),
- * or null.
+ * or null. `id`: the action they are for; one that acts from the message field (`inField`) may have
+ * plain Escape, and no keys the field uses itself.
  */
-export function shortcutIssue(keys: string, env: ShortcutEnv, apple: boolean): ShortcutIssue | null {
+export function shortcutIssue(keys: string, env: ShortcutEnv, apple: boolean, id = ""): ShortcutIssue | null {
+  const inField = Boolean(shortcutAction(id)?.inField);
   const stroke = parseStroke(keys, apple);
   if (!stroke) return { level: "error", reason: "shortcuts_reason_invalid" };
   const text = strokeText(stroke);
   const has = (list: string[]) => strokeSet(list, apple).has(text);
   const command = stroke.ctrl || stroke.cmd;
+  if (inField && text === "escape") return null;
   // Alone or with Shift (selecting, Shift+Tab, a new line), save Shift+Escape.
   if (!stroke.ctrl && !stroke.alt && !stroke.cmd && MOVING_KEYS.has(stroke.key) && !(stroke.shift && stroke.key === "escape")) {
     return { level: "error", reason: "shortcuts_reason_moving" };
@@ -266,11 +297,12 @@ export function shortcutIssue(keys: string, env: ShortcutEnv, apple: boolean): S
   if (env === "web" && has([...BROWSER_KEEPS, ...(apple ? BROWSER_KEEPS_APPLE : BROWSER_KEEPS_OTHERS)])) {
     return { level: "error", reason: "shortcuts_reason_browser" };
   }
+  if (inField && stroke.key !== "escape" && editsText(stroke)) return { level: "error", reason: "shortcuts_reason_field" };
   if (env === "web") {
     for (const [reason, list] of BROWSER_WARNINGS) if (has(list)) return { level: "warning", reason };
     for (const [reason, list] of apple ? BROWSER_WARNINGS_APPLE : BROWSER_WARNINGS_OTHERS) if (has(list)) return { level: "warning", reason };
   }
-  if (editorKeys(apple).has(text)) return { level: "note", reason: "shortcuts_note_editor" };
+  if (!inField && editorKeys(apple).has(text)) return { level: "note", reason: "shortcuts_note_editor" };
   // Without Control or Command a key types (Alt and Option type characters on many keyboards):
   // nsh leaves it to a focused text field.
   if (!command && stroke.key.length === 1) return { level: "note", reason: "shortcuts_note_typing" };
@@ -310,7 +342,7 @@ export function parseShortcutOverrides(raw: string | null, env: ShortcutEnv, app
       continue;
     }
     const keys = canonicalKeys(value, apple);
-    if (!keys || shortcutIssue(keys, env, apple)?.level === "error") {
+    if (!keys || shortcutIssue(keys, env, apple, id)?.level === "error") {
       console.warn(`keyboard shortcuts: ignoring the saved ${JSON.stringify(value)} of ${id}`);
       continue;
     }
@@ -421,7 +453,7 @@ export interface ShortcutCheck {
 export function checkShortcut(id: string, keys: string): ShortcutCheck {
   const apple = appleKeys();
   const canonical = canonicalKeys(keys, apple);
-  const issue = shortcutIssue(keys, currentShortcutEnv(), apple);
+  const issue = shortcutIssue(keys, currentShortcutEnv(), apple, id);
   const conflict = canonical
     ? untracked(effectiveShortcuts).find((binding) => binding.id !== id && binding.keys === canonical)?.id
     : undefined;
@@ -476,7 +508,10 @@ interface Provider {
   run: () => void;
   available: () => boolean;
 }
-const providers = signal<Provider[]>([]);
+const pageProviders = signal<Provider[]>([]);
+// The message field's come and go with its focus: the page's shortcuts stay bound meanwhile.
+const fieldProviders = signal<Provider[]>([]);
+const providersOf = (id: string) => (shortcutAction(id)?.inField ? fieldProviders : pageProviders);
 
 /**
  * Says what action `id` does while the calling component is mounted, and when it can
@@ -484,13 +519,14 @@ const providers = signal<Provider[]>([]);
  */
 export function provideShortcut(id: string, run: () => void, available: () => boolean = () => true) {
   const provider: Provider = { id, run, available };
+  const providers = providersOf(id);
   untracked(() => providers.set([...providers(), provider]));
   cleanup(() => untracked(() => providers.set(providers().filter((item) => item !== provider))));
 }
 
 /** The provider that acts for `id` now, or null. */
 export function shortcutProvider(id: string): Provider | null {
-  const list = providers();
+  const list = providersOf(id)();
   for (let i = list.length - 1; i >= 0; i -= 1) if (list[i].id === id) return list[i];
   return null;
 }

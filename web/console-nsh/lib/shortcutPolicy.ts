@@ -16,9 +16,10 @@
 //
 // An application shortcut is a key the Console itself gives to an action of the app or of a page:
 // the actions of lib/shortcuts.ts, and in the chat Enter to send, Up and Down through the sent
-// messages, Escape to leave an edit, the number keys of a question's choices, and Escape closing
-// a panel beside the content. Keys that operate the control that has the focus or a popup that is
-// open (a dialog's Escape, a list's arrows and Enter, a splitter's arrows) are not: they stay.
+// messages, Escape to leave an edit and to stop the running task, the number keys of a question's
+// choices, and Escape closing a panel beside the content. Keys that operate the control that has the
+// focus or a popup that is open (a dialog's Escape, a list's arrows and Enter, a splitter's arrows)
+// are not: they stay.
 // docs/console/keyboard-shortcuts.md lists both.
 import { isMobile } from "./layout";
 import { physicalKeyboard, runtime, type Boot, type PhysicalKeyboard } from "./platform";

@@ -349,6 +349,14 @@ export function onPasteMade(listener: { start: (id: string) => void; end: (id: s
   ];
   return () => stops.forEach((stop) => stop());
 }
+/**
+ * Hears that the key being pressed in the browser's page is already someone else's (host.js
+ * `watchTakenKeys`), before a shortcut of the app that has that key acts.
+ */
+export function onKeyTaken(listener: () => void) {
+  if (!hosted) return () => {};
+  return hostChannel.on("morph.key.taken", () => listener());
+}
 /** Hears a press on a notification this app showed: its `id`. */
 export function onNotificationPress(listener: (id: string) => void) {
   if (!hosted) return () => {};

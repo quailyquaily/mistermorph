@@ -41,6 +41,7 @@ import { modelVendorMeta } from "../../lib/core/model-vendor.js";
 import { isDesktop, isVisible } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
+import { claimStop, releaseStop, todoStopKey } from "../../lib/stopRequests";
 import * as model from "./todo-model.js";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
@@ -711,12 +712,15 @@ export function createTodoState() {
       startedAt: target.run.startedAt,
       phase: "requesting",
     };
+    const claim = todoStopKey(stop.endpointRef, taskID, stop.runID);
+    if (!claimStop(claim)) return;
     putStop(stop);
     try {
       const data = await runtimeApiFetch(`/todo/tasks/${encodeURIComponent(taskID)}/stop`, {
         method: "POST",
         body: { run_id: stop.runID },
       });
+      releaseStop(claim);
       if (disposed || !untracked(stops).has(stop.runID)) return;
       const status = trimText(data?.status);
       if (status === "stopping") {
@@ -728,6 +732,7 @@ export function createTodoState() {
       settleStop(stop, FINISHED_STATUSES.includes(status) ? status : "");
       void refreshTaskRuns();
     } catch (e) {
+      releaseStop(claim);
       if (disposed) return;
       dropStop(stop.runID);
       if ((e as { status?: number } | null)?.status === 404) {

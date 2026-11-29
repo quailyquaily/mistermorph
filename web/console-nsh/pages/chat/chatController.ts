@@ -133,8 +133,10 @@ import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { dismissSoftKeyboard } from "../../lib/softKeyboard";
 import { createArtifactPreviews } from "../../components/chat/ArtifactPreviewCard";
 import type { ComposerFileItem, ComposerHandle, ComposerProfileItem } from "../../components/chat/ChatComposer";
+import { sameTarget, type StopTarget } from "../../components/chat/composerStop";
 import type { WorkerSendOutcome } from "../../components/chat/WorkerMessageComposer";
 import { popupOpen } from "../../components/ui";
+import { claimStop, releaseStop, stopClaimed, taskStopKey } from "../../lib/stopRequests";
 import { createEntryFocus } from "./entryFocus";
 import { createOlderTopicPages } from "./olderTopics";
 import type { ChatRowContext, HistoryItem } from "../../components/chat/ChatHistoryItem";
@@ -2793,6 +2795,7 @@ export function createChatController() {
         reasoning: taskReasoning(detail) || normalizeReasoning(existing?.reasoning),
         attachments: Array.isArray(detail?.attachments) ? detail.attachments : [],
         topicID: normalizeTopicID(detail?.topic_id),
+        steeredInto: String(detail?.steer_target_task_id || existing?.steeredInto || "").trim(),
         approval: nextApproval,
         approvalBusy: false,
         approvalError: "",
@@ -2815,6 +2818,7 @@ export function createChatController() {
       if (tracked) tracked.failures = 0;
       if (isTerminalStatus(status)) {
         trackedTasks.delete(key);
+        releaseStop(taskStopKey(endpointRef, key));
         closeTaskStream(taskID);
         void refreshTopicActivity();
         if (untracked(consoleTopicsEnabled)) void refreshWorkspaceState();
@@ -2833,6 +2837,7 @@ export function createChatController() {
         return;
       }
       trackedTasks.delete(key);
+      releaseStop(taskStopKey(endpointRef, key));
       patchAgentHistoryItem(taskID, historyID, {
         status: "failed",
         approvalBusy: false,
@@ -3829,7 +3834,7 @@ export function createChatController() {
       let targetNeedsTracking = false;
       const existing = untracked(chatHistoryItems).find((item) => item.id === agentHistoryID) || null;
       // A steered message's own task holds the reply to it, written while the steered task runs.
-      patchHistoryItem(agentHistoryID, { taskId: taskID, status, pendingSeed: historyPendingSeed(existing, pendingSeed), rawJSON: "" });
+      patchHistoryItem(agentHistoryID, { taskId: taskID, status, steeredInto: steerTargetTaskID, pendingSeed: historyPendingSeed(existing, pendingSeed), rawJSON: "" });
       if (steerTargetTaskID) {
         const placement = placeSteeredAgentAfterReply(agentHistoryID, steerTargetTaskID);
         targetHistoryID = placement.historyID;
@@ -3931,6 +3936,64 @@ export function createChatController() {
     return submitTask({ text, keyboardDismissed: true });
   }
 
+
+  /* ---------- stopping the running task ---------- */
+
+  // The task the message field's Escape stops (components/chat/composerStop.ts): the one this
+  // conversation has running, as far as the runtime's answers say. Null where there is none, or no
+  // single one: a conversation that is still loading, could not be, or is not one of a person's own;
+  // an agent that is away or takes no messages; a message whose own request is under way; a stop
+  // already asked for. A queued task and one waiting on an approval are not running (the runtime has
+  // nothing to stop), and a steered message's reply is part of the run it went into. Never guessed
+  // among several: it is a no-op then.
+  const stopTarget = computed(
+    (): StopTarget | null => {
+      const endpointRef = String(submitEndpointRef() || "").trim();
+      // Without topics the history is the whole runtime's, not one conversation's.
+      if (!endpointRef || !consoleTopicsEnabled() || submitEndpoint()?.connected !== true) return null;
+      if (chatReadonly() || sending() || creatingTopic() || !showChatPane()) return null;
+      const topicID = normalizeTopicID(selectedTopicID());
+      if (!topicID || topicID === AWARENESS_TOPIC_ID || isAgentLinkTopicID(topicID) || isCronTopicID(topicID)) return null;
+      if (historyLoading() || historyItemsScope() !== currentHistoryScope() || chatLoadErrorKind() === "history") return null;
+      const running = new Set<string>();
+      for (const item of chatHistoryItems()) {
+        const taskID = String(item?.taskId || "").trim();
+        if (String(item?.role || "").trim().toLowerCase() !== "agent" || !taskID || normalizeTaskStatus(item?.status) !== "running") continue;
+        if (String(item?.steeredInto || "").trim()) continue;
+        const itemTopic = normalizeTopicID(item?.topicID);
+        if (itemTopic && itemTopic !== topicID) continue;
+        running.add(taskID);
+      }
+      if (running.size !== 1) return null;
+      const [taskID] = running;
+      return stopClaimed(taskStopKey(endpointRef, taskID)) ? null : { endpointRef, taskID };
+    },
+    { equals: sameTarget },
+  );
+
+  // Stops `target` (stopTarget as it was when the key was pressed) through the runtime's own stop
+  // (POST /tasks/{id}/stop), and nothing else: the draft, its files, the caret, an edit and a voice
+  // recording stay as they are, and the focus where it is. The request keeps its target, whatever
+  // the page shows by the time it is answered. Once the runtime has taken it, the task is stopping
+  // until it is seen to have ended (pollTask); refused or failed, it can be asked again.
+  async function stopTask(target: StopTarget) {
+    if (!viewActive || !sameTarget(untracked(stopTarget), target)) return;
+    const { endpointRef, taskID } = target;
+    const key = taskStopKey(endpointRef, taskID);
+    if (!claimStop(key)) return;
+    const scope = historyScope();
+    err.set("");
+    try {
+      const data: any = await runtimeApiFetchForEndpoint(endpointRef, `/tasks/${encodeURIComponent(taskID)}/stop`, { method: "POST" });
+      // The runtime holds no such run: it ended meanwhile, which the task itself says next.
+      if (data?.found === false) releaseStop(key);
+    } catch (error) {
+      releaseStop(key);
+      if (viewActive && scope === historyScope()) err.set(errorMessage(error, t("msg_load_failed")));
+    }
+    const tracked = trackedTasks.get(taskID);
+    if (viewActive && tracked && tracked.endpointRef === endpointRef) scheduleTaskPoll(taskID, tracked.historyID, endpointRef, 0);
+  }
 
   /* ---------- editing a sent message ---------- */
 
@@ -4599,6 +4662,8 @@ export function createChatController() {
     submitTask,
     sendWorkerMessage,
     sendToMainAgent,
+    stopTarget,
+    stopTask,
     cancelMessageEdit,
     selectTopic,
     startNewTopic,
