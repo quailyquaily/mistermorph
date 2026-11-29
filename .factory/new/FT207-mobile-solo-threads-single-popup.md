@@ -29,3 +29,7 @@ Inspected origin/master 7f5f95e353b65337ebeeb84b0d672687cf72fa56 and all existin
 
 ## factory · 2026-11-29 13:10
 Owner, quoted verbatim: “move FT207 back to backlog”. Moved new/ → backlog/; not built, no branch.
+
+## factory · 2026-11-29 13:12
+Owner, quoted verbatim: “move FT208 and FT207 to factory new/ let the factory do them”. Moved backlog/ → new/; not built, no branch.
+From a reproduction attempt in the owner's checkout before this move (no code changed): on master 7f5f95e3, headless Chrome at 390×844, Solo mode, three work threads, one touch tap and one mouse click on chat-solo-threads-button each gave one chat-solo-threads layer, one list and one slide-in, sampled every frame for 1.5 s. The duplicate was not reproduced there; the Android app, a real device, a focused composer with the keyboard up and the owner's own data were not tried.

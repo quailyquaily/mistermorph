@@ -28,3 +28,6 @@ Inspected factory configuration, current item conventions, AGENTS.md and origin/
 
 ## factory · 2026-11-29 13:06
 Owner, quoted verbatim: “move FT208 back to backlog”. Moved new/ → backlog/; not built, no branch.
+
+## factory · 2026-11-29 13:12
+Owner, quoted verbatim: “move FT208 and FT207 to factory new/ let the factory do them”. Moved backlog/ → new/; not built, no branch.
