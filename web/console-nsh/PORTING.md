@@ -443,6 +443,16 @@ Headless tests prove behaviour, not the look.
   trigger on touch screens; `PopoverPicker` moves its rows to the paper on phones (`sheet`).
 - A popup declared beside other controls must take no room there: `PopupSheet` wraps its layer in
   an absolute, zero-size view (a `Dialog` in a `gap-*` column would add a gap).
+- An effect runs again whenever anything it read changes, also when the value it made of it did not:
+  `open={flag() && rows().length > 0}` read in one is "open" again each time `rows` is set, and the
+  popup under a list polled every 5 s slid in again at every poll. What acts on an opening goes
+  by the answer's change (`DialogLayer`, `PickerList`, `trackPopup`), and a test of an opening counts the
+  paper's moves over time (`openConsole({ popupProbe: true })`), not what is on screen at the end.
+- A `host.on` (`onHistoryPop`) made in a row's or a dialog's press handler belongs to that row: it
+  stops once the dialog has gone, with no sign of it. Listen in the component that outlives it.
+- The browser's history entries carry nsh's own place (`history.state`: `nsh`, `nshSession`,
+  `nshIndex`). An entry written without it (`{}`) left an open dialog open on the browser's Back, and
+  the next Back left the page: `morph.history` keeps it (host.js `writeHistoryEntry`).
 - Opening a popup does not take the focus from a text field: one opened from beside a focused
   field would lie under its keyboard. The composer's add menu and model picker call
   `Keyboard.dismiss()` as they open and focus the field again as they close

@@ -638,6 +638,19 @@ export function watchPastes(player, target = window) {
   return () => target.removeEventListener("paste", onPaste, true);
 }
 
+/**
+ * Writes the app's address to the tab's history, as a new entry or over the current one. nsh's
+ * player notes its own place in the entries' state (`nsh`, how many dialogs deep; `nshSession`;
+ * `nshIndex`) and goes by it when the user goes back from an open dialog's entry: an entry without
+ * it looks like an address the user typed, where the dialogs stay open. So a rewritten entry keeps
+ * its state, and a new one takes over the place of the one it follows, with no dialog over it.
+ */
+export function writeHistoryEntry(op, target, entries = history) {
+  const kept = entries.state && typeof entries.state === "object" ? entries.state : {};
+  if (op === "replace") entries.replaceState({ ...kept }, "", target);
+  else entries.pushState("nsh" in kept ? { ...kept, nsh: 0 } : { ...kept }, "", target);
+}
+
 export function createHost(player) {
   const notifications = new Map();
   const voice = createVoiceRecorder(player);
@@ -689,7 +702,7 @@ export function createHost(player) {
       ({ op, url }) => {
         const target = pageURL(url);
         if (target === `${location.pathname}${location.search}${location.hash}`) return;
-        history[op === "replace" ? "replaceState" : "pushState"]({}, "", target);
+        writeHistoryEntry(op, target);
       },
     ],
     ["morph.title", ({ title }) => void (document.title = title)],

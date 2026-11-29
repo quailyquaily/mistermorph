@@ -3,7 +3,7 @@
 // in the frame's workbench, docked under the window (components/frame/Workbench.tsx). On phones (≤ 980 points) the topic list and the
 // conversation are separate views, and the workspace panel is the right sheet. The behaviour is in
 // chatController.
-import { createAnimatedValue, effect, signal, Text, token, untracked, View } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, signal, Text, token, untracked, View } from "nsh";
 import { BackButton, BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Fab, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
 import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
 import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
@@ -21,6 +21,7 @@ import { RawJsonDialog } from "../../components/shared/RawJsonDialog";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
 import { onSystemBack } from "../../lib/systemBack";
 import { isBrowser, onHistoryPop } from "../../lib/platform";
+import { currentRoute, historyLocation } from "../../lib/router";
 import { ChatSoloSourceDialog } from "../../components/chat/ChatSoloSourceDialog";
 import { scrollAreaKey } from "../../lib/scrollMemory";
 import { markMobileDetail, markMobileNavPeek, mobileNavPeek } from "../../lib/shell";
@@ -485,23 +486,52 @@ export function ChatPage() {
   // On a phone the threads are a sheet over Solo's conversation, opened from its bar.
   const threadsOpen = signal(false);
   const threadsButton = () => c.soloConversationShown() && c.mobileTopicSplitEnabled() && c.soloThreads().length > 0;
+  // The sheet belongs to the conversation it was opened over: once there is nothing to open it from
+  // (Topics mode, a thread, a wide window, no threads), or another agent's Solo is the one shown, it
+  // is closed, and does not come back on its own when Solo does.
+  const threadsScope = computed(() => (threadsButton() ? `agent ${c.submitEndpointRef()}` : ""));
+  effect(() => {
+    void threadsScope();
+    untracked(() => threadsOpen.set(false));
+  });
   // In a browser an open list has a history entry of its own, which it steps back over as it
   // closes. A thread opened before that step would be the entry stepped back from, and the page
   // would be at Solo again: so the thread opens once that step has come.
+  let afterList: { at: string; run: () => void } | null = null;
+  const listGone = (waiting: typeof afterList) => {
+    if (!waiting || afterList !== waiting) return;
+    afterList = null;
+    waiting.run();
+  };
+  // Heard by the page: a listener made in a row's press goes with the row, before the step comes.
+  cleanup(
+    onHistoryPop((location) => {
+      const waiting = afterList;
+      if (!waiting) return;
+      if (historyLocation(location) === waiting.at) setTimeout(() => listGone(waiting), 0);
+      // A step elsewhere is the user's own: that is where they went, not the thread.
+      else afterList = null;
+    }),
+  );
+  cleanup(() => {
+    afterList = null;
+  });
   const afterListGone = (run: () => void) => {
     // Only a browser has that history: everywhere else the thread opens at once.
     if (!isBrowser()) return run();
-    let done = false;
-    let off: (() => void) | undefined;
-    const go = () => {
-      if (done) return;
-      done = true;
-      off?.();
-      run();
-    };
-    off = onHistoryPop(() => setTimeout(go, 0));
+    const waiting = { at: untracked(currentRoute).fullPath, run };
+    afterList = waiting;
     // The step comes when the list has slid out; should it never come, the thread still opens.
-    setTimeout(go, 900);
+    setTimeout(() => listGone(waiting), 900);
+  };
+  const chooseThread = (id: string) => {
+    // A second press on a row while the list goes out is not another choice.
+    if (!untracked(threadsOpen)) return;
+    const endpointRef = untracked(c.submitEndpointRef);
+    afterListGone(() => {
+      // Nor if a mode or an agent was chosen meanwhile.
+      if (untracked(c.soloConversationShown) && untracked(c.submitEndpointRef) === endpointRef) c.openTopicFromSolo(id);
+    });
   };
 
   const mobileLeading = () => (
@@ -625,7 +655,7 @@ export function ChatPage() {
           onClose={() => threadsOpen.set(false)}
           label={t("chat_solo_threads_title")}
           items={c.soloThreads().map((topic: any) => ({ value: String(topic?.id || ""), title: c.topicTitle(topic) }))}
-          onChoose={(id) => afterListGone(() => c.openTopicFromSolo(id))}
+          onChoose={chooseThread}
           partID="chat-solo-threads"
         />
         <WorkspaceSheet open={c.mobileWorkspaceSidebarVisible()} onClose={() => c.closeMobileWorkspaceSidebar()}>

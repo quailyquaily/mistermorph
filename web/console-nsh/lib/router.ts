@@ -509,7 +509,7 @@ export function locationOf(path: string, query: Record<string, string | undefine
 }
 
 /** A location as the router writes it to the history (`fullPath`): normalized path, query and hash. */
-function historyLocation(location: string) {
+export function historyLocation(location: string) {
   const { path, search, hash } = splitLocation(location);
   return `${path}${search}${hash}`;
 }
