@@ -8,7 +8,7 @@
 import type { InputRef, JSX } from "nsh";
 import { batch, cleanup, context, effect, keymap, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Select, Slider, Toggle } from "nsh/base";
-import { durationSeconds, formatDuration, splitDuration } from "../../lib/core/duration.js";
+import { durationSeconds, durationText, formatDuration, readDays, sameDuration, splitDuration, writeDays } from "../../lib/core/duration.js";
 import { pickDesktopDirectory } from "../../lib/core/desktop-runtime.js";
 import { ROW_MODES } from "../../lib/core/setting-rows.js";
 import { useRevealRow } from "../settings-page/reveal";
@@ -303,20 +303,28 @@ export interface SettingSelectProps {
   disabled?: boolean;
   /** The box is also where a value of one's own is typed. */
   allowCustom?: boolean;
+  /** With allowCustom: a value of one's own is a duration, edited as an amount and a unit. */
+  customDuration?: boolean;
   placeholder?: string;
   label?: string;
-  /** Kept for callers; a custom value is typed straight into the box. */
-  customLabel?: string;
-  customPlaceholder?: string;
   testID?: string;
 }
 
 /**
- * A choice from a list, in one box. With allowCustom the box is also where a value of one's own is
+ * A choice from a list, in one box. A custom duration is an amount and a unit (SettingDurationSelect);
+ * any other custom value is text: with allowCustom the box is also where a value of one's own is
  * typed: it shows the preset's name ("Every 30 minutes") until focused, then the stored text ("30m")
  * ready to edit, with the presets in the list behind the caret.
  */
 export function SettingSelect(props: SettingSelectProps) {
+  return (
+    <If when={props.allowCustom && props.customDuration} else={<SettingTextSelect {...props} />}>
+      <SettingDurationSelect {...props} />
+    </If>
+  );
+}
+
+function SettingTextSelect(props: SettingSelectProps) {
   const editing = signal(false);
   const placeholder = () => props.placeholder ?? "Default";
   const presets = (): SettingOption[] =>
@@ -345,33 +353,22 @@ export function SettingSelect(props: SettingSelectProps) {
     <If
       when={props.allowCustom}
       else={
-        <SettingMenu
+        <SelectBox
           items={items()}
           selected={props.value}
-          matchWidth
           label={props.label}
           disabled={props.disabled}
           testID={props.testID}
           onSelect={pick}
-          class={boxClass({ disabled: props.disabled })}
-          trigger={(open) => (
-            <View class="flex-1 flex-row items-center gap-2 px-3 py-2">
-              <Text
-                class={`flex-1 text-sm text-(--text-sm) ${!current() && !props.value ? "text-placeholder" : "text-foreground"}`}
-                style={{ numberOfLines: 1 }}
-              >
-                {shownText() || placeholder()}
-              </Text>
-              <MenuCaret open={open()} />
-            </View>
-          )}
+          text={shownText() || placeholder()}
+          unset={!current() && !props.value}
         />
       }
     >
       <View class={boxClass({ disabled: props.disabled })}>
         <Input
           value={shownText()}
-          placeholder={props.customPlaceholder || placeholder()}
+          placeholder={placeholder()}
           readonly={props.disabled}
           accessibilityLabel={props.label || undefined}
           testID={props.testID}
@@ -384,27 +381,177 @@ export function SettingSelect(props: SettingSelectProps) {
           }}
           class={INPUT_CLASS}
         />
-        <SettingMenu
-          items={items()}
-          selected={props.value}
-          align="end"
-          label={props.label}
-          accessibilityLabel={props.label ? `${props.label}: show choices` : "Show choices"}
-          disabled={props.disabled}
-          testID={props.testID ? `${props.testID}-choices` : undefined}
-          onSelect={pick}
-          trigger={(open) => (
-            <View class="items-center justify-center px-3 hover:bg-hover">
-              <MenuCaret open={open()} />
-            </View>
-          )}
-        />
+        <ChoicesPart items={items()} selected={props.value} label={props.label} disabled={props.disabled} testID={props.testID} onSelect={pick} />
       </View>
     </If>
   );
 }
 
-/* ---------- SettingQuantity, SettingDuration, SettingBytes ---------- */
+/** A list as a whole box: the chosen title and a caret. */
+function SelectBox(props: {
+  items: SettingOption[];
+  selected: string;
+  text: string;
+  /** The text stands for no value. */
+  unset?: boolean;
+  label?: string;
+  disabled?: boolean;
+  testID?: string;
+  onSelect: (item: SettingOption) => void;
+}) {
+  return (
+    <SettingMenu
+      items={props.items}
+      selected={props.selected}
+      matchWidth
+      label={props.label}
+      disabled={props.disabled}
+      testID={props.testID}
+      onSelect={props.onSelect}
+      class={boxClass({ disabled: props.disabled })}
+      trigger={(open) => (
+        <View class="flex-1 flex-row items-center gap-2 px-3 py-2">
+          <Text class={`flex-1 text-sm text-(--text-sm) ${props.unset ? "text-placeholder" : "text-foreground"}`} style={{ numberOfLines: 1 }}>
+            {props.text}
+          </Text>
+          <MenuCaret open={open()} />
+        </View>
+      )}
+    />
+  );
+}
+
+/** The last part of a box whose value can also be picked: a caret that opens the choices. */
+function ChoicesPart(props: {
+  items: SettingOption[];
+  selected: string;
+  label?: string;
+  disabled?: boolean;
+  testID?: string;
+  onSelect: (item: SettingOption) => void;
+}) {
+  return (
+    <SettingMenu
+      items={props.items}
+      selected={props.selected}
+      align="end"
+      label={props.label}
+      accessibilityLabel={props.label ? `${props.label}: show choices` : "Show choices"}
+      disabled={props.disabled}
+      testID={props.testID ? `${props.testID}-choices` : undefined}
+      onSelect={props.onSelect}
+      trigger={(open) => (
+        <View class="items-center justify-center px-3 hover:bg-hover">
+          <MenuCaret open={open()} />
+        </View>
+      )}
+    />
+  );
+}
+
+// The list's "Custom duration" item: no stored value reads like this.
+const CUSTOM_DURATION = "\u0000custom-duration";
+
+/**
+ * Presets and, for a value of one's own, a SettingDuration with the presets behind its last part. A
+ * preset's value is kept as it is stored: "short" or "off" is never read as a duration, and opening
+ * the custom editor changes nothing until an amount is typed.
+ */
+function SettingDurationSelect(props: SettingSelectProps) {
+  // Opened from the list, or typed in: a custom value that happens to equal a preset ("15m" on the way
+  // to "150m") stays in the editor. A value set from outside shows as what it is.
+  const open = signal(false);
+  // Opened from the list: the amount takes the focus.
+  const chosen = signal(false);
+  let sent: string | null = null;
+  effect(() => {
+    const value = props.value ?? "";
+    untracked(() => {
+      if (!open() || value === sent) return;
+      batch(() => {
+        chosen.set(false);
+        open.set(false);
+      });
+    });
+  });
+  const value = () => props.value ?? "";
+  const presets = (): SettingOption[] =>
+    (props.options || []).map((option) => (typeof option === "string" ? { title: option || placeholder(), value: option } : option));
+  const placeholder = () => props.placeholder ?? "Default";
+  const preset = (text: string) => presets().find((item) => item.value === text) || null;
+  /** A preset that is no duration: Default, Off, Short. */
+  const sentinel = (text: string) => preset(text) !== null && durationSeconds(text) === null;
+  const custom = () => open() || (value() !== "" && !preset(value()));
+  const items = (): SettingOption[] => [
+    ...presets().map((item) => ({ ...item, hint: item.value !== "" && item.value !== item.title ? item.value : "" })),
+    { title: "Custom duration", value: CUSTOM_DURATION },
+  ];
+  const pick = (item: SettingOption) => {
+    if (item.value === CUSTOM_DURATION) {
+      if (custom()) return;
+      sent = value();
+      batch(() => {
+        chosen.set(true);
+        open.set(true);
+      });
+      return;
+    }
+    batch(() => {
+      chosen.set(false);
+      open.set(false);
+      props.onChange?.(item.value);
+    });
+  };
+  const edit = (next: string) => {
+    // A unit chosen before any amount: the preset stays.
+    if (next === "" && sentinel(value())) return;
+    sent = next;
+    batch(() => {
+      // A preset's own word, typed over text the units cannot show.
+      open.set(next === "" || !sentinel(next));
+      props.onChange?.(next);
+    });
+  };
+  // The root stays one view while its content changes: callers that make the field in a function call
+  // (ConfigSettingsPanel's editors) would make it again, and lose its state, if its root were the If.
+  return (
+    <View>
+      <If
+        when={custom()}
+        else={
+          <SelectBox
+            items={items()}
+            selected={value()}
+            label={props.label}
+            disabled={props.disabled}
+            testID={props.testID}
+            onSelect={pick}
+            text={preset(value())?.title ?? placeholder()}
+            unset={!preset(value())}
+          />
+        }
+      >
+        <SettingDuration
+          value={sentinel(value()) ? "" : value()}
+          emptyLabel={preset(value())?.title}
+          label={props.label}
+          disabled={props.disabled}
+          autoFocus={untracked(chosen)}
+          testID={props.testID}
+          onChange={edit}
+          trailing={
+            <>
+              <Sep />
+              <ChoicesPart items={items()} selected={CUSTOM_DURATION} label={props.label} disabled={props.disabled} testID={props.testID} onSelect={pick} />
+            </>
+          }
+        />
+      </If>
+    </View>
+  );
+}
+
+/* ---------- SettingQuantity, SettingDuration, SettingDays, SettingBytes ---------- */
 
 export interface SettingQuantityProps {
   value: string;
@@ -415,8 +562,13 @@ export interface SettingQuantityProps {
   /** { amount, unit } to stored text. */
   write: (amount: string, unit: number) => string;
   defaultUnit?: number;
+  /** Two stored texts mean the same: an edit back to the value it started from restores its text. */
+  same?: (a: string, b: string) => boolean;
   /** An empty box means something of its own (such as "Same as run timeout"). */
   emptyLabel?: string;
+  /** A last part of the box, after the unit (with its own hairline). */
+  trailing?: JSX.Element;
+  autoFocus?: boolean;
   disabled?: boolean;
   label?: string;
   testID?: string;
@@ -429,17 +581,23 @@ export interface SettingQuantityProps {
  */
 export function SettingQuantity(props: SettingQuantityProps) {
   // equals: false, so a rejected keystroke (a letter) is written back over the field.
-  const amount = signal("", { equals: false });
-  const unit = signal(untracked(() => props.defaultUnit ?? 1));
-  const raw = signal(false);
+  const first = untracked(() => props.read(props.value ?? ""));
+  const amount = signal(first?.amount ?? "", { equals: false });
+  const unit = signal(untracked(() => first?.unit ?? props.defaultUnit ?? 1));
+  // Known before the box is made: its parts are not made twice.
+  const raw = signal(first === null);
   const focused = signal(false);
   // The last value this field sent, so its echo through `value` is not applied again.
   let lastSent: string | null = null;
+  // The text the field started from.
+  let given = "";
 
   effect(() => {
     const value = props.value ?? "";
     untracked(() => {
       if (lastSent !== null && value === lastSent) return;
+      lastSent = null;
+      given = value;
       const parsed = props.read(value);
       batch(() => {
         raw.set(parsed === null);
@@ -456,7 +614,8 @@ export function SettingQuantity(props: SettingQuantityProps) {
   const unitTitle = () => (Number(amount()) === 1 && unitItem()?.one ? unitItem()!.one! : unitItem()?.title ?? "");
 
   const send = () => {
-    lastSent = props.write(String(amount() ?? "").trim(), unit());
+    const text = props.write(String(amount() ?? "").trim(), unit());
+    lastSent = props.same?.(text, given) ? given : text;
     props.onChange?.(lastSent);
   };
   const step = (delta: number) => {
@@ -473,10 +632,10 @@ export function SettingQuantity(props: SettingQuantityProps) {
   });
 
   return (
-    <If
-      when={!raw()}
-      else={
-        <View class={boxClass({ disabled: props.disabled })}>
+    <View class={boxClass({ disabled: props.disabled })}>
+      <If
+        when={!raw()}
+        else={
           <Input
             value={props.value}
             readonly={props.disabled}
@@ -491,14 +650,13 @@ export function SettingQuantity(props: SettingQuantityProps) {
             }}
             class={`${INPUT_CLASS} font-mono`}
           />
-        </View>
-      }
-    >
-      <View class={boxClass({ disabled: props.disabled })}>
+        }
+      >
         <Input
           value={amount()}
           placeholder={props.emptyLabel || undefined}
           readonly={props.disabled}
+          autoFocus={props.autoFocus}
           keyboardType="decimal-pad"
           accessibilityLabel={props.label ? `${props.label} (${unitItem()?.title ?? ""})` : undefined}
           testID={props.testID}
@@ -532,8 +690,9 @@ export function SettingQuantity(props: SettingQuantityProps) {
             </View>
           )}
         />
-      </View>
-    </If>
+      </If>
+      {props.trailing}
+    </View>
   );
 }
 
@@ -551,6 +710,11 @@ export interface SettingDurationProps {
   label?: string;
   /** Zero means something of its own: the box is left empty and says so. */
   zeroLabel?: string;
+  /** What an empty box says, when empty is a value of its own (not zero). */
+  emptyLabel?: string;
+  /** A last part of the box, after the unit (with its own hairline). */
+  trailing?: JSX.Element;
+  autoFocus?: boolean;
   testID?: string;
 }
 
@@ -567,7 +731,7 @@ export function SettingDuration(props: SettingDurationProps) {
   const write = (amount: string, unit: number) => {
     if (amount === "") return props.zeroLabel ? formatDuration(0) : "";
     const number = Number(amount);
-    return Number.isFinite(number) ? formatDuration(number * unit) : amount;
+    return Number.isFinite(number) ? durationText(number * unit) : amount;
   };
   return (
     <SettingQuantity
@@ -576,8 +740,40 @@ export function SettingDuration(props: SettingDurationProps) {
       units={DURATION_UNITS}
       read={read}
       write={write}
+      same={sameDuration}
       defaultUnit={60}
-      emptyLabel={props.zeroLabel}
+      emptyLabel={props.zeroLabel || props.emptyLabel}
+      trailing={props.trailing}
+      autoFocus={props.autoFocus}
+      disabled={props.disabled}
+      label={props.label}
+      testID={props.testID}
+    />
+  );
+}
+
+export interface SettingDaysProps {
+  value: string;
+  onChange?: (value: string) => void;
+  disabled?: boolean;
+  label?: string;
+  testID?: string;
+}
+
+/**
+ * A whole number of days, stored as an integer, as an amount and a unit in one box. An amount that is
+ * not whole days ("36 hours") is sent as its duration, which the field's validation refuses: it is
+ * never rounded.
+ */
+export function SettingDays(props: SettingDaysProps) {
+  return (
+    <SettingQuantity
+      value={props.value}
+      onChange={props.onChange}
+      units={DURATION_UNITS}
+      read={readDays}
+      write={writeDays}
+      defaultUnit={86400}
       disabled={props.disabled}
       label={props.label}
       testID={props.testID}

@@ -20,6 +20,7 @@ import { CARD_CORNERS } from "../corners";
 import {
   SettingBytes,
   SettingChoices,
+  SettingDays,
   SettingDuration,
   SettingField,
   SettingFieldGrid,
@@ -336,6 +337,8 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
         return <SettingBytes value={text()} label={field.label} disabled={disabled()} onChange={set} />;
       case "duration":
         return <SettingDuration value={text()} label={field.label} zeroLabel={field.zeroLabel || ""} disabled={disabled()} onChange={set} />;
+      case "days":
+        return <SettingDays value={text()} label={field.label} disabled={disabled()} onChange={set} />;
       case "percent":
         return <SettingPercent value={text()} label={field.label} disabled={disabled()} onChange={set} />;
       case "limit":
@@ -373,8 +376,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
           value={text()}
           options={field.options || []}
           allowCustom={field.allowCustom}
-          customLabel={field.duration ? "Custom duration" : "Custom value"}
-          customPlaceholder={field.duration ? "e.g. 5m or 1h" : ""}
+          customDuration={field.duration}
           label={field.label}
           placeholder={field.placeholder || "Default"}
           disabled={disabled()}

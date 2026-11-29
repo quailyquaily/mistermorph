@@ -1,12 +1,13 @@
 // A test entry that mounts the settings components (components/settings, MarkdownEditor) on their
 // own, with each value read out beside them, for tests/settings-fields*.test.tsx. The boot location
-// picks the gallery: /fields, /secret, /secret-layout, /panel, /routes, /auth, /llm, /markdown,
+// picks the gallery: /fields, /durations, /secret, /secret-layout, /panel, /routes, /auth, /llm, /markdown,
 // /textarea, /dialog, /json.
 import type { JSX, ViewRef } from "nsh";
 import { mount, signal, Text, View, Scroll } from "nsh";
 import { configureApiBase, endpointState, localeState } from "../../lib/core/context.js";
 import {
   ADMIN_PLATFORM_OPTIONS,
+  CACHE_TTL_OPTIONS,
   HEARTBEAT_INTERVAL_OPTIONS,
   LOGGING_LEVEL_OPTIONS,
   REASONING_EFFORT_OPTIONS,
@@ -18,6 +19,7 @@ import type { PartFrame } from "../../components/shared/partProbe";
 import {
   SettingBytes,
   SettingChoices,
+  SettingDays,
   SettingDuration,
   SettingLimit,
   SettingPath,
@@ -108,6 +110,58 @@ function Fields() {
         <Out name="rows-patterns" value={patterns()} />
       </View>
     </SettingsCanBrowsePaths.Provider>
+  );
+}
+
+// Elapsed times: presets with a custom duration, whole days, and a duration that is set from outside.
+function Durations() {
+  const disabled = signal(false);
+  const row = (name: string, start: string, field: (value: () => string, set: (next: string) => void) => JSX.Element) => {
+    const value = signal(start);
+    const sent = signal(0);
+    const set = (next: string) => {
+      sent.update((n) => n + 1);
+      value.set(next);
+    };
+    return (
+      <>
+        {field(value, set)}
+        <Out name={name} value={value()} />
+        <Out name={`${name}-sent`} value={String(sent())} />
+        <Text testID={`discard-${name}`} onPress={() => value.set(start)}>
+          discard {name}
+        </Text>
+      </>
+    );
+  };
+  const cache = (name: string, start: string) =>
+    row(name, start, (value, set) => (
+      <SettingSelect value={value()} onChange={set} options={CACHE_TTL_OPTIONS} allowCustom customDuration label={name} disabled={disabled()} testID={name} />
+    ));
+  return (
+    <View class="gap-3 p-4">
+      <Text onPress={() => disabled.update((on) => !on)} testID="toggle-disabled">
+        disabled={String(disabled())}
+      </Text>
+      {cache("cache", "short")}
+      {cache("cache-custom", "10m")}
+      {cache("cache-raw", "500ms")}
+      {row("beat", "30m", (value, set) => (
+        <SettingSelect value={value()} onChange={set} options={HEARTBEAT_INTERVAL_OPTIONS} allowCustom customDuration label="beat" disabled={disabled()} testID="beat" />
+      ))}
+      {row("days", "7", (value, set) => (
+        <SettingDays value={value()} onChange={set} label="days" disabled={disabled()} testID="days" />
+      ))}
+      {row("days-zero", "0", (value, set) => (
+        <SettingDays value={value()} onChange={set} label="days-zero" disabled={disabled()} testID="days-zero" />
+      ))}
+      {row("time", "90s", (value, set) => (
+        <SettingDuration value={value()} onChange={set} emptyLabel="Not set" label="time" disabled={disabled()} testID="time" />
+      ))}
+      {row("compound", "1h30m", (value, set) => (
+        <SettingDuration value={value()} onChange={set} label="compound" disabled={disabled()} testID="compound" />
+      ))}
+    </View>
   );
 }
 
@@ -557,6 +611,7 @@ const PANELS: Record<string, () => JSX.Element> = {
   "/panel": Panel,
   "/routes": Routes,
   "/auth": Auth,
+  "/durations": Durations,
   "/llm": LLM,
   "/markdown": MarkdownGallery,
   "/textarea": TextareaGallery,

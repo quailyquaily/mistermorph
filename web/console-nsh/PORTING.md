@@ -302,6 +302,10 @@ Headless tests prove behaviour, not the look.
   read there gets the default. Native runtimes, and so headless tests, resolve them under the
   value. A provider whose children read it at creation resolves them itself (`UnderContext` in
   `components/ui.tsx`, under `DialogActions`); prove such a context in Chrome.
+- On the web, a component whose root is an `If` that switches is made again, with its neighbours, when
+  its caller makes it in a function call (`{editor(field)}`): its signals are lost, and a switch during
+  the mount makes the page loop. Headless runs do not show it. Give such a component a plain `View` as
+  its root (`SettingDurationSelect`, `SettingQuantity`; tests/web/settings-durations.test.tsx).
 - Shared motion helpers (sliding selection, fade truncation, scroll edges, entrances, dialog
   origin, page slides) are in `components/motion/` (see its README).
 - Page transitions (docs/console/page-transitions.md): a page going out stays mounted through its

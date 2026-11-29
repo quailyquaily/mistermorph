@@ -40,6 +40,9 @@ function parseValue(value, field) {
   }
   if (field.type === "int") {
     const text = String(value ?? "").trim();
+    if (field.validate === "days" && !/^\d+$/.test(text)) {
+      throw new Error(`${field.label || field.path} must be a whole number of days, 0 or more`);
+    }
     if (!/^-?\d+$/.test(text)) {
       throw new Error(`${field.label || field.path} must be an integer`);
     }

@@ -7,7 +7,7 @@ import {
   LOGGING_LEVEL_OPTIONS,
   REASONING_EFFORT_OPTIONS,
   TASK_TARGET_OPTIONS,
-} from "./config-options";
+} from "./config-options.js";
 
 export const DEFAULT_MODEL_ADVANCED_CONFIG_GROUPS = [
   {
@@ -18,7 +18,7 @@ export const DEFAULT_MODEL_ADVANCED_CONFIG_GROUPS = [
       { path: "llm.context_window_tokens", label: "Context window", type: "int" },
       { path: "llm.supports_image_parts", label: "Supports image parts", type: "select", options: IMAGE_PARTS_OPTIONS },
       { path: "llm.headers", label: "HTTP headers", type: "json", wide: true, editor: "rows", rows: "map", addLabel: "Add header" },
-      { path: "llm.cache_ttl", label: "Cache TTL", type: "select", options: CACHE_TTL_OPTIONS, allowCustom: true },
+      { path: "llm.cache_ttl", label: "Cache TTL", type: "select", options: CACHE_TTL_OPTIONS, allowCustom: true, duration: true },
       { path: "llm.cache_key_prefix", label: "Cache key prefix", type: "string" },
       { path: "llm.request_timeout", label: "Request timeout", type: "string", duration: true, editor: "duration" },
       {
@@ -419,7 +419,7 @@ export const SYSTEM_ADVANCED_CONFIG_GROUPS = [
       { path: "tasks.dir_name", label: "Tasks directory name", type: "string" },
       { path: "tasks.persistence_targets", label: "Task persistence targets", type: "string_list", options: TASK_TARGET_OPTIONS, wide: true },
       { path: "tasks.rotate_max_bytes", label: "Task journal rotation size", type: "int", editor: "bytes" },
-      { path: "stats.llm_usage.retention_days", label: "LLM usage retention (days, 0 keeps all)", type: "int" },
+      { path: "stats.llm_usage.retention_days", label: "LLM usage retention (0 keeps all)", type: "int", editor: "days", validate: "days" },
     ],
   },
   {

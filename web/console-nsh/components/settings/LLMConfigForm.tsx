@@ -41,7 +41,7 @@ import { Button, type IconName, Icon, SelectField, TextField } from "../ui";
 import { EnvManagedField } from "./EnvManagedField";
 import { InferenceProviderPicker, type ProviderItem } from "./InferenceProviderPicker";
 import { SecretInput, type SecretStatus } from "./SecretInput";
-import { InSidePane, SettingChoices, SettingField, SettingFieldGrid, SettingSelect } from "./SettingFields";
+import { InSidePane, SettingChoices, SettingDuration, SettingField, SettingFieldGrid, SettingSelect } from "./SettingFields";
 import { jsonTextError, SettingJson } from "./SettingJson";
 import { isMobile } from "../../lib/shell";
 
@@ -609,8 +609,10 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
               value={String(props.config?.cache_ttl ?? "")}
               options={CACHE_TTL_OPTIONS}
               allowCustom
+              customDuration
               label="Cache TTL"
               disabled={busy()}
+              testID="llm-cache_ttl"
               onChange={(value) => updateField("cache_ttl", value)}
             />
           </SettingField>
@@ -625,12 +627,12 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
           </SettingField>
         </If>
         <SettingField label="Request timeout">
-          <TextField
+          <SettingDuration
             value={String(props.config?.request_timeout ?? "")}
-            clearable={Boolean(String(props.config?.request_timeout ?? ""))}
-            placeholder="90s"
+            emptyLabel="Not set"
             disabled={busy()}
-            accessibilityLabel="Request timeout"
+            label="Request timeout"
+            testID="llm-request_timeout"
             onChange={(value) => updateField("request_timeout", value)}
           />
         </SettingField>
