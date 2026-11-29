@@ -25,3 +25,6 @@ Inspected factory configuration, current item conventions, AGENTS.md and origin/
 - pages/chat/chatController.ts owns openTopicFromSolo, soloReturn and leaveConversation. components/motion/PaneStack.tsx, components/frame/PageStack.tsx, lib/router.ts and lib/systemBack.ts own relevant motion/routing/back scopes. Recheck current code before implementation.
 - Reuse applicable tests/chat-solo-mode.test.tsx, page-transitions.test.tsx, page-transitions-back.test.tsx, pane-stack.test.tsx and ios-swipe-back.test.tsx coverage.
 - Preserve FT188, FT203 and FT204 navigation behavior. FT206 removes the Topics Solo row; FT207 separately fixes duplicate mobile Threads popups. This item must coexist with those requirements, not implement or redefine them. No backend/thread lifecycle change, new navigation system, interaction redesign or edits to historical done items.
+
+## factory · 2026-11-29 13:06
+Owner, quoted verbatim: “move FT208 back to backlog”. Moved new/ → backlog/; not built, no branch.
