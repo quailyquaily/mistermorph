@@ -161,6 +161,10 @@ Headless tests prove behaviour, not the look.
   Java views that draw, and no blend mode erases. `FadeText` fades there by drawing the letters
   under the fade as texts of their own at the mask's alpha (`components/motion/glyphFade.ts`); a
   new masked fade on Android needs the same, or nothing fades.
+- On iOS a mask on a scroller (`Scroll`, `List`) scrolls away with the content: scrolled down by N
+  points, the scroller shows N points less at its foot, bare paper below. The scroll edges' fade
+  takes no mask there (`scrollEdgesMasked`, components/motion/ScrollEdges.tsx); never give a
+  scroller a `maskImage` on iOS. A mask on a view that does not scroll (`FadeText`) is fine.
 - Repeating gradients work, though the docs don't say so: `backgroundImage:
   "repeating-linear-gradient(135deg, <c> 0 2px, transparent 2px 5px)"` (hatching, the paper grid in
   `Shell`). Put them in `style` (Tailwind arbitrary values can't hold the spaces).

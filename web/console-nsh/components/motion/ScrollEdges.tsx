@@ -16,8 +16,12 @@
 // The state changes only when an edge appears or goes, so scrolling re-renders nothing; the
 // scroll events it listens to are throttled. On the desktop (the shell's patched GPUI backend,
 // desktop/nsh/patches) the mask fades the text under it; rows' fills and images stay whole.
+//
+// Not on iOS: there a scroller's mask scrolls away with its content, so a page scrolled down lost
+// its lower part, by as much as it was scrolled (`scrollEdgesMasked`). Its edges stay sharp, as
+// Android's do (its runtime draws no masks).
 import type { JSX, ScrollRef } from "nsh";
-import { Scroll, signal, View } from "nsh";
+import { platform, Scroll, signal, View } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 
 /**
@@ -33,6 +37,11 @@ export const SCROLLBAR: ScrollbarTheme = {
   horizontal: { class: "absolute inset-x-0 bottom-0 h-2 p-0.5", thumbClass: "rounded-full bg-line" },
 };
 
+/** Whether a scroller's hidden edges take the fade's mask on `os`: everywhere but iOS (see above). */
+export function scrollEdgesMasked(os: string): boolean {
+  return os !== "ios";
+}
+
 export interface ScrollEdges {
   /** Spread on the scroller: `onScroll`, `onLayout`, `scrollEventThrottle`. */
   handlers: {
@@ -46,7 +55,7 @@ export interface ScrollEdges {
   scrolled: () => boolean;
   /** Content hidden past the end edge. */
   more: () => boolean;
-  /** `{ maskImage }` for the scroller's style (empty while both edges are sharp). */
+  /** `{ maskImage }` for the scroller's style (empty while both edges are sharp, and on iOS). */
   style: () => { maskImage?: string };
 }
 
@@ -92,7 +101,7 @@ export function createScrollEdges(options: { fade?: number; start?: boolean; end
       const start = options.start !== false && scrolled();
       const end = options.end !== false && more();
       const length = viewport();
-      if ((!start && !end) || length <= 0) return {};
+      if ((!start && !end) || length <= 0 || !scrollEdgesMasked(platform.os)) return {};
       // Stops in points along the scroller (gradients take no calc()); a sharp edge has none.
       const head = start ? `transparent 0px, #000 ${fade}px` : "#000 0px";
       const tail = end ? `#000 ${Math.max(start ? fade : 0, length - fade)}px, transparent ${length}px` : `#000 ${length}px`;
