@@ -53,3 +53,19 @@ Verification: configured gofmt/vet/go-test gate passed on final head, independen
 Not checked: real native apps/devices, screen readers, Firefox/Safari, other themes and gallery visuals. Scripted DOM click without pointer events did not activate heading; screen-reader activation remains unconfirmed. Focused row migrating groups loses focus; review should assess. Initial few coder checks did not isolate HOME/TMPDIR; subsequent checks and manager gate did. Coder reported agent memory/session writes outside permitted run directory; this process deviation is recorded, not authorized for future runs.
 
 Install: temporary npm playwright-core@1.56.1 for Chrome inspection; no manifest changes or permanent unpinned tool installs. External paths: harness /tmp/claude-995 and agent session/memory storage; possible concurrent /tmp entries recorded locally for owner-confirmed clean only. No external paths deleted.
+
+
+## factory · review · 2026-11-30 18:49
+head: 9fcfaed4d43727687ef0fd53265af15062d3ba6c
+verdict: pass
+notes:
+- [P2] web/console-nsh/components/shared/Accordion.tsx:52 (and pages/solo/SoloRows.tsx:106): any sibling row cleanup clears the section-level focus record. Example: focus row a, remove row b on refresh, pointer-collapse the group, press Enter: focus is lost instead of returning to the heading; without removing b Enter reopens it. Track row ownership and clear only that row's focus; add sibling-removal regression.
+- [P3] web/console-nsh/pages/solo/SoloRows.tsx:275: completeness relies on a particular first-error string, masking failed topic lookups when activity also fails. Example: waiting a/far with far lookup 502 displays 1+, then activity failure changes it to exact 1 although far is still missing. Derive completeness directly from lookup failures.
+- [P3] web/console-nsh/pages/solo/SoloDashboard.tsx:52 (also SoloOverviewPages.tsx:222,238): default demand now scans all history when fewer than the target number of Solo rows exist and repeats on refresh. Example: 1 Solo thread, 1 job and 1000 ordinary topics, 100/page: dashboard requests at open/next 62 seconds rise from base 4/16 to head 13/38; each overview from 2/7 to 12/27, including shared chat polling. Bound automatic page reads or explicitly accept the cost.
+- [P3] web/console-nsh/pages/solo/SoloOverviewPages.tsx:165: legacy show anchor stays armed indefinitely behind a lookup error. Example: threads?show=working with 30 waiting threads and one failing topic lookup remains at offset 0 for 20 polls, then jumps to 929 when lookup recovers without user input. Disarm after initial settled/failed attempt, bounded delay, or page interaction.
+
+Reviewed all 23 changed files against origin/master...HEAD; base/merge base f170616ebf73c0766a1fd04d0a515dc3d273c700. No P0/P1; factory policy advances to ready with the P2/P3 notes above, not a defect-free endorsement. No product edits or commits.
+
+Validation by Claude Code: configured gofmt/vet/go-test gate passed (172 packages); nsh check passed; required scripts/test.sh passed, 204 files, zero final failures. dialog-sheet, settings-durations, setup and todo-flow passed runner-managed isolated retries after parallel failures. Extra node lib tests have the same three failures on base and head; not introduced here. Concrete focus/count/paging/late-anchor examples verified using scratch base/head probes. Runtime synthetic click behavior is shared by nsh buttons, not a confirmed new heading defect.
+
+Limits: screen readers, native devices, Firefox/Safari and build-reported visual layouts/themes/reduced-motion checks not independently rerun. Focus loss when a row itself migrates remains residual/preexisting, not a new finding. No unpinned installs. External writes reported: CLI harness and session-result storage outside run directory; no agent memory or notes. No external files deleted. Review temporary files cleaned after recording results; branch unchanged. Moved review/ → ready/.
