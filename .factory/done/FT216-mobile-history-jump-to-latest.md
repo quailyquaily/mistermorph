@@ -107,3 +107,13 @@ Validation: gofmt, go vet, go test ./... passed (172 packages, 20 without tests)
 UI verification: built web site/shared-history fixture in headless Chrome with stubbed API; upward/downward flings, strict 2H cutoff, activation to D=0/follow, mouse composer focus/draft, keyboard/history focus, programmatic/content-update provenance, 320/360/390/844 widths, multiline composer, job/read-only footer; light-theme screenshots inspected. No Android/iOS/GPUI/device run, native keyboard, safe-area or screen-reader verification; Firefox/WebKit, dark theme, live streaming during drag, attachments and larger text not checked in this review. Existing build checks do not replace these missing checks.
 
 Installs: none unpinned; no manifest changes. Process outputs outside factory scope: coder harness temporary output and local harness session files, plus manager lock; no coder memory writes reported. Newly observed temporary paths were tracked in the run's outside inventory, not deleted. No merge, release or tag.
+
+## factory · 2026-11-30 13:57
+Shipped on the owner's word ("ship ready/ items").
+- Merge commit: 2bb49cb69d01fd754de94f31716970980db3c926 into master, tagged v0.3.153 (with FT215 and FT216), pushed.
+- The latest passing review's head matched the remote branch; the merge was clean.
+- Its own tests ran as part of the full suite on the merged master below.
+- On the merged master with both items: gofmt, go vet ./... and go test ./... passed (172 packages); nsh check passed; the Console's scripts/test.sh passed, Chrome included (202 files, 0 failed, 457s).
+- Linked issues and PRs: none, so nothing to close. Branch kept (clean is not in ship). No installs.
+- The review's P3 note stays open: a touch that starts on the jump button and becomes a drag leaves the click guard armed (web/console-nsh/host.js). Not checked in this ship: Android, iOS, the native keyboard, safe areas, a screen reader.
+- Moved ready/ → done/.

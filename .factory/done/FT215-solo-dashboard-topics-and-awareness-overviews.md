@@ -75,3 +75,13 @@ Validation: gofmt, go vet ./..., go test ./... passed (172 packages); nsh check 
 Owner attention: P2 approval misclassification above; dashboard title search/drag removal (phone Solo no longer has thread search); reload Back fallback can duplicate Solo history entries or lose overview origin; refresh re-reads loaded pages and performs per-topic lookups (scale unmeasured). No live integrated runtime, native-device, real-browser history/motion, screen-reader, reduced-motion or visual-theme validation in this review. Existing slow-activity response starvation was reproduced on base, not treated as an introduced defect.
 
 Installs: none. Boundary deviations: initial tests read the real module cache instead of isolating its path, XDG_RUNTIME_DIR was not redirected on the first Chrome run, and several read-only shell commands omitted TMPDIR; corrected for the final Console run. Harness wrote Claude temporary/result files outside dir; Chrome's initial abort produced a crash report and touched the user dconf runtime path. Those external files were not deleted; temporary paths are tracked for owner-confirmed cleanup. No code edits, commits to the implementation branch, merges or releases.
+
+## factory · 2026-11-30 13:57
+Shipped on the owner's word ("ship ready/ items").
+- Merge commit: fce1404e3cea0747a4b34c637f58a6c1e7b92406 into master, tagged v0.3.153 (with FT215 and FT216), pushed.
+- The latest passing review's head matched the remote branch; the merge was clean.
+- After this merge alone: go test ./internal/daemonruntime/..., nsh check, lib/core/solo-overview.test.mjs (12 of 12) and the five Solo test files it adds or changes passed.
+- On the merged master with both items: gofmt, go vet ./... and go test ./... passed (172 packages); nsh check passed; the Console's scripts/test.sh passed, Chrome included (202 files, 0 failed, 457s).
+- Linked issues and PRs: none, so nothing to close. Branch kept (clean is not in ship). No installs.
+- The review's P2 note stays open: an open elevated-command approval is counted as Working, not Wait for you. Not checked in this ship: a live runtime, devices, a real browser's history.
+- Moved ready/ → done/.
