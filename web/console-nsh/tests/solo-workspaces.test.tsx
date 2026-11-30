@@ -480,6 +480,34 @@ test("the browser's history: one entry there, Back is a step back, and the addre
   expect(classifyPageMotion("/e/default/chat", PAGE)).toBe("forward");
 });
 
+test("a phone's browser: the page opens once the menu's own history entry has been stepped back over, and the draft is there", async () => {
+  // nsh keeps an entry for an open sheet: the step back over it is told as a step to the same address.
+  const tab = tabHistory(SOLO_AT);
+  const { app } = await openWith(runtime([{ path: "/home/u/api", kinds: ["recent"] }]), { ...PHONE, host: tab.host });
+  tab.attach(app);
+  await app.waitFor("id:chat-composer-input");
+  await app.type("id:chat-composer-input", "read it");
+  await menu(app);
+  await app.press("text:Manage workspaces");
+  await settle(app, 200);
+  expect(tab.entries()).toEqual([SOLO_AT]);
+  await app.host.send("morph.pop", { location: SOLO_AT });
+  await settle(app, 2000);
+  await app.waitFor(row("/home/u/api"));
+  expect([tab.entries(), tab.here()]).toEqual([[SOLO_AT, PAGE], PAGE]);
+  await tab.back();
+  await settle(app, 2000);
+  await app.waitFor(SOLO_SAYS);
+  expect(app.value("id:chat-composer-input")).toBe("read it");
+  // Somewhere else meanwhile: the page does not come after it.
+  await menu(app);
+  await app.press("text:Manage workspaces");
+  await settle(app, 100);
+  await app.host.send("morph.pop", { location: "/e/default/contacts" });
+  await settle(app, 3000);
+  expect(app.count("id:solo-workspaces-page")).toBe(0);
+});
+
 test("the page asks for a session first, and comes after the login", async () => {
   const { app, calls } = await openWith(runtime([{ path: "/home/u/api", kinds: ["recent"] }]), { location: PAGE, password: true });
   await app.waitFor("id:login-password");

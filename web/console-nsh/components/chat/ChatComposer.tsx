@@ -30,6 +30,7 @@ import {
   trackPopup,
   type CircleButtonVariant,
   type IconName,
+  mobilePopups,
 } from "../ui";
 import {
   buildComposerSuggestionItems,
@@ -163,8 +164,11 @@ export interface ChatComposerProps {
   /** `keyboardDismissed`: Send lowered the touch keyboard, and the field should stay unfocused. */
   onSubmit?: (options?: { keyboardDismissed?: boolean }) => void;
   onAttach?: () => void;
-  /** In place of attaching a workspace, the menu leads to managing them (Solo's). */
-  onManage?: () => void;
+  /**
+   * In place of attaching a workspace, the menu leads to managing them (Solo's): another page.
+   * `sheet`: the menu is a sheet, on its way out.
+   */
+  onManage?: (menu: { sheet: boolean }) => void;
   onUpload?: () => void;
   /**
    * Touch screens: Upload files asks where from first (AttachSourceSheet: Gallery or File), then
@@ -641,7 +645,7 @@ export function ChatComposer(props: ChatComposerProps) {
   const addItems = () => [
     { id: "chat-composer-upload-files", label: props.uploadLabel || "", icon: "PhPaperclip" as IconName, onSelect: () => leaveFromSheet(upload) },
     props.onManage
-      ? { id: "chat-composer-manage-workspaces", label: props.manageLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onManage?.()) }
+      ? { id: "chat-composer-manage-workspaces", label: props.manageLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onManage?.({ sheet: touchScreen() || mobilePopups() })) }
       : { id: "chat-composer-add-workspace", label: props.attachLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onAttach?.()) },
   ];
 
