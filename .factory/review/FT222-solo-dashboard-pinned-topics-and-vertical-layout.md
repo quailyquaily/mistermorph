@@ -1,3 +1,7 @@
+---
+branch: factory/FT222-solo-dashboard-pinned-topics-and-vertical-layout
+round: 1
+---
 # Solo dashboard: pinned threads/topics first and vertical layout
 
 ## factory · 2026-11-30 18:12
@@ -26,3 +30,25 @@ Recorded by the manager from the owner's request. Requirements intake only; expl
 
 ## factory · 2026-12-01 00:39
 Moved backlog → new at the owner's request. The earlier intake note that said to keep this in backlog/ is superseded; the item is now eligible for a build run.
+
+## factory · plan · 2026-12-01 03:05
+
+Behaviour: In Solo mode the dashboard (web/console-nsh/pages/solo/SoloDashboard.tsx) gains a Pinned section at the top, above "Current threads" and "Jobs at work", inside the one vertical Scroll. It lists the endpoint's user-visible topics carrying the reserved pinned tag (lib/core/topic-tags.js topicPinned), read from the topic set the dashboard already holds (pages/solo/soloWork.ts) — Solo work threads and ordinary pinnable topics alike, each once, keyed by topic ID, dropping the system conversations the topic list hides (_solo, _awareness, default, _agentlink_*) and job topics. Ordering is the saved pinned order the topic list uses (GET /topics/layout topic_order.pinned via lib/core/topic-layout.js orderGroupTopics), newest-first when the layout is absent or unsupported, matching chatController.pinnedTopicGroup. A row opens its actual topic through the existing endpoint-scoped path; it is never rewritten to _solo and started_from is never changed. States mirror the other sections: loading, confirmed-empty, refresh-failure (known rows kept, ChatLoadError), and a count that says "or more" while older pages may hold more pinned topics. The existing thread/status and job sections keep membership, counts, order and See all behavior unchanged. Rendering writes nothing: no pin controls, no drag sorting, no acknowledgements.
+
+Scope: lib/core/solo-overview.js (a pure pinned selector); pages/solo/soloWork.ts (pinned rows, status/error, endpoint-scoped /topics/layout read, kept current by the existing poll); pages/solo/SoloRows.tsx (a pinned row view); pages/solo/SoloDashboard.tsx (the section); lib/i18n/index.js (en/zh/ja strings); and tests. Left out: pin/unpin controls, drag sorting, new persistence, cross-endpoint aggregation, a dedicated pin-management page, horizontal paging, any _solo navigation or started_from change.
+
+Decisions: Completeness — pinned topics may sit on older pages; the section reads the first page like the rest and older pinned topics stay reachable through the existing "load older" conventions, not a full scan, and never claims a complete inventory from one page. Ordering — saved pinned order when present, else newest-first. Eligibility — reuse topicPinned, no second pin source, not restricted by status or activity. No writes on read. Endpoint isolation — clears on endpoint switch, late old-endpoint answers ignored.
+
+Checking: pure-selector tests in lib/core/solo-overview.test.mjs; dashboard tests for pinned-only listing, ordering, empty/loading/error, one row per topic, opening a topic, and the existing sections unchanged; repository gofmt/go vet/go test; Console nsh check and scripts/test.sh; by hand desktop column, phone sheet, long pinned list, both themes.
+
+## factory · 2026-12-01 03:05
+
+Built and pushed. Head: 392dba99; one commit. web/console-nsh: a pure selector in lib/core/solo-overview.js (soloPinnedRows, isPinnedTopic) picks the pinned, user-visible topics once, newest-first; pages/solo/soloWork.ts exposes soloPinned() with a status and error and reads GET /topics/layout once per dashboard visit to apply the saved pinned order (a 404 falls back to newest-first, a failed read is retried at the next look); pages/solo/SoloRows.tsx adds a pinned row view and a shared "Load older" row; pages/solo/SoloDashboard.tsx adds the section at the top of the one scroller with a heading, count, loading/empty/failed states; lib/i18n/index.js adds en/zh/ja strings.
+
+Decisions: pinned rows are shown without a preview cap (there is no page listing all of them), and while older pages are unread the section says "None among the topics read so far." rather than a false zero; a "Load older" press reads one page. Tag changes are compared on each read (pinning does not change updated_at), so a pin/unpin shows at the next look without a reload. One change beyond the listed files: pages/chat/chatController.ts — in Solo mode an ordinary topic was sent back to _solo, which a pinned row would have hit; a pinned topic now stays open (unpinned topics and choosing Solo mode are unchanged).
+
+Installs: playwright-core in a task-local temporary folder (browser-test tool, not kept); Go modules into a throwaway HOME. No sudo.
+
+Test result: gofmt clean, go vet ./... and go test ./... pass. nsh check passes. web/console-nsh/scripts/test.sh: the new tests/chat-solo-pinned.test.tsx (15 tests) and the related chat-solo-dashboard, solo-overviews, chat-solo-mode and chat-solo-threads-popup files all pass; tests/todo-calendar.test.tsx fails 6/10 in this time zone on the untouched base too (it expects 09:02 where the clock says 18:02), not caused by this change. Coverage was checked by breaking the main rules on purpose (tags, opening, order, lookup, eligibility), each caught.
+
+Not checked: the Android and desktop (GPUI) builds; a real backend (the Chrome check used a stubbed API) — the UI was looked at in Chrome (desktop column and phone sheet, light and dark, up to 23 pinned rows: one scroller, both See all links reachable, rows open and Back returns to Solo, nothing is written).
