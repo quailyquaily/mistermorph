@@ -1,3 +1,7 @@
+---
+branch: factory/FT220-setup-configured-step-skipping-and-overview-edit
+round: 1
+---
 # Setup: skip configured steps, return overview edits, and guard loading forms
 
 ## factory · 2026-11-30 17:07
@@ -89,3 +93,35 @@ Owner correction, paraphrased: the requested location is the device panel, not t
 - Compare explicit device rerun against normal configured-step skipping and existing repair/resume; cover Save-only overview editing, success/failure return paths, delayed/failed reads, failed-save retry and unchanged/non-destructive exit. These are requirements for future implementation, not visual/runtime checks performed now.
 
 Only this new/ requirements file is changed. No product implementation or build/review/ship/deploy is part of this correction.
+
+
+## factory · plan · 2026-11-30 20:28
+Behaviour
+- Ordinary successful Next inspects later supported stages in order using successfully loaded, current-context effective data and existing validation, skipping valid configured stages without writes; appearance needs its completion marker, not defaults. Pending provider auth settles; load errors block navigation with retry.
+- Explicit reentry stays sequential even when configured. Move the rerun action from Models to device General beside appearance preferences, retain endpoint and recognized reload-safe origin, and return there; preserve legacy links safely.
+- Overview rows open reload-safe edit context. Its footer is Save only and returns to that endpoint overview on successful persistence or unchanged valid data. Failure preserves draft and retry, especially soul; repair semantics stay distinct.
+- From initial load through all required reads, block controls and mutation/submission handlers; failure remains blocked with retry. Ignore late results after route/endpoint change.
+Scope
+- Setup state/forms, minimal core routing helpers and General/Agent settings entry/localized labels, focused regression tests. No new stages, backend persistence policy, auth rules or global UI redesign.
+Decisions
+- Use a minimal non-sensitive route query for overview editing and recognized device-origin reentry; do not encode credentials or arbitrary return URLs. Existing legacy settings reentry may retain compatibility.
+- Reuse provider validation, managed/masked credential facts and auth status rather than readiness existence checks. No new live inference probe or secret readout. Reuse existing per-step persistence; appearance remains immediate.
+- Keep independent requests accounted for until all required reads finish using local context/generation checks, not a generalized loading framework. Update soul saved snapshots only after write success.
+Checking
+- Add focused ordinary skip/configuration validity/managed secrets/auth/appearance tests, sequential rerun and overview Save success/failure/retry tests, endpoint/reload/repair/Previous compatibility, delayed/failed/stale read guards and no destructive writes.
+- Footer labels exactly English Previous/Next or Save, two-end same-row geometry at mobile and enlarged text; preserve field-level auxiliary actions. Inspect desktop and 320/360/390 widths, en/zh/ja, themes and keyboard if runtime allows; otherwise explicitly record not visually checked.
+- Run configured Go gofmt/vet/test gate, nsh check, and the required parallel scripts/test.sh runner, rerunning failed files alone as it specifies.
+
+
+## factory · 2026-11-30 20:28
+Built and pushed d8220d73, round 1. Implemented valid-configured forward skipping without writes, endpoint/reload-safe overview Save editing, sequential explicit rerun from device General (Models action relocated), loading/failure/stale-response guards, persistence-before-snapshot soul retry, and same-row English Previous/Next footer. Legacy Settings links remain recognized. Added focused regression coverage and localized rerun labels.
+
+Decisions: provider auth status settles before skip without token refresh; unknown/failed reads block with retry. Device origin returns to General, legacy settings origin to Models. Avatar-only read failure locks avatar separately. Conflicts preserve drafts with explicit reload.
+
+Tests: manager independently reran configured gofmt/vet/go test gate: pass. Coder reports nsh check pass and final required parallel Console runner: 207 files, 0 failed (381 s); earlier concurrent chat-attachments failure passed isolated runner retry. No forbidden paths changed; history contains only item commit.
+
+UI checked by coder: headless Chrome/stub API, 240 pages across desktop and 320/360/390 widths, en/zh/ja, standard/largest fonts; footer geometry and keyboard/reload/loading checks. Screenshots sampled; dark coverage partial. Review attention: at 320 standard font, soul cards exceed card/window edge on six pages; base not rendered to establish pre-existence. Native desktop/Android/iOS, real screen readers/providers/sign-ins, browser Back after Save and real-server 409 not checked.
+
+Install: temporary unpinned playwright-core 1.65.1 via npm for visual checks; removed with run temporary files. No persistent user tool install reported.
+
+Coder reports outside-dir deviations: harness temporary outputs/tool results and a coder memory note plus index entry outside worktree, not authorized project changes. Observed new temporary paths recorded in run outside ledger for owner-confirmed clean, not deleted. Initial read-only inspection lacked TMPDIR; early nsh check used shared cache. Tests used a short process-working-directory alias into item temporary directory for Chrome socket limits. Initial push credential-path failure resolved on single retry using command-scoped credential.useHttpPath and GH_REPO.
