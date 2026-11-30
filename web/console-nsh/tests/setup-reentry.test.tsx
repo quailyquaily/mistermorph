@@ -1,11 +1,10 @@
-// Setup opened again from Settings, on an agent that is set up already: the Settings entry, the
+// Setup opened again from Settings, on an agent that is set up already: the entry in General, the
 // steps with their saved values, what continuing and leaving write (nothing but a changed step),
 // which agent it is all for, and the guards that still hold.
 import { expect, test } from "nsh/test";
 import type { ApiHandler, ApiRequest } from "./harness";
-import { continueAppearance, LOCAL_REF, localEndpoint, openConsole } from "./harness";
-
-const REMOTE_REF = "ep_remote";
+import { continueAppearance, localEndpoint, openConsole } from "./harness";
+import { agentWorld, APPEARANCE_DONE, REMOTE_REF, setupStages, setupWorld } from "./setupStub";
 
 /** The last location the app wrote to the address bar. */
 function lastLocation(app: { host: { calls(): { name: string; data: any }[] } }) {
@@ -113,18 +112,18 @@ function writes(calls: ApiRequest[]) {
 
 test("Settings offers Setup for a set-up agent: the appearance, then the model step with what is saved", async () => {
   const { api } = readyConsole();
-  const { app, calls } = await openConsole({ location: "/e/default/settings/agent", api });
+  const { app, calls } = await openConsole({ location: "/e/default/settings/general", api });
   await app.waitFor("id:settings-setup");
-  await app.waitFor("text:Run setup again");
+  await app.waitFor("text:Run Setup again");
   await app.waitUntil(() => app.enabled("id:settings-setup-open"));
   await app.press("id:settings-setup-open");
 
   // The first step, editable: not the Done page a set-up agent's bare /setup shows.
   await app.waitFor("id:setup-stage-appearance");
-  expect(lastLocation(app)).toBe("/e/default/setup/appearance?reentry=settings");
+  expect(lastLocation(app)).toBe("/e/default/setup/appearance?reentry=device");
   await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
-  expect(lastLocation(app)).toBe("/e/default/setup/llm?reentry=settings");
+  expect(lastLocation(app)).toBe("/e/default/setup/llm?reentry=device");
   await app.waitUntil(() => app.value("id:setup-model") === "saved-model");
   expect(app.value("id:setup-endpoint")).toBe("https://api.example.com/v1");
   // The stored key is not asked for again: the step can go on as it is.
@@ -132,8 +131,8 @@ test("Settings offers Setup for a set-up agent: the appearance, then the model s
 
   // Back goes to the same agent's settings, and nothing was written on the way in or out.
   await app.press("id:setup-back-to-settings");
-  await app.waitFor("id:settings-agent");
-  expect(lastLocation(app)).toBe("/e/default/settings/agent");
+  await app.waitFor("id:settings-general");
+  expect(lastLocation(app)).toBe("/e/default/settings/general");
   expect(writes(calls)).toEqual([]);
 });
 
@@ -149,10 +148,10 @@ test("continuing through every step unchanged writes nothing and ends in the con
   await app.waitUntil(() => app.value("id:setup-persona-name") === "Nova");
   await app.press("id:setup-submit");
 
-  // The saved soul shows as the chosen one, and Finish goes on with it: no preset replaces it.
+  // The saved soul shows as the chosen one, and Next goes on with it: no preset replaces it.
   await app.waitFor("id:setup-stage-soul");
   await app.waitFor("id:setup-soul-spotlight");
-  await app.waitFor("id:setup-submit >> text:Continue");
+  await app.waitFor("id:setup-submit >> text:Next");
   await app.press("id:setup-submit");
 
   await app.waitFor("id:setup-stage-done");
@@ -238,20 +237,20 @@ test("with two agents, the reopened setup reads and saves the one Settings was o
       soul: "# Remote soul",
     }),
   });
-  const { app, calls } = await openConsole({ location: `/e/${REMOTE_REF}/settings/agent`, api });
+  const { app, calls } = await openConsole({ location: `/e/${REMOTE_REF}/settings/general`, api });
   await app.waitFor("id:settings-setup");
   await app.waitUntil(() => app.enabled("id:settings-setup-open"));
   await app.press("id:settings-setup-open");
   await continueAppearance(app);
   await app.waitFor("id:setup-stage-llm");
-  expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/setup/llm?reentry=settings`);
+  expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/setup/llm?reentry=device`);
   await app.waitUntil(() => app.value("id:setup-model") === "remote-model");
 
   await app.clear("id:setup-model");
   await app.type("id:setup-model", "remote-next");
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-persona");
-  expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/setup/persona?reentry=settings`);
+  expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/setup/persona?reentry=device`);
   await app.waitUntil(() => app.value("id:setup-persona-name") === "Rhea");
   await app.clear("id:setup-persona-name");
   await app.type("id:setup-persona-name", "Rhea II");
@@ -269,8 +268,8 @@ test("with two agents, the reopened setup reads and saves the one Settings was o
 
   // Back goes to the same agent's settings.
   await app.press("id:setup-back-to-settings");
-  await app.waitFor("id:settings-agent");
-  expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/settings/agent`);
+  await app.waitFor("id:settings-general");
+  expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/settings/general`);
 });
 
 test("a step whose saved values did not load cannot be saved until a retry reads them", async () => {
@@ -284,11 +283,9 @@ test("a step whose saved values did not load cannot be saved until a retry reads
   });
   const { app, calls } = await openConsole({ location: "/e/default/setup/llm?reentry=settings", api });
   await app.waitFor("id:setup-error >> text:config unreadable");
-  // A filled-in form still cannot be saved: it would replace settings nobody has seen.
-  await app.type("id:setup-endpoint", "https://api.example.com/v1");
-  await app.type("id:setup-api-key-input", "sk-typed");
-  await app.type("id:setup-model", "typed-model");
-  expect(app.enabled("id:setup-submit")).toBe(false);
+  // Nothing can be filled in or saved: it would replace settings nobody has seen.
+  for (const id of ["setup-endpoint", "setup-api-key-input", "setup-model"]) expect([id, app.enabled(`id:${id}`)]).toEqual([id, false]);
+  for (const id of ["setup-provider-trigger", "setup-test-connection", "setup-submit"]) expect([id, app.enabled(`id:${id}`)]).toEqual([id, false]);
   expect(writes(calls)).toEqual([]);
 
   failing = false;
@@ -306,14 +303,13 @@ test("a persona that did not load cannot be saved over, nor a soul", async () =>
   });
   const persona = await openConsole({ location: "/e/default/setup/persona?reentry=settings", api });
   await persona.app.waitFor("id:setup-error >> text:agent.db is locked");
-  await persona.app.type("id:setup-persona-name", "Typed");
-  expect(persona.app.enabled("id:setup-submit")).toBe(false);
+  for (const id of ["setup-persona-name", "setup-persona-vibe", "setup-persona-random", "setup-submit"]) {
+    expect([id, persona.app.enabled(`id:${id}`)]).toEqual([id, false]);
+  }
 
   const soul = await openConsole({ location: "/e/default/setup/soul?reentry=settings", api });
   await soul.app.waitFor("id:setup-error >> text:agent.db is locked");
-  await soul.app.press("id:setup-soul-cat");
-  await soul.app.waitFor("id:setup-submit");
-  expect(soul.app.enabled("id:setup-submit")).toBe(false);
+  for (const id of ["setup-soul-cat", "setup-soul-custom", "setup-submit"]) expect([id, soul.app.enabled(`id:${id}`)]).toEqual([id, false]);
   expect(local.identityPuts).toEqual([]);
 });
 
@@ -357,7 +353,7 @@ test("an agent whose settings are read-only has the Setup row, disabled, with th
       "GET /settings/agent": () => ({ body: { ...settingsBody(state), read_only: true, read_only_reason: "Managed by the host." } }),
     },
   });
-  const { app } = await openConsole({ location: "/e/default/settings/agent", api });
+  const { app } = await openConsole({ location: "/e/default/settings/general", api });
   await app.waitFor("id:settings-setup");
   await app.waitFor("id:settings-setup-blocked >> text:Managed by the host.");
   expect(app.enabled("id:settings-setup-open")).toBe(false);
@@ -421,7 +417,7 @@ for (const [locale, label, row] of [
 ] as const) {
   test(`the Settings row and the way back are translated (${locale})`, async () => {
     const { api } = readyConsole();
-    const { app } = await openConsole({ location: "/e/default/settings/agent", api, kv: { "quail-language": locale } });
+    const { app } = await openConsole({ location: "/e/default/settings/general", api, kv: { "quail-language": locale } });
     await app.waitFor(`text:${row}`);
     await app.waitUntil(() => app.enabled("id:settings-setup-open"));
     await app.press("id:settings-setup-open");
@@ -530,3 +526,157 @@ test("Codex signs in with the account: no API base or key, and its model is its 
   expect(request?.json?.endpoint).toBe("");
   expect(request?.json?.api_key).toBe("");
 });
+
+/* ---------- the walk, from General ---------- */
+
+for (const userName of ["Lyra", null]) {
+  test(`General's Setup walks every step in order though all is set up, and back (${userName === null ? "a server without names" : "with the name"})`, async () => {
+    const { api, world } = setupWorld({ userName });
+    const { app } = await openConsole({ location: "/e/default/settings/general", api, kv: APPEARANCE_DONE });
+    await app.waitUntil(() => app.shows("id:settings-setup-open") && app.enabled("id:settings-setup-open"));
+    await app.press("id:settings-setup-open");
+    const order = [...(userName === null ? [] : ["user"]), "appearance", "llm", "persona", "soul"];
+    for (const [at, stage] of order.entries()) {
+      await app.waitFor(`id:setup-stage-${stage}`);
+      expect(lastLocation(app)).toBe(`/e/default/setup/${stage}?reentry=device`);
+      await app.waitUntil(() => app.enabled("id:setup-submit"));
+      expect(app.shows("id:setup-previous")).toBe(at > 0);
+      await app.waitFor("id:setup-submit >> text:Next");
+      await app.press("id:setup-submit");
+    }
+    await app.waitFor("id:setup-stage-done");
+    expect(setupStages(app)).toEqual([...order, "done"]);
+    expect(lastLocation(app)).toBe("/e/default/setup/done?reentry=device");
+    for (const stage of order) expect([stage, app.shows(`id:setup-done-edit-${stage}`)]).toEqual([stage, true]);
+    await app.press("id:setup-back-to-settings");
+    await app.waitFor("id:settings-general");
+    expect(lastLocation(app)).toBe("/e/default/settings/general");
+    expect(world.writes).toEqual([]);
+  });
+}
+
+test("a walk reloaded midway goes on step by step, and Previous goes back step by step", async () => {
+  const { api, world } = setupWorld();
+  const { app } = await openConsole({ location: "/e/default/setup/llm?reentry=device", api, kv: APPEARANCE_DONE });
+  await app.waitUntil(() => app.value("id:setup-model") === "saved-model" && app.enabled("id:setup-submit"));
+  await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-persona");
+  for (const stage of ["llm", "appearance", "user"]) {
+    await app.press("id:setup-previous");
+    await app.waitFor(`id:setup-stage-${stage}`);
+    expect(lastLocation(app)).toBe(`/e/default/setup/${stage}?reentry=device`);
+  }
+  expect(app.shows("id:setup-previous")).toBe(false);
+  expect(world.writes).toEqual([]);
+});
+
+test("a walk does not read ahead: a step that cannot be read stops only itself, a save that fails stays", async () => {
+  const { api, world } = setupWorld({ fail: { "GET persona": { status: 500, error: "agent.db is locked" }, "PUT agent": { status: 500, error: "disk full" } } });
+  const { app } = await openConsole({ location: "/e/default/setup/llm?reentry=device", api, kv: APPEARANCE_DONE });
+  await app.waitUntil(() => app.value("id:setup-model") === "saved-model" && app.enabled("id:setup-submit"));
+  await app.clear("id:setup-model");
+  await app.type("id:setup-model", "next-model");
+  await app.press("id:setup-submit");
+  await app.waitFor("id:setup-error >> text:disk full");
+  expect(app.value("id:setup-model")).toBe("next-model");
+  expect(lastLocation(app)).toBe("/e/default/setup/llm?reentry=device");
+  delete world.fail["PUT agent"];
+  await app.waitUntil(() => app.enabled("id:setup-submit"));
+  await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-persona");
+  await app.waitFor("id:setup-error >> text:agent.db is locked");
+  expect(app.enabled("id:setup-submit")).toBe(false);
+  world.fail = {};
+  await app.press("id:setup-load-retry");
+  await app.waitUntil(() => app.value("id:setup-persona-name") === "Nova" && app.enabled("id:setup-submit"));
+  expect(world.agents.ep_console_local.llm.model).toBe("next-model");
+});
+
+test("the earlier entry's links still walk step by step and go back to Models; any other mark is none", async () => {
+  const { api } = setupWorld();
+  const legacy = await openConsole({ location: "/e/default/setup/llm?reentry=settings", api, kv: APPEARANCE_DONE });
+  await legacy.app.waitUntil(() => legacy.app.shows("id:setup-submit") && legacy.app.enabled("id:setup-submit"));
+  await legacy.app.press("id:setup-submit");
+  await legacy.app.waitFor("id:setup-stage-persona");
+  await legacy.app.press("id:setup-back-to-settings");
+  await legacy.app.waitFor("id:settings-agent");
+  expect(lastLocation(legacy.app)).toBe("/e/default/settings/agent");
+  for (const mark of ["https%3A%2F%2Fevil.test", "%2Fe%2Fdefault%2Fchat", "constructor", "__proto__"]) {
+    const { app } = await openConsole({ location: `/e/default/setup/llm?reentry=${mark}`, api, kv: APPEARANCE_DONE });
+    await app.waitFor("id:setup-stage-llm");
+    expect(app.shows("id:setup-back-to-settings")).toBe(false);
+    await app.waitUntil(() => app.enabled("id:setup-submit"));
+    await app.press("id:setup-submit");
+    await app.waitFor("id:setup-stage-done");
+    expect(app.shows("id:setup-back-to-settings")).toBe(false);
+  }
+});
+
+test("Models has no Setup entry; the settings search finds it in General", async () => {
+  const { api } = setupWorld();
+  const { app } = await openConsole({ location: "/e/default/settings/agent", api });
+  await app.waitFor("id:settings-agent");
+  await app.waitFor("id:settings-llm-form");
+  expect(app.count("id:settings-setup")).toBe(0);
+  await app.press("id:settings-section-general");
+  await app.waitFor("id:settings-setup");
+  expect(app.count("id:settings-setup")).toBe(1);
+  // With the other preferences of the device: after the font size, before the session.
+  const texts = app.texts();
+  const at = (text: string) => texts.indexOf(text);
+  expect(at("Font size")).toBeLessThan(at("Run Setup again"));
+  expect(at("Run Setup again")).toBeLessThan(at("Session"));
+});
+
+test("General's entry waits for the agent's settings, and says when they cannot be read", async () => {
+  const { api, world } = setupWorld({ late: { "GET agent": 800 }, fail: { "GET agent": { status: 500, error: "config unreadable" } } });
+  const { app, calls } = await openConsole({ location: "/e/default/settings/general", api });
+  await app.waitFor("id:settings-setup-open");
+  expect(app.enabled("id:settings-setup-open")).toBe(false);
+  await app.waitFor("id:settings-setup-blocked >> text:config unreadable");
+  // Said in its row alone, not as a notice over the device's settings.
+  expect(app.texts().filter((text) => text === "config unreadable")).toHaveLength(1);
+  expect(app.shows("id:settings-setup-open")).toBe(false);
+  world.fail = {};
+  await app.press("id:settings-setup-retry");
+  await app.waitUntil(() => app.shows("id:settings-setup-open") && app.enabled("id:settings-setup-open"));
+  expect(writes(calls)).toEqual([]);
+});
+
+test("General asks for no sign-in of an account provider, and neither does the walk past its step", async () => {
+  const { api, world } = setupWorld({
+    local: agentWorld({ llm: { inference_provider: "openai_codex", model: "m" }, secrets: {} }),
+    codex: { logged_in: true, refresh_token_present: true, access_token_present: true, access_token_expired: true },
+  });
+  const { app, calls } = await openConsole({ location: "/e/default/settings/general", api, kv: APPEARANCE_DONE });
+  await app.waitUntil(() => app.shows("id:settings-setup-open") && app.enabled("id:settings-setup-open"));
+  expect(calls.some((call) => call.path.startsWith("/auth/codex"))).toBe(false);
+  // The ordinary walk looks the status up, and refreshes nothing for it.
+  const walk = await openConsole({ location: "/e/default/setup/appearance", api, kv: APPEARANCE_DONE });
+  await walk.app.waitFor("id:setup-stage-appearance");
+  await walk.app.press("id:setup-submit");
+  await walk.app.waitFor("id:setup-stage-done");
+  expect(world.writes).toEqual([]);
+});
+
+test("an agent without settings routes has General's entry disabled, with the reason", async () => {
+  const { api } = setupWorld({ remote: agentWorld(), fail: {} });
+  const { app } = await openConsole({
+    location: `/e/${REMOTE_REF}/settings/general`,
+    api: { ...api, "GET /proxy:/settings/agent": { status: 404, body: { error: "not found" } } },
+  });
+  await app.waitFor("id:settings-setup-blocked");
+  expect(app.enabled("id:settings-setup-open")).toBe(false);
+});
+
+for (const platform of ["android", "ios"] as const) {
+  test(`on a phone (${platform}) General's entry opens the walk, and Back to Settings returns to General`, async () => {
+    const { api } = setupWorld();
+    const { app } = await openConsole({ location: "/e/default/settings/general", api, platform, width: 360 });
+    await app.waitUntil(() => app.count("id:settings-setup-open") > 0 && app.enabled("id:settings-setup-open"));
+    await app.press("id:settings-setup-open");
+    await app.waitFor("id:setup-stage-user");
+    await app.press("id:setup-back-to-settings");
+    await app.waitFor("id:settings-general");
+  });
+}

@@ -17,6 +17,7 @@ import {
   resolveConsoleSetupStage,
   setupEntryStage,
   setupStagePath,
+  withoutSetupEdit,
 } from "./core/setup.js";
 import { applyConsoleUserFromMe, clearConsoleUser } from "./core/console-user.js";
 import { CONSOLE_LOCAL_ENDPOINT_REF, isEndpointSelectable, rootEntryEndpoint } from "./core/endpoints.js";
@@ -356,8 +357,8 @@ async function guard(to: Route): Promise<true | string> {
   if (setupState.stage !== "ready") {
     // A Setup that has not asked the name yet starts there: its later steps do not open directly.
     if (isSetupStageBeforeUserName(toPagePath, setupState.stage)) {
-      // A repair of one step is not a way past it either (and there is no file to repair here).
-      const { repair: _repair, ...query } = to.query;
+      // A repair or an edit of one step is not a way past it either (and there is no file to repair here).
+      const { repair: _repair, ...query } = withoutSetupEdit(to.query);
       return withQuery(setupStagePath(setupState.stage, requestedEndpointRef || undefined), query, to.hash);
     }
     if (SETUP_FREE_PATHS.has(toPagePath) || toPagePath.startsWith("/settings/credits/co-contributors/")) {

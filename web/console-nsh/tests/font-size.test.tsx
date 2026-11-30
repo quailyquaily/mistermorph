@@ -435,7 +435,7 @@ test("Setup's appearance step has the theme and the font size, kept as they are 
   await app.keyboard.press("left");
   await at(app, 4);
   expect(saved(app, THEME_KEY)).toBe("midnight");
-  // Nothing says the step is done until Continue, and nothing went to the server.
+  // Nothing says the step is done until Next, and nothing went to the server.
   expect(saved(app, DONE_KEY)).toBe(undefined);
   expect(writes(calls)).toEqual([]);
 
@@ -489,7 +489,6 @@ test("Settings and Setup show and change the one preference, across re-entry", a
   const { app, calls } = await openConsole({ location: "/e/default/settings/general", api });
   await app.drag("id:font-size-slider", { x: 2000 });
   await at(app, 5);
-  await app.press("id:settings-section-agent");
   await app.waitFor("id:settings-setup-open");
   await app.waitUntil(() => app.enabled("id:settings-setup-open"));
   await app.press("id:settings-setup-open");
@@ -500,11 +499,10 @@ test("Settings and Setup show and change the one preference, across re-entry", a
   await app.drag("id:font-size-slider", { x: -2000 });
   await at(app, 1);
   await app.press("id:setup-back-to-settings");
-  await app.waitFor("id:settings-agent");
-  await app.press("id:settings-section-general");
+  await app.waitFor("id:settings-general");
   await at(app, 1);
   expect(saved(app, FONT_KEY)).toBe("1");
-  expect(writes(calls).every((call) => call.path === "/settings/console")).toBe(true);
+  expect(writes(calls)).toEqual([]);
 });
 
 test("another agent has the same size", async () => {

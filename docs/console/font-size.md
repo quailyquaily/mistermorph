@@ -56,6 +56,7 @@ the track, the levels' names under it, the ends' names only where five do not fi
 ## Setup
 
 The appearance is a step of its own after the user's name and before the model: the font size and
-the themes, shown and kept as they are chosen. Continue saves nothing. A Setup with nothing of the
-agent set up starts there once on each device (`mistermorph.setupAppearance`); a finished one is
-never sent back for it, and links to the other steps open them.
+the themes, shown and kept as they are chosen. Next saves nothing. A Setup with nothing of the
+agent set up starts there once on each device (`mistermorph.setupAppearance`), and Next from the step
+before it goes past it once that is done; a finished one is never sent back for it, and links to the
+other steps open them.

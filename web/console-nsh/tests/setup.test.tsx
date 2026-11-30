@@ -123,8 +123,8 @@ test("a fresh console walks through the model, the persona and the soul, then op
   expect(state.identity?.name).toBe("Nova");
   // The persona is saved as fields, not as identity.yaml.
   expect(calls.some((call) => call.uri?.startsWith("/persona/files/"))).toBe(false);
-  // A preset must be chosen before Finish shows.
-  expect(app.shows("id:setup-submit")).toBe(false);
+  // A preset must be chosen before Next can be pressed.
+  expect(app.enabled("id:setup-submit")).toBe(false);
   await app.press("id:setup-soul-cat");
   await app.waitFor("id:setup-soul-spotlight");
   await app.press("id:setup-submit");

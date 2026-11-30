@@ -81,18 +81,32 @@ function setupStagePath(stage, endpointRef = CONSOLE_LOCAL_ENDPOINT_REF) {
   return endpointRoutePath(endpointRef, "/setup/llm");
 }
 
-// Setup opened again from Settings, on an agent that is set up already: the address says so
-// (`?reentry=settings`), so a reload stays in it. It names where setup was opened from and nothing
-// else; an address without it is the first-run setup, as before.
+// Setup opened again from Settings, on an agent that is set up already: the address says so and names
+// where it was opened from (`?reentry=device`: General, of this device's settings), so a reload stays
+// in it. It is a walk through every step, set up or not; an address without it is the ordinary Setup.
+// `?reentry=settings` is the mark of the earlier entry, in Models: its links still work, and go back there.
 const SETUP_REENTRY_QUERY = "reentry";
-const SETUP_REENTRY_SETTINGS = "settings";
+const SETUP_REENTRY_DEVICE = "device";
+// The places Setup goes back to. Nothing else in the address is: never a path from it.
+const SETUP_REENTRY_RETURNS = new Map([
+  [SETUP_REENTRY_DEVICE, "/settings/general"],
+  ["settings", "/settings/agent"],
+]);
+
+function isRepairRoute(routeLike) {
+  const repair = routeLike?.query?.repair;
+  return typeof repair === "string" && repair.trim() !== "";
+}
+
+// Where Setup was opened again from: "device", "settings" (an earlier link), or "" for the ordinary Setup.
+function setupReentryOrigin(routeLike) {
+  const mark = routeLike?.query?.[SETUP_REENTRY_QUERY];
+  const origin = typeof mark === "string" ? mark.trim() : "";
+  return !isRepairRoute(routeLike) && SETUP_REENTRY_RETURNS.has(origin) ? origin : "";
+}
 
 function isSetupReentryRoute(routeLike) {
-  const query = routeLike?.query;
-  if (typeof query?.repair === "string" && query.repair.trim() !== "") {
-    return false;
-  }
-  return typeof query?.[SETUP_REENTRY_QUERY] === "string" && query[SETUP_REENTRY_QUERY].trim() === SETUP_REENTRY_SETTINGS;
+  return setupReentryOrigin(routeLike) !== "";
 }
 
 // The first step setup shows when it is opened again: the name page where the server keeps a name
@@ -101,19 +115,42 @@ function setupReentryFirstStage() {
   return consoleUserNameSupported() ? "user" : "appearance";
 }
 
-// Where Settings opens setup again for `endpointRef`: its first step, editable, with the marker.
+// Where General opens setup again for `endpointRef`: its first step, editable, with the marker.
 function setupReentryPath(endpointRef) {
   const ref = typeof endpointRef === "string" ? endpointRef.trim() : "";
   if (!ref) {
     return "";
   }
-  return `${setupStagePath(setupReentryFirstStage(), ref)}?${SETUP_REENTRY_QUERY}=${SETUP_REENTRY_SETTINGS}`;
+  return `${setupStagePath(setupReentryFirstStage(), ref)}?${SETUP_REENTRY_QUERY}=${SETUP_REENTRY_DEVICE}`;
 }
 
-// Where setup opened from Settings goes back to: the same agent's Models settings, which has the entry.
-function setupReentryReturnPath(endpointRef) {
+// Where setup opened from Settings goes back to: the same agent's settings, at the section with the entry.
+function setupReentryReturnPath(endpointRef, origin = SETUP_REENTRY_DEVICE) {
   const ref = typeof endpointRef === "string" ? endpointRef.trim() : "";
-  return ref ? endpointRoutePath(ref, "/settings/agent") : "";
+  const page = SETUP_REENTRY_RETURNS.get(origin);
+  return ref && page ? endpointRoutePath(ref, page) : "";
+}
+
+// One step opened from the last page's list (`?edit=overview`): saving goes back to that page, and
+// nothing comes before or after it. A repair of a step is not such an edit.
+const SETUP_EDIT_QUERY = "edit";
+const SETUP_EDIT_OVERVIEW = "overview";
+
+function isSetupOverviewEditRoute(routeLike) {
+  const stage = routeLike?.meta?.setupStage;
+  return (
+    !isRepairRoute(routeLike) && Boolean(stage) && stage !== "done" && routeLike?.query?.[SETUP_EDIT_QUERY] === SETUP_EDIT_OVERVIEW
+  );
+}
+
+// The address's query for a step edited from the last page, and for going on without that mark.
+function setupEditQuery(query) {
+  return { ...query, [SETUP_EDIT_QUERY]: SETUP_EDIT_OVERVIEW };
+}
+
+function withoutSetupEdit(query) {
+  const { [SETUP_EDIT_QUERY]: _edit, ...rest } = query || {};
+  return rest;
 }
 
 // Setup's entry, /setup, opened by a person starts at the first page (pages/setup/setup-state.ts).
@@ -400,9 +437,14 @@ function markSetupAppearanceDone() {
   localStore.setItem(SETUP_APPEARANCE_STORAGE_KEY, "1");
 }
 
+/** Whether the appearance step was continued from on this device. The default theme and size do not say so. */
+function isSetupAppearanceDone() {
+  return localStore.getItem(SETUP_APPEARANCE_STORAGE_KEY) === "1";
+}
+
 /** `stage`, or the appearance step before it where a Setup is to start there. */
 function setupEntryStage(stage) {
-  return stage === "llm" && localStore.getItem(SETUP_APPEARANCE_STORAGE_KEY) !== "1" ? "appearance" : stage;
+  return stage === "llm" && !isSetupAppearanceDone() ? "appearance" : stage;
 }
 
 /**
@@ -466,6 +508,8 @@ export {
   fetchConsoleSetupIntegrity,
   invalidateConsoleSetupReadiness,
   isAllowedRepairSetupRoute,
+  isSetupAppearanceDone,
+  isSetupOverviewEditRoute,
   isSetupReentryRoute,
   isSetupResumeRoute,
   isSetupStageBeforeUserName,
@@ -473,11 +517,14 @@ export {
   repairRouteForKey,
   resolveConsoleSetupStage,
   SETUP_APPEARANCE_STORAGE_KEY,
+  setupEditQuery,
   setupEntryStage,
   setupReentryFirstStage,
+  setupReentryOrigin,
   setupReentryPath,
   setupReentryReturnPath,
   setupResumePath,
   setupStagePath,
   SETUP_RESUME_QUERY,
+  withoutSetupEdit,
 };
