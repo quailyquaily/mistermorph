@@ -1,3 +1,7 @@
+---
+branch: factory/FT219-solo-mobile-status-bar-surface-parity
+round: 1
+---
 # Mobile Solo dashboard: match right-sidebar system status-bar treatment
 
 ## factory · 2026-11-30 16:59
@@ -20,3 +24,19 @@ Opening Solo dashboard in the mobile app leaves the system status-bar region whi
 
 ### Intake evidence and verification limits
 Read current remote factory_board `93d01242d4087e60d0d6a8796b6d379ef7c70432`, configuration and all numbered-item filenames across board states; checked related FT201/FT215/FT165 and current master `f170616ebf73c0766a1fd04d0a515dc3d273c700` source entry points above. No equivalent new/review/ready item exists at intake. Recheck the base and related shared components before implementation. Source inspection only: no product code changed, no builds/tests or browser/native checks performed in this intake.
+
+
+## factory · plan · 2026-11-30 19:19
+Behaviour: Trace both mobile toggle paths and sheet/native paint. Both sheets paint intended themed surface through system insets with readable icons; dismissal/navigation restores conversation appearance. Live themes and dynamic insets must work without double padding.
+Scope: Smallest responsible sheet/Solo surface fix and regression tests. Preserve existing inset owner, scrolling, keyboard, toggle exclusivity, Back/Escape, topic and See all navigation. No general modal redesign.
+Decisions: Both paths use WorkspaceSheet with bg-card/rightSheetPopupStyle while Solo body uses sidebar. Investigate safe-area surface mismatch versus native layer; no guessed diagnosis, hardcoded color or height. Native proof unavailable must be reported honestly.
+Checking: Responsible-layer regressions for both paths, zero/nonzero/changing insets, light/dark/live themes and lifecycle. Configured Go gates, nsh check and scripts/test.sh. Device/screenshots if available; list unavailable checks.
+
+## factory · 2026-11-30 19:19
+Built commit 50d38a76. Solo's phone-sheet dashboard now inherits the common sheet's card surface; wide columns retain sidebar. Browser pixel comparisons across four themes with emulated insets confirm the previous card/sidebar mismatch and uniform fixed paint. Added app-wide statusBar.foreground=auto for Android theme-based status icons, based on nsh source inspection. Existing inset/dismissal/navigation ownership unchanged. Added 11 regression tests and test-console theme switching; PORTING notes document platform limits.
+
+Checks: manager independently reran configured gofmt/vet/test gate, pass. Coder ran nsh check (0.6.0), pass; required parallel scripts/test.sh: 204 files, zero failures after built-in retry; transient settings-integrations-channels also passed standalone (8/8). New tests 11/11; ten fail on base. Existing drawer/workspace tests also pass. No installs or dependency version/lock changes.
+
+Not checked: Android/iOS device/emulator or APK/IPA; native system paint/icon parity remains unverified. Chrome screenshots use emulated insets, not native proof. No real keyboard, runtime changing insets, closing-animation frame inspection, physical mobile browser/PWA or desktop Rust tests. Known upstream nsh 0.6.0 limitation: Android rotation can reset icons to system mode until theme changes/restart; navigation icons still follow system. Review must assess this against acceptance and app-wide foreground scope.
+
+Outside-dir writes reported: Claude harness temporary output and project tool-results/memory notes; shared module cache used. No unmanaged installs. Temporary factory test homes and artifacts removed at run end.
