@@ -11,6 +11,8 @@ import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../component
 import { ChatComposer, type ComposerHandle } from "../../components/chat/ChatComposer";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { ChatHistoryList, chatGutter } from "../../components/chat/ChatHistoryList";
+import { createHistoryJump, type HistoryJump } from "../../components/chat/historyJump";
+import { JumpToLatest } from "../../components/chat/JumpToLatest";
 import { COMPOSER_RADIUS } from "../../components/chat/composerField";
 import { barRoom, underBar } from "../../components/frame/glassBar";
 import { MobileBarSpacer, mobileFootRoom } from "../../components/frame/mobileBar";
@@ -53,7 +55,7 @@ interface Conversation {
   c: ChatController;
   held: <T>(read: () => T) => () => T;
   /** The list and the composer mounted here: the controller's while this place is the one shown. */
-  setList: (list: ListRef) => void;
+  setList: (list: ListRef, beforeScroll: () => void) => void;
   setComposer: (handle: ComposerHandle) => void;
 }
 
@@ -253,7 +255,7 @@ function DetailPanel(props: { c: ChatController; phone?: boolean; class?: string
   );
 }
 
-function History(props: { conversation: Conversation; topInset: number; endInset: number }) {
+function History(props: { conversation: Conversation; topInset: number; endInset: number; jump: HistoryJump }) {
   const c = props.conversation.c;
   // Where the conversation was left scrolled up, across visits of the page.
   const memoryKey = scrollAreaKey(3, "history");
@@ -269,7 +271,8 @@ function History(props: { conversation: Conversation; topInset: number; endInset
       olderLoadingLabel={t("chat_history_loading_older")}
       onLoadOlder={() => void c.loadOlderHistory()}
       ctx={c.rowContext}
-      onListRef={(list) => props.conversation.setList(list)}
+      onListRef={(list) => props.conversation.setList(list, () => props.jump.programmatic())}
+      jump={props.jump}
       memoryKey={memoryKey}
       onScrollFromEnd={(distance, viewport) => c.setHistoryScroll(distance, viewport)}
       // The same room at the top whether the panel is open or not, so opening it never moves the
@@ -349,6 +352,25 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
   // A TODO item's toolbar floats on the conversation as the bottom navigation floats on a page: where
   // the window draws glass the conversation runs on behind it, with no fade to the paper.
   const glassJobBar = () => glassEnabled() && c.selectedTopicIsCron() && !c.selectedTopicIsAgent();
+  // The phone's "Jump to latest", over the foot (historyJump.ts). What covers the history: the glass
+  // bar it runs on under, and the footer floating on it, as it measures (its fade included, which is
+  // the room the list's end keeps clear too). The keyboard, the bars and the safe areas are outside
+  // the list's box, so they are in its height already.
+  const shownPage = SystemBackScope();
+  const jump = createHistoryJump({
+    enabled: () =>
+      c.mobileMode() &&
+      (shownPage ? shownPage() : true) &&
+      c.showChatPane() &&
+      !placeholder() &&
+      !c.chatLoadErrorFull() &&
+      !c.historySwitching() &&
+      composerRoom() > 0 &&
+      c.chatHistoryItems().length > 0,
+    scope: () => `${c.submitEndpointRef()}\n${c.selectedTopicID()}`,
+    cover: () => ({ top: barInset(), bottom: composerRoom() }),
+    onJump: () => c.jumpToLatest(),
+  });
   const floatFade = () => {
     const paper = String(token("paper"));
     const solid = Math.round(footRoom());
@@ -360,7 +382,7 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
         when={placeholder()}
         else={
           <View class="relative flex-1" style={underGlassBar() ? underBar() : undefined}>
-            <If when={c.chatLoadErrorFull()} else={<History conversation={props.conversation} topInset={(dockVisible() || c.soloDashboardAvailable() ? 64 : 20) + barInset()} endInset={composerRoom()} />}>
+            <If when={c.chatLoadErrorFull()} else={<History conversation={props.conversation} topInset={(dockVisible() || c.soloDashboardAvailable() ? 64 : 20) + barInset()} endInset={composerRoom()} jump={jump} />}>
               <LoadError c={c} testID="chat-load-error" />
             </If>
             {/* Over the history's foot, fading from it to the page (what scrolls behind the footer
@@ -389,6 +411,9 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
                 </If>
               </View>
             </View>
+            <If when={c.mobileMode()}>
+              <JumpToLatest shown={jump.shown()} bottom={composerRoom()} label={t("chat_jump_latest")} onPress={(byKeyboard) => jump.press(byKeyboard)} />
+            </If>
           </View>
         }
       >
@@ -419,7 +444,7 @@ export function conversationPaneTestID(paper: string, out = false) {
 // the conversation is another one (heldView.ts).
 const CONVERSATION: Held<ChatController> = {
   actions: [
-    "setTaskInput", "setComposerHandle", "setHistoryList", "setHistoryScroll", "setLLMProfile", "submitTask", "mobileBack",
+    "setTaskInput", "setComposerHandle", "setHistoryList", "setHistoryScroll", "jumpToLatest", "setLLMProfile", "submitTask", "mobileBack",
     "openWorkspaceBrowser", "openComposerFilePicker", "pasteOnComposer", "dropOnComposer", "removePendingWorkspace", "retryComposerFile",
     "cancelMessageEdit", "stopTask", "previewComposerFile", "removeComposerFile", "ensureComposerCommandsLoaded", "ensureComposerSkillsLoaded",
     "loadOlderHistory", "toggleWorkspaceSidebar", "viewTodoJob", "retryChatLoad",
@@ -678,13 +703,15 @@ export function ChatPage() {
     const held: Conversation["held"] = (read) => heldView({ read }, current, {}).read as typeof read;
     const bar = barOf(view, slot);
     let list: ListRef | undefined;
+    let beforeScroll: (() => void) | undefined;
     let composer: ComposerHandle | undefined;
     const conversation: Conversation = {
       c: view,
       held,
-      setList: (node) => {
+      setList: (node, before) => {
         list = node;
-        view.setHistoryList(node);
+        beforeScroll = before;
+        view.setHistoryList(node, before);
       },
       setComposer: (handle) => {
         composer = handle;
@@ -696,7 +723,7 @@ export function ChatPage() {
     effect(() => {
       if (!wanted()) return;
       untracked(() => {
-        if (list) c.setHistoryList(list);
+        if (list) c.setHistoryList(list, beforeScroll);
         if (composer) c.setComposerHandle(composer);
       });
     });

@@ -267,6 +267,8 @@ export function ChatHistoryItem(props: {
   arriving?: (id: string) => boolean;
   /** The row's view, once (ChatHistoryList's `onRowRef`). */
   rowRef?: (ref: ViewRef) => void;
+  /** The row was laid out in another frame (ChatHistoryList's jump button measures then). */
+  onRowLayout?: () => void;
   /** Tests: where a sent message's parts lie (`bubble`, `text`, `files`, `file-<n>`). */
   onPartLayout?: PartLayoutListener;
 }) {
@@ -704,6 +706,7 @@ export function ChatHistoryItem(props: {
       accessibilityHint={replaced() ? t("chat_message_edit_dropped") : undefined}
       testID={replaced() ? `chat-item-${role() || "system"}.replaced` : `chat-item-${role() || "system"}`}
       ref={(ref: ViewRef) => props.rowRef?.(ref)}
+      onLayout={props.onRowLayout ? () => props.onRowLayout?.() : undefined}
     >
       <If when={retryNotices().length}>
         <View class="gap-1.5" accessibilityLabel="Retry updates">

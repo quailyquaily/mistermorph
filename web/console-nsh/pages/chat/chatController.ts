@@ -5,7 +5,7 @@
 // questions and password requests, the topic and workspace panel, and the mobile split.
 //
 // It runs in the ChatPage component's body: its effects, timers and sockets go with the page.
-import { batch, cleanup, computed, effect, LayoutAnimation, platform, signal, untracked } from "nsh";
+import { batch, cleanup, computed, effect, LayoutAnimation, platform, reduceMotion, signal, untracked } from "nsh";
 import { MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import type { ListRef } from "nsh";
 import { approvalDetailsByID, taskApprovalState } from "../../lib/core/chat-approvals.js";
@@ -578,6 +578,8 @@ export function createChatController() {
   // The focus a new topic's composer asks for as it opens (focusComposerOnEntry).
   const entryFocus = createEntryFocus(focusComposer);
   let historyList: ListRef | null = null;
+  // Told before the page scrolls the history by itself (the list's jump button: not the reader's scrolling).
+  let beforeHistoryScroll: (() => void) | null = null;
   const composerCommands = signal<any[]>([]);
   const composerCommandsLoading = signal(false);
   const composerDefaultLLMProfile = signal<any>(null);
@@ -2393,7 +2395,10 @@ export function createChatController() {
 
   // The newest message is the last item, at the end of the list's content (its 20pt end padding
   // under it). Resolved natively, the scroll also follows the end while rows are measured.
-  const stickToBottom = (animated = false) => historyList?.scrollToEnd({ animated });
+  const stickToBottom = (animated = false) => {
+    beforeHistoryScroll?.();
+    historyList?.scrollToEnd({ animated });
+  };
   // How far the history is scrolled up from the newest message, in points (ChatHistoryList keeps it).
   let historyDistanceFromEnd = 0;
   let historyViewport = 0;
@@ -2406,6 +2411,12 @@ export function createChatController() {
     const near = historyDistanceFromEnd <= Math.max(1, historyViewport) * 1.5;
     const animated = Boolean(options.smooth) && near;
     setTimeout(() => stickToBottom(animated), 0);
+  }
+
+  // The phone's "Jump to latest": the reader goes back to the newest message, gliding when near and
+  // not asking for less motion.
+  function jumpToLatest() {
+    scrollHistoryToBottom({ force: true, smooth: !untracked(reduceMotion) });
   }
 
   function replaceHistoryItems(items: HistoryItem[]) {
@@ -4648,13 +4659,15 @@ export function createChatController() {
     setComposerHandle: (handle: ComposerHandle) => {
       composer = handle;
     },
-    setHistoryList: (list: ListRef) => {
+    setHistoryList: (list: ListRef, beforeScroll: (() => void) | null = null) => {
       historyList = list;
+      beforeHistoryScroll = beforeScroll;
     },
     setHistoryScroll: (distanceFromEnd: number, viewport: number) => {
       historyDistanceFromEnd = distanceFromEnd;
       historyViewport = viewport;
     },
+    jumpToLatest,
     stickToBottom,
     setLLMProfile: (value: string) => composerLLMProfile.set(value),
     ensureComposerCommandsLoaded,

@@ -2,8 +2,8 @@
 // there while new messages and streamed words arrive; scrolled up, the messages on screen keep their
 // place whatever changes above or below them. While another topic's history loads, a placeholder
 // thread shows instead of the old messages. Ported from web/console/src/components/ChatHistoryList.js.
-import type { Bounds, ListRef, ViewRef } from "nsh";
-import { cleanup, computed, createMotion, effect, List, signal, Text, untracked, View, windowSize } from "nsh";
+import type { Bounds, KeyEvent, ListRef, ScrollEvent, ViewRef, WheelEvent } from "nsh";
+import { cleanup, computed, createMotion, effect, List, signal, Text, token, untracked, View, windowSize } from "nsh";
 import { createArrivalTracker } from "../../lib/core/arrivals.js";
 import { foldQuietRuns } from "../../lib/core/chat-quiet-runs.js";
 import { isMobile } from "../../lib/shell";
@@ -11,12 +11,19 @@ import { SystemBackScope } from "../../lib/systemBack";
 import { forgetScroll, hasSavedScroll, onPageSettled, recallScroll, rememberScroll, reportScrollArea } from "../../lib/scrollMemory";
 import { SCROLLBAR } from "../motion/ScrollEdges";
 import { Button } from "../ui";
+import { type HistoryJump, scrollKeyWay } from "./historyJump";
 import { ChatHistoryItem, type ChatRowContext, type HistoryItem } from "./ChatHistoryItem";
 
 const ARRIVAL_WINDOW_MS = 700;
 
-/** The room under the newest message, in points. */
-export const HISTORY_END_PADDING = 20;
+/** How often the list's reports are acted on (following, the remembered place), in milliseconds. */
+const REPORT_MS = 100;
+
+/** Between two turns, in points. */
+const HISTORY_GAP = 20;
+
+/** The room under the newest message, in points: the gap to the list's end mark (its footer). */
+export const HISTORY_END_PADDING = HISTORY_GAP;
 
 /** Within this many points of the newest message's end the list follows it as it grows. */
 export const HISTORY_FOLLOW_THRESHOLD = 32;
@@ -151,7 +158,10 @@ export function ChatHistoryList(props: {
    * same topic. Fixed when the list is made.
    */
   memoryKey?: string;
+  /** The phone's "Jump to latest" over the conversation (historyJump.ts): told what the reader does. Fixed when the list is made. */
+  jump?: HistoryJump;
 }) {
+  const jump = untracked(() => props.jump);
   // nsh's List (0.4.0) tells its items apart by identity (`===`), not by `keyExtractor`. Every
   // update gives a message a new object (a streamed word, a status, a finished task's reload gives
   // them all new ones), and an item the List sees replaced loses its measured height for the
@@ -242,6 +252,7 @@ export function ChatHistoryList(props: {
       const index = untracked(rows).indexOf(anchor.id);
       if (list !== node || index < 0) return;
       following.set(false);
+      jump?.programmatic();
       node.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
     };
     restoring = true;
@@ -298,15 +309,130 @@ export function ChatHistoryList(props: {
       if (id) rememberScroll(memoryKey, { y, selection: now, anchor: { id, offset: place.offset } });
     });
   }
+  // What the list's reports mean for following and the remembered place.
+  function reported(event: ScrollEvent) {
+    const distance = Math.max(0, event.contentSize.height - event.offset.y - event.size.height);
+    const known = last.view > 0;
+    const resized = Math.abs(event.size.height - last.view) > 0.5 || Math.abs(event.contentSize.height - last.content) > 0.5;
+    const clamped = last.offset > event.contentSize.height - event.size.height + 0.5;
+    const movedUp = known && !clamped && event.offset.y < last.offset - 0.5;
+    const pulledToEnd = known && !untracked(following) && clamped && event.contentSize.height < last.content - 0.5;
+    if (distance <= HISTORY_FOLLOW_THRESHOLD) following.set(true);
+    else if (movedUp) following.set(false);
+    else if (known && resized && untracked(following)) {
+      jump?.programmatic();
+      list?.scrollToEnd({ animated: false });
+    }
+    last = { offset: event.offset.y, view: event.size.height, content: event.contentSize.height };
+    props.onScrollFromEnd?.(distance, event.size.height);
+    if (list) savePlace(list, event.offset.y, pulledToEnd);
+  }
+  // With the jump button the list reports each frame, for the button to hide the moment it must.
+  // Everything else hears it as before, at most every REPORT_MS and where it came to rest, as the
+  // list's own `scrollEventThrottle` would: the first at once, then the latest when it is due.
+  let reportedAt = 0;
+  let due: ScrollEvent | null = null;
+  let dueTimer: ReturnType<typeof setTimeout> | undefined;
+  const dropDue = () => {
+    if (dueTimer) clearTimeout(dueTimer);
+    dueTimer = undefined;
+    due = null;
+  };
+  const reportDue = () => {
+    const event = due;
+    dropDue();
+    if (!event) return;
+    reportedAt = Date.now();
+    reported(event);
+  };
+  function report(event: ScrollEvent) {
+    due = event;
+    const wait = reportedAt + REPORT_MS - Date.now();
+    if (wait <= 0 || wait > REPORT_MS) reportDue();
+    else dueTimer ??= setTimeout(reportDue, wait);
+  }
+  let endMark: ViewRef | undefined;
+  /** Where the list's end is below its own (the end mark's place, and the footer's room under it). */
+  async function measureEnd() {
+    const node = list;
+    const mark = endMark;
+    if (!node || !mark) return null;
+    const [view, end] = await Promise.all([node.measure(), mark.measure()]);
+    if (!view || !end || list !== node) return null;
+    const viewport = view.bounds.size.height;
+    const foot = end.pagePosition.y + end.bounds.size.height + untracked(() => props.endInset ?? 0);
+    return { distance: Math.max(0, foot - view.pagePosition.y - viewport), viewport };
+  }
+  /** The list holds the keyboard's focus, after the button did (no stop of Tab otherwise). */
+  const holdsFocus = signal(false);
+  if (jump) {
+    // Messages coming and going, and the older-messages row.
+    effect(() => {
+      void shown();
+      void props.hasOlder;
+      untracked(jump.changed);
+    });
+    effect(() => {
+      if (!props.loading) return;
+      untracked(() => {
+        dropDue();
+        jump.detach();
+      });
+    });
+    cleanup(() => {
+      dropDue();
+      jump.detach();
+    });
+  }
+  /** The reader's input on this list (not on a scroller inside it, which reports its own drags). */
+  const readerInput = jump && {
+    onScrollDragStart: (event: { offset: { y: number } }) => jump.input({ type: "drag-start", offset: event.offset.y }),
+    onScrollDragEnd: (event: { offset: { y: number } }) => jump.input({ type: "drag-end", offset: event.offset.y }),
+    onMomentumStart: () => jump.input({ type: "momentum-start" }),
+    onMomentumEnd: (event: { offset: { y: number } }) => jump.input({ type: "momentum-end", offset: event.offset.y }),
+    onScrollEnd: (event: { offset: { y: number } }) => jump.input({ type: "scroll-end", offset: event.offset.y }),
+  };
+  // Only observed: a scroll view that listens to the wheel still scrolls.
+  const onWheel = (event: WheelEvent) => {
+    const { x, y } = event.delta;
+    if (!y || Math.abs(x) > Math.abs(y) || event.modifiers.control || event.modifiers.shift) return;
+    jump?.input({ type: "pulse", way: y > 0 ? 1 : -1, now: Date.now() });
+  };
+  // Of the focus in the list: a text field has its keys to itself.
+  const onKeyDown = (event: KeyEvent) => {
+    const { control, alt, platform, shift } = event.modifiers;
+    if (event.defaultPrevented || control || alt || platform) return;
+    const way = scrollKeyWay(event.key, Boolean(shift));
+    if (way) jump?.input({ type: "pulse", way, now: Date.now() });
+  };
   return (
     <If when={!props.loading} else={<Skeleton label={props.loadingText} />}>
       <List
+        {...(readerInput ?? {})}
         ref={(node: ListRef) => {
           // Before the first frame: the conversation opens at its newest message, its end shown.
           node.scrollToEnd({ animated: false });
           following.set(true);
           list = node;
           last = { offset: 0, view: 0, content: 0 };
+          dropDue();
+          holdsFocus.set(false);
+          jump?.attach({
+            measure: measureEnd,
+            following: () => untracked(following),
+            follow() {
+              // The reader chose the newest message: no remembered place comes back over it.
+              stopRestore();
+              awaiting = false;
+              reapply = null;
+              dropDue();
+              following.set(true);
+            },
+            focus() {
+              holdsFocus.set(true);
+              node.focus();
+            },
+          });
           props.onListRef?.(node);
           restorePlace();
         }}
@@ -324,25 +450,26 @@ export function ChatHistoryList(props: {
         estimatedItemSize={180}
         keyboardDismissMode="on-drag"
         scrollbar={SCROLLBAR}
-        scrollEventThrottle={100}
+        scrollEventThrottle={jump?.enabled() ? 0 : REPORT_MS}
         onScroll={(event) => {
-          const distance = Math.max(0, event.contentSize.height - event.offset.y - event.size.height);
-          const known = last.view > 0;
-          const resized = Math.abs(event.size.height - last.view) > 0.5 || Math.abs(event.contentSize.height - last.content) > 0.5;
-          const clamped = last.offset > event.contentSize.height - event.size.height + 0.5;
-          const movedUp = known && !clamped && event.offset.y < last.offset - 0.5;
-          const pulledToEnd = known && !untracked(following) && clamped && event.contentSize.height < last.content - 0.5;
-          if (distance <= HISTORY_FOLLOW_THRESHOLD) following.set(true);
-          else if (movedUp) following.set(false);
-          else if (known && resized && untracked(following)) list?.scrollToEnd({ animated: false });
-          last = { offset: event.offset.y, view: event.size.height, content: event.contentSize.height };
-          props.onScrollFromEnd?.(distance, event.size.height);
-          if (list) savePlace(list, event.offset.y, pulledToEnd);
+          if (!jump || !untracked(jump.enabled)) {
+            dropDue();
+            reported(event);
+            return;
+          }
+          jump.scrolled({ offset: event.offset.y, viewport: event.size.height, content: event.contentSize.height });
+          report(event);
         }}
+        onWheel={jump?.enabled() ? onWheel : undefined}
+        onKeyDown={jump?.enabled() ? onKeyDown : undefined}
+        focusable={holdsFocus() || undefined}
+        focusVisibleStyle={jump ? { boxShadow: `inset 0 0 0 2px ${String(token("blue"))}` } : undefined}
+        onBlur={jump ? () => holdsFocus.set(false) : undefined}
+        onLayout={jump ? ({ bounds }) => jump.resized(bounds.size.height) : undefined}
         class="flex-1"
         // The Vue history: 20pt around the conversation and between turns; above the oldest
         // message, room for the panel toggle.
-        contentStyle={{ paddingTop: props.topInset ?? 20, paddingBottom: HISTORY_END_PADDING + (props.endInset ?? 0), paddingLeft: chatGutter(), paddingRight: chatGutter(), gap: 20 }}
+        contentStyle={{ paddingTop: props.topInset ?? 20, paddingBottom: props.endInset ?? 0, paddingLeft: chatGutter(), paddingRight: chatGutter(), gap: HISTORY_GAP }}
         testID="chat-history"
         header={() => (
           <If when={props.hasOlder}>
@@ -354,6 +481,9 @@ export function ChatHistoryList(props: {
             />
           </If>
         )}
+        // The end mark: nothing to see, one gap under the newest message (its room), where the list
+        // ends but for what covers its foot.
+        footer={() => <View accessibilityElementsHidden class="h-0" ref={(ref: ViewRef) => (endMark = ref)} />}
         empty={() => (
           <View class="w-full max-w-[832px] self-center py-6">
             <Text class="text-base text-(--text-base) text-muted-foreground">{props.emptyText}</Text>
@@ -368,6 +498,7 @@ export function ChatHistoryList(props: {
               item={item() as HistoryItem}
               ctx={props.ctx}
               arriving={arriving}
+              onRowLayout={jump?.changed}
               rowRef={props.onRowRef ? (ref) => props.onRowRef?.(ref, id) : undefined}
             />
           );
