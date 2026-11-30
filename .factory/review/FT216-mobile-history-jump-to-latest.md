@@ -1,3 +1,7 @@
+---
+branch: factory/FT216-mobile-history-jump-to-latest
+round: 1
+---
 # Mobile conversation history: direction-gated jump to latest
 
 ## factory · 2026-11-30 09:31
@@ -33,3 +37,58 @@ Inspected remote master `dabb976b2589cbbf6bcc8e15b30289801c57e8fd` and factory_b
 - Geometry/layout: 360/390px phone widths, orientation/resize, keyboard open/close, multi-line composer/attachments, larger text, safe areas, job/read-only footer and mobile nav. Verify actual usable H/D and strict threshold after each change, no double-subtracted inset, no overlay/footer overlap and no layout/anchor shift.
 - Accessibility/motion: both themes, localized name, 44-unit target, keyboard/focus, screen-reader state and reduced motion. During/after fade-out, hit-test and focus traversal reach underlying history, not a transparent control. Repeated callbacks/reversals do not flicker or restart transitions indefinitely.
 - Run configured Go gates plus Console `nsh check` and `web/console-nsh/scripts/test.sh` when implemented. Inspect the running mobile-sized Console (including fades and keyboard geometry); report browser/native/device checks actually performed and limitations separately. Intake is Markdown only: no implementation tests or UI behavior verification claimed here.
+
+
+## factory · plan · 2026-11-30 11:21
+Behaviour
+- Mobile shared conversation history starts hidden, including restoration; show only for proven meaningful newer-directed user scrolling (8 logical units accumulated net), with positive usable H and D strictly > 2H. Keep across pauses; hide/disarm on reversal, cutoff, inactive pane/loading/context reset; reflows rebase rather than infer intent.
+- Derive actual input provenance using available nsh input/scroll facilities, including inertia and keyboard/wheel, excluding nested scrollers. Do not claim provenance solely from onScroll offsets or elapsed timers.
+- Use current List end distance including end padding; usable H is actual List visible height minus measured overlaid footer and covered top bar once (not arbitrary top content padding). Document mapping. Resize/insets/content changes invalidate direction samples.
+- Float an accessible localized 44-unit down-chevron target over history at measured footer + gutter, mobile only and only current pane. Fade 150ms (none reduced motion), remove interaction/accessibility immediately on hide. Activate existing List/controller end targeting, disarm immediately, restore follow, do not alter draft/focus/keyboard.
+Scope
+- Shared ChatHistoryList + ChatPage/controller minimal wiring, small pure state/provenance helper, existing localization catalogs, focused regressions and short English geometry documentation. No alternate renderer, root-nav changes, fetching, unread counts, broad scroll-engine rewrite or change to existing restoration/anchor behavior.
+Decisions
+- Existing section's “no implementation in this intake” describes completed intake, not this explicitly requested build. Implement detailed requirements. No linked GitHub sources.
+- Prefer framework-supported input provenance; inspect nsh types/runtime rather than invent unsupported callbacks. If needed add minimal adapter scoped to conversation. Stable content/geometry excludes synthetic movement. Use direct end jump at far distance and existing near policy otherwise; reduced motion never animates.
+Checking
+- Deterministic strict threshold, deadband, reset, geometry/content/programmatic changes, pauses/reversals and nested input tests. Real shared-history fixture with far upward/downward scrolling, click-to-end/follow, anchor/content/restoration regressions, inactive/desktop absence, access/fade/reduced motion and measured footer geometry.
+- Run configured Go formatting/vet/tests, Console nsh check and scripts/test.sh. Inspect running mobile-sized UI if facilities available; record exact checks and native/device/keyboard limitations honestly.
+
+## factory · 2026-11-30 11:21
+Built and pushed commit `773e9542`. Moved new/ → review/.
+
+# FT216 report
+
+Commit on factory/FT216-mobile-history-jump-to-latest (one, on top of origin/master dabb976b; merges clean, nothing to merge in). Not pushed.
+
+## Changes (web/console-nsh, docs/console/chat-jump-to-latest.md)
+- components/chat/historyJump.ts: pure rules (D > 2H strict, 8pt net, rebase on changed geometry) + state. JumpToLatest.tsx: fading face (inert) and a 44pt button that exists only while shown.
+- ChatHistoryList: nsh drag/momentum/scroll-end/wheel/key events as provenance; zero-height list footer as end mark (the gap before it replaces the 20pt end padding, same content height); per-frame reports on phones, the existing follow/restore work still at most every 100 ms.
+- ChatPage/chatController: wiring, `jumpToLatest` on scrollHistoryToBottom; page scrolls announce themselves. host.js `watchQuietTaps`: the browser's mouse press after the tap does not blur the composer or hit what is under. en/zh/ja label. PORTING row.
+
+## Decisions
+- H = list height - glass bar - measured footer float; D = the list's own end distance.
+- Wheel/key input counts its own direction until onScrollEnd (1 s limit). Content change: that report, and one within 100 ms, only rebase.
+- The list is a Tab stop only while it holds focus after keyboard activation (inset ring).
+- Button bottom = the float's measured top (24pt fade between it and the composer).
+
+## Installs
+None.
+
+## Tests
+- gofmt, go vet, go test ./...: pass (throwaway HOME, modules from the local download cache).
+- nsh check: pass. scripts/test.sh: 200 files, 0 failed, 396 s; chat-attachments failed beside the others and passed alone (known flake).
+- tests/chat-jump-latest.test.tsx: 32/32; the last case (Android app, system bars) and a doc line were added after the full suite run, and this file was rerun.
+
+## UI checks performed (Chrome, built site, stubbed API)
+Touch drags, fling, wheel, Tab/Enter, PageUp/arrows/End, hide at 2H (1219 shown, 1212 hidden with line 1214), fade frames 150 ms both ways, hit through the fading face, tap/mouse with a focused draft, 500pt-tall window as a keyboard stand-in, 5-line composer, 320/360/390/844 wide, font size 5, dark, job and read-only footers, zh, reduced motion (0 s). Screenshots looked at: light, dark, job, focus, list focus.
+
+## Limitations
+- No Android/iOS device, emulator or desktop (GPUI) run: native keyboard, fling, TalkBack/VoiceOver, safe areas unverified. Chrome's safe-area override had no effect; Android insets only headless (works, not measured).
+- Nested sideways scroller checked headless only (Chrome probe found no table in view). Streaming during a drag: rules only, plus staged updates headless.
+- Phones' native apps get no wheel event from nsh. Keys that scroll the list by pointer position (focus elsewhere), and the part of a nested vertical scroller's drag passed on by the browser, do not arm it.
+
+
+Manager verification: changed paths and sole item commit checked; no protected paths changed; configured gofmt/vet/Go test gate passed independently (initial cold-cache run timed out, rerun passed). No installs.
+
+Process deviations: coder reports one note and index update in its own memory directory outside factory scope; no repository user data reported there. Harness output `/tmp/claude-995` tracked in outside list, not deleted. No native/device checks; browser and headless checks above only.
