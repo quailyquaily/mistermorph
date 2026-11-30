@@ -191,6 +191,7 @@ function CircleButtonDemo() {
               onPress={() => act("CircleButton", variant())}
               testID={`uig-circle-${variant()}`}
             />
+            <CircleButton title={`${variant()} md`} icon={circleGlyph(variant())} variant={variant()} size="md" onPress={() => act("CircleButton", variant())} />
             <CircleButton title={`${variant()} sm`} icon={circleGlyph(variant())} variant={variant()} size="sm" onPress={() => act("CircleButton", variant())} />
             <CircleButton title={`${variant()} disabled`} icon={circleGlyph(variant())} variant={variant()} disabled />
           </V>
@@ -612,7 +613,7 @@ export const CONTROL_DEMOS: DemoMap = {
             />
           </View>
         </V>
-        <V s="long" l="leading">
+        <V s="long" l="leading: BackButton · PageTitle">
           <View class="border border-line-faint">
             <PageBar leading={<><BackButton title={t("uig_fixture_back")} onPress={() => act("BackButton")} /><PageTitle text={LONG_TEXT} /></>} />
           </View>
@@ -620,14 +621,6 @@ export const CONTROL_DEMOS: DemoMap = {
       </Col>
     ),
     wide: true,
-  },
-  PageTitle: {
-    render: () => (
-      <Col>
-        <V s="default"><View class="flex-row"><PageTitle text={t("uig_fixture_title")} /></View></V>
-        <V s="long"><View class="flex-row"><PageTitle text={LONG_TEXT} /></View></V>
-      </Col>
-    ),
   },
   BackButton: {
     render: () => (

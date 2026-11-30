@@ -5,6 +5,7 @@
 import type { JSX } from "nsh";
 import { Scroll, signal, Text, View } from "nsh";
 import { translate } from "../../lib/i18n/index.js";
+import { GALLERY_INSIDE, type GalleryCard, type GalleryEntry } from "./inventory.js";
 
 export interface Demo {
   render: () => JSX.Element;
@@ -91,4 +92,60 @@ export function Wide(props: { class?: string; children?: JSX.Element }) {
       {props.children}
     </Scroll>
   );
+}
+
+/**
+ * A component's part of a family's card: its name over its demo, and its file where the card's
+ * components are not all in one (the card's head names the file otherwise). `named` false: the
+ * card's title is its name already (the same component in three files), and the file alone tells
+ * the parts apart.
+ */
+export function Part(props: { entry: GalleryEntry; named: boolean; file: boolean; first: boolean; children?: JSX.Element }) {
+  return (
+    <View class={`min-w-0 gap-3 ${props.first ? "" : "border-t border-line-soft pt-4"}`} testID={`uig-part-${props.entry.id}`}>
+      <View class="flex-row flex-wrap items-baseline gap-x-2">
+        <If when={props.named}>
+          <Text class="font-mono text-xs text-(--text-xs) font-medium text-foreground" role="header">{props.entry.name}</Text>
+        </If>
+        <If when={props.file}>
+          <Text class={`font-mono text-(--text-11) ${props.named ? "text-muted-foreground" : "text-foreground"}`}>{props.entry.file}</Text>
+        </If>
+      </View>
+      {props.children}
+    </View>
+  );
+}
+
+/**
+ * A card's demo from its components' own (`parts`, by component id): a card of one component is
+ * that component's; a family's are its components' one under another, each under its name. The
+ * component a family is named after stands first with no name of its own (the card's head has
+ * it), and one drawn inside another's demo has no part (inventory.js, `inside`).
+ */
+export function cardDemo(card: GalleryCard, parts: DemoMap): Demo | undefined {
+  if (card.entries.length === 1) return parts[card.entries[0].id];
+  const shown = card.entries.filter((entry) => !GALLERY_INSIDE.includes(entry.id) && parts[entry.id]);
+  if (shown.length === 0) return undefined;
+  const rows = shown.map((entry, index) => ({
+    entry,
+    first: index === 0,
+    // Named by the card's head: no name of its own.
+    plain: index === 0 && entry.name === card.title && card.files.length === 1,
+  }));
+  return {
+    wide: shown.some((entry) => parts[entry.id].wide === true),
+    render: () => (
+      <View class="min-w-0 gap-4">
+        <Each of={rows} key={(row) => row.entry.id}>
+          {(row) => (
+            <If when={!row().plain} else={<View class="min-w-0">{parts[row().entry.id].render()}</View>}>
+              <Part entry={row().entry} named={row().entry.name !== card.title || card.files.length === 1} file={card.files.length > 1} first={row().first}>
+                {parts[row().entry.id].render()}
+              </Part>
+            </If>
+          )}
+        </Each>
+      </View>
+    ),
+  };
 }

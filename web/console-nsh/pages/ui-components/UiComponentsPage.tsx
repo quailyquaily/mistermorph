@@ -1,13 +1,13 @@
 // The UI component gallery (/__ui-components): the console's colour scheme (every token of
 // theme.json, ./colors.ts) and its reused UI components (the ones more than one area of the
-// console uses; ./inventory.js says which) on one page, for looking at, pressing and reading in
+// console uses; ./inventory.js says which, and which card shows each) on one page, in sections by
+// what a component is, each component once, for looking at, pressing and reading in
 // each language and in the light and the dark appearance. It is a testing page: it has a route and no
 // entry in any navigation. The route is guarded as any workspace page is (a session, a finished
-// setup), and nothing on the page talks to the console or an agent, but for the way out: the demos
-// mount the production components with synthetic props and local state (./demo.tsx, ./demos), one
-// per entry of the inventory, the language control is the console's own (`localeState.setLanguage`,
-// the one catalog in lib/i18n), and the head's Logout is the console's own logout (lib/logout.ts),
-// which lands on the login page.
+// setup), and nothing on the page talks to the console or an agent: the demos mount the production
+// components with synthetic props and local state (./demo.tsx, ./demos), one per card of the
+// inventory, and the theme and language dropdowns are the console's own settings. It has no way
+// out of its own: leave by the address or the browser's Back.
 // Only the demos near the visible part of the page are mounted (`DemoCard`): many of them draw on
 // every frame (spinners, beams, clocks), wherever on the page they are.
 // docs/console/ui-components.md describes it.
@@ -16,16 +16,15 @@ import { computed, Scroll, signal, Text, token, untracked, View, windowSize } fr
 import { LANGUAGES } from "../../components/LanguageSelector";
 import { createSlidingSelection } from "../../components/motion/SlidingSelection";
 import { EdgeScroll } from "../../components/motion/ScrollEdges";
-import { Button, EmptyState, Icon, SelectField, Tabs, TextField, TipButton } from "../../components/ui";
+import { Button, EmptyState, SelectField, TextField, TipButton } from "../../components/ui";
 import { CARD_CORNERS } from "../../components/corners";
-import { createLogout } from "../../lib/logout";
 import { currentRoute } from "../../lib/router";
 import { localeState, themeState } from "../../lib/stores/index.js";
 import { THEMES, themeOf } from "../../lib/core/themes.js";
 import { COLOR_SECTIONS, COLOR_TOKENS, NSH_NAMES, TINT_HUES, TINT_STEPS, type ColorToken } from "./colors";
 import { galleryAction, galleryActionCount, t, Wide } from "./demo";
 import { DEMOS } from "./demos";
-import { GALLERY_ENTRIES, GALLERY_GROUPS, type GalleryEntry } from "./inventory.js";
+import { GALLERY_CARDS, GALLERY_ENTRIES, GALLERY_GROUPS, type GalleryCard, type GalleryEntry } from "./inventory.js";
 
 const ALL = "all";
 /** The colour scheme's section: not components, so not in the inventory. */
@@ -94,11 +93,14 @@ function TintTable(props: { hues: string[] }) {
   );
 }
 
-/** Whether an entry matches the filter: its name or its file. */
+/** Each card's title, by its id: the filter finds a family by it. */
+const CARD_TITLES: Record<string, string> = Object.fromEntries(GALLERY_CARDS.map((card) => [card.id, card.title]));
+
+/** Whether an entry matches the filter: its name, its file or its card's title. */
 export function matchesFilter(entry: GalleryEntry, needle: string) {
   const want = needle.trim().toLowerCase();
   if (!want) return true;
-  return [entry.name, entry.id, entry.file].some((text) => text.toLowerCase().includes(want));
+  return [entry.name, entry.id, entry.file, CARD_TITLES[entry.card] ?? ""].some((text) => text.toLowerCase().includes(want));
 }
 
 function Chip(props: { id: string; label: string; count: number; active: boolean; onPress: () => void }) {
@@ -156,14 +158,15 @@ const STEP = 200;
 const UNSEEN_HEIGHT = 120;
 
 /**
- * A component's card. Its demo is mounted only while the card is near the visible part of the
+ * A card: a component, or a family of them (inventory.js). Its head has its title, and its file
+ * where its components are all in one; a family's parts name themselves (demo.tsx `Part`). Its demo is mounted only while the card is near the visible part of the
  * page (`span`, in the scroll content's coordinates; `top` is where the card's row of cards starts
  * in them): a demo that animates draws on every frame even when it is far off screen, and the page
  * has dozens of them. A demo that is not mounted keeps the height it had, so nothing moves when
  * it leaves or comes back; its local state starts over.
  */
-function DemoCard(props: { entry: GalleryEntry; width: number; top: number; span: { from: number; to: number } }) {
-  const demo = DEMOS[props.entry.id];
+function DemoCard(props: { card: GalleryCard; width: number; top: number; span: { from: number; to: number } }) {
+  const demo = DEMOS[props.card.id];
   // The card's frame in its row, and the demo's height when it was last mounted.
   const frame = signal({ y: 0, height: 0 });
   const held = signal(UNSEEN_HEIGHT);
@@ -175,18 +178,20 @@ function DemoCard(props: { entry: GalleryEntry; width: number; top: number; span
     <View
       class={`overflow-hidden ${CARD_CORNERS} border border-line-faint bg-card`}
       style={{ width: props.width }}
-      testID={`uig-demo-${props.entry.id}`}
-      accessibilityLabel={props.entry.name}
+      testID={`uig-demo-${props.card.id}`}
+      accessibilityLabel={props.card.title}
       onLayout={({ bounds }) => {
         const next = { y: Math.round(bounds.origin.y), height: Math.round(bounds.size.height) };
         if (next.y !== frame().y || next.height !== frame().height) frame.set(next);
       }}
     >
       <View class="gap-0.5 border-b border-line-soft px-4 py-2.5">
-        <Text class="font-mono text-sm text-(--text-sm) font-medium text-foreground" role="header">{props.entry.name}</Text>
-        <Text class="font-mono text-(--text-11) text-muted-foreground">{props.entry.file}</Text>
+        <Text class="font-mono text-sm text-(--text-sm) font-medium text-foreground" role="header">{props.card.title}</Text>
+        <If when={props.card.files.length === 1}>
+          <Text class="font-mono text-(--text-11) text-muted-foreground">{props.card.files[0]}</Text>
+        </If>
       </View>
-      <If when={near()} else={<View style={{ height: held() }} testID={`uig-demo-away-${props.entry.id}`} />}>
+      <If when={near()} else={<View style={{ height: held() }} testID={`uig-demo-away-${props.card.id}`} />}>
         <View
           class="min-w-0 p-4"
           onLayout={({ bounds }) => {
@@ -257,70 +262,45 @@ export function UiComponentsPage() {
   const room = () => Math.max(240, windowSize().width - (sidebar() ? SIDEBAR_WIDTH : 0) - pad() * 2);
   const columns = () => (room() >= 1560 ? 3 : room() >= 900 ? 2 : 1);
   const cardWidth = (wide: boolean) => (wide ? room() : Math.floor((room() - gap * (columns() - 1)) / columns()));
-  // The page's way out: log out and land on the login page (a page with no navigation has no other).
-  const logout = createLogout();
-  const countLabel = () => {
-    const count = shown().length;
-    const total = GALLERY_ENTRIES.length;
-    if (count === total) return t(count === 1 ? "uig_count_one" : "uig_count_many", { count });
-    return t("uig_count_filtered", { count, total });
-  };
   return (
     <View class="flex-1 bg-paper" testID="ui-components-page">
-      <View class="gap-2.5 border-b border-line-soft bg-paper py-3" style={{ paddingHorizontal: pad() }}>
-        <View class="flex-row flex-wrap items-center gap-x-4 gap-y-2">
-          <View class="min-w-0 shrink grow gap-0.5">
-            <Text class="text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.4px] text-foreground" role="header" testID="uig-title">{t("uig_title")}</Text>
-            <Text class="text-xs text-(--text-xs) leading-(--leading-17) text-muted-foreground">{t("uig_subtitle")}</Text>
-          </View>
-          {/* The console's own theme, as the language beside it is the console's own: every theme
-              Settings offers (lib/core/themes.js), light and dark. */}
+      {/* A quiet head: the title, the console's own theme and language as two dropdowns (every
+          theme Settings offers, lib/core/themes.js; the choice is kept on the device), and the
+          filter. What is shown and what a demo's control did last are in test ids alone. */}
+      <View class="gap-2.5 border-b border-line-soft bg-paper py-3" style={{ paddingHorizontal: pad() }} testID={`uig-head.${shown().length}-of-${GALLERY_ENTRIES.length}`}>
+        <View class="flex-row flex-wrap items-center gap-x-3 gap-y-2" testID={`uig-action.${galleryActionCount()}.${galleryAction().replace(/[^A-Za-z0-9]+/g, "-")}`}>
+          <Text class="min-w-0 shrink grow text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.4px] text-foreground" role="header" testID="uig-title">{t("uig_title")}</Text>
           <View class="w-36" testID="uig-theme">
             <SelectField
               size="sm"
-              label={t("settings_theme_title")}
               items={THEMES.map((item) => ({ value: item.id, label: item.name }))}
               value={theme()}
               onChange={(id) => themeState.setTheme(id)}
               testID="uig-theme-select"
             />
           </View>
-          <View class="flex-row items-center gap-2" testID="uig-language">
-            <Icon name="PhGlobe" size={16} color="muted-foreground" />
-            <Tabs
-              narrow
-              accessibilityLabel={t("uig_language")}
-              items={LANGUAGES.map((item) => ({ id: item.value, label: item.label }))}
+          <View class="w-28" testID="uig-language">
+            <SelectField
+              size="sm"
+              items={LANGUAGES.map((item) => ({ value: item.value, label: item.label }))}
               value={localeState.lang}
               onChange={(id) => localeState.setLanguage(id)}
+              testID="uig-language-select"
             />
           </View>
-          <Button
-            variant="outlined-danger"
-            label={t("action_logout")}
-            loading={logout.busy()}
-            onPress={() => void logout.run()}
-            testID="uig-logout"
-          />
         </View>
-        <View class="flex-row flex-wrap items-center gap-x-3 gap-y-2">
-          <TextField
-            class="min-w-48 max-w-96 flex-1"
-            size="sm"
-            value={filter()}
-            onChange={(value) => filter.set(value)}
-            leadingIcon="PhMagnifyingGlass"
-            placeholder={t("uig_filter_placeholder")}
-            accessibilityLabel={t("uig_filter_placeholder")}
-            clearable
-            clearLabel={t("uig_filter_clear")}
-            testID="uig-filter"
-          />
-          <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="uig-count">{countLabel()}</Text>
-          <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground" testID="uig-last-action" style={{ numberOfLines: 1 }}>
-            {galleryActionCount() > 0 ? t("uig_last_action", { action: galleryAction(), count: galleryActionCount() }) : t("uig_no_action")}
-          </Text>
-        </View>
+        <TextField
+          class="max-w-96"
+          size="sm"
+          value={filter()}
+          onChange={(value) => filter.set(value)}
+          leadingIcon="PhMagnifyingGlass"
+          placeholder={t("uig_filter_placeholder")}
+          accessibilityLabel={t("uig_filter_placeholder")}
+          clearable
+          clearLabel={t("uig_filter_clear")}
+          testID="uig-filter"
+        />
         <If when={!sidebar()}>
           <EdgeScroll horizontal class="-mx-1" contentClass="flex-row gap-1.5 px-1" testID="uig-index">
             <Chip id={ALL} label={t("uig_group_all")} count={shown().length} active={group() === ALL} onPress={() => pick(ALL)} />
@@ -370,7 +350,7 @@ export function UiComponentsPage() {
             <View class="gap-3" testID="uig-group-colors">
               <View class="gap-0.5">
                 <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground" role="header">
-                  {`${t("uig_group_colors")} · ${shownColors().length}`}
+                  {t("uig_group_colors")}
                 </Text>
                 <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-subtle">{t("uig_group_colors_note")}</Text>
               </View>
@@ -418,15 +398,15 @@ export function UiComponentsPage() {
                 <View class="gap-3" testID={`uig-group-${item().id}`} onLayout={({ bounds }) => place(`group:${item().id}`, bounds.origin.y)}>
                   <View class="gap-0.5">
                     <Text class="font-mono text-xs text-(--text-xs) uppercase tracking-widest text-muted-foreground" role="header">
-                      {`${t(item().titleKey)} · ${inGroup(item().id).length}`}
+                      {t(item().titleKey)}
                     </Text>
                     <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-subtle">{t(`${item().titleKey}_note`)}</Text>
                   </View>
                   <View class="flex-row flex-wrap items-start" style={{ gap }} onLayout={({ bounds }) => place(`cards:${item().id}`, bounds.origin.y)}>
-                    <Each of={GALLERY_ENTRIES.filter((entry) => entry.group === item().id)} key={(entry) => entry.id}>
-                      {(entry) => (
-                        <If when={matchesFilter(entry(), filter())}>
-                          <DemoCard entry={entry()} width={cardWidth(DEMOS[entry().id]?.wide === true)} top={cardsTop(item().id)} span={span()} />
+                    <Each of={GALLERY_CARDS.filter((card) => card.group === item().id)} key={(card) => card.id}>
+                      {(card) => (
+                        <If when={card().entries.some((entry) => matchesFilter(entry, filter()))}>
+                          <DemoCard card={card()} width={cardWidth(DEMOS[card().id]?.wide === true)} top={cardsTop(item().id)} span={span()} />
                         </If>
                       )}
                     </Each>

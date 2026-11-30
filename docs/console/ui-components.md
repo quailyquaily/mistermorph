@@ -10,22 +10,22 @@ in each language and in each theme, on a desktop window and on a phone.
   address like any other; it does not redirect.
 - **No entry:** nothing in the sidebar, the phone's bottom navigation, its More sheet or any menu
   leads to it. Type the address.
-- **Way out:** the page has no navigation, so its head has a Logout button: it logs out and shows
-  the login page (see below).
+- **Way out:** the page has no navigation and no button of its own to leave by: type another
+  address, or go back.
 - **Access:** the route is not public. It passes the same guard as every workspace page: a valid
   session (or the login page first, which returns to the gallery), no blocking setup problem, and a
   finished setup. The older public `/__components` address is a different, empty stub and is
   unchanged.
 - **Optional start:** `/__ui-components?group=<section id>&q=<text>` opens one section and/or with the
-  filter filled in (`group` is one of the ids in `GALLERY_GROUPS`, such as `controls`, `overlays`,
-  `motion`, `settings`). The query is read once; the page does not write it back.
+  filter filled in (`group` is one of the ids in `GALLERY_GROUPS`, such as `buttons`, `overlays`,
+  `layout`, `motion`). The query is read once; the page does not write it back.
 
 ## What is on the page
 
-- A head with the theme control (a select of every theme Settings offers), the language control, the Logout button, a
-  filter (by
-  component name or file path, and by a colour token's name or value), the count of matching
-  components, and the last local action.
+- A quiet head: the title, two dropdowns (the theme, every one Settings offers, and the
+  language) and a filter (by component name or file path, and by a colour token's name or value).
+  No description, no labels, no count and no note of the last action: those two are in the head's
+  test ids alone (`uig-head.<shown>-of-<all>`, `uig-action.<count>.<action>`), for the tests.
 - The colour scheme, a section of its own (`Colors` in the index, `?group=colors`; `All` shows
   the components): every token of `theme.json`
   that both palettes have, in sections by what it is for (surfaces, text, primary and accent,
@@ -43,7 +43,21 @@ in each language and in each theme, on a desktop window and on a phone.
   its count, drawn as the Settings page's index is), and a row of chips in the head that scrolls
   sideways on narrower ones. `All` shows every section; a row or a chip shows one. When nothing matches, the page says so and offers one button that
   clears the filter and shows every section again.
-- Per section: a card for each listed component (its name, its file, labelled variants).
+- Nine sections, by what a component is, not by the page it came from: buttons, fields and
+  inputs, tabs and bars, dialogs and popovers, feedback and status, pages and lists and cards,
+  icons and marks and avatars, content, motion. A section's count is in the index only.
+- Per section: its cards. A card shows one component (its name, its file, labelled variants) or a
+  family, so each component is on the page once:
+  - a component with the parts drawn inside it (`Page` with `PageBar`, `PageTitle` and
+    `BackButton`; `IndexColumn` with `IndexRow`; `DetailCard` with `MoreTrigger`);
+  - components that do the same job in different files, side by side (the three `InlineNotice`s,
+    `SearchField` and `IndexSearch`, `Toggle` and `SwitchOnly`, `Skeleton`, `LoadingLine` and
+    `Blocks`, the dialogs, the sections, the dividers, the avatars).
+
+  In a family's card each part stands under its own name, with its file where the family's files
+  differ (the card's head has the file otherwise). A part another part's demo already draws in
+  place has no rows of its own; the variant that draws it names it (`leading: BackButton ·
+  PageTitle`). The filter finds a family by its title or by any one of its components.
 
 The cards take one column on a phone, two on a wide window and three on a very wide one; demos
 marked `wide` take the whole row. A card never grows past the page: tables and variants whose text
@@ -63,14 +77,17 @@ The control lists every language the Console has (`LANGUAGES` in
 `components/LanguageSelector.tsx`: English, 中文, 日本語) and calls `localeState.setLanguage`, the
 same call the Console's own language menu makes, so the choice is the Console's saved language. The
 gallery's own strings are in the one catalog (`lib/i18n/index.js`, keys starting with `uig_`),
-including strings with values filled in (`{count}`, `{via}`, `{percent}`) and one/many pairs
-(`uig_count_one`, `uig_count_many`). Production components shown in the demos use their own
+including strings with values filled in (`{count}`, `{via}`, `{percent}`). Production components shown in the demos use their own
 catalog strings, and the fixtures add fixed mixed-script long text to show wrapping and cutting.
 
 ## Inventory
 
 `pages/ui-components/inventory.js` lists the Console's reused UI components, by the file each is
-in; the gallery mounts one demo for each (`pages/ui-components/demos/`, by the entry's id).
+in (`FILES`), the families (`FAMILIES`) and the sections with their cards in order
+(`GALLERY_GROUPS`). A component in no family is a card of its own. Each component has one demo
+(`pages/ui-components/demos/`, by the entry's id), and a card's demo is made of its components'
+(`cardDemo` in `pages/ui-components/demo.tsx`); a family member listed as `inside` has none, since
+another member's demo draws it.
 
 A component is reused when its file exports it and at least two areas of the Console use it; a
 component of the shared kit (`components/shared/`) is reusable by where it is, and is listed once
@@ -93,14 +110,15 @@ Not listed, on purpose:
 
 `scripts/ui-components-inventory.test.mjs` reads the sources and fails when an entry names a
 component that is gone or is not exported, when a listed component is no longer reused, and when
-the entries and the demos do not match one to one. It does not ask for every reused component to be
+an entry has no demo (and is not drawn inside another's), a demo has no entry, or a component is
+in no card or in two. It does not ask for every reused component to be
 listed: a new component needs no entry, and adding one (with its demo) is a choice.
 
 ## What the demos do and do not do
 
 Demos use fixed, synthetic fixtures and local state (`pages/ui-components/demo.tsx`,
 `pages/ui-components/demos/`). Every callback a component would use to send, save, approve,
-upload, install or navigate ends in a local note, shown in the head as "Last local action". Opening
+upload, install or navigate ends in a local note (kept in memory, told in the head's test id). Opening
 the page asks the Console only what the route guard and the app frame ask on any page; the demos
 ask nothing. Known limits, stated plainly:
 
@@ -111,12 +129,6 @@ ask nothing. Known limits, stated plainly:
   address, `ImageUploadField` opens the device's file picker, and the notice demo uses the
   Console's real notice stack (in memory only).
 - Changing the language here changes the Console's language, as the control is the Console's own.
-- Logout is the Console's own logout, the one Settings › General uses (`logOut` in
-  `lib/logout.ts`; the gallery does not load the Settings page's state for it): `POST
-  /auth/logout`, then, even when that request fails, the session and the kept answers are cleared
-  on the device and the login page replaces the gallery in the history, so going back does not show
-  the gallery again without logging in. The button is disabled while the logout runs. It is the one
-  request the page makes after it has loaded, and only when pressed.
 
 ## Buttons: text or a glyph, never both
 
@@ -140,13 +152,41 @@ A Console button shows its label or an icon, not the two side by side.
 The `Button` demo shows text buttons and icon buttons apart (variants, sizes, selected, loading);
 it has no example with both.
 
+## Sizes and press targets
+
+A finger needs a 44pt target (Apple's guideline), so 44pt is the default height, in every window,
+the phone's and the desktop's:
+
+| Control | Default | Smaller sizes |
+|---|---|---|
+| `Button` | `md` 44pt | `sm` 38pt, `xs` 32pt, `xxs` 24pt |
+| `CircleButton`, a bar's back arrow | `lg` 44pt | `md` 38pt, `sm` 32pt |
+| `TextField`, `SelectField` | `md` 44pt | `sm` 38pt, `xs` 32pt |
+| Toolbar pill | 44pt (38pt toggles) | |
+| `CapsuleToolbar`, `compact` | 44pt (36pt buttons) | |
+| Head tabs' circle | 44pt | `sm` 38pt |
+
+A control drawn to the default button's height follows it. The composer's round controls are its
+own 38pt (`size="md"`): the field is laid out around them.
+
+A control shorter than 44pt takes its presses in the room around it as well (`hitSlop`), up to
+44pt; nothing is drawn larger and nothing moves (`lib/touchTarget.ts`):
+
+- a `Button` gets the room above and below it; a square icon button and a `CircleButton` at their
+  sides too;
+- controls side by side (the toolbar pill's toggles, a compact `CapsuleToolbar`'s buttons) take at
+  most half the gap between them, so two targets never overlap;
+- a side takes 6pt at most, so the 24pt `xxs` button reaches 36pt, not into the row above it;
+- a control given its own `hitSlop` keeps that.
+
+`tests/touch-target.test.tsx` holds the numbers.
+
 ## Tests
 
 - `tests/ui-components.test.tsx`: the direct address and its guard (session, login redirect and
   return, setup), the old `/ui-components` address showing the unknown page, the start parameters,
-  Logout (the request, the session and the kept answers cleared, the login page in place of the
-  gallery, going back, a failed request, the button busy while it runs, the button inside the head
-  at 360pt and 390pt and on a desktop), no navigation entry on desktop or phone, every inventory entry on the page,
+  the quiet head (inside the window at 360pt and 390pt and on a desktop, with nothing but the
+  title, the two dropdowns and the filter), no navigation entry on desktop or phone, every inventory entry on the page once, a family's parts and files,
   the index, the filter, the empty state and its reset, the three languages changing in place,
   working local controls and overlays, the phone layout, and that no request is made after the
   page has loaded.

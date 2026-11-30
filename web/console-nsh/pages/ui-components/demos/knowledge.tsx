@@ -84,7 +84,7 @@ function IndexColumnDemo() {
 function DetailDemo() {
   return (
     <Col>
-      <V s="default">
+      <V s="default" l="actions: MoreTrigger">
         <DetailCard
           title={t("uig_fixture_title")}
           meta={t("uig_fixture_count_many", { count: 3 })}
@@ -189,7 +189,6 @@ export const KNOWLEDGE_DEMOS: DemoMap = {
     ),
   },
   DetailCard: { render: () => <DetailDemo />, wide: true },
-  MoreTrigger: { render: () => <V s="default" row><MoreTrigger label={t("uig_fixture_menu")} /></V> },
   MobileBar: {
     render: () => (
       <Col>
