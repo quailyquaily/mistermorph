@@ -1,0 +1,201 @@
+diff --git a/crates/gpui/nsh-platform-gpui/src/lib.rs b/crates/gpui/nsh-platform-gpui/src/lib.rs
+index b4ad0037..f04a5932 100644
+--- a/crates/gpui/nsh-platform-gpui/src/lib.rs
++++ b/crates/gpui/nsh-platform-gpui/src/lib.rs
+@@ -46,6 +46,7 @@ mod keys;
+ mod mount;
+ mod native;
+ mod navigation;
++mod paste_gate;
+ mod paste_image;
+ mod paste_paths;
+ mod render;
+@@ -94,4 +95,5 @@ pub use crate::{
+     chrome::titlebar_options,
+     image::AssetBase,
+     native::{ComponentContext, ComponentFactory, Components, NativeComponent},
++    paste_gate::{PasteGate, set_paste_gate},
+ };
+diff --git a/crates/gpui/nsh-platform-gpui/src/mount.rs b/crates/gpui/nsh-platform-gpui/src/mount.rs
+index 75d13d45..4f51b24c 100644
+--- a/crates/gpui/nsh-platform-gpui/src/mount.rs
++++ b/crates/gpui/nsh-platform-gpui/src/mount.rs
+@@ -440,10 +440,10 @@ impl Mounter {
+                     crate::text_input::set_selection(view, *start, *end);
+                 }
+             }
+-            // Not carried out on this platform yet: the app's paste is lost,
+-            // so say so.
+-            Command::InsertText(_) => {
+-                log::warn!("insertText is not supported on GPUI yet; nothing inserted")
++            Command::InsertText(text) => {
++                if let Some(view) = view {
++                    crate::text_input::insert_text(view, text);
++                }
+             }
+             Command::ScrollTo { y, .. } if view.is_some_and(|v| v.kind() == ViewKind::Input) => {
+                 crate::text_input::scroll_to(view.expect("an input"), *y);
+diff --git a/crates/gpui/nsh-platform-gpui/src/paste_gate.rs b/crates/gpui/nsh-platform-gpui/src/paste_gate.rs
+new file mode 100644
+index 00000000..1a07b007
+--- /dev/null
++++ b/crates/gpui/nsh-platform-gpui/src/paste_gate.rs
+@@ -0,0 +1,34 @@
++//! Pastes an app holds, and the ones it lets go in at once.
++//!
++//! With `pasteBehavior="report"` the app puts a paste's text in itself, with `insertText`: after its
++//! script heard the paste, so a key pressed right after it may come first. An app that holds a few
++//! of a field's pastes only says which go in as any paste does, here on the window's thread
++//! ([`set_paste_gate`]). Such a paste is still reported, marked by [`INSERTED`] as the first of its
++//! URLs, so that the app does not put it in again.
++
++use std::sync::OnceLock;
++
++/// The mark of a reported paste that went in at once, among its URLs. It names no file.
++pub(crate) const INSERTED: &str = "file:#morph-inserted";
++
++/// Whether a paste of this text alone goes in at once, into the field with this `testID`.
++pub type PasteGate = fn(Option<&str>, &str) -> bool;
++
++static GATE: OnceLock<PasteGate> = OnceLock::new();
++
++/// Says which pastes into fields with `pasteBehavior="report"` go in at once all the same (asked of
++/// a paste that holds text and nothing else, into a field that listens to pastes). Once, before the
++/// app opens; without it none do.
++pub fn set_paste_gate(gate: PasteGate) {
++    let _ = GATE.set(gate);
++}
++
++/// Whether `paste` goes in at once. Marks it if so.
++pub(crate) fn lets_in(test_id: Option<&str>, paste: &mut nsh_core::PasteEvent) -> bool {
++    let text_only = paste.files.is_empty() && paste.uris.is_empty() && !paste.text.is_empty();
++    let lets = text_only && GATE.get().is_some_and(|gate| gate(test_id, &paste.text));
++    if lets {
++        paste.uris.push(INSERTED.to_owned());
++    }
++    lets
++}
+diff --git a/crates/gpui/nsh-platform-gpui/src/tests.rs b/crates/gpui/nsh-platform-gpui/src/tests.rs
+index d2b6deee..0226c422 100644
+--- a/crates/gpui/nsh-platform-gpui/src/tests.rs
++++ b/crates/gpui/nsh-platform-gpui/src/tests.rs
+@@ -193,6 +193,7 @@ fn windows(cx: &mut TestAppContext) {
+     presses_carry_where_the_pointer_was(cx);
+     files_dropped_from_outside_reach_the_view_under_them(cx);
+     copied_files_are_pasted_as_the_urls_of_those_files(cx);
++    an_app_puts_in_the_pastes_it_holds_and_the_others_go_in_at_once(cx);
+     presses_carry_the_modifier_keys_and_click_count(cx);
+     mouse_events_carry_the_position_button_and_modifiers(cx);
+     a_view_removed_under_the_mouse_hears_no_leave(cx);
+@@ -1233,6 +1234,48 @@ mount(() => <View style={{ flex: 1 }}>
+     );
+ }
+ 
++/// A field that only reports its pastes (GPUI's clipboard, not the system's):
++/// what the gate lets in goes in at once, marked; another is the app's to put
++/// in with `insertText`, in place of the selection, as one step of the undo.
++fn an_app_puts_in_the_pastes_it_holds_and_the_others_go_in_at_once(cx: &mut TestAppContext) {
++    crate::set_paste_gate(|field, text| field == Some("gated") && !text.starts_with('/'));
++    let source = r#"
++import { mount, signal, View } from "nsh";
++import { Input } from "nsh/base";
++const value = signal("one");
++let field;
++mount(() => <View style={{ flex: 1 }}>
++  <Input ref={field} autoFocus testID="gated" value={value()} onChange={(e) => value.set(e.value)} pasteBehavior="report"
++    onPaste={(e) => {
++      if (e.uris[0] === "file:#morph-inserted") return;
++      field.setSelection(1, 2);
++      field.insertText("[" + e.text + "]");
++    }} style={{ height: 30 }} />
++</View>);
++"#;
++    let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
++    let (view, cx) =
++        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
++    view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
++    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
++    assert_eq!(wait_until(&view, cx, |text| text == "one"), "one");
++    let command = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
++    let paste = |cx: &mut VisualTestContext, text: &str| {
++        let item = gpui::ClipboardItem::new_string(text.to_owned());
++        cx.update(|_, cx| cx.write_to_clipboard(item));
++        cx.simulate_keystrokes(&format!("{command}-v"));
++    };
++    cx.simulate_keystrokes("end");
++    paste(cx, " two");
++    // Typed right after: in its place.
++    cx.simulate_input("!");
++    assert_eq!(wait_until(&view, cx, |text| text.ends_with('!')), "one two!");
++    paste(cx, "/a b");
++    assert_eq!(wait_until(&view, cx, |text| text.contains('/')), "o[/a b]e two!");
++    cx.simulate_keystrokes(&format!("{command}-z"));
++    assert_eq!(wait_until(&view, cx, |text| !text.contains('/')), "one two!");
++}
++
+ fn presses_carry_where_the_pointer_was(cx: &mut TestAppContext) {
+     let (view, cx) =
+         cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+diff --git a/crates/gpui/nsh-platform-gpui/src/text_input.rs b/crates/gpui/nsh-platform-gpui/src/text_input.rs
+index 12d87fc8..6e4f70c7 100644
+--- a/crates/gpui/nsh-platform-gpui/src/text_input.rs
++++ b/crates/gpui/nsh-platform-gpui/src/text_input.rs
+@@ -1854,6 +1854,24 @@ pub(crate) fn set_selection(view: &NshView, start: u32, end: u32) {
+     view.changed();
+ }
+ 
++/// `Command::InsertText`: `text` in place of the selection, as the user's
++/// edit: the line rules and `maxLength` apply, the change is reported, no key
++/// is, and one undo takes it back.
++pub(crate) fn insert_text(view: &NshView, text: &str) {
++    let (Some(input), Some(surface)) = (input_of(view), surface_of(view)) else {
++        return;
++    };
++    if input.composing() {
++        // The input method's text would be committed around it (as on Linux).
++        log::warn!("insertText: an input method is composing; nothing inserted");
++        return;
++    }
++    let text = pasted(text, input.multiline());
++    if !text.is_empty() {
++        insert(&surface, view, &input, &text, false);
++    }
++}
++
+ /// Characters typed into the focused field (the test agent's), as the
+ /// input handler's `replace_text_in_range` brings them.
+ #[cfg(any(feature = "dev", all(test, feature = "shot")))]
+@@ -2367,7 +2385,8 @@ fn cut(surface: &Surface, view: &NshView, input: &InputState, secure: bool) -> b
+ /// Pastes the clipboard into `view` (once the app is at hand: the
+ /// clipboard is read with it, only on the user's paste), if it still has
+ /// the focus then: reports what it holds (`onPaste`) if the app listens,
+-/// then inserts its text as `pasteBehavior` says.
++/// then inserts its text as `pasteBehavior` says (and, where that only
++/// reports, a paste the app lets in at once: [`crate::paste_gate`]).
+ fn paste(surface: &Surface, view: &NshView) {
+     let key = surface.key();
+     let view = view.clone();
+@@ -2383,14 +2402,21 @@ fn paste(surface: &Surface, view: &NshView) {
+             return;
+         };
+         let text = item.as_ref().and_then(|item| item.text());
++        let mut inserts =
++            input.config.borrow().paste_behavior == nsh_core::PasteBehavior::Insert;
+         if view.state().events.contains(EventKind::Paste) {
++            let mut content = pasted_content(text.clone(), item);
++            if !inserts {
++                let test_id = view.state().props.test_id.clone();
++                inserts = crate::paste_gate::lets_in(test_id.as_deref(), &mut content);
++            }
+             surface.event(
+                 view.id(),
+                 EventKind::Paste,
+-                EventPayload::Paste(Box::new(pasted_content(text.clone(), item))),
++                EventPayload::Paste(Box::new(content)),
+             );
+         }
+-        if input.config.borrow().paste_behavior != nsh_core::PasteBehavior::Insert {
++        if !inserts {
+             return;
+         }
+         let Some(text) = text else {

@@ -268,13 +268,16 @@ same on every platform (see `docs/feat/feat_20261128_composer_image_paste.md`).
 
 ## Pasting files and paths into the composer
 
-A file manager's copy, or text that is nothing but absolute local paths or `file:` URLs (a line each),
-attaches those files: `morph.file.paste` (feature `filePaste`, `src/paste.rs`) takes readable regular
-files of this device, all of a paste's or none, and looks at each again when it is uploaded. What it
-does not take is an ordinary paste; the text always goes into the field. It is not the drop: a
-directory is never a workspace, a share or mapped network drive is never asked. On Linux GPUI reads no
-`text/uri-list` from the clipboard, so a file manager's copy is the text it offers. See
-`docs/feat/feat_20261129_composer_file_paste.md`.
+A file manager's copy attaches its files, or makes its one directory the next message's workspace,
+without asking and without putting their paths in. Text that is one whole absolute local path or
+`file:` URL asks first (Upload file or Add workspace, or Insert text). `morph.file.paste` (feature
+`filePaste`, `src/paste.rs`) takes readable regular files of this device and, asked with `directories`
+(feature `pasteIntent`), directories that list: all of a paste's or none. It looks at each file again
+when it is uploaded. What it does not take is an ordinary paste. A share or mapped network drive is
+never asked. On Linux GPUI reads no `text/uri-list` from the clipboard, so a file manager's copy is the
+text it offers, and asks as text does. To hold a path's text meanwhile, the composer's field reports
+its pastes (`pasteBehavior="report"`); `src/paste.rs` `goes_in_at_once` lets every other text in at
+once, in the window (`nsh-paste-intent.patch`). See `docs/feat/feat_20261130_composer_paste_intent.md`.
 
 ## Patches to nsh-platform-gpui
 
@@ -313,6 +316,12 @@ scratch git repo, `git apply` each patch in order, and copy the result back.
   names nothing, so the Console takes none of that copy. Applied after `nsh-paste-images.patch`; its
   tests run with the app's `cargo test` too (`src/paste.rs` includes the module). Drops
   (`file_drop.rs`) and `Clipboard.readFiles` (`system.rs`) still use nsh's own conversion.
+
+- `nsh-paste-intent.patch`: `insertText` puts text into an input in place of its selection, as the
+  user's edit and one step of its undo (upstream only warns on GPUI), and an app can let some pastes
+  of a field that only reports them go in at once (`set_paste_gate`, `src/paste_gate.rs`): its script
+  hears such a paste marked, and what is typed right after it comes after it, as with any paste.
+  Applied last; its test is a GPUI window test of the crate (`tests.rs`).
 
 `nsh-selection-copy.patch` (the copy keys copying a selected chat bubble's text while the composer
 had the focus) was dropped with nsh 0.5.1, which solves it its own way: selecting page text with

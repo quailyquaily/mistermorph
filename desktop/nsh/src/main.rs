@@ -102,6 +102,7 @@ fn main() -> ExitCode {
     }
     let assets = extract_assets(&log);
     set_ui_sets(vec![nsh_base::registry()]);
+    nsh_platform_gpui::set_paste_gate(paste::goes_in_at_once);
 
     let ok = Arc::new(AtomicBool::new(true));
     let result = ok.clone();
