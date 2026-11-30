@@ -2,6 +2,22 @@ version: 1
 models:
   # OpenAI
   - provider: openai
+    model: gpt-6.2-astra
+    aliases:
+      - openai/gpt-6.2-astra
+    context_window_tokens: 1050000
+    sources:
+      - url: https://developers.openai.com/api/docs/models/gpt-6.2-astra
+        checked_at: "2026-11-30"
+  - provider: openai
+    model: gpt-6.2-sol
+    aliases:
+      - openai/gpt-6.2-sol
+    context_window_tokens: 1050000
+    sources:
+      - url: https://developers.openai.com/api/docs/models/gpt-6.2-sol
+        checked_at: "2026-11-30"
+  - provider: openai
     model: gpt-6.1-sol
     aliases:
       - openai/gpt-6.1-sol

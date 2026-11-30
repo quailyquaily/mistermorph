@@ -119,6 +119,10 @@ func TestModelContextWindowCatalogNewModels(t *testing.T) {
 	for model, want := range map[string]int64{
 		"claude-sonnet-5-5":             1000000,
 		"anthropic/claude-sonnet-5.5":   1000000,
+		"gpt-6.2-astra":                 1050000,
+		"openai/gpt-6.2-astra":          1050000,
+		"gpt-6.2-sol":                   1050000,
+		"openai/gpt-6.2-sol":            1050000,
 		"gpt-6.1-sol":                   1050000,
 		"gpt-6.1-terra":                 1050000,
 		"openai/gpt-6.1-terra":          1050000,
