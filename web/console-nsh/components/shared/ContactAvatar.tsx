@@ -7,11 +7,14 @@
 // IntersectionObserver; nsh has none, so the download starts when the avatar is made, and a
 // module-level cache keeps recycled List rows from downloading the same avatar again.
 //
-// Until an image is actually drawn (none, still loading, failed) it is a placeholder: the initial on
-// the theme's `avatar` fill in its `avatar-foreground`, both following a change of theme. A photo
-// keeps its white backing in every theme.
-import { cleanup, computed, effect, Image, signal, Text, token, untracked, View } from "nsh";
+// Until there is an image that can be shown (none, still loading, failed, nothing in it: see
+// usableImage.tsx) it is a placeholder: the initial on the theme's `avatar` fill in its
+// `avatar-foreground`, both following a change of theme. A photo keeps its white backing in every
+// theme.
+import { Buffer } from "buffer";
+import { cleanup, computed, effect, platform, signal, Text, token, untracked, View } from "nsh";
 import { CutoutAvatar } from "./CutoutAvatar";
+import { createImageUse, ImageOf, type ImageSource } from "./usableImage";
 import { runtimeApiDownloadForEndpoint } from "../../lib/core/context.js";
 
 export interface ContactAvatarProps {
@@ -37,8 +40,25 @@ export interface ContactAvatarProps {
 /** What lies behind a photo (a transparent one shows it), in every theme. */
 const PHOTO_BACKING = "#ffffff";
 const CACHE_LIMIT = 200;
-// endpointRef + "\u0000" + path -> blob URL, oldest first.
+// endpointRef + "\u0000" + path -> its URL (imageURL), oldest first.
 const downloaded = new Map<string, string>();
+// The downloads that gave no usable image: the next one of each asks the server again, where the
+// browser's own cache (the avatars are kept a week) would give the same bytes back.
+const broken = new Set<string>();
+
+/**
+ * A URL of the downloaded bytes. In a browser an object URL; natively their data URL, since nsh's
+ * native canvases draw no `blob:` image (FT217: a notched avatar was its white backing and nothing
+ * on it: `Image.getSize`, which it trusted then, does read a blob's header).
+ */
+async function imageURL(blob: Blob) {
+  if (platform.os === "web") return URL.createObjectURL(blob);
+  return `data:${blob.type || "image/jpeg"};base64,${Buffer.from(await blob.arrayBuffer()).toString("base64")}`;
+}
+
+function release(url: string) {
+  if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+}
 
 function remember(key: string, url: string) {
   downloaded.delete(key);
@@ -47,8 +67,16 @@ function remember(key: string, url: string) {
     const oldest = downloaded.keys().next().value as string;
     const stale = downloaded.get(oldest);
     downloaded.delete(oldest);
-    if (stale) URL.revokeObjectURL(stale);
+    if (stale) release(stale);
   }
+}
+
+/** Forgets the download `url` of `key`, whose bytes are no image; a newer one of the same avatar stays. */
+function forget(key: string, url: ImageSource) {
+  if (!key || downloaded.get(key) !== url) return;
+  downloaded.delete(key);
+  broken.add(key);
+  release(String(url));
 }
 
 /** The first letter of `name`, upper-cased, or "?". */
@@ -57,68 +85,52 @@ export function contactInitial(name: string | undefined | null) {
 }
 
 export function ContactAvatar(props: ContactAvatarProps) {
-  const source = signal("");
-  const failed = signal(false);
-  // The URL whose image has loaded.
-  const loaded = signal("");
+  // The download's answer, and what it is of (an answer of another endpoint's or avatar's is none).
+  const source = signal({ key: "", url: "" });
   let requestID = 0;
 
   // Computed, so a new contact object with the same avatar (a reloaded list) does not reload it.
   const directURL = computed(() => String(props.imageURL || "").trim());
   const avatarPath = computed(() => (directURL() ? "" : String(props.item?.avatar_url || "").trim()));
-  const shown = () => (directURL() ? (failed() ? "" : directURL()) : source());
-  const photo = () => Boolean(shown()) && loaded() === shown();
+  const endpoint = computed(() => String(props.endpointRef || "").trim());
+  const downloadKey = computed(() => (endpoint() && avatarPath() ? `${endpoint()}\u0000${avatarPath()}` : ""));
+  const image = createImageUse(() => directURL() || (downloadKey() && source().key === downloadKey() ? source().url : ""), {
+    scope: endpoint,
+    onFailed: (src) => forget(untracked(source).key, src),
+  });
+  const photo = () => Boolean(image.usable());
   const fill = () => (photo() ? PHOTO_BACKING : String(token("avatar")));
   const dimension = () => (typeof props.size === "number" ? props.size : props.size === "detail" ? 64 : 40);
 
-  async function load(endpointRef: string, path: string, ticket: number) {
-    const key = `${endpointRef}\u0000${path}`;
+  async function load(key: string, endpointRef: string, path: string, ticket: number) {
     const cached = downloaded.get(key);
     if (cached) {
-      source.set(cached);
+      source.set({ key, url: cached });
       return;
     }
     try {
-      const blob = (await runtimeApiDownloadForEndpoint(endpointRef, path, { cache: "force-cache" })) as Blob;
-      const url = URL.createObjectURL(blob);
+      const blob = (await runtimeApiDownloadForEndpoint(endpointRef, path, { cache: broken.has(key) ? "reload" : "force-cache" })) as Blob;
+      if (!(blob?.size > 0)) throw new Error("the avatar is empty");
+      broken.delete(key);
+      const url = await imageURL(blob);
       remember(key, url);
-      if (ticket === requestID) source.set(url);
+      if (ticket === requestID) source.set({ key, url });
     } catch (error) {
-      if (ticket === requestID) {
-        console.warn("contact avatar", path, (error as Error)?.message);
-        failed.set(true);
-      }
+      if (ticket === requestID) console.warn("contact avatar", path, (error as Error)?.message);
     }
   }
 
   effect(() => {
-    const endpointRef = String(props.endpointRef || "").trim();
-    const path = avatarPath();
-    directURL();
+    const key = downloadKey();
     untracked(() => {
       requestID += 1;
-      source.set("");
-      failed.set(false);
-      loaded.set("");
-      if (endpointRef && path) void load(endpointRef, path, requestID);
+      source.set({ key: "", url: "" });
+      if (key) void load(key, endpoint(), avatarPath(), requestID);
     });
   });
   cleanup(() => {
     requestID += 1;
   });
-
-  function handleImageLoad() {
-    loaded.set(shown());
-  }
-
-  function handleImageError() {
-    requestID += 1;
-    const path = avatarPath();
-    if (path) downloaded.delete(`${String(props.endpointRef || "").trim()}\u0000${path}`);
-    source.set("");
-    loaded.set("");
-    failed.set(true);
-  }
 
   const initial = () => (
     <Text
@@ -141,11 +153,9 @@ export function ContactAvatar(props: ContactAvatarProps) {
       >
         <CutoutAvatar
           size={dimension()}
-          src={shown() || null}
+          image={image}
           background={fill()}
           notch={props.notch}
-          onLoad={handleImageLoad}
-          onError={handleImageError}
           class="absolute left-0 top-0"
           // For tests: the fill drawn now (a canvas's drawing cannot be read headless).
           testID={props.testID ? `${props.testID}-disc.${fill()}` : undefined}
@@ -169,16 +179,7 @@ export function ContactAvatar(props: ContactAvatarProps) {
       }}
     >
       <If when={!photo()}>{initial()}</If>
-      <If when={shown()}>
-        {(src) => (
-          <Image class="absolute left-0 top-0 overflow-hidden"
-            src={src()}
-            onLoad={handleImageLoad}
-            onError={handleImageError}
-            style={{ width: dimension(), height: dimension(), objectFit: "cover" }}
-          />
-        )}
-      </If>
+      <ImageOf use={image} class="absolute left-0 top-0" style={{ width: dimension(), height: dimension(), objectFit: "cover" }} />
     </View>
   );
 }

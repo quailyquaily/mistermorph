@@ -13,7 +13,7 @@ const inkOf = (id: string) => `${varsOf(id)["avatar-foreground"].toLowerCase()}f
 const SIZES: Record<string, number> = { list: 15, compact: 15, detail: 22, panel: 30 };
 const NAMES: Record<string, string> = { ada: "A", cjk: "林", blank: "?", none: "?" };
 
-const openAvatars = () => open("./fixtures/contact-avatar-app.tsx", { width: 1280, height: 1000, locale: "en-US" });
+const openAvatars = (options: { platform?: "linux" | "web" | "android" } = {}) => open("./fixtures/contact-avatar-app.tsx", { width: 1280, height: 1000, locale: "en-US", ...options });
 
 async function choose(app: App, theme: string) {
   await app.press(`id:theme-${theme}`);
@@ -70,6 +70,65 @@ test("the initial reads on the fill, and the fill on what is behind it, in every
       expect(`${theme.id} ${surface} ${ratio >= 1.1 && ratio <= 2}`).toBe(`${theme.id} ${surface} true`);
     }
   }
+});
+
+test("the kind badge's icons read on its disc in every theme", () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  for (const theme of THEMES) {
+    const v = varsOf(theme.id);
+    for (const icon of ["ink", "blue"]) {
+      const [hi, lo] = [luminance(v[icon]), luminance(v.avatar)].sort((x, y) => y - x);
+      expect(`${theme.id} ${icon} ${(hi + 0.05) / (lo + 0.05) >= 4.5}`).toBe(`${theme.id} ${icon} true`);
+    }
+  }
+});
+
+test("the kind badge's disc is the theme's, and follows a switch", async () => {
+  const app = await openAvatars();
+  for (const theme of ["midnight", "aojashin", "bunko", "spqr"]) {
+    await choose(app, theme);
+    expect(`${theme} ${app.viewStyle("id:contact-kind-badge >> nth=0")?.backgroundColor}`).toBe(`${theme} ${fillOf(theme)}`);
+  }
+});
+
+test("a download without a byte is a failed one", async () => {
+  const app = await openAvatars();
+  await choose(app, "midnight");
+  await app.press("id:subject-empty");
+  for (const id of ["row", "row-notched"]) placeholder(app, id, "E", "midnight");
+});
+
+test("a download is an object URL in a browser only: a native canvas draws a notched avatar from its data URL", async () => {
+  for (const [platform, urls] of [["web", 2], ["linux", 0], ["android", 0]] as const) {
+    const app = await openAvatars({ platform });
+    await app.press("id:subject-stored");
+    expect(`${platform} ${app.texts().find((text) => text.startsWith("object URLs: "))}`).toBe(`${platform} object URLs: ${urls}`);
+  }
+});
+
+test("a download that gives no image is asked for anew, past the browser's cache; a good one is kept, and each endpoint has its own", async () => {
+  const app = await openAvatars();
+  const asked = () => app.texts().find((text) => text.startsWith("requests: "))!.slice(10).split(", ").filter(Boolean);
+  await app.press("id:subject-stored");
+  expect(asked()).toEqual(["ep /stored force-cache", "ep /stored force-cache"]);
+  await app.press("id:subject-ada");
+  await app.press("id:subject-stored");
+  expect(asked().length).toBe(2);
+  // Another endpoint's avatar of the same path is another avatar.
+  await app.press("id:other-endpoint");
+  expect(asked().slice(2)).toEqual(["ep2 /stored force-cache", "ep2 /stored force-cache"]);
+  // Its image fails: it alone is dropped.
+  await app.failImages("*");
+  await app.press("id:subject-ada");
+  await app.press("id:subject-stored");
+  expect(asked().slice(4)).toEqual(["ep2 /stored reload", "ep2 /stored reload"]);
+  await app.press("id:subject-ada");
+  await app.press("id:other-endpoint");
+  await app.press("id:subject-stored");
+  expect(asked().slice(6)).toEqual([]);
 });
 
 test("no photo: the theme's fill and initial at every size, with and without a name, plain and notched; a theme switch changes both", async () => {

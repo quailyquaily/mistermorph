@@ -17,7 +17,7 @@
 // The wall's order is the reader's choice, kept on the device: most requests first (the default),
 // by name, or by when a person's first request was accepted, oldest or newest first.
 import type { JSX } from "nsh";
-import { batch, computed, createMotion, effect, Image, LayoutAnimation, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, computed, createMotion, effect, LayoutAnimation, platform, Scroll, signal, Text, untracked, View } from "nsh";
 import { apiFetch, endpointState } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { localStore, openExternal } from "../../lib/platform";
@@ -26,6 +26,7 @@ import { isMobile } from "../../lib/shell";
 import { CARD_CORNERS, CONTINUOUS } from "../corners";
 import { MOTION_EASE, MOTION_EXIT_EASE, MOTION_SLOW, motionMs, SCROLLBAR } from "../motion";
 import { SettingsCard } from "../settings-page/parts";
+import { createImageUse, ImageOf } from "../shared/usableImage";
 import { shadowColor } from "../solidLook";
 import { bindPaneEscape, Button, Icon, POPUP_RADIUS, SelectField } from "../ui";
 import { t } from "./DialogShell";
@@ -265,26 +266,30 @@ export function contributorInitials(name: unknown) {
     .toUpperCase();
 }
 
-// Avatars that failed to load, by the entry's id (contributors and co-contributors have their own ids).
+// Avatars that cannot be shown, by the entry's id (contributors and co-contributors have their own ids) and link.
 const brokenAvatars = signal<Record<string, boolean>>({});
 const markBroken = (key: string) => {
   if (!key || untracked(brokenAvatars)[key]) return;
   brokenAvatars.update((current) => ({ ...current, [key]: true }));
 };
 
-/** A person's round avatar: the GitHub picture, or the initials on the muted fill. */
-export function CreditAvatar(props: { id: string; name: string; link: string; size?: number }) {
+/** A person's round avatar: the GitHub picture once it can be shown, else the initials on the muted fill. */
+export function CreditAvatar(props: { id: string; name: string; link: string; size?: number; testID?: string }) {
   const size = () => props.size ?? 44;
-  const key = () => `${props.id}`;
-  const src = () => contributorAvatarURL({ id: key(), link: props.link }, brokenAvatars());
+  const key = () => `${props.id}\u0000${props.link}`;
+  const image = createImageUse(() => contributorAvatarURL({ id: key(), link: props.link }, brokenAvatars()), {
+    onFailed: () => markBroken(untracked(key)),
+  });
   return (
     <View
+      testID={props.testID}
       class="shrink-0 items-center justify-center overflow-hidden rounded-full border border-line/72 bg-muted"
       style={{ width: size(), height: size() }}
     >
-      <If when={src()} else={<Text class="font-mono text-xs text-(--text-xs) font-semibold tracking-[0.04em] text-subtle">{contributorInitials(props.name)}</Text>}>
-        <Image class="overflow-hidden" src={src()} accessibilityLabel={props.name} onError={() => markBroken(key())} style={{ width: size(), height: size() }} />
+      <If when={!image.usable()}>
+        <Text class="font-mono text-xs text-(--text-xs) font-semibold tracking-[0.04em] text-subtle">{contributorInitials(props.name)}</Text>
       </If>
+      <ImageOf use={image} class="absolute left-0 top-0" accessibilityLabel={props.name} style={{ width: size(), height: size() }} />
     </View>
   );
 }

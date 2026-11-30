@@ -15,6 +15,7 @@ import { type DownloadFile, type DownloadTarget, downloadChoice, downloadQuery, 
 import { Button, Markdown } from "../ui";
 import { isMobile } from "../../lib/shell";
 import { SettingRow, SettingsCard, SettingSwitch } from "../settings-page/parts";
+import { createImageUse, ImageOf } from "../shared/usableImage";
 import { boundsFrame, createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import { t } from "./DialogShell";
 
@@ -33,6 +34,19 @@ function secureOrigin() {
   } catch {
     return false;
   }
+}
+
+/** The agent's avatar as the app's icon, or the app's logo until one can be shown. */
+function AppIcon(props: { image: string }) {
+  const image = createImageUse(() => props.image);
+  return (
+    <View class="overflow-hidden rounded-[14px] border border-line/70 bg-paper" style={{ width: 56, height: 56 }} testID="settings-app-icon">
+      <If when={!image.usable()}>
+        <Image src={appLogo} accessibilityElementsHidden class="absolute left-0 top-0 overflow-hidden" style={{ width: 54, height: 54 }} />
+      </If>
+      <ImageOf use={image} class="absolute left-0 top-0" style={{ width: 54, height: 54 }} />
+    </View>
+  );
 }
 
 /**
@@ -59,12 +73,7 @@ export function SettingsAppPanel() {
         <If when={agent()} else={<Text class="text-sm text-(--text-sm) text-muted-foreground">{t("settings_app_no_agent")}</Text>}>
           {(current) => (
             <View class="flex-row flex-wrap items-center gap-3.5">
-              <Image
-                src={current().image || appLogo}
-                accessibilityElementsHidden
-                class="overflow-hidden rounded-[14px] border border-line/70 bg-paper"
-                style={{ width: 56, height: 56 }}
-              />
+              <AppIcon image={current().image} />
               <View class="min-w-0 flex-1 gap-1">
                 <Text class="text-base text-(--text-base) font-semibold text-subtle" style={{ numberOfLines: 1 }}>
                   {current().name}

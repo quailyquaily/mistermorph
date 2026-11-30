@@ -250,6 +250,15 @@ test("an image the canvas cannot read is shown as it is", async () => {
   expect(favicon.current()).toBe(BLOB);
 });
 
+test("an image that draws nothing leaves the app icon", async () => {
+  const p = page();
+  const favicon = createFavicon({ document: p.document, pageOrigin: ORIGIN, loadImage: (url: string) => Promise.resolve({ src: url }), draw: () => "" });
+  expect(await favicon.show(BLOB)).toBe("app");
+  expect(favicon.current()).toBe("app");
+  const blank = recordingCanvas(0);
+  expect(drawFavicon({ naturalWidth: 64, naturalHeight: 64 }, 32, () => blank.canvas)).toBe("");
+});
+
 test("a page without an icon of its own gets the avatar and then none again", async () => {
   const head = new FakeHead();
   const document = {
@@ -264,8 +273,8 @@ test("a page without an icon of its own gets the avatar and then none again", as
   expect(head.children.filter((node) => node instanceof FakeElement).length).toBe(0);
 });
 
-/** A canvas that records what is drawn on it. */
-function recordingCanvas() {
+/** A canvas that records what is drawn on it, every pixel of it `alpha` (0: nothing was drawn). */
+function recordingCanvas(alpha = 255) {
   const ops: unknown[][] = [];
   const context = {
     imageSmoothingEnabled: false,
@@ -274,6 +283,7 @@ function recordingCanvas() {
     arc: (...args: unknown[]) => ops.push(["arc", ...args]),
     closePath: () => ops.push(["closePath"]),
     clip: () => ops.push(["clip"]),
+    getImageData: (_x: number, _y: number, width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4).fill(alpha) }),
     drawImage: (...args: unknown[]) => ops.push(["drawImage", ...args.slice(1)]),
   };
   const canvas = {

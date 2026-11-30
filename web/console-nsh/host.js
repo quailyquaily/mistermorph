@@ -426,7 +426,10 @@ function loadFaviconImage(url, crossOrigin) {
   });
 }
 
-/** The image cropped to its centre square, scaled to `size` and cut round: a PNG `data:` URL. */
+/**
+ * The image cropped to its centre square, scaled to `size` and cut round: a PNG `data:` URL, or ""
+ * when it leaves the canvas empty (a browser loads a damaged PNG as if it were whole).
+ */
 export function drawFavicon(image, size = FAVICON_SIZE, makeCanvas = () => document.createElement("canvas")) {
   const canvas = makeCanvas();
   canvas.width = size;
@@ -448,7 +451,11 @@ export function drawFavicon(image, size = FAVICON_SIZE, makeCanvas = () => docum
     // An SVG without a size of its own: it scales to fit.
     context.drawImage(image, 0, 0, size, size);
   }
-  // Throws on a canvas the image tainted (another origin without CORS).
+  // Both throw on a canvas the image tainted (another origin without CORS).
+  const { data } = context.getImageData(0, 0, size, size);
+  let drawn = false;
+  for (let i = 3; i < data.length && !drawn; i += 4) drawn = data[i] > 0;
+  if (!drawn) return "";
   return canvas.toDataURL("image/png");
 }
 
@@ -519,12 +526,15 @@ export function createFavicon({
       await loadImage(url, null);
       return url;
     }
+    let icon;
     try {
-      return draw(image);
+      icon = draw(image);
     } catch {
       // The image loads but cannot be drawn here: the browser shows it as it is.
       return url;
     }
+    if (!icon) throw new Error(`${url.slice(0, 64)} draws nothing`);
+    return icon;
   }
 
   return {

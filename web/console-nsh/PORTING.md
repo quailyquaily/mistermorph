@@ -598,6 +598,11 @@ Headless tests prove behaviour, not the look.
 - A tooltip goes out over a few frames as the next one comes in, so for a moment both show.
 - Headless, a list's own scroll correction is reported at once: at the newest message, a point up
   can be taken back before the test scrolls down again (tests/chat-scroll-anchor.test.tsx `snap`).
+- Canvases draw no `blob:` image natively (`canvas: unsupported image source`), only in a browser:
+  give them a `data:` URL. `Image.getSize` does answer for a `blob:`, and natively for any image
+  whose header is whole, so it says nothing about whether a picture can be drawn; an Image's `onLoad`
+  does (`components/shared/usableImage.tsx`), except that browsers also send it for a damaged PNG,
+  which paints nothing.
 
 ## The QR scanner (the phone app's server address)
 

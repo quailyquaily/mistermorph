@@ -26,6 +26,46 @@ test("a loaded photo keeps its white backing in every theme; a broken or missing
   }
 });
 
+test("an image that loads but draws nothing is no photo, given or downloaded; the next contact's is", async () => {
+  const app = await open("../fixtures/contact-avatar-app.tsx", { width: 1280, height: 1000, locale: "en-US" });
+  for (const theme of ["midnight", "aojashin"]) {
+    await app.press(`id:theme-${theme}`);
+    for (const [subject, initial] of [["damaged", "D"], ["clear", "C"], ["damaged-download", "D"], ["empty", "E"]]) {
+      for (const good of ["photo", "partial", "stored"]) {
+        await app.press(`id:subject-${good}`);
+        await app.waitFor("id:row-notched-disc.#ffffff");
+        await app.waitUntil(() => app.viewStyle("id:row")?.backgroundColor === "#ffffffff");
+        await app.press(`id:subject-${subject}`);
+        await app.waitFor(`id:row-notched-disc.${fillOf(theme)}`);
+        await app.waitUntil(() => app.viewStyle("id:row")?.backgroundColor === fillOf(theme));
+        for (const id of ["row", "row-notched"]) expect(app.shows(`id:${id} >> text:${initial}`)).toBe(true);
+      }
+    }
+  }
+});
+
+test("a damaged download is fetched again past the browser's cache, and shows once it is whole", async () => {
+  const app = await open("../fixtures/contact-avatar-app.tsx", { width: 1280, height: 1000, locale: "en-US" });
+  await app.press("id:theme-midnight");
+  await app.press("id:subject-mended");
+  await app.waitFor("id:row >> text:M");
+  // The damage shows in nothing but the next request: the avatar was a placeholder all along.
+  const asked = (text: string) => app.texts().some((line) => line.startsWith("requests: ") && line.includes(text));
+  for (let i = 0; i < 20 && !asked("ep /mended reload"); i += 1) {
+    await app.press("id:subject-ada");
+    await app.press("id:subject-mended");
+  }
+  expect(asked("ep /mended reload")).toBe(true);
+  expect(app.shows(`id:row-notched-disc.${fillOf("midnight")}`)).toBe(true);
+  await app.press("id:mend");
+  for (let i = 0; i < 20 && !app.shows("id:row-notched-disc.#ffffff"); i += 1) {
+    await app.press("id:subject-ada");
+    await app.press("id:subject-mended");
+  }
+  await app.waitFor("id:row-notched-disc.#ffffff");
+  await app.waitUntil(() => app.viewStyle("id:row")?.backgroundColor === "#ffffffff");
+});
+
 test("a downloaded photo is a placeholder until it comes, then the photo, and stays one through a theme switch", async () => {
   const app = await open("../fixtures/contact-avatar-app.tsx", { width: 1280, height: 1000, locale: "en-US" });
   await app.press("id:theme-midnight");

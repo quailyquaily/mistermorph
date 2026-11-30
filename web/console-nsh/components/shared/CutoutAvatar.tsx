@@ -7,7 +7,8 @@
 // its own (a logo, an initial) while there is no image. A faint inner hairline keeps a pale
 // avatar from melting into the paper; the notch cuts it too.
 import type { CanvasRenderingContext2D, ImageAsset, StyleProp, ViewStyle } from "nsh";
-import { Canvas, effect, Image, Path2D, signal, untracked } from "nsh";
+import { Canvas, Path2D, View } from "nsh";
+import { createImageUse, ImageOf, type ImageUse } from "./usableImage";
 
 /** The notch: a circle (`r`) or a rounded box (`w`, `h`, `radius`), in the avatar's points. */
 export type Notch = { x: number; y: number; r: number } | { x: number; y: number; w: number; h: number; radius?: number };
@@ -15,8 +16,10 @@ export type Notch = { x: number; y: number; r: number } | { x: number; y: number
 export interface CutoutAvatarProps {
   /** The avatar's diameter in points. */
   size: number;
-  /** The image, cropped to cover the disc; while it loads (or without one) `paint` draws instead. */
+  /** The image (natively not a `blob:` URL: no native canvas draws one), cropped to cover the disc; while it loads (or fails, or without one) `paint` draws instead. */
   src?: string | ImageAsset | null;
+  /** In place of `src`: the image, followed by its owner. */
+  image?: ImageUse;
   /** Draws the avatar without an image, in a `size` square (already clipped). */
   paint?: (cx: CanvasRenderingContext2D, size: number) => void;
   /** The notch cut out of the avatar; none draws a whole disc. */
@@ -25,9 +28,7 @@ export interface CutoutAvatarProps {
   background?: string;
   /** The inner hairline's colour (Vue: color-mix(in srgb, --q-c-dark 9%, transparent)). */
   hairline?: string;
-  /** The image is loaded: it is drawn from now on. */
-  onLoad?: () => void;
-  /** The image could not be loaded. */
+  /** The image could not be loaded, or cannot be shown. */
   onError?: () => void;
   class?: string;
   style?: StyleProp<ViewStyle>;
@@ -37,33 +38,15 @@ export interface CutoutAvatarProps {
 export const AVATAR_HAIRLINE = "rgba(24, 24, 50, 0.09)";
 
 export function CutoutAvatar(props: CutoutAvatarProps) {
-  // The image's pixel size, once known (the crop needs it); null while loading or without one.
-  const natural = signal<{ src: string | ImageAsset; width: number; height: number } | null>(null);
-  let ticket = 0;
-  effect(() => {
-    const src = props.src;
-    untracked(() => {
-      const mine = ++ticket;
-      natural.set(null);
-      if (!src) return;
-      Image.getSize(src).then(
-        (size) => {
-          if (mine !== ticket || !(size.width > 0 && size.height > 0)) return;
-          natural.set({ src, width: size.width, height: size.height });
-          props.onLoad?.();
-        },
-        () => {
-          if (mine === ticket) props.onError?.();
-        },
-      );
-    });
-  });
+  // The canvas's own loads report nothing, so a view beside it, not seen, says when the image can be
+  // drawn and how large it is (the crop needs that).
+  const image = props.image ?? createImageUse(() => props.src, { onFailed: () => props.onError?.() });
 
   const draw = (cx: CanvasRenderingContext2D) => {
     const size = props.size;
     const half = size / 2;
     const notch = props.notch;
-    const image = natural();
+    const picture = image.usable();
     cx.save();
     cx.beginPath();
     cx.arc(half, half, half, 0, Math.PI * 2);
@@ -84,12 +67,12 @@ export function CutoutAvatar(props: CutoutAvatarProps) {
       cx.fillStyle = props.background;
       cx.fillRect(0, 0, size, size);
     }
-    if (image && image.src === props.src) {
+    if (picture) {
       // object-fit: cover, centred.
-      const scale = Math.max(size / image.width, size / image.height);
+      const scale = Math.max(size / picture.width, size / picture.height);
       const sw = size / scale;
       const sh = size / scale;
-      cx.drawImage(image.src, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, 0, 0, size, size);
+      cx.drawImage(picture.src, (picture.width - sw) / 2, (picture.height - sh) / 2, sw, sh, 0, 0, size, size);
     } else {
       props.paint?.(cx, size);
     }
@@ -104,12 +87,13 @@ export function CutoutAvatar(props: CutoutAvatarProps) {
   };
 
   return (
-    <Canvas
+    <View
       accessibilityElementsHidden
-      class={props.class}
+      class={`overflow-hidden ${props.class ?? ""}`}
       style={[{ width: props.size, height: props.size, flexShrink: 0 }, props.style]}
-      testID={props.testID}
-      draw={draw}
-    />
+    >
+      <ImageOf use={image} hidden class="absolute left-0 top-0" style={{ width: props.size, height: props.size, objectFit: "cover" }} />
+      <Canvas accessibilityElementsHidden style={{ width: props.size, height: props.size }} testID={props.testID} draw={draw} />
+    </View>
   );
 }

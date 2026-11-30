@@ -12,10 +12,11 @@
 // left every item in it unclickable there; Overview, outside the scroll view, worked. Chrome and the
 // headless tests never showed it.
 import type { ImageAsset, JSX } from "nsh";
-import { computed, Image, signal, View } from "nsh";
+import { computed, signal, View } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import type { EndpointItem } from "../../lib/shell";
 import { FadeText } from "../motion/FadeText";
+import { createImageUse, ImageOf } from "../shared/usableImage";
 import { PickerList, PopoverPicker, type PickerItem, type PickerSide } from "../shared/PopoverPicker";
 import { Icon, Tip, trackPopup } from "../ui";
 
@@ -48,24 +49,24 @@ export function normalizeAgentItems(items: EndpointItem[]): AgentOption[] {
     .filter((item) => item.value);
 }
 
-/** A round avatar, or an empty disc when there is none. */
-export function AgentAvatar(props: { image: string | ImageAsset; size: number; dim?: boolean }) {
+/** A round avatar, or an empty disc when there is none (or none that can be shown, yet or at all). */
+export function AgentAvatar(props: { image: string | ImageAsset; size: number; dim?: boolean; testID?: string }) {
+  const image = createImageUse(() => props.image);
   return (
-    <If
-      when={props.image}
-      else={<View class="rounded-full bg-line-soft" style={{ width: props.size, height: props.size }} />}
+    // In a clipped frame of its size: nsh's web runtime counted the image's own pixels (a 512px
+    // avatar) into a scroll view's content, so the agent list scrolled far past its rows.
+    <View
+      testID={props.testID}
+      class={`overflow-hidden rounded-full ${image.usable() ? "" : "bg-line-soft"}`}
+      style={{ width: props.size, height: props.size }}
     >
-      {/* In a clipped frame of its size: nsh's web runtime counted the image's own pixels (a 512px
-          avatar) into a scroll view's content, so the agent list scrolled far past its rows. */}
-      <View class="overflow-hidden rounded-full" style={{ width: props.size, height: props.size }}>
-        <Image
-          src={props.image}
-          class="overflow-hidden rounded-full bg-card"
-          accessibilityElementsHidden
-          style={{ width: props.size, height: props.size, objectFit: "cover", opacity: props.dim ? 0.7 : 1 }}
-        />
-      </View>
-    </If>
+      <ImageOf
+        use={image}
+        class="rounded-full bg-card"
+        opacity={props.dim ? 0.7 : 1}
+        style={{ width: props.size, height: props.size, objectFit: "cover" }}
+      />
+    </View>
   );
 }
 
