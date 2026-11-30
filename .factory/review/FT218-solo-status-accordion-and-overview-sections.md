@@ -1,3 +1,7 @@
+---
+branch: factory/FT218-solo-status-accordion-and-overview-sections
+round: 1
+---
 # Solo status groups: dashboard accordion and See all list sections
 
 ## factory · 2026-11-30 16:59
@@ -27,3 +31,25 @@ Recorded by the manager from the owner’s request. This is requirements intake 
 
 ### Intake evidence and verification limits
 Read current remote factory_board `93d01242d4087e60d0d6a8796b6d379ef7c70432`, configuration and all numbered-item filenames across board states; checked related FT201/FT215/FT165 and current master `f170616ebf73c0766a1fd04d0a515dc3d273c700` source entry points above. No equivalent new/review/ready item exists at intake. Recheck the base and related shared components before implementation. Source inspection only: no product code changed, no builds/tests or browser/native checks performed in this intake.
+
+
+## factory · plan · 2026-11-30 18:37
+
+Behaviour: Dashboard independently expandable waiting/working/remaining-thread groups, initially all expanded, choices stable across refresh; bounded previews; unchanged running-jobs preview. Overview pages show all disjoint sections simultaneously, no tabs. Preserve union pagination, ordering, detailed status, unread/no acknowledgement, truthful loading/error/stale/empty/partial counts. Old show queries become initial section anchor/focus hints; preserve Back/scroll/routes/endpoint isolation/mobile dismissal.
+Scope: small shared accessible accordion reusing Collapsible, presentation/grouping helpers, EN/ZH/JA labels and rendered/grouping regressions. No backend status/approval fixes or FT219 changes.
+Decisions: stable group-keyed local expansion state; waiting precedence over working; remainder from All excluding prior membership. Localized Other threads / Other job topics labels. Overview sections noncollapsible. Existing resource/pagination reused, no per-row pollers.
+Checking: accordion keyboard/expanded/hidden descendants/focus; disjoint union/sort/migration/historical/error/paging and old links/navigation. Go gate, nsh check and scripts/test.sh. Actual supported browser visual checks for 314px desktop and 360/390 phones in both themes/keyboard/reduced motion; honestly report unchecked visual/native/accessibility cases.
+
+## factory · 2026-11-30 18:37
+
+Built shared nsh/base Accordion wrapper and gallery example; dashboard now shows independent waiting/working/other-thread groups, overview pages show simultaneous disjoint sections. English/Chinese/Japanese labels and grouping/rendered regressions added. Both See all destinations and running-jobs preview retained.
+
+head: 9fcfaed4d43727687ef0fd53265af15062d3ba6c
+Commits: c8c2e8c6, 8e7ea560, 9fcfaed4.
+Decisions: waiting precedence; remainder excludes waiting/working; group expansion retained throughout Solo visit, reset on leaving or endpoint change. All groups initially expanded; Other may load older pages to fill the existing five-thread budget. Counts use N+ for partial data, omitted while unknown/error. Old working query is an initial scroll hint, not a filter; Back restores scroll.
+
+Verification: configured gofmt/vet/go-test gate passed on final head, independently rerun by manager. nsh check passed. Full Console scripts/test.sh: 204 files, one newly added dashboard test failed due to incorrect test focus assumption; test-only fix committed and six affected files rerun through required runner, zero failures. Full suite not rerun after that test-only change. Existing chat-attachments concurrent flake passes isolated retry and was reproduced on base. Chrome stubbed-API visual inspection: 314px desktop dashboard and 360/390px phone layouts, light/midnight themes, large text, keyboard Enter/Space/Tab, expanded/heading/region attributes, reduced motion, refresh expansion retention and old query/Back.
+
+Not checked: real native apps/devices, screen readers, Firefox/Safari, other themes and gallery visuals. Scripted DOM click without pointer events did not activate heading; screen-reader activation remains unconfirmed. Focused row migrating groups loses focus; review should assess. Initial few coder checks did not isolate HOME/TMPDIR; subsequent checks and manager gate did. Coder reported agent memory/session writes outside permitted run directory; this process deviation is recorded, not authorized for future runs.
+
+Install: temporary npm playwright-core@1.56.1 for Chrome inspection; no manifest changes or permanent unpinned tool installs. External paths: harness /tmp/claude-995 and agent session/memory storage; possible concurrent /tmp entries recorded locally for owner-confirmed clean only. No external paths deleted.
