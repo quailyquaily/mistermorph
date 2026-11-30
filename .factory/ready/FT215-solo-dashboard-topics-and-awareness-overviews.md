@@ -61,3 +61,17 @@ Browser evidence reported by coder: stubbed-API Chrome at 1280/390/360 widths, l
 Install: unpinned `playwright-core@1.65.1` via `npm i --no-audit --no-fund playwright-core`, confined to temporary task tools; no manifests changed or browser downloaded.
 
 Boundary deviation: coder wrote a Claude memory note `ft215-solo-dashboard-overviews.md` and appended its index entry outside the permitted run directory. No secrets or code were reported there; files were not deleted or edited by manager. Harness also wrote `/tmp/claude-995`, tracked in the run's outside list. Manager's initial push failed due to missing credential repository path; retry with command-local credential.useHttpPath succeeded. No base/tag pushes.
+
+## factory · review · 2026-11-30 10:55
+head: 38fda9cfd0b47480d35c7fce9cdb55280f9d7533
+verdict: pass
+notes:
+- [P2] internal/daemonruntime/server_routes_tasks.go:750: Open elevated-command approvals are not counted: the task remains running, while the projection only counts TaskPending approval requests. Example verified through the real route and UI probes: a running Solo thread with an open elevation card returns running=1, approvals=0 and appears in Working, not Wait for you. Add read-only open-elevation evidence alongside awaiting-answer evidence; apply waiting precedence and cover answered/declined/expired cards.
+
+Reviewed by Claude Code against origin/master...HEAD (38 changed files); no P0/P1 findings and no forbidden paths changed. Branch merges cleanly with master. Moved review/ → ready/ under factory policy (P2 does not block).
+
+Validation: gofmt, go vet ./..., go test ./... passed (172 packages); nsh check passed. Full required Console scripts/test.sh rerun passed: 201 files, zero failed, all 9 Node checks and 6 Chrome files; 378 seconds. Initial Console run exited 1 because Chrome could not start with an overlong absolute TMPDIR socket path; same-head complete rerun using a relative spelling of the same allowed directory passed. Extra Node core test “a task's thread record” fails on both head and base: pre-existing.
+
+Owner attention: P2 approval misclassification above; dashboard title search/drag removal (phone Solo no longer has thread search); reload Back fallback can duplicate Solo history entries or lose overview origin; refresh re-reads loaded pages and performs per-topic lookups (scale unmeasured). No live integrated runtime, native-device, real-browser history/motion, screen-reader, reduced-motion or visual-theme validation in this review. Existing slow-activity response starvation was reproduced on base, not treated as an introduced defect.
+
+Installs: none. Boundary deviations: initial tests read the real module cache instead of isolating its path, XDG_RUNTIME_DIR was not redirected on the first Chrome run, and several read-only shell commands omitted TMPDIR; corrected for the final Console run. Harness wrote Claude temporary/result files outside dir; Chrome's initial abort produced a crash report and touched the user dconf runtime path. Those external files were not deleted; temporary paths are tracked for owner-confirmed cleanup. No code edits, commits to the implementation branch, merges or releases.
