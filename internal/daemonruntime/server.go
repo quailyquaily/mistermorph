@@ -86,6 +86,50 @@ type WorkspaceTreeFunc func(ctx context.Context, topicID string, treePath string
 type WorkspaceBrowseFunc func(ctx context.Context, treePath string, showHidden bool) (WorkspaceTreeListing, error)
 type WorkspaceCreateDirFunc func(ctx context.Context, parentPath string, name string) (string, error)
 
+// The kinds of a known workspace: where the runtime knows it from.
+const (
+	KnownWorkspaceAttached = "attached"
+	KnownWorkspaceRecent   = "recent"
+	KnownWorkspaceDefault  = "default"
+)
+
+// KnownWorkspaceTopic is a topic a known workspace is attached to.
+type KnownWorkspaceTopic struct {
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+}
+
+// KnownWorkspace is a workspace the runtime knows, whatever any one task works in: one attached to
+// its topics, the configured default, or one used recently (or added to the list by the owner).
+type KnownWorkspace struct {
+	Path string `json:"path"`
+	// Display is the path with the host's home as ~.
+	Display string `json:"display"`
+	// Exists is whether the path is a folder there now.
+	Exists   bool   `json:"exists"`
+	LastUsed string `json:"last_used,omitempty"`
+	// Kinds says where it is known from (KnownWorkspaceAttached, ...).
+	Kinds []string `json:"kinds"`
+	// Topics are the first topics it is attached to; TopicsMore counts the others.
+	Topics     []KnownWorkspaceTopic `json:"topics,omitempty"`
+	TopicsMore int                   `json:"topics_more,omitempty"`
+}
+
+// KnownWorkspaceChange is what adding to or forgetting from the known workspaces left.
+type KnownWorkspaceChange struct {
+	// Path is the workspace meant, as the runtime writes it.
+	Path string `json:"path"`
+	// Changed is whether the list has an entry more (added), or a recent record less (forgotten).
+	Changed    bool             `json:"changed"`
+	Workspaces []KnownWorkspace `json:"workspaces"`
+}
+
+// WorkspaceKnownFunc lists every workspace the runtime knows, most recently used first.
+type WorkspaceKnownFunc func(ctx context.Context) ([]KnownWorkspace, error)
+
+// WorkspaceKnownChangeFunc adds a folder to the known workspaces, or forgets one's recent record.
+type WorkspaceKnownChangeFunc func(ctx context.Context, dir string) (KnownWorkspaceChange, error)
+
 type uploadedFile struct {
 	Name      string `json:"name"`
 	Path      string `json:"path"`
@@ -208,6 +252,11 @@ type WorkspaceRoutes struct {
 	Tree      WorkspaceTreeFunc
 	Browse    WorkspaceBrowseFunc
 	CreateDir WorkspaceCreateDirFunc
+	// Known lists the known workspaces; Remember adds one, without attaching it to a topic; Forget
+	// drops a recent record, and neither the folder, an attachment nor the default.
+	Known    WorkspaceKnownFunc
+	Remember WorkspaceKnownChangeFunc
+	Forget   WorkspaceKnownChangeFunc
 }
 
 var (

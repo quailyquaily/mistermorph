@@ -23,13 +23,13 @@ import { t } from "../../components/chat/i18n";
 import { RawJsonDialog } from "../../components/shared/RawJsonDialog";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
 import { onSystemBack, SystemBackScope } from "../../lib/systemBack";
-import { dropHiddenFocus, isBrowser, onHistoryPop } from "../../lib/platform";
-import { currentRoute, historyLocation } from "../../lib/router";
+import { dropHiddenFocus } from "../../lib/platform";
 import { ChatSoloSourceDialog } from "../../components/chat/ChatSoloSourceDialog";
 import { scrollAreaKey } from "../../lib/scrollMemory";
 import { markMobileDetail, markMobileNavPeek, mobileNavPeek } from "../../lib/shell";
 import { provideShortcut } from "../../lib/shortcuts";
 import { createChatController, type ChatController } from "./chatController";
+import { createAfterSheet } from "./afterSheet";
 import { heldView, type Held } from "./heldView";
 import { FilePreviewDialog } from "./FilePreviewDialog";
 import { TopicRenameDialog } from "./TopicRenameDialog";
@@ -64,6 +64,16 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
   const c = props.conversation.c;
   // Of this conversation, not of the address a history step is on its way to (lib/shell.ts).
   const peek = heldOnWayOut(props.conversation.held(() => c.isSoloTopicID(c.selectedTopicID()) && mobileNavPeek()));
+  const afterMenuGone = createAfterSheet();
+  function manageWorkspaces(menu: { sheet: boolean }) {
+    const endpointRef = untracked(c.submitEndpointRef);
+    const go = () => {
+      // Not for a conversation, or an agent, chosen meanwhile.
+      if (untracked(c.soloConversation) && untracked(c.submitEndpointRef) === endpointRef) c.openSoloWorkspaces();
+    };
+    if (menu.sheet) afterMenuGone(go);
+    else go();
+  }
   return (
     <ChatComposer
       testID="chat-composer"
@@ -80,6 +90,9 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       attachDisabled={c.composerAddDisabled()}
       addLabel={t("chat_composer_add")}
       attachLabel={t("chat_composer_add_workspace")}
+      // Solo starts its work in the workspaces it knows, so its menu leads to them instead.
+      manageLabel={t("chat_composer_manage_workspaces")}
+      onManage={c.soloConversation() ? manageWorkspaces : undefined}
       uploadLabel={t("chat_composer_upload_files")}
       // An edit sends text alone: the draft's files wait with the draft (chatController's MessageEdit).
       uploading={!c.messageEdit() && c.composerUploading()}
@@ -446,7 +459,7 @@ export function conversationPaneTestID(paper: string, out = false) {
 const CONVERSATION: Held<ChatController> = {
   actions: [
     "setTaskInput", "setComposerHandle", "setHistoryList", "setHistoryScroll", "jumpToLatest", "setLLMProfile", "submitTask", "mobileBack",
-    "openWorkspaceBrowser", "openComposerFilePicker", "pasteOnComposer", "dropOnComposer", "removePendingWorkspace", "retryComposerFile",
+    "openWorkspaceBrowser", "openSoloWorkspaces", "openComposerFilePicker", "pasteOnComposer", "dropOnComposer", "removePendingWorkspace", "retryComposerFile",
     "cancelMessageEdit", "stopTask", "previewComposerFile", "removeComposerFile", "ensureComposerCommandsLoaded", "ensureComposerSkillsLoaded",
     "loadOlderHistory", "toggleWorkspaceSidebar", "viewTodoJob", "retryChatLoad",
   ],
@@ -602,36 +615,7 @@ export function ChatPage() {
     void threadsScope();
     untracked(() => threadsOpen.set(false));
   });
-  // In a browser an open list has a history entry of its own, which it steps back over as it
-  // closes. A thread opened before that step would be the entry stepped back from, and the page
-  // would be at Solo again: so the thread opens once that step has come.
-  let afterList: { at: string; run: () => void } | null = null;
-  const listGone = (waiting: typeof afterList) => {
-    if (!waiting || afterList !== waiting) return;
-    afterList = null;
-    waiting.run();
-  };
-  // Heard by the page: a listener made in a row's press goes with the row, before the step comes.
-  cleanup(
-    onHistoryPop((location) => {
-      const waiting = afterList;
-      if (!waiting) return;
-      if (historyLocation(location) === waiting.at) setTimeout(() => listGone(waiting), 0);
-      // A step elsewhere is the user's own: that is where they went, not the thread.
-      else afterList = null;
-    }),
-  );
-  cleanup(() => {
-    afterList = null;
-  });
-  const afterListGone = (run: () => void) => {
-    // Only a browser has that history: everywhere else the thread opens at once.
-    if (!isBrowser()) return run();
-    const waiting = { at: untracked(currentRoute).fullPath, run };
-    afterList = waiting;
-    // The step comes when the list has slid out; should it never come, the thread still opens.
-    setTimeout(() => listGone(waiting), 900);
-  };
+  const afterListGone = createAfterSheet();
   /** Goes on from the sheet: it closes, once, and then `run` opens what was chosen there. */
   const goFromSheet = (run: () => void) => {
     // A second press on a row while the list goes out is not another choice.

@@ -133,6 +133,77 @@ func (routes *routeRegistration) registerWorkspaceRoutes() {
 		}
 	})
 
+	// The workspaces the runtime knows, as a list: adding to it or forgetting a recent one changes no
+	// topic's workspace and no folder.
+	mux.HandleFunc("/workspace/known", func(w http.ResponseWriter, r *http.Request) {
+		if !checkAuth(r, authToken) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		fail := func(err error) {
+			if msg, ok := badRequestMessage(err); ok {
+				http.Error(w, msg, http.StatusBadRequest)
+				return
+			}
+			http.Error(w, strings.TrimSpace(err.Error()), http.StatusServiceUnavailable)
+		}
+		write := func(payload any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(payload)
+		}
+		change := func(apply WorkspaceKnownChangeFunc, path string) {
+			if apply == nil {
+				http.Error(w, "the workspace list is unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			path = strings.TrimSpace(path)
+			if path == "" {
+				http.Error(w, "path is required", http.StatusBadRequest)
+				return
+			}
+			result, err := apply(r.Context(), path)
+			if err != nil {
+				fail(err)
+				return
+			}
+			write(result)
+		}
+
+		switch r.Method {
+		case http.MethodGet:
+			if opts.Known == nil {
+				http.Error(w, "the workspace list is unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			list, err := opts.Known(r.Context())
+			if err != nil {
+				fail(err)
+				return
+			}
+			if list == nil {
+				list = []KnownWorkspace{}
+			}
+			write(map[string]any{"workspaces": list})
+
+		case http.MethodPost:
+			var req struct {
+				Path string `json:"path"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+			change(opts.Remember, req.Path)
+
+		case http.MethodDelete:
+			change(opts.Forget, r.URL.Query().Get("path"))
+
+		default:
+			w.Header().Set("Allow", "GET, POST, DELETE")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
 	mux.HandleFunc("/workspace/tree", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")

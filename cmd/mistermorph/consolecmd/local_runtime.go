@@ -1478,6 +1478,15 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			},
 			Browse:    r.browseWorkspaceTree,
 			CreateDir: r.createWorkspaceDir,
+			Known: func(context.Context) ([]daemonruntime.KnownWorkspace, error) {
+				return ownertools.KnownWorkspaces(r.knownWorkspaceDeps(generation))
+			},
+			Remember: func(_ context.Context, dir string) (daemonruntime.KnownWorkspaceChange, error) {
+				return ownertools.RememberWorkspace(r.knownWorkspaceDeps(generation), dir)
+			},
+			Forget: func(_ context.Context, dir string) (daemonruntime.KnownWorkspaceChange, error) {
+				return ownertools.ForgetWorkspace(r.knownWorkspaceDeps(generation), dir)
+			},
 		},
 		HealthEnabled:       true,
 		RuntimePaths:        paths,

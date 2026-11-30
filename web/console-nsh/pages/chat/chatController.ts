@@ -59,7 +59,7 @@ import {
 } from "../../lib/core/chat-task-history.js";
 import { isDesktopRuntime } from "../../lib/core/desktop-runtime.js";
 import { endpointChannelLabel } from "../../lib/core/endpoints.js";
-import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
+import { endpointRefFromRouteParam, endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { modelVendorMeta } from "../../lib/core/model-vendor.js";
 import { SETUP_PROVIDER_OPTIONS } from "../../lib/core/setup-contract.js";
 import { invalidateResource, loadResource, peekResource, readResource, resourceKey, writeResource } from "../../lib/core/resources.js";
@@ -124,7 +124,8 @@ import { createComposerDrop, fileDropAvailable, localDirectoryUsable } from "../
 import { createComposerPaste, filePasteAvailable, type PastedContent } from "../../components/chat/filePaste";
 import { draftImageLimitMessage, modelImageNote } from "../../components/chat/imagePaste";
 import { createUploadGate, formatLimit, missingReferenceIndexes, UPLOAD_MAX_FILE_BYTES, uploadFailure } from "../../components/chat/uploads";
-import { currentRoute, goBackTo, locationOf, navigate, navigation, router, topicOrigin } from "../../lib/router";
+import { currentRoute, goBackTo, locationOf, navigate, navigation, route as shownRoute, router, topicOrigin } from "../../lib/router";
+import { dropComposerDrafts, keepComposerDrafts, takeComposerDrafts } from "../../lib/composerDrafts";
 import { isMobile } from "../../lib/shell";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { dismissSoftKeyboard } from "../../lib/softKeyboard";
@@ -564,8 +565,12 @@ export function createChatController() {
   const workspaceTreeSelectionPath = signal("");
   const workspaceBrowserOpen = signal(false);
   const workspaceBrowserPendingMode = signal(false);
-  const pendingWorkspaceDir = signal("");
-  const composerFileDrafts = new Map<string, ComposerFileItem[]>();
+  // The drafts' files and the workspace chosen for the next message: this page's, or those kept while
+  // the reader managed the workspaces (lib/composerDrafts.ts).
+  const draftsEndpoint = untracked(() => endpointRefFromRouteParam(currentRoute().params.endpoint_ref));
+  const drafts = takeComposerDrafts(draftsEndpoint);
+  const pendingWorkspaceDir = drafts.workspaceDir;
+  const composerFileDrafts = drafts.files;
   // Running tasks being followed: taskID -> { historyID, endpointRef, timer, failures }.
   const trackedTasks = new Map<string, { historyID: string; endpointRef: string; timer?: ReturnType<typeof setTimeout>; failures: number }>();
   let pollGeneration = 0;
@@ -618,6 +623,9 @@ export function createChatController() {
     }),
     { equals: (a, b) => a?.endpointRef === b?.endpointRef && a?.topicID === b?.topicID },
   );
+
+  // A workspace chosen for one conversation's next message is not another's.
+  if (untracked(pendingWorkspaceDir) && drafts.workspaceKey !== composerFileDraftKey(untracked(composerDraftScope))) pendingWorkspaceDir.set("");
 
   const activeTaskItem = () => {
     const items = chatHistoryItems();
@@ -1401,6 +1409,17 @@ export function createChatController() {
     return soloMode() || mobileReturnsToSolo() ? t("chat_back_to_solo") : t("chat_topics_title");
   };
 
+  /** The conversation on screen is Solo's own (not one of its threads, nor a new topic), whichever way it was reached. */
+  const soloConversation = () => consoleTopicsEnabled() && !creatingTopic() && isSoloTopicID(normalizeTopicID(selectedTopicID()));
+
+  /** Opens the page that manages the agent's known workspaces; this conversation and its draft stay as they are. */
+  function openSoloWorkspaces() {
+    const path = endpointRoutePath(endpointState.selectedRef, "/solo/workspaces");
+    if (!path) return;
+    cancelEntryFocus();
+    void navigate(path, { motion: "forward" });
+  }
+
   /** Opens one of Solo's overview pages from its dashboard. */
   function openSoloOverview(page: "threads" | "jobs") {
     const path = endpointRoutePath(endpointState.selectedRef, `/solo/${page}`);
@@ -1651,11 +1670,29 @@ export function createChatController() {
         releaseFile(item.sourceFile);
       }
     }
-    if (key === composerFileDraftKey(untracked(composerDraftScope))) {
-      composerFiles.set(next);
-      preview.followDraft(next, draftFilePreviewable);
-    }
+    drafts.notify(key);
   }
+
+  // Of this page's draft, whoever changed it: an upload begun before the workspaces were managed ends here.
+  const releaseDrafts = drafts.hold((key) => {
+    if (!viewActive || key !== composerFileDraftKey(untracked(composerDraftScope))) return;
+    const items = [...(composerFileDrafts.get(key) || [])];
+    composerFiles.set(items);
+    preview.followDraft(items, draftFilePreviewable);
+  });
+
+  // Managing the workspaces is a step aside: the drafts wait for the way back.
+  let draftsKept = false;
+  function keepDraftsAside() {
+    const to = shownRoute();
+    if (draftsKept || to?.page !== "soloWorkspaces" || endpointRefFromRouteParam(to.params.endpoint_ref) !== draftsEndpoint) return;
+    draftsKept = true;
+    untracked(() => {
+      drafts.workspaceKey = composerFileDraftKey(composerDraftScope());
+      keepComposerDrafts(draftsEndpoint, drafts);
+    });
+  }
+  effect(keepDraftsAside);
 
   function updateComposerFileDraft(scope: any, update: (items: ComposerFileItem[]) => ComposerFileItem[]) {
     const key = composerFileDraftKey(scope);
@@ -1834,7 +1871,7 @@ export function createChatController() {
         }
       }),
     );
-    const same = composerFileDraftKey(uploadScope) === composerFileDraftKey(untracked(composerDraftScope));
+    const same = viewActive && composerFileDraftKey(uploadScope) === composerFileDraftKey(untracked(composerDraftScope));
     if (
       workspaceChanged &&
       untracked(workspaceSidebarOpen) &&
@@ -3889,6 +3926,8 @@ export function createChatController() {
         }
         rememberTopicSelection(endpointRef, topicID);
         await loadTopics({ preferredTopicID: topicID, preserveSelection: true });
+        // The page was left meanwhile (for Solo's workspaces): the address is that page's now.
+        if (!viewActive || pageShown?.() === false) return true;
         if (endpointRef !== untracked(submitEndpointRef) || normalizeTopicID(untracked(selectedTopicID)) !== topicID) return true;
         await syncChatRoute(topicID, { replace: true });
       }
@@ -4471,11 +4510,10 @@ export function createChatController() {
     viewActive = false;
     composerPaste.close();
     closeComposerFilePreview();
-    // The drafts go with the controller: their picked files go back to the host.
-    for (const key of [...composerFileDrafts.keys()]) {
-      for (const item of composerFileDrafts.get(key) || []) if (isPickedFile(item.sourceFile)) releaseFile(item.sourceFile);
-    }
-    composerFileDrafts.clear();
+    // The drafts go with the controller (their picked files back to the host), unless they wait for it.
+    untracked(keepDraftsAside);
+    releaseDrafts();
+    dropComposerDrafts(drafts);
     historyLoadVersion += 1;
     endMessageEdit();
     persistComposerDraft();
@@ -4564,6 +4602,8 @@ export function createChatController() {
     composerPlaceholder,
     composerAttachActive,
     composerAddDisabled,
+    soloConversation,
+    openSoloWorkspaces,
     chatDisclaimer,
     composerLLMProfileItems,
     composerInputHistory,
