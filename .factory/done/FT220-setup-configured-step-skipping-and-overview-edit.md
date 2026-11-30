@@ -138,3 +138,12 @@ notes:
 - The build's flagged 320/360/390 soul-card overflow was reproduced identically on base and head; pre-existing, not an introduced finding.
 - Residual checks not repeated: rendered Setup browser sweep/dark theme, native desktop/Android/iOS, screen readers, real providers/sign-ins and real-server 409. Browser Back after overview Save and read-only runtime model editing were examined by code only; limitations recorded, not established new defects.
 - Installs: none. No tracked worktree changes. Scripted tests used throwaway HOME; coder kept Go's shared module cache rather than isolating GOMODCACHE as requested. Harness outputs outside the allowed worktree/temporary folder were reported under its existing temporary output and coder project-results locations; no auto-memory writes. These process deviations are disclosed, not product changes. Temporary review data removed at run end; external temporary paths are retained for owner-confirmed clean.
+
+## factory · 2026-12-01 00:03
+Shipped on the owner's word ("ship the ready/ items").
+- Merge commit 9a5826a2 on master; tag v0.3.155, pushed with master (head 1a2bffe5).
+- Merged cleanly; its own tests passed after the merge (8 Console files).
+- On the merged master with all six items (FT217, FT218, FT219, FT220, FT221, FT223): gofmt, go vet ./... and go test ./... passed (172 packages); nsh check passed; the Console's scripts/test.sh passed, Chrome included (214 files, 0 failed, 500s).
+- Linked issues and PRs: none, so nothing to close. Branch kept (clean is not in ship). No installs.
+- The review's P3 note stays open (setup-state.ts: a delayed avatar delete after leaving and reopening persona drops its result).
+- Moved ready/ → done/.

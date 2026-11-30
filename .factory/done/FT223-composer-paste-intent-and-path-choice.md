@@ -83,3 +83,12 @@ Validation: configured gofmt/vet/go test passed (172 packages); nsh check passed
 Installs: supplemental vendored GPUI tests resolved unpinned dev-dependencies into throwaway CARGO_HOME, including gpui-pre-bench-metrics 0.3.12; no manifest or lockfile changes. Isolation exceptions reported: early Cargo tests reached shared registry through offline symlink; later tests used copies. Harness logs under /tmp/claude-995, tool output and one memory note under user-level Claude project state; temp paths tracked for owner-confirmed cleanup, not deleted. Git working tree clean; only ignored test output remains.
 
 Residual risks: actual clipboard/file-manager delivery and native windows not checked; macOS, Windows compilation, X11/Wayland, Firefox/Safari and mobile devices unverified. Existing mobile interception limitations remain unmet acceptance, not newly introduced defects. Finder multiple-name separator unverified. Send/workspace changes intentionally invalidate pending text paste; IME cross-draft probe had no verified reachable UI path. No merge, deployment or ship performed.
+
+## factory · 2026-12-01 00:03
+Shipped on the owner's word ("ship the ready/ items").
+- Merge commit 1a2bffe5 on master; tag v0.3.155, pushed with master (head 1a2bffe5).
+- Merged cleanly; its own tests passed after the merge (4 Console files). The desktop cargo tests were not rerun in this ship: desktop/ on the merged master is identical to the reviewed head.
+- On the merged master with all six items (FT217, FT218, FT219, FT220, FT221, FT223): gofmt, go vet ./... and go test ./... passed (172 packages); nsh check passed; the Console's scripts/test.sh passed, Chrome included (214 files, 0 failed, 500s).
+- Linked issues and PRs: none, so nothing to close. Branch kept (clean is not in ship). No installs.
+- The review's two P2 notes and one P3 note stay open (a pending paste lookup inserting into a message opened for editing; a rejected browser file read leaving no refusal; basename fallback dropping unrelated text). Not checked in this ship: a real clipboard or file manager, native windows, macOS, Windows, Android, iOS.
+- Moved ready/ → done/.

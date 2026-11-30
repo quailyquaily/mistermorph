@@ -54,3 +54,12 @@ notes:
 - Reviewer compared base/head Chrome fixture pixels in midnight/aojashin themes at desktop and phone widths: defaults and theme-aware badges restored, valid photos/notches/dimmed states preserved. Native behavior checked through source, not a repeated native runtime check.
 - Residual limits: no real Telegram/server or full Contacts-page reproduction; no reviewer GPUI/GTK/macOS/Windows/iOS/Android/Safari/Firefox execution. Native transparent-only images remain usable, partial decodes remain photos, and existing canvas backing can briefly flash while loading. Native base64 cache memory was not measured (up to 200 entries; server image limit 5 MiB).
 - No installs. Harness-managed logs were reported outside the run; newly observed top-level temporary paths were inventoried, not deleted. No project memory writes. Temporary run files removed at completion. Moved review/ → ready/; nothing merged or deployed.
+
+## factory · 2026-12-01 00:03
+Shipped on the owner's word ("ship the ready/ items").
+- Merge commit 4ca662d5 on master; tag v0.3.155, pushed with master (head 1a2bffe5).
+- Merged cleanly; its own tests passed after the merge (4 Console files).
+- On the merged master with all six items (FT217, FT218, FT219, FT220, FT221, FT223): gofmt, go vet ./... and go test ./... passed (172 packages); nsh check passed; the Console's scripts/test.sh passed, Chrome included (214 files, 0 failed, 500s).
+- Linked issues and PRs: none, so nothing to close. Branch kept (clean is not in ship). No installs.
+- The review left no notes.
+- Moved ready/ → done/.

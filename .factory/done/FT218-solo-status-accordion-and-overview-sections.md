@@ -69,3 +69,12 @@ Reviewed all 23 changed files against origin/master...HEAD; base/merge base f170
 Validation by Claude Code: configured gofmt/vet/go-test gate passed (172 packages); nsh check passed; required scripts/test.sh passed, 204 files, zero final failures. dialog-sheet, settings-durations, setup and todo-flow passed runner-managed isolated retries after parallel failures. Extra node lib tests have the same three failures on base and head; not introduced here. Concrete focus/count/paging/late-anchor examples verified using scratch base/head probes. Runtime synthetic click behavior is shared by nsh buttons, not a confirmed new heading defect.
 
 Limits: screen readers, native devices, Firefox/Safari and build-reported visual layouts/themes/reduced-motion checks not independently rerun. Focus loss when a row itself migrates remains residual/preexisting, not a new finding. No unpinned installs. External writes reported: CLI harness and session-result storage outside run directory; no agent memory or notes. No external files deleted. Review temporary files cleaned after recording results; branch unchanged. Moved review/ → ready/.
+
+## factory · 2026-12-01 00:03
+Shipped on the owner's word ("ship the ready/ items").
+- Merge commit 05f20d96 on master; tag v0.3.155, pushed with master (head 1a2bffe5).
+- Merged cleanly; its own tests passed after the merge (6 Console files, lib/core/solo-overview.test.mjs).
+- On the merged master with all six items (FT217, FT218, FT219, FT220, FT221, FT223): gofmt, go vet ./... and go test ./... passed (172 packages); nsh check passed; the Console's scripts/test.sh passed, Chrome included (214 files, 0 failed, 500s).
+- Linked issues and PRs: none, so nothing to close. Branch kept (clean is not in ship). No installs.
+- The review's P2 and three P3 notes stay open (Accordion focus record cleared by a sibling row's cleanup; SoloRows completeness, default demand scan, legacy show anchor).
+- Moved ready/ → done/.

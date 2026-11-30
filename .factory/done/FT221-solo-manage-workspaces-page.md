@@ -70,3 +70,12 @@ notes:
 Claude Code reviewed all 26 changed files/hunks against master f170616e. No P0/P1/P2 findings; no worktree changes or commits. Required gofmt, go vet ./... and go test ./... passed (172 packages); nsh check 0.6.0 passed; Console scripts/test.sh passed all 204 files without retries (including 6 Chrome files). Extra node lib tests: 349/350; a task's thread record also fails on base and is pre-existing, not a new P1. Scripted tests used isolated HOME/cache directories; Chrome used a relative TMPDIR pointing to the same run directory due to socket path length.
 
 No unpinned installs. Auth, path checks, bounded input, SQL, recent-only forget, endpoint/stale response isolation and source aggregation reviewed. Not checked on real/remote runtimes, devices, desktop app, screen reader, dark theme, race detector or concurrent add/forget; focus after Forget/Escape remains unverified. Paste/drop in progress while navigating may be dropped (code reading only). CLI harness writes outside run directory to its session results and /tmp/claude-995; tracked for owner-confirmed clean, not deleted. Moved review/ → ready/ under factory policy (only P0/P1 block); nothing merged, tagged or deployed.
+
+## factory · 2026-12-01 00:03
+Shipped on the owner's word ("ship the ready/ items").
+- Merge commit 9c92d764 on master; tag v0.3.155, pushed with master (head 1a2bffe5).
+- One conflict, in web/console-nsh/pages/chat/chatController.ts: FT221 adds soloConversation and openSoloWorkspaces beside openSoloOverview, whose comment FT218 had changed. Resolved in the merge commit keeping both: FT221's two additions, and FT218's comment (the overview no longer takes a selection). Its own tests passed after the merge (tests/solo-workspaces.test.tsx; go vet and go test of consolecmd, daemonruntime, ownertools, workspace).
+- On the merged master with all six items (FT217, FT218, FT219, FT220, FT221, FT223): gofmt, go vet ./... and go test ./... passed (172 packages); nsh check passed; the Console's scripts/test.sh passed, Chrome included (214 files, 0 failed, 500s).
+- Linked issues and PRs: none, so nothing to close. Branch kept (clean is not in ship). No installs.
+- The review's two P3 notes stay open (a retained Solo draft keyed only by endpoint ref; shared files outliving a controller's sending state).
+- Moved ready/ → done/.

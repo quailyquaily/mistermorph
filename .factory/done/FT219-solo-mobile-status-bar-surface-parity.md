@@ -53,3 +53,12 @@ Claude Code reviewed all six changed files against the request/plan and origin/m
 Validation: configured gofmt/vet/go test gate passed (172 packages); nsh check 0.6.0 passed. Required scripts/test.sh ran 204 files: headless checks passed after runner retry; six Chrome files initially failed due to TMPDIR socket-path length (script exit 1), then all six passed standalone with a shorter relative TMPDIR referring to the same scratch directory, 25/25 tests. Thus no persistent test failure; do not interpret the initial suite command as exit 0. New tests passed 11/11; on a base copy ten fail and the wide-column check passes. Manager inspected validation logs and clean tracked worktree/head. No installs or commits by reviewer.
 
 Residual risks: no Android/iOS device, emulator, APK/IPA, native screenshots, physical mobile web/PWA, real keyboard, live changing insets, closing animation frames or desktop Rust tests. Native parity remains unverified; platform assessment is source-based. Harness tool-results and a harness cwd marker were reported outside dir and recorded locally for owner-confirmed clean only. No outside-dir deletion.
+
+## factory · 2026-12-01 00:03
+Shipped on the owner's word ("ship the ready/ items").
+- Merge commit bc1518d4 on master; tag v0.3.155, pushed with master (head 1a2bffe5).
+- Merged cleanly. Its new tests/right-sheet-ground.test.tsx failed on the merged master in one test: it pressed `id:solo-filter-all`, the filter FT218 (merged just before) replaced with accordion groups. Fixed on master in 9112dcd6, a test-only commit: the test waits for the thread's row in the open group and presses it. The file then passed (11 tests).
+- On the merged master with all six items (FT217, FT218, FT219, FT220, FT221, FT223): gofmt, go vet ./... and go test ./... passed (172 packages); nsh check passed; the Console's scripts/test.sh passed, Chrome included (214 files, 0 failed, 500s).
+- Linked issues and PRs: none, so nothing to close. Branch kept (clean is not in ship). No installs.
+- The review's P3 note stays open (PORTING.md: recovery after an Android configuration change needs a light/dark scheme change).
+- Moved ready/ → done/.
