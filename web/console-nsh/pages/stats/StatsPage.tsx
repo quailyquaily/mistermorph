@@ -11,7 +11,9 @@ import { DailyUsagePanel } from "../../components/observe/DailyUsagePanel";
 import { ModelLedger } from "../../components/observe/ModelLedger";
 import { hint, ObserveSection, t, wholeNumber } from "../../components/observe/parts";
 import { costMetrics, summaryHeroMetrics, tokenMetrics, type Metric, type Totals } from "../../components/observe/usage-metrics";
-import { Icon, type IconName, Page, ProgressBar, Tabs } from "../../components/ui";
+import { Button, Icon, type IconName, Page, ProgressBar, Tabs } from "../../components/ui";
+import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
+import { navigate } from "../../lib/router";
 
 interface UsagePayload {
   updated_at: string;
@@ -101,7 +103,15 @@ export function StatsPage() {
   // Where the page is scrolled, across visits (its one column, beside the sidebar).
   const memory = useScrollMemory({ column: 2, area: "body", ready: () => !loading() });
   return (
-    <Page title={t("stats_title")} actions={<CoderQuotaButton />} error={err()} memory={memory} testID="stats-page">
+    <Page
+      title={t("stats_title")}
+      actions={
+        <>
+          {/* What the models cost: the Models page. */}
+          <Button variant="outlined" icon="PhCube" label={t("models_open")} onPress={() => void navigate(endpointRoutePath(endpointState.selectedRef, "/models"))} testID="stats-open-models" />
+          <CoderQuotaButton />
+        </>
+      } error={err()} memory={memory} testID="stats-page">
       <View style={{ rowGap: pageGap() }} class="pb-6">
         <If when={loading()}>
           <ProgressBar indeterminate label={t("runtime_loading")} />

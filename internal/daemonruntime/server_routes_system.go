@@ -15,6 +15,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/dbmetrics"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/modelslibrary"
 	"github.com/quailyquaily/mistermorph/internal/pricingutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
 )
@@ -331,6 +332,27 @@ func (routes *routeRegistration) registerSystemRoutes() {
 	registerCoderQuotaRoutes(mux, authToken, func(ctx context.Context) (*llmstats.UsageStore, error) {
 		return openUsageStats(ctx, capturedPaths.UsageDBPath, settingsReader, pricingConfigPath)
 	}, settingsReader)
+
+	// The priced models, for the Console's Models page: each one's prices per 1M tokens (the
+	// catalog the usage totals are priced with), its context window and whether it is of its
+	// provider's latest generation.
+	mux.HandleFunc("/models/library", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !checkAuth(r, authToken) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		catalog, _, err := pricingutil.LoadCatalog(settingsReader.GetString("llm.pricing_file"), pricingConfigPath)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(modelslibrary.Build(catalog))
+	})
 
 	mux.HandleFunc("/stats/llm/usage", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

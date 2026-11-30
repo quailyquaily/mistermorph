@@ -23,6 +23,7 @@ import { SkillStorePage } from "./skills/SkillStorePage";
 import { SoloJobsPage, SoloThreadsPage } from "./solo/SoloOverviewPages";
 import { SoloWorkspacesPage } from "./solo/SoloWorkspacesPage";
 import { StatsPage } from "./stats/StatsPage";
+import { ModelsPage } from "./models/ModelsPage";
 import { TodoPage } from "./todo/TodoPage";
 import { UiComponentsPage } from "./ui-components/UiComponentsPage";
 
@@ -48,6 +49,7 @@ const PAGES: Record<PageKey, () => JSX.Element> = {
   soloWorkspaces: () => <SoloWorkspacesPage />,
   context: () => <ContextPage />,
   stats: () => <StatsPage />,
+  models: () => <ModelsPage />,
   audit: () => <AuditPage />,
   logs: () => <LogsPage />,
   todo: () => <TodoPage />,

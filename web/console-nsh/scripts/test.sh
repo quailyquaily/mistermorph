@@ -143,6 +143,17 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/solo-overview.log"
   fi
 fi
+# And the Models page's arithmetic: what a request costs on each model (lib/core/models-library.js).
+if [ "$all" -eq 1 ]; then
+  if node --test lib/core/models-library.test.mjs >"$logs/models-library.log" 2>&1; then
+    echo "ok    lib/core/models-library.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- lib/core/models-library.test.mjs"
+    cat "$logs/models-library.log"
+  fi
+fi
 # And in a real browser (`nsh test --target web`: the installed Chrome, Edge or Chromium, headless):
 # the pasted images, where a paste is a ClipboardEvent the page's runtime reads, and the contacts'
 # photos (tests/web/), which a headless run never loads. WEB_TESTS=0 skips them on a machine without
