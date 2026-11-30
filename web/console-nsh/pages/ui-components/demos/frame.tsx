@@ -6,6 +6,7 @@ import { AgentSwitcher } from "../../../components/frame/AgentSwitcher";
 import defaultEndpointAvatar from "../../../assets/images/app_logo_current.svg";
 import type { EndpointItem } from "../../../lib/shell";
 import { KindAvatar } from "../../contacts/ContactCard";
+import { Accordion } from "../../../components/shared/Accordion";
 import { CAPSULE_COMPACT_SIZE, CapsuleButton, capsuleButtonLook, CapsuleNav, CapsuleToolbar, capsuleToolbarSize } from "../../../components/shared/CapsuleBar";
 import { type HeadTab, HeadTabs, HeadTabsRule, headTabsSagCenter } from "../../../components/shared/HeadTabs";
 import { Fader } from "../../../components/shared/Fader";
@@ -212,6 +213,32 @@ export const FRAME_DEMOS: DemoMap = {
             </Fader>
           </V>
         </Col>
+      );
+    },
+  },
+  Accordion: {
+    render: () => {
+      const open = signal<string[]>(["first", "second"]);
+      const sections = [
+        { id: "first", title: "First", count: "2" },
+        { id: "second", title: LONG_TEXT, count: "3+" },
+        { id: "third", title: "Third" },
+      ];
+      const Stack = (stackProps: { mobile?: boolean }) => (
+        <Accordion
+          sections={sections}
+          open={open()}
+          onChange={(next) => open.set(next)}
+          content={(id) => <Text class="px-3 py-2 text-xs text-(--text-xs) text-muted-foreground">{t("uig_fixture_echo", { value: id })}</Text>}
+          mobile={stackProps.mobile}
+          testID={stackProps.mobile ? "uig-accordion-phone" : "uig-accordion"}
+        />
+      );
+      return (
+        <Row>
+          <V s="default" class="w-64"><Stack /></V>
+          <V l="mobile" class="w-64"><Stack mobile /></V>
+        </Row>
       );
     },
   },
