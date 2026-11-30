@@ -114,7 +114,7 @@ test("three groups in this order, all open, no tabs; every thread is in one of t
   expect(app.count("id:solo-thread-queue-running") + app.count("id:solo-thread-queue-waiting")).toBe(0);
 });
 
-test("a group folds on its own, by a press or the keyboard, with the others open; a refresh opens and shuts none", async () => {
+test("a group folds on its own, by a press, with the others open; a refresh opens and shuts none", async () => {
   const w = mixed();
   const { app } = await openSoloWork(w);
   await app.waitFor(heading("waiting"));
@@ -126,13 +126,9 @@ test("a group folds on its own, by a press or the keyboard, with the others open
   expect(app.count(row("ask"))).toBe(0);
   await fold(app, "other");
   expect(open(app)).toEqual(["working"]);
-  // The focus is on the heading pressed last: Space, then Enter, press it.
-  await app.keyboard.press("space");
-  await settle(app, 300);
-  expect(open(app)).toEqual(["working", "other"]);
-  await app.keyboard.press("enter");
-  await settle(app, 300);
-  expect(open(app)).toEqual(["working"]);
+  // A press takes no focus: what is typed goes on into the composer.
+  await app.keyboard.press("x");
+  expect(app.value("id:chat-composer-input")).toBe("x");
   // Everything changes place and the last one leaves Working: the choice stays.
   w.activity = [running("ask"), asking("run"), idle("done", "d2", 1)];
   await poll(app);
@@ -613,6 +609,14 @@ test("the keyboard: a shut group's rows are no stops, an open one's are in the o
   await settle(app);
   // See all, Wait for you: shut by its key. Then Working and its row.
   for (let i = 0; i < 2; i += 1) await app.keyboard.press("tab");
+  await app.keyboard.press("space");
+  await settle(app, 300);
+  expect(open(app)).toEqual(["working", "other"]);
+  // Enter opens it again and Space shuts it: the focus stays on its heading, over a refresh too.
+  await app.keyboard.press("enter");
+  await settle(app, 300);
+  expect(open(app)).toEqual(GROUPS);
+  await poll(app);
   await app.keyboard.press("space");
   await settle(app, 300);
   expect(open(app)).toEqual(["working", "other"]);
