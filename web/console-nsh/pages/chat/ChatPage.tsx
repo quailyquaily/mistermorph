@@ -80,6 +80,9 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       attachDisabled={c.composerAddDisabled()}
       addLabel={t("chat_composer_add")}
       attachLabel={t("chat_composer_add_workspace")}
+      // Solo starts its work in the workspaces it knows, so its menu leads to them instead.
+      manageLabel={t("chat_composer_manage_workspaces")}
+      onManage={c.soloConversation() ? () => c.openSoloWorkspaces() : undefined}
       uploadLabel={t("chat_composer_upload_files")}
       // An edit sends text alone: the draft's files wait with the draft (chatController's MessageEdit).
       uploading={!c.messageEdit() && c.composerUploading()}
@@ -446,7 +449,7 @@ export function conversationPaneTestID(paper: string, out = false) {
 const CONVERSATION: Held<ChatController> = {
   actions: [
     "setTaskInput", "setComposerHandle", "setHistoryList", "setHistoryScroll", "jumpToLatest", "setLLMProfile", "submitTask", "mobileBack",
-    "openWorkspaceBrowser", "openComposerFilePicker", "pasteOnComposer", "dropOnComposer", "removePendingWorkspace", "retryComposerFile",
+    "openWorkspaceBrowser", "openSoloWorkspaces", "openComposerFilePicker", "pasteOnComposer", "dropOnComposer", "removePendingWorkspace", "retryComposerFile",
     "cancelMessageEdit", "stopTask", "previewComposerFile", "removeComposerFile", "ensureComposerCommandsLoaded", "ensureComposerSkillsLoaded",
     "loadOlderHistory", "toggleWorkspaceSidebar", "viewTodoJob", "retryChatLoad",
   ],

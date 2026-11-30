@@ -5,6 +5,7 @@
 import { signal } from "nsh";
 import { apiFetch, authState } from "./core/context.js";
 import { cacheClear } from "./core/resource-cache.js";
+import { forgetKeptComposerDrafts } from "./composerDrafts";
 import { navigate } from "./router";
 
 /**
@@ -21,6 +22,7 @@ export async function logOut(): Promise<void> {
     authState.clear();
     // Logged out: nothing this account was shown stays on the device.
     cacheClear();
+    forgetKeptComposerDrafts();
     await navigate("/login", { replace: true, force: true });
   }
 }

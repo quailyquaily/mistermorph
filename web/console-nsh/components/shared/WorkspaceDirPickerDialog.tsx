@@ -37,6 +37,8 @@ export interface WorkspaceDirPickerDialogProps {
   /** True while the caller is acting on a confirmed directory. */
   confirming?: boolean;
   confirmDisabled?: boolean;
+  /** Why the confirmed directory was not taken: said in the dialog, the selection as it was. */
+  confirmError?: string;
 }
 
 const SOURCE_RECENT = "recent";
@@ -466,9 +468,9 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
       closeLabel={t("action_cancel")}
     >
       <View class="gap-4" style={{ height: pickerHeight() }}>
-        <If when={error()}>
-          <View class="rounded-(--radius) border-l-2 border-danger bg-paper px-3 py-2" role="alert">
-            <Text class="text-sm text-(--text-sm) text-danger">{error()}</Text>
+        <If when={error() || props.confirmError}>
+          <View class="rounded-(--radius) border-l-2 border-danger bg-paper px-3 py-2" role="alert" testID="workspace-dir-picker-error">
+            <Text class="text-sm text-(--text-sm) text-danger">{error() || props.confirmError}</Text>
           </View>
         </If>
         <View class="flex-1 gap-3.5">

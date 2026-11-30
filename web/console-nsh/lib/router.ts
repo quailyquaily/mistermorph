@@ -44,6 +44,7 @@ export type PageKey =
   | "chat"
   | "soloThreads"
   | "soloJobs"
+  | "soloWorkspaces"
   | "context"
   | "stats"
   | "audit"
@@ -120,6 +121,8 @@ const ROUTES: RouteDef[] = [
   // (`?show=`) is in the address.
   { pattern: `${ENDPOINT_SCOPE}/solo/threads`, page: "soloThreads", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/solo/jobs`, page: "soloJobs", meta: { endpointScoped: true } },
+  // The agent's known workspaces, from the composer's menu in Solo (FT221).
+  { pattern: `${ENDPOINT_SCOPE}/solo/workspaces`, page: "soloWorkspaces", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/stats`, page: "stats", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/audit`, page: "audit", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/logs`, page: "logs", meta: { endpointScoped: true } },
@@ -149,6 +152,7 @@ const ROUTES: RouteDef[] = [
   { pattern: "/chat/:topic_id", redirect: "/chat/:topic_id" },
   { pattern: "/solo/threads", redirect: "/solo/threads" },
   { pattern: "/solo/jobs", redirect: "/solo/jobs" },
+  { pattern: "/solo/workspaces", redirect: "/solo/workspaces" },
   { pattern: "/runtime", redirect: "/settings/runtime" },
   { pattern: "/dashboard", redirect: "/settings/runtime" },
   { pattern: "/stats", redirect: "/stats" },

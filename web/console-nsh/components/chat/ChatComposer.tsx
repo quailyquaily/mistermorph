@@ -1,7 +1,7 @@
 // The chat's message field (the Vue console's ChatComposer): a growing text field that sends on
 // Enter (on desktops; Shift+Enter for a new line), `/` commands and `$` skills offered as you type
 // (arrows, Enter or Tab, Escape), Up and Down through what you sent before, attached files with
-// their upload state, the add menu (upload files, attach a workspace), the model picker, voice
+// their upload state, the add menu (upload files, attach a workspace or manage them), the model picker, voice
 // input, and Send, which stays Send while a reply runs (a message sent then steers it).
 //
 // Not ported: the coloured overlay that marked command and skill tokens inside the text (a native
@@ -111,6 +111,7 @@ export interface ChatComposerProps {
   actionsEnd?: JSX.Element;
   addLabel?: string;
   attachLabel?: string;
+  manageLabel?: string;
   uploadLabel?: string;
   uploading?: boolean;
   fileItems?: ComposerFileItem[];
@@ -162,6 +163,8 @@ export interface ChatComposerProps {
   /** `keyboardDismissed`: Send lowered the touch keyboard, and the field should stay unfocused. */
   onSubmit?: (options?: { keyboardDismissed?: boolean }) => void;
   onAttach?: () => void;
+  /** In place of attaching a workspace, the menu leads to managing them (Solo's). */
+  onManage?: () => void;
   onUpload?: () => void;
   /**
    * Touch screens: Upload files asks where from first (AttachSourceSheet: Gallery or File), then
@@ -637,7 +640,9 @@ export function ChatComposer(props: ChatComposerProps) {
 
   const addItems = () => [
     { id: "chat-composer-upload-files", label: props.uploadLabel || "", icon: "PhPaperclip" as IconName, onSelect: () => leaveFromSheet(upload) },
-    { id: "chat-composer-add-workspace", label: props.attachLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onAttach?.()) },
+    props.onManage
+      ? { id: "chat-composer-manage-workspaces", label: props.manageLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onManage?.()) }
+      : { id: "chat-composer-add-workspace", label: props.attachLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onAttach?.()) },
   ];
 
   // The add button: a bare "+" in a 38pt circle (circleButtonClass, the menu's trigger draws its
