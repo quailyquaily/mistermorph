@@ -1,3 +1,7 @@
+---
+branch: factory/FT217-avatar-failure-fallback-and-theme-surfaces
+round: 1
+---
 # Avatar failures: reuse existing defaults and theme-aware surfaces
 
 ## factory · 2026-11-30 16:59
@@ -21,3 +25,22 @@ In dark appearance, a Telegram avatar that cannot be fetched looks white. Make e
 
 ### Intake evidence and verification limits
 Read current remote factory_board `93d01242d4087e60d0d6a8796b6d379ef7c70432`, configuration and all numbered-item filenames across board states; checked related FT201/FT215/FT165 and current master `f170616ebf73c0766a1fd04d0a515dc3d273c700` source entry points above. No equivalent new/review/ready item exists at intake. Recheck the base and related shared components before implementation. Source inspection only: no product code changed, no builds/tests or browser/native checks performed in this intake.
+
+## factory · plan · 2026-11-30 17:35
+
+Behaviour: Preserve existing context-specific defaults until image usability is established. Missing, failed, corrupt or zero-dimension results retain defaults. Guard asynchronous size/decode/draw results by source generation; new valid sources recover. Preserve valid cached downloads and endpoint isolation. Make kind badges theme-aware without recoloring valid photos.
+Scope: ContactAvatar/CutoutAvatar, AgentSwitcher AgentAvatar, ImageUploadField inline/dialog ImageFace and equivalent avatar call sites; focused tests. Exclude content images/provider logos and unrelated Solo work.
+Decisions: Use nsh-supported sizing/decode evidence rather than URL/HTTP success or pollers. Preserve initials/? and contextual empty disc/defaultImage/defaultMarkup/cube; white transparency backing only for usable photos. Historical intake-only wording does not limit this authorized build.
+Checking: Cover loading/error/zero-size/corrupt cache/replacement/late events/recycling/endpoint isolation/direct source, ordinary/notched avatars and defaults. Run configured Go checks, nsh check and scripts/test.sh. Attempt representative desktop/mobile light/dark visual checks; distinguish browser/native from headless tests and report real Telegram reproduction limits.
+
+## factory · 2026-11-30 17:35
+
+Built commit a952efbcea46540d57d92ca893f0882774201a96; pushed item branch and moved new/ → review/.
+
+Implemented decoded, nonzero-size and (where supported in browsers) painted-image evidence before hiding defaults, generation guards, context-specific fallback reuse across contact/agent/upload/contributor/app-icon avatars, native data-URL downloads for canvas compatibility, per-entry broken-cache invalidation and theme-aware kind badges. Successful photo backing is preserved. No installs or manifest changes.
+
+Validation: configured gofmt/vet/Go tests pass, independently rerun by manager. Coder reports nsh check passing and scripts/test.sh: 205 files, 0 failed, 427 seconds, including Chrome tests; chat-attachments passed the script's isolated retry. Checked source commit scope and forbidden paths: unchanged.
+
+Visual inspection: coder used actual component fixtures in Chrome at desktop/phone widths in light/dark themes and GTK at desktop size; reproduced base white discs on GTK. Not a real Telegram/server reproduction or complete Contacts-page inspection. GPUI/macOS/Windows/iOS/Android/Safari/Firefox not run. Native transparent-only images still count as usable; partially painted truncated images remain photos; canvas backing can appear briefly while loading.
+
+Execution deviations: coder touched an unrelated existing ancestor lock's timestamp by mistake (content unchanged, prior timestamp unavailable), wrote a project memory note outside the run, and ran early checks with normal HOME/TMPDIR before isolation was corrected. These are not required changes and must not be repeated. One early fixture fetched a public GitHub picture; committed fixtures make no network requests. No user/project data was sent. No new top-level temporary paths were detected by manager's before/after inventory. Review should inspect lifecycle/platform behavior and native rendering limits.
