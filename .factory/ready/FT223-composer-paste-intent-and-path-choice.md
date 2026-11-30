@@ -66,3 +66,20 @@ Tests: manager independently passed configured gofmt/vet/go test. Coder reports 
 Installs: pinned crates only; no unpinned tools, manifest or lockfile changes. Not checked: real clipboard/file-manager/native-window delivery; macOS/Windows/Windows-only type checking; X11/Wayland; Firefox/Safari; Android/iOS devices. UI inspected only in Chrome test-page screenshots at 800/360pt light/dark, not a running desktop app.
 
 Isolation: coder reports some early nsh checks used the real HOME without TMPDIR and may have touched shared cache/system temp; scripted tests used throwaway HOME. Tool task outputs and agent memory notes are outside the worktree; newly observed /tmp entries are tracked in build/outside, not deleted. No base merge, tag, deployment or ship performed.
+
+
+## factory · review · 2026-11-30 22:31
+head: 02146f238d2ff79adb131d9361124a9d09bbddaf
+verdict: pass
+notes:
+- [P2] web/console-nsh/components/chat/filePaste.ts:540: A pending lookup can insert into a message opened for editing because startMessageEdit changes text without invalidating paste scope. Example: paste /home/me/a.pdf in draft `draft`, open Edit on `Where?` before lookup resolves, then resolve; edited text becomes `Where?/home/me/a.pdf`. Include edit identity in paste scope and discard the pending paste when editing begins. Reproduced for missing path, resolved file and file URL.
+- [P2] web/console-nsh/host.js:653: Browser paste is prevented before file reads succeed, but a rejected read skips onPaste with no refusal. Example: text /home/me/report.pdf plus delivered report.pdf whose read rejects leaves an empty composer, no attachment and no error. Propagate the read failure into the existing unreadable-file refusal.
+- [P3] web/console-nsh/components/chat/filePaste.ts:176 and web/console-nsh/host.js:631: Basename fallback suppresses unrelated text even when structured URI proves a different path. Example: file a.txt, URI file:///home/me/a.txt, text /home/you/a.txt is classified as equivalent and text is dropped. When URIs exist, compare full paths rather than falling back to basename. Concrete classifier reproduction; real clipboard delivery of this combination not observed.
+
+Reviewed with Claude Code: origin/master f170616e...02146f23, all 32 changed files. No P0/P1 findings; pass and move to ready under factory policy, not a claim of defect-free behavior. No code changes or commits made during review.
+
+Validation: configured gofmt/vet/go test passed (172 packages); nsh check passed; required Console script passed 205 headless files with isolated retries for chat-scroll-anchor and memories. Seven Chrome files initially hit socket-path length under absolute TMPDIR; all seven passed with a relative TMPDIR. Desktop cargo tests passed (118 + 1 + 5, 5 ignored) using scratch copy. Supplemental vendored GPUI suite had identical four font/image failures on head and base (311 passed each), establishing those failures as pre-existing under this test configuration. Paste patch reverse-application dry run passed.
+
+Installs: supplemental vendored GPUI tests resolved unpinned dev-dependencies into throwaway CARGO_HOME, including gpui-pre-bench-metrics 0.3.12; no manifest or lockfile changes. Isolation exceptions reported: early Cargo tests reached shared registry through offline symlink; later tests used copies. Harness logs under /tmp/claude-995, tool output and one memory note under user-level Claude project state; temp paths tracked for owner-confirmed cleanup, not deleted. Git working tree clean; only ignored test output remains.
+
+Residual risks: actual clipboard/file-manager delivery and native windows not checked; macOS, Windows compilation, X11/Wayland, Firefox/Safari and mobile devices unverified. Existing mobile interception limitations remain unmet acceptance, not newly introduced defects. Finder multiple-name separator unverified. Send/workspace changes intentionally invalidate pending text paste; IME cross-draft probe had no verified reachable UI path. No merge, deployment or ship performed.
