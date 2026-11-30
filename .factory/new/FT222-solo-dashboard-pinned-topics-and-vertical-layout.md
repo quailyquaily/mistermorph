@@ -23,3 +23,6 @@ Recorded by the manager from the owner's request. Requirements intake only; expl
 - Cover pinned Solo threads and ordinary topics, inactive and older-page pinned topics, no pins, loading/error/retry, pin/unpin/deletion refresh, saved ordering and fallback, endpoint switching and stale responses. Assert unchanged membership/counts/sort in existing sections, and no writes on dashboard read.
 - Check topic opening/Back and mobile dismissal, keyboard navigation, both themes, desktop and narrow phone sizes, large text and enough pinned/expanded content to require scrolling to both existing See all links. Coordinate with FT218 without reintroducing tabs or changing its status semantics.
 - Source-only inspection against remote master `f170616ebf73c0766a1fd04d0a515dc3d273c700` and board `86e7a5122a2c41cd75f334d63653805426311e28`. No product changes, tests, visual/native checks, build, review, ship or deployment performed during this intake. Recheck code and related items before future implementation.
+
+## factory · 2026-12-01 00:39
+Moved backlog → new at the owner's request. The earlier intake note that said to keep this in backlog/ is superseded; the item is now eligible for a build run.
