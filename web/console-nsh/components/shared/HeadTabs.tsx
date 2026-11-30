@@ -32,24 +32,24 @@ export interface HeadTab<T extends string = string> {
 }
 
 /** A tab's circle, on a desktop and a phone: the head's round buttons' size. */
-export const HEAD_TAB_SIZE = 38;
+export const HEAD_TAB_SIZE = 44;
 /** A tab's press target on a phone. */
 export const HEAD_TAB_TOUCH = 44;
 
 /**
- * A tab's circle: the standard round button (`circleButtonClass`, 38pt, the plain button's hover
+ * A tab's circle: the standard round button (`circleButtonClass`, 44pt, the plain button's hover
  * and press fills) with its icon in the middle, the blue tint while its tab is selected, and a ring
  * while the keyboard is on the tab. The fills follow the tab around it (`group-*`), which on a phone
  * is larger than the circle.
  */
-const headTabCircleClass = (size?: "md" | "sm") =>
+const headTabCircleClass = (size?: "lg" | "md") =>
   `${circleButtonClass({ size })
     .split(/\s+/)
     .map((cls) => (/^(hover|active):/.test(cls) ? `group-${cls}` : cls))
     .join(" ")} border-2 border-transparent group-selected:${CIRCLE_BUTTON_ON_FILL} group-focus-visible:border-blue`;
 export const HEAD_TAB_CIRCLE_CLASS = headTabCircleClass();
 /** The small tabs' circle (`size="sm"`): the toolbar pill's round buttons' size, beside which they sit. */
-export const HEAD_TAB_SMALL_SIZE = 32;
+export const HEAD_TAB_SMALL_SIZE = 38;
 
 /** The icons' colours: the current tab blue, the others quiet. */
 export const HEAD_TAB_ICON = { selected: "blue", idle: "subtle" } as const;
@@ -145,10 +145,10 @@ export function HeadTabs<T extends string>(props: {
                   if (!selected()) props.onChange(tab().id);
                 }}
                 testID={`${props.name}-${tab().id}`}
-                class={`group items-center justify-center ${props.mobile ? "size-11" : props.size === "sm" ? "size-8" : "size-[38px]"}`}
+                class={`group items-center justify-center ${props.mobile || props.size !== "sm" ? "size-11" : "size-[38px]"}`}
               >
                 <View
-                  class={props.size === "sm" ? headTabCircleClass("sm") : HEAD_TAB_CIRCLE_CLASS}
+                  class={props.size === "sm" ? headTabCircleClass("md") : HEAD_TAB_CIRCLE_CLASS}
                   onLayout={(event) => {
                     box = boundsFrame(event);
                     report();

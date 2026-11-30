@@ -10,13 +10,15 @@
 //   foot). Buttons, not places: the first is the primary action (a white glyph on the primary
 //   fill, with the solid buttons' finish: components/solidLook.ts), a stop is a pale red tinted
 //   stop, the others quiet glyphs; a busy one runs the busy beam and takes no press. Two sizes: the navigation's own (`nav`, 58pt capsule, 24pt glyphs) so a toolbar
-//   and the navigation look alike at a page's foot, and `compact` (38pt, 16pt glyphs) for a bar.
+//   and the navigation look alike at a page's foot, and `compact` (44pt, 16pt glyphs) for a bar,
+//   as tall as the default button; its buttons reach a 44pt target with the room around them.
 //
 // Every control's name is its accessible name and its tooltip; none draws text.
 import type { JSX, token } from "nsh";
 import { computed, effect, Text, untracked, View } from "nsh";
 import { textPoints, textScale } from "../../lib/stores/index.js";
 import { BAR_INSET, GlassCapsule, mobileNavExpandedHeight, MOBILE_NAV_HEIGHT, NAV_LABEL_LINE, mobileNavSlots, NAV_SLOT_MAX } from "../frame/mobileBar";
+import { touchSlop } from "../../lib/touchTarget";
 import { motionMs } from "../motion/tokens";
 import type { IconName } from "../icons";
 import { BusyBeam, busyLook, type ButtonVariant, DISABLED_OPACITY, Icon, Tip, TipButton } from "../ui";
@@ -36,9 +38,9 @@ export interface CapsuleSize {
 }
 /** The navigation's slot: as tall as the capsule less its padding, as wide as a slot where there is room. */
 export const CAPSULE_NAV_SIZE: CapsuleSize = { width: NAV_SLOT_MAX, height: MOBILE_NAV_HEIGHT - BAR_INSET * 2, icon: 24 };
-/** A bar's: the capsule as tall as a bar's back button (38pt, its hairline included). */
-export const CAPSULE_COMPACT_HEIGHT = 38;
-export const CAPSULE_COMPACT_SIZE: CapsuleSize = { width: 38, height: 30, icon: 16 };
+/** A bar's: the capsule as tall as the default button and a bar's back arrow (44pt, its hairline included). */
+export const CAPSULE_COMPACT_HEIGHT = 44;
+export const CAPSULE_COMPACT_SIZE: CapsuleSize = { width: 44, height: 36, icon: 16 };
 export const CAPSULE_COMPACT_INSET = (CAPSULE_COMPACT_HEIGHT - CAPSULE_COMPACT_SIZE.height) / 2 - 0.5;
 
 /* ---------- the navigation ---------- */
@@ -353,6 +355,9 @@ export function CapsuleButton(props: {
       tooltip={<Tip text={props.label} />}
       testID={props.testID}
       onLayout={props.onLayout}
+      // A compact one's target is 44pt tall, its 36pt and the room around it
+      // (lib/touchTarget.ts); beside its neighbours it keeps to half the capsule's inset.
+      hitSlop={touchSlop(size().height, size().width, CAPSULE_COMPACT_INSET)}
       class={`group relative items-center justify-center overflow-hidden rounded-full border-transparent transition-colors duration-160 ${props.look.box}`}
       style={{ width: size().width, height: size().height, boxShadow: solid().style?.boxShadow }}
       hoverStyle={solid().hoverStyle}
@@ -393,7 +398,7 @@ export const capsuleToolbarInset = (compact: boolean) => (compact ? CAPSULE_COMP
  * A toolbar's capsule round its buttons, the capsule's padding between them as round them.
  * `floating`: over a page (its foot, a conversation's foot), the navigation's capsule: glass, with
  * its shadow. Else it is set into a bar or a page, with no shadow (a shadow says "floats").
- * `compact`: 38pt tall, for a bar or a desktop; else the navigation's own height. Give its
+ * `compact`: 44pt tall, for a bar or a desktop; else the navigation's own height. Give its
  * buttons `capsuleToolbarSize(compact)`.
  */
 export function CapsuleToolbar(props: {

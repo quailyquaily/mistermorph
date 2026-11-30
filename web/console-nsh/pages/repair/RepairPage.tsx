@@ -303,7 +303,7 @@ export function RepairPage() {
                     </View>
                     <View class={phone() ? "gap-2.5" : "flex-row flex-wrap justify-end gap-2.5"}>
                       <If when={canRetry(item())}>
-                        <Button variant="outlined" size="sm" label={t("repair_action_retry")} onPress={() => void load()} />
+                        <Button variant="outlined" label={t("repair_action_retry")} onPress={() => void load()} />
                       </If>
                       <If when={hasRepairableSecretRef(item())}>
                         <Button
@@ -328,7 +328,7 @@ export function RepairPage() {
                         />
                       </If>
                       <If when={canUseSetup(item())}>
-                        <Button variant="primary" size="sm" label={t("repair_action_use_setup")} onPress={() => goToSetup(item())} />
+                        <Button variant="primary" label={t("repair_action_use_setup")} onPress={() => goToSetup(item())} />
                       </If>
                     </View>
                   </ObserveSection>

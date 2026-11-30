@@ -678,7 +678,7 @@ export function ChatComposer(props: ChatComposerProps) {
   const addOpen = signal(false);
   const addTrigger = (named = true): JSX.Element => (
     <View
-      class={`${circleButtonClass()} aria-expanded:bg-segment ${props.attachActive || addOpen() ? "bg-segment" : ""}`}
+      class={`${circleButtonClass({ size: "md" })} aria-expanded:bg-segment ${props.attachActive || addOpen() ? "bg-segment" : ""}`}
       accessibilityLabel={named ? props.addLabel : undefined}
       testID={named ? "chat-composer-add" : undefined}
     >
@@ -692,7 +692,7 @@ export function ChatComposer(props: ChatComposerProps) {
       else={
         // Uploading, it is a busy plain button (BusyBeam, busyLook).
         <View
-          class={`${circleButtonClass()} ${props.uploading ? "" : "opacity-50"}`}
+          class={`${circleButtonClass({ size: "md" })} ${props.uploading ? "" : "opacity-50"}`}
           accessibilityLabel={props.addLabel}
           accessibilityState={{ busy: !!props.uploading }}
           testID="chat-composer-add"
@@ -756,6 +756,8 @@ export function ChatComposer(props: ChatComposerProps) {
       busy={sendBusy()}
       title={props.sendLabel ?? ""}
       testID="chat-composer-send"
+      // The composer's own 38pt controls (composerField.ts), not the default round button.
+      size="md"
       variant={sendBusy() ? "plain" : sendEmpty() ? "outlined" : "primary"}
       // Ready, it is the solid primary circle (its finish; faded while it cannot send).
       class={sendBusy() ? `border ${busyLook("primary").box}` : ""}
@@ -796,6 +798,8 @@ export function ChatComposer(props: ChatComposerProps) {
       selected={props.voiceState === "recording"}
       title={props.voiceLabel ?? ""}
       hitSlop={VOICE_HIT_SLOP}
+      // The composer's own 38pt controls (composerField.ts), not the default round button.
+      size="md"
       testID="chat-composer-voice"
       variant={voiceLook().variant}
       class={voiceLook().busy ? `border ${busyLook("primary").box}` : ""}

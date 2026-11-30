@@ -37,6 +37,7 @@ import { createScrollEdges, EdgeScroll, SCROLLBAR } from "./motion/ScrollEdges";
 import { equalTabWidths, TAB_OVERFLOW_SLACK, tabRevealOffset, type TabBox } from "./shared/tabStrip";
 import { FadeText } from "./motion/FadeText";
 import { textEnlarged } from "../lib/stores/index.js";
+import { touchSlop } from "../lib/touchTarget";
 import { headMetaClass, headRowClass, headRowHeight } from "./shared/headRow";
 import { markdownClasses } from "./shared/markdownSizes";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "./frame/glassBar";
@@ -440,7 +441,8 @@ export function buttonVariantLook(variant: ButtonVariant = "primary") {
   };
 }
 
-// The ui-kit's .q-button sizes: md 44, sm 38, xs 32, xxs 24 points tall; 0.8rem side padding
+// The button's sizes: md 44 (the default: a finger's target, Apple's 44pt, and a field's height),
+// sm 38, xs 32, xxs 24 points tall; 0.8rem side padding
 // (1rem at md); text 14, 14, 12 and 11.2; a 16pt icon 8pt before the label. Corners: the
 // controls' continuous 8pt; the 24pt xxs takes the largest radius whose curve fits it (7pt).
 const XXS_RADIUS = fittingRadius(RADIUS.control, 24);
@@ -451,6 +453,9 @@ const BUTTON_SIZES: Record<ButtonSize, { box: string; text: string; icon: number
   xxs: { box: "h-6 px-[12.8px] gap-1.5", text: "text-(--text-11-2)", icon: 14, square: "size-6", radius: XXS_RADIUS, corners: cornersClass(XXS_RADIUS) },
 };
 
+/** Each size's height, in points (the touch targets read it: lib/touchTarget.ts). */
+export const BUTTON_HEIGHTS: Record<ButtonSize, number> = { md: 44, sm: 38, xs: 32, xxs: 24 };
+
 /** A Button variant's finish (for tests): its solid tone if it is a solid one, its box classes and its press layer's. */
 export function buttonVariantFinish(variant: ButtonVariant): { solid?: SolidTone; box: string; press: string } {
   const v = BUTTON_VARIANTS[variant];
@@ -458,7 +463,7 @@ export function buttonVariantFinish(variant: ButtonVariant): { solid?: SolidTone
 }
 
 /** A button size's corners: its radius in points and its classes (continuous). */
-export function buttonCorners(size: ButtonSize = "sm"): { radius: number; corners: string } {
+export function buttonCorners(size: ButtonSize = "md"): { radius: number; corners: string } {
   const { radius, corners } = BUTTON_SIZES[size];
   return { radius, corners };
 }
@@ -467,7 +472,7 @@ export interface ButtonProps {
   /** primary (the default commit), outlined, plain (quiet), danger, highlight, ghost-danger,
    * outlined-danger (the quieter destructive action, beside others; `danger` confirms). */
   variant?: ButtonVariant;
-  /** md 44, sm 38 (default), xs 32, xxs 24 points tall, as the Vue console's AppButton sizes. */
+  /** md 44 (default), sm 38, xs 32, xxs 24 points tall. */
   size?: ButtonSize;
   /** The button's text; with an `icon`, its name instead (see `icon`). */
   label?: string;
@@ -498,7 +503,8 @@ export interface ButtonProps {
   class?: string;
   testID?: string;
   onPress?: () => void;
-  /** Room around the button that takes its presses too (a compact button keeps a 44pt target). */
+  /** Room around the button that takes its presses too. In every window a button shorter than
+   * 44pt takes what it needs by itself (lib/touchTarget.ts); give this only for another amount. */
   hitSlop?: BaseButtonProps["hitSlop"];
   /** The button's frame in its parent. */
   onLayout?: BaseButtonProps["onLayout"];
@@ -551,8 +557,9 @@ export function BusyBeam(props: {
 
 /* ---------- circle buttons ---------- */
 
-/** A circle button's side: `md` 38pt (the composer's controls), `sm` 32pt. */
-export const CIRCLE_BUTTON_SIZES = { md: 38, sm: 32 } as const;
+/** A circle button's side: `lg` 44pt (the default, the default button's height), `md` 38pt (the
+ * composer's controls, the toolbar pill's toggles), `sm` 32pt. */
+export const CIRCLE_BUTTON_SIZES = { lg: 44, md: 38, sm: 32 } as const;
 export type CircleButtonSize = keyof typeof CIRCLE_BUTTON_SIZES;
 /** `plain`: bare, the plain button's fill on hover and press; `outlined`: a hairline ring; `primary`:
  * filled ink, and `danger`: filled red, the solid buttons' finish (solidLook.ts); `close`: a
@@ -575,7 +582,7 @@ export const CIRCLE_BUTTON_ON_FILL = "bg-blue/12";
  * glyph in the middle, the variant's fill and ring.
  */
 export function circleButtonClass(options: { size?: CircleButtonSize; variant?: CircleButtonVariant } = {}): string {
-  const side = options.size === "sm" ? "size-8" : "size-[38px]";
+  const side = options.size === "sm" ? "size-8" : options.size === "md" ? "size-[38px]" : "size-11";
   const look =
     options.variant === "primary"
       ? solidBox("primary")
@@ -636,7 +643,8 @@ export function CircleButton(props: {
       selected={props.selected}
       accessibilityLabel={props.title}
       tooltip={<Tip text={props.title} />}
-      hitSlop={props.hitSlop as any}
+      // Its target is 44pt, whatever its side (lib/touchTarget.ts).
+      hitSlop={(props.hitSlop ?? touchSlop(CIRCLE_BUTTON_SIZES[props.size ?? "lg"], CIRCLE_BUTTON_SIZES[props.size ?? "lg"])) as any}
       testID={props.testID}
       class={`${circleButtonClass({ size: props.size, variant: props.variant })} ${props.disabled && !props.busy ? DISABLED_OPACITY : ""} ${props.class ?? ""}`}
       // A filled one's finish (solidLook.ts): its shadows by state; the fills are in its classes.
@@ -691,7 +699,7 @@ export function Button(props: ButtonProps) {
   const solid = () => (props.selected ? undefined : variant().solid);
   const shadow = () => (BUTTON_SHADOWS && !variant().solid ? variant().shadow?.() : undefined);
   const states = () => solidStateStyles(solid());
-  const size = () => BUTTON_SIZES[props.size ?? "sm"];
+  const size = () => BUTTON_SIZES[props.size ?? "md"];
   const enabled = () => !props.disabled && !props.loading;
   // Loading is disabled (presses are blocked) without fading: filled variants turn soft (their own
   // tint, hairline and text) so the beam reads on them; outlined keeps its box; plain ones take
@@ -717,7 +725,8 @@ export function Button(props: ButtonProps) {
       onPress={() => enabled() && props.onPress?.()}
       accessibilityLabel={props.accessibilityLabel || props.label || props.title || props.icon || undefined}
       testID={props.testID}
-      hitSlop={props.hitSlop}
+      // Its target is 44pt tall (and wide, for a square one): lib/touchTarget.ts.
+      hitSlop={props.hitSlop ?? touchSlop(BUTTON_HEIGHTS[props.size ?? "md"], square() && !props.block ? BUTTON_HEIGHTS[props.size ?? "md"] : undefined)}
       tooltip={tip() ? <Tip text={tip()!} /> : undefined}
       class={`group relative flex-row items-center justify-center ${props.loading ? "" : "overflow-hidden"} ${size().corners} border-transparent ${loadingFill() ?? (variant().solid && props.selected ? SELECTED_SOLID_BOX : variant().box)} ${variant().focus ?? ""} ${
         square() && !props.block ? `${size().square} px-0` : props.wrap && !glyphFace() ? wrapBox(size().box) : wraps() ? enlargedBox(size().box) : size().box
@@ -2975,7 +2984,7 @@ export function PageTitle(props: { text: string; class?: string }) {
  * The size of a phone bar's icon buttons: every back arrow. The Button's default, a 38pt side with
  * a 16pt icon.
  */
-export const BAR_BUTTON_SIZE = "sm" satisfies ButtonSize;
+export const BAR_BUTTON_SIZE = "md" satisfies ButtonSize;
 
 /**
  * The icon of a BAR_BUTTON_SIZE button (16pt), for bar buttons drawn without Button (the index
@@ -2984,10 +2993,10 @@ export const BAR_BUTTON_SIZE = "sm" satisfies ButtonSize;
 export const BAR_ICON_SIZE = BUTTON_SIZES[BAR_BUTTON_SIZE].icon;
 
 /**
- * A back arrow's sizes, named as the Button's (`sm` 38pt, `xs` 32pt), and the circle button of
- * that side each one is drawn as.
+ * A back arrow's sizes, named as the Button's (`md` 44pt, `sm` 38pt, `xs` 32pt), and the circle
+ * button of that side each one is drawn as.
  */
-const BACK_BUTTON_CIRCLES = { sm: "md", xs: "sm" } as const satisfies Partial<Record<ButtonSize, CircleButtonSize>>;
+const BACK_BUTTON_CIRCLES = { md: "lg", sm: "md", xs: "sm" } as const satisfies Partial<Record<ButtonSize, CircleButtonSize>>;
 export type BackButtonSize = keyof typeof BACK_BUTTON_CIRCLES;
 
 /** The circle button a back arrow is: BAR_BUTTON_SIZE on a phone, else its `desktopSize` (if any). */

@@ -78,7 +78,7 @@ export function CoderQuotaButton() {
 
   return (
     <If when={coders().length > 0 || err()}>
-      <Button variant="outlined" size="sm" icon="PhTerminalWindow" label={t("stats_coders_title")} onPress={show} testID="stats-coders-open" />
+      <Button variant="outlined" icon="PhTerminalWindow" label={t("stats_coders_title")} onPress={show} testID="stats-coders-open" />
       <Modal open={open()} onClose={() => open.set(false)} title={t("stats_coders_title")} closeLabel={t("action_close")} size="md" testID="stats-coders">
         <View class="gap-5">
           <If when={err()}>

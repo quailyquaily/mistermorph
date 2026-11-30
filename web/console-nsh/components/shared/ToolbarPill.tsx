@@ -1,20 +1,22 @@
 // The toolbar pill: a few round toggles in one pill, at the end of a head's line. The chat page has
 // one at its top right corner (Solo's dashboard and the workspace panel), and in a phone's bar in
-// Solo mode. With its hairline the pill is 38pt tall, a button's default height and the head tabs'
-// circle (components/shared/HeadTabs.tsx), beside which it sits; its toggles are the small round
-// button (32pt), a blue icon on a blue tint while on.
+// Solo mode. With its hairline the pill is 44pt tall, a button's default height and the head tabs'
+// circle (components/shared/HeadTabs.tsx), beside which it sits; its toggles are the middle round
+// button (38pt), a blue icon on a blue tint while on. Each toggle's target is 44pt
+// tall (lib/touchTarget.ts), reaching past the pill; side by side they keep to half their gap.
 import type { JSX } from "nsh";
 import { View } from "nsh";
+import { touchSlop } from "../../lib/touchTarget";
 import { BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Icon, type IconName, Tip, TipButton } from "../ui";
 
 /** The pill's box: its buttons 2pt in and 2pt apart. */
 export const TOOLBAR_PILL_PAD = 2;
 export const TOOLBAR_PILL_GAP = 2;
 /** The pill's height, hairline included. */
-export const TOOLBAR_PILL_HEIGHT = CIRCLE_BUTTON_SIZES.sm + 2 * TOOLBAR_PILL_PAD + 2;
+export const TOOLBAR_PILL_HEIGHT = CIRCLE_BUTTON_SIZES.md + 2 * TOOLBAR_PILL_PAD + 2;
 /** How wide the pill is with `count` toggles (its hairline included); 0 for none. */
 export const toolbarPillWidth = (count: number) =>
-  count <= 0 ? 0 : count * CIRCLE_BUTTON_SIZES.sm + (count - 1) * TOOLBAR_PILL_GAP + 2 * TOOLBAR_PILL_PAD + 2;
+  count <= 0 ? 0 : count * CIRCLE_BUTTON_SIZES.md + (count - 1) * TOOLBAR_PILL_GAP + 2 * TOOLBAR_PILL_PAD + 2;
 
 /** The pill. `class` places it (the chat page: `absolute right-3 top-[9px]`). */
 export function ToolbarPill(props: { class?: string; testID?: string; children?: JSX.Element }) {
@@ -48,7 +50,8 @@ export function ToolbarPillToggle(props: {
       tooltip={props.plain ? undefined : <Tip text={props.label} />}
       onPress={() => props.onPress()}
       testID={props.testID}
-      class={`${circleButtonClass({ size: "sm" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
+      hitSlop={touchSlop(CIRCLE_BUTTON_SIZES.md, CIRCLE_BUTTON_SIZES.md, TOOLBAR_PILL_GAP)}
+      class={`${circleButtonClass({ size: "md" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
     >
       <View style={props.mirrored ? { scale: [-1, 1] } : undefined}>
         <Icon name={props.icon} size={BAR_ICON_SIZE} color={props.selected ? "blue" : "subtle"} />

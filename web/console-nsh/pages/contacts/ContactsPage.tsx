@@ -1070,7 +1070,7 @@ export function ContactsPage(props: {
                     </View>
                   </If>
                   <View class="-ml-3 self-start">
-                    <Button variant="plain" size="sm" label={t("contacts_memories_open")} onPress={openMemories} testID="contact-open-memories" />
+                    <Button variant="plain" label={t("contacts_memories_open")} onPress={openMemories} testID="contact-open-memories" />
                   </View>
                 </View>
               </Rise>
@@ -1118,7 +1118,7 @@ export function ContactsPage(props: {
                 />
                 <Note text={t("contacts_editor_hint")} class="leading-normal" />
                 <View class="flex-row justify-end gap-2">
-                  <Button variant="outlined" size="sm" label={t("action_cancel")} disabled={editorSaving()} onPress={stopEdit} testID="contact-edit-cancel" />
+                  <Button variant="outlined" label={t("action_cancel")} disabled={editorSaving()} onPress={stopEdit} testID="contact-edit-cancel" />
                   <Button
                     variant="primary"
                     size="sm"

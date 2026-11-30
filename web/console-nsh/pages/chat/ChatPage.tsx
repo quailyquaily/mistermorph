@@ -215,7 +215,7 @@ function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: bool
       tooltip={<Tip text={props.c.workspaceSidebarToggleLabel()} />}
       onPress={() => props.c.toggleWorkspaceSidebar()}
       testID="chat-workspace-toggle"
-      class={`${circleButtonClass({ size: props.bare ? "sm" : "md" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
+      class={`${circleButtonClass({ size: props.bare ? "md" : "lg" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
     >
       <View style={{ scale: [-1, 1] }}>
         <Icon name="PhSidebarSimple" size={BAR_ICON_SIZE} color={open() ? "blue" : "subtle"} />

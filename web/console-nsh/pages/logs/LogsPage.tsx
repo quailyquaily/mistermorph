@@ -640,7 +640,7 @@ export function LogsPage() {
         <If when={hasNewer()}>
           <View class={`flex-row items-center justify-between gap-3 ${CARD_CORNERS} border border-blue/45 bg-blue/4 py-1.5 pl-3.5 pr-1.5`}>
             <Text class="text-xs text-(--text-xs) text-subtle">{t("logs_new_available")}</Text>
-            <Button variant="outlined" size="sm" label={t("logs_latest")} disabled={loading() || loadingOlder()} onPress={resumeFollowing} />
+            <Button variant="outlined" label={t("logs_latest")} disabled={loading() || loadingOlder()} onPress={resumeFollowing} />
           </View>
         </If>
 
@@ -686,7 +686,7 @@ export function LogsPage() {
               </View>
               <Text class="mb-1.5 text-sm text-(--text-sm) text-muted-foreground">{filterActive() && entries().length ? t("logs_no_matches") : emptyText()}</Text>
               <If when={filterActive()}>
-                <Button variant="outlined" size="sm" label={t("logs_clear_filters")} onPress={clearFilters} />
+                <Button variant="outlined" label={t("logs_clear_filters")} onPress={clearFilters} />
               </If>
             </View>
           </If>

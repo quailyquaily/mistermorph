@@ -722,7 +722,7 @@ export function AuditPage() {
                   text={filterText() ? t("audit_filter_empty_hint") : t("audit_empty")}
                   action={
                     <If when={filterText()}>
-                      <Button variant="plain" size="sm" label={t("audit_clear_filter")} onPress={() => filterText.set("")} />
+                      <Button variant="plain" label={t("audit_clear_filter")} onPress={() => filterText.set("")} />
                     </If>
                   }
                 />
@@ -809,7 +809,7 @@ export function AuditPage() {
             <EmptyState
               title={t("tasks_empty_title")}
               text={t("tasks_empty_hint")}
-              action={<Button variant="plain" size="sm" label={t("tasks_empty_action")} onPress={goChat} />}
+              action={<Button variant="plain" label={t("tasks_empty_action")} onPress={goChat} />}
             />
           </If>
           <MobileBarSpacer />

@@ -697,14 +697,14 @@ export function MemoriesPage() {
                         class="min-w-65 flex-[2]"
                       />
                       <SinceField value={journalSince()} onChange={(value) => journalSince.set(value)} />
-                      <Button variant="outlined" size="sm" label={t("memories_journal_go")} loading={journalLoading()} onPress={searchJournal} testID="journal-go" />
+                      <Button variant="outlined" label={t("memories_journal_go")} loading={journalLoading()} onPress={searchJournal} testID="journal-go" />
                     </View>
 
                     <If when={sourcesOf()}>
                       {(item) => (
                         <Banner label={t("memories_sources_title")} text={t("memories_sources_for", { value: item().description })}>
-                          <Button variant="outlined" size="sm" label={t("memories_back_to_memory")} onPress={backToMemory} testID="journal-back-to-memory" />
-                          <Button variant="plain" size="sm" label={t("memories_show_all")} onPress={clearSources} testID="journal-show-all" />
+                          <Button variant="outlined" label={t("memories_back_to_memory")} onPress={backToMemory} testID="journal-back-to-memory" />
+                          <Button variant="plain" label={t("memories_show_all")} onPress={clearSources} testID="journal-show-all" />
                         </Banner>
                       )}
                     </If>
@@ -796,7 +796,7 @@ export function MemoriesPage() {
                     <View class="items-center gap-2.5 px-4 py-10">
                       <Text class="text-center text-sm text-(--text-sm) leading-normal text-muted-foreground">{t("memories_no_match")}</Text>
                       <If when={filterActive()}>
-                        <Button variant="outlined" size="sm" label={t("logs_clear_filters")} onPress={clearFilters} testID="memories-clear-filters" />
+                        <Button variant="outlined" label={t("logs_clear_filters")} onPress={clearFilters} testID="memories-clear-filters" />
                       </If>
                     </View>
                   </If>
@@ -1060,8 +1060,8 @@ function MemoryRow(props: {
                 props.item.told_by ? ` ${t("memories_public_confirm_told", { value: props.toldByName })}` : ""
               }`}
             >
-              <Button variant="outlined" size="sm" label={t("action_cancel")} onPress={() => props.onCancelPublic()} testID="memory-public-cancel" />
-              <Button variant="primary" size="sm" label={t("memories_make_public")} onPress={() => props.onVisibility("public")} testID="memory-public-confirm" />
+              <Button variant="outlined" label={t("action_cancel")} onPress={() => props.onCancelPublic()} testID="memory-public-cancel" />
+              <Button variant="primary" label={t("memories_make_public")} onPress={() => props.onVisibility("public")} testID="memory-public-confirm" />
             </Banner>
           </If>
 
@@ -1075,8 +1075,8 @@ function MemoryRow(props: {
               onPress={() => props.onSources()}
               testID={`memory-sources:${props.item.id}`}
             />
-            <Button variant="outlined" size="sm" label={t("action_edit")} onPress={() => props.onEdit()} testID={`memory-edit:${props.item.id}`} />
-            <Button variant="ghost-danger" size="sm" label={t("memories_forget")} onPress={() => props.onForget()} testID={`memory-forget:${props.item.id}`} />
+            <Button variant="outlined" label={t("action_edit")} onPress={() => props.onEdit()} testID={`memory-edit:${props.item.id}`} />
+            <Button variant="ghost-danger" label={t("memories_forget")} onPress={() => props.onForget()} testID={`memory-forget:${props.item.id}`} />
             <View selectable class="ml-auto">
               <Text class="font-mono text-(--text-11) text-muted-foreground">{`${props.item.subject}/${props.item.name ?? ""}`}</Text>
             </View>

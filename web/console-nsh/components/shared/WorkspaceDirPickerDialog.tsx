@@ -554,7 +554,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
                     onSubmit={() => void createDir()}
                   />
                   <View class="flex-row items-center justify-end gap-2">
-                    <Button variant="plain" size="sm" label={t("action_cancel")} disabled={creating()} onPress={cancelCreate} />
+                    <Button variant="plain" label={t("action_cancel")} disabled={creating()} onPress={cancelCreate} />
                     <Button
                       variant="primary"
                       size="sm"
