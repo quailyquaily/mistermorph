@@ -68,3 +68,11 @@ Verified by the manager: `gofmt` clean, `go vet ./...` and `go test ./...` pass.
 
 Not checked: the Android and desktop (GPUI) builds, a real backend, screen readers, and the UI by eye.
 The four notes are recorded for the owner; none is a merge blocker.
+
+## factory · 2026-12-01 07:08
+
+Shipped. Merged into `master` with `--no-ff` at `d4039c1d` (merge commit; branch head `392dba99`). Tagged `v0.3.158`; `master` and the tag pushed `9b4ea4e6..d4039c1d`.
+
+Verified on the merged `master`: `gofmt -l .` clean, `go vet ./...` passes, `go test ./...` passes (one earlier `internal/wechatlogin` failure was a parallel-run flake under a shared `TMPDIR`; it passes alone and in a clean full run twice). Console: `nsh check` passes; `web/console-nsh/scripts/test.sh` for `chat-solo-pinned`, `chat-solo-dashboard`, `solo-overviews`, `chat-solo-mode`, `chat-solo-threads-popup`, `chat-solo-thread` and `chat-solo` — 7 files, 0 failed.
+
+Closed: no linked issue or PR (`source` absent). Branch `factory/FT222-solo-dashboard-pinned-topics-and-vertical-layout` left in place (`ship` has no `clean` action).
