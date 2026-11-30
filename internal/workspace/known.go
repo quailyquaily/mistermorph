@@ -120,3 +120,27 @@ func (s *Store) RecentUses(limit int) ([]Use, error) {
 	}
 	return out, rows.Err()
 }
+
+// ForgetUses drops the recent-use records of dirs, as they are stored (RecentUses lists them). The
+// folders themselves, and attachments to them, stay as they are.
+func (s *Store) ForgetUses(dirs ...string) error {
+	if s == nil || s.stateDir == "" || len(dirs) == 0 {
+		return nil
+	}
+	ctx := context.Background()
+	db, err := s.db.Get(ctx)
+	if err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, dir := range dirs {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_uses WHERE workspace_dir = ?`, dir); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

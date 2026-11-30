@@ -1099,6 +1099,93 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /workspace/known:
+    get:
+      operationId: listKnownWorkspaces
+      tags:
+      - Workspace
+      summary: List every workspace the runtime knows
+      description: Workspaces attached to live Console topics, the configured default and recently used
+        ones, deduplicated by path, most recently used first. Paths are on the server. Nothing in the list
+        says which workspace a running task uses.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnownWorkspaces'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: rememberWorkspace
+      tags:
+      - Workspace
+      summary: Add a server directory to the known workspaces
+      description: Adds it as a recently used workspace, without attaching it to a topic. The directory
+        must exist, be readable, and not be denied (tools.read_file.deny_paths) or in the state folder.
+        One that is listed as recent already is left as it is. The most recent 100 are kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                  description: An absolute path, or one starting with ~/.
+              required:
+              - path
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnownWorkspaceChange'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      operationId: forgetWorkspace
+      tags:
+      - Workspace
+      summary: Forget the recent use of a workspace
+      description: Removes the recent-use record only. The directory and its files, topic attachments and
+        the configured default stay as they are, and keep the workspace listed. Forgetting one that is
+        not listed as recent changes nothing.
+      parameters:
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnownWorkspaceChange'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /workspace/tree:
     get:
       operationId: getWorkspaceTree
@@ -5455,6 +5542,77 @@ components:
       - topic_id
       - workspace_dir
       - source
+    KnownWorkspace:
+      type: object
+      properties:
+        path:
+          type: string
+        display:
+          type: string
+          description: The path with the host's home directory as ~.
+        exists:
+          type: boolean
+          description: Whether the path is a directory on the server now.
+        last_used:
+          type: string
+        kinds:
+          type: array
+          description: Where the runtime knows it from.
+          items:
+            type: string
+            enum:
+            - attached
+            - recent
+            - default
+        topics:
+          type: array
+          description: The first topics it is attached to.
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+            required:
+            - id
+        topics_more:
+          type: integer
+          description: How many more topics it is attached to.
+      required:
+      - path
+      - display
+      - exists
+      - kinds
+      x-source: internal/daemonruntime/server.go:KnownWorkspace
+    KnownWorkspaces:
+      type: object
+      properties:
+        workspaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnownWorkspace'
+      required:
+      - workspaces
+    KnownWorkspaceChange:
+      type: object
+      properties:
+        path:
+          type: string
+          description: The workspace meant, as the runtime writes it.
+        changed:
+          type: boolean
+          description: Whether an entry was added to the list, or a recent record was removed.
+        workspaces:
+          type: array
+          description: The whole list after the change.
+          items:
+            $ref: '#/components/schemas/KnownWorkspace'
+      required:
+      - path
+      - changed
+      - workspaces
+      x-source: internal/daemonruntime/server.go:KnownWorkspaceChange
     WorkspaceTreeEntry:
       type: object
       properties:

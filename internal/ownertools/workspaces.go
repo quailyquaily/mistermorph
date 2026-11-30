@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
@@ -99,7 +100,7 @@ func (d *Deps) knownWorkspaces() ([]*knownWorkspace, error) {
 			if w == nil {
 				continue
 			}
-			w.addKind("attached")
+			w.addKind(daemonruntime.KnownWorkspaceAttached)
 			w.used(rec.UpdatedAt)
 			w.topicsTotal++
 			if len(w.Topics) < workspaceTopicsMax {
@@ -112,13 +113,13 @@ func (d *Deps) knownWorkspaces() ([]*knownWorkspace, error) {
 		}
 		for _, use := range uses {
 			if w := get(use.WorkspaceDir); w != nil {
-				w.addKind("recent")
+				w.addKind(daemonruntime.KnownWorkspaceRecent)
 				w.used(use.UsedAt)
 			}
 		}
 	}
 	if w := get(d.DefaultWorkspaceDir); w != nil {
-		w.addKind("default")
+		w.addKind(daemonruntime.KnownWorkspaceDefault)
 	}
 	if d.Switch != nil {
 		if w := get(d.Switch.Original()); w != nil {

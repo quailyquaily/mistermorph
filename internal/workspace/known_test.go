@@ -66,3 +66,32 @@ func TestEmptyStoreListsNothing(t *testing.T) {
 		t.Fatalf("no state dir = %v, %v", got, err)
 	}
 }
+
+func TestForgetUsesDropsOnlyTheRecentRecord(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "workspace_attachments.json"))
+	if _, _, err := store.Set("console:a", Attachment{WorkspaceDir: "/w/a"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"/w/a", "/w/b", "/w/b/"} {
+		if err := store.RecordUse(dir, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ForgetUses(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ForgetUses("/w/a", "/w/b/", "/w/unknown"); err != nil {
+		t.Fatal(err)
+	}
+	uses, err := store.RecentUses(0)
+	if err != nil || len(uses) != 1 || uses[0].WorkspaceDir != "/w/b" {
+		t.Fatalf("uses = %+v, %v", uses, err)
+	}
+	if att, ok, err := store.Get("console:a"); err != nil || !ok || att.WorkspaceDir != "/w/a" {
+		t.Fatalf("attachment = %+v, %v, %v", att, ok, err)
+	}
+	var none *Store
+	if err := none.ForgetUses("/w/a"); err != nil {
+		t.Fatal(err)
+	}
+}

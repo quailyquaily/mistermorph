@@ -43,26 +43,31 @@ func (r *consoleLocalRuntime) ownerTools(generation *consoleLocalRuntimeGenerati
 
 // ownerToolDeps is what the owner tools of one run use.
 func (r *consoleLocalRuntime) ownerToolDeps(generation *consoleLocalRuntimeGeneration, job consoleLocalTaskJob, sw *pathroots.WorkspaceSwitch) ownertools.Deps {
-	reader := generation.reader
-	defaultDir := ""
-	var denyPaths []string
-	if reader != nil {
-		defaultDir = strings.TrimSpace(reader.GetString("workspace_dir"))
-		denyPaths = reader.GetStringSlice("tools.read_file.deny_paths")
+	deps := r.knownWorkspaceDeps(generation)
+	deps.RunID = job.TaskID
+	deps.TopicWorkspace = func(ctx context.Context, topicID string) (string, string, error) {
+		res, err := r.workspaceForTopic(ctx, topicID, deps.DefaultWorkspaceDir)
+		return res.WorkspaceDir, res.Source, err
 	}
+	deps.Switch = sw
+	deps.UserText = job.Task
+	return deps
+}
+
+// knownWorkspaceDeps is what gathers the workspaces the runtime knows, for its runs' tools and for
+// the Console's list of them, of no run.
+func (r *consoleLocalRuntime) knownWorkspaceDeps(generation *consoleLocalRuntimeGeneration) ownertools.Deps {
 	deps := ownertools.Deps{
-		RunID:      job.TaskID,
 		Workspaces: r.currentWorkspaceStore(),
-		TopicWorkspace: func(ctx context.Context, topicID string) (string, string, error) {
-			res, err := r.workspaceForTopic(ctx, topicID, defaultDir)
-			return res.WorkspaceDir, res.Source, err
-		},
-		DefaultWorkspaceDir: defaultDir,
-		Switch:              sw,
-		UserText:            job.Task,
-		StateDir:            generation.paths.StateDir,
-		DenyPaths:           denyPaths,
-		HomeDir:             workspace.HostHomeDir(),
+		StateDir:   r.runtimePaths.StateDir,
+		HomeDir:    workspace.HostHomeDir(),
+	}
+	if generation != nil {
+		deps.StateDir = generation.paths.StateDir
+		if generation.reader != nil {
+			deps.DefaultWorkspaceDir = strings.TrimSpace(generation.reader.GetString("workspace_dir"))
+			deps.DenyPaths = generation.reader.GetStringSlice("tools.read_file.deny_paths")
+		}
 	}
 	if r.store != nil {
 		deps.Topics = r.store
