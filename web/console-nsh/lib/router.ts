@@ -48,6 +48,7 @@ export type PageKey =
   | "soloWorkspaces"
   | "context"
   | "stats"
+  | "models"
   | "audit"
   | "logs"
   | "todo"
@@ -125,6 +126,8 @@ const ROUTES: RouteDef[] = [
   // The agent's known workspaces, from the composer's menu in Solo (FT221).
   { pattern: `${ENDPOINT_SCOPE}/solo/workspaces`, page: "soloWorkspaces", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/stats`, page: "stats", meta: { endpointScoped: true } },
+  // What the models cost, from Usage.
+  { pattern: `${ENDPOINT_SCOPE}/models`, page: "models", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/audit`, page: "audit", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/logs`, page: "logs", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/todo`, page: "todo", meta: { endpointScoped: true } },
@@ -157,6 +160,7 @@ const ROUTES: RouteDef[] = [
   { pattern: "/runtime", redirect: "/settings/runtime" },
   { pattern: "/dashboard", redirect: "/settings/runtime" },
   { pattern: "/stats", redirect: "/stats" },
+  { pattern: "/models", redirect: "/models" },
   { pattern: "/audit", redirect: "/audit" },
   { pattern: "/logs", redirect: "/logs" },
   { pattern: "/todo", redirect: "/todo" },

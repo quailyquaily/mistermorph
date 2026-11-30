@@ -1,0 +1,57 @@
+# The latest generation: for each provider, the newest release of each line it sells (its
+# flagship, its fast one, its small one). The Console's Models page shows these by default and
+# the older generations on request.
+#
+# Kept by hand, as the context windows are: when a uniai bump brings a new model, add it here if
+# it is the newest of its line, and take out the one it replaces. Names are the pricing catalog's
+# (uniai.DefaultPricingCatalog); llm/model_latest_catalog_test.go and
+# internal/modelslibrary check that each one is priced.
+version: 1
+checked_at: "2026-12-01"
+providers:
+  openai:
+    - gpt-6.2-astra
+    - gpt-6.2-sol
+    - gpt-6.1-terra
+    - gpt-6-luna
+  anthropic:
+    - claude-fable-5-2
+    - claude-mythos-5-2
+    - claude-opus-5-5
+    - claude-sonnet-5-5
+    - claude-haiku-5-5
+  gemini:
+    - gemini-4-carbon
+    - gemini-4-argon
+    - gemini-4-hydrogen
+    - gemini-3.8-flash
+    - gemini-3.5-flash-lite
+  zai:
+    - GLM-5.3
+    - GLM-5.3-Flash
+    - GLM-5.3-FlashX
+  moonshot:
+    - kimi-k3.1-pro
+    - kimi-k3.1-pro-highspeed
+    - kimi-k2.7-code
+  minimax:
+    - MiniMax-M3
+  xai:
+    - grok-4.7
+  deepseek:
+    - deepseek-v4-pro
+    - deepseek-flash
+  mistral:
+    - mistral-large-2512
+    - mistral-medium-3-5
+    - mistral-small-2603
+    - devstral-2512
+  cohere:
+    - command-a-03-2025
+  sakana:
+    - fugu-ultra-20260615
+    - sakana-namazu-v1.0
+  groq:
+    - llama-3.3-70b-versatile
+  meta:
+    - muse-spark-1.1

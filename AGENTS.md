@@ -65,6 +65,7 @@ Android app are all built from it; the CLI embeds its web build.
 - Model pricing comes from uniai (`uniai.DefaultPricingCatalog`, picked up by bumping the uniai version). Each time model pricing is updated (new models or new prices), update the context window sizes in `llm/model_context_windows.yaml` as well: add every new model (with its common aliases), and correct changed windows.
 - Take window sizes only from the provider's official docs, and record the page in `sources` with the `checked_at` date. Do not guess a size; leave a model out until its docs state one.
 - Add new models to the lookup checks in `llm/model_context_window_catalog_test.go`.
+- The Console's Models page shows each provider's latest generation by default: the newest release of each line it sells, listed in `llm/model_latest.yaml`. With each uniai bump, add a new model there when it is the newest of its line and take out the one it replaces, and set `checked_at`. `internal/modelslibrary` fails when the list names a model the catalog does not price.
 
 ## Commit & Pull Request Guidelines
 
