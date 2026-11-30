@@ -50,8 +50,12 @@ or the browser enlarges text or zooms, that is on top of the level.
 `components/settings/FontSize.tsx` is one control: an adjustable named "Font size" with the values 1
 to 5 and a text ("2 of 5 — Standard (default)"), which nsh/base's `Slider` cannot say (it reads out a
 bare number). Arrow keys (and Page Up and Page Down) move one level, Home and End go to the ends; a
-press takes the stop of the column it is in, a drag every stop on its way. The value is written over
-the track, the levels' names under it, the ends' names only where five do not fit.
+press takes the stop of the column it is in, a drag every stop on its way. The bar fills to the level
+and reads the level's name out inside itself.
+
+In Settings › General the fader is at the row's right, in the Language row's columns (under the title
+on phones). Under it is the sample: a sent message in the chat's bubble and a reply's text, at the
+sizes the chat shows them. Setup's appearance step has the fader over the same sample.
 
 ## Setup
 

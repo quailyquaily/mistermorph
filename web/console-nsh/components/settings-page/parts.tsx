@@ -120,6 +120,16 @@ export function SettingToggleRow(props: {
   );
 }
 
+/** How wide a row's field is at its right on a desktop (a select, a fader), in points. */
+export const SETTING_CONTROL_WIDTH = 260;
+/**
+ * The box of a row's field at its right: on a desktop SETTING_CONTROL_WIDTH wide and no wider,
+ * whatever the card's width (a select or a fader that took the card's spare room ran most of its
+ * width, far from the title it belongs to); on phones the row's whole width, under the title.
+ * The rows' fields then share one column, edge on edge.
+ */
+export const settingControlBox = () => (isMobile() ? "self-stretch" : "w-[260px] shrink-0");
+
 /** A row of a list card: title and note at the left, a control at the right (`.settings-console-row`). */
 export function SettingRow(props: {
   title: string;

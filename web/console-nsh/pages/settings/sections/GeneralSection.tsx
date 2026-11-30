@@ -12,7 +12,7 @@ import { NetworkProxySetting } from "../../../components/settings/NetworkProxySe
 import { SettingsAppPanel } from "../../../components/settings/SettingsAppPanel";
 import { TopicNotificationSetting } from "../../../components/settings/TopicNotificationSetting";
 import { InlineNotice } from "../../../components/settings/DialogShell";
-import { SettingRow, SettingsCard } from "../../../components/settings-page/parts";
+import { settingControlBox, SettingRow, SettingsCard } from "../../../components/settings-page/parts";
 import { endpointRefFromRouteParam } from "../../../lib/core/endpoint-routes.js";
 import { setupReentryPath } from "../../../lib/core/setup.js";
 import { currentRoute, navigate } from "../../../lib/router";
@@ -90,8 +90,8 @@ export function GeneralSection(props: { s: SettingsStore }) {
     <View class="gap-4" testID="settings-general">
       <SettingsCard title={s.selectedSection()?.title} list>
         <View>
-          <SettingRow first title={t("settings_language_title")} note={t("settings_language_hint")} copyClass={isMobile() ? "" : "max-w-40"}>
-            <View class={isMobile() ? "self-stretch" : "min-w-[180px] flex-[3]"}>
+          <SettingRow first title={t("settings_language_title")} note={t("settings_language_hint")}>
+            <View class={settingControlBox()}>
               <SettingSelect
                 value={localeState.lang}
                 options={LANGUAGES}
@@ -104,9 +104,9 @@ export function GeneralSection(props: { s: SettingsStore }) {
           <ThemeSetting />
           <FontSizeSetting />
           <RunSetupRow s={s} />
-          {/* The Language row's columns: the two selects are one width, edge on edge. */}
-          <SettingRow title={t("settings_chat_mode_title")} note={t("settings_chat_mode_hint")} copyClass={isMobile() ? "" : "max-w-40"}>
-            <View class={isMobile() ? "self-stretch" : "min-w-[180px] flex-[3]"}>
+          {/* The Language row's column (settingControlBox): the fields are one width, edge on edge. */}
+          <SettingRow title={t("settings_chat_mode_title")} note={t("settings_chat_mode_hint")}>
+            <View class={settingControlBox()}>
               <SettingSelect
                 value={chatModeState.mode}
                 options={[

@@ -664,30 +664,50 @@ test("Credits: empty lists and a failed load say so", async () => {
   expect(failed.app.texts()).toContain("credits broke");
 });
 
-test("Notifications: asks for the permission and shows the answer", async () => {
+// The row says its state once, on its button (Enable notifications, Enabled, Blocked, Unavailable);
+// its one note is what the setting does, or, blocked or unavailable, what to do about it.
+const HINT = "Notify when a topic task succeeds or fails while Console is in the background. Only the topic's name and status are shown.";
+const BUTTON = "id:topic-notifications-enable";
+
+test("Notifications: asks for the permission and shows the answer on the button", async () => {
   const { app } = await openFixture({ view: "notifications", host: { "morph.notify.request": "granted" } });
-  await app.waitFor("Notification permission has not been granted.");
-  await app.press("Enable notifications");
-  await app.waitFor("Notifications are enabled.");
-  expect(app.enabled("Enable notifications")).toBe(false);
+  await app.waitFor(`${BUTTON} >> text:Enable notifications`);
+  expect(app.enabled(BUTTON)).toBe(true);
+  expect(app.count("id:topic-notifications-note.default")).toBe(1);
+  expect(app.texts()).toContain(HINT);
+  await app.press(BUTTON);
+  await app.waitFor(`${BUTTON} >> text:Enabled`);
+  expect(app.enabled(BUTTON)).toBe(false);
+  // Still the one note, and no line for the state.
+  expect(app.count("id:topic-notifications-note.granted")).toBe(1);
+  expect(app.texts()).toContain(HINT);
+  expect(app.count("id:topic-notifications-state")).toBe(0);
+  for (const text of ["Notifications are enabled.", "Notification permission has not been granted."]) expect(app.texts()).not.toContain(text);
 });
 
-test("Notifications: blocked and unavailable states keep the button off", async () => {
+test("Notifications: blocked and unavailable states keep the button off, and the note says what to do", async () => {
   const denied = await openFixture({ view: "notifications", host: { "morph.notify.state": "denied" } });
-  await denied.app.waitFor("Notifications are blocked. Change the permission in browser settings.");
-  expect(denied.app.enabled("Enable notifications")).toBe(false);
+  await denied.app.waitFor(`${BUTTON} >> text:Blocked`);
+  expect(denied.app.enabled(BUTTON)).toBe(false);
+  expect(denied.app.count("id:topic-notifications-note.denied")).toBe(1);
+  expect(denied.app.texts()).toContain("Notifications are blocked. Change the permission in browser settings.");
+  // In place of the hint, not under it.
+  expect(denied.app.texts()).not.toContain(HINT);
   const unsupported = await openFixture({ view: "notifications", host: { "morph.notify.state": "unsupported" } });
-  await unsupported.app.waitFor("Background notifications are unavailable in this browser context.");
+  await unsupported.app.waitFor(`${BUTTON} >> text:Unavailable`);
+  expect(unsupported.app.count("id:topic-notifications-note.unsupported")).toBe(1);
+  expect(unsupported.app.texts()).toContain("Background notifications are unavailable in this browser context.");
 });
 
 test("Notifications on the desktop: the system's service answers, or its absence is said so", async () => {
   // The desktop app asks for no permission: a notification service that answers is "granted".
   const granted = await openFixture({ view: "notifications", runtime: "desktop", features: ["notifications"], host: { "morph.notify.state": "granted" } });
-  await granted.app.waitFor("Notifications are enabled.");
-  expect(granted.app.enabled("Enable notifications")).toBe(false);
+  await granted.app.waitFor(`${BUTTON} >> text:Enabled`);
+  expect(granted.app.enabled(BUTTON)).toBe(false);
   const missing = await openFixture({ view: "notifications", runtime: "desktop", features: ["notifications"], host: { "morph.notify.state": "unsupported" } });
   await missing.app.waitFor("Notifications are unavailable: the system's notification service did not answer.");
-  expect(missing.app.enabled("Enable notifications")).toBe(false);
+  expect(missing.app.enabled(BUTTON)).toBe(false);
+  expect(missing.app.shows(`${BUTTON} >> text:Unavailable`)).toBe(true);
   expect(missing.app.texts()).not.toContain("Background notifications are unavailable in this browser context.");
 });
 

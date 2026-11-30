@@ -35,6 +35,9 @@ function nativeHost(options: { state?: string; request?: string; pressed?: strin
   };
 }
 
+/** The notifications row's button, which says the state (Enable notifications, Enabled, Blocked, Unavailable). */
+const NOTIFY_BUTTON = "id:topic-notifications-enable";
+
 test("the native part gets the session, the server's API address and the texts", async () => {
   const { app } = await openConsole({ platform: "android", location: "/e/default/todo", host: nativeHost(), api: QUIET });
   await app.waitFor("id:mobile-bottom-nav");
@@ -104,11 +107,12 @@ test("Settings' notifications row asks the native part, and says where to allow 
     host: nativeHost({ state: "default", request: "granted" }),
     api: { ...QUIET, "GET /settings/auto-update": { body: { enabled: false } } },
   });
-  await app.waitFor("Notification permission has not been granted.");
+  await app.waitFor(`${NOTIFY_BUTTON} >> text:Enable notifications`);
   // The app never asks by itself: only the row's button does.
   expect(named(app, "morph.notify.request").length).toBe(0);
   await app.press("Enable notifications");
-  await app.waitFor("Notifications are enabled.");
+  // The button says the state: no line of its own for it.
+  await app.waitFor(`${NOTIFY_BUTTON} >> text:Enabled`);
   expect(named(app, "morph.notify.request").length).toBe(1);
 
   const blocked = await openConsole({
@@ -118,7 +122,8 @@ test("Settings' notifications row asks the native part, and says where to allow 
     api: { ...QUIET, "GET /settings/auto-update": { body: { enabled: false } } },
   });
   await blocked.app.waitFor("Notifications are blocked. Allow them for this app in the system settings.");
-  expect(blocked.app.enabled("Enable notifications")).toBe(false);
+  expect(blocked.app.enabled(NOTIFY_BUTTON)).toBe(false);
+  expect(blocked.app.shows(`${NOTIFY_BUTTON} >> text:Blocked`)).toBe(true);
 });
 
 test("an APK without the native part has no notifications, and nothing breaks", async () => {
@@ -129,5 +134,6 @@ test("an APK without the native part has no notifications, and nothing breaks", 
     api: { ...QUIET, "GET /settings/auto-update": { body: { enabled: false } } },
   });
   await app.waitFor("This build of the app cannot show notifications.");
-  expect(app.enabled("Enable notifications")).toBe(false);
+  expect(app.enabled(NOTIFY_BUTTON)).toBe(false);
+  expect(app.shows(`${NOTIFY_BUTTON} >> text:Unavailable`)).toBe(true);
 });

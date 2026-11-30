@@ -9,7 +9,7 @@ import { TOOL_ADVANCED_CONFIG_GROUPS } from "../../../lib/core/config-field-grou
 import { WORKER_NAME_SETS } from "../../../lib/core/worker-identity.js";
 import { Button, Icon, Tip } from "../../../components/ui";
 import { InlineNotice } from "../../../components/settings/DialogShell";
-import { GroupTitle, SettingRow, SettingToggleRow, SettingsCard } from "../../../components/settings-page/parts";
+import { GroupTitle, SettingRow, SettingToggleRow, SettingsCard, settingControlBox } from "../../../components/settings-page/parts";
 import { SettingSelect } from "../../../components/settings/SettingFields";
 import { TOOL_CHANNEL_ROWS, TOOL_CHANNELS, TOOL_GROUPS, type ToolChannel } from "../constants";
 import type { SettingsStore } from "../store";
@@ -66,7 +66,7 @@ function AgentNameSetSetting(props: { s: SettingsStore; disabled: boolean }) {
           title={t("settings_agent_name_set_title")}
           note={t("settings_agent_name_set_note")}
         >
-          <View class={isMobile() ? "self-stretch" : "w-[200px] shrink-0"}>
+          <View class={settingControlBox()}>
             <SettingSelect
               value={s.agentNameSet()}
               options={options()}

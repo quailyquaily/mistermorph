@@ -238,14 +238,15 @@ test("the fader is named, reads its level out inside the bar, and has no value l
     await at(app, level);
     // One value, in the bar; the fill and the value are the only parts.
     expect(app.count("id:font-size-value")).toBe(1);
-    expect(app.count(`id:font-size >> text:${valueText(level)}`)).toBe(1);
+    expect(app.count(`id:settings-font-size >> text:${valueText(level)}`)).toBe(1);
     expect(app.count("id:font-size-names-all") + app.count("id:font-size-names-ends")).toBe(0);
     // The other levels are not named anywhere in the control.
     for (const [index, name] of NAMES.entries()) {
-      if (index + 1 !== level) expect(app.count(`id:font-size >> text:/^${name}$/`)).toBe(0);
+      if (index + 1 !== level) expect(app.count(`id:settings-font-size >> text:/^${name}$/`)).toBe(0);
     }
-    // The sample is under it, as before.
-    expect(app.shows("id:font-size >> id:font-size-sample >> text:This is how messages and pages read.")).toBe(true);
+    // The sample is under the row: a sent message in the chat's bubble, and the reply's text.
+    expect(app.shows("id:settings-font-size >> id:font-size-sample >> id:font-size-sample-bubble >> text:How does this size read?")).toBe(true);
+    expect(app.shows("id:settings-font-size >> id:font-size-sample >> text:This is how messages and pages read.")).toBe(true);
   }
 });
 

@@ -239,6 +239,12 @@ test("System keeps the server's settings; language, notifications and Log out ar
   await app.waitFor("id:settings-language");
   expect(app.shows("id:settings-logout")).toBe(true);
   expect(app.shows("id:settings-app")).toBe(true);
+  // The notifications row says its state once, on its button (Enable notifications, Enabled,
+  // Blocked, Unavailable): one note under the title, and no line for the state.
+  expect(app.shows("id:topic-notifications-enable")).toBe(true);
+  expect(app.count("id:topic-notifications-state")).toBe(0);
+  expect(["default", "granted", "denied", "unsupported"].reduce((n, state) => n + app.count(`id:topic-notifications-note.${state}`), 0)).toBe(1);
+  for (const text of ["Notifications are enabled.", "Notification permission has not been granted."]) expect(app.texts()).not.toContain(text);
 });
 
 const GENERAL = "/e/default/settings/general";
