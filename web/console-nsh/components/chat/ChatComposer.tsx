@@ -55,6 +55,7 @@ import { draftFilePillClass, fileIcon } from "./filePill";
 import { draftFilePreviewable } from "./filePreview";
 import { droppedURIs } from "./fileDrop";
 import { pastedContent, type PastedContent } from "./filePaste";
+import { createHeldPastes, type PasteInsertion } from "./heldPaste";
 
 // Around the 38-point mic, for a 44-point touch target.
 /** The gap between the composer's edge and a list beyond it (the profile picker's, the add menu's). */
@@ -179,9 +180,15 @@ export interface ChatComposerProps {
   /**
    * The user pasted into the field: what the paste held (filePaste.ts), whatever the composer can
    * take now; the handler checks it and says why it takes none of its files. The paste's text goes
-   * into the field as before.
+   * into the field as before; held (`holdPasteText`), it comes as `insertion`, which the handler puts
+   * in or drops.
    */
-  onPasteContent?: (content: PastedContent) => void;
+  onPasteContent?: (content: PastedContent, insertion?: PasteInsertion) => void;
+  /**
+   * The field reports its pastes and puts no text in by itself (heldPaste.ts), where the platform
+   * can put text in later: the desktop app (filePaste.ts `pasteIntentAvailable`). Set once.
+   */
+  holdPasteText?: boolean;
   /**
    * Files or directories dragged in from the system's file manager were dropped on the composer
    * (fileDrop.ts): their `file:` URLs, in the order of the drop. Set only where the host can read
@@ -416,6 +423,21 @@ export function ChatComposer(props: ChatComposerProps) {
       }
     }, 0);
   }
+
+  // The pastes whose text waits for what they are found to be.
+  const heldPastes = createHeldPastes({
+    value: () => untracked(value),
+    composing: () => untracked(composing),
+    select: ({ start, end }) => field?.setSelection(start, end),
+    insertText: (text) => {
+      if (!gone) field?.insertText(text);
+    },
+  });
+  const holdsPastes = untracked(() => !!props.holdPasteText && !!props.onPasteContent);
+  effect(() => heldPastes.changed(value()));
+  effect(() => {
+    if (!composing()) setTimeout(() => !untracked(composing) && heldPastes.composed(), 0);
+  });
 
   function insertText(raw: string) {
     const text = String(raw ?? "");
@@ -1161,7 +1183,7 @@ export function ChatComposer(props: ChatComposerProps) {
             (composerRows.ts). The field stays the same element, so it keeps its focus, caret and
             composition; ComposerMeasure measures the draft at both widths. Its slot draws the
             placeholder on one line (ComposerFieldSlot.tsx). */}
-        <View class={composerRowClass(multiRow())}>
+        <View class={composerRowClass(multiRow())} testID={props.onPasteContent ? "chat-composer-takes-files" : undefined}>
           <ComposerMeasure text={value()} actionsWidth={actionsWidth()} onMeasure={(next) => measures.set(next)} />
           {/* What stands before the field on one row, in a view that is always there (not laid out
               on two rows). Put straight into the row, the add button (a trigger and its popover's
@@ -1210,10 +1232,15 @@ export function ChatComposer(props: ChatComposerProps) {
               }}
               onSelectionChange={({ start, end }) => {
                 selection.set({ start, end });
+                heldPastes.selected({ start, end });
                 syncSuggestions(untracked(value), end);
               }}
               onSubmit={onSubmitKey}
-              onPaste={(event) => props.onPasteContent?.(pastedContent(event))}
+              pasteBehavior={holdsPastes ? "report" : "insert"}
+              onPaste={(event) => {
+                const content = pastedContent(event);
+                props.onPasteContent?.(content, holdsPastes && !content.inserted ? heldPastes.hold(content.text) : undefined);
+              }}
               class={COMPOSER_INPUT_CLASS}
               style={fieldBox()}
             />

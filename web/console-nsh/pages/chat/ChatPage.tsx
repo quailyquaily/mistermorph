@@ -32,6 +32,7 @@ import { createChatController, type ChatController } from "./chatController";
 import { createAfterSheet } from "./afterSheet";
 import { heldView, type Held } from "./heldView";
 import { FilePreviewDialog } from "./FilePreviewDialog";
+import { PasteIntentDialog } from "../../components/chat/PasteIntentDialog";
 import { TopicRenameDialog } from "./TopicRenameDialog";
 import { TopicSidebar } from "./TopicSidebar";
 import { SoloDashboard } from "../solo/SoloDashboard";
@@ -161,8 +162,10 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
         files: t("chat_composer_upload_file"),
         filesHint: t("chat_composer_upload_file_hint"),
       }}
-      // Pasted files, images and paths (components/chat/filePaste.ts): checked, then attached as picked files are.
-      onPasteContent={(content) => void c.pasteOnComposer(content)}
+      // Pasted files, images, directories and paths (components/chat/filePaste.ts): checked, then
+      // attached as picked files are, or the workspace; the desktop app's path as text is asked about.
+      onPasteContent={(content, insertion) => void c.pasteOnComposer(content, insertion)}
+      holdPasteText={c.composerPasteHeld}
       // Drops from the file manager, on the desktop app only (components/chat/fileDrop.ts).
       onDropFiles={c.composerFileDropEnabled ? (uris) => void c.dropOnComposer(uris) : undefined}
       dropLabel={t("chat_composer_drop_hint")}
@@ -862,6 +865,7 @@ export function ChatPage() {
           onClose={() => c.closeWorkspaceBrowser()}
           onConfirm={(dir) => void c.attachWorkspace(dir)}
         />
+        <PasteIntentDialog question={c.pasteQuestions.question()} onAnswer={(answer) => c.pasteQuestions.answer(answer)} onClosed={() => c.pasteQuestions.gone()} />
         <FilePreviewDialog c={c} />
         <RawJsonDialog open={c.rawDialogOpen()} json={c.rawDialogJSON()} onClose={() => c.closeRawDialog()} testID="chat-raw-json" />
         <ChatSoloSourceDialog open={c.soloSourceDetailOpen()} source={c.soloSourceDetail()} onClose={() => c.closeSoloSource()} />

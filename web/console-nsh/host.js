@@ -592,14 +592,67 @@ export async function clientPlatform(nav = globalThis.navigator) {
 /** What marks a paste among its `file:` URLs (lib/platform.ts `PASTE_MARK`). */
 const PASTE_MARK = "file:#morph-paste-";
 
+/** What a platform calls an image without a name of its own (imagePaste.ts). */
+const UNNAMED = /^((image|clipboard|blob)(\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif|avif|svg))?)?$/i;
+
+/** The message field whose pasted files are attached (ChatComposer's row). */
+const TAKES_FILES = '[data-testid="chat-composer-takes-files"]';
+
+/** The path a line of text is, on any system, with `/`s; "" for anything else (filePaste.ts `writtenPath`). */
+function writtenPath(line) {
+  const quoted = /^(["'])(.*)\1$/.exec(line);
+  let path = quoted ? quoted[2] : line;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(path)) return "";
+  if (/^file:/i.test(path)) {
+    if (!/^file:(\/\/(localhost)?)?\/[^/]/i.test(path) || /[\s?#\\]/.test(path)) return "";
+    try {
+      path = decodeURIComponent(path.replace(/^file:(\/\/(localhost)?)?/i, ""));
+    } catch {
+      return "";
+    }
+    if (/^\/[a-z]:\//i.test(path)) path = path.slice(1);
+  }
+  if (/^[a-z]:[\\/][^\\/]/i.test(path)) path = path.replace(/\\/g, "/");
+  else if (!/^\/[^/]/.test(path)) return "";
+  return path.normalize("NFC");
+}
+
+/**
+ * Whether the text pasted beside `files` only names them: each line the path of another one of them,
+ * or every one's bare name (filePaste.ts `textNamesPasted`, the app's; tests hold them to the same
+ * answers). `uriList` is the paste's `text/uri-list`.
+ */
+export function textNamesFiles(text, files, uriList = "") {
+  const lines = String(text ?? "").split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0 || files.length === 0) return false;
+  const uris = String(uriList ?? "").split(/\r?\n/).filter((uri) => /^file:/i.test(uri));
+  const baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
+  const takes = (list, item) => {
+    const at = list.indexOf(item);
+    if (at >= 0) list.splice(at, 1);
+    return at >= 0;
+  };
+  const names = () => files.map((file) => String(file.name || "").normalize("NFC")).filter((name) => name !== "");
+  const paths = uris.map(writtenPath).filter((path) => path !== "");
+  if (lines.every((line) => writtenPath(line) !== "")) {
+    const left = names();
+    const uriPaths = [...paths];
+    return lines.map(writtenPath).every((path) => takes(uriPaths, path) || takes(left, baseName(path)));
+  }
+  const left = [...names(), ...paths.map(baseName)];
+  return lines.length === Math.max(files.length, uris.length) && lines.every((line) => !UNNAMED.test(line.trim()) && takes(left, line.normalize("NFC")));
+}
+
 /**
  * Tells the app of a paste with files as the user makes it (`morph.paste.start`, an id). The app's
  * runtime reads the files' bytes before it hands the paste over (`onPaste`), and by then the app may
  * show another draft, or have had a later paste. The id goes with the paste, as the first of its
  * `file:` URLs: the runtime takes what `clipboardData` gives, which is the event's own but for that
  * list and the reads of its files, known here to their end (`morph.paste.end`: the paste was handed
- * over, or never will be). Nothing of the clipboard is told, kept or read here, and the browser's own
- * insertion of the text is as it was.
+ * over, or never will be). Nothing of the clipboard is told or kept here. The browser's own insertion
+ * of the text is as it was, but in the composer that attaches the files, where text that only names
+ * them (`textNamesFiles`) is not inserted too: this is the one moment that can be prevented.
  */
 export function watchPastes(player, target = window) {
   let seq = 0;
@@ -607,6 +660,7 @@ export function watchPastes(player, target = window) {
     const data = event.clipboardData;
     const files = [...(data?.files ?? [])];
     if (files.length === 0) return;
+    if (event.target?.closest?.(TAKES_FILES) && textNamesFiles(data.getData("text/plain"), files, data.getData("text/uri-list"))) event.preventDefault();
     const id = String((seq += 1));
     const reads = [];
     for (const file of files) {

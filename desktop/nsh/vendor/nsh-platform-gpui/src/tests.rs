@@ -193,6 +193,7 @@ fn windows(cx: &mut TestAppContext) {
     presses_carry_where_the_pointer_was(cx);
     files_dropped_from_outside_reach_the_view_under_them(cx);
     copied_files_are_pasted_as_the_urls_of_those_files(cx);
+    an_app_puts_in_the_pastes_it_holds_and_the_others_go_in_at_once(cx);
     presses_carry_the_modifier_keys_and_click_count(cx);
     mouse_events_carry_the_position_button_and_modifiers(cx);
     a_view_removed_under_the_mouse_hears_no_leave(cx);
@@ -1231,6 +1232,48 @@ mount(() => <View style={{ flex: 1 }}>
         cx,
         &format!("{} {name} file: file:", crate::file_drop::test_url("a%20b%255C%E6%96%87.txt")),
     );
+}
+
+/// A field that only reports its pastes (GPUI's clipboard, not the system's):
+/// what the gate lets in goes in at once, marked; another is the app's to put
+/// in with `insertText`, in place of the selection, as one step of the undo.
+fn an_app_puts_in_the_pastes_it_holds_and_the_others_go_in_at_once(cx: &mut TestAppContext) {
+    crate::set_paste_gate(|field, text| field == Some("gated") && !text.starts_with('/'));
+    let source = r#"
+import { mount, signal, View } from "nsh";
+import { Input } from "nsh/base";
+const value = signal("one");
+let field;
+mount(() => <View style={{ flex: 1 }}>
+  <Input ref={field} autoFocus testID="gated" value={value()} onChange={(e) => value.set(e.value)} pasteBehavior="report"
+    onPaste={(e) => {
+      if (e.uris[0] === "file:#morph-inserted") return;
+      field.setSelection(1, 2);
+      field.insertText("[" + e.text + "]");
+    }} style={{ height: 30 }} />
+</View>);
+"#;
+    let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
+    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    assert_eq!(wait_until(&view, cx, |text| text == "one"), "one");
+    let command = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    let paste = |cx: &mut VisualTestContext, text: &str| {
+        let item = gpui::ClipboardItem::new_string(text.to_owned());
+        cx.update(|_, cx| cx.write_to_clipboard(item));
+        cx.simulate_keystrokes(&format!("{command}-v"));
+    };
+    cx.simulate_keystrokes("end");
+    paste(cx, " two");
+    // Typed right after: in its place.
+    cx.simulate_input("!");
+    assert_eq!(wait_until(&view, cx, |text| text.ends_with('!')), "one two!");
+    paste(cx, "/a b");
+    assert_eq!(wait_until(&view, cx, |text| text.contains('/')), "o[/a b]e two!");
+    cx.simulate_keystrokes(&format!("{command}-z"));
+    assert_eq!(wait_until(&view, cx, |text| !text.contains('/')), "one two!");
 }
 
 fn presses_carry_where_the_pointer_was(cx: &mut TestAppContext) {

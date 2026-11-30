@@ -27,8 +27,10 @@ use crate::{
 /// for the agent to transcribe (src/voice.rs), as the browser's does. `networkProxy`: the app's
 /// own network proxy setting (src/proxy.rs). `fileDrop`: files and directories dragged in from the
 /// file manager are looked at here (`morph.file.drop`). `filePaste`: so are the local files a paste
-/// names (`morph.file.paste`, src/paste.rs).
-pub const FEATURES: [&str; 12] = [
+/// names (`morph.file.paste`, src/paste.rs). `pasteIntent`: a directory among them is told when it is
+/// asked for, and the window can hold a paste's text and put it in later (nsh-platform-gpui's
+/// `insertText` and `set_paste_gate`).
+pub const FEATURES: [&str; 13] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -41,6 +43,7 @@ pub const FEATURES: [&str; 12] = [
     "networkProxy",
     "fileDrop",
     "filePaste",
+    "pasteIntent",
 ];
 
 /// Work for the main thread, where the window and GPUI's dialogs are.
@@ -383,7 +386,8 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         let d = d.clone();
         on_thread(call, move |data| {
             let entries: Vec<String> = serde_json::from_value(data.get("entries").cloned().unwrap_or_default()).unwrap_or_default();
-            Ok(crate::paste::answer(crate::paste::resolve(&entries), |file| d.register_pasted(file)))
+            let directories = data.get("directories").and_then(Value::as_bool).unwrap_or(false);
+            Ok(crate::paste::answer(crate::paste::named(&entries, directories), |file| d.register_pasted(file)))
         });
     });
 
@@ -641,6 +645,7 @@ mod tests {
             "networkProxy",
             "fileDrop",
             "filePaste",
+            "pasteIntent",
         ] {
             assert!(FEATURES.contains(&feature));
         }

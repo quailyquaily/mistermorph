@@ -2,10 +2,11 @@
 //! `file:` URLs of a file manager's copy, or text that is nothing but absolute local paths or
 //! `file:` URLs, an entry each (the Console frames them, web/console-nsh/components/chat/filePaste.ts).
 //!
-//! This is not the drop (`files::classify_drop`): a directory is never a workspace here, another
-//! machine's file is never asked for, and what is not a readable regular file of this device
-//! answers nothing at all, for the whole paste (its text stays text). Entries are literal: nothing
-//! is expanded, no shell is run, percent signs of a plain path are the name's own.
+//! This is not the drop (`files::classify_drop`): another machine's file is never asked for, and
+//! what is not a readable regular file of this device, or a directory of it that lists (asked with
+//! `directories`, feature `pasteIntent`), answers nothing at all, for the whole paste (its text stays
+//! text). Entries are literal: nothing is expanded, no shell is run, percent signs of a plain path
+//! are the name's own.
 use std::{
     collections::HashSet,
     fs::File,
@@ -15,7 +16,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::files::{PREVIEW_MAX_BYTES, Picked};
+use crate::files::{PREVIEW_MAX_BYTES, Picked, dropped_name};
 
 /// The most files one paste names; more are text.
 pub const MAX_ENTRIES: usize = 100;
@@ -235,20 +236,43 @@ fn edges(file: &mut File, size: u64) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
     Ok((head, tail))
 }
 
+/// The files alone, as they are asked for without directories.
+#[cfg(test)]
+pub fn resolve(entries: &[String]) -> Option<Vec<Pasted>> {
+    named(entries, false).map(|named| named.files)
+}
+
+/// What the entries of a paste are: its files, and its directories (as `morph.file.drop` writes one).
+#[derive(Debug, Default)]
+pub struct Named {
+    pub files: Vec<Pasted>,
+    pub directories: Vec<String>,
+}
+
 /// The files `entries` name, in their order, each once (a link and its file, or a path and its
 /// URL, are one file): all of them readable regular files of this device, or none. Reads at most
-/// [`EDGE_BYTES`] at each end.
-pub fn resolve(entries: &[String]) -> Option<Vec<Pasted>> {
+/// [`EDGE_BYTES`] at each end. With `directories`, the directories among them too: each listable, in
+/// their order and once, never read further.
+pub fn named(entries: &[String], directories: bool) -> Option<Named> {
     if entries.is_empty() || entries.len() > MAX_ENTRIES {
         return None;
     }
     // Words first: nothing of the disk is read for a paste with an entry that is no local path.
     let paths = entries.iter().map(|entry| local_path(entry, cfg!(windows))).collect::<Option<Vec<_>>>()?;
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
+    let mut out = Named::default();
     for path in paths {
         if !stays_local(&path) {
             return None;
+        }
+        if directories && std::fs::metadata(&path).ok()?.is_dir() {
+            std::fs::read_dir(&path).ok()?;
+            // The platform's own separators; a path that is not Unicode cannot be told as text.
+            let told = path.components().collect::<PathBuf>().to_str()?.to_owned();
+            if seen.insert(std::fs::canonicalize(&path).ok()?) {
+                out.directories.push(told);
+            }
+            continue;
         }
         let mut file = open_regular(&path).ok()?;
         if !seen.insert(std::fs::canonicalize(&path).ok()?) {
@@ -256,9 +280,31 @@ pub fn resolve(entries: &[String]) -> Option<Vec<Pasted>> {
         }
         let size = file.metadata().ok()?.len();
         let (head, tail) = edges(&mut file, size).ok()?;
-        out.push(Pasted { file: describe(&path, size), head, tail });
+        out.files.push(Pasted { file: describe(&path, size), head, tail });
     }
     Some(out)
+}
+
+/// The field whose pastes the Console holds until it knows what they are (the chat's composer).
+const HOLDING_FIELD: &str = "chat-composer-input";
+
+/// Whether a paste of `text` alone (no file, no copied path) into the field `test_id` goes in at once,
+/// as any paste does, though the Console holds that field's pastes: all but one whole local path,
+/// which the Console asks about first. Only the words are looked at. (nsh-platform-gpui's
+/// `set_paste_gate`, desktop/nsh/patches/nsh-paste-intent.patch.)
+pub fn goes_in_at_once(test_id: Option<&str>, text: &str) -> bool {
+    test_id == Some(HOLDING_FIELD) && !names_one_path(text, cfg!(windows))
+}
+
+/// Whether all of `text` is one local path, or `file:` URL, in at most one pair of quotes (the
+/// Console's `pastedPathEntries`, which decides).
+fn names_one_path(text: &str, windows: bool) -> bool {
+    let mut lines = text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).filter(|line| !line.trim().is_empty());
+    let (Some(line), None) = (lines.next(), lines.next()) else {
+        return false;
+    };
+    let entry = ['"', '\''].iter().find_map(|quote| line.strip_prefix(*quote)?.strip_suffix(*quote)).unwrap_or(line);
+    local_path(entry, windows).is_some()
 }
 
 /// The pasted file at `path` as it is now, for its upload: gone, replaced by something that is no
@@ -273,12 +319,17 @@ pub fn recheck(path: &Path) -> Result<Picked, String> {
 }
 
 /// What `morph.file.paste` answers (`resolvePastedPaths` in platform.ts): the files, given ids by
-/// `register`, or that there are none. Nothing of the paste is told back. Previews are left out
+/// `register`, and the one directory's path, or that there are none. Nothing else of the paste is
+/// told back, but the names of several directories, of which none is used. Previews are left out
 /// once the paste's images pass what one preview may carry.
-pub fn answer(pasted: Option<Vec<Pasted>>, mut register: impl FnMut(Picked) -> String) -> Value {
-    let Some(pasted) = pasted else {
+pub fn answer(named: Option<Named>, mut register: impl FnMut(Picked) -> String) -> Value {
+    let Some(Named { files: pasted, mut directories }) = named else {
         return json!({ "ok": false });
     };
+    if directories.len() > 1 {
+        let names: Vec<String> = directories.iter().map(|dir| dropped_name(Path::new(dir))).collect();
+        return json!({ "ok": false, "reason": "multiple_directories", "names": names });
+    }
     let mut room = PREVIEW_MAX_BYTES;
     let files: Vec<Value> = pasted
         .into_iter()
@@ -297,7 +348,7 @@ pub fn answer(pasted: Option<Vec<Pasted>>, mut register: impl FnMut(Picked) -> S
             value
         })
         .collect();
-    json!({ "ok": true, "files": files })
+    json!({ "ok": true, "files": files, "directory": directories.pop().unwrap_or_default() })
 }
 
 /// What a file manager's copy is told to the Console as.
@@ -522,6 +573,65 @@ mod tests {
     }
 
     #[test]
+    fn directories_are_told_when_asked_for_and_never_read() {
+        let root = dir("morph-paste-dirs-");
+        let (a, b, file) = (root.path().join("a b 文"), root.path().join("b"), root.path().join("f.txt"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(a.join("inner.txt"), b"in").unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        // Not asked for, a directory is no file, as before.
+        assert!(named(&[words(&a)], false).is_none());
+        let url = url::Url::from_file_path(&a).unwrap().to_string();
+        let found = named(&[words(&a), url, words(&file)], true).unwrap();
+        // Once, whole, and nothing of what is in it.
+        assert_eq!((found.directories.as_slice(), found.files.len()), ([words(&a)].as_slice(), 1));
+        let value = answer(named(&[words(&a)], true), |_| panic!("registered"));
+        assert_eq!(value, json!({ "ok": true, "files": [], "directory": words(&a) }));
+        // Several are none, by their names, and the files with them are not held.
+        let value = answer(named(&[words(&a), words(&file), words(&b)], true), |_| panic!("registered"));
+        assert_eq!(value, json!({ "ok": false, "reason": "multiple_directories", "names": ["a b 文", "b"] }));
+        // One bad entry is still the whole paste's.
+        for bad in [words(&root.path().join("gone")), format!("{}/", words(&a)), format!("{}/../b", words(&a)), "b".to_owned(), "//server/share".to_owned()] {
+            assert!(named(&[words(&a), bad.clone()], true).is_none(), "{bad}");
+            assert!(named(&[bad.clone()], true).is_none(), "{bad}");
+        }
+        std::fs::remove_dir(&b).unwrap();
+        assert!(named(&[words(&b)], true).is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            symlink(&a, root.path().join("link")).unwrap();
+            // A link counts as what it points to, under its own path.
+            assert_eq!(named(&[words(&root.path().join("link")), words(&a)], true).unwrap().directories, [words(&root.path().join("link"))]);
+            std::fs::create_dir(&b).unwrap();
+            std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+            if std::fs::read_dir(&b).is_err() {
+                assert!(named(&[words(&b)], true).is_none());
+            }
+            assert!(named(&["/dev/null".to_owned()], true).is_none());
+        }
+    }
+
+    #[test]
+    fn only_one_whole_path_waits_for_the_console() {
+        let unix = |text: &str| names_one_path(text, false);
+        for held in ["/tmp/a", "/tmp/a b.txt\n", "\r\n\"/tmp/a b\"\r\n", "'/tmp/文'", "file:///tmp/a%20b", "/bin/ls -la"] {
+            assert!(unix(held), "{held:?}");
+        }
+        for text in ["", " ", "hello", "see /tmp/a", "/tmp/a\n/tmp/b", "/tmp/a\nand this", "~/a", "./a", "/", "//server/a", "/tmp/", "file://server/a", "https://a.b/c", "\"/tmp/a", "/tmp/\ta"] {
+            assert!(!unix(text), "{text:?}");
+        }
+        assert!(names_one_path("C:\\a b.txt", true) && !names_one_path("\\\\server\\a", true) && !names_one_path("/tmp/a", true));
+        // Of the composer alone: any other field keeps what it asked of nsh.
+        assert!(goes_in_at_once(Some("chat-composer-input"), "hello"));
+        assert!(!goes_in_at_once(Some("other"), "hello") && !goes_in_at_once(None, "hello"));
+        if !cfg!(windows) {
+            assert!(!goes_in_at_once(Some("chat-composer-input"), "/tmp/a"));
+        }
+    }
+
+    #[test]
     fn a_file_is_checked_again_at_its_upload() {
         let root = dir("morph-paste-recheck-");
         let file = root.path().join("notes.txt");
@@ -554,7 +664,7 @@ mod tests {
         }
         let mut registered = Vec::new();
         assert_eq!(answer(None, |_| panic!("registered")), json!({ "ok": false }));
-        let value = answer(resolve(&entries), |file| {
+        let value = answer(named(&entries, false), |file| {
             registered.push(file.name);
             registered.len().to_string()
         });

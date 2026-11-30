@@ -46,6 +46,7 @@ mod keys;
 mod mount;
 mod native;
 mod navigation;
+mod paste_gate;
 mod paste_image;
 mod paste_paths;
 mod render;
@@ -94,4 +95,5 @@ pub use crate::{
     chrome::titlebar_options,
     image::AssetBase,
     native::{ComponentContext, ComponentFactory, Components, NativeComponent},
+    paste_gate::{PasteGate, set_paste_gate},
 };

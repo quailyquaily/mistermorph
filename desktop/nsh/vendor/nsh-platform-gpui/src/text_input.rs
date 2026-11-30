@@ -1854,6 +1854,24 @@ pub(crate) fn set_selection(view: &NshView, start: u32, end: u32) {
     view.changed();
 }
 
+/// `Command::InsertText`: `text` in place of the selection, as the user's
+/// edit: the line rules and `maxLength` apply, the change is reported, no key
+/// is, and one undo takes it back.
+pub(crate) fn insert_text(view: &NshView, text: &str) {
+    let (Some(input), Some(surface)) = (input_of(view), surface_of(view)) else {
+        return;
+    };
+    if input.composing() {
+        // The input method's text would be committed around it (as on Linux).
+        log::warn!("insertText: an input method is composing; nothing inserted");
+        return;
+    }
+    let text = pasted(text, input.multiline());
+    if !text.is_empty() {
+        insert(&surface, view, &input, &text, false);
+    }
+}
+
 /// Characters typed into the focused field (the test agent's), as the
 /// input handler's `replace_text_in_range` brings them.
 #[cfg(any(feature = "dev", all(test, feature = "shot")))]
@@ -2367,7 +2385,8 @@ fn cut(surface: &Surface, view: &NshView, input: &InputState, secure: bool) -> b
 /// Pastes the clipboard into `view` (once the app is at hand: the
 /// clipboard is read with it, only on the user's paste), if it still has
 /// the focus then: reports what it holds (`onPaste`) if the app listens,
-/// then inserts its text as `pasteBehavior` says.
+/// then inserts its text as `pasteBehavior` says (and, where that only
+/// reports, a paste the app lets in at once: [`crate::paste_gate`]).
 fn paste(surface: &Surface, view: &NshView) {
     let key = surface.key();
     let view = view.clone();
@@ -2383,14 +2402,21 @@ fn paste(surface: &Surface, view: &NshView) {
             return;
         };
         let text = item.as_ref().and_then(|item| item.text());
+        let mut inserts =
+            input.config.borrow().paste_behavior == nsh_core::PasteBehavior::Insert;
         if view.state().events.contains(EventKind::Paste) {
+            let mut content = pasted_content(text.clone(), item);
+            if !inserts {
+                let test_id = view.state().props.test_id.clone();
+                inserts = crate::paste_gate::lets_in(test_id.as_deref(), &mut content);
+            }
             surface.event(
                 view.id(),
                 EventKind::Paste,
-                EventPayload::Paste(Box::new(pasted_content(text.clone(), item))),
+                EventPayload::Paste(Box::new(content)),
             );
         }
-        if input.config.borrow().paste_behavior != nsh_core::PasteBehavior::Insert {
+        if !inserts {
             return;
         }
         let Some(text) = text else {

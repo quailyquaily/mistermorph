@@ -159,7 +159,7 @@ pub enum Dropped {
     Rejected { reason: &'static str, names: Vec<String> },
 }
 
-fn dropped_name(path: &Path) -> String {
+pub fn dropped_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
 

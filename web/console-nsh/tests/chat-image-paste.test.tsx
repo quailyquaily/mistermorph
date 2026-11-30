@@ -233,7 +233,7 @@ function pasteHost(overrides: Partial<Parameters<typeof createComposerPaste>[0]>
     endpoint: () => "agent",
     blocked: () => blocked,
     pathsAvailable: () => false,
-    resolve: async () => [],
+    resolve: async () => ({ ok: false as const, directories: [] as string[] }),
     release: () => {},
     takeFiles: (files: { name: string }[]) => void taken.push(files.map((file) => file.name)),
     refuse: (text: string, type: string) => void refused.push({ text, type }),
