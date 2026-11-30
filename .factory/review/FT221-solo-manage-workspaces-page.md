@@ -1,3 +1,7 @@
+---
+branch: factory/FT221-solo-manage-workspaces-page
+round: 1
+---
 # Solo: replace Attach Workspace with a dedicated Manage workspaces page
 
 ## factory · 2026-11-30 17:24
@@ -38,3 +42,20 @@ Read-only inspection of origin/master f170616e:
 - Check desktop and narrow mobile layouts, readable long paths, keyboard access/focus and accessible action labels using existing UI conventions. These are future acceptance requirements, not a claim of manual testing during request creation.
 
 Request only now: no product implementation, build, review, ship or deploy in this task.
+
+## factory · plan · 2026-11-30 21:07
+
+Behaviour: Solo landing and established Solo conversations replace + Attach workspace with Manage workspaces; ordinary attachment/upload stay unchanged. Dedicated endpoint-scoped management page supports auth/setup guards, direct navigation/refresh, history back and Solo fallback. Preserve drafts/files/pending workspace/endpoint without attaching or submitting. Load authoritative runtime known list (live attachments/default/runtime recents), deduplicated/sorted by existing rules, all entries not tool limit; identify sources and missing directories, omit task-local flags. Explicit Add reuses existing remote-aware picker/validation and persists recent knowledge only. Forget removes recent metadata only, leaving files/default/attachments intact. Distinguish loading/empty/error/retry; serialize mutations, preserve valid data on failure, reject stale responses across endpoints. Back never depends on network.
+Scope: Shared aggregation/storage where practical; narrow authenticated runtime HTTP/service/proxy extensions; dedicated nsh page/router/composer/localization and tests. No filesystem deletion/rename/default editing/topic migration/dummy topics. Browser picker recents are not the runtime known list.
+Decisions: Reuse SQLite workspace recent store; share existing aggregation/path normalization/order rather than duplicate divergent implementations. Allow forget only for recent metadata, explain retained attached/default sources. Preserve controller drafts explicitly if routing unmounts them. Use existing page/picker/layout conventions.
+Checking: Backend list/auth/>50 entries/dedup/order/sources/unavailable/persistence/forget/invalid path tests; UI Solo landing/conversation/ordinary menus, endpoint isolation/stale responses, loading/empty/error/retry/pending failures, direct navigation/back/draft/files/pending workspace tests. Required Go checks plus nsh check and Console parallel test script; report unperformed desktop/mobile/keyboard checks honestly.
+
+## factory · 2026-11-30 21:07
+
+Implemented and pushed dedicated endpoint-scoped Solo workspace management page, authenticated runtime known-workspace list/add/forget API, shared aggregation/recent persistence, localization, draft retention, routing and regression tests. Ordinary topic attachments preserved. Head: 93feec7c; three focused commits.
+
+Decisions: actual _solo topic distinction; existing 100-record recent cap; duplicate add preserves last-used timestamp; forget removes recent metadata only, retaining attached/default sources. Browser-local history is not authoritative.
+
+Checks: manager independently passed gofmt, go vet ./... and go test ./... at final head. Coder passed nsh check (0.6.0), Console scripts/test.sh (204 files, zero final failures). chat-attachments and memories initially failed concurrently, passed isolated reruns and 3 additional isolated runs; memories not checked on base. Chrome stub API manual checks: desktop/mobile/320pt layouts, back/direct entry/reload, text drafts, add/forget dialog, desktop keyboard order. Not checked against real runtime/remote runtime/devices/desktop app/screen reader/dark theme. Files/pending workspace round trip automated only. Focus after forgetting unverified; phone dialog Escape left focus on body; largest-font narrow title fades.
+
+Install: playwright-core 1.56.1 task-local browser-test tool, removed with temporary folder. Written outside dir: coder CLI persistent memory files (ft221-manage-workspaces.md, MEMORY.md); harness /tmp/claude-995 plus any observed candidates tracked for owner-confirmed clean. No external paths deleted. No ship/tag/deploy.
