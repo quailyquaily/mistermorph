@@ -654,6 +654,33 @@ export function watchTakenKeys(player, target = document) {
   return () => target.removeEventListener("keydown", onKeyDown);
 }
 
+/** The buttons whose tap leaves the focus where it is: a message being typed keeps its field and keyboard. */
+const QUIET_TAPS = '[data-testid="chat-jump-latest"]';
+
+/**
+ * A tap on one of them goes no further than its press. The browser follows a tap with a mouse press
+ * and a click of its own, and the button may be gone by then (it hides as it is pressed): they would
+ * land on what is under it, and take the focus, and a phone's keyboard, from the message field.
+ */
+export function watchQuietTaps(target = document) {
+  let quiet = false;
+  const onPointerDown = (event) => {
+    quiet = event.pointerType === "touch" && Boolean(event.target?.closest?.(QUIET_TAPS));
+  };
+  const onMouse = (event) => {
+    if (quiet) event.preventDefault();
+    if (event.type === "click") quiet = false;
+  };
+  target.addEventListener("pointerdown", onPointerDown, true);
+  target.addEventListener("mousedown", onMouse, true);
+  target.addEventListener("click", onMouse, true);
+  return () => {
+    target.removeEventListener("pointerdown", onPointerDown, true);
+    target.removeEventListener("mousedown", onMouse, true);
+    target.removeEventListener("click", onMouse, true);
+  };
+}
+
 /**
  * Writes the app's address to the tab's history, as a new entry or over the current one. nsh's
  * player notes its own place in the entries' state (`nsh`, how many dialogs deep; `nshSession`;
@@ -685,6 +712,7 @@ export function createHost(player) {
   addEventListener("blur", sendVisibility);
   watchPastes(player);
   watchTakenKeys(player);
+  watchQuietTaps();
 
   const functions = new Map([
     [
