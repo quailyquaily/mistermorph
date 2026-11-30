@@ -92,3 +92,18 @@ Touch drags, fling, wheel, Tab/Enter, PageUp/arrows/End, hide at 2H (1219 shown,
 Manager verification: changed paths and sole item commit checked; no protected paths changed; configured gofmt/vet/Go test gate passed independently (initial cold-cache run timed out, rerun passed). No installs.
 
 Process deviations: coder reports one note and index update in its own memory directory outside factory scope; no repository user data reported there. Harness output `/tmp/claude-995` tracked in outside list, not deleted. No native/device checks; browser and headless checks above only.
+
+
+## factory · review · 2026-11-30 11:44
+head: 773e95421cd8651acadbca42c10661de18c34ae3
+verdict: pass
+notes:
+- [P3] web/console-nsh/host.js:671: A touch starting on the jump button that becomes a drag leaves the global click guard armed after pointercancel. The next scripted click (including saveFile's download link or pickFiles input) is prevented. Verified in Chrome: scripted download count 1; drag 60px from the button and retry download: still 1; complete another button press and retry: 2. Disarm on pointercancel/after pointerup and ignore untrusted clicks; add regression coverage.
+
+Review scope: origin/master...HEAD, base/merge-base dabb976b, head 773e9542, all 12 changed files. No P0/P1/P2 findings. Branch merges cleanly with base; no code changes or commits made during review. Moved review/ → ready/ under factory policy (P3 is nonblocking).
+
+Validation: gofmt, go vet, go test ./... passed (172 packages, 20 without tests); nsh check passed. Complete required scripts/test.sh rerun passed: 200 headless files, 2155 tests; 8 Node checks; 6 Chrome files, 25 tests; 0 failed, 381 seconds. Focused jump-to-latest suite 32/32. Initial suite exit 1 was Chrome socket-path length infrastructure failure; short relative TMPDIR resolved it. Initial parallel chat-attachments flake passed its automatic retry and the full rerun without retry.
+
+UI verification: built web site/shared-history fixture in headless Chrome with stubbed API; upward/downward flings, strict 2H cutoff, activation to D=0/follow, mouse composer focus/draft, keyboard/history focus, programmatic/content-update provenance, 320/360/390/844 widths, multiline composer, job/read-only footer; light-theme screenshots inspected. No Android/iOS/GPUI/device run, native keyboard, safe-area or screen-reader verification; Firefox/WebKit, dark theme, live streaming during drag, attachments and larger text not checked in this review. Existing build checks do not replace these missing checks.
+
+Installs: none unpinned; no manifest changes. Process outputs outside factory scope: coder harness temporary output and local harness session files, plus manager lock; no coder memory writes reported. Newly observed temporary paths were tracked in the run's outside inventory, not deleted. No merge, release or tag.
