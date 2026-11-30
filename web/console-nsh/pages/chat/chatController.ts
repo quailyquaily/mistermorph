@@ -121,7 +121,9 @@ import {
   type PickSource,
 } from "../../lib/platform";
 import { createComposerDrop, fileDropAvailable, localDirectoryUsable } from "../../components/chat/fileDrop";
-import { createComposerPaste, filePasteAvailable, type PastedContent } from "../../components/chat/filePaste";
+import { createComposerPaste, filePasteAvailable, pasteIntentAvailable, type PastedContent } from "../../components/chat/filePaste";
+import type { PasteInsertion } from "../../components/chat/heldPaste";
+import { createPasteQuestions } from "../../components/chat/pasteQuestions";
 import { draftImageLimitMessage, modelImageNote } from "../../components/chat/imagePaste";
 import { createUploadGate, formatLimit, missingReferenceIndexes, UPLOAD_MAX_FILE_BYTES, uploadFailure } from "../../components/chat/uploads";
 import { currentRoute, goBackTo, locationOf, navigate, navigation, router, topicOrigin } from "../../lib/router";
@@ -1882,16 +1884,33 @@ export function createChatController() {
   }
 
   /** Why a directory of this machine cannot be the next message's workspace here, or "". */
-  function droppedWorkspaceRefusal(): string {
-    const endpointRef = String(untracked(submitEndpointRef) || "").trim();
+  function localWorkspaceRefusal(): { reason: "remote" | "unavailable" | "busy"; name: string } | null {
+    const endpointRef = String(submitEndpointRef() || "").trim();
     if (!localDirectoryUsable(endpointRef)) {
-      const endpoint = untracked(submitEndpoint) || untracked(selectedEndpoint);
-      return t("chat_composer_drop_workspace_remote", { name: String(endpoint?.name || "").trim() || untracked(displayAgentName) });
+      const endpoint = submitEndpoint() || selectedEndpoint();
+      return { reason: "remote", name: String(endpoint?.name || "").trim() || displayAgentName() };
     }
     // Without topics a task takes no workspace (submitTask sends none).
-    if (!untracked(consoleTopicsEnabled)) return t("chat_composer_drop_workspace_unavailable");
-    if (untracked(composerWorkspaceAttachDisabled)) return t("chat_composer_drop_workspace_busy");
-    return "";
+    if (!consoleTopicsEnabled()) return { reason: "unavailable", name: "" };
+    if (composerWorkspaceAttachDisabled()) return { reason: "busy", name: "" };
+    return null;
+  }
+  function droppedWorkspaceRefusal(): string {
+    const refusal = untracked(localWorkspaceRefusal);
+    return refusal ? t(`chat_composer_drop_workspace_${refusal.reason}`, { name: refusal.name }) : "";
+  }
+  /** The same for a pasted one, in words that also stand on a card that cannot be chosen. */
+  function pastedWorkspaceRefusal(): string {
+    const refusal = localWorkspaceRefusal();
+    return refusal ? t(`chat_paste_workspace_${refusal.reason}`, { name: refusal.name }) : "";
+  }
+
+  /** Makes a directory of this machine the workspace of the next message, as choosing one by hand does. */
+  function takeLocalWorkspace(dir: string) {
+    // Shown in the composer at once (its workspace pill), sent with the message.
+    pendingWorkspaceDir.set(dir);
+    rememberRecentWorkspaceDir(dir);
+    composer?.focus({ preserveSelection: true });
   }
 
   /**
@@ -1906,12 +1925,7 @@ export function createChatController() {
     draft: composerDraftName,
     blocked: composerDropBlockedMessage,
     workspaceRefusal: droppedWorkspaceRefusal,
-    takeWorkspace: (dir) => {
-      // Shown in the composer at once (its workspace pill), sent with the message.
-      pendingWorkspaceDir.set(dir);
-      rememberRecentWorkspaceDir(dir);
-      composer?.focus({ preserveSelection: true });
-    },
+    takeWorkspace: takeLocalWorkspace,
     takeFiles: (files) => uploadComposerFileList(files),
     refuse: (text, type) => pushNotice({ type, text }),
     refusalText: (key, names) => t(key, { names }),
@@ -1931,29 +1945,59 @@ export function createChatController() {
     return untracked(submitBlockedMessage) || (String(untracked(submitEndpointRef) || "").trim() ? "" : t("msg_select_endpoint"));
   }
 
+  // What a pasted path is meant as, asked on screen (PasteIntentDialog.tsx). Once it is gone the field
+  // has the focus back, with its selection, where it is still shown.
+  const composerPasteHeld = pasteIntentAvailable();
+  const pasteQuestions = createPasteQuestions({
+    unavailable: pastedWorkspaceRefusal,
+    onGone: () => {
+      if (viewActive && (pageShown ? untracked(pageShown) : true) && !untracked(popupOpen)) composer?.focus({ preserveSelection: true });
+    },
+  });
+
   /**
    * Files pasted into the composer, or named by the paste on the desktop app: checked, then attached
-   * in the order of the pastes through the upload every picked file takes. A paste the composer
-   * cannot take now, or a file it refuses, says why; the draft's text and files stay as they are. A
-   * paste is the draft's it was made in, with its agent and the workspace chosen for it then, which a
-   * browser says before it reads the files (`onPasteMade`).
+   * in the order of the pastes through the upload every picked file takes. One copied directory
+   * becomes the workspace of the next message, as a dropped one does; a path that is only text is
+   * asked about. A paste the composer cannot take now, or a file it refuses, says why; the draft's
+   * text and files stay as they are. A paste is the draft's it was made in, with its agent and the
+   * workspace chosen for it then, which a browser says before it reads the files (`onPasteMade`).
    */
   const composerPaste = createComposerPaste({
-    draft: () => (viewActive ? `${composerDraftName()}:${workspaceChanges}:${String(untracked(pendingWorkspaceDir) || "").trim()}` : ""),
+    draft: () => (viewActive && (pageShown ? untracked(pageShown) : true) ? `${composerDraftName()}:${workspaceChanges}:${String(untracked(pendingWorkspaceDir) || "").trim()}` : ""),
     endpoint: () => String(untracked(submitEndpointRef) || "").trim(),
     blocked: composerPasteBlockedMessage,
     pathsAvailable: filePasteAvailable,
     resolve: resolvePastedPaths,
     release: releaseFile,
     takeFiles: (files, endpoint) => void uploadComposerFileList(files, "", endpoint),
+    workspaceRefusal: () => untracked(pastedWorkspaceRefusal),
+    takeWorkspace: takeLocalWorkspace,
+    choose: pasteQuestions.choose,
     refuse: (text, type) => pushNotice({ type, text }),
     text: (key, values) => t(key, values),
   });
 
   cleanup(onPasteMade(composerPaste));
 
-  function pasteOnComposer(content: PastedContent) {
-    return composerPaste(content);
+  // A question is the draft's it was asked in: another conversation, agent or workspace, a send, an
+  // edit or a page left closes it, unanswered.
+  effect(() => {
+    void composerDraftScope();
+    void submitEndpointRef();
+    void pendingWorkspaceDir();
+    void sending();
+    void messageEdit();
+    void submitBlockedMessage();
+    const shown = pageShown ? pageShown() : true;
+    untracked(() => {
+      if (shown) composerPaste.recheck();
+      else composerPaste.close();
+    });
+  });
+
+  function pasteOnComposer(content: PastedContent, insertion?: PasteInsertion) {
+    return composerPaste(content, insertion);
   }
 
   // Images the phone app's runtime could not read, in a paste into a field (lib/platform's
@@ -2389,6 +2433,7 @@ export function createChatController() {
     });
     try {
       workspaceChanges += 1;
+      composerPaste.recheck();
       const data = await runtimeApiFetchForEndpoint(endpointRef, "/workspace", { method: "PUT", body: { topic_id: topicID, workspace_dir: next } });
       rememberRecentWorkspaceDir(String(data?.workspace_dir || next || "").trim());
       applyWorkspacePayload(data, endpointRef);
@@ -2411,6 +2456,7 @@ export function createChatController() {
     });
     try {
       workspaceChanges += 1;
+      composerPaste.recheck();
       applyWorkspacePayload(await runtimeApiFetchForEndpoint(endpointRef, `/workspace?topic_id=${encodeURIComponent(topicID)}`, { method: "DELETE" }), endpointRef);
     } catch (error) {
       pushNotice({ type: "error", text: errorMessage(error, t("msg_save_failed")) });
@@ -3799,6 +3845,7 @@ export function createChatController() {
 
     // The draft goes with this send: a drop still being read was made on it, not on the next one.
     if (!direct) composerDropGeneration += 1;
+    composerPaste.recheck();
     let releaseClaim = () => {};
     batch(() => {
       releaseClaim = claimSending();
@@ -4710,6 +4757,8 @@ export function createChatController() {
     composerFileDropEnabled,
     dropOnComposer,
     pasteOnComposer,
+    composerPasteHeld,
+    pasteQuestions,
     pendingWorkspaceDisplay,
     removePendingWorkspace,
     retryComposerFile,

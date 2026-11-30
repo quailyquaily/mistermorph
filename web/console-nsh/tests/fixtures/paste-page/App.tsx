@@ -21,7 +21,7 @@ const paste = createComposerPaste({
   endpoint: () => state.endpoint,
   blocked: () => "",
   pathsAvailable: () => false,
-  resolve: async () => [],
+  resolve: async () => ({ ok: false, directories: [] }),
   release: () => {},
   takeFiles: (files, endpoint) => attached.update((all) => [...all, ...files.map((file) => `${endpoint}:${file.name}|${file.type}|${file.size}`)]),
   refuse: (text) => refusals.update((all) => [...all, text]),

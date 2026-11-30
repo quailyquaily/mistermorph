@@ -108,7 +108,7 @@ export const origin = () => config.origin;
 /** The browser's `isSecureContext`, or null when the host did not report it. */
 export const secureContext = (): boolean | null =>
   typeof config.secureContext === "boolean" ? config.secureContext : null;
-/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `openLog`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`. */
+/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `openLog`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`. */
 export const hasFeature = (name: string) => config.features.includes(name);
 
 /* ---------- the hardware keyboard (phone app) ---------- */
@@ -536,17 +536,40 @@ export interface PastedReference extends PickedFile {
 }
 
 /**
- * Asks the host for the local files a paste names (`morph.file.paste`, feature `filePaste`: the
- * desktop app), each an absolute path or a `file:` URL. All of them, in their order and each once, or
- * none: the host takes readable regular files of this device alone, and says nothing of the rest.
- * They are looked at again when they are uploaded; give back the unused with `releaseFile`.
+ * What the host made of the entries of a paste (`morph.file.paste`). `ok`: every one is a readable
+ * regular file of this device, held by the host and in the paste's order, each once, or (where the
+ * host tells them, feature `pasteIntent`) the one directory of them, by its path. Else nothing of it
+ * is held: `directories` names several directories, where nothing else was wrong, and is empty for
+ * everything the host says nothing of.
  */
-export async function resolvePastedPaths(entries: string[]): Promise<PastedReference[]> {
-  if (!isDesktop() || !hasFeature("filePaste")) return [];
-  const answer = ((await hostChannel.call("morph.file.paste", { entries }, { timeout: 0 })) ?? {}) as Record<string, unknown>;
-  if (answer.ok !== true || !Array.isArray(answer.files)) return [];
+export type PastedNames = { ok: true; files: PastedReference[]; directory: string } | { ok: false; directories: string[] };
+
+/** What the desktop app puts first among the URLs of a paste whose text went in as it was made (desktop/nsh's paste_gate.rs). */
+const PASTE_INSERTED = "file:#morph-inserted";
+
+/** Whether the desktop app says it put this paste's text in, though the field holds its pastes. */
+export const pasteInserted = (uris: string[]) => isDesktop() && uris[0] === PASTE_INSERTED;
+
+/**
+ * Asks the host what a paste names (feature `filePaste`: the desktop app), each entry an absolute
+ * path or a `file:` URL: all of them, or nothing. The files are looked at again when they are
+ * uploaded; give back the unused with `releaseFile`.
+ */
+export async function resolvePastedPaths(entries: string[]): Promise<PastedNames> {
+  if (!isDesktop() || !hasFeature("filePaste")) return { ok: false, directories: [] };
+  const directories = hasFeature("pasteIntent");
+  const answer = ((await hostChannel.call("morph.file.paste", directories ? { entries, directories } : { entries }, { timeout: 0 })) ?? {}) as Record<string, unknown>;
+  if (answer.ok !== true) {
+    const names = answer.reason === "multiple_directories" && Array.isArray(answer.names) ? answer.names : [];
+    return { ok: false, directories: names.map((name) => String(name)) };
+  }
   const bytes = (value: unknown) => (Array.isArray(value) ? value.map((byte) => Number(byte) & 0xff) : []);
-  return (answer.files as PastedReference[]).map((file) => ({ ...file, head: bytes(file.head), tail: bytes(file.tail) }));
+  const files = Array.isArray(answer.files) ? (answer.files as PastedReference[]) : [];
+  return {
+    ok: true,
+    files: files.map((file) => ({ ...file, head: bytes(file.head), tail: bytes(file.tail) })),
+    directory: directories ? String(answer.directory || "") : "",
+  };
 }
 
 const progressListeners = new Map<string, (loaded: number, total: number) => void>();

@@ -1,8 +1,9 @@
 // FT205: ordinary files, and (in the desktop app) existing local files named by a path, pasted into
 // the chat composer (components/chat/filePaste.ts). They become pending attachments through the
-// upload every picked file takes, beside FT197's images (tests/chat-image-paste.test.tsx); the paste's
-// text goes into the field as before and stays; a paste that names no file to be had is an ordinary
-// paste, in silence; nothing is sent.
+// upload every picked file takes, beside FT197's images (tests/chat-image-paste.test.tsx); a paste that
+// names no file to be had is an ordinary paste, in silence; nothing is sent. Here the platform puts a
+// paste's text in by itself (browsers, the phones, an older desktop app); the desktop app that holds
+// it, and asks about a path that is only text, is in tests/chat-paste-intent.test.tsx (FT223).
 //
 // Headless: `app.paste` hands the field nsh's paste event, and the desktop host is a stand-in. What
 // the real host takes for a file is tested on a real disk in desktop/nsh/src/paste.rs; a real browser
@@ -193,7 +194,7 @@ function pasteHost(overrides: Partial<ComposerPasteHost> = {}) {
     pathsAvailable: () => state.available,
     resolve: (entries) => {
       seen.asked.push(entries);
-      return new Promise((settle, fail) => held.push({ settle, fail }));
+      return new Promise((settle, fail) => held.push({ settle: (files) => settle(files.length ? { ok: true, files, directory: "" } : { ok: false, directories: [] }), fail }));
     },
     release: (file) => void seen.released.push(file.id),
     takeFiles: (files) => void seen.taken.push(files.map((file) => file.name)),
@@ -201,15 +202,16 @@ function pasteHost(overrides: Partial<ComposerPasteHost> = {}) {
     text: (key, values) => `${key}(${values.names})`,
     ...overrides,
   });
-  const text = (value: string) => paste({ files: [], uris: [], text: value });
-  return { paste, text, seen, state, held };
+  /** A file manager's copy of these paths. */
+  const copied = (...paths: string[]) => paste({ files: [], uris: paths.map((path) => `file://${path}`), text: "" });
+  return { paste, copied, seen, state, held };
 }
 
 test("pastes keep their order whatever is answered first, files and paths alike; the same paste again is its own", async () => {
-  const { paste, text, seen, held } = pasteHost();
-  const first = text("/tmp/a\n/tmp/b");
+  const { paste, copied, seen, held } = pasteHost();
+  const first = copied("/tmp/a", "/tmp/b");
   const second = paste({ files: [raw("c.pdf", [1], "application/pdf")], uris: [], text: "" });
-  const third = text("/tmp/a\n/tmp/b");
+  const third = copied("/tmp/a", "/tmp/b");
   await sleep(20);
   // The host is asked for one paste at a time; the delivered file waits for the paste before it.
   expect(seen.asked.length).toBe(1);
@@ -242,26 +244,28 @@ test("delivered files are all a paste attaches: its URLs and its text are not lo
 test("what cannot be had is an ordinary paste, in silence: no host, no files, a failing host, a blocked composer, one that hangs", async () => {
   const none = pasteHost();
   none.state.available = false;
-  expect(await none.text("/tmp/a")).toBe("text");
+  expect(await none.copied("/tmp/a")).toBe("text");
   expect(await none.paste({ files: [], uris: ["file:///tmp/a"], text: "" })).toBe("text");
   expect(none.seen.asked).toEqual([]);
 
-  const { text, seen, state, held } = pasteHost();
-  expect(await text("words about /tmp/a")).toBe("text");
+  const { paste, copied, seen, state, held } = pasteHost();
+  expect(await paste({ files: [], uris: [], text: "words about /tmp/a" })).toBe("text");
+  // A path as text, where the field holds no text: there is nothing to ask about (chat-paste-intent.test.tsx).
+  expect(await paste({ files: [], uris: [], text: "/tmp/a" })).toBe("text");
   state.blocked = "editing";
-  expect(await text("/tmp/a")).toBe("text");
+  expect(await copied("/tmp/a")).toBe("text");
   expect(seen.asked).toEqual([]);
   state.blocked = "";
-  const missing = text("/tmp/gone");
+  const missing = copied("/tmp/gone");
   await sleep(0);
   held[0].settle([]);
   expect(await missing).toBe("text");
-  const failing = text("/tmp/a");
+  const failing = copied("/tmp/a");
   await sleep(0);
   held[1].fail(new Error("no such handler"));
   expect(await failing).toBe("text");
   // Blocked while the host looked: the files go back, and nothing is said of a path.
-  const late = text("/tmp/a");
+  const late = copied("/tmp/a");
   await sleep(0);
   state.blocked = "sending";
   held[2].settle([reference("7", "a")]);
@@ -271,7 +275,7 @@ test("what cannot be had is an ordinary paste, in silence: no host, no files, a 
   expect(seen.taken).toEqual([]);
 
   const hanging = pasteHost({ resolveTimeoutMs: 30 });
-  const stuck = hanging.text("/mnt/stuck/a");
+  const stuck = hanging.copied("/mnt/stuck/a");
   expect(await stuck).toBe("text");
   // The next paste is not held up, and the late answer goes back.
   hanging.held[0].settle([reference("9", "a")]);
@@ -281,19 +285,19 @@ test("what cannot be had is an ordinary paste, in silence: no host, no files, a 
 });
 
 test("a paste lands only in the draft it was made in, its files go back; refused ones go back too", async () => {
-  const { text, seen, state, held } = pasteHost();
-  const first = text("/tmp/a");
-  const second = text("/tmp/b");
+  const { paste, copied, seen, state, held } = pasteHost();
+  const first = copied("/tmp/a");
+  const second = copied("/tmp/b");
   await sleep(0);
   state.draft = "d2";
   held[0].settle([reference("1", "a")]);
   expect(await first).toBe("stale");
   // The second was waiting: the disk is not looked at for a draft that is gone.
   expect(await second).toBe("stale");
-  expect(seen.asked).toEqual([["/tmp/a"]]);
+  expect(seen.asked).toEqual([["file:///tmp/a"]]);
   expect(seen.released).toEqual(["1"]);
   expect(seen.refused).toEqual([]);
-  const mixed = text("/tmp/c\n/tmp/d.png");
+  const mixed = copied("/tmp/c", "/tmp/d.png");
   await sleep(0);
   held[1].settle([reference("2", "c"), reference("3", "d.png")]);
   expect(await mixed).toBe("partial");
@@ -468,38 +472,6 @@ test("host.js tells of a paste with files before they are read, marks it, and te
   expect(events.length).toBe(8);
   stop();
   expect(listening()).toBe(false);
-});
-
-/* ---------- the field, while the host looks ---------- */
-
-const shown = (app: App, name: string) => JSON.parse((app.texts().find((text) => text.startsWith(`${name}=`)) ?? `${name}=null`).slice(name.length + 1));
-
-test("a path's text goes in at once and stays as the user goes on typing; its file is added when the host answers", async () => {
-  const app = await open("./fixtures/composer-paste-app.tsx", { width: 800, height: 600, locale: "en-US" });
-  await app.waitFor("id:chat-composer-input");
-  await app.press("id:desktop");
-  await app.type("id:chat-composer-input", "see ");
-  await app.paste("id:chat-composer-input", { text: "/tmp/a b.txt" });
-  await app.waitUntil(() => shown(app, "asked").length === 1);
-  expect(shown(app, "draft")).toBe("see /tmp/a b.txt");
-  await app.type("id:chat-composer-input", " and tell me");
-  expect(shown(app, "attached")).toEqual([]);
-  const typed = shown(app, "draft");
-  expect(typed).toContain("/tmp/a b.txt");
-  expect(typed).toContain(" and tell me");
-  await app.press("id:answer");
-  await app.waitUntil(() => shown(app, "attached").length === 1);
-  expect(shown(app, "attached")).toEqual(["a b.txt|text/plain|4"]);
-  expect(shown(app, "draft")).toBe(typed);
-  // The next one is for a draft that is gone when it is answered.
-  await app.paste("id:chat-composer-input", { text: "/tmp/late.txt" });
-  await app.waitUntil(() => shown(app, "asked").length === 2);
-  await app.press("id:next-draft");
-  await app.press("id:answer");
-  await app.waitUntil(() => shown(app, "released").length === 1);
-  expect(shown(app, "attached").length).toBe(1);
-  expect(shown(app, "sent")).toBe(0);
-  expect(shown(app, "refusals")).toEqual([]);
 });
 
 /* ---------- the real console ---------- */
@@ -725,16 +697,17 @@ test("a pasted ordinary file whose upload fails is retried with the same bytes",
   expect(app.value("id:chat-composer-input")).toBe("keep");
 });
 
-test("in the desktop app a pasted path to a file there attaches the file through the host and keeps the text", async () => {
+test("in the desktop app copied files attach through the host, and go with the message", async () => {
   const { app, calls, posts, asked, hostUploads, released } = await openChat({
     ...DESKTOP,
-    disk: { "/home/me/a b 文.pdf": { name: "a b 文.pdf", type: "application/pdf" }, "file:///home/me/100%25.txt": { name: "100%.txt" }, "/home/me/pic.png": { name: "pic.png", head: [0xff, 0xd8, 0xff, 0xe0], tail: [0], size: 200, type: "image/png" } },
+    disk: { "file:///home/me/a%20b.pdf": { name: "a b 文.pdf", type: "application/pdf" }, "file:///home/me/100%25.txt": { name: "100%.txt" }, "file:///home/me/pic.png": { name: "pic.png", head: [0xff, 0xd8, 0xff, 0xe0], tail: [0], size: 200, type: "image/png" } },
   });
   await app.type("id:chat-composer-input", "read ");
-  await app.paste("id:chat-composer-input", { text: "'/home/me/a b 文.pdf'\nfile:///home/me/100%25.txt\n/home/me/pic.png\n" });
+  const uris = ["file:///home/me/a%20b.pdf", "file:///home/me/100%25.txt", "file:///home/me/pic.png"];
+  await app.paste("id:chat-composer-input", { uris });
   await app.waitUntil(() => hostUploads.length === 3);
-  expect(asked).toEqual([["/home/me/a b 文.pdf", "file:///home/me/100%25.txt", "/home/me/pic.png"]]);
-  expect(app.value("id:chat-composer-input")).toBe("read '/home/me/a b 文.pdf'\nfile:///home/me/100%25.txt\n/home/me/pic.png\n");
+  expect(asked).toEqual([uris]);
+  expect(app.value("id:chat-composer-input")).toBe("read ");
   // Uploaded as bytes by the host, with the session; the image under the name of its bytes; no path is sent.
   expect(hostUploads.map((upload) => [upload.id, upload.name ?? "", upload.field])).toEqual([["p1", "", "files"], ["p2", "", "files"], ["p3", "pic.jpg", "files"]]);
   expect(hostUploads[0].headers.Authorization ?? hostUploads[0].headers.authorization).toBe("Bearer token-1");
@@ -749,7 +722,6 @@ test("in the desktop app a pasted path to a file there attaches the file through
   await app.press("id:chat-composer-send");
   await app.waitUntil(() => posts.length === 1);
   expect(posts[0].file_references.map((file: any) => file.path)).toEqual(["host-a b 文.pdf", "host-100%.txt", "host-pic.jpg"]);
-  // No path became a workspace.
   expect(posts[0].workspace_dir ?? "").toBe("");
 });
 
@@ -778,7 +750,7 @@ test("in the desktop app a copied file whose name holds a backslash is asked for
   quiet(app);
 });
 
-test("in the desktop app everything else stays an ordinary paste: nothing is asked, uploaded, chosen or said", async () => {
+test("in a desktop app that does not hold text everything else stays an ordinary paste: nothing is asked, uploaded, chosen or said", async () => {
   const { app, asked, hostUploads, uploads, calls } = await openChat({ ...DESKTOP, disk: { "/home/me/real.txt": { name: "real.txt" } } });
   const before = calls.filter((call) => call.method === "POST").length;
   // Words: the host is not asked at all.
@@ -788,15 +760,16 @@ test("in the desktop app everything else stays an ordinary paste: nothing is ask
     expect(app.value("id:chat-composer-input")).toBe(text);
   }
   expect(asked).toEqual([]);
-  // Paths the host cannot have: it answers none, for the whole paste.
-  for (const text of ["/home/me/gone.txt", "/home/me", "/home/me/real.txt\n/home/me/gone.txt"]) {
+  // Nor for a path as text, which this host cannot be asked about before its text is in.
+  for (const text of ["/home/me/real.txt", "/home/me/real.txt\n/home/me/gone.txt"]) {
     await app.clear("id:chat-composer-input");
     await app.paste("id:chat-composer-input", { text });
     expect(app.value("id:chat-composer-input")).toBe(text);
   }
-  await app.waitUntil(() => asked.length === 3);
+  expect(asked).toEqual([]);
+  // A copy the host cannot have: it answers none, for the whole paste.
   await app.paste("id:chat-composer-input", { uris: ["file:///home/me/folder", "file:///home/me/real.txt"] });
-  await app.waitUntil(() => asked.length === 4);
+  await app.waitUntil(() => asked.length === 1);
   await sleep(200);
   expect(hostUploads).toEqual([]);
   expect(uploads).toEqual([]);
@@ -847,22 +820,22 @@ for (const platform of ["android", "ios"] as const) {
 test("a pasted file that is gone when it is uploaded says so, without Retry, and the draft stays", async () => {
   const { app, released } = await openChat({
     ...DESKTOP,
-    disk: { "/home/me/real.txt": { name: "real.txt" } },
+    disk: { "file:///home/me/real.txt": { name: "real.txt" } },
     hostUpload: () => {
       throw new Error("pasted_file_unavailable");
     },
   });
-  await app.paste("id:chat-composer-input", { text: "/home/me/real.txt" });
+  await app.paste("id:chat-composer-input", { uris: ["file:///home/me/real.txt"] });
   await app.waitFor("Not uploaded: the file is no longer there, or can no longer be read. Copy it again, then paste.");
   expect(app.count("role:button[Retry upload]")).toBe(0);
-  expect(app.value("id:chat-composer-input")).toBe("/home/me/real.txt");
+  expect(app.value("id:chat-composer-input")).toBe("");
   await app.press("role:button[Remove from task: real.txt]");
   await app.waitUntil(() => released.includes("p1"));
 });
 
-test("leaving the conversation keeps a path's file with its draft; removed, it goes back to the host", async () => {
-  const { app, released } = await openChat({ ...DESKTOP, disk: { "/home/me/real.png": { name: "real.png", head: [...PNG_HEAD, ...new Array(48).fill(0)], tail: PNG_END, size: 120, type: "image/png", preview: "data:image/png;base64,AAAA" } } });
-  await app.paste("id:chat-composer-input", { text: "/home/me/real.png" });
+test("leaving the conversation keeps a copied file with its draft; removed, it goes back to the host", async () => {
+  const { app, released } = await openChat({ ...DESKTOP, disk: { "file:///home/me/real.png": { name: "real.png", head: [...PNG_HEAD, ...new Array(48).fill(0)], tail: PNG_END, size: 120, type: "image/png", preview: "data:image/png;base64,AAAA" } } });
+  await app.paste("id:chat-composer-input", { uris: ["file:///home/me/real.png"] });
   await app.waitUntil(() => app.count("label:Preview file: real.png") === 1);
   await app.press("Other");
   await app.waitFor("label:Preview file: real.png", { state: "gone" });

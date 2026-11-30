@@ -1,13 +1,17 @@
 ---
 date: 2026-11-29
 title: Pasting files and local file paths into the chat composer
-status: implemented (no real clipboard, file manager, desktop OS or device checked)
+status: implemented (no real clipboard, file manager, desktop OS or device checked); what a paste means was changed by feat_20261130_composer_paste_intent.md
 ---
 
 # Pasting files and local file paths into the chat composer
 
 Builds on image pastes (`feat_20261128_composer_image_paste.md`): its image checks, upload budgets,
 transport and model rules hold unchanged unless this page says otherwise.
+
+**Superseded in part by `feat_20261130_composer_paste_intent.md`**: where it attaches the files of
+pasted path text at once, keeps the text of a paste beside its files, and takes no directory, this page
+says how it was. Its checks, grammar, limits, order and the browser's ids still hold.
 
 ## Behaviour
 

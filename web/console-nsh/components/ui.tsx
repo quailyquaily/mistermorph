@@ -2632,6 +2632,8 @@ const MODAL_WIDTHS: Record<ModalSize, string> = {
 export function Modal(props: {
   open: boolean;
   onClose: () => void;
+  /** The panel has gone out (DialogLayer). */
+  onClosed?: () => void;
   title?: string;
   description?: string;
   size?: ModalSize;
@@ -2658,6 +2660,7 @@ export function Modal(props: {
     <DialogLayer
       open={props.open}
       onClose={props.onClose}
+      onClosed={props.onClosed}
       testID={props.testID}
       label={props.title}
       panelClass={props.width ? "w-full" : MODAL_WIDTHS[props.size ?? "md"]}
