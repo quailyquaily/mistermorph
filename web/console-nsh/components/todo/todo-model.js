@@ -111,7 +111,8 @@ function taskTopicKey(endpointRef, taskID) {
 
 function browserTimezone() {
   try {
-    return trimText(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    // With `new`: the apps' engine (QuickJS) refuses the call without it.
+    return trimText(new Intl.DateTimeFormat().resolvedOptions().timeZone);
   } catch {
     return "";
   }

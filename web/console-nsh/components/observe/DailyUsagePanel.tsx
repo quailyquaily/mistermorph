@@ -91,7 +91,8 @@ function swatchClass(segment: { key?: string; slot?: number | null } | null | un
 
 function browserTimeZone() {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    // With `new`: the apps' engine (QuickJS) refuses the call without it, and the days were UTC's.
+    return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   } catch {
     return "UTC";
   }

@@ -764,8 +764,10 @@ const RAN = [
   ranRun("d3", "task-2", "skipped", "2020-01-08T09:00:00Z", afterReview("r3", "input job task-1 failed")),
   ranRun("r4", "task-1", "done", "2020-01-09T12:00:00Z", { kind: "poke", trigger_id: "trg-p" }),
   ranRun("d4", "task-2", "done", "2020-01-09T12:01:00Z", afterReview("r4")),
-  ranRun("r2", "task-1", "done", "2020-01-11T18:00:00Z", { trigger_id: "trg-b" }),
-  ranRun("d2", "task-2", "done", "2020-01-11T18:01:00Z", afterReview("r2")),
+  // Midday in UTC, as the others: a run late in UTC's day is on the next day east of Greenwich, and
+  // the calendar's days are the machine's time zone's.
+  ranRun("r2", "task-1", "done", "2020-01-11T06:00:00Z", { trigger_id: "trg-b" }),
+  ranRun("d2", "task-2", "done", "2020-01-11T06:01:00Z", afterReview("r2")),
 ];
 
 test("a past month shows what ran, from the run history: the usual repeats as marks, the rest in words", async () => {

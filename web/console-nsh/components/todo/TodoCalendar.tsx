@@ -86,7 +86,9 @@ function addDays(date: Date, count: number) {
 
 function browserTimezone() {
   try {
-    return String(Intl.DateTimeFormat().resolvedOptions().timeZone || "").trim() || "UTC";
+    // With `new`: the apps' engine (QuickJS) refuses the call without it, and "today" was UTC's day
+    // (yesterday, in the first hours of a day east of Greenwich).
+    return String(new Intl.DateTimeFormat().resolvedOptions().timeZone || "").trim() || "UTC";
   } catch {
     return "UTC";
   }

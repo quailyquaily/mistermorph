@@ -154,6 +154,17 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/models-library.log"
   fi
 fi
+# And every Intl formatter made with `new`, which the apps' engine needs (scripts/intl-new.test.mjs).
+if [ "$all" -eq 1 ]; then
+  if node --test scripts/intl-new.test.mjs >"$logs/intl-new.log" 2>&1; then
+    echo "ok    scripts/intl-new.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- scripts/intl-new.test.mjs"
+    cat "$logs/intl-new.log"
+  fi
+fi
 # And in a real browser (`nsh test --target web`: the installed Chrome, Edge or Chromium, headless):
 # the pasted images, where a paste is a ClipboardEvent the page's runtime reads, and the contacts'
 # photos (tests/web/), which a headless run never loads. WEB_TESTS=0 skips them on a machine without
