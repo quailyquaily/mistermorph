@@ -37,10 +37,9 @@ function runtime(topics: unknown[] = TOPICS): Record<string, ApiHandler> {
 const SOLO = { "mistermorph.chatMode": "solo" };
 const PHONE = { width: 390, height: 844 };
 type App = Awaited<ReturnType<typeof openConsole>>["app"];
-/** Every thread, in the dashboard's All. */
-async function showAll(app: App, part = "id:chat-solo-dashboard") {
-  await app.waitFor(`${part} >> id:solo-filter-all`);
-  await app.press(`${part} >> id:solo-filter-all`);
+/** The dashboard is there, with its groups. */
+async function dashboardShown(app: App, part = "id:chat-solo-dashboard") {
+  await app.waitFor(`${part} >> id:solo-group-other`);
 }
 /** What the app kept as this device's chat mode, in order. */
 const kept = (app: App) =>
@@ -68,7 +67,7 @@ test("Solo mode on a desktop: the page opens on Solo, the navigation says Solo, 
   await app.waitFor("text:Solo answers here.");
   expect(lastLocation(app).endsWith("/chat/_solo")).toBe(true);
   expect(app.shows("id:nav-chat >> text:Solo")).toBe(true);
-  await showAll(app);
+  await dashboardShown(app);
   await app.waitFor("id:chat-solo-dashboard >> text:Build report");
   expect(app.count("id:chat-topic-sidebar")).toBe(0);
   // Solo's dashboard is not the topic list: no title, mode menu, view toggle or New.
@@ -86,7 +85,7 @@ test("Solo mode on a desktop: the page opens on Solo, the navigation says Solo, 
 test("a thread opened from the list shows with the way back to Solo as the list's head", async () => {
   const { app } = await openConsole({ location: "/e/default/chat", kv: SOLO, api: runtime() });
   await app.waitFor("text:Solo answers here.");
-  await showAll(app);
+  await dashboardShown(app);
   await app.waitFor("id:solo-thread-thread-1");
   await app.press("id:solo-thread-thread-1");
   await app.waitFor("text:Working in the thread.");
@@ -130,7 +129,7 @@ test("Solo mode on a phone: Solo is the page, with no way back, the navigation s
   expect(app.count("id:chat-solo-threads-button >> text:/./")).toBe(0);
   // It opens Solo's dashboard as a sheet: both sections, and the threads' rows with their second line.
   await app.press("id:chat-solo-threads-button");
-  await showAll(app, "id:chat-solo-threads");
+  await dashboardShown(app, "id:chat-solo-threads");
   await app.waitFor("id:chat-solo-threads >> id:solo-thread-thread-1");
   expect(app.count("role:dialog")).toBe(1);
   expect(app.count("id:chat-solo-threads >> id:solo-threads-section")).toBe(1);

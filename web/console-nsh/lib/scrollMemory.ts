@@ -152,6 +152,11 @@ export interface ScrollMemory {
   ref: (node: ScrollRef | ListRef) => void;
   /** The scroller's `onScroll`. */
   onScroll: (event: Pick<ScrollEvent, "offset" | "size" | "contentSize">) => void;
+  /**
+   * Puts the scroller at `y` as a place remembered would be (applied again as the content grows and
+   * after the page's slide, ended by the reader's own scroll), unless the reader has scrolled.
+   */
+  place: (y: number) => void;
 }
 
 /**
@@ -280,6 +285,9 @@ export function useScrollMemory(options: ScrollMemoryOptions): ScrollMemory {
       live = 0;
       restored = null;
       begin();
+    },
+    place(y) {
+      if (node && target === null && live <= 0.5 && y > 0.5) retry(y);
     },
     onScroll(event) {
       // A page on its way out is not the reader's any more.

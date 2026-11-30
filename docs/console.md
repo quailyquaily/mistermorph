@@ -247,28 +247,33 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   list. The desktop layout has no such Back.
 - **Dashboard.** Beside Solo's own conversation on a wide window (about 314 points, one
   column with the workspace panel, which takes its place), and on a phone in a sheet from
-  the bar's toggle, also with no thread and no job. Two sections of at most five rows, each
-  with **See all**:
-  - *Current threads*, the threads Solo started, in three selections that overlap, latest
-    update first: **Wait for you** (the first on a visit: an open question, an approval to
+  the bar's toggle, also with no thread and no job. Two sections, each with **See all**:
+  - *Current threads*, the threads Solo started, in three groups, each with its count and at
+    most five rows, latest update first: **Wait for you** (an open question, an approval to
     decide, or a completion not viewed yet), **Working** (a task executes now and none waits
-    for you) and **All** (every thread, queued, failed and historical ones too). Queued work
-    and a pending task without an approval are in All only. A completion is new when it came
+    for you) and **Other threads** (the rest: queued work, a pending task without an approval,
+    failed, canceled and historical ones). A thread is in one group and moves by itself. Each
+    group folds on its own: all are open on a visit, and the reader's choice stays until Solo's
+    conversation is left; a refresh opens and shuts none. A completion is new when it came
     after the topic's first look of this session, and stays until the topic itself is viewed
     in an active window; the dashboard, the overviews and Solo do not view it, and a
-    question or an approval stays until it is answered.
-  - *Jobs at work*: the topics of the jobs with a run running now (`GET /todo/runs`, or the
+    question or an approval stays until it is answered. A count is what is known: `3+` while
+    older topics were not read, none while nothing is known or a look failed.
+  - *Jobs at work*: at most five topics of the jobs with a run running now (`GET /todo/runs`, or the
     topic's `cron_running`), scheduled or started by hand, whether the job is on, off,
     one-time or deleted; a run being stopped counts until it ends. A queued run, a schedule
     and the awareness conversation are not jobs at work. Runs are joined to topics by the
     topic's `job_id` (an earlier agent's `_cron_<job id>`). A live run whose topic is not
     there yet is a row that opens nothing until it is.
 - **Overviews.** See all opens a page under the agent's address: `/e/<agent>/solo/threads`
-  (`?show=waiting|working|all`, the dashboard's selection) and `/e/<agent>/solo/jobs`
-  (`?show=working|all`; All has every job topic, queued and ended runs told from running
-  ones, and topics whose job is gone). Wait for you and Working are whole whatever page of
-  the topic list a thread is on; All loads older topics as the topic list does. A topic opened
-  there goes back to the page, its selection and its place, by every way back; the page goes
+  (the dashboard's three groups) and `/e/<agent>/solo/jobs` (**Working**, and **Other job
+  topics**: queued and ended runs, and topics whose job is gone). Every group is a section of
+  the page, under its heading with its count; nothing is filtered or folded, and together they
+  are every topic of the kind. An address with `?show=` (from when the pages had a selection)
+  opens the same page, scrolled to the section it names (`?show=working`) when it is opened, not
+  when it is come back to. Wait for you and Working are whole whatever page of the topic list a
+  thread is on; the last section loads older topics as the topic list does. A topic opened
+  there goes back to the page, to its place, by every way back; the page goes
   back to Solo. A job's topic opens as its own conversation in Solo mode too. The pages only
   read: they start no job and make no topic.
 - **Context.** Solo keeps summaries and links; a thread's full working context stays in

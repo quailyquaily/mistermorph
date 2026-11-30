@@ -17,29 +17,26 @@ import { topicStartedFromSolo } from "./solo.js";
 import { TODO_RUN_QUEUED, TODO_RUN_RUNNING } from "./todo-runs.js";
 import { TOPIC_ACTIVITY_DONE, TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_WAITING } from "./topic-activity.js";
 
-/** The three selections of Solo's threads, in their order. They overlap: All holds every thread. */
-export const SOLO_FILTER_WAITING = "waiting";
-export const SOLO_FILTER_WORKING = "working";
-export const SOLO_FILTER_ALL = "all";
-export const SOLO_THREAD_FILTERS = [SOLO_FILTER_WAITING, SOLO_FILTER_WORKING, SOLO_FILTER_ALL];
-/** The two selections of the job topics' page. */
-export const SOLO_JOB_FILTERS = [SOLO_FILTER_WORKING, SOLO_FILTER_ALL];
-/** How many rows a section of the dashboard shows. */
+/** Solo's threads: those that wait for the reader, those at work, and every other one. */
+export const SOLO_GROUP_WAITING = "waiting";
+export const SOLO_GROUP_WORKING = "working";
+export const SOLO_GROUP_OTHER = "other";
+/** The groups the dashboard and the overviews show, in their order: apart, and together all there is. */
+export const SOLO_THREAD_GROUPS = [SOLO_GROUP_WAITING, SOLO_GROUP_WORKING, SOLO_GROUP_OTHER];
+export const SOLO_JOB_GROUPS = [SOLO_GROUP_WORKING, SOLO_GROUP_OTHER];
+/** How many rows a group (and the jobs) of the dashboard shows. */
 export const SOLO_PREVIEW_ROWS = 5;
 
 // The system's own awareness conversation (heartbeats): not a job's topic, whatever runs in it.
 const AWARENESS_TOPIC_ID = "_awareness";
 
-/** The thread selection a value names, or the first ("waiting"). */
-export function soloThreadFilter(value) {
+/**
+ * The group an address's `show` leads to, of `groups`: "" for the page's top. (The pages had a selection
+ * there before they showed every group at once; its links lead to the group of that name.)
+ */
+export function soloShownGroup(value, groups) {
   const id = String(value || "").trim();
-  return SOLO_THREAD_FILTERS.includes(id) ? id : SOLO_FILTER_WAITING;
-}
-
-/** The job selection a value names, or the first ("working"). */
-export function soloJobFilter(value) {
-  const id = String(value || "").trim();
-  return SOLO_JOB_FILTERS.includes(id) ? id : SOLO_FILTER_WORKING;
+  return groups.indexOf(id) > 0 ? id : "";
 }
 
 /**
@@ -79,10 +76,33 @@ export function attentionWorks(state) {
   return state === "running";
 }
 
-/** Whether a thread in this state belongs to a selection. */
-export function attentionInFilter(state, filter) {
-  if (filter === SOLO_FILTER_ALL) return true;
-  return filter === SOLO_FILTER_WORKING ? attentionWorks(state) : attentionWaits(state);
+/** The group a thread in this state is in: waiting comes before working, and what is neither is the rest. */
+export function attentionGroup(state) {
+  if (attentionWaits(state)) return SOLO_GROUP_WAITING;
+  return attentionWorks(state) ? SOLO_GROUP_WORKING : SOLO_GROUP_OTHER;
+}
+
+/** The threads (of `soloThreadRows`) by their groups, each once, in the order they came. */
+export function groupSoloThreads(rows) {
+  const groups = { [SOLO_GROUP_WAITING]: [], [SOLO_GROUP_WORKING]: [], [SOLO_GROUP_OTHER]: [] };
+  for (const row of rows) groups[attentionGroup(row.state)].push(row);
+  return groups;
+}
+
+/** The job topics (of `soloJobRows`) by their groups, each once, in the order they came. */
+export function groupSoloJobs(rows) {
+  const groups = { [SOLO_GROUP_WORKING]: [], [SOLO_GROUP_OTHER]: [] };
+  for (const row of rows) groups[row.running > 0 ? SOLO_GROUP_WORKING : SOLO_GROUP_OTHER].push(row);
+  return groups;
+}
+
+/**
+ * How many a group has, as far as is known: the number, "3+" while there may be more than was read,
+ * "" while nothing is known (an answer that did not come, or failed, is not zero).
+ */
+export function soloCount(rows, { complete, failed }) {
+  if (rows === 0) return complete && !failed ? "0" : "";
+  return complete ? String(rows) : `${rows}+`;
 }
 
 function updatedAt(topic) {
@@ -101,16 +121,16 @@ export function compareTopicsByUpdate(a, b) {
 }
 
 /**
- * Solo's work threads among `topics` in a selection, each topic once: [{ id, topic, state }], latest
+ * Solo's work threads among `topics`, each topic once: [{ id, topic, state }], latest
  * update first. Only what Solo started: not Solo itself, not ordinary, channel, agent or job topics.
  */
-export function soloThreadRows(topics, activity, filter) {
+export function soloThreadRows(topics, activity) {
   const rows = new Map();
   for (const topic of topics || []) {
     const id = normalizeTopicID(topic?.id);
     if (!id || rows.has(id) || !topicStartedFromSolo(topic) || topicJobID(topic) !== "") continue;
     const state = topicAttention(activity?.get?.(id));
-    if (attentionInFilter(state, filter)) rows.set(id, { id, topic, state });
+    rows.set(id, { id, topic, state });
   }
   return [...rows.values()].sort((a, b) => compareTopicsByUpdate(a.topic, b.topic));
 }
@@ -130,11 +150,10 @@ export function isJobTopic(topic) {
  * `running` counts the executions: the runs listed, or what the topic counts where that is more.
  * `waiting` is "answer" or "approval" while one of them waits for the person.
  *
- * Working holds the running ones, also a run whose topic is not there yet (`topicID` ""): it is live,
- * and has nowhere to go. All adds every known job topic, its job defined or not; a job that never ran
- * has no topic and is not listed.
+ * Every known job topic is listed, its job defined or not, and a run whose topic is not there yet
+ * (`topicID` ""): it is live, and has nowhere to go. A job that never ran has no topic and is not listed.
  */
-export function soloJobRows(topics, activity, runs, filter) {
+export function soloJobRows(topics, activity, runs) {
   const byJob = new Map();
   const jobs = [...(topics || [])].filter(isJobTopic).sort(compareTopicsByUpdate);
   for (const topic of jobs) {
@@ -165,7 +184,7 @@ export function soloJobRows(topics, activity, runs, filter) {
     const item = topicID ? activity?.get?.(topicID) : unread.get(jobID);
     const running = Math.max(listed.length, Number(item?.cronRunning) || 0);
     const state = running > 0 ? "running" : queued.length > 0 ? "queued" : "";
-    if (filter === SOLO_FILTER_ALL ? !topic && running === 0 : running === 0) continue;
+    if (!topic && running === 0) continue;
     const attention = topicAttention(item);
     rows.push({
       key: jobID,

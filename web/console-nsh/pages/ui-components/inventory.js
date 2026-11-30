@@ -76,6 +76,7 @@ const FILES = {
   "components/motion/PixelResolve.tsx": { group: "motion", items: { PixelResolve: null } },
   "components/motion/Sag.tsx": { group: "motion", items: { SagRule: null } },
   "components/motion/ScrollEdges.tsx": { group: "motion", items: { EdgeScroll: null } },
+  "components/shared/Accordion.tsx": { group: "layout", items: { Accordion: null } },
   "components/shared/CapsuleBar.tsx": { group: "controls", items: { CapsuleNav: null, CapsuleToolbar: null, CapsuleButton: null } },
   "components/shared/HeadTabs.tsx": { group: "controls", items: { HeadTabs: null } },
   "components/shared/ToolbarPill.tsx": { group: "controls", items: { ToolbarPill: null } },

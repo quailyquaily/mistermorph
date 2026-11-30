@@ -1,5 +1,5 @@
-// Solo's two overview pages (pages/solo/SoloOverviewPages.tsx, FT215): every thread in the dashboard's
-// selections, the jobs' topics, and the way between them, their topics and Solo.
+// Solo's two overview pages (pages/solo/SoloOverviewPages.tsx, FT215, FT218): every thread in the
+// dashboard's groups, the jobs' topics, and the way between them, their topics and Solo.
 import { expect, test } from "nsh/test";
 import { nextTopicOrigin } from "../lib/topicOrigin";
 import { classifyPageMotion } from "../lib/navMotion";
@@ -14,10 +14,15 @@ const JOBS = "/e/default/solo/jobs";
 const row = (id: string) => `id:solo-thread-${id}`;
 const job = (id: string) => `id:solo-job-${id}`;
 const says = (app: App, part: string, text: string) => app.count(`${part} >> text:${text}`) > 0;
-const choose = async (app: App, page: "threads" | "jobs", id: string) => {
-  await app.press(`id:solo-${page}-page-filter-${id}`);
-  await settle(app, 400);
-};
+const section = (page: "threads" | "jobs", id: string) => `id:solo-${page}-page-${id}`;
+/** Which of the threads (or jobs) each section lists; none is listed twice. */
+const threadsIn = (app: App, ids: string[]) =>
+  ["waiting", "working", "other"].map((group) => ids.filter((id) => app.count(`${section("threads", group)} >> ${row(id)}`) === 1 && app.count(row(id)) === 1));
+const JOB_IDS = ["live", "queue", "over", "deleted", "never"];
+const jobsIn = (app: App, ids = JOB_IDS) =>
+  ["working", "other"].map((group) => ids.filter((id) => app.count(`${section("jobs", group)} >> ${job(id)}`) === 1 && app.count(job(id)) === 1));
+const heads = (app: App, words: string[]) => app.texts().filter((text) => words.includes(text));
+const noTabs = (app: App) => expect(app.count("role:tab") + app.count("role:tablist")).toBe(0);
 
 function mixed(): World {
   return world({
@@ -41,31 +46,56 @@ function mixed(): World {
   });
 }
 
-test("See all carries the dashboard's selection; all three are on the page, and Back goes to Solo", async () => {
+test("See all opens every thread in its section, with headings, counts and no tabs; Back goes to Solo", async () => {
   const { app } = await openSoloWork(mixed());
-  await app.waitFor("id:solo-filter-working");
-  await app.press("id:solo-filter-working");
+  await app.waitFor("id:solo-group-working");
+  // What is shut in the dashboard is there on the page all the same.
+  await app.press("id:solo-group-working");
   await settle(app);
   await app.press("id:solo-threads-see-all");
   await app.waitFor("id:solo-threads-page");
   await settle(app);
-  expect(lastURL(app)).toBe(`${THREADS}?show=working`);
-  expect(app.count("role:tab")).toBe(3);
-  expect(app.texts().filter((text) => ["Wait for you", "Working", "All"].includes(text))).toEqual(["Wait for you", "Working", "All"]);
-  expect([app.count(row("run")), app.count(row("ask"))]).toEqual([1, 0]);
-  await choose(app, "threads", "all");
-  expect(["ask", "run", "idle"].map((id) => app.count(row(id)))).toEqual([1, 1, 1]);
+  expect(lastURL(app)).toBe(THREADS);
+  noTabs(app);
+  expect(heads(app, ["Wait for you", "Working", "Other threads"])).toEqual(["Wait for you", "Working", "Other threads"]);
+  for (const name of ["Wait for you, 1", "Working, 1", "Other threads, 1"]) expect([name, app.count(`role:header[${name}]`)]).toEqual([name, 1]);
+  expect(threadsIn(app, ["ask", "run", "idle"])).toEqual([["ask"], ["run"], ["idle"]]);
   expect(app.count(row("plain")) + app.count(row("_solo")) + app.count(row("_cron_live"))).toBe(0);
-  expect(lastURL(app)).toBe(`${THREADS}?show=all`);
-  // The choice takes the address's place: one page in the history.
-  expect(historyOf(app).slice(-2).map(({ op }) => op)).toEqual(["push", "replace"]);
+  expect(historyOf(app).slice(-1).map(({ op }) => op)).toEqual(["push"]);
   await app.press("id:solo-overview-back");
   await app.waitFor("text:Solo answers here.");
   expect(lastURL(app)).toBe("/e/default/chat/_solo");
   await app.waitFor("id:chat-solo-dashboard");
 });
 
-test("the jobs' page: Working is the preview, All every job topic, queued and ended told from running, gone jobs kept, jobs that never ran not listed", async () => {
+test("live changes move a thread once between the sections; only the thread itself being viewed acknowledges it", async () => {
+  const ids = ["ask", "run", "idle"];
+  const w = mixed();
+  const { app } = await openSoloWork(w, { location: THREADS });
+  await app.waitFor(row("ask"));
+  expect(threadsIn(app, ids)).toEqual([["ask"], ["run"], ["idle"]]);
+  w.activity = [running("ask"), queued("run"), approving("idle")];
+  await poll(app);
+  expect(threadsIn(app, ids)).toEqual([["idle"], ["ask"], ["run"]]);
+  expect(says(app, row("run"), "Queued")).toBe(true);
+  w.activity = [idle("ask", "t1", 0), idle("run"), idle("idle")];
+  await poll(app);
+  // Failed or canceled work is no completion; a completion waits until it is viewed, over the page's polls.
+  expect(threadsIn(app, ids)).toEqual([["ask"], [], ["run", "idle"]]);
+  expect(says(app, section("threads", "working"), "No thread is working.")).toBe(true);
+  await poll(app);
+  expect(threadsIn(app, ids)).toEqual([["ask"], [], ["run", "idle"]]);
+  await app.press(row("ask"));
+  await app.waitFor("text:Conversation of ask.");
+  await poll(app);
+  await app.press("id:chat-solo-back");
+  await app.waitFor("id:solo-threads-page");
+  await settle(app);
+  expect(threadsIn(app, ids)).toEqual([[], [], ["ask", "run", "idle"]]);
+  expect(says(app, section("threads", "waiting"), "Nothing waits for you.")).toBe(true);
+});
+
+test("the jobs' page: Working is the preview, the others every other job topic, queued and ended told from running, gone jobs kept, jobs that never ran not listed", async () => {
   const w = mixed();
   const { app, calls } = await openSoloWork(w);
   await app.waitFor(job("live"));
@@ -73,35 +103,74 @@ test("the jobs' page: Working is the preview, All every job topic, queued and en
   await app.waitFor("id:solo-jobs-page");
   await settle(app);
   expect(lastURL(app)).toBe(JOBS);
-  const jobs = () => ["live", "queue", "over", "deleted", "never"].filter((id) => app.count(job(id)) === 1);
-  expect(jobs()).toEqual(["live"]);
-  expect(app.count("role:tab")).toBe(2);
-  await choose(app, "jobs", "all");
-  expect(jobs()).toEqual(["live", "queue", "over", "deleted"]);
+  noTabs(app);
+  for (const name of ["Working, 1", "Other job topics, 3"]) expect([name, app.count(`role:header[${name}]`)]).toEqual([name, 1]);
+  expect(jobsIn(app)).toEqual([["live"], ["queue", "over", "deleted"]]);
   expect(says(app, job("live"), "Running")).toBe(true);
   expect(says(app, job("queue"), "Queued")).toBe(true);
   expect(says(app, job("over"), "/^Failed/")).toBe(true);
   expect(app.count("id:solo-job-queue-running") + app.count("id:solo-job-over-running")).toBe(0);
-  // A run ends while the page is open: its topic stays in All, and is at work no more.
+  // A run ends while the page is open: its topic is another one now; a canceled run says so.
   w.runs = [];
   w.activity = [];
-  w.finished = [{ id: "live", run_id: "run_1", status: "done" }];
+  w.finished = [
+    { id: "live", run_id: "run_1", status: "done" },
+    { id: "deleted", run_id: "run_4", status: "canceled" },
+  ];
   await poll(app);
-  expect(jobs()).toEqual(["live", "queue", "over", "deleted"]);
+  expect(jobsIn(app)).toEqual([[], ["live", "queue", "over", "deleted"]]);
   expect(says(app, job("live"), "/^Done/")).toBe(true);
-  await choose(app, "jobs", "working");
-  expect(jobs()).toEqual([]);
-  expect(says(app, "id:solo-jobs-page", "No job is running.")).toBe(true);
+  expect(says(app, job("deleted"), "/^Stopped/")).toBe(true);
+  expect(says(app, section("jobs", "working"), "No job is running.")).toBe(true);
   expect(calls.filter((call) => call.uri && call.method.toUpperCase() !== "GET").length).toBe(0);
 });
 
-test("a thread opened from the page is that thread; Back returns to the same selection and place, then to Solo", async () => {
+test("a link from before the sections begins at the one it names, once: not over the reader's scroll, and not over a place come back to", async () => {
+  const waiting = Array.from({ length: 30 }, (_, n) => thread(`w${n}`, `Waits ${n}`, n + 1));
+  const work = Array.from({ length: 30 }, (_, n) => thread(`r${n}`, `Runs ${n}`, n + 1));
+  const w = world({ topics: [...waiting, ...work, thread("old", "Old notes", 900)], activity: [...waiting.map((item) => asking(item.id)), ...work.map((item) => running(item.id))] });
+  const key = (page: string) => `${page}|${LOCAL_REF}|2|sections`;
+  const at = async (location: string, options = {}) => {
+    const opened = await openSoloWork(w, { location, scrollProbe: true, ...options });
+    await opened.app.waitFor(row("w0"));
+    await settle(opened.app, 5000);
+    return { ...opened, place: () => scrollProbe(opened.app).live(key("soloThreads")) ?? 0 };
+  };
+  const working = await at(`${THREADS}?show=working`);
+  // Every section is there: the link hides none.
+  for (const id of ["w0", "r0", "old"]) expect(working.app.count(row(id))).toBe(1);
+  noTabs(working.app);
+  expect(working.place()).toBeGreaterThan(1200);
+  const start = working.place();
+  // It stays as the lists are refreshed; the reader goes elsewhere, opens a topic and comes back there.
+  await poll(working.app);
+  expect(working.place()).toBe(start);
+  await working.app.scroll("id:solo-threads-page-list", -start);
+  await settle(working.app);
+  expect(working.place()).toBe(0);
+  await working.app.press(row("w0"));
+  await working.app.waitFor("text:Conversation of w0.");
+  await working.app.press("id:chat-solo-back");
+  await settle(working.app, 5000);
+  expect(lastURL(working.app)).toBe(`${THREADS}?show=working`);
+  await working.app.waitFor(row("w0"));
+  expect(working.place()).toBe(0);
+  // The first section, All, none and one that does not exist: the page from its top.
+  for (const show of ["waiting", "all", "nonsense"]) {
+    const { place } = await at(`${THREADS}?show=${show}`);
+    expect([show, place()]).toEqual([show, 0]);
+  }
+  const phone = await at(`${THREADS}?show=working`, PHONE);
+  expect(phone.place()).toBeGreaterThan(1200);
+});
+
+test("a thread opened from the page is that thread; Back returns to the same place, then to Solo", async () => {
   const many = Array.from({ length: 40 }, (_, n) => thread(`t${n}`, `Thread ${n}`, n + 1));
   const { app } = await openSoloWork(world({ topics: many }), { location: `${THREADS}?show=all`, scrollProbe: true });
   await app.waitFor(row("t0"));
   const probe = scrollProbe(app);
-  const key = `soloThreads|${LOCAL_REF}|2|solo-all`;
-  await app.scroll("id:solo-list-all", 900);
+  const key = `soloThreads|${LOCAL_REF}|2|sections`;
+  await app.scroll("id:solo-threads-page-list", 900);
   await settle(app);
   expect(probe.live(key)).toBeGreaterThan(600);
   const place = probe.live(key)!;
@@ -119,7 +188,6 @@ test("a thread opened from the page is that thread; Back returns to the same sel
   await app.press("id:solo-overview-back");
   await app.waitFor("text:Solo answers here.");
   // A thread opened from the dashboard then goes back to Solo, as it did.
-  await app.press("id:solo-filter-all");
   await settle(app);
   await app.press(row("t0"));
   await app.waitFor("text:Conversation of t0.");
@@ -186,11 +254,11 @@ test("a phone: the pages slide over Solo without the bottom navigation, Android'
   await app.waitFor("text:Solo answers here.");
 });
 
-test("an address opens its page and selection; the browser's back and forward go between Solo, the page and its topic", async () => {
+test("an address opens its page, whatever it was to show; the browser's back and forward go between Solo, the page and its topic", async () => {
   const w = mixed();
   const { app } = await openSoloWork(w, { location: `${THREADS}?show=working` });
   await app.waitFor("id:solo-threads-page");
-  expect([app.count(row("run")), app.count(row("ask"))]).toEqual([1, 0]);
+  expect([app.count(row("run")), app.count(row("ask")), app.count(row("idle"))]).toEqual([1, 1, 1]);
   await app.press(row("run"));
   await settle(app, 1500);
   await app.waitFor("text:Conversation of run.");
@@ -204,10 +272,10 @@ test("an address opens its page and selection; the browser's back and forward go
   await app.press("id:chat-solo-back");
   await settle(app, 1500);
   expect(lastURL(app)).toBe(`${THREADS}?show=working`);
-  // A selection that does not exist is the first; a topic opened by its own address goes back to Solo.
-  const odd = await openSoloWork(w, { location: `${THREADS}?show=other` });
+  // What does not exist is the page; a topic opened by its own address goes back to Solo.
+  const odd = await openSoloWork(w, { location: `${THREADS}?show=nonsense` });
   await odd.app.waitFor(row("ask"));
-  expect(odd.app.count(row("run"))).toBe(0);
+  expect(odd.app.count(row("run"))).toBe(1);
   const direct = await openSoloWork(w, { location: "/e/default/chat/run" });
   await direct.app.waitFor("text:Conversation of run.");
   await direct.app.press("id:chat-solo-back");
@@ -263,30 +331,30 @@ for (const [name, size, back] of [
     }
     // The browser's own step over an open sheet's entry, which nsh takes as the sheet closes.
     await app.press("id:solo-threads-see-all");
-    await on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+    await on(THREADS, "id:solo-threads-page");
     await app.press(row("ask"));
     await on("/e/default/chat/ask", CONVERSATION("ask"));
     const written = tab.entries();
-    expect(written).toEqual([SOLO_AT, `${THREADS}?show=waiting`, "/e/default/chat/ask"]);
+    expect(written).toEqual([SOLO_AT, THREADS, "/e/default/chat/ask"]);
     // Pressed twice: one step.
     const first = stepBack(back);
     const second = app.press(back).catch(() => {});
     await first;
     await second;
     expect(tab.steps()).toBe(1);
-    await on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+    await on(THREADS, "id:solo-threads-page");
     expect(tab.entries()).toEqual(written);
     // The browser's Back: Solo, not the page again.
     await tab.back();
     await on(SOLO_AT, SOLO_SAYS);
     expect(app.count("id:solo-threads-page")).toBe(0);
     await tab.forward();
-    await on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+    await on(THREADS, "id:solo-threads-page");
     await tab.forward();
     await on("/e/default/chat/ask", CONVERSATION("ask"));
     // In by the history too, the way back is the same.
     await stepBack(back);
-    await on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+    await on(THREADS, "id:solo-threads-page");
     // And the page's own Back to Solo is a step as well.
     await stepBack("id:solo-overview-back");
     await on(SOLO_AT, SOLO_SAYS);
@@ -295,16 +363,15 @@ for (const [name, size, back] of [
   });
 }
 
-test("the selection chosen on the page is the one the history goes back to", async () => {
+test("a job's topic from the jobs' page: the history goes back to the page, then to Solo", async () => {
   const { app, tab, on, stepBack } = await openTab(mixed(), SOLO_AT);
   await app.press("id:solo-jobs-see-all");
   await on(JOBS, "id:solo-jobs-page");
-  await choose(app, "jobs", "all");
   await app.press(job("over"));
   await on("/e/default/chat/_cron_over", CONVERSATION("_cron_over"));
   await stepBack("id:chat-solo-back");
-  await on(`${JOBS}?show=all`, job("over"));
-  expect(tab.entries()).toEqual([SOLO_AT, `${JOBS}?show=all`, "/e/default/chat/_cron_over"]);
+  await on(JOBS, job("over"));
+  expect(tab.entries()).toEqual([SOLO_AT, JOBS, "/e/default/chat/_cron_over"]);
   await tab.back();
   await on(SOLO_AT, SOLO_SAYS);
 });
@@ -332,11 +399,11 @@ test("a step the browser does not take (or takes elsewhere) ends in the page all
   // The tab's step is a frame's own: no address comes of it.
   const stuck = await openTab(mixed(), SOLO_AT, { host: { "morph.history.back": null } });
   await stuck.app.press("id:solo-threads-see-all");
-  await stuck.on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+  await stuck.on(THREADS, "id:solo-threads-page");
   await stuck.app.press(row("ask"));
   await stuck.on("/e/default/chat/ask", CONVERSATION("ask"));
   await stuck.app.press("id:chat-solo-back");
-  await stuck.on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+  await stuck.on(THREADS, "id:solo-threads-page");
   // Another page gone to while the step is waited for: the wait brings nothing back.
   await stuck.app.press(row("ask"));
   await stuck.on("/e/default/chat/ask", CONVERSATION("ask"));
@@ -348,11 +415,11 @@ test("a step the browser does not take (or takes elsewhere) ends in the page all
   const asked: string[] = [];
   const desktop = await openTab(mixed(), SOLO_AT, { runtime: "desktop", host: { "morph.history.back": () => (asked.push("back"), null) } });
   await desktop.app.press("id:solo-threads-see-all");
-  await desktop.on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+  await desktop.on(THREADS, "id:solo-threads-page");
   await desktop.app.press(row("ask"));
   await desktop.on("/e/default/chat/ask", CONVERSATION("ask"));
   await desktop.app.press("id:chat-solo-back");
-  await desktop.on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+  await desktop.on(THREADS, "id:solo-threads-page");
   await desktop.app.press("id:solo-overview-back");
   await desktop.on(SOLO_AT, SOLO_SAYS);
   expect(asked).toEqual([]);
@@ -372,7 +439,7 @@ for (const platform of ["android", "ios"] as const) {
     if (platform === "android") await app.back();
     else await app.press("id:chat-back");
     await settle(app, 2000);
-    expect(at()).toBe(`${THREADS}?show=waiting`);
+    expect(at()).toBe(THREADS);
     if (platform === "android") await app.back();
     else await app.press("id:solo-overview-back");
     await settle(app, 2000);
@@ -406,11 +473,11 @@ test("a late /todo/runs answer does not bring an ended run back, nor does a late
   w.finished = [{ id: "a", run_id: "run_1", status: "done" }];
   await app.clock!.runFor(5500);
   expect(asked() - before).toBe(2);
-  expect([app.count(job("a")), app.count(job("b"))]).toEqual([0, 1]);
+  expect(jobsIn(app, ["a", "b"])).toEqual([["b"], ["a"]]);
   // At each moment until well after the late one came.
   for (let i = 0; i < 10; i += 1) {
     await app.clock!.runFor(500);
-    expect([app.count(job("a")), app.count(job("b"))]).toEqual([0, 1]);
+    expect(jobsIn(app, ["a", "b"])).toEqual([["b"], ["a"]]);
   }
   // A late failure over a newer success.
   w.slow.set("/todo/runs", 8000);
@@ -419,7 +486,7 @@ test("a late /todo/runs answer does not bring an ended run back, nor does a late
   w.fail.clear();
   await app.clock!.runFor(8500);
   expect(app.count("id:solo-jobs-page-error")).toBe(0);
-  expect([app.count(job("a")), app.count(job("b"))]).toEqual([0, 1]);
+  expect(jobsIn(app, ["a", "b"])).toEqual([["b"], ["a"]]);
 });
 
 test("a late /topics answer brings no deleted thread and no old title back, and leaves a newer thread listed", async () => {
@@ -492,24 +559,26 @@ test("late answers of the agent that was left land nowhere, and none of them com
   expect([app.count(job("tj")), app.count(job("mj"))]).toEqual([0, 1]);
 });
 
-test("All reads the older pages on request, past pages with no thread; Wait for you and Working are whole without", async () => {
+test("older pages are read on request, past pages with no thread; Wait for you and Working are whole without", async () => {
   // Pages of ten: threads between many other topics.
   const topics: any[] = [];
   for (let n = 0; n < 240; n += 1) topics.push(n % 5 === 4 ? thread(`t${n}`, `Thread ${n}`, n + 1) : topic(`p${n}`, `Plain ${n}`, n + 1));
   topics.push(thread("last", "The oldest", 5000));
-  const w = world({ topics, pageSize: 10, activity: [asking("last"), approving("t234")] });
+  const w = world({ topics, pageSize: 10, activity: [asking("last"), approving("t234"), running("t229")] });
   const { app } = await openSoloWork(w, { location: THREADS });
   await app.waitFor(row("last"));
-  expect(app.count(row("t234"))).toBe(1);
-  expect(app.count("id:solo-load-older")).toBe(0);
-  await choose(app, "threads", "all");
   await settle(app, 4000);
+  const ids = topics.map((item) => item.id);
+  // Whole, and there once, whatever page they are on.
+  const apart = () => threadsIn(app, ids).slice(0, 2);
+  expect(apart()).toEqual([["t234", "last"], ["t229"]]);
   const count = () => topics.filter((item) => app.count(row(item.id)) === 1).length;
   const first = count();
   expect(first).toBeGreaterThanOrEqual(20);
   expect(first).toBeLessThan(40);
-  // Waiting ones are in All whatever page they are on.
-  expect([app.count(row("last")), app.count(row("t234"))]).toEqual([1, 1]);
+  // The others are as many as were read: there may be more.
+  expect(says(app, section("threads", "other"), `${first - 3}+`)).toBe(true);
+  expect(app.count(`role:header[Other threads, ${first - 3} or more]`)).toBe(1);
   // A page that fails says so and is tried again by a press.
   w.fail.add("/topics");
   await app.press("id:solo-load-older");
@@ -523,6 +592,8 @@ test("All reads the older pages on request, past pages with no thread; Wait for 
   }
   expect(app.count("id:solo-load-older")).toBe(0);
   expect(count()).toBe(49);
+  expect(app.count("role:header[Other threads, 46]")).toBe(1);
+  expect(apart()).toEqual([["t234", "last"], ["t229"]]);
   // All of them stay over the polls, each once.
   await poll(app);
   expect(count()).toBe(49);
@@ -542,6 +613,22 @@ test("a topic deleted meanwhile leaves the lists, also one past the first page, 
   expect(says(app, "id:solo-threads-page", "Nothing waits for you.")).toBe(true);
 });
 
+test("a failed refresh keeps the sections as they were, and says so", async () => {
+  const w = mixed();
+  const { app } = await openSoloWork(w, { location: JOBS });
+  await app.waitFor(job("live"));
+  const before = jobsIn(app);
+  for (const path of ["/topics", "/topics/activity", "/todo/runs"]) w.fail.add(path);
+  await poll(app);
+  await app.waitFor("id:solo-jobs-page-error");
+  expect(jobsIn(app)).toEqual(before);
+  expect(app.count("role:header[Other job topics, 3]")).toBe(1);
+  w.fail.clear();
+  await poll(app);
+  expect(app.count("id:solo-jobs-page-error")).toBe(0);
+  expect(jobsIn(app)).toEqual(before);
+});
+
 test("loading, failed and empty pages are told apart; another agent's page is its own", async () => {
   const other = world({ topics: [thread("theirs", "Their thread", 1)], activity: [asking("theirs")] });
   const w = world({ fail: new Set(["/topics"]), others: { ep_other: other } });
@@ -550,19 +637,25 @@ test("loading, failed and empty pages are told apart; another agent's page is it
     endpoints: [localEndpoint(), localEndpoint({ endpoint_ref: "ep_other", name: "Other", agent_name: "Other", instance_id: "other" })],
   });
   await app.waitFor("id:solo-threads-page-error");
-  expect(app.count("id:solo-threads-page-empty")).toBe(0);
+  for (const id of ["waiting", "working", "other"]) {
+    expect([id, app.count(`${section("threads", id)}-empty`), says(app, section("threads", id), "0")]).toEqual([id, 0, false]);
+    expect(says(app, section("threads", id), "Not known yet.")).toBe(true);
+  }
   w.fail.clear();
   await poll(app);
-  await app.waitFor("id:solo-threads-page-empty");
+  await app.waitFor("id:solo-threads-page-waiting-empty");
+  // Nothing at all: each section says so, with its zero.
+  expect(heads(app, ["Nothing waits for you.", "No thread is working.", "No threads yet."])).toEqual(["Nothing waits for you.", "No thread is working.", "No threads yet."]);
+  expect(["Wait for you, 0", "Working, 0", "Other threads, 0"].map((name) => app.count(`role:header[${name}]`))).toEqual([1, 1, 1]);
   await app.host.send("morph.pop", { location: "/e/ep_other/solo/threads" });
   await settle(app, 1500);
   await app.waitFor(row("theirs"));
   await app.host.send("morph.pop", { location: "/e/default/solo/threads" });
   await settle(app, 1500);
-  await app.waitFor("id:solo-threads-page-empty");
+  await app.waitFor("id:solo-threads-page-waiting-empty");
   expect(app.count(row("theirs"))).toBe(0);
   const jobs = await openSoloWork(world(), { location: `${JOBS}?show=all` });
-  await jobs.app.waitFor("id:solo-jobs-page-empty");
+  await jobs.app.waitFor("id:solo-jobs-page-other-empty");
   expect(says(jobs.app, "id:solo-jobs-page", "No job has run yet.")).toBe(true);
 });
 
@@ -576,10 +669,10 @@ test("logged out and in again: the lists and the unread marks are the new sessio
     await settle(app, 1500);
   };
   await logIn();
-  await app.waitFor("id:solo-threads-page-empty");
+  await app.waitFor("id:solo-threads-page-waiting-empty");
   w.activity = [idle("a", "t2", 1)];
   await poll(app);
-  expect(app.count(row("a"))).toBe(1);
+  expect(threadsIn(app, ["a"])).toEqual([["a"], [], []]);
   await app.press("id:nav-settings");
   await app.waitFor("id:settings-section-general");
   await app.press("id:settings-section-general");
@@ -591,7 +684,7 @@ test("logged out and in again: the lists and the unread marks are the new sessio
   await settle(app, 1500);
   await app.host.send("morph.pop", { location: THREADS });
   await settle(app, 1500);
-  await app.waitFor("id:solo-threads-page-empty");
+  await app.waitFor("id:solo-threads-page-waiting-empty");
 });
 
 for (const [lang, title, jobsTitle] of [

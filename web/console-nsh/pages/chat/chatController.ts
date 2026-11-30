@@ -167,10 +167,10 @@ import {
 import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
 import { createTodoJobControl } from "../../components/chat/todoJob";
-import { attentionWaits, attentionWorks, topicAttention } from "../../lib/core/solo-overview.js";
+import { attentionWaits, attentionWorks, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
 import { acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
 import { SystemBackScope } from "../../lib/systemBack";
-import { beginTopicsPage, type SoloThreadFilter } from "../solo/soloWork";
+import { beginTopicsPage, type SoloThreadGroup } from "../solo/soloWork";
 
 const POLL_INTERVAL_MS = 1200;
 const POLL_RETRY_MAX_MS = 15000;
@@ -803,13 +803,14 @@ export function createChatController() {
       setSoloDashboardWanted(open);
     });
   }
-  // Which of its threads the dashboard shows: the reader's choice for as long as Solo's conversation is
-  // the one shown, the sheet shut and opened or the window resized meanwhile; then the first again.
-  const soloFilter = signal<SoloThreadFilter>("waiting");
-  const soloFilterScope = computed(() => (soloConversationShown() ? `agent ${submitEndpointRef()}` : ""));
+  // Which groups of its threads the dashboard has open: every one at first, then the reader's choice
+  // for as long as Solo's conversation is the one shown, the sheet shut and opened or the window
+  // resized meanwhile.
+  const soloGroupsOpen = signal<SoloThreadGroup[]>([...SOLO_THREAD_GROUPS] as SoloThreadGroup[]);
+  const soloGroupsScope = computed(() => (soloConversationShown() ? `agent ${submitEndpointRef()}` : ""));
   effect(() => {
-    void soloFilterScope();
-    untracked(() => soloFilter.set("waiting"));
+    void soloGroupsScope();
+    untracked(() => soloGroupsOpen.set([...SOLO_THREAD_GROUPS] as SoloThreadGroup[]));
   });
   // Solo mode has Solo's own page whatever threads there are.
   const hasSidebarTopics = () => (soloMode() ? true : hasVisibleTopics() || cronTopics().length > 0);
@@ -1400,12 +1401,12 @@ export function createChatController() {
     return soloMode() || mobileReturnsToSolo() ? t("chat_back_to_solo") : t("chat_topics_title");
   };
 
-  /** Opens one of Solo's overview pages from its dashboard, the threads' with the selection shown there. */
+  /** Opens one of Solo's overview pages from its dashboard. */
   function openSoloOverview(page: "threads" | "jobs") {
     const path = endpointRoutePath(endpointState.selectedRef, `/solo/${page}`);
     if (!path) return;
     cancelEntryFocus();
-    void navigate(page === "threads" ? locationOf(path, { show: untracked(soloFilter) }) : path, { motion: "forward" });
+    void navigate(path, { motion: "forward" });
   }
 
   /**
@@ -4581,7 +4582,7 @@ export function createChatController() {
     soloDashboardAvailable,
     soloDashboardToggleLabel,
     toggleSoloDashboard,
-    soloFilter,
+    soloGroupsOpen,
     openSoloOverview,
     soloThreadNote,
     showTopicSidebar,

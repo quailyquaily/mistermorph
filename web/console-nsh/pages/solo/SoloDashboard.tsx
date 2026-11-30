@@ -2,34 +2,20 @@
 // on a phone a sheet from the right over it (pages/chat/ChatPage.tsx). Two sections, each a few rows
 // and a way to all of them (pages/solo/SoloOverviewPages.tsx):
 //
-//   - the current work threads, in one of three selections (Wait for you, Working, All), which overlap;
+//   - the current work threads, in three groups that fold each on its own (Wait for you, Working, and
+//     the other threads); a thread is in one of them, and moves by itself as its work does;
 //   - the jobs at work: the topics whose runs are running now, whatever their schedules say.
 //
-// It only shows: what the rows are is decided in lib/core/solo-overview.js and read in ./soloWork.ts.
-import { Scroll, Text, View } from "nsh";
+// Which groups are open is the reader's, and nothing else opens or shuts one. It only shows: what the
+// rows are is decided in lib/core/solo-overview.js and read in ./soloWork.ts.
+import { computed, Scroll, Text, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
-import { Tabs, TipButton, Tip } from "../../components/ui";
-import { SOLO_PREVIEW_ROWS, SOLO_THREAD_FILTERS } from "../../lib/core/solo-overview.js";
-import { SoloJobRowView, SoloListState, soloJobsEmpty, SoloThreadRowView, soloThreadsEmpty } from "./SoloRows";
-import {
-  soloJobs,
-  soloJobsError,
-  soloJobsStatus,
-  soloThreads,
-  soloThreadsError,
-  soloThreadsStatus,
-  useSoloWork,
-  type SoloThreadFilter,
-} from "./soloWork";
-
-/** The three selections, in their order; the first two say how many threads they hold. */
-export function soloThreadTabs(prefix: string) {
-  return (SOLO_THREAD_FILTERS as SoloThreadFilter[]).map((id) => {
-    const count = id === "all" ? 0 : soloThreads(id).length;
-    return { id, label: t(`solo_filter_${id}`), count: count > 0 ? count : undefined, testID: `${prefix}-${id}` };
-  });
-}
+import { Accordion, type AccordionFocus } from "../../components/shared/Accordion";
+import { TipButton, Tip } from "../../components/ui";
+import { SOLO_PREVIEW_ROWS } from "../../lib/core/solo-overview.js";
+import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
+import { soloJobs, soloJobsError, soloJobsStatus, soloThreadsError, soloThreadsStatus, useSoloWork, type SoloThreadGroup } from "./soloWork";
 
 function SectionHead(props: { title: string; seeAll: string; mobile: boolean; onSeeAll: () => void; testID: string }) {
   return (
@@ -51,8 +37,9 @@ function SectionHead(props: { title: string; seeAll: string; mobile: boolean; on
 }
 
 export function SoloDashboard(props: {
-  filter: SoloThreadFilter;
-  onFilter: (filter: SoloThreadFilter) => void;
+  /** The open groups of the threads. */
+  open: readonly SoloThreadGroup[];
+  onOpenChange: (open: SoloThreadGroup[]) => void;
   onOpenTopic: (id: string, topic: any) => void;
   onSeeAll: (page: "threads" | "jobs") => void;
   mobile: boolean;
@@ -61,10 +48,23 @@ export function SoloDashboard(props: {
   class?: string;
   style?: Record<string, unknown>;
 }) {
-  useSoloWork(() => (props.filter === "all" ? { kind: "threads", rows: SOLO_PREVIEW_ROWS } : null));
+  // The other threads are read off the topic list: as far as a few rows need it, while they are shown.
+  useSoloWork(() => (props.open.includes("other") ? { kind: "threads", rows: SOLO_PREVIEW_ROWS } : null));
   const edges = createScrollEdges({ start: false });
-  const threads = () => soloThreads(props.filter);
+  const groups = computed(soloThreadGroups);
+  const groupOf = (id: string) => groups().find((group) => group.id === id)!;
   const jobs = () => soloJobs("working");
+  const threadGroup = (id: string, focus: AccordionFocus) => {
+    const rows = () => groupOf(id).rows();
+    return (
+      <View class="pb-1">
+        <Each of={rows().slice(0, SOLO_PREVIEW_ROWS)} key={(row) => row.id}>
+          {(row) => <SoloThreadRowView row={row()} mobile={props.mobile} onOpen={(open) => props.onOpenTopic(open.id, open.topic)} focus={focus} />}
+        </Each>
+        <SoloGroupState rows={rows().length} status={groupOf(id).status()} error={groupOf(id).error()} empty={groupOf(id).empty()} testID={`solo-threads-${id}`} />
+      </View>
+    );
+  };
   return (
     <View class={`bg-sidebar ${props.class ?? ""}`} style={props.style} accessibilityLabel={t("solo_dashboard_title")} testID="chat-solo-dashboard">
       <Scroll
@@ -87,29 +87,17 @@ export function SoloDashboard(props: {
               onSeeAll={() => props.onSeeAll("threads")}
               testID="solo-threads-see-all"
             />
-            <View>
-              <Tabs
-                items={soloThreadTabs("solo-filter")}
-                value={props.filter}
-                onChange={(id) => props.onFilter(id as SoloThreadFilter)}
-                equal
-                narrow
-                accessibilityLabel={t("solo_filter_label")}
-                testID="solo-filter"
+            <SoloLoadError status={soloThreadsStatus("waiting")} error={soloThreadsError()} testID="solo-threads" />
+            <If when={soloThreadsStatus("waiting") !== "unavailable"} else={<SoloUnavailable testID="solo-threads" />}>
+              <Accordion
+                sections={groups().map((group) => ({ id: group.id, title: group.title, count: group.count(), countLabel: group.countLabel() }))}
+                open={props.open}
+                onChange={(open) => props.onOpenChange(open as SoloThreadGroup[])}
+                content={threadGroup}
+                mobile={props.mobile}
+                testID="solo-group"
               />
-            </View>
-            <View class="pt-1">
-              <Each of={threads().slice(0, SOLO_PREVIEW_ROWS)} key={(row) => row.id}>
-                {(row) => <SoloThreadRowView row={row()} mobile={props.mobile} onOpen={(open) => props.onOpenTopic(open.id, open.topic)} />}
-              </Each>
-              <SoloListState
-                rows={threads().length}
-                status={soloThreadsStatus(props.filter)}
-                error={soloThreadsError()}
-                empty={soloThreadsEmpty(props.filter)}
-                testID="solo-threads"
-              />
-            </View>
+            </If>
           </View>
           <View class="h-5" />
           <View class="gap-1" testID="solo-jobs-section">
@@ -128,7 +116,7 @@ export function SoloDashboard(props: {
                 rows={jobs().length}
                 status={soloJobsStatus("working")}
                 error={soloJobsError()}
-                empty={soloJobsEmpty("working")}
+                empty={t("solo_jobs_empty_working")}
                 testID="solo-jobs"
               />
             </View>
