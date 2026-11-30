@@ -40,3 +40,16 @@ Checks: manager independently reran configured gofmt/vet/test gate, pass. Coder 
 Not checked: Android/iOS device/emulator or APK/IPA; native system paint/icon parity remains unverified. Chrome screenshots use emulated insets, not native proof. No real keyboard, runtime changing insets, closing-animation frame inspection, physical mobile browser/PWA or desktop Rust tests. Known upstream nsh 0.6.0 limitation: Android rotation can reset icons to system mode until theme changes/restart; navigation icons still follow system. Review must assess this against acceptance and app-wide foreground scope.
 
 Outside-dir writes reported: Claude harness temporary output and project tool-results/memory notes; shared module cache used. No unmanaged installs. Temporary factory test homes and artifacts removed at run end.
+
+
+## factory · review · 2026-11-30 19:30
+head: 50d38a761a3c20ca2c9fb37a73f4acabb6fc152f
+verdict: pass
+notes:
+- [P3] web/console-nsh/PORTING.md:535-536: Recovery after Android configuration changes requires a light/dark scheme change, not any theme change. nsh 0.6.0 Core::set_appearance returns early for an unchanged scheme. Example traced in runtime source: system dark, Aojashin light, rotate, then select S.P.Q.R. light: white icons remain; switching to Midnight/Bunko or restarting reapplies them. Clarify the documented recovery.
+
+Claude Code reviewed all six changed files against the request/plan and origin/master...HEAD, base/merge-base f170616ebf73c0766a1fd04d0a515dc3d273c700. No P0/P1/P2 findings. Merge-tree confirms clean integration. Sheet-only background change preserves wide-column surfaces and existing inset/lifecycle ownership. App-wide foreground=auto follows app appearance; configuration-change reset is an upstream limitation, not introduced here: base already used system-mode icons.
+
+Validation: configured gofmt/vet/go test gate passed (172 packages); nsh check 0.6.0 passed. Required scripts/test.sh ran 204 files: headless checks passed after runner retry; six Chrome files initially failed due to TMPDIR socket-path length (script exit 1), then all six passed standalone with a shorter relative TMPDIR referring to the same scratch directory, 25/25 tests. Thus no persistent test failure; do not interpret the initial suite command as exit 0. New tests passed 11/11; on a base copy ten fail and the wide-column check passes. Manager inspected validation logs and clean tracked worktree/head. No installs or commits by reviewer.
+
+Residual risks: no Android/iOS device, emulator, APK/IPA, native screenshots, physical mobile web/PWA, real keyboard, live changing insets, closing animation frames or desktop Rust tests. Native parity remains unverified; platform assessment is source-based. Harness tool-results and a harness cwd marker were reported outside dir and recorded locally for owner-confirmed clean only. No outside-dir deletion.
