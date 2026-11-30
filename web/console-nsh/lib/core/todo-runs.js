@@ -38,6 +38,25 @@ export function normalizeTodoRuns(raw) {
   return runs;
 }
 
+// todoRunList is the API list as it is, every execution of its own: [{ jobID, state, manual,
+// startedAt, runID, stopping }]. A run listed twice (the same run ID) is there once.
+export function todoRunList(raw) {
+  const out = [];
+  const seen = new Set();
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const run = [...normalizeTodoRuns([item])][0];
+    if (!run) continue;
+    const [jobID, entry] = run;
+    if (entry.runID) {
+      const key = `${jobID}\u0000${entry.runID}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    out.push({ jobID, ...entry });
+  }
+  return out;
+}
+
 // normalizeFinishedTodoRuns turns GET /todo/runs "finished" into a Map from run ID to
 // { id, status, stopping }; rows without a run ID or a known status are left out.
 export function normalizeFinishedTodoRuns(raw) {

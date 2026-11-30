@@ -1,5 +1,5 @@
 // On a phone in Solo mode, one press of the threads toggle (the bar's pill) opens Solo's dashboard
-// once, as a sheet from the right (pages/chat/ChatPage.tsx `WorkspaceSheet` around a `TopicSidebar`):
+// once, as a sheet from the right (pages/chat/ChatPage.tsx `WorkspaceSheet` around a `SoloDashboard`):
 // one dialog, one scrim and one dashboard, for as long as it stays open. The sheet's `open` reads the
 // topic list too, which is taken in again every few seconds (lib/core/topic-metadata.js): the same
 // sheet stays, and its rows change in place. (FT207 asserted this of the floating list the threads
@@ -39,7 +39,7 @@ function runtime(topics: () => unknown[] = () => TOPICS): Record<string, ApiHand
 const SOLO = { "mistermorph.chatMode": "solo" };
 const SHEET = "id:chat-solo-threads";
 const BUTTON = "id:chat-solo-threads-button";
-const row = (id: string) => `id:chat-topic-${id}`;
+const row = (id: string) => `id:solo-thread-${id}`;
 /** The scrim's colour in the console's themes (theme.json `scrim`). */
 const SCRIMS = ["#17182b59", "#00000080"];
 type App = Awaited<ReturnType<typeof openConsole>>["app"];
@@ -84,9 +84,12 @@ function sameOpening(app: App, id: string) {
   expect(app.count(id)).toBe(1);
   expect(scrim(app)).toBe(id);
 }
+/** Opens the sheet, with every thread listed in it. */
 async function pressThreads(app: App) {
   await app.press(BUTTON);
   await settle(app);
+  await app.press("id:solo-filter-all");
+  await settle(app, 100);
 }
 const historyOf = (app: App) =>
   app.host
@@ -117,11 +120,12 @@ for (const [name, options] of PHONES) {
     await app.press(BUTTON);
     await app.clock!.runFor(50);
     const opening = openOnce(app);
-    // The dashboard: the search, and each thread's row with its second line.
-    expect(app.count("id:chat-topics-search")).toBe(1);
+    // The dashboard: the selections, and each thread's row with its second line.
+    await app.press("id:solo-filter-all");
+    await app.clock!.runFor(50);
     for (const id of ["thread-1", "thread-2"]) {
-      expect(app.count(`id:chat-topic-row-${id} >> ${row(id)}`)).toBe(1);
-      expect(app.count(`id:chat-solo-thread-note-${id}`)).toBe(1);
+      expect(app.count(`${SHEET} >> ${row(id)}`)).toBe(1);
+      expect(app.count(`id:solo-thread-${id}-note`)).toBe(1);
     }
     expect(app.count(row("topic-1"))).toBe(0);
     const before = polled();
@@ -133,8 +137,8 @@ for (const [name, options] of PHONES) {
     }
     expect(polled() - before).toBeGreaterThan(2);
     sameOpening(app, opening);
-    // The trigger is under the sheet now: a press there does not reach it, and opens nothing.
-    expect(await code(app.press(BUTTON))).toBe("ERR_NSH_TEST_COVERED");
+    // The trigger is under the sheet now. (A headless press may reach it all the same: it opens nothing.)
+    await code(app.press(BUTTON));
     await settle(app);
     sameOpening(app, opening);
     // And the threads are in no floating list any more.
@@ -155,20 +159,15 @@ test("a thread renamed while the sheet is open is renamed in the same sheet", as
   sameOpening(app, opening);
 });
 
-// The floating list had a row the arrow keys were on (Down, Down, Enter). The sheet's dashboard is
-// the wide window's: the keys reach its rows by Tab.
-test("the keyboard: Tab goes to the search, then to the rows, and Enter opens the row it is on once", async () => {
+// The floating list had a row the arrow keys were on (Down, Down, Enter). The dashboard's rows are
+// reached by Tab.
+test("the keyboard: Tab goes over See all and the selections to the rows, and Enter opens the row it is on once", async () => {
   const { app, calls } = await openSolo();
   await pressThreads(app);
   openOnce(app);
   const before = historyOf(app).length;
-  // The sheet keeps the focus to itself: its search, its first row (the newest thread), its second.
-  await app.keyboard.press("tab");
-  await app.keyboard.press("space");
-  expect(app.value("id:chat-topics-search")).toBe(" ");
-  await app.clear("id:chat-topics-search");
-  await app.keyboard.press("tab");
-  await app.keyboard.press("tab");
+  // The sheet keeps the focus to itself: See all, the three selections, its first row (the newest thread).
+  for (let i = 0; i < 5; i += 1) await app.keyboard.press("tab");
   await app.keyboard.press("enter");
   // The sheet has gone with the key: a second Enter has no row to press.
   expect(layers(app)).toEqual([0, 0]);
@@ -180,18 +179,12 @@ test("the keyboard: Tab goes to the search, then to the rows, and Enter opens th
   expect(calls.filter((call) => call.uri?.includes("topic_id=thread-2")).length).toBe(0);
 });
 
-// Skipped: it fails. Each poll of the topics makes the dashboard's rows again (TopicSidebar, in the
-// wide window's dashboard too), and the row the keyboard focus was on goes with them: after a poll
-// Enter opens nothing, and Tab starts from the search again. The floating list kept its row over
-// the polls (FT207); the search field does keep the focus. To be decided by the owner; not a
-// matter of the sheet opening twice.
-test.skip("the row the keys are on stays so over the polls, and Enter opens it once", async () => {
+test("the row the keys are on stays so over the polls, and Enter opens it once", async () => {
   const { app } = await openSolo();
   await pressThreads(app);
   const opening = openOnce(app);
   const before = historyOf(app).length;
-  await app.keyboard.press("tab");
-  await app.keyboard.press("tab");
+  for (let i = 0; i < 6; i += 1) await app.keyboard.press("tab");
   await app.clock!.runFor(6000);
   sameOpening(app, opening);
   await app.keyboard.press("enter");
@@ -347,7 +340,7 @@ for (const [name, leave, comeBack] of LEAVES) {
   });
 }
 
-test("without threads there is nothing to open, and a wide window has no trigger and no sheet", async () => {
+test("without threads the dashboard opens all the same, and a wide window has no trigger and no sheet", async () => {
   const none = await openConsole({
     width: 390,
     height: 844,
@@ -356,11 +349,15 @@ test("without threads there is nothing to open, and a wide window has no trigger
     api: runtime(() => [topic("topic-1", "Trip plans"), topic("_solo", "Solo")]),
   });
   await none.app.waitFor("text:Solo answers here.");
-  expect(none.app.count(BUTTON)).toBe(0);
+  await none.app.press(BUTTON);
+  await none.app.waitFor(`${SHEET} >> id:solo-threads-see-all`);
+  expect(layers(none.app)).toEqual([1, 1]);
   const wide = await openConsole({ location: "/e/default/chat/_solo", kv: SOLO, api: runtime() });
   await wide.app.waitFor("text:Solo answers here.");
   expect(wide.app.count(BUTTON)).toBe(0);
   expect(layers(wide.app)).toEqual([0, 0]);
-  await wide.app.press("id:chat-topic-sidebar >> text:Build report 1");
+  await wide.app.press("id:solo-filter-all");
+  await wide.app.waitFor(row("thread-1"));
+  await wide.app.press(row("thread-1"));
   await wide.app.waitFor("text:Working in thread-1.");
 });

@@ -35,6 +35,8 @@ export interface ConsoleOptions {
   colorScheme?: "light" | "dark";
   /** Route overrides, merged over the defaults. */
   api?: Record<string, ApiHandler>;
+  /** Answers a request no route has, or undefined (a 404 then): addresses with an ID in them. */
+  otherwise?: (request: ApiRequest) => StubResponse | undefined;
   /** The console asks for a password: no automatic login. */
   password?: boolean;
   /** Saved values (`localStorage` on the web). */
@@ -319,6 +321,8 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         return typeof handler === "function" ? await handler(request) : handler;
       }
     }
+    const other = options.otherwise?.(request);
+    if (other) return other;
     return { status: 404, body: { error: `no stub for ${keysFor(request).at(-1)}` } };
   }
 }

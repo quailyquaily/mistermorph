@@ -71,12 +71,9 @@ import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID,
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
   activelyViewedTopic,
-  createTopicActivityTracker,
   cronRunningCount,
-  topicActivitySignature,
   TOPIC_ACTIVITY_DONE,
   TOPIC_ACTIVITY_PENDING,
-  TOPIC_ACTIVITY_RUNNING,
   TOPIC_ACTIVITY_WAITING,
 } from "../../lib/core/topic-activity.js";
 import { contextMeter } from "../../lib/core/context-meter.js";
@@ -127,7 +124,7 @@ import { createComposerDrop, fileDropAvailable, localDirectoryUsable } from "../
 import { createComposerPaste, filePasteAvailable, type PastedContent } from "../../components/chat/filePaste";
 import { draftImageLimitMessage, modelImageNote } from "../../components/chat/imagePaste";
 import { createUploadGate, formatLimit, missingReferenceIndexes, UPLOAD_MAX_FILE_BYTES, uploadFailure } from "../../components/chat/uploads";
-import { currentRoute, locationOf, navigation, router } from "../../lib/router";
+import { currentRoute, locationOf, navigate, navigation, router, topicOrigin } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { dismissSoftKeyboard } from "../../lib/softKeyboard";
@@ -170,6 +167,10 @@ import {
 import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
 import { createTodoJobControl } from "../../components/chat/todoJob";
+import { attentionWaits, attentionWorks, topicAttention } from "../../lib/core/solo-overview.js";
+import { acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
+import { SystemBackScope } from "../../lib/systemBack";
+import { beginTopicsPage, type SoloThreadFilter } from "../solo/soloWork";
 
 const POLL_INTERVAL_MS = 1200;
 const POLL_RETRY_MAX_MS = 15000;
@@ -178,7 +179,6 @@ const TOPIC_PAGE_LIMIT = 100;
 export const DEFAULT_TOPIC_ID = "default";
 export const AWARENESS_TOPIC_ID = "_awareness";
 const AWARENESS_REFRESH_INTERVAL_MS = 5000;
-const TOPIC_ACTIVITY_REFRESH_INTERVAL_MS = 5000;
 // How often an open Solo looks again while one of its work threads runs (FT186): the thread's card
 // follows its state, and its summary comes in when it ends.
 const SOLO_THREADS_REFRESH_INTERVAL_MS = 3000;
@@ -346,9 +346,6 @@ function applyDefaultHistoryDurationVisibility(items: HistoryItem[]) {
   });
 }
 
-// Keeps acknowledgements while away from the chat, within this session.
-const topicActivityTracker = createTopicActivityTracker();
-
 function newHistoryID() {
   return `${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
 }
@@ -410,6 +407,8 @@ export type { FilePreviewState };
 
 export function createChatController() {
   let viewActive = true;
+  /** Whether the page is the one shown, not one on its way out. */
+  const pageShown = SystemBackScope();
 
   /* ---------- the route, the endpoint ---------- */
 
@@ -507,8 +506,6 @@ export function createChatController() {
   const topicDeleting = signal(false);
   const topicDeleteError = signal("");
   const topicSidebarView = signal<SidebarView>(topicSidebarViewFor(untracked(() => currentRoute().params.topic_id), loadTopicSidebarView()));
-  const topicActivity = signal<Map<string, any>>(new Map());
-  let topicActivityKey = "";
   const topicTagSaves = signal<Set<string>>(new Set());
   const topicTagsError = signal("");
   const topicNameRequests = signal<Set<string>>(new Set());
@@ -779,12 +776,13 @@ export function createChatController() {
   }
 
   // Solo's dashboard: the column at the right of Solo's own conversation on a wide window (its
-  // threads for now). Open unless the reader shut it; the choice is kept on this device. One
+  // current threads and the jobs at work, pages/solo/SoloDashboard.tsx). There with or without any of
+  // them. Open unless the reader shut it; the choice is kept on this device. One
   // column stands at the conversation's right at a time: the workspace panel, while it is open,
   // takes the dashboard's place, and opening either closes the other (the two toggles of the chat
   // page's toolbar pill).
   const soloDashboardWanted = signal(localStore.getItem(SOLO_DASHBOARD_STORAGE_KEY) !== "false");
-  const soloDashboardAvailable = () => soloConversationShown() && !mobileTopicSplitEnabled() && soloThreads().length > 0;
+  const soloDashboardAvailable = () => soloConversationShown() && !mobileTopicSplitEnabled();
   const soloDashboardOpen = () => soloDashboardWanted() && !(workspaceSidebarAvailable() && workspaceSidebarOpen());
   const soloDashboardToggleLabel = () => (soloDashboardOpen() ? t("chat_solo_dashboard_close") : t("chat_solo_dashboard_open"));
   function setSoloDashboardWanted(open: boolean) {
@@ -803,7 +801,16 @@ export function createChatController() {
       setSoloDashboardWanted(open);
     });
   }
-  const hasSidebarTopics = () => (soloMode() ? soloThreads().length > 0 : hasVisibleTopics() || cronTopics().length > 0);
+  // Which of its threads the dashboard shows: the reader's choice for as long as Solo's conversation is
+  // the one shown, the sheet shut and opened or the window resized meanwhile; then the first again.
+  const soloFilter = signal<SoloThreadFilter>("waiting");
+  const soloFilterScope = computed(() => (soloConversationShown() ? `agent ${submitEndpointRef()}` : ""));
+  effect(() => {
+    void soloFilterScope();
+    untracked(() => soloFilter.set("waiting"));
+  });
+  // Solo mode has Solo's own page whatever threads there are.
+  const hasSidebarTopics = () => (soloMode() ? true : hasVisibleTopics() || cronTopics().length > 0);
   const cronRunning = () => cronRunningCount(topicActivity());
   const cronToggleLabel = () =>
     cronRunning() > 0 ? t("chat_topics_view_cron_running", { count: cronRunning() }) : t("chat_topics_view_cron");
@@ -1379,13 +1386,34 @@ export function createChatController() {
       from.endpointRef === String(submitEndpointRef() || "").trim()
     );
   };
-  /** What the phone bar's back arrow says it goes to. */
-  const mobileBackTitle = () => (soloMode() || mobileReturnsToSolo() ? t("chat_back_to_solo") : t("chat_topics_title"));
+  // A topic opened from one of Solo's overview pages goes back there (lib/topicOrigin.ts).
+  const overviewOrigin = () => {
+    const from = topicOrigin();
+    return from && !creatingTopic() && from.topicID === normalizeTopicID(selectedTopicID()) && from.endpointRef === endpointState.selectedRef ? from : null;
+  };
+  /** What the way back from the open topic says it goes to. */
+  const mobileBackTitle = () => {
+    const from = overviewOrigin();
+    if (from) return t(from.page === "soloJobs" ? "solo_back_to_jobs" : "solo_back_to_threads");
+    return soloMode() || mobileReturnsToSolo() ? t("chat_back_to_solo") : t("chat_topics_title");
+  };
 
-  /** Opens a topic from Solo's chips and thread cards; on a phone, Back from it returns to Solo. */
-  function openTopicFromSolo(topicID: string) {
+  /** Opens one of Solo's overview pages from its dashboard, the threads' with the selection shown there. */
+  function openSoloOverview(page: "threads" | "jobs") {
+    const path = endpointRoutePath(endpointState.selectedRef, `/solo/${page}`);
+    if (!path) return;
+    cancelEntryFocus();
+    void navigate(page === "threads" ? locationOf(path, { show: untracked(soloFilter) }) : path, { motion: "forward" });
+  }
+
+  /**
+   * Opens a topic from Solo's chips, thread cards and dashboard; on a phone, Back from it returns to Solo.
+   * `topic`: what is known of it, for one that is on no page of the topic list read so far.
+   */
+  function openTopicFromSolo(topicID: string, topic: any = null) {
     const id = normalizeTopicID(topicID);
     if (!id) return;
+    if (normalizeTopicID(topic?.id) === id && !findTopic(id)) topics.set([...untracked(topics), topic].sort(compareTopicsNewestFirst));
     const fromSolo =
       untracked(mobileTopicSplitEnabled) && !untracked(creatingTopic) && isSoloTopicID(normalizeTopicID(untracked(selectedTopicID))) && !isSoloTopicID(id);
     // One change: the topic is never shown for a moment as one opened another way.
@@ -1397,22 +1425,39 @@ export function createChatController() {
 
   // Solo mode opens on Solo: the chat page's own address (no topic named) shows its conversation,
   // as it shows the topic list in Topics mode. Choosing the mode while a topic outside Solo's
-  // threads is open goes there too, since that topic is not on this page any more.
+  // threads is open goes there too, since that topic is not on this page any more. A job's topic is
+  // none of Solo's threads and is never marked as one, but opening it (from the dashboard, its
+  // overview, the TODO page, its address) is opening it: it stays.
+  let chosenMode = untracked(() => chatModeState.mode);
+  let modeJustChosen = false;
   effect(() => {
+    const mode = chatModeState.mode;
+    if (mode !== chosenMode) modeJustChosen = mode === "solo";
+    chosenMode = mode;
     if (!soloMode()) return;
     const at = routeTopicID();
     const making = creatingTopic();
     const selected = normalizeTopicID(selectedTopicID());
     untracked(() => {
+      const justChosen = modeJustChosen;
+      modeJustChosen = false;
       if (making) return;
       const shown = selected ? topics().find((topic) => normalizeTopicID(topic?.id) === selected) : null;
-      const outside = Boolean(selected) && !isSoloTopicID(selected) && shown !== undefined && shown !== null && !topicStartedFromSolo(shown);
+      const known = shown !== undefined && shown !== null;
+      const jobTopic = known && !justChosen && topicJobID(shown) !== "";
+      const outside = Boolean(selected) && !isSoloTopicID(selected) && known && !topicStartedFromSolo(shown) && !jobTopic;
       if ((!at && !selected) || outside) selectTopic(SOLO_TOPIC_ID, { replace: true });
     });
   });
 
   /** Leaves the open conversation as Back does: to Solo when it was opened from there, else to the topic list. */
   function leaveConversation() {
+    const origin = untracked(overviewOrigin);
+    if (origin) {
+      // The overview takes the topic's place in the history, as Solo does when Back goes there.
+      void navigate(origin.location, { replace: true, motion: "back" });
+      return;
+    }
     if (untracked(soloMode) || untracked(mobileReturnsToSolo)) {
       // Solo takes the topic's place in the history, as the topic list does when Back goes there.
       const topicID = normalizeTopicID(untracked(selectedTopicID));
@@ -2561,11 +2606,14 @@ export function createChatController() {
     return topicActivity().get(normalizeTopicID(topic?.id))?.status || "";
   }
 
-  /** A work thread's state for Solo's list: waiting for the person, running, or neither. */
+  /**
+   * A work thread's state for Solo's list: waiting for the person, running, or neither (queued work, and
+   * a completion not viewed yet, which its mark says). As Solo's dashboard has it.
+   */
   function soloThreadState(topic: any): "waiting" | "running" | "" {
-    const status = topicActivityState(topic);
-    if (status === TOPIC_ACTIVITY_WAITING || status === TOPIC_ACTIVITY_PENDING) return "waiting";
-    return status === TOPIC_ACTIVITY_RUNNING ? "running" : "";
+    const state = topicAttention(topicActivity().get(normalizeTopicID(topic?.id)));
+    if (state !== "done" && attentionWaits(state)) return "waiting";
+    return attentionWorks(state) ? "running" : "";
   }
 
   /** A work thread's second line in Solo's list: its state while it waits or runs, else when it last changed. */
@@ -2587,41 +2635,13 @@ export function createChatController() {
     return untracked(() =>
       activelyViewedTopic({
         topicID: normalizeTopicID(selectedTopicID()),
-        viewActive,
+        viewActive: viewActive && (pageShown ? pageShown() : true),
         visibilityState: isVisible() ? "visible" : "hidden",
         focused: hasFocus(),
         showChatPane: showChatPane(),
         creatingTopic: creatingTopic(),
       }),
     );
-  }
-
-  function publishTopicActivity() {
-    const next = topicActivityTracker.snapshot();
-    const key = topicActivitySignature(next);
-    if (key !== topicActivityKey) {
-      topicActivityKey = key;
-      topicActivity.set(next);
-    }
-  }
-
-  function acknowledgeViewedTopic() {
-    topicActivityTracker.acknowledge(viewedTopicID());
-    publishTopicActivity();
-  }
-
-  async function refreshTopicActivity() {
-    const endpointRef = String(untracked(submitEndpointRef) || "").trim();
-    if (!viewActive || !untracked(consoleTopicsEnabled) || !endpointRef || !isVisible()) return;
-    const request = topicActivityTracker.beginRequest();
-    try {
-      const data = await runtimeApiFetchForEndpoint(endpointRef, "/topics/activity");
-      if (!viewActive || endpointRef !== String(untracked(submitEndpointRef) || "").trim()) return;
-      topicActivityTracker.apply(request, data?.topics, viewedTopicID());
-      publishTopicActivity();
-    } catch {
-      // Failed polls leave both the completion baseline and acknowledgements intact.
-    }
   }
 
   const topicIsActive = (topic: any) =>
@@ -4226,13 +4246,11 @@ export function createChatController() {
 
   // A TODO item's topic gets its runs while nobody chats in it, so the poll also brings the time of
   // its latest run, which orders the TODO list.
-  useTopicMetadata(topics, () => submitEndpointRef(), ((topic: any) => isCronTopicID(topic?.id)) as never);
+  useTopicMetadata(topics, () => submitEndpointRef(), ((topic: any) => isCronTopicID(topic?.id)) as never, beginTopicsPage as never);
 
   function onPageVisibilityChange() {
-    acknowledgeViewedTopic();
     if (isVisible()) {
       resumeTrackedTasks();
-      void refreshTopicActivity();
       // A load that failed is tried again at once, from the shortest wait.
       if (untracked(chatLoadFailed)) {
         chatLoadRetryAttempt = 0;
@@ -4272,24 +4290,15 @@ export function createChatController() {
     cleanup(() => clearInterval(timer));
   });
 
-  // The topic list's activity marks follow tasks in every topic, not only the open one.
-  effect(() => {
-    const enabled = consoleTopicsEnabled();
-    const endpointRef = String(submitEndpointRef() || "").trim();
-    untracked(() => {
-      topicActivityTracker.setEndpoint(enabled ? endpointRef : "");
-      publishTopicActivity();
-    });
-    if (!enabled) return;
-    untracked(() => void refreshTopicActivity());
-    const timer = setInterval(() => void refreshTopicActivity(), TOPIC_ACTIVITY_REFRESH_INTERVAL_MS);
-    cleanup(() => clearInterval(timer));
-  });
+  // The topic list's activity marks follow tasks in every topic, not only the open one; the one shown is
+  // what is viewed. One poll and one tracker with Solo's overview pages (lib/topicActivity.ts).
+  useTopicActivity(viewedTopicID);
 
   effect(() => {
     void selectedTopicID();
     void showChatPane();
     void creatingTopic();
+    void pageShown?.();
     untracked(acknowledgeViewedTopic);
   });
 
@@ -4450,7 +4459,6 @@ export function createChatController() {
   cleanup(() => {
     viewActive = false;
     composerPaste.close();
-    topicActivityTracker.beginRequest();
     closeComposerFilePreview();
     // The drafts go with the controller: their picked files go back to the host.
     for (const key of [...composerFileDrafts.keys()]) {
@@ -4563,6 +4571,8 @@ export function createChatController() {
     soloDashboardAvailable,
     soloDashboardToggleLabel,
     toggleSoloDashboard,
+    soloFilter,
+    openSoloOverview,
     soloThreadNote,
     showTopicSidebar,
     showChatPane,
@@ -4671,6 +4681,7 @@ export function createChatController() {
     showTopicsView,
     mobileBack,
     mobileBackTitle,
+    overviewOrigin,
     mobileReturnsToSolo,
     leaveConversation,
     openTopicFromSolo,

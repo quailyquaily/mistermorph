@@ -1,8 +1,8 @@
 // Solo mode (lib/stores/chatModeStore.js): the chat page is Solo's conversation and the work threads
 // it started, and Topics mode is the topic list as it always was; one or the other, chosen on this
-// device. In Solo mode the navigation's item is named Solo, the page opens on Solo, the list holds
-// only Solo's threads (at the conversation's right, then at its left once one is open), and on a
-// phone Solo is the page itself, with its threads in a list over it.
+// device. In Solo mode the navigation's item is named Solo, the page opens on Solo with its dashboard at
+// the conversation's right (tests/chat-solo-dashboard.test.tsx), the list at the left of an open thread
+// holds only Solo's threads, and on a phone Solo is the page itself, with its dashboard in a sheet.
 import { expect, test } from "nsh/test";
 import { openConsole, type ApiHandler, type ApiRequest } from "./harness";
 
@@ -37,6 +37,11 @@ function runtime(topics: unknown[] = TOPICS): Record<string, ApiHandler> {
 const SOLO = { "mistermorph.chatMode": "solo" };
 const PHONE = { width: 390, height: 844 };
 type App = Awaited<ReturnType<typeof openConsole>>["app"];
+/** Every thread, in the dashboard's All. */
+async function showAll(app: App, part = "id:chat-solo-dashboard") {
+  await app.waitFor(`${part} >> id:solo-filter-all`);
+  await app.press(`${part} >> id:solo-filter-all`);
+}
 /** What the app kept as this device's chat mode, in order. */
 const kept = (app: App) =>
   app.host
@@ -63,15 +68,17 @@ test("Solo mode on a desktop: the page opens on Solo, the navigation says Solo, 
   await app.waitFor("text:Solo answers here.");
   expect(lastLocation(app).endsWith("/chat/_solo")).toBe(true);
   expect(app.shows("id:nav-chat >> text:Solo")).toBe(true);
-  expect(app.shows("id:chat-topic-sidebar >> text:Build report")).toBe(true);
+  await showAll(app);
+  await app.waitFor("id:chat-solo-dashboard >> text:Build report");
+  expect(app.count("id:chat-topic-sidebar")).toBe(0);
   // Solo's dashboard is not the topic list: no title, mode menu, view toggle or New.
   expect(app.count("id:chat-topics-title")).toBe(0);
   expect(app.count("id:chat-mode-menu-trigger")).toBe(0);
   expect(app.count("id:chat-topics-view-agents")).toBe(0);
   expect(app.count("id:chat-topic-new")).toBe(0);
   // Nothing else of the topic list: not the other topics, not Solo as a row.
-  expect(app.shows("id:chat-topic-sidebar >> text:Trip plans")).toBe(false);
-  expect(app.count("id:chat-topic-row-_solo")).toBe(0);
+  expect(app.count("text:Trip plans")).toBe(0);
+  expect(app.count("id:chat-topic-row-_solo") + app.count("id:solo-thread-_solo")).toBe(0);
   // On Solo itself there is nowhere to go back to.
   expect(app.count("id:chat-solo-back")).toBe(0);
 });
@@ -79,7 +86,9 @@ test("Solo mode on a desktop: the page opens on Solo, the navigation says Solo, 
 test("a thread opened from the list shows with the way back to Solo as the list's head", async () => {
   const { app } = await openConsole({ location: "/e/default/chat", kv: SOLO, api: runtime() });
   await app.waitFor("text:Solo answers here.");
-  await app.press("id:chat-topic-sidebar >> text:Build report");
+  await showAll(app);
+  await app.waitFor("id:solo-thread-thread-1");
+  await app.press("id:solo-thread-thread-1");
   await app.waitFor("text:Working in the thread.");
   expect(lastLocation(app).endsWith("/chat/thread-1")).toBe(true);
   await app.waitFor("id:chat-solo-back");
@@ -115,18 +124,20 @@ test("Solo mode on a phone: Solo is the page, with no way back, the navigation s
   expect(app.count("id:chat-topic-sidebar")).toBe(0);
   await app.waitFor("id:mobile-nav-peek-button");
   await app.waitFor("id:chat-solo-threads-button");
-  // A round toggle in the bar's pill, named with the count.
+  // A round toggle in the bar's pill, named for what it opens.
   expect(app.shows("id:chat-toolbar")).toBe(true);
-  expect(app.count("label:Threads · 1")).toBe(1);
-  expect(app.count("id:chat-solo-threads-button >> text:/Threads/")).toBe(0);
-  // It opens Solo's dashboard as a sheet: the search and the threads' rows, each with its second line.
+  expect(app.count("label:Solo dashboard")).toBe(1);
+  expect(app.count("id:chat-solo-threads-button >> text:/./")).toBe(0);
+  // It opens Solo's dashboard as a sheet: both sections, and the threads' rows with their second line.
   await app.press("id:chat-solo-threads-button");
-  await app.waitFor("id:chat-solo-threads >> id:chat-topic-row-thread-1 >> id:chat-topic-thread-1");
+  await showAll(app, "id:chat-solo-threads");
+  await app.waitFor("id:chat-solo-threads >> id:solo-thread-thread-1");
   expect(app.count("role:dialog")).toBe(1);
-  expect(app.count("id:chat-solo-threads >> id:chat-topics-search")).toBe(1);
-  expect(app.count("id:chat-solo-threads >> id:chat-solo-thread-note-thread-1")).toBe(1);
-  expect(app.shows("id:chat-solo-threads >> id:chat-topic-thread-1 >> text:Build report")).toBe(true);
-  await app.press("id:chat-solo-threads >> id:chat-topic-thread-1");
+  expect(app.count("id:chat-solo-threads >> id:solo-threads-section")).toBe(1);
+  expect(app.count("id:chat-solo-threads >> id:solo-jobs-section")).toBe(1);
+  expect(app.count("id:chat-solo-threads >> id:solo-thread-thread-1-note")).toBe(1);
+  expect(app.shows("id:chat-solo-threads >> id:solo-thread-thread-1 >> text:Build report")).toBe(true);
+  await app.press("id:chat-solo-threads >> id:solo-thread-thread-1");
   await app.waitFor("id:chat-solo-threads", { state: "gone" });
   await app.waitFor("text:Working in the thread.");
   // A thread is a conversation over Solo: Back returns there, and the navigation is away.
@@ -157,7 +168,7 @@ test("the mode is chosen in Settings and in the phone's bar, and kept on the dev
   await chat.app.waitFor("id:chat-topic-sidebar >> text:Trip plans");
 });
 
-test("Solo's threads are grouped by what they ask of the reader, each with a second line", async () => {
+test("the list beside an open thread groups Solo's threads by what they ask of the reader, each with a second line", async () => {
   const older = new Date(Date.now() - 3 * 86_400_000).toISOString();
   const topics = [
     ...TOPICS,
@@ -166,7 +177,7 @@ test("Solo's threads are grouped by what they ask of the reader, each with a sec
     { id: "thread-4", title: "Old notes", created_at: older, updated_at: older, started_from: "_solo" },
   ];
   const { app } = await openConsole({
-    location: "/e/default/chat",
+    location: "/e/default/chat/thread-1",
     kv: SOLO,
     api: {
       ...runtime(topics),
@@ -208,20 +219,20 @@ test("the dashboard toggle beside the panel toggle hides and shows Solo's dashbo
       .filter((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.chat.soloDashboard")
       .map((call) => String((call.data as any)?.value));
   const { app } = await openConsole({ location: "/e/default/chat", kv: SOLO, api: runtime() });
-  await app.waitFor("id:chat-topic-sidebar >> text:Build report");
+  await app.waitFor("id:chat-solo-dashboard");
   await app.press("id:chat-solo-dashboard-toggle");
-  await app.waitFor("id:chat-topic-sidebar", { state: "gone" });
+  await app.waitFor("id:chat-solo-dashboard", { state: "gone" });
   expect(dashboardKept(app)).toEqual(["false"]);
   // The conversation stays, and so does the toggle.
   expect(app.shows("text:Solo answers here.")).toBe(true);
   await app.press("id:chat-solo-dashboard-toggle");
-  await app.waitFor("id:chat-topic-sidebar >> text:Build report");
+  await app.waitFor("id:chat-solo-dashboard");
   expect(dashboardKept(app)).toEqual(["false", "true"]);
 
   // Shut on this device: it opens shut, and a thread still has its list at its left.
   const shut = await openConsole({ location: "/e/default/chat", kv: { ...SOLO, "mistermorph.chat.soloDashboard": "false" }, api: runtime() });
   await shut.app.waitFor("text:Solo answers here.");
-  expect(shut.app.count("id:chat-topic-sidebar")).toBe(0);
+  expect(shut.app.count("id:chat-solo-dashboard")).toBe(0);
   expect(shut.app.count("id:chat-solo-dashboard-toggle")).toBe(1);
   const thread = await openConsole({ location: "/e/default/chat/thread-1", kv: { ...SOLO, "mistermorph.chat.soloDashboard": "false" }, api: runtime() });
   await thread.app.waitFor("text:Working in the thread.");
@@ -238,11 +249,11 @@ test("the dashboard toggle beside the panel toggle hides and shows Solo's dashbo
 
 test("the two toggles are one toolbar pill; one column at a time, and opening one closes the other", async () => {
   const { app } = await openConsole({ location: "/e/default/chat", kv: SOLO, api: runtime() });
-  await app.waitFor("id:chat-topic-sidebar >> text:Build report");
+  await app.waitFor("id:chat-solo-dashboard");
   await app.waitFor("id:chat-workspace-toggle");
   const inPill = () => [app.count("id:chat-toolbar >> id:chat-solo-dashboard-toggle"), app.count("id:chat-toolbar >> id:chat-workspace-toggle")];
   const all = () => [app.count("id:chat-toolbar"), app.count("id:chat-solo-dashboard-toggle"), app.count("id:chat-workspace-toggle")];
-  const columns = () => [app.count("id:chat-topic-sidebar"), app.count("id:chat-right-panel")];
+  const columns = () => [app.count("id:chat-solo-dashboard"), app.count("id:chat-right-panel")];
   const keptAs = (key: string) =>
     app.host
       .calls()
@@ -255,20 +266,20 @@ test("the two toggles are one toolbar pill; one column at a time, and opening on
   // The workspace panel takes the dashboard's place, and the dashboard is shut, not waiting under it.
   await app.press("id:chat-workspace-toggle");
   await app.waitFor("id:chat-right-panel");
-  await app.waitFor("id:chat-topic-sidebar", { state: "gone" });
+  await app.waitFor("id:chat-solo-dashboard", { state: "gone" });
   expect(keptAs("mistermorph.chat.soloDashboard")).toBe("false");
   // The open panel has no toggle of its own in its tab row: the pill's is the one.
   expect(inPill()).toEqual([1, 1]);
   expect(all()).toEqual([1, 1, 1]);
   // And the dashboard takes the panel's.
   await app.press("id:chat-solo-dashboard-toggle");
-  await app.waitFor("id:chat-topic-sidebar >> text:Build report");
+  await app.waitFor("id:chat-solo-dashboard");
   await app.waitFor("id:chat-right-panel", { state: "gone" });
   expect(keptAs("mistermorph_console_workspace_sidebar_open_v1")).toBe("false");
   expect(keptAs("mistermorph.chat.soloDashboard")).toBe("true");
   // Shut, neither stands.
   await app.press("id:chat-solo-dashboard-toggle");
-  await app.waitFor("id:chat-topic-sidebar", { state: "gone" });
+  await app.waitFor("id:chat-solo-dashboard", { state: "gone" });
   expect(columns()).toEqual([0, 0]);
   expect(all()).toEqual([1, 1, 1]);
 
@@ -279,7 +290,7 @@ test("the two toggles are one toolbar pill; one column at a time, and opening on
     api: runtime(),
   });
   await both.app.waitFor("id:chat-right-panel");
-  expect(both.app.count("id:chat-topic-sidebar")).toBe(0);
+  expect(both.app.count("id:chat-solo-dashboard")).toBe(0);
 
   // Beside a thread the pill holds the panel toggle alone, and the thread list stays with the panel.
   const thread = await openConsole({ location: "/e/default/chat/thread-1", kv: SOLO, api: runtime() });

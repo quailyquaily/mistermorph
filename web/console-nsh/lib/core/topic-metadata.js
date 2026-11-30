@@ -12,8 +12,9 @@ export function topicIcon(topic) {
 
 // `topics` is a signal of the loaded topics and `endpointRef` an accessor of the endpoint.
 // Merge naming results without resetting pagination, selection, or drafts. followsActivity says
-// which topics also take a newer updated_at (see mergeTopicMetadata).
-export function useTopicMetadata(topics, endpointRef, followsActivity = () => false) {
+// which topics also take a newer updated_at (see mergeTopicMetadata). beginPage, if given, is called
+// with the endpoint as the page is asked for; what it returns takes the page that comes.
+export function useTopicMetadata(topics, endpointRef, followsActivity = () => false, beginPage = null) {
   let timer;
   let version = 0;
   let loading = false;
@@ -29,11 +30,13 @@ export function useTopicMetadata(topics, endpointRef, followsActivity = () => fa
     const requestVersion = version;
     const original = new Map(topics().map((topic) => [topic.id, topic]));
     loading = true;
+    const takePage = beginPage?.(endpoint);
     try {
       const data = await loadResource(resourceKey("topic-metadata", endpoint), () =>
         runtimeApiFetchForEndpoint(endpoint, "/topics?limit=100")
       );
       if (disposed || version !== requestVersion || endpoint !== endpointRef()) return;
+      takePage?.(data);
       const updated = new Map((data?.items || []).map((topic) => [topic.id, topic]));
       topics.set(topics().map((topic) => {
         if (topic !== original.get(topic.id)) return topic;

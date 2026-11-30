@@ -32,6 +32,7 @@ import { heldView, type Held } from "./heldView";
 import { FilePreviewDialog } from "./FilePreviewDialog";
 import { TopicRenameDialog } from "./TopicRenameDialog";
 import { TopicSidebar } from "./TopicSidebar";
+import { SoloDashboard } from "../solo/SoloDashboard";
 import { createPaneStack, type PaneStack } from "../../components/motion/PaneStack";
 import { ActivityDetailPanel } from "./ActivityDetailPanel";
 import { WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
@@ -513,11 +514,11 @@ export function ChatPage() {
   );
 
   /* --- Solo mode (lib/stores/chatModeStore.js) ---
-     On a wide window the work threads stand at the right of Solo's conversation. Opening one
-     slides the view to the left: the threads cross to the conversation's left, where they are
-     the page's list (as the topics are in Topics mode), and the thread comes in from the right.
-     Back at Solo, the same the other way. The list is one component that changes sides; the
-     slide is drawn over its new place, from where it stood. */
+     On a wide window Solo's dashboard stands at the right of its conversation. Opening a thread
+     slides the view to the left: the column crosses to the conversation's left, where the threads
+     are the page's list (as the topics are in Topics mode), and the thread comes in from the right.
+     Back at Solo, the same the other way. The slide is drawn over the column's new place, from
+     where it stood. */
   const SIDE_WIDTH = 314;
   const SLIDE_IN = 56;
   const rowWidth = signal(0);
@@ -564,12 +565,12 @@ export function ChatPage() {
     (c.desktopWorkspaceSidebarVisible() ||
       (c.consoleTopicsEnabled() && c.workspaceSidebarAvailable() && c.showChatPane() && !(c.showChatPlaceholder() && !c.chatLoadErrorFull())));
   const toolbarCount = () => (c.soloDashboardAvailable() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
-  // On a phone the threads are a sheet over Solo's conversation, opened from its bar.
+  // On a phone the dashboard is a sheet over Solo's conversation, opened from its bar.
   const threadsOpen = signal(false);
-  const hasThreadsButton = (from: ChatController) => from.soloConversationShown() && from.mobileTopicSplitEnabled() && from.soloThreads().length > 0;
+  const hasThreadsButton = (from: ChatController) => from.soloConversationShown() && from.mobileTopicSplitEnabled();
   const threadsButton = () => hasThreadsButton(c);
   // The sheet belongs to the conversation it was opened over: once there is nothing to open it from
-  // (Topics mode, a thread, a wide window, no threads), or another agent's Solo is the one shown, it
+  // (Topics mode, a thread, a wide window), or another agent's Solo is the one shown, it
   // is closed, and does not come back on its own when Solo does.
   const threadsScope = computed(() => (threadsButton() ? `agent ${c.submitEndpointRef()}` : ""));
   effect(() => {
@@ -606,14 +607,16 @@ export function ChatPage() {
     // The step comes when the list has slid out; should it never come, the thread still opens.
     setTimeout(() => listGone(waiting), 900);
   };
-  const chooseThread = (id: string) => {
+  /** Goes on from the sheet: it closes, once, and then `run` opens what was chosen there. */
+  const goFromSheet = (run: () => void) => {
     // A second press on a row while the list goes out is not another choice.
     if (!untracked(threadsOpen)) return;
     const endpointRef = untracked(c.submitEndpointRef);
     afterListGone(() => {
       // Nor if a mode or an agent was chosen meanwhile.
-      if (untracked(c.soloConversationShown) && untracked(c.submitEndpointRef) === endpointRef) c.openTopicFromSolo(id);
+      if (untracked(c.soloConversationShown) && untracked(c.submitEndpointRef) === endpointRef) run();
     });
+    threadsOpen.set(false);
   };
 
   // The phone's bar, over a conversation: `bar` is what its pane shows, `view` what it reads of the rest.
@@ -640,7 +643,7 @@ export function ChatPage() {
         <View class="flex-1" />
       </If>
       {/* In Solo mode the bar ends in the toolbar pill, as the wide window's top right corner does:
-          Solo's threads (a floating list here) and the workspace panel. */}
+          Solo's dashboard (a sheet here) and the workspace panel. */}
       <If
         when={view.soloMode()}
         else={
@@ -655,7 +658,7 @@ export function ChatPage() {
               <ToolbarPillToggle
                 icon="PhSquaresFour"
                 plain
-                label={t("chat_solo_threads_count", { n: view.soloThreads().length })}
+                label={t("solo_dashboard_title")}
                 selected={threadsOpen()}
                 onPress={() => threadsOpen.set(true)}
                 testID="chat-solo-threads-button"
@@ -783,11 +786,19 @@ export function ChatPage() {
           </If>
           {conversationPane(1)}
           {conversationPane(2)}
-          {/* Solo mode: its work threads, at the right while the conversation is Solo's own. */}
+          {/* Solo mode: its dashboard, at the right while the conversation is Solo's own. */}
           {/* One column at a time, with one motion as either comes or goes (the controller's
               `easeRightColumns`). */}
           <If when={c.showTopicSidebar() && c.soloThreadsAtRight()}>
-            <TopicSidebar c={c} class="w-[314px] pl-1" style={{ transform: [{ translateX: sideX }] }} />
+            <SoloDashboard
+              filter={c.soloFilter()}
+              onFilter={(filter) => c.soloFilter.set(filter)}
+              onOpenTopic={(id, topic) => c.openTopicFromSolo(id, topic)}
+              onSeeAll={(page) => c.openSoloOverview(page)}
+              mobile={false}
+              class="w-[314px] pl-1"
+              style={{ transform: [{ translateX: sideX }] }}
+            />
           </If>
           <If when={c.desktopRightPanelVisible()}>
             <View class="w-[314px] pl-1" testID="chat-right-panel">
@@ -816,16 +827,15 @@ export function ChatPage() {
         {/* Solo mode on a phone: Solo's dashboard, the wide window's column, as a sheet from the
             right over Solo's conversation, as the workspace panel is. */}
         <WorkspaceSheet open={threadsOpen() && threadsButton()} onClose={() => threadsOpen.set(false)}>
-          <View class="flex-1" accessibilityLabel={t("chat_solo_threads_title")} testID="chat-solo-threads">
-            <TopicSidebar
-              c={c}
+          <View class="flex-1" accessibilityLabel={t("solo_dashboard_title")} testID="chat-solo-threads">
+            <SoloDashboard
+              filter={c.soloFilter()}
+              onFilter={(filter) => c.soloFilter.set(filter)}
+              onOpenTopic={(id, topic) => goFromSheet(() => c.openTopicFromSolo(id, topic))}
+              onSeeAll={(page) => goFromSheet(() => c.openSoloOverview(page))}
+              mobile
               sheet
               class="flex-1"
-              onChooseTopic={(id) => {
-                // The thread opens once the sheet has gone.
-                chooseThread(id);
-                threadsOpen.set(false);
-              }}
             />
           </View>
         </WorkspaceSheet>

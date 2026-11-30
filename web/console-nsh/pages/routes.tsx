@@ -20,6 +20,7 @@ import { SettingsPage } from "./settings/SettingsPage";
 import { SetupPage } from "./setup/SetupPage";
 import { SkillsPage } from "./skills/SkillsPage";
 import { SkillStorePage } from "./skills/SkillStorePage";
+import { SoloJobsPage, SoloThreadsPage } from "./solo/SoloOverviewPages";
 import { StatsPage } from "./stats/StatsPage";
 import { TodoPage } from "./todo/TodoPage";
 import { UiComponentsPage } from "./ui-components/UiComponentsPage";
@@ -41,6 +42,8 @@ const PAGES: Record<PageKey, () => JSX.Element> = {
   setup: () => <SetupPage />,
   repair: () => <RepairPage />,
   chat: () => <ChatPage />,
+  soloThreads: () => <SoloThreadsPage />,
+  soloJobs: () => <SoloJobsPage />,
   context: () => <ContextPage />,
   stats: () => <StatsPage />,
   audit: () => <AuditPage />,

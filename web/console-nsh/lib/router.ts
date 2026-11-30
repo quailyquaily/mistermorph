@@ -26,6 +26,7 @@ import {
   endpointRoutePath,
   endpointRouteRef,
 } from "./core/endpoint-routes.js";
+import { nextTopicOrigin, type TopicOrigin } from "./topicOrigin";
 import { routeExtensions } from "./ext/routes/index.js";
 import { NAV_ITEMS_META } from "./navOrder";
 import { classifyPageMotion, MotionHistory, type PageMotion } from "./navMotion";
@@ -41,6 +42,8 @@ export type PageKey =
   | "setup"
   | "repair"
   | "chat"
+  | "soloThreads"
+  | "soloJobs"
   | "context"
   | "stats"
   | "audit"
@@ -113,6 +116,10 @@ const ROUTES: RouteDef[] = [
     page: "context",
     meta: { endpointScoped: true, mobileBottomNav: false },
   },
+  // Solo's overviews, from its dashboard (FT215): its work threads, and the jobs' topics. What they show
+  // (`?show=`) is in the address.
+  { pattern: `${ENDPOINT_SCOPE}/solo/threads`, page: "soloThreads", meta: { endpointScoped: true } },
+  { pattern: `${ENDPOINT_SCOPE}/solo/jobs`, page: "soloJobs", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/stats`, page: "stats", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/audit`, page: "audit", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/logs`, page: "logs", meta: { endpointScoped: true } },
@@ -140,6 +147,8 @@ const ROUTES: RouteDef[] = [
   // Agent Desk was removed; its old address opens Chat.
   { pattern: "/chat/desk", redirect: "/chat" },
   { pattern: "/chat/:topic_id", redirect: "/chat/:topic_id" },
+  { pattern: "/solo/threads", redirect: "/solo/threads" },
+  { pattern: "/solo/jobs", redirect: "/solo/jobs" },
   { pattern: "/runtime", redirect: "/settings/runtime" },
   { pattern: "/dashboard", redirect: "/settings/runtime" },
   { pattern: "/stats", redirect: "/stats" },
@@ -387,6 +396,9 @@ export interface Navigation {
 
 const lastNavigation = signal<Navigation | null>(null);
 let commitSeq = 0;
+/** Where the open topic was opened from, when it is one of Solo's overview pages (lib/topicOrigin.ts). */
+const openedFrom = signal<TopicOrigin | null>(null);
+export const topicOrigin = () => openedFrom();
 /** The last committed navigation (set with the route, in the same batch). */
 export const navigation = () => lastNavigation();
 
@@ -434,7 +446,7 @@ export function setLeaveGuard(next: LeaveGuard | null) {
 interface Step {
   kind: Navigation["kind"];
   tab?: boolean;
-  /** For a history step: the motion it replays, or null when not known. */
+  /** For a history step: the motion it replays, or null when not known. Else the one asked for. */
   motion?: PageMotion | null;
   /** For a history step: which way it goes, or null when not known. */
   way?: "back" | "forward" | null;
@@ -443,13 +455,14 @@ interface Step {
 function commit(next: Route, mode: "push" | "replace" | "none", step: Step) {
   const from = untracked(current);
   let motion: PageMotion;
-  if (step.kind === "pop" && step.motion) motion = step.motion;
+  if (step.motion && (step.kind === "pop" || from?.path !== next.path)) motion = step.motion;
   else motion = classifyPageMotion(from?.path ?? null, next.path, { tab: step.tab, pop: step.kind === "pop" });
   if (mode === "push") motionHistory.push(next.fullPath, motion);
   else if (mode === "replace") motionHistory.replace(next.fullPath, motion);
   batch(() => {
     pending.set("");
     lastNavigation.set({ seq: ++commitSeq, from, to: next, kind: step.kind, motion, step: step.way ?? null });
+    openedFrom.set(step.tab ? null : nextTopicOrigin(untracked(openedFrom), from, next));
     current.set(next);
   });
   if (mode !== "none") writeHistory(mode, next.fullPath);
@@ -484,13 +497,14 @@ async function run(location: string, mode: "push" | "replace" | "none", hops = 0
 
 /**
  * Opens `to` (path, query and hash), as router.push or router.replace did. `tab`: the navigation
- * (sidebar, bottom bar, More) asked, so pages of the navigation move in its order.
+ * (sidebar, bottom bar, More) asked, so pages of the navigation move in its order. `motion`: which way
+ * it goes, where the two addresses do not say (a topic opened from a page that is itself below Chat).
  */
-export async function navigate(to: string, options: { replace?: boolean; force?: boolean; tab?: boolean } = {}) {
+export async function navigate(to: string, options: { replace?: boolean; force?: boolean; tab?: boolean; motion?: PageMotion } = {}) {
   const target = String(to || "").trim() || "/";
   if (!options.force && leaveGuard && !(await leaveGuard(target))) return;
   if (!options.force) leaveGuard = null;
-  await run(target, options.replace ? "replace" : "push", 0, { kind: options.replace ? "replace" : "push", tab: options.tab });
+  await run(target, options.replace ? "replace" : "push", 0, { kind: options.replace ? "replace" : "push", tab: options.tab, motion: options.motion });
 }
 
 /** The vue-router calls the copied logic makes. */

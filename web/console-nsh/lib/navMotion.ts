@@ -37,6 +37,9 @@ export function pagePathOf(path: string) {
 const CHILD_PAGES: { prefix: string; tab: string; depth: number }[] = [
   // Settings → System → Logs.
   { prefix: "/logs", tab: "/settings", depth: 2 },
+  // Solo → its overviews, between Solo and the topics opened there: those navigations say which way
+  // they go themselves (the addresses of Solo and of a topic are equally deep).
+  { prefix: "/solo", tab: "/chat", depth: 1 },
 ];
 
 const SHELLLESS = ["/login", "/__boot-preview", "/__components", "/__ui-components", "/troubleshooting"];

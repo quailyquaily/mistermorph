@@ -127,8 +127,10 @@ const viaCard = (app: App) => app.press("id:chat-solo-thread.card.running >> tex
 const viaChip = (app: App) => app.press("id:chat-solo-source-thread");
 async function viaSheet(app: App) {
   await app.press("id:chat-solo-threads-button");
-  await app.waitFor("id:chat-solo-threads >> id:chat-topic-thread-1");
-  await app.press("id:chat-solo-threads >> id:chat-topic-thread-1");
+  await app.waitFor("id:chat-solo-threads >> id:solo-filter-all");
+  await app.press("id:chat-solo-threads >> id:solo-filter-all");
+  await app.waitFor("id:chat-solo-threads >> id:solo-thread-thread-1");
+  await app.press("id:chat-solo-threads >> id:solo-thread-thread-1");
   await app.waitFor("id:chat-solo-threads", { state: "gone" });
   // In a browser the sheet steps back over its history entry first.
   await step(app, "/e/default/chat/_solo");
