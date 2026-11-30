@@ -1,5 +1,5 @@
 // Setup's first page: how to address the Console's user. Where a Setup starts and resumes, what
-// the page accepts, how it saves (to the Console, once, on Continue), what a failed save leaves,
+// the page accepts, how it saves (to the Console, once, on Next), what a failed save leaves,
 // and where the saved name shows.
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
@@ -190,7 +190,7 @@ test("the page's rule for a name is the server's: trimmed, one line, 1 to 80 cod
 
 /* ---------- where Setup starts ---------- */
 
-test("a fresh console asks the name first, saves it on Continue, then walks the old steps", async () => {
+test("a fresh console asks the name first, saves it on Next, then walks the old steps", async () => {
   const { state, api } = nameConsole();
   const { app, calls } = await openConsole({ location: "/", api });
   await app.waitFor("id:setup-stage-user");
@@ -246,7 +246,7 @@ test("a fresh console asks the name first, saves it on Continue, then walks the 
   await app.waitUntil(() => lastLocation(app).startsWith("/e/default/chat"));
 });
 
-test("Enter in the name field continues like the button", async () => {
+test("Enter in the name field goes on like the button", async () => {
   const { state, api } = nameConsole();
   const { app } = await openConsole({ location: "/", api });
   await app.waitFor("id:setup-stage-user");
@@ -277,7 +277,9 @@ test("a Setup that was left after the model starts at the name page while no nam
   await app.type("id:setup-user-name", "Lyra");
   await app.press("id:setup-submit");
   await continueAppearance(app);
-  // Then the steps in their order; the saved model is there to continue with.
+  // Then the first step that is not set up: the saved model is gone past, and one step back.
+  await app.waitFor("id:setup-stage-persona");
+  await app.press("id:setup-previous");
   await app.waitFor("id:setup-stage-llm");
   await app.waitUntil(() => app.value("id:setup-model") === "gpt-test");
 });
@@ -294,11 +296,11 @@ test("a Setup resumed with a saved name goes on where it stopped, and Back reach
   await first.app.waitFor("id:setup-stage-user");
   await first.app.waitUntil(() => first.app.value("id:setup-user-name") === "Lyra");
   expect(first.app.shows("id:setup-previous")).toBe(false);
-  // Continuing with it unchanged is safe: the same name again, and on to the model.
+  // Going on with it unchanged writes nothing, and on to the model.
   await first.app.press("id:setup-submit");
   await continueAppearance(first.app);
   await first.app.waitFor("id:setup-stage-llm");
-  expect(fresh.state.consolePuts).toEqual([{ config_changes: { [NAME_KEY]: "Lyra" } }]);
+  expect(fresh.state.consolePuts).toEqual([]);
   expect(fresh.state.userName).toBe("Lyra");
 
   // Reloaded later, with the model saved too: the persona, whose Back is the model.
@@ -333,8 +335,8 @@ test("a console set up before the name existed is not sent to Setup, and can add
   await opened.app.type("id:setup-user-name", "Lyra");
   await opened.app.press("id:setup-submit");
   await continueAppearance(opened.app);
-  // The steps follow in order, each with what is saved.
-  await opened.app.waitFor("id:setup-stage-llm");
+  // The rest is set up.
+  await opened.app.waitFor("id:setup-stage-done");
   expect(state.userName).toBe("Lyra");
   // Nothing but the name was written.
   expect(writes(opened.calls).map((call) => `${call.method} ${call.path}`)).toEqual(["PUT /settings/console"]);
@@ -351,16 +353,14 @@ for (const entry of ["/e/default/setup", "/setup"]) {
     await app.waitUntil(() => app.value("id:setup-user-name") === "小明 🙂");
     // Opening it saved nothing.
     expect(writes(calls).length).toBe(0);
-    // Continue with the name as it is: the same name again, and on through the saved steps.
+    // Next with the name as it is: nothing to save, and past the steps that are set up.
     await app.press("id:setup-submit");
     await continueAppearance(app);
-    await app.waitFor("id:setup-stage-llm");
-    await app.waitFor("text:/setup // step 3/i");
-    await app.waitUntil(() => app.value("id:setup-model") === "gpt-test");
-    expect(state.consolePuts).toEqual([{ config_changes: { [NAME_KEY]: "小明 🙂" } }]);
+    await app.waitFor("id:setup-stage-done");
+    expect(state.consolePuts).toEqual([]);
     expect(state.userName).toBe("小明 🙂");
     expect(state.identity?.name).toBe("Morph");
-    expect(writes(calls).map((call) => `${call.method} ${call.path}`)).toEqual(["PUT /settings/console"]);
+    expect(writes(calls)).toEqual([]);
   });
 }
 
@@ -389,14 +389,14 @@ test("Setup opened at its entry while unfinished goes on where it stopped, not b
   await third.app.waitFor("id:setup-stage-soul");
 });
 
-test("the name page opened again shows the saved name, and leaving without Continue saves nothing", async () => {
+test("the name page opened again shows the saved name, and leaving without Next saves nothing", async () => {
   const { state, api } = readyConsole({ userName: "Lyra" });
   const { app } = await openConsole({ location: "/e/default/setup/user", api });
   await app.waitFor("id:setup-stage-user");
   await app.waitUntil(() => app.value("id:setup-user-name") === "Lyra");
   await app.clear("id:setup-user-name");
   await app.type("id:setup-user-name", "Somebody Else");
-  // Left without Continue (the last page's link is the way around in a finished Setup).
+  // Left without Next (the last page's link is the way around in a finished Setup).
   const away = await openConsole({ location: "/e/default/setup/done", api });
   await away.app.waitFor("id:setup-done-value-user >> text:Lyra");
   expect(state.consolePuts.length).toBe(0);
@@ -539,7 +539,7 @@ test("a name that looks like markup is saved and shown as the text it is", async
   await app.type("id:setup-user-name", markup);
   await app.press("id:setup-submit");
   await continueAppearance(app);
-  await app.waitFor("id:setup-stage-llm");
+  await app.waitFor("id:setup-stage-done");
   expect(state.consolePuts).toEqual([{ config_changes: { [NAME_KEY]: markup } }]);
   const done = await openConsole({ location: "/e/default/setup/done", api });
   await done.app.waitFor("id:setup-stage-done");
@@ -571,7 +571,7 @@ test("a failed save stays on the page with what was typed, says why, and can be 
   await app.waitUntil(() => state.consolePuts.length === 2);
   await app.waitFor("id:setup-error >> text:disk full");
   expect(app.shows("id:setup-stage-user")).toBe(true);
-  // The server is back: the same Continue saves and goes on, and the error is gone.
+  // The server is back: the same Next saves and goes on, and the error is gone.
   state.saveError = "";
   await app.waitUntil(() => app.enabled("id:setup-submit"));
   await app.press("id:setup-submit");
@@ -656,6 +656,7 @@ test("Setup of another agent saves the name to the Console, never to that agent"
           ],
         },
       },
+      "GET /proxy:/settings/agent": { body: { config_source: "defaults", config_revision: "r", llm: {}, tools: {} } },
     },
   );
   const { app, calls } = await openConsole({ location: `/e/${REMOTE}/setup`, api });
@@ -682,9 +683,9 @@ test("Setup of another agent saves the name to the Console, never to that agent"
 /* ---------- languages and sizes ---------- */
 
 const LANGUAGES: [string, string, string, string, string][] = [
-  ["en", "What should we call you?", "Your name", "Continue", "Enter a name that is not only spaces."],
-  ["zh", "应该如何称呼你？", "你的称呼", "继续", "请输入称呼，不能只有空格。"],
-  ["ja", "何とお呼びすればよいですか？", "お名前", "続ける", "空白だけでなく、名前を入力してください。"],
+  ["en", "What should we call you?", "Your name", "Next", "Enter a name that is not only spaces."],
+  ["zh", "应该如何称呼你？", "你的称呼", "Next", "请输入称呼，不能只有空格。"],
+  ["ja", "何とお呼びすればよいですか？", "お名前", "Next", "空白だけでなく、名前を入力してください。"],
 ];
 
 for (const [lang, title, label, action, emptyError] of LANGUAGES) {
@@ -785,17 +786,9 @@ test("a name saved in Setup shows at once, with no new login: the TODO destinati
   await app.type("id:setup-user-name", "Lyra");
   await app.press("id:setup-submit");
   await continueAppearance(app);
-  await app.waitFor("id:setup-stage-llm");
-  expect(state.userName).toBe("Lyra");
-  // On through the steps into the console, in the same session, and to the TODO page.
-  await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-persona");
-  await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-soul");
-  await app.press("id:setup-soul-cat");
-  await app.waitFor("id:setup-soul-spotlight");
-  await app.press("id:setup-submit");
+  // Past the steps that are set up, into the console, in the same session, and to the TODO page.
   await app.waitFor("id:setup-stage-done");
+  expect(state.userName).toBe("Lyra");
   await app.waitFor("id:setup-done-value-user >> text:Lyra");
   await app.press("id:setup-enter-chat");
   await app.waitFor("id:nav-todo");

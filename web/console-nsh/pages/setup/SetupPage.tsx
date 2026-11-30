@@ -2,7 +2,8 @@
 // (/e/<ref>/setup/user, /appearance, /llm, /persona, /soul, then /done): how to address the user,
 // the theme and the font size, the model and its credentials, the agent's name and look, and its
 // soul (a preset, or a document of one's own). Troubleshooting sends single steps here with
-// ?repair=<key>; those go back to it when saved. setup-state.ts holds the logic.
+// ?repair=<key>; those go back to it when saved. The last page opens single steps with
+// ?edit=overview; those go back to that page. setup-state.ts holds the logic.
 import type { ImageAsset, InputRef, JSX } from "nsh";
 import { Image, Scroll, Text, token, View, windowSize } from "nsh";
 import { shadowColor } from "../../components/solidLook";
@@ -19,6 +20,7 @@ import { SetupConnectionTestDialog } from "../../components/settings/SetupConnec
 import { SetupPickerDialog } from "../../components/settings/SetupPickerDialog";
 import { MarkdownEditor } from "../../components/shared/MarkdownEditor";
 import { withAlpha } from "../../components/motion/color";
+import { boundsFrame, type LayoutBounds, type PartLayoutListener } from "../../components/shared/partProbe";
 import { Button, Icon, TextField, Tip, TipButton, type IconName } from "../../components/ui";
 import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { isNetworkErrorMessage } from "../../lib/core/notices.js";
@@ -112,7 +114,7 @@ function AuthActionButton(props: {
 
 function LLMStage(props: { s: SetupState }) {
   const s = props.s;
-  const busy = () => s.loading() || s.saving();
+  const busy = () => s.locked();
   const managed = (field: string) => s.isLLMFieldEnvManaged(field);
   const credentialField = (): LLMFormField => (s.showCloudflareAccountField() ? "cloudflare_api_token" : "api_key");
   const textField = (field: LLMFormField, placeholderKey: string, testID: string) => (
@@ -306,27 +308,18 @@ function LLMStage(props: { s: SetupState }) {
 
       <StageError s={s} />
 
-      {/* Back to the name page, where there is one, beside the test. Three buttons do not fit a
-          phone's row: there Continue takes the row below, at its full width. */}
-      <View
-        class={`mt-1.5 gap-3 ${
-          s.showPrevious() && windowSize().width <= NARROW ? "" : "flex-row flex-wrap items-end justify-between"
-        }`}
-      >
-        <View class="flex-row flex-wrap items-end gap-3">
-          <PreviousButton s={s} />
-          <Button
-            variant="outlined"
-            size="md"
-            label={t("setup_llm_test_button")}
-            disabled={s.testConnectionDisabled()}
-            onPress={() => void s.openTestConnection()}
-            class="min-w-37"
-            testID="setup-test-connection"
-          />
-        </View>
-        <SubmitButton s={s} disabled={s.llmSaveDisabled()} onPress={() => void s.saveLLM()} />
+      <View class="flex-row">
+        <Button
+          variant="outlined"
+          size="md"
+          label={t("setup_llm_test_button")}
+          disabled={s.testConnectionDisabled()}
+          onPress={() => void s.openTestConnection()}
+          class="min-w-37"
+          testID="setup-test-connection"
+        />
       </View>
+      <StageActions s={s} disabled={s.llmSaveDisabled()} onPress={() => void s.saveLLM()} />
     </View>
   );
 }
@@ -348,36 +341,70 @@ function StageError(props: { s: SetupState }) {
           testID="setup-load-retry"
         />
       </If>
+      {/* The step is saved, but what comes after it did not load: look again. */}
+      <If when={props.s.nextBlocked()}>
+        <Button
+          variant="outlined"
+          size="xs"
+          label={t("setup_action_retry")}
+          disabled={props.s.locked()}
+          onPress={props.s.retryNext}
+          testID="setup-next-retry"
+        />
+      </If>
+      {/* The settings changed under the form: a save is refused until they are read again, which
+          drops what is typed, so it waits for the user to say so. */}
+      <If when={props.s.saveConflict()}>
+        <Button
+          variant="outlined"
+          size="xs"
+          label={t("setup_action_load_saved")}
+          disabled={props.s.locked()}
+          onPress={props.s.reloadStage}
+          testID="setup-conflict-reload"
+        />
+      </If>
     </>
   );
 }
 
-function SubmitButton(props: { s: SetupState; disabled: boolean; onPress: () => void; labelKey?: string }) {
+/**
+ * A step's last row: back at its left, on at its right, whatever the width. A step edited from the
+ * last page has Save alone. These three labels are English in every language.
+ */
+export function StageActions(props: {
+  s: Pick<SetupState, "showPrevious" | "inOverviewEdit" | "loading" | "saving" | "goPrevious">;
+  disabled: boolean;
+  onPress: () => void;
+  /** For tests: where the row's buttons lie in it. */
+  onPartLayout?: PartLayoutListener;
+}) {
+  const s = props.s;
+  const report = (name: string) => (event: LayoutBounds) => props.onPartLayout?.(name, boundsFrame(event));
   return (
-    <Button
-      variant="primary"
-      size="md"
-      label={t(props.labelKey || props.s.stageMeta().submitKey || "setup_action_continue")}
-      loading={props.s.saving()}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      class={`min-w-33 justify-center ${windowSize().width <= NARROW ? "self-stretch" : ""}`}
-      testID="setup-submit"
-    />
-  );
-}
-
-function PreviousButton(props: { s: SetupState }) {
-  return (
-    <If when={props.s.showPrevious()}>
-      <Button variant="outlined" size="md" label={t("setup_action_previous")} onPress={props.s.goPrevious} testID="setup-previous" />
-    </If>
+    <View class="mt-1.5 flex-row items-center gap-3" onLayout={report("row")} testID="setup-actions">
+      <If when={s.showPrevious()}>
+        <Button variant="outlined" size="md" label="Previous" disabled={s.saving()} onPress={s.goPrevious} onLayout={report("previous")} testID="setup-previous" />
+      </If>
+      <View class="min-w-0 flex-1" />
+      <Button
+        variant="primary"
+        size="md"
+        label={s.inOverviewEdit() ? "Save" : "Next"}
+        loading={s.loading() || s.saving()}
+        disabled={props.disabled}
+        onPress={props.onPress}
+        class={textEnlarged() ? "" : "min-w-24"}
+        onLayout={report("submit")}
+        testID="setup-submit"
+      />
+    </View>
   );
 }
 
 /* ---------- the user's name ---------- */
 
-/** The first page: one field for how to address the Console's user, saved by Continue. */
+/** The first page: one field for how to address the Console's user, saved by Next. */
 function UserStage(props: { s: SetupState }) {
   const s = props.s;
   return (
@@ -385,11 +412,11 @@ function UserStage(props: { s: SetupState }) {
       <Field label={t("setup_user_name_label")}>
         <TextField
           value={s.userNameDraft()}
-          onChange={(value) => s.userNameDraft.set(value)}
+          onChange={s.setUserName}
           onSubmit={() => void s.saveUser()}
           placeholder={t("setup_user_name_placeholder")}
           accessibilityLabel={t("setup_user_name_label")}
-          disabled={s.saving()}
+          disabled={s.locked()}
           testID="setup-user-name"
           inputRef={(node) => s.setFocusUserName(() => node.focus())}
         />
@@ -402,16 +429,14 @@ function UserStage(props: { s: SetupState }) {
 
       <StageError s={s} />
 
-      <View class="mt-1.5 flex-row items-center justify-end gap-3">
-        <SubmitButton s={s} disabled={s.userSaveDisabled()} onPress={() => void s.saveUser()} />
-      </View>
+      <StageActions s={s} disabled={s.userSaveDisabled()} onPress={() => void s.saveUser()} />
     </View>
   );
 }
 
 /* ---------- the appearance ---------- */
 
-/** The theme and the font size, shown and kept as they are chosen: Continue saves nothing. */
+/** The theme and the font size, shown and kept as they are chosen: Next saves nothing. */
 function AppearanceStage(props: { s: SetupState }) {
   const s = props.s;
   return (
@@ -424,12 +449,8 @@ function AppearanceStage(props: { s: SetupState }) {
         <FieldLabel>{t("settings_theme_title")}</FieldLabel>
         <ThemeGroups />
       </View>
-      <View class={`mt-1.5 gap-3 ${windowSize().width <= NARROW ? "" : "flex-row flex-wrap items-end justify-between"}`}>
-        <View class="flex-row">
-          <PreviousButton s={s} />
-        </View>
-        <SubmitButton s={s} disabled={false} onPress={() => void s.continueFromAppearance()} />
-      </View>
+      <StageError s={s} />
+      <StageActions s={s} disabled={false} onPress={() => void s.continueFromAppearance()} />
     </View>
   );
 }
@@ -438,14 +459,13 @@ function AppearanceStage(props: { s: SetupState }) {
 
 function PersonaStage(props: { s: SetupState }) {
   const s = props.s;
-  const stacked = () => textEnlarged() && windowSize().width <= NARROW;
   const field = (name: "name" | "emoji" | "creature", placeholderKey: string, testID: string, ref?: (node: InputRef) => void) => (
     <TextField
       value={s.personaForm()[name]}
       onChange={(value) => s.setPersonaField(name, value)}
       onSubmit={() => void s.savePersona()}
       placeholder={t(placeholderKey)}
-      disabled={s.saving()}
+      disabled={s.locked()}
       testID={testID}
       inputRef={ref}
     />
@@ -457,7 +477,7 @@ function PersonaStage(props: { s: SetupState }) {
           <ImageUploadField
             previewUrl={s.personaAvatarURL()}
             defaultMarkup={DEFAULT_AVATAR_MARKUP}
-            disabled={s.loading() || s.saving()}
+            disabled={s.locked() || s.avatarUnknown()}
             busy={s.personaAvatarBusy()}
             crop
             outputSize={PERSONA_AVATAR_SIZE}
@@ -472,9 +492,38 @@ function PersonaStage(props: { s: SetupState }) {
             testID="setup-avatar"
           />
         </View>
+        {/* The picture alone did not load: it is not replaced unseen, and the rest can go on. */}
+        <If when={s.avatarUnknown() && !s.loading()}>
+          <View class="flex-row flex-wrap items-center gap-2" testID="setup-avatar-unknown">
+            <Text class="min-w-0 shrink text-sm text-(--text-sm) text-danger">{t("msg_load_failed")}</Text>
+            <Button
+              variant="outlined"
+              size="xs"
+              label={t("setup_action_retry")}
+              disabled={s.locked() || s.personaAvatarBusy()}
+              onPress={() => void s.reloadPersonaAvatar()}
+              testID="setup-avatar-retry"
+            />
+          </View>
+        </If>
       </Field>
       <Field label={t("setup_identity_name_label")}>
-        {field("name", "setup_identity_name_placeholder", "setup-persona-name", (node) => s.setFocusPersonaName(() => node.focus()))}
+        <FieldControl
+          action={
+            <Button
+              variant="outlined"
+              size="md"
+              iconOnly
+              icon="PhDiceFive"
+              title={t("setup_persona_randomize")}
+              disabled={s.locked()}
+              onPress={s.fillRandomPersona}
+              testID="setup-persona-random"
+            />
+          }
+        >
+          {field("name", "setup_identity_name_placeholder", "setup-persona-name", (node) => s.setFocusPersonaName(() => node.focus()))}
+        </FieldControl>
       </Field>
       <FieldPair>
         <Field label={t("setup_identity_emoji_label")} class="flex-1">
@@ -491,7 +540,7 @@ function PersonaStage(props: { s: SetupState }) {
           multiline
           rows={3}
           placeholder={t("setup_identity_vibe_placeholder")}
-          disabled={s.saving()}
+          disabled={s.locked()}
           testID="setup-persona-vibe"
           inputClass="min-h-24"
         />
@@ -499,26 +548,7 @@ function PersonaStage(props: { s: SetupState }) {
 
       <StageError s={s} />
 
-      {/* Enlarged, the three buttons do not fit a phone's row: Continue takes the next. */}
-      <View class={`mt-1.5 flex-row items-center gap-3 ${stacked() ? "flex-wrap" : ""}`}>
-        <View class={stacked() ? "grow flex-row" : "flex-1 flex-row"}>
-          <PreviousButton s={s} />
-        </View>
-        <Button
-          variant="outlined"
-          size="md"
-          iconOnly
-          icon="PhDiceFive"
-          title={t("setup_persona_randomize")}
-          disabled={s.loading() || s.saving()}
-          onPress={s.fillRandomPersona}
-          class="size-10"
-          testID="setup-persona-random"
-        />
-        <View class={stacked() ? "w-full" : "flex-1 flex-row justify-end"}>
-          <SubmitButton s={s} disabled={s.personaSaveDisabled()} onPress={() => void s.savePersona()} />
-        </View>
-      </View>
+      <StageActions s={s} disabled={s.personaSaveDisabled()} onPress={() => void s.savePersona()} />
     </View>
   );
 }
@@ -596,12 +626,12 @@ function SoulStage(props: { s: SetupState }) {
           <View class="gap-2.5" testID="setup-soul-editor">
             <View class="flex-row items-center justify-between gap-3">
               <FieldLabel>{t("setup_soul_editor_label")}</FieldLabel>
-              <Button variant="plain" label={t("action_cancel")} onPress={s.cancelSoulEditor} testID="setup-soul-editor-cancel" />
+              <Button variant="plain" label={t("action_cancel")} disabled={s.locked()} onPress={s.cancelSoulEditor} testID="setup-soul-editor-cancel" />
             </View>
             <MarkdownEditor
               value={s.soulEditorDraft()}
-              onChange={(value) => s.soulEditorDraft.set(value)}
-              disabled={s.saving()}
+              onChange={s.setSoulDraft}
+              disabled={s.locked()}
               height={360}
               hint={t("setup_soul_editor_hint")}
               accessibilityLabel={t("setup_soul_editor_label")}
@@ -633,6 +663,7 @@ function SoulStage(props: { s: SetupState }) {
                     variant="outlined"
                     size="xs"
                     label={t("setup_action_edit_soul")}
+                    disabled={s.locked()}
                     onPress={s.openSoulEditor}
                     class="self-center"
                     testID="setup-soul-edit"
@@ -646,10 +677,11 @@ function SoulStage(props: { s: SetupState }) {
               {(card) => (
                 <BaseButton
                   selected={s.soulPresetId() === card().id}
+                  disabled={s.locked()}
                   onPress={() => s.applySoulPreset(card().id)}
                   accessibilityLabel={card().title}
                   testID={`setup-soul-${card().id}`}
-                  class={`items-center justify-center gap-2 ${CARD_CORNERS} border px-2.5 py-3 ${
+                  class={`items-center justify-center gap-2 disabled:opacity-50 ${CARD_CORNERS} border px-2.5 py-3 ${
                     s.soulPresetId() === card().id ? `border-${accent}` : "border-line-soft"
                   }`}
                   style={stackStyle(s.soulPresetId() === card().id, card().stackIndex ?? 0)}
@@ -666,10 +698,11 @@ function SoulStage(props: { s: SetupState }) {
             </Each>
             <BaseButton
               selected={s.isCustomSoulSelected()}
+              disabled={s.locked()}
               onPress={s.selectCustomSoul}
               accessibilityLabel={t("setup_soul_custom_title")}
               testID="setup-soul-custom"
-              class={`items-center justify-center gap-2 ${CARD_CORNERS} border px-2.5 py-3 ${
+              class={`items-center justify-center gap-2 disabled:opacity-50 ${CARD_CORNERS} border px-2.5 py-3 ${
                 s.isCustomSoulSelected() ? `border-${accent}` : "border-line-soft"
               }`}
               style={{
@@ -694,20 +727,7 @@ function SoulStage(props: { s: SetupState }) {
 
       <StageError s={s} />
 
-      <View class="mt-1.5 flex-row flex-wrap items-end justify-between gap-3">
-        <View class="flex-row">
-          <PreviousButton s={s} />
-        </View>
-        <If when={s.soulSaveVisible()}>
-          {/* The saved soul, untouched: going on saves nothing, so the button does not say "save". */}
-          <SubmitButton
-            s={s}
-            disabled={s.soulSaveDisabled()}
-            onPress={() => void s.saveSoul()}
-            labelKey={s.soulKeepsSaved() ? "setup_action_continue" : undefined}
-          />
-        </If>
-      </View>
+      <StageActions s={s} disabled={s.soulSaveDisabled()} onPress={() => void s.saveSoul()} />
     </View>
   );
 }
@@ -740,7 +760,7 @@ function DoneStage(props: { s: SetupState }) {
                     iconOnly
                     icon="PhPencilSimple"
                     title={item().action}
-                    onPress={() => s.goToStage(item().stage)}
+                    onPress={() => s.editStage(item().stage)}
                     testID={`setup-done-edit-${item().stage}`}
                   />
                 </View>
@@ -749,6 +769,7 @@ function DoneStage(props: { s: SetupState }) {
           </Each>
         </View>
       </View>
+      <StageError s={s} />
       <View class="mt-1.5 flex-row justify-center">
         <Button
           variant="primary"

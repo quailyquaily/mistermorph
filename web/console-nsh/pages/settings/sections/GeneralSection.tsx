@@ -1,7 +1,8 @@
 // General: this device's own settings, the same whichever agent is selected: the interface language,
 // the theme and the font size, notifications, the desktop app's network proxy, the console session,
-// and, in a web browser, installing the selected agent as an app.
-import { Text, View } from "nsh";
+// and, in a web browser, installing the selected agent as an app. Setup is opened again from here too:
+// its steps are this device's appearance and the selected agent's own.
+import { Text, untracked, View } from "nsh";
 import { Button } from "../../../components/ui";
 import { chatModeState, localeState } from "../../../lib/stores/index.js";
 import { SettingSelect } from "../../../components/settings/SettingFields";
@@ -10,7 +11,11 @@ import { ThemeSetting } from "../../../components/settings/ThemePicker";
 import { NetworkProxySetting } from "../../../components/settings/NetworkProxySetting";
 import { SettingsAppPanel } from "../../../components/settings/SettingsAppPanel";
 import { TopicNotificationSetting } from "../../../components/settings/TopicNotificationSetting";
+import { InlineNotice } from "../../../components/settings/DialogShell";
 import { SettingRow, SettingsCard } from "../../../components/settings-page/parts";
+import { endpointRefFromRouteParam } from "../../../lib/core/endpoint-routes.js";
+import { setupReentryPath } from "../../../lib/core/setup.js";
+import { currentRoute, navigate } from "../../../lib/router";
 import { isMobile } from "../../../lib/shell";
 import { hasFeature, isBrowser } from "../../../lib/platform";
 import type { SettingsStore } from "../store";
@@ -26,6 +31,58 @@ const LANGUAGES = [
 
 /** A row's control at the right (`.settings-console-control`): at least 180pt, full width on phones. */
 const control = () => (isMobile() ? "self-stretch" : "min-w-[180px]");
+
+/**
+ * Setup, for an agent that is set up already: opens its steps again with what is saved. It is the
+ * agent of this page's address, never another one; an agent whose settings cannot be read or changed
+ * here has no setup to run, and the row says why.
+ */
+function RunSetupRow(props: { s: SettingsStore }) {
+  const s = props.s;
+  const endpointRef = () => endpointRefFromRouteParam(currentRoute().params.endpoint_ref);
+  const blocked = () => {
+    if (!endpointRef()) return t("msg_select_endpoint");
+    if (s.agentSettingsUnsupported()) return t("settings_agent_endpoint_unsupported");
+    return s.agentSettingsReadOnly() ? s.agentSettingsReadOnlyMessage() : "";
+  };
+  const failed = () => (s.agentLoading() || blocked() ? "" : s.agentSettingsError());
+  return (
+    <SettingRow
+      title={t("settings_setup_row_title")}
+      note={t("settings_setup_row_note")}
+      status={
+        <If when={blocked() || failed()}>
+          <InlineNotice type="warning" text={blocked() || failed()} testID="settings-setup-blocked" />
+        </If>
+      }
+      testID="settings-setup"
+    >
+      <If
+        when={!failed()}
+        else={
+          <Button
+            variant="outlined"
+            size="md"
+            class={control()}
+            label={t("setup_action_retry")}
+            onPress={() => s.ensureSettingsSectionData("general")}
+            testID="settings-setup-retry"
+          />
+        }
+      >
+        <Button
+          variant="outlined"
+          size="md"
+          class={control()}
+          label={t("settings_setup_action")}
+          disabled={!s.agentSettingsLoaded() || s.agentLoading() || s.agentSaving() || blocked() !== ""}
+          onPress={() => void navigate(setupReentryPath(untracked(endpointRef)))}
+          testID="settings-setup-open"
+        />
+      </If>
+    </SettingRow>
+  );
+}
 
 export function GeneralSection(props: { s: SettingsStore }) {
   const s = props.s;
@@ -46,6 +103,7 @@ export function GeneralSection(props: { s: SettingsStore }) {
           </SettingRow>
           <ThemeSetting />
           <FontSizeSetting />
+          <RunSetupRow s={s} />
           {/* The Language row's columns: the two selects are one width, edge on edge. */}
           <SettingRow title={t("settings_chat_mode_title")} note={t("settings_chat_mode_hint")} copyClass={isMobile() ? "" : "max-w-40"}>
             <View class={isMobile() ? "self-stretch" : "min-w-[180px] flex-[3]"}>

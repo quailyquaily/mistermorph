@@ -467,6 +467,8 @@ export function createSettingsStore() {
   // and MCP sections then show a hint instead of an editable form.
   const agentSettingsUnsupported = signal(false);
   const agentSettingsReadOnlyReason = signal("");
+  // Why the agent's settings could not be read, "" when they were. General says it in its Setup row.
+  const agentSettingsError = signal("");
   const agentSettingsReadOnlyMessage = computed(
     () => trimText(agentSettingsReadOnlyReason()) || t("settings_agent_llm_hint_read_only"),
   );
@@ -1252,11 +1254,14 @@ export function createSettingsStore() {
         (profile) => profileProviderChoice(profile) === SETUP_PROVIDER_OPENAI_CODEX && !profileUsesCodexAPIKey(profile),
       ),
   );
+  // General reads the agent's settings only to open its setup: no sign-in is looked up for that.
   const showCodexAuthCard = computed(
-    () => defaultIsCodexProvider() || state.llm.profiles.some((profile) => profileProviderChoice(profile) === SETUP_PROVIDER_OPENAI_CODEX),
+    () =>
+      selectedSectionID() !== "general" &&
+      (defaultIsCodexProvider() || state.llm.profiles.some((profile) => profileProviderChoice(profile) === SETUP_PROVIDER_OPENAI_CODEX)),
   );
   const showXAIAuthCard = computed(() => {
-    if (!selectedEndpointIsConsole()) return false;
+    if (!selectedEndpointIsConsole() || selectedSectionID() === "general") return false;
     if (defaultIsXAIProvider()) return true;
     return state.llm.profiles.some((profile) => profileProviderChoice(profile) === SETUP_PROVIDER_XAI_OAUTH);
   });
@@ -1571,6 +1576,7 @@ export function createSettingsStore() {
       agentSettingsReadOnly.set(false);
       agentSettingsReadOnlyReason.set("");
       agentSettingsUnsupported.set(false);
+      agentSettingsError.set("");
       llmConfigPath.set("");
       settingsConfigRevision.set("");
       agentConfigValues.set({});
@@ -1686,6 +1692,7 @@ export function createSettingsStore() {
     const target = trimText(endpointRef) || LOCAL_CONSOLE_ENDPOINT_REF;
     batch(() => {
       agentLoading.set(true);
+      agentSettingsError.set("");
       agentSettingsReadOnly.set(false);
       agentSettingsReadOnlyReason.set("");
     });
@@ -1703,7 +1710,9 @@ export function createSettingsStore() {
         agentSettingsUnsupported.set(true);
         return;
       }
-      notice.error(agentSettingsErrorMessage(e, target, "msg_load_failed"));
+      const message = agentSettingsErrorMessage(e, target, "msg_load_failed");
+      agentSettingsError.set(message);
+      if (untracked(selectedSectionID) !== "general") notice.error(message);
     } finally {
       if (isCurrentAgent(requestSeq, target)) agentLoading.set(false);
     }
@@ -3267,7 +3276,8 @@ export function createSettingsStore() {
 
   function ensureSettingsSectionData(sectionID: string) {
     untracked(() => {
-      if (["agent", "tools", "mcp"].includes(sectionID)) {
+      // General's Setup row opens the agent's setup, where its settings can be changed.
+      if (["agent", "tools", "mcp", "general"].includes(sectionID)) {
         if (!agentSettingsLoaded() && !agentLoading()) {
           void loadAgentSettings(settingsEndpointRef());
           return;
@@ -3421,6 +3431,8 @@ export function createSettingsStore() {
     agentSavingTarget,
     agentSettingsReadOnly,
     agentSettingsUnsupported,
+    agentSettingsError,
+    agentSettingsLoaded,
     agentSettingsReadOnlyMessage,
     agentFormDisabledReason,
     agentValidationVisible,
