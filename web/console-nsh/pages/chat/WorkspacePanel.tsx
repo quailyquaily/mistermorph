@@ -439,7 +439,8 @@ export function WorkspacePanelTabs(props: {
  * over the whole surface, outside the app's frame, so on Android and iOS it runs under the status
  * bar (and the navigation bar) unless it keeps out from under them itself: its paper reaches the
  * edges and its padding takes the bars' insets (lib/shell.ts `rightSheetPopupStyle`), once.
- * Elsewhere there are none. The detail panel (ActivityDetailPanel) shares it, `wide`: as wide as a phone, up to
+ * Elsewhere there are none. What is put in it stands on that paper and has no ground of its own,
+ * which would end below the status bar. The detail panel (ActivityDetailPanel) shares it, `wide`: as wide as a phone, up to
  * the same 448pt, so output and reasoning get the whole screen; the close in its head and Back
  * take it away (there is no scrim beside it on a phone to press).
  */

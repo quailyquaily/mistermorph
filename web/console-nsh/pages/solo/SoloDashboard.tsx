@@ -56,7 +56,12 @@ export function SoloDashboard(props: {
   onOpenTopic: (id: string, topic: any) => void;
   onSeeAll: (page: "threads" | "jobs") => void;
   mobile: boolean;
-  /** In the phone's sheet: from its top, with no toolbar pill over it. */
+  /**
+   * In the phone's sheet: from its top, with no toolbar pill over it, and on the sheet's own paper.
+   * The sheet's paper runs under the system bars and pads what is in it out from under them
+   * (pages/chat/WorkspacePanel.tsx `WorkspaceSheet`): a ground of the dashboard's own would end
+   * below the status bar and leave the paper showing there as a strip of another colour.
+   */
   sheet?: boolean;
   class?: string;
   style?: Record<string, unknown>;
@@ -66,7 +71,7 @@ export function SoloDashboard(props: {
   const threads = () => soloThreads(props.filter);
   const jobs = () => soloJobs("working");
   return (
-    <View class={`bg-sidebar ${props.class ?? ""}`} style={props.style} accessibilityLabel={t("solo_dashboard_title")} testID="chat-solo-dashboard">
+    <View class={`${props.sheet ? "" : "bg-sidebar"} ${props.class ?? ""}`} style={props.style} accessibilityLabel={t("solo_dashboard_title")} testID="chat-solo-dashboard">
       <Scroll
         class="flex-1"
         testID="chat-solo-dashboard-scroll"
