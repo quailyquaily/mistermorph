@@ -67,10 +67,10 @@ for (const item of CASES) {
     expect(Math.abs(col.left - index.x - (right(index) - col.right))).toBeLessThan(1.5);
     if (item.add) expect(col.right - col.left).toBeLessThan(MAX_WIDTH + 0.5);
     // The head spans the pane, whatever the column's width: its last button (the last of the
-    // views' tabs, a whole 38pt circle) ends at the pane's right gutter and its title starts at
+    // views' tabs, a whole 44pt circle) ends at the pane's right gutter and its title starts at
     // the left one. On a phone the column is the pane, so they are the column's edges too.
     const action = all["head-action"];
-    expect(near(action.w, 38)).toBe(true);
+    expect(near(action.w, 44)).toBe(true);
     const gutter = all["head-title"].x - index.x;
     // (within a point and a half: the gutter is a fraction of the width on some sizes).
     expect(Math.abs(right(index) - right(action) - gutter)).toBeLessThan(1.5);

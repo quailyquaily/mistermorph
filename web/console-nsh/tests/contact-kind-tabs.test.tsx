@@ -1,7 +1,7 @@
 // The Contacts head's kind tabs (ContactKindTabs) in the column's real head (IndexColumn): two icon
-// tabs drawn as the Topics head's view toggles are, the standard round 38pt button with a 16pt icon,
-// the current tab a blue icon on a blue tint, the other quiet; each a 38pt target on a desktop and a
-// 44pt one on a phone (the same 38pt circle in its middle), down to a 320pt window, the last circle
+// tabs drawn as the Topics head's view toggles are, the standard round 44pt button with a 16pt icon,
+// the current tab a blue icon on a blue tint, the other quiet; each a 44pt target, on a desktop and on a
+// phone (the 44pt circle is the whole of it), down to a 320pt window, the last circle
 // ending at the head's gutter; nothing drawn in the head's middle: the head's bottom hairline dips
 // under the current tab; a press (or an arrow key) chooses the other tab, a press on the current one
 // changes nothing; the selected state and the dip follow. Headless runs read neither a canvas nor a
@@ -39,14 +39,14 @@ const centre = (f: Frame) => ({ x: f.x + f.w / 2, y: f.y + f.h / 2 });
 /** The head's gutter (`gutterX`, components/knowledge/parts.tsx). */
 const gutter = (width: number) => (width <= 620 ? 12 : width <= 980 ? 14 : Math.min(28, Math.max(16, width * 0.02)));
 
-test("the tabs are drawn as the Topics head's toggles: a round 38pt button, a blue tint and a blue icon on the current one, a ring for the keyboard", () => {
+test("the tabs are drawn as the Topics head's toggles: a round 44pt button, a blue tint and a blue icon on the current one, a ring for the keyboard", () => {
   const classes = CONTACT_KIND_TAB_CIRCLE_CLASS.split(/\s+/);
   // Every class of the standard round button, its hover and press fills following the tab.
   for (const cls of circleButtonClass().split(/\s+/)) {
     const mine = /^(hover|active):/.test(cls) ? `group-${cls}` : cls;
     expect([mine, classes.includes(mine)]).toEqual([mine, true]);
   }
-  for (const cls of ["size-[38px]", "rounded-full", "items-center", "justify-center", "group-hover:bg-hover", "group-active:bg-press"]) {
+  for (const cls of ["size-11", "rounded-full", "items-center", "justify-center", "group-hover:bg-hover", "group-active:bg-press"]) {
     expect([cls, classes.includes(cls)]).toEqual([cls, true]);
   }
   // The circle is filled only while its tab is selected, with the Topics toggle's tint.
@@ -58,7 +58,7 @@ test("the tabs are drawn as the Topics head's toggles: a round 38pt button, a bl
   // The square tab look is gone.
   expect(classes.includes("size-9") || classes.includes("rounded-md")).toBe(false);
   expect(CONTACT_KIND_TAB_ICON).toEqual({ selected: "blue", idle: "subtle" });
-  expect(CONTACT_KIND_TAB_SIZE).toBe(38);
+  expect(CONTACT_KIND_TAB_SIZE).toBe(44);
   expect(CONTACT_KIND_TAB_TOUCH).toBe(44);
 });
 
@@ -70,7 +70,7 @@ for (const item of [
   { name: "a narrow phone", width: 320, platform: "android" as const, mobile: true },
 ]) {
   const target = item.mobile ? CONTACT_KIND_TAB_TOUCH : CONTACT_KIND_TAB_SIZE;
-  test(`on ${item.name} (${item.width}pt) each tab is a ${target}pt target round a 38pt circle, in a head whose bottom hairline dips under the current one`, async () => {
+  test(`on ${item.name} (${item.width}pt) each tab is a ${target}pt target, all of it its 44pt circle, in a head whose bottom hairline dips under the current one`, async () => {
     const { app, frames } = await openTabs(item.width, item.platform);
     const all = frames();
     const head = all.head;
@@ -92,9 +92,8 @@ for (const item of [
       expect(tab.y >= head.y && tab.y + tab.h <= head.y + HEAD).toBe(true);
       expect(tab.x >= 0 && tab.x + tab.w <= item.width).toBe(true);
     }
-    // Side by side, the targets flush (so the circles too on a desktop, and 6pt apart on a phone),
-    // the last circle ending at the head's gutter (a phone's target reaches 3pt into it), clear of
-    // the title.
+    // Side by side, the targets flush and so the circles, the last circle ending at the head's
+    // gutter, clear of the title.
     const human = all["tab-human"];
     const agent = all["tab-agent"];
     const last = all["tab-agent-box"];

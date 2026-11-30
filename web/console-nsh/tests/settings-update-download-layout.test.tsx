@@ -18,7 +18,7 @@ const SERVER_ASSET = { platform: "linux-amd64", asset_url: "https://downloads.ex
 const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel", uaPlatform: "macOS", architecture: "arm", bitness: "64" };
 const MAC_DOWNLOAD = { status: "available", os: "darwin", arch: "arm64", url: "https://downloads.example/MrMorph-darwin-arm64.tar.gz", checksum: "sha256:" + "b".repeat(64) };
 const ANDROID = { userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/129.0 Mobile", platform: "Linux armv8l", uaPlatform: "Android" };
-const SM_HEIGHT = 38;
+const SM_HEIGHT = 44;
 
 async function openChecked(width: number, client: Record<string, unknown>, download: Record<string, unknown>) {
   const fixture = await openFixture({

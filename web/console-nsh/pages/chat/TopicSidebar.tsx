@@ -147,8 +147,8 @@ export const topicTitleClass = (mobile: boolean) =>
 // right of the icon. A title ends 10pt before its mark (the row's gap), or where the mark would end.
 export const TOPIC_ROW_BORDER = 1;
 export const TOPIC_LIST_GUTTER = 16;
-/** The head's buttons: 38pt squares, their icon in the middle. */
-export const TOPIC_HEAD_BUTTON = 38;
+/** The head's buttons: the default round button's 44pt, their icon in the middle. */
+export const TOPIC_HEAD_BUTTON = 44;
 /** A row's status mark (StatusDot). */
 export const TOPIC_STATUS_SIZE = 7;
 const DESKTOP_RIGHT_INSET = TOPIC_LIST_GUTTER;

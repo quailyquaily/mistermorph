@@ -31,13 +31,14 @@ test("idle, the voice button is Send's primary circle; recording, a red one; nei
   // No voice state yet is idle.
   expect(voiceButtonLook(undefined)).toEqual(idle);
   // Send's ready look is this primary circle: same box, side and fill.
-  const primary = classes(circleButtonClass({ variant: idle.variant }));
+  // The composer's own 38pt circle (`size="md"`), not the default round button's 44pt.
+  const primary = classes(circleButtonClass({ size: "md", variant: idle.variant }));
   for (const c of ["size-[38px]", "rounded-full", "bg-primary", "border-primary-line", "hover:bg-primary-hover", "active:bg-primary-press"]) expect(primary).toContain(c);
   for (const c of primary) expect(/destructive|danger/.test(c)).toBe(false);
 
   const recording = voiceButtonLook("recording");
   expect(recording).toEqual({ look: "recording", variant: "danger", tint: "on-accent", busy: false });
-  const red = classes(circleButtonClass({ variant: recording.variant }));
+  const red = classes(circleButtonClass({ size: "md", variant: recording.variant }));
   // The same circle, red (the solid buttons' finish: its hover and pressed reds), never the primary ink.
   for (const c of ["size-[38px]", "rounded-full", "bg-danger", "border-danger-line", "hover:bg-danger-hover", "active:bg-danger-press"]) expect(red).toContain(c);
   for (const c of red) expect(/primary|ink|hover:bg-hover/.test(c)).toBe(false);

@@ -240,8 +240,8 @@ test("CircleButton outlined-danger: a red ring and red glyph, the red tint on ho
   // Other variants' glyphs keep their colours, disabled or not.
   expect(app.count("id:circle-outlined-off-glyph.subtle")).toBe(1);
   expect(app.count("id:circle-danger-glyph.on-accent")).toBe(1);
-  // The circle sizes: 38 and 32.
-  expect(report().frames[`circle-${VARIANT}`]).toEqual({ w: 38, h: 38 });
+  // The circle sizes: the default 44, and 32.
+  expect(report().frames[`circle-${VARIANT}`]).toEqual({ w: 44, h: 44 });
   expect(report().frames[`circle-${VARIANT}-sm`]).toEqual({ w: 32, h: 32 });
   expect(report().frames[`circle-${VARIANT}`]).toEqual(report().frames["circle-outlined"]);
 

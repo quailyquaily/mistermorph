@@ -2,7 +2,7 @@
 // icon-only Button's icon size (BAR_BUTTON_SIZE's 16pt, the TODO head's calendar toggle and the
 // phone bars' back arrows), measured against such a Button beside the sidebar: on a desktop and on
 // phones, with New in the head or floating (split mode), with the Job runs' alarm clock turning,
-// and with no topics yet. The buttons keep their 38pt squares flush in a row, each icon centred in
+// and with no topics yet. The buttons keep their 44pt squares flush in a row, each icon centred in
 // its square and inside the head; their names, tooltips and presses stay. Status marks and group
 // carets keep their own small sizes (tests/topic-status-alignment.test.tsx, the 7pt marks).
 import { expect, open, test } from "nsh/test";
@@ -45,8 +45,8 @@ for (const item of CASES) {
     const all = frames();
     const reference = all.reference;
     const standard = all["reference-icon"];
-    // The reference: a 38pt icon-only Button with its 16pt icon.
-    expect(near(reference.w, 38) && near(reference.h, 38)).toBe(true);
+    // The reference: a 44pt icon-only Button with its 16pt icon.
+    expect(near(reference.w, 44) && near(reference.h, 44)).toBe(true);
     expect(near(standard.w, 16) && near(standard.h, 16)).toBe(true);
     const sidebar = all.sidebar;
     let previous: Frame | undefined;
@@ -55,8 +55,8 @@ for (const item of CASES) {
       const icon = all[`head-${key}-icon`];
       // The icon at the reference's size (the alarm clock too, turning or not)...
       expect([key, icon.w, icon.h]).toEqual([key, standard.w, standard.h]);
-      // ...centred in an unchanged 38pt hit area, as far in as the reference's icon...
-      expect(near(button.w, 38) && near(button.h, 38)).toBe(true);
+      // ...centred in a 44pt hit area, as far in as the reference's icon...
+      expect(near(button.w, 44) && near(button.h, 44)).toBe(true);
       expect(near(centerX(icon), centerX(button)) && near(centerY(icon), centerY(button))).toBe(true);
       expect(near(icon.x - button.x, standard.x)).toBe(true);
       // ...and the buttons flush in a row, inside the head.

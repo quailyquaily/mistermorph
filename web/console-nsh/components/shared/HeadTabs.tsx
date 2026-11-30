@@ -2,8 +2,8 @@
 // Jobs head's list, calendar and flow): icons only, drawn as the head's round buttons are, with the
 // head's bottom hairline dipping under the current tab and gliding to the next one.
 //
-// - `HeadTabs`: the strip. Each tab is the standard round 38pt button (`circleButtonClass`) with a
-//   16pt icon (BAR_ICON_SIZE), the circles flush on a desktop; the current tab a blue icon on a
+// - `HeadTabs`: the strip. Each tab is the standard round 44pt button (`circleButtonClass`) with a
+//   16pt icon (BAR_ICON_SIZE), the circles flush; the current tab a blue icon on a
 //   blue tint (`bg-blue/12`), the others quiet with the plain button's hover and press fills. A
 //   tab's name is its accessible name and its tooltip, never drawn.
 // - `HeadTabsRule`: the hairline with its dip (the soft sag, components/motion/Sag.tsx), for a
@@ -14,11 +14,10 @@
 // hears a tab list whose current tab is selected, and the keyboard works as WAI-ARIA's tab list
 // pattern says: the list is one Tab stop (at the current tab), Left/Right (and Up/Down, Home/End)
 // move to another tab and select it, Space and Return press the focused one; a keyboard focus draws
-// a blue ring round the tab's circle. A tab is its 38pt circle on a desktop; on a phone it takes a
-// 44pt square of presses (a touch target) with the same circle in its middle, so there the circles
-// are 6pt apart, and the strip is pulled 3pt into the head's gutter so the last circle still ends
-// where a head's last button does.
-import { View, type ViewRef } from "nsh";
+// a blue ring round the tab's circle. A tab is its 44pt circle, a finger's target, on a desktop and
+// on a phone alike; the small tabs (`size="sm"`) are 38pt circles, in a 44pt square of presses on a
+// phone.
+import { cleanup, effect, View, type ViewRef, windowSize } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { sagHalf, SagRule } from "../motion/Sag";
 import { BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, type IconName, Tip } from "../ui";
@@ -96,7 +95,7 @@ export function HeadTabs<T extends string>(props: {
   onChange: (id: T) => void;
   /** A phone: 44pt press targets. */
   mobile?: boolean;
-  /** `sm`: 32pt circles, the toolbar pill's buttons' size (the chat page's workspace panel). */
+  /** `sm`: 38pt circles, the toolbar pill's buttons' size. */
   size?: "md" | "sm";
   /** The strip's test id; a tab's is `<name>-<id>`, and the view around it `<name>-<id>-selected` or `-idle`. */
   testID?: string;
@@ -107,6 +106,24 @@ export function HeadTabs<T extends string>(props: {
   lastPart?: string;
 }) {
   const parts = createPartProbe(() => props.onPartLayout);
+  // Every tab's report, told again when the window's size changes: the strip moves in its head
+  // with its tabs where they were in it, so no tab is laid out again and their places on the page
+  // would stay as told. Only where somebody listens (tests).
+  const reports = new Map<string, () => void>();
+  let sized: string | undefined;
+  effect(() => {
+    if (!props.onPartLayout) return;
+    const { width, height } = windowSize();
+    const size = `${width}x${height}`;
+    // Not as the strip mounts (its tabs tell their places as they are laid out, and a page may
+    // still be on its way in): only when the size is another one.
+    const changed = sized !== undefined && sized !== size;
+    sized = size;
+    if (!changed) return;
+    // Once the new layout is in.
+    const timer = setTimeout(() => reports.forEach((report) => report()), 60);
+    cleanup(() => clearTimeout(timer));
+  });
   return (
     <Tabs
       class="flex-row items-center"
@@ -127,6 +144,7 @@ export function HeadTabs<T extends string>(props: {
             parts.report(`${name}-icon`, node, () => (box && icon ? { ...icon, x: box.x + icon.x, y: box.y + icon.y } : undefined));
             if (props.lastPart && props.tabs[props.tabs.length - 1]?.id === id) parts.report(props.lastPart, node, () => box);
           };
+          reports.set(tab().id, report);
           return (
             // The tooltip's view (nsh/base's pressables drop a `tooltip` of their own), which also
             // says the tab's state to tests.

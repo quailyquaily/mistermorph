@@ -1,7 +1,7 @@
 // The topic head's Job runs toggle while Job runs are running (pages/chat/TopicSidebar.tsx): the
 // hands of its alarm clock turn, each its own way (components/motion/AdjustingClock.tsx), in place
 // of a button's loading look, in all four running and selected states, without moving or resizing
-// the 38pt square; the toggle stays a working toggle (one press, one switch) while it runs, and its
+// the 44pt square; the toggle stays a working toggle (one press, one switch) while it runs, and its
 // hands are back at three o'clock once the runs end. With reduced motion they stand still at ten
 // past ten instead.
 import { expect, open, test } from "nsh/test";
@@ -42,12 +42,12 @@ function expectAt(at: Hands, pose: { minute: number; hour: number }, phase: stri
 }
 
 for (const platform of ["linux", "android"] as const) {
-  test(`${platform}: the hands turn only while running, and the toggle keeps its 38pt square and place`, async () => {
+  test(`${platform}: the hands turn only while running, and the toggle keeps its 44pt square and place`, async () => {
     const app = await openToggle({ platform });
     expect(app.count("id:chat-cron-running")).toBe(0);
     const idle = read(app, "frame");
     const center = read(app, "center");
-    expect(idle).toMatch(/,38x38$/);
+    expect(idle).toMatch(/,44x44$/);
 
     // running; running + selected; selected; idle again.
     for (const flip of ["flip-running", "flip-active", "flip-running", "flip-active"]) {

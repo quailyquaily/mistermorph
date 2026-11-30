@@ -1,5 +1,5 @@
 // The chat's topic and workspace panel on phones, a sheet from the right: its tabs are round icon
-// tabs (components/shared/HeadTabs.tsx, 38pt circles) from the left of a 57pt row, each a 44pt press
+// tabs (components/shared/HeadTabs.tsx, 44pt circles) from the left of a 57pt row, each a 44pt press
 // target, and on Android the sheet (a layer outside the app's frame) keeps its tabs and content out
 // from under the status bar and the navigation bar by itself, once. The wide window's panel row has
 // the same circles on the toolbar pill's line, flush, with its trailing view at the right. Both rows
@@ -55,7 +55,7 @@ test("off Android the sheet adds no inset", async () => {
   near(frames()["sheet-body"].h, 844);
 });
 
-test("the sheet's tabs are a 57pt row of round icon tabs from its left: 44pt press targets, 38pt circles, the first glyph on the 16pt gutter", async () => {
+test("the sheet's tabs are a 57pt row of round icon tabs from its left: 44pt press targets, 44pt circles, the first glyph on the 16pt gutter", async () => {
   const { app, frames } = await openGallery({ platform: "android", safeArea: BARS });
   const f = frames();
   const row = f["phone-row"];
@@ -73,15 +73,15 @@ test("the sheet's tabs are a 57pt row of round icon tabs from its left: 44pt pre
     near(target.h, 44);
     near(target.x, left + 2 + 44 * index);
     expect(Math.abs(target.y - (top + (row.h - 44) / 2))).toBeLessThanOrEqual(0.5);
-    // The head tabs' 38pt circle in its middle, the 16pt glyph in the circle's.
-    near(box.w, 38);
-    near(box.h, 38);
-    near(box.x, target.x + 3);
-    near(box.y, target.y + 3);
+    // The head tabs' 44pt circle in its middle, the 16pt glyph in the circle's.
+    near(box.w, 44);
+    near(box.h, 44);
+    near(box.x, target.x);
+    near(box.y, target.y);
     near(icon.w, 16);
     near(icon.h, 16);
-    near(icon.x + icon.w / 2, box.x + 19);
-    near(icon.y + icon.h / 2, box.y + 19);
+    near(icon.x + icon.w / 2, box.x + 22);
+    near(icon.y + icon.h / 2, box.y + 22);
     // Where the row's hairline dips for this tab (2 + 44 × index + 22 along the row): its circle's middle.
     near(box.x + box.w / 2, left + 2 + 44 * index + 22);
   }
@@ -97,7 +97,7 @@ test("the sheet's tabs are a 57pt row of round icon tabs from its left: 44pt pre
   expect(app.count("id:phone-row >> text:Workspace")).toBe(0);
 });
 
-test("the wide window's panel row: 57pt, the 38pt circles flush from 5pt at its left with their centres 28pt down, the trailing view at its right", async () => {
+test("the wide window's panel row: 57pt, the 44pt circles flush from 2pt at its left with their centres 28pt down, the trailing view at its right", async () => {
   const { app, frames } = await openGallery({ platform: "linux", safeArea: undefined });
   const f = frames();
   const row = f["wide-row"];
@@ -108,18 +108,18 @@ test("the wide window's panel row: 57pt, the 38pt circles flush from 5pt at its 
     const target = f[`wide-tab-${id}`];
     const box = f[`wide-tab-${id}-box`];
     const icon = f[`wide-tab-${id}-icon`];
-    // The tab is its circle: flush, 9pt down, its centre on the toolbar pill's buttons' line (28pt).
-    near(box.w, 38);
-    near(box.h, 38);
-    near(box.x, left + 5 + 38 * index);
-    near(box.y, top + 9);
+    // The tab is its circle: flush, 6pt down, its centre on the toolbar pill's buttons' line (28pt).
+    near(box.w, 44);
+    near(box.h, 44);
+    near(box.x, left + 2 + 44 * index);
+    near(box.y, top + 6);
     near(box.y + box.h / 2, top + 28);
     for (const key of ["x", "y", "w", "h"] as const) near(target[key], box[key]);
     near(icon.w, 16);
-    near(icon.x + icon.w / 2, box.x + 19);
-    near(icon.y + icon.h / 2, box.y + 19);
-    // Where the row's hairline dips for this tab (5 + 38 × index + 19 along the row): its circle's middle.
-    near(box.x + box.w / 2, left + 5 + 38 * index + 19);
+    near(icon.x + icon.w / 2, box.x + 22);
+    near(icon.y + icon.h / 2, box.y + 22);
+    // Where the row's hairline dips for this tab (2 + 44 × index + 22 along the row): its circle's middle.
+    near(box.x + box.w / 2, left + 2 + 44 * index + 22);
   }
   expect(app.count("id:wide-row >> id:chat-workspace-tabs-rule")).toBe(1);
   // The first glyph on the panel's 16pt gutter.

@@ -18,7 +18,7 @@ export const TOOLBAR_PILL_HEIGHT = CIRCLE_BUTTON_SIZES.md + 2 * TOOLBAR_PILL_PAD
 export const toolbarPillWidth = (count: number) =>
   count <= 0 ? 0 : count * CIRCLE_BUTTON_SIZES.md + (count - 1) * TOOLBAR_PILL_GAP + 2 * TOOLBAR_PILL_PAD + 2;
 
-/** The pill. `class` places it (the chat page: `absolute right-3 top-[9px]`). */
+/** The pill. `class` places it (the chat page: `absolute right-3 top-[6px]`). */
 export function ToolbarPill(props: { class?: string; testID?: string; children?: JSX.Element }) {
   return (
     <View

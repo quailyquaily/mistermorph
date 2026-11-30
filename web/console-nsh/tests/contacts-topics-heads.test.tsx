@@ -2,7 +2,7 @@
 // its kind tabs (IndexColumn + ContactKindTabs) over the real topic sidebar, in one window
 // (tests/fixtures/contacts-topics-heads-app.tsx), on a desktop, a phone and a narrow phone, with
 // either Contacts tab selected and a Topics view toggle on or off. Both heads are 57pt; a Contacts
-// tab's circle is a Topics toggle's 38pt circle with its 16pt icon, at the same height in its head
+// tab's circle is a Topics toggle's 44pt circle with its 16pt icon, at the same height in its head
 // and as far from the head's bottom edge; on phones the last circle ends where the Topics head's
 // last button ends; and the Contacts head's hairline lies on its bottom edge, as the Topics head's
 // does, with nothing left in the head's middle: its 1pt line fills the head's last point, its bottom
@@ -14,7 +14,7 @@ import { contactKindSagCenter } from "../pages/contacts/ContactKindTabs";
 
 type Frame = { x: number; y: number; w: number; h: number };
 const HEAD = 57;
-const CIRCLE = 38;
+const CIRCLE = 44;
 const TOGGLES = ["agents", "cron", "tags", "new"];
 const NAMES = [
   ...["head", "head-row", "head-title", "head-actions", "head-rule"].map((name) => `contacts:${name}`),
@@ -50,7 +50,7 @@ function expectHeadsMatch(all: Record<string, Frame>, width: number, mobile: boo
   check(head.x === 0 && head.w === width && head.h === HEAD, "the Contacts head", head);
   check(all["contacts:head-row"].h === HEAD && all["contacts:head-row"].y === head.y, "the Contacts head row", all["contacts:head-row"]);
   check(sidebar.x === 0 && sidebar.w === width, "the Topics sidebar", sidebar);
-  // The Topics head's buttons: 38pt circles in the middle of its 57pt head.
+  // The Topics head's buttons: 44pt circles in the middle of its 57pt head.
   const toggles = TOGGLES.map((key) => all[`topics:head-${key}`]);
   const reference = toggles[2];
   const referenceIcon = all["topics:head-tags-icon"];
@@ -88,9 +88,9 @@ function expectHeadsMatch(all: Record<string, Frame>, width: number, mobile: boo
   const lastToggle = toggles[toggles.length - 1];
   if (mobile) {
     // On a phone both heads end at the same gutter: the last circle where the Topics head's last
-    // button is. The 44pt targets hold the circles 6pt apart (the Topics toggles are flush).
+    // button is, and the circles flush, as the Topics toggles are.
     check(agent.x === lastToggle.x, "the last tab's circle where the Topics head's last button is", { agent, lastToggle });
-    check(agent.x - (human.x + human.w) === 6, "the circles 6pt apart", { human, agent });
+    check(agent.x === human.x + human.w, "the circles flush", { human, agent });
   } else {
     // On a desktop the circles are flush, as the Topics toggles are.
     check(agent.x === human.x + human.w, "the circles flush", { human, agent });

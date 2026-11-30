@@ -297,16 +297,16 @@ for (const width of [320, 390, 1280]) {
     expect(Object.keys(loading).sort()).toEqual([...HEAD_PARTS].sort());
     const mobile = width < 1280;
     const gutter = mobile ? GUTTER : 1280 * 0.02;
-    // A 57pt head across the page; the tabs' 38pt circles in its middle, the last ending at the
+    // A 57pt head across the page; the tabs' 44pt circles in its middle, the last ending at the
     // gutter; the hairline on the head's bottom edge.
     check(loading.head.x === 0 && loading.head.y === 0 && loading.head.w === width && loading.head.h === 57, "the head", loading.head);
     for (const kind of ["human", "agent"]) {
       const circle = loading[`tab-${kind}-box`];
-      check(circle.w === 38 && circle.h === 38 && Math.abs(circle.y + 19 - 57 / 2) <= 0.5, `the ${kind} tab's circle`, circle);
+      check(circle.w === 44 && circle.h === 44 && Math.abs(circle.y + 22 - 57 / 2) <= 0.5, `the ${kind} tab's circle`, circle);
       expectInside(loading[`tab-${kind}`], loading.head, `the ${kind} tab`);
-      check(loading[`tab-${kind}`].w === (mobile ? 44 : 38), `the ${kind} tab's press target`, loading[`tab-${kind}`]);
+      check(loading[`tab-${kind}`].w === 44, `the ${kind} tab's press target`, loading[`tab-${kind}`]);
     }
-    check(Math.abs(loading["tab-agent-box"].x + 38 - (width - gutter)) <= 0.5, "the last circle at the gutter", loading["tab-agent-box"]);
+    check(Math.abs(loading["tab-agent-box"].x + 44 - (width - gutter)) <= 0.5, "the last circle at the gutter", loading["tab-agent-box"]);
     check(loading["head-rule"].y === 56 && loading["head-rule"].x === 0 && loading["head-rule"].w === width, "the hairline on the head's bottom edge", loading["head-rule"]);
     await app.waitFor("id:contact-row:tg:1007");
     expect(app.shows("id:contacts-tab-human-selected") && app.shows("id:contacts-tab-agent-idle")).toBe(true);

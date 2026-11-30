@@ -97,7 +97,7 @@ test("a radius too large for a small control is cut to one whose curve fits it",
 });
 
 test("circles stay circles", () => {
-  for (const size of ["md", "sm"] as const) {
+  for (const size of ["lg", "md", "sm"] as const) {
     const cls = circleButtonClass({ size });
     expect(cls).toContain("rounded-full");
     expect(cls).not.toContain("corner-squircle");
@@ -158,8 +158,8 @@ for (const platform of ["linux", "android"] as const) {
     for (const [size, side] of [["md", 44], ["sm", 38], ["xs", 32], ["xxs", 24]] as const) {
       expect(f[`icon-${size}`].slice(2)).toEqual([side, side]);
     }
-    // A round button stays 38pt.
-    expect(f.circle.slice(2)).toEqual([38, 38]);
+    // A round button stays its default 44pt.
+    expect(f.circle.slice(2)).toEqual([44, 44]);
     // Fields: md 44, sm 38, xs 32 tall, holding a value longer than they are wide.
     expect([f["field-md"][3], f["field-sm"][3], f["field-xs"][3]]).toEqual([44, 38, 32]);
     expect(f["field-md"][2]).toBe(224);

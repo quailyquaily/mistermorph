@@ -376,11 +376,11 @@ export interface WorkspacePanelTab {
   icon?: IconName;
 }
 
-/** The tab row beside the conversation: as tall as a page's head, its 38pt circles 9pt down, centred on the toolbar pill's buttons' line (28pt down). */
+/** The tab row beside the conversation: as tall as a page's head, its 44pt circles 6pt down, centred on the toolbar pill's buttons' line (28pt down). */
 const PANEL_TABS_HEIGHT = 57;
-const PANEL_TABS_TOP = 9;
-/** Where the first tab starts: a wide window's circle 5pt in (its glyph on the 16pt gutter), a phone's 44pt target 2pt in (the same). */
-const PANEL_TABS_LEFT = { wide: 5, phone: 2 };
+const PANEL_TABS_TOP = 6;
+/** Where the first tab starts: the 44pt circle 2pt in, its glyph on the 16pt gutter, in a wide window and on a phone. */
+const PANEL_TABS_LEFT = { wide: 2, phone: 2 };
 
 /**
  * The panel's tab row: the shared head tabs (components/shared/HeadTabs.tsx) at their own size

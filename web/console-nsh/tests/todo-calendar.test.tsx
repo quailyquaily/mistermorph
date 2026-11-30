@@ -281,10 +281,10 @@ test("on a desktop the marks stay on the day number's line, above the cell's tex
   expect(all["lines-2026-11-24"]).toBe(undefined);
   // Seven equal days across.
   expect(Math.abs(all["day-2026-11-17"].w - all["day-2026-11-19"].w) <= 1).toBe(true);
-  // The head: the list's 57pt row, the toggle a 38pt circle in its middle.
+  // The head: the list's 57pt row, the toggle a 44pt circle in its middle.
   expect(all.head.h).toBe(57);
-  expect(all["view-tab-calendar"].w).toBe(38);
-  expect(Math.abs(all["view-tab-calendar"].y + 19 - 28.5) <= 0.5).toBe(true);
+  expect(all["view-tab-calendar"].w).toBe(44);
+  expect(Math.abs(all["view-tab-calendar"].y + 22 - 28.5) <= 0.5).toBe(true);
   expect(app.shows("id:todo-calendar-add")).toBe(true);
 });
 

@@ -1,5 +1,5 @@
 // Every page-bar back arrow is the standard round icon button (CircleButton, plain), as the TODO
-// head's calendar toggle is: on a phone a 38pt circle (BAR_BUTTON_SIZE, 16pt arrow in its middle),
+// head's calendar toggle is: on a phone a 44pt circle (BAR_BUTTON_SIZE, 16pt arrow in its middle),
 // centred in its 57pt bar the way the toggle is in the TODO head, and as far in from the bar's start
 // as the toggle is from the head's end (the phone gutter). For MobileBar (Contacts, Memories, Skills)
 // and a PageBar led by BackButton (Chat, TODO, Settings, the skill store). Context's arrow, the one
@@ -42,15 +42,17 @@ function expectCircle(frames: Record<string, Frame>, bar: string, side: number) 
 
 test("a back arrow is drawn as a plain circle button: round, the bar's side, the plain fills", () => {
   const classes = (size: CircleButtonSize) => circleButtonClass({ size, variant: "plain" }).split(/\s+/);
-  // Phones: the bar size, a 38pt circle, whatever the page asks for on wide windows.
-  expect(backButtonCircle(true)).toBe("md");
-  expect(backButtonCircle(true, "xs")).toBe("md");
+  // Phones: the bar size, a 44pt circle, whatever the page asks for on wide windows.
+  expect(backButtonCircle(true)).toBe("lg");
+  expect(backButtonCircle(true, "xs")).toBe("lg");
   // Wide windows: the bar size, or the page's (Context's 32pt).
-  expect(backButtonCircle(false)).toBe("md");
+  expect(backButtonCircle(false)).toBe("lg");
+  expect(backButtonCircle(false, "sm")).toBe("md");
   expect(backButtonCircle(false, "xs")).toBe("sm");
+  expect(CIRCLE_BUTTON_SIZES.lg).toBe(44);
   expect(CIRCLE_BUTTON_SIZES.md).toBe(38);
   expect(CIRCLE_BUTTON_SIZES.sm).toBe(32);
-  for (const [size, side] of [["md", "size-[38px]"], ["sm", "size-8"]] as const) {
+  for (const [size, side] of [["lg", "size-11"], ["md", "size-[38px]"], ["sm", "size-8"]] as const) {
     const look = classes(size);
     // Round, the glyph in the middle, as the TODO head's toggle; the plain button's hover and press.
     for (const c of ["rounded-full", side, "items-center", "justify-center", "hover:bg-hover", "active:bg-press"]) expect(look).toContain(c);
@@ -72,9 +74,9 @@ for (const item of PHONES) {
   test(`on ${item.name} every page-bar back arrow is a circle matching the TODO calendar toggle`, async () => {
     const { frames } = await openBars(item.width, item.platform, item.colorScheme);
     const toggle = frames["head-action"];
-    // The reference: the calendar toggle, a 38pt circle, the phone gutter in from the head's end.
-    expect(Math.abs(toggle.w - 38)).toBeLessThan(0.5);
-    expect(Math.abs(toggle.h - 38)).toBeLessThan(0.5);
+    // The reference: the calendar toggle, a 44pt circle, the phone gutter in from the head's end.
+    expect(Math.abs(toggle.w - 44)).toBeLessThan(0.5);
+    expect(Math.abs(toggle.h - 44)).toBeLessThan(0.5);
     expect(Math.abs(right(frames.index) - right(toggle) - item.gutter)).toBeLessThan(0.5);
     // Where its middle sits in the head (the index's top is the head's top; the head is 57pt).
     const toggleMiddle = centerY(toggle) - frames.index.y;
@@ -85,7 +87,7 @@ for (const item of PHONES) {
       expect(Math.abs(frames[bar].h - 57)).toBeLessThan(0.5);
       expect(Math.abs(centerY(back) - frames[bar].y - toggleMiddle)).toBeLessThanOrEqual(0.5);
       expect(Math.abs(back.x - frames[bar].x - item.gutter)).toBeLessThan(0.5);
-      expectCircle(frames, bar, 38);
+      expectCircle(frames, bar, 44);
     }
   });
 }
@@ -96,8 +98,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     // Context's arrow: the 32pt it always had on wide windows, now a 32pt circle.
     expectCircle(frames, "desktop-bar", 32);
     // With no desktop size the bar's size holds everywhere.
-    expectCircle(frames, "page-bar", 38);
-    expectCircle(frames, "mobile-bar", 38);
+    expectCircle(frames, "page-bar", 44);
+    expectCircle(frames, "mobile-bar", 44);
   });
 }
 

@@ -825,7 +825,7 @@ export function ChatPage() {
               over whichever column is there (the conversation, the dashboard, the panel's tab row):
               it does not move as they come and go. */}
           <If when={toolbarCount() > 0}>
-            <ToolbarPill class="absolute right-3 top-[9px]" testID="chat-toolbar">
+            <ToolbarPill class="absolute right-3 top-[6px]" testID="chat-toolbar">
               <If when={c.soloDashboardAvailable()}>
                 <SoloDashboardToggle c={c} />
               </If>
