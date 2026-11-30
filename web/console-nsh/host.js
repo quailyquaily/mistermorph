@@ -722,6 +722,8 @@ export function createHost(player) {
         writeHistoryEntry(op, target);
       },
     ],
+    // The tab's own step back: the app hears where it came to as of the browser's button (morph.pop).
+    ["morph.history.back", () => history.back()],
     ["morph.title", ({ title }) => void (document.title = title)],
     // A pane on its way out keeps no focus (lib/platform.ts `dropHiddenFocus`).
     [

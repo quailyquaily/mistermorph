@@ -22,6 +22,12 @@ On phones (the bottom-navigation layout, at most 980 points wide):
   card, a chip, the Threads popup) is further in, and the way back to Solo (the bar's back arrow,
   Android's Back, iOS's edge swipe, the browser's back button) is back. The browser's forward
   button into it again is further in too.
+- **Solo's overviews** (FT215, `/solo/threads` and `/solo/jobs`): further in from Solo, and a topic
+  opened there further in again; their ways back are back. Solo's address and a topic's are equally
+  deep, so these navigations say which way they go (`navigate`'s `motion`), and the history replays
+  it. A step between them that this run did not record (after a reload) moves nothing.
+  In a browser their ways back step the tab's history where the place is the entry before
+  (`goBackTo`), so it is there once; opened by its address, the place takes this one's.
 - **No motion**: the first page of a run (also after a reload, and for the redirects that lead to
   it), the same page with other data (another topic opened from the topic list's page, another
   agent's copy of the page), the item a page arrives with (an address naming a settings section,

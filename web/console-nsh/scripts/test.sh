@@ -132,6 +132,17 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/calendar-runs.log"
   fi
 fi
+# And what Solo's dashboard and its overviews list (lib/core/solo-overview.js).
+if [ "$all" -eq 1 ]; then
+  if node --test lib/core/solo-overview.test.mjs >"$logs/solo-overview.log" 2>&1; then
+    echo "ok    lib/core/solo-overview.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- lib/core/solo-overview.test.mjs"
+    cat "$logs/solo-overview.log"
+  fi
+fi
 # And in a real browser (`nsh test --target web`: the installed Chrome, Edge or Chromium, headless):
 # the pasted images, where a paste is a ClipboardEvent the page's runtime reads, and the contacts'
 # photos (tests/web/), which a headless run never loads. WEB_TESTS=0 skips them on a machine without

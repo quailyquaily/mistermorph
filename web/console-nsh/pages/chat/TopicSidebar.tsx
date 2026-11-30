@@ -95,7 +95,7 @@ export function ViewToggle(props: {
 // The topic's status mark (7pt): filled blue once a task finished and until the topic is viewed,
 // filled orange while a task waits for the person (an approval, or the answer to its question),
 // the turning ring while one runs.
-function StatusDot(props: {
+export function StatusDot(props: {
   status: string;
   label: string;
   class?: string;
@@ -185,17 +185,11 @@ export function TopicSidebar(props: {
    * its icon), `status-<topic id>`, `title-<topic id>`, and `older`, `older-icon` and `older-label`
    * (the load-older row, its icon's box and its label). */
   onPartLayout?: PartLayoutListener;
-  /** Solo's dashboard as a phone's right sheet (ChatPage): the dashboard's list, from the sheet's top. */
-  sheet?: boolean;
-  /** A thread's row pressed there: the page closes the sheet, then opens the thread. */
-  onChooseTopic?: (id: string) => void;
 }) {
   const c = props.c;
-  // Solo's dashboard (the column at the right of Solo's own conversation) has no head, only the
-  // head's room: the chat page's toolbar pill lies over its top right corner. Its
-  // threads listed at an open thread's left have the way back to Solo only: no title, mode menu,
-  // view toggle or New, which are the topic list's.
-  const dashboard = () => Boolean(props.sheet) || c.soloThreadsAtRight();
+  // Solo's threads listed at an open thread's left have the way back only: no title, mode menu, view
+  // toggle or New, which are the topic list's. (Beside Solo's own conversation is its dashboard,
+  // pages/solo/SoloDashboard.tsx.)
   const view = () => c.topicSidebarView();
   const toggle = (next: SidebarView) => c.setTopicSidebarView(view() === next ? "date" : next);
   const edges = createScrollEdges({ start: false });
@@ -295,9 +289,7 @@ export function TopicSidebar(props: {
   const pull = createPullSearch({
     query: () => c.topicSearch(),
     revealed: c.topicSearchRevealed,
-    // In the sheet the search is there from the start, as in the wide window's dashboard: a pull
-    // to find it would be a pull on a sheet.
-    mobile: () => c.mobileMode() && !props.sheet,
+    mobile: () => c.mobileMode(),
     label: t("chat_topics_search"),
   });
   // The search: the loaded topics of this view whose title holds the text, as it is typed. The
@@ -350,8 +342,7 @@ export function TopicSidebar(props: {
           selected={c.topicIsActive(row().topic)}
           onPress={() => {
             if (drag.pressTaken(key)) return;
-            if (props.onChooseTopic) props.onChooseTopic(String(row().topic?.id || ""));
-            else c.selectTopic(row().topic?.id);
+            c.selectTopic(row().topic?.id);
           }}
           accessibilityLabel={c.topicTitle(row().topic)}
           testID={`chat-topic-${normalizeTopicID(row().topic?.id)}`}
@@ -563,7 +554,6 @@ export function TopicSidebar(props: {
           have scrolled beneath, and sags softly under the view toggle that is on
           (design/ui-refresh.html §1). Where the window draws glass the head is glass, and the
           topics run on under it (components/frame/glassBar.tsx). */}
-      <If when={!dashboard()}>
       <View class={`relative z-10 ${glassBarClass()}`} style={glassBarStyle()}>
         <View
           ref={(node: ViewRef) => {
@@ -574,9 +564,10 @@ export function TopicSidebar(props: {
           style={c.mobileMode() ? { paddingLeft: gutterX(), paddingRight: rightInset() } : { paddingRight: rightInset() }}
         >
           <View class="mr-3 flex-1 flex-row items-center gap-1">
-            {/* Solo mode with a thread open: the way back to Solo's conversation. */}
-            <If when={c.soloMode() && !c.soloConversationShown() && !c.mobileMode()}>
-              <BackButton title={t("chat_back_to_solo")} onPress={() => c.leaveConversation()} testID="chat-solo-back" />
+            {/* Solo mode with a thread open: the way back to Solo's conversation, or to the overview it
+                was opened from (in Topics mode too). */}
+            <If when={!c.mobileMode() && ((c.soloMode() && !c.soloConversationShown()) || c.overviewOrigin() !== null)}>
+              <BackButton title={c.mobileBackTitle()} onPress={() => c.leaveConversation()} testID="chat-solo-back" />
             </If>
             <If when={!c.soloMode()}>
             <View class="min-h-6 justify-center" onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
@@ -649,7 +640,6 @@ export function TopicSidebar(props: {
           class="absolute -bottom-[6px] left-0 right-0 h-[7px]"
         />
       </View>
-      </If>
       <Scroll
         class={`flex-1 ${c.topicsLoading() && !c.topicsFromLastTime() ? "opacity-70" : ""}`}
         testID="chat-topic-list"
@@ -667,7 +657,7 @@ export function TopicSidebar(props: {
           drag.onViewportLayout(event);
         }}
         scrollEventThrottle={edges.handlers.scrollEventThrottle}
-        style={{ ...edges.style(), ...(dashboard() ? {} : underBar()) }}
+        style={{ ...edges.style(), ...underBar() }}
         contentClass="grow"
         scrollbar={SCROLLBAR}
         refreshIndicator={pull.indicator}
@@ -685,9 +675,7 @@ export function TopicSidebar(props: {
           }}
         >
           {/* The head's room, inside the content the rows are placed in (the drag's `contentInset`). */}
-          <If when={!dashboard()} else={<View class={props.sheet ? "h-3" : "h-[57px]"} testID="chat-solo-dashboard-top" />}>
-            <BarRoom />
-          </If>
+          <BarRoom />
           {/* The search (on a touch phone once pulled down): the list's first view, scrolling with
               it, at the head's foot while the list is at its top. It has its own gutter, so it sits
               outside the rows' one below. It stays while the topics load, fail or are none. */}

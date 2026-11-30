@@ -1,0 +1,143 @@
+// What the topics' tasks do now (GET /topics/activity), one answer for every view that shows it: the
+// chat page's topic list, Solo's dashboard and its overview pages. One poll while any of them is on
+// screen, and one tracker (lib/core/topic-activity.js) with the session's baselines and
+// acknowledgements, so going from one of them to another neither forgets nor acknowledges anything.
+// It is of one endpoint at a time, the one whose topics the selected agent lists; another's answer, or
+// an older one, never lands.
+//
+// A completion is acknowledged by the topic itself being viewed, which only a conversation knows: it
+// says so (`viewed`). Looking at a list, a summary or a title is not viewing the topic.
+import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { endpointState, runtimeApiFetchForEndpoint, runtimeEndpointByRef } from "./core/context.js";
+import { todoTopicsEndpointRef } from "./core/todo-topic.js";
+import { createTopicActivityTracker, topicActivitySignature } from "./core/topic-activity.js";
+import { isVisible, onVisibilityChange } from "./platform";
+import { authState } from "./stores/index.js";
+
+const REFRESH_INTERVAL_MS = 5000;
+
+const tracker = createTopicActivityTracker();
+const current = signal<Map<string, any>>(new Map());
+let currentKey = "";
+const answered = signal(false);
+const failure = signal("");
+/** The views on screen that follow the activity, and what each says is being viewed. */
+const viewers = signal<(() => string)[]>([]);
+const followed = computed(() => viewers().length > 0);
+
+/** The agent whose topics the selected endpoint lists ("" when it lists none), as the chat page has it. */
+export const topicsEndpointRef = computed(() => String(todoTopicsEndpointRef(endpointState.selectedRef, runtimeEndpointByRef) || ""));
+/** Each topic's activity, by its ID (topic-activity.js `snapshot`). */
+export const topicActivity = () => current();
+/** Whether this endpoint's activity has come at least once. */
+export const topicActivityLoaded = () => answered();
+/** Why the last look failed ("" when it did not): what it said before stays. */
+export const topicActivityError = () => failure();
+
+function publish() {
+  const next = tracker.snapshot();
+  const key = topicActivitySignature(next);
+  if (key === currentKey) return;
+  currentKey = key;
+  current.set(next);
+}
+
+/** The topic a conversation shows to someone who looks at it now, or "". */
+function viewedTopicID() {
+  for (const viewed of untracked(viewers)) {
+    const id = untracked(viewed);
+    if (id) return id;
+  }
+  return "";
+}
+
+let boundRef = "";
+/** Takes up the endpoint: another one's activity, baselines and acknowledgements are gone. */
+function bind(ref: string) {
+  if (ref === boundRef) return;
+  boundRef = ref;
+  tracker.setEndpoint(ref);
+  answered.set(false);
+  failure.set("");
+  publish();
+}
+
+/** The topic being viewed is acknowledged, now. */
+export function acknowledgeViewedTopic() {
+  tracker.acknowledge(viewedTopicID());
+  publish();
+}
+
+let asking = 0;
+/** Asks the runtime now. */
+export async function refreshTopicActivity() {
+  const ref = untracked(topicsEndpointRef);
+  if (!untracked(followed)) return;
+  bind(ref);
+  if (!ref || !isVisible()) return;
+  const request = tracker.beginRequest();
+  asking += 1;
+  const here = () => untracked(followed) && boundRef === ref && untracked(topicsEndpointRef) === ref;
+  try {
+    const data = await runtimeApiFetchForEndpoint(ref, "/topics/activity");
+    if (!here()) return;
+    if (!tracker.apply(request, data?.topics, viewedTopicID())) {
+      if (tracker.isLatest(request)) failure.set("-");
+      return;
+    }
+    answered.set(true);
+    failure.set("");
+    publish();
+  } catch (error) {
+    // A failed look leaves the baselines, the acknowledgements and what is known as they were.
+    if (here() && tracker.isLatest(request)) failure.set(String((error as Error)?.message || "").trim() || "-");
+  } finally {
+    asking -= 1;
+  }
+}
+
+/**
+ * Follows the activity while the calling component lives. `viewed` says which topic is being viewed
+ * there, "" for none (a view that is no conversation has none).
+ */
+export function useTopicActivity(viewed: () => string = () => "") {
+  viewers.set([...untracked(viewers), viewed]);
+  cleanup(() => {
+    viewers.set(untracked(viewers).filter((item) => item !== viewed));
+  });
+  // Once the component is up: what it reads is there then. (The first one has been asked for above.)
+  effect(() => {
+    untracked(() => {
+      if (asking === 0) void refreshTopicActivity();
+    });
+  });
+}
+
+effect(() => {
+  const ref = topicsEndpointRef();
+  if (!followed()) {
+    // Nobody follows: what is still on its way lands nowhere.
+    untracked(() => void tracker.beginRequest());
+    return;
+  }
+  untracked(() => {
+    if (ref === boundRef) return;
+    bind(ref);
+    void refreshTopicActivity();
+  });
+  if (!ref) return;
+  const timer = setInterval(() => void refreshTopicActivity(), REFRESH_INTERVAL_MS);
+  cleanup(() => clearInterval(timer));
+});
+
+// The session ended: the next one starts from its own baselines.
+effect(() => {
+  if (authState.token) return;
+  untracked(() => bind(""));
+});
+
+onVisibilityChange(() => {
+  if (!untracked(followed)) return;
+  acknowledgeViewedTopic();
+  if (isVisible()) void refreshTopicActivity();
+});

@@ -37,6 +37,9 @@ export function pagePathOf(path: string) {
 const CHILD_PAGES: { prefix: string; tab: string; depth: number }[] = [
   // Settings → System → Logs.
   { prefix: "/logs", tab: "/settings", depth: 2 },
+  // Solo → its overviews, between Solo and the topics opened there: those navigations say which way
+  // they go themselves (the addresses of Solo and of a topic are equally deep).
+  { prefix: "/solo", tab: "/chat", depth: 1 },
 ];
 
 const SHELLLESS = ["/login", "/__boot-preview", "/__components", "/__ui-components", "/troubleshooting"];
@@ -146,6 +149,11 @@ export class MotionHistory {
     }
     const kept = this.entries[this.index].motion;
     this.entries = [...this.entries.slice(0, this.index), { location, motion: kept === "none" ? motion : kept }];
+  }
+
+  /** The entry before the current one, or "" when this run wrote none. */
+  previous(): string {
+    return this.index > 0 ? this.entries[this.index - 1].location : "";
   }
 
   /** Which way a history step to `location` goes, as `pop` takes it: null when it is not a neighbour. */

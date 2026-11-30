@@ -245,6 +245,32 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   topic chip, or a thread's card) returns to Solo: the bar's arrow, Android's Back
   and the iPhone's edge swipe. A topic opened any other way goes back to the topic
   list. The desktop layout has no such Back.
+- **Dashboard.** Beside Solo's own conversation on a wide window (about 314 points, one
+  column with the workspace panel, which takes its place), and on a phone in a sheet from
+  the bar's toggle, also with no thread and no job. Two sections of at most five rows, each
+  with **See all**:
+  - *Current threads*, the threads Solo started, in three selections that overlap, latest
+    update first: **Wait for you** (the first on a visit: an open question, an approval to
+    decide, or a completion not viewed yet), **Working** (a task executes now and none waits
+    for you) and **All** (every thread, queued, failed and historical ones too). Queued work
+    and a pending task without an approval are in All only. A completion is new when it came
+    after the topic's first look of this session, and stays until the topic itself is viewed
+    in an active window; the dashboard, the overviews and Solo do not view it, and a
+    question or an approval stays until it is answered.
+  - *Jobs at work*: the topics of the jobs with a run running now (`GET /todo/runs`, or the
+    topic's `cron_running`), scheduled or started by hand, whether the job is on, off,
+    one-time or deleted; a run being stopped counts until it ends. A queued run, a schedule
+    and the awareness conversation are not jobs at work. Runs are joined to topics by the
+    topic's `job_id` (an earlier agent's `_cron_<job id>`). A live run whose topic is not
+    there yet is a row that opens nothing until it is.
+- **Overviews.** See all opens a page under the agent's address: `/e/<agent>/solo/threads`
+  (`?show=waiting|working|all`, the dashboard's selection) and `/e/<agent>/solo/jobs`
+  (`?show=working|all`; All has every job topic, queued and ended runs told from running
+  ones, and topics whose job is gone). Wait for you and Working are whole whatever page of
+  the topic list a thread is on; All loads older topics as the topic list does. A topic opened
+  there goes back to the page, its selection and its place, by every way back; the page goes
+  back to Solo. A job's topic opens as its own conversation in Solo mode too. The pages only
+  read: they start no job and make no topic.
 - **Context.** Solo keeps summaries and links; a thread's full working context stays in
   the thread, and what is said there stays there. Each Solo run's prompt lists the
   recent threads with their topic IDs, workspaces, states and summaries, whatever the
@@ -433,7 +459,7 @@ Tasks:
 - `PUT /proxy?endpoint=<ref>&uri=/topics/{topic_id}/title` with `{"title"}`
 - `POST /proxy?endpoint=<ref>&uri=/topics/{topic_id}/title-suggestion`
 - `GET /proxy?endpoint=<ref>&uri=/topics/activity`
-  - the topics with unfinished tasks: `{"topics":[{"id","status","running","pending","cron_running"}]}`, where `status` is `pending` when a task waits for the person (an approval or a question), else `running`. `running` counts queued and running tasks; `cron_running` (left out when zero) counts only the TODO items' runs running now, by the trigger recorded with each run, whether their schedule or Run now started them; queued runs do not count. The Chat view polls it every 5 seconds while visible and shows a status mark at the right of each such topic, the square mark used across the Console: breathing between hollow and filled blue for running, filled orange for pending. A topic whose task finished while it was not being viewed keeps a filled blue mark until it is viewed. While any topic's `cron_running` is above zero, the TODO runs toggle in the topic list's header carries the same running mark on its alarm icon, and its tooltip and accessible name give the count (for example "TODO runs — 2 running"), whether or not the toggle is on and whichever topic is open. A failed poll keeps the last count; switching to another runtime clears it until that runtime answers.
+  - the topics with unfinished tasks: `{"topics":[{"id","status","running","queued","pending","approvals","waiting","cron_running"}]}`, where `status` is `pending` when a task waits for an approval, else `waiting` when a running task waits for the answer to its question, else `running`. `running` counts queued and running tasks, and `queued` those of them that have not started; `approvals` counts the pending tasks that name an approval to decide; `waiting` (left out when zero) counts the running tasks that wait for an answer; `cron_running` (left out when zero) counts only the TODO items' runs running now, by the trigger recorded with each run, whether their schedule or Run now started them; queued runs do not count. The Chat view polls it every 5 seconds while visible and shows a status mark at the right of each such topic, the square mark used across the Console: breathing between hollow and filled blue for running, filled orange for pending. A topic whose task finished while it was not being viewed keeps a filled blue mark until it is viewed. While any topic's `cron_running` is above zero, the TODO runs toggle in the topic list's header carries the same running mark on its alarm icon, and its tooltip and accessible name give the count (for example "TODO runs — 2 running"), whether or not the toggle is on and whichever topic is open. A failed poll keeps the last count; switching to another runtime clears it until that runtime answers.
 
 Notes:
 - Topic APIs are guaranteed on `Console Local`; other runtimes may return `503` if they do not expose topic readers/deleters.

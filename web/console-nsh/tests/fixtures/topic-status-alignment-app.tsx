@@ -69,6 +69,7 @@ const c = {
   soloMode: () => false,
   soloTopic: () => null,
   soloConversationShown: () => false,
+  overviewOrigin: () => null,
   soloThreadsAtRight: () => false,
   soloThreadNote: () => "",
   leaveConversation: () => undefined,

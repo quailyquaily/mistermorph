@@ -46,7 +46,7 @@ func TestTopicActivityRouteListsUnfinishedTasksAndSuccessfulCompletions(t *testi
 		t.Fatal(err)
 	}
 	want := []TopicActivity{
-		{ID: "alpha", Status: "running", Running: 2},
+		{ID: "alpha", Status: "running", Running: 2, Queued: 1},
 		{ID: "beta", Status: "pending", Running: 1, Pending: 1},
 		{ID: "delta"},
 		{ID: "gamma", LatestDoneTaskID: "c1", LatestDoneAt: &now},
@@ -270,7 +270,7 @@ func TestTopicActivityCronRunningKeepsStatusAndClearsWhenRunsEnd(t *testing.T) {
 			if err := store.RecordTaskUpsert(TaskInfo{ID: "q", TopicID: topic, Status: TaskQueued, Task: "x", CreatedAt: now}, trigger); err != nil {
 				t.Fatal(err)
 			}
-			want := []TopicActivity{{ID: topic, Status: "running", Running: 3, CronRunning: 2}}
+			want := []TopicActivity{{ID: topic, Status: "running", Running: 3, Queued: 1, CronRunning: 2}}
 			if got := topicActivity(store, nil); !reflect.DeepEqual(got, want) {
 				t.Fatalf("running = %+v", got)
 			}
@@ -381,7 +381,7 @@ func TestTopicActivityAndTasksShowAWaitingAnswer(t *testing.T) {
 	get(t, "/topics/activity", &activity)
 	want := []TopicActivity{
 		{ID: "alpha", Status: "waiting", Running: 2, Waiting: 1},
-		{ID: "beta", Status: "running", Running: 1},
+		{ID: "beta", Status: "running", Running: 1, Queued: 1},
 		{ID: "delta"},
 		{ID: "gamma", Status: "pending", Running: 1, Pending: 1, Waiting: 1},
 	}
@@ -539,5 +539,47 @@ func TestTopicActivitySkipsQuietRuns(t *testing.T) {
 	add("unchecked", 5, TaskDone, "")
 	if got := latest(); got != "unchecked" {
 		t.Fatalf("latest after an unchecked run = %q", got)
+	}
+}
+
+// What a topic waits for is told apart from work that only waits its turn: queued tasks are counted
+// beside the running ones, and a pending task counts as an approval only while it names one.
+func TestTopicActivityTellsQueuedTasksAndApprovalsApart(t *testing.T) {
+	store := NewMemoryStore(100)
+	now := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	for _, task := range []TaskInfo{
+		{ID: "a1", TopicID: "approval", Status: TaskPending, ApprovalRequestID: "apr_1"},
+		{ID: "a2", TopicID: "approval", Status: TaskPending, ApprovalRequestID: " "},
+		{ID: "b1", TopicID: "pending", Status: TaskPending},
+		{ID: "c1", TopicID: "queued", Status: TaskQueued},
+		{ID: "d1", TopicID: "mixed", Status: TaskRunning},
+		{ID: "d2", TopicID: "mixed", Status: TaskQueued},
+		{ID: "d3", TopicID: "mixed", Status: TaskQueued},
+		// An ended task's approval is no longer one to decide.
+		{ID: "e1", TopicID: "ended", Status: TaskCanceled, ApprovalRequestID: "apr_2"},
+	} {
+		task.CreatedAt = now
+		if err := store.Upsert(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []TopicActivity{
+		{ID: "approval", Status: "pending", Pending: 2, Approvals: 1},
+		{ID: "ended"},
+		{ID: "mixed", Status: "running", Running: 3, Queued: 2},
+		{ID: "pending", Status: "pending", Pending: 1},
+		{ID: "queued", Status: "running", Running: 1, Queued: 1},
+	}
+	got := topicActivity(store, nil)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("activity = %+v", got)
+	}
+	// Both counts are always there: an earlier runtime is one that sends neither.
+	raw, err := json.Marshal(got[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := string(raw); !strings.Contains(body, `"queued":0`) || !strings.Contains(body, `"approvals":0`) {
+		t.Fatalf("body = %s", body)
 	}
 }

@@ -186,6 +186,10 @@ export const sessionStore = store("session", () => config.session);
 export function writeHistory(op: "push" | "replace", url: string) {
   if (hosted) void hostChannel.call("morph.history", { op, url }).catch(() => {});
 }
+/** Steps the browser tab's history back, as its back button does: heard as `onHistoryPop`. Only a browser has one. */
+export function stepHistoryBack() {
+  if (isBrowser()) void hostChannel.call("morph.history.back").catch(() => {});
+}
 /** Hears the browser's back and forward buttons. */
 export function onHistoryPop(listener: (location: string) => void) {
   if (!hosted) return () => {};

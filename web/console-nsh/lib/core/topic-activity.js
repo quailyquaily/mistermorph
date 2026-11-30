@@ -5,6 +5,10 @@ export const TOPIC_ACTIVITY_PENDING = "pending";
 export const TOPIC_ACTIVITY_WAITING = "waiting";
 export const TOPIC_ACTIVITY_DONE = "done";
 
+function knownCount(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 export function normalizeTopicActivity(raw) {
   const activity = new Map();
   if (!Array.isArray(raw)) return activity;
@@ -15,6 +19,10 @@ export function normalizeTopicActivity(raw) {
     activity.set(id, {
       status,
       running: Math.max(0, Number(item.running) || 0),
+      // How much of `running` has not started, and how much of `pending` is an approval to decide. An
+      // earlier runtime sends neither: they are then not known, which is not the same as none.
+      ...(knownCount(item.queued) ? { queued: Math.floor(item.queued) } : {}),
+      ...(knownCount(item.approvals) ? { approvals: Math.floor(item.approvals) } : {}),
       pending: Math.max(0, Number(item.pending) || 0),
       waiting: Math.max(0, Math.floor(Number(item.waiting) || 0)),
       // TODO items' runs running now, from their schedule or Run now; the server counts them apart
@@ -27,7 +35,7 @@ export function normalizeTopicActivity(raw) {
 
 export function topicActivitySignature(activity) {
   return [...activity.entries()]
-    .map(([id, item]) => `${id}:${item.status}:${item.running}:${item.pending}:${item.waiting || 0}:${item.cronRunning || 0}`)
+    .map(([id, item]) => `${id}:${item.status}:${item.running}:${item.pending}:${item.waiting || 0}:${item.cronRunning || 0}${item.queued === undefined ? "" : `:q${item.queued}`}${item.approvals === undefined ? "" : `:a${item.approvals}`}`)
     .sort()
     .join("|");
 }
@@ -62,8 +70,10 @@ export function createTopicActivityTracker() {
     },
     // Also invalidates outstanding requests when the view is unmounted.
     beginRequest() { return ++request; },
+    isLatest(token) { return token === request; },
+    // True when the answer was taken (false: an older request's, or not a list).
     apply(token, raw, viewedTopicID = "") {
-      if (token !== request || !Array.isArray(raw)) return;
+      if (token !== request || !Array.isArray(raw)) return false;
       activity = normalizeTopicActivity(raw);
       for (const item of raw) {
         const id = typeof item?.id === "string" ? item.id.trim() : "";
@@ -84,6 +94,7 @@ export function createTopicActivityTracker() {
         unread.add(id);
       }
       if (viewedTopicID) unread.delete(viewedTopicID);
+      return true;
     },
     acknowledge(topicID) { unread.delete(topicID); },
     snapshot() {

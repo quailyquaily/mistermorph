@@ -312,7 +312,8 @@ function normalizeNavPath(path: string) {
 /** Whether `path` is the nav item's page or a page below it. */
 export function isNavPathActive(item: { id?: string } | null | undefined, path: string) {
   if (!item || typeof item.id !== "string" || !item.id) return false;
-  const current = normalizeNavPath(path);
+  // Solo's overviews are pages of the chat page's.
+  const current = normalizeNavPath(path).replace(/^((?:\/e\/[^/]+)?)\/solo(?=\/|$)/, "$1/chat");
   const target = normalizeNavPath(item.id);
   return current === target || current.startsWith(`${target}/`);
 }

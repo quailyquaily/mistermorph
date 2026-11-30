@@ -678,12 +678,16 @@ func (routes *routeRegistration) registerTaskRoutes() {
 // answer to a question it asked, else "running" while a task is queued or runs.
 // CronRunning counts, apart from Running (which also counts queued tasks), the TODO items' runs
 // running now, whether their schedule or Run now started them. Waiting counts the running tasks
-// that wait on an answer; Running counts them too.
+// that wait on an answer; Running counts them too. Queued is how many of Running have not started
+// yet, and Approvals how many of Pending carry an approval a person can decide: both are always
+// sent, so a client can tell a runtime that counts none from an earlier one that does not say.
 type TopicActivity struct {
 	ID               string     `json:"id"`
 	Status           string     `json:"status"`
 	Running          int        `json:"running"`
+	Queued           int        `json:"queued"`
 	Pending          int        `json:"pending"`
+	Approvals        int        `json:"approvals"`
 	Waiting          int        `json:"waiting,omitempty"`
 	CronRunning      int        `json:"cron_running,omitempty"`
 	LatestDoneTaskID string     `json:"latest_done_task_id,omitempty"`
@@ -743,8 +747,14 @@ func topicActivity(reader TaskReader, awaiting func(taskID string) bool) []Topic
 			switch task.Status {
 			case TaskPending:
 				item.Pending++
+				if strings.TrimSpace(task.ApprovalRequestID) != "" {
+					item.Approvals++
+				}
 			case TaskQueued, TaskRunning:
 				item.Running++
+				if task.Status == TaskQueued {
+					item.Queued++
+				}
 				if task.Status == TaskRunning && awaiting != nil && awaiting(task.ID) {
 					item.Waiting++
 				}
