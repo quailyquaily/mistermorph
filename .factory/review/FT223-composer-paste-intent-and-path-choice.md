@@ -1,3 +1,7 @@
+---
+branch: factory/FT223-composer-paste-intent-and-path-choice
+round: 1
+---
 # Composer: distinguish pasted file objects from text paths and offer an intent choice
 
 ## factory · 2026-11-30 20:16
@@ -35,3 +39,30 @@ Read-only inspection of origin/master f170616ebf73c0766a1fd04d0a515dc3d273c700 a
 6. Check two-card left/right layout, illustrations/labels, light/dark readability, narrow/mobile layout, keyboard activation and focus restoration. No extra action buttons. Test actual browser/native adapter boundaries where available and report untested OS/runtime/file-manager delivery honestly; mocked events do not prove real-device clipboard behavior.
 
 Intake only: no product code, implementation, build, review, ship, deployment or runtime/manual testing performed. These checks are future acceptance requirements.
+
+
+## factory · plan · 2026-11-30 22:07
+
+### Behaviour
+1. Capture clipboard representations and draft/endpoint/workspace/selection scope at event time, before async reads. Delivered bytes or verified structured references act directly once; suppress only corresponding path text, preserve unrelated text. Do not infer intent from filename or plain text file URLs.
+2. With authorized local resolver, a single accessible whole text path opens two illustrated side-by-side localized cards: Upload file/Add workspace, and Insert text. Hold that paste's insertion until choice. A click executes once and closes; cancel/Escape/navigation executes nothing. Restore normal dismissal focus without changing selection.
+3. Resolve directories into the existing pending composer workspace flow, respecting remote/local and busy restrictions. Disable unavailable workspace choice with its existing reason; text remains available. Recheck source availability before execution.
+4. Unresolvable, unsupported or ambiguous text remains ordinary text. No backend filesystem probing or browser speculative reads. Queued pastes keep event order; stale scopes and send/reset invalidate both resolution and pending decisions and release all unused native handles. Preserve intervening edits and unrelated attachments.
+### Scope
+Console paste pipeline/controller/composer, host/native authorized paste adapters as required, localized intent dialog and regression tests. Preserve picker/drop and existing upload validation/admission. No new attachment transport, known-workspace management, permissions, deployment or unrelated runtime changes.
+### Decisions
+Use the existing whole-path conservative parser, retaining ambiguous multi-entry text as ordinary paste rather than introducing mixed-batch choice UX. Inspect the actual nsh insertion contract first: prevent native insertion synchronously with supported runtime APIs or a narrowly scoped adapter; never insert then delete guessed substrings. Keep backward-compatible capability detection where older native hosts cannot provide interception/classification. Report unsupported adapter delivery honestly.
+### Checking
+Add regression coverage for bytes/reference/text precedence and unrelated text, exact-once choice/cancel, readable file/directory and unsupported paths, unavailable workspace, stale scope/selection/edit/send/disposal, delayed and repeated paste order, recheck failures and resource release. Run nsh check, required parallel Console scripts/test.sh, and configured gofmt/vet/Go test. Run native adapter tests when touched. Check dialog structure/layout/accessibility through tests; explicitly report real-device/native/manual visual checks not performed.
+
+## factory · 2026-11-30 22:07
+
+Built in c63faabc and 02146f23: native directory classification and synchronous paste insertion gating; localized two-card intent modal, deferred insertion anchored to the paste, scoped queue/cancellation, native handle cleanup, and regression tests. Existing upload and pending-workspace flows reused.
+
+Decisions: ambiguous multi-path plain text stays text. Older desktop hosts without pasteIntent keep text-path behavior as ordinary text. Delivered-byte matching suppresses whole-path text when its basename matches a delivered filename; this heuristic and its unrelated-text implications need attention in review. Linux GPUI does not expose file lists, so file-manager copies arriving as text use the chooser. Android/iOS lack insertion interception: accompanying image path text remains in their field; full acceptance is not verified on these adapters.
+
+Tests: manager independently passed configured gofmt/vet/go test. Coder reports nsh check passed; required parallel Console suite passed (205 files, run twice; final concurrent failures chat-attachments/settings-page-sections passed script isolated retries); Linux desktop cargo tests passed (118 + 1 + 5, 5 ignored). Vendored GPUI tests: 308 passed, 8 failed in image/SVG/font/canvas tests under reduced features/font stand-in; base was not rerun, so pre-existing status is unverified. New GPUI test passes.
+
+Installs: pinned crates only; no unpinned tools, manifest or lockfile changes. Not checked: real clipboard/file-manager/native-window delivery; macOS/Windows/Windows-only type checking; X11/Wayland; Firefox/Safari; Android/iOS devices. UI inspected only in Chrome test-page screenshots at 800/360pt light/dark, not a running desktop app.
+
+Isolation: coder reports some early nsh checks used the real HOME without TMPDIR and may have touched shared cache/system temp; scripted tests used throwaway HOME. Tool task outputs and agent memory notes are outside the worktree; newly observed /tmp entries are tracked in build/outside, not deleted. No base merge, tag, deployment or ship performed.
