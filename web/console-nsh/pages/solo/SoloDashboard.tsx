@@ -1,7 +1,10 @@
 // Solo's dashboard (FT215): the column at the right of Solo's own conversation on a wide window, and
-// on a phone a sheet from the right over it (pages/chat/ChatPage.tsx). Two sections, each a few rows
-// and a way to all of them (pages/solo/SoloOverviewPages.tsx):
+// on a phone a sheet from the right over it (pages/chat/ChatPage.tsx). Three sections, one under another
+// in one scroller. The last two are a few rows each and a way to all of them
+// (pages/solo/SoloOverviewPages.tsx):
 //
+//   - the pinned topics, Solo's threads and the ordinary ones, all that were read of them (FT222): a
+//     press a page further back, and no order or pin is changed here;
 //   - the current work threads, in three groups that fold each on its own (Wait for you, Working, and
 //     the other threads); a thread is in one of them, and moves by itself as its work does;
 //   - the jobs at work: the topics whose runs are running now, whatever their schedules say.
@@ -14,8 +17,8 @@ import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdge
 import { Accordion, type AccordionFocus } from "../../components/shared/Accordion";
 import { TipButton, Tip } from "../../components/ui";
 import { SOLO_PREVIEW_ROWS } from "../../lib/core/solo-overview.js";
-import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
-import { soloJobs, soloJobsError, soloJobsStatus, soloThreadsError, soloThreadsStatus, useSoloWork, type SoloThreadGroup } from "./soloWork";
+import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, SoloOlderRow, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
+import { soloJobs, soloJobsError, soloJobsStatus, soloThreadsError, soloThreadsStatus, useSoloPinnedOrder, useSoloWork, type SoloThreadGroup } from "./soloWork";
 
 function SectionHead(props: { title: string; seeAll: string; mobile: boolean; onSeeAll: () => void; testID: string }) {
   return (
@@ -32,6 +35,39 @@ function SectionHead(props: { title: string; seeAll: string; mobile: boolean; on
       >
         <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-ink">{t("solo_see_all")}</Text>
       </TipButton>
+    </View>
+  );
+}
+
+/** The pinned topics, or the few words in their place. */
+function PinnedSection(props: { mobile: boolean; onOpenTopic: (id: string, topic: any) => void }) {
+  useSoloPinnedOrder();
+  const group = computed(soloPinnedGroup);
+  const rows = () => group().rows();
+  return (
+    <View class="gap-1" testID="solo-pinned-section">
+      <View
+        class={`${props.mobile ? "min-h-11" : "min-h-8"} flex-row items-center gap-2 px-3`}
+        role="header"
+        accessibilityLabel={[group().title, group().countLabel()].filter(Boolean).join(", ")}
+        testID="solo-pinned-heading"
+      >
+        <Text class="min-w-0 shrink text-sm text-(--text-sm) font-medium leading-(--leading-20) text-foreground">{group().title}</Text>
+        <If when={group().count()}>
+          <Text class="font-mono text-(--text-11) leading-(--leading-20) text-muted-foreground" testID="solo-pinned-count">
+            {group().count()}
+          </Text>
+        </If>
+      </View>
+      <View>
+        <Each of={rows()} key={(row) => row.id}>
+          {(row) => <SoloPinnedRowView row={row()} mobile={props.mobile} onOpen={(open) => props.onOpenTopic(open.id, open.topic)} />}
+        </Each>
+        <SoloListState rows={rows().length} status={group().status()} error={group().error()} empty={group().empty()} testID="solo-pinned" />
+        <If when={group().status() === "partial"}>
+          <SoloOlderRow kind="pinned" testID="solo-pinned-load-older" />
+        </If>
+      </View>
     </View>
   );
 }
@@ -84,6 +120,8 @@ export function SoloDashboard(props: {
         <View onLayout={edges.onContentLayout} class={props.mobile ? "px-1" : "px-3"}>
           {/* The toolbar pill lies over the column's top right corner. */}
           <View class={props.sheet ? "h-3" : "h-[57px]"} testID="chat-solo-dashboard-top" />
+          <PinnedSection mobile={props.mobile} onOpenTopic={(id, topic) => props.onOpenTopic(id, topic)} />
+          <View class="h-5" />
           <View class="gap-1" testID="solo-threads-section">
             <SectionHead
               title={t("solo_threads_section")}
