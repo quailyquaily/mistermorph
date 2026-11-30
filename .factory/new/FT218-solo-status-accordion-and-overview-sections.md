@@ -1,0 +1,29 @@
+# Solo status groups: dashboard accordion and See all list sections
+
+## factory · 2026-11-30 16:59
+Recorded by the manager from the owner’s request. This is requirements intake only: add to new/; do not implement, build, review, ship or deploy in this intake. Owner wording and manager-derived acceptance are separated below; no owner signature is impersonated.
+
+### Owner request (translated)
+1. Solo mode dashboard threads with different statuses do not need tabs. Use an Accordion-like component; implement one if none exists.
+2. The pages opened by See all also do not need tabs for grouping; list sections are sufficient.
+
+### Verified current scope and precedence
+- Follow up on FT215: pages/solo/SoloDashboard.tsx uses Tabs for Wait for you / Working / All; pages/solo/SoloOverviewPages.tsx uses Tabs on both threads and job-topic overview pages. Replace these selectors only; FT215's exact tab/default-selected-filter requirements are superseded by this owner request. Preserve its activity, unread, paging and routing behavior.
+- No dedicated Accordion was found in shared Console components. components/settings-page/parts.tsx already uses nsh/base Collapsible; pages/chat/TopicSidebar.tsx has local foldable group headings. Inspect those primitives first. Reuse a suitable shared accessible accordion if available at implementation time; otherwise add a small shared component around existing primitives rather than copy page-only toggles or add a new UI library.
+
+### Derived behavior / decisions
+- Dashboard: stacked status headings with counts and independently expandable contents, allowing multiple groups open at once. Default all status groups expanded on a fresh mount; retain explicit choices while mounted, and never auto-collapse/open groups on refresh. Keep bounded previews per group, normal scrolling and both See all links reachable, including when empty. The jobs section keeps its real-running preview; do not invent dashboard job statuses.
+- Full threads and job-topic See all pages: simultaneously visible, non-tabbed list sections with readable headings/counts. Full-page sections need not collapse. No hidden selected-tab dependency or replacement segmented filter.
+- Existing Wait for you / Working / All filters overlap. Do not literally stack three overlapping collections and duplicate every active row under All. Use disjoint presentation groups: threads Wait for you, Working, and remaining threads; jobs Working and remaining job topics. Their union is the existing All collection. Derive the remainder from existing membership/precedence, not a fabricated runtime status. Keep each row's existing detailed status, including queued/failed/canceled/historical information, and label the remainder clearly through existing locale conventions. Preserve ordering within groups (latest update descending, stable ID ties), counts and truthful partial/loading counts.
+- Keep existing attention/unread and running/waiting precedence; no backend task-status changes, no new unread system, and no expansion into FT215's advisory approval-projection defect. Live waiting/running/completion/acknowledgement changes move a topic once between groups without duplicates, lost rows or changing the user's expansion choices. Rendering these lists never acknowledges a topic.
+- Preserve full endpoint-scoped pagination and load-older behavior for the All union, including older active/waiting topics. Reuse shared resources, no new per-row pollers. Keep loading/error/stale-refresh and empty-group/full-empty states truthful; an error is not zero work.
+- Keep both See all destinations, actual thread/job-topic clicks, overview-origin Back and scroll restoration, endpoint isolation, mobile single-sheet dismissal and desktop column sizing. Existing ?show= links/reloads must continue to resolve without tabs; treat the old filter as an initial section anchor/focus hint, not a hidden filter. Navigation back restores the sectioned page, not a removed tab.
+- Accordion headers expose expanded state, meaningful names and counts, keyboard activation (Enter/Space), visible focus and normal tab order. Collapsed descendants cannot receive focus; handle collapse of a focused descendant sensibly. Preserve screen-reader headings, phone touch targets and reduced-motion preferences. Localize new labels in English, Chinese and Japanese.
+
+### Derived acceptance / checks when implemented
+- Render dashboard with multiple groups open, toggle independently by pointer/keyboard, refresh without resetting choices, empty groups, all empty, jobs without threads, long titles and large text. Verify no status tabs remain in dashboard or either See all page.
+- Assert disjoint group membership, unchanged union/sorting/counts, live state migration/unread acknowledgement, queued/failed/canceled history, older-page attention topics and stale/error responses. Verify legacy show links, both See all routes, thread/job clicks, Back/scroll, endpoint switch and mobile dismissal.
+- Add shared accordion and rendered page regressions; run configured Go gates, nsh check and scripts/test.sh. Inspect 314px desktop dashboard and 360/390px phone layouts in both themes, keyboard and reduced motion. Report actual visual/native/accessibility checks separately.
+
+### Intake evidence and verification limits
+Read current remote factory_board `93d01242d4087e60d0d6a8796b6d379ef7c70432`, configuration and all numbered-item filenames across board states; checked related FT201/FT215/FT165 and current master `f170616ebf73c0766a1fd04d0a515dc3d273c700` source entry points above. No equivalent new/review/ready item exists at intake. Recheck the base and related shared components before implementation. Source inspection only: no product code changed, no builds/tests or browser/native checks performed in this intake.
