@@ -5,19 +5,35 @@
 import { mount, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { ContactAvatar } from "../../components/shared/ContactAvatar";
+import { IMAGES } from "./avatar-images";
 import { themeState } from "../../lib/stores/index.js";
 import { THEMES } from "../../lib/core/themes.js";
 import { KindAvatar } from "../../pages/contacts/ContactCard";
 
-const RED = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFUlEQVR4nGM8oaHBQAgwEVQx7BUBAEynASjuhSTPAAAAAElFTkSuQmCC";
+const RED = IMAGES.photo;
+const bytesOf = (url: string) => Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0));
 
 /** The downloads of `/held` avatars, answered when the test says. */
 const held: (() => void)[] = [];
-(globalThis as any).fetch = async (url: string) => {
-  const uri = new URL(String(url), "http://console.test").searchParams.get("uri") || "";
+/** The downloads asked for, each as its endpoint, its avatar and how it may use the browser's cache. */
+const requests = signal<string[]>([]);
+/** The object URLs made of downloads (a canvas of a native app draws none). */
+const objectURLs = signal(0);
+const createObjectURL = URL.createObjectURL;
+URL.createObjectURL = (blob: Blob) => {
+  objectURLs.update((count) => count + 1);
+  return createObjectURL.call(URL, blob);
+};
+/** What `/mended` answers from now on is whole. */
+let mended = false;
+(globalThis as any).fetch = async (url: string, init?: { cache?: string }) => {
+  const query = new URL(String(url), "http://console.test").searchParams;
+  const uri = query.get("uri") || "";
+  requests.update((list) => [...list, `${query.get("endpoint")} ${uri} ${init?.cache}`]);
+  const bytes = uri.startsWith("/empty") ? new Uint8Array(0) : bytesOf(uri.startsWith("/damaged") || (uri.startsWith("/mended") && !mended) ? IMAGES.damaged : RED);
   if (uri.startsWith("/fails")) return { ok: false, status: 404, text: async () => "gone", headers: new Headers() };
   if (uri.startsWith("/held")) await new Promise<void>((resolve) => held.push(resolve));
-  return { ok: true, status: 200, blob: async () => new Blob([Uint8Array.from(atob(RED.split(",")[1]), (c) => c.charCodeAt(0))], { type: "image/png" }) };
+  return { ok: true, status: 200, blob: async () => new Blob([bytes], { type: "image/png" }) };
 };
 
 interface Subject {
@@ -31,9 +47,17 @@ const SUBJECTS: Record<string, Subject> = {
   held: { name: "Held", path: "/held" },
   fails: { name: "Fails", path: "/fails" },
   photo: { name: "Photo", image: RED },
-  broken: { name: "Broken", image: "data:image/png;base64,AAAA" },
+  broken: { name: "Broken", image: IMAGES.broken },
+  damaged: { name: "Damaged", image: IMAGES.damaged },
+  clear: { name: "Clear", image: IMAGES.clear },
+  partial: { name: "Partial", image: IMAGES.partial },
+  stored: { name: "Stored", path: "/stored" },
+  empty: { name: "Empty", path: "/empty" },
+  "damaged-download": { name: "Download", path: "/damaged" },
+  mended: { name: "Mended", path: "/mended" },
 };
 const subject = signal<Subject>(SUBJECTS.ada);
+const endpoint = signal("ep");
 
 /** The sizes: the list, the compact card, the card, the panel. */
 const SIZES: { id: string; size: "list" | "detail" | number }[] = [
@@ -56,7 +80,7 @@ const notchOf = (size: "list" | "detail" | number) => {
 
 mount(() => (
   <View class="flex-1 gap-2 bg-background p-3">
-    <View class="flex-row gap-2">
+    <View class="flex-row flex-wrap gap-2">
       <Each of={THEMES} key={(theme) => theme.id}>
         {(theme) => (
           <Button testID={`theme-${theme().id}`} onPress={() => themeState.setTheme(theme().id)}>
@@ -74,14 +98,22 @@ mount(() => (
       <Button testID="release" onPress={() => held.splice(0).forEach((resolve) => resolve())}>
         <Text class="text-foreground">release</Text>
       </Button>
+      <Button testID="mend" onPress={() => (mended = true)}>
+        <Text class="text-foreground">mend</Text>
+      </Button>
+      <Button testID="other-endpoint" onPress={() => endpoint.update((ref) => (ref === "ep" ? "ep2" : "ep"))}>
+        <Text class="text-foreground">endpoint</Text>
+      </Button>
     </View>
+    <Text class="text-xs text-foreground">{`requests: ${requests().join(", ")}`}</Text>
+    <Text class="text-xs text-foreground">{`object URLs: ${objectURLs()}`}</Text>
     <View testID="ground" class="flex-row gap-3 bg-background">
       <ContactAvatar
         testID="row"
         item={{ avatar_url: subject().path }}
         imageURL={subject().image}
         name={subject().name}
-        endpointRef="ep"
+        endpointRef={endpoint()}
         size="detail"
       />
       <ContactAvatar
@@ -89,7 +121,7 @@ mount(() => (
         item={{ avatar_url: subject().path }}
         imageURL={subject().image}
         name={subject().name}
-        endpointRef="ep"
+        endpointRef={endpoint()}
         size="detail"
         notch={notchOf("detail")}
       />

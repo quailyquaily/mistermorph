@@ -21,6 +21,7 @@ import { Button, Icon, ProgressBar } from "../ui";
 import { DialogShell, t } from "./DialogShell";
 import { SettingDialog } from "./SettingDialog";
 import { CARD_CORNERS } from "../corners";
+import { createImageUse, ImageOf } from "../shared/usableImage";
 
 const DEFAULT_SOURCE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
@@ -85,29 +86,31 @@ export interface ImageUploadFieldProps {
 }
 
 /**
- * The image, the default logo (68% of the frame, `.image-upload-logo`), or a cube when there is
- * neither.
+ * The image, and until it can be shown (none, loading, failed) the default logo (68% of the frame,
+ * `.image-upload-logo`), or a cube when there is neither.
  */
-function ImageFace(props: { previewUrl?: string; defaultMarkup?: string; defaultImage?: ImageAsset; size: number }) {
+function ImageFace(props: { previewUrl?: string; defaultMarkup?: string; defaultImage?: ImageAsset; size: number; testID?: string }) {
   const logo = () => Math.round(props.size * 0.68);
+  const image = createImageUse(() => props.previewUrl);
   return (
-    <If
-      when={props.previewUrl}
-      else={
-        <If
-          when={props.defaultImage}
-          else={
-            <If when={props.defaultMarkup} else={<Icon name="PhCube" size={Math.round(props.size / 3.4)} color="muted-foreground" />}>
-              <Image class="overflow-hidden" src={svgDataURL(props.defaultMarkup ?? "")} accessibilityElementsHidden style={{ width: logo(), height: logo() }} />
-            </If>
-          }
-        >
-          <Image class="overflow-hidden" src={props.defaultImage!} accessibilityElementsHidden style={{ width: logo(), height: logo() }} />
-        </If>
-      }
-    >
-      <Image class="overflow-hidden" src={props.previewUrl} accessibilityElementsHidden style={{ width: props.size, height: props.size }} />
-    </If>
+    <View class="items-center justify-center" style={{ width: props.size, height: props.size }}>
+      <If when={!image.usable()}>
+        {/* Named for tests, which see no pixels. */}
+        <View testID={props.testID ? `${props.testID}-default` : undefined} accessibilityElementsHidden>
+          <If
+            when={props.defaultImage}
+            else={
+              <If when={props.defaultMarkup} else={<Icon name="PhCube" size={Math.round(props.size / 3.4)} color="muted-foreground" />}>
+                <Image class="overflow-hidden" src={svgDataURL(props.defaultMarkup ?? "")} accessibilityElementsHidden style={{ width: logo(), height: logo() }} />
+              </If>
+            }
+          >
+            <Image class="overflow-hidden" src={props.defaultImage!} accessibilityElementsHidden style={{ width: logo(), height: logo() }} />
+          </If>
+        </View>
+      </If>
+      <ImageOf use={image} class="absolute left-0 top-0" style={{ width: props.size, height: props.size }} />
+    </View>
   );
 }
 
@@ -200,7 +203,7 @@ export function ImageUploadField(props: ImageUploadFieldProps) {
         hoverStyle={{ boxShadow: `0 0 0 3px ${withAlpha(String(token("blue")), 0.12)}` }}
         testID="image-upload-preview"
       >
-        <ImageFace previewUrl={props.previewUrl} defaultMarkup={props.defaultMarkup} defaultImage={props.defaultImage} size={props.previewSize ?? 96} />
+        <ImageFace previewUrl={props.previewUrl} defaultMarkup={props.defaultMarkup} defaultImage={props.defaultImage} size={props.previewSize ?? 96} testID="image-upload-face" />
       </View>
 
       <DialogShell
@@ -213,7 +216,7 @@ export function ImageUploadField(props: ImageUploadFieldProps) {
       >
         <View class="items-center gap-4">
           <View class="size-[300px] max-w-full items-center justify-center overflow-hidden rounded-[8px] border border-line-faint bg-paper">
-            <ImageFace previewUrl={props.previewUrl} defaultMarkup={props.defaultMarkup} defaultImage={props.defaultImage} size={300} />
+            <ImageFace previewUrl={props.previewUrl} defaultMarkup={props.defaultMarkup} defaultImage={props.defaultImage} size={300} testID="image-upload-dialog-face" />
           </View>
           <View class="flex-row gap-2">
             <Button
@@ -334,6 +337,11 @@ export function ImageAdjustDialog(props: ImageAdjustDialogProps) {
       Image.getSize(file.preview).then(
         (size) => {
           if (token !== loadToken) return;
+          if (!(size.width > 0 && size.height > 0)) {
+            loading.set(false);
+            pushNotice({ type: "error", text: t("image_adjust_error_load") });
+            return;
+          }
           natural.set({ width: size.width, height: size.height });
           loading.set(false);
         },

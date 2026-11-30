@@ -97,7 +97,8 @@ export function cardPlace(index: number, geometry: LibraryGeometry) {
 export type LibraryMotion = "glide" | "cascade" | null;
 
 /**
- * The avatar with its kind badge (a person or an agent) at its lower right: a white disc 22 % of
+ * The avatar with its kind badge (a person or an agent) at its lower right: a disc of the
+ * theme's `avatar` fill (white in a light theme, a raised surface in a dark one) 22 % of
  * the avatar wide, 1pt past its edge, the avatar cut away round it (Vue .contacts-kind-badge).
  * `resolve`: the avatar comes into focus from coarse pixels each time it changes (PixelResolve), and
  * the badge, which stays out of the shader (its icon is a mask the shader's picture does not keep),
@@ -140,7 +141,8 @@ export function KindAvatar(props: { item: Contact; size: number; resolve?: strin
         </PixelResolve>
       </If>
       <View
-        class="absolute -bottom-px -right-px items-center justify-center rounded-full bg-white"
+        class="absolute -bottom-px -right-px items-center justify-center rounded-full bg-avatar"
+        testID="contact-kind-badge"
         style={{ width: badge(), height: badge(), boxShadow: "inset 0 0 0 1px rgba(24, 24, 50, 0.09)", ...badgeMotion.style }}
       >
         <Icon
