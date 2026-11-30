@@ -30,7 +30,7 @@ import { nextTopicOrigin, type TopicOrigin } from "./topicOrigin";
 import { routeExtensions } from "./ext/routes/index.js";
 import { NAV_ITEMS_META } from "./navOrder";
 import { classifyPageMotion, MotionHistory, type PageMotion } from "./navMotion";
-import { initialLocation, isVisible, onHistoryPop, onVisibilityChange, writeHistory } from "./platform";
+import { initialLocation, isBrowser, isVisible, onHistoryPop, onVisibilityChange, stepHistoryBack, writeHistory } from "./platform";
 
 /** Which page a route shows (pages/routes.tsx maps each to its component). */
 export type PageKey =
@@ -469,6 +469,7 @@ function commit(next: Route, mode: "push" | "replace" | "none", step: Step) {
 }
 
 async function run(location: string, mode: "push" | "replace" | "none", hops = 0, step: Step = { kind: "push" }): Promise<void> {
+  endBackStep();
   const seq = ++navigationSeq;
   const resolved = resolve(location);
   if (resolved.redirect) {
@@ -505,6 +506,35 @@ export async function navigate(to: string, options: { replace?: boolean; force?:
   if (!options.force && leaveGuard && !(await leaveGuard(target))) return;
   if (!options.force) leaveGuard = null;
   await run(target, options.replace ? "replace" : "push", 0, { kind: options.replace ? "replace" : "push", tab: options.tab, motion: options.motion });
+}
+
+/** How long a step of the browser's history is waited for before its place is taken instead. */
+const BACK_STEP_WAIT_MS = 1000;
+let backStep: ReturnType<typeof setTimeout> | undefined;
+function endBackStep() {
+  clearTimeout(backStep);
+  backStep = undefined;
+}
+
+/**
+ * Goes back to `to`, the page this one was opened from. Where that is the entry before in the history
+ * this run wrote, a browser steps back to it, as its own back button would: the entry is there once,
+ * and this page is the one forward leads to. Anywhere else (opened by its address, a reload, another
+ * page in between, an app without a browser's history) `to` takes this page's place; the phone apps'
+ * own history makes that the same step back (lib/mobileHost.ts).
+ */
+export async function goBackTo(to: string) {
+  // A second press while the step is on its way is not another step.
+  if (backStep !== undefined) return;
+  const here = untracked(current)?.fullPath;
+  const replace = () => navigate(to, { replace: true, motion: "back" });
+  if (!isBrowser() || motionHistory.previous() !== historyLocation(to)) return replace();
+  backStep = setTimeout(() => {
+    backStep = undefined;
+    // The tab stepped back over something else (a frame in the page has entries of its own).
+    if (untracked(current)?.fullPath === here && untracked(pending) === "") void replace();
+  }, BACK_STEP_WAIT_MS);
+  stepHistoryBack();
 }
 
 /** The vue-router calls the copied logic makes. */

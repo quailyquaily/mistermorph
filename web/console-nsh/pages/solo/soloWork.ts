@@ -16,7 +16,6 @@ import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import { normalizeTopicID } from "../../lib/core/chat-task-history.js";
 import { isCronTopicID, topicJobID } from "../../lib/core/chat-cron-topics.js";
 import { runtimeApiFetchForEndpoint } from "../../lib/core/context.js";
-import { loadResource, resourceKey } from "../../lib/core/resources.js";
 import {
   isJobTopic,
   soloJobRows,
@@ -35,6 +34,8 @@ const PAGE_LIMIT = 100;
 const REFRESH_INTERVAL_MS = 5000;
 /** A first page read this short ago (the chat page reads it too) is not read again. */
 const PAGE_FRESH_MS = 4000;
+/** A read of the pages that takes longer does not hold the next one back. */
+const PAGE_WAIT_MS = 15000;
 /** Every how many looks the older pages that were read are read again, to notice what was deleted. */
 const FULL_EVERY = 6;
 
@@ -91,7 +92,12 @@ const pagesLoaded = signal(false);
 const pagesError = signal("");
 let pageAt = 0;
 let pageAsOf = 0;
-let readingPages = 0;
+/** The pages being read, and since when. */
+let reading: { since: number } | null = null;
+/** Whether the list read last (asked for at `pageAsOf`) leaves a topic out that it would have. */
+let leftOut: (id: string, entry: Known) => boolean = () => false;
+/** Which topics an answer said are not there any more, and when that was asked for. */
+let removed = new Map<string, number>();
 const runs = signal<any[]>([]);
 let runsKey = "";
 const finished = signal<Map<string, string>>(new Map());
@@ -137,7 +143,9 @@ function reset() {
   depth = 0;
   pageAt = 0;
   pageAsOf = 0;
-  readingPages = 0;
+  reading = null;
+  removed = new Map();
+  leftOut = () => false;
   runsAsOf = 0;
   runsKey = "";
   gone = new Map();
@@ -168,7 +176,8 @@ const sameTopic = (a: any, b: any) =>
 
 /**
  * Takes the topics an answer asked for at `asOf` has. `drop`: which known topics that answer says are
- * not there any more. What was learnt from a later request stays as it is.
+ * not there any more. What was learnt from a later request stays as it is, and what a later one said
+ * is gone does not come back.
  */
 function learn(items: any[], asOf: number, drop: (id: string, entry: Known) => boolean = () => false) {
   const before = untracked(known);
@@ -178,7 +187,9 @@ function learn(items: any[], asOf: number, drop: (id: string, entry: Known) => b
     const id = normalizeTopicID(topic?.id);
     if (!id) continue;
     const had = next.get(id);
-    if (had && had.asOf > asOf) continue;
+    if ((had && had.asOf > asOf) || (removed.get(id) ?? -1) > asOf) continue;
+    if (asOf < pageAsOf && leftOut(id, { topic, asOf })) continue;
+    removed.delete(id);
     gone.delete(id);
     if (had && sameTopic(had.topic, topic)) {
       had.asOf = asOf;
@@ -190,6 +201,7 @@ function learn(items: any[], asOf: number, drop: (id: string, entry: Known) => b
   for (const [id, entry] of before) {
     if (entry.asOf < asOf && drop(id, entry)) {
       next.delete(id);
+      removed.set(id, asOf);
       changed = true;
     }
   }
@@ -218,8 +230,9 @@ function takeFirstPage(data: any, asOf: number) {
   const listed = untracked(known);
   // So many new ones that none of the page was known: what was read before does not follow it.
   const follows = items.some((topic) => !isSoloTopicID(topic?.id) && listed.has(normalizeTopicID(topic?.id)));
+  leftOut = missingFrom(items, next === "");
   batch(() => {
-    learn(items, asOf, missingFrom(items, next === ""));
+    learn(items, asOf, leftOut);
     if (depth <= 1 || !follows) {
       depth = 1;
       if (!untracked(older.loading)) cursor.set(next);
@@ -244,15 +257,17 @@ export function beginTopicsPage(endpointRef: string) {
 }
 
 async function readPages(ref: string, full: boolean) {
-  if (readingPages > 0) return;
+  // One at a time, unless it has not come for long.
+  if (reading && Date.now() - reading.since < PAGE_WAIT_MS) return;
   const gen = generation;
   const pages = full ? Math.max(1, depth) : 1;
   if (!full && Date.now() - pageAt < PAGE_FRESH_MS) return;
-  readingPages = gen + 1;
+  const mine = { since: Date.now() };
+  reading = mine;
+  const asOf = ++clock;
   const here = () => gen === generation && untracked(users) > 0;
   try {
-    const asOf = ++clock;
-    const first = await (loadResource(resourceKey("topic-metadata", ref), () => runtimeApiFetchForEndpoint(ref, `/topics?limit=${PAGE_LIMIT}`)) as Promise<any>);
+    const first = await runtimeApiFetchForEndpoint(ref, `/topics?limit=${PAGE_LIMIT}`);
     if (!here()) return;
     if (!full) {
       takeFirstPage(first, asOf);
@@ -269,14 +284,18 @@ async function readPages(ref: string, full: boolean) {
       if (after === next) break;
       next = after;
     }
+    const missing = missingFrom(items, next === "");
+    if (asOf >= pageAsOf) {
+      pageAsOf = asOf;
+      leftOut = missing;
+    }
     batch(() => {
-      learn(items, asOf, missingFrom(items, next === ""));
+      learn(items, asOf, missing);
       // Not under an older page on its way, which goes on from where the list ended.
       if (!untracked(older.loading) && depth <= read) {
         depth = read;
         cursor.set(next);
       }
-      pageAsOf = Math.max(pageAsOf, asOf);
       pageAt = Date.now();
       pagesLoaded.set(true);
       pagesError.set("");
@@ -286,9 +305,10 @@ async function readPages(ref: string, full: boolean) {
       if (entry.asOf < asOf && !untracked(lookingUp).has(id) && (topicStartedFromSolo(entry.topic) || isJobTopic(entry.topic))) void lookUp(id, ref);
     }
   } catch (error) {
-    if (here()) pagesError.set(message(error));
+    // Not over a page that was asked for later and came.
+    if (here() && asOf > pageAsOf) pagesError.set(message(error));
   } finally {
-    if (readingPages === gen + 1) readingPages = 0;
+    if (reading === mine) reading = null;
   }
 }
 
@@ -382,6 +402,8 @@ async function lookUp(id: string, ref: string) {
     }
     // Not there. A job's topic comes with its run, so it is asked for at the next look again.
     gone.set(id, isCronTopicID(id) ? `${untracked(look)}` : signature);
+    // (Not over an answer asked for later that has it.)
+    if ((removed.get(id) ?? -1) < asOf) removed.set(id, asOf);
     if (untracked(known).has(id)) learn([], asOf, (other) => other === id);
   });
 }

@@ -297,6 +297,7 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         },
         "morph.kv.set": null,
         "morph.history": null,
+        "morph.history.back": null,
         "morph.title": null,
         "morph.dropHiddenFocus": null,
         "morph.themeColor": null,

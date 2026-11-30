@@ -151,6 +151,11 @@ export class MotionHistory {
     this.entries = [...this.entries.slice(0, this.index), { location, motion: kept === "none" ? motion : kept }];
   }
 
+  /** The entry before the current one, or "" when this run wrote none. */
+  previous(): string {
+    return this.index > 0 ? this.entries[this.index - 1].location : "";
+  }
+
   /** Which way a history step to `location` goes, as `pop` takes it: null when it is not a neighbour. */
   stepTo(location: string): "back" | "forward" | null {
     if (this.index > 0 && this.entries[this.index - 1].location === location) return "back";

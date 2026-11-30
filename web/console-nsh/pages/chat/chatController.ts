@@ -124,7 +124,7 @@ import { createComposerDrop, fileDropAvailable, localDirectoryUsable } from "../
 import { createComposerPaste, filePasteAvailable, type PastedContent } from "../../components/chat/filePaste";
 import { draftImageLimitMessage, modelImageNote } from "../../components/chat/imagePaste";
 import { createUploadGate, formatLimit, missingReferenceIndexes, UPLOAD_MAX_FILE_BYTES, uploadFailure } from "../../components/chat/uploads";
-import { currentRoute, locationOf, navigate, navigation, router, topicOrigin } from "../../lib/router";
+import { currentRoute, goBackTo, locationOf, navigate, navigation, router, topicOrigin } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { dismissSoftKeyboard } from "../../lib/softKeyboard";
@@ -1454,8 +1454,7 @@ export function createChatController() {
   function leaveConversation() {
     const origin = untracked(overviewOrigin);
     if (origin) {
-      // The overview takes the topic's place in the history, as Solo does when Back goes there.
-      void navigate(origin.location, { replace: true, motion: "back" });
+      void goBackTo(origin.location);
       return;
     }
     if (untracked(soloMode) || untracked(mobileReturnsToSolo)) {

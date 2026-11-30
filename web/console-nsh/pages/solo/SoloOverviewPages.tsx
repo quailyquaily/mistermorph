@@ -16,7 +16,7 @@ import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { endpointState } from "../../lib/core/context.js";
 import { SOLO_JOB_FILTERS, soloJobFilter, soloThreadFilter } from "../../lib/core/solo-overview.js";
 import { SOLO_TOPIC_ID } from "../../lib/core/solo.js";
-import { currentRoute, locationOf, navigate } from "../../lib/router";
+import { currentRoute, goBackTo, locationOf, navigate } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { onSystemBack } from "../../lib/systemBack";
@@ -41,10 +41,10 @@ import {
 /** A page of a list of all of them starts with at least so many rows (or all there are). */
 const FIRST_ROWS = 20;
 
-/** Solo's conversation takes the page's place in the history, as it does of a thread when Back goes there. */
+/** The page was opened from Solo: there again, by the history's own step where it leads there. */
 function backToSolo() {
   const path = endpointRoutePath(untracked(() => endpointState.selectedRef), `/chat/${SOLO_TOPIC_ID}`);
-  if (path) void navigate(path, { replace: true, motion: "back" });
+  if (path) void goBackTo(path);
 }
 
 function openTopic(id: string) {

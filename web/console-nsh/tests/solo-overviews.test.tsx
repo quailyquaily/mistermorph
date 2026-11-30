@@ -4,8 +4,8 @@ import { expect, test } from "nsh/test";
 import { nextTopicOrigin } from "../lib/topicOrigin";
 import { classifyPageMotion } from "../lib/navMotion";
 import { isNavPathActive } from "../lib/shell";
-import { LOCAL_REF, localEndpoint, scrollProbe } from "./harness";
-import { asking, approving, historyOf, idle, jobTopic, lastURL, openSoloWork, poll, queued, run, running, settle, thread, topic, world, type World } from "./soloWorkStub";
+import { LOCAL_REF, localEndpoint, MOBILE_LOCATION_KEY, scrollProbe } from "./harness";
+import { asking, approving, historyOf, idle, jobTopic, lastURL, openSoloWork, poll, queued, run, running, settle, tabHistory, thread, topic, world, type World } from "./soloWorkStub";
 
 type App = Awaited<ReturnType<typeof openSoloWork>>["app"];
 const PHONE = { width: 390, height: 844 };
@@ -225,6 +225,271 @@ test("an address opens its page and selection; the browser's back and forward go
   await topics.app.press("id:chat-solo-back");
   await settle(topics.app, 1500);
   await topics.app.waitFor("id:solo-threads-page");
+});
+
+/** A browser's tab with the console in it. */
+async function openTab(w: World, location: string, options: Parameters<typeof openSoloWork>[1] = {}) {
+  const tab = tabHistory(location);
+  const opened = await openSoloWork(w, { location, ...options, host: { ...tab.host, ...(options.host || {}) } });
+  tab.attach(opened.app);
+  const on = async (url: string, part: string) => {
+    await settle(opened.app, 1500);
+    await opened.app.waitFor(part);
+    expect(tab.here()).toBe(url);
+  };
+  /** Presses a way back that the page steps its history for, and waits for the step. */
+  const stepBack = async (part: string) => {
+    const before = tab.steps();
+    await opened.app.press(part);
+    await opened.app.waitUntil(() => tab.steps() > before);
+    await tab.idle();
+    expect(tab.steps()).toBe(before + 1);
+  };
+  return { ...opened, tab, on, stepBack };
+}
+const CONVERSATION = (id: string) => `text:Conversation of ${id}.`;
+const SOLO_AT = "/e/default/chat/_solo";
+const SOLO_SAYS = "text:Solo answers here.";
+
+for (const [name, size, back] of [
+  ["a wide window", {}, "id:chat-solo-back"],
+  ["a phone's browser", PHONE, "id:chat-back"],
+] as const) {
+  test(`${name}: Back from a topic is the history's own step: the page is in it once, the browser's Back goes on to Solo and its Forward to the topic`, async () => {
+    const { app, tab, on, stepBack } = await openTab(mixed(), SOLO_AT, size);
+    if ("width" in size) {
+      await app.press("id:chat-solo-threads-button");
+      await settle(app);
+    }
+    // The browser's own step over an open sheet's entry, which nsh takes as the sheet closes.
+    await app.press("id:solo-threads-see-all");
+    await on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+    await app.press(row("ask"));
+    await on("/e/default/chat/ask", CONVERSATION("ask"));
+    const written = tab.entries();
+    expect(written).toEqual([SOLO_AT, `${THREADS}?show=waiting`, "/e/default/chat/ask"]);
+    // Pressed twice: one step.
+    const first = stepBack(back);
+    const second = app.press(back).catch(() => {});
+    await first;
+    await second;
+    expect(tab.steps()).toBe(1);
+    await on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+    expect(tab.entries()).toEqual(written);
+    // The browser's Back: Solo, not the page again.
+    await tab.back();
+    await on(SOLO_AT, SOLO_SAYS);
+    expect(app.count("id:solo-threads-page")).toBe(0);
+    await tab.forward();
+    await on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+    await tab.forward();
+    await on("/e/default/chat/ask", CONVERSATION("ask"));
+    // In by the history too, the way back is the same.
+    await stepBack(back);
+    await on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+    // And the page's own Back to Solo is a step as well.
+    await stepBack("id:solo-overview-back");
+    await on(SOLO_AT, SOLO_SAYS);
+    expect(tab.entries()).toEqual(written);
+    expect(await tab.back()).toBe(false);
+  });
+}
+
+test("the selection chosen on the page is the one the history goes back to", async () => {
+  const { app, tab, on, stepBack } = await openTab(mixed(), SOLO_AT);
+  await app.press("id:solo-jobs-see-all");
+  await on(JOBS, "id:solo-jobs-page");
+  await choose(app, "jobs", "all");
+  await app.press(job("over"));
+  await on("/e/default/chat/_cron_over", CONVERSATION("_cron_over"));
+  await stepBack("id:chat-solo-back");
+  await on(`${JOBS}?show=all`, job("over"));
+  expect(tab.entries()).toEqual([SOLO_AT, `${JOBS}?show=all`, "/e/default/chat/_cron_over"]);
+  await tab.back();
+  await on(SOLO_AT, SOLO_SAYS);
+});
+
+test("opened by its address there is no entry to step back to: Solo takes the place of the page, or of the topic", async () => {
+  const page = await openTab(mixed(), `${THREADS}?show=all`);
+  await page.app.waitFor(row("idle"));
+  await page.app.press(row("idle"));
+  await page.on("/e/default/chat/idle", CONVERSATION("idle"));
+  await page.stepBack("id:chat-solo-back");
+  await page.on(`${THREADS}?show=all`, row("idle"));
+  expect(page.tab.entries()).toEqual([`${THREADS}?show=all`, "/e/default/chat/idle"]);
+  await page.app.press("id:solo-overview-back");
+  await page.on(SOLO_AT, SOLO_SAYS);
+  expect(page.tab.entries()).toEqual([SOLO_AT, "/e/default/chat/idle"]);
+  expect(await page.tab.back()).toBe(false);
+  const topic = await openTab(mixed(), "/e/default/chat/idle");
+  await topic.app.waitFor(CONVERSATION("idle"));
+  await topic.app.press("id:chat-solo-back");
+  await topic.on(SOLO_AT, SOLO_SAYS);
+  expect(topic.tab.entries()).toEqual([SOLO_AT]);
+});
+
+test("a step the browser does not take (or takes elsewhere) ends in the page all the same, and the desktop app has none", async () => {
+  // The tab's step is a frame's own: no address comes of it.
+  const stuck = await openTab(mixed(), SOLO_AT, { host: { "morph.history.back": null } });
+  await stuck.app.press("id:solo-threads-see-all");
+  await stuck.on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+  await stuck.app.press(row("ask"));
+  await stuck.on("/e/default/chat/ask", CONVERSATION("ask"));
+  await stuck.app.press("id:chat-solo-back");
+  await stuck.on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+  // Another page gone to while the step is waited for: the wait brings nothing back.
+  await stuck.app.press(row("ask"));
+  await stuck.on("/e/default/chat/ask", CONVERSATION("ask"));
+  await stuck.app.press("id:chat-solo-back");
+  await stuck.app.press("id:nav-contacts");
+  await settle(stuck.app, 4000);
+  expect(stuck.tab.here()).toBe("/e/default/contacts");
+
+  const asked: string[] = [];
+  const desktop = await openTab(mixed(), SOLO_AT, { runtime: "desktop", host: { "morph.history.back": () => (asked.push("back"), null) } });
+  await desktop.app.press("id:solo-threads-see-all");
+  await desktop.on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+  await desktop.app.press(row("ask"));
+  await desktop.on("/e/default/chat/ask", CONVERSATION("ask"));
+  await desktop.app.press("id:chat-solo-back");
+  await desktop.on(`${THREADS}?show=waiting`, "id:solo-threads-page");
+  await desktop.app.press("id:solo-overview-back");
+  await desktop.on(SOLO_AT, SOLO_SAYS);
+  expect(asked).toEqual([]);
+});
+
+for (const platform of ["android", "ios"] as const) {
+  test(`${platform}: the app's own history steps back with each way back, then Back leaves no page to come to again`, async () => {
+    const { app } = await openSoloWork(mixed(), { ...PHONE, platform });
+    const at = () => String(app.storage()[MOBILE_LOCATION_KEY] || "");
+    await app.press("id:chat-solo-threads-button");
+    await settle(app);
+    await app.press("id:solo-threads-see-all");
+    await settle(app, 2000);
+    await app.press(row("ask"));
+    await settle(app, 2000);
+    expect(at()).toBe("/e/default/chat/ask");
+    if (platform === "android") await app.back();
+    else await app.press("id:chat-back");
+    await settle(app, 2000);
+    expect(at()).toBe(`${THREADS}?show=waiting`);
+    if (platform === "android") await app.back();
+    else await app.press("id:solo-overview-back");
+    await settle(app, 2000);
+    expect(at()).toBe(SOLO_AT);
+    expect(app.count("id:solo-threads-page")).toBe(0);
+    // Opened on the page's address (the app came back to it): Back goes to Solo, a topic's Back to the page.
+    const direct = await openSoloWork(mixed(), { ...PHONE, platform, location: `${JOBS}?show=all` });
+    await direct.app.waitFor(job("over"));
+    await direct.app.press(job("over"));
+    await settle(direct.app, 2000);
+    await direct.app.press("id:chat-back");
+    await settle(direct.app, 2000);
+    await direct.app.waitFor(job("over"));
+    await direct.app.press("id:solo-overview-back");
+    await settle(direct.app, 2000);
+    await direct.app.waitFor(SOLO_SAYS);
+  });
+}
+
+test("a late /todo/runs answer does not bring an ended run back, nor does a late failure say the runs are unknown", async () => {
+  const w = world({ topics: [jobTopic("a", "Job A", 1), jobTopic("b", "Job B", 2)], runs: [run("a", "run_1")] });
+  const { app, calls } = await openSoloWork(w, { location: JOBS });
+  await app.waitFor(job("a"));
+  const asked = () => calls.filter((call) => call.uri === "/todo/runs").length;
+  // The next look's answer says run_1 and comes after the look after it, which says run_2.
+  w.slow.set("/todo/runs", 8000);
+  const before = asked();
+  await app.clock!.runFor(5500);
+  expect(w.slow.size).toBe(0);
+  w.runs = [run("b", "run_2")];
+  w.finished = [{ id: "a", run_id: "run_1", status: "done" }];
+  await app.clock!.runFor(5500);
+  expect(asked() - before).toBe(2);
+  expect([app.count(job("a")), app.count(job("b"))]).toEqual([0, 1]);
+  // At each moment until well after the late one came.
+  for (let i = 0; i < 10; i += 1) {
+    await app.clock!.runFor(500);
+    expect([app.count(job("a")), app.count(job("b"))]).toEqual([0, 1]);
+  }
+  // A late failure over a newer success.
+  w.slow.set("/todo/runs", 8000);
+  w.fail.add("/todo/runs");
+  await app.clock!.runFor(5500);
+  w.fail.clear();
+  await app.clock!.runFor(8500);
+  expect(app.count("id:solo-jobs-page-error")).toBe(0);
+  expect([app.count(job("a")), app.count(job("b"))]).toEqual([0, 1]);
+});
+
+test("a late /topics answer brings no deleted thread and no old title back, and leaves a newer thread listed", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 3), thread("b", "Beta", 2)], activity: [asking("a"), asking("b")] });
+  // The chat page and the dashboard both read the first page: one's answer is late, the other's is not.
+  const { app, calls } = await openSoloWork(w, { location: "/e/default/chat/_solo" });
+  await app.waitFor(row("a"));
+  const pages = () => calls.filter((call) => call.uri === "/topics?limit=100").length;
+  w.slow.set("/topics", 14_000);
+  for (let i = 0; i < 24 && w.slow.size > 0; i += 1) await app.clock!.runFor(250);
+  expect(w.slow.size).toBe(0);
+  // Since then: a is deleted, b renamed, c made.
+  const before = pages();
+  w.topics = [thread("b", "Beta renamed", 1), thread("c", "Gamma", 0)];
+  w.activity = [asking("b"), asking("c")];
+  const now = () => [app.count(row("a")), app.count(`${row("b")} >> text:Beta renamed`), app.count(row("c"))];
+  for (let i = 0; i < 24 && now().join() !== "0,1,1"; i += 1) await app.clock!.runFor(500);
+  expect(now()).toEqual([0, 1, 1]);
+  expect(pages()).toBeGreaterThan(before);
+  // The late one lands in this time: at no moment is anything of it there.
+  for (let i = 0; i < 24; i += 1) {
+    await app.clock!.runFor(500);
+    expect(now()).toEqual([0, 1, 1]);
+  }
+});
+
+test("a late answer about one topic does not list it after a newer list left it out", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 3)], activity: [asking("a")] });
+  const { app, calls } = await openSoloWork(w, { location: `${THREADS}?show=all` });
+  await app.waitFor(row("a"));
+  // One that no list has yet is asked for by its ID, and answered late.
+  w.byID = [thread("n", "New", 0)];
+  w.slow.set("/topics/n", 9000);
+  w.activity = [asking("a"), asking("n")];
+  await app.clock!.runFor(5500);
+  expect(calls.filter((call) => call.uri === "/topics/n").length).toBe(1);
+  expect(w.slow.size).toBe(0);
+  // Deleted before the late answer comes: the newer lists do not have it.
+  w.byID = [];
+  w.activity = [asking("a")];
+  for (let i = 0; i < 24; i += 1) {
+    await app.clock!.runFor(500);
+    expect([app.count(row("a")), app.count(row("n"))]).toEqual([1, 0]);
+  }
+});
+
+test("late answers of the agent that was left land nowhere, and none of them comes with it when it is chosen again", async () => {
+  const other = world({ topics: [thread("theirs", "Their thread", 1), jobTopic("tj", "Their job", 2)], activity: [asking("theirs")], runs: [run("tj", "run_9")] });
+  const w = world({ topics: [thread("mine", "My thread", 1), jobTopic("mj", "My job", 2)], activity: [asking("mine")], runs: [run("mj", "run_1")], others: { ep_other: other } });
+  const { app } = await openSoloWork(w, {
+    location: THREADS,
+    endpoints: [localEndpoint(), localEndpoint({ endpoint_ref: "ep_other", name: "Other", agent_name: "Other", instance_id: "other" })],
+  });
+  await app.waitFor(row("mine"));
+  for (const path of ["/topics", "/topics/activity", "/todo/runs"]) w.slow.set(path, 4000);
+  for (let i = 0; i < 30 && w.slow.size > 0; i += 1) await app.clock!.runFor(250);
+  expect(w.slow.size).toBe(0);
+  await app.host.send("morph.pop", { location: "/e/ep_other/solo/threads?show=all" });
+  // While the other's answers come, and while the first one's late ones would.
+  for (let i = 0; i < 16; i += 1) {
+    await app.clock!.runFor(500);
+    expect(app.count(row("mine"))).toBe(0);
+  }
+  expect(app.count(row("theirs"))).toBe(1);
+  await app.host.send("morph.pop", { location: "/e/ep_other/solo/jobs" });
+  await settle(app, 1500);
+  expect([app.count(job("tj")), app.count(job("mj"))]).toEqual([1, 0]);
+  await app.host.send("morph.pop", { location: "/e/default/solo/jobs" });
+  await settle(app, 1500);
+  expect([app.count(job("tj")), app.count(job("mj"))]).toEqual([0, 1]);
 });
 
 test("All reads the older pages on request, past pages with no thread; Wait for you and Working are whole without", async () => {
