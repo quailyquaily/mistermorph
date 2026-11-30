@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "build": 1,
   "appearance": "light",
+  "statusBar": {
+    "foreground": "auto"
+  },
   "theme": "theme.json",
   "icon": "assets/apple-touch-icon.png",
   "capabilities": {

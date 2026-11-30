@@ -524,6 +524,16 @@ Headless tests prove behaviour, not the look.
   and nothing inside a drawer pads for the system again. The bottom is the navigation bar's inset
   only: Android's sheet window already ends above the keyboard (below), and nsh lifts a side
   panel above it on iOS, so the keyboard's height is never added (tests/right-drawer-insets.test.tsx).
+  Only the popup paints: its paper runs under the system bars, but what is in it starts inside the
+  padding, so a full-size ground of another colour in there (`bg-sidebar` on `bg-card`) leaves the
+  paper as a strip under the status bar (tests/right-sheet-ground.test.tsx).
+- The status bar's icons follow the theme shown only with `"statusBar": { "foreground": "auto" }` in
+  nsh.json (the capability of that name alone asks for nothing). Without it nsh's Android runtime
+  never gets a status bar command and leaves the icons to the system's own light or dark mode
+  (`DevActivity.systemBars`): dark icons on Midnight, white ones on Aojashin. A sheet or dialog is a
+  window of its own and takes the same icons. iOS follows the theme either way. nsh 0.6.0's
+  `AppActivity` puts the system's icons back when the configuration changes (a turn of the phone)
+  until the theme changes again; the navigation bar's icons are the system's throughout.
 - The packaged app gets no `usesCleartextTraffic`, and its `fetch` goes through HttpURLConnection,
   which then refuses `http://`: `scripts/build-android.sh` runs `nsh package` with an SDK whose
   `aapt2` adds it, for console servers on the local network.
