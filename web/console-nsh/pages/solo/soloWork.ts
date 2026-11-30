@@ -7,6 +7,8 @@
 //   the reader (or a short list) asks for them. A topic the activity or a run speaks of that is on no
 //   page read so far is asked for by its ID, once, so an older thread that waits or a job at work is
 //   never missing for being on a later page.
+// - Pinned topics are those of them with the pinned tag, in the order GET /topics/layout has for the
+//   topic list's pinned group. That is read once each time the dashboard comes.
 // - Runs come from GET /todo/runs. A runtime without it leaves `cron_running` of the activity.
 // - Everything here only reads: no topic, run or job is made, started or changed by being looked at.
 //
@@ -16,17 +18,22 @@ import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import { normalizeTopicID } from "../../lib/core/chat-task-history.js";
 import { isCronTopicID, topicJobID } from "../../lib/core/chat-cron-topics.js";
 import { runtimeApiFetchForEndpoint } from "../../lib/core/context.js";
+import { peekResource, readResource, resourceKey } from "../../lib/core/resources.js";
 import {
   groupSoloJobs,
   groupSoloThreads,
   isJobTopic,
+  isPinnedTopic,
   soloJobRows,
+  soloPinnedRows,
   soloThreadRows,
   unlistedTopicIDs,
 } from "../../lib/core/solo-overview.js";
 import { isSoloTopicID, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { normalizeFinishedTodoRuns, todoRunList, TODO_RUN_RUNNING } from "../../lib/core/todo-runs.js";
 import { todoTopicID } from "../../lib/core/todo-topic.js";
+import { EMPTY_TOPIC_LAYOUT, normalizeTopicLayout, orderGroupTopics } from "../../lib/core/topic-layout.js";
+import { sameTopicTags } from "../../lib/core/topic-tags.js";
 import { isVisible, onVisibilityChange } from "../../lib/platform";
 import { authState } from "../../lib/stores/index.js";
 import { topicActivity, topicActivityError, topicActivityLoaded, topicsEndpointRef, useTopicActivity } from "../../lib/topicActivity";
@@ -41,7 +48,7 @@ const PAGE_WAIT_MS = 15000;
 /** Every how many looks the older pages that were read are read again, to notice what was deleted. */
 const FULL_EVERY = 6;
 
-/** A thread's row: its topic and what it asks of the reader (lib/core/solo-overview.js `topicAttention`). */
+/** A thread's row (or a pinned topic's): its topic and what it asks of the reader (lib/core/solo-overview.js `topicAttention`). */
 export interface SoloThreadRow {
   id: string;
   topic: any;
@@ -118,6 +125,9 @@ let askedAt = new Map<string, number>();
 /** Job names, for a run whose topic is not there yet. */
 const jobTitles = signal<Map<string, string>>(new Map());
 let titlesAsked = "";
+/** How the topic list's groups are arranged, and the endpoint it was asked of ("" while it is to be asked for). */
+const layout = signal<any>(EMPTY_TOPIC_LAYOUT);
+let layoutOf = "";
 const users = signal(0);
 const demands = signal<(() => Demand | null)[]>([]);
 
@@ -153,6 +163,7 @@ function reset() {
   gone = new Map();
   askedAt = new Map();
   titlesAsked = "";
+  layoutOf = "";
   older.reset();
   batch(() => {
     known.set(new Map());
@@ -166,6 +177,7 @@ function reset() {
     lookingUp.set(new Set());
     lookupFailed.set(new Set());
     jobTitles.set(new Map());
+    layout.set(EMPTY_TOPIC_LAYOUT);
   });
 }
 
@@ -174,7 +186,9 @@ const sameTopic = (a: any, b: any) =>
   a?.updated_at === b?.updated_at &&
   a?.icon === b?.icon &&
   a?.job_id === b?.job_id &&
-  a?.started_from === b?.started_from;
+  a?.started_from === b?.started_from &&
+  // (Tagging a topic is no update of it.)
+  sameTopicTags(a?.tags, b?.tags);
 
 /**
  * Takes the topics an answer asked for at `asOf` has. `drop`: which known topics that answer says are
@@ -302,9 +316,9 @@ async function readPages(ref: string, full: boolean) {
       pagesLoaded.set(true);
       pagesError.set("");
     });
-    // A thread or a job's topic past the pages read, known by its ID: whether it is still there.
+    // A thread, a pinned topic or a job's topic past the pages read, known by its ID: whether it is still there.
     for (const [id, entry] of untracked(known)) {
-      if (entry.asOf < asOf && !untracked(lookingUp).has(id) && (topicStartedFromSolo(entry.topic) || isJobTopic(entry.topic))) void lookUp(id, ref);
+      if (entry.asOf < asOf && !untracked(lookingUp).has(id) && (topicStartedFromSolo(entry.topic) || isPinnedTopic(entry.topic) || isJobTopic(entry.topic))) void lookUp(id, ref);
     }
   } catch (error) {
     // Not over a page that was asked for later and came.
@@ -354,6 +368,30 @@ async function readRuns(ref: string) {
       return;
     }
     runsError.set(message(error));
+  }
+}
+
+/**
+ * How the topic list is arranged, in the order this device last had meanwhile. Asked for once: again
+ * only after a look that failed, not where the runtime has none.
+ */
+async function readLayout(ref: string) {
+  if (!ref || layoutOf === ref) return;
+  layoutOf = ref;
+  const gen = generation;
+  const here = () => gen === generation && layoutOf === ref;
+  // The chat page's own copy, which follows what is moved there.
+  const key = resourceKey("chat", "topic-layout", ref);
+  try {
+    const last = peekResource(key) ?? (await readResource(key));
+    if (!here()) return;
+    if (last !== undefined) layout.set(normalizeTopicLayout(last));
+    const data = await runtimeApiFetchForEndpoint(ref, "/topics/layout");
+    if (here()) layout.set(normalizeTopicLayout(data));
+  } catch (error) {
+    if (!here()) return;
+    if (statusOf(error) === 404) layout.set(EMPTY_TOPIC_LAYOUT);
+    else layoutOf = "";
   }
 }
 
@@ -434,6 +472,7 @@ effect(() => {
 /* ---------- the rows ---------- */
 
 const allThreads = computed(() => soloThreadRows(topics(), topicActivity()) as SoloThreadRow[]);
+const pinned = computed(() => orderGroupTopics(soloPinnedRows(topics(), topicActivity()), layout().topic_order.pinned) as SoloThreadRow[]);
 const allJobs = computed(() => soloJobRows(topics(), topicActivity(), runs()) as SoloJobRow[]);
 /** Whether what a topic does is known, and with it which group it is in: without, it is no "other" one. */
 export const soloThreadsPlaced = () => topicActivityLoaded();
@@ -451,6 +490,8 @@ const jobGroups = computed(() => {
 /** A group's rows; "all": every topic of the kind. */
 export const soloThreads = (group: SoloThreadGroup | "all") => (group === "all" ? allThreads() : threadGroups()[group]);
 export const soloJobs = (group: SoloJobGroup | "all") => (group === "all" ? allJobs() : jobGroups()[group]);
+/** The pinned topics among those read, in the topic list's order. */
+export const soloPinned = () => pinned();
 /** How a job's latest run the runtime still remembers ended: "done", "failed", "canceled", or "". */
 export const soloJobEnded = (jobID: string) => finished().get(jobID) || "";
 /** A job's name, for a run whose topic is not there yet ("" while it is not known). */
@@ -488,8 +529,14 @@ export function soloJobsStatus(group: SoloJobGroup): SoloWorkStatus {
   if (!runsLoaded()) return "loading";
   return group === "other" ? rest() : "ready";
 }
+/** (An older page on its way says nothing of those read: its own row shows it.) */
+export function soloPinnedStatus(): SoloWorkStatus {
+  const status = base();
+  return status === "ready" && soloHasOlder() ? "partial" : status;
+}
 /** Why the threads (or the jobs) may not be as they are now: the last look failed ("" when it did not). */
 export const soloThreadsError = () => topicActivityError() || pagesError() || (lookupFailed().size > 0 ? "-" : "");
+export const soloPinnedError = () => topicActivityError() || pagesError();
 export const soloJobsError = () => runsError() || topicActivityError() || pagesError();
 
 /* ---------- following it ---------- */
@@ -579,11 +626,19 @@ effect(() => {
   });
 });
 
+/** What a list's "load older" row looks for. */
+export type SoloOlderKind = "pinned" | "threads" | "jobs";
+
 /**
  * Loads older topics until `rows` more of the kind are there, or there are no more: for a list's own
- * "load older" row. One page at a time, and none after one that failed.
+ * "load older" row. One page at a time, and none after one that failed. Few topics are pinned, so for
+ * those a press is one page: more of them may be on none.
  */
-export async function loadOlderSolo(kind: "threads" | "jobs", rows = 10) {
+export async function loadOlderSolo(kind: SoloOlderKind, rows = 10) {
+  if (kind === "pinned") {
+    if (untracked(users) > 0) await older.load();
+    return;
+  }
   const count = () => untracked(() => (kind === "threads" ? soloThreads("all").length : soloJobs("all").length));
   const gen = generation;
   const start = count();
@@ -610,5 +665,16 @@ export function useSoloWork(demand: () => Demand | null = () => null) {
   });
   effect(() => {
     untracked(() => void refresh(true));
+  });
+}
+
+/** Keeps the pinned topics in the topic list's order while the calling component lives (beside `useSoloWork`). */
+export function useSoloPinnedOrder() {
+  // They may have been moved since an earlier visit.
+  layoutOf = "";
+  effect(() => {
+    void look();
+    const ref = topicsEndpointRef();
+    untracked(() => void readLayout(ref));
   });
 }

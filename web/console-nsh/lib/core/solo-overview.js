@@ -1,21 +1,23 @@
-// What Solo's dashboard and its two overview pages list: the work threads Solo started, by what they
-// ask of the reader, and the topics of the TODO (cron) jobs, by what their runs do now. Pure: the
-// dashboard and the pages read the same answers (lib/soloWork.ts), so they cannot disagree.
+// What Solo's dashboard and its two overview pages list: the pinned topics (the dashboard alone), the
+// work threads Solo started, by what they ask of the reader, and the topics of the TODO (cron) jobs, by
+// what their runs do now. Pure: the dashboard and the pages read the same answers
+// (pages/solo/soloWork.ts), so they cannot disagree.
 //
 // The facts are the runtime's own:
 //   - GET /topics/activity, as the shared tracker keeps it (topic-activity.js): what a topic's tasks do
 //     now, and `done` while a completion after the topic's baseline has not been viewed. The tracker
 //     shows `done` only where nothing is unfinished, so a run under way is never under a stale mark;
 //   - GET /todo/runs: each job's executions, running or queued;
-//   - GET /topics and GET /topics/<id>: the topics, with `started_from` and `job_id`.
+//   - GET /topics and GET /topics/<id>: the topics, with `started_from`, `job_id` and their tags.
 //
 // A topic that is none of these is not guessed at: no question is read from words, and no run from a
 // schedule or a past one.
 import { isCronTopicID, topicJobID } from "./chat-cron-topics.js";
 import { normalizeTopicID } from "./chat-task-history.js";
-import { topicStartedFromSolo } from "./solo.js";
+import { isSoloTopicID, topicStartedFromSolo } from "./solo.js";
 import { TODO_RUN_QUEUED, TODO_RUN_RUNNING } from "./todo-runs.js";
 import { TOPIC_ACTIVITY_DONE, TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_WAITING } from "./topic-activity.js";
+import { topicPinned } from "./topic-tags.js";
 
 /** Solo's threads: those that wait for the reader, those at work, and every other one. */
 export const SOLO_GROUP_WAITING = "waiting";
@@ -29,6 +31,11 @@ export const SOLO_PREVIEW_ROWS = 5;
 
 // The system's own awareness conversation (heartbeats): not a job's topic, whatever runs in it.
 const AWARENESS_TOPIC_ID = "_awareness";
+
+/** The system's own conversations, which are nobody's topic to list: Solo, awareness, the default one and other agents'. */
+function isSystemTopicID(id) {
+  return isSoloTopicID(id) || id === AWARENESS_TOPIC_ID || id === "default" || id.startsWith("_agentlink_");
+}
 
 /**
  * The group an address's `show` leads to, of `groups`: "" for the page's top. (The pages had a selection
@@ -135,6 +142,30 @@ export function soloThreadRows(topics, activity) {
   return [...rows.values()].sort((a, b) => compareTopicsByUpdate(a.topic, b.topic));
 }
 
+/**
+ * Whether a topic is listed as pinned: it has the reserved tag (topic-tags.js), and is one the topic
+ * list has among the person's own. The system's conversations and the jobs' topics are not.
+ */
+export function isPinnedTopic(topic) {
+  const id = normalizeTopicID(topic?.id);
+  return id !== "" && !isSystemTopicID(id) && !isCronTopicID(id) && topicPinned(topic);
+}
+
+/**
+ * The pinned ones among `topics`, Solo's threads and the ordinary ones alike, each topic once, whatever
+ * it does now: [{ id, topic, state }], latest update first. (The order a person arranged them in is
+ * the topic list's, topic-layout.js `orderGroupTopics`.)
+ */
+export function soloPinnedRows(topics, activity) {
+  const rows = new Map();
+  for (const topic of topics || []) {
+    const id = normalizeTopicID(topic?.id);
+    if (rows.has(id) || !isPinnedTopic(topic)) continue;
+    rows.set(id, { id, topic, state: topicAttention(activity?.get?.(id)) });
+  }
+  return [...rows.values()].sort((a, b) => compareTopicsByUpdate(a.topic, b.topic));
+}
+
 /** Whether a topic holds a job's runs. The awareness conversation is none, even were it to name a job. */
 export function isJobTopic(topic) {
   return topicJobID(topic) !== "" && normalizeTopicID(topic?.id) !== AWARENESS_TOPIC_ID;
@@ -218,7 +249,7 @@ export function soloJobRows(topics, activity, runs) {
 export function unlistedTopicIDs(activity, known) {
   const ids = new Set();
   for (const [id, item] of activity?.entries?.() || []) {
-    if (id === "_solo" || id === AWARENESS_TOPIC_ID || id === "default" || id.startsWith("_agentlink_")) continue;
+    if (isSystemTopicID(id)) continue;
     const cron = Number(item?.cronRunning) > 0;
     if ((cron || topicAttention(item) !== "") && !known(id)) ids.add(id);
   }

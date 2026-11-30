@@ -170,7 +170,7 @@ import {
 import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
 import { createTodoJobControl } from "../../components/chat/todoJob";
-import { attentionWaits, attentionWorks, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
+import { attentionWaits, attentionWorks, isPinnedTopic, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
 import { acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
 import { SystemBackScope } from "../../lib/systemBack";
 import { beginTopicsPage, type SoloThreadGroup } from "../solo/soloWork";
@@ -1437,7 +1437,12 @@ export function createChatController() {
   function openTopicFromSolo(topicID: string, topic: any = null) {
     const id = normalizeTopicID(topicID);
     if (!id) return;
-    if (normalizeTopicID(topic?.id) === id && !findTopic(id)) topics.set([...untracked(topics), topic].sort(compareTopicsNewestFirst));
+    if (normalizeTopicID(topic?.id) === id) {
+      const listed = findTopic(id);
+      if (!listed) topics.set([...untracked(topics), topic].sort(compareTopicsNewestFirst));
+      // Pinned since the list here was read.
+      else if (isPinnedTopic(topic) && !isPinnedTopic(listed)) topics.update((list) => list.map((item) => (item === listed ? { ...item, tags: topic.tags } : item)));
+    }
     const fromSolo =
       untracked(mobileTopicSplitEnabled) && !untracked(creatingTopic) && isSoloTopicID(normalizeTopicID(untracked(selectedTopicID))) && !isSoloTopicID(id);
     // One change: the topic is never shown for a moment as one opened another way.
@@ -1451,7 +1456,8 @@ export function createChatController() {
   // as it shows the topic list in Topics mode. Choosing the mode while a topic outside Solo's
   // threads is open goes there too, since that topic is not on this page any more. A job's topic is
   // none of Solo's threads and is never marked as one, but opening it (from the dashboard, its
-  // overview, the TODO page, its address) is opening it: it stays.
+  // overview, the TODO page, its address) is opening it: it stays. So does a pinned topic, which the
+  // dashboard lists whoever began it.
   let chosenMode = untracked(() => chatModeState.mode);
   let modeJustChosen = false;
   effect(() => {
@@ -1469,7 +1475,8 @@ export function createChatController() {
       const shown = selected ? topics().find((topic) => normalizeTopicID(topic?.id) === selected) : null;
       const known = shown !== undefined && shown !== null;
       const jobTopic = known && !justChosen && topicJobID(shown) !== "";
-      const outside = Boolean(selected) && !isSoloTopicID(selected) && known && !topicStartedFromSolo(shown) && !jobTopic;
+      const pinned = known && !justChosen && isPinnedTopic(shown);
+      const outside = Boolean(selected) && !isSoloTopicID(selected) && known && !topicStartedFromSolo(shown) && !jobTopic && !pinned;
       if ((!at && !selected) || outside) selectTopic(SOLO_TOPIC_ID, { replace: true });
     });
   });

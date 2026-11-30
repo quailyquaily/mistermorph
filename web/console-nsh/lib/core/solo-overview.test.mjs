@@ -4,10 +4,12 @@ import {
   attentionGroup,
   groupSoloJobs,
   groupSoloThreads,
+  isPinnedTopic,
   SOLO_JOB_GROUPS,
   SOLO_THREAD_GROUPS,
   soloCount,
   soloJobRows as jobRows,
+  soloPinnedRows,
   soloShownGroup,
   soloThreadRows as threadRows,
   topicAttention,
@@ -259,4 +261,29 @@ test("the topics to ask for are the live or new ones that are not known, the sys
   ]);
   now.set("new", { status: "done", running: 0, pending: 0, waiting: 0, cronRunning: 0 });
   assert.deepEqual(unlistedTopicIDs(now, (id) => id === "known"), ["far", "_cron_a", "new"]);
+});
+
+test("the pinned topics: the threads and the ordinary ones with the tag, each once, latest update first; nothing of the system's", () => {
+  const pin = (id, minutes, more = {}) => ({ id, title: id, updated_at: at(minutes), tags: ["pinned"], ...more });
+  const topics = [
+    pin("plain", 3),
+    pin("thread", 5, { started_from: "_solo", tags: ["work", " Pinned "] }),
+    pin("b", 4),
+    pin("a", 4),
+    pin("plain", 3),
+    pin("old", 1),
+    { id: "untagged", updated_at: at(9) },
+    thread("loose", 9, { tags: ["work", "pinned-later"] }),
+    ...["_solo", "_awareness", "default", "_agentlink_x", "_cron_j", " ", ""].map((id) => pin(id, 10)),
+    null,
+  ];
+  const rows = soloPinnedRows(topics, activity([{ id: "plain", status: "waiting", running: 1, queued: 0, pending: 0, approvals: 0, waiting: 1 }]));
+  assert.deepEqual(ids(rows), ["thread", "a", "b", "plain", "old"]);
+  // What it does is said, and is no condition.
+  assert.deepEqual(rows.map((row) => row.state), ["", "", "", "answer", ""]);
+  assert.equal(rows[0].topic, topics[1]);
+  assert.deepEqual([soloPinnedRows(undefined, undefined), soloPinnedRows([], activity([]))], [[], []]);
+  assert.deepEqual([isPinnedTopic(topics[0]), isPinnedTopic(null), isPinnedTopic(pin("_agentlink_y", 1))], [true, false, false]);
+  // A pinned thread is in its own group as before.
+  assert.deepEqual(ids(soloThreadRows(topics, activity([]), "all")), ["loose", "thread"]);
 });

@@ -1,9 +1,9 @@
-// The rows of Solo's dashboard and of its two overview pages (a work thread's, a job's), the groups
+// The rows of Solo's dashboard and of its two overview pages (a work thread's, a pinned topic's, a job's), the groups
 // they are in, and what a list shows in their place: that it is loading, empty, or could not be
 // refreshed. One row for both: an icon, the title (its whole text in the tooltip), one quiet line that says its state or when it
 // changed last, and the topic list's status mark.
 import type { JSX } from "nsh";
-import { cleanup, Image, Text, token, View } from "nsh";
+import { cleanup, Image, Text, token, untracked, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { FadeText } from "../../components/motion/FadeText";
@@ -16,6 +16,7 @@ import { topicIcon } from "../../lib/core/topic-metadata.js";
 import { topicTimeLabel } from "../chat/chatController";
 import { StatusDot, topicTitleClass } from "../chat/TopicSidebar";
 import {
+  loadOlderSolo,
   soloJobEnded,
   soloJobs,
   soloJobsError,
@@ -23,13 +24,18 @@ import {
   soloJobsStatus,
   soloJobTitle,
   soloJobTopicPending,
+  soloLoadingOlder,
   soloOlderError,
+  soloPinned,
+  soloPinnedError,
+  soloPinnedStatus,
   soloThreads,
   soloThreadsError,
   soloThreadsPlaced,
   soloThreadsStatus,
   type SoloJobGroup,
   type SoloJobRow,
+  type SoloOlderKind,
   type SoloThreadGroup,
   type SoloThreadRow,
   type SoloWorkStatus,
@@ -163,6 +169,21 @@ export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; 
   );
 }
 
+/** A pinned topic's: the same as a thread's, whoever began the topic. (It may be listed as a thread too.) */
+export function SoloPinnedRowView(props: { row: SoloThreadRow; mobile: boolean; onOpen: (row: SoloThreadRow) => void }) {
+  return (
+    <Row
+      title={titleOf(props.row.topic)}
+      note={soloThreadNote(props.row)}
+      dot={threadDot(props.row.state)}
+      mobile={props.mobile}
+      icon={<Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />}
+      onPress={() => props.onOpen(props.row)}
+      testID={`solo-pinned-${props.row.id}`}
+    />
+  );
+}
+
 export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; onOpen: (row: SoloJobRow) => void }) {
   return (
     <Row
@@ -212,7 +233,7 @@ export function SoloUnavailable(props: { testID: string }) {
   );
 }
 
-/** Over a list's rows, or in their place: that a look failed, that nothing is known yet, or that there is nothing. */
+/** Over a list's rows, or in their place: that a look failed, that nothing is known yet, none so far, or that there is nothing. */
 export function SoloListState(props: { rows: number; status: SoloWorkStatus; error: string; empty: string; testID: string }) {
   const failed = () => soloFailed(props.status, props.error);
   return (
@@ -231,6 +252,40 @@ export function SoloListState(props: { rows: number; status: SoloWorkStatus; err
           {props.empty}
         </Text>
       </If>
+      <If when={props.rows === 0 && !failed() && props.status === "partial"}>
+        <Text class={NOTE} testID={`${props.testID}-partial`}>
+          {t("solo_group_partial")}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
+/** The last row of a list of what was read, while the agent has older topics. */
+export function SoloOlderRow(props: { kind: SoloOlderKind; testID: string }) {
+  const loading = () => soloLoadingOlder();
+  const failed = () => !loading() && soloOlderError() !== "";
+  return (
+    <View
+      role="button"
+      onPress={() => {
+        if (!untracked(loading)) void loadOlderSolo(props.kind);
+      }}
+      accessibilityLabel={loading() ? t("chat_topics_loading_older") : failed() ? t("chat_topics_load_older_failed") : t("chat_topics_load_older")}
+      accessibilityDescription={failed() ? soloOlderError() : undefined}
+      // Busy, not disabled: the keyboard's focus stays on it.
+      accessibilityState={{ busy: loading() }}
+      class="min-h-12 flex-row items-center gap-2.5 rounded-(--radius) px-3 py-2 transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover"
+      testID={props.testID}
+    >
+      <View class="size-5 items-center justify-center overflow-hidden" accessibilityElementsHidden>
+        <If when={loading()} else={<Icon name={failed() ? "PhWarningCircle" : "PhClockCounterClockwise"} size={18} color={failed() ? "danger" : "muted-foreground"} />}>
+          <Spinner size={16} />
+        </If>
+      </View>
+      <Text class={`flex-1 text-sm text-(--text-sm) leading-(--leading-20) ${failed() ? "text-danger" : "text-muted-foreground"}`}>
+        {failed() ? t("chat_topics_load_older_retry") : t("chat_topics_load_older")}
+      </Text>
     </View>
   );
 }
@@ -276,6 +331,13 @@ function group<Row, ID extends string>(of: Omit<SoloGroup<Row, ID>, "count" | "c
   const count = () => (placed() ? (soloCount(of.rows().length, { complete: complete(), failed: soloFailed(of.status(), of.error()) }) as string) : "");
   return { ...of, count, countLabel: () => (count().endsWith("+") ? t("solo_count_more", { n: of.rows().length }) : count()) };
 }
+
+/** The pinned topics, as the dashboard lists them. */
+export const soloPinnedGroup = () =>
+  group<SoloThreadRow, "pinned">(
+    { id: "pinned", title: t("solo_pinned_section"), rows: soloPinned, status: soloPinnedStatus, error: soloPinnedError, empty: () => t("solo_pinned_empty") },
+    () => soloPinned().length > 0 || soloPinnedStatus() !== "loading",
+  );
 
 /** The threads by what they ask of the reader, as the dashboard and their page list them. */
 export const soloThreadGroups = () =>

@@ -12,7 +12,7 @@ import { t } from "../../components/chat/i18n";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { gutterX } from "../../components/knowledge/parts";
-import { BackButton, Icon, Page, PageTitle, Spinner } from "../../components/ui";
+import { BackButton, Page, PageTitle } from "../../components/ui";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { endpointState } from "../../lib/core/context.js";
 import { soloShownGroup } from "../../lib/core/solo-overview.js";
@@ -21,13 +21,11 @@ import { currentRoute, goBackTo, navigate, navigation } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
 import { forgetScroll, scrollAreaKey, useScrollMemory } from "../../lib/scrollMemory";
 import { onSystemBack } from "../../lib/systemBack";
-import { SoloGroupState, SoloJobRowView, SoloLoadError, soloJobGroups, soloThreadGroups, SoloThreadRowView, SoloUnavailable, type SoloGroup } from "./SoloRows";
+import { SoloGroupState, SoloJobRowView, SoloLoadError, SoloOlderRow, soloJobGroups, soloThreadGroups, SoloThreadRowView, SoloUnavailable, type SoloGroup } from "./SoloRows";
 import {
-  loadOlderSolo,
   soloHasOlder,
   soloJobs,
   soloJobsError,
-  soloLoadingOlder,
   soloOlderError,
   soloThreads,
   soloThreadsError,
@@ -51,35 +49,6 @@ function openTopic(id: string) {
 /** The group the address begins at (`?show=`, which chose a selection before the pages had sections). */
 function shownGroup(groups: { id: string }[]) {
   return soloShownGroup(untracked(currentRoute).query.show, groups.map((group) => group.id)) as string;
-}
-
-/** The last row of a list of all of them, while the agent has older topics. */
-function OlderRow(props: { kind: "threads" | "jobs" }) {
-  const loading = () => soloLoadingOlder();
-  const failed = () => !loading() && soloOlderError() !== "";
-  return (
-    <View
-      role="button"
-      onPress={() => {
-        if (!untracked(loading)) void loadOlderSolo(props.kind);
-      }}
-      accessibilityLabel={loading() ? t("chat_topics_loading_older") : failed() ? t("chat_topics_load_older_failed") : t("chat_topics_load_older")}
-      accessibilityDescription={failed() ? soloOlderError() : undefined}
-      // Busy, not disabled: the keyboard's focus stays on it.
-      accessibilityState={{ busy: loading() }}
-      class="min-h-12 flex-row items-center gap-2.5 rounded-(--radius) px-3 py-2 transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover"
-      testID="solo-load-older"
-    >
-      <View class="size-5 items-center justify-center overflow-hidden" accessibilityElementsHidden>
-        <If when={loading()} else={<Icon name={failed() ? "PhWarningCircle" : "PhClockCounterClockwise"} size={18} color={failed() ? "danger" : "muted-foreground"} />}>
-          <Spinner size={16} />
-        </If>
-      </View>
-      <Text class={`flex-1 text-sm text-(--text-sm) leading-(--leading-20) ${failed() ? "text-danger" : "text-muted-foreground"}`}>
-        {failed() ? t("chat_topics_load_older_retry") : t("chat_topics_load_older")}
-      </Text>
-    </View>
-  );
 }
 
 /** One group: its heading, then its rows or the few words in their place. */
@@ -209,7 +178,7 @@ function Sections<Row, ID extends string>(props: {
             </Each>
           </If>
           <If when={soloHasOlder() && any()}>
-            <OlderRow kind={props.kind} />
+            <SoloOlderRow kind={props.kind} testID="solo-load-older" />
           </If>
         </View>
         <MobileBarSpacer />
