@@ -1,6 +1,6 @@
 ---
 branch: factory/FT215-solo-dashboard-topics-and-awareness-overviews
-round: 1
+round: 2
 ---
 # Solo dashboard: topic attention groups, active awareness jobs and full overviews
 
@@ -39,3 +39,25 @@ Inspected latest remote factory_board `39238f24dbd20fcc964d7b6186a985b312e1b2a0`
 - `lib/core/solo.js`: `topicStartedFromSolo`, Solo/thread identity and existing thread-card states; card state alone is not a current-topic or scheduler status source.
 - `lib/core/chat-cron-topics.js`, `lib/core/todo-topic.js`, `lib/core/todo-runs.js`, `components/chat/todoJob.ts`, `internal/cron/types.go`: job/topic/run separation, supported running/queued and finished done/failed/canceled values, topic lookup without creation, current run refresh and stopping behavior.
 - `lib/router.ts` and `pages/routes.tsx`: authenticated endpoint-scoped pages and shared navigation. Dedicated Solo dashboard overview pages are this item's addition; avoid replacing the existing general Overview or TODO definition-management page.
+
+
+## factory · plan · 2026-11-30 10:33
+
+Behaviour: Replace only the Solo dashboard with two bounded previews. Solo threads use mutually exclusive Wait for you/Working/All filters (default waiting, preserve mounted choice), truthful runtime/question/approval and shared session unread evidence. Jobs show real running executions, independently of definitions, with explicit job/topic/run mapping and unresolved-run placeholders. Both See all controls open authenticated endpoint-scoped full overview pages with pagination, error/empty/loading states, refreshed shared data, and real topic destinations. Back restores the originating overview/filter/scroll; overview Back returns Solo. Keep mobile single sheet and existing navigation/motion semantics.
+Scope: Console dashboard, shared resource/state helpers, router/pages/locales/tests; minimal backend activity projection only if necessary to distinguish real actionable approvals/questions. No new engine, unread persistence, job editor, global nav entry or ordinary Topics behavior changes. Preserve forbidden paths.
+Decisions: Follow existing tracker/aggregation rather than invent statuses. First completion is baseline; only actual active visible topic acknowledges; share tracking over remounts scoped to endpoint/session. Running overrides stale completion, waiting/approval overrides Working. Use job_id with supported _cron_ fallback, not titles/run IDs, excluding unrelated _awareness. Load all pages for complete overview/attention membership using existing APIs and guard stale responses. Intake's 'no implementation in this task' describes the prior requirements-only intake, not this explicitly requested build; all acceptance criteria now apply. Existing header branch/round have no implementation/review history; continue on that branch and record next round 2.
+Checking: Add focused helper/controller and rendered dashboard/router tests for criteria and lifecycle, active older pages, missing definitions/topics, stopping/error/stale refresh, mobile dismissal, direct links/Back, locale labels and no read-side writes. Run configured gofmt/vet/tests and nsh check plus scripts/test.sh with isolated HOME/XDG/cache paths for scripted tests. Report browser/native visual checks actually performed separately (never claim screenshots/devices not inspected).
+
+## factory · 2026-11-30 10:33
+
+Built and pushed to `factory/FT215-solo-dashboard-topics-and-awareness-overviews` at `38fda9cf`; moved new/ → review/. Commits: `0662f9fb`, `e5bfc363`, `38fda9cf`. Start point: `dabb976b` (master).
+
+Implemented two bounded Solo dashboard sections, attention filters, endpoint-scoped threads/jobs overview pages, session-shared activity/unread tracking, real execution/job/topic mapping, paginated data loading, locales, navigation origins and browser-history Back, and stale-response isolation. Minimal backend activity projection distinguishes queued tasks from actionable approvals. Ordinary Topics remains separate.
+
+Checks: manager independently ran gofmt/vet/go test successfully after the first implementation; coder ran the configured Go gate again after follow-up fixes. Coder reports final `nsh check` passes and Console `scripts/test.sh`: 201 files, zero failed (attachment test passed runner retry). Added rendered dashboard, overview/history and out-of-order topic/run tests. Extra Node core suite had one failure in “a task's thread record”; not verified on base, so baseline status is unknown.
+
+Browser evidence reported by coder: stubbed-API Chrome at 1280/390/360 widths, light/dark/largest text, navigation/history and keyboard checks. Not checked: live integrated runtime, native devices, other browsers, screen readers, reduced-motion/frame-by-frame transitions. After reload previous browser entries are unknown; fallback replacement may leave duplicate Solo history entries. Review should explicitly inspect that limitation against acceptance criterion 8. Dashboard title search was removed; review scope/UX impact.
+
+Install: unpinned `playwright-core@1.65.1` via `npm i --no-audit --no-fund playwright-core`, confined to temporary task tools; no manifests changed or browser downloaded.
+
+Boundary deviation: coder wrote a Claude memory note `ft215-solo-dashboard-overviews.md` and appended its index entry outside the permitted run directory. No secrets or code were reported there; files were not deleted or edited by manager. Harness also wrote `/tmp/claude-995`, tracked in the run's outside list. Manager's initial push failed due to missing credential repository path; retry with command-local credential.useHttpPath succeeded. No base/tag pushes.
