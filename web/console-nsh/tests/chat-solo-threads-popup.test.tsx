@@ -84,12 +84,10 @@ function sameOpening(app: App, id: string) {
   expect(app.count(id)).toBe(1);
   expect(scrim(app)).toBe(id);
 }
-/** Opens the sheet, with every thread listed in it. */
+/** Opens the sheet, with the threads listed in it. */
 async function pressThreads(app: App) {
   await app.press(BUTTON);
-  await settle(app);
-  await app.press("id:solo-filter-all");
-  await settle(app, 100);
+  await settle(app, 700);
 }
 const historyOf = (app: App) =>
   app.host
@@ -120,9 +118,8 @@ for (const [name, options] of PHONES) {
     await app.press(BUTTON);
     await app.clock!.runFor(50);
     const opening = openOnce(app);
-    // The dashboard: the selections, and each thread's row with its second line.
-    await app.press("id:solo-filter-all");
-    await app.clock!.runFor(50);
+    // The dashboard: each thread's row with its second line.
+    await app.waitFor(`${SHEET} >> ${row("thread-1")}`);
     for (const id of ["thread-1", "thread-2"]) {
       expect(app.count(`${SHEET} >> ${row(id)}`)).toBe(1);
       expect(app.count(`id:solo-thread-${id}-note`)).toBe(1);
@@ -161,12 +158,12 @@ test("a thread renamed while the sheet is open is renamed in the same sheet", as
 
 // The floating list had a row the arrow keys were on (Down, Down, Enter). The dashboard's rows are
 // reached by Tab.
-test("the keyboard: Tab goes over See all and the selections to the rows, and Enter opens the row it is on once", async () => {
+test("the keyboard: Tab goes over See all and the groups' headings to the rows, and Enter opens the row it is on once", async () => {
   const { app, calls } = await openSolo();
   await pressThreads(app);
   openOnce(app);
   const before = historyOf(app).length;
-  // The sheet keeps the focus to itself: See all, the three selections, its first row (the newest thread).
+  // The sheet keeps the focus to itself: See all, the three headings, its first row (the newest thread).
   for (let i = 0; i < 5; i += 1) await app.keyboard.press("tab");
   await app.keyboard.press("enter");
   // The sheet has gone with the key: a second Enter has no row to press.
@@ -356,7 +353,6 @@ test("without threads the dashboard opens all the same, and a wide window has no
   await wide.app.waitFor("text:Solo answers here.");
   expect(wide.app.count(BUTTON)).toBe(0);
   expect(layers(wide.app)).toEqual([0, 0]);
-  await wide.app.press("id:solo-filter-all");
   await wide.app.waitFor(row("thread-1"));
   await wide.app.press(row("thread-1"));
   await wide.app.waitFor("text:Working in thread-1.");

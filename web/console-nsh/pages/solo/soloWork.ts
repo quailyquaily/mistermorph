@@ -17,6 +17,8 @@ import { normalizeTopicID } from "../../lib/core/chat-task-history.js";
 import { isCronTopicID, topicJobID } from "../../lib/core/chat-cron-topics.js";
 import { runtimeApiFetchForEndpoint } from "../../lib/core/context.js";
 import {
+  groupSoloJobs,
+  groupSoloThreads,
   isJobTopic,
   soloJobRows,
   soloThreadRows,
@@ -62,8 +64,8 @@ export interface SoloJobRow {
   unread: boolean;
 }
 
-export type SoloThreadFilter = "waiting" | "working" | "all";
-export type SoloJobFilter = "working" | "all";
+export type SoloThreadGroup = "waiting" | "working" | "other";
+export type SoloJobGroup = "working" | "other";
 
 interface Known {
   topic: any;
@@ -431,17 +433,24 @@ effect(() => {
 
 /* ---------- the rows ---------- */
 
-const threadRows = {
-  waiting: computed(() => soloThreadRows(topics(), topicActivity(), "waiting") as SoloThreadRow[]),
-  working: computed(() => soloThreadRows(topics(), topicActivity(), "working") as SoloThreadRow[]),
-  all: computed(() => soloThreadRows(topics(), topicActivity(), "all") as SoloThreadRow[]),
-};
-const jobRows = {
-  working: computed(() => soloJobRows(topics(), topicActivity(), runs(), "working") as SoloJobRow[]),
-  all: computed(() => soloJobRows(topics(), topicActivity(), runs(), "all") as SoloJobRow[]),
-};
-export const soloThreads = (filter: SoloThreadFilter) => threadRows[filter]();
-export const soloJobs = (filter: SoloJobFilter) => jobRows[filter]();
+const allThreads = computed(() => soloThreadRows(topics(), topicActivity()) as SoloThreadRow[]);
+const allJobs = computed(() => soloJobRows(topics(), topicActivity(), runs()) as SoloJobRow[]);
+/** Whether what a topic does is known, and with it which group it is in: without, it is no "other" one. */
+export const soloThreadsPlaced = () => topicActivityLoaded();
+export const soloJobsPlaced = () => topicActivityLoaded() && runsLoaded();
+// While that is on its way the rest waits with it. Where it failed, the topics are there to open all the
+// same, under the notice that says so, and are not counted.
+const threadGroups = computed(() => {
+  const groups = groupSoloThreads(allThreads()) as Record<SoloThreadGroup, SoloThreadRow[]>;
+  return soloThreadsPlaced() || topicActivityError() ? groups : { ...groups, other: [] };
+});
+const jobGroups = computed(() => {
+  const groups = groupSoloJobs(allJobs()) as Record<SoloJobGroup, SoloJobRow[]>;
+  return soloJobsPlaced() || topicActivityError() || runsError() ? groups : { ...groups, other: [] };
+});
+/** A group's rows; "all": every topic of the kind. */
+export const soloThreads = (group: SoloThreadGroup | "all") => (group === "all" ? allThreads() : threadGroups()[group]);
+export const soloJobs = (group: SoloJobGroup | "all") => (group === "all" ? allJobs() : jobGroups()[group]);
 /** How a job's latest run the runtime still remembers ended: "done", "failed", "canceled", or "". */
 export const soloJobEnded = (jobID: string) => finished().get(jobID) || "";
 /** A job's name, for a run whose topic is not there yet ("" while it is not known). */
@@ -453,27 +462,31 @@ export const soloHasOlder = () => cursor() !== "";
 export const soloLoadingOlder = () => older.loading();
 export const soloOlderError = () => older.error();
 
-/** `unavailable`: the agent lists no topics here; `loading`: nothing is known yet; `ready` otherwise. */
-export type SoloWorkStatus = "unavailable" | "loading" | "ready";
+/**
+ * `unavailable`: the agent lists no topics here; `loading`: what it needs has not all come; `partial`:
+ * all that was asked for came, and there are older topics nobody asked for; `ready` otherwise.
+ */
+export type SoloWorkStatus = "unavailable" | "loading" | "partial" | "ready";
 
 const base = (): SoloWorkStatus => {
   if (topicsEndpointRef() === "") return "unavailable";
   return topicActivityLoaded() && pagesLoaded() ? "ready" : "loading";
 };
-/** Whether a list that shows no row is empty, or not known yet: what it needs has not all come. */
-export function soloThreadsStatus(filter: SoloThreadFilter): SoloWorkStatus {
+/** The rest of a kind is what was read of the topic list: there may be more on its older pages. */
+const rest = (): SoloWorkStatus => (!soloHasOlder() ? "ready" : soloLoadingOlder() ? "loading" : "partial");
+/** Whether a group is known whole: one that shows no row is empty then, and not known yet before. */
+export function soloThreadsStatus(group: SoloThreadGroup): SoloWorkStatus {
   const status = base();
   if (status !== "ready") return status;
-  if (filter === "all") return soloHasOlder() && !soloOlderError() ? "loading" : "ready";
   // One of the topics not read yet may belong here. (A job's is asked for again and again while it runs.)
-  return unlisted().some((id) => !isCronTopicID(id) && lookingUp().has(id)) ? "loading" : "ready";
+  if (unlisted().some((id) => !isCronTopicID(id) && lookingUp().has(id))) return "loading";
+  return group === "other" ? rest() : "ready";
 }
-export function soloJobsStatus(filter: SoloJobFilter): SoloWorkStatus {
+export function soloJobsStatus(group: SoloJobGroup): SoloWorkStatus {
   const status = base();
   if (status !== "ready") return status;
   if (!runsLoaded()) return "loading";
-  if (filter === "all") return soloHasOlder() && !soloOlderError() ? "loading" : "ready";
-  return "ready";
+  return group === "other" ? rest() : "ready";
 }
 /** Why the threads (or the jobs) may not be as they are now: the last look failed ("" when it did not). */
 export const soloThreadsError = () => topicActivityError() || pagesError() || (lookupFailed().size > 0 ? "-" : "");

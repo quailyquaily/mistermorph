@@ -1,19 +1,39 @@
-// The rows of Solo's dashboard and of its two overview pages (a work thread's, a job's) and what a
-// list shows in their place: that it is loading, empty, or could not be refreshed. One row for both:
-// an icon, the title (its whole text in the tooltip), one quiet line that says its state or when it
+// The rows of Solo's dashboard and of its two overview pages (a work thread's, a job's), the groups
+// they are in, and what a list shows in their place: that it is loading, empty, or could not be
+// refreshed. One row for both: an icon, the title (its whole text in the tooltip), one quiet line that says its state or when it
 // changed last, and the topic list's status mark.
 import type { JSX } from "nsh";
-import { Image, Text, token, View } from "nsh";
+import { cleanup, Image, Text, token, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { FadeText } from "../../components/motion/FadeText";
-import { Icon, Spinner, Tip, TipButton } from "../../components/ui";
+import type { AccordionFocus } from "../../components/shared/Accordion";
+import { Icon, Spinner, Tip } from "../../components/ui";
 import { isCronTopicID } from "../../lib/core/chat-cron-topics.js";
 import { normalizeTopicID } from "../../lib/core/chat-task-history.js";
+import { SOLO_JOB_GROUPS, SOLO_THREAD_GROUPS, soloCount } from "../../lib/core/solo-overview.js";
 import { topicIcon } from "../../lib/core/topic-metadata.js";
 import { topicTimeLabel } from "../chat/chatController";
 import { StatusDot, topicTitleClass } from "../chat/TopicSidebar";
-import { soloJobEnded, soloJobTitle, soloJobTopicPending, type SoloJobRow, type SoloThreadRow, type SoloWorkStatus } from "./soloWork";
+import {
+  soloJobEnded,
+  soloJobs,
+  soloJobsError,
+  soloJobsPlaced,
+  soloJobsStatus,
+  soloJobTitle,
+  soloJobTopicPending,
+  soloOlderError,
+  soloThreads,
+  soloThreadsError,
+  soloThreadsPlaced,
+  soloThreadsStatus,
+  type SoloJobGroup,
+  type SoloJobRow,
+  type SoloThreadGroup,
+  type SoloThreadRow,
+  type SoloWorkStatus,
+} from "./soloWork";
 
 /** A topic's title as the topic list has it. */
 function titleOf(topic: any) {
@@ -79,8 +99,11 @@ function Row(props: {
   icon: JSX.Element;
   mobile: boolean;
   onPress?: () => void;
+  /** Hears that the row has the keyboard's focus, and that it has not any more (gone with it, too). */
+  focus?: AccordionFocus;
   testID: string;
 }) {
+  cleanup(() => props.focus?.onBlur());
   const box = () => `${props.mobile ? "min-h-12 px-3" : "min-h-11 px-3"} flex-row items-center gap-2.5 rounded-(--radius) border border-transparent py-1.5`;
   const name = () => [props.title, props.note].filter(Boolean).join(", ");
   const content = () => (
@@ -108,21 +131,24 @@ function Row(props: {
           </View>
         }
       >
-        <TipButton
+        <View
+          role="button"
           onPress={() => props.onPress?.()}
+          onFocus={() => props.focus?.onFocus()}
+          onBlur={() => props.focus?.onBlur()}
           accessibilityLabel={name()}
           tooltip={<Tip text={props.title} />}
           testID={props.testID}
           class={`${box()} transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
         >
           {content()}
-        </TipButton>
+        </View>
       </If>
     </View>
   );
 }
 
-export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; onOpen: (row: SoloThreadRow) => void }) {
+export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; onOpen: (row: SoloThreadRow) => void; focus?: AccordionFocus }) {
   return (
     <Row
       title={titleOf(props.row.topic)}
@@ -131,6 +157,7 @@ export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; 
       mobile={props.mobile}
       icon={<Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />}
       onPress={() => props.onOpen(props.row)}
+      focus={props.focus}
       testID={`solo-thread-${props.row.id}`}
     />
   );
@@ -154,15 +181,11 @@ export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; onOpen
   );
 }
 
-/**
- * Over a list's rows, or in their place: what could not be refreshed (the rows known stay, and it is
- * tried again at the next look), that nothing is known yet, or that there is nothing.
- */
-export function SoloListState(props: { rows: number; status: SoloWorkStatus; error: string; empty: string; testID: string }) {
-  const failed = () => props.status !== "unavailable" && props.error !== "";
+/** What could not be refreshed: the rows known stay, and it is tried again at the next look. */
+export function SoloLoadError(props: { status: SoloWorkStatus; error: string; testID: string }) {
   return (
     <View>
-      <If when={failed()}>
+      <If when={soloFailed(props.status, props.error)}>
         <ChatLoadError
           compact
           title={t("solo_load_failed")}
@@ -171,18 +194,40 @@ export function SoloListState(props: { rows: number; status: SoloWorkStatus; err
           testID={`${props.testID}-error`}
         />
       </If>
+    </View>
+  );
+}
+
+/** Whether the last look failed, for a list that may be read at all. */
+export const soloFailed = (status: SoloWorkStatus, error: string) => status !== "unavailable" && error !== "";
+
+const NOTE = "px-3 py-2.5 text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground";
+
+/** The agent lists no topics: in place of every list. */
+export function SoloUnavailable(props: { testID: string }) {
+  return (
+    <Text class={NOTE} testID={`${props.testID}-unavailable`}>
+      {t("solo_unavailable")}
+    </Text>
+  );
+}
+
+/** Over a list's rows, or in their place: that a look failed, that nothing is known yet, or that there is nothing. */
+export function SoloListState(props: { rows: number; status: SoloWorkStatus; error: string; empty: string; testID: string }) {
+  const failed = () => soloFailed(props.status, props.error);
+  return (
+    <View>
+      <SoloLoadError status={props.status} error={props.error} testID={props.testID} />
       <If when={props.rows === 0 && !failed() && props.status === "loading"}>
         <View testID={`${props.testID}-loading`} accessibilityLabel={t("solo_loading")}>
           <Spinner class="items-center py-3" />
         </View>
       </If>
       <If when={props.rows === 0 && props.status === "unavailable"}>
-        <Text class="px-3 py-2.5 text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground" testID={`${props.testID}-unavailable`}>
-          {t("solo_unavailable")}
-        </Text>
+        <SoloUnavailable testID={props.testID} />
       </If>
       <If when={props.rows === 0 && !failed() && props.status === "ready"}>
-        <Text class="px-3 py-2.5 text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground" testID={`${props.testID}-empty`}>
+        <Text class={NOTE} testID={`${props.testID}-empty`}>
           {props.empty}
         </Text>
       </If>
@@ -190,6 +235,76 @@ export function SoloListState(props: { rows: number; status: SoloWorkStatus; err
   );
 }
 
-/** What a selection says when it has no row. */
-export const soloThreadsEmpty = (filter: string) => t(`solo_threads_empty_${filter}`);
-export const soloJobsEmpty = (filter: string) => t(`solo_jobs_empty_${filter}`);
+/** A group's few words in place of its rows: not known, on its way, none so far, or none at all. */
+export function SoloGroupState(props: { rows: number; status: SoloWorkStatus; error: string; empty: string; testID: string }) {
+  const state = () => {
+    if (props.rows > 0 || props.status === "unavailable") return "";
+    if (soloFailed(props.status, props.error)) return "unknown";
+    return props.status === "ready" ? "empty" : props.status;
+  };
+  const words = () => (state() === "empty" ? props.empty : t(state() === "loading" ? "solo_loading" : `solo_group_${state()}`));
+  return (
+    <View>
+      <If when={state()}>
+        <Text class={NOTE} testID={`${props.testID}-${state()}`}>
+          {words()}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
+/* ---------- the groups ---------- */
+
+export interface SoloGroup<Row, ID extends string> {
+  id: ID;
+  title: string;
+  rows: () => Row[];
+  status: () => SoloWorkStatus;
+  /** Why it may not be as it is now. */
+  error: () => string;
+  empty: () => string;
+  /** How many, as shown ("" while it is not known), and as it is said. */
+  count: () => string;
+  countLabel: () => string;
+}
+
+/** `placed`: whether it is known which topics are in it. */
+function group<Row, ID extends string>(of: Omit<SoloGroup<Row, ID>, "count" | "countLabel">, placed: () => boolean): SoloGroup<Row, ID> {
+  // ("-": some of the topics could not be read, so there may be more.)
+  const complete = () => of.status() === "ready" && of.error() !== "-";
+  const count = () => (placed() ? (soloCount(of.rows().length, { complete: complete(), failed: soloFailed(of.status(), of.error()) }) as string) : "");
+  return { ...of, count, countLabel: () => (count().endsWith("+") ? t("solo_count_more", { n: of.rows().length }) : count()) };
+}
+
+/** The threads by what they ask of the reader, as the dashboard and their page list them. */
+export const soloThreadGroups = () =>
+  (SOLO_THREAD_GROUPS as SoloThreadGroup[]).map((id) =>
+    group<SoloThreadRow, SoloThreadGroup>(
+      {
+        id,
+        title: t(id === "other" ? "solo_threads_group_other" : `solo_group_${id}`),
+        rows: () => soloThreads(id),
+        status: () => soloThreadsStatus(id),
+        error: () => soloThreadsError() || (id === "other" ? soloOlderError() : ""),
+        empty: () => t(`solo_threads_empty_${id === "other" && soloThreads("all").length === 0 ? "all" : id}`),
+      },
+      soloThreadsPlaced,
+    ),
+  );
+
+/** The job topics by whether a run of theirs is running, as their page lists them. */
+export const soloJobGroups = () =>
+  (SOLO_JOB_GROUPS as SoloJobGroup[]).map((id) =>
+    group<SoloJobRow, SoloJobGroup>(
+      {
+        id,
+        title: t(id === "other" ? "solo_jobs_group_other" : `solo_group_${id}`),
+        rows: () => soloJobs(id),
+        status: () => soloJobsStatus(id),
+        error: () => soloJobsError() || (id === "other" ? soloOlderError() : ""),
+        empty: () => t(`solo_jobs_empty_${id === "other" && soloJobs("all").length === 0 ? "all" : id}`),
+      },
+      soloJobsPlaced,
+    ),
+  );

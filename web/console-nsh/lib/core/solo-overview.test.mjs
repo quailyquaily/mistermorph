@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  attentionInFilter,
-  SOLO_JOB_FILTERS,
-  SOLO_THREAD_FILTERS,
-  soloJobFilter,
-  soloJobRows,
-  soloThreadFilter,
-  soloThreadRows,
+  attentionGroup,
+  groupSoloJobs,
+  groupSoloThreads,
+  SOLO_JOB_GROUPS,
+  SOLO_THREAD_GROUPS,
+  soloCount,
+  soloJobRows as jobRows,
+  soloShownGroup,
+  soloThreadRows as threadRows,
   topicAttention,
   unlistedTopicIDs,
 } from "./solo-overview.js";
@@ -19,12 +21,25 @@ const thread = (id, minutes, more = {}) => ({ id, title: id, updated_at: at(minu
 const job = (id, jobID, minutes) => ({ id, title: id, updated_at: at(minutes), ...(jobID ? { job_id: jobID } : {}) });
 const activity = (raw) => normalizeTopicActivity(raw);
 const ids = (rows) => rows.map((row) => row.id);
+/** A group's rows, or every group's. */
+const soloThreadRows = (topics, now, group) => (group === "all" ? threadRows(topics, now) : groupSoloThreads(threadRows(topics, now))[group]);
+const soloJobRows = (topics, now, runs, group) => (group === "all" ? jobRows(topics, now, runs) : groupSoloJobs(jobRows(topics, now, runs))[group]);
 
-test("the selections are three, in their order, and Wait for you is the first", () => {
-  assert.deepEqual(SOLO_THREAD_FILTERS, ["waiting", "working", "all"]);
-  assert.deepEqual(SOLO_JOB_FILTERS, ["working", "all"]);
-  assert.deepEqual([soloThreadFilter("all"), soloThreadFilter(""), soloThreadFilter("other")], ["all", "waiting", "waiting"]);
-  assert.deepEqual([soloJobFilter("all"), soloJobFilter("waiting"), soloJobFilter(null)], ["all", "working", "working"]);
+test("the groups and their order; an address leads to a group, and to the top where it names none", () => {
+  assert.deepEqual(SOLO_THREAD_GROUPS, ["waiting", "working", "other"]);
+  assert.deepEqual(SOLO_JOB_GROUPS, ["working", "other"]);
+  const threads = (show) => soloShownGroup(show, SOLO_THREAD_GROUPS);
+  // The first group, All and what does not exist are the page from its top.
+  assert.deepEqual(["working", " working ", "waiting", "all", "", "nonsense", undefined, null].map(threads), ["working", "working", "", "", "", "", "", ""]);
+  assert.deepEqual(["working", "all", "waiting"].map((show) => soloShownGroup(show, SOLO_JOB_GROUPS)), ["", "", ""]);
+});
+
+test("a count is said as far as it is known", () => {
+  const whole = { complete: true, failed: false };
+  assert.deepEqual([soloCount(0, whole), soloCount(3, whole)], ["0", "3"]);
+  // Not all was read, or a look failed: no zero is made up.
+  assert.deepEqual([soloCount(0, { complete: false, failed: false }), soloCount(3, { complete: false, failed: false })], ["", "3+"]);
+  assert.deepEqual([soloCount(0, { complete: true, failed: true }), soloCount(3, { complete: true, failed: true })], ["", "3"]);
 });
 
 test("what a topic asks of the reader is read from the runtime's counts alone", () => {
@@ -50,12 +65,33 @@ test("what a topic asks of the reader is read from the runtime's counts alone", 
   assert.equal(topicAttention(undefined), "");
 });
 
-test("the selections overlap: All holds every state, the others what their names say", () => {
+test("every state is in one group: waiting before working, the rest in Other", () => {
   const states = ["approval", "answer", "done", "running", "queued", "pending", ""];
-  const of = (filter) => states.filter((state) => attentionInFilter(state, filter));
-  assert.deepEqual(of("waiting"), ["approval", "answer", "done"]);
-  assert.deepEqual(of("working"), ["running"]);
-  assert.deepEqual(of("all"), states);
+  const of = (group) => states.filter((state) => attentionGroup(state) === group);
+  assert.deepEqual(SOLO_THREAD_GROUPS.map(of), [["approval", "answer", "done"], ["running"], ["queued", "pending", ""]]);
+});
+
+test("the groups hold every row once, in the order of the whole list", () => {
+  const states = [
+    [],
+    [{ status: "waiting", running: 1, queued: 0, pending: 0, approvals: 0, waiting: 1 }],
+    [{ status: "pending", running: 2, queued: 0, pending: 1, approvals: 1 }],
+    [{ status: "running", running: 1, queued: 0, pending: 0, approvals: 0 }],
+    [{ status: "running", running: 1, queued: 1, pending: 0, approvals: 0 }],
+    [{ status: "pending", running: 0, queued: 0, pending: 1, approvals: 0 }],
+  ];
+  const topics = Array.from({ length: 30 }, (_, n) => thread(`t${n}`, Math.floor(n / 4)));
+  const all = threadRows(topics, activity(topics.flatMap((topic, n) => states[n % 6].map((item) => ({ id: topic.id, ...item })))));
+  const groups = groupSoloThreads(all);
+  assert.deepEqual(SOLO_THREAD_GROUPS.map((id) => groups[id].length), [10, 5, 15]);
+  assert.deepEqual(SOLO_THREAD_GROUPS.flatMap((id) => ids(groups[id])).sort(), ids(all).sort());
+  for (const id of SOLO_THREAD_GROUPS) assert.deepEqual(groups[id], all.filter((row) => groups[id].includes(row)));
+  const jobs = Array.from({ length: 9 }, (_, n) => job(`_cron_${n}`, `${n}`, n));
+  const runs = todoRunList([{ id: "4", state: "running", run_id: "r4" }, { id: "5", state: "queued", run_id: "r5" }, { id: "x", state: "running", run_id: "rx" }]);
+  const everyJob = jobRows(jobs, activity([]), runs);
+  const apart = groupSoloJobs(everyJob);
+  assert.deepEqual(SOLO_JOB_GROUPS.map((id) => apart[id].map((row) => row.jobID)), [["x", "4"], ["8", "7", "6", "5", "3", "2", "1", "0"]]);
+  assert.equal(apart.working.length + apart.other.length, everyJob.length);
 });
 
 test("threads are Solo's only, each once, latest update first and then by ID", () => {
@@ -81,7 +117,7 @@ test("threads are Solo's only, each once, latest update first and then by ID", (
   assert.deepEqual(ids(soloThreadRows([...topics].reverse(), activity([]), "all")), ["new", "a", "b", "old"]);
 });
 
-test("a thread is in its selection by what it does now, and always in All", () => {
+test("a thread is in its group by what it does now, and always in the whole", () => {
   const topics = ["ask", "approve", "run", "queue", "idle", "failed"].map((id, index) => thread(id, 30 - index));
   const now = activity([
     { id: "ask", status: "waiting", running: 1, queued: 0, pending: 0, approvals: 0, waiting: 1 },
@@ -92,6 +128,7 @@ test("a thread is in its selection by what it does now, and always in All", () =
   ]);
   assert.deepEqual(ids(soloThreadRows(topics, now, "waiting")), ["ask", "approve"]);
   assert.deepEqual(ids(soloThreadRows(topics, now, "working")), ["run"]);
+  assert.deepEqual(ids(soloThreadRows(topics, now, "other")), ["queue", "idle", "failed"]);
   assert.deepEqual(ids(soloThreadRows(topics, now, "all")), ["ask", "approve", "run", "queue", "idle", "failed"]);
 });
 
