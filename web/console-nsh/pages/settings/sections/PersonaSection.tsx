@@ -1,6 +1,7 @@
 // Persona: the profile image, the identity (identity.yaml: name, emoji, creature, vibe) and the soul
-// (soul.md), and below them the name sets its avatars and its subagents and coders are named from. Edits go
-// to the section save bar; the profile image saves at once, as on the Vue page.
+// (soul.md; the vibe and the soul are each edited in a dialog), and below them the name sets its
+// avatars and its subagents and coders are named from. Edits go to the section save bar; the profile
+// image saves at once, as on the Vue page.
 import { Text, View } from "nsh";
 import { API_BASE, authState } from "../../../lib/core/context.js";
 import {
@@ -12,11 +13,10 @@ import {
 import { safeJSON } from "../../../lib/core/context.js";
 import { TextField } from "../../../components/ui";
 import { ImageUploadField, type AdjustedImage, uploadAdjustedImage } from "../../../components/settings/ImageUploadField";
-import { AppMarkdownEditor } from "../../../components/shared/MarkdownEditor";
 import { LoadingLine, SettingField, SettingsCard } from "../../../components/settings-page/parts";
 import { SettingSelect } from "../../../components/settings/SettingFields";
+import { SettingText } from "../../../components/settings/SettingText";
 import { WORKER_NAME_SETS } from "../../../lib/core/worker-identity.js";
-import { markdownHeadingDecorations } from "../../../components/settings-page/markdownHeadings";
 import defaultProfileImage from "../../../assets/images/app_logo_current.svg";
 import { isMobile } from "../../../lib/shell";
 import type { SettingsStore } from "../store";
@@ -153,34 +153,26 @@ export function PersonaSection(props: { s: SettingsStore }) {
             />
           </SettingField>
         </View>
-        <SettingField label={t("settings_persona_identity_vibe_label")}>
-          <TextField
-            value={s.state.persona.vibe}
-            onChange={(value) => s.updatePersonaField("vibe", value)}
-            placeholder={t("settings_persona_identity_vibe_placeholder")}
-            accessibilityLabel={t("settings_persona_identity_vibe_label")}
-            multiline
-            rows={4}
-            disabled={busy()}
-            testID="settings-persona-vibe"
-          />
-        </SettingField>
-        <SettingField
+        {/* Longer texts: edited in dialogs, applied to the same draft the save bar saves. */}
+        <SettingText
+          value={s.state.persona.vibe}
+          onChange={(value) => s.updatePersonaField("vibe", value)}
+          label={t("settings_persona_identity_vibe_label")}
+          placeholder={t("settings_persona_identity_vibe_placeholder")}
+          rows={6}
+          disabled={busy()}
+          testID="settings-persona-vibe"
+        />
+        <SettingText
+          value={s.soulContent()}
+          onChange={(value) => s.updatePersonaSoulContent(value)}
           label={t("settings_persona_soul_title")}
-          right={<Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{s.personaEditorMeta()}</Text>}
-        >
-          <AppMarkdownEditor
-            preview={false}
-            value={s.soulContent()}
-            decorations={markdownHeadingDecorations(s.soulContent())}
-            onChange={(value) => s.updatePersonaSoulContent(value)}
-            height={460}
-            disabled={busy()}
-            placeholder={t("settings_persona_soul_placeholder")}
-            accessibilityLabel={t("settings_persona_soul_title")}
-            testID="settings-persona-soul"
-          />
-        </SettingField>
+          meta={s.personaEditorMeta()}
+          placeholder={t("settings_persona_soul_placeholder")}
+          rows={18}
+          disabled={busy()}
+          testID="settings-persona-soul"
+        />
       </SettingsCard>
       <If when={s.agentSettingsLoaded() && (s.agentNameSetSupported() || s.avatarNameSetSupported())}>
         <NameSetsPanel s={s} disabled={s.agentLoading() || s.agentSaving() || s.agentSettingsReadOnly()} />

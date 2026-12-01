@@ -104,6 +104,34 @@ test("text and status colours keep their contrast in every theme", () => {
   }
 });
 
+test("the charts' two newest colours stand apart from the other series, the Other grey and the ground in every theme", () => {
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const linear = (hex: string) => rgb(hex).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const luminance = (hex: string) => linear(hex).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  };
+  const oklab = (hex: string) => {
+    const [r, g, b] = linear(hex);
+    const [l, m, s] = [0.4122 * r + 0.5363 * g + 0.0514 * b, 0.2119 * r + 0.6807 * g + 0.1074 * b, 0.0883 * r + 0.2817 * g + 0.63 * b].map(Math.cbrt);
+    return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
+  };
+  const apart = (a: string, b: string) => 100 * Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
+  for (const item of THEMES) {
+    const v = item.vars as Record<string, string>;
+    // Other: the muted text's colour at 40% over the ground.
+    const [ink, ground] = [rgb(v["muted-foreground"]), rgb(v.background)];
+    const other = `#${ink.map((c, i) => Math.round(255 * (c * 0.4 + ground[i] * 0.6)).toString(16).padStart(2, "0")).join("")}`;
+    const series = [1, 2, 3, 4, 5, 6].map((n) => v[`chart-${n}`]);
+    expect(`${item.id} ${new Set(series).size}`).toBe(`${item.id} 6`);
+    for (const colour of series.slice(4)) {
+      expect(`${item.id} ${colour} ${contrast(colour, v.background) >= 3}`).toBe(`${item.id} ${colour} true`);
+      for (const old of [...series.filter((c) => c !== colour), other]) expect(`${item.id} ${colour} ${old} ${apart(colour, old) >= 15}`).toBe(`${item.id} ${colour} ${old} true`);
+    }
+  }
+});
+
 test("the console opens in Aojashin, also on a system that is dark", async () => {
   const { app } = await openConsole({ ...SETTINGS, colorScheme: "dark" });
   await app.waitFor("id:settings-theme");

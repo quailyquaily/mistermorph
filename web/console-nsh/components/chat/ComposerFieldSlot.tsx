@@ -16,7 +16,7 @@
 // is its placeholder alone. Being transparent, it still wraps where no one sees it: on the web a
 // mouse wheel over an empty field can scroll those lines (as it scrolled the visible ones before).
 import type { Bounds, JSX, TextLayoutLine } from "nsh";
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import { textPoints } from "../../lib/stores/index.js";
 import { COMPOSER_FIELD_TEXT, COMPOSER_LINE_HEIGHT, COMPOSER_TWO_ROW_FIELD } from "./composerField";
 import type { ComposerRows } from "./composerRows";
@@ -45,6 +45,9 @@ export function ComposerFieldSlot(props: {
   shown: boolean;
   /** Where the field's first line box starts in it (its `paddingTop`). */
   lineTop: number;
+  /** The slot's place off its own while the rows are held in the shape they had (composerHeldShape):
+   *  by then it is as wide as it stays, and the placeholder still as wide as it was. */
+  held?: { left: number; top: number } | null;
   /** Probes for tests: the slot's frame in the row, the placeholder's in the slot and its lines. */
   onLayout?: (bounds: Bounds) => void;
   onPlaceholderLayout?: (bounds: Bounds) => void;
@@ -52,15 +55,25 @@ export function ComposerFieldSlot(props: {
   testID?: string;
   children: JSX.Element;
 }) {
+  // The slot's width as last laid out, and what that was as the hold began: the layout it made is
+  // reported after it.
+  let width = 0;
+  const heldWidth = computed(() => (props.held ? width : 0));
   return (
     <View
-      class={`relative ${composerSlotClass(props.rows)}`}
-      onLayout={props.onLayout ? ({ bounds }) => props.onLayout?.(bounds) : undefined}
+      // Clipped: while its height eases, the field in it is as tall as it will be at once on some
+      // platforms, and its lines would lie over the controls and out of the frame.
+      class={`relative overflow-hidden ${composerSlotClass(props.rows)}`}
+      style={props.held ? { left: props.held.left, top: props.held.top } : undefined}
+      onLayout={({ bounds }) => {
+        width = bounds.size.width;
+        props.onLayout?.(bounds);
+      }}
     >
       <If when={props.shown}>
         <View
           class="pointer-events-none absolute inset-x-0"
-          style={{ top: props.lineTop, height: textPoints(COMPOSER_LINE_HEIGHT) }}
+          style={{ top: props.lineTop, height: textPoints(COMPOSER_LINE_HEIGHT), ...(heldWidth() > 0 ? { width: heldWidth() } : {}) }}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           onLayout={props.onPlaceholderLayout ? ({ bounds }) => props.onPlaceholderLayout?.(bounds) : undefined}

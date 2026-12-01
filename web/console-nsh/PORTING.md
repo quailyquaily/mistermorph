@@ -65,7 +65,7 @@ stays the reference for behaviour, states and copy until the cutover.
    from `lib/core/context.js`) so auth, proxying and 401 handling stay as they were. WebSocket URLs come
    from `buildConsoleStreamURL`; `WebSocket` is a global.
 10. **Do not swallow errors** silently: `console.warn` at least, and show what the Vue page showed.
-11. **Copy is the Vue page's:** reuse its `t(...)` keys. Add a key to all three locales in
+11. **Copy is the Vue page's:** reuse its `t(...)` keys. Add a key to every language's table in
     `lib/i18n/index.js` only when no key fits (tell the integrator).
 12. **If something cannot be ported, say so in your report.** Never leave a control that looks done
     and does nothing.
@@ -259,7 +259,12 @@ Headless tests prove behaviour, not the look.
   (a menu closed) must not collapse in between: the composer waits 100 ms (`COLLAPSE_DELAY_MS`).
 - `LayoutAnimation.configureNext` on the web eases each view's `left`/`top`/`width`/`height`, so an
   `Input` whose width eases reflows its text on the way (it shows the widths in between). Let a
-  change of width snap and ease only heights. The ease takes every frame change of the next commit,
+  change of width snap and ease only heights. Where one change makes both, make it two: a commit that
+  takes the width alone while the rest is held in its old shape, and, once that has been drawn, an
+  eased one that lets the shape go (the composer's rows: `held` in `components/chat/composerRows.ts`).
+  There is no scoping it to one view: the web runtime's refs have no `animateLayout`, and no class
+  transitions a height. A `textarea` takes its last height at once under its view's easing one: clip
+  the view around it, or its lines lie over what is below. The ease takes every frame change of the next commit,
   including ones the code did not mean to animate: a layout the core has not drawn yet (a snapped
   change made a frame earlier), or a resize's widths when the eased change answers a resize. Ease
   only changes an edit made, once the previous change has been drawn (`followComposerLayout` in
@@ -391,6 +396,9 @@ Headless tests prove behaviour, not the look.
   near their end still get the extra room. Headless tests show it for bundled images (their size
   is known at build time), not for loaded ones: read `contentSize` from the scroll's `onScroll`
   (tests/picker-popups.test.tsx), or the `nsh-spacer` in a browser.
+- A multiline `Input` as tall as its text does the same on the web: its text's height counts again as
+  overflow, so a long text in a `Scroll` scrolls on past the field into blank room, and an autofocused
+  one opens there. Clip the input (`overflow-hidden`, `SettingText`).
 - On the web, what a `ShaderEffect` draws through its shader (`sample_content`) loses the masks
   inside it: an `Icon` (a tinted mask) comes out as a solid square of its colour. The Contacts
   panel's profile image resolves through one (`PixelResolve`) with its kind badge kept outside it, over

@@ -404,7 +404,12 @@ for (const width of [360, 390]) {
     const { app, calls } = await openConsole({ location: "/e/default/setup/llm?reentry=settings", api, platform: "android", width });
     await app.waitFor("id:setup-stage-llm");
     await app.waitUntil(() => app.value("id:setup-model") === "saved-model");
-    await app.waitFor("text:Back to Settings");
+    // A round icon button named by its label, above the panel, with no copy of its own.
+    expect(app.count("id:setup-reentry >> label:Back to Settings")).toBe(1);
+    expect(app.count("id:setup-back-to-settings")).toBe(1);
+    expect(app.count("id:setup-stage-llm >> id:setup-back-to-settings")).toBe(0);
+    expect(app.count("text:Back to Settings")).toBe(0);
+    expect(app.texts().join("\n").includes("Your saved settings are shown")).toBe(false);
     await app.press("id:setup-back-to-settings");
     await app.waitFor("id:settings-agent");
     expect(writes(calls)).toEqual([]);
@@ -422,7 +427,8 @@ for (const [locale, label, row] of [
     await app.waitUntil(() => app.enabled("id:settings-setup-open"));
     await app.press("id:settings-setup-open");
     await app.waitFor("id:setup-stage-appearance");
-    await app.waitFor(`text:${label}`);
+    await app.waitFor(`id:setup-reentry >> label:${label}`);
+    expect(app.count(`text:${label}`)).toBe(0);
   });
 }
 

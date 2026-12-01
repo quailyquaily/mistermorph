@@ -25,3 +25,20 @@ test("a wheel holds a strip only while it turns", async () => {
   expect(digits(app.texts())).toEqual(["1", "3", "0", "2"]);
   expect(app.texts()).toContain("1,302");
 });
+
+test("a number that rolls in turns from zeros to its first value, and is said as that value", async () => {
+  const app = await open("./fixtures/rolling-number-app.tsx", { width: 400, height: 300, platform: "linux", locale: "en-US", clock: {} });
+  await app.waitFor("Next");
+  await app.clock!.runFor(100);
+  await app.press("id:show");
+  await app.clock!.runFor(100);
+  // The two digits and the strips over them (at most 0-4 and 0-2), beside the other number's four.
+  const turning = digits(app.texts());
+  expect(turning).toContain("0");
+  expect(turning.length).toBeGreaterThan(4 + 2);
+  expect(turning.length).toBeLessThanOrEqual(4 + 2 + 5 + 3);
+  expect(app.shows("label:$42")).toBe(true);
+  await app.clock!.runFor(600);
+  expect(digits(app.texts()).length).toBe(4 + 2);
+  expect(app.texts()).toContain("$42");
+});

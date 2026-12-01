@@ -222,7 +222,11 @@ test("the line reads in every language the Console has", async () => {
   const want: Record<string, [string, string]> = {
     en: ["1 run, nothing to do", "3 runs, nothing to do"],
     zh: ["1 次运行，无事可做", "3 次运行，无事可做"],
+    "zh-tw": ["1 次執行，無需處理", "3 次執行，無需處理"],
     ja: ["1 回の実行、対応なし", "3 回の実行、対応なし"],
+    es: ["1 ejecución, nada que hacer", "3 ejecuciones, nada que hacer"],
+    ko: ["실행 1회, 할 일 없음", "실행 3회, 할 일 없음"],
+    fr: ["1 exécution, rien à faire", "3 exécutions, rien à faire"],
   };
   // A language added to the Console needs the strings too.
   expect(LANGUAGES.map((language) => language.value).sort()).toEqual(Object.keys(want).sort());

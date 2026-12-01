@@ -31,7 +31,7 @@ export function SystemSection(props: { s: SettingsStore }) {
     <View class="gap-4" testID="settings-system">
       <SettingsCard title={s.selectedSection()?.title} list>
         <View>
-          <SettingRow first title={t("settings_logs_title")} note={t("settings_logs_hint")}>
+          <SettingRow first inline title={t("settings_logs_title")} note={t("settings_logs_hint")}>
             <Button
               variant="outlined"
               size="md"

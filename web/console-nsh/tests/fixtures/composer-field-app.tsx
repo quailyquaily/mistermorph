@@ -3,7 +3,8 @@
 // copy of ComposerMeasure and followComposerLayout, expanded while the field has the focus), a 38pt
 // add button, the field and the actions, with the frames, boxes, row mode and the field's own
 // measured text height (what it shows, at the width it has) read out as text, and how many of its
-// layout commits followComposerLayout eased. A second row is read-only, as a disabled composer is; a
+// layout commits followComposerLayout eased, and what the live row's frames were as it did (what it
+// eased from). A second row is read-only, as a disabled composer is; a
 // third has wider actions, as with the model picker and voice input. Each row has a placeholder in its slot (ComposerFieldSlot.tsx), long ones
 // in English, Japanese and Chinese, and the last row none; the placeholder's frame and laid-out
 // lines are read out too. `<row>-field` is the slot's frame in the row (the field's place),
@@ -11,10 +12,10 @@
 import type { Bounds, InputRef } from "nsh";
 import { effect, Keyboard, LayoutAnimation, mount, signal, Text, token, untracked, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
-import { COMPOSER_LINE_HEIGHT, composerActionsClass, composerFieldBox, composerFrameClass, composerLeadClass, composerRowClass } from "../../components/chat/composerField";
+import { COMPOSER_LINE_HEIGHT, composerActionsClass, composerFieldBox, composerFrameClass, composerHeldBox, composerHeldShape, composerLeadClass, composerRowClass } from "../../components/chat/composerField";
 import { COMPOSER_INPUT_CLASS, ComposerFieldSlot, composerPlaceholderShown } from "../../components/chat/ComposerFieldSlot";
 import { ComposerMeasure, INITIAL_MEASURES } from "../../components/chat/ComposerMeasure";
-import { followComposerLayout, ONE_ROW, type ComposerLayout } from "../../components/chat/composerRows";
+import { followComposerLayout, ONE_ROW, type ComposerHold, type ComposerLayout } from "../../components/chat/composerRows";
 import { PLACEHOLDERS } from "./composerPlaceholders";
 
 type Frame = { x: number; y: number; w: number; h: number };
@@ -46,6 +47,8 @@ export const PUT = {
 const ease = LayoutAnimation.configureNext;
 (LayoutAnimation as { configureNext: unknown }).configureNext = (...args: Parameters<typeof ease>) => {
   put("eased", ((untracked(report).eased as number | undefined) ?? 0) + 1);
+  const { "live-shell": shell, "live-field": field, "live-add": add, "live-actions": actions } = untracked(report);
+  put("easedFrom", { shell, field, add, actions });
   return ease.apply(LayoutAnimation, args);
 };
 
@@ -63,13 +66,15 @@ function FieldRow(props: { name: keyof typeof PLACEHOLDERS; readonly?: boolean; 
   // The field's laid-out width, as drawn.
   const fieldWidth = signal(0);
   const layout = signal<ComposerLayout>(ONE_ROW);
-  followComposerLayout(layout, value, measures, undefined, focused);
+  const held = signal<ComposerHold | null>(null);
+  const heldShape = () => (held() ? composerHeldShape(held()!) : null);
+  followComposerLayout(layout, value, measures, undefined, focused, held);
   const multi = () => layout().rows === "two";
-  const box = () => composerFieldBox(multi(), layout().height);
-  // How many times what the user sees changed (the rows, the field's height or its laid-out width),
-  // read once a display frame as it is drawn: the hidden copy reports within a layout, and only the
+  const box = () => (held() ? composerHeldBox(held()!) : composerFieldBox(multi(), layout().height));
+  // How many times the layout changed (the rows, the field's height or its laid-out width; not the
+  // shape the rows are held in before they ease), read once a display frame as it is drawn: the hidden copy reports within a layout, and only the
   // layout it leaves is drawn.
-  const visible = () => `${layout().rows} ${box().height.toFixed(1)} ${fieldWidth().toFixed(1)}`;
+  const visible = () => `${layout().rows} ${composerFieldBox(multi(), layout().height).height.toFixed(1)} ${fieldWidth().toFixed(1)}`;
   const drawn = signal({ changes: 0, history: [] as string[], key: "" });
   let looking = false;
   effect(() => {
@@ -88,6 +93,7 @@ function FieldRow(props: { name: keyof typeof PLACEHOLDERS; readonly?: boolean; 
     put(`${props.name}-state`, {
       value: value(),
       rows: layout().rows,
+      held: held(),
       multi: multi(),
       height: layout().height,
       measures: measures(),
@@ -102,7 +108,7 @@ function FieldRow(props: { name: keyof typeof PLACEHOLDERS; readonly?: boolean; 
   );
   const control = (part: string) => <View class="size-[38px] rounded-(--radius) border border-line-soft" onLayout={track(`${props.name}-${part}`)} />;
   const actions = () => (
-    <View class={composerActionsClass(multi())} onLayout={track(`${props.name}-actions`)}>
+    <View class={composerActionsClass(multi(), held())} onLayout={track(`${props.name}-actions`)}>
       <If when={props.tools}>
         <View class="h-8 w-[90px] rounded-(--radius) border border-line-soft" />
       </If>
@@ -113,7 +119,7 @@ function FieldRow(props: { name: keyof typeof PLACEHOLDERS; readonly?: boolean; 
     <View class="gap-1">
       {/* lib/shell's isMobile (980pt), without the app's frame and stores. */}
       <View class={composerFrameClass(windowSize().width <= 980)} onLayout={track(`${props.name}-shell`)}>
-        <View class={composerRowClass(multi())} onLayout={track(`${props.name}-row`)}>
+        <View class={composerRowClass(multi())} style={heldShape() ? { height: heldShape()!.height } : undefined} onLayout={track(`${props.name}-row`)}>
           <ComposerMeasure
             text={value()}
             onWidth={(width) => copyWidth.set(width)}
@@ -128,6 +134,7 @@ function FieldRow(props: { name: keyof typeof PLACEHOLDERS; readonly?: boolean; 
             placeholder={PLACEHOLDERS[props.name]}
             shown={composerPlaceholderShown(PLACEHOLDERS[props.name], value(), false)}
             lineTop={box().paddingTop}
+            held={heldShape()}
             onLayout={(bounds) => {
               fieldWidth.set(bounds.size.width);
               track(`${props.name}-field`)({ bounds });

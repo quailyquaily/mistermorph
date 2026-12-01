@@ -858,26 +858,36 @@ function chatOptionSubtitle(option) {
   return displayChatType(option?.type);
 }
 
+const CHAT_TYPE_KINDS = {
+  private: "private",
+  im: "private",
+  direct: "private",
+  dm: "private",
+  group: "group",
+  supergroup: "group",
+  channel: "channel",
+  room: "room",
+  thread: "thread",
+};
+
+const CHAT_TYPE_LABELS = {
+  "en-US": { private: "Private chat", group: "Group chat", channel: "Channel", room: "Room", thread: "Thread" },
+  "zh-CN": { private: "私聊", group: "群聊", channel: "频道", room: "群聊", thread: "Thread" },
+  "zh-TW": { private: "私人聊天", group: "群組聊天", channel: "頻道", room: "聊天室", thread: "討論串" },
+  "ja-JP": { private: "個人チャット", group: "グループチャット", channel: "チャンネル", room: "ルーム", thread: "スレッド" },
+  "es-ES": { private: "Chat privado", group: "Chat de grupo", channel: "Canal", room: "Sala", thread: "Hilo" },
+  "ko-KR": { private: "개인 채팅", group: "그룹 채팅", channel: "채널", room: "대화방", thread: "스레드" },
+  "fr-FR": { private: "Chat privé", group: "Chat de groupe", channel: "Canal", room: "Salon", thread: "Fil" },
+};
+
 function displayChatType(value) {
   const type = trimText(value).toLowerCase();
   if (!type) {
     return "";
   }
-  const locale = currentLocale();
-  const zh = locale === "zh-CN";
-  const ja = locale === "ja-JP";
-  const labels = {
-    private: zh ? "私聊" : ja ? "個人チャット" : "Private chat",
-    im: zh ? "私聊" : ja ? "個人チャット" : "Private chat",
-    direct: zh ? "私聊" : ja ? "個人チャット" : "Private chat",
-    dm: zh ? "私聊" : ja ? "個人チャット" : "Private chat",
-    group: zh ? "群聊" : ja ? "グループチャット" : "Group chat",
-    supergroup: zh ? "群聊" : ja ? "グループチャット" : "Group chat",
-    channel: zh ? "频道" : ja ? "チャンネル" : "Channel",
-    room: zh ? "群聊" : ja ? "ルーム" : "Room",
-    thread: zh ? "Thread" : ja ? "スレッド" : "Thread",
-  };
-  return labels[type] || type;
+  const kind = CHAT_TYPE_KINDS[type];
+  const labels = CHAT_TYPE_LABELS[currentLocale()] || CHAT_TYPE_LABELS["en-US"];
+  return labels[kind] || type;
 }
 
 function safeMentionLabel(raw) {
@@ -1072,6 +1082,8 @@ function markedPreviewValue(value) {
   return text ? `[[${text}]]` : "";
 }
 
+// How a schedule reads: Chinese (both scripts) and Japanese compose it their own way; every other
+// language as English does, with Intl's dates and its own words (PREVIEW_WORDS).
 function previewLanguage() {
   const locale = currentLocale();
   if (locale.startsWith("zh")) {
@@ -1080,7 +1092,162 @@ function previewLanguage() {
   if (locale.startsWith("ja")) {
     return "ja";
   }
-  return "en";
+  return "other";
+}
+
+// The two Chinese scripts say a schedule alike; Taiwan's has its own characters.
+function zhText(simplified, traditional) {
+  return currentLocale() === "zh-TW" ? traditional : simplified;
+}
+
+function plural(count, [one, many]) {
+  return count === 1 ? one : many;
+}
+
+const PREVIEW_WORDS = {
+  "en-US": {
+    time(hour, minute) {
+      const suffix = hour < 12 ? "AM" : "PM";
+      const hour12 = hour % 12 || 12;
+      return minute === 0 ? `${hour12} ${suffix}` : `${hour12}:${pad2(minute)} ${suffix}`;
+    },
+    at: (time) => `At ${time}`,
+    weekdays: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+    list: (head, last) => (head.length === 1 ? `${head[0]} and ${last}` : `${head.join(", ")}, and ${last}`),
+    minute: (number) => `minute ${pad2(number)}`,
+    hour: (number) => `hour ${number}`,
+    day: (number) => String(number),
+    every: {
+      minute: "every minute",
+      hour: "every hour",
+      day: "every day of month",
+      month: "every month",
+      weekday: "every day of week",
+    },
+    range: (left, right) => `${left} through ${right}`,
+    units: {
+      minute: ["minute", "minutes"],
+      hour: ["hour", "hours"],
+      day: ["day", "days"],
+      month: ["month", "months"],
+      weekday: ["day", "days"],
+    },
+    everyStep: (count, unit) => `every ${count} ${unit}`,
+    stepOf: (step, base) => `${step} from ${base}`,
+    during: (minute, hour) => `${minute} during ${hour}`,
+    constraint: {
+      day: (value) => `day of month is ${value}`,
+      month: (value) => `month is ${value}`,
+      weekday: (value) => `weekday is ${value}`,
+    },
+    when: (time, constraint) => `${time} when ${constraint}`,
+  },
+  "es-ES": {
+    time: (hour, minute) => `${pad2(hour)}:${pad2(minute)}`,
+    at: (time) => `A las ${time}`,
+    weekdays: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
+    list: (head, last) => `${head.join(", ")} y ${last}`,
+    minute: (number) => `el minuto ${pad2(number)}`,
+    hour: (number) => `la hora ${number}`,
+    day: (number) => String(number),
+    every: {
+      minute: "cada minuto",
+      hour: "cada hora",
+      day: "cada día del mes",
+      month: "cada mes",
+      weekday: "cada día de la semana",
+    },
+    range: (left, right) => `desde ${left} hasta ${right}`,
+    units: {
+      minute: ["minuto", "minutos"],
+      hour: ["hora", "horas"],
+      day: ["día", "días"],
+      month: ["mes", "meses"],
+      weekday: ["día", "días"],
+    },
+    everyStep: (count, unit) => `cada ${count} ${unit}`,
+    stepOf: (step, base) => `${step} (${base})`,
+    during: (minute, hour) => `${minute}, ${hour}`,
+    constraint: {
+      day: (value) => `el día del mes es ${value}`,
+      month: (value) => `el mes es ${value}`,
+      weekday: (value) => `el día de la semana es ${value}`,
+    },
+    when: (time, constraint) => `${time} cuando ${constraint}`,
+  },
+  "ko-KR": {
+    time(hour, minute) {
+      const clock = `${hour < 12 ? "오전" : "오후"} ${hour % 12 || 12}시`;
+      return minute === 0 ? clock : `${clock} ${minute}분`;
+    },
+    at: (time) => time,
+    weekdays: ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"],
+    list: (head, last) => `${head.join(", ")} 및 ${last}`,
+    minute: (number) => `${number}분`,
+    hour: (number) => `${number}시`,
+    day: (number) => `${number}일`,
+    every: {
+      minute: "매분",
+      hour: "매시간",
+      day: "매일",
+      month: "매월",
+      weekday: "매일",
+    },
+    range: (left, right) => `${left}부터 ${right}까지`,
+    units: {
+      minute: ["분", "분"],
+      hour: ["시간", "시간"],
+      day: ["일", "일"],
+      month: ["개월", "개월"],
+      weekday: ["일", "일"],
+    },
+    everyStep: (count, unit) => `${count}${unit}마다`,
+    stepOf: (step, base) => `${base} 중 ${step}`,
+    during: (minute, hour) => `${hour} ${minute}`,
+    constraint: {
+      day: (value) => `날짜가 ${value}`,
+      month: (value) => `월이 ${value}`,
+      weekday: (value) => `요일이 ${value}`,
+    },
+    when: (time, constraint) => `${time}, ${constraint}일 때`,
+  },
+  "fr-FR": {
+    time: (hour, minute) => (minute === 0 ? `${hour}\u00a0h` : `${hour}\u00a0h\u00a0${pad2(minute)}`),
+    at: (time) => `À ${time}`,
+    weekdays: ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"],
+    list: (head, last) => `${head.join(", ")} et ${last}`,
+    minute: (number) => `minute ${pad2(number)}`,
+    hour: (number) => `${number}\u00a0h`,
+    day: (number) => String(number),
+    every: {
+      minute: "chaque minute",
+      hour: "chaque heure",
+      day: "chaque jour du mois",
+      month: "chaque mois",
+      weekday: "chaque jour de la semaine",
+    },
+    range: (left, right) => `${left} à ${right}`,
+    units: {
+      minute: ["minute", "minutes"],
+      hour: ["heure", "heures"],
+      day: ["jour", "jours"],
+      month: ["mois", "mois"],
+      weekday: ["jour", "jours"],
+    },
+    everyStep: (count, unit, kind) => `${kind === "minute" || kind === "hour" ? "toutes" : "tous"} les ${count} ${unit}`,
+    stepOf: (step, base) => `${step} (${base})`,
+    during: (minute, hour) => `${minute}, ${hour}`,
+    constraint: {
+      day: (value) => `le jour du mois est ${value}`,
+      month: (value) => `le mois est ${value}`,
+      weekday: (value) => `le jour de la semaine est ${value}`,
+    },
+    when: (time, constraint) => `${time} quand ${constraint}`,
+  },
+};
+
+function previewWords() {
+  return PREVIEW_WORDS[currentLocale()] || PREVIEW_WORDS["en-US"];
 }
 
 function parseAtPreviewParts(raw) {
@@ -1123,14 +1290,11 @@ function previewTimeText(hourRaw, minuteRaw) {
   }
   switch (previewLanguage()) {
     case "zh":
-      return minute === 0 ? `${hour}点` : `${hour}点${minute}分`;
+      return zhText(`${hour}点`, `${hour}點`) + (minute === 0 ? "" : `${minute}分`);
     case "ja":
       return minute === 0 ? `${hour}時` : `${hour}時${minute}分`;
-    default: {
-      const suffix = hour < 12 ? "AM" : "PM";
-      const hour12 = hour % 12 || 12;
-      return minute === 0 ? `${hour12} ${suffix}` : `${hour12}:${pad2(minute)} ${suffix}`;
-    }
+    default:
+      return previewWords().time(hour, minute);
   }
 }
 
@@ -1155,7 +1319,7 @@ function previewWeekdayName(value) {
     case "ja":
       return ["日曜", "月曜", "火曜", "水曜", "木曜", "金曜", "土曜"][day] || "月曜";
     default:
-      return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day] || "Monday";
+      return previewWords().weekdays[day] || previewWords().weekdays[1];
   }
 }
 
@@ -1168,11 +1332,11 @@ function joinPreviewList(items) {
   const head = values.slice(0, -1);
   switch (previewLanguage()) {
     case "zh":
-      return `${head.join("、")}和周${last}`;
+      return `${head.join("、")}${zhText("和周", "和週")}${last}`;
     case "ja":
       return `${head.join("、")}と${last}`;
     default:
-      return values.length === 2 ? `${head[0]} and ${last}` : `${head.join(", ")}, and ${last}`;
+      return previewWords().list(head, last);
   }
 }
 
@@ -1208,7 +1372,7 @@ function joinGenericPreviewList(items) {
     case "ja":
       return `${head.join("、")}と${last}`;
     default:
-      return values.length === 2 ? `${head[0]} and ${last}` : `${head.join(", ")}, and ${last}`;
+      return previewWords().list(head, last);
   }
 }
 
@@ -1216,11 +1380,11 @@ function previewFullWeekdayName(value) {
   const day = Number(value) === 7 ? 0 : Number(value);
   switch (previewLanguage()) {
     case "zh":
-      return `周${["日", "一", "二", "三", "四", "五", "六"][day] || "一"}`;
+      return `${zhText("周", "週")}${["日", "一", "二", "三", "四", "五", "六"][day] || "一"}`;
     case "ja":
       return ["日曜", "月曜", "火曜", "水曜", "木曜", "金曜", "土曜"][day] || "月曜";
     default:
-      return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day] || "Monday";
+      return previewWords().weekdays[day] || previewWords().weekdays[1];
   }
 }
 
@@ -1251,16 +1415,16 @@ function cronFieldValuePreviewText(kind, value) {
         case "ja":
           return `${number}分`;
         default:
-          return `minute ${pad2(number)}`;
+          return previewWords().minute(number);
       }
     case "hour":
       switch (previewLanguage()) {
         case "zh":
-          return `${number}点`;
+          return zhText(`${number}点`, `${number}點`);
         case "ja":
           return `${number}時`;
         default:
-          return `hour ${number}`;
+          return previewWords().hour(number);
       }
     case "day":
       switch (previewLanguage()) {
@@ -1268,7 +1432,7 @@ function cronFieldValuePreviewText(kind, value) {
         case "ja":
           return `${number}${t("todo_preview_day_unit")}`;
         default:
-          return String(number);
+          return previewWords().day(number);
       }
     case "month":
       return previewMonthName(number);
@@ -1283,8 +1447,8 @@ function cronFieldEveryPreviewText(kind) {
   switch (previewLanguage()) {
     case "zh":
       return {
-        minute: "每分钟",
-        hour: "每小时",
+        minute: zhText("每分钟", "每分鐘"),
+        hour: zhText("每小时", "每小時"),
         day: "每日",
         month: "每月",
         weekday: "每天",
@@ -1298,13 +1462,7 @@ function cronFieldEveryPreviewText(kind) {
         weekday: "毎日",
       }[kind];
     default:
-      return {
-        minute: "every minute",
-        hour: "every hour",
-        day: "every day of month",
-        month: "every month",
-        weekday: "every day of week",
-      }[kind];
+      return previewWords().every[kind];
   }
 }
 
@@ -1317,7 +1475,7 @@ function cronFieldRangePreviewText(kind, start, end) {
     case "ja":
       return `${left}から${right}`;
     default:
-      return `${left} through ${right}`;
+      return previewWords().range(left, right);
   }
 }
 
@@ -1325,10 +1483,10 @@ function cronStepUnit(kind, count) {
   switch (previewLanguage()) {
     case "zh":
       return {
-        minute: "分钟",
-        hour: "小时",
+        minute: zhText("分钟", "分鐘"),
+        hour: zhText("小时", "小時"),
         day: "天",
-        month: "个月",
+        month: zhText("个月", "個月"),
         weekday: "天",
       }[kind];
     case "ja":
@@ -1339,17 +1497,8 @@ function cronStepUnit(kind, count) {
         month: "か月",
         weekday: "日",
       }[kind];
-    default: {
-      const units = {
-        minute: "minute",
-        hour: "hour",
-        day: "day",
-        month: "month",
-        weekday: "day",
-      };
-      const unit = units[kind] || "unit";
-      return count === 1 ? unit : `${unit}s`;
-    }
+    default:
+      return plural(count, previewWords().units[kind]);
   }
 }
 
@@ -1360,7 +1509,7 @@ function cronFieldEveryStepPreviewText(kind, count) {
     case "ja":
       return `${count}${cronStepUnit(kind, count)}ごと`;
     default:
-      return `every ${count} ${cronStepUnit(kind, count)}`;
+      return previewWords().everyStep(count, cronStepUnit(kind, count), kind);
   }
 }
 
@@ -1422,7 +1571,7 @@ function cronTokenPreviewText(token, kind) {
     case "ja":
       return `${base}のうち${cronFieldEveryStepPreviewText(kind, token.step)}`;
     default:
-      return `${cronFieldEveryStepPreviewText(kind, token.step)} from ${base}`;
+      return previewWords().stepOf(cronFieldEveryStepPreviewText(kind, token.step), base);
   }
 }
 
@@ -1439,7 +1588,7 @@ function customCronTimePreviewText(minuteRaw, hourRaw) {
   const hour = parseSingleCronNumber(hourRaw, 0, 23);
   if (minute !== null && hour !== null) {
     const time = previewTimeText(hour, minute);
-    return previewLanguage() === "en" ? `At ${time}` : time;
+    return previewLanguage() === "other" ? previewWords().at(time) : time;
   }
   if (minute !== null && hourRaw === "*") {
     return t("todo_preview_schedule_hourly", { minute: pad2(minute) });
@@ -1452,7 +1601,7 @@ function customCronTimePreviewText(minuteRaw, hourRaw) {
     case "ja":
       return `${hourText}の${minuteText}`;
     default:
-      return `${minuteText} during ${hourText}`;
+      return previewWords().during(minuteText, hourText);
   }
 }
 
@@ -1467,9 +1616,9 @@ function customCronConstraintText(kind, raw) {
   switch (previewLanguage()) {
     case "zh":
       return {
-        day: `日期为${value}`,
-        month: `月份为${value}`,
-        weekday: `星期为${value}`,
+        day: zhText(`日期为${value}`, `日期為${value}`),
+        month: zhText(`月份为${value}`, `月份為${value}`),
+        weekday: zhText(`星期为${value}`, `星期為${value}`),
       }[kind];
     case "ja":
       return {
@@ -1478,11 +1627,7 @@ function customCronConstraintText(kind, raw) {
         weekday: `曜日が${value}`,
       }[kind];
     default:
-      return {
-        day: `day of month is ${value}`,
-        month: `month is ${value}`,
-        weekday: `weekday is ${value}`,
-      }[kind];
+      return previewWords().constraint[kind]?.(value);
   }
 }
 
@@ -1505,11 +1650,11 @@ function customCronGenericSchedulePreview(parts) {
   const constraintText = joinGenericPreviewList(constraints);
   switch (previewLanguage()) {
     case "zh":
-      return `${time}，${constraintText}时`;
+      return `${time}，${constraintText}${zhText("时", "時")}`;
     case "ja":
       return `${time}、${constraintText}のとき`;
     default:
-      return `${time} when ${constraintText}`;
+      return previewWords().when(time, constraintText);
   }
 }
 

@@ -2,6 +2,7 @@
 // the page accepts, how it saves (to the Console, once, on Next), what a failed save leaves,
 // and where the saved name shows.
 import { expect, test } from "nsh/test";
+import { LANGUAGES as CONSOLE_LANGUAGES } from "../components/LanguageSelector";
 import type { App } from "nsh/test";
 import { CONSOLE_USER_NAME_MAX, normalizeConsoleUserName } from "../lib/core/console-user-name.js";
 import type { ApiRequest } from "./harness";
@@ -685,8 +686,16 @@ test("Setup of another agent saves the name to the Console, never to that agent"
 const LANGUAGES: [string, string, string, string, string][] = [
   ["en", "What should we call you?", "Your name", "Next", "Enter a name that is not only spaces."],
   ["zh", "应该如何称呼你？", "你的称呼", "Next", "请输入称呼，不能只有空格。"],
+  ["zh-tw", "我們該怎麼稱呼你？", "你的名字", "Next", "請輸入名字，不能只有空格。"],
   ["ja", "何とお呼びすればよいですか？", "お名前", "Next", "空白だけでなく、名前を入力してください。"],
+  ["es", "¿Cómo deberíamos llamarte?", "Tu nombre", "Next", "Introduce un nombre que no sean solo espacios."],
+  ["ko", "어떻게 불러 드릴까요?", "이름", "Next", "공백만이 아닌 이름을 입력하세요."],
+  ["fr", "Comment devons-nous vous appeler\u00a0?", "Votre nom", "Next", "Saisissez un nom qui ne contient pas que des espaces."],
 ];
+
+test("the table above has every language of the Console", () => {
+  expect(LANGUAGES.map(([lang]) => lang)).toEqual(CONSOLE_LANGUAGES.map((item) => item.value));
+});
 
 for (const [lang, title, label, action, emptyError] of LANGUAGES) {
   test(`the name page in ${lang}: its question, label, action and error`, async () => {

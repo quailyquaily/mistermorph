@@ -6,13 +6,20 @@ would cost on each. It opens from Usage (the Models button in its bar) at
 
 ## What is on the page
 
-- **The request to price.** Three workloads (a chat turn, an agent run, a long document) or three
-  faders: input tokens (1k to 1M) and output tokens (100 to 100k), both on logarithmic scales, and the
-  share of the input read from cache. Everything below prices this request.
-- **Which models.** *Latest* (the default) or *Every generation*, a search by model or provider
-  name, and a provider. The seven providers with the most models have a colour of their own; the
-  rest share one as *Others*. The provider chips are the map's legend, and count the models of the
-  chosen generations.
+- **The request to price.** A dropdown of three workloads (a chat turn, an agent run, a long
+  document) beside three faders: input tokens (1k to 1M) and output tokens (100 to 100k), both on
+  logarithmic scales, and the share of the input read from cache. The dropdown reads *Custom* when
+  the faders are at no workload's request. Everything below prices this request.
+- **Which models.** A dropdown of generations, *Latest* (the default) or *Every generation*, each
+  with its number of models, beside a search by model or provider name. The providers have a row of
+  their own under them, whatever the window's width: the seven with the most models have a colour of
+  their own; the rest share one as *Others*. The provider chips are the map's legend, and count the
+  models of the chosen generations.
+
+  In a wide window the two dropdowns are as wide as each other, so that the faders and the search
+  beside them start at the same place; where the three faders do not fit beside the workload, they
+  go under it. In a narrow one (900 or less) the workload takes the row over the faders, and the
+  generations and the search share a row or, on a phone, take one each.
 - **The model looked at**, beside the map: what the request costs on it, split into fresh input,
   input from cache and output, its context window, and its rank by cost among the chosen
   generations. Until a model is pressed it is the dearest of them.
@@ -65,7 +72,7 @@ Prices are those of the catalog built into this version of morph, not live ones.
 ## Tests
 
 - `lib/core/models-library.test.mjs`: the pricing, the tiers, the filter, the ranks and the scales.
-- `tests/models-page.test.tsx`: the way in and back, the default generation, tiers on the map, the
-  provider and search filters, sorting, the pinned row, the list in the page's scroll, the phone
-  layout, a failed load.
+- `tests/models-page.test.tsx`: the way in and back, the default generation, the workload and
+  generation dropdowns (and *Custom*), tiers on the map, the provider and search filters, sorting,
+  the pinned row, the list in the page's scroll, the phone layout, a failed load.
 - `internal/modelslibrary`: the join, and that every model named as latest is priced.

@@ -1,10 +1,11 @@
 // The real ChatComposer's voice button in each voice state, set by the buttons above it: idle,
 // recording, transcribing, the composer disabled, a task running (which changes nothing of the
-// mic or Send), and voice input not available (`toggle-voice`). `insert-world` and `insert-cjk` put
+// mic or Send), voice input not available (`toggle-voice`), and the dark theme (`set-dark`: the
+// console sets its own scheme, as themeStore does). `insert-world` and `insert-cjk` put
 // words in through the composer's handle, as dictation does (tests/chat-voice.test.tsx). The report
 // counts the button's presses and Send's (and whether Send lowered the keyboard), and gives the
 // colour its glyph is drawn in, in the theme shown. tests/chat-voice-icon.test.tsx reads it.
-import { mount, signal, Text, token, View } from "nsh";
+import { mount, setColorScheme, signal, Text, token, View } from "nsh";
 import { Button } from "nsh/base";
 import { ChatComposer, voiceButtonLook, type ComposerHandle } from "../../components/chat/ChatComposer";
 
@@ -38,6 +39,7 @@ mount(() => (
       <Set name="toggle-disabled" onPress={() => disabled.update((value) => !value)} />
       <Set name="toggle-running" onPress={() => running.update((value) => !value)} />
       <Set name="toggle-voice" onPress={() => voice.update((value) => !value)} />
+      <Set name="set-dark" onPress={() => setColorScheme("dark")} />
       <Set name="insert-world" onPress={() => composer?.insertText("world")} />
       <Set name="insert-cjk" onPress={() => composer?.insertText("世界")} />
     </View>

@@ -788,6 +788,8 @@ export interface TextFieldProps {
   /** What Enter does in a one-line field: `blurAndSubmit` (the default: submits and lets go of the focus) or `submit` (keeps the focus, for a form that stays open when its submit fails). */
   submitBehavior?: "submit" | "blurAndSubmit";
   onKeyPress?: (key: string) => void;
+  /** An input method's composition in the field starts (true) or ends (false). */
+  onCompositionChange?: (composing: boolean) => void;
   onFocus?: () => void;
   onBlur?: () => void;
   placeholder?: string;
@@ -879,6 +881,7 @@ export function TextField(props: TextFieldProps) {
           onSubmit={({ text }) => props.onSubmit?.(text)}
           submitBehavior={props.multiline ? undefined : props.submitBehavior}
           onKeyPress={props.onKeyPress ? ({ key }) => props.onKeyPress?.(key) : undefined}
+          onCompositionChange={props.onCompositionChange ? ({ composing }) => props.onCompositionChange?.(composing) : undefined}
           onFocus={props.onFocus}
           onBlur={props.onBlur}
           placeholder={props.placeholder}
@@ -1076,6 +1079,8 @@ export function SelectField(props: {
   value: string | null;
   onChange?: (value: string) => void;
   label?: string;
+  /** Its name where no label is drawn: for screen readers, and over the list on phones. */
+  accessibilityLabel?: string;
   hint?: string;
   placeholder?: string;
   disabled?: boolean;
@@ -1086,6 +1091,7 @@ export function SelectField(props: {
   testID?: string;
 }) {
   const current = () => props.items.find((item) => item.value === props.value);
+  const name = () => props.accessibilityLabel || props.label || props.placeholder;
   const height = () => ({ md: "h-11", sm: "h-9.5", xs: "h-8" })[props.size ?? "md"];
   const triggerClass = () =>
     `${height()} flex-row items-center justify-between gap-2 ${CONTROL_CORNERS} border bg-field ${
@@ -1118,7 +1124,7 @@ export function SelectField(props: {
     <PopupList
       open={sheetOpen() && !props.disabled}
       onClose={() => sheetOpen.set(false)}
-      label={props.label || props.placeholder}
+      label={name()}
       items={props.items.map((item) => ({ value: item.value, title: item.label, note: item.description, disabled: item.disabled }))}
       value={props.value ?? ""}
       onChoose={(value) => props.onChange?.(value)}
@@ -1142,7 +1148,7 @@ export function SelectField(props: {
       trigger={
         <View
           testID={props.testID}
-          accessibilityLabel={props.label || props.placeholder}
+          accessibilityLabel={name()}
           accessibilityValue={{ text: current()?.label ?? "" }}
           onLayout={(event) => triggerWidth.set(event.bounds.size.width)}
           class={`${triggerClass()} group ${open() ? "border-ring" : "border-input"}`}
@@ -1195,7 +1201,7 @@ export function SelectField(props: {
         open={popupSheets() ? false : undefined}
         disabled={props.disabled}
         searchable={props.searchable}
-        accessibilityLabel={props.label || props.placeholder}
+        accessibilityLabel={name()}
         onChange={({ value }) => value !== null && props.onChange?.(value)}
         onOpenChange={({ open: next }) => openChange(next)}
         testID={props.testID}

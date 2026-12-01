@@ -547,8 +547,8 @@ export function createChatController() {
   });
   const filePreview = preview.state;
   const topicContext = signal<any>(null);
-  // The workspace panel's open state is remembered across visits (only the toggle changes what is
-  // remembered); the detail panel is never restored.
+  // The workspace panel's open state is remembered across visits (the toggles and the sheet's closing
+  // change what is remembered, and a phone coming to Solo shuts it); the detail panel is never restored.
   const rightPanel = signal<RightPanel>(localStore.getItem(WORKSPACE_SIDEBAR_OPEN_STORAGE_KEY) === "true" ? RIGHT_PANEL_WORKSPACE : RIGHT_PANEL_NONE);
   const workspaceSidebarOpen = () => rightPanel().kind === "workspace";
   // The temporary detail panel: in the frame's workbench, docked under the window and sliding up
@@ -2308,10 +2308,13 @@ export function createChatController() {
     });
   }
 
-  function closeMobileWorkspaceSidebar() {
-    if (!untracked(workspaceSidebarOpen)) return;
+  function shutWorkspaceSidebar() {
     setRightPanel(RIGHT_PANEL_NONE);
     rememberWorkspaceSidebarOpen(false);
+  }
+
+  function closeMobileWorkspaceSidebar() {
+    if (untracked(workspaceSidebarOpen)) shutWorkspaceSidebar();
   }
 
   /**
@@ -4459,6 +4462,18 @@ export function createChatController() {
       const topicID = routeTopicID();
       void refreshChatData({ preferredTopicID: topicID, preserveSelection: Boolean(topicID) }).finally(focusComposerOnDesktop);
       void loadComposerLLMProfiles();
+    });
+  });
+
+  // On a phone Solo always comes without the workspace panel's sheet: each time its conversation
+  // becomes the one shown, whichever way it was reached (Back from a thread, the history, its
+  // address, the mode), the panel is shut and kept as shut. Only as Solo comes: the sheet opens over
+  // it as over any conversation, and a window becoming narrow is not a way in.
+  const soloEntry = computed(() => (soloConversation() && showChatPane() ? `agent ${submitEndpointRef()}` : ""));
+  effect(() => {
+    const entered = soloEntry() !== "";
+    untracked(() => {
+      if (entered && mobileMode()) shutWorkspaceSidebar();
     });
   });
 
