@@ -1,5 +1,5 @@
 // Stacked sections that fold under their headings, each on its own: any number are open at once. The
-// app owns which (`open`, by the sections' ids), so nothing opens or shuts as what is in them changes.
+// app owns which (`open`, by the sections' ids): nothing opens or shuts here as what is in them changes.
 // nsh/base's Accordion does the parts (a heading, the button in it that says whether it is expanded,
 // a region named by the title); this is their look: a caret that turns, the title, how many there are,
 // and a hairline.
@@ -10,6 +10,9 @@ import type { JSX, ViewRef } from "nsh";
 import { reduceMotion, Text, untracked, View } from "nsh";
 import { Accordion as BaseAccordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger } from "nsh/base";
 import { Icon } from "../ui";
+
+/** How far in a heading's title begins, in points: its `px-3`, the caret, and the `gap-2` after it. */
+export const ACCORDION_TITLE_INSET = 31;
 
 export interface AccordionSection {
   /** What identifies it: never its title, which changes with the language. */

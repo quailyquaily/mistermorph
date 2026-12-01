@@ -291,7 +291,15 @@ export function SoloOlderRow(props: { kind: SoloOlderKind; testID: string }) {
 }
 
 /** A group's few words in place of its rows: not known, on its way, none so far, or none at all. */
-export function SoloGroupState(props: { rows: number; status: SoloWorkStatus; error: string; empty: string; testID: string }) {
+export function SoloGroupState(props: {
+  rows: number;
+  status: SoloWorkStatus;
+  error: string;
+  empty: string;
+  /** How far in the words begin, in points: where the group's title does (else as far as the rows). */
+  indent?: number;
+  testID: string;
+}) {
   const state = () => {
     if (props.rows > 0 || props.status === "unavailable") return "";
     if (soloFailed(props.status, props.error)) return "unknown";
@@ -301,7 +309,7 @@ export function SoloGroupState(props: { rows: number; status: SoloWorkStatus; er
   return (
     <View>
       <If when={state()}>
-        <Text class={NOTE} testID={`${props.testID}-${state()}`}>
+        <Text class={NOTE} style={props.indent === undefined ? undefined : { paddingLeft: props.indent }} testID={`${props.testID}-${state()}`}>
           {words()}
         </Text>
       </If>

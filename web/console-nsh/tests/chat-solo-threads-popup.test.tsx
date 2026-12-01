@@ -12,6 +12,7 @@
 // phone's window on its side.
 import { expect, test } from "nsh/test";
 import { localEndpoint, openConsole, popupMoves, type ApiHandler, type ApiRequest, type ConsoleOptions } from "./harness";
+import { openGroups } from "./soloWorkStub";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
 const topic = (id: string, title: string, more: object = {}) => ({ id, title, created_at: T0, updated_at: T0, ...more });
@@ -84,10 +85,15 @@ function sameOpening(app: App, id: string) {
   expect(app.count(id)).toBe(1);
   expect(scrim(app)).toBe(id);
 }
-/** Opens the sheet, with the threads listed in it. */
+/** Opens the sheet. */
 async function pressThreads(app: App) {
   await app.press(BUTTON);
   await settle(app, 700);
+}
+/** The threads listed in it: they wait for nobody, so they are in the group that is shut at first. */
+async function listThreads(app: App) {
+  await openGroups(app, ["other"]);
+  await settle(app, 300);
 }
 const historyOf = (app: App) =>
   app.host
@@ -118,6 +124,7 @@ for (const [name, options] of PHONES) {
     await app.press(BUTTON);
     await app.clock!.runFor(50);
     const opening = openOnce(app);
+    await listThreads(app);
     // The dashboard: each thread's row with its second line.
     await app.waitFor(`${SHEET} >> ${row("thread-1")}`);
     for (const id of ["thread-1", "thread-2"]) {
@@ -147,6 +154,7 @@ test("a thread renamed while the sheet is open is renamed in the same sheet", as
   let topics: unknown[] = TOPICS;
   const { app } = await openSolo({ api: runtime(() => topics) });
   await pressThreads(app);
+  await listThreads(app);
   const opening = openOnce(app);
   topics = [topic("topic-1", "Trip plans"), thread(1), { ...thread(2), title: "Renamed" }, topic("_solo", "Solo")];
   await app.clock!.runFor(6000);
@@ -161,6 +169,7 @@ test("a thread renamed while the sheet is open is renamed in the same sheet", as
 test("the keyboard: Tab goes over See all and the groups' headings to the rows, and Enter opens the row it is on once", async () => {
   const { app, calls } = await openSolo();
   await pressThreads(app);
+  await listThreads(app);
   openOnce(app);
   const before = historyOf(app).length;
   // The sheet keeps the focus to itself: See all, the three headings, its first row (the newest thread).
@@ -179,6 +188,7 @@ test("the keyboard: Tab goes over See all and the groups' headings to the rows, 
 test("the row the keys are on stays so over the polls, and Enter opens it once", async () => {
   const { app } = await openSolo();
   await pressThreads(app);
+  await listThreads(app);
   const opening = openOnce(app);
   const before = historyOf(app).length;
   for (let i = 0; i < 6; i += 1) await app.keyboard.press("tab");
@@ -260,6 +270,7 @@ test("Android's Back closes it alone; the next press opens it again", async () =
 test("a thread chosen closes the sheet and opens once, also when another row is pressed at the same time; Back returns to Solo", async () => {
   const { app, calls } = await openSolo();
   await pressThreads(app);
+  await listThreads(app);
   openOnce(app);
   const before = historyOf(app).length;
   // Two presses, one behind the other: the sheet goes with the first, and its rows take no second.
@@ -287,6 +298,7 @@ test("a thread chosen closes the sheet and opens once, also when another row is 
 test("a thread chosen just before leaving the page is not opened over where the user went", async () => {
   const { app } = await openSolo();
   await pressThreads(app);
+  await listThreads(app);
   await app.press(row("thread-2"));
   await app.host.send("morph.pop", { location: "/e/default/contacts" });
   await settle(app, 2000);
@@ -353,6 +365,7 @@ test("without threads the dashboard opens all the same, and a wide window has no
   await wide.app.waitFor("text:Solo answers here.");
   expect(wide.app.count(BUTTON)).toBe(0);
   expect(layers(wide.app)).toEqual([0, 0]);
+  await openGroups(wide.app, ["other"]);
   await wide.app.waitFor(row("thread-1"));
   await wide.app.press(row("thread-1"));
   await wide.app.waitFor("text:Working in thread-1.");

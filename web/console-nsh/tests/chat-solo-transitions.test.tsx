@@ -9,6 +9,7 @@ import { expect, test } from "nsh/test";
 import { PANE_ARRIVAL_MS } from "../components/motion/PaneStack";
 import { MOBILE_LOCATION_KEY, openConsole, type ApiHandler, type ApiRequest, type ConsoleOptions } from "./harness";
 import { heldView } from "../pages/chat/heldView";
+import { openGroups } from "./soloWorkStub";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
 const T1 = new Date(Date.now() - 50_000).toISOString();
@@ -127,6 +128,9 @@ const viaCard = (app: App) => app.press("id:chat-solo-thread.card.running >> tex
 const viaChip = (app: App) => app.press("id:chat-solo-source-thread");
 async function viaSheet(app: App) {
   await app.press("id:chat-solo-threads-button");
+  await app.waitFor("id:chat-solo-threads >> id:solo-group-other");
+  // The other threads are shut at first (and as they were left, the next time).
+  await openGroups(app, ["other"]);
   await app.waitFor("id:chat-solo-threads >> id:solo-thread-thread-1");
   await app.press("id:chat-solo-threads >> id:solo-thread-thread-1");
   await app.waitFor("id:chat-solo-threads", { state: "gone" });

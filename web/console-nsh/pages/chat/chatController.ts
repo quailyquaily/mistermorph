@@ -173,7 +173,7 @@ import { createTodoJobControl } from "../../components/chat/todoJob";
 import { attentionWaits, attentionWorks, isPinnedTopic, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
 import { acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
 import { SystemBackScope } from "../../lib/systemBack";
-import { beginTopicsPage, type SoloThreadGroup } from "../solo/soloWork";
+import { beginTopicsPage, soloThreads as soloThreadsOfGroup, type SoloThreadGroup } from "../solo/soloWork";
 
 const POLL_INTERVAL_MS = 1200;
 const POLL_RETRY_MAX_MS = 15000;
@@ -813,14 +813,28 @@ export function createChatController() {
       setSoloDashboardWanted(open);
     });
   }
-  // Which groups of its threads the dashboard has open: every one at first, then the reader's choice
-  // for as long as Solo's conversation is the one shown, the sheet shut and opened or the window
-  // resized meanwhile.
-  const soloGroupsOpen = signal<SoloThreadGroup[]>([...SOLO_THREAD_GROUPS] as SoloThreadGroup[]);
+  // Which groups of its threads the dashboard has open. `soloGroupsOpen`: those the reader opened
+  // (true) or shut (false), for as long as Solo's conversation is the one shown, the sheet shut and
+  // opened or the window resized meanwhile. A group not chosen about is shut, but the one that waits
+  // for the reader is open while a thread is in it.
+  const soloGroupsOpen = signal<Partial<Record<SoloThreadGroup, boolean>>>({});
+  const soloGroupsDerived = computed(() =>
+    (SOLO_THREAD_GROUPS as SoloThreadGroup[]).filter((id) => soloGroupsOpen()[id] ?? (id === "waiting" && soloThreadsOfGroup(id).length > 0)),
+  );
+  /** The accordion's answer to a press: only what the press changed is the reader's choice. */
+  function chooseSoloGroups(open: readonly SoloThreadGroup[]) {
+    const now = untracked(soloGroupsDerived);
+    const choice = { ...untracked(soloGroupsOpen) };
+    for (const id of SOLO_THREAD_GROUPS as SoloThreadGroup[]) {
+      if (open.includes(id) !== now.includes(id)) choice[id] = open.includes(id);
+    }
+    soloGroupsOpen.set(choice);
+  }
   const soloGroupsScope = computed(() => (soloConversationShown() ? `agent ${submitEndpointRef()}` : ""));
+  // Another agent or conversation: the choice is forgotten.
   effect(() => {
     void soloGroupsScope();
-    untracked(() => soloGroupsOpen.set([...SOLO_THREAD_GROUPS] as SoloThreadGroup[]));
+    untracked(() => soloGroupsOpen.set({}));
   });
   // Solo mode has Solo's own page whatever threads there are.
   const hasSidebarTopics = () => (soloMode() ? true : hasVisibleTopics() || cronTopics().length > 0);
@@ -4676,7 +4690,8 @@ export function createChatController() {
     soloDashboardAvailable,
     soloDashboardToggleLabel,
     toggleSoloDashboard,
-    soloGroupsOpen,
+    soloGroupsDerived,
+    chooseSoloGroups,
     openSoloOverview,
     soloThreadNote,
     showTopicSidebar,

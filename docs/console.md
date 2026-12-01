@@ -253,8 +253,9 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
     decide, or a completion not viewed yet), **Working** (a task executes now and none waits
     for you) and **Other threads** (the rest: queued work, a pending task without an approval,
     failed, canceled and historical ones). A thread is in one group and moves by itself. Each
-    group folds on its own: all are open on a visit, and the reader's choice stays until Solo's
-    conversation is left; a refresh opens and shuts none. A completion is new when it came
+    group folds on its own. On a visit Working and Other threads are shut, and Wait for you is open
+    while a thread is in it; a group the reader opened or shut stays so until Solo's conversation
+    is left. Shut, Other threads reads no older topics. A completion is new when it came
     after the topic's first look of this session, and stays until the topic itself is viewed
     in an active window; the dashboard, the overviews and Solo do not view it, and a
     question or an approval stays until it is answered. A count is what is known: `3+` while

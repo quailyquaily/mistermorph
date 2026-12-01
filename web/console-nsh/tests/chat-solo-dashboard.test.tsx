@@ -10,6 +10,7 @@ import {
   idle,
   jobTopic,
   lastURL,
+  openGroups,
   openSoloWork,
   poll,
   queued,
@@ -86,13 +87,17 @@ function mixed(): World {
   });
 }
 
-test("three groups in this order, all open, no tabs; every thread is in one of them, with its own state", async () => {
+test("three groups in this order, the one that waits open and the others shut, no tabs; every thread is in one of them, with its own state", async () => {
   const w = mixed();
   const { app } = await openSoloWork(w);
   await app.waitFor("id:chat-solo-dashboard");
   noTabs(app);
   expect(titles(app)).toEqual(TITLES);
-  expect(open(app)).toEqual(GROUPS);
+  expect(open(app)).toEqual(["waiting"]);
+  expect(grouped(app)).toEqual([["ask", "approve"], [], []]);
+  // Shut, they say how many they have.
+  expect(GROUPS.map((id) => countOf(app, id))).toEqual(["2", "1", "4"]);
+  await openGroups(app);
   // What had ended before the first look is no completion to view.
   expect(grouped(app)).toEqual([["ask", "approve"], ["run"], ["done", "queue", "idle", "failed"]]);
   listed(app);
@@ -114,10 +119,51 @@ test("three groups in this order, all open, no tabs; every thread is in one of t
   expect(app.count("id:solo-thread-queue-running") + app.count("id:solo-thread-queue-waiting")).toBe(0);
 });
 
-test("a group folds on its own, by a press, with the others open; a refresh opens and shuts none", async () => {
+test("what waits opens the group and the last of it gone shuts it; the others stay shut whatever is in them", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [running("a"), running("b")] });
+  const { app } = await openSoloWork(w);
+  await app.waitFor(heading("waiting"));
+  expect(open(app)).toEqual([]);
+  expect(GROUPS.map((id) => countOf(app, id))).toEqual(["0", "2", "0"]);
+  w.activity = [asking("a"), running("b")];
+  await poll(app);
+  expect(open(app)).toEqual(["waiting"]);
+  expect(grouped(app, ["a", "b"])).toEqual([["a"], [], []]);
+  w.activity = [running("a"), queued("b")];
+  await poll(app);
+  expect(open(app)).toEqual([]);
+  expect(GROUPS.map((id) => countOf(app, id))).toEqual(["0", "1", "1"]);
+  // Another group's press is no choice about this one: it still opens and shuts by itself.
+  w.activity = [asking("a"), running("b")];
+  await poll(app);
+  await fold(app, "other");
+  await fold(app, "working");
+  expect(open(app)).toEqual(GROUPS);
+  w.activity = [running("a"), running("b")];
+  await poll(app);
+  expect(open(app)).toEqual(["working", "other"]);
+  // Opened by the reader with nothing in it, it stays open, with a thread in it and without one again.
+  await fold(app, "waiting");
+  expect(open(app)).toEqual(GROUPS);
+  expect(says(app, panel("waiting"), "Nothing waits for you.")).toBe(true);
+  for (const item of [asking("a"), running("a")]) {
+    w.activity = [item, running("b")];
+    await poll(app);
+    expect(open(app)).toEqual(GROUPS);
+  }
+  // Shut by the reader, it stays shut as more of them wait.
+  await fold(app, "waiting");
+  w.activity = [asking("a"), asking("b")];
+  await poll(app);
+  expect(open(app)).toEqual(["working", "other"]);
+  expect(countOf(app, "waiting")).toBe("2");
+});
+
+test("a group folds on its own, by a press, with the others open; a refresh does not undo the reader's choice", async () => {
   const w = mixed();
   const { app } = await openSoloWork(w);
   await app.waitFor(heading("waiting"));
+  await openGroups(app);
   await fold(app, "waiting");
   expect(open(app)).toEqual(["working", "other"]);
   expect(grouped(app)).toEqual([[], ["run"], ["done", "queue", "idle", "failed"]]);
@@ -152,13 +198,21 @@ test("a group folds on its own, by a press, with the others open; a refresh open
   expect(app.count("id:solo-threads-see-all") + app.count("id:solo-jobs-see-all")).toBe(2);
   await fold(app, "other");
   expect(open(app)).toEqual(["other"]);
-  // A fresh visit of Solo begins with all of them open.
+  // A fresh visit of Solo begins without it: with what waits (a completion not viewed) open.
   await app.press("id:solo-threads-see-all");
   await app.waitFor("id:solo-threads-page");
   await app.press("id:solo-overview-back");
   await app.waitFor(heading("waiting"));
   await settle(app);
-  expect(open(app)).toEqual(GROUPS);
+  expect([countOf(app, "waiting"), open(app)]).toEqual(["1", ["waiting"]]);
+  // Another conversation and back is one too.
+  await fold(app, "other");
+  await app.press(row("ask"));
+  await app.waitFor("text:Conversation of ask.");
+  await app.press("id:chat-solo-back");
+  await app.waitFor("text:Solo answers here.");
+  await settle(app);
+  expect(open(app)).toEqual(["waiting"]);
 });
 
 test("a question answered, an approval decided and a run that ends move a thread once between the groups by themselves", async () => {
@@ -166,6 +220,7 @@ test("a question answered, an approval decided and a run that ends move a thread
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [{ ...asking("a"), running: 3 }, approving("b")] });
   const { app } = await openSoloWork(w);
   await app.waitFor(row("a"));
+  await openGroups(app);
   const are = (want: string[][]) => {
     expect(grouped(app, both)).toEqual(want);
     listed(app, both);
@@ -198,7 +253,8 @@ test("a question answered, an approval decided and a run that ends move a thread
 test("only the topic itself being viewed acknowledges its completion: not the dashboard, an overview, or a window in the background", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [idle("a", "t1", 30), idle("b", "u1", 30)] });
   const { app } = await openSoloWork(w);
-  await app.waitFor("id:solo-threads-waiting-empty");
+  await app.waitFor("id:solo-group-waiting");
+  expect(inGroup(app, "waiting", ["a", "b"])).toEqual([]);
   w.activity = [idle("a", "t2", 1), { ...asking("b"), latest_done_task_id: "u2", latest_done_at: at(1) }];
   await poll(app);
   expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["a", "b"]);
@@ -235,6 +291,7 @@ test("only the topic itself being viewed acknowledges its completion: not the da
   // An older completion that shows again after a deletion is not a new one.
   w.activity = [idle("a", "t1", 30), asking("b")];
   await poll(app);
+  await openGroups(app);
   expect(grouped(app, ["a", "b"])).toEqual([["b"], [], ["a"]]);
 });
 
@@ -266,7 +323,7 @@ test("a topic open in a window nobody looks at is not viewed: its completion wai
 test("a new session starts from its own baseline: the archive is not unread", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [idle("a", "t9", 1), idle("b", "u9", 1)] });
   const { app } = await openSoloWork(w);
-  await app.waitFor("id:solo-threads-waiting-empty");
+  await openGroups(app);
   expect(says(app, "id:solo-threads-section", "Nothing waits for you.")).toBe(true);
   await poll(app);
   expect(inGroup(app, "waiting", ["a", "b"])).toEqual([]);
@@ -283,7 +340,7 @@ test("five rows at most in a group, the newest first; See all is there with none
     runs: jobs.map((item, n) => run(`j${n}`, `run_${n}`)),
   });
   const { app } = await openSoloWork(w);
-  await app.waitFor(row("t0"));
+  await openGroups(app);
   expect(inGroup(app, "working", work.map((item) => item.id))).toEqual(["t0", "t1", "t2", "t3", "t4"]);
   expect(inGroup(app, "other", rest.map((item) => item.id))).toEqual(["r0", "r1", "r2", "r3", "r4"]);
   expect(jobs.filter((_, n) => app.count(job(`j${n}`)) > 0).length).toBe(5);
@@ -294,7 +351,9 @@ test("five rows at most in a group, the newest first; See all is there with none
 
   const none = await openSoloWork(world());
   await none.app.waitFor("id:chat-solo-dashboard");
+  expect(open(none.app)).toEqual([]);
   expect(GROUPS.map((id) => countOf(none.app, id))).toEqual(["0", "0", "0"]);
+  await openGroups(none.app);
   expect(says(none.app, panel("waiting"), "Nothing waits for you.")).toBe(true);
   expect(says(none.app, panel("working"), "No thread is working.")).toBe(true);
   expect(says(none.app, panel("other"), "No threads yet.")).toBe(true);
@@ -384,6 +443,8 @@ test("an older thread that waits and a job at work past the first page are liste
   });
   const { app, calls } = await openSoloWork(w);
   await app.waitFor(row("far"));
+  await openGroups(app);
+  await settle(app);
   expect([says(app, job("deep"), "Deep job"), says(app, job("deep"), "Running")]).toEqual([true, true]);
   expect(grouped(app, ["far", "farther"])).toEqual([["far"], ["farther"], []]);
   // Asked for once, not at each look. (The other threads read on until a few are there or no more are.)
@@ -404,6 +465,7 @@ test("what is not known is not zero: counts and words while older topics are unr
   const w = world({ pageSize: 6, topics: [...busy, ...old], activity: busy.map((item) => asking(item.id)) });
   const { app, calls } = await openSoloWork(w);
   await app.waitFor(row("b0"));
+  await openGroups(app);
   await poll(app);
   expect(GROUPS.map((id) => countOf(app, id))).toEqual(["6", "0", ""]);
   expect(app.count(`role:button[Other threads]`)).toBe(1);
@@ -420,6 +482,7 @@ test("what is not known is not zero: counts and words while older topics are unr
 
   const failed = await openSoloWork(world({ topics: busy, fail: new Set(["/topics/activity"]) }));
   await failed.app.waitFor("id:solo-threads-error");
+  await openGroups(failed.app);
   // Not known, for every group alike: no count, no "nothing waits".
   expect(GROUPS.map((id) => countOf(failed.app, id))).toEqual(["", "", ""]);
   for (const id of ["waiting", "working"]) expect([id, says(failed.app, panel(id), "Not known yet.")]).toEqual([id, true]);
@@ -430,7 +493,8 @@ test("what is not known is not zero: counts and words while older topics are unr
 test("a thread is under Other only once what it does is known: while that is on its way it is not there yet", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [asking("a")], slow: new Map([["/topics/activity", 3000]]) });
   const { app } = await openSoloWork(w);
-  for (let i = 0; i < 4; i += 1) {
+  await openGroups(app);
+  for (let i = 0; i < 3; i += 1) {
     await app.clock!.runFor(300);
     expect(inGroup(app, "other", ["a", "b"])).toEqual([]);
     expect(GROUPS.map((id) => countOf(app, id))).toEqual(["", "", ""]);
@@ -440,13 +504,13 @@ test("a thread is under Other only once what it does is known: while that is on 
   expect(grouped(app, ["a", "b"])).toEqual([["a"], [], ["b"]]);
 });
 
-test("a shut group of other threads asks for no older topics, and does once it is opened", async () => {
+test("other threads, shut as they are at first, ask for no older topics, and do once they are opened", async () => {
   const busy = Array.from({ length: 6 }, (_, n) => thread(`b${n}`, `Busy ${n}`, n + 1));
   const old = Array.from({ length: 12 }, (_, n) => thread(`o${n}`, `Old ${n}`, 100 + n));
   const w = world({ pageSize: 6, topics: [...busy, ...old], activity: busy.map((item) => asking(item.id)) });
   const { app, calls } = await openSoloWork(w);
   await app.waitFor(row("b0"));
-  await fold(app, "other");
+  expect(open(app)).toEqual(["waiting"]);
   w.activity = [asking("b0")];
   w.topics = [busy[0], ...Array.from({ length: 5 }, (_, n) => topic(`p${n}`, `Plain ${n}`, 2 + n)), ...old];
   for (let i = 0; i < 3; i += 1) await poll(app);
@@ -463,6 +527,7 @@ test("loading, failed and empty are told apart, known rows stay over a failure, 
   const w = world({ topics: [thread("a", "Alpha", 1)], activity: [asking("a")], runs: [], fail: new Set(["/topics/activity", "/todo/runs"]) });
   const { app } = await openSoloWork(w);
   await app.waitFor("id:solo-threads-error");
+  await openGroups(app);
   // Not "nothing waits".
   expect(GROUPS.map((id) => app.count(`id:solo-threads-${id}-empty`)).join() + app.count("id:solo-jobs-empty")).toBe("0,0,00");
   await app.waitFor("id:solo-jobs-error");
@@ -493,6 +558,7 @@ test("a runtime from before /todo/runs and the new counts: what its activity say
   });
   const { app } = await openSoloWork(w, { api: { "GET /proxy:/todo/runs": { status: 404, body: { error: "not found" } } } });
   await app.waitFor(row("a"));
+  await openGroups(app);
   expect(app.count(job("old"))).toBe(1);
   expect(app.count("id:solo-jobs-error")).toBe(0);
   expect(grouped(app, ["a", "b"])).toEqual([["a"], ["b"], []]);
@@ -511,8 +577,8 @@ test("another agent's work is never mixed in, and answers of the one left do not
   await app.waitFor(row("theirs"));
   expect(app.count(row("mine")) + app.count(job("my-job"))).toBe(0);
   expect(app.count(job("their-job"))).toBe(1);
-  // A fresh visit of that agent's dashboard.
-  expect(open(app)).toEqual(GROUPS);
+  // A fresh visit of that agent's dashboard: not the group opened on the other's.
+  expect(open(app)).toEqual(["waiting"]);
   expect(app.count("id:solo-thread-theirs-note")).toBe(1);
   await app.host.send("morph.pop", { location: "/e/ep_console_local/chat/_solo" });
   await settle(app, 2000);
@@ -555,19 +621,20 @@ test("a phone: the one entry opens both sections, also with no thread, and what 
     expect([id, app.count(`${SHEET} >> id:${id}`)]).toEqual([id, 1]);
   }
   noTabs(app);
-  // A group shut there is shut the next time, and after the window was turned.
+  // A group opened there is open the next time, and after the window was turned.
+  expect(open(app)).toEqual([]);
   await fold(app, "other");
   await app.keyboard.press("escape");
   await settle(app);
   expect(app.count("role:dialog")).toBe(0);
   await app.setViewport(1280, 844);
   await settle(app);
-  expect(open(app)).toEqual(["waiting", "working"]);
+  expect(open(app)).toEqual(["other"]);
   await app.setViewport(390, 844);
   await settle(app);
   await app.press(BUTTON);
   await settle(app);
-  expect(open(app)).toEqual(["waiting", "working"]);
+  expect(open(app)).toEqual(["other"]);
   const before = historyOf(app).length;
   await app.press(`${SHEET} >> ${job("backup")}`);
   await settle(app, 2000);
@@ -607,20 +674,25 @@ test("the keyboard: a shut group's rows are no stops, an open one's are in the o
   const { app } = await openSoloWork(w, PHONE);
   await app.press(BUTTON);
   await settle(app);
-  // See all, Wait for you: shut by its key. Then Working and its row.
+  // See all, Wait for you: shut by its key.
   for (let i = 0; i < 2; i += 1) await app.keyboard.press("tab");
   await app.keyboard.press("space");
   await settle(app, 300);
-  expect(open(app)).toEqual(["working", "other"]);
+  expect(open(app)).toEqual([]);
   // Enter opens it again and Space shuts it: the focus stays on its heading, over a refresh too.
   await app.keyboard.press("enter");
   await settle(app, 300);
-  expect(open(app)).toEqual(GROUPS);
+  expect(open(app)).toEqual(["waiting"]);
   await poll(app);
   await app.keyboard.press("space");
   await settle(app, 300);
-  expect(open(app)).toEqual(["working", "other"]);
-  for (let i = 0; i < 2; i += 1) await app.keyboard.press("tab");
+  expect(open(app)).toEqual([]);
+  // Working, opened by its key, and its row.
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  await settle(app, 300);
+  expect(open(app)).toEqual(["working"]);
+  await app.keyboard.press("tab");
   await app.keyboard.press("enter");
   await settle(app, 2000);
   await app.waitFor("text:Conversation of b.");
@@ -645,6 +717,7 @@ for (const [lang, words, empty] of [
         await app.waitFor("id:chat-solo-dashboard");
         expect(titles(app, words)).toEqual([...words]);
         noTabs(app);
+        await openGroups(app);
         expect(says(app, "id:solo-threads-section", empty)).toBe(true);
         // Nothing is left in another language or as its key.
         expect(app.texts().filter((text) => text.startsWith("solo_"))).toEqual([]);

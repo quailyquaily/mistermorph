@@ -2,13 +2,12 @@
 // in its one scroller, Solo's threads and the ordinary topics alike, in the topic list's order.
 import { expect, test } from "nsh/test";
 import { chooseChatMode, localEndpoint } from "./harness";
-import { asking, historyOf, idle, jobTopic, lastURL, openSoloWork, poll, run, running, settle, thread, topic, world, type World } from "./soloWorkStub";
+import { asking, historyOf, idle, jobTopic, lastURL, openGroups, openSoloWork, poll, run, running, settle, thread, topic, world, type World } from "./soloWorkStub";
 
 type App = Awaited<ReturnType<typeof openSoloWork>>["app"];
 const PHONE = { width: 390, height: 844 };
 const BUTTON = "id:chat-solo-threads-button";
 const SECTION = "id:solo-pinned-section";
-const OLDER = "id:solo-pinned-load-older";
 const PINNED = { tags: ["pinned"] };
 const pin = (id: string) => `id:solo-pinned-${id}`;
 const shown = (app: App, ids: string[]) => ids.filter((id) => app.count(pin(id)) === 1);
@@ -48,6 +47,7 @@ test("pinned threads and ordinary topics are over the other sections, each once;
   // What it does now, as the threads say it; a pin is no condition for a group, and none leaves one.
   expect([says(app, pin("plain"), "Running"), says(app, pin("ask"), "Waiting for your answer")]).toEqual([true, true]);
   expect([app.count("id:solo-pinned-plain-running"), app.count("id:solo-pinned-ask-waiting"), app.count("id:solo-pinned-rest-done")]).toEqual([1, 1, 0]);
+  await openGroups(app);
   expect(["waiting", "working", "other"].map((group) => inGroup(app, group, EVERY))).toEqual([["ask"], ["run"], ["rest"]]);
   expect(["waiting", "working", "other"].map((group) => app.count(`role:button[${{ waiting: "Wait for you", working: "Working", other: "Other threads" }[group]}, 1]`))).toEqual([1, 1, 1]);
   expect(app.count("id:solo-job-backup")).toBe(1);
@@ -97,6 +97,7 @@ test("a topic pinned, unpinned, renamed or deleted elsewhere is so here by the n
   const w = world({ topics: [topic("a", "Alpha", 1, PINNED), thread("b", "Beta", 2), topic("c", "Gamma", 3, PINNED)] });
   const { app } = await openSoloWork(w);
   await app.waitFor(pin("a"));
+  await openGroups(app);
   expect(shown(app, ids)).toEqual(["a", "c"]);
   // (The tags alone: pinning is no update of the topic.)
   w.topics = [topic("a", "Alpha", 1, { tags: [] }), thread("b", "Beta", 2, PINNED), topic("c", "Gamma two", 3, PINNED)];
@@ -148,34 +149,28 @@ test("loading, none and failed are told apart, and a failed look keeps what is k
   expect([shown(app, ["a"]).length, app.count("id:solo-pinned-error")]).toEqual([1, 0]);
 });
 
-test("older topics: not none while there may be more, a page at a press, and the number once all were read", async () => {
+test("older topics: none are asked for and no row offers it; not none while there may be more, and the number once all were read", async () => {
   // Enough other threads for their preview: nobody else asks for older pages.
   const busy = Array.from({ length: 6 }, (_, n) => thread(`b${n}`, `Busy ${n}`, n + 1));
   const old = Array.from({ length: 12 }, (_, n) => topic(`o${n}`, `Old ${n}`, 100 + n, n === 8 || n === 9 ? PINNED : {}));
   const w = world({ pageSize: 6, topics: [...busy, ...old] });
   const { app, calls } = await openSoloWork(w);
-  await app.waitFor(OLDER);
+  await app.waitFor(SECTION);
   const pages = () => calls.filter((call) => call.uri?.includes("cursor=")).length;
-  expect(pages()).toBe(0);
-  expect(app.count("id:solo-pinned-count") + app.count("id:solo-pinned-empty")).toBe(0);
-  expect(says(app, SECTION, "None among the topics read so far.")).toBe(true);
-  await poll(app);
-  expect(pages()).toBe(0);
-  // Nothing pinned on it: one page all the same, not the rest.
-  await app.press(OLDER);
-  await settle(app);
-  expect(pages()).toBe(1);
-  expect(says(app, SECTION, "None among the topics read so far.")).toBe(true);
-  // One that fails says so in its row and is tried again there.
-  w.fail.add("/topics");
-  await app.press(OLDER);
-  await settle(app);
-  expect(app.count(`${OLDER} >> text:Couldn't load. Try again`)).toBe(1);
-  w.fail.clear();
-  await app.press(OLDER);
-  await settle(app);
+  for (let i = 0; i < 2; i += 1) {
+    expect(app.count(`${SECTION} >> role:button`) + app.count("text:Load older topics")).toBe(0);
+    expect(app.count("id:solo-pinned-count") + app.count("id:solo-pinned-empty")).toBe(0);
+    expect(says(app, SECTION, "None among the topics read so far.")).toBe(true);
+    await poll(app);
+    expect(pages()).toBe(0);
+  }
+  // The threads' page reads them: those pinned are here then.
+  await app.press("id:solo-threads-see-all");
+  await app.waitFor("id:solo-threads-page");
+  await settle(app, 3000);
+  await app.press("id:solo-overview-back");
+  await app.waitFor(pin("o8"));
   expect(shown(app, ["o8", "o9"])).toEqual(["o8", "o9"]);
-  expect(app.count(OLDER)).toBe(0);
   expect(header(app, "Pinned, 2")).toBe(1);
 
   const part = await openSoloWork(world({ pageSize: 6, topics: [...busy.slice(0, 5), topic("p", "Pin", 6, PINNED), ...old] }));
