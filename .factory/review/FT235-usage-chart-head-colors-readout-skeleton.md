@@ -1,3 +1,7 @@
+---
+branch: factory/FT235-usage-chart-head-colors-readout-skeleton
+round: 1
+---
 # Usage page: quieter daily chart head, two more chart colours, no "Today, so far", skeleton while the figures load
 
 ## lyric · 2026-12-02 00:15
@@ -42,3 +46,28 @@ Derived acceptance below; the owner's words are the request.
 5. `nsh check` in `web/console-nsh` and the Console tests (`web/console-nsh/scripts/test.sh`) pass; update tests that target the removed title/zone, the removed in-progress suffix, four slots, and the loading state.
 
 Intake only: no product code changed, nothing built or run.
+
+## factory · plan · 2026-12-02 02:58
+Behaviour:
+1. Drop the daily chart section head: remove the `title` ("Daily") and the `meta` time-zone Text from `ObserveSection` in `components/observe/DailyUsagePanel.tsx`; keep the `timeZone` used for the request `tz`. Rework the Plot `accessibilityLabel` to the metric title alone.
+2. Two more chart colours: six model slots (`chart-1..6`). Define `chart-5`/`chart-6` in every theme (`theme.json` light and dark, `lib/core/themes.js` palette map and each runtime palette's `charts`), raise `MODEL_SLOTS` to 6, add `s4`/`s5` to `SERIES` and `STACK_FIELDS`; the seventh model falls into "Other".
+3. Remove the "Today, so far" suffix at the current-day readout; leave the i18n key.
+4. Skeleton while loading, rolling numbers once data is present: the hero number, its secondary figures (StatsPage) and the daily figures row (DailyUsagePanel); keep `stats-total-cost` / `stats-daily-figures`; never show 0 for data that has not arrived.
+Scope: only the Usage page's daily-chart head, colours/slots, current-day suffix, and the top-figures loading treatment.
+Decisions: keep the `stats_daily_*` i18n keys; reuse the ui `Skeleton`; RollingNumber gets an opt-in `rollIn` so a value replacing a placeholder still rolls.
+Checking: `nsh check`, `web/console-nsh/scripts/test.sh`, the repo gate; update `tests/stats.test.tsx` and `tests/themes.test.tsx`; add coverage for six slots and the seventh model.
+
+## factory · 2026-12-02 02:58
+Built on `factory/FT235-usage-chart-head-colors-readout-skeleton` (2 commits, `c45aaf53`..`fe390090`).
+What changed:
+1. The daily chart section has no head: no "Daily" title, no time-zone meta.
+2. Six model slots; `chart-5`/`chart-6` per theme — Aojashin `#8843db`/`#495704`, Midnight `#8f6cf0`/`#d0409a`, Bunkō `#8b5cf6`/`#8ca507`, S.P.Q.R. `#2f86dc`/`#6a3fd0`. The seventh model is "Other". Colours picked for distance under simulated red-green colour blindness; a test checks their contrast and their distance from the others and the "Other" grey.
+3. The "Today, so far" suffix is gone.
+4. The hero number, its two secondary figures and the daily figures row show skeletons while loading, then rolling numbers. `RollingNumber` gained an opt-in `rollIn` prop so a number replacing a placeholder rolls.
+Decisions: the records count and the chart value axis also use placeholders/omit zeros while loading; figures that fail read "-"; a range change keeps labels and swaps only values to skeletons.
+Installs: none.
+Test result:
+- `nsh check`: pass. Repo gate (`gofmt -l`, `go vet ./...`, `go test ./...`): pass, 173 packages ok.
+- Console `scripts/test.sh`: 240 ok, 2 failed — `tests/todo-calendar.test.tsx` and the Chrome `tests/web/chat-composer-rows.test.tsx`; both fail the same way on `origin/master` (JST clock / Chrome timing), confirmed independently on a clean master worktree, so neither is from this item.
+- Item tests pass on their own: `tests/stats.test.tsx` (9/9), `tests/themes.test.tsx` (14/14), `tests/rolling-number.test.tsx` (2/2), `lib/core/daily-usage.test.mjs`.
+Not checked: the desktop and Android apps on a device; reduced motion and enlarged text with the new skeletons; screen-reader speech. "By API Host" / "By Model" still say "No usage records" while loading (out of scope).
