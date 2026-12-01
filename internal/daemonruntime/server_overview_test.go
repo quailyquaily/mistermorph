@@ -60,14 +60,14 @@ func TestOverviewAddsVersionAndRuntimeWhenMissing(t *testing.T) {
 
 func TestHealthAndOverviewResolveAgentNamePerRequest(t *testing.T) {
 	currentName := "Morph"
-	currentAvatarURL := "https://example.test/avatar-a.png"
+	currentProfileImageURL := "https://example.test/profile-image-a.png"
 	mux := http.NewServeMux()
 	RegisterRoutes(mux, RoutesOptions{
-		Mode:               "serve",
-		AuthToken:          "token",
-		HealthEnabled:      true,
-		AgentNameFunc:      func() string { return currentName },
-		AgentAvatarURLFunc: func() string { return currentAvatarURL },
+		Mode:                     "serve",
+		AuthToken:                "token",
+		HealthEnabled:            true,
+		AgentNameFunc:            func() string { return currentName },
+		AgentProfileImageURLFunc: func() string { return currentProfileImageURL },
 	})
 
 	healthReq := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -83,12 +83,12 @@ func TestHealthAndOverviewResolveAgentNamePerRequest(t *testing.T) {
 	if got, _ := healthPayload["agent_name"].(string); got != "Morph" {
 		t.Fatalf("health agent_name = %q, want %q", got, "Morph")
 	}
-	if got, _ := healthPayload["agent_avatar_url"].(string); got != currentAvatarURL {
-		t.Fatalf("health agent_avatar_url = %q, want %q", got, currentAvatarURL)
+	if got, _ := healthPayload["agent_profile_image_url"].(string); got != currentProfileImageURL {
+		t.Fatalf("health agent_profile_image_url = %q, want %q", got, currentProfileImageURL)
 	}
 
 	currentName = "Momo"
-	currentAvatarURL = "https://example.test/avatar-b.png"
+	currentProfileImageURL = "https://example.test/profile-image-b.png"
 
 	overviewReq := httptest.NewRequest(http.MethodGet, "/overview", nil)
 	overviewReq.Header.Set("Authorization", "Bearer token")
@@ -104,8 +104,8 @@ func TestHealthAndOverviewResolveAgentNamePerRequest(t *testing.T) {
 	if got, _ := overviewPayload["agent_name"].(string); got != "Momo" {
 		t.Fatalf("overview agent_name = %q, want %q", got, "Momo")
 	}
-	if got, _ := overviewPayload["agent_avatar_url"].(string); got != currentAvatarURL {
-		t.Fatalf("overview agent_avatar_url = %q, want %q", got, currentAvatarURL)
+	if got, _ := overviewPayload["agent_profile_image_url"].(string); got != currentProfileImageURL {
+		t.Fatalf("overview agent_profile_image_url = %q, want %q", got, currentProfileImageURL)
 	}
 }
 

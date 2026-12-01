@@ -227,7 +227,7 @@ export function setThemeColor(color: string, theme: string) {
   if (hosted) void hostChannel.call("morph.themeColor", { color: plain, theme }).catch(() => {});
 }
 /**
- * The browser tab's icon: the image at `url` (an avatar), drawn small and round by the page, or
+ * The browser tab's icon: the image at `url` (a profile image), drawn small and round by the page, or
  * the app icon for "". Only the web has one; the desktop and phone apps keep their own icons.
  */
 export function setFavicon(url: string) {
@@ -450,7 +450,7 @@ export interface UploadTarget {
   /** Extra form fields, with `field`. */
   fields?: Record<string, string>;
   /**
-   * Send the picked image cropped, scaled and re-encoded instead of the file itself (an avatar
+   * Send the picked image cropped, scaled and re-encoded instead of the file itself (a profile image
    * must be image/webp): the crop in the image's pixels, the size to draw it at, the type and
    * quality to encode. The host does it, since the app cannot read the file's pixels.
    */

@@ -66,7 +66,7 @@ test("the fields' own controls stay: the test, the dice, the picture, the soul's
   expect(llm.app.enabled("id:setup-test-connection")).toBe(true);
   const persona = await edit("persona");
   expect(persona.app.enabled("id:setup-persona-random")).toBe(true);
-  expect(persona.app.shows("id:setup-avatar")).toBe(true);
+  expect(persona.app.shows("id:setup-profile-image")).toBe(true);
   const soul = await edit("soul");
   await soul.app.press("id:setup-soul-edit");
   await soul.app.waitFor("id:setup-soul-editor");

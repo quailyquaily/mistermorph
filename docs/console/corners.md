@@ -24,7 +24,7 @@ a provider's logo.
 
 ## Rules
 
-1. **Circles stay circles.** Round buttons (`CircleButton`, `circleButtonClass`), avatars, status
+1. **Circles stay circles.** Round buttons (`CircleButton`, `circleButtonClass`), profile images, status
    dots, pills and the composer keep `rounded-full` or their own pill radius. A continuous corner
    with no room for its curve is drawn circular by every nsh backend, so nothing round changes.
 2. **Nested corners are derived, not chosen.** A box inside another, near its corner, takes the

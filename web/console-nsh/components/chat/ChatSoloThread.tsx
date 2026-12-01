@@ -10,7 +10,7 @@
 // While the thread runs, the border beam travels the card and no state is drawn in its heading; its
 // state is in the link's and the group's name. Every other state keeps its mark and words.
 // Both also show who worked on the thread's task (FT189): its newest subagents and coders, each
-// with its avatar, name and state, and how many more there were. They are the task's workers, not
+// with its profile image, name and state, and how many more there were. They are the task's workers, not
 // the agent that runs the thread, and they only show: the thread itself opens from the card.
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
@@ -19,7 +19,7 @@ import { CARD_CORNERS, RADIUS } from "../corners";
 import { BorderBeam } from "../motion/BorderBeam";
 import { localeState } from "../../lib/core/context.js";
 import { soloParticipantRoster } from "../../lib/core/solo.js";
-import { WorkerAvatar, WorkerStateDot, workerKindLabel, workerStateLabel } from "./ChatWorkerRoster";
+import { WorkerProfileImage, WorkerStateDot, workerKindLabel, workerStateLabel } from "./ChatWorkerRoster";
 import { t } from "./i18n";
 
 /** A subagent or coder of a thread's task, as its record lists it. */
@@ -28,7 +28,7 @@ export interface SoloParticipant {
   name: string;
   nameSet?: string;
   nameIndex?: number;
-  avatarIndex?: number;
+  profileImageIndex?: number;
   kind: "subagent" | "coder";
   status: string;
 }
@@ -36,7 +36,7 @@ export interface SoloParticipant {
 /** A participant as a card or a chip shows it (lib/core/solo.js `soloParticipantRoster`). */
 export interface SoloParticipantShown extends SoloParticipant {
   displayName: string;
-  avatarStyle: string;
+  profileImageStyle: string;
   state: string;
 }
 
@@ -56,7 +56,7 @@ export function soloParticipantLabel(worker: SoloParticipantShown) {
   return t("chat_solo_participant_label", { name: worker.displayName, kind: workerKindLabel(worker), state: workerStateLabel(worker.state) });
 }
 
-/** The task's workers on its card: avatar, name and state for the newest few, then how many more. */
+/** The task's workers on its card: profile image, name and state for the newest few, then how many more. */
 function SoloParticipants(props: { roster: SoloRoster }) {
   return (
     <View class="flex-row flex-wrap items-center gap-1.5" accessibilityLabel={t("chat_solo_participants_label")} testID="chat-solo-participants">
@@ -67,7 +67,7 @@ function SoloParticipants(props: { roster: SoloRoster }) {
             accessibilityLabel={soloParticipantLabel(worker())}
             testID={`chat-solo-participant.${worker().kind}.${worker().state}`}
           >
-            <WorkerAvatar avatarStyle={worker().avatarStyle} testID={`chat-solo-participant-avatar.${worker().avatarStyle}`} />
+            <WorkerProfileImage profileImageStyle={worker().profileImageStyle} testID={`chat-solo-participant-profile-image.${worker().profileImageStyle}`} />
             <Text class="min-w-0 shrink text-xs text-(--text-xs) text-foreground line-clamp-1" testID="chat-solo-participant-name">
               {worker().displayName}
             </Text>

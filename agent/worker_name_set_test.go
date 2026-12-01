@@ -142,12 +142,12 @@ func TestWorkerResumeKeepsTheTaskNameSet(t *testing.T) {
 
 func TestWorkerNameSetJSON(t *testing.T) {
 	three := 3
-	worker := WorkerMetadata{ID: "worker-1", Name: "Chopin", NameSet: WorkerNameSetMusicians, NameIndex: &three, AvatarIndex: &three}
+	worker := WorkerMetadata{ID: "worker-1", Name: "Chopin", NameSet: WorkerNameSetMusicians, NameIndex: &three, ProfileImageIndex: &three}
 	raw, err := json.Marshal(worker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(raw) != `{"id":"worker-1","name":"Chopin","name_set":"musicians","name_index":3,"avatar_index":3}` {
+	if string(raw) != `{"id":"worker-1","name":"Chopin","name_set":"musicians","name_index":3,"profile_image_index":3}` {
 		t.Fatalf("json = %s", raw)
 	}
 	var loaded WorkerMetadata

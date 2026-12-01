@@ -27,7 +27,7 @@ import {
 import { createSlidingSelection } from "../motion/SlidingSelection";
 import { BandEdge } from "../motion/Sag";
 import { Icon, Tip, TipButton, type IconName } from "../ui";
-import defaultEndpointAvatar from "../../assets/images/app_logo_current.svg";
+import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
 import { AgentSwitcher } from "./AgentSwitcher";
 import { usePersonaSummary } from "./personaSummary";
 import { uiSlots } from "./slots";
@@ -209,7 +209,7 @@ function SidebarEdge() {
 const NAV_ROW = 42;
 
 export function Sidebar() {
-  const { personaAvatarURL, personaName } = usePersonaSummary();
+  const { personaProfileImageURL, personaName } = usePersonaSummary();
   const BottomLeft = uiSlots["sidebar.bottom_left"];
   const collapsed = () => sidebarShowsCollapsed();
   // The page's row's band is drawn with the sidebar's edge (design/ui-refresh.html §2), so it runs
@@ -244,7 +244,7 @@ export function Sidebar() {
       <AgentSwitcher
         items={endpointItems()}
         selectedItem={selectedEndpointItem()}
-        selectedAvatar={personaAvatarURL() || selectedEndpointItem()?.image || defaultEndpointAvatar}
+        selectedProfileImage={personaProfileImageURL() || selectedEndpointItem()?.image || defaultEndpointProfileImage}
         selectedName={personaName() || selectedEndpointItem()?.title || t("endpoint_placeholder")}
         placeholder={t("endpoint_placeholder")}
         compact={collapsed()}

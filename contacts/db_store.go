@@ -29,21 +29,23 @@ const (
 
 // DBStore keeps the contacts in agent.db: one contacts row each, and a contact_handles row per
 // channel identifier, so a lookup by any of them is an index seek. root is the contacts folder,
-// which keeps the avatars; agent.db is in the state folder.
+// which keeps the profile images; agent.db is in the state folder.
 type DBStore struct {
 	root string
 	mu   sync.Mutex
 	db   *agentdb.Lazy
+	// legacyProfileImages moves the profile images an earlier build kept, once.
+	legacyProfileImages sync.Once
 }
 
-// NewStore returns the contacts store whose folder (for avatars) is root, for a contacts folder
+// NewStore returns the contacts store whose folder (for profile images) is root, for a contacts folder
 // directly in its state folder: agent.db is in the folder above root. A runtime, whose contacts
 // folder is contacts.dir_name and may be nested deeper, uses NewStoreInStateDir.
 func NewStore(root string) *DBStore {
 	return NewStoreInStateDir("", root)
 }
 
-// NewStoreInStateDir returns the contacts store whose folder (for avatars) is root, kept in the
+// NewStoreInStateDir returns the contacts store whose folder (for profile images) is root, kept in the
 // agent.db of stateDir, where the contacts files of root were imported. An empty stateDir is
 // NewStore's: agent.db in the folder above root.
 func NewStoreInStateDir(stateDir, root string) *DBStore {
@@ -682,7 +684,7 @@ func (s *DBStore) PutContactYAML(ctx context.Context, contactID string, rawYAML 
 	return block, err
 }
 
-// DeleteContactYAML deletes a contact, with its handles and avatar, and returns what it was.
+// DeleteContactYAML deletes a contact, with its handles and profile image, and returns what it was.
 func (s *DBStore) DeleteContactYAML(ctx context.Context, contactID string) (ContactYAMLBlock, bool, error) {
 	var block ContactYAMLBlock
 	deleted := false
@@ -705,7 +707,7 @@ func (s *DBStore) DeleteContactYAML(ctx context.Context, contactID string) (Cont
 		return ContactYAMLBlock{}, false, err
 	}
 	if deleted {
-		_ = os.Remove(s.contactAvatarPath(contactID))
+		_ = os.Remove(s.contactProfileImagePath(contactID))
 	}
 	return block, deleted, nil
 }

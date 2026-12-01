@@ -48,11 +48,11 @@ import {
 import {
   buildEmptyPersonaIdentityState,
   buildPersonaIdentitySnapshot,
-  dispatchPersonaAvatarUpdated,
+  dispatchPersonaProfileImageUpdated,
   dispatchPersonaIdentityUpdated,
   loadPersonaRecord,
   normalizeSoulDocument,
-  PERSONA_AVATAR_ENDPOINT,
+  PERSONA_PROFILE_IMAGE_ENDPOINT,
   savePersonaRecord,
 } from "../../lib/core/persona-profile.js";
 import { modelPickerItemsFromPayload } from "../../lib/core/setup-picker.js";
@@ -542,9 +542,9 @@ export function createSettingsStore() {
   const loadedSoulSnapshot = signal("");
   const personaSettingsLoaded = signal(false);
   const soulContent = signal("");
-  const personaAvatarURL = signal("");
-  const personaAvatarBusy = signal(false);
-  let personaAvatarObjectURL = "";
+  const personaProfileImageURL = signal("");
+  const personaProfileImageBusy = signal(false);
+  let personaProfileImageObjectURL = "";
 
   /* --- system and updates --- */
   const systemLoading = signal(false);
@@ -927,7 +927,7 @@ export function createSettingsStore() {
   const personaSoulDirty = computed(() => normalizeSoulDocument(soulContent()) !== loadedSoulSnapshot());
   const personaDirty = computed(() => personaIdentityDirty() || personaSoulDirty());
   const personaSaveDisabled = computed(() => personaLoading() || personaSaving() || !personaDirty());
-  const personaAvatarDisabled = computed(() => personaLoading() || personaSaving() || personaAvatarBusy());
+  const personaProfileImageDisabled = computed(() => personaLoading() || personaSaving() || personaProfileImageBusy());
   const personaEditorMeta = computed(() =>
     t("settings_persona_soul_editor_meta", { lines: lineCount(soulContent()), chars: soulContent().length }),
   );
@@ -2713,16 +2713,16 @@ export function createSettingsStore() {
     state.persona[field] = String(value ?? "");
   }
 
-  function setPersonaAvatarObjectURL(nextURL: string) {
-    if (personaAvatarObjectURL && personaAvatarObjectURL.startsWith("blob:")) {
+  function setPersonaProfileImageObjectURL(nextURL: string) {
+    if (personaProfileImageObjectURL && personaProfileImageObjectURL.startsWith("blob:")) {
       try {
-        URL.revokeObjectURL(personaAvatarObjectURL);
+        URL.revokeObjectURL(personaProfileImageObjectURL);
       } catch (error) {
-        console.warn("settings: revoke avatar url", (error as Error)?.message);
+        console.warn("settings: revoke profile image url", (error as Error)?.message);
       }
     }
-    personaAvatarObjectURL = nextURL || "";
-    personaAvatarURL.set(personaAvatarObjectURL);
+    personaProfileImageObjectURL = nextURL || "";
+    personaProfileImageURL.set(personaProfileImageObjectURL);
   }
 
   function resetPersonaSettingsState() {
@@ -2733,26 +2733,26 @@ export function createSettingsStore() {
       loadedIdentitySnapshot.set(untracked(() => buildPersonaIdentitySnapshot(state.persona)));
       loadedSoulSnapshot.set("");
       personaSettingsLoaded.set(false);
-      setPersonaAvatarObjectURL("");
+      setPersonaProfileImageObjectURL("");
     });
   }
 
   const personaFetch = (endpointRef: string) => (pathname: string, options?: any) =>
     runtimeApiFetchForEndpoint(endpointRef, pathname, options);
 
-  async function loadPersonaAvatar(endpointRef: string, requestSeq = personaSettingsRequestSeq) {
+  async function loadPersonaProfileImage(endpointRef: string, requestSeq = personaSettingsRequestSeq) {
     try {
-      const blob = (await runtimeApiDownloadForEndpoint(endpointRef, PERSONA_AVATAR_ENDPOINT)) as Blob;
+      const blob = (await runtimeApiDownloadForEndpoint(endpointRef, PERSONA_PROFILE_IMAGE_ENDPOINT)) as Blob;
       const nextURL = URL.createObjectURL(blob);
       if (!isCurrentPersona(requestSeq, endpointRef)) {
         URL.revokeObjectURL(nextURL);
         return;
       }
-      setPersonaAvatarObjectURL(nextURL);
+      setPersonaProfileImageObjectURL(nextURL);
     } catch (e: any) {
       if (!isCurrentPersona(requestSeq, endpointRef)) return;
       if (e?.status === 404) {
-        setPersonaAvatarObjectURL("");
+        setPersonaProfileImageObjectURL("");
         return;
       }
       throw e;
@@ -2771,7 +2771,7 @@ export function createSettingsStore() {
       const record = await loadPersonaRecord(personaFetch(target));
       if (!isCurrentPersona(requestSeq, target)) return;
       applyPersonaRecord(record);
-      await loadPersonaAvatar(target, requestSeq);
+      await loadPersonaProfileImage(target, requestSeq);
       if (!isCurrentPersona(requestSeq, target)) return;
       personaSettingsLoaded.set(true);
     } catch (e: any) {
@@ -2823,10 +2823,10 @@ export function createSettingsStore() {
     }
   }
 
-  /** Uploads the avatar: `upload(endpointRef)` sends the bytes (the image field owns them). */
-  async function savePersonaAvatar(upload: (endpointRef: string) => Promise<void>) {
+  /** Uploads the profile image: `upload(endpointRef)` sends the bytes (the image field owns them). */
+  async function savePersonaProfileImage(upload: (endpointRef: string) => Promise<void>) {
     batch(() => {
-      personaAvatarBusy.set(true);
+      personaProfileImageBusy.set(true);
       personaErr.set("");
       personaOk.set("");
     });
@@ -2834,37 +2834,37 @@ export function createSettingsStore() {
     try {
       await upload(target);
       if (target !== currentRef()) return;
-      await loadPersonaAvatar(target);
-      dispatchPersonaAvatarUpdated();
+      await loadPersonaProfileImage(target);
+      dispatchPersonaProfileImageUpdated();
       personaOk.set(t("msg_save_success"));
       notice.success(untracked(personaOk));
     } catch (e: any) {
       personaErr.set(e?.message || t("msg_save_failed"));
       notice.error(untracked(personaErr));
     } finally {
-      personaAvatarBusy.set(false);
+      personaProfileImageBusy.set(false);
     }
   }
 
-  async function deletePersonaAvatar() {
+  async function deletePersonaProfileImage() {
     batch(() => {
-      personaAvatarBusy.set(true);
+      personaProfileImageBusy.set(true);
       personaErr.set("");
       personaOk.set("");
     });
     const target = currentRef();
     try {
-      await runtimeApiFetchForEndpoint(target, PERSONA_AVATAR_ENDPOINT, { method: "DELETE" });
+      await runtimeApiFetchForEndpoint(target, PERSONA_PROFILE_IMAGE_ENDPOINT, { method: "DELETE" });
       if (target !== currentRef()) return;
-      setPersonaAvatarObjectURL("");
-      dispatchPersonaAvatarUpdated();
+      setPersonaProfileImageObjectURL("");
+      dispatchPersonaProfileImageUpdated();
       personaOk.set(t("msg_delete_success"));
       notice.success(untracked(personaOk));
     } catch (e: any) {
       personaErr.set(e?.message || t("msg_delete_failed"));
       notice.error(untracked(personaErr));
     } finally {
-      personaAvatarBusy.set(false);
+      personaProfileImageBusy.set(false);
     }
   }
 
@@ -3392,7 +3392,7 @@ export function createSettingsStore() {
     codexAuth.dispose();
     xaiAuth.dispose();
     discardSettingsDrafts();
-    setPersonaAvatarObjectURL("");
+    setPersonaProfileImageObjectURL("");
   }
 
   return {
@@ -3599,16 +3599,16 @@ export function createSettingsStore() {
     personaErr,
     personaOk,
     soulContent,
-    personaAvatarURL,
-    personaAvatarBusy,
-    personaAvatarDisabled,
+    personaProfileImageURL,
+    personaProfileImageBusy,
+    personaProfileImageDisabled,
     personaDirty,
     personaEditorMeta,
     updatePersonaField,
     updatePersonaSoulContent,
     savePersona,
-    savePersonaAvatar,
-    deletePersonaAvatar,
+    savePersonaProfileImage,
+    deletePersonaProfileImage,
     loadPersonaSettings,
     // system
     systemLoading,

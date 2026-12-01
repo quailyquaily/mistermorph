@@ -38,13 +38,13 @@ type Info struct {
 
 func (i *Info) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		ChatID        string    `json:"chat_id"`
-		Platform      string    `json:"platform"`
-		Type          string    `json:"type,omitempty"`
-		Name          string    `json:"name,omitempty"`
-		IgnoredAvatar string    `json:"avatar_ref,omitempty"`
-		FetchedAt     time.Time `json:"fetched_at"`
-		ExpiresAt     time.Time `json:"expires_at"`
+		ChatID              string    `json:"chat_id"`
+		Platform            string    `json:"platform"`
+		Type                string    `json:"type,omitempty"`
+		Name                string    `json:"name,omitempty"`
+		IgnoredProfileImage string    `json:"avatar_ref,omitempty"`
+		FetchedAt           time.Time `json:"fetched_at"`
+		ExpiresAt           time.Time `json:"expires_at"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -330,7 +330,7 @@ func (s *Store) readLocked() ([]Info, bool, error) {
 	if err != nil {
 		return nil, true, err
 	}
-	if fileContainsLegacyAvatarRef(s.Path()) {
+	if fileContainsLegacyProfileImageRef(s.Path()) {
 		if err := s.writeLocked(items); err != nil {
 			return nil, true, err
 		}
@@ -338,7 +338,7 @@ func (s *Store) readLocked() ([]Info, bool, error) {
 	return items, true, nil
 }
 
-func fileContainsLegacyAvatarRef(path string) bool {
+func fileContainsLegacyProfileImageRef(path string) bool {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return false

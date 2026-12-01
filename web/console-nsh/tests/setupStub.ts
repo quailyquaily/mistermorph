@@ -26,7 +26,7 @@ export type World = {
   agents: Record<string, AgentWorld>;
   codex: Record<string, unknown>;
   xai: Record<string, unknown>;
-  /** Requests that answer late (ms) or fail, by "METHOD what": me, name, agent, persona, avatar, codex, xai, endpoints. */
+  /** Requests that answer late (ms) or fail, by "METHOD what": me, name, agent, persona, profile_image, codex, xai, endpoints. */
   late: Record<string, number>;
   fail: Record<string, { status: number; error: string }>;
   /** Every write asked for, also one that failed, in order. */
@@ -137,7 +137,7 @@ export function setupWorld(initial: Partial<World> & { local?: AgentWorld; remot
           : []),
       ],
     })),
-    "GET /proxy/download:/persona/avatar": answer("avatar", () => ({ error: "not found" }), 404),
+    "GET /proxy/download:/persona/profile_image": answer("profile_image", () => ({ error: "not found" }), 404),
     "GET /proxy:/topics": { body: { items: [] } },
     "GET /proxy:/persona/identity": answer("persona", identity),
     "PUT /proxy:/persona/identity": answer("persona", saveIdentity),

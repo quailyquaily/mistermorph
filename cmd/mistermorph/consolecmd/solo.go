@@ -326,13 +326,13 @@ func soloParticipantsOfActivity(progress *consoleActivityProgress) ([]daemonrunt
 	raw := make([]daemonruntime.SoloParticipant, 0, len(progress.Workers))
 	for _, worker := range progress.Workers {
 		raw = append(raw, daemonruntime.SoloParticipant{
-			ID:          worker.ID,
-			Name:        worker.Name,
-			NameSet:     worker.NameSet,
-			NameIndex:   worker.NameIndex,
-			AvatarIndex: worker.AvatarIndex,
-			Kind:        worker.Kind,
-			Status:      worker.Status,
+			ID:                worker.ID,
+			Name:              worker.Name,
+			NameSet:           worker.NameSet,
+			NameIndex:         worker.NameIndex,
+			ProfileImageIndex: worker.ProfileImageIndex,
+			Kind:              worker.Kind,
+			Status:            worker.Status,
 		})
 	}
 	out, cut := daemonruntime.NormalizeSoloParticipants(raw)

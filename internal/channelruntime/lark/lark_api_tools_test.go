@@ -164,7 +164,7 @@ func TestLarkAPISetEmojiReaction(t *testing.T) {
 	}
 }
 
-func TestLarkAPIUserAvatarURL(t *testing.T) {
+func TestLarkAPIUserProfileImageURL(t *testing.T) {
 	t.Parallel()
 
 	server := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -192,12 +192,12 @@ func TestLarkAPIUserAvatarURL(t *testing.T) {
 	}))
 
 	api := newLarkAPI(server.Client, server.URL, larkapi.NewTenantTokenClient(server.Client, server.URL, "app_id", "app_secret"))
-	got, err := api.userAvatarURL(context.Background(), "ou_alice")
+	got, err := api.userProfileImageURL(context.Background(), "ou_alice")
 	if err != nil {
-		t.Fatalf("userAvatarURL() error = %v", err)
+		t.Fatalf("userProfileImageURL() error = %v", err)
 	}
 	if got != "https://cdn.example/alice-240.png" {
-		t.Fatalf("userAvatarURL() = %q, want 240px avatar", got)
+		t.Fatalf("userProfileImageURL() = %q, want 240px profile image", got)
 	}
 }
 

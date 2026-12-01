@@ -72,7 +72,7 @@ func (e *Engine) resumeRun(ctx context.Context, approvalRequestID string, opts R
 	ctx = llmstats.WithRunID(ctx, rs.RunID)
 	ctx = restoreWorkspaceSwitch(ctx, rs.Workspace)
 	proctrack.Attach(ctx, rs.RunID)
-	// One worker scope for the resumed run, as Run has, continuing the names and avatars given
+	// One worker scope for the resumed run, as Run has, continuing the names and profile images given
 	// out before the pause, from the name set the task started with.
 	ctx = withResumedWorkerScope(ctx, rs.WorkersAllocated, rs.WorkerSeed, rs.WorkerNameSet, e.engineToolsConfig.WorkerNameSet)
 

@@ -14,7 +14,7 @@ const ALICE = {
   channel: "telegram",
   tg_username: "alice",
   status: "active",
-  avatar_url: "",
+  profile_image_url: "",
 };
 
 function api(state: { deleted: boolean; loads: number }, delay: number): Record<string, ApiHandler> {

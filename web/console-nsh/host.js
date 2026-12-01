@@ -131,7 +131,7 @@ export function releasePickedFile(id, urls = URL) {
   files.delete(id);
 }
 
-// Crops, scales and re-encodes a picked image (an avatar must be image/webp).
+// Crops, scales and re-encodes a picked image (a profile image must be image/webp).
 async function encodeImage(file, image) {
   const bitmap = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
@@ -391,7 +391,7 @@ function createVoiceRecorder(player) {
   };
 }
 
-// The tab's icon (morph.favicon): the selected agent's avatar, drawn round on a small square, or
+// The tab's icon (morph.favicon): the selected agent's profile image, drawn round on a small square, or
 // the app icon the build wrote into index.html. The app runs in a same-origin frame, so the page
 // loads the `blob:` URLs it makes (and the server's `data:` URLs) as they are; the drawn icon is a
 // `data:` URL, so the page makes no object URLs of its own to release.
@@ -460,7 +460,7 @@ export function drawFavicon(image, size = FAVICON_SIZE, makeCanvas = () => docum
 }
 
 /**
- * Keeps the page's icon. `show(url)` loads the avatar at `url` and puts it in place of the app
+ * Keeps the page's icon. `show(url)` loads the profile image at `url` and puts it in place of the app
  * icon; "" puts the app icon back, as do a load in progress and an image that fails. Only the
  * latest call counts: an older load that ends later changes nothing. The app icon's own link
  * elements are kept and put back as they were.
@@ -473,7 +473,7 @@ export function createFavicon({
 } = {}) {
   let originals = null;
   let placeholder = null;
-  let avatarLink = null;
+  let profileImageLink = null;
   let seq = 0;
 
   function capture() {
@@ -486,22 +486,22 @@ export function createFavicon({
   }
 
   function restore() {
-    if (!avatarLink) return;
+    if (!profileImageLink) return;
     for (const link of originals) placeholder.before(link);
-    avatarLink.remove();
-    avatarLink = null;
+    profileImageLink.remove();
+    profileImageLink = null;
   }
 
   function put(href) {
-    if (!avatarLink) {
-      avatarLink = doc.createElement("link");
-      avatarLink.setAttribute("rel", "icon");
-      avatarLink.setAttribute("data-morph-favicon", "");
-      placeholder.before(avatarLink);
+    if (!profileImageLink) {
+      profileImageLink = doc.createElement("link");
+      profileImageLink.setAttribute("rel", "icon");
+      profileImageLink.setAttribute("data-morph-favicon", "");
+      placeholder.before(profileImageLink);
       for (const link of originals) link.remove();
     }
     // A link of its own every time: browsers notice a new element more reliably than a new href.
-    const next = avatarLink.cloneNode(false);
+    const next = profileImageLink.cloneNode(false);
     const drawn = href.startsWith("data:image/png");
     if (drawn) {
       next.setAttribute("type", "image/png");
@@ -511,8 +511,8 @@ export function createFavicon({
       next.removeAttribute("sizes");
     }
     next.setAttribute("href", href);
-    avatarLink.replaceWith(next);
-    avatarLink = next;
+    profileImageLink.replaceWith(next);
+    profileImageLink = next;
   }
 
   async function iconFor(url) {
@@ -538,20 +538,20 @@ export function createFavicon({
   }
 
   return {
-    /** What the tab shows now: "app" or the avatar link's href. */
-    current: () => (avatarLink ? String(avatarLink.getAttribute("href") || "") : "app"),
+    /** What the tab shows now: "app" or the profile image link's href. */
+    current: () => (profileImageLink ? String(profileImageLink.getAttribute("href") || "") : "app"),
     async show(url) {
       capture();
       const id = (seq += 1);
       const source = String(url || "").trim();
-      // The app icon while the avatar loads, never the previous agent's.
+      // The app icon while the profile image loads, never the previous agent's.
       restore();
       if (!source) return "app";
       try {
         const href = await iconFor(source);
         if (id !== seq) return "stale";
         put(href);
-        return "avatar";
+        return "profile_image";
       } catch (error) {
         if (id !== seq) return "stale";
         restore();

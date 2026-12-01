@@ -28,7 +28,7 @@ import type { ArtifactPreviews } from "../../components/chat/ArtifactPreviewCard
 import type { HistoryItem } from "../../components/chat/ChatHistoryItem";
 import { activityEntries, ChatActivityEntries, ChatPlanSteps, planProgress } from "../../components/chat/ChatStatusCard";
 import { ChatTerminal, TERMINAL_BG, TERMINAL_FG, TERMINAL_MUTED, TERMINAL_NOTE } from "../../components/chat/ChatTerminal";
-import { ChatWorkerOutput, replyWorkers, WorkerAvatar } from "../../components/chat/ChatWorkerRoster";
+import { ChatWorkerOutput, replyWorkers, WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
 import { ChatProcessTree } from "../../components/chat/ChatProcessTree";
 import { OverflowWraps } from "../../components/chat/OverflowLine";
 import { t } from "../../components/chat/i18n";
@@ -212,7 +212,7 @@ export function ActivityDetailPanel(props: {
       >
         <If when={item() && has()}>
           <If when={kind() === "worker" && worker()} else={<StatusMark state={markState()} testID={`chat-detail-mark-${markState()}`} />}>
-            <WorkerAvatar avatarStyle={worker()?.avatarStyle ?? ""} />
+            <WorkerProfileImage profileImageStyle={worker()?.profileImageStyle ?? ""} />
           </If>
         </If>
         <Text class={`min-w-0 flex-1 text-(--text-15) font-semibold leading-(--leading-22) line-clamp-1 ${props.dark ? TERMINAL_FG : "text-foreground"}`} role="header" testID="chat-detail-title">

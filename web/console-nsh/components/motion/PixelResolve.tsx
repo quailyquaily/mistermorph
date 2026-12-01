@@ -1,9 +1,9 @@
 // Something coming into focus as the brand's "pixel becomes smooth" (design/DESIGN.md §2): its
 // content drawn in coarse square pixels that grow finer, 12pt, 8, 6, 4, 3, 2, then smooth, in steps
-// rather than a blur, as a dot matrix resolving. The Contacts panel's avatar resolves so each time a
+// rather than a blur, as a dot matrix resolving. The Contacts panel's profile image resolves so each time a
 // contact opens in it.
 //
-//   <PixelResolve watch={contactID()} size={88}><KindAvatar … /></PixelResolve>
+//   <PixelResolve watch={contactID()} size={88}><KindProfileImage … /></PixelResolve>
 //
 // It plays when it is made and each time `watch` changes. A GPU shader (`ShaderEffect`) samples the
 // content once per cell; where the platform draws no shaders (`shadersAvailable()`: no GPU, a

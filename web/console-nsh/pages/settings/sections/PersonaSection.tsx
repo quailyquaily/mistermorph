@@ -1,12 +1,12 @@
-// Persona: the avatar, the identity (identity.yaml: name, emoji, creature, vibe) and the soul
-// (soul.md). Edits go to the section save bar; the avatar saves at once, as on the Vue page.
+// Persona: the profile image, the identity (identity.yaml: name, emoji, creature, vibe) and the soul
+// (soul.md). Edits go to the section save bar; the profile image saves at once, as on the Vue page.
 import { Text, View } from "nsh";
 import { API_BASE, authState } from "../../../lib/core/context.js";
 import {
-  PERSONA_AVATAR_ENDPOINT,
-  PERSONA_AVATAR_MAX_SOURCE_BYTES,
-  PERSONA_AVATAR_SIZE,
-  PERSONA_AVATAR_SOURCE_TYPES,
+  PERSONA_PROFILE_IMAGE_ENDPOINT,
+  PERSONA_PROFILE_IMAGE_MAX_SOURCE_BYTES,
+  PERSONA_PROFILE_IMAGE_SIZE,
+  PERSONA_PROFILE_IMAGE_SOURCE_TYPES,
 } from "../../../lib/core/persona-profile.js";
 import { safeJSON } from "../../../lib/core/context.js";
 import { TextField } from "../../../components/ui";
@@ -14,19 +14,19 @@ import { ImageUploadField, type AdjustedImage, uploadAdjustedImage } from "../..
 import { AppMarkdownEditor } from "../../../components/shared/MarkdownEditor";
 import { LoadingLine, SettingField, SettingsCard } from "../../../components/settings-page/parts";
 import { markdownHeadingDecorations } from "../../../components/settings-page/markdownHeadings";
-import defaultAvatar from "../../../assets/images/app_logo_current.svg";
+import defaultProfileImage from "../../../assets/images/app_logo_current.svg";
 import { isMobile } from "../../../lib/shell";
 import type { SettingsStore } from "../store";
 import { t } from "../i18n";
 
 /**
- * Sends the avatar to the agent through the console's proxy as a PUT. The runtime takes WebP only
- * ("avatar must be image/webp"), so the host crops, scales and re-encodes the picked image to the
- * field's output (image/webp, PERSONA_AVATAR_SIZE square) on the way: uploadAdjustedImage passes
+ * Sends the profile image to the agent through the console's proxy as a PUT. The runtime takes WebP only
+ * ("profile image must be image/webp"), so the host crops, scales and re-encodes the picked image to the
+ * field's output (image/webp, PERSONA_PROFILE_IMAGE_SIZE square) on the way: uploadAdjustedImage passes
  * the adjustment as the upload's `image` option.
  */
-async function uploadAvatar(image: AdjustedImage, endpointRef: string) {
-  const query = new URLSearchParams({ endpoint: endpointRef, uri: PERSONA_AVATAR_ENDPOINT });
+async function uploadProfileImage(image: AdjustedImage, endpointRef: string) {
+  const query = new URLSearchParams({ endpoint: endpointRef, uri: PERSONA_PROFILE_IMAGE_ENDPOINT });
   const headers: Record<string, string> = {};
   if (authState.token) headers.Authorization = `Bearer ${authState.token}`;
   const result = await uploadAdjustedImage(image, {
@@ -51,24 +51,24 @@ export function PersonaSection(props: { s: SettingsStore }) {
         <LoadingLine label={t("settings_persona_title")} />
       </If>
       <SettingsCard title={t("settings_persona_title")} bodyClass={isMobile() ? "gap-2" : "gap-[18px]"}>
-        <SettingField label={t("settings_persona_avatar_title")}>
+        <SettingField label={t("settings_persona_profile_image_title")}>
           <ImageUploadField
-            previewUrl={s.personaAvatarURL()}
-            defaultImage={defaultAvatar}
+            previewUrl={s.personaProfileImageURL()}
+            defaultImage={defaultProfileImage}
             previewSize={96}
-            disabled={s.personaAvatarDisabled()}
-            busy={s.personaAvatarBusy()}
+            disabled={s.personaProfileImageDisabled()}
+            busy={s.personaProfileImageBusy()}
             crop
-            outputSize={PERSONA_AVATAR_SIZE}
+            outputSize={PERSONA_PROFILE_IMAGE_SIZE}
             outputType="image/webp"
             outputQuality={0.9}
             accept="image/png,image/jpeg,image/webp"
-            allowedTypes={Array.from(PERSONA_AVATAR_SOURCE_TYPES as Set<string>)}
-            maxBytes={PERSONA_AVATAR_MAX_SOURCE_BYTES}
-            dialogTitle={t("settings_persona_avatar_title")}
-            onSave={(image) => void s.savePersonaAvatar((endpointRef) => uploadAvatar(image, endpointRef))}
-            onDelete={() => void s.deletePersonaAvatar()}
-            testID="settings-persona-avatar"
+            allowedTypes={Array.from(PERSONA_PROFILE_IMAGE_SOURCE_TYPES as Set<string>)}
+            maxBytes={PERSONA_PROFILE_IMAGE_MAX_SOURCE_BYTES}
+            dialogTitle={t("settings_persona_profile_image_title")}
+            onSave={(image) => void s.savePersonaProfileImage((endpointRef) => uploadProfileImage(image, endpointRef))}
+            onDelete={() => void s.deletePersonaProfileImage()}
+            testID="settings-persona-profile-image"
           />
         </SettingField>
         <SettingField label={t("settings_persona_identity_name_label")}>

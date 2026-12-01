@@ -7,12 +7,12 @@ const PERSONA_SOUL_ENDPOINT = `/persona/files/${PERSONA_SOUL_FILE}`;
 // The identity and its soul as fields (rows of agent.db). The two file endpoints above stay for
 // runtimes from before agent.db, which answer 404 here.
 const PERSONA_IDENTITY_API = "/persona/identity";
-const PERSONA_AVATAR_ENDPOINT = "/persona/avatar";
+const PERSONA_PROFILE_IMAGE_ENDPOINT = "/persona/profile_image";
 const PERSONA_IDENTITY_UPDATED_EVENT = "mistermorph:persona-identity-updated";
-const PERSONA_AVATAR_UPDATED_EVENT = "mistermorph:persona-avatar-updated";
-const PERSONA_AVATAR_SIZE = 512;
-const PERSONA_AVATAR_MAX_SOURCE_BYTES = 10 * 1024 * 1024;
-const PERSONA_AVATAR_SOURCE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const PERSONA_PROFILE_IMAGE_UPDATED_EVENT = "mistermorph:persona-profile-image-updated";
+const PERSONA_PROFILE_IMAGE_SIZE = 512;
+const PERSONA_PROFILE_IMAGE_MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+const PERSONA_PROFILE_IMAGE_SOURCE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const IDENTITY_FIELDS = ["name", "creature", "vibe", "emoji"];
 const IDENTITY_YAML_FENCE_RE = /```ya?ml\s*\n([\s\S]*?)```/i;
 
@@ -206,7 +206,7 @@ async function savePersonaRecord(fetchJSON, record, change = {}) {
 }
 
 // What window events were to the Vue console: pages that show the persona listen with
-// onPersonaEvent(PERSONA_AVATAR_UPDATED_EVENT, listener), which returns a function that stops it.
+// onPersonaEvent(PERSONA_PROFILE_IMAGE_UPDATED_EVENT, listener), which returns a function that stops it.
 const personaListeners = new Map();
 
 function onPersonaEvent(name, listener) {
@@ -223,8 +223,8 @@ function emitPersonaEvent(name) {
   }
 }
 
-function dispatchPersonaAvatarUpdated() {
-  emitPersonaEvent(PERSONA_AVATAR_UPDATED_EVENT);
+function dispatchPersonaProfileImageUpdated() {
+  emitPersonaEvent(PERSONA_PROFILE_IMAGE_UPDATED_EVENT);
 }
 
 function dispatchPersonaIdentityUpdated() {
@@ -240,14 +240,14 @@ export {
   buildIdentityYAML,
   buildPersonaIdentitySnapshot,
   dispatchPersonaIdentityUpdated,
-  dispatchPersonaAvatarUpdated,
+  dispatchPersonaProfileImageUpdated,
   normalizeSoulDocument,
   parseIdentityProfile,
-  PERSONA_AVATAR_ENDPOINT,
-  PERSONA_AVATAR_MAX_SOURCE_BYTES,
-  PERSONA_AVATAR_SIZE,
-  PERSONA_AVATAR_SOURCE_TYPES,
-  PERSONA_AVATAR_UPDATED_EVENT,
+  PERSONA_PROFILE_IMAGE_ENDPOINT,
+  PERSONA_PROFILE_IMAGE_MAX_SOURCE_BYTES,
+  PERSONA_PROFILE_IMAGE_SIZE,
+  PERSONA_PROFILE_IMAGE_SOURCE_TYPES,
+  PERSONA_PROFILE_IMAGE_UPDATED_EVENT,
   PERSONA_IDENTITY_API,
   PERSONA_IDENTITY_ENDPOINT,
   PERSONA_IDENTITY_FILE,

@@ -62,7 +62,7 @@ Everything is drawn in a 100 × 100 box.
 The 16 px drawing puts its lines on whole pixels (4, 8 and 12 of 16), which keeps it sharp in a browser tab.
 
 Choose the drawing by device pixels, not CSS pixels: CSS size × pixel ratio. Most screens are retina (2×), so in
-the UI every logo shown below 64 CSS px (favicon SVG, login, boot splash, avatars) uses the 64 drawing. The 32 and
+the UI every logo shown below 64 CSS px (favicon SVG, login, boot splash, profile images) uses the 64 drawing. The 32 and
 16 drawings are for bitmaps that are picked by their exact pixel size, such as the entries in `favicon.ico`, and for
 1× screens.
 
@@ -72,7 +72,7 @@ the UI every logo shown below 64 CSS px (favicon SVG, login, boot splash, avatar
   1024 canvas, with a soft shadow (0 10 px, blur 12, 32% black).
 - **iOS, Android, web manifests:** export the square with no corner radius and no transparency; the platform cuts the
   shape. The ghost (*r* 34–38) sits inside Android's 80% safe zone.
-- **Circular avatars:** the 64 drawing on a square ground, its rows running edge to edge; the circle crop reads as
+- **Circular profile images:** the 64 drawing on a square ground, its rows running edge to edge; the circle crop reads as
   the ghost's sphere.
 
 ### Lockup

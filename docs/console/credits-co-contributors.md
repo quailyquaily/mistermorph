@@ -51,7 +51,7 @@ Everything comes from `assets/credits/data.json`, embedded in the binary and ser
 | Field | Rule |
 | --- | --- |
 | `id` | Stable, unique among co-contributors; it is the person's address. |
-| `name`, `link` | The name and link the person agreed to show. `link` is optional and must be `https`; a GitHub profile link also gives the avatar. |
+| `name`, `link` | The name and link the person agreed to show. `link` is optional and must be `https`; a GitHub profile link also gives the profile image. |
 | `consent` | Must be `true`. The file does not load otherwise. |
 | `requests[].id` | Stable, unique within the person. |
 | `summary` | One sentence saying what was asked for. |
@@ -77,7 +77,7 @@ Commit links are made from the repository's address and the SHA.
 - **Never guess a SHA.** Until the first commit is confirmed, use `pending`: the request still
   shows, without a commit link.
 - **Only people who agreed.** Get the person's agreement to the name, the link (and so the
-  avatar) and the summaries before adding them. Nothing about a person who has not agreed belongs
+  profile image) and the summaries before adding them. Nothing about a person who has not agreed belongs
   in this repository: no draft entry, no private message, no email, no internal link. The
   decoder rejects fields it does not know, which keeps such notes out of the file.
 - **Removal has limits.** Removing an entry takes it out of later releases. Releases already

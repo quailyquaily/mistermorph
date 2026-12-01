@@ -1,13 +1,13 @@
-// A contact's card in the Contacts library (pages/contacts/ContactsPage.tsx), and the avatar with
+// A contact's card in the Contacts library (pages/contacts/ContactsPage.tsx), and the profile image with
 // its kind badge that the card and the panel show.
 //
-// The card: the avatar (64pt) is its hero; the name (15pt bold), the kind as a mono readout, and
+// The card: the profile image (64pt) is its hero; the name (15pt bold), the kind as a mono readout, and
 // under a hairline the channel's logo with the handle in mono. Hovered it takes the column rows'
 // soft fill. The selection is the library's, as the column lists' is: one highlight that glides from
 // card to card (ContactsPage.tsx), so the card draws none of its own.
 //
 // On a phone the library keeps at least three cards a row, so there the card is compact
-// (`geometry.compact`): the same parts in the same order, smaller: a 44pt avatar, the name at 13pt,
+// (`geometry.compact`): the same parts in the same order, smaller: a 44pt profile image, the name at 13pt,
 // the kind at 9pt, the handle at 10pt, less padding, a lower card (COMPACT_CARD_HEIGHT). Each line
 // stays one line cut to the card's width (the name and the handle fade out, FadeText); the whole
 // card is still the button, and its accessibility label still says all of it.
@@ -24,12 +24,12 @@
 import { cleanup, createMotion, effect, Image, Text, untracked, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { ContactAvatar } from "../../components/shared/ContactAvatar";
+import { ContactProfileImage } from "../../components/shared/ContactProfileImage";
 import { Icon } from "../../components/ui";
 import { ROW_TRANSITION } from "../../components/knowledge/parts";
 import { createPartProbe, type PartLayoutListener } from "../../components/shared/partProbe";
 import { FadeText, MOTION_EASE, MOTION_EXIT_EASE, motionMs, PIXEL_RESOLVE_MS, PixelResolve } from "../../components/motion";
-import { agentLinkAvatarURL } from "../../lib/core/agent-link-avatar.js";
+import { agentLinkProfileImageURL } from "../../lib/core/agent-link-profile-image.js";
 import { endpointState } from "../../lib/core/context.js";
 import { cardHandle, channelLogo, contactAccessibilityLabel, displayName, isAgent, kindText, type Contact } from "./contact-format";
 
@@ -62,7 +62,7 @@ export function cardHeight(compact: boolean, scale = 1) {
 /** What differs between the card and the compact card. */
 const LOOK = {
   regular: {
-    avatar: 64,
+    profileImage: 64,
     card: "px-3.5 pb-4 pt-[26px]",
     nameBox: "mt-4",
     name: "text-(--text-15) font-bold leading-(--leading-19-5) tracking-[-0.01em] text-foreground",
@@ -74,7 +74,7 @@ const LOOK = {
     handleFade: 16,
   },
   compact: {
-    avatar: 44,
+    profileImage: 44,
     card: "px-2 pb-2.5 pt-4",
     nameBox: "mt-2.5",
     name: "text-(--text-13) font-bold leading-(--leading-17) tracking-[-0.01em] text-foreground",
@@ -97,14 +97,14 @@ export function cardPlace(index: number, geometry: LibraryGeometry) {
 export type LibraryMotion = "glide" | "cascade" | null;
 
 /**
- * The avatar with its kind badge (a person or an agent) at its lower right: a disc of the
- * theme's `avatar` fill (white in a light theme, a raised surface in a dark one) 22 % of
- * the avatar wide, 1pt past its edge, the avatar cut away round it (Vue .contacts-kind-badge).
- * `resolve`: the avatar comes into focus from coarse pixels each time it changes (PixelResolve), and
+ * The profile image with its kind badge (a person or an agent) at its lower right: a disc of the
+ * theme's `profile image` fill (white in a light theme, a raised surface in a dark one) 22 % of
+ * the profile image wide, 1pt past its edge, the profile image cut away round it (Vue .contacts-kind-badge).
+ * `resolve`: the profile image comes into focus from coarse pixels each time it changes (PixelResolve), and
  * the badge, which stays out of the shader (its icon is a mask the shader's picture does not keep),
  * pops in once it has.
  */
-export function KindAvatar(props: { item: Contact; size: number; resolve?: string }) {
+export function KindProfileImage(props: { item: Contact; size: number; resolve?: string }) {
   const scale = () => props.size / 64;
   const badge = () => Math.round(14 * scale());
   const centre = () => props.size - 6 * scale();
@@ -123,10 +123,10 @@ export function KindAvatar(props: { item: Contact; size: number; resolve?: strin
       );
     });
   });
-  const avatar = () => (
-    <ContactAvatar
+  const profileImage = () => (
+    <ContactProfileImage
       item={props.item}
-      imageURL={agentLinkAvatarURL(props.item, endpointState.items)}
+      imageURL={agentLinkProfileImageURL(props.item, endpointState.items)}
       name={displayName(props.item)}
       endpointRef={endpointState.selectedRef}
       size={props.size}
@@ -135,13 +135,13 @@ export function KindAvatar(props: { item: Contact; size: number; resolve?: strin
   );
   return (
     <View class="relative" accessibilityElementsHidden style={{ width: props.size, height: props.size }}>
-      <If when={props.resolve !== undefined} else={avatar()}>
+      <If when={props.resolve !== undefined} else={profileImage()}>
         <PixelResolve watch={props.resolve} size={props.size}>
-          {avatar()}
+          {profileImage()}
         </PixelResolve>
       </If>
       <View
-        class="absolute -bottom-px -right-px items-center justify-center rounded-full bg-avatar"
+        class="absolute -bottom-px -right-px items-center justify-center rounded-full bg-profile-image"
         testID="contact-kind-badge"
         style={{ width: badge(), height: badge(), boxShadow: "inset 0 0 0 1px rgba(24, 24, 50, 0.09)", ...badgeMotion.style }}
       >
@@ -181,7 +181,7 @@ export function ContactCard(props: {
   /** A filter is taking it out. */
   leaving: boolean;
   onPress: () => void;
-  /** For tests: where the card and its parts lie on the page (`card:<id>`, `avatar:<id>`,
+  /** For tests: where the card and its parts lie on the page (`card:<id>`, `profile image:<id>`,
    *  `name:<id>`, `kind:<id>`, `foot:<id>`, `handle:<id>`). */
   onPartLayout?: PartLayoutListener;
 }) {
@@ -269,9 +269,9 @@ export function ContactCard(props: {
         class={`items-center rounded-[16px] border border-line-faint bg-card hover:bg-hover-soft ${look().card}`}
         style={{ height: props.geometry.height, ...ROW_TRANSITION }}
       >
-        <View {...part("avatar")}>
-          <Each of={[look().avatar]} key={(size) => size}>
-            {(size) => <KindAvatar item={props.item} size={size()} />}
+        <View {...part("profile_image")}>
+          <Each of={[look().profileImage]} key={(size) => size}>
+            {(size) => <KindProfileImage item={props.item} size={size()} />}
           </Each>
         </View>
         <View class={`max-w-full items-center ${look().nameBox}`} {...part("name")}>

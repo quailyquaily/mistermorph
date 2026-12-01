@@ -208,7 +208,7 @@ function ImageScenario() {
         previewUrl={preview()}
         crop
         outputSize={512}
-        dialogTitle="Avatar"
+        dialogTitle="ProfileImage"
         maxBytes={option("maxBytes", 10 * 1024 * 1024)}
         onSave={(image) => report("image.save", image)}
         onDelete={() => {

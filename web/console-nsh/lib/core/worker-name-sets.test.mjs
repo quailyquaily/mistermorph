@@ -118,18 +118,18 @@ test("recorded names never move to the set preferred now", () => {
 });
 
 test("worker records keep their name set through normalization", () => {
-  assert.deepEqual(readWorkerIndices({ name_set: "Musicians", name_index: 3, avatar_index: 1 }), {
+  assert.deepEqual(readWorkerIndices({ name_set: "Musicians", name_index: 3, profile_image_index: 1 }), {
     nameSet: "musicians",
     nameIndex: 3,
-    avatarIndex: 1,
+    profileImageIndex: 1,
   });
   assert.deepEqual(readWorkerIndices({ nameSet: "poets" }), { nameSet: "poets" });
   assert.deepEqual(readWorkerIndices({ name_index: 3 }), { nameIndex: 3 });
   assert.deepEqual(readWorkerIndices({ name_set: "  " }), {});
   // The roster keeps the set across repeated normalization (live updates, then a reload).
   const raw = [
-    { id: "worker-1", name: "Chopin", name_set: "musicians", name_index: 3, avatar_index: 2, kind: "subagent" },
-    { id: "worker-2", name: "Darwin", name_index: 3, avatar_index: 4, kind: "coder" },
+    { id: "worker-1", name: "Chopin", name_set: "musicians", name_index: 3, profile_image_index: 2, kind: "subagent" },
+    { id: "worker-2", name: "Darwin", name_index: 3, profile_image_index: 4, kind: "coder" },
   ];
   const once = normalizeActivityWorkers(raw);
   const twice = normalizeActivityWorkers(once);

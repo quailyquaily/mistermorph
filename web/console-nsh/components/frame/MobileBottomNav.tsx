@@ -39,11 +39,11 @@ import {
 import { navCompact, resetNavScroll } from "../../lib/navScroll";
 import { onSystemBack } from "../../lib/systemBack";
 import { bezier, easeProgress, MOTION_EASE, MOTION_EXIT_EASE, MOTION_SHEET_IN, MOTION_SHEET_OUT, motionMs } from "../motion/tokens";
-import defaultEndpointAvatar from "../../assets/images/app_logo_current.svg";
+import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
 import { mobilePopupEntrance } from "../../lib/mobilePopup";
 import { CONTINUOUS } from "../corners";
 import { holdEscape, MENU_POPUP_STYLE, POPUP_RADIUS, POPUP_TITLE_HEIGHT, PopupTitle, type IconName } from "../ui";
-import { AgentAvatar, AgentList } from "./AgentSwitcher";
+import { AgentProfileImage, AgentList } from "./AgentSwitcher";
 import { usePersonaSummary } from "./personaSummary";
 import { NavList } from "./Sidebar";
 import { uiSlots } from "./slots";
@@ -363,7 +363,7 @@ export function watchNavPanel(listener: ((moment: NavPanelMoment) => void) | nul
 export function MobileBottomNav(
   props: { onSlotLayout?: (name: string, frame: MobileNavFrame) => void; onResize?: (expanded: boolean, ms: number) => void } = {},
 ) {
-  const { personaAvatarURL } = usePersonaSummary();
+  const { personaProfileImageURL } = usePersonaSummary();
   // Expanded on each page the navigation shows on: shown again, or another page, starts there, and
   // whatever the last page's scroller said is forgotten (lib/navScroll.ts).
   effect(() => {
@@ -427,7 +427,7 @@ export function MobileBottomNav(
   const moreTitle = () => moreCurrentItem()?.title || t("nav_more");
 
   const selectedName = () => selectedEndpointItem()?.title || t("nav_agent");
-  const selectedAvatar = () => personaAvatarURL() || selectedEndpointItem()?.image || defaultEndpointAvatar;
+  const selectedProfileImage = () => personaProfileImageURL() || selectedEndpointItem()?.image || defaultEndpointProfileImage;
 
   // The capsule holds its slots and no more, centred (the shared CapsuleNav): each slot has its
   // own stretch of the row, NAV_SLOT_MAX wide where the strip has room and narrower on a narrow
@@ -446,7 +446,7 @@ export function MobileBottomNav(
     // (no ring, no status mark, no press fill); the pill behind it marks it selected, and the list
     // shows whether the agent is connected. It is not a page, so it takes no caption in the
     // expanded capsule either: the portrait is its name there, centred in its slot.
-    { id: AGENT_SLOT, label: `${t("nav_agent")}: ${selectedName()}`, glyph: () => <AgentAvatar image={selectedAvatar()} size={28} />, testID: "mobile-nav-agent" },
+    { id: AGENT_SLOT, label: `${t("nav_agent")}: ${selectedName()}`, glyph: () => <AgentProfileImage image={selectedProfileImage()} size={28} />, testID: "mobile-nav-agent" },
   ]);
   const activeId = () => {
     const at = activeSlot();

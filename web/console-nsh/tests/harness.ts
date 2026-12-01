@@ -134,7 +134,7 @@ export function localEndpoint(overrides: Record<string, unknown> = {}) {
     can_submit: true,
     health_pending: false,
     submit_endpoint_ref: "",
-    avatar_url: "",
+    profile_image_url: "",
     instance_id: "local",
     ...overrides,
   };

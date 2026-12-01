@@ -1,19 +1,19 @@
-// A test entry for tests/avatar-fallbacks.test.tsx and tests/web/avatar-fallbacks.test.tsx: the
-// avatars that are not contacts' (an agent's, the upload field's in the page and in its dialog, a
+// A test entry for tests/profile-image-fallbacks.test.tsx and tests/web/profile-image-fallbacks.test.tsx: the
+// profile images that are not contacts' (an agent's, the upload field's in the page and in its dialog, a
 // contributor's, an agent on the overview), each with the same image, changed in place. No network.
 import type { CanvasRenderingContext2D } from "nsh";
 import { mount, signal, Text, token, View } from "nsh";
 import { Button } from "nsh/base";
-import { AgentAvatar } from "../../components/frame/AgentSwitcher";
-import { CreditAvatar } from "../../components/settings/CoContributors";
+import { AgentProfileImage } from "../../components/frame/AgentSwitcher";
+import { CreditProfileImage } from "../../components/settings/CoContributors";
 import { ImageUploadField } from "../../components/settings/ImageUploadField";
-import { CutoutAvatar } from "../../components/shared/CutoutAvatar";
+import { CutoutProfileImage } from "../../components/shared/CutoutProfileImage";
 import { createImageUse } from "../../components/shared/usableImage";
 import { THEMES } from "../../lib/core/themes.js";
 import { themeState } from "../../lib/stores/index.js";
-import { DEFAULT_AVATAR_MARKUP } from "../../pages/setup/default-avatar";
+import { DEFAULT_PROFILE_IMAGE_MARKUP } from "../../pages/setup/default-profile-image";
 import logo from "../../assets/images/app_logo_current.svg";
-import { IMAGES } from "./avatar-images";
+import { IMAGES } from "./profile-images";
 
 const image = signal("");
 // GitHub's pictures come from the network: only the headless tests, which load none, give it a link.
@@ -27,7 +27,7 @@ function Portrait() {
     cx.fillRect(size / 4, size / 4, size / 2, size / 2);
   };
   return (
-    <CutoutAvatar
+    <CutoutProfileImage
       size={64}
       image={use}
       paint={paint}
@@ -64,15 +64,15 @@ mount(() => (
       </Each>
     </View>
     <View class="flex-row items-center gap-3">
-      <AgentAvatar image={image()} size={24} testID="agent" />
-      <AgentAvatar image={image()} size={64} testID="agent-large" />
-      <AgentAvatar image={image()} size={24} dim testID="agent-dim" />
-      <CreditAvatar id="p" name="Ada Lovelace" link={link()} testID="credit" />
+      <AgentProfileImage image={image()} size={24} testID="agent" />
+      <AgentProfileImage image={image()} size={64} testID="agent-large" />
+      <AgentProfileImage image={image()} size={24} dim testID="agent-dim" />
+      <CreditProfileImage id="p" name="Ada Lovelace" link={link()} testID="credit" />
       <Portrait />
     </View>
     <View class="flex-row items-start gap-3">
       <ImageUploadField previewUrl={image()} defaultImage={logo} testID="upload-logo" />
-      <ImageUploadField previewUrl={image()} defaultMarkup={DEFAULT_AVATAR_MARKUP} testID="upload-markup" />
+      <ImageUploadField previewUrl={image()} defaultMarkup={DEFAULT_PROFILE_IMAGE_MARKUP} testID="upload-markup" />
       <ImageUploadField previewUrl={image()} testID="upload-cube" />
     </View>
   </View>

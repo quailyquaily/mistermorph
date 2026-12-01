@@ -93,7 +93,7 @@ function readyConsole(options: { local?: AgentState; remote?: AgentState; extra?
       if (typeof body.soul === "string") state.soul = body.soul.trim();
       return { body: identityBody(state) };
     },
-    "GET /proxy/download:/persona/avatar": { status: 404, body: { error: "not found" } },
+    "GET /proxy/download:/persona/profile_image": { status: 404, body: { error: "not found" } },
     ...(options.extra || {}),
   };
   return { local, remote, api };

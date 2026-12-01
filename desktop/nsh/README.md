@@ -14,7 +14,7 @@ stops it on quit.
 | `src/backend.rs` | Finding, downloading, starting, health-checking and stopping `morph console serve` |
 | `src/update.rs` | The update check (`internal/updatecheck` in Rust) |
 | `src/paste.rs` | The local files a paste names |
-| `src/files.rs` | Picked files, uploads (multipart or raw, with progress; avatar re-encoding), saves |
+| `src/files.rs` | Picked files, uploads (multipart or raw, with progress; profile image re-encoding), saves |
 | `src/config.rs`, `store.rs`, `window_state.rs`, `paths.rs`, `desktop_log.rs`, `notify.rs`, `startup_error.rs` | The small parts |
 
 ## Build

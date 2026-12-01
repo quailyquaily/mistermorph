@@ -2465,12 +2465,12 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
         '500':
           $ref: '#/components/responses/InternalError'
-  /contacts/avatar:
+  /contacts/profile_image:
     get:
-      operationId: getContactAvatar
+      operationId: getContactProfileImage
       tags:
       - Contacts
-      summary: Read a cached contact avatar
+      summary: Read a cached contact profile image
       parameters:
       - name: contact_id
         in: query
@@ -2480,7 +2480,7 @@ paths:
           minLength: 1
       responses:
         '200':
-          description: Avatar image bytes
+          description: Profile image bytes
           content:
             image/*:
               schema:
@@ -2496,12 +2496,12 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
         '500':
           $ref: '#/components/responses/InternalError'
-  /persona/avatar:
+  /persona/profile_image:
     get:
-      operationId: getPersonaAvatar
+      operationId: getPersonaProfileImage
       tags:
       - State
-      summary: Read the agent avatar
+      summary: Read the agent profile image
       responses:
         '200':
           description: WebP image bytes
@@ -2519,10 +2519,10 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
     put:
-      operationId: putPersonaAvatar
+      operationId: putPersonaProfileImage
       tags:
       - State
-      summary: Replace the agent avatar
+      summary: Replace the agent profile image
       requestBody:
         required: true
         content:
@@ -2549,11 +2549,11 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
     delete:
-      operationId: deletePersonaAvatar
+      operationId: deletePersonaProfileImage
       tags:
       - State
-      summary: Remove the agent avatar
-      description: Succeeds if the avatar is already absent.
+      summary: Remove the agent profile image
+      description: Succeeds if the profile image is already absent.
       responses:
         '200':
           description: Success
@@ -5384,7 +5384,7 @@ components:
           type: string
         agent_name:
           type: string
-        agent_avatar_url:
+        agent_profile_image_url:
           type: string
         instance_id:
           type: string
@@ -5408,7 +5408,7 @@ components:
           type: string
         agent_name:
           type: string
-        agent_avatar_url:
+        agent_profile_image_url:
           type: string
         submit_enabled:
           type: boolean
@@ -5862,7 +5862,7 @@ components:
           format: date-time
         status:
           type: string
-        avatar_url:
+        profile_image_url:
           type: string
       required:
       - contact_id

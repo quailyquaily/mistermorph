@@ -55,7 +55,7 @@ impl Picked {
     }
 }
 
-/// The largest image a picked file's preview carries (the console takes avatars up to 10 MB).
+/// The largest image a picked file's preview carries (the console takes profile images up to 10 MB).
 pub const PREVIEW_MAX_BYTES: u64 = 16 << 20;
 
 /// The files the app holds ids of.
@@ -230,7 +230,7 @@ pub struct UploadRequest {
     pub headers: HashMap<String, String>,
     pub field: String,
     pub fields: HashMap<String, String>,
-    /// Send the image cropped, scaled and re-encoded instead of the file (an avatar).
+    /// Send the image cropped, scaled and re-encoded instead of the file (a profile image).
     pub image: Option<ImageTarget>,
 }
 
@@ -664,7 +664,7 @@ mod tests {
 
     #[test]
     fn previews_a_picked_png_the_console_may_load() {
-        let path = std::env::temp_dir().join(format!("morph-files-{}/picked-avatar.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("morph-files-{}/picked-profile-image.png", std::process::id()));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         image::RgbaImage::from_pixel(40, 20, image::Rgba([1, 2, 3, 255])).save(&path).unwrap();
         let picked = Picked::describe(&path).unwrap();
@@ -718,10 +718,10 @@ mod tests {
         assert!(console_access().allows_media(&preview));
         let (_, data) = preview.split_once(',').unwrap();
         assert!(image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(data).unwrap()).is_err());
-        // Uploading it as an avatar fails with a message, nothing is sent.
+        // Uploading it as a profile image fails with a message, nothing is sent.
         let target = ImageTarget { crop: Crop { sx: 0.0, sy: 0.0, sw: 1.0, sh: 1.0 }, width: 8, height: 8, mime: "image/webp".into(), quality: 0.9 };
         assert!(encode_image(&path, &target).unwrap_err().starts_with("read the image"));
-        let request = UploadRequest { url: "http://127.0.0.1:9/avatar".into(), field: "file".into(), image: Some(target), ..Default::default() };
+        let request = UploadRequest { url: "http://127.0.0.1:9/profile_image".into(), field: "file".into(), image: Some(target), ..Default::default() };
         assert!(upload(&picked, &request, "", |_, _| {}).unwrap_err().starts_with("read the image"));
     }
 
@@ -731,7 +731,7 @@ mod tests {
         let pdf = temp_file("pick.pdf", b"%PDF");
         let mut registry = Registry::default();
         let mut skipped = Vec::new();
-        // Cancelled: nothing picked, nothing registered (the avatar stays as it was).
+        // Cancelled: nothing picked, nothing registered (the profile image stays as it was).
         let cancelled = pick_answer(None, "image/*", |_| panic!("nothing was chosen"), |s| skipped.push(s));
         assert_eq!(cancelled, json!([]));
         // Chosen: what `accept` takes, with ids; the rest is skipped.
@@ -922,14 +922,14 @@ mod tests {
     }
 
     #[test]
-    fn uploads_an_encoded_avatar() {
-        let path = std::env::temp_dir().join(format!("morph-files-{}/avatar.png", std::process::id()));
+    fn uploads_an_encoded_profile_image() {
+        let path = std::env::temp_dir().join(format!("morph-files-{}/profile_image.png", std::process::id()));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         image::RgbaImage::from_pixel(30, 30, image::Rgba([10, 200, 10, 255])).save(&path).unwrap();
         let picked = Picked::describe(&path).unwrap();
         let (origin, server) = serve_once();
         let request = UploadRequest {
-            url: "/avatar".into(),
+            url: "/profile_image".into(),
             field: "file".into(),
             image: Some(ImageTarget { crop: Crop { sx: 0.0, sy: 0.0, sw: 30.0, sh: 30.0 }, width: 16, height: 16, mime: "image/webp".into(), quality: 0.9 }),
             ..Default::default()
@@ -938,6 +938,6 @@ mod tests {
         assert_eq!(result["status"], 201);
         let (_, body) = server.join().unwrap();
         let text = String::from_utf8_lossy(&body);
-        assert!(text.contains("filename=\"avatar.webp\"\r\nContent-Type: image/webp\r\n\r\nRIFF"), "{text}");
+        assert!(text.contains("filename=\"profile_image.webp\"\r\nContent-Type: image/webp\r\n\r\nRIFF"), "{text}");
     }
 }

@@ -1,21 +1,21 @@
-// A test entry for tests/contact-avatar.test.tsx and tests/web/contact-avatar.test.tsx: the shared
-// contact avatar without a photo at the sizes the console shows it in, plain and notched, on the
-// surfaces it sits on, and two avatars (plain and notched) whose contact changes in place, as a
+// A test entry for tests/contact-profile-image.test.tsx and tests/web/contact-profile-image.test.tsx: the shared
+// contact profile image without a photo at the sizes the console shows it in, plain and notched, on the
+// surfaces it sits on, and two profile images (plain and notched) whose contact changes in place, as a
 // recycled row's does. Every theme has a button; downloads answer in the app (no network).
 import { mount, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { ContactAvatar } from "../../components/shared/ContactAvatar";
-import { IMAGES } from "./avatar-images";
+import { ContactProfileImage } from "../../components/shared/ContactProfileImage";
+import { IMAGES } from "./profile-images";
 import { themeState } from "../../lib/stores/index.js";
 import { THEMES } from "../../lib/core/themes.js";
-import { KindAvatar } from "../../pages/contacts/ContactCard";
+import { KindProfileImage } from "../../pages/contacts/ContactCard";
 
 const RED = IMAGES.photo;
 const bytesOf = (url: string) => Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0));
 
-/** The downloads of `/held` avatars, answered when the test says. */
+/** The downloads of `/held` profile images, answered when the test says. */
 const held: (() => void)[] = [];
-/** The downloads asked for, each as its endpoint, its avatar and how it may use the browser's cache. */
+/** The downloads asked for, each as its endpoint, its profile image and how it may use the browser's cache. */
 const requests = signal<string[]>([]);
 /** The object URLs made of downloads (a canvas of a native app draws none). */
 const objectURLs = signal(0);
@@ -108,25 +108,25 @@ mount(() => (
     <Text class="text-xs text-foreground">{`requests: ${requests().join(", ")}`}</Text>
     <Text class="text-xs text-foreground">{`object URLs: ${objectURLs()}`}</Text>
     <View testID="ground" class="flex-row gap-3 bg-background">
-      <ContactAvatar
+      <ContactProfileImage
         testID="row"
-        item={{ avatar_url: subject().path }}
+        item={{ profile_image_url: subject().path }}
         imageURL={subject().image}
         name={subject().name}
         endpointRef={endpoint()}
         size="detail"
       />
-      <ContactAvatar
+      <ContactProfileImage
         testID="row-notched"
-        item={{ avatar_url: subject().path }}
+        item={{ profile_image_url: subject().path }}
         imageURL={subject().image}
         name={subject().name}
         endpointRef={endpoint()}
         size="detail"
         notch={notchOf("detail")}
       />
-      <KindAvatar item={{ contact_id: "a", nickname: "Grace", kind: "human" } as any} size={64} />
-      <KindAvatar item={{ contact_id: "b", nickname: "Helper", kind: "agent" } as any} size={44} />
+      <KindProfileImage item={{ contact_id: "a", nickname: "Grace", kind: "human" } as any} size={64} />
+      <KindProfileImage item={{ contact_id: "b", nickname: "Helper", kind: "agent" } as any} size={44} />
     </View>
     <Each of={SURFACES} key={(surface) => surface}>
       {(surface) => (
@@ -136,14 +136,14 @@ mount(() => (
               <Each of={NAMES} key={(entry) => entry.id}>
                 {(entry) => (
                   <View class="flex-row gap-2">
-                    <ContactAvatar
+                    <ContactProfileImage
                       testID={surface() === "bg-background" ? `plain-${item().id}-${entry().id}` : undefined}
                       item={null}
                       name={entry().name}
                       endpointRef=""
                       size={item().size}
                     />
-                    <ContactAvatar
+                    <ContactProfileImage
                       testID={surface() === "bg-background" ? `notched-${item().id}-${entry().id}` : undefined}
                       item={null}
                       name={entry().name}

@@ -41,8 +41,8 @@ const DONE = task("t1", {
     activity: {
       history: [{ id: "a1", kind: "tool", name: "bash", status: "done", args: { cmd: "du -sh" } }],
       workers: [
-        { id: "w1", name: "Curie", name_index: 1, avatar_index: 0, kind: "coder", status: "done", output: "compiled 3 files" },
-        { id: "w2", name: "Noether", name_index: 4, avatar_index: 1, kind: "subagent", status: "done", result: "found 2 caches" },
+        { id: "w1", name: "Curie", name_index: 1, profile_image_index: 0, kind: "coder", status: "done", output: "compiled 3 files" },
+        { id: "w2", name: "Noether", name_index: 4, profile_image_index: 1, kind: "subagent", status: "done", result: "found 2 caches" },
       ],
     },
   },
@@ -114,7 +114,7 @@ test("plan, progress, reasoning and each worker open in the panel, never inside 
   expect(hasContext(app)).toBe(false);
   expect(inPanel(app, "Clean the disk")).toBe(false);
 
-  // A coder's output: its name, avatar, output and close, without the message either.
+  // A coder's output: its name, profile image, output and close, without the message either.
   await app.press("label:Curie · Coder · Done");
   await app.waitFor("id:chat-detail-worker");
   expect(inPanel(app, "Curie")).toBe(true);
@@ -197,7 +197,7 @@ test("Escape is the agent bubble's (with its filter), opened over the panel from
     agent_name: `Agent ${index}`,
     mode: "console",
     can_submit: true,
-    avatar_url: "",
+    profile_image_url: "",
   }));
   const { app } = await openConsole({ location: CHAT, endpoints: [localEndpoint(), ...agents], api: API });
   await app.waitFor("id:chat-status-card");
@@ -378,7 +378,7 @@ test("a worker's panel is its conversation: what the agent asked, the calls it m
             children: [{ id: "a2.1", kind: "tool", name: "bash", status: "done", args: { cmd: "du -sh /var/cache/*" } }],
           },
         ],
-        workers: [{ id: "w2", name: "Noether", name_index: 4, avatar_index: 1, kind: "subagent", status: "done", activity_id: "a2", result: "apt 1.2G, pip 800M" }],
+        workers: [{ id: "w2", name: "Noether", name_index: 4, profile_image_index: 1, kind: "subagent", status: "done", activity_id: "a2", result: "apt 1.2G, pip 800M" }],
       },
     },
   });
@@ -410,8 +410,8 @@ test("a worker's panel shows the whole task the agent sent, exactly, live and re
   expect(LONG_SPAWN_TASK.length > 8000 && LONG_CODER_TASK.length > 8000).toBe(true);
   let status = "running";
   const workers = () => [
-    { id: "w1", name: "Curie", name_index: 1, avatar_index: 0, kind: "coder", status, activity_id: "c1", task: LONG_CODER_TASK, output: "working" },
-    { id: "w2", name: "Noether", name_index: 4, avatar_index: 1, kind: "subagent", status, activity_id: "s1", task: LONG_SPAWN_TASK },
+    { id: "w1", name: "Curie", name_index: 1, profile_image_index: 0, kind: "coder", status, activity_id: "c1", task: LONG_CODER_TASK, output: "working" },
+    { id: "w2", name: "Noether", name_index: 4, profile_image_index: 1, kind: "subagent", status, activity_id: "s1", task: LONG_SPAWN_TASK },
   ];
   const current = () =>
     task("t1", {
@@ -465,7 +465,7 @@ test("on a phone a worker's panel shows the whole task too", async () => {
       final: { output: "ok" },
       activity: {
         history: [{ id: "c1", kind: "tool", name: "coder", status: "done", args: { task: LONG_CODER_TASK, coder: "claude" } }],
-        workers: [{ id: "w1", name: "Curie", name_index: 1, avatar_index: 0, kind: "coder", status: "done", activity_id: "c1", task: LONG_CODER_TASK, output: "done" }],
+        workers: [{ id: "w1", name: "Curie", name_index: 1, profile_image_index: 0, kind: "coder", status: "done", activity_id: "c1", task: LONG_CODER_TASK, output: "done" }],
       },
     },
   });
@@ -485,8 +485,8 @@ test("a worker asked nothing shows no task", async () => {
       activity: {
         history: [{ id: "c1", kind: "tool", name: "coder", status: "done", args: { task: " \n\t ", coder: "codex" } }],
         workers: [
-          { id: "w1", name: "Curie", name_index: 1, avatar_index: 0, kind: "coder", status: "done", activity_id: "c1", task: " \n\t ", output: "done" },
-          { id: "w2", name: "Noether", name_index: 4, avatar_index: 1, kind: "subagent", status: "done", activity_id: "gone", result: "found" },
+          { id: "w1", name: "Curie", name_index: 1, profile_image_index: 0, kind: "coder", status: "done", activity_id: "c1", task: " \n\t ", output: "done" },
+          { id: "w2", name: "Noether", name_index: 4, profile_image_index: 1, kind: "subagent", status: "done", activity_id: "gone", result: "found" },
         ],
       },
     },
@@ -541,7 +541,7 @@ test("a running task's progress and a worker's output keep growing in the open p
       result: {
         activity: {
           history,
-          workers: [{ id: "w1", name: "Curie", name_index: 1, avatar_index: 0, kind: "coder", status: "running", output: Array.from({ length: step }, (_, i) => `line ${i + 1}`).join("\n") }],
+          workers: [{ id: "w1", name: "Curie", name_index: 1, profile_image_index: 0, kind: "coder", status: "running", output: Array.from({ length: step }, (_, i) => `line ${i + 1}`).join("\n") }],
         },
       },
     });

@@ -1,28 +1,28 @@
-// A round avatar with a notch cut out of it where a badge or a status mark sits: what lies behind
+// A round profile image with a notch cut out of it where a badge or a status mark sits: what lies behind
 // (the paper and its grid, a row's hover or selection tint) shows through the gap, as the Vue
 // console's CSS masks do (OverviewView.css .endpoint-overview-portrait, ContactsView.css
-// .contacts-index-kind .contact-avatar). Masks of that shape are web-only in nsh, so the avatar is
+// .contacts-index-kind .contact-profile-image). Masks of that shape are web-only in nsh, so the profile image is
 // drawn on a Canvas clipped to the disc and then to everything but the notch (an evenodd path),
 // which every platform draws. Its content: an image cropped to cover the disc, or a drawing of
 // its own (a logo, an initial) while there is no image. A faint inner hairline keeps a pale
-// avatar from melting into the paper; the notch cuts it too.
+// profile image from melting into the paper; the notch cuts it too.
 import type { CanvasRenderingContext2D, ImageAsset, StyleProp, ViewStyle } from "nsh";
 import { Canvas, Path2D, View } from "nsh";
 import { createImageUse, ImageOf, type ImageUse } from "./usableImage";
 
-/** The notch: a circle (`r`) or a rounded box (`w`, `h`, `radius`), in the avatar's points. */
+/** The notch: a circle (`r`) or a rounded box (`w`, `h`, `radius`), in the profile image's points. */
 export type Notch = { x: number; y: number; r: number } | { x: number; y: number; w: number; h: number; radius?: number };
 
-export interface CutoutAvatarProps {
-  /** The avatar's diameter in points. */
+export interface CutoutProfileImageProps {
+  /** The profile image's diameter in points. */
   size: number;
   /** The image (natively not a `blob:` URL: no native canvas draws one), cropped to cover the disc; while it loads (or fails, or without one) `paint` draws instead. */
   src?: string | ImageAsset | null;
   /** In place of `src`: the image, followed by its owner. */
   image?: ImageUse;
-  /** Draws the avatar without an image, in a `size` square (already clipped). */
+  /** Draws the profile image without an image, in a `size` square (already clipped). */
   paint?: (cx: CanvasRenderingContext2D, size: number) => void;
-  /** The notch cut out of the avatar; none draws a whole disc. */
+  /** The notch cut out of the profile image; none draws a whole disc. */
   notch?: Notch | null;
   /** The disc's fill under the image or the drawing. */
   background?: string;
@@ -35,9 +35,9 @@ export interface CutoutAvatarProps {
   testID?: string;
 }
 
-export const AVATAR_HAIRLINE = "rgba(24, 24, 50, 0.09)";
+export const PROFILE_IMAGE_HAIRLINE = "rgba(24, 24, 50, 0.09)";
 
-export function CutoutAvatar(props: CutoutAvatarProps) {
+export function CutoutProfileImage(props: CutoutProfileImageProps) {
   // The canvas's own loads report nothing, so a view beside it, not seen, says when the image can be
   // drawn and how large it is (the crop needs that).
   const image = props.image ?? createImageUse(() => props.src, { onFailed: () => props.onError?.() });
@@ -77,7 +77,7 @@ export function CutoutAvatar(props: CutoutAvatarProps) {
       props.paint?.(cx, size);
     }
     if (props.hairline !== "none") {
-      cx.strokeStyle = props.hairline ?? AVATAR_HAIRLINE;
+      cx.strokeStyle = props.hairline ?? PROFILE_IMAGE_HAIRLINE;
       cx.lineWidth = 1;
       cx.beginPath();
       cx.arc(half, half, half - 0.5, 0, Math.PI * 2);

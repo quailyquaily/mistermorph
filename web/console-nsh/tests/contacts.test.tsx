@@ -11,14 +11,14 @@ const ALICE = {
   channel: "telegram",
   tg_username: "alice",
   status: "active",
-  avatar_url: "/contacts/avatar?contact_id=tg:1001",
+  profile_image_url: "/contacts/profile_image?contact_id=tg:1001",
   last_interaction_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
 };
 const BOT = { contact_id: `mm:${AGENT_INSTANCE}`, nickname: "Helper", kind: "agent", channel: "console", status: "active" };
 const NAMELESS = { contact_id: "slack:T1:U99", kind: "human", channel: "slack", status: "inactive" };
 // More people, after Alice in the library (the same last interaction: by their ids).
-const CAROL = { ...ALICE, contact_id: "tg:1003", nickname: "Carol", tg_username: "carol", avatar_url: "" };
-const DAVE = { ...ALICE, contact_id: "tg:1004", nickname: "Dave", tg_username: "dave", avatar_url: "" };
+const CAROL = { ...ALICE, contact_id: "tg:1003", nickname: "Carol", tg_username: "carol", profile_image_url: "" };
+const DAVE = { ...ALICE, contact_id: "tg:1004", nickname: "Dave", tg_username: "dave", profile_image_url: "" };
 
 function list(items: unknown[]) {
   return { "GET /proxy:/contacts/list": () => ({ body: { items } }) };
@@ -30,7 +30,7 @@ test("the library shows a card per contact, filters them, and a pick opens the c
     api: {
       ...list([ALICE, BOT, NAMELESS]),
       "GET /proxy:/memories": { body: { items: [{ id: "m1", description: "Likes tea", body: "Green, no sugar." }] } },
-      "GET /proxy/download:/contacts/avatar": { body: "not really an image" },
+      "GET /proxy/download:/contacts/profile_image": { body: "not really an image" },
     },
   });
   await app.waitFor("id:contact-row:tg:1001");
@@ -43,7 +43,7 @@ test("the library shows a card per contact, filters them, and a pick opens the c
   expect(app.shows("id:contact-row:slack:T1:U99 >> text:Unnamed User")).toBe(true);
   // Nothing picked: no panel, the library takes the page.
   expect(app.shows("id:contact-detail")).toBe(false);
-  await app.waitUntil(() => calls.some((call) => call.uri === "/contacts/avatar?contact_id=tg:1001"));
+  await app.waitUntil(() => calls.some((call) => call.uri === "/contacts/profile_image?contact_id=tg:1001"));
 
   await app.type("id:contacts-filter", "helper");
   await app.waitFor("id:contact-row:tg:1001", { state: "gone" });
@@ -65,11 +65,11 @@ test("the library shows a card per contact, filters them, and a pick opens the c
   expect(app.clipboard()).toBe("tg:1001");
 });
 
-test("an Agent Link contact shows its agent's avatar and no owner switch", async () => {
+test("an Agent Link contact shows its agent's profile image and no owner switch", async () => {
   const { app, calls } = await openConsole({
     location: "/e/default/contacts",
-    endpoints: [localEndpoint(), localEndpoint({ endpoint_ref: "ep_helper", name: "Helper", instance_id: AGENT_INSTANCE, avatar_url: PIXEL })],
-    api: { ...list([{ ...BOT, avatar_url: "/contacts/avatar?contact_id=bot" }]), "GET /proxy:/memories": { body: { items: [] } } },
+    endpoints: [localEndpoint(), localEndpoint({ endpoint_ref: "ep_helper", name: "Helper", instance_id: AGENT_INSTANCE, profile_image_url: PIXEL })],
+    api: { ...list([{ ...BOT, profile_image_url: "/contacts/profile_image?contact_id=bot" }]), "GET /proxy:/memories": { body: { items: [] } } },
   });
   // Agents have a tab of their own (tests/contacts-kinds.test.tsx).
   await app.press("id:contacts-tab-agent");
@@ -79,7 +79,7 @@ test("an Agent Link contact shows its agent's avatar and no owner switch", async
   expect(app.shows("id:contact-owner")).toBe(false);
   expect(app.shows("text:Primary channel")).toBe(true);
   await app.waitFor("text:The agent has no memories about this contact.");
-  // Its avatar is the endpoint's, which wins over its own: nothing is downloaded.
+  // Its profile image is the endpoint's, which wins over its own: nothing is downloaded.
   expect(calls.some((call) => call.path === "/proxy/download" && call.uri?.startsWith("/contacts"))).toBe(false);
 });
 
@@ -90,7 +90,7 @@ test("the owner switch saves with PATCH; a failure says why", async () => {
   const { app } = await openConsole({
     location: "/e/default/contacts",
     api: {
-      "GET /proxy:/contacts/list": () => ({ body: { items: [{ ...ALICE, avatar_url: "", owner }] } }),
+      "GET /proxy:/contacts/list": () => ({ body: { items: [{ ...ALICE, profile_image_url: "", owner }] } }),
       "GET /proxy:/memories": { body: { items: [] } },
       "PATCH /proxy:/contacts/item": (request) => {
         if (fail) return { status: 500, body: { error: "read-only contacts file" } };
@@ -118,7 +118,7 @@ test("Edit YAML loads the block, saves it with PUT, and keeps the editor on a re
   const { app } = await openConsole({
     location: "/e/default/contacts",
     api: {
-      ...list([{ ...ALICE, avatar_url: "" }]),
+      ...list([{ ...ALICE, profile_image_url: "" }]),
       "GET /proxy:/memories": { body: { items: [] } },
       "GET /proxy:/contacts/item": { body: { yaml: "nickname: Alice\n" } },
       "PUT /proxy:/contacts/item": (request) => {
@@ -148,7 +148,7 @@ test("a failed YAML read shows the error in the editor; Cancel leaves", async ()
   const { app } = await openConsole({
     location: "/e/default/contacts",
     api: {
-      ...list([{ ...ALICE, avatar_url: "" }]),
+      ...list([{ ...ALICE, profile_image_url: "" }]),
       "GET /proxy:/memories": { body: { items: [] } },
       "GET /proxy:/contacts/item": { status: 500, body: { error: "cannot read contacts" } },
     },
@@ -166,7 +166,7 @@ test("a contact is deleted through its menu; a failed delete is reported", async
   const { app } = await openConsole({
     location: "/e/default/contacts",
     api: {
-      "GET /proxy:/contacts/list": () => ({ body: { items: deleted ? [] : [{ ...ALICE, avatar_url: "" }] } }),
+      "GET /proxy:/contacts/list": () => ({ body: { items: deleted ? [] : [{ ...ALICE, profile_image_url: "" }] } }),
       "GET /proxy:/memories": { body: { items: [] } },
       "DELETE /proxy:/contacts/item": (request) => {
         if (fail) return { status: 500, body: { error: "locked" } };
@@ -194,7 +194,7 @@ test("a contact is deleted through its menu; a failed delete is reported", async
 test("Open in Memories goes to the contact's memories", async () => {
   const { app } = await openConsole({
     location: "/e/default/contacts",
-    api: { ...list([{ ...ALICE, avatar_url: "" }]), "GET /proxy:/memories": { body: { items: [] } } },
+    api: { ...list([{ ...ALICE, profile_image_url: "" }]), "GET /proxy:/memories": { body: { items: [] } } },
   });
   await app.press("id:contact-row:tg:1001");
   await app.press("id:contact-open-memories");
@@ -216,7 +216,7 @@ test("on a phone the index and the card take turns", async () => {
   const { app } = await openConsole({
     location: "/e/default/contacts",
     width: 420,
-    api: { ...list([{ ...ALICE, avatar_url: "" }]), "GET /proxy:/memories": { body: { items: [] } } },
+    api: { ...list([{ ...ALICE, profile_image_url: "" }]), "GET /proxy:/memories": { body: { items: [] } } },
   });
   await app.waitFor("id:contact-row:tg:1001");
   await app.press("id:contact-row:tg:1001");
@@ -230,7 +230,7 @@ test("on a phone the index and the card take turns", async () => {
 test("on a desktop the panel opens beside the library and closes with its close button and Escape", async () => {
   const { app } = await openConsole({
     location: "/e/default/contacts",
-    api: { ...list([{ ...ALICE, avatar_url: "" }, BOT, CAROL]), "GET /proxy:/memories": { body: { items: [] } } },
+    api: { ...list([{ ...ALICE, profile_image_url: "" }, BOT, CAROL]), "GET /proxy:/memories": { body: { items: [] } } },
   });
   await app.press("id:contact-row:tg:1001");
   await app.waitFor("id:contact-detail");
@@ -259,7 +259,7 @@ test("on a desktop the arrows walk the cards and Enter opens one; with the panel
   // The agent is on its own tab: the arrows walk the people.
   const { app } = await openConsole({
     location: "/e/default/contacts",
-    api: { ...list([{ ...ALICE, avatar_url: "" }, BOT, CAROL, DAVE]), "GET /proxy:/memories": { body: { items: [] } } },
+    api: { ...list([{ ...ALICE, profile_image_url: "" }, BOT, CAROL, DAVE]), "GET /proxy:/memories": { body: { items: [] } } },
   });
   await app.waitFor("id:contact-row:tg:1004");
   // The first arrow stands on the first card; Enter opens it.
@@ -287,7 +287,7 @@ test("Send message hands the message to the agent as a task and opens its topic;
   const { app } = await openConsole({
     location: "/e/default/contacts",
     api: {
-      ...list([{ ...ALICE, avatar_url: "" }]),
+      ...list([{ ...ALICE, profile_image_url: "" }]),
       "GET /proxy:/memories": { body: { items: [] } },
       "POST /proxy:/tasks": (request) => {
         task = request.json.task;

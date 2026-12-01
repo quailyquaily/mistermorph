@@ -104,12 +104,12 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		return err
 	}
 	contactsService := contacts.NewService(contactsStore)
-	avatarRefresher, err := contacts.NewContactAvatarRefresher(ctx, contactsStore, logger.With("channel", "mixin"))
+	profileImageRefresher, err := contacts.NewContactProfileImageRefresher(ctx, contactsStore, logger.With("channel", "mixin"))
 	if err != nil {
 		return err
 	}
-	defer avatarRefresher.Close()
-	if err := avatarRefresher.Prewarm(contacts.ChannelMixin, func(contact contacts.Contact) contacts.ContactAvatarFetchFunc {
+	defer profileImageRefresher.Close()
+	if err := profileImageRefresher.Prewarm(contacts.ChannelMixin, func(contact contacts.Contact) contacts.ContactProfileImageFetchFunc {
 		userID := strings.TrimSpace(contact.MixinUserID)
 		if userID == "" {
 			return nil
@@ -119,10 +119,10 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			if err != nil {
 				return nil, false, err
 			}
-			return contacts.FetchContactAvatarURL(ctx, nil, user.AvatarURL)
+			return contacts.FetchContactProfileImageURL(ctx, nil, user.ProfileImageURL)
 		}
 	}); err != nil {
-		logger.Warn("contact_avatar_prewarm_failed", "channel", "mixin", "error", err.Error())
+		logger.Warn("contact_profile_image_prewarm_failed", "channel", "mixin", "error", err.Error())
 	}
 	chatInfoStore := chatinfo.NewStore(d.RuntimePaths.ContactsDir)
 	var savedChatProfiles sync.Map
@@ -337,8 +337,8 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 					}
 					return strings.TrimSpace(bot.FullName)
 				},
-				AgentAvatarURL: strings.TrimSpace(bot.AvatarURL),
-				TaskTopic:      daemonruntime.TaskTopicRoutes{TaskReader: daemonStore},
+				AgentProfileImageURL: strings.TrimSpace(bot.ProfileImageURL),
+				TaskTopic:            daemonruntime.TaskTopicRoutes{TaskReader: daemonStore},
 				Approvals: daemonruntime.ApprovalRoutes{
 					List: approvals.listApprovals, Get: approvals.getApproval,
 					Approve: approvals.approve, Deny: approvals.deny,
@@ -580,10 +580,10 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			} else if inbound, parseErr := mixinbus.InboundMessageFromBusMessage(message); parseErr == nil {
 				user := ingress.user(handlerCtx, inbound.FromUserID)
 				userID := strings.TrimSpace(user.UserID)
-				avatarURL := strings.TrimSpace(user.AvatarURL)
+				profileImageURL := strings.TrimSpace(user.ProfileImageURL)
 				if userID != "" {
-					avatarRefresher.Enqueue("mixin:"+userID, func(ctx context.Context) ([]byte, bool, error) {
-						return contacts.FetchContactAvatarURL(ctx, nil, avatarURL)
+					profileImageRefresher.Enqueue("mixin:"+userID, func(ctx context.Context) ([]byte, bool, error) {
+						return contacts.FetchContactProfileImageURL(ctx, nil, profileImageURL)
 					})
 				}
 			}

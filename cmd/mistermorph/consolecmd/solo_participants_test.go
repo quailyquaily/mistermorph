@@ -33,8 +33,8 @@ func (soloWorkersTool) Execute(ctx context.Context, _ map[string]any) (string, e
 }
 
 func soloWorkerEvents() []agent.Event {
-	ada := &agent.WorkerMetadata{ID: "worker-1", Name: "Ada", NameSet: "scientists", NameIndex: intPtr(4), AvatarIndex: intPtr(2)}
-	milo := &agent.WorkerMetadata{ID: "worker-2", Name: "Milo", NameSet: "scientists", NameIndex: intPtr(9), AvatarIndex: intPtr(5),
+	ada := &agent.WorkerMetadata{ID: "worker-1", Name: "Ada", NameSet: "scientists", NameIndex: intPtr(4), ProfileImageIndex: intPtr(2)}
+	milo := &agent.WorkerMetadata{ID: "worker-2", Name: "Milo", NameSet: "scientists", NameIndex: intPtr(9), ProfileImageIndex: intPtr(5),
 		Processes: []agent.WorkerProcess{{PID: 424242, Program: "codex", ActivityID: "coder-1"}}}
 	events := []agent.Event{
 		{Kind: agent.EventKindToolStart, ActivityID: "spawn-1", ToolName: "spawn", Status: "running", Worker: ada, Args: map[string]any{"task": "SECRET-ASK research"}},
@@ -123,7 +123,7 @@ func TestSoloThreadCardFollowsItsTasksWorkers(t *testing.T) {
 		t.Fatalf("card after the run = %q, omitted %d", got, live.ParticipantsOmitted)
 	}
 	ada := live.Participants[0]
-	if ada.NameSet != "scientists" || ada.NameIndex == nil || *ada.NameIndex != 4 || ada.AvatarIndex == nil || *ada.AvatarIndex != 2 {
+	if ada.NameSet != "scientists" || ada.NameIndex == nil || *ada.NameIndex != 4 || ada.ProfileImageIndex == nil || *ada.ProfileImageIndex != 2 {
 		t.Fatalf("identity = %+v", ada)
 	}
 	if live.State != daemonruntime.SoloThreadRunning {

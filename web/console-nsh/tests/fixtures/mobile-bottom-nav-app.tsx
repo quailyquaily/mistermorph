@@ -25,7 +25,7 @@ if (agents > 0) {
     agent_name: `Agent ${index}`,
     mode: "console",
     can_submit: true,
-    avatar_url: "",
+    profile_image_url: "",
   }));
   endpointState.selectedRef = "ep_console_local";
 }

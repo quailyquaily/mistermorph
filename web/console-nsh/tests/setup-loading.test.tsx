@@ -108,7 +108,7 @@ for (const { stage, read, controls, input, loaded } of STEPS) {
 }
 
 test("the persona waits for its picture too: an earlier answer does not open the form", async () => {
-  const { api } = setupWorld({ late: { "GET avatar": LATE } });
+  const { api } = setupWorld({ late: { "GET profile_image": LATE } });
   const { app } = await openConsole({ location: "/e/default/setup/persona", api, kv: APPEARANCE_DONE });
   await app.waitFor("id:setup-stage-persona");
   await app.wait(300);
@@ -117,14 +117,14 @@ test("the persona waits for its picture too: an earlier answer does not open the
 });
 
 test("a picture that cannot be read is not replaced unseen; the rest goes on", async () => {
-  const { api, world } = setupWorld({ fail: { "GET avatar": { status: 500, error: "no" } } });
+  const { api, world } = setupWorld({ fail: { "GET profile_image": { status: 500, error: "no" } } });
   const { app } = await openConsole({ location: "/e/default/setup/persona", api, kv: APPEARANCE_DONE });
-  await app.waitFor("id:setup-avatar-unknown");
+  await app.waitFor("id:setup-profile-image-unknown");
   expect(app.enabled("id:image-upload-preview")).toBe(false);
   expect(app.enabled("id:setup-submit")).toBe(true);
   world.fail = {};
-  await app.press("id:setup-avatar-retry");
-  await app.waitFor("id:setup-avatar-unknown", { state: "gone" });
+  await app.press("id:setup-profile-image-retry");
+  await app.waitFor("id:setup-profile-image-unknown", { state: "gone" });
   await app.waitUntil(() => app.enabled("id:image-upload-preview"));
 });
 

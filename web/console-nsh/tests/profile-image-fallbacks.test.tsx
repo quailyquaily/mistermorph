@@ -1,12 +1,12 @@
-// FT217: the avatars that are not contacts' keep the default of their own while their image loads
+// FT217: the profile images that are not contacts' keep the default of their own while their image loads
 // and when it fails: an agent's empty disc, the upload field's logo, markup or cube (in the page and
 // in its dialog), a contributor's initials, the overview's drawing. Images that load are
-// tests/web/avatar-fallbacks.test.tsx (headless runs load none).
+// tests/web/profile-image-fallbacks.test.tsx (headless runs load none).
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { themeOf } from "../lib/core/themes.js";
 
-const start = () => open("./fixtures/avatar-fallbacks-app.tsx", { width: 900, height: 900, locale: "en-US" });
+const start = () => open("./fixtures/profile-image-fallbacks-app.tsx", { width: 900, height: 900, locale: "en-US" });
 const discOf = (theme: string) => (themeOf(theme).vars as Record<string, string>)["line-soft"].toLowerCase();
 const FIELDS = ["logo", "markup", "cube"];
 

@@ -15,7 +15,7 @@ const REMOTE = {
   agent_name: "",
   mode: "console",
   can_submit: true,
-  avatar_url: "",
+  profile_image_url: "",
 };
 const OFFLINE = { ...REMOTE, endpoint_ref: "ep_offline", url: "https://sleepy.example.com", connected: false, agent_name: "Sleepy" };
 const CHECKING = {

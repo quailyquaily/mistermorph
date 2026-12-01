@@ -44,7 +44,7 @@ const BOOT = new Set([
   "POST /stream/ticket",
   "GET /proxy:/state/files",
   "GET /proxy:/persona/identity",
-  "GET /proxy/download:/persona/avatar",
+  "GET /proxy/download:/persona/profile_image",
   "GET /proxy:/contacts/list",
 ]);
 /**

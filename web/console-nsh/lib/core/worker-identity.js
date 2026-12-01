@@ -1,6 +1,6 @@
 // What a worker looks like: its name in the Console's language and its logo style. The runtime
 // allocates both at random for each task and records them as a name set and indices (name_set,
-// name_index and avatar_index), so a worker keeps the same picks through reloads and resumes, and
+// name_index and profile_image_index), so a worker keeps the same picks through reloads and resumes, and
 // switching the language changes only the name shown. The worker's identity is its id, never its
 // name.
 
@@ -114,9 +114,9 @@ export const LEGACY_WORKER_NAME_POOLS = Object.freeze({
 
 export const WORKER_NAME_POOL_SIZE = WORKER_NAME_POOLS.en.length;
 
-// The logo styles, by avatar index: the brand's colourways (design/brand/icons), each the 64
-// circle drawing in src/assets/worker-avatars. The order is part of the recorded indices.
-export const WORKER_AVATAR_STYLES = Object.freeze(["aojashin", "night", "paper", "suimen", "rinko", "bunko", "denko"]);
+// The logo styles, by profile image index: the brand's colourways (design/brand/icons), each the 64
+// circle drawing in src/assets/worker-profile-images. The order is part of the recorded indices.
+export const WORKER_PROFILE_IMAGE_STYLES = Object.freeze(["aojashin", "night", "paper", "suimen", "rinko", "bunko", "denko"]);
 
 function text(value) {
   return String(value ?? "").trim();
@@ -220,23 +220,23 @@ function hash(value) {
   return out >>> 0;
 }
 
-// workerAvatarIndex is the worker's logo style. A record without one gets a fixed style from its
+// workerProfileImageIndex is the worker's logo style. A record without one gets a fixed style from its
 // id: "worker-<n>" takes the styles in order, as the runtime numbered them, anything else a hash.
-export function workerAvatarIndex(worker) {
-  const recorded = index(worker?.avatarIndex ?? worker?.avatar_index);
+export function workerProfileImageIndex(worker) {
+  const recorded = index(worker?.profileImageIndex ?? worker?.profile_image_index);
   if (recorded !== null) {
-    return recorded % WORKER_AVATAR_STYLES.length;
+    return recorded % WORKER_PROFILE_IMAGE_STYLES.length;
   }
   const id = text(worker?.id);
   const numbered = /^worker-([1-9]\d*)$/u.exec(id);
   if (numbered) {
-    return (Number(numbered[1]) - 1) % WORKER_AVATAR_STYLES.length;
+    return (Number(numbered[1]) - 1) % WORKER_PROFILE_IMAGE_STYLES.length;
   }
-  return hash(id) % WORKER_AVATAR_STYLES.length;
+  return hash(id) % WORKER_PROFILE_IMAGE_STYLES.length;
 }
 
-export function workerAvatarStyle(worker) {
-  return WORKER_AVATAR_STYLES[workerAvatarIndex(worker)];
+export function workerProfileImageStyle(worker) {
+  return WORKER_PROFILE_IMAGE_STYLES[workerProfileImageIndex(worker)];
 }
 
 // readWorkerIndices keeps the recorded name set and indices of a raw or already normalized worker
@@ -247,8 +247,8 @@ export function readWorkerIndices(raw) {
   const nameSet = recordedNameSet(raw);
   if (nameSet) out.nameSet = nameSet;
   const nameIndex = index(raw?.nameIndex ?? raw?.name_index);
-  const avatarIndex = index(raw?.avatarIndex ?? raw?.avatar_index);
+  const profileImageIndex = index(raw?.profileImageIndex ?? raw?.profile_image_index);
   if (nameIndex !== null) out.nameIndex = nameIndex;
-  if (avatarIndex !== null) out.avatarIndex = avatarIndex;
+  if (profileImageIndex !== null) out.profileImageIndex = profileImageIndex;
   return out;
 }

@@ -13,7 +13,7 @@ import (
 
 // WorkerMetadata identifies a worker within a task. ID is the worker's identity; Name is its
 // English display name, for logs, the model and older readers. NameSet, NameIndex and
-// AvatarIndex are the picks a client turns into a name in its own language and a logo style;
+// ProfileImageIndex are the picks a client turns into a name in its own language and a logo style;
 // records written before they existed lack them. Processes are historical records, not a claim
 // that the processes are still running.
 type WorkerMetadata struct {
@@ -25,9 +25,9 @@ type WorkerMetadata struct {
 	// NameIndex picks from the set's name pools: entry NameIndex % pool size, with the suffix
 	// "-<n+1>" for the n = NameIndex / pool size round, once a task has used every name.
 	NameIndex *int `json:"name_index,omitempty"`
-	// AvatarIndex picks one of the logo styles.
-	AvatarIndex *int            `json:"avatar_index,omitempty"`
-	Processes   []WorkerProcess `json:"processes,omitempty"`
+	// ProfileImageIndex picks one of the logo styles.
+	ProfileImageIndex *int            `json:"profile_image_index,omitempty"`
+	Processes         []WorkerProcess `json:"processes,omitempty"`
 }
 
 type WorkerProcess struct {
@@ -41,22 +41,22 @@ type workerContextKey struct{}
 type workerScope struct {
 	mu   sync.Mutex
 	next int
-	// seed decides the task's name and avatar orders; 0 keeps the legacy sequential order.
+	// seed decides the task's name and profile image orders; 0 keeps the legacy sequential order.
 	seed uint64
 	// nameSet is the pool the task's workers are named from, fixed when the task starts.
-	nameSet string
-	names   []int
-	avatars []int
-	calls   map[string]*workerState
+	nameSet       string
+	names         []int
+	profileImages []int
+	calls         map[string]*workerState
 }
 type workerState struct {
 	mu       sync.Mutex
 	metadata WorkerMetadata
 }
 
-// workerAvatarCount is the number of logo styles (the brand colourways) the Console draws
-// worker avatars from: web/console-nsh/assets/worker-avatars.
-const workerAvatarCount = 7
+// workerProfileImageCount is the number of logo styles (the brand colourways) the Console draws
+// worker profile images from: web/console-nsh/assets/worker-profile-images.
+const workerProfileImageCount = 7
 
 // newWorkerSeed draws a task's seed; tests replace it to control the allocation.
 var newWorkerSeed = func() uint64 {
@@ -70,15 +70,15 @@ var newWorkerSeed = func() uint64 {
 func newWorkerScope(seed uint64, nameSet string) *workerScope {
 	nameSet = NormalizeWorkerNameSet(nameSet)
 	return &workerScope{
-		seed:    seed,
-		nameSet: nameSet,
-		names:   workerPermutation(seed, 1, len(workerNamePool(nameSet))),
-		avatars: workerPermutation(seed, 2, workerAvatarCount),
-		calls:   make(map[string]*workerState),
+		seed:          seed,
+		nameSet:       nameSet,
+		names:         workerPermutation(seed, 1, len(workerNamePool(nameSet))),
+		profileImages: workerPermutation(seed, 2, workerProfileImageCount),
+		calls:         make(map[string]*workerState),
 	}
 }
 
-// workerPermutation shuffles 0..n-1 from seed; stream keeps the name and avatar orders
+// workerPermutation shuffles 0..n-1 from seed; stream keeps the name and profile image orders
 // independent. Seed 0 returns the identity order. The shuffle is SplitMix64 driving
 // Fisher-Yates, so a persisted seed gives the same order in every build.
 func workerPermutation(seed, stream uint64, n int) []int {
@@ -126,7 +126,7 @@ func withWorkerScope(ctx context.Context, nameSet string) context.Context {
 
 // withResumedWorkerScope is withWorkerScope for a run resumed after an approval pause: it
 // keeps the seed and name set the task had, so the first new worker gets the next name and
-// avatar in the same order, from the same pool, whatever the set preference is now. A pause
+// profile image in the same order, from the same pool, whatever the set preference is now. A pause
 // recorded before seeds existed (seed 0 with workers allocated) continues the legacy sequential
 // order, and one recorded before name sets continues with the scientists. A pause with neither
 // a seed nor a worker named starts afresh, from its recorded set or else currentSet.
@@ -153,7 +153,7 @@ func withResumedWorkerScope(ctx context.Context, allocated int, seed uint64, nam
 	scope.mu.Lock()
 	if scope.next == 0 && (scope.seed != seed || scope.nameSet != nameSet) {
 		fresh := newWorkerScope(seed, nameSet)
-		scope.seed, scope.nameSet, scope.names, scope.avatars = fresh.seed, fresh.nameSet, fresh.names, fresh.avatars
+		scope.seed, scope.nameSet, scope.names, scope.profileImages = fresh.seed, fresh.nameSet, fresh.names, fresh.profileImages
 	}
 	if allocated > scope.next {
 		scope.next = allocated
@@ -163,7 +163,7 @@ func withResumedWorkerScope(ctx context.Context, allocated int, seed uint64, nam
 }
 
 // workersAllocated reports how many workers the context's scope has named, and the seed and
-// name set their names and avatars came from.
+// name set their names and profile images came from.
 func workersAllocated(ctx context.Context) (int, uint64, string) {
 	if ctx == nil {
 		return 0, 0, ""
@@ -191,16 +191,16 @@ func allocateWorker(ctx context.Context, key string) *workerState {
 	n := scope.next
 	scope.next++
 	// Every name is used once before any repeats, and a repeat takes the round as a suffix;
-	// avatars cycle through the styles in the task's order.
+	// profile images cycle through the styles in the task's order.
 	pool := len(scope.names)
 	nameIndex := n/pool*pool + scope.names[n%pool]
-	avatarIndex := scope.avatars[n%len(scope.avatars)]
+	profileImageIndex := scope.profileImages[n%len(scope.profileImages)]
 	worker := &workerState{metadata: WorkerMetadata{
-		ID:          fmt.Sprintf("worker-%d", n+1),
-		Name:        workerName(scope.nameSet, nameIndex),
-		NameSet:     scope.nameSet,
-		NameIndex:   &nameIndex,
-		AvatarIndex: &avatarIndex,
+		ID:                fmt.Sprintf("worker-%d", n+1),
+		Name:              workerName(scope.nameSet, nameIndex),
+		NameSet:           scope.nameSet,
+		NameIndex:         &nameIndex,
+		ProfileImageIndex: &profileImageIndex,
 	}}
 	scope.calls[key] = worker
 	return worker

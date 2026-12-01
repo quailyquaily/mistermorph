@@ -6,11 +6,11 @@ import {
   runtimeApiFetchForEndpoint,
 } from "../core/context";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "../core/endpoints";
-import { loadPersonaRecord, PERSONA_AVATAR_ENDPOINT } from "../core/persona-profile";
+import { loadPersonaRecord, PERSONA_PROFILE_IMAGE_ENDPOINT } from "../core/persona-profile";
 import { endpointState } from "./endpointStore";
 
 const identityInflightByEndpoint = new Map();
-const avatarInflightByEndpoint = new Map();
+const profileImageInflightByEndpoint = new Map();
 
 function selectedEndpointRef() {
   return String(endpointState.selectedRef || "").trim() || CONSOLE_LOCAL_ENDPOINT_REF;
@@ -20,11 +20,11 @@ function normalizeEndpointRef(value) {
   return String(value || "").trim() || selectedEndpointRef();
 }
 
-function cachedEndpointAvatarURL(endpointRef) {
+function cachedEndpointProfileImageURL(endpointRef) {
   const endpoint = endpointState.items.find(
     (item) => String(item?.endpoint_ref || "").trim() === endpointRef
   );
-  return String(endpoint?.avatar_url || "").trim();
+  return String(endpoint?.profile_image_url || "").trim();
 }
 
 function shouldIgnorePersonaLoadError(err) {
@@ -46,9 +46,9 @@ async function fetchPersonaName(endpointRef, options = {}) {
   }
 }
 
-async function fetchPersonaAvatarBlob(endpointRef, options = {}) {
+async function fetchPersonaProfileImageBlob(endpointRef, options = {}) {
   try {
-    return await runtimeApiDownloadForEndpoint(endpointRef, PERSONA_AVATAR_ENDPOINT, {
+    return await runtimeApiDownloadForEndpoint(endpointRef, PERSONA_PROFILE_IMAGE_ENDPOINT, {
       perfSource: options.perfSource,
     });
   } catch (err) {
@@ -63,15 +63,15 @@ const usePersonaStore = defineStore("persona", {
   state: () => ({
     endpointRef: "",
     name: "",
-    avatarURL: "",
+    profileImageURL: "",
     identityLoaded: false,
-    avatarLoaded: false,
+    profileImageLoaded: false,
     identityLoading: false,
-    avatarLoading: false,
+    profileImageLoading: false,
     identityError: "",
-    avatarError: "",
+    profileImageError: "",
     identitySeq: 0,
-    avatarSeq: 0,
+    profileImageSeq: 0,
   }),
   actions: {
     setEndpoint(endpointRef) {
@@ -82,20 +82,20 @@ const usePersonaStore = defineStore("persona", {
       this.endpointRef = ref;
       this.name = "";
       this.identityLoaded = false;
-      this.avatarLoaded = false;
+      this.profileImageLoaded = false;
       this.identityError = "";
-      this.avatarError = "";
+      this.profileImageError = "";
       this.identitySeq += 1;
-      this.avatarSeq += 1;
-      this.setAvatarURL("");
+      this.profileImageSeq += 1;
+      this.setProfileImageURL("");
       return ref;
     },
-    setAvatarURL(nextURL) {
-      const current = String(this.avatarURL || "");
+    setProfileImageURL(nextURL) {
+      const current = String(this.profileImageURL || "");
       if (current && current !== nextURL && current.startsWith("blob:")) {
         URL.revokeObjectURL(current);
       }
-      this.avatarURL = nextURL || "";
+      this.profileImageURL = nextURL || "";
     },
     async loadIdentity(options = {}) {
       const endpointRef = this.setEndpoint(options.endpointRef);
@@ -136,70 +136,70 @@ const usePersonaStore = defineStore("persona", {
         }
       }
     },
-    async loadAvatar(options = {}) {
+    async loadProfileImage(options = {}) {
       const endpointRef = this.setEndpoint(options.endpointRef);
-      if (!options.force && this.avatarLoaded && this.endpointRef === endpointRef) {
-        return this.avatarURL;
+      if (!options.force && this.profileImageLoaded && this.endpointRef === endpointRef) {
+        return this.profileImageURL;
       }
 
-      const previousCachedURL = cachedEndpointAvatarURL(endpointRef);
+      const previousCachedURL = cachedEndpointProfileImageURL(endpointRef);
       const cachedURL = options.force ? "" : previousCachedURL;
       if (cachedURL) {
-        this.setAvatarURL(cachedURL);
-        this.avatarLoaded = true;
-        this.avatarError = "";
-        return this.avatarURL;
+        this.setProfileImageURL(cachedURL);
+        this.profileImageLoaded = true;
+        this.profileImageError = "";
+        return this.profileImageURL;
       }
 
-      const seq = this.avatarSeq + 1;
-      this.avatarSeq = seq;
-      this.avatarLoading = true;
-      this.avatarError = "";
+      const seq = this.profileImageSeq + 1;
+      this.profileImageSeq = seq;
+      this.profileImageLoading = true;
+      this.profileImageError = "";
       let promise = null;
       try {
-        promise = options.force ? null : avatarInflightByEndpoint.get(endpointRef);
+        promise = options.force ? null : profileImageInflightByEndpoint.get(endpointRef);
         if (!promise) {
-          promise = fetchPersonaAvatarBlob(endpointRef, { perfSource: options.perfSource });
-          avatarInflightByEndpoint.set(endpointRef, promise);
+          promise = fetchPersonaProfileImageBlob(endpointRef, { perfSource: options.perfSource });
+          profileImageInflightByEndpoint.set(endpointRef, promise);
         }
         const blob = await promise;
         const nextURL = blob ? URL.createObjectURL(blob) : "";
-        if (seq !== this.avatarSeq || this.endpointRef !== endpointRef) {
+        if (seq !== this.profileImageSeq || this.endpointRef !== endpointRef) {
           if (nextURL) {
             URL.revokeObjectURL(nextURL);
           }
           return nextURL;
         }
-        this.setAvatarURL(nextURL);
-        this.avatarLoaded = true;
-        this.avatarError = "";
+        this.setProfileImageURL(nextURL);
+        this.profileImageLoaded = true;
+        this.profileImageError = "";
         if (blob || previousCachedURL) {
           await loadEndpoints().catch(() => {});
         }
-        return this.avatarURL;
+        return this.profileImageURL;
       } catch (err) {
-        if (seq === this.avatarSeq && this.endpointRef === endpointRef) {
-          this.avatarError = err?.message || "failed to load persona avatar";
+        if (seq === this.profileImageSeq && this.endpointRef === endpointRef) {
+          this.profileImageError = err?.message || "failed to load persona profile image";
         }
         throw err;
       } finally {
-        if (avatarInflightByEndpoint.get(endpointRef) === promise) {
-          avatarInflightByEndpoint.delete(endpointRef);
+        if (profileImageInflightByEndpoint.get(endpointRef) === promise) {
+          profileImageInflightByEndpoint.delete(endpointRef);
         }
-        if (seq === this.avatarSeq && this.endpointRef === endpointRef) {
-          this.avatarLoading = false;
+        if (seq === this.profileImageSeq && this.endpointRef === endpointRef) {
+          this.profileImageLoading = false;
         }
       }
     },
     async loadSummary(options = {}) {
       const endpointRef = normalizeEndpointRef(options.endpointRef);
-      const [identityResult, avatarResult] = await Promise.allSettled([
+      const [identityResult, profileImageResult] = await Promise.allSettled([
         this.loadIdentity({
           endpointRef,
           force: options.force === true,
           perfSource: options.perfSource,
         }),
-        this.loadAvatar({
+        this.loadProfileImage({
           endpointRef,
           force: options.force === true,
           perfSource: options.perfSource,
@@ -208,12 +208,12 @@ const usePersonaStore = defineStore("persona", {
       if (identityResult.status === "rejected") {
         throw identityResult.reason;
       }
-      if (avatarResult.status === "rejected") {
-        throw avatarResult.reason;
+      if (profileImageResult.status === "rejected") {
+        throw profileImageResult.reason;
       }
       return {
         name: this.name,
-        avatarURL: this.avatarURL,
+        profileImageURL: this.profileImageURL,
       };
     },
   },

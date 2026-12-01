@@ -63,10 +63,10 @@ type slackAuthTestResponse struct {
 }
 
 type slackUserIdentity struct {
-	UserID      string
-	Username    string
-	DisplayName string
-	AvatarURL   string
+	UserID          string
+	Username        string
+	DisplayName     string
+	ProfileImageURL string
 }
 
 type slackBotInfoResponse struct {
@@ -203,10 +203,10 @@ func (api *slackAPI) userIdentity(ctx context.Context, userID string) (slackUser
 		return slackUserIdentity{}, fmt.Errorf("slack users.info returned incomplete identity")
 	}
 	return slackUserIdentity{
-		UserID:      resolvedUserID,
-		Username:    username,
-		DisplayName: displayName,
-		AvatarURL:   firstNonEmptyString(out.User.Profile.Image192, out.User.Profile.Image72),
+		UserID:          resolvedUserID,
+		Username:        username,
+		DisplayName:     displayName,
+		ProfileImageURL: firstNonEmptyString(out.User.Profile.Image192, out.User.Profile.Image72),
 	}, nil
 }
 
@@ -256,10 +256,10 @@ func (api *slackAPI) botIdentity(ctx context.Context, botID string) (slackUserId
 		name = userID
 	}
 	return slackUserIdentity{
-		UserID:      userID,
-		Username:    name,
-		DisplayName: name,
-		AvatarURL:   strings.TrimSpace(out.Bot.Icons.Image72),
+		UserID:          userID,
+		Username:        name,
+		DisplayName:     name,
+		ProfileImageURL: strings.TrimSpace(out.Bot.Icons.Image72),
 	}, nil
 }
 

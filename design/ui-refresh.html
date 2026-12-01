@@ -87,7 +87,7 @@ section.box { background: var(--surface); border: 1px solid var(--line); border-
 .slot .on { display: none; }
 .slot[aria-current="page"] .on { display: inline; }
 .slot[aria-current="page"] .off { display: none; }
-.slot .avatar { width: 30px; height: 30px; border-radius: 50%; display: block; }
+.slot .profile-image { width: 30px; height: 30px; border-radius: 50%; display: block; }
 .home-ind { position: absolute; left: 50%; bottom: 7px; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: var(--t0); opacity: .85; }
 
 /* 5 · Border beam (loading) */
@@ -247,7 +247,7 @@ ul.plainlist { margin: 0; padding: 14px 20px 18px 36px; display: flex; flex-dire
       </div>
       <div class="spec"><dl>
         <dt>bubble</dt><dd>Sent messages (<code>Bubble</code> in <code>ChatHistoryItem.tsx</code>): radius 14 px, the tail corner (top right) 2 px. Paper, 1 px hairline, as now.</dd>
-        <dt>replies</dt><dd>Agent replies stay plain text: no bubble, avatar or name.</dd>
+        <dt>replies</dt><dd>Agent replies stay plain text: no bubble, profile image or name.</dd>
         <dt>meta line</dt><dd>The status mark (time or duration) and the <code>ChatStatusCard</code> columns: one face and size, Geist Mono 11 px, one 16 px line. Columns 20 px tall, 6 px side padding. Today the mark is 11 px and the columns 12 px, on two baselines.</dd>
         <dt>edges</dt><dd>A sent message’s time ends on the bubble’s text edge (15 px in from its right).</dd>
       </dl></div>
@@ -267,7 +267,7 @@ ul.plainlist { margin: 0; padding: 14px 20px 18px 36px; display: flex; flex-dire
             <button class="slot" type="button" aria-label="Contacts"><svg class="on" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 9a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0M3 19.5c0-3.2 2.7-5 6-5s6 1.8 6 5M15.5 5.6a3.5 3.5 0 0 1 0 6.8M17.5 14.6c2 .6 3.5 2.2 3.5 4.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="off" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 9a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0M3 19.5c0-3.2 2.7-5 6-5s6 1.8 6 5M15.5 5.6a3.5 3.5 0 0 1 0 6.8M17.5 14.6c2 .6 3.5 2.2 3.5 4.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             <button class="slot" type="button" aria-label="TODO"><svg class="on" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6.5h9M11 12.5h9M11 18.5h9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="off" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6.5h9M11 12.5h9M11 18.5h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             <button class="slot" type="button" aria-label="More"><svg class="on" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="off" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-            <button class="slot" type="button" aria-label="Agent: Morph"><svg class="avatar" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#E4EBF4"/><g fill="none" stroke="#2463AE" stroke-width="7" stroke-linecap="round"><path d="M18 30 C33 30 37 37 50 37 C63 37 67 30 82 30"/><path d="M14 50 L86 50"/><path d="M18 70 C33 70 37 63 50 63 C63 63 67 70 82 70"/></g></svg></button>
+            <button class="slot" type="button" aria-label="Agent: Morph"><svg class="profile-image" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#E4EBF4"/><g fill="none" stroke="#2463AE" stroke-width="7" stroke-linecap="round"><path d="M18 30 C33 30 37 37 50 37 C63 37 67 30 82 30"/><path d="M14 50 L86 50"/><path d="M18 70 C33 70 37 63 50 63 C63 63 67 70 82 70"/></g></svg></button>
           </nav>
           <span class="home-ind" aria-hidden="true"></span>
         </div>
@@ -278,7 +278,7 @@ ul.plainlist { margin: 0; padding: 14px 20px 18px 36px; display: flex; flex-dire
         <dt>bar</dt><dd>A capsule floating over the page, centred and only as wide as its slots: five 60 px slots, each overlapping the one before by 8 px (only one is ever selected, so their pills never meet), 276 px in all with a 4 px inset. 8 px above the bottom safe area, 58 px high. (The demo above is the earlier full-width bar.)</dd>
         <dt>surface</dt><dd>Translucent card <code>rgba(249,251,253,0.86)</code> with a 20 px blur, a 0.5 px <code>#C8D4E4</code> hairline, shadow <code>0 6px 20px rgba(14,44,87,.10)</code>. Where nsh can’t blur, the card is opaque <code>#F9FBFD</code>.</dd>
         <dt>active</dt><dd>A pill behind the slot, the slot’s 60 px × 50 px, round, <code>rgba(36,99,174,.10)</code>. It slides to the new slot in 240 ms, <code>cubic-bezier(.2,.7,.2,1)</code>; with reduced motion it jumps. The icon fills and turns <code>#2463AE</code>; others stay outlined <code>#566A8A</code>.</dd>
-        <dt>icons</dt><dd>24 px. The agent slot is the avatar alone, 28 px round, as Telegram’s profile slot.</dd>
+        <dt>icons</dt><dd>24 px. The agent slot is the profile image alone, 28 px round, as Telegram’s profile slot.</dd>
         <dt>page</dt><dd>The page runs under the bar: scrolling content ends with room for it (bar + gaps), so the last row clears it. The More and Agent sheets still rise from the foot of the window, over the bar.</dd>
         <dt>removed</dt><dd>The docked full-width strip, its top border and the sliding 2 px blue rule.</dd>
         <dt>not taken</dt><dd>Text labels under the icons and Telegram’s floating compose button: both would be new elements.</dd>

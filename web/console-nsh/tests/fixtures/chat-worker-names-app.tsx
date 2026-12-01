@@ -18,15 +18,15 @@ const workers: Record<string, unknown>[] = order.map((nameIndex, n) => ({
   id: `worker-${n + 1}`,
   name: WORKER_NAME_POOLS.en[nameIndex],
   name_index: nameIndex,
-  avatar_index: n % 7,
+  profile_image_index: n % 7,
   kind: n % 2 ? "coder" : "subagent",
   status: n < 3 ? "running" : "done",
 }));
 workers.push(
-  { id: "worker-33", name: "Darwin-2", name_index: 35, avatar_index: 4, kind: "coder", status: "done" },
-  { id: "worker-34", name: "Hazel", name_index: 13, avatar_index: 5, kind: "subagent", status: "failed" },
-  { id: "worker-35", name: "Chopin", name_set: "musicians", name_index: 3, avatar_index: 6, kind: "subagent", status: "done" },
-  { id: "worker-36", name: "Van Gogh-2", name_set: "artists", name_index: 37, avatar_index: 0, kind: "coder", status: "done" },
+  { id: "worker-33", name: "Darwin-2", name_index: 35, profile_image_index: 4, kind: "coder", status: "done" },
+  { id: "worker-34", name: "Hazel", name_index: 13, profile_image_index: 5, kind: "subagent", status: "failed" },
+  { id: "worker-35", name: "Chopin", name_set: "musicians", name_index: 3, profile_image_index: 6, kind: "subagent", status: "done" },
+  { id: "worker-36", name: "Van Gogh-2", name_set: "artists", name_index: 37, profile_image_index: 0, kind: "coder", status: "done" },
 );
 const activity = normalizeActivity({ workers });
 const selected = signal("");

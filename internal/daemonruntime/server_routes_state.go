@@ -118,7 +118,7 @@ func (routes *routeRegistration) registerStateRoutes() {
 		paths := statePaths
 		handleContactsChatProfile(w, r, paths.contactsDir)
 	})
-	mux.HandleFunc("/contacts/avatar", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/contacts/profile_image", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -135,22 +135,22 @@ func (routes *routeRegistration) registerStateRoutes() {
 		}
 		paths := statePaths
 		store := contacts.NewStoreInStateDir(paths.stateDir, paths.contactsDir)
-		avatar, found, err := store.ReadContactAvatar(r.Context(), contactID)
+		profileImage, found, err := store.ReadContactProfileImage(r.Context(), contactID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if !found {
-			http.Error(w, "contact avatar not found", http.StatusNotFound)
+			http.Error(w, "contact profile image not found", http.StatusNotFound)
 			return
 		}
-		w.Header().Set("Content-Type", avatar.ContentType)
-		w.Header().Set("Content-Length", strconv.Itoa(len(avatar.Data)))
+		w.Header().Set("Content-Type", profileImage.ContentType)
+		w.Header().Set("Content-Length", strconv.Itoa(len(profileImage.Data)))
 		w.Header().Set("Cache-Control", "private, max-age=604800, immutable")
-		w.Header().Set("Last-Modified", avatar.ModTime.UTC().Format(http.TimeFormat))
+		w.Header().Set("Last-Modified", profileImage.ModTime.UTC().Format(http.TimeFormat))
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(avatar.Data)
+		_, _ = w.Write(profileImage.Data)
 	})
 	mux.HandleFunc("/contacts/list", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -170,7 +170,7 @@ func (routes *routeRegistration) registerStateRoutes() {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if err := attachContactAvatarURLs(r.Context(), store, items); err != nil {
+		if err := attachContactProfileImageURLs(r.Context(), store, items); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -392,13 +392,13 @@ func (routes *routeRegistration) registerStateRoutes() {
 		id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/heartbeat/workflows/"))
 		handleHeartbeatWorkflow(w, r, statePaths.stateDir, id)
 	})
-	mux.HandleFunc("/persona/avatar", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/persona/profile_image", func(w http.ResponseWriter, r *http.Request) {
 		if !checkAuth(r, authToken) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		paths := statePaths
-		handlePersonaAvatar(w, r, paths.avatarPath)
+		handlePersonaProfileImage(w, r, paths.profileImagePath)
 	})
 
 	mux.HandleFunc("/audit/files", func(w http.ResponseWriter, r *http.Request) {

@@ -17,7 +17,7 @@ Every bitmap uses the drawing made for its size, never a scaled-down large one:
   zone; the "any" icons (android-chrome-*) in assets/images.
 - Console SVGs (web/console-nsh/assets): the logos (images/) and favicon.svg, the drawing at 64
   (they show below 64 CSS px on screens that are mostly retina); favicon.svg is Aojashin in light
-  mode, Suimen in dark. The worker avatars (worker-avatars/) are the 64 circle in each of the
+  mode, Suimen in dark. The worker profile images (worker-profile-images/) are the 64 circle in each of the
   seven colourways the icons come in.
   safari-pinned-tab.svg is the 16 drawing's lines in one colour.
 - Android (web/console-nsh/android/res, linked into the phone app by scripts/build-android.sh): the
@@ -45,11 +45,11 @@ PACKAGING = os.path.join(ROOT, 'desktop', 'nsh', 'packaging', 'icons')
 WEB = os.path.join(ROOT, 'web', 'console-nsh', 'assets')
 WEB_ASSETS = os.path.join(ROOT, 'web', 'console-nsh', 'assets', 'images')
 COLOURWAY = 'aojashin'
-WORKER_AVATARS = os.path.join(ROOT, 'web', 'console-nsh', 'assets', 'worker-avatars')
+WORKER_PROFILE_IMAGES = os.path.join(ROOT, 'web', 'console-nsh', 'assets', 'worker-profile-images')
 ANDROID_RES = os.path.join(ROOT, 'web', 'console-nsh', 'android', 'res')
 IOS = os.path.join(ROOT, 'web', 'console-nsh', 'ios')
-# The colourways design/brand/icons is drawn in; the console picks worker avatars among them.
-WORKER_AVATAR_COLOURWAYS = ('aojashin', 'night', 'paper', 'suimen', 'rinko', 'bunko', 'denko')
+# The colourways design/brand/icons is drawn in; the console picks worker profile images among them.
+WORKER_PROFILE_IMAGE_COLOURWAYS = ('aojashin', 'night', 'paper', 'suimen', 'rinko', 'bunko', 'denko')
 
 # Big Sur's grid: an 824 px tile centred on 1024, and the shadow under it.
 MAC_TILE = 824 / 1024
@@ -172,8 +172,8 @@ def console_svgs():
     lines = circle.circle_icon('16', 'aojashin').split('</circle>', 1)[1]
     lines = lines.replace(circle.COLOURS['aojashin']['line'], '#000')
     files[os.path.join(WEB_ASSETS, 'safari-pinned-tab.svg')] = f'<svg width="16" height="16" {attrs}>{lines}</svg>'
-    for colourway in WORKER_AVATAR_COLOURWAYS:
-        files[os.path.join(WORKER_AVATARS, f'{colourway}.svg')] = (
+    for colourway in WORKER_PROFILE_IMAGE_COLOURWAYS:
+        files[os.path.join(WORKER_PROFILE_IMAGES, f'{colourway}.svg')] = (
             f'<svg width="64" height="64" {attrs}>{circle.circle_icon("64", colourway)}</svg>')
     for path, text in files.items():
         os.makedirs(os.path.dirname(path), exist_ok=True)

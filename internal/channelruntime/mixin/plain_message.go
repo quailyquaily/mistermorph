@@ -48,7 +48,7 @@ func (i *mixinIngress) HandlePlainMessage(ctx context.Context, message mixinapi.
 		title = "Morph"
 	}
 	card, err := json.Marshal(map[string]string{
-		"app_id": appID, "title": title, "icon_url": strings.TrimSpace(i.bot.AvatarURL),
+		"app_id": appID, "title": title, "icon_url": strings.TrimSpace(i.bot.ProfileImageURL),
 		"description": "Open this bot and send your message again.",
 		"action":      "mixin://apps/" + appID,
 	})

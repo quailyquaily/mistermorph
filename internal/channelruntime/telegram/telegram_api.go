@@ -347,7 +347,7 @@ func (api *telegramAPI) getFile(ctx context.Context, fileID string) (*telegramFi
 	return &out.Result, nil
 }
 
-func (api *telegramAPI) contactAvatar(ctx context.Context, userID int64) ([]byte, bool, error) {
+func (api *telegramAPI) contactProfileImage(ctx context.Context, userID int64) ([]byte, bool, error) {
 	if userID <= 0 {
 		return nil, false, fmt.Errorf("telegram user id is required")
 	}
@@ -396,10 +396,10 @@ func (api *telegramAPI) contactAvatar(ctx context.Context, userID int64) ([]byte
 		return nil, false, err
 	}
 	if int64(len(raw)) > maxBytes {
-		return nil, false, fmt.Errorf("telegram contact avatar too large")
+		return nil, false, fmt.Errorf("telegram contact profile image too large")
 	}
 	if len(raw) == 0 {
-		return nil, false, fmt.Errorf("telegram contact avatar is empty")
+		return nil, false, fmt.Errorf("telegram contact profile image is empty")
 	}
 	return raw, true, nil
 }

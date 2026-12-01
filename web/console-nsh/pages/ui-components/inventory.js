@@ -41,8 +41,8 @@ const FILES = {
   "components/shared/HeadTabs.tsx": ["HeadTabs"],
   "components/shared/ToolbarPill.tsx": ["ToolbarPill"],
   "components/shared/Fader.tsx": ["Fader"],
-  "components/shared/ContactAvatar.tsx": ["ContactAvatar"],
-  "components/shared/CutoutAvatar.tsx": ["CutoutAvatar"],
+  "components/shared/ContactProfileImage.tsx": ["ContactProfileImage"],
+  "components/shared/CutoutProfileImage.tsx": ["CutoutProfileImage"],
   "components/shared/DateField.tsx": ["DateField"],
   "components/shared/LogoMark.tsx": ["LogoMark"],
   "components/shared/MarkdownEditor.tsx": ["MarkdownEditor"],
@@ -64,7 +64,7 @@ const FILES = {
   "components/settings/ImageUploadField.tsx": ["ImageUploadField"],
   "components/settings/InferenceProviderPicker.tsx": ["InferenceProviderPicker"],
   "pages/chat/WorkspacePanel.tsx": ["WorkspaceSheet"],
-  "pages/contacts/ContactCard.tsx": ["KindAvatar"],
+  "pages/contacts/ContactCard.tsx": ["KindProfileImage"],
   "pages/setup/InlineNotice.tsx": ["InlineNotice"],
 };
 
@@ -89,7 +89,7 @@ const FAMILIES = {
   Placeholders: { title: "Loading placeholders", members: ["Skeleton", "LoadingLine", "Blocks"] },
   Sections: { title: "Sections", members: ["Section", "ObserveSection"] },
   Dividers: { title: "Dividers", members: ["Divider", "IndexDivider"] },
-  Avatars: { title: "Avatars", members: ["ContactAvatar", "CutoutAvatar", "KindAvatar"] },
+  ProfileImages: { title: "Profile images", members: ["ContactProfileImage", "CutoutProfileImage", "KindProfileImage"] },
 };
 
 /**
@@ -115,7 +115,7 @@ export const GALLERY_GROUPS = [
     cards: ["StatusMark", "AuditBadge", "Spinner", "BusyBeam", "ProgressBar", "Placeholders", "NoticeHost", "InlineNotice", "Note"],
   },
   { id: "layout", titleKey: "uig_group_layout", cards: ["Page", "Sections", "Accordion", "Dividers", "Kicker", "IndexColumn", "DetailCard"] },
-  { id: "marks", titleKey: "uig_group_marks", cards: ["Icon", "LogoMark", "TurnCaret", "Avatars"] },
+  { id: "marks", titleKey: "uig_group_marks", cards: ["Icon", "LogoMark", "TurnCaret", "ProfileImages"] },
   { id: "content", titleKey: "uig_group_content", cards: ["Markdown", "ChatTerminal", "ChatComposer", "ConfigSettingsPanel"] },
   { id: "motion", titleKey: "uig_group_motion", cards: ["BorderBeam", "Entrance", "PixelResolve", "FadeText", "SagRule", "EdgeScroll", "RollingNumber"] },
 ];

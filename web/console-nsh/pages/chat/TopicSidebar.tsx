@@ -15,7 +15,7 @@
 import { cleanup, Image, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
-import { ContactAvatar } from "../../components/shared/ContactAvatar";
+import { ContactProfileImage } from "../../components/shared/ContactProfileImage";
 import { gutterX, IndexSearch } from "../../components/knowledge/parts";
 import { FadeText } from "../../components/motion/FadeText";
 import { AdjustingClock, type ClockProbe } from "../../components/motion/AdjustingClock";
@@ -367,9 +367,9 @@ export function TopicSidebar(props: {
               </If>
             }
           >
-            <ContactAvatar
+            <ContactProfileImage
               item={c.topicAgentContact(row().topic)}
-              imageURL={c.topicAgentAvatar(row().topic)}
+              imageURL={c.topicAgentProfileImage(row().topic)}
               name={c.topicTitle(row().topic)}
               endpointRef={c.submitEndpointRef()}
               class="size-6"

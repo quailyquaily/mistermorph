@@ -498,7 +498,7 @@ async function upload(data: {
   const file = files.get(String(data?.id || ""))?.file;
   if (!file) throw new Error("The picked file is no longer available.");
   if (data.image) {
-    // Avatars are cropped and re-encoded as WebP by the host; the phone app cannot read pixels.
+    // Profile images are cropped and re-encoded as WebP by the host; the phone app cannot read pixels.
     throw new Error("Changing images is not available in the phone app yet.");
   }
   let body: BodyInit = file;

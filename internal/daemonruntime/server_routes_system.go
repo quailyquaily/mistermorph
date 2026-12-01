@@ -53,11 +53,11 @@ func (routes *routeRegistration) registerSystemRoutes() {
 		}
 		return strings.TrimSpace(opts.AgentName)
 	}
-	resolveAgentAvatarURL := func() string {
-		if opts.AgentAvatarURLFunc != nil {
-			return strings.TrimSpace(opts.AgentAvatarURLFunc())
+	resolveAgentProfileImageURL := func() string {
+		if opts.AgentProfileImageURLFunc != nil {
+			return strings.TrimSpace(opts.AgentProfileImageURLFunc())
 		}
-		return strings.TrimSpace(opts.AgentAvatarURL)
+		return strings.TrimSpace(opts.AgentProfileImageURL)
 	}
 
 	if opts.AgentSettingsEnabled {
@@ -92,8 +92,8 @@ func (routes *routeRegistration) registerSystemRoutes() {
 			if agentName := resolveAgentName(); agentName != "" {
 				payload["agent_name"] = agentName
 			}
-			if avatarURL := resolveAgentAvatarURL(); avatarURL != "" {
-				payload["agent_avatar_url"] = avatarURL
+			if profileImageURL := resolveAgentProfileImageURL(); profileImageURL != "" {
+				payload["agent_profile_image_url"] = profileImageURL
 			}
 			if instanceID != "" {
 				payload["instance_id"] = instanceID
@@ -170,9 +170,9 @@ func (routes *routeRegistration) registerSystemRoutes() {
 				payload["agent_name"] = agentName
 			}
 		}
-		if _, ok := payload["agent_avatar_url"]; !ok {
-			if avatarURL := resolveAgentAvatarURL(); avatarURL != "" {
-				payload["agent_avatar_url"] = avatarURL
+		if _, ok := payload["agent_profile_image_url"]; !ok {
+			if profileImageURL := resolveAgentProfileImageURL(); profileImageURL != "" {
+				payload["agent_profile_image_url"] = profileImageURL
 			}
 		}
 		if _, ok := payload["submit_enabled"]; !ok {

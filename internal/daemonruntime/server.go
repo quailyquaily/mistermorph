@@ -703,24 +703,24 @@ func parseApprovalPath(rawPath string) (string, bool) {
 }
 
 type RoutesOptions struct {
-	Mode                 string
-	AgentName            string
-	AgentNameFunc        func() string
-	AgentAvatarURL       string
-	AgentAvatarURLFunc   func() string
-	AuthToken            string
-	TaskTopic            TaskTopicRoutes
-	Approvals            ApprovalRoutes
-	Workspace            WorkspaceRoutes
-	Overview             OverviewFunc
-	Poke                 PokeFunc
-	CronRun              CronRunFunc
-	AgentSettingsEnabled bool
-	AgentSettingsOwner   agentsettings.Owner
-	AgentSettingsReader  agentsettings.Reader
-	RuntimePaths         runtimepaths.Paths
-	FileCacheLimits      filecache.Limits
-	HealthEnabled        bool
+	Mode                     string
+	AgentName                string
+	AgentNameFunc            func() string
+	AgentProfileImageURL     string
+	AgentProfileImageURLFunc func() string
+	AuthToken                string
+	TaskTopic                TaskTopicRoutes
+	Approvals                ApprovalRoutes
+	Workspace                WorkspaceRoutes
+	Overview                 OverviewFunc
+	Poke                     PokeFunc
+	CronRun                  CronRunFunc
+	AgentSettingsEnabled     bool
+	AgentSettingsOwner       agentsettings.Owner
+	AgentSettingsReader      agentsettings.Reader
+	RuntimePaths             runtimepaths.Paths
+	FileCacheLimits          filecache.Limits
+	HealthEnabled            bool
 }
 
 const (
@@ -792,6 +792,12 @@ func RegisterRoutes(mux *http.ServeMux, opts RoutesOptions) {
 		fileCacheLimits.MaxTotalBytes = configdefaults.DefaultFileCacheMaxTotalBytes
 	}
 	statePaths := runtimeStatePathsFrom(capturedPaths)
+	if strings.TrimSpace(statePaths.personaDir) != "" {
+		legacy := filepath.Join(statePaths.personaDir, statepaths.LegacyProfileImageFilename)
+		if err := fsstore.MoveLegacyPath(legacy, statePaths.profileImagePath); err != nil {
+			slog.Default().Warn("persona_profile_image_rename_failed", "error", err)
+		}
+	}
 	startedAt := time.Now().UTC()
 	authToken := strings.TrimSpace(opts.AuthToken)
 	instanceID := buildRuntimeInstanceID(capturedPaths.StateDir)
@@ -1031,7 +1037,7 @@ type runtimeStatePaths struct {
 	personaDir       string
 	identityPath     string
 	soulPath         string
-	avatarPath       string
+	profileImagePath string
 	heartbeatPath    string
 	cronPath         string
 	auditPath        string
@@ -1055,7 +1061,7 @@ func runtimeStatePathsFrom(paths runtimepaths.Paths) runtimeStatePaths {
 		personaDir:       paths.PersonaDir,
 		identityPath:     filepath.Join(paths.PersonaDir, statepaths.IdentityFilename),
 		soulPath:         filepath.Join(paths.PersonaDir, statepaths.SoulFilename),
-		avatarPath:       filepath.Join(paths.PersonaDir, statepaths.AvatarFilename),
+		profileImagePath: filepath.Join(paths.PersonaDir, statepaths.ProfileImageFilename),
 		heartbeatPath:    paths.HeartbeatPath,
 		cronPath:         paths.CronPath,
 		auditPath:        paths.AuditPath,
@@ -1094,8 +1100,8 @@ type stateFileSpec struct {
 
 type consoleContact struct {
 	contacts.Contact
-	Status    contacts.Status `json:"status"`
-	AvatarURL string          `json:"avatar_url,omitempty"`
+	Status          contacts.Status `json:"status"`
+	ProfileImageURL string          `json:"profile_image_url,omitempty"`
 }
 
 func runtimeStateFileSpecs(paths runtimeStatePaths) []stateFileSpec {
@@ -1210,7 +1216,7 @@ func listContactsForConsole(ctx context.Context, svc *contacts.Service) ([]conso
 	return out, nil
 }
 
-func attachContactAvatarURLs(ctx context.Context, store *contacts.DBStore, items []consoleContact) error {
+func attachContactProfileImageURLs(ctx context.Context, store *contacts.DBStore, items []consoleContact) error {
 	if store == nil {
 		return errors.New("contacts store unavailable")
 	}
@@ -1218,23 +1224,23 @@ func attachContactAvatarURLs(ctx context.Context, store *contacts.DBStore, items
 	for _, item := range items {
 		contactIDs = append(contactIDs, item.ContactID)
 	}
-	revisions, err := store.ContactAvatarRevisions(ctx, contactIDs)
+	revisions, err := store.ContactProfileImageRevisions(ctx, contactIDs)
 	if err != nil {
 		return err
 	}
 	for i := range items {
 		if revision, ok := revisions[items[i].ContactID]; ok {
-			items[i].AvatarURL = contactAvatarURL(items[i].ContactID, revision)
+			items[i].ProfileImageURL = contactProfileImageURL(items[i].ContactID, revision)
 		}
 	}
 	return nil
 }
 
-func contactAvatarURL(contactID string, revision time.Time) string {
+func contactProfileImageURL(contactID string, revision time.Time) string {
 	query := url.Values{}
 	query.Set("contact_id", strings.TrimSpace(contactID))
 	query.Set("v", strconv.FormatInt(revision.UTC().Unix(), 10))
-	return "/contacts/avatar?" + query.Encode()
+	return "/contacts/profile_image?" + query.Encode()
 }
 
 func attachContactStatus(items []contacts.Contact, status contacts.Status) []consoleContact {
@@ -1374,15 +1380,15 @@ func handleTextFileDetail(w http.ResponseWriter, r *http.Request, name, filePath
 	}
 }
 
-const personaAvatarMaxBytes = 2 << 20
+const personaProfileImageMaxBytes = 2 << 20
 
-func handlePersonaAvatar(w http.ResponseWriter, r *http.Request, avatarPath string) {
+func handlePersonaProfileImage(w http.ResponseWriter, r *http.Request, profileImagePath string) {
 	switch r.Method {
 	case http.MethodGet:
-		raw, err := os.ReadFile(avatarPath)
+		raw, err := os.ReadFile(profileImagePath)
 		if err != nil {
 			if os.IsNotExist(err) {
-				http.Error(w, "avatar not found", http.StatusNotFound)
+				http.Error(w, "profile image not found", http.StatusNotFound)
 				return
 			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1399,25 +1405,25 @@ func handlePersonaAvatar(w http.ResponseWriter, r *http.Request, avatarPath stri
 		if contentType != "" {
 			mediaType, _, err := mime.ParseMediaType(contentType)
 			if err != nil || !strings.EqualFold(mediaType, "image/webp") {
-				http.Error(w, "avatar must be image/webp", http.StatusBadRequest)
+				http.Error(w, "profile image must be image/webp", http.StatusBadRequest)
 				return
 			}
 		}
-		limited := io.LimitReader(r.Body, personaAvatarMaxBytes+1)
+		limited := io.LimitReader(r.Body, personaProfileImageMaxBytes+1)
 		raw, err := io.ReadAll(limited)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		if len(raw) == 0 {
-			http.Error(w, "avatar body is required", http.StatusBadRequest)
+			http.Error(w, "profile image body is required", http.StatusBadRequest)
 			return
 		}
-		if len(raw) > personaAvatarMaxBytes {
-			http.Error(w, "avatar body is too large", http.StatusRequestEntityTooLarge)
+		if len(raw) > personaProfileImageMaxBytes {
+			http.Error(w, "profile image body is too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		if err := fsstore.WriteBytesAtomic(avatarPath, raw, fsstore.FileOptions{}); err != nil {
+		if err := fsstore.WriteBytesAtomic(profileImagePath, raw, fsstore.FileOptions{}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -1428,7 +1434,7 @@ func handlePersonaAvatar(w http.ResponseWriter, r *http.Request, avatarPath stri
 		return
 
 	case http.MethodDelete:
-		if err := os.Remove(avatarPath); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(profileImagePath); err != nil && !os.IsNotExist(err) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

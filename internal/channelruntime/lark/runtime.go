@@ -93,11 +93,11 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	}
 	workspaceStore := workspace.NewStore(d.RuntimePaths.WorkspaceAttachmentsPath)
 	contactsSvc := contacts.NewService(contactsStore)
-	avatarRefresher, err := contacts.NewContactAvatarRefresher(ctx, contactsStore, logger.With("channel", "lark"))
+	profileImageRefresher, err := contacts.NewContactProfileImageRefresher(ctx, contactsStore, logger.With("channel", "lark"))
 	if err != nil {
 		return err
 	}
-	defer avatarRefresher.Close()
+	defer profileImageRefresher.Close()
 	larkInboundAdapter, err := larkbus.NewInboundAdapter(larkbus.InboundAdapterOptions{
 		Bus:   inprocBus,
 		Store: contactsStore,
@@ -109,20 +109,20 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	tokenClient := larkapi.NewTenantTokenClient(httpClient, strings.TrimSpace(opts.BaseURL), opts.AppID, opts.AppSecret)
 	api := newLarkAPI(httpClient, strings.TrimSpace(opts.BaseURL), tokenClient)
-	if err := avatarRefresher.Prewarm(contacts.ChannelLark, func(contact contacts.Contact) contacts.ContactAvatarFetchFunc {
+	if err := profileImageRefresher.Prewarm(contacts.ChannelLark, func(contact contacts.Contact) contacts.ContactProfileImageFetchFunc {
 		openID := strings.TrimSpace(contact.LarkOpenID)
 		if openID == "" {
 			return nil
 		}
 		return func(ctx context.Context) ([]byte, bool, error) {
-			avatarURL, err := api.userAvatarURL(ctx, openID)
+			profileImageURL, err := api.userProfileImageURL(ctx, openID)
 			if err != nil {
 				return nil, false, err
 			}
-			return contacts.FetchContactAvatarURL(ctx, api.http, avatarURL)
+			return contacts.FetchContactProfileImageURL(ctx, api.http, profileImageURL)
 		}
 	}); err != nil {
-		logger.Warn("contact_avatar_prewarm_failed", "channel", "lark", "error", err.Error())
+		logger.Warn("contact_profile_image_prewarm_failed", "channel", "lark", "error", err.Error())
 	}
 	toolAPI := newLarkToolAPI(api)
 	larkDeliveryAdapter, err := larkbus.NewDeliveryAdapter(larkbus.DeliveryAdapterOptions{
@@ -685,12 +685,12 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			}
 			if inbound, err := larkbus.InboundMessageFromBusMessage(msg); err == nil {
 				openID := inbound.FromUserID
-				avatarRefresher.Enqueue("lark_user:"+openID, func(ctx context.Context) ([]byte, bool, error) {
-					avatarURL, err := api.userAvatarURL(ctx, openID)
+				profileImageRefresher.Enqueue("lark_user:"+openID, func(ctx context.Context) ([]byte, bool, error) {
+					profileImageURL, err := api.userProfileImageURL(ctx, openID)
 					if err != nil {
 						return nil, false, err
 					}
-					return contacts.FetchContactAvatarURL(ctx, api.http, avatarURL)
+					return contacts.FetchContactProfileImageURL(ctx, api.http, profileImageURL)
 				})
 			}
 			if enqueueLarkInbound == nil {

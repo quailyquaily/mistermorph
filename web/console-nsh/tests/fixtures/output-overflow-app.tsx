@@ -59,7 +59,7 @@ const activity = normalizeActivity({
       id: "w1",
       name: "Curie",
       name_index: 1,
-      avatar_index: 0,
+      profile_image_index: 0,
       kind: "coder",
       status: "failed",
       activity_id: "a6",

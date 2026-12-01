@@ -1,4 +1,4 @@
-// A test entry for tests/usable-image.test.tsx: one image followed as an avatar follows it
+// A test entry for tests/usable-image.test.tsx: one image followed as a profile image follows it
 // (components/shared/usableImage.tsx), its source changed and its events sent by buttons, since
 // headless runs load no image.
 import { mount, signal, Text, View } from "nsh";

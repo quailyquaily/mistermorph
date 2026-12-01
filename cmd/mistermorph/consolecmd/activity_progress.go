@@ -44,11 +44,11 @@ type consoleActivityProgress struct {
 type consoleActivityWorker struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// NameSet, NameIndex and AvatarIndex are the worker's allocated name and logo style (see
+	// NameSet, NameIndex and ProfileImageIndex are the worker's allocated name and logo style (see
 	// agent.WorkerMetadata); older records lack them.
-	NameSet     string `json:"name_set,omitempty"`
-	NameIndex   *int   `json:"name_index,omitempty"`
-	AvatarIndex *int   `json:"avatar_index,omitempty"`
+	NameSet           string `json:"name_set,omitempty"`
+	NameIndex         *int   `json:"name_index,omitempty"`
+	ProfileImageIndex *int   `json:"profile_image_index,omitempty"`
 	// Kind is "coder" for a coder call, else "subagent".
 	Kind   string `json:"kind"`
 	Status string `json:"status,omitempty"`
@@ -723,8 +723,8 @@ func syncConsoleActivityWorkers(progress *consoleActivityProgress, eventWorker *
 			if entry.Worker.NameIndex != nil {
 				worker.NameIndex = cloneConsoleIndex(entry.Worker.NameIndex)
 			}
-			if entry.Worker.AvatarIndex != nil {
-				worker.AvatarIndex = cloneConsoleIndex(entry.Worker.AvatarIndex)
+			if entry.Worker.ProfileImageIndex != nil {
+				worker.ProfileImageIndex = cloneConsoleIndex(entry.Worker.ProfileImageIndex)
 			}
 			worker.Processes = mergeConsoleWorker(&agent.WorkerMetadata{ID: worker.ID, Processes: worker.Processes},
 				&agent.WorkerMetadata{ID: worker.ID, Processes: entry.Worker.Processes}).Processes

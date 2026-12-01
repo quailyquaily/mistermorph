@@ -102,7 +102,7 @@ import {
   safeJSON,
   supportsConsoleTaskStream,
 } from "../../lib/core/context.js";
-import { agentLinkAvatarURL, agentLinkInstanceID } from "../../lib/core/agent-link-avatar.js";
+import { agentLinkProfileImageURL, agentLinkInstanceID } from "../../lib/core/agent-link-profile-image.js";
 import { pushNotice } from "../../lib/core/notices.js";
 import { createTopicRename, type TopicRenameSession } from "./topicRename";
 import {
@@ -1075,7 +1075,7 @@ export function createChatController() {
   }
 
   const topicAgentContact = (topic: any) => ({ contact_id: agentLinkTopicContactID(normalizeTopicID(topic?.id)) });
-  const topicAgentAvatar = (topic: any) => agentLinkAvatarURL(topicAgentContact(topic), endpointState.items);
+  const topicAgentProfileImage = (topic: any) => agentLinkProfileImageURL(topicAgentContact(topic), endpointState.items);
   const findTopic = (id: string) => untracked(topics).find((topic) => normalizeTopicID(topic?.id) === id) || null;
 
   // Saves a topic's whole tag list: shown at once, back if the save fails; one save per topic. With
@@ -4767,7 +4767,7 @@ export function createChatController() {
     topicActivityLabel,
     topicIsActive,
     topicAgentContact,
-    topicAgentAvatar,
+    topicAgentProfileImage,
     cronTopicModel,
     isCronTopicID,
     isSoloTopicID,

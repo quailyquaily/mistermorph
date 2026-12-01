@@ -99,7 +99,7 @@ func TestStateFilesRoute(t *testing.T) {
 	}
 }
 
-func TestPersonaAvatarRoute(t *testing.T) {
+func TestPersonaProfileImageRoute(t *testing.T) {
 	stateDir := t.TempDir()
 
 	mux := http.NewServeMux()
@@ -109,8 +109,8 @@ func TestPersonaAvatarRoute(t *testing.T) {
 		RuntimePaths: testRuntimePaths(stateDir),
 	})
 
-	body := strings.NewReader("webp-avatar")
-	req := httptest.NewRequest(http.MethodPut, "/persona/avatar", body)
+	body := strings.NewReader("webp-profile-image")
+	req := httptest.NewRequest(http.MethodPut, "/persona/profile_image", body)
 	req.Header.Set("Authorization", "Bearer token")
 	req.Header.Set("Content-Type", "image/webp")
 	rec := httptest.NewRecorder()
@@ -119,7 +119,7 @@ func TestPersonaAvatarRoute(t *testing.T) {
 		t.Fatalf("PUT status = %d, want %d (%s)", rec.Code, http.StatusOK, rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/persona/avatar", nil)
+	req = httptest.NewRequest(http.MethodGet, "/persona/profile_image", nil)
 	req.Header.Set("Authorization", "Bearer token")
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
@@ -129,11 +129,11 @@ func TestPersonaAvatarRoute(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "image/webp" {
 		t.Fatalf("Content-Type = %q, want image/webp", got)
 	}
-	if got := rec.Body.String(); got != "webp-avatar" {
-		t.Fatalf("body = %q, want webp-avatar", got)
+	if got := rec.Body.String(); got != "webp-profile-image" {
+		t.Fatalf("body = %q, want webp-profile-image", got)
 	}
 
-	req = httptest.NewRequest(http.MethodDelete, "/persona/avatar", nil)
+	req = httptest.NewRequest(http.MethodDelete, "/persona/profile_image", nil)
 	req.Header.Set("Authorization", "Bearer token")
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
@@ -141,7 +141,7 @@ func TestPersonaAvatarRoute(t *testing.T) {
 		t.Fatalf("DELETE status = %d, want %d (%s)", rec.Code, http.StatusOK, rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/persona/avatar", nil)
+	req = httptest.NewRequest(http.MethodGet, "/persona/profile_image", nil)
 	req.Header.Set("Authorization", "Bearer token")
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
@@ -201,13 +201,13 @@ func TestContactsListRoute(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(contactsDir, "INACTIVE.md"), []byte(inactiveDoc), 0o600); err != nil {
 		t.Fatalf("write INACTIVE.md: %v", err)
 	}
-	avatarRaw, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+	profileImageRaw, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 	if err != nil {
-		t.Fatalf("decode avatar: %v", err)
+		t.Fatalf("decode profile image: %v", err)
 	}
 	contactStore := contacts.NewStore(contactsDir)
-	if err := contactStore.PutContactAvatar(context.Background(), "tg:@alice", avatarRaw); err != nil {
-		t.Fatalf("write contact avatar: %v", err)
+	if err := contactStore.PutContactProfileImage(context.Background(), "tg:@alice", profileImageRaw); err != nil {
+		t.Fatalf("write contact profile image: %v", err)
 	}
 
 	mux := http.NewServeMux()
@@ -229,10 +229,10 @@ func TestContactsListRoute(t *testing.T) {
 
 		var payload struct {
 			Items []struct {
-				ContactID string `json:"contact_id"`
-				Nickname  string `json:"nickname"`
-				Status    string `json:"status"`
-				AvatarURL string `json:"avatar_url"`
+				ContactID       string `json:"contact_id"`
+				Nickname        string `json:"nickname"`
+				Status          string `json:"status"`
+				ProfileImageURL string `json:"profile_image_url"`
 			} `json:"items"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
@@ -258,16 +258,16 @@ func TestContactsListRoute(t *testing.T) {
 		if got := statusByID["slack:T001:U002"]; got != "inactive" {
 			t.Fatalf("status of slack:T001:U002 = %q, want inactive", got)
 		}
-		if got := payload.Items[1].AvatarURL; !strings.HasPrefix(got, "/contacts/avatar?contact_id=tg%3A%40alice&v=") {
-			t.Fatalf("alice avatar_url = %q, want versioned contact avatar URL", got)
+		if got := payload.Items[1].ProfileImageURL; !strings.HasPrefix(got, "/contacts/profile_image?contact_id=tg%3A%40alice&v=") {
+			t.Fatalf("alice profile_image_url = %q, want versioned contact profile image URL", got)
 		}
-		if got := payload.Items[0].AvatarURL; got != "" {
-			t.Fatalf("bob avatar_url = %q, want empty", got)
+		if got := payload.Items[0].ProfileImageURL; got != "" {
+			t.Fatalf("bob profile_image_url = %q, want empty", got)
 		}
 	})
 
-	t.Run("load contact avatar", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/contacts/avatar?contact_id=tg%3A%40alice", nil)
+	t.Run("load contact profile image", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/contacts/profile_image?contact_id=tg%3A%40alice", nil)
 		req.Header.Set("Authorization", "Bearer token")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
@@ -281,12 +281,12 @@ func TestContactsListRoute(t *testing.T) {
 		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
 		}
-		if string(rec.Body.Bytes()) != string(avatarRaw) {
-			t.Fatal("avatar response body mismatch")
+		if string(rec.Body.Bytes()) != string(profileImageRaw) {
+			t.Fatal("profile image response body mismatch")
 		}
 	})
 
-	t.Run("contact avatar errors", func(t *testing.T) {
+	t.Run("contact profile image errors", func(t *testing.T) {
 		tests := []struct {
 			name   string
 			method string
@@ -295,10 +295,10 @@ func TestContactsListRoute(t *testing.T) {
 			status int
 			allow  string
 		}{
-			{name: "missing id", method: http.MethodGet, path: "/contacts/avatar", auth: true, status: http.StatusBadRequest},
-			{name: "missing contact", method: http.MethodGet, path: "/contacts/avatar?contact_id=tg%3Amissing", auth: true, status: http.StatusNotFound},
-			{name: "unauthorized", method: http.MethodGet, path: "/contacts/avatar?contact_id=tg%3A%40alice", status: http.StatusUnauthorized},
-			{name: "method", method: http.MethodPost, path: "/contacts/avatar?contact_id=tg%3A%40alice", auth: true, status: http.StatusMethodNotAllowed, allow: "GET"},
+			{name: "missing id", method: http.MethodGet, path: "/contacts/profile_image", auth: true, status: http.StatusBadRequest},
+			{name: "missing contact", method: http.MethodGet, path: "/contacts/profile_image?contact_id=tg%3Amissing", auth: true, status: http.StatusNotFound},
+			{name: "unauthorized", method: http.MethodGet, path: "/contacts/profile_image?contact_id=tg%3A%40alice", status: http.StatusUnauthorized},
+			{name: "method", method: http.MethodPost, path: "/contacts/profile_image?contact_id=tg%3A%40alice", auth: true, status: http.StatusMethodNotAllowed, allow: "GET"},
 		}
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
@@ -537,8 +537,8 @@ func TestContactsListRoute(t *testing.T) {
 		if strings.Contains(string(activeRaw), `contact_id: "tg:@alice"`) || strings.Contains(string(activeRaw), `contact_id: tg:@alice`) {
 			t.Fatalf("ACTIVE.md should not contain deleted contact: %s", string(activeRaw))
 		}
-		if _, found, err := contactStore.ReadContactAvatar(context.Background(), "tg:@alice"); err != nil || found {
-			t.Fatalf("avatar after contact delete = (found=%v, err=%v), want false, nil", found, err)
+		if _, found, err := contactStore.ReadContactProfileImage(context.Background(), "tg:@alice"); err != nil || found {
+			t.Fatalf("profile image after contact delete = (found=%v, err=%v), want false, nil", found, err)
 		}
 		if !strings.Contains(rec.Body.String(), `"memories_deleted":1`) {
 			t.Fatalf("delete response = %s, want one memory deleted", rec.Body.String())
@@ -584,7 +584,7 @@ func TestContactsListRoute(t *testing.T) {
 	})
 }
 
-func TestContactAvatarRouteDoesNotParseContactMarkdown(t *testing.T) {
+func TestContactProfileImageRouteDoesNotParseContactMarkdown(t *testing.T) {
 	stateDir := t.TempDir()
 	contactsDir := filepath.Join(stateDir, "contacts")
 	store := contacts.NewStore(contactsDir)
@@ -596,12 +596,12 @@ func TestContactAvatarRouteDoesNotParseContactMarkdown(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("PutContact() error = %v", err)
 	}
-	avatarRaw, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+	profileImageRaw, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 	if err != nil {
-		t.Fatalf("decode avatar: %v", err)
+		t.Fatalf("decode profile image: %v", err)
 	}
-	if err := store.PutContactAvatar(ctx, "tg:@alice", avatarRaw); err != nil {
-		t.Fatalf("PutContactAvatar() error = %v", err)
+	if err := store.PutContactProfileImage(ctx, "tg:@alice", profileImageRaw); err != nil {
+		t.Fatalf("PutContactProfileImage() error = %v", err)
 	}
 	mux := http.NewServeMux()
 	RegisterRoutes(mux, RoutesOptions{
@@ -609,7 +609,7 @@ func TestContactAvatarRouteDoesNotParseContactMarkdown(t *testing.T) {
 		AuthToken:    "token",
 		RuntimePaths: testRuntimePaths(stateDir),
 	})
-	req := httptest.NewRequest(http.MethodGet, "/contacts/avatar?contact_id=tg%3A%40alice", nil)
+	req := httptest.NewRequest(http.MethodGet, "/contacts/profile_image?contact_id=tg%3A%40alice", nil)
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)

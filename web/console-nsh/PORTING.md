@@ -156,7 +156,7 @@ Headless tests prove behaviour, not the look.
 - Masks (`maskImage`): the web draws them; upstream GPUI ignores them, and the desktop shell's
   patched copy (`desktop/nsh/patches/nsh-gpui-masks.patch`) fades text glyphs under a linear mask
   (not fills or images). For a cut-out of anything but text, draw on a `Canvas`
-  (`components/shared/CutoutAvatar.tsx`).
+  (`components/shared/CutoutProfileImage.tsx`).
 - Android draws no masks at all: its prebuilt runtime parses `maskImage` but never passes it to the
   Java views that draw, and no blend mode erases. `FadeText` fades there by drawing the letters
   under the fade as texts of their own at the mask's alpha (`components/motion/glyphFade.ts`); a
@@ -380,9 +380,9 @@ Headless tests prove behaviour, not the look.
   import of `lib/shell` is not the app's state): the frame's bottom padding is readable as the
   `app-frame.bottom-<pt>` testID.
 - On the web, an `Image` inside a `Scroll` adds its own pixels to the scroll's content size, not
-  its styled size: a 512px avatar drawn at 24pt made the agent picker's list (177pt of rows)
+  its styled size: a 512px profile image drawn at 24pt made the agent picker's list (177pt of rows)
   scroll to 656pt, and 532pt across (the runtime's `nsh-spacer` is sized from the core's content
-  size). Put such an image in a View of its size with `overflow-hidden` (`AgentAvatar`). It is the
+  size). Put such an image in a View of its size with `overflow-hidden` (`AgentProfileImage`). It is the
   layout's doing, not the browser's: an `Image` whose natural size is known counts that size as
   its overflow whatever its styled size, and overflow passes up through every view that does not
   clip. So an `Icon` does it too (the SVGs are 256pt: a 16pt icon reaches 240pt right and down),
@@ -393,7 +393,7 @@ Headless tests prove behaviour, not the look.
   (tests/picker-popups.test.tsx), or the `nsh-spacer` in a browser.
 - On the web, what a `ShaderEffect` draws through its shader (`sample_content`) loses the masks
   inside it: an `Icon` (a tinted mask) comes out as a solid square of its colour. The Contacts
-  panel's avatar resolves through one (`PixelResolve`) with its kind badge kept outside it, over
+  panel's profile image resolves through one (`PixelResolve`) with its kind badge kept outside it, over
   it. Headless tests draw no shaders (`shadersAvailable()` is false there): look in a browser.
 - A slot prop (`props.search`, `props.top`: JSX passed as a prop) is drawn again each time it is
   read. A second read in the same component makes a second, unmounted copy whose `ref` and key
@@ -550,7 +550,7 @@ Headless tests prove behaviour, not the look.
 - 0.4.0 had the photo picker but no `Picker.pickFiles`; 0.5.0 has both (`pickFiles` is Android's
   `ACTION_OPEN_DOCUMENT`), so the phone's Upload files asks Gallery or File (`AttachSourceSheet`)
   and `lib/mobileHost.ts` takes the matching picker. Headless tests answer either with
-  `app.onPick` (`pick.kind` says which). There are still no `Notifications`. Avatars (crop and re-encode) are not available there yet;
+  `app.onPick` (`pick.kind` says which). There are still no `Notifications`. Profile images (crop and re-encode) are not available there yet;
   they say so.
 - nsh 0.5.1 has no save dialog for apps on Android: its `SaveDialog` is Rust-only and desktop-only
   (iOS, Android and the web answer every file request with an error), and `fs/promises` reaches only

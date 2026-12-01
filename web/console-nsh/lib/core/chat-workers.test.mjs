@@ -89,18 +89,18 @@ test("rosterWorkers adds the state and note to show", () => {
   assert.deepEqual(rosterWorkers(null, "done"), []);
 });
 
-test("rosterWorkers names workers in the language and keeps their id and avatar", () => {
+test("rosterWorkers names workers in the language and keeps their id and profile image", () => {
   const activity = normalizeActivity({
     workers: [
-      { id: "worker-1", name: "Gus", name_index: 26, avatar_index: 5, kind: "coder", status: "running", activity_id: "coder-1" },
-      { id: "worker-2", name: "Milo-2", name_index: 32, avatar_index: 0, kind: "subagent", status: "done" },
-      // A record from before names and avatars were allocated.
+      { id: "worker-1", name: "Gus", name_index: 26, profile_image_index: 5, kind: "coder", status: "running", activity_id: "coder-1" },
+      { id: "worker-2", name: "Milo-2", name_index: 32, profile_image_index: 0, kind: "subagent", status: "done" },
+      // A record from before names and profile images were allocated.
       { id: "worker-3", name: "Cleo", kind: "subagent", status: "done" },
     ],
   });
-  assert.deepEqual(activity.workers.map((worker) => [worker.nameIndex, worker.avatarIndex]), [[26, 5], [32, 0], [undefined, undefined]]);
+  assert.deepEqual(activity.workers.map((worker) => [worker.nameIndex, worker.profileImageIndex]), [[26, 5], [32, 0], [undefined, undefined]]);
   assert.deepEqual(normalizeActivity(activity).workers, activity.workers);
-  const view = (lang) => rosterWorkers(activity, "running", lang).map((worker) => [worker.id, worker.displayName, worker.avatarStyle, worker.state]);
+  const view = (lang) => rosterWorkers(activity, "running", lang).map((worker) => [worker.id, worker.displayName, worker.profileImageStyle, worker.state]);
   const english = view("en");
   assert.deepEqual(english, [
     ["worker-1", "Gus", "bunko", "running"],
@@ -122,10 +122,10 @@ test("rosterWorkers names workers in the language and keeps their id and avatar"
 test("scientist names agree on every worker surface, for subagents, coders and nested workers", () => {
   // As the runtime records them: a subagent, a coder it started, a root coder after the pool ran
   // out, and a worker from a task that started before the scientist pool.
-  const subagent = { id: "worker-1", name: "Noether", name_index: 4, avatar_index: 2 };
-  const nested = { id: "worker-2", name: "Curie", name_index: 1, avatar_index: 6, processes: [{ pid: 77, program: "codex", activity_id: "coder-2" }] };
-  const repeat = { id: "worker-33", name: "Darwin-2", name_index: 35, avatar_index: 0 };
-  const legacy = { id: "worker-34", name: "Hazel", name_index: 13, avatar_index: 4 };
+  const subagent = { id: "worker-1", name: "Noether", name_index: 4, profile_image_index: 2 };
+  const nested = { id: "worker-2", name: "Curie", name_index: 1, profile_image_index: 6, processes: [{ pid: 77, program: "codex", activity_id: "coder-2" }] };
+  const repeat = { id: "worker-33", name: "Darwin-2", name_index: 35, profile_image_index: 0 };
+  const legacy = { id: "worker-34", name: "Hazel", name_index: 13, profile_image_index: 4 };
   const saved = {
     history: [
       { id: "spawn-1", kind: "tool", name: "spawn", status: "done", worker: subagent, children: [
@@ -146,7 +146,7 @@ test("scientist names agree on every worker surface, for subagents, coders and n
   const reloaded = normalizeActivity(JSON.parse(JSON.stringify(saved)));
   assert.deepEqual(normalizeActivity(live), reloaded);
   const surfaces = (activity, lang) => ({
-    roster: rosterWorkers(activity, "done", lang).map((worker) => [worker.id, worker.displayName, worker.avatarStyle]),
+    roster: rosterWorkers(activity, "done", lang).map((worker) => [worker.id, worker.displayName, worker.profileImageStyle]),
     labels: [
       activityWorkerLabel(activity.history[0], lang),
       activityWorkerLabel(activity.history[0].children[0], lang),

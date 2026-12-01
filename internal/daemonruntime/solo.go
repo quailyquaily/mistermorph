@@ -76,11 +76,11 @@ const (
 type SoloParticipant struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
-	// NameSet, NameIndex and AvatarIndex are the picks a client turns into a name in its own
+	// NameSet, NameIndex and ProfileImageIndex are the picks a client turns into a name in its own
 	// language and a logo style; older workers lack them.
-	NameSet     string `json:"name_set,omitempty"`
-	NameIndex   *int   `json:"name_index,omitempty"`
-	AvatarIndex *int   `json:"avatar_index,omitempty"`
+	NameSet           string `json:"name_set,omitempty"`
+	NameIndex         *int   `json:"name_index,omitempty"`
+	ProfileImageIndex *int   `json:"profile_image_index,omitempty"`
 	// Kind is SoloParticipantCoder for a coder call, else SoloParticipantSubagent.
 	Kind string `json:"kind"`
 	// Status is the worker's own last status ("running", "done", "failed", "canceled", ...).
@@ -159,7 +159,7 @@ func SoloParticipantsEqual(a, b []SoloParticipant) bool {
 	for i := range a {
 		x, y := a[i], b[i]
 		if x.ID != y.ID || x.Name != y.Name || x.NameSet != y.NameSet || x.Kind != y.Kind || x.Status != y.Status ||
-			index(x.NameIndex) != index(y.NameIndex) || index(x.AvatarIndex) != index(y.AvatarIndex) {
+			index(x.NameIndex) != index(y.NameIndex) || index(x.ProfileImageIndex) != index(y.ProfileImageIndex) {
 			return false
 		}
 	}
@@ -181,9 +181,9 @@ func cleanSoloParticipant(item SoloParticipant) SoloParticipant {
 		index := *item.NameIndex
 		out.NameIndex = &index
 	}
-	if item.AvatarIndex != nil && *item.AvatarIndex >= 0 {
-		index := *item.AvatarIndex
-		out.AvatarIndex = &index
+	if item.ProfileImageIndex != nil && *item.ProfileImageIndex >= 0 {
+		index := *item.ProfileImageIndex
+		out.ProfileImageIndex = &index
 	}
 	return out
 }
@@ -200,8 +200,8 @@ func updateSoloParticipant(have, next SoloParticipant) SoloParticipant {
 	if next.NameIndex != nil {
 		have.NameIndex = next.NameIndex
 	}
-	if next.AvatarIndex != nil {
-		have.AvatarIndex = next.AvatarIndex
+	if next.ProfileImageIndex != nil {
+		have.ProfileImageIndex = next.ProfileImageIndex
 	}
 	if next.Kind == SoloParticipantCoder {
 		have.Kind = next.Kind

@@ -313,7 +313,7 @@ Task submission, workspace mutations and approval JSON decoding read up to
 1 MiB; text-file and schedule replacement read up to 4 MiB. These decoder
 limits are not a promise of a 413 response: invalid or truncated JSON usually
 returns 400. Upload enforces 128 MiB per file and 129 MiB per request (with a
-413), persona avatar writes enforce 2 MiB, and
+413), persona profile image writes enforce 2 MiB, and
 `/poke` enforces 10 KiB. `/poke` accepts nonblank textual content rather than
 a task envelope, returns 202, and does not return a task ID.
 

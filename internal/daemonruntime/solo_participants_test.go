@@ -28,14 +28,14 @@ func soloIDs(list []SoloParticipant) string {
 
 func TestNormalizeSoloParticipants(t *testing.T) {
 	got, cut := NormalizeSoloParticipants([]SoloParticipant{
-		{ID: " worker-1 ", Name: " Ada ", NameSet: "scientists", NameIndex: soloIndex(3), AvatarIndex: soloIndex(5), Kind: "coder", Status: " Running "},
+		{ID: " worker-1 ", Name: " Ada ", NameSet: "scientists", NameIndex: soloIndex(3), ProfileImageIndex: soloIndex(5), Kind: "coder", Status: " Running "},
 		{ID: "", Name: "nobody"},
 		{ID: "worker-2", Name: "Milo", Kind: "something else", NameIndex: soloIndex(-1)},
 		// The same worker again updates it: one worker, its latest status, its identity kept.
 		{ID: "worker-1", Status: "failed"},
 	})
 	want := []SoloParticipant{
-		{ID: "worker-1", Name: "Ada", NameSet: "scientists", NameIndex: soloIndex(3), AvatarIndex: soloIndex(5), Kind: SoloParticipantCoder, Status: "failed"},
+		{ID: "worker-1", Name: "Ada", NameSet: "scientists", NameIndex: soloIndex(3), ProfileImageIndex: soloIndex(5), Kind: SoloParticipantCoder, Status: "failed"},
 		{ID: "worker-2", Name: "Milo", Kind: SoloParticipantSubagent},
 	}
 	if cut != 0 || !reflect.DeepEqual(got, want) {
@@ -132,7 +132,7 @@ func TestEndSoloParticipants(t *testing.T) {
 // A participant names a worker and nothing else, and a record without participants reads and
 // writes as it did before they were kept.
 func TestSoloThreadParticipantJSON(t *testing.T) {
-	raw, err := json.Marshal(SoloParticipant{ID: "worker-1", Name: "Ada", NameSet: "scientists", NameIndex: soloIndex(0), AvatarIndex: soloIndex(2), Kind: SoloParticipantCoder, Status: "done"})
+	raw, err := json.Marshal(SoloParticipant{ID: "worker-1", Name: "Ada", NameSet: "scientists", NameIndex: soloIndex(0), ProfileImageIndex: soloIndex(2), Kind: SoloParticipantCoder, Status: "done"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestSoloThreadParticipantJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	allowed := map[string]bool{"id": true, "name": true, "name_set": true, "name_index": true, "avatar_index": true, "kind": true, "status": true}
+	allowed := map[string]bool{"id": true, "name": true, "name_set": true, "name_index": true, "profile_image_index": true, "kind": true, "status": true}
 	if len(fields) != len(allowed) {
 		t.Fatalf("fields = %s", raw)
 	}

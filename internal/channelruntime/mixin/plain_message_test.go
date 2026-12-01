@@ -16,7 +16,7 @@ import (
 func TestPlainHumanMessageGetsSelfAppCard(t *testing.T) {
 	for _, category := range []string{"PLAIN_TEXT", "PLAIN_POST", "PLAIN_IMAGE", "PLAIN_AUDIO", "PLAIN_DATA", "PLAIN_VIDEO", "PLAIN_STICKER", " plain_text "} {
 		t.Run(category, func(t *testing.T) {
-			bot := mixinapi.User{UserID: testBotID, FullName: "Morph", AvatarURL: "https://example.test/bot.png"}
+			bot := mixinapi.User{UserID: testBotID, FullName: "Morph", ProfileImageURL: "https://example.test/bot.png"}
 			api := &fakeMixinAPI{users: map[string]mixinapi.User{testUserID: {UserID: testUserID}}}
 			ingress := newMixinIngress(api, bot, "", nil)
 			message := mixinapi.MessageView{
@@ -48,7 +48,7 @@ func TestPlainHumanMessageGetsSelfAppCard(t *testing.T) {
 			if err := json.Unmarshal(raw, &card); err != nil {
 				t.Fatal(err)
 			}
-			if card["app_id"] != testBotID || card["title"] != bot.FullName || card["icon_url"] != bot.AvatarURL ||
+			if card["app_id"] != testBotID || card["title"] != bot.FullName || card["icon_url"] != bot.ProfileImageURL ||
 				card["action"] != "mixin://apps/"+testBotID || card["description"] == "" {
 				t.Fatalf("card = %s", raw)
 			}

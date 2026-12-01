@@ -2,7 +2,7 @@
 // what they printed. Built from the task's activity ("workers", kept by the runtime beside the
 // activity history), so it is the same live and after a reload.
 
-import { readWorkerIndices, workerAvatarStyle, workerDisplayName } from "./worker-identity.js";
+import { readWorkerIndices, workerProfileImageStyle, workerDisplayName } from "./worker-identity.js";
 
 const TERMINAL_STATUSES = new Set(["done", "failed", "canceled"]);
 
@@ -199,7 +199,7 @@ export function rosterWorkers(activity, taskStatus, lang) {
   return workers.map((worker) => ({
     ...worker,
     displayName: workerDisplayName(worker, lang),
-    avatarStyle: workerAvatarStyle(worker),
+    profileImageStyle: workerProfileImageStyle(worker),
     state: workerState(worker, taskStatus),
     sections: workerSections(worker),
   }));

@@ -19,11 +19,14 @@ const (
 	// in agent.db now; a jobs.db left in the state folder is imported once and kept as it is.
 	JobsDBFilename = "jobs.db"
 	// UsageDBFilename is the database for LLM usage, written on every model call.
-	UsageDBFilename  = "usage.db"
-	PersonaDirName   = "persona"
-	IdentityFilename = "identity.yaml"
-	SoulFilename     = "soul.md"
-	AvatarFilename   = "avatar.webp"
+	UsageDBFilename      = "usage.db"
+	PersonaDirName       = "persona"
+	IdentityFilename     = "identity.yaml"
+	SoulFilename         = "soul.md"
+	ProfileImageFilename = "profile_image.webp"
+	// LegacyProfileImageFilename is the persona's profile image as earlier builds named it. The
+	// runtime renames it to ProfileImageFilename when it starts.
+	LegacyProfileImageFilename = "avatar.webp"
 )
 
 func FileStateDir() string {

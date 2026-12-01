@@ -7,7 +7,7 @@ const IDENTITY = { name: "Morph", name_alts: ["Mo"], creature: "fox", vibe: "cal
 
 const PERSONA: Record<string, ApiHandler> = {
   "GET /proxy:/persona/identity": { body: { exists: true, identity: IDENTITY } },
-  "GET /proxy/download:/persona/avatar": { status: 404, body: { error: "not found" } },
+  "GET /proxy/download:/persona/profile_image": { status: 404, body: { error: "not found" } },
 };
 
 // A runtime from before agent.db: no /persona/identity, only identity.yaml and soul.md.
@@ -15,7 +15,7 @@ const LEGACY_PERSONA: Record<string, ApiHandler> = {
   "GET /proxy:/persona/identity": { status: 404, body: { error: "404 page not found" } },
   "GET /proxy:/persona/files/identity.yaml": { body: { content: "name: Morph\nemoji: 🦊\ncreature: fox\nvibe: calm\n" } },
   "GET /proxy:/persona/files/soul.md": { body: { content: "# Soul\n\nBe kind.\n" } },
-  "GET /proxy/download:/persona/avatar": { status: 404, body: { error: "not found" } },
+  "GET /proxy/download:/persona/profile_image": { status: 404, body: { error: "not found" } },
 };
 
 const AGENT_SETTINGS = {
