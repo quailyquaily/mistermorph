@@ -126,6 +126,11 @@ test("buildComposerSuggestionItems filters command and skill candidates", () => 
   assert.equal(commandItems[0].insertText, "/models ");
   assert.ok(commandItems.every((item) => item.type === "command"));
 
+  assert.deepEqual(
+    buildComposerSuggestionItems({ context: { type: "command", query: "cle" } }).map((item) => item.insertText),
+    ["/clear "]
+  );
+
   const skillItems = buildComposerSuggestionItems({
     context: { type: "skill", query: "imag" },
     skills,
@@ -149,7 +154,7 @@ test("buildComposerSuggestionItems can use commands loaded from the backend", ()
 test("composer command suggestions are backed by runtime commands", () => {
   const values = COMPOSER_COMMAND_SUGGESTIONS.map((item) => item.value);
 
-  assert.deepEqual(values.slice(0, 7), [
+  assert.deepEqual(values.slice(0, 8), [
     "/help",
     "/stop",
     "/models",
@@ -157,10 +162,13 @@ test("composer command suggestions are backed by runtime commands", () => {
     "/ctx",
     "/workspace",
     "/think",
+    "/clear",
   ]);
   assert.ok(values.includes("/ctx compact"));
   assert.ok(values.includes("/models list"));
   assert.ok(values.includes("/workspace attach"));
+  // Not listed: it is only the former name of /clear.
+  assert.equal(values.includes("/reset"), false);
   assert.equal(values.includes("/plan"), false);
   assert.equal(values.includes("/review"), false);
   assert.equal(values.includes("/fix"), false);

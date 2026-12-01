@@ -159,3 +159,26 @@ func TestBuildTaskHistoryKeepsEachTasksConsoleUserName(t *testing.T) {
 		t.Fatalf("history senders = %v, want %s", got, want)
 	}
 }
+
+func TestBuildTaskHistoryStartsAfterClear(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	next := taskdomain.TaskInfo{ID: "t4", CreatedAt: at.Add(3 * time.Minute)}
+	// Topics cleared before the rename hold a /reset task.
+	for _, command := range []string{"/clear", "/reset", "/CLEAR"} {
+		for status, want := range map[taskdomain.TaskStatus]bool{taskdomain.TaskDone: false, taskdomain.TaskFailed: true} {
+			tasks := []taskdomain.TaskInfo{
+				{ID: "t3", Task: "new", Status: taskdomain.TaskDone, CreatedAt: at.Add(2 * time.Minute)},
+				{ID: "t2", Task: command, Status: status, CreatedAt: at.Add(time.Minute)},
+				{ID: "t1", Task: "old", Status: taskdomain.TaskDone, CreatedAt: at},
+			}
+			keepsOld, keepsNew := false, false
+			for _, item := range BuildTaskHistory(tasks, next, 10) {
+				keepsOld = keepsOld || item.Text == "old"
+				keepsNew = keepsNew || item.Text == "new"
+			}
+			if keepsOld != want || !keepsNew {
+				t.Errorf("%s %s: history keeps the older message = %v, want %v; the newer = %v", command, status, keepsOld, want, keepsNew)
+			}
+		}
+	}
+}

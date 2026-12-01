@@ -130,7 +130,7 @@ func (m *chatModel) printHistory(full bool) tea.Cmd {
 				if !r.structured {
 					name, _ := chatcommands.ParseCommand(m.tasks[r.task].Task)
 					switch chatcommands.NormalizeCommand(name) {
-					case "/models", "/skills", "/ctx", "/reset", "/init", "/update":
+					case "/models", "/skills", "/ctx", chatcommands.CommandClear, chatcommands.CommandReset, "/init", "/update":
 						text = formatChatCommandOutput(name, text, m.commandRegistry)
 					default:
 						text = clifmt.RenderMarkdown(text)

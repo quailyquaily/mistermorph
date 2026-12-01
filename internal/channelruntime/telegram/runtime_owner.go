@@ -995,7 +995,7 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 		return
 	case "/help":
 		help := "Send a message and I will run it as an agent task.\n" +
-			"Commands: /think, /stop, /models, /skills, /ctx, /ctx compact, /workspace, /reset, /id\n\n" +
+			"Commands: /think, /stop, /models, /skills, /ctx, /ctx compact, /workspace, /clear, /id\n\n" +
 			"Group chats: reply to me, or mention @" + s.botUser + ".\n" +
 			"You can also send a file (document/photo). It will be downloaded under file_cache_dir/telegram/ and the agent can process it.\n" +
 			"Note: if Bot Privacy Mode is enabled, I may not receive normal group messages."
@@ -1067,13 +1067,13 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 			sendTelegramUnauthorizedMessage(s.api, chatID, messageThreadID, chatType)
 			return
 		}
-	case "/reset":
+	case chatcommands.CommandClear, chatcommands.CommandReset:
 		if !chatAuthorized {
 			s.logger.Warn("telegram_unauthorized_chat", "chat_id", chatID)
 			sendTelegramUnauthorizedMessage(s.api, chatID, messageThreadID, chatType)
 			return
 		}
-		s.runControl.Stop("telegram", conversationKey, "/reset")
+		s.runControl.Stop("telegram", conversationKey, chatcommands.CommandClear)
 		generationLease, runtimeBundle, captureErr := s.captureRuntimeGeneration()
 		if captureErr != nil {
 			_ = s.api.sendMessageHTMLInThread(context.Background(), chatID, messageThreadID, htmlstd.EscapeString("error: "+captureErr.Error()), true)

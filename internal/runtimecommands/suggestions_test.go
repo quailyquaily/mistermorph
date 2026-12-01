@@ -42,6 +42,12 @@ func TestSuggestionsMatchRuntimeCommands(t *testing.T) {
 			t.Fatalf("values[%d] = %q, want %q; all=%v", i, values[i], want, values)
 		}
 	}
+	if !containsString(values, "/clear") {
+		t.Fatalf("values = %v, want /clear", values)
+	}
+	if containsString(values, "/reset") {
+		t.Fatalf("values = %v, want no /reset: it is only an alias of /clear", values)
+	}
 	if !containsString(values, "/models list") {
 		t.Fatalf("values = %v, want /models list", values)
 	}

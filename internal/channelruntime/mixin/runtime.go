@@ -441,7 +441,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			return publishErr
 		}
 		if handled, commandErr := maybeHandleMixinCommand(handlerCtx, d, bus, workspaceStore, conversationKey, inbound, currentSkills, func(resetCtx context.Context) error {
-			runControl.Stop("mixin", conversationKey, "/reset")
+			runControl.Stop("mixin", conversationKey, chatcommands.CommandClear)
 			generation, captureErr := generations.Capture()
 			if captureErr != nil {
 				return captureErr

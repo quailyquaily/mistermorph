@@ -2525,10 +2525,13 @@ func TestConsoleLocalRuntimeSubmitTaskHandlesHelpCommand(t *testing.T) {
 	result, _ := task.Result.(map[string]any)
 	final, _ := result["final"].(map[string]any)
 	output := strings.TrimSpace(fmt.Sprint(final["output"]))
-	for _, want := range []string{"/ctx", "/help", "/models", "/skills", "/workspace"} {
+	for _, want := range []string{"/clear", "/ctx", "/help", "/models", "/skills", "/workspace"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("final.output missing %q: %q", want, output)
 		}
+	}
+	if strings.Contains(output, "/reset") {
+		t.Fatalf("final.output lists /reset: %q", output)
 	}
 }
 

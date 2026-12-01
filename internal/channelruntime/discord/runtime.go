@@ -497,7 +497,7 @@ func runDiscordLoop(ctx context.Context, d Dependencies, opts RunOptions) error 
 				return publishDiscordBusOutbound(handlerCtx, bus, inbound.ChannelID, response, replyTo, "discord:approval-result:"+approvalID)
 			}
 			handled, replied, commandErr := maybeHandleDiscordCommand(handlerCtx, d, bus, workspaceStore, conversationKey, inbound, replyTo, currentSkills, func(resetCtx context.Context) error {
-				runControl.Stop("discord", conversationKey, "/reset")
+				runControl.Stop("discord", conversationKey, chatcommands.CommandClear)
 				generation, captureErr := generations.Capture()
 				if captureErr != nil {
 					return captureErr

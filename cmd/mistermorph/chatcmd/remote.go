@@ -132,7 +132,6 @@ func newSharedChatModel(ctx context.Context, c *remoteClient) *chatModel {
 		{Name: "/agent", Description: "inspect subagent threads [id]"},
 		{Name: "/subagents", Description: "inspect subagent threads [id]"},
 		{Name: chatSteerCommand, Description: chatSteerDescription},
-		{Name: "/reset", Description: "reset the conversation context"},
 		{Name: "/init", Description: "create AGENTS.md for this project"},
 		{Name: "/update", Description: "regenerate this project’s AGENTS.md"},
 		{Name: "/approve", Description: "approve the pending action"},
@@ -415,7 +414,7 @@ func (m *chatModel) submit(text string) tea.Cmd {
 
 func isSharedTaskCommand(name string) bool {
 	switch name {
-	case "/reset", "/init", "/update", "/models", "/skills", "/think", "/ctx":
+	case chatcommands.CommandClear, chatcommands.CommandReset, "/init", "/update", "/models", "/skills", "/think", "/ctx":
 		return true
 	default:
 		return false
@@ -427,7 +426,7 @@ func (m *chatModel) command(text string) tea.Cmd {
 	name = chatcommands.NormalizeCommand(name)
 	text = strings.TrimSpace(name + " " + args)
 	switch name {
-	case "/quit", "/exit", "/topics", "/status", "/stop", "/reset", "/approve", "/deny", "/help", chatSoloCommand:
+	case "/quit", "/exit", "/topics", "/status", "/stop", chatcommands.CommandClear, chatcommands.CommandReset, "/approve", "/deny", "/help", chatSoloCommand:
 		text = name
 	}
 	switch {
@@ -523,10 +522,10 @@ func (m *chatModel) command(text string) tea.Cmd {
 			return m.write("stop", "POST", topicPath(m.id)+"/stop", nil)
 		}
 		return m.write("title", "POST", topicPath(m.id)+"/regenerate-title", nil)
-	case text == "/reset" && m.id == "":
+	case chatcommands.IsClearCommand(text) && m.id == "":
 		m.textarea.Reset()
 		m.save()
-		return m.enqueueTranscript(formatChatCommandOutput("/reset", "Session reset.", m.commandRegistry))
+		return m.enqueueTranscript(formatChatCommandOutput(text, "Session reset.", m.commandRegistry))
 	case text == "/approve" || text == "/deny":
 		return m.decideSharedApproval(text == "/approve")
 	case text == "/help":

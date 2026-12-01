@@ -696,7 +696,7 @@ remain accessible via `/topic switch <id>`.
 | `/status` | Full endpoint/topic/workspace and server context metadata |
 | `/stop` | Explicitly stop tasks for the selected topic only |
 | `/models`, `/skills`, `/think`, `/ctx` | Execute the Console runtime command in the current topic; `/ctx` requires an existing topic |
-| `/reset` | Clear model context and its checkpoint, retaining shared chat history |
+| `/clear` | Clear model context and its checkpoint, retaining shared chat history; its former name `/reset` still works |
 | `/init`, `/update` | Create/read or regenerate AGENTS.md in the server workspace |
 | `/approve`, `/deny` | Resolve the pending approval through Console; y/n also works in the panel |
 | `/agents`, `/agent`, `/subagents` | Inspect retained child execution records; Ctrl+G opens the same view |

@@ -24,7 +24,7 @@ func discordSlashCommands() []discordapi.ApplicationCommand {
 		{Name: "skills", Description: "Show loaded skills"},
 		{Name: "ctx", Description: "Show or compact context usage", Options: args("compact to compact the context", false)},
 		{Name: "workspace", Description: "Show or change the workspace", Options: args("Workspace path or subcommand", false)},
-		{Name: "reset", Description: "Clear conversation history and sticky skills"},
+		{Name: "clear", Description: "Clear conversation history and sticky skills"},
 		{Name: "stop", Description: "Stop the running task"},
 		{Name: "id", Description: "Show this chat's and your IDs"},
 		{Name: "approve", Description: "Approve a pending tool call", Options: args("Approval ID", true)},

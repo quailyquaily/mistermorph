@@ -201,7 +201,7 @@ func TestRunRemembersFoundToolsForTheConversation(t *testing.T) {
 		t.Fatalf("third run: %v", err)
 	}
 	if got := requestTools(third.requests[0]); strings.Contains(got, "mcp_jira") {
-		t.Fatalf("after /reset tools = %s, want the remembered tool gone", got)
+		t.Fatalf("after /clear tools = %s, want the remembered tool gone", got)
 	}
 }
 

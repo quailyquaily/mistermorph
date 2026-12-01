@@ -319,7 +319,7 @@ func TestConsoleEditMessageRefusalsKeepTheConversation(t *testing.T) {
 			}
 		}, check: func(err error) bool { return errors.Is(err, daemonruntime.ErrTopicRunning) }},
 		{name: "unknown message", target: "nope", text: "edited", check: func(err error) bool { return errors.Is(err, daemonruntime.ErrMessageNotFound) }},
-		{name: "edited into a command", target: "t2", text: "/reset", check: errorSays("edited into a command")},
+		{name: "edited into a command", target: "t2", text: "/clear", check: errorSays("edited into a command")},
 		{name: "a command", target: "t3", text: "edited", setup: func(t *testing.T, f *editRuntimeFixture) {
 			if err := f.store.Update("t3", func(info *daemonruntime.TaskInfo) { info.Task = "/model" }); err != nil {
 				t.Fatal(err)

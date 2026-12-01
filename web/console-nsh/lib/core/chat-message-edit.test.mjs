@@ -10,8 +10,8 @@ test("a row's task comes from taskId or from a loaded row's id", () => {
 });
 
 test("commands are not messages, /think is", () => {
-  for (const command of ["/reset", "/model gpt", "/Compact", "/help@bot"]) assert.equal(isCommandMessage(command), true, command);
-  for (const message of ["/think why?", "hello /reset", "  plain", "/", ""]) assert.equal(isCommandMessage(message), false, message);
+  for (const command of ["/clear", "/reset", "/model gpt", "/Compact", "/help@bot"]) assert.equal(isCommandMessage(command), true, command);
+  for (const message of ["/think why?", "hello /clear", "  plain", "/", ""]) assert.equal(isCommandMessage(message), false, message);
 });
 
 test("only a sent message with text and a task can be edited", () => {
@@ -19,7 +19,7 @@ test("only a sent message with text and a task can be edited", () => {
   assert.equal(editableMessage({ role: "user", id: "h2", taskId: "t2", text: "hi" }), true);
   assert.equal(editableMessage({ role: "user", id: "h3", text: "not sent yet" }), false);
   assert.equal(editableMessage({ role: "user", id: "t4:user", text: "   " }), false);
-  assert.equal(editableMessage({ role: "user", id: "t5:user", text: "/reset" }), false);
+  assert.equal(editableMessage({ role: "user", id: "t5:user", text: "/clear" }), false);
   assert.equal(editableMessage({ role: "agent", id: "t1:agent", text: "reply" }), false);
 });
 

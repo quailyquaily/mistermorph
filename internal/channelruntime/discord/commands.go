@@ -28,12 +28,13 @@ func maybeHandleDiscordCommand(ctx context.Context, d Dependencies, bus *busrunt
 		return &chatcommands.Result{Reply: discordIDText(inbound)}, nil
 	})
 	if reset != nil {
-		registry.Register("/reset", "clear conversation history and sticky skills", func(commandCtx context.Context, _ string) (*chatcommands.Result, error) {
+		registry.Register(chatcommands.CommandClear, "clear conversation history and sticky skills", func(commandCtx context.Context, _ string) (*chatcommands.Result, error) {
 			if err := reset(commandCtx); err != nil {
 				return nil, err
 			}
 			return &chatcommands.Result{Reply: "ok (reset)"}, nil
 		})
+		registry.RegisterAlias(chatcommands.CommandReset, chatcommands.CommandClear)
 	}
 	result, handled, err := registry.Dispatch(ctx, inbound.Text)
 	if !handled {

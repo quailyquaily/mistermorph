@@ -121,7 +121,7 @@ func registerChatCommands(reg *chatcommands.Registry, sess *chatSession, history
 		return &chatcommands.Result{Quit: true}, nil
 	})
 
-	reg.Register("/reset", "reset the conversation", func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Register(chatcommands.CommandClear, "clear the conversation history", func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		var err error
 		if sess.sharedTopics != nil {
 			err = sess.resetLocalTopic(ctx)
@@ -137,6 +137,7 @@ func registerChatCommands(reg *chatcommands.Registry, sess *chatSession, history
 		}
 		return &chatcommands.Result{Reply: "Session reset."}, nil
 	})
+	reg.RegisterAlias(chatcommands.CommandReset, chatcommands.CommandClear)
 
 	reg.Register("/stop", "stop the current turn", func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		return &chatcommands.Result{Reply: runtimecontrol.StopFeedback(false)}, nil
@@ -293,7 +294,7 @@ func formatChatCommandOutput(input string, reply string, reg *chatcommands.Regis
 			}
 			markdown = marker + " **" + label + ":** " + value
 		}
-	case "/reset":
+	case chatcommands.CommandClear, chatcommands.CommandReset:
 		markdown = "✓ " + markdown
 	case "/stop":
 		markdown = "■ " + markdown
@@ -381,7 +382,7 @@ func chatBuiltinCommandsBlock() string {
 		"The user can type these special commands at any time:\n" +
 		"- `/exit` or `/quit` — exit the chat session\n" +
 		"- `/stop` — stop the current running turn\n" +
-		"- `/reset` — reset the current conversation\n" +
+		"- `/clear` — clear the current conversation\n" +
 		"- `/topics` — select a shared topic in the current workspace\n" +
 		"- `/topic new|switch <id>|history [more]|title regenerate|delete` — manage shared topics\n" +
 		"- `/think <task>` — run one task through the think route with xhigh reasoning effort\n" +

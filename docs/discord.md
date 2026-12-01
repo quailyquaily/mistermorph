@@ -89,7 +89,7 @@ Each channel and each thread is its own conversation, keyed `discord:<channel_id
 
 ## Commands
 
-The bot registers its commands as Discord slash commands when it connects: `/help`, `/models`, `/skills`, `/ctx`, `/workspace`, `/think`, `/reset`, `/stop`, `/id`, `/approve`, `/deny`, `/pair`. Pick one from Discord's command menu; Discord shows "thinking…" until the answer replaces it. A newly registered command can take a minute to appear in the menu.
+The bot registers its commands as Discord slash commands when it connects: `/help`, `/models`, `/skills`, `/ctx`, `/workspace`, `/think`, `/clear`, `/stop`, `/id`, `/approve`, `/deny`, `/pair`. Pick one from Discord's command menu; Discord shows "thinking…" until the answer replaces it. A newly registered command can take a minute to appear in the menu.
 
 The same commands also work as typed text. In DMs, type them as they are. In servers, a typed command must mention the bot, so several bots in one channel do not all answer it:
 

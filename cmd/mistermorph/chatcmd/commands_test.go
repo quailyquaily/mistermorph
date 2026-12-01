@@ -64,7 +64,14 @@ func TestFormatChatCommandOutputForTUI(t *testing.T) {
 			notWanted: []string{"**"},
 		},
 		{
-			name:      "reset is a success result",
+			name:      "clear is a success result",
+			input:     "/clear",
+			reply:     "Session reset.",
+			want:      []string{"✓", "Session reset."},
+			notWanted: []string{"**"},
+		},
+		{
+			name:      "the former name of clear is a success result",
 			input:     "/reset",
 			reply:     "Session reset.",
 			want:      []string{"✓", "Session reset."},
@@ -116,48 +123,59 @@ func TestChatRuntimeRegistryIncludesSharedCommands(t *testing.T) {
 	if !handled || res == nil {
 		t.Fatalf("expected /help handled")
 	}
-	for _, want := range []string{"/approve", "/ctx", "/deny", "/help", "/models", "/skills", "/status", "/think", "/workspace", "/reset", "/stop"} {
+	for _, want := range []string{"/approve", "/ctx", "/deny", "/help", "/models", "/skills", "/status", "/think", "/workspace", "/clear", "/stop"} {
 		if !strings.Contains(res.Reply, want) {
 			t.Fatalf("/help reply missing %q: %q", want, res.Reply)
 		}
 	}
+	block := chatBuiltinCommandsBlock()
+	if !strings.Contains(block, "`/clear`") {
+		t.Fatalf("built-in commands block misses /clear: %q", block)
+	}
+	if strings.Contains(res.Reply, "/reset") || strings.Contains(block, "/reset") {
+		t.Fatalf("the former name /reset is still listed: %q %q", res.Reply, block)
+	}
 }
 
-func TestChatResetDeletesHistoryAndCheckpoint(t *testing.T) {
-	root := t.TempDir()
-	sess := &chatSession{
-		projectID:    "cli_reset",
-		fileStateDir: root,
-		sessionStore: llmselect.NewStore(),
-	}
-	store, err := contextcheckpoint.NewFileStore(root, sess.conversationKey())
-	if err != nil {
-		t.Fatalf("NewFileStore() error = %v", err)
-	}
-	if err := store.Save(context.Background(), 0, agent.ContextCheckpoint{
-		Version:  1,
-		Revision: 1,
-		Message:  llm.Message{Role: "user", Content: "checkpoint"},
-	}); err != nil {
-		t.Fatalf("Save() error = %v", err)
-	}
-	history := []llm.Message{{Role: "user", Content: "old"}}
-	boundaries := []string{"old-boundary"}
-	reg := newChatRuntimeCommandRegistry(sess)
-	registerChatCommands(reg, sess, &history, &boundaries)
+func TestChatClearDeletesHistoryAndCheckpoint(t *testing.T) {
+	for _, command := range []string{"/clear", "/reset"} {
+		t.Run(command, func(t *testing.T) {
+			root := t.TempDir()
+			sess := &chatSession{
+				projectID:    "cli_clear",
+				fileStateDir: root,
+				sessionStore: llmselect.NewStore(),
+			}
+			store, err := contextcheckpoint.NewFileStore(root, sess.conversationKey())
+			if err != nil {
+				t.Fatalf("NewFileStore() error = %v", err)
+			}
+			if err := store.Save(context.Background(), 0, agent.ContextCheckpoint{
+				Version:  1,
+				Revision: 1,
+				Message:  llm.Message{Role: "user", Content: "checkpoint"},
+			}); err != nil {
+				t.Fatalf("Save() error = %v", err)
+			}
+			history := []llm.Message{{Role: "user", Content: "old"}}
+			boundaries := []string{"old-boundary"}
+			reg := newChatRuntimeCommandRegistry(sess)
+			registerChatCommands(reg, sess, &history, &boundaries)
 
-	result, handled, err := reg.Dispatch(context.Background(), "/reset")
-	if err != nil {
-		t.Fatalf("/reset error = %v", err)
-	}
-	if !handled || result == nil || result.Reply != "Session reset." {
-		t.Fatalf("/reset result = %#v handled = %v", result, handled)
-	}
-	if len(history) != 0 || len(boundaries) != 0 {
-		t.Fatalf("history/boundaries after reset = %#v / %#v", history, boundaries)
-	}
-	if _, found, err := store.Load(context.Background()); err != nil || found {
-		t.Fatalf("Load() after reset found = %v, error = %v", found, err)
+			result, handled, err := reg.Dispatch(context.Background(), command)
+			if err != nil {
+				t.Fatalf("%s error = %v", command, err)
+			}
+			if !handled || result == nil || result.Reply != "Session reset." {
+				t.Fatalf("%s result = %#v handled = %v", command, result, handled)
+			}
+			if len(history) != 0 || len(boundaries) != 0 {
+				t.Fatalf("history/boundaries after clear = %#v / %#v", history, boundaries)
+			}
+			if _, found, err := store.Load(context.Background()); err != nil || found {
+				t.Fatalf("Load() after clear found = %v, error = %v", found, err)
+			}
+		})
 	}
 }
 

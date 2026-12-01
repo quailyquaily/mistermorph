@@ -52,6 +52,12 @@ var suggestions = []Suggestion{
 		InsertText:  "/think ",
 	},
 	{
+		Value:       "/clear",
+		Title:       "/clear",
+		Description: "Clear the conversation history for this topic.",
+		InsertText:  "/clear ",
+	},
+	{
 		Value:       "/ctx compact",
 		Title:       "/ctx compact",
 		Description: "Compact older context into a checkpoint now.",

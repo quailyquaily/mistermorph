@@ -58,6 +58,14 @@ const COMPOSER_COMMAND_SUGGESTIONS = [
     insertText: "/think ",
   },
   {
+    key: "command:clear",
+    type: "command",
+    value: "/clear",
+    title: "/clear",
+    description: "Clear the conversation history for this topic.",
+    insertText: "/clear ",
+  },
+  {
     key: "command:ctx:compact",
     type: "command",
     value: "/ctx compact",

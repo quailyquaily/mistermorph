@@ -34,6 +34,8 @@ These commands are available in CLI chat, Console Web, Telegram, Slack, LINE, La
 
 While a task is running, a normal non-command message is treated as steer input for that same task instead of creating a new task. Accepted steer input replies `👌`. If the task exists but can no longer accept steer input, it replies `😵‍💫`.
 
+`/clear` clears the conversation history. It is available in CLI chat, Console Web, Telegram, Mixin Messenger, Discord, WeChat, WhatsApp, and Bluesky and X direct messages. Its former name, `/reset`, still works.
+
 `/ctx` does not call the LLM. If no agent turn has recorded usage yet, it says no context usage has been recorded.
 
 `/ctx compact` makes one checkpoint LLM request without checking the automatic compaction threshold. It does not enter the normal agent loop, and neither the command nor its confirmation is added to conversation history. It returns an error when context compaction is disabled or there is no safe history prefix to compact.
@@ -69,7 +71,7 @@ These commands are available in `mistermorph chat`.
 |---|---|
 | `/exit` | Exits the chat session. |
 | `/quit` | Exits the chat session. |
-| `/reset` | Clears the current conversation history. |
+| `/clear` | Clears the current conversation history. |
 | `/init` | Generates an `AGENTS.md` file for the current project. |
 | `/update` | Regenerates `AGENTS.md` and overwrites the existing file. |
 
@@ -80,21 +82,21 @@ These commands are only available in Telegram.
 | Command | What it does |
 |---|---|
 | `/id` | Shows the current Telegram chat id and chat type. |
-| `/reset` | Clears chat history, sticky skills, known mentions, and init state for that chat. |
+| `/clear` | Clears chat history, sticky skills, known mentions, and init state for that chat. |
 
 ## Mixin Messenger Only
 
 | Command | What it does |
 |---|---|
 | `/id` | Shows the current Mixin conversation UUID and type. |
-| `/reset` | Clears conversation history, sticky skills, and checkpoint state. |
+| `/clear` | Clears conversation history, sticky skills, and checkpoint state. |
 
 ## Discord Only
 
 | Command | What it does |
 |---|---|
 | `/id` | Shows the current chat id (`discord:<channel_id>`), server id, chat type, and your user reference. |
-| `/reset` | Clears conversation history, sticky skills, and checkpoint state. |
+| `/clear` | Clears conversation history, sticky skills, and checkpoint state. |
 | `/approve <id>`, `/deny <id>` | Decides a pending approval; the approval message also has buttons. |
 
 ## WeChat, WhatsApp, and Bluesky and X direct messages

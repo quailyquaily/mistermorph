@@ -11,6 +11,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	runtimecore "github.com/quailyquaily/mistermorph/internal/channelruntime/core"
+	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/contextcheckpoint"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
@@ -220,7 +221,7 @@ func (s *chatSession) resetLocalTopic(ctx context.Context) error {
 	if s.topicID == "" {
 		return nil
 	}
-	task, err := s.startLocalTask(llmstats.NewSyntheticRunID("chat-reset"), "/reset")
+	task, err := s.startLocalTask(llmstats.NewSyntheticRunID("chat-reset"), chatcommands.CommandClear)
 	if err != nil {
 		return err
 	}

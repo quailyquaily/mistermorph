@@ -38,6 +38,9 @@ func TestConsoleCommandsRouteReturnsRuntimeCommandSuggestions(t *testing.T) {
 	if !containsConsoleCommandValue(values, "/help") {
 		t.Fatalf("values = %v, want /help", values)
 	}
+	if !containsConsoleCommandValue(values, "/clear") || containsConsoleCommandValue(values, "/reset") {
+		t.Fatalf("values = %v, want /clear and not /reset", values)
+	}
 	if !containsConsoleCommandValue(values, "/workspace attach") {
 		t.Fatalf("values = %v, want /workspace attach", values)
 	}

@@ -1705,7 +1705,7 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	if hasJobReferences && r.runControl != nil && r.runControl.Steerable("console", buildConsoleConversationKey(strings.TrimSpace(req.TopicID))) {
 		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest(consoleSteerJobReferenceRefusal)
 	}
-	if !hasJobReferences && !contextCompactionOnly && command != "/reset" && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
+	if !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
 		if result := r.trySteerConsoleRun(task, strings.TrimSpace(req.TopicID)); result.Found {
 			resp, err := r.submitSteerTask(
 				generation,
@@ -2362,6 +2362,8 @@ func (r *consoleLocalRuntime) handleConsoleRuntimeCommand(generation *consoleLoc
 		WorkspaceKey:        conversationKey,
 		DefaultWorkspaceDir: strings.TrimSpace(generation.reader.GetString("workspace_dir")),
 	})
+	// Listed here; the topic's queue runs it, in order with the topic's other tasks.
+	reg.Register(chatcommands.CommandClear, "clear the conversation history", nil)
 	result, handled, err := reg.Dispatch(context.Background(), task)
 	if !handled {
 		return daemonruntime.SubmitTaskResponse{}, false, nil
@@ -2857,7 +2859,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	task := strings.TrimSpace(job.Task)
 	command, _ := chatcommands.ParseCommand(task)
 	command = chatcommands.NormalizeCommand(command)
-	if command == "/reset" {
+	if chatcommands.IsClearCommand(command) {
 		for _, pending := range r.store.List(daemonruntime.TaskListOptions{TopicID: job.TopicID, Status: daemonruntime.TaskPending, Limit: 200}) {
 			if pending.ApprovalRequestID != "" {
 				return nil, nil, fmt.Errorf("resolve the pending approval before resetting this conversation")

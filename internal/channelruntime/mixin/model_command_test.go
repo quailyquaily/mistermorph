@@ -12,7 +12,7 @@ import (
 	mixinbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/mixin"
 )
 
-func TestMixinIDAndResetCommands(t *testing.T) {
+func TestMixinIDAndClearCommands(t *testing.T) {
 	bus, err := busruntime.StartInproc(busruntime.BootstrapOptions{
 		MaxInFlight: 4, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Component: "mixin-command-test",
 	})
@@ -20,7 +20,7 @@ func TestMixinIDAndResetCommands(t *testing.T) {
 		t.Fatalf("StartInproc() error = %v", err)
 	}
 	defer bus.Close()
-	replies := make(chan string, 2)
+	replies := make(chan string, 3)
 	if err := bus.Subscribe(busruntime.TopicChatMessage, func(_ context.Context, msg busruntime.BusMessage) error {
 		if msg.Direction == busruntime.DirectionOutbound {
 			envelope, envelopeErr := msg.Envelope()
@@ -40,6 +40,7 @@ func TestMixinIDAndResetCommands(t *testing.T) {
 		want string
 	}{
 		{text: "/id", want: "conversation_id=" + testConversationID + " type=CONTACT"},
+		{text: "/clear", want: "ok (reset)"},
 		{text: "/reset", want: "ok (reset)"},
 	} {
 		handled, err := maybeHandleMixinCommand(
@@ -63,7 +64,7 @@ func TestMixinIDAndResetCommands(t *testing.T) {
 			t.Fatalf("no reply for %q", test.text)
 		}
 	}
-	if resetCalls != 1 {
-		t.Fatalf("reset calls = %d, want 1", resetCalls)
+	if resetCalls != 2 {
+		t.Fatalf("reset calls = %d, want 2", resetCalls)
 	}
 }

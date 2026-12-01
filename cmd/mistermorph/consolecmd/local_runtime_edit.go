@@ -117,7 +117,7 @@ func (r *consoleLocalRuntime) replaceTaskWithGeneration(ctx context.Context, gen
 	}, nil
 }
 
-// consoleCommandMessage reports whether text is a runtime command (`/reset`, `/model ...`) rather
+// consoleCommandMessage reports whether text is a runtime command (`/clear`, `/model ...`) rather
 // than a message; `/think` asks for a harder think about a message, so it is a message.
 func consoleCommandMessage(text string) bool {
 	word, _ := chatcommands.ParseCommand(strings.TrimSpace(text))

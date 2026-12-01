@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -640,5 +641,37 @@ func TestRemoteSoloCommandOpensSolo(t *testing.T) {
 	}
 	if m.commandRegistry.Lookup("/solo") == nil && !strings.Contains(strings.Join(m.commandRegistry.Names(), " "), "/solo") {
 		t.Fatal("/solo is not listed")
+	}
+}
+
+func TestRemoteClearCommand(t *testing.T) {
+	m := remoteTestModel(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a draft with no topic made a request: %s %s", r.Method, r.URL.Path)
+	})
+	if names := m.commandRegistry.Names(); !slices.Contains(names, "/clear") || slices.Contains(names, "/reset") {
+		t.Fatalf("commands = %v, want /clear listed and /reset not", names)
+	}
+	for _, text := range []string{"/clear", "/CLEAR ignored-argument", "/reset"} {
+		m.transcriptQueue = nil
+		m.command(text)
+		output := ansi.Strip(strings.Join(m.transcriptQueue, "\n"))
+		if !strings.Contains(output, "✓ Session reset.") {
+			t.Fatalf("%s output = %q, want the success marker and reply", text, output)
+		}
+	}
+}
+
+func TestRemoteHistoryMarksClearAsSuccess(t *testing.T) {
+	for _, command := range []string{"/clear", "/reset"} {
+		m := remoteTestModel(t, func(http.ResponseWriter, *http.Request) {})
+		m.id = "topic"
+		m.tasks = map[string]taskdomain.TaskInfo{"c1": {
+			ID: "c1", TopicID: "topic", Task: command, Status: taskdomain.TaskDone,
+			Result: map[string]any{"final": map[string]any{"output": "Session reset."}},
+		}}
+		m.printHistory(true)
+		if output := ansi.Strip(strings.Join(m.transcriptQueue, "\n")); !strings.Contains(output, "✓ Session reset.") {
+			t.Fatalf("%s history = %q, want the success marker", command, output)
+		}
 	}
 }
