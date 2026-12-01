@@ -151,3 +151,10 @@ notes:
 - [P3] `web/console-nsh/components/chat/insertSpaced.ts:66`: the trailing side treats every quote, `/` and `.` as closing (`he said "hi"`, insert `loudly` at the opening quote → `he said loudly"hi"`).
 - [P3] `ChatComposer.tsx` / `chatController.ts`: Send during a new-topic recording still loses the spoken words (carried from round 1).
 - [P3] `ChatComposer.tsx` / `chatController.ts`: dictation started for an edit lands in the ordinary draft after Cancel (carried from round 1).
+
+## factory · 2026-12-01 23:18
+Shipped in v0.3.160: merged into master as 17aa643b.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check. The Console suite fails only `todo-calendar.test.tsx`, which fails the same way on master before this ship; `chat-attachments` failed beside the others and passes on its own.
+- Shipped on the owner's word with the two P3 notes open (Send during a recording in a new topic loses the spoken words; dictation started for a message edit lands in the ordinary draft after Cancel).

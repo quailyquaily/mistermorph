@@ -68,3 +68,10 @@ head: 9f572ced13014b02437ac20546fea000837df733
 verdict: pass
 notes:
 - [P2] `web/console-nsh/pages/solo/SoloOverviewPages.tsx:76` (cause: `lib/router.ts`): "See all" still waits for `GET /auth/me` before page navigation. The skeletons only render after navigation commits. The diff adds skeletons to the page once it appears, but the wait before navigation — the item's core complaint — is unchanged. This is the same known limitation reported in the build; a follow-up item should address the router guard.
+
+## factory · 2026-12-01 23:18
+Shipped in v0.3.160: merged into master as 505be3d6.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check. The Console suite fails only `todo-calendar.test.tsx`, which fails the same way on master before this ship; `chat-attachments` failed beside the others and passes on its own.
+- The merge conflicted with master's avatar rows in `pages/solo/SoloRows.tsx`, in the file's opening comment and imports alone; both sides kept.
