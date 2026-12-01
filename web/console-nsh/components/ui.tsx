@@ -788,6 +788,8 @@ export interface TextFieldProps {
   /** What Enter does in a one-line field: `blurAndSubmit` (the default: submits and lets go of the focus) or `submit` (keeps the focus, for a form that stays open when its submit fails). */
   submitBehavior?: "submit" | "blurAndSubmit";
   onKeyPress?: (key: string) => void;
+  /** An input method's composition in the field starts (true) or ends (false). */
+  onCompositionChange?: (composing: boolean) => void;
   onFocus?: () => void;
   onBlur?: () => void;
   placeholder?: string;
@@ -879,6 +881,7 @@ export function TextField(props: TextFieldProps) {
           onSubmit={({ text }) => props.onSubmit?.(text)}
           submitBehavior={props.multiline ? undefined : props.submitBehavior}
           onKeyPress={props.onKeyPress ? ({ key }) => props.onKeyPress?.(key) : undefined}
+          onCompositionChange={props.onCompositionChange ? ({ composing }) => props.onCompositionChange?.(composing) : undefined}
           onFocus={props.onFocus}
           onBlur={props.onBlur}
           placeholder={props.placeholder}

@@ -391,6 +391,9 @@ Headless tests prove behaviour, not the look.
   near their end still get the extra room. Headless tests show it for bundled images (their size
   is known at build time), not for loaded ones: read `contentSize` from the scroll's `onScroll`
   (tests/picker-popups.test.tsx), or the `nsh-spacer` in a browser.
+- A multiline `Input` as tall as its text does the same on the web: its text's height counts again as
+  overflow, so a long text in a `Scroll` scrolls on past the field into blank room, and an autofocused
+  one opens there. Clip the input (`overflow-hidden`, `SettingText`).
 - On the web, what a `ShaderEffect` draws through its shader (`sample_content`) loses the masks
   inside it: an `Icon` (a tinted mask) comes out as a solid square of its colour. The Contacts
   panel's profile image resolves through one (`PixelResolve`) with its kind badge kept outside it, over
