@@ -4,6 +4,7 @@
 // each with its thread in result.solo_thread; a Solo reply's result.solo_sources lists the
 // workspace it used and the threads and sources it touched. This reads them for the chat.
 
+import { topicAvatar } from "./avatar-identity.js";
 import { workerState } from "./chat-workers.js";
 import { readWorkerIndices, workerProfileImageStyle, workerDisplayName } from "./worker-identity.js";
 
@@ -125,6 +126,7 @@ export function soloThreadOf(task) {
     continued: raw.continued === true,
     participants: soloParticipantsOf(raw.participants),
     participantsOmitted: omittedCount(raw.participants_omitted ?? raw.participantsOmitted),
+    avatar: topicAvatar(raw),
   };
 }
 

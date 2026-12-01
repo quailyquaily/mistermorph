@@ -202,6 +202,9 @@ type TaskTrigger = taskdomain.TaskTrigger
 
 type TopicInfo = taskdomain.TopicInfo
 
+// TopicAvatar is who works in a topic (taskdomain.TopicAvatar).
+type TopicAvatar = taskdomain.TopicAvatar
+
 const (
 	ConsoleDefaultTopicID      = "default"
 	ConsoleDefaultTopicTitle   = "Default"

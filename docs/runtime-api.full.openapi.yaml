@@ -5088,6 +5088,23 @@ components:
           type: string
         icon:
           type: string
+        avatar:
+          type: object
+          description: Who works in the topic, the agent's avatar there (docs/agents.md). The runtime draws
+            it when the topic comes into being, with a name no other topic's avatar has while one is
+            left; a topic recorded before avatars gets the one its id gives. The name is two slugs the
+            Console puts into words in its own language ("frost" and "fox" are "Frost Fox", 霜狐, 霜の狐).
+          required: [prefix, core, profile_image_index]
+          properties:
+            prefix:
+              type: string
+            core:
+              type: string
+            profile_image_index:
+              type: integer
+              minimum: 0
+              maximum: 6
+              description: One of the Morph logo's seven colourways, as a worker's profile image is.
         title_customized:
           type: boolean
         tags:

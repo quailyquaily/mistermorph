@@ -17,6 +17,7 @@ import { Text, View } from "nsh";
 import { Icon, StatusMark, type StatusState } from "../ui";
 import { CARD_CORNERS, RADIUS } from "../corners";
 import { BorderBeam } from "../motion/BorderBeam";
+import { avatarDisplayName, avatarProfileImageStyle } from "../../lib/core/avatar-identity.js";
 import { localeState } from "../../lib/core/context.js";
 import { soloParticipantRoster } from "../../lib/core/solo.js";
 import { WorkerProfileImage, WorkerStateDot, workerKindLabel, workerStateLabel } from "./ChatWorkerRoster";
@@ -88,6 +89,13 @@ function SoloParticipants(props: { roster: SoloRoster }) {
   );
 }
 
+/** A topic's avatar as the runtime records it, its parts read (lib/core/avatar-identity.js `topicAvatar`). */
+export interface TopicAvatar {
+  prefix: string;
+  core: string;
+  profileImageIndex: number;
+}
+
 export interface SoloThreadView {
   kind: "card" | "summary";
   topicID: string;
@@ -101,6 +109,8 @@ export interface SoloThreadView {
   participants?: SoloParticipant[];
   /** How many earlier ones the record no longer lists. */
   participantsOmitted?: number;
+  /** Who works in the thread: its topic's avatar (lib/core/avatar-identity.js); none in an older record. */
+  avatar?: TopicAvatar | null;
 }
 
 function markState(state: SoloThreadView["state"]): StatusState {
@@ -118,10 +128,13 @@ function markState(state: SoloThreadView["state"]): StatusState {
   }
 }
 
-/** What the card's heading says: a thread started (or given more work), or how it ended. */
+/** What the card's heading says: a thread started (or given more work), or how it ended; by its
+ *  avatar's name when the record has one. */
 export function soloThreadKicker(thread: SoloThreadView) {
-  if (thread.kind === "summary") return t(`chat_solo_thread_ended_${thread.state === "done" || thread.state === "canceled" ? thread.state : "failed"}`);
-  return t(thread.continued ? "chat_solo_thread_continued" : "chat_solo_thread_started");
+  const name = thread.avatar ? avatarDisplayName(thread.avatar, localeState.lang) : "";
+  const kind = name ? "avatar" : "thread";
+  if (thread.kind === "summary") return t(`chat_solo_${kind}_ended_${thread.state === "done" || thread.state === "canceled" ? thread.state : "failed"}`, { name });
+  return t(thread.continued ? `chat_solo_${kind}_continued` : `chat_solo_${kind}_started`, { name });
 }
 
 export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => void; children?: JSX.Element }) {
@@ -152,7 +165,9 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
         testID="chat-solo-thread-link"
       />
       <View class="flex-row items-center gap-2">
-        <Icon name="PhArrowsSplit" size={15} color="muted-foreground" />
+        <If when={thread().avatar} else={<Icon name="PhArrowsSplit" size={15} color="muted-foreground" />}>
+          <WorkerProfileImage profileImageStyle={avatarProfileImageStyle(thread().avatar)} size={16} testID="chat-solo-thread-avatar" />
+        </If>
         <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{soloThreadKicker(thread())}</Text>
         <View class="flex-1" />
         <If when={!running()}>

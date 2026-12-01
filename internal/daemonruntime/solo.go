@@ -53,6 +53,9 @@ type SoloThread struct {
 	FinishedAt string `json:"finished_at,omitempty"`
 	// Continued is set when the thread is an existing topic Solo gave more work.
 	Continued bool `json:"continued,omitempty"`
+	// Avatar is who works in the thread: its topic's avatar (TopicInfo.Avatar). A record from
+	// before avatars has none.
+	Avatar *TopicAvatar `json:"avatar,omitempty"`
 	// Participants are the subagents and coders the thread's task started, in start order: the
 	// newest SoloParticipantLimit of them, with ParticipantsOmitted counting the older ones that
 	// are no longer listed. A task that started none, and a record from before they were kept,

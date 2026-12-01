@@ -223,6 +223,15 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   (`action`, `count`) and nothing else: no arguments, output, commands, file paths,
   file content or search text. A reply from before uses were kept names its source and
   says its details were not recorded.
+- **Avatars.** Each topic records who works there, the agent's avatar in it
+  ([Agents](agents.md)): a name built from two parts, a prefix and a core, as a rare item's
+  in Diablo II is, and one of the Morph logo's colourways (the topic's `avatar`). The
+  runtime draws it when the topic comes into being, with a name no other topic's avatar has
+  while one is left; a topic from before avatars gets the one its id gives. The parts are
+  slugs, put into words in the Console's language and in its order ("Frost Fox", 霜狐,
+  霜の狐). On Solo's dashboard and its overviews a row leads with its avatar's logo, and the
+  name opens the line under the title; a thread's card and its summary are headed by it
+  ("Frost Fox started", "Frost Fox is done").
 - **Participants.** A thread's card and its summary show the subagents and coders the
   thread's task started: profile image, name and state for the newest three, then `+N` for the
   rest. They are the task's workers, not the agent that runs the thread, and they only

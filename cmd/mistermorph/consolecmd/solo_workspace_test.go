@@ -325,3 +325,29 @@ func TestSoloThreadGuardApprovalStillAsks(t *testing.T) {
 		})
 	}
 }
+
+// A thread's card, and the summary when it ends, show who works there: its topic's avatar.
+func TestSoloThreadCardCarriesItsTopicsAvatar(t *testing.T) {
+	h := newSoloHarness(t)
+	h.provider.setThreadTask("thread-work write the report")
+	dir := t.TempDir()
+	card := h.dispatch(t, dir)
+	topic, ok := h.rt.store.GetTopic(card.TopicID)
+	if !ok || topic.Avatar == nil {
+		t.Fatalf("thread topic = %+v, %v", topic, ok)
+	}
+	if card.Avatar == nil || *card.Avatar != *topic.Avatar {
+		t.Fatalf("card avatar = %+v, want the topic's %+v", card.Avatar, topic.Avatar)
+	}
+	h.neverPending(t, card.TaskID)
+	ended := h.waitRecord(t, daemonruntime.SoloThreadCardID(card.TaskID), daemonruntime.SoloThreadDone)
+	if ended.Avatar == nil || *ended.Avatar != *topic.Avatar {
+		t.Fatalf("ended card avatar = %+v, want %+v", ended.Avatar, topic.Avatar)
+	}
+	h.rt.soloSyncs.Wait()
+	for _, task := range h.soloTasks() {
+		if rec, ok := solo.ThreadOf(task); ok && rec.TaskID == card.TaskID && (rec.Avatar == nil || *rec.Avatar != *topic.Avatar) {
+			t.Fatalf("%s record avatar = %+v, want %+v", rec.Kind, rec.Avatar, topic.Avatar)
+		}
+	}
+}

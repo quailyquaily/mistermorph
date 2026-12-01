@@ -1,7 +1,7 @@
 // A test entry for tests/chat-solo-thread.test.tsx and tests/web/chat-solo-thread.test.tsx: a work
 // thread's live card and its summary (a link, inline code, a code block, and artifacts, whose
-// full-screen buttons are disabled), what each press opened, a button for every state, and one for
-// every theme.
+// full-screen buttons are disabled), what each press opened, a button for every state, one for
+// every theme, and one that gives the thread its avatar.
 import { mount, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { createArtifactPreviews } from "../../components/chat/ArtifactPreviewCard";
@@ -23,6 +23,7 @@ const SUMMARY = [
 const state = signal<SoloThreadView["state"]>("running");
 const ended = signal<SoloThreadView["state"]>("done");
 const opened = signal<string[]>([]);
+const withAvatar = signal(false);
 const tickets = signal(0);
 const previews = createArtifactPreviews({
   createTicket: () => {
@@ -44,6 +45,7 @@ function thread(kind: "card" | "summary"): SoloThreadView {
     summary: kind === "summary" ? SUMMARY : "",
     continued: false,
     participants: [{ id: "worker-1", name: "Ada", kind: "subagent", status: "running" }],
+    avatar: withAvatar() ? { prefix: "frost", core: "fox", profileImageIndex: 2 } : null,
   };
 }
 
@@ -73,6 +75,9 @@ mount(() => (
       </Each>
     </View>
     <Text class="text-foreground">{`opened: ${opened().join(" ") || "none"}; tickets: ${tickets()}`}</Text>
+    <Button testID="avatar" onPress={() => withAvatar.update((on) => !on)}>
+      <Text class="text-foreground">avatar</Text>
+    </Button>
     <Button testID="before" onPress={() => opened.set([])}>
       <Text class="text-foreground">clear</Text>
     </Button>

@@ -188,7 +188,7 @@ These are not yet recorded in one place:
 
 | Term here | In code and UI today |
 | --- | --- |
-| Avatar | A task (`taskdomain`), run by a topic's conversation runner |
+| Avatar | A task (`taskdomain`), run by a topic's conversation runner; its name and profile image are the topic's `avatar` (`TopicInfo.Avatar`) |
 | Trigger | `TaskTrigger` (`source`, `event`, `ref`, `trace_id`); a job run's cause |
 | Sub-agent | A worker (`agent.WorkerMetadata`); "Workers" in the chat's activity |
 | Engine | The tools `spawn` and `coder`; a worker's kind (Subagent or Coder) |

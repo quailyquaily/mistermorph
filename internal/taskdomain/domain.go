@@ -104,10 +104,13 @@ type TopicInfo struct {
 	JobID string `json:"job_id,omitempty"`
 	// StartedFrom is the topic whose run started this one as a work thread (the Solo topic,
 	// "_solo"), and "" for a topic a person started.
-	StartedFrom         string     `json:"started_from,omitempty"`
-	Tags                []string   `json:"tags,omitempty"`
-	TitleRevision       uint64     `json:"title_revision,omitempty"`
-	LLMTitleGeneratedAt *time.Time `json:"llm_title_generated_at,omitempty"`
+	StartedFrom string `json:"started_from,omitempty"`
+	// Avatar is who works in the topic: the agent's avatar there, with its name and profile image
+	// (topic_avatar.go). A topic recorded before avatars gets the one its ID gives.
+	Avatar              *TopicAvatar `json:"avatar,omitempty"`
+	Tags                []string     `json:"tags,omitempty"`
+	TitleRevision       uint64       `json:"title_revision,omitempty"`
+	LLMTitleGeneratedAt *time.Time   `json:"llm_title_generated_at,omitempty"`
 	// LLMProvider and LLMModel are what a TODO item's latest run used, kept here because a one-time
 	// item is gone once it has run.
 	LLMProvider string     `json:"llm_provider,omitempty"`
