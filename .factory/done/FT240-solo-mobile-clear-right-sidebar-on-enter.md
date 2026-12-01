@@ -79,3 +79,6 @@ head: 8e3da7f3ddb54ff47d5acbd404d56d46f7b1a441
 verdict: pass
 notes:
 - No P0 or P1 findings.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `f8d02573` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

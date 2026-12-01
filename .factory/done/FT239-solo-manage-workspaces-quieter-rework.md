@@ -69,3 +69,6 @@ head: f32ec9b4844248924f3d82b1abd8aa638e585aca
 verdict: pass
 notes:
 - [P3] the row's source word (and the loading label) is an accessible name on a role-less, un-tabbable view (same pattern as ChatSoloThread/SoloRows); a real screen reader was not tested, and the tooltip is unreachable by keyboard.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `61d78e09` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

@@ -90,3 +90,6 @@ notes:
 - Two Console test files fail on head — `tests/todo-calendar.test.tsx` (JST zone) and the Chrome-only `tests/web/chat-composer-rows.test.tsx` test 1 — but both fail identically on base 17aa643b, so they are not from this change.
 - A Chrome frame probe confirmed the focus/blur/refocus/draft/paste cases ease with no snap, the field keeps focus and selection, and reduced motion still snaps; resize still snaps by design.
 - Not checked: real iOS/Android/desktop with a rising soft keyboard, and an IME composition during the ease.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `b9f03243` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

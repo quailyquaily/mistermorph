@@ -69,3 +69,6 @@ verdict: pass
 notes:
 - Reviewed `origin/master...1c8a7a7e` (base `17aa643b`). Headless Chrome: one scroller (the page), 60/60 rows in the DOM, the looked-at row pinned only when the filter leaves it out. New tests fail on base (the old long-list pin and both scroll tests), so they catch the old behaviour.
 - Pre-existing, not from this item: `tests/todo-calendar.test.tsx` (time-zone sensitive) and one case in `tests/web/chat-composer-rows.test.tsx` fail the same way on untouched `origin/master`.
+
+## factory · 2026-12-02 07:05
+not shipped: conflicts with `master` (head `17aa643b`) in `docs/console/models.md` and `web/console-nsh/tests/models-page.test.tsx`. Back in `review/`; the next review merges `master` and fixes it.

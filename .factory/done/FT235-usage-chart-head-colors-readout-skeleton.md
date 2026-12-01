@@ -78,3 +78,6 @@ verdict: pass
 notes:
 - [P2] web/console-nsh/components/observe/DailyUsagePanel.tsx:733: the daily figures row still renders plain Text from the old tween (`rolled`/`shown`), so right after the skeleton goes the row can flash `$0.00` and the `active` count never rolls; render each value with `RollingNumber rollIn` from the final figures and drop the tween.
 - [P3] web/console-nsh/pages/stats/StatsPage.tsx:184: a large token total (non-wrapping RollingNumber in a flex-1 column) runs into the requests figure on a narrow phone with enlarged text; base wrapped it. Cap the figure size to its column when text is enlarged, or stack the two figures.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `9e245f6b` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

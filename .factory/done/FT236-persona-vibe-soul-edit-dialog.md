@@ -58,3 +58,6 @@ verdict: pass
 notes:
 - [P2] web/console-nsh/components/settings/SettingText.tsx:103: on the desktop app the Soul dialog does not follow the caret — the field grows to its full text height (TextField sets only a minHeight) and the vendored nsh-platform-gpui reveal scrolls inside the field, which has nothing to scroll; the outer dialog Scroll only reveals a field on focus. Opening puts the caret at the end while the dialog stays at the top, so the first keystrokes land off screen. Give the field a bounded height so it scrolls itself, as MarkdownEditor's plainText textarea does. Checked in Chrome (browser) it is fine; unit-level probe of the vendored crate reproduced it. Old Soul editor was 460pt and scrolled to its own caret.
 Validation: `nsh check` exit 0. `web/console-nsh/scripts/test.sh`: 220 files, 2 failed (`tests/todo-calendar.test.tsx` 6/10, Chrome `tests/web/chat-composer-rows.test.tsx` 1/2) — both fail the same way on a clean `origin/master` scratch copy, unrelated. `settings-page` and `scroll-memory-pages` pass. Residual: desktop finding not seen in a running window; Android/iOS caret-follow and real IME Escape untested.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `592995ac` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

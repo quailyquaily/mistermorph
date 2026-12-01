@@ -62,3 +62,6 @@ Not checked: the button was not viewed in the real app by hand; the look is asse
 ## factory · review · 2026-12-02 01:26
 head: 046e58feb8a2481df4433cf7e34e501c4bd97953
 verdict: pass
+
+## factory · 2026-12-02 07:05
+merged into `master` at `c6789e0f` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

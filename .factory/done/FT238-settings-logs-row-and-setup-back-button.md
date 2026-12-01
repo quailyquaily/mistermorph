@@ -69,3 +69,6 @@ notes:
 - Residual risk: at the largest font size with a wrapping Logs note, the button sits at the top of the row rather than centred — cosmetic, from the shared Button's existing `self-start`.
 - Native apps not rendered; their headless tests passed.
 - Tests: factory `test` (gofmt/vet/go test) exit 0, 173 packages ok; `nsh check` exit 0; `web/console-nsh/scripts/test.sh` exit 1 (220 files, 2 failed) — `tests/todo-calendar.test.tsx` (time-zone; `TZ=UTC` gives 9 passed 1 failed) and `tests/web/chat-composer-rows.test.tsx` in Chrome both fail the same on base; the changed `tests/setup-reentry.test.tsx` passes.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `02b7735d` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

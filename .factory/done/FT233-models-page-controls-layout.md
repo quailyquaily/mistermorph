@@ -86,3 +86,6 @@ notes:
 Reviewed `origin/master` (17aa643b) → `8c8dda53`, all 5 changed files. Point 1: both first tabs are dropdowns keeping their choice, effect and testIDs. Point 2: `models-provider` takes its own full-width row at every width checked (390–1440), chips wrap within it, nothing overflows. Sort, map, readout, list body and pricing untouched; docs updated. No security group triggered.
 
 Validation (run by the reviewer): `gofmt -l .` empty; `go vet ./...`, `go test ./...` (173 pkgs), `nsh check` pass; `tests/models-page.test.tsx` 9/9 plus ok in the suite. `scripts/test.sh` whole suite 220 files, 2 failed — `tests/todo-calendar.test.tsx` (6 of 10) and one case in `tests/web/chat-composer-rows.test.tsx` — both fail the same way on untouched `origin/master`, so not from this item. No P0/P1: verdict pass, no fix list. Not checked: desktop/Android/iOS apps; native screen-reader announcement of the third note.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `efe2206d` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

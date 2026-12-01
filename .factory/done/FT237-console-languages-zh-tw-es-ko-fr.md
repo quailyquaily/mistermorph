@@ -70,3 +70,6 @@ notes:
 - [P3] web/console-nsh/components/todo/todo-model.js:1237: French `everyStep` keeps the plural "toutes les" for a count of 1: `*/1 9-17 * * *` renders `toutes les 1 minute`.
 Checked: gofmt/go vet/go test ./... pass; `nsh check` passes; all seven catalog tables carry the same 2538 effective keys (none missing or extra); variables, line breaks and literal names match `en` in the four new tables; `normalizeLang` maps zh-Hans-HK/zh-SG→zh, zh-Hant-TW/zh-TW/zh-HK/zh-MO→zh-tw, fr_FR@euro→fr, es-419→es; the four named test files pass.
 Pre-existing, not this change: `tests/todo-calendar.test.tsx` (6 of 10) and `tests/web/chat-composer-rows.test.tsx` (1 of 2 in Chrome) fail on the branch and identically on base — verified by running both files in a base worktree.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `c569e246` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).

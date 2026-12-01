@@ -78,3 +78,6 @@ verdict: pass
 notes:
 - [P3] web/console-nsh/tests/contacts.test.tsx:302: the new assertions are English ("Send", "Cancel") only; the zh/ja labels are unchanged and untested.
 - The dialog was not looked at on screen (phone or desktop); the checks are headless, as in the build.
+
+## factory · 2026-12-02 07:05
+merged into `master` at `02780e44` (tag `v0.3.161`). No linked issue or PR. Branch kept (ship actions are merge, tag, push).
