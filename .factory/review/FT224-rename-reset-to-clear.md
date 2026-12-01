@@ -1,3 +1,7 @@
+---
+branch: factory/FT224-rename-reset-to-clear
+round: 1
+---
 # Rename `/reset` to `/clear` and expose it in Console and CLI
 
 ## lyric · 2026-12-01 09:28
@@ -86,3 +90,36 @@ them or the command splits in two:
 - Manual: in Console composer, typing `/` lists `/clear`; sending `/clear`
   clears the topic and replies `Session reset.`; in CLI, `/help` lists
   `/clear` and `/clear` clears the session.
+
+## factory · 2026-12-01 12:54
+
+FT224 built in 3 commits on `factory/FT224-rename-reset-to-clear` from `origin/master` (d4039c1d).
+
+### What was built
+
+1. **`3dfdd731` feat(commands): /clear is the name of the command that clears a conversation, /reset still works**
+   CLI chat, Console runtime, Telegram, Discord, Mixin and accountdm all accept `/clear`. The effect and reply text are the same. `/reset` is kept as a working alias, no longer advertised.
+
+2. **`da938cfc` feat(console): the composer suggests /clear**
+   The composer suggestions list now includes `/clear` ("Clear the conversation history for this topic.").
+
+3. **`40325a90` docs: /clear in place of /reset, with the former name mentioned as still working**
+   Docs and guides (en/ja/zh) use `/clear`.
+
+### Decisions
+
+- `/reset` still works as an alias but no longer appears in help, suggestions, or Discord's slash command menu.
+- Topics cleared before the rename still hold a `/reset` task, which still ends their history.
+- Dated design notes in `docs/feat/` keep `/reset` — they record past work.
+
+### Test result
+
+- `gofmt`, `go vet`, `go test ./...`: all pass (173 packages ok).
+- `nsh check`: clean. Two changed library test files pass (15 of 15).
+- `scripts/test.sh`: 1 of 218 files fails (`todo-calendar.test.tsx`), which fails the same way on the base commit `d4039c1d` — unrelated to this item.
+
+### Not checked
+
+- Console composer in a live browser (covered by tests).
+- CLI `/help` in a terminal (covered by tests).
+- Real Telegram, Discord, Mixin or other channel accounts.
