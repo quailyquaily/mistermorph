@@ -51,7 +51,7 @@ test("Tab from the empty field collapses the composer under the control it goes 
   await app.clear("id:chat-composer-input");
   await app.wait(250);
   expect(isTwo(app)).toBe(true);
-  // The stops after the field: the profile picker, the mic.
+  // The stops after the field: the profile picker, the mic, Send.
   await app.keyboard.press("tab");
   await app.waitUntil(() => isOne(app));
   await app.wait(100);
@@ -60,6 +60,12 @@ test("Tab from the empty field collapses the composer under the control it goes 
   expect(isOne(app)).toBe(true);
   await app.keyboard.press("space");
   await app.waitUntil(() => heard(app) === "voice");
+  await app.keyboard.press("tab");
+  await app.wait(100);
+  await app.keyboard.press("space");
+  await app.waitUntil(() => heard(app) === "voice,send");
+  expect(isOne(app)).toBe(true);
+  await app.keyboard.press("shift+tab");
   // Back into the field: expanded again, and the add button before it keeps the focus past the collapse.
   await app.keyboard.press("shift+tab");
   await app.keyboard.press("shift+tab");

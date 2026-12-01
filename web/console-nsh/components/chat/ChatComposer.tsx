@@ -7,10 +7,9 @@
 // Not ported: the coloured overlay that marked command and skill tokens inside the text (a native
 // text field draws its own text; nothing can be laid exactly over it).
 import type { InputRef, JSX } from "nsh";
-import { cleanup, createAnimatedValue, effect, Image, Keyboard, keymap, platform, signal, Text, token, untracked, View } from "nsh";
+import { cleanup, effect, Image, Keyboard, keymap, platform, signal, Text, token, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { BorderBeam } from "../motion/BorderBeam";
-import { motionMs } from "../motion/tokens";
 import { LogoMark } from "../shared/LogoMark";
 import { PopoverPicker } from "../shared/PopoverPicker";
 import { ICONS } from "../icons";
@@ -56,15 +55,14 @@ import { draftFilePreviewable } from "./filePreview";
 import { droppedURIs } from "./fileDrop";
 import { pastedContent, type PastedContent } from "./filePaste";
 import { createHeldPastes, type PasteInsertion } from "./heldPaste";
+import { insertSpaced } from "./insertSpaced";
 
-// Around the 38-point mic, for a 44-point touch target.
 /** The gap between the composer's edge and a list beyond it (the profile picker's, the add menu's). */
 const POPUP_GAP = 8;
 /** The place of the controls that open those lists, in the frame in both layouts: 38pt tall, above
  *  the row's 8pt bottom padding and the frame's 1pt border. */
 const CONTROL_SIZE = 38;
 const CONTROL_FROM_BOTTOM = CONTROL_SIZE + 8 + 1;
-const VOICE_HIT_SLOP = 3;
 /** How long the empty composer stays expanded once no one is at it: past the moment between a menu
  *  closing and the field taking the focus back, which would collapse it and expand it again. */
 const COLLAPSE_DELAY_MS = 100;
@@ -91,6 +89,7 @@ export interface ComposerHandle {
   focus: (options?: { preserveSelection?: boolean }) => void;
   /** Whether the field has the focus now (untracked). */
   focused: () => boolean;
+  /** Puts text at the caret (at the end without the focus), spaced from the words beside it (insertSpaced). */
   insertText: (text: string) => void;
   closeSuggestions: () => void;
 }
@@ -243,22 +242,21 @@ export function voiceButtonLook(state: "idle" | "recording" | "transcribing" | u
   return { look: "primary", variant: "primary", tint: "primary-foreground", busy: false };
 }
 
-/** The voice/Send drum (VoiceOrSend): its chambers' spacing, its axis below the button's centre,
+/** The former voice/Send drum: its chambers' spacing, its axis below the button's centre,
  * one chamber's turn, and the curve that overshoots a little and clicks back into place. */
 export const DRUM_STEP = 60;
 export const DRUM_RADIUS = 26;
 const DRUM_TURN_MS = 240;
 const DRUM_EASE: [number, number, number, number] = [0.34, 1.32, 0.64, 1];
-/** The drum's turn sampled along the arc (a chamber's place is not linear in the turn). */
-const DRUM_INPUT = [-0.5, -0.25, 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5];
 
 /**
- * Where a glyph on the drum sits, from the button's centre, along DRUM_INPUT: the chamber `offset`
- * steps from the mic's (the mic's 0, Send's -1), at angle (turn + offset) × DRUM_STEP from the top,
- * clockwise. Upright, so only its place moves.
+ * Where a glyph on the drum sits, from the button's centre, at turns sampled along the arc (a
+ * chamber's place is not linear in the turn): the chamber `offset` steps from the mic's (the mic's 0,
+ * Send's -1), at angle (turn + offset) × DRUM_STEP from the top, clockwise. Upright, so only its
+ * place moves.
  */
 export function drumOffsets(offset: number, axis: "x" | "y") {
-  return DRUM_INPUT.map((turn) => {
+  return [-0.5, -0.25, 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5].map((turn) => {
     const angle = ((turn + offset) * DRUM_STEP * Math.PI) / 180;
     const value = axis === "x" ? DRUM_RADIUS * Math.sin(angle) : DRUM_RADIUS * (1 - Math.cos(angle));
     return Math.round(value * 1000) / 1000;
@@ -467,8 +465,9 @@ export function ChatComposer(props: ChatComposerProps) {
       start = Math.min(range.start, current.length);
       end = Math.min(Math.max(range.end, start), current.length);
     }
-    props.onChange(`${current.slice(0, start)}${text}${current.slice(end)}`);
-    setCaret(start + text.length);
+    const next = insertSpaced(current, start, end, text);
+    props.onChange(next.value);
+    setCaret(next.caret);
   }
 
   function applySuggestion(item = suggestionItems()[activeIndex()]) {
@@ -776,9 +775,8 @@ export function ChatComposer(props: ChatComposerProps) {
       // Ready, it is the solid primary circle (its finish; faded while it cannot send).
       class={sendBusy() ? `border ${busyLook("primary").box}` : ""}
     >
-      {/* The glyph; while the drum turns (VoiceOrSend) it carries it instead. Its testID names its
-          look, for tests (no headless image query). */}
-      <View class="absolute inset-0 items-center justify-center" style={{ opacity: drumTurning() ? 0 : 1 }}>
+      {/* The glyph. Its testID names its look, for tests (no headless image query). */}
+      <View class="absolute inset-0 items-center justify-center">
         <Image
           src={ICONS.PhPaperPlaneTilt}
           accessibilityElementsHidden
@@ -811,14 +809,14 @@ export function ChatComposer(props: ChatComposerProps) {
       busy={voiceLook().busy}
       selected={props.voiceState === "recording"}
       title={props.voiceLabel ?? ""}
-      hitSlop={VOICE_HIT_SLOP}
+      hitSlop={3}
       // The composer's own 38pt controls (composerField.ts), not the default round button.
       size="md"
       testID="chat-composer-voice"
       variant={voiceLook().variant}
       class={voiceLook().busy ? `border ${busyLook("primary").box}` : ""}
     >
-      <View style={{ opacity: drumTurning() ? 0 : 1 }}>
+      <View>
         <Icon
           name="PhMicrophone"
           size={14}
@@ -881,99 +879,6 @@ export function ChatComposer(props: ChatComposerProps) {
     );
   }
 
-  // Voice and Send share the row's end: the mic while there is nothing to send (no text, no
-  // files) or while it records or transcribes, Send once there is something to send, whether or
-  // not a task runs. Both stay in place, one over the other; the hidden one takes no
-  // presses and is hidden from screen readers. Without voice input it is always Send.
-  //
-  // Between the mic and Send the glyphs turn like a revolver's cylinder: chambers DRUM_STEP apart on
-  // a drum whose axis lies DRUM_RADIUS below the button's centre, one chamber's turn a step with a
-  // small overshoot, a click into place. Typing turns Send in from the left as the mic leaves to the
-  // right; clearing the field turns it back. The circles stay where they are (both the primary
-  // circle at rest; they cross-fade under the drum), the glyphs stay upright and are clipped to the
-  // circle. A turn reversed half-way goes back from where it is. While the drum turns it carries
-  // both glyphs and the buttons hide their own; at rest each button draws its own (its look:
-  // recording, busy, disabled). With reduced motion the two cross-fade with a slight scale.
-  const voiceShown = () => !!props.voiceAvailable && (voiceActive() || (value().trim() === "" && !(props.fileItems ?? []).length));
-  // 0: the mic's chamber at the top; 1: Send's.
-  const drum = createAnimatedValue(untracked(voiceShown) ? 0 : 1);
-  const drumTurning = signal(false);
-  let drumRun = 0;
-  let wasVoice = untracked(voiceShown);
-  effect(() => {
-    const voice = voiceShown();
-    untracked(() => {
-      const changed = voice !== wasVoice;
-      wasVoice = voice;
-      if (!changed) return;
-      const run = ++drumRun;
-      const duration = motionMs(DRUM_TURN_MS);
-      if (!props.voiceAvailable || duration === 0) {
-        drum.set(voice ? 0 : 1);
-        drumTurning.set(false);
-        return;
-      }
-      drumTurning.set(true);
-      void drum.timing(voice ? 0 : 1, { duration, easing: DRUM_EASE }).then(({ finished }) => {
-        if (finished && run === drumRun) drumTurning.set(false);
-      });
-    });
-  });
-  const crossFade = (shown: boolean) => ({
-    opacity: shown ? 1 : 0,
-    // The drum turns the glyphs; the circles only cross-fade under it.
-    scale: shown || drumTurning() ? 1 : 0.6,
-    pointerEvents: shown ? ("auto" as const) : ("none" as const),
-  });
-  /** A glyph on the drum, in the chamber `offset` steps from the mic's (the mic's 0, Send's -1). */
-  const chamber = (offset: number) => ({
-    transform: [
-      { translateX: drum.interpolate({ inputRange: DRUM_INPUT, outputRange: drumOffsets(offset, "x"), extrapolate: "extend" }) },
-      { translateY: drum.interpolate({ inputRange: DRUM_INPUT, outputRange: drumOffsets(offset, "y"), extrapolate: "extend" }) },
-    ],
-  });
-  function VoiceOrSend() {
-    return (
-      <View class="relative size-[38px]" testID="chat-composer-voice-send">
-        <If when={props.voiceAvailable}>
-          <View
-            class="absolute inset-0 transition duration-[220ms]"
-            style={crossFade(voiceShown())}
-            accessibilityElementsHidden={!voiceShown() || undefined}
-            importantForAccessibility={voiceShown() ? undefined : "no-hide-descendants"}
-          >
-            {voiceControl()}
-          </View>
-        </If>
-        <View
-          class="absolute inset-0 transition duration-[220ms]"
-          style={crossFade(!voiceShown())}
-          accessibilityElementsHidden={voiceShown() || undefined}
-          importantForAccessibility={voiceShown() ? "no-hide-descendants" : undefined}
-        >
-          {sendControl()}
-        </View>
-        {/* The drum: both glyphs, over the circles, clipped to them; not pressable. */}
-        <If when={drumTurning()}>
-          <View
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            class="absolute inset-0 overflow-hidden rounded-full"
-            style={{ pointerEvents: "none" }}
-            testID="chat-composer-drum"
-          >
-            <View class="absolute inset-0 items-center justify-center" style={chamber(0)}>
-              <Icon name="PhMicrophone" size={14} color={voiceLook().tint} />
-            </View>
-            <View class="absolute inset-0 items-center justify-center" style={chamber(-1)}>
-              <Image class="overflow-hidden" src={ICONS.PhPaperPlaneTilt} accessibilityElementsHidden style={{ width: 14, height: 14, tintColor: token("primary-foreground") as string }} />
-            </View>
-          </View>
-        </If>
-      </View>
-    );
-  }
-
   const actions = () => (
     <View class={composerActionsClass(multiRow())}>
             <If when={profiles().length > 1}>
@@ -982,8 +887,9 @@ export function ChatComposer(props: ChatComposerProps) {
                   composer; on phones and touch screens on the shared floating paper. */}
               <ProfilePopover />
             </If>
-            {/* Voice and Send take turns in one place, the row's end (VoiceOrSend). */}
-            <VoiceOrSend />
+            {/* Voice, while there is voice input, whatever the draft; Send beside it, always there. */}
+            <If when={props.voiceAvailable}>{voiceControl()}</If>
+            {sendControl()}
             {props.actionsEnd}
     </View>
   );

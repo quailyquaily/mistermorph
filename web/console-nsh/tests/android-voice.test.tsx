@@ -57,7 +57,7 @@ const shows = (app: { texts(): string[] }, start: string) => app.texts().some((t
 
 test("the native part records, the agent transcribes, and the words fill the draft without sending it", async () => {
   const { app, calls } = await openPhone(nativeHost());
-  // The mic is there while the composer is empty (with a draft, the row's end is Send).
+  // The mic is there whenever the route is ready, beside Send.
   await app.press("label:Voice input");
   await app.waitFor("id:chat-composer-voice-strip");
   expect(named(app, "morph.voice.start").length).toBe(1);
@@ -70,7 +70,8 @@ test("the native part records, the agent transcribes, and the words fill the dra
   expect(named(app, "morph.voice.upload").length).toBe(1);
   expect(calls.some((call) => call.method === "POST" && call.uri === "/voice/transcribe")).toBe(false);
   expect(calls.some((call) => call.method === "POST" && String(call.uri || "").startsWith("/tasks"))).toBe(false);
-  // With the words in the draft the row's end is Send; emptied, the mic is back for the next one.
+  // The mic is there for the next one, with the words in the draft and without.
+  await app.waitFor("label:Voice input");
   await app.clear("id:chat-composer-input");
   await app.waitFor("label:Voice input");
 });
@@ -222,7 +223,7 @@ test("the mic button is red only while recording: a refused microphone leaves it
   await app.waitUntil(() => app.value("id:chat-composer-input") === "book a table");
   await looks(MIC);
   expect(app.count(RED_MIC)).toBe(0);
-  // Ended by the native part with an error (the draft emptied first: the mic shows only then).
+  // Ended by the native part with an error (the draft emptied first).
   await app.clear("id:chat-composer-input");
   await app.press("label:Voice input");
   await looks(RED_MIC);

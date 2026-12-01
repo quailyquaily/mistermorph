@@ -1,8 +1,10 @@
 // Voice input. Where nsh's Speech module recognizes speech (the iPhone app), the mic listens, the
 // live words show while it does, and the final text goes into the draft; discarding throws it away.
 // Where the host records instead (a browser, the desktop app), the agent transcribes the recording
-// into the draft. Either way the mic shows only while the agent's transcription route is ready.
-import { expect, test } from "nsh/test";
+// into the draft, spaced from the words typed there. Either way the mic shows only while the agent's
+// transcription route is ready.
+import { expect, open, test } from "nsh/test";
+import { insertSpaced } from "../components/chat/insertSpaced";
 import { openConsole, type ApiHandler } from "./harness";
 
 const NOW = new Date().toISOString();
@@ -59,8 +61,7 @@ test("speaking fills the draft, and discarding keeps it as it was", async () => 
   await app.press("id:chat-composer-voice");
   await app.waitUntil(() => app.value("id:chat-composer-input") === "book a table");
   await app.waitFor("id:chat-composer-voice-strip", { state: "gone" });
-  // With a draft the row's end is Send; emptied, the mic is back. A discarded recording leaves the
-  // draft as it was.
+  // The mic stays beside Send with a draft too. A discarded recording leaves the draft as it was.
   await app.clear("id:chat-composer-input");
   await app.waitFor("label:Voice input");
   await app.press("id:chat-composer-voice");
@@ -102,7 +103,7 @@ test("with a ready transcription route the mic is an icon button that records in
   await app.waitFor("id:chat-composer-voice-strip", { state: "gone" });
   // The recording goes once it was sent.
   expect(app.host.calls().some((call) => call.name === "morph.file.release" && (call.data as any)?.id === "rec-1")).toBe(true);
-  // A discarded recording is never sent (the draft emptied first: the mic shows only then).
+  // A discarded recording is never sent (the draft emptied first).
   await app.clear("id:chat-composer-input");
   await app.press("label:Voice input");
   await app.waitFor("id:chat-composer-voice-strip");
@@ -112,6 +113,130 @@ test("with a ready transcription route the mic is an icon button that records in
   expect(app.host.calls().filter((call) => call.name === "morph.file.upload").length).toBe(1);
   expect(app.value("id:chat-composer-input")).toBe("");
 });
+
+// The mic is there with a draft too (FT230): the words go in beside the ones typed, not glued to them.
+test("dictating onto a typed draft puts a space between its words and the dictated ones", async () => {
+  const { app } = await openRecording(READY);
+  const dictate = async (expected: string) => {
+    await app.press("label:Voice input");
+    await app.waitFor("id:chat-composer-voice-strip");
+    await app.press("label:Stop and transcribe");
+    await app.waitUntil(() => app.value("id:chat-composer-input") === expected);
+    await app.waitFor("id:chat-composer-voice-strip", { state: "gone" });
+  };
+  await app.type("id:chat-composer-input", "please");
+  await dictate("please book a table");
+  // Again, onto what was dictated.
+  await dictate("please book a table book a table");
+  // A space typed already is the only one.
+  await app.clear("id:chat-composer-input");
+  await app.type("id:chat-composer-input", "please ");
+  await dictate("please book a table");
+  // An empty draft gets the words alone.
+  await app.clear("id:chat-composer-input");
+  await dictate("book a table");
+});
+
+for (const [draft, button, value] of [
+  ["hello", "insert-world", "hello world"],
+  ["hello ", "insert-world", "hello world"],
+  ["你好", "insert-cjk", "你好世界"],
+  ["./", "insert-world", "./world"],
+  ["Call me.", "insert-world", "Call me. world"],
+] as const) {
+  test(`the composer's insertText after "${draft}" gives "${value}"`, async () => {
+    const app = await open("./fixtures/voice-control-app.tsx", { width: 1200, height: 600, locale: "en-US" });
+    // Typed, the caret is at the end.
+    await app.type("id:chat-composer-input", draft);
+    await app.press(`id:${button}`);
+    await app.waitUntil(() => app.value("id:chat-composer-input") !== draft);
+    expect(app.value("id:chat-composer-input")).toBe(value);
+  });
+}
+
+// Headless `nsh test` ignores setSelection, so a caret inside the text is checked on what insertText
+// runs for it.
+for (const [name, text, start, end, words, value, caret] of [
+  ["at the end of a word", "hello", 5, 5, "world", "hello world", 11],
+  ["at the start of a word", "world", 0, 0, "hello", "hello world", 5],
+  ["between two words, after the space", "hello there", 6, 6, "you", "hello you there", 9],
+  ["between two words, before the space", "hello there", 5, 5, "you", "hello you there", 9],
+  ["inside a word", "helloworld", 5, 5, "big", "hello big world", 9],
+  ["over a selection", "say this now", 4, 8, "that", "say that now", 8],
+  ["over a selection with its spaces", "say this now", 3, 9, "that", "say that now", 8],
+  ["into nothing", "", 0, 0, "hello", "hello", 5],
+  ["over the whole draft", "old", 0, 3, "new", "new", 3],
+  ["after a line break", "hello\n", 6, 6, "world", "hello\nworld", 11],
+  ["beside an ideographic space", "你\u3000", 2, 2, "world", "你\u3000world", 7],
+  ["words with their own spaces", "ab", 1, 1, " and ", "a and b", 6],
+  ["between CJK characters", "你好", 1, 1, "世界", "你世界好", 3],
+  ["after a CJK character", "你好", 2, 2, "世界", "你好世界", 4],
+  ["before a CJK character", "你好", 0, 0, "世界", "世界你好", 2],
+  ["after full-width punctuation", "你好，", 3, 3, "世界", "你好，世界", 5],
+  ["after kana", "こんにちは", 5, 5, "世界", "こんにちは世界", 7],
+  ["CJK words after a Latin one", "hello", 5, 5, "世界", "hello 世界", 8],
+  // Opening punctuation joins what follows it.
+  ["after an opening bracket", "see (", 5, 5, "this", "see (this", 9],
+  ["inside brackets", "see []", 5, 5, "this", "see [this]", 9],
+  ["inside braces", "{}", 1, 1, "this", "{this}", 5],
+  ["inside double quotes", 'say ""', 5, 5, "hi", 'say "hi"', 7],
+  ["inside single quotes", "say ''", 5, 5, "hi", "say 'hi'", 7],
+  ["inside backticks", "run ``", 5, 5, "ls", "run `ls`", 7],
+  ["inside quotes in brackets", '("")', 2, 2, "hi", '("hi")', 4],
+  ["inside curly quotes", "say “”", 5, 5, "hi", "say “hi”", 7],
+  ["after a closing quote", '"hi"', 4, 4, "she", '"hi" she', 8],
+  ["after a quoted sentence", '"Hi."', 5, 5, "she", '"Hi." she', 9],
+  ["after a closing curly quote", "“hi”", 4, 4, "she", "“hi” she", 8],
+  ["over what follows an apostrophe", "it's", 3, 4, "d", "it'd", 4],
+  ["over what precedes an apostrophe", "it's", 0, 2, "that", "that's", 4],
+  ["before an opening bracket", "(now)", 0, 0, "do", "do (now)", 2],
+  // Closing and sentence punctuation joins what precedes it.
+  ["before the full stop, after a word", "Call me.", 7, 7, "world", "Call me world.", 13],
+  ["before the full stop, over a word", "Call me.", 5, 7, "them", "Call them.", 9],
+  ["before a comma", "well, then", 4, 4, "now", "well now, then", 8],
+  ["before an exclamation mark", "go!", 2, 2, "now", "go now!", 6],
+  ["before a question mark", "go?", 2, 2, "now", "go now?", 6],
+  ["before a colon", "note:", 4, 4, "this", "note this:", 9],
+  ["before a semicolon", "a;", 1, 1, "b", "a b;", 3],
+  ["before a closing bracket", "(go)", 3, 3, "now", "(go now)", 7],
+  ["after a full stop", "Call me.", 8, 8, "world", "Call me. world", 14],
+  ["between two sentences", "One. Two.", 4, 4, "more", "One. more Two.", 9],
+  ["after an ellipsis", "wait...", 7, 7, "what", "wait... what", 12],
+  ["after a comma", "well,", 5, 5, "then", "well, then", 10],
+  ["after a question mark", "Why?", 4, 4, "so", "Why? so", 7],
+  ["after a closing bracket", "(go)", 4, 4, "now", "(go) now", 8],
+  // Paths, mentions and hashtags.
+  ["a path over a name after ./", "./READM", 2, 7, "README.md", "./README.md", 11],
+  ["a path after ./", "./", 2, 2, "README.md", "./README.md", 11],
+  ["a path after a folder", "open src/", 9, 9, "main.ts", "open src/main.ts", 16],
+  ["a path after a backslash", "C:\\", 3, 3, "dir", "C:\\dir", 6],
+  ["a folder before a slash", "/main.ts", 0, 0, "src", "src/main.ts", 3],
+  ["over an extension", "README.md", 7, 9, "txt", "README.txt", 10],
+  ["over a name with an extension", "README.md", 0, 6, "INDEX", "INDEX.md", 5],
+  ["over a dotfile's name", "open .env", 6, 9, "npmrc", "open .npmrc", 11],
+  ["after a dot that starts a name", "open .", 6, 6, "env", "open .env", 9],
+  ["after a dot in a folder", "a/.", 3, 3, "env", "a/.env", 6],
+  ["after an at sign", "ask @", 5, 5, "bob", "ask @bob", 8],
+  ["after a hash", "see #", 5, 5, "todo", "see #todo", 9],
+  ["before a mention", "@bob", 0, 0, "ask", "ask @bob", 3],
+  // Korean has spaces between its words; emoji are no letters.
+  ["after hangul", "안녕", 2, 2, "세계", "안녕 세계", 5],
+  ["before hangul", "세계", 0, 0, "안녕", "안녕 세계", 2],
+  ["Latin words after hangul", "안녕", 2, 2, "world", "안녕 world", 8],
+  ["after hangul jamo extended", "\ud7b0", 1, 1, "world", "\ud7b0 world", 7],
+  ["after an emoji", "hi 😀", 5, 5, "world", "hi 😀 world", 11],
+  ["before an emoji", "😀", 0, 0, "hello", "hello 😀", 5],
+  ["after an emoji with a variation selector", "❤\ufe0f", 2, 2, "you", "❤\ufe0f you", 6],
+  ["after a joined emoji", "👩\u200d💻", 5, 5, "world", "👩\u200d💻 world", 11],
+  // Ideographs above U+FFFF are CJK as the others.
+  ["after an Extension B ideograph", "𠮷", 2, 2, "世界", "𠮷世界", 4],
+  ["before an Extension B ideograph", "𠮷", 0, 0, "世界", "世界𠮷", 2],
+  ["after a compatibility ideograph", "\uf900", 1, 1, "世界", "\uf900世界", 3],
+] as const) {
+  test(`dictated words ${name}`, () => {
+    expect(insertSpaced(text, start, end, words)).toEqual({ value, caret });
+  });
+}
 
 // The voice bar is one strip (COMPOSER_VOICE_BAR_CLASS, rounded as the composer's frame; its class is
 // checked in chat-composer-field.test.tsx) wherever the composer is: on the landing page, in a
@@ -335,7 +460,7 @@ test("the mic button turns red while it records and back once the recording ends
   await app.waitUntil(() => app.value("id:chat-composer-input") === "book a table");
   await app.waitFor(MIC);
   expect(app.count(RED_MIC)).toBe(0);
-  // The draft emptied, the mic is back at the row's end. Discarded.
+  // The draft emptied, and a new recording discarded.
   await app.clear("id:chat-composer-input");
   await app.press("label:Voice input");
   await app.waitFor(RED_MIC);

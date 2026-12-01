@@ -32,6 +32,7 @@ mount(() => (
         voiceAvailable
         voiceLabel="Voice"
         onVoice={() => hear("voice")}
+        onSubmit={() => hear("send")}
         onUpload={() => hear("upload")}
         editQuote={edit() ? "a sent message" : undefined}
         llmProfileItems={[
