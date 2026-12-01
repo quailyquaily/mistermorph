@@ -19,7 +19,7 @@ export function historyItemTaskID(item) {
   return role && id.endsWith(`:${role}`) ? id.slice(0, -(role.length + 1)) : "";
 }
 
-/** Whether text is a runtime command (`/reset`, `/model …`) rather than a message. */
+/** Whether text is a runtime command (`/clear`, `/model …`) rather than a message. */
 export function isCommandMessage(value) {
   const word = text(value).split(/\s/, 1)[0] || "";
   if (!word.startsWith("/")) return false;
