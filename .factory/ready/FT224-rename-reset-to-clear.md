@@ -123,3 +123,10 @@ FT224 built in 3 commits on `factory/FT224-rename-reset-to-clear` from `origin/m
 - Console composer in a live browser (covered by tests).
 - CLI `/help` in a terminal (covered by tests).
 - Real Telegram, Discord, Mixin or other channel accounts.
+
+## factory · review · 2026-12-01 13:09
+head: 40325a90800f45df47163785d4957d82f2921f17
+verdict: pass
+notes:
+- No findings. All 55 changed files cover every required surface: CLI, Console, Telegram, Discord, Mixin, accountdm, docs.
+- Go tests, gofmt, go vet all pass (173 packages ok). nsh check clean. Console test suite: 217/218 files pass; the 1 failure (todo-calendar) fails the same way on base — unrelated.
