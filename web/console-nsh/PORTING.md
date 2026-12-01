@@ -259,7 +259,12 @@ Headless tests prove behaviour, not the look.
   (a menu closed) must not collapse in between: the composer waits 100 ms (`COLLAPSE_DELAY_MS`).
 - `LayoutAnimation.configureNext` on the web eases each view's `left`/`top`/`width`/`height`, so an
   `Input` whose width eases reflows its text on the way (it shows the widths in between). Let a
-  change of width snap and ease only heights. The ease takes every frame change of the next commit,
+  change of width snap and ease only heights. Where one change makes both, make it two: a commit that
+  takes the width alone while the rest is held in its old shape, and, once that has been drawn, an
+  eased one that lets the shape go (the composer's rows: `held` in `components/chat/composerRows.ts`).
+  There is no scoping it to one view: the web runtime's refs have no `animateLayout`, and no class
+  transitions a height. A `textarea` takes its last height at once under its view's easing one: clip
+  the view around it, or its lines lie over what is below. The ease takes every frame change of the next commit,
   including ones the code did not mean to animate: a layout the core has not drawn yet (a snapped
   change made a frame earlier), or a resize's widths when the eased change answers a resize. Ease
   only changes an edit made, once the previous change has been drawn (`followComposerLayout` in

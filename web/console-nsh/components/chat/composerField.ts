@@ -8,6 +8,7 @@
 // or clipped: the extra goes below the line.
 
 import { glassFill } from "../../lib/glassPolicy";
+import type { ComposerHold } from "./composerRows";
 
 /** The field's line: the conversation's normal text's (16pt in 27.2pt lines, ChatMarkdown.tsx). The
  *  functions below take the line at the font size shown (`textPoints(COMPOSER_LINE_HEIGHT)`), this
@@ -36,9 +37,36 @@ export function composerLeadClass(multi: boolean): string {
   return `flex-row items-center ${multi ? "absolute bottom-2 left-2.5" : ""}`;
 }
 
-/** The actions' view: after the field on one row; under it, at the row's end, on two. */
-export function composerActionsClass(multi: boolean): string {
-  return `shrink-0 flex-row items-center gap-2 ${multi ? "self-end" : ""}`;
+/** The actions' view: after the field on one row; under it, at the row's end, on two. Held, it is at
+ *  the frame's foot without taking room, as the add button is: the frame is too low for both rows. */
+export function composerActionsClass(multi: boolean, held: ComposerHold | null = null): string {
+  return `shrink-0 flex-row items-center gap-2 ${held ? "absolute bottom-2 right-2.5" : multi ? "self-end" : ""}`;
+}
+
+/** The one row's height, its least (`min-h-[54px]`) and its padding (`py-2`), and where two rows'
+ *  field is in theirs (`pt-3`; `px-2.5` and the slot's `ml-3`). */
+const ONE_ROW_HEIGHT = 54;
+const ONE_ROW_PADDING = 8;
+const TWO_ROW_TOP = 12;
+const TWO_ROW_LEFT = 22;
+/** Where the one row's field starts past the view before it: the row's padding and its gap. */
+const ONE_ROW_LEFT = 20;
+
+/** What holds two rows in the shape of the one they were made of (composerRows.ts ComposerHold): the
+ *  row's height, and how far the field's slot is from its own place, to the one row's. `lead` is the
+ *  width of the view before the field there. */
+export function composerHeldShape(held: ComposerHold, lead = COMPOSER_CONTROL_SIZE, line = COMPOSER_LINE_HEIGHT): { height: number; left: number; top: number } {
+  const box = composerFieldBox(false, line, undefined, line);
+  const height = Math.max(ONE_ROW_HEIGHT, box.height + 2 * ONE_ROW_PADDING);
+  // A draft has no line on the one row to start from.
+  if (held === "draft") return { height, left: 0, top: 0 };
+  return { height, left: ONE_ROW_LEFT + lead - TWO_ROW_LEFT, top: (height - box.height) / 2 + box.paddingTop - TWO_ROW_TOP };
+}
+
+/** The field's box while two rows are held in the one row's shape: one line of an empty field, next to
+ *  nothing of a draft (none at all would be no view to ease from on some platforms). */
+export function composerHeldBox(held: ComposerHold, line = COMPOSER_LINE_HEIGHT): ComposerFieldBox {
+  return { ...composerFieldBox(true, line, undefined, line), ...(held === "draft" ? { height: 1 } : {}) };
 }
 
 /** The text's height: what the field reports, at least one line, at most the maximum rows. */

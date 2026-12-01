@@ -42,11 +42,11 @@ import { isMobile } from "../../lib/shell";
 import { SystemBackScope } from "../../lib/systemBack";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { textPoints } from "../../lib/stores/index.js";
-import { COMPOSER_LINE_HEIGHT, COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_VOICE_BAR_CLASS, composerActionsClass, composerFieldBox, composerFrameClass, composerLeadClass, composerRowClass } from "./composerField";
+import { COMPOSER_LINE_HEIGHT, COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_VOICE_BAR_CLASS, composerActionsClass, composerFieldBox, composerFrameClass, composerHeldBox, composerHeldShape, composerLeadClass, composerRowClass } from "./composerField";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { COMPOSER_INPUT_CLASS, ComposerFieldSlot, composerPlaceholderShown } from "./ComposerFieldSlot";
 import { ComposerMeasure, INITIAL_MEASURES } from "./ComposerMeasure";
-import { followComposerLayout, ONE_ROW, type ComposerLayout } from "./composerRows";
+import { followComposerLayout, ONE_ROW, type ComposerHold, type ComposerLayout } from "./composerRows";
 import { provideComposerStop, type ComposerStop } from "./composerStop";
 import { t } from "./i18n";
 import { AttachSourceSheet, type AttachSource, type AttachSourceLabels } from "./AttachSourceSheet";
@@ -63,6 +63,8 @@ const POPUP_GAP = 8;
  *  the row's 8pt bottom padding and the frame's 1pt border. */
 const CONTROL_SIZE = 38;
 const CONTROL_FROM_BOTTOM = CONTROL_SIZE + 8 + 1;
+/** The width of what stands in for the add button where there is none. */
+const ATTACH_HIDDEN_WIDTH = 8;
 /** How long the empty composer stays expanded once no one is at it: past the moment between a menu
  *  closing and the field taking the focus back, which would collapse it and expand it again. */
 const COLLAPSE_DELAY_MS = 100;
@@ -375,14 +377,24 @@ export function ChatComposer(props: ChatComposerProps) {
   // One row while the draft is empty and the composer is not in use; else the field goes above the
   // controls, across the whole row (composerRows.ts).
   const layout = signal<ComposerLayout>(ONE_ROW);
+  // Two rows still in the one row's shape, for the frames before they ease to their own.
+  const held = signal<ComposerHold | null>(null);
+  const heldShape = () => {
+    const hold = held();
+    return hold ? composerHeldShape(hold, props.attachHidden ? ATTACH_HIDDEN_WIDTH : undefined, textPoints(COMPOSER_LINE_HEIGHT)) : null;
+  };
   const multiRow = () => layout().rows === "two";
   // On one row the field is as tall as the controls with its line on their centre line
   // (composerField.ts); above them it is as tall as its text across the row.
-  const fieldBox = () => composerFieldBox(multiRow(), layout().height, undefined, textPoints(COMPOSER_LINE_HEIGHT));
+  const fieldBox = () => {
+    const hold = held();
+    const line = textPoints(COMPOSER_LINE_HEIGHT);
+    return hold ? composerHeldBox(hold, line) : composerFieldBox(multiRow(), layout().height, undefined, line);
+  };
   // One line, cut with an ellipsis, over the field's first line (ComposerFieldSlot.tsx).
   const placeholderShown = () => composerPlaceholderShown(props.placeholder, value(), composing());
-  // Rows change in one snap, heights above the controls ease; the history above moves with them.
-  followComposerLayout(layout, value, measures, () => textPoints(COMPOSER_LINE_HEIGHT), expanded);
+  // The frame eases from one shape to the next, the field at one width; the history above moves with it.
+  followComposerLayout(layout, value, measures, () => textPoints(COMPOSER_LINE_HEIGHT), expanded, held);
   // Enter sends where application shortcuts are on (lib/shortcutPolicy.ts) and is a new line where
   // they are off; while suggestions show it picks one, everywhere (the list is a popup).
   const enterSends = () => props.submitOnEnter !== false && shortcutsEligible();
@@ -880,7 +892,7 @@ export function ChatComposer(props: ChatComposerProps) {
   }
 
   const actions = () => (
-    <View class={composerActionsClass(multiRow())}>
+    <View class={composerActionsClass(multiRow(), held())}>
             <If when={profiles().length > 1}>
               {/* The profile picker: a 38pt pill as tall as the buttons beside it, the plain button's
                   hover and press, the whole of it the trigger. On desktops its list opens beyond the
@@ -1107,7 +1119,7 @@ export function ChatComposer(props: ChatComposerProps) {
             field stays the same element, so it keeps its focus, caret and composition;
             ComposerMeasure measures the draft across the row. Its slot draws the placeholder on one
             line (ComposerFieldSlot.tsx). */}
-        <View class={composerRowClass(multiRow())} testID={props.onPasteContent ? "chat-composer-takes-files" : undefined}>
+        <View class={composerRowClass(multiRow())} style={heldShape() ? { height: heldShape()?.height } : undefined} testID={props.onPasteContent ? "chat-composer-takes-files" : undefined}>
           <ComposerMeasure text={value()} onMeasure={(next) => measures.set(next)} />
           {/* The add button, in a view that is always there: before the field on one row, at the
               frame's foot on two. It and the actions are the same views in both layouts, before and
@@ -1122,7 +1134,7 @@ export function ChatComposer(props: ChatComposerProps) {
             >
               {/* Without the add button the text keeps clear of the pill's round end (28pt in, as a
                   list's names stand from its markers). */}
-              <View class="w-2" accessibilityElementsHidden />
+              <View style={{ width: ATTACH_HIDDEN_WIDTH }} accessibilityElementsHidden />
             </If>
           </View>
           <ComposerFieldSlot
@@ -1130,6 +1142,7 @@ export function ChatComposer(props: ChatComposerProps) {
             placeholder={props.placeholder}
             shown={placeholderShown()}
             lineTop={fieldBox().paddingTop}
+            held={heldShape()}
             testID="chat-composer-placeholder"
           >
             <Input
