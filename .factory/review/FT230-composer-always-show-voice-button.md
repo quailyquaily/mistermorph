@@ -69,3 +69,24 @@ fix:
 notes:
 - [P3] `ChatComposer.tsx` / `chatController.ts`: Send during a recording in a new topic silently loses the spoken words. Send is now pressable while the mic records/transcribes. Sending a new topic's first message changes the voice `scope`, which cancels the recording without notice. Either disable Send while `voiceActive()`, or carry the recording over to the topic the send creates.
 - [P3] `ChatComposer.tsx` / `chatController.ts`: dictation started for a message edit lands in the ordinary draft after Cancel. The mic can now be started while editing a sent message, but the voice scope is only endpoint plus topic. Cancelling the edit restores the draft and leaves the recording running. Include the edit's identity in the voice scope, or cancel voice in `endMessageEdit`.
+
+## factory · 2026-12-01 19:02
+Fix round 2, built as commit `d6082386` on branch `factory/FT230-composer-always-show-voice-button`.
+
+### What changed
+- **`ChatComposer.tsx`:** `insertText()` now calls `insertSpaced()` from the new `insertSpaced.ts` module, which inserts a space between the dictated text and the adjacent words when the boundary is neither already whitespace nor CJK.
+- **New file `insertSpaced.ts`:** exported `insertSpaced(current, start, end, text)` — returns `{value, caret}` with a space inserted at non-whitespace, non-CJK boundaries. CJK is defined as code points ≥ U+2E80 excluding U+3000.
+- **New tests** (`chat-voice.test.tsx`): 3 integration tests (dictating onto a typed draft, after a trailing space, onto CJK) and 17 unit tests for `insertSpaced` covering: end/start of word, between words, inside a word, over a selection, empty draft, full replacement, line breaks, ideographic space, CJK boundaries (between, after, before), full-width punctuation, kana, and CJK after Latin.
+- **Updated fixture** (`voice-control-app.tsx`): added `insert-world` and `insert-cjk` buttons that call the composer handle's `insertText`.
+
+### Decisions
+- Extracted the spacing logic to a pure function (`insertSpaced.ts`) rather than inlining, so it can be unit-tested headlessly.
+- Kept the `insertText` signature unchanged — the spacing is transparent to callers (voice dictation, paste, etc.).
+
+### Test results
+- `gofmt`, `go vet`, `go test ./...`: all pass.
+- `nsh check`: clean.
+- `nsh test tests/chat-voice.test.tsx`: 34 tests, 34 passed.
+
+### Not checked
+- End-to-end voice flow with a real microphone (no mic available in CI).
