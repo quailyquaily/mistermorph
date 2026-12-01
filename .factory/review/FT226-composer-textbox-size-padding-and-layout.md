@@ -1,4 +1,7 @@
-# Composer textbox size, padding, and single-line layout optimization
+---
+branch: factory/FT226-composer-textbox-size-padding-and-layout
+round: 1
+---
 
 ## lyric · 2026-12-01 10:41
 morph composer 需要优化：
@@ -171,3 +174,37 @@ export const COMPOSER_FIELD_TEXT = "font-mono text-base";
   is not in scope unless explicitly requested.
 - No other input fields (settings, dialogs) are affected.
 - Desktop single-line rarity (auto-focus behaviour) is acceptable.
+
+## factory · 2026-12-01 11:35
+Head: 7ecfab8. Branch: `factory/FT226-composer-textbox-size-padding-and-layout`.
+
+Built in one commit on `origin/master` (d4039c1d).
+
+### What changed
+
+- **Rows:** composer is one line only while empty and not in use (not focused, no menu open, no voice active, no edit). Otherwise two rows, at least two lines tall. Rows no longer depend on measured text width — only one hidden copy measures.
+- **Padding:** two-row field uses `COMPOSER_TWO_ROW_FIELD` = `self-stretch ml-3 mr-2` (12pt left, 8pt right). Measurement copy matches.
+- **Font:** `COMPOSER_LINE_HEIGHT` = 27.2, `COMPOSER_FIELD_TEXT` = `font-mono text-base text-(--text-base)`. `DEFAULT_MAX_ROWS` = 20. `min-h-[104px]` removed.
+- **Stability:** controls stay mounted in both layouts (Tab from empty field doesn't collapse under a control that took focus). Collapse delayed 100ms to avoid menu-close flicker.
+
+### Decisions
+
+1. Text always stays expanded — rows no longer depend on text width. One measuring copy only.
+2. Two-line minimum (not minRows=1 per plan).
+3. `self-stretch` instead of `w-full` with margins (avoids overflow).
+4. `text-base text-(--text-base)` respects font-size setting.
+5. Controls mounted in both layouts for Tab accessibility.
+
+### Test results
+
+- `gofmt` / `go vet` / `go test ./...`: pass (173 packages).
+- `nsh check`: pass.
+- `scripts/test.sh`: 218/219 files pass. `todo-calendar.test.tsx` fails same 6 tests on base commit.
+
+### Not checked
+
+Android, iOS, GPUI desktop, touch taps in browser.
+
+### Installs
+
+None.
