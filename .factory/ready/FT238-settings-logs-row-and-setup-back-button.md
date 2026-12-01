@@ -59,3 +59,13 @@ Installs: none (nsh chose its own TypeScript inside $TMPDIR).
 Test: factory `test` (gofmt/vet/go test) passes; `nsh check` passes; `setup-reentry` 31/31 and `settings-page-sections` 20/20 pass.
 Decisions: the back row is capped at 640pt like the panel, so it reads as separate above it. `BackButton` is the plain variant, like the other page back arrows.
 Not checked: the real pages in a browser (harness is headless); no automated test asserts the Logs row's on-phone layout. `web/console-nsh/scripts/test.sh` has 11 unrelated file failures on this machine (JST-vs-UTC todo-calendar tests and Chrome socket-path limits), the same on base where checked.
+
+## factory · review · 2026-12-02 05:05
+head: 72219dd8b8f87da8823941419b3f4541ec55c5f2
+verdict: pass
+notes:
+- No P0/P1 (nor P2/P3) finding. Coder drove base and head in headless Chrome at 320/360/390/1280: the Logs button sits beside the title on phones (at 360, x=291 y=138, 44×44) instead of under it; reentry back is a round icon button at y=55–99 above the panel (panel starts y=111); the note text is gone with no leftover `setup_reentry_note` reference; the accessible name is "Back to Settings" (en/zh/ja); pressing Back on the `?reentry=settings` LLM step still goes to settings/agent; Setup without `?reentry=` is unchanged. No horizontal overflow; wide (1280) Logs row unchanged.
+- Residual risk: no committed test checks the Logs row's on-phone layout; verified only by the Chrome run.
+- Residual risk: at the largest font size with a wrapping Logs note, the button sits at the top of the row rather than centred — cosmetic, from the shared Button's existing `self-start`.
+- Native apps not rendered; their headless tests passed.
+- Tests: factory `test` (gofmt/vet/go test) exit 0, 173 packages ok; `nsh check` exit 0; `web/console-nsh/scripts/test.sh` exit 1 (220 files, 2 failed) — `tests/todo-calendar.test.tsx` (time-zone; `TZ=UTC` gives 9 passed 1 failed) and `tests/web/chat-composer-rows.test.tsx` in Chrome both fail the same on base; the changed `tests/setup-reentry.test.tsx` passes.
