@@ -1,6 +1,6 @@
 // The finish of the console's solid controls: the filled Button variants (primary, danger,
-// highlight), the filled CircleButtons (primary, danger: the composer's ready Send and its mic) and
-// the capsule toolbar's primary button. One language in three colours, each detail small:
+// highlight), the filled CircleButtons (primary, danger: the composer's ready Send and its recording
+// mic) and the capsule toolbar's primary button. One language in three colours, each detail small:
 //
 // - a hairline a shade deeper than the fill (`<tone>-line`), so the edge stays crisp on any ground;
 // - a faint lit top edge inside it (`solid-sheen`) and a soft shadow under it (`solid-shadow`):
