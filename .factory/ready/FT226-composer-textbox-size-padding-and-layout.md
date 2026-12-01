@@ -208,3 +208,11 @@ Android, iOS, GPUI desktop, touch taps in browser.
 ### Installs
 
 None.
+
+## factory · review · 2026-12-01 12:00
+head: 7ecfab8377ece4070b1290389ae6f11112f7663d
+verdict: pass
+notes:
+- [P3] `web/console-nsh/components/chat/ChatComposer.tsx:366`: the `inUse` signal reads `props.editQuote` which is `string | undefined`, not a signal. If `editQuote` changes without the component re-rendering, the composer stays expanded. In practice, `editQuote` is always set when the edit starts and unset by re-render, so this is cosmetic.
+- The `COLLAPSE_DELAY_MS` of 100ms is a heuristic; a very slow menu-close animation (>100ms) could still cause a visible flicker. The plan documents this trade-off explicitly.
+- `todo-calendar.test.tsx`: 6/10 tests fail. Pre-existing on base commit, unrelated to this change.
