@@ -34,6 +34,8 @@ description: chat、Console、channel runtime で使えるコマンド。
 
 task の実行中に通常の non-command message を送ると、新しい task は作らず、その同じ task への steer input として扱います。steer を受け付けると `👌` を返します。task はあるが steer を受け付けられない場合は `😵‍💫` を返します。
 
+`/clear` は会話履歴を消します。CLI chat、Console Web、Telegram、Mixin Messenger、Discord、WeChat、WhatsApp、Bluesky と X のダイレクトメッセージで使えます。以前の名前 `/reset` も引き続き使えます。
+
 `/ctx` は LLM を呼びません。まだ agent turn の使用量が記録されていない場合は、記録がないことを表示します。
 
 `/ctx compact` は自動圧縮のしきい値を確認せず、checkpoint 用の LLM request を 1 回だけ実行します。通常の agent loop には入らず、コマンドと成功メッセージは conversation history に追加されません。context compaction が無効な場合や、安全に圧縮できる history prefix がない場合はエラーを返します。
@@ -69,7 +71,7 @@ task の実行中に通常の non-command message を送ると、新しい task 
 |---|---|
 | `/exit` | chat session を終了します。 |
 | `/quit` | chat session を終了します。 |
-| `/reset` | 現在の conversation history を消します。 |
+| `/clear` | 現在の conversation history を消します。 |
 | `/init` | 現在の project に `AGENTS.md` を生成します。 |
 | `/update` | `AGENTS.md` を再生成し、既存ファイルを上書きします。 |
 
@@ -80,21 +82,21 @@ task の実行中に通常の non-command message を送ると、新しい task 
 | コマンド | 内容 |
 |---|---|
 | `/id` | 現在の Telegram chat id と chat type を表示します。 |
-| `/reset` | その chat の履歴、sticky skills、known mentions、init state を消します。 |
+| `/clear` | その chat の履歴、sticky skills、known mentions、init state を消します。 |
 
 ## Mixin Messenger 専用コマンド
 
 | コマンド | 内容 |
 |---|---|
 | `/id` | 現在の Mixin conversation UUID と type を表示します。 |
-| `/reset` | conversation history、sticky skills、checkpoint state を消します。 |
+| `/clear` | conversation history、sticky skills、checkpoint state を消します。 |
 
 ## Discord 専用コマンド
 
 | コマンド | 内容 |
 |---|---|
 | `/id` | 現在の chat id（`discord:<channel_id>`）、サーバー ID、type、自分のユーザー参照を表示します。 |
-| `/reset` | conversation history、sticky skills、checkpoint state を消します。 |
+| `/clear` | conversation history、sticky skills、checkpoint state を消します。 |
 | `/approve <id>`、`/deny <id>` | 保留中の承認を決定します。承認メッセージにもボタンがあります。 |
 
 ## WeChat と WhatsApp

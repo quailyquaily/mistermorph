@@ -125,7 +125,7 @@ can follow different execution paths. There is no separate HTTP steer route.
 
 Send supported slash commands through the same `task` field. `GET /commands`
 lists shared suggestions; runtime support can differ. For example, Console
-accepts `/models set <profile>` to change the topic's model profile and `/reset`
+accepts `/models set <profile>` to change the topic's model profile and `/clear`
 to clear model context while retaining chat history.
 
 In Console, `POST /tasks/{task_id}/replace` with `{"task": "...", "topic_id": "..."}`

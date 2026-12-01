@@ -84,7 +84,7 @@ tools:
 
 - Built-in tools stay visible. MCP tools are hidden, and the model finds them with the `tool_search` tool by name or description.
 - A search can name a server (`server`), which connects an enabled on-demand server for that task and searches its tools. Give servers a `description` so they can be found before connecting.
-- A found tool can be called from the next step, and stays visible for the rest of the conversation. `/reset` forgets it.
+- A found tool can be called from the next step, and stays visible for the rest of the conversation. `/clear` forgets it.
 - `$mcp_<name>` still makes all of that server's allowed tools visible from the first request.
 
 ## Lifecycle

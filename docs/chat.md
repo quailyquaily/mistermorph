@@ -29,13 +29,14 @@ the reference without sending. Use Ctrl+J or Shift+Enter for a newline, Enter to
 send, and `/status` for connection and workspace details.
 
 While a local task runs, Esc, Ctrl+C, or `/stop` stops it. Finish or stop the
-current turn before switching topics, resetting context, or changing workspace.
+current turn before switching topics, clearing context, or changing workspace.
 Pending approvals use the same approval panel: press y/n or use `/approve`
 and `/deny`. Resolve a local task's approval in the terminal that owns it.
 Web and chat can read shared history while a task runs; another executor must
 wait for that topic to become idle before starting a turn.
 
-`/reset` clears the topic's model context but keeps its shared chat history.
+`/clear` clears the topic's model context but keeps its shared chat history
+(`/reset`, its former name, still works).
 `/init` creates AGENTS.md in the topic's workspace, or displays the existing file;
 `/update` regenerates it. These commands use the local workspace.
 Submitted input history is saved locally, including multiline input, for recall

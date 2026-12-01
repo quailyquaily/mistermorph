@@ -34,6 +34,8 @@ description: Chat、Console 和其他 Channels 支持的命令。
 
 任务运行中发送普通非命令消息时，这条消息会作为 steer 输入进入同一个任务，而不是创建新任务。steer 被接受时返回 `👌`。如果任务存在但已经不能接收 steer，返回 `😵‍💫`。
 
+`/clear` 清空对话历史，可在 CLI chat、Console Web、Telegram、Mixin Messenger、Discord、微信、WhatsApp 以及 Bluesky 和 X 私信中使用。旧名称 `/reset` 仍然有效。
+
 `/ctx` 不调用 LLM。如果当前对话还没有记录过 agent 运行用量，会显示暂无上下文用量记录。
 
 `/ctx compact` 不检查自动压缩阈值，只发起一次 checkpoint LLM 请求，不进入正常 agent 主循环。命令和成功确认不会写入对话历史。上下文压缩被禁用或没有可安全压缩的历史前缀时，命令返回错误。
@@ -69,7 +71,7 @@ description: Chat、Console 和其他 Channels 支持的命令。
 |---|---|
 | `/exit` | 退出 chat session。 |
 | `/quit` | 退出 chat session。 |
-| `/reset` | 清空当前对话历史。 |
+| `/clear` | 清空当前对话历史。 |
 | `/init` | 为当前项目生成 `AGENTS.md`。 |
 | `/update` | 重新生成 `AGENTS.md`，并覆盖已有文件。 |
 
@@ -80,21 +82,21 @@ description: Chat、Console 和其他 Channels 支持的命令。
 | 命令 | 作用 |
 |---|---|
 | `/id` | 显示当前 Telegram chat id 和 chat type。 |
-| `/reset` | 清空该 chat 的聊天历史、sticky skills、已知 mention 和 init 状态。 |
+| `/clear` | 清空该 chat 的聊天历史、sticky skills、已知 mention 和 init 状态。 |
 
 ## Mixin Messenger 特有的命令
 
 | 命令 | 作用 |
 |---|---|
 | `/id` | 显示当前 Mixin conversation UUID 和类型。 |
-| `/reset` | 清空 conversation 历史、sticky skills 和 checkpoint 状态。 |
+| `/clear` | 清空 conversation 历史、sticky skills 和 checkpoint 状态。 |
 
 ## Discord 特有的命令
 
 | 命令 | 作用 |
 |---|---|
 | `/id` | 显示当前 chat id（`discord:<channel_id>`）、服务器 ID、会话类型和你的用户引用。 |
-| `/reset` | 清空会话历史、sticky skills 和 checkpoint 状态。 |
+| `/clear` | 清空会话历史、sticky skills 和 checkpoint 状态。 |
 | `/approve <id>`、`/deny <id>` | 处理待审批请求；审批消息里也有按钮。 |
 
 ## 微信和 WhatsApp
