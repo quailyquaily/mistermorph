@@ -5,6 +5,7 @@
 // questions and password requests, the topic and workspace panel, and the mobile split.
 //
 // It runs in the ChatPage component's body: its effects, timers and sockets go with the page.
+import { topicAvatar } from "../../lib/core/avatar-identity.js";
 import { batch, cleanup, computed, effect, LayoutAnimation, platform, reduceMotion, signal, untracked } from "nsh";
 import { MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import type { ListRef } from "nsh";
@@ -4358,6 +4359,7 @@ export function createChatController() {
       const thread = soloThreadOfSource(source, chatHistoryItems());
       return thread ? soloThreadRoster(thread) : null;
     },
+    topicAvatarOf: (topicID) => topicAvatar(topics().find((topic) => normalizeTopicID(topic?.id) === normalizeTopicID(topicID))),
   };
 
   /* ---------- lifetimes ---------- */

@@ -40,7 +40,7 @@ import { ChatQuestionCard, type QuestionAnswer, type QuestionState } from "./Cha
 import { ChatRichContent } from "./ChatRichContent";
 import { ChatSkillInstallPreview } from "./ChatSkillInstallPreview";
 import { ChatSoloSources, type SoloSource } from "./ChatSoloSources";
-import { ChatSoloThread, type SoloRoster, type SoloThreadView } from "./ChatSoloThread";
+import { ChatSoloThread, type SoloRoster, type SoloThreadView, type TopicAvatar } from "./ChatSoloThread";
 import { ChatStatusCard } from "./ChatStatusCard";
 import { ChatStatusMark } from "./ChatStatusMark";
 import { ChatSystemMessage } from "./ChatSystemMessage";
@@ -98,6 +98,8 @@ export interface ChatRowContext {
   onOpenSoloSource?: (source: SoloSource) => void;
   /** Who worked on the task a thread chip stands for, from that task's loaded card; null for none (FT189). */
   soloSourceParticipants?: (source: SoloSource) => SoloRoster | null;
+  /** The avatar of a loaded topic, for a thread card recorded before cards kept their thread's; null for none. */
+  topicAvatarOf?: (topicID: string) => TopicAvatar | null;
 }
 
 function roleOf(item: HistoryItem | undefined) {
@@ -347,7 +349,13 @@ export function ChatHistoryItem(props: {
 
   // Solo (FT186): a work thread's card or summary stands in for the reply's text, and a reply's
   // chips say what its run used.
-  const soloThread = (): SoloThreadView | null => (isAgent() && item()?.soloThread ? item().soloThread : null);
+  // A card recorded before cards kept their thread's avatar takes it from the thread's topic.
+  const soloThread = (): SoloThreadView | null => {
+    const thread = isAgent() ? (item()?.soloThread as SoloThreadView | null) : null;
+    if (!thread || thread.avatar) return thread ?? null;
+    const avatar = ctx.topicAvatarOf?.(thread.topicID) ?? null;
+    return avatar ? { ...thread, avatar } : thread;
+  };
   const sources = (): SoloSource[] => (isAgent() && Array.isArray(item()?.sources) ? item().sources : []);
   const bubbleVisible = () => !approvalVisible() && !soloThread() && String(item()?.text || "") !== "";
   const awaitingWord = () =>

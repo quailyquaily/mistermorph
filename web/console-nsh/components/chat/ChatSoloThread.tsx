@@ -13,8 +13,9 @@
 // with its profile image, name and state, and how many more there were. They are the task's workers, not
 // the agent that runs the thread, and they only show: the thread itself opens from the card.
 import type { JSX } from "nsh";
-import { Text, View } from "nsh";
-import { Icon, StatusMark, type StatusState } from "../ui";
+import { Text, type token, View } from "nsh";
+import { Icon, Tip } from "../ui";
+import type { IconName } from "../icons";
 import { CARD_CORNERS, RADIUS } from "../corners";
 import { BorderBeam } from "../motion/BorderBeam";
 import { avatarDisplayName, avatarProfileImageStyle } from "../../lib/core/avatar-identity.js";
@@ -113,18 +114,20 @@ export interface SoloThreadView {
   avatar?: TopicAvatar | null;
 }
 
-function markState(state: SoloThreadView["state"]): StatusState {
+type TokenName = Parameters<typeof token>[0];
+
+/** The icon of a state the heading names in words already ("Frost Fox is done"), in the state
+ *  mark's colour; a running thread has none (the beam says it). */
+function stateIcon(state: SoloThreadView["state"]): { name: IconName; color: TokenName } {
   switch (state) {
     case "waiting":
-      return "pending";
+      return { name: "PhQuestion", color: "status-pending" };
     case "done":
-      return "done";
+      return { name: "PhCheckCircle", color: "ok" };
     case "failed":
-      return "error";
-    case "canceled":
-      return "off";
+      return { name: "PhXCircle", color: "danger" };
     default:
-      return "running";
+      return { name: "PhStop", color: "status-off" };
   }
 }
 
@@ -171,9 +174,8 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
         <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{soloThreadKicker(thread())}</Text>
         <View class="flex-1" />
         <If when={!running()}>
-          <View class="flex-row items-center gap-1.5" testID={`chat-solo-thread-state.${thread().state}`}>
-            <StatusMark state={markState(thread().state)} size={7} />
-            <Text class="text-xs text-(--text-xs) text-subtle">{stateLabel()}</Text>
+          <View accessible accessibilityLabel={stateLabel()} tooltip={<Tip text={stateLabel()} />} testID={`chat-solo-thread-state.${thread().state}`}>
+            <Icon name={stateIcon(thread().state).name} size={15} color={stateIcon(thread().state).color} />
           </View>
         </If>
       </View>

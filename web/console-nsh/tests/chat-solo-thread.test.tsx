@@ -122,7 +122,9 @@ for (const reducedMotion of [false, true]) {
       await app.press(`id:state-${state}`);
       await app.waitFor(`${CARD}.${state}`);
       expect(app.count("id:chat-solo-thread-beam")).toBe(0);
-      expect(app.shows(`${CARD}.${state} >> id:chat-solo-thread-state.${state} >> text:${words}`)).toBe(true);
+      // An icon, with the state's words as its label, not on the card.
+      expect(app.count(`${CARD}.${state} >> id:chat-solo-thread-state.${state}`)).toBe(1);
+      expect(app.shows(`${CARD}.${state} >> text:${words}`)).toBe(false);
       expect(app.count(`role:link[Open thread: Build report, ${words}]`)).toBeGreaterThan(0);
       expect(await pressed(app, `${CARD}.${state} >> id:chat-solo-thread-title`)).toBe("card");
       // Running again, it is back.

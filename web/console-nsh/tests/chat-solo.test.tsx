@@ -142,7 +142,10 @@ test("a thread's card follows the thread live, its summary comes in when it ends
   state = "waiting";
   await app.clock!.runFor(3000);
   await app.waitFor("id:chat-solo-thread.card.waiting");
-  expect(app.shows("id:chat-solo-thread.card.waiting >> text:Waiting for you")).toBe(true);
+  // The state is an icon (the heading says what happened in words); its words are its label.
+  expect(app.count("id:chat-solo-thread.card.waiting >> id:chat-solo-thread-state.waiting")).toBe(1);
+  expect(app.shows("id:chat-solo-thread.card.waiting >> text:Waiting for you")).toBe(false);
+  expect(app.count("role:link[Open thread: Build report, Waiting for you]")).toBe(1);
   expect(app.count("id:chat-solo-thread-beam")).toBe(0);
 
   // It ends: the card says done and the summary arrives, the thread's reply in it.
@@ -221,3 +224,15 @@ for (const lang of ["zh", "ja"]) {
     expect(app.shows(`id:chat-solo-thread.summary.done >> text:${words.ended}`)).toBe(true);
   });
 }
+
+test("a card recorded before cards kept their thread's avatar shows the avatar of the thread's topic", async () => {
+  const api = runtime(() => "running");
+  api["GET /proxy:/topics"] = {
+    body: { items: TOPICS.map((item) => (item.id === "thread-1" ? { ...item, avatar: { prefix: "frost", core: "fox", profile_image_index: 2 } } : item)) },
+  };
+  const { app } = await openConsole({ location: "/e/default/chat/_solo", clock: true, api });
+  await app.waitFor("id:chat-solo-thread.card.running");
+  await app.waitFor("id:chat-solo-thread.card.running >> text:Frost Fox started");
+  expect(app.count("id:chat-solo-thread.card.running >> id:chat-solo-thread-avatar")).toBe(1);
+  expect(app.count("id:chat-solo-thread.card.running >> text:Work thread started")).toBe(0);
+});

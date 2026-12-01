@@ -199,8 +199,10 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   (running, waiting for you, done, failed, stopped), followed live while the thread
   runs. Pressing the card anywhere opens the thread; the card is also one Tab stop, a link
   named after the thread and its state. While the thread runs, the border beam travels the
-  card (with reduced motion it rests) and the heading shows no state; the other states keep
-  their mark and words there. When the thread's task ends, Solo gets its summary
+  card (with reduced motion it rests) and the heading shows no state; the other states show
+  an icon there in the state's colour (a question mark, a tick, a cross, a stop square),
+  with the state's words as its label and tooltip, since the heading says what happened.
+  When the thread's task ends, Solo gets its summary
   (the start of the thread's reply, or why it failed or stopped), a card that opens the
   thread the same way; the links and buttons in the summary's text keep their own presses.
   Cards and summaries are finished tasks of the Solo topic (`solothread_<task id>`,
