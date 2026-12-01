@@ -1,0 +1,62 @@
+---
+branch: factory/FT230-composer-always-show-voice-button
+round: 1
+---
+
+# Solo composer: always show voice input button beside send button, don't switch
+
+## lyric · 2026-12-01 17:32
+Currently the composer switches the voice button to a send button after the user starts typing. This breaks the flow when the user types something and then wants to use voice input — the button is gone.
+
+Required behaviour:
+- Always show a plain voice input icon button **beside** the send button. Do not morph/swap the voice button into the send button.
+- Component order (left to right): **Plus button, space, profile, voice button, send button**.
+- When the composer is empty, the send button may be hidden or disabled, but the voice button stays visible.
+- When the user is typing, both buttons are visible: voice + send.
+
+## Acceptance
+- [ ] Voice button never disappears or transforms into send button.
+- [ ] Voice and send coexist with correct ordering.
+- [ ] Voice input still works correctly alongside text input.
+- [ ] Empty state: send hidden/disabled, voice visible.
+
+## factory · plan · 2026-12-01 18:35
+### Behaviour
+- When `voiceAvailable`, the voice mic button stays visible beside the send button at all times. No more drum morph that swaps voice and send.
+- The action bar order is: profile picker, voice mic button (only if `voiceAvailable`), send button, `actionsEnd`.
+- Voice states (idle/recording/transcribing) and send states (empty/ready/busy) are unchanged.
+- Without voice available, only the send button shows (unchanged).
+
+### Scope
+- `ChatComposer.tsx`: remove `VoiceOrSend()`, `voiceShown`, the drum animation, `crossFade`, `chamber`, `DRUM_INPUT`, `VOICE_HIT_SLOP`, and their unused imports. Keep all other exported drum symbols (`DRUM_STEP`, `DRUM_RADIUS`, `DRUM_TURN_MS`, `DRUM_EASE`, `drumOffsets`) for backward compatibility.
+- Update test fixtures and integration tests for the new layout.
+- `voiceControl()` and `sendControl()` stay as they are, minus drum-animation opacity references.
+
+### Decisions
+- The two buttons are side by side rather than keeping the drum animation with both visible (simpler, cleaner).
+- Keep exported drum symbols even though nothing internal uses them — other code may import them.
+
+### Checking
+- `gofmt -l .` empty, `go vet ./...` and `go test ./...` all pass.
+- `nsh check` clean in web/console-nsh.
+- Console tests pass (one pre-existing failure in `todo-calendar` unrelated to this change).
+
+## factory · 2026-12-01 18:38
+Built as commit `f2bc7458` on branch `factory/FT230-composer-always-show-voice-button`.
+
+### What changed
+- **`ChatComposer.tsx`:** action bar order is profile picker, voice mic (only when `voiceAvailable`), send, `actionsEnd`. Removed `VoiceOrSend()`, `voiceShown`, the drum animation effect, `crossFade`, `chamber`, `DRUM_INPUT`, `VOICE_HIT_SLOP` and their now-unused imports.
+- **New tests** (`android-voice.test.tsx`, `web/chat-composer-rows.test.tsx`): on desktop and Android, both buttons exist when voice is available, regardless of empty field, draft, or recording/transcribing state. Without voice, only send exists. Chrome tab-order test covers profile → mic → send.
+- **Updated tests** (`chat-voice.test.tsx`, `chat-voice-icon.test.tsx`, `chat-escape-stop.test.tsx`, and two fixtures): removed references to the drum wrapper `chat-composer-voice-send`, now using `chat-composer-voice` and `chat-composer-send` directly.
+
+### Decisions
+- Two side-by-side buttons instead of keeping the drum with both visible: simpler, no moving parts.
+- Exported drum symbols kept for external importers; they're unused internally and can be dropped later.
+
+### Test results
+- `gofmt`, `go vet`, `go test ./...`: all pass.
+- `nsh check`: clean.
+- Console suite: 220 files, 1 pre-existing failure (`todo-calendar`, timezone-dependent, unrelated).
+
+### Not checked
+- The actual voice recording/transcription flow was not exercised end-to-end (no mic available in CI). The button is present and reachable; the voice handler `onVoice` is unchanged.
