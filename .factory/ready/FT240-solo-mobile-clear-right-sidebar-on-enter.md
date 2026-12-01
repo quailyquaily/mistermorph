@@ -73,3 +73,9 @@ Two Console test files fail, both also at base `17aa643b` and unrelated to this 
 - `tests/web/chat-composer-rows.test.tsx` (Chrome) — 1 of 2 fails on a composer height (`heights=[56,95]`, expected > 95); fails the same way at base.
 
 Not checked: a real phone or browser by eye, the iOS edge swipe (same Back action), returning to Solo through browser history / an overview page / a Topics-mode thread (the same effect handles them but no new test covers them), and an open sheet while leaving a thread on Android (the Android test covers the remembered value, not an open sheet).
+
+## factory · review · 2026-12-02 06:23
+head: 8e3da7f3ddb54ff47d5acbd404d56d46f7b1a441
+verdict: pass
+notes:
+- No P0 or P1 findings.
