@@ -298,6 +298,10 @@ test("Send message hands the message to the agent as a task and opens its topic;
   await app.press("id:contact-row:tg:1001");
   await app.press("id:contact-send");
   await app.waitFor("id:contact-send-text");
+  // Send is written on its button, and no hint stands under the field.
+  expect(app.shows("id:contact-send-submit >> text:Send")).toBe(true);
+  expect(app.shows("id:contact-send-cancel >> text:Cancel")).toBe(true);
+  expect(app.shows("text:/sends it as written/")).toBe(false);
   // Nothing to send yet.
   expect(app.enabled("id:contact-send-submit")).toBe(false);
   await app.type("id:contact-send-text", "See you at 6");
