@@ -216,3 +216,10 @@ notes:
 - [P3] `web/console-nsh/components/chat/ChatComposer.tsx:366`: the `inUse` signal reads `props.editQuote` which is `string | undefined`, not a signal. If `editQuote` changes without the component re-rendering, the composer stays expanded. In practice, `editQuote` is always set when the edit starts and unset by re-render, so this is cosmetic.
 - The `COLLAPSE_DELAY_MS` of 100ms is a heuristic; a very slow menu-close animation (>100ms) could still cause a visible flicker. The plan documents this trade-off explicitly.
 - `todo-calendar.test.tsx`: 6/10 tests fail. Pre-existing on base commit, unrelated to this change.
+
+## factory · 2026-12-01 15:01
+Shipped in v0.3.159: merged into master as a05faa10.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check. The Console suite fails only `todo-calendar.test.tsx` (6 of 10), which fails the same way on master before this ship.
+- The item has no `# ` title line; the merge commit took its title from the slug.

@@ -130,3 +130,9 @@ verdict: pass
 notes:
 - No findings. All 55 changed files cover every required surface: CLI, Console, Telegram, Discord, Mixin, accountdm, docs.
 - Go tests, gofmt, go vet all pass (173 packages ok). nsh check clean. Console test suite: 217/218 files pass; the 1 failure (todo-calendar) fails the same way on base — unrelated.
+
+## factory · 2026-12-01 15:01
+Shipped in v0.3.159: merged into master as 6771f89f.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check. The Console suite fails only `todo-calendar.test.tsx` (6 of 10), which fails the same way on master before this ship.

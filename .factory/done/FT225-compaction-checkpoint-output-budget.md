@@ -255,3 +255,9 @@ Built on `factory/FT225-compaction-checkpoint-output-budget` (commit `e7779ae9`)
 ## factory · review · 2026-12-01 10:27
 head: e7779ae90afd7ff06baf03a3cdfbd543dfff95e2
 verdict: pass
+
+## factory · 2026-12-01 15:01
+Shipped in v0.3.159: merged into master as ce08d65b.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check. The Console suite fails only `todo-calendar.test.tsx` (6 of 10), which fails the same way on master before this ship.

@@ -105,3 +105,9 @@ Not checked: the UI was not visually verified in the real Console, desktop, Andr
 ## factory · review · 2026-12-01 12:30
 head: 37f94e1edfc2aba04f99fd50928f0a6838a28994
 verdict: pass
+
+## factory · 2026-12-01 15:01
+Shipped in v0.3.159: merged into master as 7f02c35a.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check. The Console suite fails only `todo-calendar.test.tsx` (6 of 10), which fails the same way on master before this ship.

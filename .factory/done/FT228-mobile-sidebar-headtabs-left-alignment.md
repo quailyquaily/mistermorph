@@ -75,3 +75,9 @@ head: f2f3c8101211ea5d77363cd7a7e29de155eff86a
 verdict: pass
 notes:
 - [P3] pages/chat/WorkspacePanel.tsx:383: `PANEL_TABS_LEFT.phone` is now 16pt, matching the `px-4` (16pt) gutter of the text below; verified by the updated tests.
+
+## factory · 2026-12-01 15:01
+Shipped in v0.3.159: merged into master as b7259138.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check. The Console suite fails only `todo-calendar.test.tsx` (6 of 10), which fails the same way on master before this ship.
