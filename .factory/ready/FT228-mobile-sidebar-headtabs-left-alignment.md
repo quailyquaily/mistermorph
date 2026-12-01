@@ -69,3 +69,9 @@ Built on `factory/FT228-mobile-sidebar-headtabs-left-alignment` at `f2f3c810`.
 **Installs:** None.
 
 **Not checked:** Not run on a physical Android or iOS device.
+
+## factory · review · 2026-12-01 13:21
+head: f2f3c8101211ea5d77363cd7a7e29de155eff86a
+verdict: pass
+notes:
+- [P3] pages/chat/WorkspacePanel.tsx:383: `PANEL_TABS_LEFT.phone` is now 16pt, matching the `px-4` (16pt) gutter of the text below; verified by the updated tests.
