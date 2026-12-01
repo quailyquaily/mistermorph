@@ -150,6 +150,81 @@ test("Solo mode on a phone: Solo is the page, with no way back, the navigation s
   await app.waitFor("id:chat-back", { state: "gone" });
 });
 
+const PANEL_KEY = "mistermorph_console_workspace_sidebar_open_v1";
+/** What the app kept of the workspace panel, in order (`morph.kv.set`; the Android app's own storage has none). */
+const panelKept = (app: App) =>
+  app.host
+    .calls()
+    .filter((call) => call.name === "morph.kv.set" && (call.data as any)?.key === PANEL_KEY)
+    .map((call) => String((call.data as any)?.value));
+const sheetShown = (app: App) => app.count("id:chat-workspace-panel") > 0;
+
+test("a phone comes back from a thread to Solo with the workspace sheet shut, by the bar's arrow", async () => {
+  // A thread's address, with the panel kept open: the sheet is over the thread.
+  const { app } = await openConsole({ ...PHONE, location: "/e/default/chat/thread-1", kv: { ...SOLO, [PANEL_KEY]: "true" }, api: runtime() });
+  await app.waitFor("text:Working in the thread.");
+  await app.waitFor("id:chat-workspace-panel");
+  expect(panelKept(app)).toEqual([]);
+  await app.press("id:chat-back");
+  await app.waitFor("text:Solo answers here.");
+  await app.waitFor("id:chat-workspace-panel", { state: "gone" });
+  expect(panelKept(app)).toEqual(["false"]);
+  // The sheet still opens over Solo, and stays until it is closed.
+  await app.waitFor("id:chat-back", { state: "gone" });
+  await app.press("id:chat-workspace-toggle");
+  await app.waitFor("id:chat-workspace-panel");
+  await app.wait(400);
+  expect(sheetShown(app)).toBe(true);
+  expect(panelKept(app)).toEqual(["false", "true"]);
+});
+
+test("a phone coming back to Solo keeps the panel as shut also when it was not open", async () => {
+  const { app } = await openConsole({ ...PHONE, location: "/e/default/chat/thread-1", kv: SOLO, api: runtime() });
+  await app.waitFor("text:Working in the thread.");
+  expect(panelKept(app)).toEqual([]);
+  await app.press("id:chat-back");
+  await app.waitFor("text:Solo answers here.");
+  expect(panelKept(app)).toEqual(["false"]);
+});
+
+test("Android's Back from a thread clears the panel too", async () => {
+  const { app } = await openConsole({ platform: "android", location: "/e/default/chat/thread-1", kv: SOLO, api: runtime() });
+  await app.waitFor("text:Working in the thread.");
+  await app.waitFor("id:chat-back");
+  expect(app.storage()[PANEL_KEY]).toBe(undefined);
+  await app.back();
+  await app.waitFor("text:Solo answers here.");
+  expect(sheetShown(app)).toBe(false);
+  expect(app.storage()[PANEL_KEY]).toBe("false");
+});
+
+test("Solo opened on a phone has the workspace sheet shut, whatever was kept, in both modes", async () => {
+  for (const [location, kv] of [
+    ["/e/default/chat", SOLO],
+    ["/e/default/chat/_solo", SOLO],
+    ["/e/default/chat/_solo", {}],
+  ] as const) {
+    const { app } = await openConsole({ ...PHONE, location, kv: { ...kv, [PANEL_KEY]: "true" }, api: runtime() });
+    await app.waitFor("text:Solo answers here.");
+    await app.wait(400);
+    expect(sheetShown(app)).toBe(false);
+    expect(panelKept(app).at(-1)).toBe("false");
+  }
+});
+
+test("the panel kept open stays so on a wide window: on Solo, back from a thread, and as the window narrows", async () => {
+  const { app } = await openConsole({ location: "/e/default/chat/thread-1", kv: { ...SOLO, [PANEL_KEY]: "true" }, api: runtime() });
+  await app.waitFor("text:Working in the thread.");
+  await app.waitFor("id:chat-right-panel");
+  await app.press("id:chat-solo-back");
+  await app.waitFor("text:Solo answers here.");
+  await app.wait(400);
+  expect(app.count("id:chat-right-panel")).toBe(1);
+  await app.setViewport(PHONE.width, PHONE.height);
+  await app.waitFor("id:chat-solo-threads-button");
+  expect(panelKept(app)).toEqual([]);
+});
+
 test("the mode is chosen in Settings and in the phone's bar, and kept on the device", async () => {
   const { app } = await openConsole({ location: "/e/default/settings/general", api: runtime() });
   await app.waitFor("id:settings-chat-mode");
