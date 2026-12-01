@@ -5,7 +5,7 @@
 // typing never changes the rows, and neither does what the draft measures: the field's width is the
 // same for every draft (a layout decided from the field's own height fed back on itself).
 //
-// Two rows hold two lines at least, the draft's height across the row past that, measured by a hidden
+// Two rows start at one line, as tall as the draft across the row past that, measured by a hidden
 // copy of the field (ComposerMeasure.tsx).
 //
 // The copy reports after it has laid a new draft out. Until it has, its height belongs to an earlier
@@ -38,8 +38,8 @@ export const ONE_ROW: ComposerLayout = { rows: "one", height: COMPOSER_LINE_HEIG
 
 /** The layout for `text`, given its measures, the layout shown now and whether the composer is
  *  `expanded` (focused, or otherwise in use). Only an empty draft in a composer not in use is one
- *  row. A line break is two rows at once, measured or not (headless engines measure a break as no
- *  break: two rows hold two lines at least). */
+ *  row. A line break is two rows at once, measured or not, and its draft a line taller for each
+ *  break at least (headless engines measure a break as no break). */
 export function composerLayout(
   text: string,
   measures: ComposerMeasures,
@@ -47,17 +47,23 @@ export function composerLayout(
   line = COMPOSER_LINE_HEIGHT,
   expanded = false,
 ): ComposerLayout {
-  // Two lines at least: there is room to grow into at once.
-  const minimum = 2 * line;
-  if (text === "") return expanded ? { rows: "two", height: minimum } : ONE_ROW;
+  // One line at least, and one more for each line break.
+  const minimum = text.split("\n").length * line;
+  // Reports are rounded up to whole points: a height reported as the minimum is the minimum, so that
+  // the field does not grow by a fraction of a point as the report comes in.
+  const fitted = (height: number) => (height <= Math.ceil(minimum) ? minimum : height);
+  if (text === "") {
+    if (!expanded) return ONE_ROW;
+    // The empty field's line as the copy measures it, once it has: a platform that lays a line out
+    // taller than `line` lays out the first character's so too, and the field keeps its height.
+    return { rows: "two", height: measures.text === "" ? fitted(measures.height) : minimum };
+  }
   if (measures.text !== text) {
     // Not measured yet: keep what shows, unless the text alone or the composer's use says two rows.
     if (current.rows === "one" && !expanded && !text.includes("\n")) return current;
     return { rows: "two", height: Math.max(current.rows === "two" ? current.height : 0, minimum) };
   }
-  // Reports are rounded up to whole points: two lines reported as such are the minimum, so that the
-  // field does not grow by a fraction of a point as the draft reaches its second line.
-  return { rows: "two", height: measures.height <= Math.ceil(minimum) ? minimum : measures.height };
+  return { rows: "two", height: fitted(measures.height) };
 }
 
 export function sameComposerLayout(a: ComposerLayout, b: ComposerLayout): boolean {

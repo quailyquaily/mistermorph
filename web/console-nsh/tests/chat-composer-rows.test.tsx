@@ -5,9 +5,9 @@ import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { COMPOSER_LINE_HEIGHT } from "../components/chat/composerField";
 
-/** The frame's 1pt border all round; the one row (8 + 38 + 8); the two, with their two lines. */
+/** The frame's 1pt border all round; the one row (8 + 38 + 8); the two, with their one line. */
 const ONE = 54 + 2;
-const TWO = 12 + 2 * COMPOSER_LINE_HEIGHT + 8 + 38 + 8 + 2;
+const TWO = 12 + COMPOSER_LINE_HEIGHT + 8 + 38 + 8 + 2;
 
 const heights = (app: App) => JSON.parse(app.texts().find((text) => text.startsWith("heights="))!.slice(8)) as number[];
 const height = (app: App) => heights(app).at(-1) ?? 0;

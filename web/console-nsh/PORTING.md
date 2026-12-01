@@ -238,7 +238,7 @@ Headless tests prove behaviour, not the look.
 - A layout decided from an `Input`'s measured height must not change the width it was measured at,
   or it feeds back on itself. The composer's rows come from the draft being empty and the composer
   being in use alone: one row only while both the draft is empty and nothing has the focus (no menu,
-  voice or edit under way either), else two, the field above the controls, two lines tall at least
+  voice or edit under way either), else two, the field above the controls, one line tall at least
   (`components/chat/composerRows.ts`). Its height there is measured at the width it takes there, with
   a hidden copy of the input (`components/chat/ComposerMeasure.tsx`) in the same row and slot classes
   as the field's (`COMPOSER_TWO_ROW_FIELD`): another width is another height. Hide it with

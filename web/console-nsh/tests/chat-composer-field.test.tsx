@@ -1,8 +1,8 @@
 // The composer's text on one row (empty, unfocused: its placeholder, one line whatever its length)
 // shares the centre line of the add button and Send beside it, on a desktop and a phone, read-only
 // too. Focused, or with a draft, the field stands above the controls, across the row between its
-// margins, two lines tall at least: typing, deleting, pasting, a line break, a draft put in at once
-// and resizing never change that, and each moves the field once. Cleared while focused it stays; once
+// margins, one line tall at least and a line more for each break: typing, deleting, pasting, a line
+// break, a draft put in at once and resizing never change that, and each moves the field once. Cleared while focused it stays; once
 // the focus has gone too, the one row is back with the same geometry. The boxes come from
 // components/chat/composerField.ts and composerRows.ts; the frames from
 // tests/fixtures/composer-field-app.tsx, which lays the row out as ChatComposer does.
@@ -90,7 +90,7 @@ const FIELD_RIGHT = ROW_PADDING + 8;
 const ROW_AROUND = 12 + 8 + 8;
 const MAX_LINES = 20;
 
-/** The field above the controls: between its margins, as tall as its text there, two lines at least,
+/** The field above the controls: between its margins, as tall as its text there, a line at least,
  *  the controls at the row's foot. */
 function expectExpanded(report: Record<string, any>, name: string, step = "") {
   const state = report[`${name}-state`] as State;
@@ -105,8 +105,9 @@ function expectExpanded(report: Record<string, any>, name: string, step = "") {
   near(field.w, row.w - FIELD_LEFT - FIELD_RIGHT);
   // The hidden copy is exactly as wide as the field it stands for.
   near(state.copyWidth, field.w);
-  // Headless engines measure a line break as no break at all: such a draft's text is held at two lines.
-  const shown = Math.max(state.shown, 2 * COMPOSER_LINE_HEIGHT);
+  // Headless engines measure a line break as no break at all: a draft is held at a line for each line
+  // it has.
+  const shown = Math.max(state.shown, state.value.split("\n").length * COMPOSER_LINE_HEIGHT);
   near(state.height, shown);
   near(field.h, Math.min(shown, MAX_LINES * COMPOSER_LINE_HEIGHT));
   near(state.box.paddingTop, 0);
@@ -135,13 +136,13 @@ for (const [device, options] of [
     const addBefore = report()["live-add"] as Frame;
     const actionsBefore = report()["live-actions"] as Frame;
     near(foot("add"), COMPOSER_CONTROL_SIZE + 8);
-    // Focused: two rows, two lines tall, in one move.
+    // Focused: two rows, one line tall, in one move.
     let changes = state().changes;
     await app.press("id:live-focus");
     await app.waitUntil(() => state().focused && state().rows === "two");
     await frames(app);
     expectExpanded(report(), "live", "focused");
-    near((report()["live-field"] as Frame).h, 2 * COMPOSER_LINE_HEIGHT);
+    near((report()["live-field"] as Frame).h, COMPOSER_LINE_HEIGHT);
     expectOneMove(state(), changes, "the focus");
     for (const part of ["add", "actions"]) near(foot(part), COMPOSER_CONTROL_SIZE + 8);
     near((report()["live-add"] as Frame).x, addBefore.x);
@@ -172,13 +173,13 @@ for (const [device, options] of [
       expectExpanded(report(), "live", "unfocused");
       near((report()["live-field"] as Frame).h, tall);
       expect(state().changes).toBe(changes);
-      // Cleared while focused: still two rows, of two lines.
+      // Cleared while focused: still two rows, of one line.
       await app.press("id:live-focus");
       await app.clear("id:live-input");
       await app.waitUntil(() => state().value === "" && state().focused);
       await frames(app);
       expectExpanded(report(), "live", "cleared");
-      near((report()["live-field"] as Frame).h, 2 * COMPOSER_LINE_HEIGHT);
+      near((report()["live-field"] as Frame).h, COMPOSER_LINE_HEIGHT);
       await blur(app, report);
       expectAligned(report(), "live");
     }
@@ -384,13 +385,14 @@ for (const [device, options] of [
       expectExpanded(report(), "live", "pasted");
       expectOneMove(state(), changes, `pasting ${JSON.stringify(draft)}`);
     }
-    // Deleting the break keeps the rows, of two lines.
+    // Deleting the break keeps the rows, and the field is one line again, in one move.
     const { changes } = state();
     await app.keyboard.press("backspace");
     await app.waitUntil(() => state().value === "hi" && state().measures.text === "hi");
     await frames(app);
     expectExpanded(report(), "live", "the break deleted");
-    expect(state().changes).toBe(changes);
+    near((report()["live-field"] as Frame).h, COMPOSER_LINE_HEIGHT);
+    expectOneMove(state(), changes, "deleting the break");
     // The actions' width is nothing to the field above them.
     await app.paste("id:tools-input", { text: LATIN });
     await app.waitUntil(() => state("tools").value === LATIN && state("tools").measures.text === LATIN);

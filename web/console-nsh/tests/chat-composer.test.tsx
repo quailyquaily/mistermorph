@@ -196,25 +196,38 @@ const measured = (text: string, height: number, settled = true) => ({ height, te
 const TWO = (height: number): ComposerLayout => ({ rows: "two", height });
 const layoutOf = (text: string, height: number, expanded: boolean, current: ComposerLayout = ONE_ROW) => composerLayout(text, measured(text, height), current, LINE, expanded);
 
-test("empty and unfocused is one row; empty and focused is two rows, two lines tall at least", () => {
+test("empty and unfocused is one row; empty and focused is two rows, one line tall", () => {
   for (const current of [ONE_ROW, TWO(2 * LINE), TWO(5 * LINE)]) {
     expect(layoutOf("", LINE, false, current)).toEqual(ONE_ROW);
-    expect(layoutOf("", LINE, true, current)).toEqual(TWO(2 * LINE));
+    expect(layoutOf("", LINE, true, current)).toEqual(TWO(LINE));
     // Cleared or sent: at once, before the copy has measured the empty field.
     expect(composerLayout("", measured("a long draft", 4 * LINE), current, LINE, false)).toEqual(ONE_ROW);
-    expect(composerLayout("", measured("a long draft", 4 * LINE), current, LINE, true)).toEqual(TWO(2 * LINE));
+    expect(composerLayout("", measured("a long draft", 4 * LINE), current, LINE, true)).toEqual(TWO(LINE));
   }
   // The line of the font size shown.
-  expect(composerLayout("", measured("", 30), ONE_ROW, 30, true)).toEqual(TWO(60));
+  expect(composerLayout("", measured("", 30), ONE_ROW, 30, true)).toEqual(TWO(30));
 });
 
-test("a draft is two rows, focused or not, two lines tall at least", () => {
+test("where a line measures taller than the line height, the focus and the first character take the same height", () => {
+  const tall = Math.ceil(LINE) + 3;
+  const focused = composerLayout("", measured("", tall), ONE_ROW, LINE, true);
+  expect(focused).toEqual(TWO(tall));
+  // The first character, before the copy has measured it and after.
+  const typed = composerLayout("h", measured("", tall), focused, LINE, true);
+  expect(typed).toEqual(focused);
+  expect(composerLayout("h", measured("h", tall), typed, LINE, true)).toEqual(focused);
+  // Before the copy has measured the empty field: one line.
+  expect(composerLayout("", measured("a long draft", 4 * LINE), ONE_ROW, LINE, true)).toEqual(TWO(LINE));
+});
+
+test("a draft is two rows, focused or not, a line tall at least and a line more for each break", () => {
   for (const expanded of [true, false]) {
     for (const current of [ONE_ROW, TWO(2 * LINE), TWO(9 * LINE)]) {
-      expect(layoutOf("h", LINE, expanded, current)).toEqual(TWO(2 * LINE));
-      expect(layoutOf(" ", LINE, expanded, current)).toEqual(TWO(2 * LINE));
-      // Two lines, as a report rounds them up: not a point taller than the two lines held already.
-      expect(layoutOf("two lines", Math.ceil(2 * LINE), expanded, current)).toEqual(TWO(2 * LINE));
+      expect(layoutOf("h", LINE, expanded, current)).toEqual(TWO(LINE));
+      expect(layoutOf(" ", LINE, expanded, current)).toEqual(TWO(LINE));
+      // One line, as a report rounds it up: not a point taller than the line held already.
+      expect(layoutOf("one line", Math.ceil(LINE), expanded, current)).toEqual(TWO(LINE));
+      expect(layoutOf("two lines", 2 * LINE, expanded, current)).toEqual(TWO(2 * LINE));
       expect(layoutOf("a long draft", 3 * LINE, expanded, current)).toEqual(TWO(3 * LINE));
       expect(layoutOf("one\ntwo\nthree", 3 * LINE, expanded, current)).toEqual(TWO(3 * LINE));
       // Headless engines measure a break as no break.
@@ -230,7 +243,7 @@ test("typing in the focused field, and clearing it, never change the rows", () =
     layout = composerLayout(text, measured("something else", 2 * LINE), layout, LINE, true);
     expect(layout.rows).toBe("two");
     layout = composerLayout(text, measured(text, height), layout, LINE, true);
-    expect(layout).toEqual(TWO(Math.max(height, 2 * LINE)));
+    expect(layout).toEqual(TWO(Math.max(height, LINE)));
     // Laid out again, the same.
     expect(composerLayout(text, measured(text, height), layout, LINE, true)).toEqual(layout);
   }
@@ -245,7 +258,7 @@ test("a draft the copy has not measured yet keeps the layout it has, so it moves
   // A line break, or the focus, is two rows at once, no shorter than before.
   expect(composerLayout("hi\n", measured("hi", LINE), ONE_ROW)).toEqual(TWO(2 * LINE));
   expect(composerLayout("a long draft\n", measured("a long draft", 3 * LINE), TWO(3 * LINE))).toEqual(TWO(3 * LINE));
-  expect(composerLayout("hi", measured("", LINE), ONE_ROW, LINE, true)).toEqual(TWO(2 * LINE));
+  expect(composerLayout("hi", measured("", LINE), ONE_ROW, LINE, true)).toEqual(TWO(LINE));
 });
 
 /** followComposerLayout over a draft and its measures, with LayoutAnimation.configureNext counted
@@ -333,7 +346,7 @@ test("above the controls an edit's height eases once measured, past the earlier 
   }
 });
 
-test("cleared, the draft keeps two rows while focused, easing to two lines, and snaps to one row when the focus goes", () => {
+test("cleared, the draft keeps two rows while focused, easing to one line, and snaps to one row when the focus goes", () => {
   const composer = followed("a long draft", 4 * LINE);
   try {
     composer.expanded.set(true);
@@ -343,13 +356,13 @@ test("cleared, the draft keeps two rows while focused, easing to two lines, and 
     expect(composer.layout()).toEqual(TWO(4 * LINE));
     composer.expanded.set(true);
     composer.text.set("");
-    expect(composer.layout()).toEqual(TWO(2 * LINE));
+    expect(composer.layout()).toEqual(TWO(LINE));
     expect(composer.eased()).toBe(1);
     composer.expanded.set(false);
     expect(composer.layout()).toEqual(ONE_ROW);
     composer.frames();
     composer.expanded.set(true);
-    expect(composer.layout()).toEqual(TWO(2 * LINE));
+    expect(composer.layout()).toEqual(TWO(LINE));
     expect(composer.eased()).toBe(1);
   } finally {
     composer.restore();
