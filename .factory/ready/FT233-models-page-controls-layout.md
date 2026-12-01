@@ -74,3 +74,15 @@ The full Console suite (`scripts/test.sh`) is 220 files, 2 failing: `tests/todo-
 way on an untouched `origin/master` worktree, so they are not from this item.
 Not checked: the Chrome layout measurement used the board alone (no sidebar, real data or icons);
 native Android/desktop builds and the CJK dropdowns were not exercised.
+
+## factory · review · 2026-12-02 02:08
+head: 8c8dda5350605a77e58538d959a63a6e48eb006b
+verdict: pass
+notes:
+- [P3] web/console-nsh/pages/models/ModelsPage.tsx:100 (used :598): the fixed 220pt control column clips the generations count at the larger interface font sizes (count is now the tail of the label); on base the Tabs drew label and count in full. Let the column grow with the text, or draw the count where it can't be clipped.
+- [P3] web/console-nsh/pages/models/ModelsPage.tsx:229 (effect :543-555): `controlSize()` uses `isMobile()` (true to 980) while the layout uses `wide()` (above 900), so between 901 and 980 the 44pt dropdown sits beside the 38pt faders and the row's bottom alignment puts its label ~6px off. Size the dropdown 44 only when it is not beside the faders (e.g. `wide() ? "sm" : "md"`).
+- [P3] web/console-nsh/pages/models/ModelsPage.tsx:548: the *Custom* request state is drawn but has no accessible value (passed as placeholder with a null value; `SelectField` sets `accessibilityValue` from the chosen item only at components/ui.tsx:1149), so `aria-valuetext` is absent only in that state. Pass *Custom* as a real displayed value, or let `SelectField` use a caller-supplied value text when nothing is chosen.
+
+Reviewed `origin/master` (17aa643b) → `8c8dda53`, all 5 changed files. Point 1: both first tabs are dropdowns keeping their choice, effect and testIDs. Point 2: `models-provider` takes its own full-width row at every width checked (390–1440), chips wrap within it, nothing overflows. Sort, map, readout, list body and pricing untouched; docs updated. No security group triggered.
+
+Validation (run by the reviewer): `gofmt -l .` empty; `go vet ./...`, `go test ./...` (173 pkgs), `nsh check` pass; `tests/models-page.test.tsx` 9/9 plus ok in the suite. `scripts/test.sh` whole suite 220 files, 2 failed — `tests/todo-calendar.test.tsx` (6 of 10) and one case in `tests/web/chat-composer-rows.test.tsx` — both fail the same way on untouched `origin/master`, so not from this item. No P0/P1: verdict pass, no fix list. Not checked: desktop/Android/iOS apps; native screen-reader announcement of the third note.
