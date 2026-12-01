@@ -71,3 +71,10 @@ Test result:
 - `web/console-nsh/scripts/test.sh`: 220 files, 2 fail — `tests/todo-calendar.test.tsx` (6/10; run times shifted by 9 hours on this JST machine) and `tests/web/chat-composer-rows.test.tsx` in Chrome (1/2). Both fail the same way on a clean copy of the base commit, so they are not from this item. `tests/chat-attachments.test.tsx` failed once in the parallel run and passed when re-run alone.
 
 Not checked: the dialog was not looked at on screen in a browser, on desktop or on Android; the checks are headless. The Chinese and Japanese labels were not rendered (their strings are unchanged).
+
+## factory · review · 2026-12-02 06:56
+head: 4c8c19a4107d80d94e751f24390d4ef81160392d
+verdict: pass
+notes:
+- [P3] web/console-nsh/tests/contacts.test.tsx:302: the new assertions are English ("Send", "Cancel") only; the zh/ja labels are unchanged and untested.
+- The dialog was not looked at on screen (phone or desktop); the checks are headless, as in the build.
