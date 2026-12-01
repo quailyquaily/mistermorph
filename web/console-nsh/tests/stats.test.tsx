@@ -261,3 +261,21 @@ test("a range without coder runs draws the single stack", async () => {
   await app.waitFor("2 req");
   expect(await app.shows("id:stats-daily-tip-agent:head")).toBe(false);
 });
+
+test("six models have their own legend entry and the seventh is in Other", async () => {
+  const models = ["a", "b", "c", "d", "e", "f", "g"].map((name, i) => ({ model: `model-${name}`, requests: 1, total_tokens: 700 - i * 100, input_tokens: 700 - i * 100, total_cost: 7 - i }));
+  const total = { requests: 7, total_tokens: 2800, input_tokens: 2800, total_cost: 28, cost_currency: "USD" };
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      "GET /proxy:/stats/llm/usage": { body: usage },
+      "GET /proxy:/stats/llm/daily": { body: { to: "2026-11-07", days: [{ date: "2026-11-07", ...total, models }], summary: total, models } },
+    },
+  });
+  await app.waitFor("id:stats-daily-legend");
+  for (const name of ["a", "b", "c", "d", "e", "f"]) expect(app.count(`id:stats-daily-legend-model-${name}`)).toBe(1);
+  expect(app.count("id:stats-daily-legend-model-g")).toBe(0);
+  expect(app.shows("id:stats-daily-legend-__other__ >> text:$1.00")).toBe(true);
+  await app.press("id:stats-daily-legend-model-f");
+  await app.waitFor("id:stats-daily-figures >> text:$2.00");
+});

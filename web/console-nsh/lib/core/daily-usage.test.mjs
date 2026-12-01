@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { OTHER_KEY, assignModelSlots, barFraction, dayLabelEvery, niceCeil, summarizeDailyUsage } from "./daily-usage.js";
+import { MODEL_SLOTS, OTHER_KEY, assignModelSlots, barFraction, dayLabelEvery, niceCeil, summarizeDailyUsage } from "./daily-usage.js";
 
 test("niceCeil rounds up to 1, 2, 2.5 or 5 steps", () => {
   const cases = [
@@ -86,7 +86,7 @@ test("barFraction keeps small days visible and clamps", () => {
 });
 
 test("assignModelSlots keeps colours for models that stay among the leaders", () => {
-  const first = assignModelSlots(new Map(), [{ model: "a" }, { model: "b" }, { model: "c" }, { model: "d" }, { model: "e" }]);
+  const first = assignModelSlots(new Map(), [{ model: "a" }, { model: "b" }, { model: "c" }, { model: "d" }, { model: "e" }], 4);
   assert.deepEqual([...first.entries()], [["a", 0], ["b", 1], ["c", 2], ["d", 3]]);
 
   // "b" drops out and "e" arrives: survivors keep their slot, "e" takes the freed one.
@@ -94,6 +94,17 @@ test("assignModelSlots keeps colours for models that stay among the leaders", ()
   assert.deepEqual(Object.fromEntries(second), { d: 3, a: 0, e: 1, c: 2 });
 
   assert.equal(assignModelSlots(null, null).size, 0);
+});
+
+test("six models have a colour each, and the seventh is in Other", () => {
+  const models = ["a", "b", "c", "d", "e", "f", "g"].map((model, i) => ({ model, total_tokens: 70 - i * 10, total_cost: 7 - i }));
+  const slots = assignModelSlots(new Map(), models);
+  assert.equal(MODEL_SLOTS, 6);
+  assert.deepEqual([...slots.entries()], [["a", 0], ["b", 1], ["c", 2], ["d", 3], ["e", 4], ["f", 5]]);
+  const { legend, days } = summarizeDailyUsage({ models, summary: {}, days: [{ date: "2026-03-02", requests: 7, models }] }, "cost", { slots });
+  assert.deepEqual(legend.map((item) => [item.key, item.slot]), [["a", 0], ["b", 1], ["c", 2], ["d", 3], ["e", 4], ["f", 5], [OTHER_KEY, null]]);
+  assert.equal(legend[6].value, 1);
+  assert.deepEqual(days[0].segments.map((item) => item.slot), [0, 1, 2, 3, 4, 5, null]);
 });
 
 test("summarizeDailyUsage stacks models by slot with the rest as Other", () => {

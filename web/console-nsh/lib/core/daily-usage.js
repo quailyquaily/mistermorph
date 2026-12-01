@@ -7,8 +7,8 @@ import { cacheCostDelta, cacheRate } from "./cache-cost.js";
 export const DAILY_RANGES = [7, 30, 90];
 export const DAILY_METRICS = ["cost", "tokens", "cache"];
 
-// Models beyond this many share the "Other" segment; a fifth hue would not stay distinguishable.
-export const MODEL_SLOTS = 4;
+// Models beyond this many share the "Other" segment; a seventh hue would not stay distinguishable.
+export const MODEL_SLOTS = 6;
 export const OTHER_KEY = "__other__";
 export const CACHE_PARTS = ["hits", "writes", "uncached"];
 export const DAILY_SOURCES = ["agent", "coder"];

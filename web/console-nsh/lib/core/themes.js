@@ -81,6 +81,8 @@ function palette(p) {
     "chart-2": p.charts[1],
     "chart-3": p.charts[2],
     "chart-4": p.charts[3],
+    "chart-5": p.charts[4],
+    "chart-6": p.charts[5],
     "primary-hover": p.primaryHover,
     "on-accent": p.onAccent,
     info: p.info,
@@ -148,7 +150,7 @@ const MIDNIGHT = palette({
   info: "#9fc6ff",
   pending: "#f4e97a",
   onAccent: "#0f141c",
-  charts: ["#cfa35a", "#f4a097", "#6fcf97", "#9fc6ff"],
+  charts: ["#cfa35a", "#f4a097", "#6fcf97", "#9fc6ff", "#8f6cf0", "#d0409a"],
   mainnav: {
     fill: "#121822",
     foreground: "#f3f5f8",
@@ -199,7 +201,7 @@ const BUNKO = palette({
   info: "#9fc6ff",
   pending: "#f4e97a",
   onAccent: "#07080f",
-  charts: ["#1fe5ff", "#ff5fa5", "#ffc24d", "#9fc6ff"],
+  charts: ["#1fe5ff", "#ff5fa5", "#ffc24d", "#9fc6ff", "#8b5cf6", "#8ca507"],
   mainnav: {
     fill: "#05060b",
     foreground: "#f2f7ff",
@@ -251,7 +253,7 @@ const SPQR = palette({
   info: "#2f6fd0",
   pending: "#776b08",
   onAccent: "#ffffff",
-  charts: ["#4a1f45", "#b5862a", "#2e7d4f", "#9e2b33"],
+  charts: ["#4a1f45", "#b5862a", "#2e7d4f", "#9e2b33", "#2f86dc", "#6a3fd0"],
   mainnav: {
     fill: "#3e1a3a",
     foreground: "#ffffff",

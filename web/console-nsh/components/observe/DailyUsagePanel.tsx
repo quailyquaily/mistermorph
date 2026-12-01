@@ -39,7 +39,7 @@ const CACHE_PART_KEYS: Record<string, string> = {
   uncached: "stats_daily_cache_uncached",
 };
 
-// The series' colors, by segment: model slots 1 to 4, Other, and the cache split. Each has the
+// The series' colors, by segment: model slots 1 to 6, Other, and the cache split. Each has the
 // fill class its bar paints with, the background class of its swatch, and the same colour as a
 // theme token and the share of it (`tone`), which today's hatch is drawn in.
 const SERIES: Record<string, { fill: string; swatch: string; tone: [Parameters<typeof token>[0], number] }> = {
@@ -47,13 +47,15 @@ const SERIES: Record<string, { fill: string; swatch: string; tone: [Parameters<t
   s1: { fill: "fill-chart-2", swatch: "bg-chart-2", tone: ["chart-2", 100] },
   s2: { fill: "fill-chart-3", swatch: "bg-chart-3", tone: ["chart-3", 100] },
   s3: { fill: "fill-chart-4", swatch: "bg-chart-4", tone: ["chart-4", 100] },
+  s4: { fill: "fill-chart-5", swatch: "bg-chart-5", tone: ["chart-5", 100] },
+  s5: { fill: "fill-chart-6", swatch: "bg-chart-6", tone: ["chart-6", 100] },
   other: { fill: "fill-muted-foreground/40", swatch: "bg-muted-foreground/40", tone: ["muted-foreground", 40] },
   // Cache split: one hue (Vue's --stats-accent), darkest for what the cache served.
   hits: { fill: "fill-ink", swatch: "bg-ink", tone: ["ink", 100] },
   writes: { fill: "fill-ink/50", swatch: "bg-ink/50", tone: ["ink", 50] },
   uncached: { fill: "fill-ink/20", swatch: "bg-ink/20", tone: ["ink", 20] },
 };
-const STACK_FIELDS = ["s0", "s1", "s2", "s3", "other", "hits", "writes", "uncached"] as const;
+const STACK_FIELDS = ["s0", "s1", "s2", "s3", "s4", "s5", "other", "hits", "writes", "uncached"] as const;
 // Today is still filling up, so its segments are hatched instead of solid (Vue
 // .stats-daily-bar.is-today .stats-daily-segment): a 1px ring inside each segment in its colour,
 // over 135deg stripes 2px wide on a 5px pitch. Each series has a twin that holds only today's
