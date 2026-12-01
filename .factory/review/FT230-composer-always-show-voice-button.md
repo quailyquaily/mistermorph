@@ -1,6 +1,6 @@
 ---
 branch: factory/FT230-composer-always-show-voice-button
-round: 2
+round: 3
 ---
 
 # Solo composer: always show voice input button beside send button, don't switch
@@ -100,3 +100,28 @@ notes:
 - [P3] `web/console-nsh/components/chat/insertSpaced.ts:7`: Korean words and emoji are still glued to dictated text. `isCJK` is true for every UTF-16 unit from U+2E80 up, which includes hangul (Korean uses spaces between words) and emoji surrogates (not CJK).
 - [P3] `ChatComposer.tsx:892` / `chatController.ts`: Send during a recording in a new topic silently loses the spoken words (unchanged from previous review).
 - [P3] `ChatComposer.tsx:891` / `chatController.ts`: dictation started for a message edit lands in the ordinary draft after Cancel (unchanged from previous review).
+
+## factory · 2026-12-01 19:51
+Fix round 3, built as commit `d6f2365d` on branch `factory/FT230-composer-always-show-voice-button`.
+
+### What changed
+- **`insertSpaced.ts`:** `needsSpace` now uses character-class checks for punctuation and path boundaries instead of treating every non-space non-CJK neighbour as a word. `isCJK` narrowed from `char >= "⺀"` to precise CJK Unicode blocks, excluding hangul syllables (U+AC00–U+D7AF) and surrogates (U+D800–U+DFFF) so Korean and emoji get a space.
+- **Tests** (`chat-voice.test.tsx`): 54 new test cases covering punctuation boundaries (opening/closing brackets, quotes, dots, slashes, @, #), hangul boundaries with spaces, emoji boundaries, and 2 integration tests through the real composer.
+
+### Decisions
+- Straight quotes after a word count as closing, so `"hi"` + `she` → `"hi" she`. Quote before a word counts as opening.
+- Dot counts as path punctuation only inside or at the start of a name (`./foo`, `foo.bar`), not at the end of a sentence.
+- `@` and `#` drop only the space after them; text before still gets a space.
+- Curly quotes treated the same as straight quotes.
+- Hangul compatibility jamo (U+3130–U+318F) kept as CJK per the block list in the review.
+
+### Test results
+- `gofmt`, `go vet`, `go test ./...`: all pass.
+- `nsh check`: clean.
+- `nsh test tests/chat-voice.test.tsx`: 88 of 88 pass.
+- `scripts/test.sh`: 11 of 220 files failed — 10 Chrome files from TMPDIR path length (all pass when rerun one by one), `todo-calendar` (pre-existing, unrelated).
+
+### Not checked
+- Real microphone dictation end-to-end (no mic available in CI).
+- Workspace panel Insert button by hand.
+- Two carried-over P3 notes (Send during recording loses words; edit dictation lands in draft after Cancel) are untouched.
