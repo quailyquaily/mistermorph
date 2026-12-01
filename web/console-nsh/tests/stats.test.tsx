@@ -262,6 +262,23 @@ test("a range without coder runs draws the single stack", async () => {
   expect(await app.shows("id:stats-daily-tip-agent:head")).toBe(false);
 });
 
+test("the daily chart has no head, and today reads as any other day", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      "GET /proxy:/stats/llm/usage": { body: usage },
+      "GET /proxy:/stats/llm/daily": { body: daily(7) },
+    },
+  });
+  await app.waitFor("id:stats-daily-readout");
+  const texts = app.texts().map((text) => text.toLowerCase());
+  expect(texts).not.toContain("daily");
+  expect(texts).not.toContain(new Intl.DateTimeFormat().resolvedOptions().timeZone.toLowerCase());
+  // The last day, which the readout shows, is today.
+  expect(app.shows("id:stats-daily-readout >> text:2026-11-07")).toBe(true);
+  expect(texts.some((text) => text.includes("today, so far"))).toBe(false);
+});
+
 test("six models have their own legend entry and the seventh is in Other", async () => {
   const models = ["a", "b", "c", "d", "e", "f", "g"].map((name, i) => ({ model: `model-${name}`, requests: 1, total_tokens: 700 - i * 100, input_tokens: 700 - i * 100, total_cost: 7 - i }));
   const total = { requests: 7, total_tokens: 2800, input_tokens: 2800, total_cost: 28, cost_currency: "USD" };
@@ -278,4 +295,59 @@ test("six models have their own legend entry and the seventh is in Other", async
   expect(app.shows("id:stats-daily-legend-__other__ >> text:$1.00")).toBe(true);
   await app.press("id:stats-daily-legend-model-f");
   await app.waitFor("id:stats-daily-figures >> text:$2.00");
+});
+
+test("the top figures and the range's are placeholders until they arrive, never zeros", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      "GET /proxy:/stats/llm/usage": { delay: 3000, body: usage },
+      "GET /proxy:/stats/llm/daily": (request) => ({
+        delay: request.uri!.includes("days=30") ? 2500 : 6000,
+        body: daily(Number(new URLSearchParams(request.uri!.split("?")[1]).get("days"))),
+      }),
+    },
+  });
+  await app.waitFor("id:stats-total-cost-skeleton");
+  expect(app.count("id:stats-total_tokens-skeleton")).toBe(1);
+  expect(app.count("id:stats-requests-skeleton")).toBe(1);
+  expect(app.count("id:stats-total-cost")).toBe(0);
+  expect(app.count("id:stats-daily-figures")).toBe(1);
+  expect(app.count("id:stats-daily-figure-skeleton-total")).toBe(1);
+  const zeros = () => app.texts().filter((text) => /^(\$?0(\.0+)?|0\/0|0%)$/.test(text));
+  expect(zeros()).toEqual([]);
+
+  await app.waitFor("id:stats-total-cost");
+  await app.waitFor("$53.58");
+  await app.waitFor("id:stats-requests >> text:42");
+  expect(app.count("id:stats-total-cost-skeleton")).toBe(0);
+  expect(app.count("id:stats-total_tokens-skeleton")).toBe(0);
+  // The two loads are apart: the range's figures still wait.
+  expect(app.count("id:stats-daily-figure-skeleton-total")).toBe(1);
+  await app.waitFor("id:stats-daily-figures >> text:3/7");
+  expect(app.count("id:stats-daily-figure-skeleton-total")).toBe(0);
+
+  // Another range: placeholders again, under the labels now known.
+  await app.press("role:tab[30D]");
+  await app.waitFor("id:stats-daily-figure-skeleton-total");
+  expect(app.shows("RANGE TOTAL")).toBe(true);
+  expect(app.shows("3/7")).toBe(false);
+  await app.waitFor("10/30");
+  expect(app.count("id:stats-daily-figure-skeleton-total")).toBe(0);
+});
+
+test("figures of a call that failed are not zeros", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      "GET /proxy:/stats/llm/usage": { status: 500, body: { error: "usage store unavailable" } },
+      "GET /proxy:/stats/llm/daily": { status: 500, body: { error: "daily unavailable" } },
+    },
+  });
+  await app.waitFor("daily unavailable");
+  await app.waitFor("id:stats-total-cost");
+  expect(app.count("id:stats-total-cost-skeleton")).toBe(0);
+  expect(app.shows("id:stats-daily-figures >> text:-")).toBe(true);
+  expect(app.shows("$0.00")).toBe(false);
+  expect(app.shows("0/0")).toBe(false);
 });

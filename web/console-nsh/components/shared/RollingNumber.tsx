@@ -11,7 +11,7 @@
 //
 // The text style (size, weight, color) comes from `class`, applied to every glyph. Screen readers
 // and tests get the plain value.
-import { cleanup, computed, effect, reduceMotion, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, reduceMotion, signal, Text, untracked, View } from "nsh";
 import { wheelStep } from "../../lib/core/rolling-wheel.js";
 
 // Vue's --motion-slow, with its cubic-bezier(0.2, 0.7, 0.1, 1).
@@ -43,6 +43,8 @@ export interface RollingNumberProps {
   class?: string;
   /** Text style for the glyphs, for what a class cannot say (a computed font size). */
   style?: Record<string, unknown>;
+  /** The first value rolls in from zeros, for a figure that takes a placeholder's place. */
+  rollIn?: boolean;
   testID?: string;
 }
 
@@ -81,32 +83,53 @@ export function RollingNumber(props: RollingNumberProps) {
   // The height of one digit, measured from a wheel's digit; no turning until it is known.
   const digitHeight = signal(0);
 
+  // Puts the wheels on their strips, each from the digit it showed (by glyph key) to its new one.
+  const turnFrom = (from: Record<string, number>) => {
+    const keys = Object.keys(from);
+    if (keys.length === 0) return;
+    const started: Record<string, Turn> = {};
+    for (const key of keys) {
+      const to = from[key] + wheelStep(from[key], shown[key]);
+      started[key] = { lo: Math.min(from[key], to), hi: Math.max(from[key], to), from: from[key], to, running: false };
+    }
+    turns.update((all) => ({ ...all, ...started }));
+    for (const key of keys) {
+      // The strip is placed at the old digit for a frame, then moves; once it has stopped the
+      // wheel is its digit again.
+      later(key, 32, () => {
+        turns.update((all) => (all[key] ? { ...all, [key]: { ...all[key], running: true } } : all));
+        later(key, TURN_MS + 20, () => endTurn(key));
+      });
+    }
+  };
+
+  // A number that rolls in keeps its digits unseen until they are measured, then turns them from 0.
+  const entering = signal(untracked(() => Boolean(props.rollIn) && !reduceMotion()));
+  const measured = (height: number) => {
+    if (height <= 0 || Math.abs(height - untracked(digitHeight)) <= 0.5) return;
+    batch(() => {
+      digitHeight.set(height);
+      if (!untracked(entering)) return;
+      entering.set(false);
+      turnFrom(Object.fromEntries(Object.keys(shown).filter((key) => shown[key] !== 0).map((key) => [key, 0])));
+    });
+  };
+
   // Turns every wheel whose digit changed. A wheel turning already starts again from the digit it
   // was turning to.
   effect(() => {
     const next = glyphs();
     untracked(() => {
-      const started: Record<string, Turn> = {};
+      const old: Record<string, number> = {};
       const animate = !reduceMotion() && digitHeight() > 0;
       for (const glyph of next) {
         if (glyph.digit < 0) continue;
         const from = shown[glyph.key];
         shown[glyph.key] = glyph.digit;
         if (from === undefined || from === glyph.digit || !animate) continue;
-        const to = from + wheelStep(from, glyph.digit);
-        started[glyph.key] = { lo: Math.min(from, to), hi: Math.max(from, to), from, to, running: false };
+        old[glyph.key] = from;
       }
-      const keys = Object.keys(started);
-      if (keys.length === 0) return;
-      turns.update((all) => ({ ...all, ...started }));
-      for (const key of keys) {
-        // The strip is placed at the old digit for a frame, then moves; once it has stopped the
-        // wheel is its digit again.
-        later(key, 32, () => {
-          turns.update((all) => (all[key] ? { ...all, [key]: { ...all[key], running: true } } : all));
-          later(key, TURN_MS + 20, () => endTurn(key));
-        });
-      }
+      turnFrom(old);
     });
   });
 
@@ -130,10 +153,8 @@ export function RollingNumber(props: RollingNumberProps) {
                   the strip turns over it. */}
               <Text
                 class={`tabular-nums ${props.class ?? ""}`}
-                style={{ ...props.style, opacity: turns()[glyph().key] ? 0 : 1 }}
-                onLayout={({ bounds }) => {
-                  if (bounds.size.height > 0 && Math.abs(bounds.size.height - untracked(digitHeight)) > 0.5) digitHeight.set(bounds.size.height);
-                }}
+                style={{ ...props.style, opacity: entering() || turns()[glyph().key] ? 0 : 1 }}
+                onLayout={({ bounds }) => measured(bounds.size.height)}
               >
                 {String(glyph().digit)}
               </Text>
