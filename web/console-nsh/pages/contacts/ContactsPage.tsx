@@ -1213,7 +1213,6 @@ export function ContactsPage(props: {
             <Button
               variant="primary"
               size="md"
-              icon="PhPaperPlaneTilt"
               label={t("contacts_send_submit")}
               loading={sendBusy()}
               disabled={!sendText().trim() || sendBusy()}
@@ -1237,7 +1236,6 @@ export function ContactsPage(props: {
           accessibilityLabel={t("contacts_send_placeholder")}
           testID="contact-send-text"
         />
-        <Note text={t("contacts_send_hint")} class="leading-normal" />
       </Modal>
 
       <MessageDialog
