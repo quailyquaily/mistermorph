@@ -1,3 +1,7 @@
+---
+branch: factory/FT228-mobile-sidebar-headtabs-left-alignment
+round: 1
+---
 # Mobile right sidebar: headtabs left edge alignment with content text
 
 ## lyric · 2026-12-01 11:37
@@ -46,3 +50,22 @@ const PANEL_TABS_LEFT = { wide: 2, phone: 16 };
 
 - `chat-workspace-sheet.test.tsx:74, 86, 91` — `2` → `16`，图标位置改为 `30`
 - 桌面用例（114, 122, 126）不变
+
+## factory · 2026-12-01 13:18
+
+Built on `factory/FT228-mobile-sidebar-headtabs-left-alignment` at `f2f3c810`.
+
+**Changes:**
+- `pages/chat/WorkspacePanel.tsx`: `PANEL_TABS_LEFT.phone` 2 → 16, comments updated to match. The 44pt tab circle's left edge now sits on the 16pt gutter.
+- `tests/chat-workspace-sheet.test.tsx`: phone positions updated (circle at 16, icon at 30), added check that first circle's left edge is on the 16pt gutter.
+
+**Decisions:** "Left edge" means the tab circle's edge, so the icon sits 14pt to its right. Also fixed an outdated comment: the circles are 44pt, not 38pt.
+
+**Test results:**
+- Go: gofmt, go vet, and go test ./... pass.
+- Console: nsh check passes; all 12 chat-workspace-sheet tests pass.
+- Full Console suite: `todo-calendar` fails 6 of 10 tests (same without this change — it expects UTC, this machine is on JST); `chat-attachments` passes on its own. No regressions from this change.
+
+**Installs:** None.
+
+**Not checked:** Not run on a physical Android or iOS device.
