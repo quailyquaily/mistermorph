@@ -5,7 +5,7 @@ import { nextTopicOrigin } from "../lib/topicOrigin";
 import { classifyPageMotion } from "../lib/navMotion";
 import { isNavPathActive } from "../lib/shell";
 import { LOCAL_REF, localEndpoint, MOBILE_LOCATION_KEY, scrollProbe } from "./harness";
-import { asking, approving, historyOf, idle, jobTopic, lastURL, openSoloWork, poll, queued, run, running, settle, tabHistory, thread, topic, world, type World } from "./soloWorkStub";
+import { asking, approving, historyOf, idle, jobTopic, lastURL, openGroups, openSoloWork, poll, queued, run, running, settle, tabHistory, thread, topic, world, type World } from "./soloWorkStub";
 
 type App = Awaited<ReturnType<typeof openSoloWork>>["app"];
 const PHONE = { width: 390, height: 844 };
@@ -50,8 +50,7 @@ test("See all opens every thread in its section, with headings, counts and no ta
   const { app } = await openSoloWork(mixed());
   await app.waitFor("id:solo-group-working");
   // What is shut in the dashboard is there on the page all the same.
-  await app.press("id:solo-group-working");
-  await settle(app);
+  expect(app.count("id:solo-group-working-panel")).toBe(0);
   await app.press("id:solo-threads-see-all");
   await app.waitFor("id:solo-threads-page");
   await settle(app);
@@ -189,6 +188,7 @@ test("a thread opened from the page is that thread; Back returns to the same pla
   await app.waitFor("text:Solo answers here.");
   // A thread opened from the dashboard then goes back to Solo, as it did.
   await settle(app);
+  await openGroups(app, ["other"]);
   await app.press(row("t0"));
   await app.waitFor("text:Conversation of t0.");
   await app.press("id:chat-solo-back");

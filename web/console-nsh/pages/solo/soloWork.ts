@@ -529,7 +529,7 @@ export function soloJobsStatus(group: SoloJobGroup): SoloWorkStatus {
   if (!runsLoaded()) return "loading";
   return group === "other" ? rest() : "ready";
 }
-/** (An older page on its way says nothing of those read: its own row shows it.) */
+/** (An older page on its way says nothing of those read.) */
 export function soloPinnedStatus(): SoloWorkStatus {
   const status = base();
   return status === "ready" && soloHasOlder() ? "partial" : status;
@@ -627,18 +627,13 @@ effect(() => {
 });
 
 /** What a list's "load older" row looks for. */
-export type SoloOlderKind = "pinned" | "threads" | "jobs";
+export type SoloOlderKind = "threads" | "jobs";
 
 /**
  * Loads older topics until `rows` more of the kind are there, or there are no more: for a list's own
- * "load older" row. One page at a time, and none after one that failed. Few topics are pinned, so for
- * those a press is one page: more of them may be on none.
+ * "load older" row. One page at a time, and none after one that failed.
  */
 export async function loadOlderSolo(kind: SoloOlderKind, rows = 10) {
-  if (kind === "pinned") {
-    if (untracked(users) > 0) await older.load();
-    return;
-  }
   const count = () => untracked(() => (kind === "threads" ? soloThreads("all").length : soloJobs("all").length));
   const gen = generation;
   const start = count();

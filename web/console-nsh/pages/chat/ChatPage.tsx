@@ -805,8 +805,8 @@ export function ChatPage() {
               `easeRightColumns`). */}
           <If when={c.showTopicSidebar() && c.soloThreadsAtRight()}>
             <SoloDashboard
-              open={c.soloGroupsOpen()}
-              onOpenChange={(open) => c.soloGroupsOpen.set(open)}
+              open={c.soloGroupsDerived()}
+              onOpenChange={(open) => c.chooseSoloGroups(open)}
               onOpenTopic={(id, topic) => c.openTopicFromSolo(id, topic)}
               onSeeAll={(page) => c.openSoloOverview(page)}
               mobile={false}
@@ -843,8 +843,8 @@ export function ChatPage() {
         <WorkspaceSheet open={threadsOpen() && threadsButton()} onClose={() => threadsOpen.set(false)}>
           <View class="flex-1" accessibilityLabel={t("solo_dashboard_title")} testID="chat-solo-threads">
             <SoloDashboard
-              open={c.soloGroupsOpen()}
-              onOpenChange={(open) => c.soloGroupsOpen.set(open)}
+              open={c.soloGroupsDerived()}
+              onOpenChange={(open) => c.chooseSoloGroups(open)}
               onOpenTopic={(id, topic) => goFromSheet(() => c.openTopicFromSolo(id, topic))}
               onSeeAll={(page) => goFromSheet(() => c.openSoloOverview(page))}
               mobile

@@ -5,6 +5,7 @@
 // holds only Solo's threads, and on a phone Solo is the page itself, with its dashboard in a sheet.
 import { expect, test } from "nsh/test";
 import { openConsole, type ApiHandler, type ApiRequest } from "./harness";
+import { openGroups } from "./soloWorkStub";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
 const TOPICS = [
@@ -37,9 +38,10 @@ function runtime(topics: unknown[] = TOPICS): Record<string, ApiHandler> {
 const SOLO = { "mistermorph.chatMode": "solo" };
 const PHONE = { width: 390, height: 844 };
 type App = Awaited<ReturnType<typeof openConsole>>["app"];
-/** The dashboard is there, with its groups. */
+/** The dashboard is there, with its groups, and the other threads (shut at first) opened. */
 async function dashboardShown(app: App, part = "id:chat-solo-dashboard") {
   await app.waitFor(`${part} >> id:solo-group-other`);
+  await openGroups(app, ["other"]);
 }
 /** What the app kept as this device's chat mode, in order. */
 const kept = (app: App) =>

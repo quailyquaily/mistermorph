@@ -11,7 +11,7 @@ import { expect, test } from "nsh/test";
 import { themeOf, THEMES } from "../lib/core/themes.js";
 import manifest from "../nsh.json";
 import type { ConsoleOptions } from "./harness";
-import { openSoloWork, settle, thread, world } from "./soloWorkStub";
+import { openGroups, openSoloWork, settle, thread, world } from "./soloWorkStub";
 
 type App = Awaited<ReturnType<typeof openSoloWork>>["app"];
 type Sheet = { button: string; body: string; deep: string };
@@ -143,6 +143,7 @@ test("leaving by a thread and by See all leaves no sheet, scrim or ground behind
     expect([page(app), scrimmed(app, "midnight")]).toEqual([colour("midnight", "paper"), false]);
   };
   await show(app, DASHBOARD);
+  await openGroups(app, ["other"]);
   await app.waitFor("id:solo-thread-run");
   await app.press("id:solo-thread-run");
   await settle(app, 2000);

@@ -3,21 +3,22 @@
 // in one scroller. The last two are a few rows each and a way to all of them
 // (pages/solo/SoloOverviewPages.tsx):
 //
-//   - the pinned topics, Solo's threads and the ordinary ones, all that were read of them (FT222): a
-//     press a page further back, and no order or pin is changed here;
+//   - the pinned topics, Solo's threads and the ordinary ones, all that were read of them (FT222): no
+//     order or pin is changed here, and no older topics are asked for;
 //   - the current work threads, in three groups that fold each on its own (Wait for you, Working, and
 //     the other threads); a thread is in one of them, and moves by itself as its work does;
 //   - the jobs at work: the topics whose runs are running now, whatever their schedules say.
 //
-// Which groups are open is the reader's, and nothing else opens or shuts one. It only shows: what the
-// rows are is decided in lib/core/solo-overview.js and read in ./soloWork.ts.
+// A group is shut until the reader opens it, but the one that waits for them is open while a thread is
+// in it, unless they shut it (FT227, pages/chat/chatController.ts `soloGroupsDerived`). It only shows:
+// what the rows are is decided in lib/core/solo-overview.js and read in ./soloWork.ts.
 import { computed, Scroll, Text, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
-import { Accordion, type AccordionFocus } from "../../components/shared/Accordion";
+import { Accordion, ACCORDION_TITLE_INSET, type AccordionFocus } from "../../components/shared/Accordion";
 import { TipButton, Tip } from "../../components/ui";
 import { SOLO_PREVIEW_ROWS } from "../../lib/core/solo-overview.js";
-import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, SoloOlderRow, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
+import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
 import { soloJobs, soloJobsError, soloJobsStatus, soloThreadsError, soloThreadsStatus, useSoloPinnedOrder, useSoloWork, type SoloThreadGroup } from "./soloWork";
 
 function SectionHead(props: { title: string; seeAll: string; mobile: boolean; onSeeAll: () => void; testID: string }) {
@@ -64,9 +65,6 @@ function PinnedSection(props: { mobile: boolean; onOpenTopic: (id: string, topic
           {(row) => <SoloPinnedRowView row={row()} mobile={props.mobile} onOpen={(open) => props.onOpenTopic(open.id, open.topic)} />}
         </Each>
         <SoloListState rows={rows().length} status={group().status()} error={group().error()} empty={group().empty()} testID="solo-pinned" />
-        <If when={group().status() === "partial"}>
-          <SoloOlderRow kind="pinned" testID="solo-pinned-load-older" />
-        </If>
       </View>
     </View>
   );
@@ -102,7 +100,14 @@ export function SoloDashboard(props: {
         <Each of={rows().slice(0, SOLO_PREVIEW_ROWS)} key={(row) => row.id}>
           {(row) => <SoloThreadRowView row={row()} mobile={props.mobile} onOpen={(open) => props.onOpenTopic(open.id, open.topic)} focus={focus} />}
         </Each>
-        <SoloGroupState rows={rows().length} status={groupOf(id).status()} error={groupOf(id).error()} empty={groupOf(id).empty()} testID={`solo-threads-${id}`} />
+        <SoloGroupState
+          rows={rows().length}
+          status={groupOf(id).status()}
+          error={groupOf(id).error()}
+          empty={groupOf(id).empty()}
+          indent={ACCORDION_TITLE_INSET}
+          testID={`solo-threads-${id}`}
+        />
       </View>
     );
   };
