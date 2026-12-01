@@ -9,7 +9,7 @@ import { RollingNumber } from "../../components/shared/RollingNumber";
 import { CoderQuotaButton } from "../../components/observe/CoderQuotaButton";
 import { DailyUsagePanel } from "../../components/observe/DailyUsagePanel";
 import { ModelLedger } from "../../components/observe/ModelLedger";
-import { hint, ObserveSection, t, wholeNumber } from "../../components/observe/parts";
+import { FigureSkeleton, hint, ObserveSection, t, wholeNumber } from "../../components/observe/parts";
 import { costMetrics, summaryHeroMetrics, tokenMetrics, type Metric, type Totals } from "../../components/observe/usage-metrics";
 import { Button, Icon, type IconName, Page, ProgressBar, Tabs } from "../../components/ui";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
@@ -27,7 +27,9 @@ interface UsagePayload {
 const EMPTY: UsagePayload = { updated_at: "", projected_records: 0, skipped_records: 0, summary: {}, api_hosts: [], models: [] };
 
 export function StatsPage() {
-  const loading = signal(false);
+  // With an agent selected the page opens loading: the figures it has not asked for yet are not shown as none.
+  const loading = signal(untracked(() => Boolean(String(endpointState.selectedRef || "").trim())));
+  const arrived = signal(false);
   const err = signal("");
   const activeTab = signal<"api_hosts" | "models">("api_hosts");
   const payload = signal<UsagePayload>(EMPTY);
@@ -37,6 +39,7 @@ export function StatsPage() {
   const summaryTokens = () => tokenMetrics(payload().summary || {}).filter((item) => item.key !== "total_tokens" && !item.unavailable);
   const metaItems = () => {
     const items: { key: string; icon?: IconName; text: string; label: string }[] = [];
+    if (!arrived()) return items;
     const data = payload();
     if (data.updated_at) {
       const value = formatShortTime(data.updated_at);
@@ -58,13 +61,17 @@ export function StatsPage() {
     });
     try {
       const data: any = await runtimeApiFetch("/stats/llm/usage");
-      payload.set({
+      const next = {
         updated_at: typeof data?.updated_at === "string" ? data.updated_at : "",
         projected_records: Number(data?.projected_records || 0),
         skipped_records: Number(data?.skipped_records || 0),
         summary: data?.summary && typeof data.summary === "object" ? data.summary : {},
         api_hosts: Array.isArray(data?.api_hosts) ? data.api_hosts : [],
         models: Array.isArray(data?.models) ? data.models : [],
+      };
+      batch(() => {
+        payload.set(next);
+        arrived.set(true);
       });
     } catch (e: any) {
       err.set(e?.message || t("msg_load_failed"));
@@ -126,7 +133,10 @@ export function StatsPage() {
               style={{ rowGap: Math.round(Math.min(34, Math.max(18, windowSize().width * 0.024))), ...(wide() ? { flexGrow: 0.92, flexShrink: 1, flexBasis: 0 } : {}) }}
             >
 
-              <If when={metaItems().length > 0}>
+              <If when={loading()}>
+                <FigureSkeleton width={textPoints(160)} height={textPoints(18)} testID="stats-meta-skeleton" />
+              </If>
+              <If when={!loading() && metaItems().length > 0}>
                 <View class="flex-row flex-wrap gap-x-3.5 gap-y-1.5">
                   <Each of={metaItems()} key={(item) => item.key}>
                     {(item) => (
@@ -143,24 +153,40 @@ export function StatsPage() {
               {/* The spotlight: the total cost, large, and the totals under a rule. */}
               <View class="justify-end gap-1.5" style={{ minHeight: Math.round(Math.min(108, Math.max(76, windowSize().width * 0.09))) }}>
                 <Text class={LABEL}>{hero().primary.label}</Text>
-                <View class="self-start" tooltip={hint(hero().primary.title)}>
-                  <RollingNumber
-                    value={hero().primary.value}
-                    class={`font-semibold tracking-[-0.055em] ${hero().primary.unavailable ? "text-subtle" : "text-foreground"}`}
-                    style={{ fontSize: heroSize(), lineHeight: Math.round(heroSize() * 0.9) }}
-                    testID="stats-total-cost"
-                  />
-                </View>
+                <If
+                  when={!loading()}
+                  else={
+                    <View
+                      class="max-w-full rounded-(--radius) bg-muted"
+                      style={{ width: Math.round(heroSize() * 3), height: Math.round(heroSize() * 0.9) }}
+                      accessibilityElementsHidden
+                      testID="stats-total-cost-skeleton"
+                    />
+                  }
+                >
+                  <View class="self-start" tooltip={hint(hero().primary.title)}>
+                    <RollingNumber
+                      rollIn
+                      value={hero().primary.value}
+                      class={`font-semibold tracking-[-0.055em] ${hero().primary.unavailable ? "text-subtle" : "text-foreground"}`}
+                      style={{ fontSize: heroSize(), lineHeight: Math.round(heroSize() * 0.9) }}
+                      testID="stats-total-cost"
+                    />
+                  </View>
+                </If>
                 <View class="mt-3.5 flex-row gap-4.5 border-t border-line-soft pt-3.5">
                   <Each of={hero().secondary} key={(item) => item.key}>
                     {(item) => (
-                      <View class="flex-1 gap-1" tooltip={hint(item().title)}>
+                      <View class="flex-1 gap-1" tooltip={loading() ? undefined : hint(item().title)}>
                         <Text class={LABEL}>{item().label}</Text>
-                        <Text
-                          class={`text-base text-(--text-base) leading-(--leading-17-3) tabular-nums ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
-                        >
-                          {item().value}
-                        </Text>
+                        <If when={!loading()} else={<FigureSkeleton width={textPoints(72)} height={textPoints(17.3)} testID={`stats-${item().key}-skeleton`} />}>
+                          <RollingNumber
+                            rollIn
+                            value={item().value}
+                            class={`text-base text-(--text-base) leading-(--leading-17-3) ${item().unavailable ? "font-medium text-subtle" : "font-semibold text-foreground"}`}
+                            testID={`stats-${item().key}`}
+                          />
+                        </If>
                       </View>
                     )}
                   </Each>

@@ -3,7 +3,7 @@
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { Tip } from "../ui";
+import { Skeleton, Tip } from "../ui";
 import { currentLocale, translate } from "../../lib/core/context.js";
 import { formatCompactCost, formatExactCost } from "../../lib/core/cost-format.js";
 import { formatNumber as intlNumber } from "../../lib/core/intl-format.js";
@@ -34,6 +34,15 @@ export function hint(text: string | undefined | null): JSX.Element | undefined {
   const value = String(text ?? "").trim();
   if (!value) return undefined;
   return <Tip text={value} />;
+}
+
+/** A figure's place while it loads, as tall as the figure's line. The page's progress bar says it loads. */
+export function FigureSkeleton(props: { width: number; height: number; testID?: string }) {
+  return (
+    <View class="max-w-full justify-center" style={{ width: props.width, height: props.height }} accessibilityElementsHidden testID={props.testID}>
+      <Skeleton rows={1} />
+    </View>
+  );
 }
 
 /** A whole number with the locale's grouping ("8,404"), "0" for anything not finite. */

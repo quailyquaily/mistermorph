@@ -21,7 +21,7 @@ import {
   summarizeDailyUsage,
 } from "../../lib/core/daily-usage.js";
 import { ProgressBar, Tabs, TipButton } from "../ui";
-import { compactCost, compactNumber, exactCost as exactCostText, exactNumber, formatIntl, hint, ObserveSection, percentWhole, t } from "./parts";
+import { compactCost, compactNumber, exactCost as exactCostText, exactNumber, FigureSkeleton, formatIntl, hint, ObserveSection, percentWhole, t } from "./parts";
 import { textEnlarged, textPoints, textScale } from "../../lib/stores/index.js";
 import { CONTROL_CORNERS, POPOVER_CORNERS } from "../corners";
 
@@ -39,7 +39,7 @@ const CACHE_PART_KEYS: Record<string, string> = {
   uncached: "stats_daily_cache_uncached",
 };
 
-// The series' colors, by segment: model slots 1 to 4, Other, and the cache split. Each has the
+// The series' colors, by segment: model slots 1 to 6, Other, and the cache split. Each has the
 // fill class its bar paints with, the background class of its swatch, and the same colour as a
 // theme token and the share of it (`tone`), which today's hatch is drawn in.
 const SERIES: Record<string, { fill: string; swatch: string; tone: [Parameters<typeof token>[0], number] }> = {
@@ -47,13 +47,15 @@ const SERIES: Record<string, { fill: string; swatch: string; tone: [Parameters<t
   s1: { fill: "fill-chart-2", swatch: "bg-chart-2", tone: ["chart-2", 100] },
   s2: { fill: "fill-chart-3", swatch: "bg-chart-3", tone: ["chart-3", 100] },
   s3: { fill: "fill-chart-4", swatch: "bg-chart-4", tone: ["chart-4", 100] },
+  s4: { fill: "fill-chart-5", swatch: "bg-chart-5", tone: ["chart-5", 100] },
+  s5: { fill: "fill-chart-6", swatch: "bg-chart-6", tone: ["chart-6", 100] },
   other: { fill: "fill-muted-foreground/40", swatch: "bg-muted-foreground/40", tone: ["muted-foreground", 40] },
   // Cache split: one hue (Vue's --stats-accent), darkest for what the cache served.
   hits: { fill: "fill-ink", swatch: "bg-ink", tone: ["ink", 100] },
   writes: { fill: "fill-ink/50", swatch: "bg-ink/50", tone: ["ink", 50] },
   uncached: { fill: "fill-ink/20", swatch: "bg-ink/20", tone: ["ink", 20] },
 };
-const STACK_FIELDS = ["s0", "s1", "s2", "s3", "other", "hits", "writes", "uncached"] as const;
+const STACK_FIELDS = ["s0", "s1", "s2", "s3", "s4", "s5", "other", "hits", "writes", "uncached"] as const;
 // Today is still filling up, so its segments are hatched instead of solid (Vue
 // .stats-daily-bar.is-today .stats-daily-segment): a 1px ring inside each segment in its colour,
 // over 135deg stripes 2px wide on a 5px pitch. Each series has a twin that holds only today's
@@ -107,7 +109,8 @@ export function DailyUsagePanel() {
   const range = signal(7);
   const metric = signal<Metric>("cost");
   const payload = signal<any>(null);
-  const loading = signal(false);
+  // With an agent selected the panel opens loading (StatsPage's figures the same).
+  const loading = signal(untracked(() => Boolean(String(endpointState.selectedRef || "").trim())));
   const err = signal("");
   const unsupported = signal(false);
   const hovered = signal<number | null>(null);
@@ -259,7 +262,7 @@ export function DailyUsagePanel() {
   // their figures over each other.
   const figureRoom = () => windowSize().width / Math.max(1, textScale());
   const figureColumns = () => (textEnlarged() && figureRoom() <= 320 ? 1 : textEnlarged() && figureRoom() <= 460 ? 2 : figureRoom() <= 860 ? 3 : 6);
-  const figures = computed(() => {
+  const figureItems = computed(() => {
     const s = series();
     const active = { key: "active", label: t("stats_daily_active"), value: `${s.activeDays}/${s.days.length}`, title: "", note: "" };
     if (isCache()) {
@@ -331,6 +334,9 @@ export function DailyUsagePanel() {
       { key: "cache", label: t("stats_cache_rate"), value: percentWhole(shown("cacheRate")), title: "", note: "" },
     ];
   });
+
+  // Figures that did not arrive (an agent without the route, a failed call) are not zeros.
+  const figures = () => (payload() ? figureItems() : figureItems().map((item) => ({ ...item, value: "-", title: "", note: "" })));
 
   // Tooltip rows for the focused day: its models, or its cache split; a group per source, each
   // under its subtotal, when the two are drawn apart.
@@ -476,15 +482,9 @@ export function DailyUsagePanel() {
   return (
     <ObserveSection
       variant="boxed"
-      title={t("stats_daily_title")}
       padding={sectionPad()}
       gap={14}
       testID="stats-daily"
-      meta={
-        <Text class="font-mono text-(--text-11) leading-(--leading-15-4) tracking-[0.06em] text-subtle line-clamp-1" tooltip={hint(t("stats_daily_zone", { zone: timeZone }))}>
-          {timeZone}
-        </Text>
-      }
     >
       {/* Range and metric set what the chart shows, so they sit at the top of the body: range at
           the left edge, metric at the right. */}
@@ -520,7 +520,6 @@ export function DailyUsagePanel() {
           >
             <Text class={`${MONO} tracking-[0.04em] text-foreground`}>
               {day().date}
-              {day().isToday ? ` · ${t("stats_daily_in_progress")}` : ""}
             </Text>
             <If
               when={phone()}
@@ -591,7 +590,7 @@ export function DailyUsagePanel() {
           data={rows()}
           xScale={{ type: "band", paddingInner: series().days.length > 31 ? 0.15 : 0.38, paddingOuter: 0.19 }}
           yScale={{ type: "linear", domain: [split() ? -scaleMax() : 0, scaleMax()] }}
-          accessibilityLabel={`${t("stats_daily_title")}: ${t(METRIC_TITLE_KEYS[metric()])}`}
+          accessibilityLabel={t(METRIC_TITLE_KEYS[metric()])}
           accessibilityValue={{ text: focusedDay() ? barLabel(focusedDay()) : "" }}
           appearGeneration={`${generation()}:${metric()}`}
           motion={{
@@ -661,7 +660,7 @@ export function DailyUsagePanel() {
           </If>
           <PlotAxis
             placement="left"
-            tickValues={series().ticks}
+            tickValues={payload() ? series().ticks : []}
             format={(value) => axisValue(value)}
             labelClass="pr-2.5 font-mono text-(--text-11) leading-none tabular-nums text-subtle"
           />
@@ -719,19 +718,24 @@ export function DailyUsagePanel() {
               <Each of={row()}>
                 {(item, index) => (
                   <View class={`flex-1 gap-0.75 pt-2.5 ${index() > 0 ? "border-l border-dashed border-line-soft px-3" : "pr-3"}`}>
-                    <View class="flex-row items-center">
-                      <If when={item().key === "avg" || item().key.endsWith("-avg")}>
-                        <View class="mr-1.5 w-3.5 border-t border-dashed border-foreground/55" />
-                      </If>
-                      <Text class={`${MONO} uppercase tracking-[0.12em] text-subtle line-clamp-1`}>{item().label}</Text>
-                    </View>
-                    {/* A note that does not fit beside the value (a phone's column) goes under it. */}
-                    <View class="flex-row flex-wrap items-baseline gap-x-1.5" tooltip={hint(item().title)}>
-                      <Text class={`${MONO} text-foreground`}>{item().value}</Text>
-                      <If when={item().note}>
-                        <Text class={`${MONO} text-subtle`}>{item().note}</Text>
-                      </If>
-                    </View>
+                    {/* Before the first figures it is not known which they are (one source's or two's). */}
+                    <If when={!loading() || payload()} else={<FigureSkeleton width={textPoints(80)} height={textPoints(15.4)} />}>
+                      <View class="flex-row items-center">
+                        <If when={item().key === "avg" || item().key.endsWith("-avg")}>
+                          <View class="mr-1.5 w-3.5 border-t border-dashed border-foreground/55" />
+                        </If>
+                        <Text class={`${MONO} uppercase tracking-[0.12em] text-subtle line-clamp-1`}>{item().label}</Text>
+                      </View>
+                    </If>
+                    <If when={!loading()} else={<FigureSkeleton width={textPoints(52)} height={textPoints(15.4)} testID={`stats-daily-figure-skeleton-${item().key}`} />}>
+                      {/* A note that does not fit beside the value (a phone's column) goes under it. */}
+                      <View class="flex-row flex-wrap items-baseline gap-x-1.5" tooltip={hint(item().title)}>
+                        <Text class={`${MONO} text-foreground`}>{item().value}</Text>
+                        <If when={item().note}>
+                          <Text class={`${MONO} text-subtle`}>{item().note}</Text>
+                        </If>
+                      </View>
+                    </If>
                   </View>
                 )}
               </Each>
