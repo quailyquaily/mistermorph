@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1515,4 +1516,73 @@ func TestSystemPromptCacheControlRejectsInvalidTTL(t *testing.T) {
 	if !strings.Contains(err.Error(), "expected off|short|long|Go duration") {
 		t.Fatalf("error = %v, want cache ttl validation message", err)
 	}
+}
+
+func TestRuntimeValuesFromReaderSupportsImageParts(t *testing.T) {
+	boolPtr := func(v bool) *bool { return &v }
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		want    *bool
+		wantErr bool
+	}{
+		{name: "unset", yaml: "", want: nil},
+		{name: "empty", yaml: `supports_image_parts: ""`, want: nil},
+		{name: "null", yaml: `supports_image_parts:`, want: nil},
+		{name: "true", yaml: `supports_image_parts: true`, want: boolPtr(true)},
+		{name: "false", yaml: `supports_image_parts: false`, want: boolPtr(false)},
+		{name: "string TRUE", yaml: `supports_image_parts: " TRUE "`, want: boolPtr(true)},
+		{name: "zero", yaml: `supports_image_parts: 0`, want: boolPtr(false)},
+		{name: "invalid", yaml: `supports_image_parts: maybe`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := viper.New()
+			v.SetConfigType("yaml")
+			if err := v.ReadConfig(strings.NewReader(`
+llm:
+  provider: openai
+  model: sol-default
+  ` + tc.yaml + `
+  profiles:
+    other:
+      provider: openai
+      model: other-alias
+`)); err != nil {
+				t.Fatalf("ReadConfig() error = %v", err)
+			}
+			values, err := RuntimeValuesFromReader(v)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "llm.supports_image_parts") {
+					t.Fatalf("RuntimeValuesFromReader() error = %v, want llm.supports_image_parts error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("RuntimeValuesFromReader() error = %v", err)
+			}
+			route, err := ResolveRoute(values, RoutePurposeMainLoop)
+			if err != nil {
+				t.Fatalf("ResolveRoute() error = %v", err)
+			}
+			got := route.Values.SupportsImageParts
+			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("default supports_image_parts = %v, want %v", optionalBoolForTest(got), optionalBoolForTest(tc.want))
+			}
+			// A named profile is another model: it takes its own setting, never the top-level one.
+			other, err := ResolveProfile(values, "other")
+			if err != nil {
+				t.Fatalf("ResolveProfile() error = %v", err)
+			}
+			if other.Values.SupportsImageParts != nil {
+				t.Fatalf("named profile supports_image_parts = %v, want nil", *other.Values.SupportsImageParts)
+			}
+		})
+	}
+}
+
+func optionalBoolForTest(v *bool) string {
+	if v == nil {
+		return "nil"
+	}
+	return strconv.FormatBool(*v)
 }

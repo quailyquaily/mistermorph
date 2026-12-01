@@ -26,6 +26,7 @@ Console Settings 覆盖本页所有仍受支持的公开字段。浏览器只提
 | `llm.inference_provider` | 面向用户的推理供应商；会派生协议层 `provider` 和 API Base。 |
 | `llm.provider` | 协议层 provider，通常由 `llm.inference_provider` 派生；保留给旧配置和高级覆盖。 |
 | `llm.model` | 主循环默认模型名。 |
+| `llm.supports_image_parts` | 可选 `true/false`；显式指定默认 profile 是否支持图片消息部分，未设置时按模型名判断。 |
 | `llm.endpoint` | API Base；只有 `*_compatible` 这类推理供应商必须显式填写。 |
 | `llm.api_key` | 提供方 API Key。建议写成 `${ENV_VAR}`。 |
 | `llm.headers.<name>` | 可选的自定义 LLM 请求头。 |

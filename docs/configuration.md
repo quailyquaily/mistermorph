@@ -357,6 +357,7 @@ For `run` and `chat`, workspace selection uses `--no-workspace`, then `--workspa
 - `MISTER_MORPH_LLM_ENDPOINT`
 - `MISTER_MORPH_LLM_MODEL`
 - `MISTER_MORPH_LLM_API_KEY`
+- `MISTER_MORPH_LLM_SUPPORTS_IMAGE_PARTS`
 - `MISTER_MORPH_LLM_CACHE_KEY_PREFIX`
 - `MISTER_MORPH_LLM_REQUEST_TIMEOUT`
 - `MISTER_MORPH_LOGGING_LEVEL`
@@ -377,6 +378,8 @@ Provider-specific values use the same mapping. Examples:
 - `llm.bedrock.model_arn` -> `MISTER_MORPH_LLM_BEDROCK_MODEL_ARN`
 - `llm.bedrock.aws_profile` -> `MISTER_MORPH_LLM_BEDROCK_AWS_PROFILE`
 - `llm.bedrock.aws_session_token` -> `MISTER_MORPH_LLM_BEDROCK_AWS_SESSION_TOKEN`
+
+`llm.supports_image_parts` (`MISTER_MORPH_LLM_SUPPORTS_IMAGE_PARTS`) is optional and says whether the top-level `llm` model takes image message parts: `true` or `false`. Unset or empty detects it from the model name, so set it when `llm.model` is a gateway alias or a custom name. Any other value is a config error. It applies to the default profile only; a named profile sets its own `llm.profiles.<name>.supports_image_parts`.
 
 ## Key Config Areas
 
@@ -529,6 +532,7 @@ llm:
   provider: openai
   model: gpt-5.4
   api_key: "${OPENAI_API_KEY}"
+  # supports_image_parts: true # optional; overrides model-name capability detection for the default profile
   profiles:
     cheap:
       inference_provider: openai

@@ -22,6 +22,7 @@ Console Settings covers every supported public field on this page. It submits on
 - `llm.inference_provider` (human-facing provider; derives protocol provider and API Base)
 - `llm.provider` (protocol provider; usually derived, kept for older configs and advanced overrides)
 - `llm.model`
+- `llm.supports_image_parts` (optional `true|false`; overrides model-name detection of image input for the default profile)
 - `llm.endpoint` (API Base; required only for `*_compatible` inference providers)
 - `llm.api_key`
 - `llm.headers.<name>` (optional custom HTTP headers)

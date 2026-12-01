@@ -22,6 +22,7 @@ Console Settings は、このページにあるサポート中の公開フィー
 - `llm.inference_provider`（ユーザー向けの推論 provider。protocol provider と API Base を派生します）
 - `llm.provider`（protocol provider。通常は `llm.inference_provider` から派生し、旧設定と高度な上書き用に残っています）
 - `llm.model`
+- `llm.supports_image_parts`（任意の `true|false`。default profile の画像入力対応を model 名からの判定より優先して指定します）
 - `llm.endpoint`（API Base。明示指定が必須なのは `*_compatible` 系の inference provider だけです）
 - `llm.api_key`
 - `llm.headers.<name>`（任意のカスタム HTTP ヘッダー）

@@ -44,13 +44,15 @@ func EffectiveRuntimeValues(reader llmutil.ConfigReader) (llmutil.RuntimeValues,
 	if err != nil {
 		return llmutil.RuntimeValues{}, err
 	}
-	applyRuntimeEnvironment(&values)
+	if err := applyRuntimeEnvironment(&values); err != nil {
+		return llmutil.RuntimeValues{}, err
+	}
 	return values, nil
 }
 
-func applyRuntimeEnvironment(values *llmutil.RuntimeValues) {
+func applyRuntimeEnvironment(values *llmutil.RuntimeValues) error {
 	if values == nil {
-		return
+		return nil
 	}
 	overrides := []struct {
 		name  string
@@ -77,6 +79,15 @@ func applyRuntimeEnvironment(values *llmutil.RuntimeValues) {
 			override.apply(strings.TrimSpace(value))
 		}
 	}
+	// An empty value leaves the config file's setting, as it does for the runtime's own reader.
+	if value := strings.TrimSpace(os.Getenv("MISTER_MORPH_LLM_SUPPORTS_IMAGE_PARTS")); value != "" {
+		supportsImageParts, err := llmutil.OptionalBoolFromValue(value, "llm.supports_image_parts")
+		if err != nil {
+			return err
+		}
+		values.SupportsImageParts = supportsImageParts
+	}
+	return nil
 }
 
 // ResolveConnectionTestValues resolves either the submitted default LLM or one

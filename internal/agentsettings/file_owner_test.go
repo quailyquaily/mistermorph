@@ -1620,3 +1620,59 @@ func TestFileOwnerSwapsAManagedReferenceForAPickedOne(t *testing.T) {
 		})
 	}
 }
+
+func TestFileOwnerReadsAndUpdatesDefaultSupportsImageParts(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte(`
+llm:
+  provider: openai
+  model: sol-default
+  supports_image_parts: true
+`), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	owner := NewFileOwner(FileOwnerOptions{ConfigPath: configPath, Reader: readFileOwnerTestConfig(t, configPath)})
+
+	view, err := owner.View(context.Background())
+	if err != nil {
+		t.Fatalf("View() error = %v", err)
+	}
+	if view.LLM.SupportsImageParts != "true" {
+		t.Fatalf("supports_image_parts = %q, want true", view.LLM.SupportsImageParts)
+	}
+
+	// Another field's update keeps it.
+	model := "sol-next"
+	view, err = owner.Update(context.Background(), AgentSettingsUpdate{
+		LLM: LLMSettingsUpdate{LLMConfigFieldsUpdate: LLMConfigFieldsUpdate{Model: &model}},
+	})
+	if err != nil {
+		t.Fatalf("Update(model) error = %v", err)
+	}
+	if view.LLM.SupportsImageParts != "true" {
+		t.Fatalf("supports_image_parts after model update = %q, want true", view.LLM.SupportsImageParts)
+	}
+
+	for _, want := range []string{"false", ""} {
+		value := want
+		view, err = owner.Update(context.Background(), AgentSettingsUpdate{
+			LLM: LLMSettingsUpdate{LLMConfigFieldsUpdate: LLMConfigFieldsUpdate{SupportsImageParts: &value}},
+		})
+		if err != nil {
+			t.Fatalf("Update(supports_image_parts=%q) error = %v", want, err)
+		}
+		if view.LLM.SupportsImageParts != want {
+			t.Fatalf("supports_image_parts = %q, want %q", view.LLM.SupportsImageParts, want)
+		}
+		raw, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatalf("read updated config: %v", err)
+		}
+		if got := strings.Contains(string(raw), "supports_image_parts: false"); got != (want == "false") {
+			t.Fatalf("config after supports_image_parts=%q:\n%s", want, raw)
+		}
+		if want == "" && strings.Contains(string(raw), "supports_image_parts") {
+			t.Fatalf("config kept supports_image_parts after it was cleared:\n%s", raw)
+		}
+	}
+}

@@ -27,15 +27,16 @@ type ConfigReader interface {
 }
 
 type RuntimeValues struct {
-	UserAgent          string   `config:"user_agent"`
-	Description        string   `config:"llm.description"`
-	Abilities          []string `config:"llm.abilities"`
-	InferenceProvider  string   `config:"llm.inference_provider"`
-	Provider           string   `config:"llm.provider"`
-	Endpoint           string   `config:"llm.endpoint"`
-	APIKey             string   `config:"llm.api_key"`
-	Model              string   `config:"llm.model"`
-	SupportsImageParts *bool
+	UserAgent         string   `config:"user_agent"`
+	Description       string   `config:"llm.description"`
+	Abilities         []string `config:"llm.abilities"`
+	InferenceProvider string   `config:"llm.inference_provider"`
+	Provider          string   `config:"llm.provider"`
+	Endpoint          string   `config:"llm.endpoint"`
+	APIKey            string   `config:"llm.api_key"`
+	Model             string   `config:"llm.model"`
+	// SupportsImageParts overrides model-name detection of image input; nil leaves it to the name.
+	SupportsImageParts *bool  `config:"llm.supports_image_parts"`
 	ContextWindowRaw   string `config:"llm.context_window_tokens"`
 	Headers            map[string]string
 	CacheTTL           string `config:"llm.cache_ttl"`
@@ -105,6 +106,10 @@ func RuntimeValuesFromReader(r ConfigReader) (RuntimeValues, error) {
 	if err != nil {
 		return RuntimeValues{}, err
 	}
+	supportsImageParts, err := OptionalBoolFromValue(r.GetString("llm.supports_image_parts"), "llm.supports_image_parts")
+	if err != nil {
+		return RuntimeValues{}, err
+	}
 	return RuntimeValues{
 		UserAgent:               strings.TrimSpace(r.GetString("user_agent")),
 		Description:             strings.TrimSpace(r.GetString("llm.description")),
@@ -114,6 +119,7 @@ func RuntimeValuesFromReader(r ConfigReader) (RuntimeValues, error) {
 		Endpoint:                strings.TrimSpace(r.GetString("llm.endpoint")),
 		APIKey:                  strings.TrimSpace(r.GetString("llm.api_key")),
 		Model:                   strings.TrimSpace(r.GetString("llm.model")),
+		SupportsImageParts:      supportsImageParts,
 		ContextWindowRaw:        strings.TrimSpace(r.GetString("llm.context_window_tokens")),
 		Headers:                 headers,
 		CacheTTL:                strings.TrimSpace(r.GetString("llm.cache_ttl")),
@@ -675,6 +681,20 @@ func optionalNonNegativeInt64FromValue(raw, path string) (int64, error) {
 		return 0, fmt.Errorf("invalid %s %q (expected >= 0)", path, raw)
 	}
 	return v, nil
+}
+
+// OptionalBoolFromValue reads an optional true/false setting, as config.yaml or the environment
+// gives it. Empty is unset (nil).
+func OptionalBoolFromValue(raw, path string) (*bool, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	v, err := strconv.ParseBool(strings.ToLower(raw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s %q (expected true or false)", path, raw)
+	}
+	return &v, nil
 }
 
 func reasoningEffortFromValue(raw string) (string, error) {

@@ -1,6 +1,7 @@
 package agentsettings
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/internal/configutil"
@@ -219,5 +220,48 @@ func TestNewReaderSnapshotDoesNotObserveSourceMutation(t *testing.T) {
 	}
 	if _, ok := values.Profiles["mutated"]; ok {
 		t.Fatalf("profiles = %#v, must not observe source mutation", values.Profiles)
+	}
+}
+
+func TestEffectiveRuntimeValuesSupportsImagePartsEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setEnv  bool
+		env     string
+		config  any
+		want    string
+		wantErr bool
+	}{
+		{name: "unset keeps config", config: true, want: "true"},
+		{name: "empty keeps config", setEnv: true, env: "", config: false, want: "false"},
+		{name: "unset and no config", want: ""},
+		{name: "true", setEnv: true, env: "true", want: "true"},
+		{name: "false overrides config", setEnv: true, env: "false", config: true, want: "false"},
+		{name: "invalid", setEnv: true, env: "maybe", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.setEnv {
+				t.Setenv("MISTER_MORPH_LLM_SUPPORTS_IMAGE_PARTS", tc.env)
+			}
+			reader := viper.New()
+			reader.Set("llm.provider", "openai")
+			reader.Set("llm.model", "sol-default")
+			if tc.config != nil {
+				reader.Set("llm.supports_image_parts", tc.config)
+			}
+			values, err := EffectiveRuntimeValues(reader)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "llm.supports_image_parts") {
+					t.Fatalf("EffectiveRuntimeValues() error = %v, want llm.supports_image_parts error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("EffectiveRuntimeValues() error = %v", err)
+			}
+			if got := optionalBoolString(values.SupportsImageParts); got != tc.want {
+				t.Fatalf("supports_image_parts = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
