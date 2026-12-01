@@ -23,10 +23,13 @@ func TestSlashCommandsAreValidDiscordCommands(t *testing.T) {
 			t.Errorf("%s: contexts %v", command.Name, command.Contexts)
 		}
 	}
-	for _, name := range []string{"models", "think", "stop", "approve", "deny", "pair", "id", "reset"} {
+	for _, name := range []string{"models", "think", "stop", "approve", "deny", "pair", "id", "clear"} {
 		if !seen[name] {
 			t.Errorf("missing /%s", name)
 		}
+	}
+	if seen["reset"] {
+		t.Error("/reset, the former name of /clear, is still registered")
 	}
 }
 

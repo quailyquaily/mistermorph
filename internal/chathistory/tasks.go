@@ -33,7 +33,7 @@ func buildTaskHistory(tasks []taskdomain.TaskInfo, job taskdomain.TaskInfo, limi
 			continue
 		}
 		command, _ := chatcommands.ParseCommand(task.Task)
-		if chatcommands.NormalizeCommand(command) == "/reset" && task.Status == taskdomain.TaskDone {
+		if chatcommands.IsClearCommand(command) && task.Status == taskdomain.TaskDone {
 			break
 		}
 		if chatcommands.IsContextCompactCommand(task.Task) {

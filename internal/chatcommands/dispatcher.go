@@ -13,6 +13,13 @@ type Action string
 
 const ActionContextCompact Action = "context_compact"
 
+const (
+	// CommandClear clears a conversation's model context.
+	CommandClear = "/clear"
+	// CommandReset is the former name of CommandClear: still accepted, no longer listed.
+	CommandReset = "/reset"
+)
+
 // Result is the return value of a command handler.
 type Result struct {
 	Reply  string
@@ -34,6 +41,7 @@ type Command struct {
 type entry struct {
 	description string
 	handler     Handler
+	hidden      bool
 }
 
 // Registry maps command names (e.g. "/help") to their handlers.
@@ -60,6 +68,23 @@ func (r *Registry) Register(name, description string, h Handler) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.entries[name] = entry{description: strings.TrimSpace(description), handler: h}
+}
+
+// RegisterAlias binds another, unlisted name to an already registered command: it is dispatched as
+// that command is, and Names and Commands leave it out.
+func (r *Registry) RegisterAlias(alias, name string) {
+	alias, name = NormalizeCommand(alias), NormalizeCommand(name)
+	if alias == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	target, ok := r.entries[name]
+	if !ok {
+		return
+	}
+	target.hidden = true
+	r.entries[alias] = target
 }
 
 // Lookup returns the handler for a normalised command name, or nil.
@@ -89,7 +114,7 @@ func (r *Registry) Dispatch(ctx context.Context, text string) (result *Result, h
 	return result, true, err
 }
 
-// Names returns a sorted snapshot of all registered command names.
+// Names returns a sorted snapshot of the registered command names, aliases excluded.
 func (r *Registry) Names() []string {
 	commands := r.Commands()
 	out := make([]string, len(commands))
@@ -99,12 +124,15 @@ func (r *Registry) Names() []string {
 	return out
 }
 
-// Commands returns a sorted snapshot of command names and descriptions.
+// Commands returns a sorted snapshot of command names and descriptions, aliases excluded.
 func (r *Registry) Commands() []Command {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make([]Command, 0, len(r.entries))
 	for name, entry := range r.entries {
+		if entry.hidden {
+			continue
+		}
 		out = append(out, Command{Name: name, Description: entry.description})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -149,6 +177,16 @@ func ExtractThinkTask(text string) (task string, ok bool) {
 		return strings.TrimSpace(text), false
 	}
 	return strings.TrimSpace(args), true
+}
+
+// IsClearCommand reports whether a command word is /clear or its former name /reset.
+func IsClearCommand(word string) bool {
+	switch NormalizeCommand(word) {
+	case CommandClear, CommandReset:
+		return true
+	default:
+		return false
+	}
 }
 
 // IsContextCompactCommand reports whether text is exactly a /ctx compact

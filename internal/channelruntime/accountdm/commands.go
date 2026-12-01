@@ -24,12 +24,13 @@ func handleCommand(ctx context.Context, d Dependencies, store *workspace.Store, 
 	registry.Register("/id", "show this chat's and your IDs", func(context.Context, string) (*chatcommands.Result, error) {
 		return &chatcommands.Result{Reply: fmt.Sprintf("chat_id=%s:%s user=%s_user:%s account=%s", channel, in.PeerID, channel, in.PeerID, in.AccountID)}, nil
 	})
-	registry.Register("/reset", "clear conversation history and sticky skills", func(commandCtx context.Context, _ string) (*chatcommands.Result, error) {
+	registry.Register(chatcommands.CommandClear, "clear conversation history and sticky skills", func(commandCtx context.Context, _ string) (*chatcommands.Result, error) {
 		if err := reset(commandCtx); err != nil {
 			return nil, err
 		}
 		return &chatcommands.Result{Reply: "ok (reset)"}, nil
 	})
+	registry.RegisterAlias(chatcommands.CommandReset, chatcommands.CommandClear)
 	result, handled, err := registry.Dispatch(ctx, in.Text)
 	if !handled {
 		return "", false

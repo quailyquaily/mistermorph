@@ -281,3 +281,17 @@ func TestConsoleSteerRefusesAMessageWithAJobReference(t *testing.T) {
 	}
 	f.rt.steerResponder().Wait()
 }
+
+// A clear sent while a run is in progress is a task of its own: the run never gets it as text.
+func TestConsoleClearDoesNotSteerARun(t *testing.T) {
+	for _, command := range []string{"/clear", "/CLEAR", "/reset"} {
+		t.Run(command, func(t *testing.T) {
+			f := newConsoleSteerFixture(t)
+			// The fixture has no task queue, so the submission itself ends in an error.
+			resp, _ := f.rt.submitTask(context.Background(), daemonruntime.SubmitTaskRequest{Task: command, TopicID: f.topicID})
+			if items := f.lease.SteerQueue.Drain(); len(items) != 0 || resp.SteerTargetTaskID != "" {
+				t.Fatalf("the run got %q (response %+v)", items, resp)
+			}
+		})
+	}
+}

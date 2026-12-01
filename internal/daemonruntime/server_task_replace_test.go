@@ -80,7 +80,7 @@ func TestTaskReplaceRoute(t *testing.T) {
 		{"message gone", http.MethodPost, "/tasks/t1/replace", `{"task":"edited","topic_id":"topic-1"}`, ErrMessageNotFound, http.StatusNotFound},
 		{"topic gone", http.MethodPost, "/tasks/t1/replace", `{"task":"edited","topic_id":"topic-1"}`, ErrTopicNotFound, http.StatusNotFound},
 		{"topic running", http.MethodPost, "/tasks/t1/replace", `{"task":"edited","topic_id":"topic-1"}`, fmt.Errorf("replace: %w", ErrTopicRunning), http.StatusConflict},
-		{"refused", http.MethodPost, "/tasks/t1/replace", `{"task":"/reset","topic_id":"topic-1"}`, BadRequest("no commands"), http.StatusBadRequest},
+		{"refused", http.MethodPost, "/tasks/t1/replace", `{"task":"/clear","topic_id":"topic-1"}`, BadRequest("no commands"), http.StatusBadRequest},
 		{"failed", http.MethodPost, "/tasks/t1/replace", `{"task":"edited","topic_id":"topic-1"}`, errors.New("bus closed"), http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

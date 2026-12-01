@@ -315,3 +315,35 @@ func TestRuntimeRegistryHandlesCustomWorkspaceCommand(t *testing.T) {
 		t.Fatalf("workspace args = %q, want %q", gotArgs, "attach /tmp/project")
 	}
 }
+
+func TestRegisterAlias(t *testing.T) {
+	reg := NewRegistry()
+	reg.Register(CommandClear, "clear it", func(_ context.Context, args string) (*Result, error) {
+		return &Result{Reply: "cleared " + args}, nil
+	})
+	reg.RegisterAlias(CommandReset, CommandClear)
+	reg.RegisterAlias("/other", "/missing")
+	for _, text := range []string{"/clear x", "/reset x", "/RESET@bot x"} {
+		result, handled, err := reg.Dispatch(context.Background(), text)
+		if err != nil || !handled || result == nil || result.Reply != "cleared x" {
+			t.Fatalf("Dispatch(%q) = %+v, %v, %v", text, result, handled, err)
+		}
+	}
+	if _, handled, _ := reg.Dispatch(context.Background(), "/other"); handled {
+		t.Fatal("an alias of a missing command is dispatched")
+	}
+	if names := reg.Names(); len(names) != 1 || names[0] != CommandClear {
+		t.Fatalf("Names() = %v, want only %s", names, CommandClear)
+	}
+}
+
+func TestIsClearCommand(t *testing.T) {
+	for word, want := range map[string]bool{
+		"/clear": true, "/CLEAR": true, "/clear@bot": true, "/reset": true, "/Reset@bot": true,
+		"": false, "clear": false, "/clearly": false, "/models": false,
+	} {
+		if got := IsClearCommand(word); got != want {
+			t.Errorf("IsClearCommand(%q) = %v, want %v", word, got, want)
+		}
+	}
+}

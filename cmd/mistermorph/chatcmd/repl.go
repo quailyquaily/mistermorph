@@ -502,7 +502,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 						continue
 					}
 					switch command {
-					case "/topic", "/workspace", "/reset", "/models", "/init", "/update", "/ctx":
+					case "/topic", "/workspace", chatcommands.CommandClear, chatcommands.CommandReset, "/models", "/init", "/update", "/ctx":
 						safeSend(p, agentResultMsg{err: fmt.Errorf("wait for the current turn or approval to finish before using %s", command), keepThinking: active != nil})
 						continue
 					}

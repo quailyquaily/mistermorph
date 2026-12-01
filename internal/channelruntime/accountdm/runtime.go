@@ -352,7 +352,7 @@ func runLoop(ctx context.Context, d Dependencies, opts Options) error {
 		}
 		compactOnly := chatcommands.IsContextCompactCommand(text)
 		if output, handled := handleCommand(handlerCtx, d, workspaceStore, conversationKey, in, name, currentSkills, func(resetCtx context.Context) error {
-			runControl.Stop(name, conversationKey, "/reset")
+			runControl.Stop(name, conversationKey, chatcommands.CommandClear)
 			generation, captureErr := generations.Capture()
 			if captureErr != nil {
 				return captureErr

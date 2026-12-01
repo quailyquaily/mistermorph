@@ -37,27 +37,31 @@ func TestSharedChatProjectGuideCommands(t *testing.T) {
 	}
 }
 
-func TestSharedChatResetClearsContextAcrossClients(t *testing.T) {
-	a, b, provider, _ := newSharedTopicsAcceptance(t)
-	first := a.submit("", "before-reset-marker", "")
-	a.wait(first.ID, daemonruntime.TaskDone)
-	compact := a.submit(first.TopicID, "/ctx compact", "")
-	a.wait(compact.ID, daemonruntime.TaskDone)
-	reset := b.submit(first.TopicID, "/RESET", "")
-	result := b.wait(reset.ID, daemonruntime.TaskDone)
-	if !strings.Contains(chathistory.TaskReplyText(result), "Session reset") {
-		t.Fatalf("reset was not handled: %+v", result)
-	}
-	next := b.submit(first.TopicID, "after-reset-marker", "")
-	b.wait(next.ID, daemonruntime.TaskDone)
-	requests := provider.snapshot()
-	raw, _ := json.Marshal(requests[len(requests)-1].Messages)
-	if strings.Contains(string(raw), "before-reset-marker") || strings.Contains(string(raw), "acceptance-checkpoint-summary") {
-		t.Fatalf("reset restored stale context: %s", raw)
-	}
-	var old daemonruntime.TaskInfo
-	a.ok("GET", "/tasks/"+first.ID, nil, &old)
-	if old.Task != "before-reset-marker" {
-		t.Fatal("reset deleted shared display history")
+func TestSharedChatClearClearsContextAcrossClients(t *testing.T) {
+	for _, command := range []string{"/clear", "/CLEAR", "/RESET"} {
+		t.Run(command, func(t *testing.T) {
+			a, b, provider, _ := newSharedTopicsAcceptance(t)
+			first := a.submit("", "before-clear-marker", "")
+			a.wait(first.ID, daemonruntime.TaskDone)
+			compact := a.submit(first.TopicID, "/ctx compact", "")
+			a.wait(compact.ID, daemonruntime.TaskDone)
+			cleared := b.submit(first.TopicID, command, "")
+			result := b.wait(cleared.ID, daemonruntime.TaskDone)
+			if !strings.Contains(chathistory.TaskReplyText(result), "Session reset") {
+				t.Fatalf("%s was not handled: %+v", command, result)
+			}
+			next := b.submit(first.TopicID, "after-clear-marker", "")
+			b.wait(next.ID, daemonruntime.TaskDone)
+			requests := provider.snapshot()
+			raw, _ := json.Marshal(requests[len(requests)-1].Messages)
+			if strings.Contains(string(raw), "before-clear-marker") || strings.Contains(string(raw), "acceptance-checkpoint-summary") {
+				t.Fatalf("%s restored stale context: %s", command, raw)
+			}
+			var old daemonruntime.TaskInfo
+			a.ok("GET", "/tasks/"+first.ID, nil, &old)
+			if old.Task != "before-clear-marker" {
+				t.Fatal("clear deleted shared display history")
+			}
+		})
 	}
 }

@@ -28,7 +28,7 @@ func TestConsoleSteersAMessageToARunningChild(t *testing.T) {
 	defer coder.Finish()
 
 	// A slash is text for the child, not a command; nothing goes to the parent or the topic.
-	resp, err := f.rt.submitTask(context.Background(), daemonruntime.SubmitTaskRequest{Task: "/reset your plan: use metric units", TopicID: f.topicID, SteerTargetChildID: "worker-2"})
+	resp, err := f.rt.submitTask(context.Background(), daemonruntime.SubmitTaskRequest{Task: "/clear your plan: use metric units", TopicID: f.topicID, SteerTargetChildID: "worker-2"})
 	if err != nil {
 		t.Fatalf("submitTask() error = %v", err)
 	}
@@ -36,7 +36,7 @@ func TestConsoleSteersAMessageToARunningChild(t *testing.T) {
 		resp.SteerTargetChildTaskID != "sub_curie" || resp.SteerTargetChildName != "Curie" || resp.SteerStatus != "queued" || resp.Status != daemonruntime.TaskRunning {
 		t.Fatalf("submit response = %+v", resp)
 	}
-	if items := child.Source().Drain(); len(items) != 1 || items[0] != "/reset your plan: use metric units" {
+	if items := child.Source().Drain(); len(items) != 1 || items[0] != "/clear your plan: use metric units" {
 		t.Fatalf("child queue = %q", items)
 	}
 	if items := f.lease.SteerQueue.Drain(); len(items) != 0 {
