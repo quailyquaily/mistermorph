@@ -1,3 +1,7 @@
+---
+branch: factory/FT239-solo-manage-workspaces-quieter-rework
+round: 1
+---
 # Solo Manage workspaces page: quieter, and a rework of its design
 
 ## lyric · 2026-12-02 00:28
@@ -30,3 +34,32 @@ Derived acceptance below; the owner's words are the request.
 5. `nsh check` in `web/console-nsh` and the Console tests (`web/console-nsh/scripts/test.sh`) pass; update the affected tests.
 
 Intake only: no product code changed, nothing built or run.
+
+## factory · plan · 2026-12-02 05:33
+**Behaviour.** The page keeps every fact FT221 shows, restructured so one row carries few signals:
+- Header: `BackButton` + `PageTitle`; the primary Add action keeps the top-right (icon-only on mobile), unchanged.
+- The standing note (`solo_workspaces_note`, the two-sentence paragraph) is dropped from the body. The page must not lean on a paragraph to explain badges.
+- Each row shows, in one place: the workspace name (primary text) and a single source indicator (one word, not up to four), the path quietly on its own line, and the attached-topics as a quiet secondary line only when present; the Forget affordance stays on recent rows only.
+- Status blocks (loading/empty/error+retry) stay as they are in behaviour and read quieter.
+
+**Scope.** Only `web/console-nsh/pages/solo/SoloWorkspacesPage.tsx` (plus i18n and tests). No behaviour change: the endpoint-scoped list, load/retry, add via `WorkspaceDirPickerDialog`, forget-recent-only semantics and wording, unsupported state, direct navigation/refresh, history back and Solo fallback all stay.
+
+**Decisions.** Keep every existing `testID`. Collapse the source set to one word (Default > Attached > Recent), the full set in its tooltip/accessible name. Keep the list in the runtime's order.
+
+## factory · 2026-12-02 05:33
+Built `f32ec9b4` on `factory/FT239-solo-manage-workspaces-quieter-rework` (pushed).
+
+What changed (only `web/console-nsh/pages/solo/SoloWorkspacesPage.tsx`, `lib/i18n/index.js`, `tests/solo-workspaces.test.tsx`):
+- A row: the workspace name, with one muted word for its source across from it (all sources in the word's tooltip and accessible name). The full path below, wrapping as needed. A third line only where there is any: "Unavailable" in the warning colour and the topics.
+- Removed: the row's cube icon, all badges, and the standing note.
+- The Forget affordance is an icon button (PhX) on recent rows only; its tooltip/accessible name is still `solo_workspaces_forget_label`.
+- Loading now shows only the spinner (its text is the accessible name). Topics wording changed from "Attached to X" to "Topics: X" (en/zh/ja) so it does not repeat the source word.
+- Unchanged: header, Add, confirm dialogs, list order, load/retry and Back behaviour, and every existing `testID`.
+
+Decisions: source word picks Default > Attached > Recent; "Unavailable" stays visible as text (phones have no hover); the standing note was dropped in all three languages.
+
+Installs: none.
+
+Tests: `gofmt`, `go vet`, `go test ./...` pass; `nsh check` passes; `tests/solo-workspaces.test.tsx` passes 24/24. `web/console-nsh/scripts/test.sh`: 11 of 220 files fail, all on this machine without the change too (`todo-calendar` fails in JST; several `tests/web/*` Chrome files fail to open Chrome, a socket-path/abort issue). `chat-attachments` fails only on the deep `TMPDIR` path and passes on a short one, on base as well.
+
+Not checked: a real Android/iOS device or the desktop app; the page against a live agent.
