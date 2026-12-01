@@ -1,3 +1,7 @@
+---
+branch: factory/FT237-console-languages-zh-tw-es-ko-fr
+round: 1
+---
 # Console: add four interface languages (Traditional Chinese (Taiwan), Spanish, Korean, French)
 
 ## lyric · 2026-12-02 00:16
@@ -40,3 +44,17 @@ The Console has exactly three languages, hard-wired in several places; a fourth 
 5. `nsh check` in `web/console-nsh` and the Console tests (`web/console-nsh/scripts/test.sh`) pass.
 
 Intake only: no product code changed, nothing built or run.
+
+## factory · plan · 2026-12-02 04:15
+Behaviour: `web/console-nsh` gains four interface languages beside en/zh/ja — 繁體中文（台灣）`zh-tw`, Español `es`, 한국어 `ko`, Français `fr`. Each new catalog table carries every `en` key; `messageFrom` keeps the per-key English fallback. `currentLocale()` returns `zh-TW`, `es-ES`, `ko-KR`, `fr-FR`; `normalizeLang` keeps `zh` and `zh-tw` apart and accepts the four.
+Scope: `web/console-nsh` only. The VitePress docs site is out of scope.
+Decisions: strings written natively, no translation tool (owner's note); `zh-Hant`/`TW`/`HK`/`MO` map to `zh-tw`; zh-TW takes the Chinese date branch, es/ko/fr the en/Intl branch; emblems 🧋 💃 🐯 🥐.
+Checking: key parity for every table, `nsh check`, and the Console test files that enumerate the languages.
+
+## factory · 2026-12-02 04:29
+Built on `factory/FT237-console-languages-zh-tw-es-ko-fr` (`e8138428`).
+What changed: the four tables in `lib/i18n/index.js` (2539 keys each, parity with `en`); `currentLocale()` and `normalizeLang()` extended; `LanguageSelector.tsx` and `GeneralSection.tsx` list the seven; `todo-model.js` date/schedule text per locale; the three named tests cover all seven languages, plus a new `tests/i18n-languages.test.tsx` asserting key parity, variables, locale picking and schedule previews.
+Decisions: none left in English for being unclear; tool/URL/product names kept as is; emblems 🧋 💃 🐯 🥐; Spanish "tú", French "vous"; French/Spanish navigation labels shortened so the phone bar fits.
+Installs: none.
+Tests: `gofmt`/`go vet`/`go test ./...` pass; `nsh check` passes; `tests/ui-components.test.tsx`, `tests/chat-quiet-runs.test.tsx`, `tests/setup-user-name.test.tsx`, `tests/i18n-languages.test.tsx` pass (4 files, 0 failed).
+Not checked: the full Console suite; native desktop/Android/iOS date locales (English dates outside the web build — pre-existing for zh/ja too); worker names and model notes outside the catalog; no native speaker reviewed the translations. The UI was spot-checked in a browser, not screenshotted.
