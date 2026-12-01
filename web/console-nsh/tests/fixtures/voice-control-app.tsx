@@ -1,14 +1,16 @@
 // The real ChatComposer's voice button in each voice state, set by the buttons above it: idle,
 // recording, transcribing, the composer disabled, a task running (which changes nothing of the
-// mic or Send), and voice input not available (`toggle-voice`). The report counts the button's
-// presses and Send's (and whether Send lowered the keyboard), and gives the colour its glyph is
-// drawn in, in the theme shown. tests/chat-voice-icon.test.tsx reads it.
+// mic or Send), and voice input not available (`toggle-voice`). `insert-world` and `insert-cjk` put
+// words in through the composer's handle, as dictation does (tests/chat-voice.test.tsx). The report
+// counts the button's presses and Send's (and whether Send lowered the keyboard), and gives the
+// colour its glyph is drawn in, in the theme shown. tests/chat-voice-icon.test.tsx reads it.
 import { mount, signal, Text, token, View } from "nsh";
 import { Button } from "nsh/base";
-import { ChatComposer, voiceButtonLook } from "../../components/chat/ChatComposer";
+import { ChatComposer, voiceButtonLook, type ComposerHandle } from "../../components/chat/ChatComposer";
 
 type VoiceState = "idle" | "recording" | "transcribing";
 
+let composer: ComposerHandle | undefined;
 const draft = signal("");
 const state = signal<VoiceState>("idle");
 const disabled = signal(false);
@@ -36,10 +38,13 @@ mount(() => (
       <Set name="toggle-disabled" onPress={() => disabled.update((value) => !value)} />
       <Set name="toggle-running" onPress={() => running.update((value) => !value)} />
       <Set name="toggle-voice" onPress={() => voice.update((value) => !value)} />
+      <Set name="insert-world" onPress={() => composer?.insertText("world")} />
+      <Set name="insert-cjk" onPress={() => composer?.insertText("世界")} />
     </View>
     <ChatComposer
       value={draft()}
       onChange={(value) => draft.set(value)}
+      onReady={(handle) => (composer = handle)}
       disabled={disabled()}
       voiceAvailable={voice()}
       running={running()}

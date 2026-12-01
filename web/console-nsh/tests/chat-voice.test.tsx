@@ -1,8 +1,10 @@
 // Voice input. Where nsh's Speech module recognizes speech (the iPhone app), the mic listens, the
 // live words show while it does, and the final text goes into the draft; discarding throws it away.
 // Where the host records instead (a browser, the desktop app), the agent transcribes the recording
-// into the draft. Either way the mic shows only while the agent's transcription route is ready.
-import { expect, test } from "nsh/test";
+// into the draft, spaced from the words typed there. Either way the mic shows only while the agent's
+// transcription route is ready.
+import { expect, open, test } from "nsh/test";
+import { insertSpaced } from "../components/chat/insertSpaced";
 import { openConsole, type ApiHandler } from "./harness";
 
 const NOW = new Date().toISOString();
@@ -111,6 +113,71 @@ test("with a ready transcription route the mic is an icon button that records in
   expect(app.host.calls().filter((call) => call.name === "morph.file.upload").length).toBe(1);
   expect(app.value("id:chat-composer-input")).toBe("");
 });
+
+// The mic is there with a draft too (FT230): the words go in beside the ones typed, not glued to them.
+test("dictating onto a typed draft puts a space between its words and the dictated ones", async () => {
+  const { app } = await openRecording(READY);
+  const dictate = async (expected: string) => {
+    await app.press("label:Voice input");
+    await app.waitFor("id:chat-composer-voice-strip");
+    await app.press("label:Stop and transcribe");
+    await app.waitUntil(() => app.value("id:chat-composer-input") === expected);
+    await app.waitFor("id:chat-composer-voice-strip", { state: "gone" });
+  };
+  await app.type("id:chat-composer-input", "please");
+  await dictate("please book a table");
+  // Again, onto what was dictated.
+  await dictate("please book a table book a table");
+  // A space typed already is the only one.
+  await app.clear("id:chat-composer-input");
+  await app.type("id:chat-composer-input", "please ");
+  await dictate("please book a table");
+  // An empty draft gets the words alone.
+  await app.clear("id:chat-composer-input");
+  await dictate("book a table");
+});
+
+for (const [draft, button, value] of [
+  ["hello", "insert-world", "hello world"],
+  ["hello ", "insert-world", "hello world"],
+  ["你好", "insert-cjk", "你好世界"],
+] as const) {
+  test(`the composer's insertText after "${draft}" gives "${value}"`, async () => {
+    const app = await open("./fixtures/voice-control-app.tsx", { width: 1200, height: 600, locale: "en-US" });
+    // Typed, the caret is at the end.
+    await app.type("id:chat-composer-input", draft);
+    await app.press(`id:${button}`);
+    await app.waitUntil(() => app.value("id:chat-composer-input") !== draft);
+    expect(app.value("id:chat-composer-input")).toBe(value);
+  });
+}
+
+// Headless `nsh test` ignores setSelection, so a caret inside the text is checked on what insertText
+// runs for it.
+for (const [name, text, start, end, words, value, caret] of [
+  ["at the end of a word", "hello", 5, 5, "world", "hello world", 11],
+  ["at the start of a word", "world", 0, 0, "hello", "hello world", 5],
+  ["between two words, after the space", "hello there", 6, 6, "you", "hello you there", 9],
+  ["between two words, before the space", "hello there", 5, 5, "you", "hello you there", 9],
+  ["inside a word", "helloworld", 5, 5, "big", "hello big world", 9],
+  ["over a selection", "say this now", 4, 8, "that", "say that now", 8],
+  ["over a selection with its spaces", "say this now", 3, 9, "that", "say that now", 8],
+  ["into nothing", "", 0, 0, "hello", "hello", 5],
+  ["over the whole draft", "old", 0, 3, "new", "new", 3],
+  ["after a line break", "hello\n", 6, 6, "world", "hello\nworld", 11],
+  ["beside an ideographic space", "你\u3000", 2, 2, "world", "你\u3000world", 7],
+  ["words with their own spaces", "ab", 1, 1, " and ", "a and b", 6],
+  ["between CJK characters", "你好", 1, 1, "世界", "你世界好", 3],
+  ["after a CJK character", "你好", 2, 2, "世界", "你好世界", 4],
+  ["before a CJK character", "你好", 0, 0, "世界", "世界你好", 2],
+  ["after full-width punctuation", "你好，", 3, 3, "世界", "你好，世界", 5],
+  ["after kana", "こんにちは", 5, 5, "世界", "こんにちは世界", 7],
+  ["CJK words after a Latin one", "hello", 5, 5, "世界", "hello 世界", 8],
+] as const) {
+  test(`dictated words ${name}`, () => {
+    expect(insertSpaced(text, start, end, words)).toEqual({ value, caret });
+  });
+}
 
 // The voice bar is one strip (COMPOSER_VOICE_BAR_CLASS, rounded as the composer's frame; its class is
 // checked in chat-composer-field.test.tsx) wherever the composer is: on the landing page, in a

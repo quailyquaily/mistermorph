@@ -55,6 +55,7 @@ import { draftFilePreviewable } from "./filePreview";
 import { droppedURIs } from "./fileDrop";
 import { pastedContent, type PastedContent } from "./filePaste";
 import { createHeldPastes, type PasteInsertion } from "./heldPaste";
+import { insertSpaced } from "./insertSpaced";
 
 /** The gap between the composer's edge and a list beyond it (the profile picker's, the add menu's). */
 const POPUP_GAP = 8;
@@ -88,6 +89,7 @@ export interface ComposerHandle {
   focus: (options?: { preserveSelection?: boolean }) => void;
   /** Whether the field has the focus now (untracked). */
   focused: () => boolean;
+  /** Puts text at the caret (at the end without the focus), spaced from the words beside it (insertSpaced). */
   insertText: (text: string) => void;
   closeSuggestions: () => void;
 }
@@ -463,8 +465,9 @@ export function ChatComposer(props: ChatComposerProps) {
       start = Math.min(range.start, current.length);
       end = Math.min(Math.max(range.end, start), current.length);
     }
-    props.onChange(`${current.slice(0, start)}${text}${current.slice(end)}`);
-    setCaret(start + text.length);
+    const next = insertSpaced(current, start, end, text);
+    props.onChange(next.value);
+    setCaret(next.caret);
   }
 
   function applySuggestion(item = suggestionItems()[activeIndex()]) {
