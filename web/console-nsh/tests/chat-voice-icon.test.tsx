@@ -105,9 +105,9 @@ for (const platform of ["linux", "android"] as const) {
   }
 }
 
-// FT199: a running task changes neither the mic nor Send. The frame's beam travels; with nothing to
-// send the mic stays (recording and transcribing as ever), and with a draft Send is Send, ready,
-// sending on a press (lowering a touch keyboard), never Stop.
+// FT199: a running task changes neither the mic nor Send. The frame's beam travels; the mic stays
+// (recording and transcribing as ever), and with a draft Send is Send, ready, sending on a press
+// (lowering a touch keyboard), never Stop.
 for (const platform of ["linux", "android"] as const) {
   test(`${platform}: while a task runs the mic and Send are as they are without one`, async () => {
     const app = await open("./fixtures/voice-control-app.tsx", { width: 760, height: 600, locale: "en-US", platform });
@@ -136,10 +136,69 @@ for (const platform of ["linux", "android"] as const) {
     expect(app.enabled("id:chat-composer-send")).toBe(true);
     await app.press("id:chat-composer-send");
     expect(report().sends).toEqual([{ text: "one more thing", keyboardDismissed: platform === "android" }]);
-    // Sent, the beam still travels (the task still runs) and the mic is back.
+    // Sent, the beam still travels (the task still runs) and the mic is as it was.
     await app.waitUntil(() => app.value("id:chat-composer-input") === "");
     expect(app.count("id:chat-composer-beam")).toBe(1);
     await app.waitUntil(() => app.count(IDLE) === 1);
     expect(report().presses).toBe(1);
+  });
+}
+
+// The mic and Send are side by side: with voice input both are there, whatever the draft and the
+// voice state, and each takes its own presses; without it there is Send alone.
+for (const platform of ["linux", "android"] as const) {
+  test(`${platform}: with voice input the mic and Send are both there; without it Send alone`, async () => {
+    const app = await open("./fixtures/voice-control-app.tsx", { width: 760, height: 600, locale: "en-US", platform });
+    const report = () =>
+      JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as { presses: number; sends: { text: string }[] };
+    // Counted under their labels too: a control hidden from screen readers is not found by its label.
+    const both = (voiceLabel = "Voice input") => {
+      expect(app.count("id:chat-composer-voice")).toBe(1);
+      expect(app.shows("id:chat-composer-voice")).toBe(true);
+      expect(app.count(`label:${voiceLabel}`)).toBe(1);
+      expect(app.count("id:chat-composer-send")).toBe(1);
+      expect(app.shows("id:chat-composer-send")).toBe(true);
+      expect(app.count("label:Send Task")).toBe(1);
+      expect(app.count("id:chat-composer-voice-send")).toBe(0);
+    };
+    await app.waitFor("id:chat-composer-voice");
+    both();
+    expect(app.enabled("id:chat-composer-send")).toBe(false);
+    expect(app.count("id:chat-composer-send-icon.PhPaperPlaneTilt.empty")).toBe(1);
+
+    // With a draft the mic stays and is pressable, as Send is.
+    await app.type("id:chat-composer-input", "a draft");
+    await app.waitUntil(() => app.count("id:chat-composer-send-icon.PhPaperPlaneTilt.ready") === 1);
+    both();
+    await app.press("id:chat-composer-voice");
+    expect(report().presses).toBe(1);
+    expect(report().sends).toEqual([]);
+
+    // Send stays while the mic records and the recording is transcribed.
+    await app.press("id:set-recording");
+    both("Stop and transcribe");
+    await app.press("id:set-transcribing");
+    both();
+    expect(app.enabled("id:chat-composer-voice")).toBe(false);
+    expect(app.enabled("id:chat-composer-send")).toBe(true);
+    await app.press("id:set-idle");
+    await app.press("id:chat-composer-send");
+    expect(report().sends.map((sent) => sent.text)).toEqual(["a draft"]);
+    expect(report().presses).toBe(1);
+    await app.waitUntil(() => app.value("id:chat-composer-input") === "");
+    both();
+
+    // Without voice input: Send alone, empty or not.
+    await app.press("id:toggle-voice");
+    expect(app.count("id:chat-composer-voice")).toBe(0);
+    expect(app.count("id:chat-composer-send")).toBe(1);
+    await app.type("id:chat-composer-input", "typed");
+    expect(app.count("id:chat-composer-voice")).toBe(0);
+    expect(app.count("id:chat-composer-send")).toBe(1);
+    await app.press("id:chat-composer-send");
+    expect(report().sends.map((sent) => sent.text)).toEqual(["a draft", "typed"]);
+    // And back.
+    await app.press("id:toggle-voice");
+    both();
   });
 }
