@@ -1,0 +1,157 @@
+# Composer textbox size, padding, and single-line layout optimization
+
+## lyric · 2026-12-01 10:41
+morph composer 需要优化：
+
+1. 不再支持 single-line mode，即使空文本框，一旦获得焦点，也会展开。默认 row 改成 1。
+2. 文本框的左 padding 在视觉上比右 padding 小，需要让二者视觉上一致。
+3. 输入文本的字号应该和 chat view 里 normal 文字字号一致。现在偏小。如果是同一设置的话，input 和 textarea 也要一起改。
+
+让 cc 先看，然后 add to new/
+
+## factory · plan · 2026-12-01 10:55
+
+This section replaces earlier plans where they differ.
+
+Code was analysed by cc at c00be1d5 (web/console-nsh/components/chat/) and cross-checked
+against HEAD.  No product code was changed and no tests were run.  Advice is cc's.
+
+### 1. Remove single-line mode (default row → 1, expands on focus)
+
+**Current behaviour** (c00be1d5)
+
+`composerRows.ts:57-69`: `composerLayout` returns `ONE_ROW` when text is empty,
+regardless of focus.  With text it picks `one` (single-row, inline buttons) or
+`two` (multi-row, buttons below) depending on measured width.
+
+`ChatComposer.tsx:274-282` calls the layout but does not pass `focused`
+(:217, :1014-1018 already have the signal).
+
+**Required change**
+
+- Empty + unfocused → one-line compact layout (visual unchanged from today).
+- Empty + focused → expanded two-row layout (`minRows` = 1).
+- Any non-empty text → always two-row layout with `minRows` as before.
+- `followComposerLayout` must receive `expanded` so focus changes trigger
+  re-layout.
+
+**Risks (cc notes)**
+
+1. Focus-loss collapse can swallow clicks on the (+) and model-selector buttons
+   because collapsing rebuilds `<If>` children, destroying the event target.
+   Mitigate by including `focused`, `addOpen`, `profileSheetOpen`, `voiceActive`,
+   `editQuote` in `expanded`, plus a short delay before collapsing; or keep
+   button elements stable across layout modes.
+2. Declaration order: `profileSheetOpen` and `addOpen` are declared after the
+   `createMemo` call in ChatComposer.tsx; move them up if `expanded` reads them.
+3. Desktop auto-focuses new topics and after task-stop, so the one-line state is
+   rare on desktop but common on mobile.
+
+**Cleanup**
+
+- Remove the `oneRow` measurement replica and `oneRowWidth` / `actionsWidth`
+  once `one` is never used with text.
+- Remove `min-h-[104px]` from the `two` layout class: with the new font size
+  (item 3) one row == 12 + 27.2 + 8 + 38 + 8 ≈ 93.2 pt, so the old minimum
+  leaves ~11 pt unused gap and shifts the popup anchor (`CONTROL_FROM_BOTTOM`).
+- Keep the `twoRows` measurement replica.
+
+### 2. Equalise visual left/right padding
+
+**Current behaviour**
+
+`composerField.ts:22`: both `one` and `two` use `px-2.5` = 10 pt horizontal padding.
+Numerically symmetric, but:
+
+- Left side: text starts at 10 pt from edge.  The outer border-radius is 27 pt
+  (`composerField.ts:69`); at the top of the first text line (y ≈ 12) the curve
+  has already pulled in ~4.6 pt, leaving only ~5.5 pt from glyph to visible
+  edge.  The (+) icon centre sits at 10 + 19 = 29 pt, so text at 10 pt reads as
+  farther left than the icon.
+- Right side: auto-wrap rarely fills the full width, so the right margin appears
+  larger.
+
+**Required change**
+
+- `COMPOSER_TWO_ROW_FIELD` (`composerField.ts`) gets `ml-3 mr-2` → left margin
+  12 pt, right margin 8 pt.  The left 12 pt aligns the text start with the (+)
+  icon's left edge (22 pt from outer edge).  The right is slightly less because
+  wrap slack already creates perceived space.
+- Apply the same class to the `twoRows` measurement replica
+  (`ComposerMeasure.tsx:92`).  **Must match exactly** or height calculation
+  breaks.
+- Use margin on the field slot, not padding: the placeholder uses
+  `absolute inset-x-0` and would misalign.
+- Do **not** change `composerRowClass` (`px-2.5`), which positions buttons
+  concentrically with the rounded box.
+
+### 3. Match font size to chat normal text
+
+**Current values**
+
+| Element | Size | Line-height | Family |
+|---|---|---|---|
+| Composer input | `text-sm` = 14 px | 22.12 | mono |
+| Assistant reply body | `text-base` = 16 px | 27.2 | sans |
+| User message | `text-base` = 16 px | 28.5 | sans |
+
+Both are set in `composerField.ts:13, 17` via `COMPOSER_FIELD_TEXT` and
+`COMPOSER_LINE_HEIGHT`.
+
+**Required change**
+
+```ts
+export const COMPOSER_LINE_HEIGHT = 27.2;
+export const COMPOSER_FIELD_TEXT = "font-mono text-base";
+```
+
+- One change covers the real input, placeholder, and measurement replicas.
+  There is no separate `input` / `textarea` pair; Composer has a single
+  `multiline` Input (textarea on web).
+- Settings-page inputs use their own `INPUT_CLASS` (`text-sm`, in
+  `settings/SettingFields.tsx:54`) — unaffected.
+- `DEFAULT_MAX_ROWS = 24` : height goes from 531 → 653 pt.  To preserve the
+  current maximum, reduce to 20 (544 pt).
+- Font family stays `mono` unless the requestor explicitly wants visual match to
+  chat body text as well (not stated).
+
+### Acceptance criteria
+
+1. Empty composer, not focused → one-line compact appearance as today.
+2. Empty composer, click to focus → expands to two rows (min-height 1 row).
+3. Type text → stays in two-row layout; clearing text while focused stays
+   expanded.
+4. Clicking (+), model selector, or voice button while expanded does not
+   collapse the composer or lose the click.
+5. Left and right margins of input text feel balanced in `two` mode on Chrome,
+   desktop nsh (Linux), and mobile (Android).
+6. Composer font renders at 16 px, visually matching chat bubbles.
+7. `gofmt -l . && go vet ./...` (no Go changes expected; verify no regressions).
+8. Existing composer unit tests updated to match the new layout rules (see Files
+   to update below).
+
+### Files that must change
+
+| File | Change |
+|---|---|
+| `web/console-nsh/components/chat/composerField.ts` | `COMPOSER_LINE_HEIGHT`, `COMPOSER_FIELD_TEXT`, `COMPOSER_TWO_ROW_FIELD`, remove `min-h-[104px]` |
+| `web/console-nsh/components/chat/composerRows.ts` | add `expanded` param; remove ONE_ROW when expanded |
+| `web/console-nsh/components/chat/ChatComposer.tsx` | pass `expanded` into layout |
+| `web/console-nsh/components/chat/ComposerFieldSlot.tsx` | apply new margin class |
+| `web/console-nsh/components/chat/ComposerMeasure.tsx` | sync margin class in `twoRows` replica |
+| `web/console-nsh/components/chat/PORTING.md` | update layout description |
+
+### Files that may need test updates
+
+| File | Why |
+|---|---|
+| `tests/chat-composer.test.tsx:200-248` | ONE_ROW / minimum-2-row / clear-back-to-one assertions |
+| `tests/chat-composer-field.test.tsx:84-112, 180-221, 231-269, 479-499` | focus-not-changing-geometry, clear-back-to-one, `ROW_PADDING = 10`, slot class, min-2-rows |
+| `tests/fixtures/composer-field-app.tsx:62-65, 117-157` | duplicated layout; needs focus signal and new class |
+
+### Exclusion
+
+- Font family stays `mono`.  Switching to `sans` for visual match with chat body
+  is not in scope unless explicitly requested.
+- No other input fields (settings, dialogs) are affected.
+- Desktop single-line rarity (auto-focus behaviour) is acceptable.
