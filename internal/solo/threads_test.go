@@ -90,3 +90,17 @@ func TestThreadRecordsReadsPastOnePage(t *testing.T) {
 		t.Fatalf("newest = %+v", one)
 	}
 }
+
+// "in an avatar" names a work thread in both Solos' prompts: the Console's starts one, the
+// terminal's says where one can be started.
+func TestPromptBlockSaysAWorkThreadIsAnAvatar(t *testing.T) {
+	console := PromptBlock(PromptConsole, nil).Content
+	for _, want := range []string{"A work thread is an avatar", `"in an avatar"`, "start a work thread", `"in a subagent"`, "spawn"} {
+		if !strings.Contains(console, want) {
+			t.Fatalf("Console Solo prompt lacks %q:\n%s", want, console)
+		}
+	}
+	if local := PromptBlock(PromptLocal, nil).Content; !strings.Contains(local, "A work thread is an avatar") || !strings.Contains(local, `"in an avatar"`) {
+		t.Fatalf("terminal Solo prompt lacks the avatar:\n%s", local)
+	}
+}

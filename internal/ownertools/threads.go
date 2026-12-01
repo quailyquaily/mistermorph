@@ -67,6 +67,7 @@ func (t *WorkThreadTool) CodeModeExcluded() bool { return true }
 
 func (t *WorkThreadTool) Description() string {
 	return "Starts a work thread: an ordinary topic of the owner's, with its own workspace, where a task you describe runs in the background while Solo stays free for the next message. " +
+		"A work thread is an avatar, you yourself at work in a topic of your own: work the user asks for \"in an avatar\" goes here (a subagent, for a piece of this run's work, is spawn). " +
 		"Use it for work that needs a project folder or will take more than a short while. The thread does not see this conversation: task must say everything it needs. " +
 		"workspace is required: a workspace from workspace_list (or a folder inside one), or a folder the user named in this message; when it is not clear which one the work belongs to, ask the user instead of guessing. " +
 		"Pass topic_id (from an earlier work_thread or topic_search) to give an existing thread more work in its own workspace. " +
