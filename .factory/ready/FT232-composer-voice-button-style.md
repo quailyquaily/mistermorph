@@ -58,3 +58,7 @@ Installs: none (all tooling already present).
 Tests: `nsh check` clean. Console tests via `scripts/test.sh`: `chat-voice-icon` 9/9, `chat-voice` and `android-voice` pass. Factory `test` (gofmt, go vet, go test ./...) passes. A handful of Console files fail for environment reasons unrelated to this item — `Socket path too long` when Chrome starts under the run's long TMPDIR (10 web tests), and `todo-calendar.test.tsx` whose 6 failures reproduce identically on `origin/master` (a time-of-day assumption). None touch the voice button.
 
 Not checked: the button was not viewed in the real app by hand; the look is asserted through the variant classes and the glyph's tint.
+
+## factory · review · 2026-12-02 01:26
+head: 046e58feb8a2481df4433cf7e34e501c4bd97953
+verdict: pass
