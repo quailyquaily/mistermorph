@@ -1,3 +1,7 @@
+---
+branch: factory/FT227-solo-dashboard-fold-and-remove-older-topics
+round: 1
+---
 # Solo dashboard: default fold behavior, empty hint alignment, and remove Load older topics
 
 ## lyric · 2026-12-01 11:37
@@ -81,3 +85,18 @@ Pinned 和 Jobs 标题**没有箭头**，已经在 12pt 对齐，不动。
 - `chat-solo-dashboard.test.tsx`（89, 117, 275, 400, 430, 443…）
 - `solo-overviews.test.tsx:51-53`
 - `chat-solo-pinned.test.tsx:19, 151-190`
+
+## factory · 2026-12-01 12:19
+branch: factory/FT227-solo-dashboard-fold-and-remove-older-topics, commit 37f94e1e.
+Round 1 built.
+
+Decisions:
+- Working and Other default to folded; Wait for you opens while it has a thread. The reader's choice per group is remembered and cleared on agent/conversation change.
+- The Wait for you group can still be closed by hand while it has items (an explicit close wins).
+- Pinned Load older row removed from dashboard only; the overview "See all" page keeps it for threads and jobs. The `"pinned"` member of `SoloOlderKind` and its branch in `loadOlderSolo` are gone.
+
+Installs: none.
+
+Tests: `go vet ./...` and `go test ./...` pass. `nsh check` passes. The Console suite (`scripts/test.sh`) has one pre-existing failure in `todo-calendar.test.tsx` (6 of 10 tests fail the same way without these changes — a timezone issue on this machine).
+
+Not checked: the UI was not visually verified in the real Console, desktop, Android or iOS apps. Chrome screenshot of the test fixture shows the hint aligned with the title.
