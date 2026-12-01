@@ -1,3 +1,8 @@
+---
+branch: factory/FT234-models-page-list-no-inner-scroll
+round: 1
+---
+
 # Models page: the list scrolls with the page, not in its own area
 
 ## lyric · 2026-12-02 00:06
@@ -29,3 +34,31 @@ Derived acceptance below; the owner's words are the request.
 4. `nsh check` in `web/console-nsh` and the Console tests (`web/console-nsh/scripts/test.sh`) pass; update tests that rely on the inner scroll area (`maxHeight`, `models-rows`, pinned logic).
 
 Intake only: no product code changed, nothing built or run.
+
+## factory · plan · 2026-12-02 02:00
+Behaviour: the `models-list` section lays its rows out in normal flow: no inner `EdgeScroll` and no
+`maxHeight`, so the page's own body scroll (`useScrollMemory` on `Page`) carries them and the page
+shows one scrollbar. Every row renders. The pinned row stays only for the case where the filter
+leaves the model looked at out of the rows (a real reason); the scroll-threshold pin is dropped,
+since with no inner scroll nothing hides the row. Scope: the `models-list` section in
+`web/console-nsh/pages/models/ModelsPage.tsx` and `tests/models-page.test.tsx`; not the map, the
+controls above the chart (FT233), pricing, sort or the legend row. Decisions: drop `LIST_ROWS`
+(it existed only for `maxHeight` and the old pin test); keep `ROW_HEIGHT`/`ROW_HEIGHT_NARROW` as the
+row `minHeight`; keep the `models-rows` testID on the plain container that holds the rows. Checking:
+`nsh check` in `web/console-nsh`; the Console tests via `web/console-nsh/scripts/test.sh`, updating
+`models-page.test.tsx` where it relies on the inner scroll area or the old long-list pin.
+
+## factory · 2026-12-02 02:00
+Built on `factory/FT234-models-page-list-no-inner-scroll` at `1c8a7a7e`. The `models-list` rows now sit
+in a plain container (testID `models-rows`) that rides the page's own scroll: the inner `EdgeScroll`,
+its `maxHeight` and `LIST_ROWS` are gone, so the page shows one scrollbar and nothing is clipped.
+Decisions: the pinned row is kept only when the filter leaves the model looked at out of the rows;
+`ROW_HEIGHT`/`ROW_HEIGHT_NARROW` stay as the row `minHeight`; `docs/console/models.md` updated to
+describe the page scroll and the filter-only pin. No installs.
+Test result: `gofmt`/`go vet`/`go test ./...` pass; `nsh check` passes; `models-page.test.tsx` 9/9
+(new desktop and phone tests assert every row is laid out and a scroll over the list moves the page).
+The full Console suite is 220 files, 2 failing: `tests/todo-calendar.test.tsx` (time-zone sensitive)
+and one case in `tests/web/chat-composer-rows.test.tsx`; both fail the same way on untouched
+`origin/master`, so they are not from this item.
+Not checked: native Android/desktop builds and real-device layout — the phone and desktop layouts were
+checked only in the headless tests.
