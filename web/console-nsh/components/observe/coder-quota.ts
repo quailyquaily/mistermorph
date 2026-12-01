@@ -151,6 +151,23 @@ export function windowTone(w: QuotaWindow): "danger" | "warn" | undefined {
 }
 
 /**
+ * When a window runs out at the pace it has been used so far, if that comes before it starts
+ * again: the time from `now`, as an ISO time `untilText` reads; "" when it lasts until its reset
+ * (or its length, its reset or its use is not known, or it is already used up). Used faster than
+ * time passes is the same thing: its share used is past the share of its length gone by.
+ */
+export function runsOutAt(w: QuotaWindow, now: Date = new Date()): string {
+  const length = (w.window_minutes ?? 0) * 60000;
+  const reset = w.resets_at ? new Date(w.resets_at).getTime() : NaN;
+  const used = w.used_percent ?? 0;
+  if (length <= 0 || !Number.isFinite(reset) || used <= 0 || used >= 100) return "";
+  const gone = length - (reset - now.getTime());
+  if (gone <= 0 || reset <= now.getTime()) return "";
+  const left = (gone * (100 - used)) / used;
+  return now.getTime() + left < reset ? new Date(now.getTime() + left).toISOString() : "";
+}
+
+/**
  * Whether a window has started again since the quota was seen: its reset time has passed, so what
  * it said is no longer what is used (the next run or refresh will say).
  */

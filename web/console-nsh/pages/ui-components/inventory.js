@@ -26,7 +26,7 @@
 const FILES = {
   "components/ui.tsx": [
     "Icon", "StatusMark", "Spinner", "Kicker", "Markdown", "Tip", "TipButton", "BusyBeam", "CircleButton", "Button",
-    "TextField", "Toggle", "SelectField", "DropdownMenu", "Divider", "Section", "Skeleton", "LoadingLine", "ProgressBar",
+    "TextField", "Toggle", "SelectField", "DropdownMenu", "Section", "Skeleton", "LoadingLine", "ProgressBar",
     "Tabs", "DialogLayer", "Modal", "MessageDialog", "NoticeHost", "Page", "PageBar", "PageTitle", "BackButton", "SidePane", "Fab",
   ],
   "components/frame/AgentSwitcher.tsx": ["AgentSwitcher"],
@@ -57,7 +57,7 @@ const FILES = {
     "InlineNotice", "Note", "SearchField", "IndexSearch", "IndexColumn", "IndexDivider", "IndexRow", "Blocks", "DetailCard",
     "MoreTrigger", "MobileBar", "SwitchOnly", "TurnCaret",
   ],
-  "components/observe/parts.tsx": ["ObserveSection", "AuditBadge"],
+  "components/observe/parts.tsx": ["ObserveSection"],
   "components/settings/ConfigSettingsPanel.tsx": ["ConfigSettingsPanel"],
   "components/settings/DialogShell.tsx": ["DialogShell", "InlineNotice"],
   "components/settings/EnvManagedField.tsx": ["EnvManagedField"],
@@ -88,7 +88,6 @@ const FAMILIES = {
   Switches: { title: "Switches", members: ["Toggle", "SwitchOnly"] },
   Placeholders: { title: "Loading placeholders", members: ["Skeleton", "LoadingLine", "Blocks"] },
   Sections: { title: "Sections", members: ["Section", "ObserveSection"] },
-  Dividers: { title: "Dividers", members: ["Divider", "IndexDivider"] },
   ProfileImages: { title: "Profile images", members: ["ContactProfileImage", "CutoutProfileImage", "KindProfileImage"] },
 };
 
@@ -112,9 +111,9 @@ export const GALLERY_GROUPS = [
   {
     id: "feedback",
     titleKey: "uig_group_feedback",
-    cards: ["StatusMark", "AuditBadge", "Spinner", "BusyBeam", "ProgressBar", "Placeholders", "NoticeHost", "InlineNotice", "Note"],
+    cards: ["StatusMark", "Spinner", "BusyBeam", "ProgressBar", "Placeholders", "NoticeHost", "InlineNotice", "Note"],
   },
-  { id: "layout", titleKey: "uig_group_layout", cards: ["Page", "Sections", "Accordion", "Dividers", "Kicker", "IndexColumn", "DetailCard"] },
+  { id: "layout", titleKey: "uig_group_layout", cards: ["Page", "Sections", "Accordion", "IndexDivider", "Kicker", "IndexColumn", "DetailCard"] },
   { id: "marks", titleKey: "uig_group_marks", cards: ["Icon", "LogoMark", "TurnCaret", "ProfileImages"] },
   { id: "content", titleKey: "uig_group_content", cards: ["Markdown", "ChatTerminal", "ChatComposer", "ConfigSettingsPanel"] },
   { id: "motion", titleKey: "uig_group_motion", cards: ["BorderBeam", "Entrance", "PixelResolve", "FadeText", "SagRule", "EdgeScroll", "RollingNumber"] },

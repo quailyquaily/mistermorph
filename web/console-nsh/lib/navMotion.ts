@@ -39,6 +39,8 @@ const CHILD_PAGES: { prefix: string; tab: string; depth: number }[] = [
   { prefix: "/logs", tab: "/settings", depth: 2 },
   // Usage → Models.
   { prefix: "/models", tab: "/stats", depth: 2 },
+  // Usage → Coding agents.
+  { prefix: "/coders", tab: "/stats", depth: 2 },
   // Solo → its overviews and its workspaces, between Solo and the topics opened there: those navigations say which way
   // they go themselves (the addresses of Solo and of a topic are equally deep).
   { prefix: "/solo", tab: "/chat", depth: 1 },
