@@ -1,3 +1,7 @@
+---
+branch: factory/FT225-compaction-checkpoint-output-budget
+round: 1
+---
 # Raise the context-compaction checkpoint output budget and decouple it from the timeout
 
 ## lyric · 2026-12-01 09:41
@@ -224,3 +228,26 @@ The draft's awareness.cron criterion is dropped, because of correction 1.
 - Separate items: treat an almost-full window as a compaction trigger, add the
   missing model window, and match "input exceeds the context window", which
   `IsContextLengthError` misses; and expose reasoning tokens in uniai usage.
+
+## factory · 2026-12-01 10:15
+Built on `factory/FT225-compaction-checkpoint-output-budget` (commit `e7779ae9`).
+
+**Changes** (15 files, +492/-27):
+- `agent/context_compaction_config.go`: added constant `checkpointMaxOutputCap = 16000`, rewrote `checkpointMaxOutputTokens` to `min(16000, outputReserve)`, added `checkpointRetainedEstimate` helper (`min(4096, outputReserve)`) to keep the release target unchanged.
+- `agent/context_compaction_engine.go`: unified all three unknown-window fallbacks (proactive, manual, and compactContext) to 16000; used `checkpointRetainedEstimate` in `contextCompactionReleaseTarget`; retry once with 4096 on context-length error when cap > 4096; set `MinRequestTimeout: 300s, MaxRetries: 3` on the checkpoint request; added failure logging with cap, reserve, window, and elapsed time.
+- `llm/llm.go`: added `MinRequestTimeout` and `MaxRetries` fields to `Request`.
+- `providers/uniai/client.go`, `providers/xaioauth/client.go`, `providers/codex/client.go`: apply `MinRequestTimeout` per request.
+- `internal/llmutil/request_retry.go`: respect `req.MaxRetries`.
+- Tests: `TestCheckpointMaxOutputTokens`, `TestCheckpointRetainedEstimate`, passive/manual compaction with unknown window, release target unchanged, 4096 retry on context length error, default retry count unchanged, MinRequestTimeout flows, MaxRetries limits retries.
+
+**Decisions**:
+- Cap is a constant (16000), not a config key, per plan.
+- `checkpointRetainedEstimate` keeps the release target at max 4096, decoupled from the output cap.
+- 4096 retry on context-length error is a single retry, not a separate attempt sequence.
+- xaioauth client clears its inner client's timeout to avoid double-enforcing the minimum.
+
+**Installs**: none (pure Go refactor).
+
+**Test result**: `gofmt -l .` clean, `go vet ./...` and `go test ./...` all pass.
+
+**Not checked**: UI impact (no UI changes); real compaction under load with a failing checkpoint (requires running instance with the affected model).
