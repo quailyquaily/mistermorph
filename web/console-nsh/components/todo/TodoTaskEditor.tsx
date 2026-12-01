@@ -8,10 +8,11 @@
 // per row under 720pt, two from 720, four from 1120; the weekly controls put the time beside the
 // weekdays above 680; the weekday chips run 7 to a row, 4 in a narrow form or window, 2 on a phone.
 import type { JSX } from "nsh";
-import { signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, effect, signal, Text, View, windowSize } from "nsh";
 import { Button as BaseButton, Switch, TimeField } from "nsh/base";
 import { CALENDAR_DAY_CLASS, DateField } from "../shared/DateField";
-import { currentLocale, formatTime, translate } from "../../lib/core/context.js";
+import { currentLocale, endpointState, formatTime, runtimeApiFetchForEndpoint, translate } from "../../lib/core/context.js";
+import { CODERS } from "../observe/coder-quota";
 import { formatDate } from "../../lib/core/intl-format.js";
 import { AppMarkdownEditor } from "../shared/MarkdownEditor";
 import { Button, BusyBeam, busyLook, DropdownMenu, Icon, MENU_POPUP_STYLE, type MenuEntry, SWITCH_THUMB_CLASS, SWITCH_TRACK_CLASS, switchThumbStyle, Tabs, Tip, TipButton } from "../ui";
@@ -427,6 +428,33 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
         />
     </>
   );
+  // Only an explicit declaration, not a mention in prose. Jobs save automatically; the warning
+  // is advisory, and an older or unreachable runtime must not prevent saving.
+  const declaredCoder = computed(() => {
+    const backend = /^[ \t]*CODER:[ \t]*(codex|claude|agy)[ \t]*\r?$/im.exec(task()?.content ?? "")?.[1]?.toLowerCase();
+    return CODERS.find((coder) => coder.backend === backend);
+  });
+  const missingCoder = signal<string | null>(null);
+  effect(() => {
+    const coder = declaredCoder();
+    const endpoint = endpointState.selectedRef;
+    missingCoder.set(null);
+    if (!coder || !endpoint) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      // Only GET: refreshing quotas would start the CLI, which this check must not do.
+      void runtimeApiFetchForEndpoint(endpoint, "/stats/coder/quota").then((data) => {
+        if (!stale && data?.available?.[coder.backend] === false) missingCoder.set(coder.title);
+      }).catch((error) => {
+        if (!stale && error?.status !== 404 && error?.status !== 405) console.warn("Could not check job coder availability", error);
+      });
+    }, 300);
+    cleanup(() => {
+      stale = true;
+      clearTimeout(timer);
+    });
+  });
+
   const contentField = () => (
     <>
           {/* A regular textarea with the mention and conversation toolbar: the content as written,
@@ -443,6 +471,13 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
             testID="todo-content"
             onChange={(value) => state.edits.field(task(), "content", value)}
           />
+          <If when={missingCoder()}>
+            {(coder) => (
+              <Text class="mt-2 text-xs text-(--text-xs) leading-(--leading-17-4) text-warn-dark" role="alert" testID="todo-coder-path-warning">
+                {t("todo_coder_path_warning", { coder: coder() })}
+              </Text>
+            )}
+          </If>
     </>
   );
   const tzPicker = () => (
