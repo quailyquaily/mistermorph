@@ -251,3 +251,7 @@ Built on `factory/FT225-compaction-checkpoint-output-budget` (commit `e7779ae9`)
 **Test result**: `gofmt -l .` clean, `go vet ./...` and `go test ./...` all pass.
 
 **Not checked**: UI impact (no UI changes); real compaction under load with a failing checkpoint (requires running instance with the affected model).
+
+## factory · review · 2026-12-01 10:27
+head: e7779ae90afd7ff06baf03a3cdfbd543dfff95e2
+verdict: pass
