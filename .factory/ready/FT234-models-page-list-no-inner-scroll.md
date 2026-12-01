@@ -62,3 +62,10 @@ and one case in `tests/web/chat-composer-rows.test.tsx`; both fail the same way 
 `origin/master`, so they are not from this item.
 Not checked: native Android/desktop builds and real-device layout — the phone and desktop layouts were
 checked only in the headless tests.
+
+## factory · review · 2026-12-02 02:38
+head: 1c8a7a7e68b7504b06bb6b271774f3cf059b8ba1
+verdict: pass
+notes:
+- Reviewed `origin/master...1c8a7a7e` (base `17aa643b`). Headless Chrome: one scroller (the page), 60/60 rows in the DOM, the looked-at row pinned only when the filter leaves it out. New tests fail on base (the old long-list pin and both scroll tests), so they catch the old behaviour.
+- Pre-existing, not from this item: `tests/todo-calendar.test.tsx` (time-zone sensitive) and one case in `tests/web/chat-composer-rows.test.tsx` fail the same way on untouched `origin/master`.
