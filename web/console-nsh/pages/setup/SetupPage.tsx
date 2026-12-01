@@ -21,7 +21,7 @@ import { SetupPickerDialog } from "../../components/settings/SetupPickerDialog";
 import { MarkdownEditor } from "../../components/shared/MarkdownEditor";
 import { withAlpha } from "../../components/motion/color";
 import { boundsFrame, type LayoutBounds, type PartLayoutListener } from "../../components/shared/partProbe";
-import { Button, Icon, TextField, Tip, TipButton, type IconName } from "../../components/ui";
+import { BackButton, Button, Icon, TextField, Tip, TipButton, type IconName } from "../../components/ui";
 import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { isNetworkErrorMessage } from "../../lib/core/notices.js";
 import {
@@ -793,25 +793,22 @@ export function SetupPage() {
   return (
     <View class="flex-1" testID="setup-page">
       <Scroll class="flex-1" contentClass={`grow items-center justify-center ${narrow() ? "p-4" : "p-6"}`}>
+        {/* Opened again from Settings: the way back, above the panel and as wide as it. */}
+        <If when={s.inReentryMode()}>
+          <View class="mb-3 w-full flex-row" style={{ maxWidth: 640 }} testID="setup-reentry">
+            <BackButton
+              title={t("setup_action_back_to_settings")}
+              onPress={() => void s.backToSettings()}
+              testID="setup-back-to-settings"
+            />
+          </View>
+        </If>
         <View
           // Vue's boxed AppSection: paper at 70%, the page's grid faintly through it.
           class={`w-full ${CARD_CORNERS} border border-line-faint bg-paper/70 ${narrow() ? "p-3" : "p-4.5"}`}
           style={{ maxWidth: 640 }}
           testID={`setup-stage-${s.routeStage()}`}
         >
-          {/* Opened again from Settings: the way back, and what leaving keeps. */}
-          <If when={s.inReentryMode()}>
-            <View class="gap-1 px-2 pt-2" testID="setup-reentry">
-              <Button
-                variant="outlined"
-                size="xs"
-                label={t("setup_action_back_to_settings")}
-                onPress={() => void s.backToSettings()}
-                testID="setup-back-to-settings"
-              />
-              <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("setup_reentry_note")}</Text>
-            </View>
-          </If>
           <View class="gap-2 p-2">
             {/* The desktop app's network proxy, at the card's top right on every step (nothing
                 there in a browser or the phone app): the steps that reach a model provider may
