@@ -147,7 +147,8 @@ test("a conversation left at its newest message opens there again, and another t
 });
 
 test("a settings section comes back where it was, and another section starts at the top", async () => {
-  const { app } = await openConsole({ location: "/e/default/settings", api, scrollProbe: true });
+  // A window short enough for the Persona section to scroll.
+  const { app } = await openConsole({ location: "/e/default/settings", height: 360, api, scrollProbe: true });
   const probe = scrollProbe(app);
   await app.waitFor("id:settings-persona");
   await app.wait(300);
