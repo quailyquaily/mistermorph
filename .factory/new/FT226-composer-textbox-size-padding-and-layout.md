@@ -16,6 +16,20 @@ This section replaces earlier plans where they differ.
 Code was analysed by cc at c00be1d5 (web/console-nsh/components/chat/) and cross-checked
 against HEAD.  No product code was changed and no tests were run.  Advice is cc's.
 
+### Corrigendum · 2026-12-01 10:49
+
+原文 "Empty + unfocused → one-line compact layout" 不完整。正确规则：
+
+- 空 + 失焦 → 折叠为单行
+- 空 + 聚焦 → 展开为两行
+- **有文字 + 失焦 → 保持展开**（不改）
+- 有文字 + 聚焦 → 展开为两行（不改）
+
+即：**折叠的唯一条件是「空 + 失焦」**，有内容时失焦不折叠。
+验收标准已相应更新。其余内容不变。
+
+---
+
 ### 1. Remove single-line mode (default row → 1, expands on focus)
 
 **Current behaviour** (c00be1d5)
@@ -27,11 +41,12 @@ regardless of focus.  With text it picks `one` (single-row, inline buttons) or
 `ChatComposer.tsx:274-282` calls the layout but does not pass `focused`
 (:217, :1014-1018 already have the signal).
 
-**Required change**
+**Required change** (amended per corrigendum)
 
 - Empty + unfocused → one-line compact layout (visual unchanged from today).
 - Empty + focused → expanded two-row layout (`minRows` = 1).
-- Any non-empty text → always two-row layout with `minRows` as before.
+- Has text + unfocused → **stay expanded** in two-row layout; do not collapse.
+- Has text + focused → expanded two-row layout (unchanged from today).
 - `followComposerLayout` must receive `expanded` so focus changes trigger
   re-layout.
 
@@ -121,13 +136,14 @@ export const COMPOSER_FIELD_TEXT = "font-mono text-base";
 2. Empty composer, click to focus → expands to two rows (min-height 1 row).
 3. Type text → stays in two-row layout; clearing text while focused stays
    expanded.
-4. Clicking (+), model selector, or voice button while expanded does not
+4. **Has text, loses focus → stays expanded in two-row layout** (does not collapse).
+5. Clicking (+), model selector, or voice button while expanded does not
    collapse the composer or lose the click.
-5. Left and right margins of input text feel balanced in `two` mode on Chrome,
+6. Left and right margins of input text feel balanced in `two` mode on Chrome,
    desktop nsh (Linux), and mobile (Android).
-6. Composer font renders at 16 px, visually matching chat bubbles.
-7. `gofmt -l . && go vet ./...` (no Go changes expected; verify no regressions).
-8. Existing composer unit tests updated to match the new layout rules (see Files
+7. Composer font renders at 16 px, visually matching chat bubbles.
+8. `gofmt -l . && go vet ./...` (no Go changes expected; verify no regressions).
+9. Existing composer unit tests updated to match the new layout rules (see Files
    to update below).
 
 ### Files that must change
@@ -145,7 +161,7 @@ export const COMPOSER_FIELD_TEXT = "font-mono text-base";
 
 | File | Why |
 |---|---|
-| `tests/chat-composer.test.tsx:200-248` | ONE_ROW / minimum-2-row / clear-back-to-one assertions |
+| `tests/chat-composer.test.tsx:200-248` | ONE_ROW / minimum-2-row / clear-back-to-one / has-text-lose-focus-stays-expanded |
 | `tests/chat-composer-field.test.tsx:84-112, 180-221, 231-269, 479-499` | focus-not-changing-geometry, clear-back-to-one, `ROW_PADDING = 10`, slot class, min-2-rows |
 | `tests/fixtures/composer-field-app.tsx:62-65, 117-157` | duplicated layout; needs focus signal and new class |
 
