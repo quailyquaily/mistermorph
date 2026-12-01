@@ -379,19 +379,23 @@ export interface WorkspacePanelTab {
 /** The tab row beside the conversation: as tall as a page's head, its 44pt circles 6pt down, centred on the toolbar pill's buttons' line (28pt down). */
 const PANEL_TABS_HEIGHT = 57;
 const PANEL_TABS_TOP = 6;
-/** Where the first tab starts: the 44pt circle 2pt in, its glyph on the 16pt gutter, in a wide window and on a phone. */
-const PANEL_TABS_LEFT = { wide: 2, phone: 2 };
+/**
+ * Where the first tab's 44pt circle starts: in a wide window 2pt in, its glyph on the panel's 16pt
+ * gutter; on a phone on that gutter itself, its left edge in line with the text below.
+ */
+const PANEL_TABS_LEFT = { wide: 2, phone: 16 };
 
 /**
  * The panel's tab row: the shared head tabs (components/shared/HeadTabs.tsx) at their own size
- * (38pt round icon buttons), the current one a blue icon on a blue tint; their names are their
+ * (44pt round icon buttons), the current one a blue icon on a blue tint; their names are their
  * tooltips.
  *
  * - Beside the conversation (wide windows) the circles are centred on the pill's line (the pill is at the
  *   page's top right corner, over this row's end: `trailing` keeps its room), the first icon's
  *   glyph on the panel's 16pt gutter.
  * - In the phone's sheet (`phone`) the row is as tall as a page's bar (57pt), the tabs in its
- *   middle from the panel's 16pt gutter, each a 44pt press target.
+ *   middle, the first one's circle starting on the panel's 16pt gutter, as the text below does, each
+ *   a 44pt press target.
  *
  * The row ends in a hairline that dips, in blue, under the current tab and glides to the other
  * one when it changes (`HeadTabsRule`), as the Contacts and Jobs heads' tabs have.
