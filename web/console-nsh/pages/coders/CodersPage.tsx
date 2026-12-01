@@ -8,8 +8,8 @@
 //
 // Opening the page shows the saved quotas at once and reads every installed coder's now (Codex's
 // app server, Claude Code's and the Antigravity CLI's /usage: no quota used); the panels say
-// "Reading…" meanwhile. "Read again" drains the tanks and pours them again from the new read. A
-// coder run saves its coder's quota too.
+// "Reading…" meanwhile, and the water moves to the new levels when the read answers. A coder run
+// saves its coder's quota too.
 //
 // It opens from Usage (its bar's Coding agents button) and goes back there.
 import { batch, effect, signal, Text, untracked, View } from "nsh";
@@ -17,7 +17,7 @@ import { endpointState, runtimeApiFetch } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { onSystemBack, openParentPage } from "../../lib/systemBack";
-import { BackButton, Button, Page, PageTitle, ProgressBar } from "../../components/ui";
+import { BackButton, Page, PageTitle, ProgressBar } from "../../components/ui";
 import { InlineNotice } from "../../components/settings/DialogShell";
 import { LogoMark } from "../../components/shared/LogoMark";
 import { t } from "../../components/observe/parts";
@@ -57,8 +57,6 @@ export function CodersPage() {
   const payload = signal<CoderQuotaPayload>(EMPTY);
   const loaded = signal(false);
   const reading = signal(false);
-  // "Read again" was pressed: the tanks stay empty until the read answers.
-  const drained = signal(false);
   const err = signal("");
 
   const back = () => void openParentPage(endpointRoutePath(endpointState.selectedRef, "/stats"));
@@ -80,7 +78,6 @@ export function CodersPage() {
     } finally {
       batch(() => {
         if (read) reading.set(false);
-        drained.set(false);
         loaded.set(true);
       });
     }
@@ -99,12 +96,6 @@ export function CodersPage() {
     });
   });
 
-  const readAgain = () => {
-    if (untracked(reading)) return;
-    drained.set(true);
-    void load(true);
-  };
-
 
   const memory = useScrollMemory({ column: 2, area: "body", ready: () => loaded() });
   return (
@@ -114,11 +105,6 @@ export function CodersPage() {
           <BackButton title={t("nav_stats")} onPress={back} testID="coders-back" />
           <PageTitle text={t("stats_coders_title")} />
         </View>
-      }
-      actions={
-        <If when={installed()}>
-          <Button variant="outlined" icon="PhArrowClockwise" label={t("stats_coders_read_again")} loading={reading()} onPress={readAgain} testID="coders-read-again" />
-        </If>
       }
       error={err()}
       memory={memory}
@@ -132,7 +118,7 @@ export function CodersPage() {
           {t("stats_coders_empty")}
         </Text>
       </If>
-      <CodersBoard payload={payload()} reading={reading()} drained={drained()} />
+      <CodersBoard payload={payload()} reading={reading()} />
     </Page>
   );
 }
@@ -141,7 +127,7 @@ export function CodersPage() {
  * The page's content: a panel per coder shown, a tank per window. It asks nothing of the console
  * (a fixture mounts it with quotas of its own).
  */
-export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolean; drained: boolean }) {
+export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolean }) {
   const width = signal(0);
   const coders = () => shownCoders(props.payload);
   // A phone's width (or a column as narrow): shorter tanks, smaller text, tighter gaps.
@@ -203,7 +189,6 @@ export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolea
                     <WindowTank
                       window={w()}
                       look={look()}
-                      drained={props.drained}
                       delay={index() * 180 + tankIndex() * 120}
                       testID={`stats-coder-${coder().backend}-${w().kind}`}
                     />
@@ -236,7 +221,7 @@ const planName = (plan: string | undefined) => (plan ? plan.charAt(0).toUpperCas
  * or red near the limit, and when it starts again. A window whose reset has passed started again:
  * what it said is no longer what is used, so its tank is empty and its share a dash.
  */
-function WindowTank(props: { window: QuotaWindow; look: Look; drained: boolean; delay: number; testID: string }) {
+function WindowTank(props: { window: QuotaWindow; look: Look; delay: number; testID: string }) {
   const used = () => props.window.used_percent;
   const expired = () => windowExpired(props.window);
   const known = () => !expired() && used() !== undefined;
@@ -276,7 +261,6 @@ function WindowTank(props: { window: QuotaWindow; look: Look; drained: boolean; 
       </View>
       <QuotaTank
         level={left() === null ? null : left()! / 100}
-        drained={props.drained}
         napping={usedUp()}
         delay={props.delay}
         height={props.look.tankHeight}

@@ -169,27 +169,6 @@ test("the page opens from Usage's bar, and its back arrow goes back to Usage", a
   expect(app.shows("id:coders-page")).toBe(false);
 });
 
-test("Read again reads the quotas again", async () => {
-  let reads = 0;
-  const { app } = await openConsole({
-    location: "/e/default/coders",
-    api: {
-      ...USAGE,
-      "GET /proxy:/stats/coder/quota": { body: { quotas: [CODEX], available: { codex: true } } },
-      "POST /proxy:/stats/coder/quota/refresh": () => {
-        reads++;
-        const windows = [{ ...CODEX.windows[0], used_percent: reads === 1 ? 9 : 40 }];
-        return { body: { quotas: [{ ...CODEX, windows }], available: { codex: true } } };
-      },
-    },
-  });
-  await app.waitFor("id:stats-coder-codex-primary >> text:91%");
-  expect(reads).toBe(1);
-  await app.press("id:coders-read-again");
-  await app.waitFor("id:stats-coder-codex-primary >> text:60%");
-  expect(reads).toBe(2);
-});
-
 test("a failed read says why under the coder, and one with nothing reported says so", async () => {
   const { app } = await openConsole({
     location: "/e/default/coders",
@@ -225,8 +204,6 @@ test("an agent with a saved quota and neither CLI here shows it without a read",
   await app.wait(100);
   expect(reads).toBe(0);
   expect(app.shows("text:Reading…")).toBe(false);
-  // Nothing here to read: no Read again.
-  expect(app.shows("id:coders-read-again")).toBe(false);
 });
 
 test("no button where neither CLI is installed, nor for an agent without the route", async () => {

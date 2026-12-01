@@ -1,6 +1,6 @@
 // One quota window as a tank of water (the Coding agents page): the water is the share of the
 // window left. It pours in when it first shows (after `delay`), glides to a new level when the
-// quota is read again, drains while `drained` holds, and sloshes when it is pressed. A used-up
+// quota is read again, and sloshes when it is pressed. A used-up
 // tank is dry, and a couple of "z"s drift up from its floor.
 //
 // The water is drawn as water looks in a glass seen from the side, without a colour of its own:
@@ -38,7 +38,6 @@ const SINE_IN = Array.from({ length: 13 }, (_, i) => i / 12);
 const SINE_OUT = SINE_IN.map((p) => Math.sin(p * Math.PI * 2));
 /** The pour: a short overshoot, as water poured in sways before it settles. */
 const POUR = Easing.bezier(0.34, 1.25, 0.64, 1);
-const DRAIN = Easing.bezier(0.55, 0, 0.9, 0.45);
 /** The bubbles a stir raises: where across the tank, how big, how long each takes to rise, and when it starts. */
 const BUBBLES = [
   { at: 0.28, r: 1.6, rise: 1700, after: 0 },
@@ -50,8 +49,6 @@ const BUBBLES = [
 export function QuotaTank(props: {
   /** The share of the window left, 0..1; null when not known (no water). */
   level: number | null;
-  /** Held empty (the quota is being read again). */
-  drained?: boolean;
   /** Used up: the "z"s. */
   napping?: boolean;
   /** Before the first pour, ms (the tanks fill one after another). */
@@ -92,19 +89,13 @@ export function QuotaTank(props: {
   };
 
   effect(() => {
-    const to = props.drained ? 0 : Math.max(0, Math.min(1, props.level ?? 0));
-    const draining = !!props.drained;
+    const to = Math.max(0, Math.min(1, props.level ?? 0));
     untracked(() => {
       if (still) {
         level.set(to);
         return;
       }
-      if (draining) {
-        void level.timing(0, { duration: 460, easing: DRAIN });
-        void swell.timing(1.8, { duration: 300 });
-        return;
-      }
-      // The first pour waits its turn; later ones (a read again) go at once.
+      // The first pour waits its turn; later ones (a new read) go at once.
       const delay = poured ? 0 : (props.delay ?? 0);
       poured = true;
       void level.timing(to, { duration: 1300, easing: POUR, delay });
