@@ -60,3 +60,12 @@ Built as commit `f2bc7458` on branch `factory/FT230-composer-always-show-voice-b
 
 ### Not checked
 - The actual voice recording/transcription flow was not exercised end-to-end (no mic available in CI). The button is present and reachable; the voice handler `onVoice` is unchanged.
+
+## factory · review · 2026-12-01 18:50
+head: f2bc7458af389b960d2bbd9322840d9285bd4c0b
+verdict: fix
+fix:
+- [P2] `web/console-nsh/components/chat/ChatComposer.tsx`: dictating onto a typed draft glues the words together. The mic can now be started while a draft exists, but its words go through `insertText`, which adds no separator. The `onText` fallback at `chatController.ts:4316-4317` adds a space but only runs when there is no composer. Insert a space where the text before or after the insertion point is non-blank and not already whitespace (no space between CJK characters). Add a test that dictates onto a typed draft.
+notes:
+- [P3] `ChatComposer.tsx` / `chatController.ts`: Send during a recording in a new topic silently loses the spoken words. Send is now pressable while the mic records/transcribes. Sending a new topic's first message changes the voice `scope`, which cancels the recording without notice. Either disable Send while `voiceActive()`, or carry the recording over to the topic the send creates.
+- [P3] `ChatComposer.tsx` / `chatController.ts`: dictation started for a message edit lands in the ordinary draft after Cancel. The mic can now be started while editing a sent message, but the voice scope is only endpoint plus topic. Cancelling the edit restores the draft and leaves the recording running. Include the edit's identity in the voice scope, or cancel voice in `endMessageEdit`.
