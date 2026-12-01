@@ -60,11 +60,14 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if c.cfg.RequestTimeout > 0 {
+	if timeout := max(c.cfg.RequestTimeout, req.MinRequestTimeout); timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.cfg.RequestTimeout)
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
+	// This deadline covers the token and the request. The inner client has no timeout of its own, so
+	// the minimum would become its limit and cut a longer one short.
+	req.MinRequestTimeout = 0
 	if strings.TrimSpace(req.Model) == "" {
 		req.Model = c.cfg.Model
 	}

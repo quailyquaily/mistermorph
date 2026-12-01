@@ -56,7 +56,7 @@ Edit the config in the Console's settings, or:
 
 LLM request failures retry the same profile up to five times after the initial attempt. This includes request timeouts, all HTTP 5xx responses, HTTP 400, EOF, connection failures, and otherwise unclassified request errors. HTTP 401, 403, 404, 415, 422, and 429, plus recognized rate-limit errors, switch directly to fallback without same-profile retries.
 
-Retry delays use exponential backoff with jitter: 0.5–1, 1–2, 2–4, 4–8, and 8–16 seconds. Each attempt uses that profile's `request_timeout`. Once retries are exhausted, the client tries the next fallback candidate, which follows the same retry rules. Without another candidate, the last error is returned. Retry logs use `llm_request_retry` with the profile, model, retry number, delay, and error reason.
+Retry delays use exponential backoff with jitter: 0.5–1, 1–2, 2–4, 4–8, and 8–16 seconds. Each attempt uses that profile's `request_timeout`. The context-compaction request is the exception: each attempt gets at least 300 seconds, and a profile is tried at most three times. Once retries are exhausted, the client tries the next fallback candidate, which follows the same retry rules. Without another candidate, the last error is returned. Retry logs use `llm_request_retry` with the profile, model, retry number, delay, and error reason.
 
 Explicit cancellation, an expired task context, and stream-consumer callback failures stop retries and fallback. Task deadline conclusions are handled separately below.
 

@@ -21,6 +21,13 @@ var (
 
 const ContextCompactionReasonManual = "manual"
 
+// A checkpoint can be long and the user waits for it, so each attempt gets more time than a normal
+// request may have, and there are fewer attempts.
+const (
+	checkpointMinRequestTimeout = 300 * time.Second
+	checkpointMaxAttempts       = 3
+)
+
 const contextCheckpointSystemPrompt = `Create one context checkpoint from messages_to_compact.
 Return only one JSON object with exactly these fields:
 {
@@ -90,7 +97,7 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 		passiveDecision.EstimatedInput = estimateMainRequestTokens(st.messages, reqTools)
 	}
 	if passiveDecision.OutputReserve <= 0 {
-		passiveDecision.OutputReserve = 4096
+		passiveDecision.OutputReserve = checkpointMaxOutputCap
 	}
 	if compactErr := e.compactContext(ctx, st, step, passiveDecision); compactErr != nil {
 		return llm.Result{}, fmt.Errorf("%w; context compaction failed: %v", err, compactErr)
@@ -244,7 +251,7 @@ func (e *Engine) manualContextCompactionDecision(st *engineLoopState) contextCom
 		decision.EstimatedInput = estimateMainRequestTokens(st.messages, st.tools)
 	}
 	if decision.OutputReserve <= 0 {
-		decision.OutputReserve = 4096
+		decision.OutputReserve = checkpointMaxOutputCap
 	}
 	return decision
 }
@@ -332,22 +339,18 @@ func (e *Engine) compactContext(ctx context.Context, st *engineLoopState, step i
 
 	maxOutputTokens := checkpointMaxOutputTokens(decision.OutputReserve)
 	if maxOutputTokens <= 0 {
-		maxOutputTokens = 4096
+		maxOutputTokens = checkpointMaxOutputCap
 	}
-	parameters := cloneRequestParameters(st.extraParams)
-	parameters["max_tokens"] = maxOutputTokens
-	startedAt := time.Now()
-	result, err := e.client.Chat(ctx, llm.Request{
-		Model:      st.model,
-		Scene:      contextCompactionScene(st.scene),
-		Messages:   []llm.Message{{Role: "system", Content: contextCheckpointSystemPrompt}, userMessage},
-		ForceJSON:  true,
-		Parameters: parameters,
-	})
+	messages := []llm.Message{{Role: "system", Content: contextCheckpointSystemPrompt}, userMessage}
+	result, duration, err := e.requestCheckpoint(ctx, st, step, decision, messages, maxOutputTokens)
+	if llm.IsContextLengthError(err) && maxOutputTokens > checkpointRetryMaxOutput {
+		// Providers count the output cap against the context window: a smaller one may fit.
+		result, duration, err = e.requestCheckpoint(ctx, st, step, decision, messages, checkpointRetryMaxOutput)
+	}
 	if err != nil {
 		return fmt.Errorf("generate context checkpoint: %w", err)
 	}
-	st.agentCtx.AddUsage(result.Usage, time.Since(startedAt))
+	st.agentCtx.AddUsage(result.Usage, duration)
 
 	resultRaw, err := checkpointResultJSON(result)
 	if err != nil {
@@ -436,6 +439,37 @@ func (e *Engine) compactContext(ctx context.Context, st *engineLoopState, step i
 	return nil
 }
 
+// requestCheckpoint asks for one checkpoint and reports how long the request took. A failure is logged
+// with its limits and never with the messages.
+func (e *Engine) requestCheckpoint(ctx context.Context, st *engineLoopState, step int, decision contextCompactionDecision, messages []llm.Message, maxOutputTokens int) (llm.Result, time.Duration, error) {
+	parameters := cloneRequestParameters(st.extraParams)
+	parameters["max_tokens"] = maxOutputTokens
+	startedAt := time.Now()
+	result, err := e.client.Chat(ctx, llm.Request{
+		Model:             st.model,
+		Scene:             contextCompactionScene(st.scene),
+		Messages:          messages,
+		ForceJSON:         true,
+		Parameters:        parameters,
+		MinRequestTimeout: checkpointMinRequestTimeout,
+		MaxRetries:        checkpointMaxAttempts,
+	})
+	elapsed := time.Since(startedAt)
+	if err != nil {
+		st.log.Warn(
+			"context_checkpoint_request_failed",
+			"step", step,
+			"reason", decision.Reason,
+			"max_output_tokens", maxOutputTokens,
+			"output_reserve", decision.OutputReserve,
+			"context_window_tokens", st.contextWindowTokens,
+			"elapsed", elapsed,
+			"error", err.Error(),
+		)
+	}
+	return result, elapsed, err
+}
+
 func replaceProtectedMessageIndexes(indexes map[int]struct{}, selection transcriptSelection) map[int]struct{} {
 	if len(indexes) == 0 {
 		return nil
@@ -479,7 +513,7 @@ func contextCompactionReleaseTarget(decision contextCompactionDecision, st *engi
 	if decision.InputLimit > 0 {
 		desiredInput = int(float64(decision.InputLimit) * contextCompactionTargetRatio)
 	}
-	target := estimatedInput - desiredInput + checkpointMaxOutputTokens(decision.OutputReserve)
+	target := estimatedInput - desiredInput + checkpointRetainedEstimate(decision.OutputReserve)
 	if target > 0 {
 		return target
 	}

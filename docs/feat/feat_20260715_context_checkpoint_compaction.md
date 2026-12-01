@@ -316,7 +316,7 @@ prompt manager 从 TranscriptBlocks 的最旧端选择连续前缀。
 2. 不提供 tools。
 3. 不使用主 agent 的 plan/final 输出协议。
 4. 输出使用严格 JSON。
-5. 最大输出 token 为 `min(4096, output_reserve)`。
+5. 最大输出 token 为 `min(16000, output_reserve)`。
 6. 不携带 system prompt、runtime meta、memory 或 `RetainedTail`。
 
 checkpoint JSON 最大为 64 KiB，单个字符串字段最大为 16 KiB。该限制和最大输出 token 是内部常量，V1 不增加配置项。

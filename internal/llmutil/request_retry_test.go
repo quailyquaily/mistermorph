@@ -433,3 +433,48 @@ func TestFallbackClientDoesNotValidateUnrelatedJSON(t *testing.T) {
 		t.Fatalf("result=%+v err=%v calls=%d", result, err, calls)
 	}
 }
+
+func TestFallbackClientRequestMaxRetries(t *testing.T) {
+	for _, tt := range []struct {
+		maxRetries int
+		calls      int
+	}{
+		{-1, 6}, {0, 6}, {1, 1}, {3, 3}, {8, 8},
+	} {
+		t.Run(fmt.Sprint(tt.maxRetries), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls := map[string]int{}
+				clientFor := func(profile string) llm.Client {
+					return &testLLMClient{chatFn: func(context.Context, llm.Request) (llm.Result, error) {
+						calls[profile]++
+						return llm.Result{}, context.DeadlineExceeded
+					}}
+				}
+				var notices []RetryEvent
+				ctx := WithRetryNotification(context.Background(), func(_ context.Context, event RetryEvent) {
+					notices = append(notices, event)
+				})
+				client := NewFallbackClient(FallbackClientOptions{
+					Primary:   clientFor("primary"),
+					Fallbacks: []FallbackCandidate{{Profile: "backup", Client: clientFor("backup")}},
+				})
+				_, err := client.Chat(ctx, llm.Request{MaxRetries: tt.maxRetries})
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("Chat() error = %v", err)
+				}
+				// The limit is per profile, as the default is.
+				if calls["primary"] != tt.calls || calls["backup"] != tt.calls {
+					t.Fatalf("calls = %v, want %d on each profile", calls, tt.calls)
+				}
+				if len(notices) != 2*(tt.calls-1) {
+					t.Fatalf("notices = %d, want %d", len(notices), 2*(tt.calls-1))
+				}
+				for _, notice := range notices {
+					if notice.MaxRetries != tt.calls-1 {
+						t.Fatalf("notice max retries = %d, want %d", notice.MaxRetries, tt.calls-1)
+					}
+				}
+			})
+		})
+	}
+}

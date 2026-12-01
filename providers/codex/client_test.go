@@ -11,6 +11,7 @@ import (
 
 	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/mistermorph/internal/codexauth"
+	"github.com/quailyquaily/mistermorph/internal/testhttp"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
@@ -299,5 +300,49 @@ func TestSanitizeHeadersDropsAuthorization(t *testing.T) {
 	}
 	if _, ok := got["ChatGPT-Account-ID"]; ok {
 		t.Fatalf("ChatGPT-Account-ID should only come from the OAuth token: %#v", got)
+	}
+}
+
+func TestClientChatAppliesMinRequestTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		profile, min time.Duration
+		want         time.Duration
+	}{
+		{"profile only", 90 * time.Second, 0, 90 * time.Second},
+		{"minimum raises profile", 90 * time.Second, 300 * time.Second, 300 * time.Second},
+		{"longer profile is kept", 600 * time.Second, 300 * time.Second, 600 * time.Second},
+		{"minimum without profile", 0, 300 * time.Second, 300 * time.Second},
+		{"neither", 0, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var called, hasDeadline bool
+			var remaining time.Duration
+			endpoint := testhttp.WithDefaultTransport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				var deadline time.Time
+				if deadline, hasDeadline = r.Context().Deadline(); hasDeadline {
+					remaining = time.Until(deadline)
+				}
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			client := New(Config{Endpoint: endpoint, APIKey: "key", Model: "gpt-5.5", StateDir: t.TempDir(), RequestTimeout: tt.profile})
+			_, err := client.Chat(context.Background(), llm.Request{
+				Messages:          []llm.Message{{Role: "system", Content: "system"}, {Role: "user", Content: "hello"}},
+				MinRequestTimeout: tt.min,
+			})
+			if !called {
+				t.Fatalf("no request was sent: %v", err)
+			}
+			if tt.want == 0 {
+				if hasDeadline {
+					t.Fatalf("request deadline in %s, want none", remaining)
+				}
+				return
+			}
+			if !hasDeadline || remaining > tt.want || remaining < tt.want-30*time.Second {
+				t.Fatalf("request deadline in %s (set: %v), want %s", remaining, hasDeadline, tt.want)
+			}
+		})
 	}
 }

@@ -11,8 +11,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	openai "github.com/openai/openai-go/v3"
+	"github.com/quailyquaily/mistermorph/internal/testhttp"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 	uniaichat "github.com/quailyquaily/uniai/chat"
@@ -1657,5 +1659,52 @@ func TestNormalizeOpenAIBase(t *testing.T) {
 		if got != tc.expected {
 			t.Errorf("normalizeOpenAIBase(%q) = %q, want %q", tc.input, got, tc.expected)
 		}
+	}
+}
+
+func TestClientChatAppliesMinRequestTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		profile, min time.Duration
+		want         time.Duration
+	}{
+		{"profile only", 90 * time.Second, 0, 90 * time.Second},
+		{"minimum raises profile", 90 * time.Second, 300 * time.Second, 300 * time.Second},
+		{"longer profile is kept", 600 * time.Second, 300 * time.Second, 600 * time.Second},
+		{"minimum without profile", 0, 300 * time.Second, 300 * time.Second},
+		{"neither", 0, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var called, hasDeadline bool
+			var remaining time.Duration
+			endpoint := testhttp.WithDefaultTransport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				var deadline time.Time
+				if deadline, hasDeadline = r.Context().Deadline(); hasDeadline {
+					remaining = time.Until(deadline)
+				}
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			client, err := New(Config{Provider: "openai", Endpoint: endpoint, APIKey: "key", Model: "gpt-5.5", RequestTimeout: tt.profile})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.Chat(context.Background(), llm.Request{
+				Messages:          []llm.Message{{Role: "user", Content: "hello"}},
+				MinRequestTimeout: tt.min,
+			})
+			if !called {
+				t.Fatalf("no request was sent: %v", err)
+			}
+			if tt.want == 0 {
+				if hasDeadline {
+					t.Fatalf("request deadline in %s, want none", remaining)
+				}
+				return
+			}
+			if !hasDeadline || remaining > tt.want || remaining < tt.want-30*time.Second {
+				t.Fatalf("request deadline in %s (set: %v), want %s", remaining, hasDeadline, tt.want)
+			}
+		})
 	}
 }
