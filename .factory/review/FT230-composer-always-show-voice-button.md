@@ -125,3 +125,12 @@ Fix round 3, built as commit `d6f2365d` on branch `factory/FT230-composer-always
 - Real microphone dictation end-to-end (no mic available in CI).
 - Workspace panel Insert button by hand.
 - Two carried-over P3 notes (Send during recording loses words; edit dictation lands in draft after Cancel) are untouched.
+
+## factory · review · 2026-12-01 20:12
+head: d6f2365d514a1aaf1c71b12332975511b03f2049
+verdict: fix
+fix:
+- [P2] `web/console-nsh/tests/web/chat-composer-rows.test.tsx`: the Tab-order test updated for the new layout consistently fails. `Tab from the empty field collapses the composer under the control it goes to` times out waiting for `heard === "voice"` after tabbing to the mic and pressing space — `heard` stays empty. The same Tab-press flow works in `chat-voice-icon.test.tsx`'s new side-by-side test (that test presses by testID, not keyboard Tab). Likely the `<If when={props.voiceAvailable}>` wrapper around `voiceControl()` captures the keyboard focus in headless Chrome before the button; check whether nsh's `If` renders an intermediate View that receives focus.
+notes:
+- [P3] `ChatComposer.tsx` / `chatController.ts`: Send during a recording in a new topic silently loses the spoken words (unchanged from fix round 2).
+- [P3] `ChatComposer.tsx` / `chatController.ts`: dictation started for a message edit lands in the ordinary draft after Cancel (unchanged from fix round 2).
