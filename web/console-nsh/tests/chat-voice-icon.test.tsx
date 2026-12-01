@@ -1,21 +1,25 @@
-// The voice button: the primary circle button Send is (ink, a white microphone) while idle, red
-// with the microphone still white while it records (the same button still stops the recording,
-// under its Stop label), Send's busy primary look while the recording is transcribed, and primary
-// again once it ends. Headless nsh has no image or style query, so the glyph carries a testID that
+// The voice button: an outlined circle button (a ring, no fill, the plain glyphs' subtle microphone)
+// while idle, red with the microphone in the colour written on red while it records (the same button
+// still stops the recording, under its Stop label), Send's busy primary look while the recording is
+// transcribed, and outlined again once it ends. Headless nsh has no image or style query, so the glyph carries a testID that
 // names what it draws: `chat-composer-voice-icon.<icon>.<look>.<tint token>`; the looks' fills are
 // checked on the circle buttons' classes. The fixture (tests/fixtures/voice-control-app.tsx) mounts
 // the real ChatComposer; chat-voice.test.tsx and android-voice.test.tsx walk the same states
 // through the real recording flows.
 import { expect, open, test } from "nsh/test";
 import { voiceButtonLook } from "../components/chat/ChatComposer";
-import { circleButtonClass } from "../components/ui";
+import { circleButtonClass, circleIconColor, circleSolidTone } from "../components/ui";
 
-const IDLE = "id:chat-composer-voice-icon.PhMicrophone.primary.primary-foreground";
+const IDLE = "id:chat-composer-voice-icon.PhMicrophone.idle.subtle";
 const RED = "id:chat-composer-voice-icon.PhMicrophone.recording.on-accent";
 const BUSY = "id:chat-composer-voice-icon.PhMicrophone.busy.ink";
 const LOOKS = [IDLE, RED, BUSY];
-// The FT88 looks (a plain button, a muted or red microphone) are gone.
-const OLD = ["subtle", "danger", "plain-disabled-text", "primary.on-disabled", "recording.danger-disabled-text"].map((tint) => `id:chat-composer-voice-icon.PhMicrophone.${tint}`);
+// The FT88 looks (a plain button, a muted or red microphone) are gone, and the filled primary one.
+const OLD = ["primary.primary-foreground", "subtle", "danger", "plain-disabled-text", "primary.on-disabled", "recording.danger-disabled-text"].map((tint) => `id:chat-composer-voice-icon.PhMicrophone.${tint}`);
+
+/** The glyph's colours in each theme (theme.json), as token() gives them: #rrggbbaa. */
+const SUBTLE = { light: "#2c435cff", dark: "#c9cfd9ff" } as const;
+const ON_ACCENT = { light: "#ffffffff", dark: "#0f141cff" } as const;
 
 /** The one glyph the voice button draws now, and no other (and no Stop square). */
 function expectLook(app: { count(selector: string): number }, look: string) {
@@ -24,17 +28,20 @@ function expectLook(app: { count(selector: string): number }, look: string) {
   expect(app.count("id:chat-composer-voice-icon.PhStop.ink")).toBe(0);
 }
 
-test("idle, the voice button is Send's primary circle; recording, a red one; neither hover reads as the other", () => {
+test("idle, the voice button is an outlined circle, never Send's filled one; recording, a red one; neither hover reads as the other", () => {
   const classes = (value: string) => value.split(/\s+/).filter(Boolean);
   const idle = voiceButtonLook("idle");
-  expect(idle).toEqual({ look: "primary", variant: "primary", tint: "primary-foreground", busy: false });
+  expect(idle).toEqual({ look: "idle", variant: "outlined", tint: "subtle", busy: false });
   // No voice state yet is idle.
   expect(voiceButtonLook(undefined)).toEqual(idle);
-  // Send's ready look is this primary circle: same box, side and fill.
-  // The composer's own 38pt circle (`size="md"`), not the default round button's 44pt.
-  const primary = classes(circleButtonClass({ size: "md", variant: idle.variant }));
-  for (const c of ["size-[38px]", "rounded-full", "bg-primary", "border-primary-line", "hover:bg-primary-hover", "active:bg-primary-press"]) expect(primary).toContain(c);
-  for (const c of primary) expect(/destructive|danger/.test(c)).toBe(false);
+  // The glyph's colour is its variant's, never what is written on a fill.
+  expect(idle.tint).toBe(circleIconColor(idle.variant));
+  // The composer's own 38pt circle (`size="md"`), not the default round button's 44pt: a hairline
+  // ring with nothing in it, and no solid finish.
+  const outlined = classes(circleButtonClass({ size: "md", variant: idle.variant }));
+  for (const c of ["size-[38px]", "rounded-full", "border", "border-line-soft", "bg-transparent", "hover:bg-hover", "active:bg-press"]) expect(outlined).toContain(c);
+  for (const c of outlined) expect(/primary|destructive|danger/.test(c)).toBe(false);
+  expect(circleSolidTone(idle.variant)).toBe(undefined);
 
   const recording = voiceButtonLook("recording");
   expect(recording).toEqual({ look: "recording", variant: "danger", tint: "on-accent", busy: false });
@@ -49,22 +56,26 @@ test("idle, the voice button is Send's primary circle; recording, a red one; nei
 
 for (const platform of ["linux", "android"] as const) {
   for (const colorScheme of ["light", "dark"] as const) {
-    test(`${platform}, ${colorScheme}: white microphone on red while recording, the stop action and label kept, primary again after`, async () => {
+    test(`${platform}, ${colorScheme}: the microphone on red while recording, the stop action and label kept, outlined again after`, async () => {
       const app = await open("./fixtures/voice-control-app.tsx", { width: 760, height: 600, locale: "en-US", platform, colorScheme });
       const report = () => JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as { presses: number; tint: string };
       const presses = () => report().presses;
       await app.waitFor("id:chat-composer-voice");
+      if (colorScheme === "dark") await app.press("id:set-dark");
       expectLook(app, IDLE);
-      // Send's white glyph.
-      expect(report().tint).toBe("#ffffffff");
+      // The theme's subtle glyph, dark on the light composer, light on the dark one, and no fill.
+      expect(report().tint).toBe(SUBTLE[colorScheme]);
+      const fill = () => app.viewStyle("id:chat-composer-voice")?.backgroundColor;
+      expect(fill()).toBe(undefined);
       expect(app.count("label:Voice input")).toBe(1);
       expect(app.enabled("id:chat-composer-voice")).toBe(true);
       expect(app.count("id:chat-composer-voice-beam")).toBe(0);
 
       await app.press("id:set-recording");
       expectLook(app, RED);
-      // White on red, in either theme (token() gives #rrggbbaa).
-      expect(report().tint).toBe("#ffffffff");
+      // On red, in either theme.
+      expect(report().tint).toBe(ON_ACCENT[colorScheme]);
+      expect(fill()).toBe(colorScheme === "dark" ? "#f4a097ff" : "#b23b24ff");
       // Still the button that ends the recording, named for it.
       expect(app.count("label:Stop and transcribe")).toBe(1);
       expect(app.enabled("label:Stop and transcribe")).toBe(true);
@@ -79,6 +90,8 @@ for (const platform of ["linux", "android"] as const) {
 
       await app.press("id:set-idle");
       expectLook(app, IDLE);
+      expect(report().tint).toBe(SUBTLE[colorScheme]);
+      await app.waitUntil(() => fill() === undefined);
       expect(app.count("id:chat-composer-voice-beam")).toBe(0);
       expect(app.count("label:Voice input")).toBe(1);
 

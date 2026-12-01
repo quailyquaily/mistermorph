@@ -228,20 +228,20 @@ function sameContext(a: any, b: any) {
 }
 
 /**
- * The voice button's look in each voice state: idle, the primary circle button (Send's, ready to
- * send) with a white glyph; recording, the danger circle (red) with the glyph still white;
- * transcribing, the busy primary button (Send's while sending: a soft box, an ink glyph, the beam).
- * `look` names it for the glyph's testID.
+ * The voice button's look in each voice state: idle, the outlined circle button (a hairline ring,
+ * no fill: Send alone is the filled one) with that variant's glyph; recording, the danger circle
+ * (red) with the glyph written on it; transcribing, the busy primary button (Send's while sending:
+ * a soft box, an ink glyph, the beam). `look` names it for the glyph's testID.
  */
 export function voiceButtonLook(state: "idle" | "recording" | "transcribing" | undefined): {
-  look: "primary" | "recording" | "busy";
+  look: "idle" | "recording" | "busy";
   variant: CircleButtonVariant;
   tint: TokenName;
   busy: boolean;
 } {
   if (state === "recording") return { look: "recording", variant: "danger", tint: "on-accent", busy: false };
   if (state === "transcribing") return { look: "busy", variant: "plain", tint: busyLook("primary").text, busy: true };
-  return { look: "primary", variant: "primary", tint: "primary-foreground", busy: false };
+  return { look: "idle", variant: "outlined", tint: circleIconColor("outlined"), busy: false };
 }
 
 /** The former voice/Send drum: its chambers' spacing, its axis below the button's centre,
@@ -806,12 +806,11 @@ export function ChatComposer(props: ChatComposerProps) {
     </CircleButton>
   );
 
-  // The mic, the primary circle button Send is once there is something to send (a 38-point circle
-  // of ink, a white 14-point glyph) whose presses count 3 points around it: a 44-point target for a
-  // finger. While it records it turns red, its glyph still white (voiceButtonLook), and is selected
-  // for screen readers (pressing it still stops); while the recording is transcribed it is the busy
-  // primary button Send is while sending (BusyBeam, busyLook). The glyph's testID names its look
-  // and tint, for tests (no headless image query).
+  // The mic, an outlined circle button (a 38-point ring, a 14-point glyph) whose presses count 3
+  // points around it: a 44-point target for a finger. While it records it is filled red
+  // (voiceButtonLook), and is selected for screen readers (pressing it still stops); while the
+  // recording is transcribed it is the busy primary button Send is while sending (BusyBeam,
+  // busyLook). The glyph's testID names its look and tint, for tests (no headless image query).
   const voiceLook = () => voiceButtonLook(props.voiceState);
   const voiceTint = (): TokenName => voiceLook().tint;
   const voiceControl = () => (
