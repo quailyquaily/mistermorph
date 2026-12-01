@@ -16,6 +16,10 @@ var errStreamConsumer = errors.New("llm stream consumer failed")
 var errInvalidResponse = errors.New("invalid LLM response")
 
 func (c *fallbackClient) chatWithRetry(ctx context.Context, client llm.Client, req llm.Request, profile string) (llm.Result, error) {
+	maxRetries := llmRequestRetries
+	if req.MaxRetries > 0 {
+		maxRetries = req.MaxRetries - 1
+	}
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return llm.Result{}, err
@@ -60,7 +64,7 @@ func (c *fallbackClient) chatWithRetry(ctx context.Context, client llm.Client, r
 			}
 		}
 		reason, eligible := fallbackEligibleReason(err)
-		if attempt >= llmRequestRetries || !eligible {
+		if attempt >= maxRetries || !eligible {
 			return llm.Result{}, err
 		}
 		// Preserve direct fallback for authentication, model/media compatibility,
@@ -76,13 +80,13 @@ func (c *fallbackClient) chatWithRetry(ctx context.Context, client llm.Client, r
 		if c.logger != nil {
 			c.logger.Warn("llm_request_retry",
 				"profile", profile, "model", req.Model, "scene", req.Scene,
-				"retry", attempt+1, "max_retries", llmRequestRetries, "reason", reason,
+				"retry", attempt+1, "max_retries", maxRetries, "reason", reason,
 				"delay", delay, "error", err.Error())
 		}
 		if notify, ok := ctx.Value(retryNotificationKey{}).(func(context.Context, RetryEvent)); ok && notify != nil {
 			notify(ctx, RetryEvent{
 				Model: req.Model, Profile: profile, Scene: req.Scene,
-				Attempt: attempt + 1, MaxRetries: llmRequestRetries,
+				Attempt: attempt + 1, MaxRetries: maxRetries,
 				Delay: delay, Reason: retryReasonDescription(err),
 			})
 		}

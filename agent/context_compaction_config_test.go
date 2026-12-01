@@ -62,3 +62,23 @@ func TestContextCompactionTriggerTokens(t *testing.T) {
 		t.Fatalf("trigger with an unknown window = %d, want 0", got)
 	}
 }
+
+func TestCheckpointMaxOutputTokens(t *testing.T) {
+	for _, tt := range []struct{ reserve, want int }{
+		{-1, 0}, {0, 0}, {4096, 4096}, {6553, 6553}, {12800, 12800}, {16000, 16000}, {64000, 16000},
+	} {
+		if got := checkpointMaxOutputTokens(tt.reserve); got != tt.want {
+			t.Errorf("checkpointMaxOutputTokens(%d) = %d, want %d", tt.reserve, got, tt.want)
+		}
+	}
+}
+
+func TestCheckpointRetainedEstimate(t *testing.T) {
+	for _, tt := range []struct{ reserve, want int }{
+		{-1, 0}, {0, 0}, {1000, 1000}, {4096, 4096}, {6553, 4096}, {12800, 4096}, {16000, 4096}, {64000, 4096},
+	} {
+		if got := checkpointRetainedEstimate(tt.reserve); got != tt.want {
+			t.Errorf("checkpointRetainedEstimate(%d) = %d, want %d", tt.reserve, got, tt.want)
+		}
+	}
+}

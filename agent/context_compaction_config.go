@@ -5,6 +5,15 @@ import "fmt"
 const (
 	defaultContextCompactionTriggerRatio = 0.80
 	contextCompactionTargetRatio         = 0.60
+
+	// checkpointMaxOutputCap is the most output tokens a checkpoint request asks for, and the output
+	// reserve assumed when the context window is unknown. Reasoning counts against it too.
+	checkpointMaxOutputCap = 16000
+	// checkpointRetryMaxOutput is the cap of the second request, made when the first one did not fit
+	// the context window.
+	checkpointRetryMaxOutput = 4096
+	// checkpointRetainedTokens is the size a checkpoint is expected to take in the context it replaces.
+	checkpointRetainedTokens = 4096
 )
 
 type ContextCompactionConfig struct {
@@ -102,12 +111,19 @@ func defaultContextOutputReserve(contextWindowTokens int) int {
 	return reserve
 }
 
+// checkpointMaxOutputTokens is the output cap of a checkpoint request.
 func checkpointMaxOutputTokens(outputReserve int) int {
 	if outputReserve <= 0 {
 		return 0
 	}
-	if outputReserve > 4096 {
-		return 4096
+	return min(checkpointMaxOutputCap, outputReserve)
+}
+
+// checkpointRetainedEstimate is how many tokens the checkpoint is expected to add back to the
+// context. It is not the request's output cap, which leaves room for reasoning and long checkpoints.
+func checkpointRetainedEstimate(outputReserve int) int {
+	if outputReserve <= 0 {
+		return 0
 	}
-	return outputReserve
+	return min(checkpointRetainedTokens, outputReserve)
 }

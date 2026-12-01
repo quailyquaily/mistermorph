@@ -69,6 +69,7 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 	if err != nil {
 		return llm.Result{}, err
 	}
+	// base has this profile's RequestTimeout and applies req.MinRequestTimeout to it.
 	return base.Chat(ctx, req)
 }
 

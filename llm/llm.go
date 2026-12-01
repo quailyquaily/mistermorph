@@ -132,6 +132,13 @@ type Request struct {
 	// ValidateResult lets the retrying client reject unusable successful responses.
 	// It is optional; callers without an agent response schema leave it unset.
 	ValidateResult func(Result) error
+	// MinRequestTimeout overrides the profile's request_timeout for this call only.
+	// When the profile timeout is lower, MinRequestTimeout is used instead.
+	// Zero means no override.
+	MinRequestTimeout time.Duration
+	// MaxRetries limits the attempts made for this request on each profile, the first one included:
+	// 3 means two retries. Zero means use the global default (6 attempts).
+	MaxRetries int
 }
 
 type Client interface {

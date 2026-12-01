@@ -156,9 +156,9 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 		return llm.Result{}, fmt.Errorf("a decision-only profile supports Evaluate, not Chat")
 	}
 	start := time.Now()
-	if c.requestTimeout > 0 {
+	if timeout := max(c.requestTimeout, req.MinRequestTimeout); timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.requestTimeout)
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	if strings.TrimSpace(req.InferenceProvider) == "" && c.inferenceProvider != "" {

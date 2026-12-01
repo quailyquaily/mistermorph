@@ -1,15 +1,18 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
@@ -575,5 +578,190 @@ func TestForceConclusionUsesContextCompaction(t *testing.T) {
 	}
 	if final == nil || final.Output != "done" {
 		t.Fatalf("final = %#v", final)
+	}
+}
+
+func TestUnknownWindowCompactionReserves16000(t *testing.T) {
+	history := []llm.Message{{Role: "user", Content: "old history"}, {Role: "assistant", Content: "old answer"}}
+	for _, tt := range []struct {
+		name       string
+		manual     bool
+		checkpoint int
+	}{
+		{name: "passive", checkpoint: 1},
+		{name: "manual", manual: true, checkpoint: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &contextCompactionTestClient{handler: func(index int, _ llm.Request) (llm.Result, error) {
+				switch {
+				case index < tt.checkpoint:
+					return llm.Result{}, llm.MarkContextLengthError(errors.New("too long"))
+				case index == tt.checkpoint:
+					return contextCompactionResult(), nil
+				default:
+					return finalResponse("done"), nil
+				}
+			}}
+			engine := newContextCompactionEngine(client, contextCompactionTestConfig())
+			if _, _, err := engine.Run(context.Background(), "current", RunOptions{
+				History:               history,
+				ContextCompactionOnly: tt.manual,
+			}); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			calls := client.allCalls()
+			if len(calls) <= tt.checkpoint || !strings.HasSuffix(calls[tt.checkpoint].Scene, "context_compact") {
+				t.Fatalf("calls = %#v", calls)
+			}
+			if got := calls[tt.checkpoint].Parameters["max_tokens"]; got != 16000 {
+				t.Fatalf("checkpoint max_tokens = %v, want 16000", got)
+			}
+		})
+	}
+	decision := (&Engine{}).manualContextCompactionDecision(&engineLoopState{
+		contextCompaction: resolveContextCompactionConfig(ContextCompactionConfig{}, false),
+		messages:          history,
+	})
+	if decision.OutputReserve != 16000 {
+		t.Fatalf("manual output reserve = %d, want 16000", decision.OutputReserve)
+	}
+}
+
+func TestContextCompactionReleaseTargetIgnoresCheckpointCap(t *testing.T) {
+	for _, tt := range []struct{ reserve, want int }{
+		{0, 40_000}, {2000, 42_000}, {4096, 44_096}, {6553, 44_096}, {12800, 44_096}, {16000, 44_096}, {64000, 44_096},
+	} {
+		decision := contextCompactionDecision{EstimatedInput: 100_000, InputLimit: 100_000, OutputReserve: tt.reserve}
+		if got := contextCompactionReleaseTarget(decision, &engineLoopState{}, nil); got != tt.want {
+			t.Errorf("release target with reserve %d = %d, want %d", tt.reserve, got, tt.want)
+		}
+	}
+}
+
+func TestCompactContextRetriesWithSmallerCapOnContextLengthError(t *testing.T) {
+	tooLong := llm.MarkContextLengthError(errors.New("too long"))
+	tooLongAgain := llm.MarkContextLengthError(errors.New("still too long"))
+	other := errors.New("openai responses incomplete: max_output_tokens")
+	for _, tt := range []struct {
+		name    string
+		reserve int
+		errs    []error
+		caps    []int
+		wantErr error
+	}{
+		{name: "second request succeeds", reserve: 64000, errs: []error{tooLong}, caps: []int{16000, 4096}},
+		{name: "second request fails", reserve: 64000, errs: []error{tooLong, tooLongAgain}, caps: []int{16000, 4096}, wantErr: tooLongAgain},
+		{name: "unknown reserve", reserve: 0, errs: []error{tooLong}, caps: []int{16000, 4096}},
+		{name: "cap just above", reserve: 4097, errs: []error{tooLong}, caps: []int{4097, 4096}},
+		{name: "cap already 4096", reserve: 4096, errs: []error{tooLong}, caps: []int{4096}, wantErr: tooLong},
+		{name: "another error", reserve: 64000, errs: []error{other}, caps: []int{16000}, wantErr: other},
+		{name: "no error", reserve: 12800, caps: []int{12800}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &contextCompactionTestClient{handler: func(index int, _ llm.Request) (llm.Result, error) {
+				if index < len(tt.errs) {
+					return llm.Result{}, tt.errs[index]
+				}
+				return contextCompactionResult(), nil
+			}}
+			var logs bytes.Buffer
+			extra := map[string]any{"temperature": 0.2}
+			st := &engineLoopState{
+				messages: []llm.Message{
+					{Role: "system", Content: "system"},
+					{Role: "user", Content: "private history"},
+					{Role: "assistant", Content: "private answer"},
+					{Role: "user", Content: "task"},
+				},
+				fixedMessageCount:   1,
+				extraParams:         extra,
+				contextWindowTokens: 200_000,
+				checkpointStore:     newRunLocalCheckpointStore(),
+				agentCtx:            NewContext("task", 5),
+				log:                 slog.New(slog.NewTextHandler(&logs, nil)),
+			}
+			err := newContextCompactionEngine(client, contextCompactionTestConfig()).compactContext(
+				context.Background(), st, 0, contextCompactionDecision{CompactFullPrefix: true, OutputReserve: tt.reserve})
+			if tt.wantErr == nil && err != nil || tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("compactContext() error = %v, want %v", err, tt.wantErr)
+			}
+			calls := client.allCalls()
+			if len(calls) != len(tt.caps) {
+				t.Fatalf("calls = %d, want %d", len(calls), len(tt.caps))
+			}
+			for i, call := range calls {
+				if call.Parameters["max_tokens"] != tt.caps[i] || call.Parameters["temperature"] != 0.2 {
+					t.Errorf("call %d parameters = %v, want max_tokens %d", i, call.Parameters, tt.caps[i])
+				}
+				if call.MaxRetries != 3 || call.MinRequestTimeout != 300*time.Second {
+					t.Errorf("call %d retries/timeout = %d/%s, want 3/5m0s", i, call.MaxRetries, call.MinRequestTimeout)
+				}
+			}
+			if _, ok := extra["max_tokens"]; ok {
+				t.Error("the run's own parameters were changed")
+			}
+
+			lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+			if len(tt.errs) == 0 {
+				if logs.Len() != 0 {
+					t.Fatalf("logs = %q, want none", logs.String())
+				}
+				return
+			}
+			if len(lines) != len(tt.errs) {
+				t.Fatalf("log lines = %q, want %d", lines, len(tt.errs))
+			}
+			for i, line := range lines {
+				for _, want := range []string{
+					"level=WARN",
+					fmt.Sprintf("max_output_tokens=%d ", tt.caps[i]),
+					fmt.Sprintf("output_reserve=%d ", tt.reserve),
+					"context_window_tokens=200000 ",
+					"elapsed=",
+					tt.errs[i].Error(),
+				} {
+					if !strings.Contains(line, want) {
+						t.Errorf("log line %q is missing %q", line, want)
+					}
+				}
+				if strings.Contains(line, "private") {
+					t.Errorf("log line has message content: %q", line)
+				}
+			}
+		})
+	}
+}
+
+func TestOnlyCheckpointRequestsOverrideTimeoutAndRetries(t *testing.T) {
+	client := &contextCompactionTestClient{handler: func(index int, _ llm.Request) (llm.Result, error) {
+		switch index {
+		case 0:
+			return contextCompactionToolResult(), nil
+		case 1:
+			return contextCompactionResult(), nil
+		default:
+			return finalResponse("done"), nil
+		}
+	}}
+	if _, _, err := newContextCompactionEngine(client, contextCompactionTestConfig()).Run(context.Background(), "old task", RunOptions{
+		Scene:               "chat.loop",
+		ContextWindowTokens: 1000,
+	}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	calls := client.allCalls()
+	if len(calls) != 3 {
+		t.Fatalf("calls = %d, want 3", len(calls))
+	}
+	for i, call := range calls {
+		wantRetries, wantTimeout := 0, time.Duration(0)
+		if call.Scene == "chat.context_compact" {
+			wantRetries, wantTimeout = 3, 300*time.Second
+		} else if i == 1 {
+			t.Fatalf("second call scene = %q, want compaction", call.Scene)
+		}
+		if call.MaxRetries != wantRetries || call.MinRequestTimeout != wantTimeout {
+			t.Errorf("%s: retries/timeout = %d/%s, want %d/%s", call.Scene, call.MaxRetries, call.MinRequestTimeout, wantRetries, wantTimeout)
+		}
 	}
 }
