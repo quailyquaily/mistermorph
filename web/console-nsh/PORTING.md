@@ -65,7 +65,7 @@ stays the reference for behaviour, states and copy until the cutover.
    from `lib/core/context.js`) so auth, proxying and 401 handling stay as they were. WebSocket URLs come
    from `buildConsoleStreamURL`; `WebSocket` is a global.
 10. **Do not swallow errors** silently: `console.warn` at least, and show what the Vue page showed.
-11. **Copy is the Vue page's:** reuse its `t(...)` keys. Add a key to all three locales in
+11. **Copy is the Vue page's:** reuse its `t(...)` keys. Add a key to every language's table in
     `lib/i18n/index.js` only when no key fits (tell the integrator).
 12. **If something cannot be ported, say so in your report.** Never leave a control that looks done
     and does nothing.

@@ -141,7 +141,7 @@ test("the head is quiet: the title, the theme and the language as dropdowns and 
     expect(app.count("id:uig-logout")).toBe(0);
     expect(app.count("id:uig-count")).toBe(0);
     expect(app.count("id:uig-last-action")).toBe(0);
-    for (const text of ["Logout", "Theme", "中文", "日本語"]) expect(app.texts()).not.toContain(text);
+    for (const text of ["Logout", "Theme", ...LANGUAGES.slice(1).map((item) => item.label)]) expect(app.texts()).not.toContain(text);
     expect(app.texts().some((text) => text.includes("A testing page") || text.includes("No demo control") || /\d+ components/.test(text))).toBe(false);
   };
   for (const width of [360, 390]) await check((await openConsole({ location: PATH, platform: "android", width, height: 780 })).app);
@@ -327,7 +327,7 @@ test("the address can name the section and the filter to start with", async () =
 });
 
 test("the language control is the console's own: every language, the page and the examples change in place", async () => {
-  expect(LANGUAGES.map((item) => item.value)).toEqual(["en", "zh", "ja"]);
+  expect(LANGUAGES.map((item) => item.value)).toEqual(["en", "zh", "zh-tw", "ja", "es", "ko", "fr"]);
   const { app } = await openConsole({ location: PATH });
   await app.waitFor("id:ui-components-page");
   expect(app.shows("id:uig-language >> text:English")).toBe(true);
@@ -340,12 +340,18 @@ test("the language control is the console's own: every language, the page and th
   };
   // English: the page's own strings and a production component's string.
   await examples("Save");
-  await chooseLanguage(app, "中文");
-  await app.waitFor("text:UI 组件");
-  await examples("保存");
-  await chooseLanguage(app, "日本語");
-  await app.waitFor("text:UI コンポーネント");
-  await examples("保存");
+  for (const [name, title, save] of [
+    ["中文", "UI 组件", "保存"],
+    ["繁體中文（台灣）", "UI 元件", "儲存"],
+    ["Español", "Componentes de UI", "Guardar"],
+    ["한국어", "UI 구성 요소", "저장"],
+    ["Français", "Composants d'interface", "Enregistrer"],
+    ["日本語", "UI コンポーネント", "保存"],
+  ]) {
+    await chooseLanguage(app, name);
+    await app.waitFor(`text:${title}`);
+    await examples(save);
+  }
   // The same page, still: no navigation, and the choice is the console's saved language.
   expect(lastLocation(app)).toBe(before);
   expect(app.host.calls().filter((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "quail-language").map((call) => (call.data as any)?.value).at(-1)).toBe("ja");
@@ -356,6 +362,13 @@ test("the language control is the console's own: every language, the page and th
 test("a saved language opens the gallery in it", async () => {
   const { app } = await openConsole({ location: PATH, kv: { "quail-language": "ja" } });
   await app.waitFor("text:UI コンポーネント");
+});
+
+test("a saved language with a region's own script opens the gallery in it, apart from the other", async () => {
+  for (const [lang, title] of [["zh", "UI 组件"], ["zh-tw", "UI 元件"]]) {
+    const { app } = await openConsole({ location: PATH, kv: { "quail-language": lang } });
+    await app.waitFor(`text:${title}`);
+  }
 });
 
 test("the controls work on local state, the overlays open and close, and nothing is asked of the console", async () => {

@@ -1,4 +1,4 @@
-// The language menu (the Vue console's AppLanguageSelector): English, 中文, 日本語.
+// The language menu (the Vue console's AppLanguageSelector): one row for each language.
 import { Text, View } from "nsh";
 import { localeState } from "../lib/stores/index.js";
 import { DropdownMenu, Icon } from "./ui";
@@ -11,7 +11,11 @@ const TRIGGER_CORNERS = cornersClass(fittingRadius(RADIUS.control, 24));
 export const LANGUAGES = [
   { value: "en", label: "English" },
   { value: "zh", label: "中文" },
+  { value: "zh-tw", label: "繁體中文（台灣）" },
   { value: "ja", label: "日本語" },
+  { value: "es", label: "Español" },
+  { value: "ko", label: "한국어" },
+  { value: "fr", label: "Français" },
 ];
 
 export function LanguageSelector(props: { class?: string }) {
