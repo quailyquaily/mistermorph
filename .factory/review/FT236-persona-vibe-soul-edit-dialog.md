@@ -1,3 +1,7 @@
+---
+branch: factory/FT236-persona-vibe-soul-edit-dialog
+round: 1
+---
 # Persona: edit "Vibe" and "Soul" in a dialog behind an edit button, not inline
 
 ## lyric · 2026-12-02 00:15
@@ -32,3 +36,18 @@ Derived acceptance below; the owner's words are the request.
 5. `nsh check` in `web/console-nsh` and the Console tests (`web/console-nsh/scripts/test.sh`) pass.
 
 Intake only: no product code changed, nothing built or run.
+
+
+## factory · plan · 2026-12-02 03:30
+Behaviour: on Settings → Persona the Vibe and Soul fields are no longer inline editors; each is a compact row (label + note) with a pencil edit button at its right, opening a `SettingDialog` whose body is a multiline text field. Soul's dialog is a plain textarea (the markdown editor and its heading decorations are dropped). Apply writes the dialog's draft back to the same store draft (`updatePersonaField("vibe")` / `updatePersonaSoulContent`); the section's save bar persists it as before; Cancel/backdrop/Escape drop the draft.
+Scope: `web/console-nsh/pages/settings/sections/PersonaSection.tsx` and a new `web/console-nsh/components/settings/SettingText.tsx` modelled on `SettingJson` (the "openai options" pattern). Out: profile image, name/emoji/creature, the name-sets panel, the store semantics, other sections, the setup page.
+Decisions: the rows show no value, as `SettingJson` does; keep the `settings-persona-vibe` / `settings-persona-soul` testIDs on the rows plus `-edit` / `-dialog` / `-input` children; reuse the `settings_json_edit` button label; keep the Soul line/char meta on the row; Vibe field 6 rows, Soul 18.
+Checking: `nsh check`; `web/console-nsh/scripts/test.sh`; the repo `test` command; updated `tests/settings-page.test.tsx`.
+
+## factory · 2026-12-02 03:35
+Built `factory/FT236-persona-vibe-soul-edit-dialog` (commit c024e998). Vibe and Soul became rows with a pencil button opening a `SettingDialog`; Soul's dialog is a plain multiline text field; the inline `AppMarkdownEditor`, `markdownHeadingDecorations` and the now-unused `markdownHeadings.ts` are gone. `SettingText.tsx` mirrors `SettingJson`.
+Decisions: rows show no value; testIDs kept on the rows with `-edit`/`-dialog`/`-input` children; label reuses `settings_json_edit`; Vibe 6 rows, Soul 18, growing with the text. The coder also fixed a long-text dialog scroll trap (`PORTING.md`) and ignored Escape during an input-method composition (`TextField.onCompositionChange`).
+Installs: none.
+Tests: `nsh check` passes; repo `gofmt` / `go vet ./...` / `go test ./...` pass. `web/console-nsh/scripts/test.sh`: 218/220 files pass; only `tests/todo-calendar.test.tsx` fails — a clock/time-zone test that fails the same way on a clean `origin/master` worktree, unrelated to this change. `tests/settings-page.test.tsx` passes.
+Not checked: the desktop app, the Android app and Safari; the input-method case used simulated events.
+Written outside dir: `/tmp/tmp.BJ8Zv3CbTz` (test-suite logs), `/tmp/claude-995` (coder harness), `/tmp/tmp.mreKKw6hbx` (coder scratch).
