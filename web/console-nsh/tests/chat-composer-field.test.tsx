@@ -8,7 +8,7 @@
 // tests/fixtures/composer-field-app.tsx, which lays the row out as ChatComposer does.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
-import { COMPOSER_CONTROL_SIZE, COMPOSER_LINE_HEIGHT, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_TWO_ROW_FIELD, COMPOSER_VOICE_BAR_CLASS, composerFieldBox, composerFrameBorder, composerFrameClass, composerRowClass } from "../components/chat/composerField";
+import { COMPOSER_CONTROL_SIZE, COMPOSER_LINE_HEIGHT, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_TWO_ROW_FIELD, COMPOSER_VOICE_BAR_CLASS, composerFieldBox, composerFrameBorder, composerFrameClass, composerHeldBox, composerHeldShape, composerRowClass } from "../components/chat/composerField";
 import { COMPOSER_INPUT_CLASS, COMPOSER_PLACEHOLDER_STYLE, composerPlaceholderShown, composerSlotClass } from "../components/chat/ComposerFieldSlot";
 import { PLACEHOLDERS } from "./fixtures/composerPlaceholders";
 
@@ -16,6 +16,8 @@ type Frame = { x: number; y: number; w: number; h: number };
 type State = {
   value: string;
   rows: "one" | "two";
+  /** The shape two rows are held in before they ease to their own. */
+  held: "line" | "draft" | null;
   multi: boolean;
   /** The text's height at the field's width above the controls, from the hidden copy. */
   height: number;
@@ -444,11 +446,14 @@ for (const [device, options] of [
       await app.waitUntil(() => state().measures.text === state().value && app.value("id:live-input") === state().value);
       await app.wait(150);
     };
-    // Out of the one row a draft of several lines changes the rows: no easing.
+    // Out of the one row a draft of several lines changes the rows, eased once from the one row's
+    // shape: the frame and the controls where they were, the field as wide as it stays.
+    const one = report();
     await app.press("id:live-put-long");
     await settle();
     expectExpanded(report(), "live", "the long draft");
-    expect(eased()).toBe(0);
+    expect(eased()).toBe(1);
+    expectHeldShape(one, report(), "draft");
     const before = { height: state().height, width: (report()["live-field"] as Frame).w, changes: state().changes };
     // As much again pasted after it: the field grows in one eased move, as wide as before.
     await app.press("id:live-put-longer");
@@ -456,7 +461,7 @@ for (const [device, options] of [
     expectExpanded(report(), "live", "the pasted draft");
     expect(state().height).toBeGreaterThan(before.height + COMPOSER_LINE_HEIGHT / 2);
     near((report()["live-field"] as Frame).w, before.width);
-    expect(eased()).toBe(1);
+    expect(eased()).toBe(2);
     expectOneMove(state(), before.changes, "the pasted draft");
   }, 60000);
 
@@ -466,6 +471,8 @@ for (const [device, options] of [
     await app.press("id:live-put-long");
     await app.waitUntil(() => state().measures.text === state().value && state().rows === "two");
     await app.wait(150);
+    // The change of rows alone.
+    expect(report().eased).toBe(1);
     const seen: number[] = [];
     for (const width of [options.width + 160, options.width, options.width - 100, options.width]) {
       await app.setViewport(width, 2400);
@@ -476,9 +483,62 @@ for (const [device, options] of [
     expect(seen[0]).toBeLessThanOrEqual(seen[1]);
     expect(seen[2]).toBeGreaterThan(seen[1]);
     near(seen[3], seen[1]);
-    expect((report().eased as number | undefined) ?? 0).toBe(0);
+    expect(report().eased).toBe(1);
+  }, 60000);
+
+  test(`on ${device}, the focus eases the frame from the one row's shape, the field at its full width, and back`, async () => {
+    const { app, report } = await openRow(options);
+    const state = () => report()["live-state"] as State;
+    const one = report();
+    await app.press("id:live-focus");
+    await app.waitUntil(() => state().focused && state().rows === "two");
+    await app.wait(150);
+    expectExpanded(report(), "live", "focused");
+    expect(state().held).toBe(null);
+    expect(report().eased).toBe(1);
+    expectHeldShape(one, report(), "line");
+    const two = report();
+    // Left, it eases from where it is, in one step.
+    await app.press("id:live-blur");
+    await app.waitUntil(() => state().rows === "one");
+    await app.wait(150);
+    expectAligned(report(), "live");
+    expect(report().eased).toBe(2);
+    expect(report().easedFrom).toEqual({ shell: two["live-shell"], field: two["live-field"], add: two["live-add"], actions: two["live-actions"] });
+    expect(report()["live-shell"]).toEqual(one["live-shell"]);
   }, 60000);
 }
+
+/** What the frame eased from as the rows became two (`after`): the shape it had on the one row
+ *  (`one`), with the field as wide as it is after, its line (if it is empty) where it was. */
+function expectHeldShape(one: Record<string, any>, after: Record<string, any>, held: "line" | "draft") {
+  const from = after.easedFrom as Record<"shell" | "field" | "add" | "actions", Frame>;
+  near(from.shell.h, (one["live-shell"] as Frame).h, 0.001);
+  expect((after["live-shell"] as Frame).h).toBeGreaterThan(from.shell.h + COMPOSER_LINE_HEIGHT);
+  for (const part of ["add", "actions"] as const) expect(from[part]).toEqual(one[`live-${part}`]);
+  const field = after["live-field"] as Frame;
+  near(from.field.w, field.w, 0.001);
+  const oneField = one["live-field"] as Frame;
+  if (held === "draft") {
+    near(from.field.x, field.x, 0.001);
+    near(from.field.h, 1);
+  } else {
+    near(from.field.x, oneField.x, 0.001);
+    near(from.field.y, oneField.y + (one["live-state"] as State).box.paddingTop);
+    near(from.field.h, field.h, 1.5);
+  }
+}
+
+test("two rows held in the one row's shape: its height, the empty field's line where it was, a draft from nothing", () => {
+  expect(composerHeldShape("line")).toEqual({ height: 54, left: 36, top: (54 - COMPOSER_LINE_HEIGHT) / 2 - 12 });
+  // Without the add button the one row's field starts further left.
+  expect(composerHeldShape("line", 8).left).toBe(6);
+  expect(composerHeldShape("draft")).toEqual({ height: 54, left: 0, top: 0 });
+  expect(composerHeldBox("line")).toEqual(composerFieldBox(true, COMPOSER_LINE_HEIGHT));
+  expect(composerHeldBox("draft").height).toBe(1);
+  // A line taller than the controls (a large font): the row grows with it, as it does itself.
+  expect(composerHeldShape("line", 38, 44)).toEqual({ height: 60, left: 36, top: -4 });
+});
 
 test("the one-row box centres a LINE_HEIGHT line in the controls' height whatever the field measures", () => {
   const top = (COMPOSER_CONTROL_SIZE - COMPOSER_LINE_HEIGHT) / 2;
