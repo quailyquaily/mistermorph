@@ -21,7 +21,7 @@ import { currentRoute, goBackTo, navigate, navigation } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
 import { forgetScroll, scrollAreaKey, useScrollMemory } from "../../lib/scrollMemory";
 import { onSystemBack } from "../../lib/systemBack";
-import { SoloGroupState, SoloJobRowView, SoloLoadError, SoloOlderRow, soloJobGroups, soloThreadGroups, SoloThreadRowView, SoloUnavailable, type SoloGroup } from "./SoloRows";
+import { SoloGroupSkeleton, SoloGroupState, SoloJobRowView, SoloLoadError, SoloOlderRow, soloJobGroups, soloThreadGroups, SoloThreadRowView, SoloUnavailable, type SoloGroup } from "./SoloRows";
 import {
   soloHasOlder,
   soloJobs,
@@ -51,8 +51,8 @@ function shownGroup(groups: { id: string }[]) {
   return soloShownGroup(untracked(currentRoute).query.show, groups.map((group) => group.id)) as string;
 }
 
-/** One group: its heading, then its rows or the few words in their place. */
-function Section<Row, ID extends string>(props: { group: SoloGroup<Row, ID>; row: (row: () => Row) => JSX.Element; rowKey: (row: Row) => string; testID: string; onNode: (node: ViewRef) => void }) {
+/** One group: its heading, then its rows, or placeholders and the few words in their place. */
+function Section<Row, ID extends string>(props: { group: SoloGroup<Row, ID>; kind: "threads" | "jobs"; row: (row: () => Row) => JSX.Element; rowKey: (row: Row) => string; testID: string; onNode: (node: ViewRef) => void }) {
   return (
     <View ref={(node: ViewRef) => props.onNode(node)} class="pb-3" testID={`${props.testID}-${props.group.id}`}>
       <View
@@ -73,6 +73,7 @@ function Section<Row, ID extends string>(props: { group: SoloGroup<Row, ID>; row
       <Each of={props.group.rows()} key={(row) => props.rowKey(row)}>
         {(row) => props.row(row)}
       </Each>
+      <SoloGroupSkeleton rows={props.group.rows().length} status={props.group.status()} error={props.group.error()} kind={props.kind} mobile={isMobile()} />
       <SoloGroupState
         rows={props.group.rows().length}
         status={props.group.status()}
@@ -169,6 +170,7 @@ function Sections<Row, ID extends string>(props: {
               {(group) => (
                 <Section
                   group={group()}
+                  kind={props.kind}
                   row={props.row}
                   rowKey={props.rowKey}
                   testID={props.testID}

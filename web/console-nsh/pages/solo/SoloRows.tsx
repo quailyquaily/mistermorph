@@ -1,9 +1,9 @@
 // The rows of Solo's dashboard and of its two overview pages (a work thread's, a pinned topic's, a job's), the groups
-// they are in, and what a list shows in their place: that it is loading, empty, or could not be
-// refreshed. One row for both: an icon, the title (its whole text in the tooltip), one quiet line that says its state or when it
+// they are in, and what a list shows in their place: that it is loading (with placeholder rows on the
+// pages), empty, or could not be refreshed. One row for both: an icon, the title (its whole text in the tooltip), one quiet line that says its state or when it
 // changed last, and the topic list's status mark.
 import type { JSX } from "nsh";
-import { cleanup, Image, Text, token, untracked, View } from "nsh";
+import { cleanup, effect, Image, signal, Text, token, untracked, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { FadeText } from "../../components/motion/FadeText";
@@ -199,6 +199,46 @@ export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; onOpen
       onPress={props.row.topicID ? () => props.onOpen(props.row) : undefined}
       testID={`solo-job-${props.row.jobID}`}
     />
+  );
+}
+
+/** How many placeholder rows a group shows while nothing of it is known. */
+const SKELETON_ROWS = 5;
+
+/** A row's place while it loads: its icon, and bars for its title and its quiet line. Said by the words under it, not by itself. */
+export function SoloSkeletonRow(props: { kind: "threads" | "jobs"; index: number; mobile: boolean }) {
+  return (
+    <View
+      class={`${props.mobile ? "min-h-12" : "min-h-11"} flex-row items-center gap-2.5 border border-transparent px-3 py-1.5`}
+      accessibilityElementsHidden
+      testID={`skeleton-${props.kind}-${props.index}`}
+    >
+      <View class="size-5 animate-pulse rounded-full bg-muted" />
+      <View class="min-w-0 flex-1 gap-2">
+        <View class="h-3 w-[60%] animate-pulse rounded-(--radius) bg-muted" />
+        <View class="h-2.5 w-[40%] animate-pulse rounded-(--radius) bg-muted" />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Placeholder rows over a group's "Loading...", until it is known once. Later looks that find it empty
+ * still (a topic asked for by its ID) do not bring them back, which would move the page under the reader.
+ */
+export function SoloGroupSkeleton(props: { rows: number; status: SoloWorkStatus; error: string; kind: "threads" | "jobs"; mobile: boolean }) {
+  const settled = signal(false);
+  effect(() => {
+    if (props.rows > 0 || props.status === "ready" || soloFailed(props.status, props.error)) settled.set(true);
+  });
+  return (
+    <View>
+      <If when={!settled() && props.rows === 0 && props.status === "loading"}>
+        <Each of={Array.from({ length: SKELETON_ROWS }, (_, index) => index)}>
+          {(index) => <SoloSkeletonRow kind={props.kind} index={index()} mobile={props.mobile} />}
+        </Each>
+      </If>
+    </View>
   );
 }
 
