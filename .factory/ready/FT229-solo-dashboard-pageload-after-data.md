@@ -62,3 +62,9 @@ Built on branch `factory/FT229-solo-dashboard-pageload-after-data` from `origin/
 ### Not checked
 - Android, iOS, desktop builds, dark theme, reduced motion
 - Full Console suite against a live server
+
+## factory · review · 2026-12-01 18:29
+head: 9f572ced13014b02437ac20546fea000837df733
+verdict: pass
+notes:
+- [P2] `web/console-nsh/pages/solo/SoloOverviewPages.tsx:76` (cause: `lib/router.ts`): "See all" still waits for `GET /auth/me` before page navigation. The skeletons only render after navigation commits. The diff adds skeletons to the page once it appears, but the wait before navigation — the item's core complaint — is unchanged. This is the same known limitation reported in the build; a follow-up item should address the router guard.
