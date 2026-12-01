@@ -1,3 +1,7 @@
+---
+branch: factory/FT238-settings-logs-row-and-setup-back-button
+round: 1
+---
 # Settings → System: the logs button on one row, and a Setup circle back button
 
 ## lyric · 2026-12-02 00:22
@@ -38,3 +42,20 @@ Both points are small Settings/Setup UI fixes in the Console (`web/console-nsh`)
 4. Update tests that assert the old row layout or the removed note (`setup-reentry`, `setup-reentry`/`setup-configured`/`setup-loading` files and any Settings-System test); `nsh check` in `web/console-nsh` and `web/console-nsh/scripts/test.sh` pass.
 
 Intake only: no product code changed, nothing built or run.
+
+## factory · plan · 2026-12-02 04:52
+Behaviour: (1) Settings → System: the Logs row keeps its control beside the title on phones; (2) Setup reentry: the note text is removed, and the way back is the standard circle BackButton, above the panel with a bottom margin.
+Scope: `web/console-nsh/pages/settings/sections/SystemSection.tsx` (pass `inline`) and `web/console-nsh/pages/setup/SetupPage.tsx` (reentry block), plus the now-unused `setup_reentry_note` string and the tests asserting the old layout.
+Decisions: the Logs `SettingRow` gets `inline`; `BackButton` reuses `setup_action_back_to_settings` as its tooltip/accessible name and keeps `testID setup-back-to-settings` and `s.backToSettings()`; `setup_reentry_note` is dropped from en/zh/ja. Other Settings rows, other Setup stages and the reentry save logic are untouched.
+Checking: `nsh check` in `web/console-nsh`; `tests/setup-reentry.test.tsx` and `tests/settings-page-sections.test.tsx`; manual look at both layouts on a 360pt phone.
+
+## factory · 2026-12-02 04:52
+Built on `factory/FT238-settings-logs-row-and-setup-back-button`, commit 72219dd8.
+- Settings → System: the Logs row is `inline`, so title/note and the "Open Logs" button share one row on phones.
+- Setup reentry: the note is gone; the outlined button becomes the circle `BackButton` (PhArrowLeft), moved out of the card and above the panel with `mb-3`. Same action and `testID`.
+- i18n: `setup_reentry_note` removed in en/zh/ja; `setup_action_back_to_settings` kept as the button's accessible name.
+- Tests updated in `tests/setup-reentry.test.tsx` to assert the icon button by label/testID and that no visible "Back to Settings"/note text remains.
+Installs: none (nsh chose its own TypeScript inside $TMPDIR).
+Test: factory `test` (gofmt/vet/go test) passes; `nsh check` passes; `setup-reentry` 31/31 and `settings-page-sections` 20/20 pass.
+Decisions: the back row is capped at 640pt like the panel, so it reads as separate above it. `BackButton` is the plain variant, like the other page back arrows.
+Not checked: the real pages in a browser (harness is headless); no automated test asserts the Logs row's on-phone layout. `web/console-nsh/scripts/test.sh` has 11 unrelated file failures on this machine (JST-vs-UTC todo-calendar tests and Chrome socket-path limits), the same on base where checked.
