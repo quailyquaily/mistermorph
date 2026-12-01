@@ -71,3 +71,10 @@ Test result:
 - Console `scripts/test.sh`: 240 ok, 2 failed — `tests/todo-calendar.test.tsx` and the Chrome `tests/web/chat-composer-rows.test.tsx`; both fail the same way on `origin/master` (JST clock / Chrome timing), confirmed independently on a clean master worktree, so neither is from this item.
 - Item tests pass on their own: `tests/stats.test.tsx` (9/9), `tests/themes.test.tsx` (14/14), `tests/rolling-number.test.tsx` (2/2), `lib/core/daily-usage.test.mjs`.
 Not checked: the desktop and Android apps on a device; reduced motion and enlarged text with the new skeletons; screen-reader speech. "By API Host" / "By Model" still say "No usage records" while loading (out of scope).
+
+## factory · review · 2026-12-02 03:17
+head: fe39009058e2b140d2bddf22697a05a1b04cb3a3
+verdict: pass
+notes:
+- [P2] web/console-nsh/components/observe/DailyUsagePanel.tsx:733: the daily figures row still renders plain Text from the old tween (`rolled`/`shown`), so right after the skeleton goes the row can flash `$0.00` and the `active` count never rolls; render each value with `RollingNumber rollIn` from the final figures and drop the tween.
+- [P3] web/console-nsh/pages/stats/StatsPage.tsx:184: a large token total (non-wrapping RollingNumber in a flex-1 column) runs into the requests figure on a narrow phone with enlarged text; base wrapped it. Cap the figure size to its column when text is enlarged, or stack the two figures.
