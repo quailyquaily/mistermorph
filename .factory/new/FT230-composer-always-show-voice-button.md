@@ -1,6 +1,6 @@
 ---
 branch: factory/FT230-composer-always-show-voice-button
-round: 1
+round: 2
 ---
 
 # Solo composer: always show voice input button beside send button, don't switch
@@ -90,3 +90,13 @@ Fix round 2, built as commit `d6082386` on branch `factory/FT230-composer-always
 
 ### Not checked
 - End-to-end voice flow with a real microphone (no mic available in CI).
+
+## factory · review · 2026-12-01 19:21
+head: d6082386a02572b950fd4ef9e333ad791e6a3b19
+verdict: fix
+fix:
+- [P2] `web/console-nsh/components/chat/insertSpaced.ts:12`: inserting beside punctuation adds stray spaces and breaks paths. `needsSpace` treats every non-space, non-CJK neighbour as a word, so brackets, quotes, slashes, `@` and sentence punctuation all get a space. `insertText` is also used by the workspace panel's Insert button, so this regresses path insertion (e.g. `./READM` → Insert → `./ README.md` where base gives `./README.md`). Dictation is affected too: in Chrome, `Call me.`, press Left, press a button that calls `insertText("world")` → `Call me world .`. Skip the lead space after opening punctuation and path characters, and skip the trailing space before closing or sentence punctuation.
+notes:
+- [P3] `web/console-nsh/components/chat/insertSpaced.ts:7`: Korean words and emoji are still glued to dictated text. `isCJK` is true for every UTF-16 unit from U+2E80 up, which includes hangul (Korean uses spaces between words) and emoji surrogates (not CJK).
+- [P3] `ChatComposer.tsx:892` / `chatController.ts`: Send during a recording in a new topic silently loses the spoken words (unchanged from previous review).
+- [P3] `ChatComposer.tsx:891` / `chatController.ts`: dictation started for a message edit lands in the ordinary draft after Cancel (unchanged from previous review).
