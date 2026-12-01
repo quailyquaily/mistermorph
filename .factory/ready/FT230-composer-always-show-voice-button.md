@@ -134,3 +134,10 @@ fix:
 notes:
 - [P3] `ChatComposer.tsx` / `chatController.ts`: Send during a recording in a new topic silently loses the spoken words (unchanged from fix round 2).
 - [P3] `ChatComposer.tsx` / `chatController.ts`: dictation started for a message edit lands in the ordinary draft after Cancel (unchanged from fix round 2).
+
+## factory · 2026-12-01 23:02
+Moved to ready/ on the owner's word ("move to ready"), after a fix by hand following round 3. Head: ef42a6e7, the branch with origin/master (11ff9454) merged in, without conflicts.
+
+- The round-3 P2 (the Chrome Tab-order test in `tests/web/chat-composer-rows.test.tsx`) is not the code's: it is the run's TMPDIR. The review's `$dir/tmp/review-FT230` is 69 characters, too long for the Unix sockets Chrome makes in TMPDIR (about 107 bytes with its own folder and socket names), so Chrome does not start and every Chrome test fails within milliseconds. With that TMPDIR both tests of the file fail in 170 ms; with an ordinary one they pass, three times each, before and after the merge. Round 3's own "10 Chrome files from TMPDIR path length" was the same.
+- Checks on the merged head: gofmt, `go vet ./...` and `go test ./...` pass; `nsh check` is clean; `scripts/test.sh`: 220 files, `todo-calendar` (pre-existing) fails, and `chat-attachments` failed beside the others and passes on its own twice.
+- Not done: the two P3 notes carried since round 1 (Send during a recording in a new topic loses the spoken words; dictation started for a message edit lands in the ordinary draft after Cancel).
