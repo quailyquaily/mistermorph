@@ -132,3 +132,77 @@ func TestConsoleEngineToolsConfigReadsAgentNameSet(t *testing.T) {
 		}
 	}
 }
+
+// The avatars' name set saves through PUT /settings/agent too, and never as the subagents' set:
+// a save that would make them one is refused, whichever side it changes.
+func TestAgentSettingsAvatarNameSet(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	prevConfig, hadConfig := viper.Get("config"), viper.IsSet("config")
+	viper.Set("config", configPath)
+	t.Cleanup(func() {
+		if hadConfig {
+			viper.Set("config", prevConfig)
+		} else {
+			viper.Set("config", nil)
+		}
+	})
+	writeConfig := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(configPath, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type sets struct{ workers, avatars string }
+	call := func(method, body string) (int, sets) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		(&server{}).handleAgentSettings(rec, httptest.NewRequest(method, "/api/settings/agent", bytes.NewBufferString(body)))
+		if rec.Code != http.StatusOK {
+			return rec.Code, sets{}
+		}
+		var payload struct {
+			Tools   toolsSettingsPayload `json:"tools"`
+			Avatars struct {
+				NameSet string `json:"name_set"`
+			} `json:"avatars"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal: %v (%s)", err, rec.Body.String())
+		}
+		return rec.Code, sets{payload.Tools.AgentNameSet, payload.Avatars.NameSet}
+	}
+	const base = "llm:\n  provider: openai\n  model: gpt-5.2\n"
+
+	writeConfig(base)
+	if code, got := call(http.MethodGet, ""); code != http.StatusOK || got != (sets{"scientists", "rare"}) {
+		t.Fatalf("defaults = %d %+v", code, got)
+	}
+	if code, got := call(http.MethodPut, `{"avatars":{"name_set":"Musicians"}}`); code != http.StatusOK || got != (sets{"scientists", "musicians"}) {
+		t.Fatalf("PUT avatars musicians = %d %+v", code, got)
+	}
+	raw, _ := os.ReadFile(configPath)
+	if !strings.Contains(string(raw), "avatars:\n    name_set: musicians") && !strings.Contains(string(raw), "name_set: musicians") {
+		t.Fatalf("config = %s", raw)
+	}
+	// Both in one save: the subagents to the rare names, the avatars to the artists.
+	if code, got := call(http.MethodPut, `{"tools":{"agent_name_set":"rare"},"avatars":{"name_set":"artists"}}`); code != http.StatusOK || got != (sets{"rare", "artists"}) {
+		t.Fatalf("PUT both = %d %+v", code, got)
+	}
+	// The same set, from either side, or both at once: refused, and nothing written.
+	for _, body := range []string{
+		`{"avatars":{"name_set":"rare"}}`,
+		`{"tools":{"agent_name_set":"artists"}}`,
+		`{"tools":{"agent_name_set":"musicians"},"avatars":{"name_set":"musicians"}}`,
+	} {
+		before, _ := os.ReadFile(configPath)
+		if code, _ := call(http.MethodPut, body); code != http.StatusBadRequest {
+			t.Fatalf("PUT %s = %d, want 400", body, code)
+		}
+		if after, _ := os.ReadFile(configPath); !bytes.Equal(before, after) {
+			t.Fatalf("PUT %s changed the config: %s", body, after)
+		}
+	}
+	if code, _ := call(http.MethodPut, `{"avatars":{"name_set":"poets"}}`); code != http.StatusBadRequest {
+		t.Fatalf("PUT poets = %d, want 400", code)
+	}
+}

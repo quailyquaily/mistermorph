@@ -1,4 +1,4 @@
-// Images for the avatar tests: 12 by 8 points, small enough to read here.
+// Images for the profile image tests: 12 by 8 points, small enough to read here.
 const png = (data: string) => `data:image/png;base64,${data}`;
 
 export const IMAGES: Record<string, string> = {

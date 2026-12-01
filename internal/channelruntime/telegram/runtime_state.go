@@ -29,23 +29,23 @@ import (
 )
 
 type telegramRuntimeStateConfig struct {
-	ctx                context.Context
-	logger             *slog.Logger
-	dependencies       Dependencies
-	options            RunOptions
-	taskStore          daemonruntime.TaskView
-	api                *telegramAPI
-	allowedChatIDs     map[int64]bool
-	botUser            string
-	botID              int64
-	inprocBus          *busruntime.Inproc
-	runtimeBundle      runtimecore.ChannelRuntimeBundle
-	runtimeGenerations *runtimecore.RuntimeGenerationManager
-	contactsService    *contacts.Service
-	avatarRefresher    *contacts.ContactAvatarRefresher
-	pairManager        *agentpair.Manager
-	workspaceStore     *workspace.Store
-	inboundAdapter     *telegrambus.InboundAdapter
+	ctx                   context.Context
+	logger                *slog.Logger
+	dependencies          Dependencies
+	options               RunOptions
+	taskStore             daemonruntime.TaskView
+	api                   *telegramAPI
+	allowedChatIDs        map[int64]bool
+	botUser               string
+	botID                 int64
+	inprocBus             *busruntime.Inproc
+	runtimeBundle         runtimecore.ChannelRuntimeBundle
+	runtimeGenerations    *runtimecore.RuntimeGenerationManager
+	contactsService       *contacts.Service
+	profileImageRefresher *contacts.ContactProfileImageRefresher
+	pairManager           *agentpair.Manager
+	workspaceStore        *workspace.Store
+	inboundAdapter        *telegrambus.InboundAdapter
 }
 
 const (
@@ -70,32 +70,32 @@ type telegramRuntimeState struct {
 	logger       *slog.Logger
 	dependencies Dependencies
 	// transcriber turns voice notes into text; nil leaves them as files (see voiceTranscriber).
-	transcriberOnce     sync.Once
-	transcriber         llm.TranscriptionClient
-	options             RunOptions
-	taskStore           daemonruntime.TaskView
-	guard               *guard.Guard
-	api                 *telegramAPI
-	pendingApprovals    *runtimecore.PendingApprovalRegistry[telegramJob]
-	runner              *runtimecore.ConversationRunner[string, telegramJob]
-	inprocBus           *busruntime.Inproc
-	sharedRuntime       runtimecore.ChannelRuntimeBundle
-	runtimeGenerations  *runtimecore.RuntimeGenerationManager
-	server              telegramDaemonServer
-	inboundAdapter      *telegrambus.InboundAdapter
-	deliveryAdapter     *telegrambus.DeliveryAdapter
-	contactsService     *contacts.Service
-	avatarRefresher     *contacts.ContactAvatarRefresher
-	pairManager         *agentpair.Manager
-	workspaceStore      *workspace.Store
-	runControl          *runtimecontrol.RunControl
-	steerReplies        *runtimecontrol.SteerResponder
-	untriggeredRecorder *runtimecore.UntriggeredRecorder
-	allowedChatIDs      map[int64]bool
-	botUser             string
-	botID               int64
-	historyCap          int
-	groupTriggerMode    string
+	transcriberOnce       sync.Once
+	transcriber           llm.TranscriptionClient
+	options               RunOptions
+	taskStore             daemonruntime.TaskView
+	guard                 *guard.Guard
+	api                   *telegramAPI
+	pendingApprovals      *runtimecore.PendingApprovalRegistry[telegramJob]
+	runner                *runtimecore.ConversationRunner[string, telegramJob]
+	inprocBus             *busruntime.Inproc
+	sharedRuntime         runtimecore.ChannelRuntimeBundle
+	runtimeGenerations    *runtimecore.RuntimeGenerationManager
+	server                telegramDaemonServer
+	inboundAdapter        *telegrambus.InboundAdapter
+	deliveryAdapter       *telegrambus.DeliveryAdapter
+	contactsService       *contacts.Service
+	profileImageRefresher *contacts.ContactProfileImageRefresher
+	pairManager           *agentpair.Manager
+	workspaceStore        *workspace.Store
+	runControl            *runtimecontrol.RunControl
+	steerReplies          *runtimecontrol.SteerResponder
+	untriggeredRecorder   *runtimecore.UntriggeredRecorder
+	allowedChatIDs        map[int64]bool
+	botUser               string
+	botID                 int64
+	historyCap            int
+	groupTriggerMode      string
 
 	stateMu            sync.Mutex
 	history            map[string][]chathistory.ChatHistoryItem
@@ -150,41 +150,41 @@ func newTelegramRuntimeState(config telegramRuntimeStateConfig) (*telegramRuntim
 	}
 	groupTriggerMode := strings.ToLower(strings.TrimSpace(config.options.GroupTriggerMode))
 	state := &telegramRuntimeState{
-		ctx:                ctx,
-		workersCtx:         workersCtx,
-		stopWorkers:        stopWorkers,
-		logger:             logger,
-		dependencies:       config.dependencies,
-		options:            config.options,
-		taskStore:          config.taskStore,
-		guard:              sharedGuard,
-		api:                config.api,
-		inprocBus:          config.inprocBus,
-		sharedRuntime:      runtimeBundle,
-		runtimeGenerations: config.runtimeGenerations,
-		inboundAdapter:     config.inboundAdapter,
-		contactsService:    config.contactsService,
-		avatarRefresher:    config.avatarRefresher,
-		pairManager:        config.pairManager,
-		workspaceStore:     config.workspaceStore,
-		runControl:         runtimecontrol.New(),
-		steerReplies:       runtimecore.NewGenerationSteerResponder(workersCtx, config.runtimeGenerations, logger),
-		allowedChatIDs:     allowedChatIDs,
-		botUser:            strings.TrimSpace(config.botUser),
-		botID:              config.botID,
-		historyCap:         telegramHistoryCapForMode(groupTriggerMode),
-		groupTriggerMode:   groupTriggerMode,
-		history:            make(map[string][]chathistory.ChatHistoryItem),
-		stickySkillsByChat: make(map[string][]string),
-		lastActivity:       make(map[int64]time.Time),
-		lastFromUser:       make(map[int64]int64),
-		lastFromUsername:   make(map[int64]string),
-		lastFromName:       make(map[int64]string),
-		lastFromFirst:      make(map[int64]string),
-		lastFromLast:       make(map[int64]string),
-		lastChatType:       make(map[int64]string),
-		knownMentions:      make(map[int64]map[string]string),
-		planProgressByID:   make(map[string]telegramPlanProgressEditState),
+		ctx:                   ctx,
+		workersCtx:            workersCtx,
+		stopWorkers:           stopWorkers,
+		logger:                logger,
+		dependencies:          config.dependencies,
+		options:               config.options,
+		taskStore:             config.taskStore,
+		guard:                 sharedGuard,
+		api:                   config.api,
+		inprocBus:             config.inprocBus,
+		sharedRuntime:         runtimeBundle,
+		runtimeGenerations:    config.runtimeGenerations,
+		inboundAdapter:        config.inboundAdapter,
+		contactsService:       config.contactsService,
+		profileImageRefresher: config.profileImageRefresher,
+		pairManager:           config.pairManager,
+		workspaceStore:        config.workspaceStore,
+		runControl:            runtimecontrol.New(),
+		steerReplies:          runtimecore.NewGenerationSteerResponder(workersCtx, config.runtimeGenerations, logger),
+		allowedChatIDs:        allowedChatIDs,
+		botUser:               strings.TrimSpace(config.botUser),
+		botID:                 config.botID,
+		historyCap:            telegramHistoryCapForMode(groupTriggerMode),
+		groupTriggerMode:      groupTriggerMode,
+		history:               make(map[string][]chathistory.ChatHistoryItem),
+		stickySkillsByChat:    make(map[string][]string),
+		lastActivity:          make(map[int64]time.Time),
+		lastFromUser:          make(map[int64]int64),
+		lastFromUsername:      make(map[int64]string),
+		lastFromName:          make(map[int64]string),
+		lastFromFirst:         make(map[int64]string),
+		lastFromLast:          make(map[int64]string),
+		lastChatType:          make(map[int64]string),
+		knownMentions:         make(map[int64]map[string]string),
+		planProgressByID:      make(map[string]telegramPlanProgressEditState),
 	}
 	fail := func(err error) (*telegramRuntimeState, error) {
 		state.close()
@@ -260,8 +260,8 @@ func (s *telegramRuntimeState) close() {
 		if s.stopWorkers != nil {
 			s.stopWorkers()
 		}
-		if s.avatarRefresher != nil {
-			s.avatarRefresher.Close()
+		if s.profileImageRefresher != nil {
+			s.profileImageRefresher.Close()
 		}
 		if s.runner != nil {
 			s.runner.WaitClosed()

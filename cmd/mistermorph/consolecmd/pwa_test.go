@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func testPWAAvatarPNG(t *testing.T, width, height int) []byte {
+func testPWAProfileImagePNG(t *testing.T, width, height int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	for y := 0; y < height; y++ {
@@ -23,7 +23,7 @@ func testPWAAvatarPNG(t *testing.T, width, height int) []byte {
 	}
 	var out bytes.Buffer
 	if err := png.Encode(&out, img); err != nil {
-		t.Fatalf("encode avatar: %v", err)
+		t.Fatalf("encode profile image: %v", err)
 	}
 	return out.Bytes()
 }
@@ -106,7 +106,7 @@ func TestHandlePWAManifest(t *testing.T) {
 }
 
 func TestHandlePWAIcon(t *testing.T) {
-	avatar := testPWAAvatarPNG(t, 300, 200)
+	profileImage := testPWAProfileImagePNG(t, 300, 200)
 
 	cases := []struct {
 		name     string
@@ -116,23 +116,23 @@ func TestHandlePWAIcon(t *testing.T) {
 		wantSize int
 	}{
 		{
-			name: "avatar from health data URL",
+			name: "profile image from health data URL",
 			client: &stubRuntimeEndpointClient{health: runtimeEndpointHealth{
-				AvatarURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(avatar),
+				ProfileImageURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(profileImage),
 			}},
 			query:    "agent=ep_console_local&size=192",
 			wantCode: http.StatusOK,
 			wantSize: 192,
 		},
 		{
-			name:     "avatar downloaded from the endpoint",
-			client:   &stubRuntimeEndpointClient{downloadStatus: http.StatusOK, downloadRaw: avatar},
+			name:     "profile image downloaded from the endpoint",
+			client:   &stubRuntimeEndpointClient{downloadStatus: http.StatusOK, downloadRaw: profileImage},
 			query:    "agent=ep_console_local&size=512&purpose=maskable",
 			wantCode: http.StatusOK,
 			wantSize: 512,
 		},
 		{
-			name:     "no avatar and no default asset",
+			name:     "no profile image and no default asset",
 			client:   &stubRuntimeEndpointClient{downloadStatus: http.StatusNotFound},
 			query:    "agent=ep_console_local&size=192",
 			wantCode: http.StatusNotFound,
@@ -167,7 +167,7 @@ func TestHandlePWAIcon(t *testing.T) {
 }
 
 func TestRenderPWAIconMaskableKeepsBackgroundAtEdges(t *testing.T) {
-	src, _, err := image.Decode(bytes.NewReader(testPWAAvatarPNG(t, 64, 64)))
+	src, _, err := image.Decode(bytes.NewReader(testPWAProfileImagePNG(t, 64, 64)))
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -182,6 +182,6 @@ func TestRenderPWAIconMaskableKeepsBackgroundAtEdges(t *testing.T) {
 	}
 	r, g, b, _ = img.At(96, 96).RGBA()
 	if r>>8 != 0x20 || g>>8 != 0x80 || b>>8 != 0xe0 {
-		t.Fatalf("center = %02x%02x%02x, want avatar", r>>8, g>>8, b>>8)
+		t.Fatalf("center = %02x%02x%02x, want profile image", r>>8, g>>8, b>>8)
 	}
 }

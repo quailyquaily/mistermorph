@@ -73,7 +73,7 @@ func TestClientSendsTheBotTokenAndDecodesTheUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if user.ID != "42" || user.DisplayName() != "Morph" || !user.Bot || user.AvatarURL() != "https://cdn.discordapp.com/avatars/42/abc.png" {
+	if user.ID != "42" || user.DisplayName() != "Morph" || !user.Bot || user.ProfileImageURL() != "https://cdn.discordapp.com/avatars/42/abc.png" {
 		t.Fatalf("user = %+v", user)
 	}
 }

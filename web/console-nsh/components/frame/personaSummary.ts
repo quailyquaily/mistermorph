@@ -1,12 +1,12 @@
-// The selected agent's name and avatar for the frame (the Vue console's usePersonaSummary): loads
+// The selected agent's name and profile image for the frame (the Vue console's usePersonaSummary): loads
 // them when a switcher (or the tab's icon, AgentFavicon) mounts and when the selected endpoint
-// changes, and again when setup or the persona settings say the identity or the avatar changed.
+// changes, and again when setup or the persona settings say the identity or the profile image changed.
 import { cleanup, effect, untracked } from "nsh";
 import { endpointState } from "../../lib/core/context.js";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "../../lib/core/endpoints.js";
 import {
   onPersonaEvent,
-  PERSONA_AVATAR_UPDATED_EVENT,
+  PERSONA_PROFILE_IMAGE_UPDATED_EVENT,
   PERSONA_IDENTITY_UPDATED_EVENT,
 } from "../../lib/core/persona-profile.js";
 import { usePersonaStore } from "../../lib/stores/personaStore.js";
@@ -18,7 +18,7 @@ export function selectedPersonaEndpointRef() {
 
 // The setup and persona-settings events are heard once however many parts of the frame show the
 // summary (the sidebar or the phone's bar, and the tab's icon: AgentFavicon), so a change loads the
-// identity or the avatar once.
+// identity or the profile image once.
 let eventUsers = 0;
 let stopEvents: (() => void) | null = null;
 
@@ -30,14 +30,14 @@ function hearPersonaEvents(persona: ReturnType<typeof usePersonaStore>) {
         .loadIdentity({ endpointRef: selectedPersonaEndpointRef(), force: true, perfSource: "shared-preload" })
         .catch((error: Error) => console.warn("persona identity:", error?.message || error));
     });
-    const stopAvatar = onPersonaEvent(PERSONA_AVATAR_UPDATED_EVENT, () => {
+    const stopProfileImage = onPersonaEvent(PERSONA_PROFILE_IMAGE_UPDATED_EVENT, () => {
       void persona
-        .loadAvatar({ endpointRef: selectedPersonaEndpointRef(), force: true, perfSource: "shared-preload" })
-        .catch((error: Error) => console.warn("persona avatar:", error?.message || error));
+        .loadProfileImage({ endpointRef: selectedPersonaEndpointRef(), force: true, perfSource: "shared-preload" })
+        .catch((error: Error) => console.warn("persona profile image:", error?.message || error));
     });
     stopEvents = () => {
       stopIdentity();
-      stopAvatar();
+      stopProfileImage();
     };
   }
   cleanup(() => {
@@ -70,9 +70,9 @@ export function usePersonaSummary() {
   hearPersonaEvents(persona);
 
   return {
-    personaAvatarURL: () => String(persona.avatarURL || ""),
+    personaProfileImageURL: () => String(persona.profileImageURL || ""),
     personaName: () => String(persona.name || ""),
-    /** The endpoint the store's name and avatar belong to (they follow the selected one). */
+    /** The endpoint the store's name and profile image belong to (they follow the selected one). */
     personaEndpointRef: () => String(persona.endpointRef || ""),
     loadPersonaSummary,
   };

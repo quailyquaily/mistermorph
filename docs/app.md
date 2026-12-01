@@ -229,7 +229,7 @@ an APK without the native part, or a state Android cannot tell, leaves them off.
 [Keyboard shortcuts](console/keyboard-shortcuts.md#where-shortcuts-are-on).
 
 Not available in the Android app yet: attaching files other than images, other system notifications
-(TODO items' opt-in notifications) and changing avatars.
+(TODO items' opt-in notifications) and changing profile images.
 
 ## Shell and Server Versions
 

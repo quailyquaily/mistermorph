@@ -7,7 +7,7 @@
 // sidebar) when a page puts something in it (frame/Workbench.tsx); and the notice stack over
 // everything.
 // Shellless pages (login, troubleshooting) and standalone ones (overview, setup) get the banner and
-// the notices only. On the web the browser tab's icon is the selected agent's avatar
+// the notices only. On the web the browser tab's icon is the selected agent's profile image
 // (frame/AgentFavicon.tsx), except on shellless pages. The keyboard shortcuts are bound here
 // (components/frame/shortcutDispatch.ts).
 import type { JSX } from "nsh";
@@ -37,7 +37,7 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
       class="flex-1 bg-paper"
       onTouchStartCapture={(event) => notePress(event.pageX, event.pageY)}
     >
-      {/* The browser tab's icon: the selected agent's avatar (web only). */}
+      {/* The browser tab's icon: the selected agent's profile image (web only). */}
       <If when={!props.shellless && hasFavicon()}>
         <AgentFavicon />
       </If>

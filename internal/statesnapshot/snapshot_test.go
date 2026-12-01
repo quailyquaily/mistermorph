@@ -36,7 +36,7 @@ func TestSnapshotDuringWritesPassesIntegrityCheck(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(state, "persona"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, "persona", "avatar.webp"), []byte("img"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "persona", "profile_image.webp"), []byte("img"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -100,8 +100,8 @@ func TestSnapshotDuringWritesPassesIntegrityCheck(t *testing.T) {
 				t.Fatalf("%s mode = %v", rel, info.Mode().Perm())
 			}
 		}
-		if data, err := os.ReadFile(filepath.Join(dst, "persona", "avatar.webp")); err != nil || string(data) != "img" {
-			t.Fatalf("avatar = %q, %v", data, err)
+		if data, err := os.ReadFile(filepath.Join(dst, "persona", "profile_image.webp")); err != nil || string(data) != "img" {
+			t.Fatalf("profile image = %q, %v", data, err)
 		}
 	}
 	stop.Store(true)

@@ -143,6 +143,17 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/solo-overview.log"
   fi
 fi
+# And the avatars' names, put together from their parts in each language (lib/core/avatar-identity.js).
+if [ "$all" -eq 1 ]; then
+  if node --test lib/core/avatar-identity.test.mjs >"$logs/avatar-identity.log" 2>&1; then
+    echo "ok    lib/core/avatar-identity.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- lib/core/avatar-identity.test.mjs"
+    cat "$logs/avatar-identity.log"
+  fi
+fi
 # And the Models page's arithmetic: what a request costs on each model (lib/core/models-library.js).
 if [ "$all" -eq 1 ]; then
   if node --test lib/core/models-library.test.mjs >"$logs/models-library.log" 2>&1; then

@@ -461,10 +461,16 @@ Tools:
   dialog (`enabled`, default true; `approval_timeout`, default `2m`; bash also `dialog`, `askpass`,
   `approver` (`auto`, `client`, `dialog`; default `auto`)). See [Elevated commands](tools.md#elevated-commands).
 - `tools.agent_name_set` picks the names new `spawn` subagents and `coder` workers get, shared by
-  both tools: `scientists` (default), `musicians` or `artists`. A missing or unknown value means
-  `scientists`. It applies to tasks started after the change; workers already named, and a task
-  resumed after an approval pause, keep the set they were named from. The Console sets it on the
-  Tools page (Agent name set).
+  both tools: `scientists` (default), `musicians`, `artists` or `rare` (two-part names, as rare items
+  have in Diablo II: "Frost Fox"). A missing or unknown value means `scientists`. It must not be
+  `avatars.name_set`: a settings save that would make them the same is refused. It applies to tasks
+  started after the change; workers already named, and a task resumed after an approval pause, keep
+  the set they were named from. The Console sets it on the Persona page (Agent names: Subagents).
+- `avatars.name_set` picks the names the avatars at work in topics get ([Agents](agents.md)), from
+  the same sets: `rare` (default), `scientists`, `musicians` or `artists`, never the subagents' set.
+  A missing or unknown value means `rare`. A topic's avatar is named when the topic comes into being,
+  so a change names later topics' avatars and leaves the others as they are. The Console sets it on
+  the Persona page (Agent names: Avatars).
 
 Console:
 

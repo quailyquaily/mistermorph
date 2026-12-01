@@ -1,15 +1,19 @@
 // The rows of Solo's dashboard and of its two overview pages (a work thread's, a pinned topic's, a job's), the groups
 // they are in, and what a list shows in their place: that it is loading, empty, or could not be
-// refreshed. One row for both: an icon, the title (its whole text in the tooltip), one quiet line that says its state or when it
-// changed last, and the topic list's status mark.
+// refreshed. One row for both: who works there (the topic's avatar: its logo, and its name opening the quiet line; a row
+// without one has the topic's icon), the title (its whole text in the tooltip), one quiet line that says its state or when
+// it changed last, and the topic list's status mark.
 import type { JSX } from "nsh";
 import { cleanup, Image, Text, token, untracked, View } from "nsh";
+import { WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
 import { t } from "../../components/chat/i18n";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { FadeText } from "../../components/motion/FadeText";
 import type { AccordionFocus } from "../../components/shared/Accordion";
 import { Icon, Spinner, Tip } from "../../components/ui";
+import { avatarDisplayName, avatarProfileImageStyle, topicAvatar } from "../../lib/core/avatar-identity.js";
 import { isCronTopicID } from "../../lib/core/chat-cron-topics.js";
+import { localeState } from "../../lib/core/context.js";
 import { normalizeTopicID } from "../../lib/core/chat-task-history.js";
 import { SOLO_JOB_GROUPS, SOLO_THREAD_GROUPS, soloCount } from "../../lib/core/solo-overview.js";
 import { topicIcon } from "../../lib/core/topic-metadata.js";
@@ -97,12 +101,25 @@ function dotLabel(status: string, note: string) {
   return status === "done" ? t("chat_topic_status_done") : status === "running" ? t("chat_topic_status_running") : note;
 }
 
+/** Who works in the topic, as a row shows it: its avatar's name and logo style, or null. */
+interface RowAvatar {
+  name: string;
+  style: string;
+}
+
+function avatarOf(topic: unknown): RowAvatar | null {
+  const avatar = topicAvatar(topic);
+  return avatar ? { name: avatarDisplayName(avatar, localeState.lang), style: avatarProfileImageStyle(avatar) } : null;
+}
+
 /** A row. Without `onPress` it is words only: nothing to open. */
 function Row(props: {
   title: string;
   note: string;
   dot: string;
   icon: JSX.Element;
+  /** Who works in the topic: its logo leads the row in place of `icon`, its name opens the note. */
+  avatar?: RowAvatar | null;
   mobile: boolean;
   onPress?: () => void;
   /** Hears that the row has the keyboard's focus, and that it has not any more (gone with it, too). */
@@ -111,15 +128,18 @@ function Row(props: {
 }) {
   cleanup(() => props.focus?.onBlur());
   const box = () => `${props.mobile ? "min-h-12 px-3" : "min-h-11 px-3"} flex-row items-center gap-2.5 rounded-(--radius) border border-transparent py-1.5`;
-  const name = () => [props.title, props.note].filter(Boolean).join(", ");
+  const note = () => [props.avatar?.name, props.note].filter(Boolean).join(" · ");
+  const name = () => [props.title, note()].filter(Boolean).join(", ");
   const content = () => (
     <>
       <View class="size-5 items-center justify-center overflow-hidden" accessibilityElementsHidden>
-        {props.icon}
+        <If when={props.avatar} else={props.icon}>
+          <WorkerProfileImage profileImageStyle={props.avatar?.style ?? ""} size={20} testID={`${props.testID}-avatar`} />
+        </If>
       </View>
       <View class="min-w-0 flex-1 gap-px">
         <FadeText text={props.title} class={topicTitleClass(props.mobile)} noTooltip />
-        <FadeText text={props.note} class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground" noTooltip testID={`${props.testID}-note`} />
+        <FadeText text={note()} class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground" noTooltip testID={`${props.testID}-note`} />
       </View>
       <If when={props.dot}>
         <StatusDot status={props.dot} label={dotLabel(props.dot, props.note)} testID={`${props.testID}-${props.dot}`} />
@@ -162,6 +182,7 @@ export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; 
       dot={threadDot(props.row.state)}
       mobile={props.mobile}
       icon={<Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />}
+      avatar={avatarOf(props.row.topic)}
       onPress={() => props.onOpen(props.row)}
       focus={props.focus}
       testID={`solo-thread-${props.row.id}`}
@@ -178,6 +199,7 @@ export function SoloPinnedRowView(props: { row: SoloThreadRow; mobile: boolean; 
       dot={threadDot(props.row.state)}
       mobile={props.mobile}
       icon={<Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />}
+      avatar={avatarOf(props.row.topic)}
       onPress={() => props.onOpen(props.row)}
       testID={`solo-pinned-${props.row.id}`}
     />
@@ -196,6 +218,7 @@ export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; onOpen
           <Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />
         </If>
       }
+      avatar={avatarOf(props.row.topic)}
       onPress={props.row.topicID ? () => props.onOpen(props.row) : undefined}
       testID={`solo-job-${props.row.jobID}`}
     />

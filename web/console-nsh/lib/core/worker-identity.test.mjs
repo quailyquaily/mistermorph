@@ -4,12 +4,12 @@ import test from "node:test";
 
 import {
   LEGACY_WORKER_NAME_POOLS,
-  WORKER_AVATAR_STYLES,
+  WORKER_PROFILE_IMAGE_STYLES,
   WORKER_NAME_POOLS,
   WORKER_NAME_POOL_SIZE,
   readWorkerIndices,
-  workerAvatarIndex,
-  workerAvatarStyle,
+  workerProfileImageIndex,
+  workerProfileImageStyle,
   workerDisplayName,
   workerNameIndex,
   workerNamePool,
@@ -93,8 +93,8 @@ test("languages without a pool use English", () => {
 });
 
 test("switching the language and back changes only the name", () => {
-  const worker = { id: "worker-7", name: "Mendel", name_index: 14, avatar_index: 3 };
-  const seen = LANGS.concat(["fr", "en"]).map((lang) => [workerDisplayName(worker, lang), workerAvatarStyle(worker), worker.id]);
+  const worker = { id: "worker-7", name: "Mendel", name_index: 14, profile_image_index: 3 };
+  const seen = LANGS.concat(["fr", "en"]).map((lang) => [workerDisplayName(worker, lang), workerProfileImageStyle(worker), worker.id]);
   assert.deepEqual(seen, [
     ["Mendel", "suimen", "worker-7"], ["孟德尔", "suimen", "worker-7"], ["メンデル", "suimen", "worker-7"],
     ["Mendel", "suimen", "worker-7"], ["Mendel", "suimen", "worker-7"],
@@ -103,10 +103,10 @@ test("switching the language and back changes only the name", () => {
 
 test("records from before the scientist pool keep their ordinary names", () => {
   // Indexed: the name the runtime gave then at that index, not the scientist now there.
-  const old = { id: "worker-7", name: "Owen", name_index: 14, avatar_index: 3 };
+  const old = { id: "worker-7", name: "Owen", name_index: 14, profile_image_index: 3 };
   assert.equal(workerNameIndex(old), 14);
   assert.deepEqual(LANGS.concat(["fr", "en"]).map((lang) => workerDisplayName(old, lang)), ["Owen", "朱琳", "松本樹", "Owen", "Owen"]);
-  assert.equal(workerAvatarStyle(old), "suimen");
+  assert.equal(workerProfileImageStyle(old), "suimen");
   assert.equal(workerDisplayName({ id: "x", name: "Ada", nameIndex: 9 }, "zh"), "周涛");
   // Suffixed repeats.
   assert.deepEqual(LANGS.map((lang) => workerDisplayName({ id: "worker-40", name: "Pip-2", name_index: WORKER_NAME_POOL_SIZE + 2 }, lang)), ["Pip-2", "王芳-2", "高橋蓮-2"]);
@@ -146,27 +146,27 @@ test("records without indices fall back deterministically", () => {
     }
   }
   assert.equal(workerDisplayName({ id: "w" }, "en"), "");
-  // Avatars: numbered workers take the styles in order; other ids a fixed hash.
-  assert.deepEqual(Array.from({ length: 9 }, (_, i) => workerAvatarIndex({ id: `worker-${i + 1}` })), [0, 1, 2, 3, 4, 5, 6, 0, 1]);
-  assert.equal(workerAvatarIndex({ id: "coder-worker" }), workerAvatarIndex({ id: "coder-worker", name: "Other" }));
-  assert.ok(workerAvatarIndex({ id: "coder-worker" }) < WORKER_AVATAR_STYLES.length);
-  assert.equal(workerAvatarIndex({ id: "worker-1", name: "Milo" }), workerAvatarIndex({ id: "worker-1", name: "Curie" }));
+  // Profile images: numbered workers take the styles in order; other ids a fixed hash.
+  assert.deepEqual(Array.from({ length: 9 }, (_, i) => workerProfileImageIndex({ id: `worker-${i + 1}` })), [0, 1, 2, 3, 4, 5, 6, 0, 1]);
+  assert.equal(workerProfileImageIndex({ id: "coder-worker" }), workerProfileImageIndex({ id: "coder-worker", name: "Other" }));
+  assert.ok(workerProfileImageIndex({ id: "coder-worker" }) < WORKER_PROFILE_IMAGE_STYLES.length);
+  assert.equal(workerProfileImageIndex({ id: "worker-1", name: "Milo" }), workerProfileImageIndex({ id: "worker-1", name: "Curie" }));
   // Invalid recorded values are ignored rather than trusted.
   assert.equal(workerNameIndex({ name: "Luna", name_index: -1 }), 1);
   assert.equal(workerNameIndex({ name: "Luna", name_index: 1.5 }), 1);
   assert.equal(workerNameIndex({ name: "Curie", name_index: "x" }), 1);
-  assert.equal(workerAvatarIndex({ id: "worker-2", avatar_index: null }), 1);
-  assert.equal(workerAvatarIndex({ id: "worker-2", avatar_index: 13 }), 6);
-  assert.deepEqual(readWorkerIndices({ name_index: 0, avatar_index: 0 }), { nameIndex: 0, avatarIndex: 0 });
+  assert.equal(workerProfileImageIndex({ id: "worker-2", profile_image_index: null }), 1);
+  assert.equal(workerProfileImageIndex({ id: "worker-2", profile_image_index: 13 }), 6);
+  assert.deepEqual(readWorkerIndices({ name_index: 0, profile_image_index: 0 }), { nameIndex: 0, profileImageIndex: 0 });
   assert.deepEqual(readWorkerIndices({ nameIndex: 3 }), { nameIndex: 3 });
   assert.deepEqual(readWorkerIndices({ name_index: "x" }), {});
   assert.deepEqual(readWorkerIndices(null), {});
 });
 
-test("the avatar styles are the brand colourways shipped as assets, each once", async () => {
-  assert.equal(new Set(WORKER_AVATAR_STYLES).size, WORKER_AVATAR_STYLES.length);
-  const assets = (await readdir(new URL("../../assets/worker-avatars/", import.meta.url))).filter((file) => file.endsWith(".svg"));
-  assert.deepEqual(assets.map((file) => file.replace(/\.svg$/u, "")).sort(), [...WORKER_AVATAR_STYLES].sort());
+test("the profile image styles are the brand colourways shipped as assets, each once", async () => {
+  assert.equal(new Set(WORKER_PROFILE_IMAGE_STYLES).size, WORKER_PROFILE_IMAGE_STYLES.length);
+  const assets = (await readdir(new URL("../../assets/worker-profile-images/", import.meta.url))).filter((file) => file.endsWith(".svg"));
+  assert.deepEqual(assets.map((file) => file.replace(/\.svg$/u, "")).sort(), [...WORKER_PROFILE_IMAGE_STYLES].sort());
   const icons = await readdir(new URL("../../../../design/brand/icons/", import.meta.url));
-  assert.deepEqual(icons.sort(), [...WORKER_AVATAR_STYLES].sort());
+  assert.deepEqual(icons.sort(), [...WORKER_PROFILE_IMAGE_STYLES].sort());
 });

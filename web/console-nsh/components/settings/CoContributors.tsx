@@ -241,8 +241,8 @@ function easeWall() {
 
 /* ---------- pieces ---------- */
 
-/** A GitHub profile link's avatar, or "" (not GitHub, or the image failed). */
-export function contributorAvatarURL(item: { id?: string; link?: string }, broken: Record<string, boolean>) {
+/** A GitHub profile link's profile image, or "" (not GitHub, or the image failed). */
+export function contributorProfileImageURL(item: { id?: string; link?: string }, broken: Record<string, boolean>) {
   const link = typeof item?.link === "string" ? item.link.trim() : "";
   if (!link || broken[String(item?.id)]) return "";
   try {
@@ -266,18 +266,18 @@ export function contributorInitials(name: unknown) {
     .toUpperCase();
 }
 
-// Avatars that cannot be shown, by the entry's id (contributors and co-contributors have their own ids) and link.
-const brokenAvatars = signal<Record<string, boolean>>({});
+// Profile images that cannot be shown, by the entry's id (contributors and co-contributors have their own ids) and link.
+const brokenProfileImages = signal<Record<string, boolean>>({});
 const markBroken = (key: string) => {
-  if (!key || untracked(brokenAvatars)[key]) return;
-  brokenAvatars.update((current) => ({ ...current, [key]: true }));
+  if (!key || untracked(brokenProfileImages)[key]) return;
+  brokenProfileImages.update((current) => ({ ...current, [key]: true }));
 };
 
-/** A person's round avatar: the GitHub picture once it can be shown, else the initials on the muted fill. */
-export function CreditAvatar(props: { id: string; name: string; link: string; size?: number; testID?: string }) {
+/** A person's round profile image: the GitHub picture once it can be shown, else the initials on the muted fill. */
+export function CreditProfileImage(props: { id: string; name: string; link: string; size?: number; testID?: string }) {
   const size = () => props.size ?? 44;
   const key = () => `${props.id}\u0000${props.link}`;
-  const image = createImageUse(() => contributorAvatarURL({ id: key(), link: props.link }, brokenAvatars()), {
+  const image = createImageUse(() => contributorProfileImageURL({ id: key(), link: props.link }, brokenProfileImages()), {
     onFailed: () => markBroken(untracked(key)),
   });
   return (
@@ -301,7 +301,7 @@ export function creditGridColumns(width: number, phone: boolean) {
 }
 
 /**
- * A tile of the Credits grids: the avatar over the name, and a line under it when `note` is given.
+ * A tile of the Credits grids: the profile image over the name, and a line under it when `note` is given.
  * `external` marks a tile that leaves the app (a profile link) with the arrow at its corner.
  */
 export function CreditTile(props: {
@@ -331,7 +331,7 @@ export function CreditTile(props: {
           <Icon name="PhArrowSquareOut" size={12} color="muted-foreground" />
         </View>
       </If>
-      <CreditAvatar id={props.id} name={props.name} link={props.link} />
+      <CreditProfileImage id={props.id} name={props.name} link={props.link} />
       <View class="max-w-full items-center gap-0.5">
         <Text class="max-w-full text-center text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-foreground" style={{ numberOfLines: 2 }}>
           {props.name}
@@ -471,7 +471,7 @@ export function CoContributorBody(props: { person: CoContributor; onClose?: () =
   return (
     <View testID="co-contributor-detail">
       <View class={`flex-row items-center gap-3.5 ${pad()} py-4`}>
-        <CreditAvatar id={`co:${props.person.id}`} name={props.person.name} link={props.person.link} />
+        <CreditProfileImage id={`co:${props.person.id}`} name={props.person.name} link={props.person.link} />
         <View class="min-w-0 flex-1 gap-1">
           {/* A phone's bar carries the name. */}
           <If when={!isMobile()}>

@@ -25,11 +25,11 @@ import { Button, Icon, TextField, Tip, TipButton, type IconName } from "../../co
 import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { isNetworkErrorMessage } from "../../lib/core/notices.js";
 import {
-  PERSONA_AVATAR_MAX_SOURCE_BYTES,
-  PERSONA_AVATAR_SIZE,
-  PERSONA_AVATAR_SOURCE_TYPES,
+  PERSONA_PROFILE_IMAGE_MAX_SOURCE_BYTES,
+  PERSONA_PROFILE_IMAGE_SIZE,
+  PERSONA_PROFILE_IMAGE_SOURCE_TYPES,
 } from "../../lib/core/persona-profile.js";
-import { DEFAULT_AVATAR_MARKUP } from "./default-avatar";
+import { DEFAULT_PROFILE_IMAGE_MARKUP } from "./default-profile-image";
 import { InlineNotice } from "./InlineNotice";
 import { t, useSetup, type LLMFormField, type SetupStage, type SetupState, type SoulCard } from "./setup-state";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
@@ -472,37 +472,37 @@ function PersonaStage(props: { s: SetupState }) {
   );
   return (
     <View class="gap-2.5 p-2" testID="setup-form-persona">
-      <Field label={t("settings_persona_avatar_title")}>
+      <Field label={t("settings_persona_profile_image_title")}>
         <View style={{ maxWidth: 520 }}>
           <ImageUploadField
-            previewUrl={s.personaAvatarURL()}
-            defaultMarkup={DEFAULT_AVATAR_MARKUP}
-            disabled={s.locked() || s.avatarUnknown()}
-            busy={s.personaAvatarBusy()}
+            previewUrl={s.personaProfileImageURL()}
+            defaultMarkup={DEFAULT_PROFILE_IMAGE_MARKUP}
+            disabled={s.locked() || s.profileImageUnknown()}
+            busy={s.personaProfileImageBusy()}
             crop
-            outputSize={PERSONA_AVATAR_SIZE}
+            outputSize={PERSONA_PROFILE_IMAGE_SIZE}
             outputType="image/webp"
             outputQuality={0.9}
             accept="image/png,image/jpeg,image/webp"
-            allowedTypes={Array.from(PERSONA_AVATAR_SOURCE_TYPES as Set<string>)}
-            maxBytes={PERSONA_AVATAR_MAX_SOURCE_BYTES}
-            dialogTitle={t("settings_persona_avatar_title")}
-            onSave={(image) => void s.savePersonaAvatar(image)}
-            onDelete={() => void s.deletePersonaAvatar()}
-            testID="setup-avatar"
+            allowedTypes={Array.from(PERSONA_PROFILE_IMAGE_SOURCE_TYPES as Set<string>)}
+            maxBytes={PERSONA_PROFILE_IMAGE_MAX_SOURCE_BYTES}
+            dialogTitle={t("settings_persona_profile_image_title")}
+            onSave={(image) => void s.savePersonaProfileImage(image)}
+            onDelete={() => void s.deletePersonaProfileImage()}
+            testID="setup-profile-image"
           />
         </View>
         {/* The picture alone did not load: it is not replaced unseen, and the rest can go on. */}
-        <If when={s.avatarUnknown() && !s.loading()}>
-          <View class="flex-row flex-wrap items-center gap-2" testID="setup-avatar-unknown">
+        <If when={s.profileImageUnknown() && !s.loading()}>
+          <View class="flex-row flex-wrap items-center gap-2" testID="setup-profile-image-unknown">
             <Text class="min-w-0 shrink text-sm text-(--text-sm) text-danger">{t("msg_load_failed")}</Text>
             <Button
               variant="outlined"
               size="xs"
               label={t("setup_action_retry")}
-              disabled={s.locked() || s.personaAvatarBusy()}
-              onPress={() => void s.reloadPersonaAvatar()}
-              testID="setup-avatar-retry"
+              disabled={s.locked() || s.personaProfileImageBusy()}
+              onPress={() => void s.reloadPersonaProfileImage()}
+              testID="setup-profile-image-retry"
             />
           </View>
         </If>

@@ -84,11 +84,11 @@ type runtimeEndpointClient interface {
 }
 
 type runtimeEndpointHealth struct {
-	Mode       string
-	AgentName  string
-	AvatarURL  string
-	CanSubmit  bool
-	InstanceID string
+	Mode            string
+	AgentName       string
+	ProfileImageURL string
+	CanSubmit       bool
+	InstanceID      string
 }
 
 type runtimeEndpointDownload struct {
@@ -105,11 +105,11 @@ type runtimeEndpoint struct {
 }
 
 type endpointCachedState struct {
-	Health      runtimeEndpointHealth
-	Connected   bool
-	HealthReady bool
-	AvatarURL   string
-	AvatarReady bool
+	Health            runtimeEndpointHealth
+	Connected         bool
+	HealthReady       bool
+	ProfileImageURL   string
+	ProfileImageReady bool
 }
 
 type server struct {
@@ -153,8 +153,8 @@ type server struct {
 
 const endpointHealthTimeout = 2 * time.Second
 const endpointHealthRefreshInterval = 30 * time.Second
-const endpointAvatarTimeout = 20 * time.Second
-const endpointAvatarMaxBytes = 2 << 20
+const endpointProfileImageTimeout = 20 * time.Second
+const endpointProfileImageMaxBytes = 2 << 20
 const proxyUpstreamResponseHeader = "X-MisterMorph-Proxy-Upstream"
 const consoleRuntimeAPIPath = "/runtime"
 
@@ -971,7 +971,7 @@ func (s *server) handleEndpoints(w http.ResponseWriter, r *http.Request) {
 		Mode              string
 		CanSubmit         bool
 		SubmitEndpointRef string
-		AvatarURL         string
+		ProfileImageURL   string
 		InstanceID        string
 		HealthPending     bool
 	}
@@ -982,16 +982,16 @@ func (s *server) handleEndpoints(w http.ResponseWriter, r *http.Request) {
 	for i, ep := range s.endpoints {
 		state := s.endpointStates[i]
 		snapshots[i] = endpointSnapshot{
-			Ref:           ep.Ref,
-			Name:          ep.Name,
-			URL:           ep.URL,
-			Connected:     state.Connected,
-			AgentName:     state.Health.AgentName,
-			Mode:          state.Health.Mode,
-			CanSubmit:     state.Health.CanSubmit,
-			AvatarURL:     state.AvatarURL,
-			InstanceID:    state.Health.InstanceID,
-			HealthPending: !state.HealthReady,
+			Ref:             ep.Ref,
+			Name:            ep.Name,
+			URL:             ep.URL,
+			Connected:       state.Connected,
+			AgentName:       state.Health.AgentName,
+			Mode:            state.Health.Mode,
+			CanSubmit:       state.Health.CanSubmit,
+			ProfileImageURL: state.ProfileImageURL,
+			InstanceID:      state.Health.InstanceID,
+			HealthPending:   !state.HealthReady,
 		}
 	}
 	s.endpointStateMu.RUnlock()
@@ -1007,7 +1007,7 @@ func (s *server) handleEndpoints(w http.ResponseWriter, r *http.Request) {
 			"mode":                item.Mode,
 			"can_submit":          item.CanSubmit,
 			"submit_endpoint_ref": item.SubmitEndpointRef,
-			"avatar_url":          item.AvatarURL,
+			"profile_image_url":   item.ProfileImageURL,
 			"instance_id":         item.InstanceID,
 			"health_pending":      item.HealthPending,
 		})
@@ -1028,7 +1028,7 @@ func (s *server) ensureEndpointStates() {
 	}
 }
 
-func (s *server) setEndpointAvatar(ref string, avatarURL string) {
+func (s *server) setEndpointProfileImage(ref string, profileImageURL string) {
 	if s == nil {
 		return
 	}
@@ -1044,8 +1044,8 @@ func (s *server) setEndpointAvatar(ref string, avatarURL string) {
 			continue
 		}
 		state := s.endpointStates[i]
-		state.AvatarURL = avatarURL
-		state.AvatarReady = true
+		state.ProfileImageURL = profileImageURL
+		state.ProfileImageReady = true
 		s.endpointStates[i] = state
 		return
 	}
@@ -1073,7 +1073,7 @@ func (s *server) startEndpointBackground(ctx context.Context) {
 		ticker := time.NewTicker(endpointHealthRefreshInterval)
 		defer ticker.Stop()
 		s.refreshEndpointHealth(ctx)
-		s.refreshEndpointAvatars(ctx)
+		s.refreshEndpointProfileImages(ctx)
 		s.syncAgentLinks(ctx)
 		for {
 			select {
@@ -1083,7 +1083,7 @@ func (s *server) startEndpointBackground(ctx context.Context) {
 			case <-refresh:
 			}
 			s.refreshEndpointHealth(ctx)
-			s.refreshEndpointAvatars(ctx)
+			s.refreshEndpointProfileImages(ctx)
 			s.syncAgentLinks(ctx)
 		}
 	}()
@@ -1099,7 +1099,7 @@ func (s *server) syncAgentLinks(ctx context.Context) {
 	s.agentLink.sync(ctx, endpoints)
 }
 
-func (s *server) refreshEndpointAvatars(ctx context.Context) {
+func (s *server) refreshEndpointProfileImages(ctx context.Context) {
 	if s == nil {
 		return
 	}
@@ -1115,14 +1115,14 @@ func (s *server) refreshEndpointAvatars(ctx context.Context) {
 	var wg sync.WaitGroup
 	for i, endpoint := range endpoints {
 		state := states[i]
-		if !state.Connected || state.AvatarReady {
+		if !state.Connected || state.ProfileImageReady {
 			continue
 		}
 		wg.Add(1)
 		go func(i int, endpoint runtimeEndpoint) {
 			defer wg.Done()
-			avatarCtx, cancel := context.WithTimeout(ctx, endpointAvatarTimeout)
-			avatarURL, ready := fetchEndpointAvatarDataURL(avatarCtx, endpoint.Client)
+			profileImageCtx, cancel := context.WithTimeout(ctx, endpointProfileImageTimeout)
+			profileImageURL, ready := fetchEndpointProfileImageDataURL(profileImageCtx, endpoint.Client)
 			cancel()
 			if ctx.Err() != nil || !ready {
 				return
@@ -1133,11 +1133,11 @@ func (s *server) refreshEndpointAvatars(ctx context.Context) {
 				return
 			}
 			state := s.endpointStates[i]
-			if state.AvatarReady {
+			if state.ProfileImageReady {
 				return
 			}
-			state.AvatarURL = avatarURL
-			state.AvatarReady = true
+			state.ProfileImageURL = profileImageURL
+			state.ProfileImageReady = true
 			s.endpointStates[i] = state
 		}(i, endpoint)
 	}
@@ -1173,9 +1173,9 @@ func (s *server) refreshEndpointHealth(ctx context.Context) {
 			state.Health = health
 			state.Connected = err == nil
 			state.HealthReady = true
-			if strings.TrimSpace(health.AvatarURL) != "" {
-				state.AvatarURL = strings.TrimSpace(health.AvatarURL)
-				state.AvatarReady = true
+			if strings.TrimSpace(health.ProfileImageURL) != "" {
+				state.ProfileImageURL = strings.TrimSpace(health.ProfileImageURL)
+				state.ProfileImageReady = true
 			}
 			s.endpointStates[i] = state
 		}(i, endpoint)
@@ -1183,11 +1183,11 @@ func (s *server) refreshEndpointHealth(ctx context.Context) {
 	wg.Wait()
 }
 
-func fetchEndpointAvatarDataURL(ctx context.Context, client runtimeEndpointClient) (string, bool) {
+func fetchEndpointProfileImageDataURL(ctx context.Context, client runtimeEndpointClient) (string, bool) {
 	if client == nil {
 		return "", true
 	}
-	download, err := client.Download(ctx, "/persona/avatar")
+	download, err := client.Download(ctx, "/persona/profile_image")
 	if err != nil {
 		return "", false
 	}
@@ -1203,19 +1203,19 @@ func fetchEndpointAvatarDataURL(ctx context.Context, client runtimeEndpointClien
 	if download.Body == nil {
 		return "", true
 	}
-	raw, err := io.ReadAll(io.LimitReader(download.Body, endpointAvatarMaxBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(download.Body, endpointProfileImageMaxBytes+1))
 	if err != nil {
 		return "", false
 	}
-	avatarURL, valid := encodeEndpointAvatarDataURL(raw, download.Header.Get("Content-Type"))
+	profileImageURL, valid := encodeEndpointProfileImageDataURL(raw, download.Header.Get("Content-Type"))
 	if !valid {
 		return "", true
 	}
-	return avatarURL, true
+	return profileImageURL, true
 }
 
-func encodeEndpointAvatarDataURL(raw []byte, contentType string) (string, bool) {
-	if len(raw) == 0 || len(raw) > endpointAvatarMaxBytes {
+func encodeEndpointProfileImageDataURL(raw []byte, contentType string) (string, bool) {
+	if len(raw) == 0 || len(raw) > endpointProfileImageMaxBytes {
 		return "", false
 	}
 	mediaType := strings.TrimSpace(contentType)
@@ -1286,14 +1286,14 @@ func (s *server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	if status >= 200 && status < 300 && parsedURI.Path == "/persona/avatar" {
+	if status >= 200 && status < 300 && parsedURI.Path == "/persona/profile_image" {
 		switch r.Method {
 		case http.MethodPut:
-			if avatarURL, valid := encodeEndpointAvatarDataURL(body, r.Header.Get("Content-Type")); valid {
-				s.setEndpointAvatar(endpoint.Ref, avatarURL)
+			if profileImageURL, valid := encodeEndpointProfileImageDataURL(body, r.Header.Get("Content-Type")); valid {
+				s.setEndpointProfileImage(endpoint.Ref, profileImageURL)
 			}
 		case http.MethodDelete:
-			s.setEndpointAvatar(endpoint.Ref, "")
+			s.setEndpointProfileImage(endpoint.Ref, "")
 		}
 	}
 	w.Header().Set(proxyUpstreamResponseHeader, "1")
@@ -1316,7 +1316,7 @@ func (s *server) handleProxyDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch parsedURI.Path {
-	case "/files/download", "/persona/avatar", "/contacts/avatar":
+	case "/files/download", "/persona/profile_image", "/contacts/profile_image":
 	default:
 		writeError(w, http.StatusBadRequest, "invalid download uri")
 		return
@@ -1336,8 +1336,8 @@ func (s *server) handleProxyDownload(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusInternalServerError
 	}
 	if status < 200 || status >= 300 {
-		if parsedURI.Path == "/persona/avatar" && status == http.StatusNotFound {
-			s.setEndpointAvatar(endpoint.Ref, "")
+		if parsedURI.Path == "/persona/profile_image" && status == http.StatusNotFound {
+			s.setEndpointProfileImage(endpoint.Ref, "")
 		}
 		raw := []byte(nil)
 		if download.Body != nil {
@@ -1347,7 +1347,7 @@ func (s *server) handleProxyDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if parsedURI.Path == "/contacts/avatar" {
+	if parsedURI.Path == "/contacts/profile_image" {
 		copyDownloadHeader(w.Header(), download.Header, "Cache-Control")
 		copyDownloadHeader(w.Header(), download.Header, "Last-Modified")
 	} else {
@@ -1363,16 +1363,16 @@ func (s *server) handleProxyDownload(w http.ResponseWriter, r *http.Request) {
 	if w.Header().Get("Content-Disposition") == "" {
 		w.Header().Set("Content-Disposition", "attachment")
 	}
-	if parsedURI.Path == "/persona/avatar" && download.Body != nil {
-		raw, readErr := io.ReadAll(io.LimitReader(download.Body, endpointAvatarMaxBytes+1))
+	if parsedURI.Path == "/persona/profile_image" && download.Body != nil {
+		raw, readErr := io.ReadAll(io.LimitReader(download.Body, endpointProfileImageMaxBytes+1))
 		if readErr == nil {
-			if avatarURL, valid := encodeEndpointAvatarDataURL(raw, download.Header.Get("Content-Type")); valid {
-				s.setEndpointAvatar(endpoint.Ref, avatarURL)
+			if profileImageURL, valid := encodeEndpointProfileImageDataURL(raw, download.Header.Get("Content-Type")); valid {
+				s.setEndpointProfileImage(endpoint.Ref, profileImageURL)
 			}
 		}
 		w.WriteHeader(status)
 		_, _ = w.Write(raw)
-		if len(raw) > endpointAvatarMaxBytes {
+		if len(raw) > endpointProfileImageMaxBytes {
 			_, _ = io.Copy(w, download.Body)
 		}
 		return

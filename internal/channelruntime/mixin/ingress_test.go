@@ -211,7 +211,7 @@ func TestMixinIngressNormalizesAndCachesProfiles(t *testing.T) {
 	api := &fakeMixinAPI{
 		users: map[string]mixinapi.User{
 			testBotID:  {UserID: testBotID, IdentityNumber: "7000", FullName: "Morph"},
-			testUserID: {UserID: testUserID, IdentityNumber: "8000", FullName: "Alice", AvatarURL: "https://cdn.example/alice.png"},
+			testUserID: {UserID: testUserID, IdentityNumber: "8000", FullName: "Alice", ProfileImageURL: "https://cdn.example/alice.png"},
 		},
 		conversations: map[string]mixinapi.Conversation{
 			testConversationID: {ConversationID: testConversationID, Category: mixinapi.ConversationCategoryGroup, Name: "Group"},
@@ -249,7 +249,7 @@ func TestMixinIngressRefreshesExpiredUserProfile(t *testing.T) {
 	api := &fakeMixinAPI{
 		users: map[string]mixinapi.User{
 			testBotID:  {UserID: testBotID, IdentityNumber: "7000", FullName: "Morph"},
-			testUserID: {UserID: testUserID, IdentityNumber: "8000", FullName: "Alice", AvatarURL: "https://cdn.example/old.png"},
+			testUserID: {UserID: testUserID, IdentityNumber: "8000", FullName: "Alice", ProfileImageURL: "https://cdn.example/old.png"},
 		},
 		conversations: map[string]mixinapi.Conversation{
 			testConversationID: {ConversationID: testConversationID, Category: mixinapi.ConversationCategoryGroup, Name: "Group"},
@@ -275,7 +275,7 @@ func TestMixinIngressRefreshesExpiredUserProfile(t *testing.T) {
 
 	first := normalize("66666666-6666-6666-6666-666666666666")
 	api.users[testUserID] = mixinapi.User{
-		UserID: testUserID, IdentityNumber: "8000", FullName: "Alice New", AvatarURL: "https://cdn.example/new.png",
+		UserID: testUserID, IdentityNumber: "8000", FullName: "Alice New", ProfileImageURL: "https://cdn.example/new.png",
 	}
 	now = now.Add(8 * 24 * time.Hour)
 	second := normalize("77777777-7777-7777-7777-777777777777")

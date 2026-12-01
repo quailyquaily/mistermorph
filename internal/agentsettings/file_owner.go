@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"log/slog"
 	"net/http"
 	"os"
@@ -45,9 +46,10 @@ const (
 var llmSecretFieldNames = []string{"api_key", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_aws_session_token", "cloudflare_api_token"}
 
 type FileSettings struct {
-	LLM   LLMSettingsPayload
-	Tools ToolsSettingsPayload
-	MCP   MCPSettingsPayload
+	LLM     LLMSettingsPayload
+	Tools   ToolsSettingsPayload
+	Avatars AvatarsSettingsPayload
+	MCP     MCPSettingsPayload
 }
 
 type agentSettingsTestRequest struct {
@@ -244,6 +246,7 @@ func (o *FileOwner) View(_ context.Context) (AgentSettingsView, error) {
 		SecretFields:   secretFields,
 		Skills:         skills,
 		Tools:          settings.Tools,
+		Avatars:        settings.Avatars,
 		MCP:            settings.MCP,
 		ConfigPath:     o.configPath,
 		ConfigExists:   configExists,
@@ -368,7 +371,7 @@ func hasStructuredAgentSettingsUpdate(update AgentSettingsUpdate) bool {
 		fields.BedrockRegion != nil || fields.BedrockModelARN != nil || fields.CloudflareAPIToken != nil ||
 		fields.CloudflareAccountID != nil || fields.ReasoningEffort != nil || fields.ToolsEmulationMode != nil ||
 		llm.Profiles != nil || llm.FallbackProfiles != nil || llm.Profile != nil || llm.DeleteProfile != nil ||
-		update.Skills != nil || update.Tools != nil || update.MCP != nil
+		update.Skills != nil || update.Tools != nil || update.Avatars != nil || update.MCP != nil
 }
 
 func (o *FileOwner) prepareLLMSecretUpdates(ctx context.Context, update *AgentSettingsUpdate) ([]string, error) {
@@ -571,6 +574,7 @@ func (o *FileOwner) persistedView(serialized []byte) (AgentSettingsView, error) 
 		SecretFields:   secretFields,
 		Skills:         skills,
 		Tools:          next.Tools,
+		Avatars:        next.Avatars,
 		MCP:            mcpSettingsFromDocument(doc),
 		ConfigPath:     o.configPath,
 		ConfigExists:   true,
@@ -1012,6 +1016,28 @@ func applyAgentSettingsUpdateDocument(doc *yaml.Node, current FileSettings, valu
 			configbootstrap.SetOrDeleteMappingScalar(toolsNode, "agent_name_set", set)
 		}
 	}
+	if values.Avatars != nil && values.Avatars.NameSet != nil {
+		set, err := normalizeAvatarNameSetUpdate(*values.Avatars.NameSet)
+		if err != nil {
+			return err
+		}
+		avatarsNode := configbootstrap.EnsureMappingValue(root, "avatars")
+		configbootstrap.SetOrDeleteMappingScalar(avatarsNode, "name_set", set)
+	}
+	// The avatars and the subagents never share a set: what is saved now, or else what is stored.
+	if (values.Tools != nil && values.Tools.AgentNameSet != nil) || (values.Avatars != nil && values.Avatars.NameSet != nil) {
+		workers := agent.NormalizeWorkerNameSet(current.Tools.AgentNameSet)
+		if values.Tools != nil && values.Tools.AgentNameSet != nil {
+			workers = agent.NormalizeWorkerNameSet(*values.Tools.AgentNameSet)
+		}
+		avatars := taskdomain.NormalizeAvatarNameSet(current.Avatars.NameSet)
+		if values.Avatars != nil && values.Avatars.NameSet != nil {
+			avatars = taskdomain.NormalizeAvatarNameSet(*values.Avatars.NameSet)
+		}
+		if workers == avatars {
+			return fmt.Errorf("avatars.name_set and tools.agent_name_set must be different sets")
+		}
+	}
 	if values.MCP != nil && values.MCP.Servers != nil {
 		servers, err := normalizeMCPServers(*values.MCP.Servers)
 		if err != nil {
@@ -1450,6 +1476,25 @@ func stringPointer(value string) *string {
 
 // agentNameSetConfigPath is the shared name set preference of the spawn and coder tools.
 const agentNameSetConfigPath = "tools.agent_name_set"
+
+// avatarNameSetConfigPath is the name set of new topics' avatars.
+const avatarNameSetConfigPath = "avatars.name_set"
+
+func avatarsSettingsFromReader(reader interface{ GetString(string) string }) AvatarsSettingsPayload {
+	if reader == nil {
+		return AvatarsSettingsPayload{NameSet: taskdomain.DefaultAvatarNameSet}
+	}
+	return AvatarsSettingsPayload{NameSet: taskdomain.NormalizeAvatarNameSet(reader.GetString(avatarNameSetConfigPath))}
+}
+
+// normalizeAvatarNameSetUpdate checks a saved avatar name set: one of the sets, any case.
+func normalizeAvatarNameSetUpdate(value string) (string, error) {
+	set := strings.ToLower(strings.TrimSpace(value))
+	if !slices.Contains(agent.WorkerNameSets(), set) {
+		return "", fmt.Errorf("avatars.name_set must be one of %s", strings.Join(agent.WorkerNameSets(), ", "))
+	}
+	return set, nil
+}
 
 // normalizeAgentNameSetUpdate checks a saved name set: one of agent.WorkerNameSets, any case.
 func normalizeAgentNameSetUpdate(value string) (string, error) {
@@ -2582,5 +2627,6 @@ func readAgentSettingsFromReader(r interface {
 			ImageEdit:        ToolEnabledPayload{Enabled: r.GetBool("tools.image_edit.enabled")},
 			AgentNameSet:     agent.NormalizeWorkerNameSet(r.GetString(agentNameSetConfigPath)),
 		},
+		Avatars: avatarsSettingsFromReader(r),
 	}, nil
 }

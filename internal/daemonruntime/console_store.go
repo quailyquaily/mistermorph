@@ -59,11 +59,15 @@ type ConsoleFileStoreOptions struct {
 	// without a runtime API connection. Write failures are ignored; the
 	// journal remains the source of truth.
 	TopicsProjectionPath string
+	// AvatarNameSet is the name set new topics' avatars are named from (avatars.name_set), read as
+	// each topic comes into being; nil, or a set it does not know, is the rare names.
+	AvatarNameSet func() string
 }
 
 type ConsoleFileStore struct {
-	onTaskUpdate func(previous, next TaskInfo, trigger TaskTrigger)
-	mu           sync.RWMutex
+	onTaskUpdate  func(previous, next TaskInfo, trigger TaskTrigger)
+	avatarNameSet func() string
+	mu            sync.RWMutex
 
 	rootDir              string
 	target               string
@@ -105,6 +109,7 @@ func NewConsoleFileStore(opts ConsoleFileStoreOptions) (*ConsoleFileStore, error
 	s := &ConsoleFileStore{
 		rootDir:              filepath.Clean(rootDir),
 		onTaskUpdate:         opts.OnTaskUpdate,
+		avatarNameSet:        opts.AvatarNameSet,
 		target:               consoleStoreTarget(opts.Target),
 		topicsProjectionPath: cleanOptionalPath(opts.TopicsProjectionPath),
 		persist:              opts.Persist,
@@ -235,6 +240,7 @@ func (s *ConsoleFileStore) EnsureSoloTopic() (TopicInfo, error) {
 	topic := normalizeTopicInfo(TopicInfo{
 		ID:        ConsoleSoloTopicID,
 		Title:     ConsoleSoloTopicTitle,
+		Avatar:    s.newTopicAvatarLocked(),
 		CreatedAt: now,
 		UpdatedAt: now,
 	})
@@ -267,6 +273,7 @@ func (s *ConsoleFileStore) createTopicInfo(topic TopicInfo) (TopicInfo, error) {
 		return TopicInfo{}, err
 	}
 	defer unlock()
+	topic.Avatar = s.newTopicAvatarLocked()
 	cursor, err := s.appendTopicEventLocked(taskdomain.JournalTypeTopicUpsert, topic, now, TaskTrigger{})
 	if err != nil {
 		return TopicInfo{}, err
@@ -322,6 +329,11 @@ func (s *ConsoleFileStore) UpsertWithTrigger(info TaskInfo, trigger TaskTrigger,
 	// to something (see UpdateWithTrigger); any other task moves its topic up as it is recorded.
 	touch := !(topicExists && IsCronTopicID(info.TopicID) && isScheduledCronRunTrigger(effectiveTrigger))
 	topic := nextConsoleTopic(currentTopic, topicExists, info.TopicID, topicTitle, now, touch)
+	if !topicExists {
+		// A topic a task brings into being (a job's, a channel's, an agent's): drawn now, and
+		// recorded with the task.
+		topic.Avatar = s.newTopicAvatarLocked()
+	}
 	cursor, err := s.appendTaskEventLocked(info, &topic, now, effectiveTrigger, taskdomain.JournalTypeTaskUpsert)
 	if err != nil {
 		return err
@@ -1496,6 +1508,23 @@ func (s *ConsoleFileStore) seedJournalLocked(journal *domainjournal.Journal, now
 	return cursor, nil
 }
 
+// newTopicAvatarLocked draws the avatar of a topic being created, with a name the other topics'
+// avatars do not have while one is left.
+func (s *ConsoleFileStore) newTopicAvatarLocked() *TopicAvatar {
+	taken := make([]TopicAvatar, 0, len(s.topics))
+	for _, topic := range s.topics {
+		if topic.Avatar != nil && !topicDeleted(topic) {
+			taken = append(taken, *topic.Avatar)
+		}
+	}
+	set := ""
+	if s.avatarNameSet != nil {
+		set = s.avatarNameSet()
+	}
+	avatar := taskdomain.NewTopicAvatar(taken, set)
+	return &avatar
+}
+
 func (s *ConsoleFileStore) ensureTopicLocked(topicID string, title string, now time.Time, touch bool) TopicInfo {
 	topicID = strings.TrimSpace(topicID)
 	if topicID == "" {
@@ -1713,6 +1742,7 @@ func normalizeTopicInfo(topic TopicInfo) TopicInfo {
 		topic.Title = ConsoleSoloTopicTitle
 	}
 	topic.StartedFrom = strings.TrimSpace(topic.StartedFrom)
+	topic.Avatar = taskdomain.NormalizeTopicAvatar(topic.ID, topic.Avatar)
 	if topic.LLMTitleGeneratedAt != nil {
 		generatedAt := topic.LLMTitleGeneratedAt.UTC()
 		topic.LLMTitleGeneratedAt = &generatedAt

@@ -26,7 +26,7 @@
 const FILES = {
   "components/ui.tsx": [
     "Icon", "StatusMark", "Spinner", "Kicker", "Markdown", "Tip", "TipButton", "BusyBeam", "CircleButton", "Button",
-    "TextField", "Toggle", "SelectField", "DropdownMenu", "Divider", "Section", "Skeleton", "LoadingLine", "ProgressBar",
+    "TextField", "Toggle", "SelectField", "DropdownMenu", "Section", "Skeleton", "LoadingLine", "ProgressBar",
     "Tabs", "DialogLayer", "Modal", "MessageDialog", "NoticeHost", "Page", "PageBar", "PageTitle", "BackButton", "SidePane", "Fab",
   ],
   "components/frame/AgentSwitcher.tsx": ["AgentSwitcher"],
@@ -41,8 +41,8 @@ const FILES = {
   "components/shared/HeadTabs.tsx": ["HeadTabs"],
   "components/shared/ToolbarPill.tsx": ["ToolbarPill"],
   "components/shared/Fader.tsx": ["Fader"],
-  "components/shared/ContactAvatar.tsx": ["ContactAvatar"],
-  "components/shared/CutoutAvatar.tsx": ["CutoutAvatar"],
+  "components/shared/ContactProfileImage.tsx": ["ContactProfileImage"],
+  "components/shared/CutoutProfileImage.tsx": ["CutoutProfileImage"],
   "components/shared/DateField.tsx": ["DateField"],
   "components/shared/LogoMark.tsx": ["LogoMark"],
   "components/shared/MarkdownEditor.tsx": ["MarkdownEditor"],
@@ -57,14 +57,14 @@ const FILES = {
     "InlineNotice", "Note", "SearchField", "IndexSearch", "IndexColumn", "IndexDivider", "IndexRow", "Blocks", "DetailCard",
     "MoreTrigger", "MobileBar", "SwitchOnly", "TurnCaret",
   ],
-  "components/observe/parts.tsx": ["ObserveSection", "AuditBadge"],
+  "components/observe/parts.tsx": ["ObserveSection"],
   "components/settings/ConfigSettingsPanel.tsx": ["ConfigSettingsPanel"],
   "components/settings/DialogShell.tsx": ["DialogShell", "InlineNotice"],
   "components/settings/EnvManagedField.tsx": ["EnvManagedField"],
   "components/settings/ImageUploadField.tsx": ["ImageUploadField"],
   "components/settings/InferenceProviderPicker.tsx": ["InferenceProviderPicker"],
   "pages/chat/WorkspacePanel.tsx": ["WorkspaceSheet"],
-  "pages/contacts/ContactCard.tsx": ["KindAvatar"],
+  "pages/contacts/ContactCard.tsx": ["KindProfileImage"],
   "pages/setup/InlineNotice.tsx": ["InlineNotice"],
 };
 
@@ -88,8 +88,7 @@ const FAMILIES = {
   Switches: { title: "Switches", members: ["Toggle", "SwitchOnly"] },
   Placeholders: { title: "Loading placeholders", members: ["Skeleton", "LoadingLine", "Blocks"] },
   Sections: { title: "Sections", members: ["Section", "ObserveSection"] },
-  Dividers: { title: "Dividers", members: ["Divider", "IndexDivider"] },
-  Avatars: { title: "Avatars", members: ["ContactAvatar", "CutoutAvatar", "KindAvatar"] },
+  ProfileImages: { title: "Profile images", members: ["ContactProfileImage", "CutoutProfileImage", "KindProfileImage"] },
 };
 
 /**
@@ -112,10 +111,10 @@ export const GALLERY_GROUPS = [
   {
     id: "feedback",
     titleKey: "uig_group_feedback",
-    cards: ["StatusMark", "AuditBadge", "Spinner", "BusyBeam", "ProgressBar", "Placeholders", "NoticeHost", "InlineNotice", "Note"],
+    cards: ["StatusMark", "Spinner", "BusyBeam", "ProgressBar", "Placeholders", "NoticeHost", "InlineNotice", "Note"],
   },
-  { id: "layout", titleKey: "uig_group_layout", cards: ["Page", "Sections", "Accordion", "Dividers", "Kicker", "IndexColumn", "DetailCard"] },
-  { id: "marks", titleKey: "uig_group_marks", cards: ["Icon", "LogoMark", "TurnCaret", "Avatars"] },
+  { id: "layout", titleKey: "uig_group_layout", cards: ["Page", "Sections", "Accordion", "IndexDivider", "Kicker", "IndexColumn", "DetailCard"] },
+  { id: "marks", titleKey: "uig_group_marks", cards: ["Icon", "LogoMark", "TurnCaret", "ProfileImages"] },
   { id: "content", titleKey: "uig_group_content", cards: ["Markdown", "ChatTerminal", "ChatComposer", "ConfigSettingsPanel"] },
   { id: "motion", titleKey: "uig_group_motion", cards: ["BorderBeam", "Entrance", "PixelResolve", "FadeText", "SagRule", "EdgeScroll", "RollingNumber"] },
 ];

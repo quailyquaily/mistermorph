@@ -177,7 +177,7 @@ function setupApi(configured: boolean, persona = false) {
       },
     },
     "GET /proxy:/persona/identity": { body: { exists: persona, identity } },
-    "GET /proxy:/persona/avatar": { status: 404, body: { error: "not found" } },
+    "GET /proxy:/persona/profile_image": { status: 404, body: { error: "not found" } },
     "GET /proxy:/topics": { body: { items: [] } },
   };
 }

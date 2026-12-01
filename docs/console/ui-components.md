@@ -45,14 +45,14 @@ in each language and in each theme, on a desktop window and on a phone.
   clears the filter and shows every section again.
 - Nine sections, by what a component is, not by the page it came from: buttons, fields and
   inputs, tabs and bars, dialogs and popovers, feedback and status, pages and lists and cards,
-  icons and marks and avatars, content, motion. A section's count is in the index only.
+  icons and marks and profile images, content, motion. A section's count is in the index only.
 - Per section: its cards. A card shows one component (its name, its file, labelled variants) or a
   family, so each component is on the page once:
   - a component with the parts drawn inside it (`Page` with `PageBar`, `PageTitle` and
     `BackButton`; `IndexColumn` with `IndexRow`; `DetailCard` with `MoreTrigger`);
   - components that do the same job in different files, side by side (the three `InlineNotice`s,
     `SearchField` and `IndexSearch`, `Toggle` and `SwitchOnly`, `Skeleton`, `LoadingLine` and
-    `Blocks`, the dialogs, the sections, the dividers, the avatars).
+    `Blocks`, the dialogs, the sections, the dividers, the profile images).
 
   In a family's card each part stands under its own name, with its file where the family's files
   differ (the card's head has the file otherwise). A part another part's demo already draws in
@@ -122,7 +122,7 @@ upload, install or navigate ends in a local note (kept in memory, told in the he
 the page asks the Console only what the route guard and the app frame ask on any page; the demos
 ask nothing. Known limits, stated plainly:
 
-- `KindAvatar` reads the endpoint list to find an agent contact's avatar. The fixture contacts
+- `KindProfileImage` reads the endpoint list to find an agent contact's profile image. The fixture contacts
   have none, so nothing is fetched and the result does not depend on that list.
 - Some controls act on the device rather than the Console, as they do in production: copy buttons
   write to the clipboard, links in Markdown and in the sign-in dialogs open an `example.com`

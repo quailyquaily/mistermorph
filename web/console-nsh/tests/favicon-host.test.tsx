@@ -1,5 +1,5 @@
 // The page's side of morph.favicon (host.js `createFavicon`, `drawFavicon`): the build's icon until
-// an avatar loads, the avatar drawn small and round, the build's own link elements put back as
+// a profile image loads, the profile image drawn small and round, the build's own link elements put back as
 // they were, and only the latest request counting. A small stand-in for the page's <head> and
 // images, since headless runs have no browser page.
 import { expect, test } from "nsh/test";
@@ -82,9 +82,9 @@ function page() {
     head.children
       .filter((node): node is FakeElement => node instanceof FakeElement)
       .map((node) => `${node.attrs.rel} ${node.attrs.href}`);
-  const avatar = () =>
+  const profileImage = () =>
     head.children.find((node): node is FakeElement => node instanceof FakeElement && "data-morph-favicon" in node.attrs) ?? null;
-  return { document, head, icon, touch, links, avatar };
+  return { document, head, icon, touch, links, profileImage };
 }
 
 /** A promise settled from outside. */
@@ -104,7 +104,7 @@ const ORIGIN = "http://console.test";
 const BLOB = `blob:${ORIGIN}/0b6c`;
 const drawnFrom = (image: { src: string }) => `data:image/png;base64,DRAWN-${image.src}`;
 
-test("the build's icon stays until an avatar loads; the avatar is drawn and the build's icon comes back as it was", async () => {
+test("the build's icon stays until a profile image loads; the profile image is drawn and the build's icon comes back as it was", async () => {
   const p = page();
   const loads: { url: string; crossOrigin: string | null }[] = [];
   const pending = deferred<{ src: string }>();
@@ -125,26 +125,26 @@ test("the build's icon stays until an avatar loads; the avatar is drawn and the 
   expect(p.links()).toEqual(before);
   expect(favicon.current()).toBe("app");
   pending.resolve({ src: BLOB });
-  expect(await shown).toBe("avatar");
+  expect(await shown).toBe("profile_image");
   // The app's blob URL is read as it is (same origin: no CORS request).
   expect(loads).toEqual([{ url: BLOB, crossOrigin: null }]);
   // One round 32px PNG in the icon's place; the touch icon and the manifest untouched.
   expect(p.links()).toEqual(["manifest manifest.webmanifest", `icon data:image/png;base64,DRAWN-${BLOB}`, "apple-touch-icon icons/180.def.png"]);
-  expect(p.avatar()?.attrs.type).toBe("image/png");
-  expect(p.avatar()?.attrs.sizes).toBe("32x32");
+  expect(p.profileImage()?.attrs.type).toBe("image/png");
+  expect(p.profileImage()?.attrs.sizes).toBe("32x32");
   expect(p.icon.parent).toBe(null);
   expect(p.touch.parent).toBe(p.head);
 
-  // No avatar: the very element the build wrote, with its attributes, where it was.
+  // No profile image: the very element the build wrote, with its attributes, where it was.
   expect(await favicon.show("")).toBe("app");
   expect(p.links()).toEqual(before);
   expect(p.icon.parent).toBe(p.head);
   expect(p.icon.attrs).toEqual({ rel: "icon", type: "image/png", sizes: "32x32", href: "icons/32.abc.png" });
-  expect(p.avatar()).toBe(null);
+  expect(p.profileImage()).toBe(null);
   expect(favicon.current()).toBe("app");
 });
 
-test("an avatar that fails to load leaves the build's icon, also after another avatar", async () => {
+test("a profile image that fails to load leaves the build's icon, also after another profile image", async () => {
   const p = page();
   const favicon = createFavicon({
     document: p.document,
@@ -156,9 +156,9 @@ test("an avatar that fails to load leaves the build's icon, also after another a
   expect(await favicon.show("blob:http://console.test/broken")).toBe("app");
   expect(p.links()).toEqual(before);
 
-  expect(await favicon.show(BLOB)).toBe("avatar");
+  expect(await favicon.show(BLOB)).toBe("profile_image");
   expect(favicon.current()).toBe(`data:image/png;base64,DRAWN-${BLOB}`);
-  // The next agent's avatar fails: the build's icon, not the previous agent's.
+  // The next agent's profile image fails: the build's icon, not the previous agent's.
   expect(await favicon.show("blob:http://console.test/broken-too")).toBe("app");
   expect(p.links()).toEqual(before);
 });
@@ -180,19 +180,19 @@ test("only the latest request counts: an older load that ends later changes noth
   const first = favicon.show("blob:http://console.test/agent-a");
   const second = favicon.show("blob:http://console.test/agent-b");
   loads.get("blob:http://console.test/agent-b")!.resolve({ src: "agent-b" });
-  expect(await second).toBe("avatar");
+  expect(await second).toBe("profile_image");
   loads.get("blob:http://console.test/agent-a")!.resolve({ src: "agent-a" });
   expect(await first).toBe("stale");
   expect(favicon.current()).toBe("data:image/png;base64,DRAWN-agent-b");
 
-  // Switched to an agent without an avatar while one loads: the build's icon stays.
+  // Switched to an agent without a profile image while one loads: the build's icon stays.
   const third = favicon.show("blob:http://console.test/agent-c");
   expect(await favicon.show("")).toBe("app");
   loads.get("blob:http://console.test/agent-c")!.resolve({ src: "agent-c" });
   expect(await third).toBe("stale");
   expect(p.links()).toEqual(before);
 
-  // A stale failure does not undo the current avatar either.
+  // A stale failure does not undo the current profile image either.
   const failing = favicon.show("blob:http://console.test/agent-d");
   const current = favicon.show("blob:http://console.test/agent-e");
   loads.get("blob:http://console.test/agent-e")!.resolve({ src: "agent-e" });
@@ -218,22 +218,22 @@ test("data: and same-origin images load without CORS; another origin's falls bac
     draw: drawnFrom,
   });
   const data = "data:image/webp;base64,UklGRg==";
-  expect(await favicon.show(data)).toBe("avatar");
-  expect(await favicon.show(`${ORIGIN}/api/avatar.png`)).toBe("avatar");
+  expect(await favicon.show(data)).toBe("profile_image");
+  expect(await favicon.show(`${ORIGIN}/api/profile_image.png`)).toBe("profile_image");
   expect(loads).toEqual([
     { url: data, crossOrigin: null },
-    { url: `${ORIGIN}/api/avatar.png`, crossOrigin: null },
+    { url: `${ORIGIN}/api/profile_image.png`, crossOrigin: null },
   ]);
   loads.length = 0;
-  expect(await favicon.show("https://cdn.example.com/a.png")).toBe("avatar");
+  expect(await favicon.show("https://cdn.example.com/a.png")).toBe("profile_image");
   expect(loads).toEqual([
     { url: "https://cdn.example.com/a.png", crossOrigin: "anonymous" },
     { url: "https://cdn.example.com/a.png", crossOrigin: null },
   ]);
   // The browser draws that one itself: no PNG type or size claimed.
   expect(favicon.current()).toBe("https://cdn.example.com/a.png");
-  expect(p.avatar()?.attrs.type).toBe(undefined);
-  expect(p.avatar()?.attrs.sizes).toBe(undefined);
+  expect(p.profileImage()?.attrs.type).toBe(undefined);
+  expect(p.profileImage()?.attrs.sizes).toBe(undefined);
 });
 
 test("an image the canvas cannot read is shown as it is", async () => {
@@ -246,7 +246,7 @@ test("an image the canvas cannot read is shown as it is", async () => {
       throw new Error("SecurityError: tainted canvas");
     },
   });
-  expect(await favicon.show(BLOB)).toBe("avatar");
+  expect(await favicon.show(BLOB)).toBe("profile_image");
   expect(favicon.current()).toBe(BLOB);
 });
 
@@ -259,7 +259,7 @@ test("an image that draws nothing leaves the app icon", async () => {
   expect(drawFavicon({ naturalWidth: 64, naturalHeight: 64 }, 32, () => blank.canvas)).toBe("");
 });
 
-test("a page without an icon of its own gets the avatar and then none again", async () => {
+test("a page without an icon of its own gets the profile image and then none again", async () => {
   const head = new FakeHead();
   const document = {
     head,
@@ -267,7 +267,7 @@ test("a page without an icon of its own gets the avatar and then none again", as
     createComment: (text: string) => new FakeComment(text),
   };
   const favicon = createFavicon({ document, pageOrigin: ORIGIN, loadImage: (url: string) => Promise.resolve({ src: url }), draw: drawnFrom });
-  expect(await favicon.show(BLOB)).toBe("avatar");
+  expect(await favicon.show(BLOB)).toBe("profile_image");
   expect(head.children.filter((node) => node instanceof FakeElement).length).toBe(1);
   expect(await favicon.show("")).toBe("app");
   expect(head.children.filter((node) => node instanceof FakeElement).length).toBe(0);

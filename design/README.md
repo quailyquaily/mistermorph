@@ -41,12 +41,12 @@ python3 design/brand/generator/platforms.py --pack                              
 ## In the product
 
 Every icon in the product but the boot splash uses the circle drawing. The console's logos and favicons use Aojashin for
-the light theme and Suimen for the dark theme. The login and default avatar are Aojashin, since the console has only a
+the light theme and Suimen for the dark theme. The login and default profile image are Aojashin, since the console has only a
 light theme so far; the Vue console's boot splash (removed with it) was the Aojashin 64 drawing with the ghost drifting
 through it, the drift quickened to a 2.4 s figure of eight; `favicon.svg` carries both and
 follows the browser's colour scheme. The console's SVG logos all use the 64 drawing, because they are shown below 64 CSS
-px on screens that are mostly retina. Worker avatars in the chat roster
-(`web/console-nsh/assets/worker-avatars/`) are the 64 circle drawing in each of the seven colourways; each task
+px on screens that are mostly retina. Worker profile images in the chat roster
+(`web/console-nsh/assets/worker-profile-images/`) are the 64 circle drawing in each of the seven colourways; each task
 allocates them at random, as it does worker names.
 
 The app icons can't follow a theme, so they are the Aojashin circle. Each platform gets its own spec, and every bitmap

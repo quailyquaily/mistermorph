@@ -20,8 +20,8 @@ import (
 )
 
 // The console installs as a web app per agent: each agent gets its own manifest, named after the
-// agent and using its avatar as the icon. Browsers fetch manifests and icons without the console's
-// bearer token, so these routes are public; they show only the agent's name and avatar.
+// agent and using its profile image as the icon. Browsers fetch manifests and icons without the console's
+// bearer token, so these routes are public; they show only the agent's name and profile image.
 
 const (
 	// The morph theme's page background (--q-bg-light), which the page bar shows through: the
@@ -30,17 +30,17 @@ const (
 	pwaBackgroundColor = "#eaf0f6"
 	pwaDescription     = "Chat with your Mister Morph agent."
 	pwaDefaultName     = "Mister Morph"
-	// Maskable icons keep the avatar inside the safe zone, the inner 80% circle.
+	// Maskable icons keep the profile image inside the safe zone, the inner 80% circle.
 	pwaMaskableInset = 0.1
 )
 
 var pwaIconSizes = map[int]bool{180: true, 192: true, 512: true}
 
 type pwaAgent struct {
-	Ref       string
-	Name      string
-	AvatarURL string
-	Client    runtimeEndpointClient
+	Ref             string
+	Name            string
+	ProfileImageURL string
+	Client          runtimeEndpointClient
 }
 
 func (s *server) pwaAgent(ref string) (pwaAgent, bool) {
@@ -64,10 +64,10 @@ func (s *server) pwaAgent(ref string) (pwaAgent, bool) {
 			name = pwaDefaultName
 		}
 		return pwaAgent{
-			Ref:       endpoint.Ref,
-			Name:      name,
-			AvatarURL: strings.TrimSpace(state.AvatarURL),
-			Client:    endpoint.Client,
+			Ref:             endpoint.Ref,
+			Name:            name,
+			ProfileImageURL: strings.TrimSpace(state.ProfileImageURL),
+			Client:          endpoint.Client,
 		}, true
 	}
 	return pwaAgent{}, false
@@ -149,8 +149,8 @@ func (s *server) handlePWAIcon(w http.ResponseWriter, r *http.Request) {
 	maskable := strings.TrimSpace(query.Get("purpose")) == "maskable"
 
 	var body []byte
-	if avatar := s.pwaAgentAvatar(r.Context(), agent); avatar != nil {
-		body, err = renderPWAIcon(avatar, size, maskable)
+	if profileImage := s.pwaAgentProfileImage(r.Context(), agent); profileImage != nil {
+		body, err = renderPWAIcon(profileImage, size, maskable)
 		if err != nil {
 			body = nil
 		}
@@ -170,14 +170,14 @@ func (s *server) handlePWAIcon(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// pwaAgentAvatar decodes the agent's avatar: the cached data URL when there is one, or a fresh
-// download from the endpoint. It is nil when the agent has no avatar or it cannot be decoded.
-func (s *server) pwaAgentAvatar(ctx context.Context, agent pwaAgent) image.Image {
-	raw, ok := decodeImageDataURL(agent.AvatarURL)
+// pwaAgentProfileImage decodes the agent's profile image: the cached data URL when there is one, or a fresh
+// download from the endpoint. It is nil when the agent has no profile image or it cannot be decoded.
+func (s *server) pwaAgentProfileImage(ctx context.Context, agent pwaAgent) image.Image {
+	raw, ok := decodeImageDataURL(agent.ProfileImageURL)
 	if !ok && agent.Client != nil {
-		downloadCtx, cancel := context.WithTimeout(ctx, endpointAvatarTimeout)
+		downloadCtx, cancel := context.WithTimeout(ctx, endpointProfileImageTimeout)
 		defer cancel()
-		download, err := agent.Client.Download(downloadCtx, "/persona/avatar")
+		download, err := agent.Client.Download(downloadCtx, "/persona/profile_image")
 		if err != nil {
 			return nil
 		}
@@ -187,8 +187,8 @@ func (s *server) pwaAgentAvatar(ctx context.Context, agent pwaAgent) image.Image
 		if download.Status < 200 || download.Status >= 300 || download.Body == nil {
 			return nil
 		}
-		raw, err = io.ReadAll(io.LimitReader(download.Body, endpointAvatarMaxBytes+1))
-		if err != nil || len(raw) == 0 || len(raw) > endpointAvatarMaxBytes {
+		raw, err = io.ReadAll(io.LimitReader(download.Body, endpointProfileImageMaxBytes+1))
+		if err != nil || len(raw) == 0 || len(raw) > endpointProfileImageMaxBytes {
 			return nil
 		}
 	}
@@ -215,9 +215,9 @@ func decodeImageDataURL(value string) ([]byte, bool) {
 	return raw, true
 }
 
-// renderPWAIcon draws the avatar as a square PNG on the app background, cropped to fill it.
-// A maskable icon insets the avatar so platform masks do not cut it.
-func renderPWAIcon(avatar image.Image, size int, maskable bool) ([]byte, error) {
+// renderPWAIcon draws the profile image as a square PNG on the app background, cropped to fill it.
+// A maskable icon insets the profile image so platform masks do not cut it.
+func renderPWAIcon(profileImage image.Image, size int, maskable bool) ([]byte, error) {
 	canvas := image.NewRGBA(image.Rect(0, 0, size, size))
 	background := color.RGBA{R: 0xf7, G: 0xf2, B: 0xea, A: 0xff}
 	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
@@ -227,7 +227,7 @@ func renderPWAIcon(avatar image.Image, size int, maskable bool) ([]byte, error) 
 		inset := int(float64(size) * pwaMaskableInset)
 		target = target.Inset(inset)
 	}
-	draw.CatmullRom.Scale(canvas, target, avatar, squareCrop(avatar.Bounds()), draw.Over, nil)
+	draw.CatmullRom.Scale(canvas, target, profileImage, squareCrop(profileImage.Bounds()), draw.Over, nil)
 
 	var out bytes.Buffer
 	if err := png.Encode(&out, canvas); err != nil {

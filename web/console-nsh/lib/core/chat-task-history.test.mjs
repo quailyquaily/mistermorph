@@ -163,15 +163,13 @@ test("insights become the agent's messages, from the task result or a stream fra
 });
 
 test("a reply awaits until it has words, an error, an approval, or an end", async () => {
-  const { taskAwaitingReply, pollingActionWord } = await import("./chat-task-history.js");
+  const { taskAwaitingReply } = await import("./chat-task-history.js");
   assert.equal(taskAwaitingReply({ id: "t", status: "running" }), true);
   assert.equal(taskAwaitingReply({ id: "t", status: "queued" }), true);
   assert.equal(taskAwaitingReply({ id: "t", status: "running", result: { final: { output: "hi" } } }), false);
   assert.equal(taskAwaitingReply({ id: "t", status: "running", error: "boom" }), false);
   assert.equal(taskAwaitingReply({ id: "t", status: "done" }), false);
   assert.equal(taskAwaitingReply({ id: "t", status: "pending", approval_request_id: "a" }), false);
-  assert.equal(pollingActionWord("seed"), pollingActionWord("seed"));
-  assert.match(pollingActionWord("seed"), /^[a-z]+$/);
 });
 
 test("mergeRefreshedHistoryItems adds tasks from another device and keeps older pages", () => {
@@ -409,13 +407,13 @@ test("worker names and historical PIDs survive finished task reload, including n
 
 test("worker labels follow the language from the recorded name index, and legacy names", () => {
   const saved = { history: [
-    { id: "spawn", kind: "tool", name: "spawn", status: "done", worker: { id: "worker-1", name: "Hazel", name_index: 13, avatar_index: 4 } },
+    { id: "spawn", kind: "tool", name: "spawn", status: "done", worker: { id: "worker-1", name: "Hazel", name_index: 13, profile_image_index: 4 } },
     { id: "old", kind: "tool", name: "spawn", status: "done", worker: { id: "worker-2", name: "Luna" } },
     { id: "odd", kind: "tool", name: "spawn", status: "done", worker: { id: "w", name: "Custom" } },
   ] };
   const reloaded = normalizeActivity(JSON.parse(JSON.stringify(saved)));
   assert.deepEqual(normalizeActivity(reloaded), reloaded);
-  assert.deepEqual(reloaded.history[0].worker, { id: "worker-1", name: "Hazel", nameIndex: 13, avatarIndex: 4, processes: [] });
+  assert.deepEqual(reloaded.history[0].worker, { id: "worker-1", name: "Hazel", nameIndex: 13, profileImageIndex: 4, processes: [] });
   const labels = (lang) => reloaded.history.map((entry) => activityWorkerLabel(entry, lang));
   assert.deepEqual(labels("en"), ["Hazel", "Luna", "Custom"]);
   assert.deepEqual(labels("zh"), ["胡敏", "林悦", "Custom"]);

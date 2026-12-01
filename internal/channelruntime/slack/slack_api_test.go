@@ -67,8 +67,8 @@ func TestSlackAPIUserIdentity(t *testing.T) {
 	if identity.DisplayName != "Alice" {
 		t.Fatalf("display name = %q, want %q", identity.DisplayName, "Alice")
 	}
-	if identity.AvatarURL != "https://cdn.example/alice-192.png" {
-		t.Fatalf("avatar URL = %q, want 192px image", identity.AvatarURL)
+	if identity.ProfileImageURL != "https://cdn.example/alice-192.png" {
+		t.Fatalf("profile image URL = %q, want 192px image", identity.ProfileImageURL)
 	}
 }
 
@@ -107,13 +107,13 @@ func TestSlackAPIBotIdentity(t *testing.T) {
 	if identity.UserID != "U222" || identity.Username != "Smith" || identity.DisplayName != "Smith" {
 		t.Fatalf("identity = %+v", identity)
 	}
-	if identity.AvatarURL != "https://cdn.example/smith.png" {
-		t.Fatalf("avatar URL = %q", identity.AvatarURL)
+	if identity.ProfileImageURL != "https://cdn.example/smith.png" {
+		t.Fatalf("profile image URL = %q", identity.ProfileImageURL)
 	}
 }
 
-func TestResolveAgentIdentityDoesNotRefreshAvatarBeforeAuthorization(t *testing.T) {
-	avatarRequested := make(chan struct{}, 1)
+func TestResolveAgentIdentityDoesNotRefreshProfileImageBeforeAuthorization(t *testing.T) {
+	profileImageRequested := make(chan struct{}, 1)
 	server := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/bots.info":
@@ -122,45 +122,45 @@ func TestResolveAgentIdentityDoesNotRefreshAvatarBeforeAuthorization(t *testing.
 				"bot": map[string]any{
 					"name":    "Smith",
 					"user_id": "U222",
-					"icons":   map[string]string{"image_72": "https://cdn.example/avatar.png"},
+					"icons":   map[string]string{"image_72": "https://cdn.example/profile_image.png"},
 				},
 			})
-		case "/avatar.png":
-			avatarRequested <- struct{}{}
+		case "/profile_image.png":
+			profileImageRequested <- struct{}{}
 			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
 		default:
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
 	}))
 	store := contacts.NewStore(t.TempDir())
-	refresher, err := contacts.NewContactAvatarRefresher(context.Background(), store, nil)
+	refresher, err := contacts.NewContactProfileImageRefresher(context.Background(), store, nil)
 	if err != nil {
-		t.Fatalf("NewContactAvatarRefresher() error = %v", err)
+		t.Fatalf("NewContactProfileImageRefresher() error = %v", err)
 	}
 	defer refresher.Close()
 	state := &slackRuntimeState{
-		api:               newSlackAPI(server.Client, server.URL, "bot-token", "app-token"),
-		logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
-		userIdentityCache: make(map[string]slackUserIdentityCacheEntry),
-		avatarRefresher:   refresher,
+		api:                   newSlackAPI(server.Client, server.URL, "bot-token", "app-token"),
+		logger:                slog.New(slog.NewTextHandler(io.Discard, nil)),
+		userIdentityCache:     make(map[string]slackUserIdentityCacheEntry),
+		profileImageRefresher: refresher,
 	}
 	if _, err := state.resolveAgentIdentity(context.Background(), "T111", "B222"); err != nil {
 		t.Fatalf("resolveAgentIdentity() error = %v", err)
 	}
 	select {
-	case <-avatarRequested:
-		t.Fatal("resolveAgentIdentity() refreshed avatar before authorization")
+	case <-profileImageRequested:
+		t.Fatal("resolveAgentIdentity() refreshed profile image before authorization")
 	case <-time.After(100 * time.Millisecond):
 	}
 }
 
-func TestEnqueueObservedContactAvatarUsesResolvedSlackIdentity(t *testing.T) {
-	avatarRequested := make(chan struct{}, 1)
+func TestEnqueueObservedContactProfileImageUsesResolvedSlackIdentity(t *testing.T) {
+	profileImageRequested := make(chan struct{}, 1)
 	server := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/avatar.png" {
+		if r.URL.Path != "/profile_image.png" {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
-		avatarRequested <- struct{}{}
+		profileImageRequested <- struct{}{}
 		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
 	}))
 	store := contacts.NewStore(t.TempDir())
@@ -171,23 +171,23 @@ func TestEnqueueObservedContactAvatarUsesResolvedSlackIdentity(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("PutContact() error = %v", err)
 	}
-	refresher, err := contacts.NewContactAvatarRefresher(context.Background(), store, nil)
+	refresher, err := contacts.NewContactProfileImageRefresher(context.Background(), store, nil)
 	if err != nil {
-		t.Fatalf("NewContactAvatarRefresher() error = %v", err)
+		t.Fatalf("NewContactProfileImageRefresher() error = %v", err)
 	}
 	defer refresher.Close()
 	state := &slackRuntimeState{
-		api:             newSlackAPI(server.Client, server.URL, "bot-token", "app-token"),
-		avatarRefresher: refresher,
+		api:                   newSlackAPI(server.Client, server.URL, "bot-token", "app-token"),
+		profileImageRefresher: refresher,
 		userIdentityCache: map[string]slackUserIdentityCacheEntry{
-			"T111:U222": {UserID: "U222", AvatarURL: "https://cdn.example/avatar.png", ExpiresAt: time.Now().Add(time.Hour)},
+			"T111:U222": {UserID: "U222", ProfileImageURL: "https://cdn.example/profile_image.png", ExpiresAt: time.Now().Add(time.Hour)},
 		},
 	}
-	state.enqueueObservedContactAvatar("T111", "U222")
+	state.enqueueObservedContactProfileImage("T111", "U222")
 	select {
-	case <-avatarRequested:
+	case <-profileImageRequested:
 	case <-time.After(time.Second):
-		t.Fatal("observed Contact avatar was not requested")
+		t.Fatal("observed Contact profile image was not requested")
 	}
 }
 

@@ -1,14 +1,14 @@
 // Who worked on a Solo task (FT189). A work thread's card and its summary show the subagents and
-// coders the thread's task started: avatar, name and state for the newest three, then how many
+// coders the thread's task started: profile image, name and state for the newest three, then how many
 // more, live while the task runs and the same after it ended. The chip of the thread under the
-// reply that started it shows their avatars, with their names, kinds and states in its name, but
+// reply that started it shows their profile images, with their names, kinds and states in its name, but
 // only for exactly that task and only while that task's card is loaded: a chip that names no task
 // (the reply only read the thread, or started it twice), one whose card is not there, and every
 // other kind of chip stay as they were.
 import { expect, test } from "nsh/test";
 import { chooseChatMode, openConsole, type ApiHandler, type ApiRequest } from "./harness";
 import { soloParticipantRoster, soloParticipantsOf, soloSourcesOf, soloThreadOf, soloThreadOfSource } from "../lib/core/solo";
-import { WORKER_NAME_POOLS, workerAvatarStyle } from "../lib/core/worker-identity";
+import { WORKER_NAME_POOLS, workerProfileImageStyle } from "../lib/core/worker-identity";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
 const T1 = new Date(Date.now() - 50_000).toISOString();
@@ -21,9 +21,9 @@ const TOPICS = [
   { id: "_solo", title: "Solo", created_at: T0, updated_at: T0 },
 ];
 
-/** A worker as the runtime names one: the scientist at `index`, in the logo style at `avatar`. */
-function worker(n: number, kind: string, status: string, index = n, avatar = n) {
-  return { id: `worker-${n}`, name: WORKER_NAME_POOLS.en[index], name_set: "scientists", name_index: index, avatar_index: avatar, kind, status };
+/** A worker as the runtime names one: the scientist at `index`, in the logo style at `profile image`. */
+function worker(n: number, kind: string, status: string, index = n, profileImage = n) {
+  return { id: `worker-${n}`, name: WORKER_NAME_POOLS.en[index], name_set: "scientists", name_index: index, profile_image_index: profileImage, kind, status };
 }
 const nameOf = (lang: "en" | "zh" | "ja", index: number) => WORKER_NAME_POOLS[lang][index];
 
@@ -76,10 +76,10 @@ test("a record's participants are read as identities only: bounds, repeats, old 
     null,
     "worker-9",
     { ...worker(1, "coder", "done"), name: "Someone else" },
-    { id: "worker-3", name: "Zed", kind: "wizard", name_index: -4, avatar_index: "x" },
+    { id: "worker-3", name: "Zed", kind: "wizard", name_index: -4, profile_image_index: "x" },
   ]);
   expect(read).toEqual([
-    { id: "worker-1", name: nameOf("en", 1), nameSet: "scientists", nameIndex: 1, avatarIndex: 1, kind: "subagent", status: "running" },
+    { id: "worker-1", name: nameOf("en", 1), nameSet: "scientists", nameIndex: 1, profileImageIndex: 1, kind: "subagent", status: "running" },
     { id: "worker-2", name: "", kind: "coder", status: "failed" },
     { id: "worker-3", name: "Zed", kind: "subagent", status: "" },
   ]);
@@ -131,10 +131,10 @@ test("a roster shows the newest three, newest first, and counts the rest once", 
   expect(soloParticipantRoster(named, "zh").shown.map((w: any) => w.displayName)).toEqual(["Custom Name", "worker-9", nameOf("zh", 1)]);
   expect(soloParticipantRoster(named, "ja").shown.map((w: any) => w.displayName)).toEqual(["Custom Name", "worker-9", nameOf("ja", 1)]);
   expect(nameOf("zh", 1)).not.toBe(nameOf("en", 1));
-  expect(soloParticipantRoster(named, "en").shown.map((w: any) => w.avatarStyle)).toEqual([
-    workerAvatarStyle({ id: "x7" }),
-    workerAvatarStyle({ id: "worker-9" }),
-    workerAvatarStyle({ avatarIndex: 1 }),
+  expect(soloParticipantRoster(named, "en").shown.map((w: any) => w.profileImageStyle)).toEqual([
+    workerProfileImageStyle({ id: "x7" }),
+    workerProfileImageStyle({ id: "worker-9" }),
+    workerProfileImageStyle({ profileImageIndex: 1 }),
   ]);
 });
 
@@ -207,15 +207,15 @@ test("a thread's card shows its task's subagent and coder live, and its summary 
   expect(app.shows(`${CARD}.running >> text:${milo}`)).toBe(true);
   expect(app.count("id:chat-solo-participant-name")).toBe(2);
   // Each has its own logo style, the one its record picked.
-  expect(app.count(`id:chat-solo-participant-avatar.${workerAvatarStyle({ avatarIndex: 2 })}`)).toBe(1);
-  expect(app.count(`id:chat-solo-participant-avatar.${workerAvatarStyle({ avatarIndex: 5 })}`)).toBe(1);
+  expect(app.count(`id:chat-solo-participant-profile-image.${workerProfileImageStyle({ profileImageIndex: 2 })}`)).toBe(1);
+  expect(app.count(`id:chat-solo-participant-profile-image.${workerProfileImageStyle({ profileImageIndex: 5 })}`)).toBe(1);
   // The newest is first.
   expect(app.texts().indexOf(milo)).toBeLessThan(app.texts().indexOf(ada));
-  // The chip of the reply that started this task has their avatars, and says who they are.
+  // The chip of the reply that started this task has their profile images, and says who they are.
   await app.waitFor(`${CHIP} >> id:chat-solo-source-participants`);
   await app.waitFor(`label:Thread: Build report. Worked on by: ${milo} (Coder, Running), ${ada} (Subagent, Running)`);
-  expect(app.count(`id:chat-solo-source-participant.coder.${workerAvatarStyle({ avatarIndex: 5 })}`)).toBe(1);
-  expect(app.count(`id:chat-solo-source-participant.subagent.${workerAvatarStyle({ avatarIndex: 2 })}`)).toBe(1);
+  expect(app.count(`id:chat-solo-source-participant.coder.${workerProfileImageStyle({ profileImageIndex: 5 })}`)).toBe(1);
+  expect(app.count(`id:chat-solo-source-participant.subagent.${workerProfileImageStyle({ profileImageIndex: 2 })}`)).toBe(1);
   // The other chips are as they were.
   await app.waitFor("label:Workspace: ~/proj, show details");
   await app.waitFor("label:Memory, show details");
@@ -280,10 +280,10 @@ test("more workers than a card shows are counted, on the card and on the chip", 
   await app.waitFor(`label:${nameOf("en", 4)} · Coder · Canceled`);
   await app.waitFor(`label:${nameOf("en", 3)} · Subagent · Failed`);
   expect(app.shows(`text:${nameOf("en", 1)}`)).toBe(false);
-  // The chip: three avatars, the same count, and the names in its name.
-  const avatar = (n: number, kind: string) => `id:chat-solo-source-participant.${kind}.${workerAvatarStyle({ avatarIndex: n })}`;
-  expect([avatar(5, "subagent"), avatar(4, "coder"), avatar(3, "subagent")].map((id) => app.count(id))).toEqual([1, 1, 1]);
-  expect([avatar(1, "subagent"), avatar(2, "coder")].map((id) => app.count(id))).toEqual([0, 0]);
+  // The chip: three profile images, the same count, and the names in its name.
+  const profileImage = (n: number, kind: string) => `id:chat-solo-source-participant.${kind}.${workerProfileImageStyle({ profileImageIndex: n })}`;
+  expect([profileImage(5, "subagent"), profileImage(4, "coder"), profileImage(3, "subagent")].map((id) => app.count(id))).toEqual([1, 1, 1]);
+  expect([profileImage(1, "subagent"), profileImage(2, "coder")].map((id) => app.count(id))).toEqual([0, 0]);
   expect(app.shows(`${CHIP} >> id:chat-solo-source-participants >> text:+32`)).toBe(true);
   await app.waitFor(
     `label:Thread: Build report. Worked on by: ${nameOf("en", 5)} (Subagent, Running), ${nameOf("en", 4)} (Coder, Canceled), ${nameOf("en", 3)} (Subagent, Failed), and 32 more`,
@@ -314,8 +314,8 @@ test("a chip shows no workers it cannot tie to its own task", async () => {
   expect(app.count(CHIP)).toBe(5);
   expect(app.count("id:chat-solo-source-participants")).toBe(2);
   expect(app.count("label:Thread: Build report")).toBe(3);
-  expect(app.count(`id:chat-solo-source-participant.subagent.${workerAvatarStyle({ avatarIndex: 2 })}`)).toBe(1);
-  expect(app.count(`id:chat-solo-source-participant.coder.${workerAvatarStyle({ avatarIndex: 4 })}`)).toBe(1);
+  expect(app.count(`id:chat-solo-source-participant.subagent.${workerProfileImageStyle({ profileImageIndex: 2 })}`)).toBe(1);
+  expect(app.count(`id:chat-solo-source-participant.coder.${workerProfileImageStyle({ profileImageIndex: 4 })}`)).toBe(1);
   // The two cards of the one topic each have their own task's workers.
   expect(app.shows(`${CARD}.done >> text:${nameOf("en", 3)}`)).toBe(true);
   expect(app.shows(`${CARD}.done >> text:${nameOf("en", 8)}`)).toBe(false);

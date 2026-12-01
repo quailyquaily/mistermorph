@@ -285,6 +285,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.coder.bypass_approvals.agy", false)
 	v.SetDefault("tools.coder.bypass_approvals.grok", false)
 	v.SetDefault("tools.agent_name_set", "scientists")
+	v.SetDefault("avatars.name_set", "rare")
 
 	// Platform-specific shell tool defaults:
 	// - Windows: PowerShell enabled, Bash disabled

@@ -24,12 +24,13 @@ const NETWORK_PROXY_FIELD = "network_proxy_title";
 // names both the label and how the field is found on the page: the row whose label reads it.
 const HAND_WRITTEN_FIELDS = {
   persona: [
-    "settings_persona_avatar_title",
+    "settings_persona_profile_image_title",
     "settings_persona_identity_name_label",
     "settings_persona_identity_emoji_label",
     "settings_persona_identity_creature_label",
     "settings_persona_identity_vibe_label",
     "settings_persona_soul_title",
+    "settings_agent_name_set_group",
   ],
   agent: [
     "settings_agent_provider_label",

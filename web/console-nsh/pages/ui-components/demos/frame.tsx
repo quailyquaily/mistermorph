@@ -3,9 +3,9 @@
 // only notes the action: nothing navigates and no agent is selected.
 import { signal, Text, token, View } from "nsh";
 import { AgentSwitcher } from "../../../components/frame/AgentSwitcher";
-import defaultEndpointAvatar from "../../../assets/images/app_logo_current.svg";
+import defaultEndpointProfileImage from "../../../assets/images/app_logo_current.svg";
 import type { EndpointItem } from "../../../lib/shell";
-import { KindAvatar } from "../../contacts/ContactCard";
+import { KindProfileImage } from "../../contacts/ContactCard";
 import { Accordion } from "../../../components/shared/Accordion";
 import { CAPSULE_COMPACT_SIZE, CapsuleButton, capsuleButtonLook, CapsuleNav, CapsuleToolbar, capsuleToolbarSize } from "../../../components/shared/CapsuleBar";
 import { type HeadTab, HeadTabs, HeadTabsRule, headTabsSagCenter } from "../../../components/shared/HeadTabs";
@@ -23,10 +23,10 @@ const HEAD_VIEWS: HeadTab<HeadView>[] = [
 ];
 
 const AGENTS: EndpointItem[] = [
-  { id: "ep_alpha", value: "ep_alpha", title: "Morph", image: defaultEndpointAvatar, connected: true },
-  { id: "ep_beta", value: "ep_beta", title: "Atlas", image: defaultEndpointAvatar, connected: true },
-  { id: "ep_long", value: "ep_long", title: LONG_TEXT, image: defaultEndpointAvatar, connected: true },
-  { id: "ep_off", value: "ep_off", title: "Sleepy", image: defaultEndpointAvatar, connected: false },
+  { id: "ep_alpha", value: "ep_alpha", title: "Morph", image: defaultEndpointProfileImage, connected: true },
+  { id: "ep_beta", value: "ep_beta", title: "Atlas", image: defaultEndpointProfileImage, connected: true },
+  { id: "ep_long", value: "ep_long", title: LONG_TEXT, image: defaultEndpointProfileImage, connected: true },
+  { id: "ep_off", value: "ep_off", title: "Sleepy", image: defaultEndpointProfileImage, connected: false },
 ];
 
 function SwitcherDemo() {
@@ -68,12 +68,12 @@ const PEOPLE = [
 
 export const FRAME_DEMOS: DemoMap = {
   AgentSwitcher: { render: () => <SwitcherDemo /> },
-  KindAvatar: {
+  KindProfileImage: {
     render: () => (
       <Row>
-        <V l="human · 64 / 44" row><KindAvatar item={PEOPLE[0]} size={64} /><KindAvatar item={PEOPLE[0]} size={44} /></V>
-        <V l="agent" row><KindAvatar item={PEOPLE[2]} size={64} /></V>
-        <V s="empty" l="unnamed" row><KindAvatar item={PEOPLE[4]} size={64} /></V>
+        <V l="human · 64 / 44" row><KindProfileImage item={PEOPLE[0]} size={64} /><KindProfileImage item={PEOPLE[0]} size={44} /></V>
+        <V l="agent" row><KindProfileImage item={PEOPLE[2]} size={64} /></V>
+        <V s="empty" l="unnamed" row><KindProfileImage item={PEOPLE[4]} size={64} /></V>
       </Row>
     ),
   },

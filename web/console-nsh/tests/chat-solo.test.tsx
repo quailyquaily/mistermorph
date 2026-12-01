@@ -142,7 +142,10 @@ test("a thread's card follows the thread live, its summary comes in when it ends
   state = "waiting";
   await app.clock!.runFor(3000);
   await app.waitFor("id:chat-solo-thread.card.waiting");
-  expect(app.shows("id:chat-solo-thread.card.waiting >> text:Waiting for you")).toBe(true);
+  // The state is an icon (the heading says what happened in words); its words are its label.
+  expect(app.count("id:chat-solo-thread.card.waiting >> id:chat-solo-thread-state.waiting")).toBe(1);
+  expect(app.shows("id:chat-solo-thread.card.waiting >> text:Waiting for you")).toBe(false);
+  expect(app.count("role:link[Open thread: Build report, Waiting for you]")).toBe(1);
   expect(app.count("id:chat-solo-thread-beam")).toBe(0);
 
   // It ends: the card says done and the summary arrives, the thread's reply in it.
@@ -221,3 +224,49 @@ for (const lang of ["zh", "ja"]) {
     expect(app.shows(`id:chat-solo-thread.summary.done >> text:${words.ended}`)).toBe(true);
   });
 }
+
+test("a card recorded before cards kept their thread's avatar shows the avatar of the thread's topic", async () => {
+  const api = runtime(() => "running");
+  api["GET /proxy:/topics"] = {
+    body: { items: TOPICS.map((item) => (item.id === "thread-1" ? { ...item, avatar: { prefix: "frost", core: "fox", profile_image_index: 2 } } : item)) },
+  };
+  const { app } = await openConsole({ location: "/e/default/chat/_solo", clock: true, api });
+  await app.waitFor("id:chat-solo-thread.card.running");
+  await app.waitFor("id:chat-solo-thread.card.running >> text:Frost Fox started");
+  expect(app.count("id:chat-solo-thread.card.running >> id:chat-solo-thread-avatar")).toBe(1);
+  expect(app.count("id:chat-solo-thread.card.running >> text:Work thread started")).toBe(0);
+});
+
+/** The runtime with thread-1's topic given an avatar. */
+function withThreadAvatar() {
+  const api = runtime(() => "done");
+  api["GET /proxy:/topics"] = {
+    body: { items: TOPICS.map((item) => (item.id === "thread-1" ? { ...item, avatar: { prefix: "frost", core: "fox", profile_image_index: 2 } } : item)) },
+  };
+  return api;
+}
+
+test("the agent's own reply says nothing of who wrote it, and its time sits on Copy's row, to its left", async () => {
+  const { app } = await openConsole({ location: "/e/default/chat/topic-1", api: withThreadAvatar() });
+  await app.waitFor("text:Try Lisbon.");
+  expect(app.count("id:chat-reply-author")).toBe(0);
+  // Under it: the time, then Copy, in one row.
+  expect(app.count("id:chat-reply-footer >> id:chat-copy")).toBe(1);
+  // A sent message's time is on its Edit and Copy row too.
+  expect(app.count("id:chat-message-actions >> id:chat-copy")).toBe(1);
+});
+
+test("in Solo mode a thread's replies are its avatar's; Solo's own, and the same thread in Topics mode, are the agent's", async () => {
+  const solo = await openConsole({ location: "/e/default/chat/thread-1", kv: { "mistermorph.chatMode": "solo" }, api: withThreadAvatar() });
+  await solo.app.waitFor("text:Working on the report in the thread.");
+  await solo.app.waitFor("id:chat-reply-author >> text:Frost Fox");
+  expect(solo.app.count("id:chat-reply-author >> id:chat-reply-author-logo")).toBe(1);
+
+  const soloOwn = await openConsole({ location: "/e/default/chat/_solo", kv: { "mistermorph.chatMode": "solo" }, api: withThreadAvatar() });
+  await soloOwn.app.waitFor("text:I started a thread for the report.");
+  expect(soloOwn.app.count("id:chat-reply-author")).toBe(0);
+
+  const topics = await openConsole({ location: "/e/default/chat/thread-1", api: withThreadAvatar() });
+  await topics.app.waitFor("text:Working on the report in the thread.");
+  expect(topics.app.count("id:chat-reply-author")).toBe(0);
+});

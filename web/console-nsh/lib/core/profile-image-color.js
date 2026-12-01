@@ -6,7 +6,7 @@ function relativeLuminance(red, green, blue) {
   return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
 }
 
-export function avatarAccentColor(image, background) {
+export function profileImageAccentColor(image, background) {
   if (!image.naturalWidth || !image.naturalHeight || !background) return "";
   try {
     const canvas = document.createElement("canvas");
@@ -24,7 +24,7 @@ export function avatarAccentColor(image, background) {
       (Math.max(luminance, backgroundLuminance) + 0.05) /
       (Math.min(luminance, backgroundLuminance) + 0.05) >= 1.5;
 
-    // Sample the same circular, center-cropped area shown by the avatar.
+    // Sample the same circular, center-cropped area shown by the profile image.
     context.clearRect(0, 0, 32, 32);
     context.beginPath();
     context.arc(16, 16, 16, 0, Math.PI * 2);
@@ -54,7 +54,7 @@ export function avatarAccentColor(image, background) {
       hues.set(key, bucket);
     }
     const dominant = [...hues.values()].sort((left, right) => right.count - left.count)[0];
-    // A tiny colored detail should not determine an otherwise neutral avatar's accent.
+    // A tiny colored detail should not determine an otherwise neutral profile image's accent.
     if (!dominant || dominant.count < visiblePixels * 0.1) return "";
     const rgb = [dominant.red, dominant.green, dominant.blue].map((value) => Math.round(value / dominant.count));
     // Retain the hue, allowing at most a 20% mix toward black or white for visibility.

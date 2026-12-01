@@ -6,11 +6,9 @@ import { Image, Scroll, Text, View } from "nsh";
 import { isMobile } from "../../../lib/shell";
 import { Button as BaseButton } from "nsh/base";
 import { TOOL_ADVANCED_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.js";
-import { WORKER_NAME_SETS } from "../../../lib/core/worker-identity.js";
 import { Button, Icon, Tip } from "../../../components/ui";
 import { InlineNotice } from "../../../components/settings/DialogShell";
-import { GroupTitle, SettingRow, SettingToggleRow, SettingsCard, settingControlBox } from "../../../components/settings-page/parts";
-import { SettingSelect } from "../../../components/settings/SettingFields";
+import { GroupTitle, SettingToggleRow, SettingsCard } from "../../../components/settings-page/parts";
 import { TOOL_CHANNEL_ROWS, TOOL_CHANNELS, TOOL_GROUPS, type ToolChannel } from "../constants";
 import type { SettingsStore } from "../store";
 import { t } from "../i18n";
@@ -47,38 +45,6 @@ function MatrixFrame(props: { children?: JSX.Element }) {
         {props.children}
       </Scroll>
     </If>
-  );
-}
-
-/**
- * The name set new spawn subagents and coders are named from: shared by both tools, so it sits
- * below every tool's own settings and saves with them.
- */
-function AgentNameSetSetting(props: { s: SettingsStore; disabled: boolean }) {
-  const s = props.s;
-  const options = () => WORKER_NAME_SETS.map((set) => ({ title: t(`settings_agent_name_set_${set}`), value: set }));
-  return (
-    <View class="gap-2" testID="settings-agent-name-set">
-      <GroupTitle text={t("settings_agent_name_set_group")} />
-      <View class="border-t border-line-soft">
-        <SettingRow
-          first
-          title={t("settings_agent_name_set_title")}
-          note={t("settings_agent_name_set_note")}
-        >
-          <View class={settingControlBox()}>
-            <SettingSelect
-              value={s.agentNameSet()}
-              options={options()}
-              onChange={(value) => s.setAgentNameSet(value)}
-              label={t("settings_agent_name_set_title")}
-              disabled={props.disabled}
-              testID="settings-agent-name-set-select"
-            />
-          </View>
-        </SettingRow>
-      </View>
-    </View>
   );
 }
 
@@ -148,10 +114,6 @@ export function ToolsSection(props: { s: SettingsStore }) {
               </View>
             )}
           </Each>
-
-          <If when={s.agentNameSetSupported()}>
-            <AgentNameSetSetting s={s} disabled={busy() || s.agentSettingsReadOnly()} />
-          </If>
 
           <View class="gap-2">
             <View class="gap-0.5">

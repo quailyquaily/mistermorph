@@ -725,3 +725,28 @@ for (const [lang, words, empty] of [
     }
   });
 }
+
+test("a thread's row leads with its avatar: the logo in place of the topic's icon, the name opening the note, in the Console's language", async () => {
+  const w = world({
+    topics: [
+      thread("ask", "Which city", 2, { avatar: { prefix: "frost", core: "fox", profile_image_index: 2 } }),
+      thread("approve", "Deploy it", 3),
+    ],
+    activity: [asking("ask"), approving("approve")],
+  });
+  const { app } = await openSoloWork(w);
+  await app.waitFor(row("ask"));
+  expect(app.count("id:solo-thread-ask-avatar")).toBe(1);
+  noteIs(app, "ask", "Frost Fox · Waiting for your answer");
+  expect(app.count("role:button[Which city, Frost Fox · Waiting for your answer]")).toBe(1);
+  // Without one (a record this Console cannot read), the row is as it was.
+  expect(app.count("id:solo-thread-approve-avatar")).toBe(0);
+  noteIs(app, "approve", "Waiting for your approval");
+});
+
+test("an avatar's name is in the Console's language, in that language's order", async () => {
+  const w = world({ topics: [thread("ask", "Which city", 2, { avatar: { prefix: "frost", core: "fox", profile_image_index: 2 } })], activity: [asking("ask")] });
+  const { app } = await openSoloWork(w, { kv: { "quail-language": "ja" } });
+  await app.waitFor(row("ask"));
+  noteIs(app, "ask", "霜の狐 · 回答待ち");
+});

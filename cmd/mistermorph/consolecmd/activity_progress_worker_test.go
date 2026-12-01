@@ -64,11 +64,11 @@ func TestActivityWorkerMetadataAcrossUpdatesAndReload(t *testing.T) {
 	}
 }
 
-// The roster carries each worker's allocated name and avatar indices from its events, through
+// The roster carries each worker's allocated name and profile image indices from its events, through
 // updates and a reload; workers recorded before indices existed keep having none.
 func TestActivityWorkerIndicesReachRosterAndSurviveReload(t *testing.T) {
-	nameIndex, avatarIndex := 37, 0
-	coder := &agent.WorkerMetadata{ID: "worker-1", Name: "Nova-2", NameIndex: &nameIndex, AvatarIndex: &avatarIndex}
+	nameIndex, profileImageIndex := 37, 0
+	coder := &agent.WorkerMetadata{ID: "worker-1", Name: "Nova-2", NameIndex: &nameIndex, ProfileImageIndex: &profileImageIndex}
 	legacy := &agent.WorkerMetadata{ID: "worker-2", Name: "Luna"}
 	var progress *consoleActivityProgress
 	for _, event := range []agent.Event{
@@ -91,10 +91,10 @@ func TestActivityWorkerIndicesReachRosterAndSurviveReload(t *testing.T) {
 		t.Fatalf("workers = %+v", loaded.Workers)
 	}
 	got := loaded.Workers[0]
-	if got.ID != "worker-1" || got.Name != "Nova-2" || got.NameIndex == nil || *got.NameIndex != 37 || got.AvatarIndex == nil || *got.AvatarIndex != 0 {
+	if got.ID != "worker-1" || got.Name != "Nova-2" || got.NameIndex == nil || *got.NameIndex != 37 || got.ProfileImageIndex == nil || *got.ProfileImageIndex != 0 {
 		t.Fatalf("indexed worker = %+v (%s)", got, raw)
 	}
-	if old := loaded.Workers[1]; old.NameIndex != nil || old.AvatarIndex != nil || old.Name != "Luna" {
+	if old := loaded.Workers[1]; old.NameIndex != nil || old.ProfileImageIndex != nil || old.Name != "Luna" {
 		t.Fatalf("legacy worker = %+v", old)
 	}
 	if entry := loaded.History[0]; entry.Worker == nil || entry.Worker.NameIndex == nil || *entry.Worker.NameIndex != 37 {
@@ -105,7 +105,7 @@ func TestActivityWorkerIndicesReachRosterAndSurviveReload(t *testing.T) {
 	syncConsoleActivityWorkers(again, nil)
 	for i, worker := range again.Workers {
 		want := loaded.Workers[i]
-		if worker.ID != want.ID || worker.Name != want.Name || !reflect.DeepEqual(worker.NameIndex, want.NameIndex) || !reflect.DeepEqual(worker.AvatarIndex, want.AvatarIndex) {
+		if worker.ID != want.ID || worker.Name != want.Name || !reflect.DeepEqual(worker.NameIndex, want.NameIndex) || !reflect.DeepEqual(worker.ProfileImageIndex, want.ProfileImageIndex) {
 			t.Fatalf("replay changed worker %d: %+v", i, worker)
 		}
 	}
@@ -114,9 +114,9 @@ func TestActivityWorkerIndicesReachRosterAndSurviveReload(t *testing.T) {
 // A worker's name set reaches the roster and survives a reload and a replay, beside workers
 // recorded before name sets, which keep having none.
 func TestActivityWorkerNameSetReachesRosterAndSurvivesReload(t *testing.T) {
-	nameIndex, avatarIndex := 3, 2
-	musician := &agent.WorkerMetadata{ID: "worker-1", Name: "Chopin", NameSet: agent.WorkerNameSetMusicians, NameIndex: &nameIndex, AvatarIndex: &avatarIndex}
-	scientist := &agent.WorkerMetadata{ID: "worker-2", Name: "Darwin", NameIndex: &nameIndex, AvatarIndex: &avatarIndex}
+	nameIndex, profileImageIndex := 3, 2
+	musician := &agent.WorkerMetadata{ID: "worker-1", Name: "Chopin", NameSet: agent.WorkerNameSetMusicians, NameIndex: &nameIndex, ProfileImageIndex: &profileImageIndex}
+	scientist := &agent.WorkerMetadata{ID: "worker-2", Name: "Darwin", NameIndex: &nameIndex, ProfileImageIndex: &profileImageIndex}
 	var progress *consoleActivityProgress
 	for _, event := range []agent.Event{
 		{Kind: agent.EventKindToolStart, ActivityID: "spawn", ToolName: "spawn", Status: "running", Worker: musician},

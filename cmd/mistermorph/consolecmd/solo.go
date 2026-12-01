@@ -132,6 +132,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 	title := strings.TrimSpace(req.Title)
 	continued := topicID != ""
 	createdTopic := false
+	var avatar *daemonruntime.TopicAvatar
 	if continued {
 		topic, ok := r.store.GetTopic(topicID)
 		if !ok || topic == nil || topic.DeletedAt != nil {
@@ -140,6 +141,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		if strings.TrimSpace(topic.Title) != "" {
 			title = strings.TrimSpace(topic.Title)
 		}
+		avatar = topic.Avatar
 	} else {
 		topic, err := r.store.CreateThreadTopic(title, daemonruntime.ConsoleSoloTopicID)
 		if err != nil {
@@ -147,6 +149,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		}
 		topicID = topic.ID
 		createdTopic = true
+		avatar = topic.Avatar
 	}
 	trigger := daemonruntime.TaskTrigger{Source: "ui", Event: daemonruntime.SoloThreadTriggerEvent, Ref: consoleChatTriggerRef}
 	job, resp, err := r.acceptTask(generation, req.Task, "", "", consoleDefaultTimeoutFromReader(generation.reader), topicID, "", req.WorkspaceDir, nil, trigger)
@@ -174,6 +177,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		State:        daemonruntime.SoloThreadRunning,
 		StartedAt:    job.CreatedAt.UTC().Format(time.RFC3339),
 		Continued:    continued,
+		Avatar:       avatar,
 	}); err != nil {
 		// Without its card the thread would run unseen from Solo: it does not start.
 		_ = runtimecore.MarkTaskFailed(r.store, job.TaskID, "Solo could not record the thread: "+err.Error(), false)
@@ -326,13 +330,13 @@ func soloParticipantsOfActivity(progress *consoleActivityProgress) ([]daemonrunt
 	raw := make([]daemonruntime.SoloParticipant, 0, len(progress.Workers))
 	for _, worker := range progress.Workers {
 		raw = append(raw, daemonruntime.SoloParticipant{
-			ID:          worker.ID,
-			Name:        worker.Name,
-			NameSet:     worker.NameSet,
-			NameIndex:   worker.NameIndex,
-			AvatarIndex: worker.AvatarIndex,
-			Kind:        worker.Kind,
-			Status:      worker.Status,
+			ID:                worker.ID,
+			Name:              worker.Name,
+			NameSet:           worker.NameSet,
+			NameIndex:         worker.NameIndex,
+			ProfileImageIndex: worker.ProfileImageIndex,
+			Kind:              worker.Kind,
+			Status:            worker.Status,
 		})
 	}
 	out, cut := daemonruntime.NormalizeSoloParticipants(raw)

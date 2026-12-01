@@ -3,13 +3,13 @@
 // memory and the journal when it searched or changed them. The workspace, memory and journal
 // chips open their details in a dialog, in place (FT188, ChatSoloSourceDialog.tsx).
 // The chip of a thread the reply started also shows who worked on that start's task (FT189): the
-// avatars of its newest subagents and coders and how many more there were, with their names, kinds
+// profile images of its newest subagents and coders and how many more there were, with their names, kinds
 // and states in the chip's name and tooltip. Only that chip, and only while the task's card is in
 // the loaded history; any other chip, and that one otherwise, is as it was.
 import { Text, View } from "nsh";
 import { Icon, Tip, TipButton, type IconName } from "../ui";
 import { CONTROL_CORNERS } from "../corners";
-import { workerKindLabel, workerStateLabel, WorkerAvatar } from "./ChatWorkerRoster";
+import { workerKindLabel, workerStateLabel, WorkerProfileImage } from "./ChatWorkerRoster";
 import type { SoloRoster } from "./ChatSoloThread";
 import { t } from "./i18n";
 
@@ -81,12 +81,12 @@ export function soloSourceNameWithRoster(name: string, roster: SoloRoster | null
   return t("chat_solo_source_participants", { name, list: list.join(t("chat_solo_source_participants_separator")) });
 }
 
-/** The avatars at the end of a thread chip: small, without names (the chip is narrow), then how many more. */
+/** The profile images at the end of a thread chip: small, without names (the chip is narrow), then how many more. */
 function SourceParticipants(props: { roster: SoloRoster }) {
   return (
     <View class="shrink-0 flex-row items-center gap-0.5" accessibilityElementsHidden testID="chat-solo-source-participants">
       <Each of={props.roster.shown} key={(worker) => worker.id}>
-        {(worker) => <WorkerAvatar avatarStyle={worker().avatarStyle} size={14} testID={`chat-solo-source-participant.${worker().kind}.${worker().avatarStyle}`} />}
+        {(worker) => <WorkerProfileImage profileImageStyle={worker().profileImageStyle} size={14} testID={`chat-solo-source-participant.${worker().kind}.${worker().profileImageStyle}`} />}
       </Each>
       <If when={props.roster.more > 0}>
         <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="chat-solo-source-participants-more">

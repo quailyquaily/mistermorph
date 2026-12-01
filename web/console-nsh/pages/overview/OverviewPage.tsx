@@ -27,7 +27,7 @@ import {
 } from "nsh";
 import { Button, Icon, ProgressBar, Tip, usePageError } from "../../components/ui";
 import { RollingNumber } from "../../components/shared/RollingNumber";
-import { CutoutAvatar } from "../../components/shared/CutoutAvatar";
+import { CutoutProfileImage } from "../../components/shared/CutoutProfileImage";
 import { APP_LOGO_STROKES } from "./app-logo";
 import { summarizeAgentReadout } from "../../lib/core/agent-readout.js";
 import { formatCompactCost, formatExactCost } from "../../lib/core/cost-format.js";
@@ -99,7 +99,7 @@ export interface EndpointRow {
   maskTitle: boolean;
   maskDetail: boolean;
   detail: string;
-  avatar_url: string;
+  profile_image_url: string;
   connected: boolean;
   pending: boolean;
   statusLabel: string;
@@ -123,7 +123,7 @@ export function overviewRows(items: unknown[]): EndpointRow[] {
         maskTitle: hasAddress && !name,
         maskDetail: hasAddress,
         detail: local ? t("overview_current_console") : display.meta,
-        avatar_url: String(item.avatar_url || "").trim(),
+        profile_image_url: String(item.profile_image_url || "").trim(),
         connected,
         pending,
         statusLabel: t(
@@ -159,7 +159,7 @@ export interface Connection extends Target {
 
 /**
  * The lines from the console's portrait to the others: the first row branches from a bar halfway
- * down; later rows from an outer rail, clear of earlier avatars and labels. The lengths are exact
+ * down; later rows from an outer rail, clear of earlier profile images and labels. The lengths are exact
  * for the straight runs and the quadratic corners, for drawing them in.
  */
 export function layoutConnections(source: { x: number; y: number }, targets: Target[]): Connection[] {
@@ -232,7 +232,7 @@ function mix(a: string, share: number, b: string) {
 
 const LOGO_STROKES = APP_LOGO_STROKES.map((d) => new Path2D(d));
 
-/** The app logo (the avatar of an agent without one), drawn from its SVG's shapes. */
+/** The app logo (the profile image of an agent without one), drawn from its SVG's shapes. */
 function paintLogo(cx: CanvasRenderingContext2D, size: number) {
   cx.save();
   cx.scale(size / 100, size / 100);
@@ -266,7 +266,7 @@ export function OverviewPage() {
   const hovered = signal("");
   const focused = signal("");
   const showAddresses = signal(localStore.getItem(SHOW_ADDRESSES_STORAGE_KEY) === "true");
-  const failedAvatars = signal<Record<string, boolean>>({});
+  const failedProfileImages = signal<Record<string, boolean>>({});
   usePageError(() => err());
 
   const endpointRows = computed(() => overviewRows(endpointState.items));
@@ -577,20 +577,20 @@ export function OverviewPage() {
   };
 
   function Portrait(props: { row: EndpointRow; size: number }) {
-    const src = () => (props.row.avatar_url && !failedAvatars()[props.row.avatar_url] ? props.row.avatar_url : null);
+    const src = () => (props.row.profile_image_url && !failedProfileImages()[props.row.profile_image_url] ? props.row.profile_image_url : null);
     const offline = () => !props.row.connected && !props.row.pending;
     return (
       <View ref={portraitRef(props.row.endpoint_ref)} class="relative rounded-full">
-        {/* The status mark sits in a notch cut out of the avatar, 2pt clear of it (the mark's 13pt
+        {/* The status mark sits in a notch cut out of the profile image, 2pt clear of it (the mark's 13pt
             box, rounded 3, at the lower right 2pt up), rather than on a plate painted over it. */}
-        <CutoutAvatar
+        <CutoutProfileImage
           size={props.size}
           src={src()}
           paint={paintLogo}
           background={token("card") as string}
           notch={{ x: props.size - 13, y: props.size - 15, w: 13, h: 13, radius: 3 }}
           onError={() => {
-            if (props.row.avatar_url) failedAvatars.update((map) => ({ ...map, [props.row.avatar_url]: true }));
+            if (props.row.profile_image_url) failedProfileImages.update((map) => ({ ...map, [props.row.profile_image_url]: true }));
           }}
           style={{ filter: offline() ? "grayscale(1)" : undefined, opacity: offline() ? 0.65 : 1 }}
         />
@@ -781,7 +781,7 @@ export function OverviewPage() {
         <If
           when={props.row.local}
           else={
-            // Vue's outline: 2px, 5px clear of the avatar, taking no room (hence the negative margin).
+            // Vue's outline: 2px, 5px clear of the profile image, taking no room (hence the negative margin).
             <View
               class={`-m-1.75 rounded-full border-2 border-transparent p-1.25 transition-colors duration-150 ${
                 props.row.connected ? "group-hover:border-primary group-focus:border-primary group-active:border-primary" : ""
@@ -791,7 +791,7 @@ export function OverviewPage() {
             </View>
           }
         >
-          {/* The console: a pale ring 5px clear of the avatar and an accent ring 9px out. */}
+          {/* The console: a pale ring 5px clear of the profile image and an accent ring 9px out. */}
           <View class="-m-2.25 rounded-full border border-primary p-0.5">
             <View class="rounded-full border border-primary/35 p-1.25">
               <Portrait row={props.row} size={80} />

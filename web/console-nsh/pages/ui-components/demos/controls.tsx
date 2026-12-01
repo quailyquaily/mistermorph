@@ -6,7 +6,6 @@ import {
   Button,
   BusyBeam,
   CircleButton,
-  Divider,
   DropdownMenu,
   Fab,
   Heading,
@@ -575,14 +574,6 @@ export const CONTROL_DEMOS: DemoMap = {
       </Col>
     ),
     wide: true,
-  },
-  Divider: {
-    render: () => (
-      <Row>
-        <V l="horizontal" class="w-48"><Divider /></V>
-        <V l="vertical"><View class="h-10 flex-row"><Divider vertical /></View></V>
-      </Row>
-    ),
   },
   Section: { render: () => <SectionDemo />, wide: true },
   Skeleton: {

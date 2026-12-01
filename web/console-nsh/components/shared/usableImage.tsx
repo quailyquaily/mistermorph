@@ -1,6 +1,6 @@
-// Whether an avatar's image can be shown. Its URL does not say, nor does a download that answered:
-// the image may not load, its bytes may not be an image, or a broken one. So an avatar keeps its
-// default until a view has decoded the image, and goes back to it when the image fails; each avatar
+// Whether a profile image's image can be shown. Its URL does not say, nor does a download that answered:
+// the image may not load, its bytes may not be an image, or a broken one. So a profile image keeps its
+// default until a view has decoded the image, and goes back to it when the image fails; each profile image
 // keeps the default of its own (an initial, an empty disc, the app's logo), this only says when.
 //
 // The evidence is the `onLoad` of an Image: every native platform sends it once the picture is
@@ -103,7 +103,7 @@ export function createImageUse(source: () => ImageSource | null | undefined, opt
 }
 
 /**
- * The image of `use`, see-through until it can be shown (an avatar that draws the picture itself
+ * The image of `use`, see-through until it can be shown (a profile image that draws the picture itself
  * keeps it so: `hidden`) and gone once it failed. A new source is a new view, so an event on its way
  * from the last one cannot be taken for the new one's.
  */

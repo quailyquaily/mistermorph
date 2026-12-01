@@ -7,7 +7,7 @@ const IDENTITY = { name: "Morph", name_alts: ["Mo"], creature: "fox", vibe: "cal
 
 const PERSONA: Record<string, ApiHandler> = {
   "GET /proxy:/persona/identity": { body: { exists: true, identity: IDENTITY } },
-  "GET /proxy/download:/persona/avatar": { status: 404, body: { error: "not found" } },
+  "GET /proxy/download:/persona/profile_image": { status: 404, body: { error: "not found" } },
 };
 
 // A runtime from before agent.db: no /persona/identity, only identity.yaml and soul.md.
@@ -15,7 +15,7 @@ const LEGACY_PERSONA: Record<string, ApiHandler> = {
   "GET /proxy:/persona/identity": { status: 404, body: { error: "404 page not found" } },
   "GET /proxy:/persona/files/identity.yaml": { body: { content: "name: Morph\nemoji: 🦊\ncreature: fox\nvibe: calm\n" } },
   "GET /proxy:/persona/files/soul.md": { body: { content: "# Soul\n\nBe kind.\n" } },
-  "GET /proxy/download:/persona/avatar": { status: 404, body: { error: "not found" } },
+  "GET /proxy/download:/persona/profile_image": { status: 404, body: { error: "not found" } },
 };
 
 const AGENT_SETTINGS = {
@@ -117,6 +117,9 @@ test("leaving a section with unsaved changes asks first; Keep editing stays, Dis
   await app.waitUntil(() => app.value("id:settings-persona-name") === "Morph");
   await app.type("id:settings-persona-name", " Edited");
   await app.waitFor("id:settings-save-bar");
+  // The Persona page reads the agent's settings too (its name set): count from here.
+  const agentReads = () => calls.filter((call) => call.path === "/settings/agent").length;
+  const readsBefore = agentReads();
 
   await app.press("id:settings-section-agent");
   await app.waitFor("Unsaved changes");
@@ -125,13 +128,13 @@ test("leaving a section with unsaved changes asks first; Keep editing stays, Dis
   await app.waitFor("id:dialog-action-cancel", { state: "gone" });
   expect(app.shows("id:settings-persona")).toBe(true);
   expect(app.value("id:settings-persona-name")).toBe("Morph Edited");
-  expect(calls.some((call) => call.path === "/settings/agent")).toBe(false);
+  expect(agentReads()).toBe(readsBefore);
 
   await app.press("id:settings-section-agent");
   await app.waitFor("id:dialog-action-confirm");
   await app.press("id:dialog-action-confirm");
   await app.waitFor("id:settings-agent");
-  await app.waitUntil(() => calls.some((call) => call.path === "/settings/agent"));
+  await app.waitUntil(() => agentReads() > readsBefore);
   expect(app.shows("id:settings-save-bar")).toBe(false);
 });
 

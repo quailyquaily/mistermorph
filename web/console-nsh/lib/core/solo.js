@@ -4,8 +4,9 @@
 // each with its thread in result.solo_thread; a Solo reply's result.solo_sources lists the
 // workspace it used and the threads and sources it touched. This reads them for the chat.
 
+import { topicAvatar } from "./avatar-identity.js";
 import { workerState } from "./chat-workers.js";
-import { readWorkerIndices, workerAvatarStyle, workerDisplayName } from "./worker-identity.js";
+import { readWorkerIndices, workerProfileImageStyle, workerDisplayName } from "./worker-identity.js";
 
 export const SOLO_TOPIC_ID = "_solo";
 
@@ -34,7 +35,7 @@ export const SOLO_PARTICIPANTS_SHOWN = 3;
 
 /**
  * The subagents and coders of a thread's task, as its record lists them (FT189), in the order they
- * started: [{id, name, nameSet?, nameIndex?, avatarIndex?, kind, status}], a worker once, without
+ * started: [{id, name, nameSet?, nameIndex?, profileImageIndex?, kind, status}], a worker once, without
  * entries that name no worker. Only a worker's identity, kind and status are read, whatever else
  * an entry carries. A record from before participants were kept has none.
  */
@@ -76,7 +77,7 @@ export function soloParticipantRoster(thread, lang, limit = SOLO_PARTICIPANTS_SH
     .map((worker) => ({
       ...worker,
       displayName: workerDisplayName(worker, lang) || worker.id,
-      avatarStyle: workerAvatarStyle(worker),
+      profileImageStyle: workerProfileImageStyle(worker),
       state: workerState(worker, thread?.state),
     }));
   return { shown, more: all.length - shown.length + omittedCount(thread?.participantsOmitted) };
@@ -125,6 +126,7 @@ export function soloThreadOf(task) {
     continued: raw.continued === true,
     participants: soloParticipantsOf(raw.participants),
     participantsOmitted: omittedCount(raw.participants_omitted ?? raw.participantsOmitted),
+    avatar: topicAvatar(raw),
   };
 }
 

@@ -1,7 +1,7 @@
 // The app frame's state, as the Vue console's useAppShell had it: which endpoint is selected,
 // the navigation, and the shared data every workspace page preloads.
 import { batch, cleanup, computed, effect, keyboardFrame, LayoutAnimation, platform, reduceMotion, safeArea, signal, untracked } from "nsh";
-import defaultEndpointAvatar from "../assets/images/app_logo_current.svg";
+import defaultEndpointProfileImage from "../assets/images/app_logo_current.svg";
 import { lastTopicID } from "./core/chat-topic-memory.js";
 import { isSoloTopicID } from "./core/solo.js";
 import { endpointDisplayItem, visibleEndpoints } from "./core/endpoints.js";
@@ -345,19 +345,19 @@ export interface EndpointItem {
   id: string;
   title: string;
   value: string;
-  /** The avatar: a URL, or the app's logo. */
-  image: string | typeof defaultEndpointAvatar;
+  /** The profile image: a URL, or the app's logo. */
+  image: string | typeof defaultEndpointProfileImage;
   connected: boolean;
 }
 
 export const endpointItems = computed<EndpointItem[]>(() =>
-  visibleEndpoints(endpointState.items).map((item: { agent_name?: string; avatar_url?: string; connected?: boolean }) => {
+  visibleEndpoints(endpointState.items).map((item: { agent_name?: string; profile_image_url?: string; connected?: boolean }) => {
     const display = endpointDisplayItem(item, translate);
     return {
       id: display.value,
       title: String(item?.agent_name || "").trim() || display.title,
       value: display.value,
-      image: String(item?.avatar_url || "").trim() || defaultEndpointAvatar,
+      image: String(item?.profile_image_url || "").trim() || defaultEndpointProfileImage,
       connected: item?.connected === true,
     };
   }),
@@ -445,7 +445,7 @@ function preloadSharedResources() {
   if (!(contacts.loaded && contacts.endpointRef === endpointRef)) {
     void contacts.load({ endpointRef, perfSource: "shared-preload" }).catch(() => {});
   }
-  if (!(persona.endpointRef === endpointRef && persona.identityLoaded && persona.avatarLoaded)) {
+  if (!(persona.endpointRef === endpointRef && persona.identityLoaded && persona.profileImageLoaded)) {
     void persona.loadSummary({ endpointRef, perfSource: "shared-preload" }).catch(() => {});
   }
 }

@@ -1,8 +1,8 @@
 // The agent switcher at the top of the sidebar (the Vue console's AgentSwitcher): the selected
-// agent's avatar and name; pressed, the agents in the composer's popover bubble (PopoverPicker),
+// agent's profile image and name; pressed, the agents in the composer's popover bubble (PopoverPicker),
 // opening below with its tail up to the switcher: online agents first, offline ones dimmed and not
 // selectable, the current one marked, and a last row to the overview of every agent. With more than
-// eight agents a filter heads the list. Folded, the sidebar shows the avatar only, without the
+// eight agents a filter heads the list. Folded, the sidebar shows the profile image only, without the
 // caret (the name joins it while the list is open). The phone's
 // bottom bar shows the same rows on a sheet that rises over the page (MobileBottomNav, `AgentList`).
 //
@@ -49,12 +49,12 @@ export function normalizeAgentItems(items: EndpointItem[]): AgentOption[] {
     .filter((item) => item.value);
 }
 
-/** A round avatar, or an empty disc when there is none (or none that can be shown, yet or at all). */
-export function AgentAvatar(props: { image: string | ImageAsset; size: number; dim?: boolean; testID?: string }) {
+/** A round profile image, or an empty disc when there is none (or none that can be shown, yet or at all). */
+export function AgentProfileImage(props: { image: string | ImageAsset; size: number; dim?: boolean; testID?: string }) {
   const image = createImageUse(() => props.image);
   return (
     // In a clipped frame of its size: nsh's web runtime counted the image's own pixels (a 512px
-    // avatar) into a scroll view's content, so the agent list scrolled far past its rows.
+    // profile image) into a scroll view's content, so the agent list scrolled far past its rows.
     <View
       testID={props.testID}
       class={`overflow-hidden rounded-full ${image.usable() ? "" : "bg-line-soft"}`}
@@ -85,7 +85,7 @@ export const OVERVIEW_VALUE = " overview";
 
 /**
  * The agents as the picker's rows: online first, then offline ones (disabled, after a hairline when
- * both are there), each with its avatar and connection mark; the filter matches the title or ref.
+ * both are there), each with its profile image and connection mark; the filter matches the title or ref.
  */
 export function agentPickerItems(items: AgentOption[], testPrefix: string): PickerItem[] {
   const online = items.filter((item) => item.connected);
@@ -97,7 +97,7 @@ export function agentPickerItems(items: AgentOption[], testPrefix: string): Pick
     disabled: !item.connected,
     separated,
     testID: `${testPrefix}-${item.value}`,
-    icon: <AgentAvatar image={item.image} size={24} dim={!item.connected} />,
+    icon: <AgentProfileImage image={item.image} size={24} dim={!item.connected} />,
     trailing: (
       <View class="w-3.5 items-center">
         <ConnectionMark online={item.connected} />
@@ -236,12 +236,12 @@ export const AGENT_PICKER_GAP = 12;
 export interface AgentSwitcherProps {
   items: EndpointItem[];
   selectedItem: EndpointItem | null;
-  /** The avatar the trigger shows (the persona's, else the endpoint's). */
-  selectedAvatar?: string | ImageAsset;
+  /** The profile image the trigger shows (the persona's, else the endpoint's). */
+  selectedProfileImage?: string | ImageAsset;
   /** The name the trigger shows (the persona's, else the endpoint's). */
   selectedName?: string;
   placeholder?: string;
-  /** The folded sidebar: the avatar only, its name as a tooltip. */
+  /** The folded sidebar: the profile image only, its name as a tooltip. */
   compact?: boolean;
   onChange?: (item: AgentOption) => void;
   onOverview?: () => void;
@@ -258,8 +258,8 @@ export function AgentSwitcher(props: AgentSwitcherProps) {
     normalizeText(props.selectedItem?.title) ||
     normalizeText(props.placeholder) ||
     t("endpoint_placeholder");
-  const triggerAvatar = () => {
-    const own = props.selectedAvatar;
+  const triggerProfileImage = () => {
+    const own = props.selectedProfileImage;
     if (own && (typeof own !== "string" || own.trim())) return own;
     return props.selectedItem?.image || "";
   };
@@ -267,8 +267,8 @@ export function AgentSwitcher(props: AgentSwitcherProps) {
   // The trigger itself is a plain view: the popover opens on a press of the view around it.
   const trigger = (): JSX.Element => (
     <View
-      // Folded, the avatar stands alone in the middle, open or not: nothing joins it while its
-      // list is open (a name there has no room, and only pushed the avatar aside).
+      // Folded, the profile image stands alone in the middle, open or not: nothing joins it while its
+      // list is open (a name there has no room, and only pushed the profile image aside).
       class={`h-14 flex-row items-center gap-2 ${props.compact ? "justify-center px-0" : "px-[13px]"} ${
         // Open: the hover's translucent tint, a step deeper; an opaque fill would lighten the
         // sidebar and cover its right edge, which is drawn under the switcher.
@@ -276,11 +276,11 @@ export function AgentSwitcher(props: AgentSwitcherProps) {
       }`}
       style={{ transitionProperty: "colors", transitionDuration: 140, transitionTimingFunction: "cubic-bezier(0.65, 0, 0.35, 1)" }}
     >
-      <AgentAvatar image={triggerAvatar()} size={24} />
+      <AgentProfileImage image={triggerProfileImage()} size={24} />
       <If when={!props.compact}>
         <FadeText text={triggerName()} class="flex-1 text-xs text-(--text-xs) font-semibold leading-(--leading-14-4) text-mainnav-foreground" />
       </If>
-      {/* The caret is the unfolded switcher's: folded, the avatar stands alone, open or not, whether
+      {/* The caret is the unfolded switcher's: folded, the profile image stands alone, open or not, whether
           or not an agent is selected. */}
       <If when={!props.compact}>
         <View
@@ -308,7 +308,7 @@ export function AgentSwitcher(props: AgentSwitcherProps) {
         onOverview={() => props.onOverview?.()}
         trigger={() => trigger()}
         accessibilityLabel={t("endpoint_switcher_label")}
-        // Folded, the name the avatar stands for; unfolded the name is shown.
+        // Folded, the name the profile image stands for; unfolded the name is shown.
         tooltip={props.compact ? <Tip text={triggerName()} placement="right" /> : false}
         // Below the switcher (the composer's profile picker opens above its pill), clear of the
         // sidebar's hairline under it.

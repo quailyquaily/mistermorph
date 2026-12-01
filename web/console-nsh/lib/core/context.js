@@ -249,7 +249,7 @@ async function fetchEndpoints() {
         health_pending: toBool(item && item.health_pending, false),
         submit_endpoint_ref:
           item && typeof item.submit_endpoint_ref === "string" ? item.submit_endpoint_ref : "",
-        avatar_url: item && typeof item.avatar_url === "string" ? item.avatar_url : "",
+        profile_image_url: item && typeof item.profile_image_url === "string" ? item.profile_image_url : "",
         instance_id: item && typeof item.instance_id === "string" ? item.instance_id : "",
       }))
     : [];

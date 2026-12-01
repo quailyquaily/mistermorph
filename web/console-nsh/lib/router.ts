@@ -49,6 +49,7 @@ export type PageKey =
   | "context"
   | "stats"
   | "models"
+  | "coders"
   | "audit"
   | "logs"
   | "todo"
@@ -128,6 +129,8 @@ const ROUTES: RouteDef[] = [
   { pattern: `${ENDPOINT_SCOPE}/stats`, page: "stats", meta: { endpointScoped: true } },
   // What the models cost, from Usage.
   { pattern: `${ENDPOINT_SCOPE}/models`, page: "models", meta: { endpointScoped: true } },
+  // The coding CLIs' subscription quotas, from Usage.
+  { pattern: `${ENDPOINT_SCOPE}/coders`, page: "coders", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/audit`, page: "audit", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/logs`, page: "logs", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/todo`, page: "todo", meta: { endpointScoped: true } },
@@ -161,6 +164,7 @@ const ROUTES: RouteDef[] = [
   { pattern: "/dashboard", redirect: "/settings/runtime" },
   { pattern: "/stats", redirect: "/stats" },
   { pattern: "/models", redirect: "/models" },
+  { pattern: "/coders", redirect: "/coders" },
   { pattern: "/audit", redirect: "/audit" },
   { pattern: "/logs", redirect: "/logs" },
   { pattern: "/todo", redirect: "/todo" },

@@ -142,11 +142,11 @@ func slackRunControlConversationKey(fallback, teamID, channelID, threadTS string
 }
 
 type slackUserIdentityCacheEntry struct {
-	UserID      string
-	Username    string
-	DisplayName string
-	AvatarURL   string
-	ExpiresAt   time.Time
+	UserID          string
+	Username        string
+	DisplayName     string
+	ProfileImageURL string
+	ExpiresAt       time.Time
 }
 
 func buildSlackCommonReactionEmojiNameSet() map[string]bool {
@@ -242,14 +242,14 @@ func runSlackLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	}
 	workspaceStore := workspace.NewStore(d.RuntimePaths.WorkspaceAttachmentsPath)
 	contactsSvc := contacts.NewService(contactsStore)
-	avatarRefresher, err := contacts.NewContactAvatarRefresher(ctx, contactsStore, logger.With("channel", "slack"))
+	profileImageRefresher, err := contacts.NewContactProfileImageRefresher(ctx, contactsStore, logger.With("channel", "slack"))
 	if err != nil {
 		return err
 	}
-	avatarOwnedByState := false
+	profileImageOwnedByState := false
 	defer func() {
-		if !avatarOwnedByState {
-			avatarRefresher.Close()
+		if !profileImageOwnedByState {
+			profileImageRefresher.Close()
 		}
 	}()
 	slackInboundAdapter, err := slackbus.NewInboundAdapter(slackbus.InboundAdapterOptions{
@@ -271,7 +271,7 @@ func runSlackLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	if botUserID == "" {
 		return fmt.Errorf("slack auth.test returned empty user_id")
 	}
-	if err := avatarRefresher.Prewarm(contacts.ChannelSlack, func(contact contacts.Contact) contacts.ContactAvatarFetchFunc {
+	if err := profileImageRefresher.Prewarm(contacts.ChannelSlack, func(contact contacts.Contact) contacts.ContactProfileImageFetchFunc {
 		userID := strings.TrimSpace(contact.SlackUserID)
 		if userID == "" {
 			return nil
@@ -281,10 +281,10 @@ func runSlackLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			if err != nil {
 				return nil, false, err
 			}
-			return contacts.FetchContactAvatarURL(ctx, api.http, identity.AvatarURL)
+			return contacts.FetchContactProfileImageURL(ctx, api.http, identity.ProfileImageURL)
 		}
 	}); err != nil {
-		logger.Warn("contact_avatar_prewarm_failed", "channel", "slack", "error", err.Error())
+		logger.Warn("contact_profile_image_prewarm_failed", "channel", "slack", "error", err.Error())
 	}
 	if len(allowedTeams) == 0 && strings.TrimSpace(auth.TeamID) != "" {
 		allowedTeams[strings.TrimSpace(auth.TeamID)] = true
@@ -365,29 +365,29 @@ func runSlackLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	}()
 
 	runtimeState, stateErr := newSlackRuntimeState(slackRuntimeStateConfig{
-		ctx:                 ctx,
-		logger:              logger,
-		dependencies:        d,
-		options:             opts,
-		taskStore:           daemonStore,
-		api:                 api,
-		botUserID:           botUserID,
-		botID:               strings.TrimSpace(auth.BotID),
-		allowedTeams:        allowedTeams,
-		allowedChannels:     allowedChannels,
-		availableEmojiNames: availableEmojiNames,
-		inprocBus:           inprocBus,
-		contactsService:     contactsSvc,
-		avatarRefresher:     avatarRefresher,
-		pairManager:         pairManager,
-		workspaceStore:      workspaceStore,
-		inboundAdapter:      slackInboundAdapter,
-		deliveryAdapter:     slackDeliveryAdapter,
-		runtimeGenerations:  runtimeGenerations,
+		ctx:                   ctx,
+		logger:                logger,
+		dependencies:          d,
+		options:               opts,
+		taskStore:             daemonStore,
+		api:                   api,
+		botUserID:             botUserID,
+		botID:                 strings.TrimSpace(auth.BotID),
+		allowedTeams:          allowedTeams,
+		allowedChannels:       allowedChannels,
+		availableEmojiNames:   availableEmojiNames,
+		inprocBus:             inprocBus,
+		contactsService:       contactsSvc,
+		profileImageRefresher: profileImageRefresher,
+		pairManager:           pairManager,
+		workspaceStore:        workspaceStore,
+		inboundAdapter:        slackInboundAdapter,
+		deliveryAdapter:       slackDeliveryAdapter,
+		runtimeGenerations:    runtimeGenerations,
 	})
 	busOwnedByState = true
 	runtimeOwnedByState = true
-	avatarOwnedByState = true
+	profileImageOwnedByState = true
 	if stateErr != nil {
 		return stateErr
 	}

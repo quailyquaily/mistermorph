@@ -1,6 +1,6 @@
-// FT217: when an avatar's image counts as one that can be shown (components/shared/usableImage.tsx):
+// FT217: when a profile image's image counts as one that can be shown (components/shared/usableImage.tsx):
 // a load with a size, of the source there is now. What an earlier source still reports, a load
-// without a size and a failure leave the avatar's default; a new source starts again.
+// without a size and a failure leave the profile image's default; a new source starts again.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 

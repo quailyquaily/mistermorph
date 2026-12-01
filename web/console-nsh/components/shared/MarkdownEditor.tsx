@@ -34,7 +34,7 @@ import { CONTROL_CORNERS, cornersClass, nestedRadius, RADIUS } from "../corners"
 const TOOLBAR_CORNERS = cornersClass(nestedRadius(RADIUS.control, 1 + 4));
 /** A row of the mention and conversation pickers (in their dialog): a pressable row with the controls' continuous corners. */
 export const PICKER_ROW_CLASS = `flex-row items-center gap-3 ${CONTROL_CORNERS} px-2 py-1.5 hover:bg-hover active:bg-selection`;
-import { ContactAvatar } from "./ContactAvatar";
+import { ContactProfileImage } from "./ContactProfileImage";
 import { createBesidePresses } from "./editorPresses";
 import { createTextareaInsert, insertIntoText } from "./textInsert";
 import discordLogo from "../../assets/images/channels/discord.svg";
@@ -463,7 +463,7 @@ function PickerButton(props: {
   loading?: boolean;
   disabled?: boolean;
   header?: JSX.Element;
-  avatar: (item: PickerItem) => JSX.Element;
+  profileImage: (item: PickerItem) => JSX.Element;
   testID: string;
   /** Before the dialog opens; a promise it returns holds the dialog until it settles. */
   onOpen?: () => Promise<void> | void;
@@ -515,7 +515,7 @@ function PickerButton(props: {
                     accessibilityLabel={item().title}
                     class={PICKER_ROW_CLASS}
                   >
-                    {props.avatar(item())}
+                    {props.profileImage(item())}
                     <View class="flex-1 min-w-0">
                       <Text class="text-sm text-(--text-sm) text-foreground" style={{ numberOfLines: 1 }}>
                         {item().title}
@@ -666,7 +666,7 @@ export function AppMarkdownEditor(props: AppMarkdownEditorProps) {
             disabled={locked()}
             testID="markdown-editor-mention"
             onOpen={() => inner?.holdCaret()}
-            avatar={(item) => <ContactAvatar item={item.contact} name={item.title} endpointRef={endpointRef()} class="size-7" />}
+            profileImage={(item) => <ContactProfileImage item={item.contact} name={item.title} endpointRef={endpointRef()} class="size-7" />}
             onPick={insertReference}
           />
           <PickerButton
@@ -703,7 +703,7 @@ export function AppMarkdownEditor(props: AppMarkdownEditorProps) {
                 </View>
               </If>
             }
-            avatar={(item) => (
+            profileImage={(item) => (
               <View class="size-7 items-center justify-center overflow-hidden rounded-full bg-paper">
                 <If
                   when={item.channel && CHANNEL_LOGOS[item.channel]}
@@ -728,7 +728,7 @@ export function AppMarkdownEditor(props: AppMarkdownEditorProps) {
               void loadJobs();
               return inner?.holdCaret();
             }}
-            avatar={() => (
+            profileImage={() => (
               <View class="size-7 items-center justify-center overflow-hidden rounded-full bg-paper">
                 <Icon name="PhListChecks" size={16} color="blue" />
               </View>

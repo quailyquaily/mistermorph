@@ -1,26 +1,26 @@
-// FT201: a contact avatar without a photo takes its colours from the theme (fill `avatar`, initial
-// `avatar-foreground`), plain and notched, at every size, and both follow a change of theme without a reload.
+// FT201: a contact profile image without a photo takes its colours from the theme (fill `profile image`, initial
+// `profile-image-foreground`), plain and notched, at every size, and both follow a change of theme without a reload.
 // Loading and failing look the same as having none, and a row whose contact changes keeps nothing
 // of the one before. Headless runs load no image: the photo itself, shown on its white backing, is
-// tests/web/contact-avatar.test.tsx.
+// tests/web/contact-profile-image.test.tsx.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { themeOf, THEMES } from "../lib/core/themes.js";
 
 const varsOf = (id: string) => themeOf(id).vars as Record<string, string>;
-const fillOf = (id: string) => `${varsOf(id).avatar.toLowerCase()}ff`;
-const inkOf = (id: string) => `${varsOf(id)["avatar-foreground"].toLowerCase()}ff`;
+const fillOf = (id: string) => `${varsOf(id)["profile-image"].toLowerCase()}ff`;
+const inkOf = (id: string) => `${varsOf(id)["profile-image-foreground"].toLowerCase()}ff`;
 const SIZES: Record<string, number> = { list: 15, compact: 15, detail: 22, panel: 30 };
 const NAMES: Record<string, string> = { ada: "A", cjk: "林", blank: "?", none: "?" };
 
-const openAvatars = (options: { platform?: "linux" | "web" | "android" } = {}) => open("./fixtures/contact-avatar-app.tsx", { width: 1280, height: 1000, locale: "en-US", ...options });
+const openProfileImages = (options: { platform?: "linux" | "web" | "android" } = {}) => open("./fixtures/contact-profile-image-app.tsx", { width: 1280, height: 1000, locale: "en-US", ...options });
 
 async function choose(app: App, theme: string) {
   await app.press(`id:theme-${theme}`);
   await app.waitUntil(() => app.viewStyle("id:ground")?.backgroundColor === `${varsOf(theme).background.toLowerCase()}ff`);
 }
 
-/** The avatar `id` is a placeholder in `theme`: that fill and, in that ink, `initial`. */
+/** The profile image `id` is a placeholder in `theme`: that fill and, in that ink, `initial`. */
 function placeholder(app: App, id: string, initial: string, theme: string, size?: number) {
   const where = `${theme} ${id}`;
   const text = app.spanStyle(`id:${id} >> text:${initial}`);
@@ -53,20 +53,20 @@ test("the initial reads on the fill, and the fill on what is behind it, in every
   };
   for (const theme of THEMES) {
     const v = varsOf(theme.id);
-    const ink = v["avatar-foreground"];
-    expect(`${theme.id} ${contrast(ink, v.avatar) >= 4.5}`).toBe(`${theme.id} true`);
-    // The selected card's avatar, under the library's selection tint.
-    expect(`${theme.id} selected ${contrast(over(v.selection, ink), over(v.selection, v.avatar)) >= 4.5}`).toBe(`${theme.id} selected true`);
+    const ink = v["profile-image-foreground"];
+    expect(`${theme.id} ${contrast(ink, v["profile-image"]) >= 4.5}`).toBe(`${theme.id} true`);
+    // The selected card's profile image, under the library's selection tint.
+    expect(`${theme.id} selected ${contrast(over(v.selection, ink), over(v.selection, v["profile-image"])) >= 4.5}`).toBe(`${theme.id} selected true`);
     if (theme.scheme === "light") {
       // As before the placeholder had colours of its own.
-      expect(v.avatar).toBe("#ffffff");
+      expect(v["profile-image"]).toBe("#ffffff");
       expect(ink).toBe(v.blue);
       continue;
     }
     // A dark disc, not a light one on dark paper, and still told from each surface it sits on.
-    expect(`${theme.id} ${luminance(v.avatar) < 0.05}`).toBe(`${theme.id} true`);
+    expect(`${theme.id} ${luminance(v["profile-image"]) < 0.05}`).toBe(`${theme.id} true`);
     for (const surface of ["background", "card", "popover", "sidebar"]) {
-      const ratio = contrast(v.avatar, v[surface]);
+      const ratio = contrast(v["profile-image"], v[surface]);
       expect(`${theme.id} ${surface} ${ratio >= 1.1 && ratio <= 2}`).toBe(`${theme.id} ${surface} true`);
     }
   }
@@ -80,14 +80,14 @@ test("the kind badge's icons read on its disc in every theme", () => {
   for (const theme of THEMES) {
     const v = varsOf(theme.id);
     for (const icon of ["ink", "blue"]) {
-      const [hi, lo] = [luminance(v[icon]), luminance(v.avatar)].sort((x, y) => y - x);
+      const [hi, lo] = [luminance(v[icon]), luminance(v["profile-image"])].sort((x, y) => y - x);
       expect(`${theme.id} ${icon} ${(hi + 0.05) / (lo + 0.05) >= 4.5}`).toBe(`${theme.id} ${icon} true`);
     }
   }
 });
 
 test("the kind badge's disc is the theme's, and follows a switch", async () => {
-  const app = await openAvatars();
+  const app = await openProfileImages();
   for (const theme of ["midnight", "aojashin", "bunko", "spqr"]) {
     await choose(app, theme);
     expect(`${theme} ${app.viewStyle("id:contact-kind-badge >> nth=0")?.backgroundColor}`).toBe(`${theme} ${fillOf(theme)}`);
@@ -95,29 +95,29 @@ test("the kind badge's disc is the theme's, and follows a switch", async () => {
 });
 
 test("a download without a byte is a failed one", async () => {
-  const app = await openAvatars();
+  const app = await openProfileImages();
   await choose(app, "midnight");
   await app.press("id:subject-empty");
   for (const id of ["row", "row-notched"]) placeholder(app, id, "E", "midnight");
 });
 
-test("a download is an object URL in a browser only: a native canvas draws a notched avatar from its data URL", async () => {
+test("a download is an object URL in a browser only: a native canvas draws a notched profile image from its data URL", async () => {
   for (const [platform, urls] of [["web", 2], ["linux", 0], ["android", 0]] as const) {
-    const app = await openAvatars({ platform });
+    const app = await openProfileImages({ platform });
     await app.press("id:subject-stored");
     expect(`${platform} ${app.texts().find((text) => text.startsWith("object URLs: "))}`).toBe(`${platform} object URLs: ${urls}`);
   }
 });
 
 test("a download that gives no image is asked for anew, past the browser's cache; a good one is kept, and each endpoint has its own", async () => {
-  const app = await openAvatars();
+  const app = await openProfileImages();
   const asked = () => app.texts().find((text) => text.startsWith("requests: "))!.slice(10).split(", ").filter(Boolean);
   await app.press("id:subject-stored");
   expect(asked()).toEqual(["ep /stored force-cache", "ep /stored force-cache"]);
   await app.press("id:subject-ada");
   await app.press("id:subject-stored");
   expect(asked().length).toBe(2);
-  // Another endpoint's avatar of the same path is another avatar.
+  // Another endpoint's profile image of the same path is another profile image.
   await app.press("id:other-endpoint");
   expect(asked().slice(2)).toEqual(["ep2 /stored force-cache", "ep2 /stored force-cache"]);
   // Its image fails: it alone is dropped.
@@ -132,7 +132,7 @@ test("a download that gives no image is asked for anew, past the browser's cache
 });
 
 test("no photo: the theme's fill and initial at every size, with and without a name, plain and notched; a theme switch changes both", async () => {
-  const app = await openAvatars();
+  const app = await openProfileImages();
   for (const theme of ["aojashin", "midnight", "bunko", "spqr", "midnight", "aojashin"]) {
     await choose(app, theme);
     for (const size of Object.keys(SIZES))
@@ -142,7 +142,7 @@ test("no photo: the theme's fill and initial at every size, with and without a n
 });
 
 test("a download under way and a failed one look as no photo does, through a theme switch", async () => {
-  const app = await openAvatars();
+  const app = await openProfileImages();
   for (const [subject, initial] of [["held", "H"], ["fails", "F"]]) {
     await choose(app, "midnight");
     await app.press(`id:subject-${subject}`);
@@ -153,7 +153,7 @@ test("a download under way and a failed one look as no photo does, through a the
 });
 
 test("an image still loading, then failing, is a placeholder throughout", async () => {
-  const app = await openAvatars();
+  const app = await openProfileImages();
   await choose(app, "bunko");
   await app.press("id:subject-photo");
   placeholder(app, "row", "P", "bunko");
@@ -162,7 +162,7 @@ test("an image still loading, then failing, is a placeholder throughout", async 
 });
 
 test("a recycled row keeps neither the last contact's initial nor its late image", async () => {
-  const app = await openAvatars();
+  const app = await openProfileImages();
   await choose(app, "midnight");
   await app.press("id:subject-held");
   await app.press("id:subject-blank");

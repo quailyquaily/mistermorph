@@ -1,7 +1,7 @@
 // A button shows text or a glyph, never both (components/ui.tsx, ButtonProps.icon): given an icon
 // and a label it is a square icon button, and the label is its accessible name and its tooltip
 // instead of being drawn (a title beside it does not replace it). The busy beam is a state, not a glyph: a text button keeps its label
-// while it runs. The folded agent switcher (components/frame/AgentSwitcher.tsx) shows its avatar
+// while it runs. The folded agent switcher (components/frame/AgentSwitcher.tsx) shows its profile image
 // without the caret, closed or open, with or without a selected agent; unfolded it keeps the caret.
 import { expect, open, test } from "nsh/test";
 

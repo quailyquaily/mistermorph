@@ -105,7 +105,7 @@ The runtime calls `conversations.info` to cache conversation names and types for
 - Direct message: `im:read`
 - Group direct message: `mpim:read`
 
-The existing `users.info` lookup also supplies the sender's Contact avatar. Morph downloads the selected `profile.image_*` URL asynchronously and caches the image for seven days. The avatar is derived state and does not add fields to Contact YAML.
+The existing `users.info` lookup also supplies the sender's Contact profile image. Morph downloads the selected `profile.image_*` URL asynchronously and caches the image for seven days. The profile image is derived state and does not add fields to Contact YAML.
 
 After adding or changing any scope:
 

@@ -18,7 +18,7 @@ test("Image: picking an image opens the adjust dialog for it", async () => {
   await app.press("Replace");
   await app.waitFor("id:image-adjust-dialog");
   await app.waitFor("id:image-upload-dialog", { state: "gone" });
-  expect(app.texts()).toContain("Avatar");
+  expect(app.texts()).toContain("ProfileImage");
   expect(app.texts()).toContain("100%");
   const pick = app.host.calls().find((call) => call.name === "morph.file.pick");
   expect(pick?.data).toEqual({ accept: "image/png,image/jpeg,image/webp", multiple: false });

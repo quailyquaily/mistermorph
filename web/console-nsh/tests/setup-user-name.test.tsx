@@ -104,7 +104,7 @@ function nameConsole(initial: Partial<ConsoleState> = {}, extra: Record<string, 
       if (typeof body.soul === "string") state.soul = body.soul.trim();
       return { body: { exists: true, identity: { ...next, name_alts: [], soul: state.soul, extra: {} } } };
     },
-    "GET /proxy:/persona/avatar": { status: 404, body: { error: "not found" } },
+    "GET /proxy:/persona/profile_image": { status: 404, body: { error: "not found" } },
     "GET /proxy:/topics": { body: { items: [] } },
     ...extra,
   };

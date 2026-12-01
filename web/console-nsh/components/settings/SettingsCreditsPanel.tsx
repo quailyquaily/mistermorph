@@ -1,5 +1,5 @@
 // Settings' Credits section (the Vue console's SettingsCreditsPanel): contributors with their
-// GitHub avatars, the way to the co-contributors' wall, and the open source projects the product
+// GitHub profile images, the way to the co-contributors' wall, and the open source projects the product
 // ships with. On wide windows the wall (CoContributors.tsx) takes the section's place while its
 // address is open; on phones it is a level of the page of its own (pages/settings/SettingsPage.tsx).
 import { batch, effect, signal, Text, untracked, View } from "nsh";
@@ -20,7 +20,7 @@ import {
   normalizeCoContributors,
 } from "./CoContributors";
 
-export { contributorAvatarURL, contributorInitials } from "./CoContributors";
+export { contributorProfileImageURL, contributorInitials } from "./CoContributors";
 
 interface CreditItem {
   id?: string;

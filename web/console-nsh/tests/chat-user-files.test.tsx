@@ -185,3 +185,17 @@ test("a system message keeps its dashed box with no sent bubble", async () => {
   expect(app.count("id:v-system >> id:chat-message-text")).toBe(1);
   expect(app.texts().includes("A system message stays a dashed box.")).toBe(true);
 });
+
+test("a sent message's time sits on its Edit and Copy row, as tall as it and on its centre line, under the bubble", async () => {
+  for (const [width, platform] of [[1000, "linux"], [390, "android"]] as const) {
+    const app = await openBubbles(width, platform);
+    await waitParts(app, ["text:actions", "text:time"]);
+    const all = frames(app);
+    const [time, actions, bubble] = [all["text:time"], all["text:actions"], all["text:bubble"]];
+    const where = `${platform}: time ${JSON.stringify(time)} in ${JSON.stringify(actions)}`;
+    // One 24pt row: the time is as tall as Edit and Copy, so nothing in the row sits higher or lower.
+    expect({ where, ok: near(time.h, 24) && near(actions.h, 24) && near(time.y, actions.y) }).toEqual({ where, ok: true });
+    // Under the bubble; nothing above it.
+    expect({ where, ok: actions.y >= bottom(bubble) - 0.5 }).toEqual({ where, ok: true });
+  }
+});

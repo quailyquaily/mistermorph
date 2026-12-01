@@ -57,7 +57,7 @@ func TestStoreReadWriteRoundTripSorted(t *testing.T) {
 	}
 }
 
-func TestStoreReadDropsLegacyAvatarRef(t *testing.T) {
+func TestStoreReadDropsLegacyProfileImageRef(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	store := NewStore(root)

@@ -994,7 +994,7 @@ components:
           type: string
         agent_name:
           type: string
-        agent_avatar_url:
+        agent_profile_image_url:
           type: string
         instance_id:
           type: string

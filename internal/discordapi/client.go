@@ -50,7 +50,7 @@ type User struct {
 	Username      string `json:"username"`
 	GlobalName    string `json:"global_name,omitempty"`
 	Discriminator string `json:"discriminator,omitempty"`
-	Avatar        string `json:"avatar,omitempty"`
+	ProfileImage  string `json:"avatar,omitempty"`
 	Bot           bool   `json:"bot,omitempty"`
 	System        bool   `json:"system,omitempty"`
 }
@@ -63,12 +63,12 @@ func (u User) DisplayName() string {
 	return strings.TrimSpace(u.Username)
 }
 
-// AvatarURL is the user's avatar on Discord's CDN, or "" when the user has the default avatar.
-func (u User) AvatarURL() string {
-	if strings.TrimSpace(u.ID) == "" || strings.TrimSpace(u.Avatar) == "" {
+// ProfileImageURL is the user's profile image on Discord's CDN, or "" when the user has the default profile image.
+func (u User) ProfileImageURL() string {
+	if strings.TrimSpace(u.ID) == "" || strings.TrimSpace(u.ProfileImage) == "" {
 		return ""
 	}
-	return "https://cdn.discordapp.com/avatars/" + u.ID + "/" + u.Avatar + ".png"
+	return "https://cdn.discordapp.com/avatars/" + u.ID + "/" + u.ProfileImage + ".png"
 }
 
 type Member struct {

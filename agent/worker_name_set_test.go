@@ -16,15 +16,20 @@ import (
 )
 
 func TestWorkerNameSetPools(t *testing.T) {
-	if got := WorkerNameSets(); !slices.Equal(got, []string{"scientists", "musicians", "artists"}) {
+	if got := WorkerNameSets(); !slices.Equal(got, []string{"scientists", "musicians", "artists", "rare"}) {
 		t.Fatalf("sets = %v", got)
 	}
 	seen := map[string]string{}
 	for _, set := range WorkerNameSets() {
 		pool := workerNamePool(set)
-		// A recorded index picks the same entry in every build and every set.
-		if len(pool) != len(workerNames) {
-			t.Fatalf("%s has %d names, want %d", set, len(pool), len(workerNames))
+		// A recorded index picks the same entry in every build: the people's sets are the same size,
+		// the rare one every prefix with every core.
+		want := len(workerNames)
+		if set == WorkerNameSetRare {
+			want = 24 * 24
+		}
+		if len(pool) != want {
+			t.Fatalf("%s has %d names, want %d", set, len(pool), want)
 		}
 		for _, name := range pool {
 			// A repeat adds "-<n>", so a name must not contain a dash of its own.
@@ -46,6 +51,11 @@ func TestWorkerNameSetPools(t *testing.T) {
 	for index, want := range map[int]string{0: "Leonardo", 5: "Van Gogh", 37: "Van Gogh-2"} {
 		if got := workerName(WorkerNameSetArtists, index); got != want {
 			t.Fatalf("artist %d = %q, want %q", index, got, want)
+		}
+	}
+	for index, want := range map[int]string{0: "Amber Fox", 9*24 + 0: "Frost Fox", 576 + 1: "Amber Crane-2"} {
+		if got := workerName(WorkerNameSetRare, index); got != want {
+			t.Fatalf("rare %d = %q, want %q", index, got, want)
 		}
 	}
 	// The scientists stay where recorded indices expect them.
@@ -76,7 +86,7 @@ func TestWorkerAllocationUsesTheTaskNameSet(t *testing.T) {
 		t.Run(set, func(t *testing.T) {
 			useWorkerSeeds(t, seed)
 			ctx := withWorkerScope(context.Background(), set)
-			order := workerPermutation(seed, 1, len(workerNames))
+			order := workerPermutation(seed, 1, len(workerNamePool(set)))
 			for n := 0; n < 3; n++ {
 				got := allocateWorker(ctx, fmt.Sprintf("call-%d", n)).snapshot()
 				if got.NameSet != set || *got.NameIndex != order[n] || got.Name != workerNamePool(set)[order[n]] {
@@ -142,12 +152,12 @@ func TestWorkerResumeKeepsTheTaskNameSet(t *testing.T) {
 
 func TestWorkerNameSetJSON(t *testing.T) {
 	three := 3
-	worker := WorkerMetadata{ID: "worker-1", Name: "Chopin", NameSet: WorkerNameSetMusicians, NameIndex: &three, AvatarIndex: &three}
+	worker := WorkerMetadata{ID: "worker-1", Name: "Chopin", NameSet: WorkerNameSetMusicians, NameIndex: &three, ProfileImageIndex: &three}
 	raw, err := json.Marshal(worker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(raw) != `{"id":"worker-1","name":"Chopin","name_set":"musicians","name_index":3,"avatar_index":3}` {
+	if string(raw) != `{"id":"worker-1","name":"Chopin","name_set":"musicians","name_index":3,"profile_image_index":3}` {
 		t.Fatalf("json = %s", raw)
 	}
 	var loaded WorkerMetadata
@@ -286,8 +296,8 @@ func TestApprovalResumeKeepsTheNameSetAcrossAPreferenceChange(t *testing.T) {
 		t.Fatalf("Resume() = %#v, %v", final, err)
 	}
 	want := []string{
-		"worker-1/" + workerMusicianNames[order[0]],
-		"worker-2/" + workerMusicianNames[order[1]],
+		"worker-1/" + workerNamePool(WorkerNameSetMusicians)[order[0]],
+		"worker-2/" + workerNamePool(WorkerNameSetMusicians)[order[1]],
 	}
 	if !slices.Equal(coder.names, want) {
 		t.Fatalf("coder workers = %v, want %v", coder.names, want)

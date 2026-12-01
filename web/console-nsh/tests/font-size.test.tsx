@@ -409,7 +409,7 @@ function setupServer(ready: boolean) {
     "GET /settings/agent": { body: { config_source: "config", config_revision: "r", llm: { provider: "openai", endpoint: "https://api.example.com/v1", model: "gpt-test" }, tools: {} } },
     "GET /proxy:/state/files": () => ({ body: { items: (state.identity ? ["identity.yaml", "soul.md", "HEARTBEAT.md", "cron.yaml"] : ["HEARTBEAT.md", "cron.yaml"]).map((name) => ({ name, exists: true, path: `/s/${name}`, group: "persona" })) } }),
     "GET /proxy:/persona/identity": () => ({ body: { exists: state.identity, identity: { name: state.identity ? "Morph" : "", name_alts: [], creature: "", vibe: "", emoji: "", soul: state.identity ? "# Soul" : "", extra: {} } } }),
-    "GET /proxy:/persona/avatar": { status: 404, body: {} },
+    "GET /proxy:/persona/profile_image": { status: 404, body: {} },
     "PUT /settings/console": { body: { ok: true, config_values: { "console.user_name": "Lyra" }, apply_mode: "immediate" } },
     "GET /proxy:/topics": { body: { items: [] } },
   };

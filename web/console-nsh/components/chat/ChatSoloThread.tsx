@@ -10,16 +10,18 @@
 // While the thread runs, the border beam travels the card and no state is drawn in its heading; its
 // state is in the link's and the group's name. Every other state keeps its mark and words.
 // Both also show who worked on the thread's task (FT189): its newest subagents and coders, each
-// with its avatar, name and state, and how many more there were. They are the task's workers, not
+// with its profile image, name and state, and how many more there were. They are the task's workers, not
 // the agent that runs the thread, and they only show: the thread itself opens from the card.
 import type { JSX } from "nsh";
-import { Text, View } from "nsh";
-import { Icon, StatusMark, type StatusState } from "../ui";
+import { Text, type token, View } from "nsh";
+import { Icon, Tip } from "../ui";
+import type { IconName } from "../icons";
 import { CARD_CORNERS, RADIUS } from "../corners";
 import { BorderBeam } from "../motion/BorderBeam";
+import { avatarDisplayName, avatarProfileImageStyle } from "../../lib/core/avatar-identity.js";
 import { localeState } from "../../lib/core/context.js";
 import { soloParticipantRoster } from "../../lib/core/solo.js";
-import { WorkerAvatar, WorkerStateDot, workerKindLabel, workerStateLabel } from "./ChatWorkerRoster";
+import { WorkerProfileImage, WorkerStateDot, workerKindLabel, workerStateLabel } from "./ChatWorkerRoster";
 import { t } from "./i18n";
 
 /** A subagent or coder of a thread's task, as its record lists it. */
@@ -28,7 +30,7 @@ export interface SoloParticipant {
   name: string;
   nameSet?: string;
   nameIndex?: number;
-  avatarIndex?: number;
+  profileImageIndex?: number;
   kind: "subagent" | "coder";
   status: string;
 }
@@ -36,7 +38,7 @@ export interface SoloParticipant {
 /** A participant as a card or a chip shows it (lib/core/solo.js `soloParticipantRoster`). */
 export interface SoloParticipantShown extends SoloParticipant {
   displayName: string;
-  avatarStyle: string;
+  profileImageStyle: string;
   state: string;
 }
 
@@ -56,7 +58,7 @@ export function soloParticipantLabel(worker: SoloParticipantShown) {
   return t("chat_solo_participant_label", { name: worker.displayName, kind: workerKindLabel(worker), state: workerStateLabel(worker.state) });
 }
 
-/** The task's workers on its card: avatar, name and state for the newest few, then how many more. */
+/** The task's workers on its card: profile image, name and state for the newest few, then how many more. */
 function SoloParticipants(props: { roster: SoloRoster }) {
   return (
     <View class="flex-row flex-wrap items-center gap-1.5" accessibilityLabel={t("chat_solo_participants_label")} testID="chat-solo-participants">
@@ -67,7 +69,7 @@ function SoloParticipants(props: { roster: SoloRoster }) {
             accessibilityLabel={soloParticipantLabel(worker())}
             testID={`chat-solo-participant.${worker().kind}.${worker().state}`}
           >
-            <WorkerAvatar avatarStyle={worker().avatarStyle} testID={`chat-solo-participant-avatar.${worker().avatarStyle}`} />
+            <WorkerProfileImage profileImageStyle={worker().profileImageStyle} testID={`chat-solo-participant-profile-image.${worker().profileImageStyle}`} />
             <Text class="min-w-0 shrink text-xs text-(--text-xs) text-foreground line-clamp-1" testID="chat-solo-participant-name">
               {worker().displayName}
             </Text>
@@ -88,6 +90,14 @@ function SoloParticipants(props: { roster: SoloRoster }) {
   );
 }
 
+/** A topic's avatar as the runtime records it, read (lib/core/avatar-identity.js `topicAvatar`): its
+ *  name set, the name's index there, and its logo's colourway. */
+export interface TopicAvatar {
+  nameSet: string;
+  nameIndex: number;
+  profileImageIndex: number;
+}
+
 export interface SoloThreadView {
   kind: "card" | "summary";
   topicID: string;
@@ -101,27 +111,34 @@ export interface SoloThreadView {
   participants?: SoloParticipant[];
   /** How many earlier ones the record no longer lists. */
   participantsOmitted?: number;
+  /** Who works in the thread: its topic's avatar (lib/core/avatar-identity.js); none in an older record. */
+  avatar?: TopicAvatar | null;
 }
 
-function markState(state: SoloThreadView["state"]): StatusState {
+type TokenName = Parameters<typeof token>[0];
+
+/** The icon of a state the heading names in words already ("Frost Fox is done"), in the state
+ *  mark's colour; a running thread has none (the beam says it). */
+function stateIcon(state: SoloThreadView["state"]): { name: IconName; color: TokenName } {
   switch (state) {
     case "waiting":
-      return "pending";
+      return { name: "PhQuestion", color: "status-pending" };
     case "done":
-      return "done";
+      return { name: "PhCheckCircle", color: "ok" };
     case "failed":
-      return "error";
-    case "canceled":
-      return "off";
+      return { name: "PhXCircle", color: "danger" };
     default:
-      return "running";
+      return { name: "PhStop", color: "status-off" };
   }
 }
 
-/** What the card's heading says: a thread started (or given more work), or how it ended. */
+/** What the card's heading says: a thread started (or given more work), or how it ended; by its
+ *  avatar's name when the record has one. */
 export function soloThreadKicker(thread: SoloThreadView) {
-  if (thread.kind === "summary") return t(`chat_solo_thread_ended_${thread.state === "done" || thread.state === "canceled" ? thread.state : "failed"}`);
-  return t(thread.continued ? "chat_solo_thread_continued" : "chat_solo_thread_started");
+  const name = thread.avatar ? avatarDisplayName(thread.avatar, localeState.lang) : "";
+  const kind = name ? "avatar" : "thread";
+  if (thread.kind === "summary") return t(`chat_solo_${kind}_ended_${thread.state === "done" || thread.state === "canceled" ? thread.state : "failed"}`, { name });
+  return t(thread.continued ? `chat_solo_${kind}_continued` : `chat_solo_${kind}_started`, { name });
 }
 
 export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => void; children?: JSX.Element }) {
@@ -152,13 +169,14 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
         testID="chat-solo-thread-link"
       />
       <View class="flex-row items-center gap-2">
-        <Icon name="PhArrowsSplit" size={15} color="muted-foreground" />
+        <If when={thread().avatar} else={<Icon name="PhArrowsSplit" size={15} color="muted-foreground" />}>
+          <WorkerProfileImage profileImageStyle={avatarProfileImageStyle(thread().avatar)} size={16} testID="chat-solo-thread-avatar" />
+        </If>
         <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{soloThreadKicker(thread())}</Text>
         <View class="flex-1" />
         <If when={!running()}>
-          <View class="flex-row items-center gap-1.5" testID={`chat-solo-thread-state.${thread().state}`}>
-            <StatusMark state={markState(thread().state)} size={7} />
-            <Text class="text-xs text-(--text-xs) text-subtle">{stateLabel()}</Text>
+          <View accessible accessibilityLabel={stateLabel()} tooltip={<Tip text={stateLabel()} />} testID={`chat-solo-thread-state.${thread().state}`}>
+            <Icon name={stateIcon(thread().state).name} size={15} color={stateIcon(thread().state).color} />
           </View>
         </If>
       </View>

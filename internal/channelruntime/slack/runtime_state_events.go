@@ -65,11 +65,11 @@ func (s *slackRuntimeState) resolveUserIdentity(ctx context.Context, teamID, use
 	}
 	s.mu.Lock()
 	s.userIdentityCache[cacheKey] = slackUserIdentityCacheEntry{
-		UserID:      userID,
-		Username:    username,
-		DisplayName: displayName,
-		AvatarURL:   identity.AvatarURL,
-		ExpiresAt:   now.Add(slackUserIdentityCacheTTL),
+		UserID:          userID,
+		Username:        username,
+		DisplayName:     displayName,
+		ProfileImageURL: identity.ProfileImageURL,
+		ExpiresAt:       now.Add(slackUserIdentityCacheTTL),
 	}
 	s.mu.Unlock()
 	return username, displayName, nil
@@ -87,10 +87,10 @@ func (s *slackRuntimeState) resolveAgentIdentity(ctx context.Context, teamID, bo
 	if cached, ok := s.userIdentityCache[cacheKey]; ok && cached.ExpiresAt.After(now) {
 		s.mu.Unlock()
 		return slackUserIdentity{
-			UserID:      cached.UserID,
-			Username:    cached.Username,
-			DisplayName: cached.DisplayName,
-			AvatarURL:   cached.AvatarURL,
+			UserID:          cached.UserID,
+			Username:        cached.Username,
+			DisplayName:     cached.DisplayName,
+			ProfileImageURL: cached.ProfileImageURL,
 		}, nil
 	}
 	s.mu.Unlock()
@@ -106,11 +106,11 @@ func (s *slackRuntimeState) resolveAgentIdentity(ctx context.Context, teamID, bo
 	}
 	s.mu.Lock()
 	entry := slackUserIdentityCacheEntry{
-		UserID:      identity.UserID,
-		Username:    identity.Username,
-		DisplayName: identity.DisplayName,
-		AvatarURL:   identity.AvatarURL,
-		ExpiresAt:   now.Add(slackUserIdentityCacheTTL),
+		UserID:          identity.UserID,
+		Username:        identity.Username,
+		DisplayName:     identity.DisplayName,
+		ProfileImageURL: identity.ProfileImageURL,
+		ExpiresAt:       now.Add(slackUserIdentityCacheTTL),
 	}
 	s.userIdentityCache[cacheKey] = entry
 	if userID := strings.TrimSpace(identity.UserID); userID != "" {
@@ -120,23 +120,23 @@ func (s *slackRuntimeState) resolveAgentIdentity(ctx context.Context, teamID, bo
 	return identity, nil
 }
 
-func (s *slackRuntimeState) enqueueObservedContactAvatar(teamID, userID string) {
+func (s *slackRuntimeState) enqueueObservedContactProfileImage(teamID, userID string) {
 	cacheKey := strings.ToUpper(strings.TrimSpace(teamID)) + ":" + strings.ToUpper(strings.TrimSpace(userID))
 	s.mu.Lock()
 	identity, found := s.userIdentityCache[cacheKey]
 	s.mu.Unlock()
 	if found {
-		s.enqueueContactAvatar(teamID, identity.UserID, identity.AvatarURL)
+		s.enqueueContactProfileImage(teamID, identity.UserID, identity.ProfileImageURL)
 	}
 }
 
-func (s *slackRuntimeState) enqueueContactAvatar(teamID, userID, avatarURL string) {
-	if s.avatarRefresher == nil || strings.TrimSpace(teamID) == "" || strings.TrimSpace(userID) == "" {
+func (s *slackRuntimeState) enqueueContactProfileImage(teamID, userID, profileImageURL string) {
+	if s.profileImageRefresher == nil || strings.TrimSpace(teamID) == "" || strings.TrimSpace(userID) == "" {
 		return
 	}
 	contactID := "slack:" + strings.TrimSpace(teamID) + ":" + strings.TrimSpace(userID)
-	s.avatarRefresher.Enqueue(contactID, func(ctx context.Context) ([]byte, bool, error) {
-		return contacts.FetchContactAvatarURL(ctx, s.api.http, avatarURL)
+	s.profileImageRefresher.Enqueue(contactID, func(ctx context.Context) ([]byte, bool, error) {
+		return contacts.FetchContactProfileImageURL(ctx, s.api.http, profileImageURL)
 	})
 }
 
@@ -312,7 +312,7 @@ func (s *slackRuntimeState) handleBusMessage(ctx context.Context, msg busruntime
 			s.logger.Warn("contacts_observe_bus_error", "channel", msg.Channel, "idempotency_key", msg.IdempotencyKey, "error", err.Error())
 		}
 		if inbound, err := slackbus.InboundMessageFromBusMessage(msg); err == nil {
-			s.enqueueObservedContactAvatar(inbound.TeamID, inbound.UserID)
+			s.enqueueObservedContactProfileImage(inbound.TeamID, inbound.UserID)
 		}
 		return s.enqueueInbound(ctx, msg)
 	case busruntime.DirectionOutbound:

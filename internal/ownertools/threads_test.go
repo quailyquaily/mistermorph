@@ -143,3 +143,12 @@ func TestWorkThreadIsTheOwnersSoloRunsAlone(t *testing.T) {
 		t.Fatal("started a thread")
 	}
 }
+
+func TestWorkThreadDescriptionSaysItIsAnAvatar(t *testing.T) {
+	description := (&WorkThreadTool{}).Description()
+	for _, want := range []string{"is an avatar", `"in an avatar"`, "spawn"} {
+		if !strings.Contains(description, want) {
+			t.Fatalf("work_thread description lacks %q: %s", want, description)
+		}
+	}
+}

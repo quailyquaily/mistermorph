@@ -289,8 +289,8 @@ file_state_dir (default ~/.morph; --state-dir or MISTER_MORPH_FILE_STATE_DIR)
 ├── usage.db              LLM usage, one row per call
 ├── memory.db             memories
 ├── journal/journal.db    task and topic events
-├── persona/avatar.webp
-├── contacts/avatars/
+├── persona/profile_image.webp
+├── contacts/profile_images/
 ├── topics/<key>/         a conversation's context checkpoint and found tools
 ├── locks/cron.scheduler.lck
 ├── guard/

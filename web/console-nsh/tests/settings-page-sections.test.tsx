@@ -8,7 +8,7 @@ const PERSONA: Record<string, ApiHandler> = {
   "GET /proxy:/persona/identity": {
     body: { exists: true, identity: { name: "Morph", name_alts: [], creature: "", vibe: "", emoji: "", soul: "# Soul", extra: {} } },
   },
-  "GET /proxy/download:/persona/avatar": { status: 404, body: { error: "not found" } },
+  "GET /proxy/download:/persona/profile_image": { status: 404, body: { error: "not found" } },
 };
 
 function agentSettings(overrides: Record<string, unknown> = {}) {

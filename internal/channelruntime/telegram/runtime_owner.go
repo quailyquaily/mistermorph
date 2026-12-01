@@ -90,14 +90,14 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 
 	contactsStore := contacts.NewStoreInStateDir(d.RuntimePaths.StateDir, d.RuntimePaths.ContactsDir)
 	contactsService := contacts.NewService(contactsStore)
-	avatarRefresher, err := contacts.NewContactAvatarRefresher(ctx, contactsStore, logger.With("channel", "telegram"))
+	profileImageRefresher, err := contacts.NewContactProfileImageRefresher(ctx, contactsStore, logger.With("channel", "telegram"))
 	if err != nil {
 		return nil, err
 	}
-	avatarOwnedByState := false
+	profileImageOwnedByState := false
 	defer func() {
-		if !avatarOwnedByState {
-			avatarRefresher.Close()
+		if !profileImageOwnedByState {
+			profileImageRefresher.Close()
 		}
 	}()
 	workspaceStore := workspace.NewStore(d.RuntimePaths.WorkspaceAttachmentsPath)
@@ -161,7 +161,7 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 		case <-time.After(2 * time.Second):
 		}
 	}
-	if err := avatarRefresher.Prewarm(contacts.ChannelTelegram, func(contact contacts.Contact) contacts.ContactAvatarFetchFunc {
+	if err := profileImageRefresher.Prewarm(contacts.ChannelTelegram, func(contact contacts.Contact) contacts.ContactProfileImageFetchFunc {
 		userID := contact.TGUserID
 		if userID <= 0 {
 			userID = contact.TGPrivateChatID
@@ -170,10 +170,10 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 			return nil
 		}
 		return func(ctx context.Context) ([]byte, bool, error) {
-			return api.contactAvatar(ctx, userID)
+			return api.contactProfileImage(ctx, userID)
 		}
 	}); err != nil {
-		logger.Warn("contact_avatar_prewarm_failed", "channel", "telegram", "error", err.Error())
+		logger.Warn("contact_profile_image_prewarm_failed", "channel", "telegram", "error", err.Error())
 	}
 	allowedChatIDs := make(map[int64]bool)
 	for _, id := range normalizeAllowedChatIDs(opts.AllowedChatIDs) {
@@ -209,25 +209,25 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 		return nil, err
 	}
 	state, err := newTelegramRuntimeState(telegramRuntimeStateConfig{
-		ctx:                ctx,
-		logger:             logger,
-		dependencies:       d,
-		options:            opts,
-		taskStore:          taskStore,
-		api:                api,
-		allowedChatIDs:     allowedChatIDs,
-		botUser:            me.Username,
-		botID:              me.ID,
-		inprocBus:          inprocBus,
-		runtimeGenerations: runtimeGenerations,
-		contactsService:    contactsService,
-		avatarRefresher:    avatarRefresher,
-		pairManager:        pairManager,
-		workspaceStore:     workspaceStore,
-		inboundAdapter:     inboundAdapter,
+		ctx:                   ctx,
+		logger:                logger,
+		dependencies:          d,
+		options:               opts,
+		taskStore:             taskStore,
+		api:                   api,
+		allowedChatIDs:        allowedChatIDs,
+		botUser:               me.Username,
+		botID:                 me.ID,
+		inprocBus:             inprocBus,
+		runtimeGenerations:    runtimeGenerations,
+		contactsService:       contactsService,
+		profileImageRefresher: profileImageRefresher,
+		pairManager:           pairManager,
+		workspaceStore:        workspaceStore,
+		inboundAdapter:        inboundAdapter,
 	})
 	ownerOwnsResources = true
-	avatarOwnedByState = true
+	profileImageOwnedByState = true
 	if err != nil {
 		return nil, err
 	}
@@ -726,7 +726,7 @@ func (s *telegramRuntimeState) handleBusMessage(ctx context.Context, message bus
 		if err != nil {
 			s.logger.Warn("contacts_observe_bus_error", "channel", message.Channel, "idempotency_key", message.IdempotencyKey, "error", err.Error())
 		}
-		s.enqueueContactAvatar(message, result.SenderContactID)
+		s.enqueueContactProfileImage(message, result.SenderContactID)
 		return s.enqueueInbound(ctx, message)
 	case busruntime.DirectionOutbound:
 		if message.Channel != busruntime.ChannelTelegram {
@@ -738,8 +738,8 @@ func (s *telegramRuntimeState) handleBusMessage(ctx context.Context, message bus
 	}
 }
 
-func (s *telegramRuntimeState) enqueueContactAvatar(message busruntime.BusMessage, contactID string) {
-	if s.avatarRefresher == nil || strings.TrimSpace(contactID) == "" {
+func (s *telegramRuntimeState) enqueueContactProfileImage(message busruntime.BusMessage, contactID string) {
+	if s.profileImageRefresher == nil || strings.TrimSpace(contactID) == "" {
 		return
 	}
 	inbound, err := telegrambus.InboundMessageFromBusMessage(message)
@@ -747,8 +747,8 @@ func (s *telegramRuntimeState) enqueueContactAvatar(message busruntime.BusMessag
 		return
 	}
 	userID := inbound.FromUserID
-	s.avatarRefresher.Enqueue(contactID, func(ctx context.Context) ([]byte, bool, error) {
-		return s.api.contactAvatar(ctx, userID)
+	s.profileImageRefresher.Enqueue(contactID, func(ctx context.Context) ([]byte, bool, error) {
+		return s.api.contactProfileImage(ctx, userID)
 	})
 }
 

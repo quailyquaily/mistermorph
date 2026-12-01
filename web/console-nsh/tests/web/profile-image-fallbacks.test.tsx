@@ -1,7 +1,7 @@
-// FT217, in Chrome (headless runs load no image): the avatars that are not contacts' show an image
+// FT217, in Chrome (headless runs load no image): the profile images that are not contacts' show an image
 // that can be shown, and their own default for one that cannot: one that does not load, one that
 // loads damaged and paints nothing, one with nothing in it. Run: `nsh test --target web
-// tests/web/avatar-fallbacks.test.tsx` (scripts/test.sh does with the whole suite).
+// tests/web/profile-image-fallbacks.test.tsx` (scripts/test.sh does with the whole suite).
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 
@@ -11,8 +11,8 @@ const photoShown = (app: App) =>
 const defaultShown = (app: App) =>
   app.shows("id:portrait.default") && FIELDS.every((field) => app.shows(`id:upload-${field} >> id:image-upload-face-default`));
 
-test("an image shows; a broken, damaged or empty one leaves each avatar's default, and the next good one shows again", async () => {
-  const app = await open("../fixtures/avatar-fallbacks-app.tsx", { width: 900, height: 900, locale: "en-US" });
+test("an image shows; a broken, damaged or empty one leaves each profile image's default, and the next good one shows again", async () => {
+  const app = await open("../fixtures/profile-image-fallbacks-app.tsx", { width: 900, height: 900, locale: "en-US" });
   for (const theme of ["midnight", "aojashin"]) {
     await app.press(`id:theme-${theme}`);
     for (const bad of ["broken", "damaged", "clear"]) {
@@ -27,7 +27,7 @@ test("an image shows; a broken, damaged or empty one leaves each avatar's defaul
 });
 
 test("the upload field's dialog follows the same image", async () => {
-  const app = await open("../fixtures/avatar-fallbacks-app.tsx", { width: 900, height: 900, locale: "en-US" });
+  const app = await open("../fixtures/profile-image-fallbacks-app.tsx", { width: 900, height: 900, locale: "en-US" });
   await app.press("id:image-damaged");
   await app.press("id:upload-logo >> id:image-upload-preview");
   await app.waitFor("id:image-upload-dialog-face-default");

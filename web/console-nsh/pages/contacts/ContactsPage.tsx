@@ -1,17 +1,17 @@
 // The agent's contacts (web/console/src/views/ContactsView.js) as a library: a grid of contact cards
 // (pages/contacts/ContactCard.tsx) with a filter, in two icon tabs, people and agents
 // (ContactKindTabs), each the latest interaction first, and the picked contact in a panel at the right,
-// the Skill Store's frame: its avatar, the owner switch, its connections (copyable handles), the
+// the Skill Store's frame: its profile image, the owner switch, its connections (copyable handles), the
 // agent's memories about it, its activity, and its YAML for editing. On a phone the library and the
 // contact take turns, with a back button.
 //
 // Motion (the library's own is in ContactCard.tsx):
 // - Opening a contact: the panel comes in from the right (24pt, fading, 280 ms) while the library
 //   makes room for it, its cards sliding along their rows or fading in on another one; the panel's
-//   sections rise into place one after another, and its avatar comes into focus from coarse pixels
+//   sections rise into place one after another, and its profile image comes into focus from coarse pixels
 //   (components/motion/PixelResolve.tsx: the brand's "pixel becomes smooth").
 // - Another contact while it is open: the panel stays; its contents turn over (a quick fade and a
-//   4pt rise, no blank moment) and the new avatar comes into focus. The selection is one highlight
+//   4pt rise, no blank moment) and the new profile image comes into focus. The selection is one highlight
 //   over the grid that glides from card to card, as the column lists' does (SlidingSelection);
 //   while the grid makes room it moves with its card, along the row, or straight to the card's new
 //   row as the card fades in there.
@@ -73,7 +73,7 @@ import {
   ChannelMark,
   ContactCard,
   contactID,
-  KindAvatar,
+  KindProfileImage,
   type LibraryGeometry,
   type LibraryMotion,
 } from "./ContactCard";
@@ -87,7 +87,7 @@ type Memory = { id: string; description?: string; body?: string };
 /** The panel's paper, and the room round it (12pt off the window's edges and the library). */
 const PANEL_WIDTH = 404;
 const PANEL_INSET = 12;
-const PANEL_AVATAR = 88;
+const PANEL_PROFILE_IMAGE = 88;
 const panelShadow = () => `0 1px 2px ${shadowColor(0.05)}, 0 18px 40px ${shadowColor(0.1)}`;
 /** The cards' least width and the gaps between them: a desktop's, a phone's. A phone keeps at least
  *  PHONE_COLUMNS cards a row: where they would be narrower than its least width they are the
@@ -936,7 +936,7 @@ export function ContactsPage(props: {
           class="relative flex-row items-center gap-[18px] border-b border-line-soft"
           style={{ paddingLeft: sectionPad(), paddingRight: sectionPad(), paddingTop: 22, paddingBottom: 18 }}
         >
-          <KindAvatar item={contact()} size={PANEL_AVATAR} resolve={contactID(contact())} />
+          <KindProfileImage item={contact()} size={PANEL_PROFILE_IMAGE} resolve={contactID(contact())} />
           <View class="flex-1 gap-[5px]" style={{ minWidth: 0, paddingRight: isMobile() ? 72 : 96 }} accessibilityLabel={kindText(contact())}>
             <View selectable style={{ minWidth: 0 }}>
               <FadeText role="header" text={displayName(contact())} fade={26} class="text-(--text-22) font-bold leading-(--leading-27) tracking-[-0.02em] text-foreground" />

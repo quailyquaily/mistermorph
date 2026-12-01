@@ -83,9 +83,10 @@ test("the page's own parts keep their names: Skills with Load skills, then MCP s
   expect(app.shows("id:settings-save-bar")).toBe(false);
 });
 
-test("the Tools page keeps its tools and the name set, and has no Load skills", async () => {
+test("the Tools page keeps its tools, has no Load skills, and no name set (it is the Persona page's)", async () => {
   const { app } = await open(runtime().api, "/e/default/settings/tools");
-  await app.waitFor("id:settings-agent-name-set");
+  await app.waitFor("id:settings-tool-matrix");
+  expect(app.shows("id:settings-agent-name-set")).toBe(false);
   expect(app.shows("label:bash")).toBe(true);
   expect(app.shows("id:settings-tool-matrix")).toBe(true);
   // The matrix has what each channel's chats add: the Console sends files and asks, as Telegram
@@ -100,7 +101,7 @@ test("the Tools page keeps its tools and the name set, and has no Load skills", 
   // A tool switch still saves the tools, and only them.
   const rt = runtime();
   const { app: tools } = await open(rt.api, "/e/default/settings/tools");
-  await tools.waitFor("id:settings-agent-name-set");
+  await tools.waitFor("id:settings-tool-matrix");
   await tools.press("label:bash");
   await tools.waitFor("id:settings-save-bar");
   await tools.press("id:settings-save-bar-save");
@@ -273,7 +274,7 @@ test("leaving with a Load skills draft asks first", async () => {
 
 test("search finds Load skills and opens SKILLs & MCP", async () => {
   const { app } = await open(runtime().api, "/e/default/settings/tools");
-  await app.waitFor("id:settings-agent-name-set");
+  await app.waitFor("id:settings-tool-matrix");
   await app.type("id:settings-search", "load skills");
   await app.waitFor("id:settings-search-results");
   await app.press("role:option[Load skills]");

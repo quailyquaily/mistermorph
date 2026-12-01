@@ -67,7 +67,7 @@ export interface ImageUploadFieldProps {
   defaultMarkup?: string;
   /** An image asset shown when there is no image, in place of `defaultMarkup` (the app's logo). */
   defaultImage?: ImageAsset;
-  /** The preview's side in points (Vue: 96 for the persona avatar). */
+  /** The preview's side in points (Vue: 96 for the persona profile image). */
   previewSize?: number;
   disabled?: boolean;
   busy?: boolean;

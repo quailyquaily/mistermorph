@@ -48,18 +48,25 @@ import {
 import {
   buildEmptyPersonaIdentityState,
   buildPersonaIdentitySnapshot,
-  dispatchPersonaAvatarUpdated,
+  dispatchPersonaProfileImageUpdated,
   dispatchPersonaIdentityUpdated,
   loadPersonaRecord,
   normalizeSoulDocument,
-  PERSONA_AVATAR_ENDPOINT,
+  PERSONA_PROFILE_IMAGE_ENDPOINT,
   savePersonaRecord,
 } from "../../lib/core/persona-profile.js";
 import { modelPickerItemsFromPayload } from "../../lib/core/setup-picker.js";
 import { modelIDsFromPayload } from "../../lib/core/provider-models.js";
 import { createProviderModelFill } from "../../components/settings/providerModelFill";
 import { reactiveRecord } from "../../lib/stores/reactive-record.js";
-import { DEFAULT_WORKER_NAME_SET, normalizeWorkerNameSet } from "../../lib/core/worker-identity.js";
+import { DEFAULT_WORKER_NAME_SET, normalizeWorkerNameSet, WORKER_NAME_SETS } from "../../lib/core/worker-identity.js";
+import { DEFAULT_AVATAR_NAME_SET } from "../../lib/core/avatar-identity.js";
+
+/** The set value names, or the avatars' default for a missing or unknown one (avatars.name_set). */
+function normalizeAvatarNameSet(value: unknown) {
+  const set = String(value ?? "").trim().toLowerCase();
+  return (WORKER_NAME_SETS as readonly string[]).includes(set) ? set : DEFAULT_AVATAR_NAME_SET;
+}
 import { hasFeature, isDesktop, restartDesktopApp } from "../../lib/platform";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { createLogout } from "../../lib/logout";
@@ -445,11 +452,14 @@ export function createSettingsStore() {
     x: reactiveRecord(EMPTY_CHANNELS.x()) as Record<string, any>,
     guard: reactiveRecord(EMPTY_CHANNELS.guard()) as Record<string, any>,
   };
-  // The Tools page's agent name set (tools.agent_name_set): shared by spawn and coder, saved with
-  // the tool switches. A missing or unknown stored value reads as the default.
+  // The Persona page's name sets: the subagents' (tools.agent_name_set, shared by spawn and coder)
+  // and the avatars' (avatars.name_set), never the same one. A missing or unknown stored value reads
+  // as each one's default.
   const agentNameSet = signal(DEFAULT_WORKER_NAME_SET);
-  // False for a runtime too old to report the set: it would ignore one sent to it.
+  const avatarNameSet = signal(DEFAULT_AVATAR_NAME_SET);
+  // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
+  const avatarNameSetSupported = signal(true);
   // The SKILLs & MCP page's Load skills switch (skills.enabled): off, no skill loads unless a task
   // names it. A draft of its own, saved through the page's save bar as `skills.enabled` alone (the MCP
   // servers there save from their own pane); only sent to a runtime that reported it.
@@ -486,6 +496,8 @@ export function createSettingsStore() {
   const agentFieldStates = signal<Record<string, any>>({});
   const loadedLLMSnapshot = signal("");
   const loadedToolsSnapshot = signal("");
+  // The subagent name set: the Persona page's, saved on its own (tools.agent_name_set).
+  const loadedNameSetSnapshot = signal("");
   const loadedMCPSnapshot = signal("");
   const loadedSkillsSnapshot = signal("");
   const agentSettingsLoaded = signal(false);
@@ -542,9 +554,9 @@ export function createSettingsStore() {
   const loadedSoulSnapshot = signal("");
   const personaSettingsLoaded = signal(false);
   const soulContent = signal("");
-  const personaAvatarURL = signal("");
-  const personaAvatarBusy = signal(false);
-  let personaAvatarObjectURL = "";
+  const personaProfileImageURL = signal("");
+  const personaProfileImageBusy = signal(false);
+  let personaProfileImageObjectURL = "";
 
   /* --- system and updates --- */
   const systemLoading = signal(false);
@@ -707,8 +719,11 @@ export function createSettingsStore() {
   function buildToolsSnapshot() {
     return JSON.stringify({
       tools: Object.fromEntries(Object.keys(DEFAULT_TOOLS).map((id) => [id, !!state.tools[id]])),
-      agent_name_set: agentNameSet(),
     });
+  }
+
+  function buildNameSetSnapshot() {
+    return JSON.stringify({ agent_name_set: agentNameSet(), avatar_name_set: avatarNameSet() });
   }
 
   function buildSkillsSnapshot() {
@@ -839,6 +854,10 @@ export function createSettingsStore() {
     const loaded = loadedToolsSnapshot();
     return !!loaded && buildToolsSnapshot() !== loaded;
   });
+  const nameSetDirty = computed(() => {
+    const loaded = loadedNameSetSnapshot();
+    return !!loaded && (agentNameSetSupported() || avatarNameSetSupported()) && buildNameSetSnapshot() !== loaded;
+  });
   const mcpDirty = computed(() => {
     const loaded = loadedMCPSnapshot();
     return !!loaded && buildMCPSnapshot() !== loaded;
@@ -852,6 +871,7 @@ export function createSettingsStore() {
     batch(() => {
       loadedLLMSnapshot.set("");
       loadedToolsSnapshot.set("");
+      loadedNameSetSnapshot.set("");
       loadedMCPSnapshot.set("");
       loadedSkillsSnapshot.set("");
       agentSettingsLoaded.set(false);
@@ -864,6 +884,8 @@ export function createSettingsStore() {
         return "agent";
       case "tools":
         return "tools";
+      case "persona":
+        return "name_set";
       case "mcp":
         return "mcp";
       default:
@@ -880,6 +902,9 @@ export function createSettingsStore() {
         }
         if (normalizedScope === "all" || normalizedScope === "tools") {
           loadedToolsSnapshot.set(buildToolsSnapshot());
+        }
+        if (normalizedScope === "all" || normalizedScope === "name_set") {
+          loadedNameSetSnapshot.set(buildNameSetSnapshot());
         }
         if (normalizedScope === "all" || normalizedScope === "mcp") {
           loadedMCPSnapshot.set(buildMCPSnapshot());
@@ -899,6 +924,8 @@ export function createSettingsStore() {
       if (!untracked(loadedLLMSnapshot)) setLoadedAgentSnapshots("llm");
     } else if (scope === "tools" && !untracked(loadedToolsSnapshot)) {
       setLoadedAgentSnapshots("tools");
+    } else if (scope === "name_set" && !untracked(loadedNameSetSnapshot)) {
+      setLoadedAgentSnapshots("name_set");
     } else if (scope === "mcp") {
       // Each on its own: setting one must not drop the other's draft.
       if (!untracked(loadedMCPSnapshot)) untracked(() => loadedMCPSnapshot.set(buildMCPSnapshot()));
@@ -927,7 +954,7 @@ export function createSettingsStore() {
   const personaSoulDirty = computed(() => normalizeSoulDocument(soulContent()) !== loadedSoulSnapshot());
   const personaDirty = computed(() => personaIdentityDirty() || personaSoulDirty());
   const personaSaveDisabled = computed(() => personaLoading() || personaSaving() || !personaDirty());
-  const personaAvatarDisabled = computed(() => personaLoading() || personaSaving() || personaAvatarBusy());
+  const personaProfileImageDisabled = computed(() => personaLoading() || personaSaving() || personaProfileImageBusy());
   const personaEditorMeta = computed(() =>
     t("settings_persona_soul_editor_meta", { lines: lineCount(soulContent()), chars: soulContent().length }),
   );
@@ -1430,6 +1457,9 @@ export function createSettingsStore() {
     if (id === "persona" && personaDirty()) {
       units.push({ key: "persona", label: t("settings_persona_title"), save: () => savePersona({ notify: false }) });
     }
+    if (id === "persona" && nameSetDirty()) {
+      units.push({ key: "name_set", label: t("settings_agent_name_set_group"), save: () => saveAgentSettings("name_set", { notify: false }) });
+    }
     if (id === "agent") {
       if (llmDirty()) {
         units.push({ key: "llm", label: title, save: () => saveAgentSettings("llm", { notify: false }) });
@@ -1567,6 +1597,8 @@ export function createSettingsStore() {
       Object.assign(state.tools, DEFAULT_TOOLS);
       agentNameSet.set(DEFAULT_WORKER_NAME_SET);
       agentNameSetSupported.set(true);
+      avatarNameSet.set(DEFAULT_AVATAR_NAME_SET);
+      avatarNameSetSupported.set(true);
       skillsEnabled.set(true);
       skillsEnabledSupported.set(false);
       state.mcp.servers = [];
@@ -1674,6 +1706,8 @@ export function createSettingsStore() {
       for (const id of Object.keys(DEFAULT_TOOLS)) state.tools[id] = toolEnabledValue(tools[id] ?? LEGACY_TOOL_IDS[id]?.map((legacy) => tools[legacy]).find((entry) => entry !== undefined));
       agentNameSet.set(normalizeWorkerNameSet(tools.agent_name_set));
       agentNameSetSupported.set(typeof tools.agent_name_set === "string");
+      avatarNameSet.set(normalizeAvatarNameSet(data?.avatars?.name_set));
+      avatarNameSetSupported.set(typeof data?.avatars?.name_set === "string");
       skillsEnabledSupported.set(typeof data?.skills?.enabled === "boolean");
       skillsEnabled.set(data?.skills?.enabled !== false);
       applyMCPPayload(data?.mcp);
@@ -1712,7 +1746,9 @@ export function createSettingsStore() {
       }
       const message = agentSettingsErrorMessage(e, target, "msg_load_failed");
       agentSettingsError.set(message);
-      if (untracked(selectedSectionID) !== "general") notice.error(message);
+      // General and Persona read the agent's settings for a row or a panel of their own (Setup; the
+      // name sets): their pages stand without them, and say nothing of a failed read.
+      if (!["general", "persona"].includes(untracked(selectedSectionID))) notice.error(message);
     } finally {
       if (isCurrentAgent(requestSeq, target)) agentLoading.set(false);
     }
@@ -2108,15 +2144,19 @@ export function createSettingsStore() {
     for (const [id, legacyIDs] of Object.entries(LEGACY_TOOL_IDS)) {
       for (const legacy of legacyIDs) tools[legacy] = { enabled: !!state.tools[id] };
     }
-    if (agentNameSetSupported()) tools.agent_name_set = agentNameSet();
+    // The name sets are the Persona page's: saved on their own, and with everything.
+    const nameSet = agentNameSetSupported() ? { agent_name_set: agentNameSet() } : {};
+    const avatars = avatarNameSetSupported() ? { avatars: { name_set: avatarNameSet() } } : {};
     // Only `enabled`: the skills to load are the Skills page's, and stay as they are.
     const skills = skillsEnabledSupported() ? { skills: { enabled: skillsEnabled() } } : {};
     if (target === "llm") return { llm: buildLLMSettingsPayload() };
     if (target === "tools") return { tools };
+    if (target === "name_set") return { tools: nameSet, ...avatars };
+    Object.assign(tools, nameSet);
     if (target === "skills") return skills;
     const mcp = { servers: state.mcp.servers.map(serializeMCPServer) };
     if (target === "mcp") return { mcp };
-    return { llm: buildLLMSettingsPayload(), tools, ...skills, mcp };
+    return { llm: buildLLMSettingsPayload(), tools, ...avatars, ...skills, mcp };
   }
 
   function buildProfileTestPayload(profile: any) {
@@ -2515,6 +2555,10 @@ export function createSettingsStore() {
     if (untracked(agentSettingsReadOnly)) return;
     agentNameSet.set(normalizeWorkerNameSet(value));
   }
+  function setAvatarNameSet(value: string) {
+    if (untracked(agentSettingsReadOnly)) return;
+    avatarNameSet.set(normalizeAvatarNameSet(value));
+  }
 
   /* --- MCP --- */
 
@@ -2713,16 +2757,16 @@ export function createSettingsStore() {
     state.persona[field] = String(value ?? "");
   }
 
-  function setPersonaAvatarObjectURL(nextURL: string) {
-    if (personaAvatarObjectURL && personaAvatarObjectURL.startsWith("blob:")) {
+  function setPersonaProfileImageObjectURL(nextURL: string) {
+    if (personaProfileImageObjectURL && personaProfileImageObjectURL.startsWith("blob:")) {
       try {
-        URL.revokeObjectURL(personaAvatarObjectURL);
+        URL.revokeObjectURL(personaProfileImageObjectURL);
       } catch (error) {
-        console.warn("settings: revoke avatar url", (error as Error)?.message);
+        console.warn("settings: revoke profile image url", (error as Error)?.message);
       }
     }
-    personaAvatarObjectURL = nextURL || "";
-    personaAvatarURL.set(personaAvatarObjectURL);
+    personaProfileImageObjectURL = nextURL || "";
+    personaProfileImageURL.set(personaProfileImageObjectURL);
   }
 
   function resetPersonaSettingsState() {
@@ -2733,26 +2777,26 @@ export function createSettingsStore() {
       loadedIdentitySnapshot.set(untracked(() => buildPersonaIdentitySnapshot(state.persona)));
       loadedSoulSnapshot.set("");
       personaSettingsLoaded.set(false);
-      setPersonaAvatarObjectURL("");
+      setPersonaProfileImageObjectURL("");
     });
   }
 
   const personaFetch = (endpointRef: string) => (pathname: string, options?: any) =>
     runtimeApiFetchForEndpoint(endpointRef, pathname, options);
 
-  async function loadPersonaAvatar(endpointRef: string, requestSeq = personaSettingsRequestSeq) {
+  async function loadPersonaProfileImage(endpointRef: string, requestSeq = personaSettingsRequestSeq) {
     try {
-      const blob = (await runtimeApiDownloadForEndpoint(endpointRef, PERSONA_AVATAR_ENDPOINT)) as Blob;
+      const blob = (await runtimeApiDownloadForEndpoint(endpointRef, PERSONA_PROFILE_IMAGE_ENDPOINT)) as Blob;
       const nextURL = URL.createObjectURL(blob);
       if (!isCurrentPersona(requestSeq, endpointRef)) {
         URL.revokeObjectURL(nextURL);
         return;
       }
-      setPersonaAvatarObjectURL(nextURL);
+      setPersonaProfileImageObjectURL(nextURL);
     } catch (e: any) {
       if (!isCurrentPersona(requestSeq, endpointRef)) return;
       if (e?.status === 404) {
-        setPersonaAvatarObjectURL("");
+        setPersonaProfileImageObjectURL("");
         return;
       }
       throw e;
@@ -2771,7 +2815,7 @@ export function createSettingsStore() {
       const record = await loadPersonaRecord(personaFetch(target));
       if (!isCurrentPersona(requestSeq, target)) return;
       applyPersonaRecord(record);
-      await loadPersonaAvatar(target, requestSeq);
+      await loadPersonaProfileImage(target, requestSeq);
       if (!isCurrentPersona(requestSeq, target)) return;
       personaSettingsLoaded.set(true);
     } catch (e: any) {
@@ -2823,10 +2867,10 @@ export function createSettingsStore() {
     }
   }
 
-  /** Uploads the avatar: `upload(endpointRef)` sends the bytes (the image field owns them). */
-  async function savePersonaAvatar(upload: (endpointRef: string) => Promise<void>) {
+  /** Uploads the profile image: `upload(endpointRef)` sends the bytes (the image field owns them). */
+  async function savePersonaProfileImage(upload: (endpointRef: string) => Promise<void>) {
     batch(() => {
-      personaAvatarBusy.set(true);
+      personaProfileImageBusy.set(true);
       personaErr.set("");
       personaOk.set("");
     });
@@ -2834,37 +2878,37 @@ export function createSettingsStore() {
     try {
       await upload(target);
       if (target !== currentRef()) return;
-      await loadPersonaAvatar(target);
-      dispatchPersonaAvatarUpdated();
+      await loadPersonaProfileImage(target);
+      dispatchPersonaProfileImageUpdated();
       personaOk.set(t("msg_save_success"));
       notice.success(untracked(personaOk));
     } catch (e: any) {
       personaErr.set(e?.message || t("msg_save_failed"));
       notice.error(untracked(personaErr));
     } finally {
-      personaAvatarBusy.set(false);
+      personaProfileImageBusy.set(false);
     }
   }
 
-  async function deletePersonaAvatar() {
+  async function deletePersonaProfileImage() {
     batch(() => {
-      personaAvatarBusy.set(true);
+      personaProfileImageBusy.set(true);
       personaErr.set("");
       personaOk.set("");
     });
     const target = currentRef();
     try {
-      await runtimeApiFetchForEndpoint(target, PERSONA_AVATAR_ENDPOINT, { method: "DELETE" });
+      await runtimeApiFetchForEndpoint(target, PERSONA_PROFILE_IMAGE_ENDPOINT, { method: "DELETE" });
       if (target !== currentRef()) return;
-      setPersonaAvatarObjectURL("");
-      dispatchPersonaAvatarUpdated();
+      setPersonaProfileImageObjectURL("");
+      dispatchPersonaProfileImageUpdated();
       personaOk.set(t("msg_delete_success"));
       notice.success(untracked(personaOk));
     } catch (e: any) {
       personaErr.set(e?.message || t("msg_delete_failed"));
       notice.error(untracked(personaErr));
     } finally {
-      personaAvatarBusy.set(false);
+      personaProfileImageBusy.set(false);
     }
   }
 
@@ -3124,7 +3168,7 @@ export function createSettingsStore() {
   }
 
   async function saveAgentSettings(target = "all", { notify = true } = {}) {
-    const normalizedTarget = ["all", "llm", "tools", "mcp", "skills"].includes(String(target)) ? String(target) : "all";
+    const normalizedTarget = ["all", "llm", "tools", "name_set", "mcp", "skills"].includes(String(target)) ? String(target) : "all";
     if (untracked(agentSettingsReadOnly)) return false;
     if (normalizedTarget === "llm" && untracked(llmSaveDisabled)) return false;
     if (normalizedTarget === "tools" && untracked(toolsSaveDisabled)) return false;
@@ -3153,8 +3197,10 @@ export function createSettingsStore() {
           const preservedProfiles = state.llm.profiles;
           const preservedTools = { ...state.tools };
           const preservedNameSet = agentNameSet();
+          const preservedAvatarNameSet = avatarNameSet();
           const preservedSkillsEnabled = skillsEnabled();
           const previousToolsSnapshot = loadedToolsSnapshot();
+          const previousNameSetSnapshot = loadedNameSetSnapshot();
           const previousSkillsSnapshot = loadedSkillsSnapshot();
           batch(() => {
             applyPayload(payload, { snapshotScope: normalizedTarget === "llm" ? "llm" : "all" });
@@ -3162,8 +3208,10 @@ export function createSettingsStore() {
             if (normalizedTarget === "llm") {
               Object.assign(state.tools, preservedTools);
               agentNameSet.set(preservedNameSet);
+              avatarNameSet.set(preservedAvatarNameSet);
               skillsEnabled.set(preservedSkillsEnabled);
               loadedToolsSnapshot.set(previousToolsSnapshot);
+              loadedNameSetSnapshot.set(previousNameSetSnapshot);
               loadedSkillsSnapshot.set(previousSkillsSnapshot);
             }
           });
@@ -3171,6 +3219,8 @@ export function createSettingsStore() {
         await loadEndpoints();
       } else if (normalizedTarget === "tools") {
         loadedToolsSnapshot.set(untracked(buildToolsSnapshot));
+      } else if (normalizedTarget === "name_set") {
+        loadedNameSetSnapshot.set(untracked(buildNameSetSnapshot));
       } else if (normalizedTarget === "skills") {
         loadedSkillsSnapshot.set(untracked(buildSkillsSnapshot));
       } else if (normalizedTarget === "mcp") {
@@ -3287,6 +3337,9 @@ export function createSettingsStore() {
       }
       if (sectionID === "persona") {
         if (!personaSettingsLoaded() && !personaLoading()) void loadPersonaSettings(settingsEndpointRef());
+        // The subagent name set on the same page is an agent setting.
+        if (!agentSettingsLoaded() && !agentLoading()) void loadAgentSettings(settingsEndpointRef());
+        else ensureLoadedAgentSnapshotsForSection(sectionID);
         return;
       }
       if (["channels", "runtimes", "security", "automation", "console"].includes(sectionID)) {
@@ -3392,7 +3445,7 @@ export function createSettingsStore() {
     codexAuth.dispose();
     xaiAuth.dispose();
     discardSettingsDrafts();
-    setPersonaAvatarObjectURL("");
+    setPersonaProfileImageObjectURL("");
   }
 
   return {
@@ -3553,6 +3606,9 @@ export function createSettingsStore() {
     agentNameSet,
     agentNameSetSupported,
     setAgentNameSet,
+    avatarNameSet,
+    avatarNameSetSupported,
+    setAvatarNameSet,
     skillsEnabled,
     skillsEnabledSupported,
     setSkillsEnabled,
@@ -3599,16 +3655,16 @@ export function createSettingsStore() {
     personaErr,
     personaOk,
     soulContent,
-    personaAvatarURL,
-    personaAvatarBusy,
-    personaAvatarDisabled,
+    personaProfileImageURL,
+    personaProfileImageBusy,
+    personaProfileImageDisabled,
     personaDirty,
     personaEditorMeta,
     updatePersonaField,
     updatePersonaSoulContent,
     savePersona,
-    savePersonaAvatar,
-    deletePersonaAvatar,
+    savePersonaProfileImage,
+    deletePersonaProfileImage,
     loadPersonaSettings,
     // system
     systemLoading,

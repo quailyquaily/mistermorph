@@ -11,7 +11,7 @@ const REMOTE = {
   agent_name: "Atlas",
   mode: "console",
   can_submit: true,
-  avatar_url: "",
+  profile_image_url: "",
 };
 const THIRD = {
   endpoint_ref: "ep_third",
@@ -21,7 +21,7 @@ const THIRD = {
   agent_name: "Borealis",
   mode: "console",
   can_submit: true,
-  avatar_url: "",
+  profile_image_url: "",
 };
 const OFFLINE = {
   endpoint_ref: "ep_offline",
@@ -31,7 +31,7 @@ const OFFLINE = {
   agent_name: "Sleepy",
   mode: "console",
   can_submit: true,
-  avatar_url: "",
+  profile_image_url: "",
 };
 
 /** The last location the app wrote to the address bar. */

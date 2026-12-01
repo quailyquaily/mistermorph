@@ -28,7 +28,7 @@ func newEndpointReloadTestServer(t *testing.T) (*server, string) {
 	viper.Set("config", configPath)
 	t.Cleanup(func() { viper.Set("config", previous) })
 	local := runtimeEndpoint{Ref: consoleLocalEndpointRef, Client: &stubRuntimeEndpointClient{
-		health: runtimeEndpointHealth{Mode: "console", AvatarURL: "data:image/png;base64,bG9jYWw="},
+		health: runtimeEndpointHealth{Mode: "console", ProfileImageURL: "data:image/png;base64,bG9jYWw="},
 	}}
 	srv := &server{
 		endpoints:     []runtimeEndpoint{local},
@@ -182,7 +182,7 @@ func (c *blockedEndpointReloadClient) Health(ctx context.Context) (runtimeEndpoi
 }
 
 func (c *blockedEndpointReloadClient) Download(ctx context.Context, path string) (runtimeEndpointDownload, error) {
-	if c.stage == "avatar" {
+	if c.stage == "profile_image" {
 		close(c.started)
 		<-c.release
 	}
@@ -191,7 +191,7 @@ func (c *blockedEndpointReloadClient) Download(ctx context.Context, path string)
 
 func TestConsoleEndpointReloadDiscardsOldProbes(t *testing.T) {
 	remote := newConsoleEndpointTestRemote(t, "")
-	for _, stage := range []string{"health", "avatar"} {
+	for _, stage := range []string{"health", "profile_image"} {
 		for _, remove := range []bool{false, true} {
 			t.Run(stage+map[bool]string{false: "/replace", true: "/remove"}[remove], func(t *testing.T) {
 				srv, _ := newEndpointReloadTestServer(t)
@@ -200,7 +200,7 @@ func TestConsoleEndpointReloadDiscardsOldProbes(t *testing.T) {
 				blocked := &blockedEndpointReloadClient{
 					stubRuntimeEndpointClient: &stubRuntimeEndpointClient{
 						health:         runtimeEndpointHealth{AgentName: "stale"},
-						downloadStatus: http.StatusOK, downloadHeader: http.Header{"Content-Type": []string{"image/png"}}, downloadRaw: []byte("old avatar"),
+						downloadStatus: http.StatusOK, downloadHeader: http.Header{"Content-Type": []string{"image/png"}}, downloadRaw: []byte("old profile image"),
 					}, stage: stage, started: make(chan struct{}), release: make(chan struct{}),
 				}
 				srv.endpoints[1].Client = blocked
@@ -211,7 +211,7 @@ func TestConsoleEndpointReloadDiscardsOldProbes(t *testing.T) {
 					if stage == "health" {
 						srv.refreshEndpointHealth(context.Background())
 					} else {
-						srv.refreshEndpointAvatars(context.Background())
+						srv.refreshEndpointProfileImages(context.Background())
 					}
 				}()
 				<-blocked.started
@@ -223,7 +223,7 @@ func TestConsoleEndpointReloadDiscardsOldProbes(t *testing.T) {
 				close(blocked.release)
 				<-finished
 				requireEndpointReloadSaved(t, rec)
-				if !remove && (srv.endpointStates[1].HealthReady || srv.endpointStates[1].AvatarReady) {
+				if !remove && (srv.endpointStates[1].HealthReady || srv.endpointStates[1].ProfileImageReady) {
 					t.Fatal("old probe overwrote the replacement endpoint state")
 				}
 			})

@@ -1,4 +1,4 @@
-// The subagents and coders a task started, below its status card: each a chip with its avatar,
+// The subagents and coders a task started, below its status card: each a chip with its profile image,
 // name and state. A chip opens the worker in the temporary detail panel beside the conversation
 // (pages/chat/ActivityDetailPanel.tsx), which shows its PIDs and output (`ChatWorkerOutput`) on
 // the same dark terminal as the reply's progress, not inside the conversation. Which worker is open
@@ -18,7 +18,7 @@ import { Tip, TipButton } from "../ui";
 import { localeState } from "../../lib/core/context.js";
 import { rosterWorkers, workerProcessLabel } from "../../lib/core/chat-workers.js";
 import { ActivityCallTree, ParamRow } from "./ChatStatusCard";
-import { workerAvatarURL } from "../../lib/core/worker-avatars.js";
+import { workerProfileImageURL } from "../../lib/core/worker-profile-images.js";
 import { t } from "./i18n";
 import { TERMINAL_FG, TERMINAL_LABEL, TERMINAL_MUTED, terminalNoteClass } from "./ChatTerminal";
 import { OverflowLine } from "./OverflowLine";
@@ -37,11 +37,11 @@ function stateTone(state: string) {
 }
 
 /** A worker's logo; `size` is its side in points (20 in the roster). */
-export function WorkerAvatar(props: { avatarStyle: string; size?: number; testID?: string }) {
+export function WorkerProfileImage(props: { profileImageStyle: string; size?: number; testID?: string }) {
   return (
     <Image
       class="shrink-0 overflow-hidden"
-      src={workerAvatarURL(props.avatarStyle)}
+      src={workerProfileImageURL(props.profileImageStyle)}
       accessibilityElementsHidden
       style={{ width: props.size ?? 20, height: props.size ?? 20 }}
       testID={props.testID}
@@ -84,7 +84,7 @@ function WorkerChip(props: { worker: any; selected: boolean; focus: boolean; onP
       testID="chat-worker-chip"
       class="flex-row items-center gap-1.5 rounded-full border border-line-faint bg-card py-0.5 pl-0.5 pr-2 hover:bg-hover selected:border-blue selected:bg-selection"
     >
-      <WorkerAvatar avatarStyle={props.worker.avatarStyle} />
+      <WorkerProfileImage profileImageStyle={props.worker.profileImageStyle} />
       <Text class="text-xs text-(--text-xs) text-foreground">{props.worker.displayName}</Text>
       <WorkerStateDot state={props.worker.state} />
     </TipButton>

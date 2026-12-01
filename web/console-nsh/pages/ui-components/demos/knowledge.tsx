@@ -22,7 +22,7 @@ import {
   SwitchOnly,
   TurnCaret,
 } from "../../../components/knowledge/parts";
-import { AuditBadge, ObserveSection } from "../../../components/observe/parts";
+import { ObserveSection } from "../../../components/observe/parts";
 import { Badge, Button, DropdownMenu, Muted } from "../../../components/ui";
 import { act, Col, type DemoMap, LONG_TEXT, LONG_WORD, Row, t, useFlag, useText, V } from "../demo";
 
@@ -232,20 +232,6 @@ export const KNOWLEDGE_DEMOS: DemoMap = {
           <ObserveSection variant="plain" title={LONG_TEXT}><Muted>{t("uig_fixture_hint")}</Muted></ObserveSection>
         </V>
       </Col>
-    ),
-  },
-  AuditBadge: {
-    render: () => (
-      <Row>
-        <Each of={["default", "warning", "danger", "success", "primary"] as const} key={(type) => type}>
-          {(type) => (
-            <V l={type()} row>
-              <AuditBadge badge={{ type: type(), variant: "filled" }} label={type()} />
-              <AuditBadge badge={{ type: type(), variant: "outlined" }} label={type()} />
-            </V>
-          )}
-        </Each>
-      </Row>
     ),
   },
 };

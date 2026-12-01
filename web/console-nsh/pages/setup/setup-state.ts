@@ -43,10 +43,10 @@ import {
 } from "../../lib/core/llm-env-managed.js";
 import { dismissNotice, isNetworkErrorMessage, pushNotice, useNotice } from "../../lib/core/notices.js";
 import {
-  dispatchPersonaAvatarUpdated,
+  dispatchPersonaProfileImageUpdated,
   dispatchPersonaIdentityUpdated,
   loadPersonaRecord,
-  PERSONA_AVATAR_ENDPOINT,
+  PERSONA_PROFILE_IMAGE_ENDPOINT,
   savePersonaRecord,
 } from "../../lib/core/persona-profile.js";
 import { pickRandomPersonaSeed } from "../../lib/core/persona-seeds.js";
@@ -96,7 +96,7 @@ import { findSoulPreset, SOUL_PRESETS } from "../../lib/core/soul-presets.js";
 import { endpointState, fontSizeState, themeState } from "../../lib/stores/index.js";
 import { openExternal } from "../../lib/platform";
 import { currentPath, currentRoute, locationOf, navigate, route as shownRoute } from "../../lib/router";
-import { uploadPersonaAvatar } from "./avatar-upload";
+import { uploadPersonaProfileImage } from "./profile-image-upload";
 import {
   emptyLLMForm,
   isLLMConfigured,
@@ -275,7 +275,7 @@ export function useSetup() {
   // The server's settings changed under the form: a save is refused until they are read again.
   const saveConflict = signal(false);
   // The picture could not be read, so it is not replaced or deleted either.
-  const avatarUnknown = signal(false);
+  const profileImageUnknown = signal(false);
   // The step whose last write failed: what the server has of it is not known, so it is written again
   // whatever the form reads.
   let failedWrite: SetupStage | "" = "";
@@ -313,8 +313,8 @@ export function useSetup() {
   // The persona as loaded: which API the runtime has, and the identity.yaml text on an old one.
   const loadedPersonaRecord = signal<any>(null);
   const loadedSoulRaw = signal<string | null>(null);
-  const personaAvatarURL = signal("");
-  const personaAvatarBusy = signal(false);
+  const personaProfileImageURL = signal("");
+  const personaProfileImageBusy = signal(false);
   const llmForm = signal<LLMForm>(emptyLLMForm());
   // The model form as the saved config filled it, null when nothing is saved: a step that still
   // reads so has nothing to save.
@@ -655,15 +655,15 @@ export function useSetup() {
     });
   }
 
-  let personaAvatarObjectURL = "";
-  function setPersonaAvatarObjectURL(nextURL: string) {
-    if (personaAvatarObjectURL && personaAvatarObjectURL.startsWith("blob:")) {
-      URL.revokeObjectURL(personaAvatarObjectURL);
+  let personaProfileImageObjectURL = "";
+  function setPersonaProfileImageObjectURL(nextURL: string) {
+    if (personaProfileImageObjectURL && personaProfileImageObjectURL.startsWith("blob:")) {
+      URL.revokeObjectURL(personaProfileImageObjectURL);
     }
-    personaAvatarObjectURL = nextURL || "";
-    personaAvatarURL.set(personaAvatarObjectURL);
+    personaProfileImageObjectURL = nextURL || "";
+    personaProfileImageURL.set(personaProfileImageObjectURL);
   }
-  cleanup(() => setPersonaAvatarObjectURL(""));
+  cleanup(() => setPersonaProfileImageObjectURL(""));
 
   function loadSetupPersonaRecord() {
     const endpointRef = routeEndpointRef();
@@ -680,28 +680,28 @@ export function useSetup() {
   }
 
   /** Reads the picture: none (404) is an answer, any other failure leaves it unknown. */
-  async function loadPersonaAvatar(current: () => boolean) {
+  async function loadPersonaProfileImage(current: () => boolean) {
     try {
-      const blob = await runtimeApiDownloadForEndpoint(routeEndpointRef(), PERSONA_AVATAR_ENDPOINT);
+      const blob = await runtimeApiDownloadForEndpoint(routeEndpointRef(), PERSONA_PROFILE_IMAGE_ENDPOINT);
       if (!current()) return;
-      setPersonaAvatarObjectURL(URL.createObjectURL(blob));
-      avatarUnknown.set(false);
+      setPersonaProfileImageObjectURL(URL.createObjectURL(blob));
+      profileImageUnknown.set(false);
     } catch (error) {
       if (!current()) return;
       const none = (error as { status?: number })?.status === 404;
-      setPersonaAvatarObjectURL("");
-      avatarUnknown.set(!none);
-      if (!none) console.warn("setup avatar:", (error as Error)?.message || error);
+      setPersonaProfileImageObjectURL("");
+      profileImageUnknown.set(!none);
+      if (!none) console.warn("setup profile image:", (error as Error)?.message || error);
     }
   }
 
   /** Reads the picture again, after a read that failed. */
-  async function reloadPersonaAvatar() {
-    if (untracked(locked) || untracked(personaAvatarBusy)) return;
+  async function reloadPersonaProfileImage() {
+    if (untracked(locked) || untracked(personaProfileImageBusy)) return;
     const { held } = hold();
-    personaAvatarBusy.set(true);
-    await loadPersonaAvatar(held);
-    personaAvatarBusy.set(false);
+    personaProfileImageBusy.set(true);
+    await loadPersonaProfileImage(held);
+    personaProfileImageBusy.set(false);
   }
 
   function applyLLMPayload(data: any) {
@@ -751,7 +751,7 @@ export function useSetup() {
       const payload = await endpointApiFetch(routeEndpointRef(), "/settings/agent");
       if (current()) applyLLMPayload(payload);
     } else if (stage === "persona") {
-      const [record] = await Promise.all([loadSetupPersonaRecord(), loadPersonaAvatar(current)]);
+      const [record] = await Promise.all([loadSetupPersonaRecord(), loadPersonaProfileImage(current)]);
       if (current()) applyPersonaRecord(record);
     } else if (stage === "soul") {
       const record = await loadSetupPersonaRecord();
@@ -1099,41 +1099,41 @@ export function useSetup() {
     });
   }
 
-  const avatarLocked = () => locked() || personaAvatarBusy() || avatarUnknown();
+  const profileImageLocked = () => locked() || personaProfileImageBusy() || profileImageUnknown();
 
-  async function savePersonaAvatar(image: AdjustedImage) {
-    if (untracked(avatarLocked)) return;
+  async function savePersonaProfileImage(image: AdjustedImage) {
+    if (untracked(profileImageLocked)) return;
     const { held } = hold();
     batch(() => {
-      personaAvatarBusy.set(true);
+      personaProfileImageBusy.set(true);
       err.set("");
     });
     try {
-      await uploadPersonaAvatar(routeEndpointRef(), image);
-      await loadPersonaAvatar(held);
-      dispatchPersonaAvatarUpdated();
+      await uploadPersonaProfileImage(routeEndpointRef(), image);
+      await loadPersonaProfileImage(held);
+      dispatchPersonaProfileImageUpdated();
     } catch (error) {
       notice.error(errorMessage(error, "msg_save_failed"));
     } finally {
-      personaAvatarBusy.set(false);
+      personaProfileImageBusy.set(false);
     }
   }
 
-  async function deletePersonaAvatar() {
-    if (untracked(avatarLocked)) return;
+  async function deletePersonaProfileImage() {
+    if (untracked(profileImageLocked)) return;
     const { held } = hold();
     batch(() => {
-      personaAvatarBusy.set(true);
+      personaProfileImageBusy.set(true);
       err.set("");
     });
     try {
-      await runtimeApiFetchForEndpoint(routeEndpointRef(), PERSONA_AVATAR_ENDPOINT, { method: "DELETE" });
-      if (held()) setPersonaAvatarObjectURL("");
-      dispatchPersonaAvatarUpdated();
+      await runtimeApiFetchForEndpoint(routeEndpointRef(), PERSONA_PROFILE_IMAGE_ENDPOINT, { method: "DELETE" });
+      if (held()) setPersonaProfileImageObjectURL("");
+      dispatchPersonaProfileImageUpdated();
     } catch (error) {
       notice.error(errorMessage(error, "msg_delete_failed"));
     } finally {
-      personaAvatarBusy.set(false);
+      personaProfileImageBusy.set(false);
     }
   }
 
@@ -1606,7 +1606,7 @@ export function useSetup() {
     err,
     nextBlocked,
     saveConflict,
-    avatarUnknown,
+    profileImageUnknown,
     spriteTick,
     llmForm,
     personaForm,
@@ -1616,8 +1616,8 @@ export function useSetup() {
     setSoulDraft,
     soulPresetId,
     soulEditMode,
-    personaAvatarURL,
-    personaAvatarBusy,
+    personaProfileImageURL,
+    personaProfileImageBusy,
     llmSecretFields,
     modelPickerOpen,
     modelPickerLoading,
@@ -1716,10 +1716,10 @@ export function useSetup() {
     logoutCodexAuth,
     saveLLM,
     savePersona,
-    savePersonaAvatar,
-    deletePersonaAvatar,
-    reloadPersonaAvatar,
-    avatarLocked,
+    savePersonaProfileImage,
+    deletePersonaProfileImage,
+    reloadPersonaProfileImage,
+    profileImageLocked,
     fillRandomPersona,
     saveSoul,
     applySoulPreset,

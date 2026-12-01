@@ -145,25 +145,25 @@ func TestHandleEndpointsReturnsEmptyAgentNameWhenHealthDoesNotProvideIt(t *testi
 	}
 }
 
-func TestEndpointHealthAvatarSkipsPersonaDownload(t *testing.T) {
+func TestEndpointHealthProfileImageSkipsPersonaDownload(t *testing.T) {
 	client := &stubRuntimeEndpointClient{
 		health: runtimeEndpointHealth{
-			Mode: "mixin", AgentName: "Mixin Agent", AvatarURL: "https://example.test/mixin-avatar.png",
+			Mode: "mixin", AgentName: "Mixin Agent", ProfileImageURL: "https://example.test/mixin-profile-image.png",
 		},
 	}
 	s := &server{endpoints: []runtimeEndpoint{{Ref: "ep_mixin", Client: client}}}
 	s.refreshEndpointHealth(context.Background())
-	s.refreshEndpointAvatars(context.Background())
+	s.refreshEndpointProfileImages(context.Background())
 
 	if client.downloadCalls != 0 {
-		t.Fatalf("persona avatar downloads = %d, want 0", client.downloadCalls)
+		t.Fatalf("persona profile image downloads = %d, want 0", client.downloadCalls)
 	}
-	if got := s.endpointStates[0].AvatarURL; got != "https://example.test/mixin-avatar.png" {
-		t.Fatalf("avatar url = %q", got)
+	if got := s.endpointStates[0].ProfileImageURL; got != "https://example.test/mixin-profile-image.png" {
+		t.Fatalf("profile image url = %q", got)
 	}
 }
 
-func TestHandleEndpointsIncludesPerEndpointAvatarAndInstanceID(t *testing.T) {
+func TestHandleEndpointsIncludesPerEndpointProfileImageAndInstanceID(t *testing.T) {
 	s := &server{
 		endpoints: []runtimeEndpoint{
 			{
@@ -174,7 +174,7 @@ func TestHandleEndpointsIncludesPerEndpointAvatarAndInstanceID(t *testing.T) {
 					health:         runtimeEndpointHealth{Mode: "telegram", AgentName: "A", CanSubmit: true, InstanceID: "inst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 					downloadStatus: http.StatusOK,
 					downloadHeader: http.Header{"Content-Type": []string{"image/webp"}},
-					downloadRaw:    []byte("avatar-a"),
+					downloadRaw:    []byte("profile-image-a"),
 				},
 			},
 			{
@@ -185,13 +185,13 @@ func TestHandleEndpointsIncludesPerEndpointAvatarAndInstanceID(t *testing.T) {
 					health:         runtimeEndpointHealth{Mode: "slack", AgentName: "B", CanSubmit: true},
 					downloadStatus: http.StatusOK,
 					downloadHeader: http.Header{"Content-Type": []string{"image/webp"}},
-					downloadRaw:    []byte("avatar-b"),
+					downloadRaw:    []byte("profile-image-b"),
 				},
 			},
 		},
 	}
 	s.refreshEndpointHealth(context.Background())
-	s.refreshEndpointAvatars(context.Background())
+	s.refreshEndpointProfileImages(context.Background())
 
 	req := httptest.NewRequest(http.MethodGet, "/console/api/endpoints", nil)
 	rec := httptest.NewRecorder()
@@ -202,9 +202,9 @@ func TestHandleEndpointsIncludesPerEndpointAvatarAndInstanceID(t *testing.T) {
 	}
 	var payload struct {
 		Items []struct {
-			Ref        string `json:"endpoint_ref"`
-			AvatarURL  string `json:"avatar_url"`
-			InstanceID string `json:"instance_id"`
+			Ref             string `json:"endpoint_ref"`
+			ProfileImageURL string `json:"profile_image_url"`
+			InstanceID      string `json:"instance_id"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
@@ -213,10 +213,10 @@ func TestHandleEndpointsIncludesPerEndpointAvatarAndInstanceID(t *testing.T) {
 	if len(payload.Items) != 2 {
 		t.Fatalf("len(items) = %d, want 2", len(payload.Items))
 	}
-	if payload.Items[0].Ref != "ep_a" || payload.Items[0].AvatarURL != "data:image/webp;base64,YXZhdGFyLWE=" {
+	if payload.Items[0].Ref != "ep_a" || payload.Items[0].ProfileImageURL != "data:image/webp;base64,cHJvZmlsZS1pbWFnZS1h" {
 		t.Fatalf("item[0] = %+v", payload.Items[0])
 	}
-	if payload.Items[1].Ref != "ep_b" || payload.Items[1].AvatarURL != "data:image/webp;base64,YXZhdGFyLWI=" {
+	if payload.Items[1].Ref != "ep_b" || payload.Items[1].ProfileImageURL != "data:image/webp;base64,cHJvZmlsZS1pbWFnZS1i" {
 		t.Fatalf("item[1] = %+v", payload.Items[1])
 	}
 	// The Contacts page matches Agent Link contacts to endpoints by instance ID.
@@ -228,7 +228,7 @@ func TestHandleEndpointsIncludesPerEndpointAvatarAndInstanceID(t *testing.T) {
 	}
 }
 
-func TestRefreshEndpointAvatarsRetriesTransientFailureAndStopsAfterSuccess(t *testing.T) {
+func TestRefreshEndpointProfileImagesRetriesTransientFailureAndStopsAfterSuccess(t *testing.T) {
 	client := &stubRuntimeEndpointClient{
 		health:      runtimeEndpointHealth{Mode: "console"},
 		downloadErr: errors.New("temporary download failure"),
@@ -237,35 +237,35 @@ func TestRefreshEndpointAvatarsRetriesTransientFailureAndStopsAfterSuccess(t *te
 		endpoints: []runtimeEndpoint{{Ref: "ep_b", Client: client}},
 	}
 	s.refreshEndpointHealth(context.Background())
-	s.refreshEndpointAvatars(context.Background())
+	s.refreshEndpointProfileImages(context.Background())
 
 	if client.downloadCalls != 1 {
 		t.Fatalf("download calls after transient failure = %d, want 1", client.downloadCalls)
 	}
-	if s.endpointStates[0].AvatarReady {
-		t.Fatal("avatar marked ready after transient failure")
+	if s.endpointStates[0].ProfileImageReady {
+		t.Fatal("profile image marked ready after transient failure")
 	}
 
 	client.downloadErr = nil
 	client.downloadStatus = http.StatusOK
 	client.downloadHeader = http.Header{"Content-Type": []string{"image/webp"}}
-	client.downloadRaw = []byte("avatar-b")
-	s.refreshEndpointAvatars(context.Background())
+	client.downloadRaw = []byte("profile-image-b")
+	s.refreshEndpointProfileImages(context.Background())
 
-	if !s.endpointStates[0].AvatarReady {
-		t.Fatal("avatar not marked ready after successful retry")
+	if !s.endpointStates[0].ProfileImageReady {
+		t.Fatal("profile image not marked ready after successful retry")
 	}
-	if got, want := s.endpointStates[0].AvatarURL, "data:image/webp;base64,YXZhdGFyLWI="; got != want {
-		t.Fatalf("avatar url = %q, want %q", got, want)
+	if got, want := s.endpointStates[0].ProfileImageURL, "data:image/webp;base64,cHJvZmlsZS1pbWFnZS1i"; got != want {
+		t.Fatalf("profile image url = %q, want %q", got, want)
 	}
 
-	s.refreshEndpointAvatars(context.Background())
+	s.refreshEndpointProfileImages(context.Background())
 	if client.downloadCalls != 2 {
 		t.Fatalf("download calls after cached success = %d, want 2", client.downloadCalls)
 	}
 }
 
-func TestRefreshEndpointAvatarsDoesNotRetryMissingAvatar(t *testing.T) {
+func TestRefreshEndpointProfileImagesDoesNotRetryMissingProfileImage(t *testing.T) {
 	client := &stubRuntimeEndpointClient{
 		health:         runtimeEndpointHealth{Mode: "console"},
 		downloadStatus: http.StatusNotFound,
@@ -274,14 +274,14 @@ func TestRefreshEndpointAvatarsDoesNotRetryMissingAvatar(t *testing.T) {
 		endpoints: []runtimeEndpoint{{Ref: "ep_b", Client: client}},
 	}
 	s.refreshEndpointHealth(context.Background())
-	s.refreshEndpointAvatars(context.Background())
-	s.refreshEndpointAvatars(context.Background())
+	s.refreshEndpointProfileImages(context.Background())
+	s.refreshEndpointProfileImages(context.Background())
 
 	if client.downloadCalls != 1 {
-		t.Fatalf("download calls for missing avatar = %d, want 1", client.downloadCalls)
+		t.Fatalf("download calls for missing profile image = %d, want 1", client.downloadCalls)
 	}
-	if !s.endpointStates[0].AvatarReady || s.endpointStates[0].AvatarURL != "" {
-		t.Fatalf("avatar state = %+v, want ready without URL", s.endpointStates[0])
+	if !s.endpointStates[0].ProfileImageReady || s.endpointStates[0].ProfileImageURL != "" {
+		t.Fatalf("profile image state = %+v, want ready without URL", s.endpointStates[0])
 	}
 }
 
@@ -451,7 +451,7 @@ func TestHandleProxyDownloadRoutesToSelectedEndpoint(t *testing.T) {
 	}
 }
 
-func TestHandleProxyDownloadRoutesContactAvatar(t *testing.T) {
+func TestHandleProxyDownloadRoutesContactProfileImage(t *testing.T) {
 	client := &stubRuntimeEndpointClient{
 		downloadStatus: http.StatusOK,
 		downloadHeader: http.Header{
@@ -459,7 +459,7 @@ func TestHandleProxyDownloadRoutesContactAvatar(t *testing.T) {
 			"Cache-Control": []string{"private, max-age=604800, immutable"},
 			"Last-Modified": []string{"Sun, 30 Aug 2026 10:00:00 GMT"},
 		},
-		downloadRaw: []byte("avatar"),
+		downloadRaw: []byte("profile_image"),
 	}
 	s := &server{
 		endpointByRef: map[string]runtimeEndpoint{
@@ -467,15 +467,15 @@ func TestHandleProxyDownloadRoutesContactAvatar(t *testing.T) {
 		},
 	}
 
-	target := url.QueryEscape("/contacts/avatar?contact_id=tg%3A123&v=42")
+	target := url.QueryEscape("/contacts/profile_image?contact_id=tg%3A123&v=42")
 	req := httptest.NewRequest(http.MethodGet, "/console/api/proxy/download?endpoint=ep_remote&uri="+target, nil)
 	rec := httptest.NewRecorder()
 	s.handleProxyDownload(rec, req)
 
-	if rec.Code != http.StatusOK || rec.Body.String() != "avatar" {
-		t.Fatalf("avatar proxy response = %d %q", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || rec.Body.String() != "profile_image" {
+		t.Fatalf("profile image proxy response = %d %q", rec.Code, rec.Body.String())
 	}
-	if client.lastDownloadPath != "/contacts/avatar?contact_id=tg%3A123&v=42" {
+	if client.lastDownloadPath != "/contacts/profile_image?contact_id=tg%3A123&v=42" {
 		t.Fatalf("client download path = %q", client.lastDownloadPath)
 	}
 	if got := rec.Header().Get("Content-Type"); got != "image/png" {
@@ -489,11 +489,11 @@ func TestHandleProxyDownloadRoutesContactAvatar(t *testing.T) {
 	}
 }
 
-func TestHandleProxyDownloadCachesPersonaAvatar(t *testing.T) {
+func TestHandleProxyDownloadCachesPersonaProfileImage(t *testing.T) {
 	client := &stubRuntimeEndpointClient{
 		downloadStatus: http.StatusOK,
 		downloadHeader: http.Header{"Content-Type": []string{"image/webp"}},
-		downloadRaw:    []byte("avatar-b"),
+		downloadRaw:    []byte("profile-image-b"),
 	}
 	endpoint := runtimeEndpoint{Ref: "ep_b", Name: "Morph B", Client: client}
 	s := &server{
@@ -501,24 +501,24 @@ func TestHandleProxyDownloadCachesPersonaAvatar(t *testing.T) {
 		endpointByRef: map[string]runtimeEndpoint{"ep_b": endpoint},
 	}
 
-	target := url.QueryEscape("/persona/avatar")
+	target := url.QueryEscape("/persona/profile_image")
 	req := httptest.NewRequest(http.MethodGet, "/console/api/proxy/download?endpoint=ep_b&uri="+target, nil)
 	rec := httptest.NewRecorder()
 	s.handleProxyDownload(rec, req)
 
-	if rec.Code != http.StatusOK || rec.Body.String() != "avatar-b" {
-		t.Fatalf("avatar proxy response = %d %q", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || rec.Body.String() != "profile-image-b" {
+		t.Fatalf("profile image proxy response = %d %q", rec.Code, rec.Body.String())
 	}
 	s.ensureEndpointStates()
-	if !s.endpointStates[0].AvatarReady {
-		t.Fatal("proxied avatar not marked ready")
+	if !s.endpointStates[0].ProfileImageReady {
+		t.Fatal("proxied profile image not marked ready")
 	}
-	if got, want := s.endpointStates[0].AvatarURL, "data:image/webp;base64,YXZhdGFyLWI="; got != want {
-		t.Fatalf("cached avatar url = %q, want %q", got, want)
+	if got, want := s.endpointStates[0].ProfileImageURL, "data:image/webp;base64,cHJvZmlsZS1pbWFnZS1i"; got != want {
+		t.Fatalf("cached profile image url = %q, want %q", got, want)
 	}
 }
 
-func TestHandleProxyUpdatesPersonaAvatarCache(t *testing.T) {
+func TestHandleProxyUpdatesPersonaProfileImageCache(t *testing.T) {
 	client := &stubRuntimeEndpointClient{
 		proxyStatus: http.StatusOK,
 		proxyRaw:    []byte(`{"ok":true}`),
@@ -529,18 +529,18 @@ func TestHandleProxyUpdatesPersonaAvatarCache(t *testing.T) {
 		endpointByRef: map[string]runtimeEndpoint{"ep_b": endpoint},
 	}
 
-	putTarget := url.QueryEscape("/persona/avatar")
-	putReq := httptest.NewRequest(http.MethodPut, "/console/api/proxy?endpoint=ep_b&uri="+putTarget, bytes.NewReader([]byte("new-avatar")))
+	putTarget := url.QueryEscape("/persona/profile_image")
+	putReq := httptest.NewRequest(http.MethodPut, "/console/api/proxy?endpoint=ep_b&uri="+putTarget, bytes.NewReader([]byte("new-profile-image")))
 	putReq.Header.Set("Content-Type", "image/webp")
 	putRec := httptest.NewRecorder()
 	s.handleProxy(putRec, putReq)
 
 	if putRec.Code != http.StatusOK {
-		t.Fatalf("avatar PUT status = %d (%s)", putRec.Code, putRec.Body.String())
+		t.Fatalf("profile image PUT status = %d (%s)", putRec.Code, putRec.Body.String())
 	}
 	s.ensureEndpointStates()
-	if !s.endpointStates[0].AvatarReady || s.endpointStates[0].AvatarURL == "" {
-		t.Fatalf("avatar state after PUT = %+v", s.endpointStates[0])
+	if !s.endpointStates[0].ProfileImageReady || s.endpointStates[0].ProfileImageURL == "" {
+		t.Fatalf("profile image state after PUT = %+v", s.endpointStates[0])
 	}
 
 	deleteReq := httptest.NewRequest(http.MethodDelete, "/console/api/proxy?endpoint=ep_b&uri="+putTarget, nil)
@@ -548,10 +548,10 @@ func TestHandleProxyUpdatesPersonaAvatarCache(t *testing.T) {
 	s.handleProxy(deleteRec, deleteReq)
 
 	if deleteRec.Code != http.StatusOK {
-		t.Fatalf("avatar DELETE status = %d (%s)", deleteRec.Code, deleteRec.Body.String())
+		t.Fatalf("profile image DELETE status = %d (%s)", deleteRec.Code, deleteRec.Body.String())
 	}
-	if !s.endpointStates[0].AvatarReady || s.endpointStates[0].AvatarURL != "" {
-		t.Fatalf("avatar state after DELETE = %+v", s.endpointStates[0])
+	if !s.endpointStates[0].ProfileImageReady || s.endpointStates[0].ProfileImageURL != "" {
+		t.Fatalf("profile image state after DELETE = %+v", s.endpointStates[0])
 	}
 }
 

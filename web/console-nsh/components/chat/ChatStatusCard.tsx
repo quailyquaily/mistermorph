@@ -153,7 +153,7 @@ function Column(props: { label: string; value?: string; selected: boolean; focus
       selected={props.selected}
       accessibilityLabel={props.label}
       testID={props.testID}
-      class="min-h-5 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-hover selected:bg-selection"
+      class="h-6 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-hover selected:bg-selection"
     >
       <Text class="font-mono text-(--text-11) leading-(--leading-16) uppercase text-muted-foreground">{props.label}</Text>
       <If when={props.value}>

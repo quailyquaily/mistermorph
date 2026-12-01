@@ -27,26 +27,26 @@ import (
 )
 
 type slackRuntimeStateConfig struct {
-	ctx                 context.Context
-	logger              *slog.Logger
-	dependencies        Dependencies
-	options             RunOptions
-	taskStore           daemonruntime.TaskView
-	api                 *slackAPI
-	botUserID           string
-	botID               string
-	allowedTeams        map[string]bool
-	allowedChannels     map[string]bool
-	availableEmojiNames []string
-	inprocBus           *busruntime.Inproc
-	contactsService     *contacts.Service
-	avatarRefresher     *contacts.ContactAvatarRefresher
-	pairManager         *agentpair.Manager
-	workspaceStore      *workspace.Store
-	inboundAdapter      *slackbus.InboundAdapter
-	deliveryAdapter     *slackbus.DeliveryAdapter
-	runtimeBundle       runtimecore.ChannelRuntimeBundle
-	runtimeGenerations  *runtimecore.RuntimeGenerationManager
+	ctx                   context.Context
+	logger                *slog.Logger
+	dependencies          Dependencies
+	options               RunOptions
+	taskStore             daemonruntime.TaskView
+	api                   *slackAPI
+	botUserID             string
+	botID                 string
+	allowedTeams          map[string]bool
+	allowedChannels       map[string]bool
+	availableEmojiNames   []string
+	inprocBus             *busruntime.Inproc
+	contactsService       *contacts.Service
+	profileImageRefresher *contacts.ContactProfileImageRefresher
+	pairManager           *agentpair.Manager
+	workspaceStore        *workspace.Store
+	inboundAdapter        *slackbus.InboundAdapter
+	deliveryAdapter       *slackbus.DeliveryAdapter
+	runtimeBundle         runtimecore.ChannelRuntimeBundle
+	runtimeGenerations    *runtimecore.RuntimeGenerationManager
 }
 
 const (
@@ -80,7 +80,7 @@ type slackRuntimeState struct {
 	availableEmojiNames           []string
 	availableEmojiList            string
 	contactsService               *contacts.Service
-	avatarRefresher               *contacts.ContactAvatarRefresher
+	profileImageRefresher         *contacts.ContactProfileImageRefresher
 	pairManager                   *agentpair.Manager
 	workspaceStore                *workspace.Store
 	inboundAdapter                *slackbus.InboundAdapter
@@ -158,7 +158,7 @@ func newSlackRuntimeState(config slackRuntimeStateConfig) (*slackRuntimeState, e
 		availableEmojiNames:           append([]string(nil), config.availableEmojiNames...),
 		availableEmojiList:            strings.Join(config.availableEmojiNames, ","),
 		contactsService:               config.contactsService,
-		avatarRefresher:               config.avatarRefresher,
+		profileImageRefresher:         config.profileImageRefresher,
 		pairManager:                   config.pairManager,
 		workspaceStore:                config.workspaceStore,
 		inboundAdapter:                config.inboundAdapter,
@@ -246,8 +246,8 @@ func (s *slackRuntimeState) close() {
 		if s.stopWorkers != nil {
 			s.stopWorkers()
 		}
-		if s.avatarRefresher != nil {
-			s.avatarRefresher.Close()
+		if s.profileImageRefresher != nil {
+			s.profileImageRefresher.Close()
 		}
 		if s.runner != nil {
 			s.runner.WaitClosed()

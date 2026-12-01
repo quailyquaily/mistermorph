@@ -31,9 +31,9 @@ const item = () => ({
   status: "running",
   activity: normalizeActivity({
     workers: [
-      { id: "worker-1", name: "Curie", name_index: 1, avatar_index: 0, kind: "subagent", status: "running", task: "write a haiku about cats", messages: curieMessages() },
-      { id: "worker-2", name: "Einstein", name_index: 0, avatar_index: 1, kind: "coder", status: "running", task: "fix the build" },
-      { id: "worker-3", name: "Noether", name_index: 4, avatar_index: 2, kind: "subagent", status: "done", task: "summarize", result: "done" },
+      { id: "worker-1", name: "Curie", name_index: 1, profile_image_index: 0, kind: "subagent", status: "running", task: "write a haiku about cats", messages: curieMessages() },
+      { id: "worker-2", name: "Einstein", name_index: 0, profile_image_index: 1, kind: "coder", status: "running", task: "fix the build" },
+      { id: "worker-3", name: "Noether", name_index: 4, profile_image_index: 2, kind: "subagent", status: "done", task: "summarize", result: "done" },
     ],
   }),
 });

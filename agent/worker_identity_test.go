@@ -36,7 +36,7 @@ func TestWorkerPermutation(t *testing.T) {
 		n      int
 	}{
 		{"names", 42, 1, len(workerNames)},
-		{"avatars", 42, 2, workerAvatarCount},
+		{"profile_images", 42, 2, workerProfileImageCount},
 		{"one", 7, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,11 +56,11 @@ func TestWorkerPermutation(t *testing.T) {
 		t.Fatalf("seed 0 = %v, want the legacy order", got)
 	}
 	// The persisted seed must decode to the same order in every build.
-	if got := workerPermutation(1, 2, workerAvatarCount); !reflect.DeepEqual(got, []int{2, 4, 3, 0, 6, 5, 1}) {
-		t.Fatalf("avatar order for seed 1 = %v", got)
+	if got := workerPermutation(1, 2, workerProfileImageCount); !reflect.DeepEqual(got, []int{2, 4, 3, 0, 6, 5, 1}) {
+		t.Fatalf("profile image order for seed 1 = %v", got)
 	}
 	if reflect.DeepEqual(workerPermutation(9, 1, 7), workerPermutation(9, 2, 7)) {
-		t.Fatal("names and avatars share one order")
+		t.Fatal("names and profile images share one order")
 	}
 }
 
@@ -95,21 +95,21 @@ func TestWorkerAllocationIsRandomUniqueAndSharedAcrossNestedWorkers(t *testing.T
 	pool := len(workerNames)
 	workers := allocateTaskWorkers(t, 2*pool+5)
 	names := workerPermutation(seed, 1, pool)
-	avatars := workerPermutation(seed, 2, workerAvatarCount)
+	profileImages := workerPermutation(seed, 2, workerProfileImageCount)
 	seen := map[string]bool{}
 	for n, worker := range workers {
 		if worker.ID != fmt.Sprintf("worker-%d", n+1) {
 			t.Fatalf("worker %d id = %q", n, worker.ID)
 		}
-		if worker.NameIndex == nil || worker.AvatarIndex == nil {
+		if worker.NameIndex == nil || worker.ProfileImageIndex == nil {
 			t.Fatalf("worker %d has no indices: %+v", n, worker)
 		}
 		round := n / pool
 		if want := round*pool + names[n%pool]; *worker.NameIndex != want {
 			t.Fatalf("worker %d name index = %d, want %d", n, *worker.NameIndex, want)
 		}
-		if want := avatars[n%workerAvatarCount]; *worker.AvatarIndex != want {
-			t.Fatalf("worker %d avatar = %d, want %d", n, *worker.AvatarIndex, want)
+		if want := profileImages[n%workerProfileImageCount]; *worker.ProfileImageIndex != want {
+			t.Fatalf("worker %d profile image = %d, want %d", n, *worker.ProfileImageIndex, want)
 		}
 		if worker.Name != workerName(DefaultWorkerNameSet, *worker.NameIndex) || seen[worker.Name] {
 			t.Fatalf("worker %d name = %q (seen %v)", n, worker.Name, seen[worker.Name])
@@ -121,22 +121,22 @@ func TestWorkerAllocationIsRandomUniqueAndSharedAcrossNestedWorkers(t *testing.T
 			t.Fatalf("worker %d name = %q", n, worker.Name)
 		}
 	}
-	// Every avatar style is used before any repeats.
+	// Every profile image style is used before any repeats.
 	firstStyles := map[int]bool{}
-	for _, worker := range workers[:workerAvatarCount] {
-		firstStyles[*worker.AvatarIndex] = true
+	for _, worker := range workers[:workerProfileImageCount] {
+		firstStyles[*worker.ProfileImageIndex] = true
 	}
-	if len(firstStyles) != workerAvatarCount {
-		t.Fatalf("first %d workers used %d styles", workerAvatarCount, len(firstStyles))
+	if len(firstStyles) != workerProfileImageCount {
+		t.Fatalf("first %d workers used %d styles", workerProfileImageCount, len(firstStyles))
 	}
-	// Tasks do not always start with the same name or avatar.
-	firstNames, firstAvatars := map[int]bool{}, map[int]bool{}
+	// Tasks do not always start with the same name or profile image.
+	firstNames, firstProfileImages := map[int]bool{}, map[int]bool{}
 	for s := uint64(1); s <= 20; s++ {
 		firstNames[workerPermutation(s, 1, pool)[0]] = true
-		firstAvatars[workerPermutation(s, 2, workerAvatarCount)[0]] = true
+		firstProfileImages[workerPermutation(s, 2, workerProfileImageCount)[0]] = true
 	}
-	if len(firstNames) < 5 || len(firstAvatars) < 3 {
-		t.Fatalf("first picks over 20 seeds: names %v avatars %v", firstNames, firstAvatars)
+	if len(firstNames) < 5 || len(firstProfileImages) < 3 {
+		t.Fatalf("first picks over 20 seeds: names %v profile images %v", firstNames, firstProfileImages)
 	}
 }
 
@@ -144,30 +144,30 @@ func TestWorkerAllocationIsIndependentPerTask(t *testing.T) {
 	useWorkerSeeds(t, 11, 12)
 	first := allocateTaskWorkers(t, 6)
 	second := allocateTaskWorkers(t, 6)
-	key := func(workers []WorkerMetadata) (names []string, avatars []int) {
+	key := func(workers []WorkerMetadata) (names []string, profileImages []int) {
 		for _, worker := range workers {
 			names = append(names, worker.Name)
-			avatars = append(avatars, *worker.AvatarIndex)
+			profileImages = append(profileImages, *worker.ProfileImageIndex)
 		}
-		return names, avatars
+		return names, profileImages
 	}
-	firstNames, firstAvatars := key(first)
-	secondNames, secondAvatars := key(second)
-	if reflect.DeepEqual(firstNames, secondNames) || reflect.DeepEqual(firstAvatars, secondAvatars) {
-		t.Fatalf("tasks share an order: %v %v / %v %v", firstNames, firstAvatars, secondNames, secondAvatars)
+	firstNames, firstProfileImages := key(first)
+	secondNames, secondProfileImages := key(second)
+	if reflect.DeepEqual(firstNames, secondNames) || reflect.DeepEqual(firstProfileImages, secondProfileImages) {
+		t.Fatalf("tasks share an order: %v %v / %v %v", firstNames, firstProfileImages, secondNames, secondProfileImages)
 	}
 	if first[0].ID != "worker-1" || second[0].ID != "worker-1" {
 		t.Fatal("ids depend on the seed")
 	}
-	// Names and avatars are drawn independently: the same name index does not imply an avatar.
+	// Names and profile images are drawn independently: the same name index does not imply a profile image.
 	paired := true
 	for i := range first {
-		if *first[i].NameIndex%workerAvatarCount != *first[i].AvatarIndex {
+		if *first[i].NameIndex%workerProfileImageCount != *first[i].ProfileImageIndex {
 			paired = false
 		}
 	}
 	if paired {
-		t.Fatal("avatar follows the name")
+		t.Fatal("profile image follows the name")
 	}
 	// The real source gives each task its own nonzero seed.
 	a, b := newWorkerSeedDefault(), newWorkerSeedDefault()
@@ -203,7 +203,7 @@ func TestWorkerResumeKeepsTheTaskOrder(t *testing.T) {
 		// The legacy sequential order, from the scientists despite the preference.
 		ctx := withResumedWorkerScope(context.Background(), 3, 0, "", WorkerNameSetArtists)
 		got := allocateWorker(ctx, "after").snapshot()
-		if got.ID != "worker-4" || got.Name != "Darwin" || *got.NameIndex != 3 || *got.AvatarIndex != 3 {
+		if got.ID != "worker-4" || got.Name != "Darwin" || *got.NameIndex != 3 || *got.ProfileImageIndex != 3 {
 			t.Fatalf("legacy continuation = %+v", got)
 		}
 	})
@@ -225,18 +225,18 @@ func TestWorkerResumeKeepsTheTaskOrder(t *testing.T) {
 
 func TestWorkerMetadataJSON(t *testing.T) {
 	zero := 0
-	raw, err := json.Marshal(WorkerMetadata{ID: "worker-1", Name: "Milo", NameIndex: &zero, AvatarIndex: &zero})
+	raw, err := json.Marshal(WorkerMetadata{ID: "worker-1", Name: "Milo", NameIndex: &zero, ProfileImageIndex: &zero})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(raw) != `{"id":"worker-1","name":"Milo","name_index":0,"avatar_index":0}` {
+	if string(raw) != `{"id":"worker-1","name":"Milo","name_index":0,"profile_image_index":0}` {
 		t.Fatalf("json = %s", raw)
 	}
 	var legacy WorkerMetadata
 	if err := json.Unmarshal([]byte(`{"id":"worker-2","name":"Luna"}`), &legacy); err != nil {
 		t.Fatal(err)
 	}
-	if legacy.NameIndex != nil || legacy.AvatarIndex != nil || legacy.ID != "worker-2" || legacy.Name != "Luna" {
+	if legacy.NameIndex != nil || legacy.ProfileImageIndex != nil || legacy.ID != "worker-2" || legacy.Name != "Luna" {
 		t.Fatalf("legacy = %+v", legacy)
 	}
 	var rs resumeState
@@ -276,7 +276,7 @@ func TestWorkerNamesAreScientists(t *testing.T) {
 	}
 }
 
-// The Console renders the names and avatars from its own copy of the pools; they must agree.
+// The Console renders the names and profile images from its own copy of the pools; they must agree.
 func TestWorkerPoolsMatchConsole(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join("..", "web", "console-nsh", "lib", "core", "worker-identity.js"))
 	if err != nil {
@@ -344,13 +344,13 @@ func TestWorkerPoolsMatchConsole(t *testing.T) {
 			}
 		}
 	}
-	styles := regexp.MustCompile(`WORKER_AVATAR_STYLES = Object\.freeze\(\[([^\]]*)\]\)`).FindSubmatch(source)
-	if styles == nil || len(quoted.FindAll(styles[1], -1)) != workerAvatarCount {
-		t.Fatalf("console avatar styles: %q", styles)
+	styles := regexp.MustCompile(`WORKER_PROFILE_IMAGE_STYLES = Object\.freeze\(\[([^\]]*)\]\)`).FindSubmatch(source)
+	if styles == nil || len(quoted.FindAll(styles[1], -1)) != workerProfileImageCount {
+		t.Fatalf("console profile image styles: %q", styles)
 	}
-	assets, err := filepath.Glob(filepath.Join("..", "web", "console-nsh", "assets", "worker-avatars", "*.svg"))
-	if err != nil || len(assets) != workerAvatarCount {
-		t.Fatalf("avatar assets = %v, %v", assets, err)
+	assets, err := filepath.Glob(filepath.Join("..", "web", "console-nsh", "assets", "worker-profile-images", "*.svg"))
+	if err != nil || len(assets) != workerProfileImageCount {
+		t.Fatalf("profile image assets = %v, %v", assets, err)
 	}
 	for _, asset := range assets {
 		if !strings.Contains(string(styles[1]), `"`+strings.TrimSuffix(filepath.Base(asset), ".svg")+`"`) {

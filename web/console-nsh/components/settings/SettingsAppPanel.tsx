@@ -36,7 +36,7 @@ function secureOrigin() {
   }
 }
 
-/** The agent's avatar as the app's icon, or the app's logo until one can be shown. */
+/** The agent's profile image as the app's icon, or the app's logo until one can be shown. */
 function AppIcon(props: { image: string }) {
   const image = createImageUse(() => props.image);
   return (
@@ -50,7 +50,7 @@ function AppIcon(props: { image: string }) {
 }
 
 /**
- * Installs the console as an app for the selected agent, named after it and with its avatar.
+ * Installs the console as an app for the selected agent, named after it and with its profile image.
  * The browser's install offer (`beforeinstallprompt`) does not reach an nsh app, so the panel says
  * how to install from the browser's own menu ("waiting") or why it cannot ("insecure"). Only a web
  * browser shows it (General checks `isBrowser`): the desktop and phone apps are installed already.
@@ -61,7 +61,7 @@ export function SettingsAppPanel() {
     if (!item) return null;
     return {
       name: String(item.agent_name || "").trim() || endpointDisplayItem(item, t).title,
-      image: String(item.avatar_url || "").trim(),
+      image: String(item.profile_image_url || "").trim(),
     };
   };
   const mode = () => (secureOrigin() ? "waiting" : "insecure");

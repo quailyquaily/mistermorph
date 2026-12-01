@@ -231,6 +231,12 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 		JournalDir:           gen.paths.JournalDir,
 		RotateMaxBytes:       gen.reader.GetInt64("tasks.rotate_max_bytes"),
 		TopicsProjectionPath: gen.paths.TopicsProjectionPath,
+		AvatarNameSet: func() string {
+			if reader := out.currentConfigReader(); reader != nil {
+				return reader.GetString("avatars.name_set")
+			}
+			return ""
+		},
 	})
 	if err != nil {
 		_ = inspectors.Close()

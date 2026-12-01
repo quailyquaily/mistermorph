@@ -43,11 +43,11 @@ const (
 )
 
 type User struct {
-	UserID         string `json:"user_id"`
-	IdentityNumber string `json:"identity_number"`
-	FullName       string `json:"full_name"`
-	AvatarURL      string `json:"avatar_url"`
-	AppID          string `json:"app_id"`
+	UserID          string `json:"user_id"`
+	IdentityNumber  string `json:"identity_number"`
+	FullName        string `json:"full_name"`
+	ProfileImageURL string `json:"avatar_url"`
+	AppID           string `json:"app_id"`
 }
 
 func (u *User) UnmarshalJSON(data []byte) error {

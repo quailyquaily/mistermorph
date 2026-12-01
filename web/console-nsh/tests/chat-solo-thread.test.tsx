@@ -122,7 +122,9 @@ for (const reducedMotion of [false, true]) {
       await app.press(`id:state-${state}`);
       await app.waitFor(`${CARD}.${state}`);
       expect(app.count("id:chat-solo-thread-beam")).toBe(0);
-      expect(app.shows(`${CARD}.${state} >> id:chat-solo-thread-state.${state} >> text:${words}`)).toBe(true);
+      // An icon, with the state's words as its label, not on the card.
+      expect(app.count(`${CARD}.${state} >> id:chat-solo-thread-state.${state}`)).toBe(1);
+      expect(app.shows(`${CARD}.${state} >> text:${words}`)).toBe(false);
       expect(app.count(`role:link[Open thread: Build report, ${words}]`)).toBeGreaterThan(0);
       expect(await pressed(app, `${CARD}.${state} >> id:chat-solo-thread-title`)).toBe("card");
       // Running again, it is back.
@@ -141,4 +143,22 @@ test("a summary never has the beam, however its thread ended", async () => {
     expect(app.shows(`${SUMMARY}.${state} >> text:${kicker}`)).toBe(true);
     expect(app.count(`${SUMMARY}.${state} >> id:chat-solo-thread-beam`)).toBe(0);
   }
+});
+
+test("a thread with an avatar: its logo heads the card in place of the split, and its name says what happened", async () => {
+  const app = await openCards();
+  expect(app.count("id:chat-solo-thread-avatar")).toBe(0);
+  await app.press("id:avatar");
+  await app.waitFor("id:chat-solo-thread-avatar");
+  expect(app.count("id:chat-solo-thread-avatar")).toBe(2);
+  expect(app.count("text:Frost Fox started")).toBe(1);
+  expect(app.count("text:Frost Fox is done")).toBe(1);
+  expect(app.count("role:group[Frost Fox started: Build report, Running]")).toBe(1);
+  expect(app.count("role:group[Frost Fox is done: Build report, Done]")).toBe(1);
+  await app.press("id:ended-failed");
+  await app.waitFor("text:Frost Fox failed");
+  // Without it, as before.
+  await app.press("id:avatar");
+  await app.waitFor("text:Work thread started");
+  expect(app.count("id:chat-solo-thread-avatar")).toBe(0);
 });

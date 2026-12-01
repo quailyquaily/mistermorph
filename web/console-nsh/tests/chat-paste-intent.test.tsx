@@ -20,7 +20,7 @@ const FIXTURES = "tests/fixtures/paste";
 const NOW = new Date().toISOString();
 const TOPICS = { body: { items: [{ id: "topic-1", title: "Ops", created_at: NOW, updated_at: NOW }, { id: "topic-2", title: "Other", created_at: NOW, updated_at: NOW }] } };
 const FEATURES = ["pickFile", "saveFile", "pickDirectory", "fileDrop", "filePaste", "pasteIntent"];
-const REMOTE = { endpoint_ref: "ep_remote", name: "Remote", url: "https://agent.example.com", connected: true, agent_name: "Atlas", mode: "console", can_submit: true, avatar_url: "" };
+const REMOTE = { endpoint_ref: "ep_remote", name: "Remote", url: "https://agent.example.com", connected: true, agent_name: "Atlas", mode: "console", can_submit: true, profile_image_url: "" };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const raw = (name: string, bytes: number[] = [1], type = "application/pdf") => new File([new Uint8Array(bytes)], name, { type });

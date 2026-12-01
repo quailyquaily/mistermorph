@@ -405,7 +405,7 @@ export function IndexDivider(props: { label: string; class?: string }) {
 
 /**
  * One row of an index: a title (14pt, 15 on mobile; two lines at most) and a meta line (12pt),
- * something before (a 20pt icon, an avatar) and after (a count, a 16pt marker). `sliding`: the
+ * something before (a 20pt icon, a profile image) and after (a count, a 16pt marker). `sliding`: the
  * list draws the selected fill as one gliding highlight, so the row keeps none of its own.
  */
 export function IndexRow(props: {

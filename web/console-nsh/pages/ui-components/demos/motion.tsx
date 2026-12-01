@@ -8,8 +8,8 @@ import { FadeText } from "../../../components/motion/FadeText";
 import { PixelResolve } from "../../../components/motion/PixelResolve";
 import { sagHalf, SagRule } from "../../../components/motion/Sag";
 import { EdgeScroll } from "../../../components/motion/ScrollEdges";
-import { ContactAvatar } from "../../../components/shared/ContactAvatar";
-import { CutoutAvatar } from "../../../components/shared/CutoutAvatar";
+import { ContactProfileImage } from "../../../components/shared/ContactProfileImage";
+import { CutoutProfileImage } from "../../../components/shared/CutoutProfileImage";
 import { DateField } from "../../../components/shared/DateField";
 import { MarkdownEditor } from "../../../components/shared/MarkdownEditor";
 import { PickerList } from "../../../components/shared/PickerList";
@@ -213,7 +213,7 @@ function ReplayDemo(props: { kind: "entrance" | "pixel" }) {
         when={props.kind === "entrance"}
         else={
           <PixelResolve watch={key()} size={72}>
-            <CutoutAvatar size={72} background={String(token("selection"))} paint={paintInitial(String(key()))} />
+            <CutoutProfileImage size={72} background={String(token("selection"))} paint={paintInitial(String(key()))} />
           </PixelResolve>
         }
       >
@@ -306,35 +306,35 @@ export const MOTION_DEMOS: DemoMap = {
       </Row>
     ),
   },
-  ContactAvatar: {
+  ContactProfileImage: {
     render: () => (
       <Row>
         <V l="list / detail / 96" row>
-          <ContactAvatar item={null} name="Ada Lovelace" endpointRef="" size="list" />
-          <ContactAvatar item={null} name="林黛玉" endpointRef="" size="detail" />
-          <ContactAvatar item={null} name="夏目漱石" endpointRef="" size={96} />
+          <ContactProfileImage item={null} name="Ada Lovelace" endpointRef="" size="list" />
+          <ContactProfileImage item={null} name="林黛玉" endpointRef="" size="detail" />
+          <ContactProfileImage item={null} name="夏目漱石" endpointRef="" size={96} />
         </V>
         <V l="notch" row>
-          <ContactAvatar item={null} name="Grace Hopper" endpointRef="" size="detail" notch={{ x: 54, y: 54, r: 12 }} />
+          <ContactProfileImage item={null} name="Grace Hopper" endpointRef="" size="detail" notch={{ x: 54, y: 54, r: 12 }} />
         </V>
         <V s="empty" row>
-          <ContactAvatar item={null} endpointRef="" size="detail" />
+          <ContactProfileImage item={null} endpointRef="" size="detail" />
         </V>
       </Row>
     ),
   },
-  CutoutAvatar: {
+  CutoutProfileImage: {
     render: () => (
       <Row>
         <V l="paint" row>
-          <CutoutAvatar size={40} background={String(token("selection"))} paint={paintInitial("AB")} />
-          <CutoutAvatar size={64} background={String(token("selection"))} paint={paintInitial("墨")} />
+          <CutoutProfileImage size={40} background={String(token("selection"))} paint={paintInitial("AB")} />
+          <CutoutProfileImage size={64} background={String(token("selection"))} paint={paintInitial("墨")} />
         </V>
         <V l="notch" row>
-          <CutoutAvatar size={64} background={String(token("selection"))} paint={paintInitial("N")} notch={{ x: 54, y: 54, r: 12 }} />
+          <CutoutProfileImage size={64} background={String(token("selection"))} paint={paintInitial("N")} notch={{ x: 54, y: 54, r: 12 }} />
         </V>
         <V s="empty" row>
-          <CutoutAvatar size={64} background={String(token("muted"))} />
+          <CutoutProfileImage size={64} background={String(token("muted"))} />
         </V>
       </Row>
     ),

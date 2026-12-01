@@ -1,6 +1,6 @@
 // The Contacts library on phones: at least three cards a row at 320, 360, 390 and 430pt, the cards
 // compact (ContactCard.tsx) and nothing past the page's or a card's edges, with long names, missing
-// names and avatars, people and agents. The library shows one kind at a time (the head's tabs,
+// names and profile images, people and agents. The library shows one kind at a time (the head's tabs,
 // ContactKindTabs: people first), each kind in the same grid, by contact id while no interaction is
 // recorded. Frames come from tests/fixtures/contacts-library-app.tsx (the real page, its
 // `onPartLayout`); the last test opens the whole console as the Android app.
@@ -12,9 +12,9 @@ type Frame = { x: number; y: number; w: number; h: number };
 
 const AGENT_INSTANCE = `inst_${"a".repeat(32)}`;
 const CONTACTS = [
-  { contact_id: "tg:1001", nickname: "Alice", kind: "human", channel: "telegram", tg_username: "alice", avatar_url: "/contacts/avatar?contact_id=tg:1001" },
+  { contact_id: "tg:1001", nickname: "Alice", kind: "human", channel: "telegram", tg_username: "alice", profile_image_url: "/contacts/profile_image?contact_id=tg:1001" },
   { contact_id: `mm:${AGENT_INSTANCE}`, nickname: "Helper", kind: "agent", channel: "console" },
-  // No name and no avatar: the handle is the title, "Unnamed User" the handle.
+  // No name and no profile image: the handle is the title, "Unnamed User" the handle.
   { contact_id: "slack:T1:U99", kind: "human", channel: "slack", status: "inactive" },
   {
     contact_id: "tg:1004",
@@ -39,7 +39,7 @@ const IDS = idsOfKind("human");
 /** The agents: the other tab. */
 const AGENT_IDS = idsOfKind("agent");
 const TELEGRAM_IDS = IDS.filter((id) => id.startsWith("tg:"));
-const PARTS = ["avatar", "name", "kind", "foot", "handle"];
+const PARTS = ["profile_image", "name", "kind", "foot", "handle"];
 const GUTTER = 12;
 
 async function openLibrary(width: number, options: { items?: unknown[]; listDelay?: number; listError?: boolean } = {}) {
@@ -117,7 +117,7 @@ async function measured(app: App, frames: () => Record<string, Frame>, ids = IDS
 
 /** The cards `ids` as a grid of `columns` in a page `width` wide: equal widths, in the page's
  *  gutters, apart, each holding its parts one under another. Returns the first card. */
-function expectGrid(all: Record<string, Frame>, ids: string[], width: number, columns: number, look: { height: number; avatar: number }) {
+function expectGrid(all: Record<string, Frame>, ids: string[], width: number, columns: number, look: { height: number; profileImage: number }) {
   const cards = ids.map((id) => all[`card:${id}`]);
   const first = cards[0];
   check(Math.abs(first.x - GUTTER) <= 0.5, "the first card at the gutter", first);
@@ -133,14 +133,14 @@ function expectGrid(all: Record<string, Frame>, ids: string[], width: number, co
       check(Math.abs(card.y - before.y) <= 0.5 && card.x >= before.x + before.w + 7.5, `card ${id} beside the one before`, { card, before });
     }
     // Its parts: inside it, clear of its border and of each other.
-    const [avatar, name, kind, foot, handle] = PARTS.map((part) => all[`${part}:${id}`]);
+    const [profileImage, name, kind, foot, handle] = PARTS.map((part) => all[`${part}:${id}`]);
     const inner = { x: card.x + 1, y: card.y + 1, w: card.w - 2, h: card.h - 2 };
-    for (const [part, frame] of [["avatar", avatar], ["name", name], ["kind", kind], ["foot", foot], ["handle", handle]] as const) {
+    for (const [part, frame] of [["profile_image", profileImage], ["name", name], ["kind", kind], ["foot", foot], ["handle", handle]] as const) {
       expectInside(frame, inner, `${part} of ${id}`);
     }
-    check(avatar.w === look.avatar && avatar.h === look.avatar, `avatar of ${id}`, avatar);
+    check(profileImage.w === look.profileImage && profileImage.h === look.profileImage, `profile image of ${id}`, profileImage);
     check(name.h > 0 && name.w > 0 && kind.w > 0 && handle.w > 0, `texts of ${id} have room`, { name, kind, handle });
-    check(avatar.y + avatar.h <= name.y && name.y + name.h <= kind.y && kind.y + kind.h <= foot.y, `parts of ${id} one under another`, { avatar, name, kind, foot });
+    check(profileImage.y + profileImage.h <= name.y && name.y + name.h <= kind.y && kind.y + kind.h <= foot.y, `parts of ${id} one under another`, { profileImage, name, kind, foot });
     expectInside(handle, foot, `handle of ${id} in the foot`);
   });
   // The row fills the page: the last column ends at the right gutter.
@@ -149,8 +149,8 @@ function expectGrid(all: Record<string, Frame>, ids: string[], width: number, co
   return first;
 }
 
-const COMPACT = { height: 142, avatar: 44 };
-const REGULAR = { height: 196, avatar: 64 };
+const COMPACT = { height: 142, profileImage: 44 };
+const REGULAR = { height: 196, profileImage: 64 };
 
 for (const width of [320, 360, 390, 430]) {
   test(`at ${width}pt the library shows three compact cards a row, each holding its parts`, async () => {
@@ -210,7 +210,7 @@ test("resizing between a phone and a desktop swaps the compact cards and the des
   expectGrid(await measured(app, frames), IDS, 390, 3, COMPACT);
 
   await app.setViewport(1280, 800);
-  await app.waitUntil(() => frames()["card:tg:1001"].h === REGULAR.height && frames()["avatar:tg:1001"].w === REGULAR.avatar);
+  await app.waitUntil(() => frames()["card:tg:1001"].h === REGULAR.height && frames()["profile_image:tg:1001"].w === REGULAR.profileImage);
   let all = await measured(app, frames);
   // The desktop's grid as before: 16pt at the sides, 14pt gaps, cards at least 188pt wide.
   const row = IDS.map((id) => all[`card:${id}`]);
@@ -218,7 +218,7 @@ test("resizing between a phone and a desktop swaps the compact cards and the des
   check(row.slice(0, 6).every((card) => card.y === row[0].y) && row[6].y > row[0].y, "six a row", row);
 
   await app.setViewport(320, 700);
-  await app.waitUntil(() => frames()["card:tg:1001"].h === COMPACT.height && frames()["avatar:tg:1001"].w === COMPACT.avatar);
+  await app.waitUntil(() => frames()["card:tg:1001"].h === COMPACT.height && frames()["profile_image:tg:1001"].w === COMPACT.profileImage);
   all = await measured(app, frames);
   expectGrid(all, IDS, 320, 3, COMPACT);
   // A card still opens its contact.
@@ -233,7 +233,7 @@ test("on a desktop the cards keep their size, and the picked one its highlight",
   for (const id of IDS) {
     const card = all[`card:${id}`];
     check(card.h === REGULAR.height && card.w >= 188, `card ${id}`, card);
-    check(all[`avatar:${id}`].w === REGULAR.avatar && all[`avatar:${id}`].h === REGULAR.avatar, `avatar of ${id}`, all[`avatar:${id}`]);
+    check(all[`profile_image:${id}`].w === REGULAR.profileImage && all[`profile_image:${id}`].h === REGULAR.profileImage, `profile image of ${id}`, all[`profile_image:${id}`]);
     expectInside(all[`name:${id}`], card, `name of ${id}`);
     expectInside(all[`foot:${id}`], card, `foot of ${id}`);
   }

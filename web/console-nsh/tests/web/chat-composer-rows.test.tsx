@@ -8,9 +8,9 @@ import { expect, open, test } from "nsh/test";
 const heights = (app: App) => JSON.parse(app.texts().find((text) => text.startsWith("heights="))!.slice(8)) as number[];
 const height = (app: App) => heights(app).at(-1) ?? 0;
 const heard = (app: App) => app.texts().find((text) => text.startsWith("heard="))!.slice(6);
-/** The one row is 56pt with its border; the two 122.4pt. */
+/** The one row is 56pt with its border; the two 95.2pt (one line above the controls). */
 const isOne = (app: App) => Math.abs(height(app) - 56) <= 1;
-const isTwo = (app: App) => Math.abs(height(app) - 122.4) <= 1;
+const isTwo = (app: App) => Math.abs(height(app) - 95.2) <= 1;
 
 async function openComposer() {
   const app = await open("../fixtures/composer-rows-app.tsx", { width: 800, height: 700, locale: "en-US" });
@@ -26,12 +26,15 @@ test("the focus and the first key move the composer once; cleared it stays, and 
   const [compact, expanded, ...more] = heights(app);
   expect(expanded).toBeGreaterThan(compact);
   expect(more).toEqual([]);
-  // Nor does the second line, which the two rows have room for.
+  // The second line grows the field once; cleared, it is one line again, still two rows.
   await app.type("id:chat-composer-input", "The quick brown fox jumps over the lazy dog and keeps running across the wide green field");
   await app.wait(250);
-  expect(heights(app)).toEqual([compact, expanded]);
+  const [, , grown, ...after] = heights(app);
+  expect(grown).toBeGreaterThan(expanded);
+  expect(after).toEqual([]);
   await app.clear("id:chat-composer-input");
   await app.wait(250);
+  expect(heights(app)).toEqual([compact, expanded, grown, expanded]);
   for (const [trigger, item] of [["id:chat-composer-add", "text:Upload Files"], ["id:chat-composer-profile", "text:Second"]]) {
     await app.press(trigger);
     await app.waitFor(item);
@@ -40,7 +43,7 @@ test("the focus and the first key move the composer once; cleared it stays, and 
     await app.waitFor(item, { state: "gone" });
     await app.wait(250);
   }
-  expect(heights(app)).toEqual([compact, expanded]);
+  expect(heights(app)).toEqual([compact, expanded, grown, expanded]);
 });
 
 test("Tab from the empty field collapses the composer under the control it goes to, which keeps the focus", async () => {
