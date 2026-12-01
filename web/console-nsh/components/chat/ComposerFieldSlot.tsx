@@ -18,13 +18,12 @@
 import type { Bounds, JSX, TextLayoutLine } from "nsh";
 import { Text, View } from "nsh";
 import { textPoints } from "../../lib/stores/index.js";
-import { COMPOSER_FIELD_TEXT, COMPOSER_LINE_HEIGHT } from "./composerField";
+import { COMPOSER_FIELD_TEXT, COMPOSER_LINE_HEIGHT, COMPOSER_TWO_ROW_FIELD } from "./composerField";
 import type { ComposerRows } from "./composerRows";
 
-/** The slot's place in the row: what the field's own classes were (beside the controls, or across
- *  the whole row above them). */
+/** The slot's place in the row: beside the controls, or across the row above them. */
 export function composerSlotClass(rows: ComposerRows): string {
-  return rows === "one" ? "flex-1" : "w-full";
+  return rows === "one" ? "flex-1" : COMPOSER_TWO_ROW_FIELD;
 }
 
 /** The field inside the slot: the field's text, as wide as the slot, its own placeholder unseen. */

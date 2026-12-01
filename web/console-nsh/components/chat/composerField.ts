@@ -1,26 +1,44 @@
-// The composer field's box. On one row the field sits between the add button and the actions,
-// and its line of text shares their centre line. The box does not come from the field's measured
-// height, because a multiline field draws its first line at the top of its content box. A field
-// sized to its measured text plus even padding (as the composer used to be) is only centred when
-// every platform measures the line as LINE_HEIGHT. Instead the field is as tall as the controls
-// and the first line box starts where a LINE_HEIGHT line is centred in that height. The measured
-// height still fixes the content box, so a line measured a little taller is not scrolled or clipped:
-// the extra goes below the line.
+// The composer field's box. On one row (nothing typed, the composer unfocused) the field sits between
+// the add button and the actions, and its line of text shares their centre line. The box does not
+// come from the field's measured height, because a multiline field draws its first line at the top of
+// its content box. A field sized to its measured text plus even padding (as the composer used to be)
+// is only centred when every platform measures the line as LINE_HEIGHT. Instead the field is as tall
+// as the controls and the first line box starts where a LINE_HEIGHT line is centred in that height.
+// The measured height still fixes the content box, so a line measured a little taller is not scrolled
+// or clipped: the extra goes below the line.
 
 import { glassFill } from "../../lib/glassPolicy";
 
-/** The Vue field: IBM Plex Mono at 14pt in 1.58 lines. The functions below take the line at the
- *  font size shown (`textPoints(COMPOSER_LINE_HEIGHT)`), this one unless they are given another. */
-export const COMPOSER_LINE_HEIGHT = 22.12;
+/** The field's line: the conversation's normal text's (16pt in 27.2pt lines, ChatMarkdown.tsx). The
+ *  functions below take the line at the font size shown (`textPoints(COMPOSER_LINE_HEIGHT)`), this
+ *  one unless they are given another. */
+export const COMPOSER_LINE_HEIGHT = 27.2;
 /** The add button and Send: 38pt squares (`size-[38px]` in ChatComposer). */
 export const COMPOSER_CONTROL_SIZE = 38;
-/** The field's text: its font and size (also the hidden copies' in ComposerMeasure.tsx). */
-export const COMPOSER_FIELD_TEXT = "font-mono text-sm text-(--text-sm)";
-const DEFAULT_MAX_ROWS = 24;
+/** The field's text: its font and size (also the hidden copy's in ComposerMeasure.tsx). */
+export const COMPOSER_FIELD_TEXT = "font-mono text-base text-(--text-base)";
+const DEFAULT_MAX_ROWS = 20;
+/** The field's place above the controls: across the row, with margins that make the text look as far
+ *  from the frame's left edge as from its right. The hidden copy that measures the draft there takes
+ *  the same class (ComposerMeasure.tsx), or the measured height is another width's. Stretched by the
+ *  row rather than `w-full`: a full width plus the margins would run past the row's end. */
+export const COMPOSER_TWO_ROW_FIELD = "self-stretch ml-3 mr-2";
 
-/** One row: add, the field, actions. Two rows: the field above a row of the controls. */
+/** One row: add, the field, actions. Two rows: the field above the controls, which stay the same
+ *  views in the same order (composerLeadClass, composerActionsClass): a control taking the keyboard
+ *  focus as the field lets go of it is never made again under it. */
 export function composerRowClass(multi: boolean): string {
-  return multi ? "min-h-[104px] gap-2 px-2.5 pb-2 pt-3" : "min-h-[54px] flex-row items-center gap-2.5 px-2.5 py-2";
+  return multi ? "gap-2 px-2.5 pb-2 pt-3" : "min-h-[54px] flex-row items-center gap-2.5 px-2.5 py-2";
+}
+
+/** The add button's view: before the field on one row; at the frame's foot, left, on two. */
+export function composerLeadClass(multi: boolean): string {
+  return `flex-row items-center ${multi ? "absolute bottom-2 left-2.5" : ""}`;
+}
+
+/** The actions' view: after the field on one row; under it, at the row's end, on two. */
+export function composerActionsClass(multi: boolean): string {
+  return `shrink-0 flex-row items-center gap-2 ${multi ? "self-end" : ""}`;
 }
 
 /** The text's height: what the field reports, at least one line, at most the maximum rows. */

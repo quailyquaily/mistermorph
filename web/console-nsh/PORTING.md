@@ -231,22 +231,32 @@ Headless tests prove behaviour, not the look.
 - Headless screenshots catch compositor fades part-way (a tooltip looks half transparent): run a
   `frames` step before the shot.
 - A multiline `Input` draws its first line at the top of its content box, and the height
-  `onContentSizeChange` reports is the platform's measure (headless runs ignore `lineHeight`: 17pt
-  for a 22.12pt line). A field that must centre one line beside other controls gets a fixed box
+  `onContentSizeChange` reports is the platform's measure (headless runs ignore `lineHeight`: 20pt
+  for a 27.2pt line). A field that must centre one line beside other controls gets a fixed box
   with the line placed from `lineHeight`, not padding around the measured height
   (`components/chat/composerField.ts`).
 - A layout decided from an `Input`'s measured height must not change the width it was measured at,
-  or it feeds back on itself. Measure at the widths the layout can take with hidden copies of the
-  input instead (`components/chat/ComposerMeasure.tsx`). Hide them with `invisible`: on the web,
-  `focusable={false}`, `readonly` and `disabled` leave the `textarea` in the browser's Tab order
-  (Shift+Tab reached them), while `visibility: hidden` keeps the layout and drops the focus. Two
-  inputs laid out together report `onContentSizeChange` one after the other (a microtask between
-  them does not merge them), before the next frame is drawn. Headless runs measure a line break
-  as no break. `onContentSizeChange` fires only when the size changes, so a report alone cannot
-  say which value it measured: tag each with the value, take the heights as current a couple of
-  frames after a value that reported nothing, and keep the layout while they are older than the
-  value (`composerRows.ts`). Two inputs measuring one value report it one after the other: the
-  first report is not the value's last, so treat the value as settled only after those frames.
+  or it feeds back on itself. The composer's rows come from the draft being empty and the composer
+  being in use alone: one row only while both the draft is empty and nothing has the focus (no menu,
+  voice or edit under way either), else two, the field above the controls, two lines tall at least
+  (`components/chat/composerRows.ts`). Its height there is measured at the width it takes there, with
+  a hidden copy of the input (`components/chat/ComposerMeasure.tsx`) in the same row and slot classes
+  as the field's (`COMPOSER_TWO_ROW_FIELD`): another width is another height. Hide it with
+  `invisible`: on the web, `focusable={false}`, `readonly` and `disabled` leave the `textarea` in the
+  browser's Tab order (Shift+Tab reached them), while `visibility: hidden` keeps the layout and drops
+  the focus. Headless runs measure a line break as no break. `onContentSizeChange` fires only when
+  the size changes, so a report alone cannot say which value it measured: tag each with the value,
+  take the height as current a couple of frames after a value that reported nothing, and keep the
+  layout while it is older than the value (`composerRows.ts`). Two inputs measuring one value report
+  it one after the other (a microtask between them does not merge them), before the next frame is
+  drawn: the first report is not the value's last.
+- `w-full` with side margins runs past the end of a padded column by the margins (100% is of the
+  column's whole content width): a child with margins is stretched instead (`self-stretch ml-3 mr-2`).
+- A layout that changes as a field loses the focus must not make again the control that took it
+  (Tab out of the empty composer): the control goes, and the focus with it. The composer's add button
+  and actions are the same views in both layouts, in the same order around the field
+  (`composerLeadClass`, `composerActionsClass`). And a field that gets the focus back a moment later
+  (a menu closed) must not collapse in between: the composer waits 100 ms (`COLLAPSE_DELAY_MS`).
 - `LayoutAnimation.configureNext` on the web eases each view's `left`/`top`/`width`/`height`, so an
   `Input` whose width eases reflows its text on the way (it shows the widths in between). Let a
   change of width snap and ease only heights. The ease takes every frame change of the next commit,

@@ -1,39 +1,29 @@
-// Whether the composer lays out in one row (add, field, actions) or two (the field above a row of
-// the controls). Moving the field above the controls widens it, so a line that wraps beside the
-// controls can fit one line above them. Decided from the field's own height, the answer changed the
-// width it was measured at: the rows flipped on every layout pass. Keeping the one-row width above
-// the controls stopped that, but showed a narrow field in the two-row layout until the text
-// wrapped the full width too.
+// Whether the composer lays out in one row (add, field, actions) or two (the field above the
+// controls). One row is the compact composer of nothing to say: an empty draft, and no one at it. It
+// expands as soon as the field takes the focus (or one of its menus, the voice or an edit is under
+// way: ChatComposer's `expanded`), and stays expanded while there is a draft, focused or not. So
+// typing never changes the rows, and neither does what the draft measures: the field's width is the
+// same for every draft (a layout decided from the field's own height fed back on itself).
 //
-// So the rows come from the draft's height beside the controls, measured by a hidden copy of the
-// field whose width does not depend on the rows (ComposerMeasure.tsx); a second copy measures it
-// across the whole row, which is the height the field takes above the controls:
+// Two rows hold two lines at least, the draft's height across the row past that, measured by a hidden
+// copy of the field (ComposerMeasure.tsx).
 //
-// - one line beside the controls (and no line break): one row;
-// - more than that, or a line break: two rows, the field across the whole row at once, as tall as
-//   the draft is there. That may be a single line: the decision is made beside the controls, so
-//   the wider field cannot send the layout back.
-//
-// The same draft in the same window always gets the same layout, however it got there: typing,
-// deleting, pasting, clearing, sending or resizing. Nothing holds a layout for an edit to come.
-//
-// The copies report after they have laid a new draft out. Until they have, their heights belong to
-// an earlier draft, and a layout decided from them could move one way and straight back (cleared
-// and retyped in one go, a draft restored before the first measure). So a draft not measured yet
-// keeps the layout it has, except for what its text alone decides: empty is one row, a line break
-// is two rows.
+// The copy reports after it has laid a new draft out. Until it has, its height belongs to an earlier
+// draft, and a layout decided from it could move one way and straight back. So a draft not measured
+// yet keeps the layout it has, except for what its text alone decides: a line break is two rows. (A
+// draft restored in an unfocused composer is on one row for the moment it takes to measure it, and
+// then moves once.)
 import { effect, LayoutAnimation, reduceMotion, type Accessor, type Signal, untracked } from "nsh";
 import { COMPOSER_LINE_HEIGHT } from "./composerField";
 
 /** `one`: add, the field, actions. `two`: the field across the row, above the controls. */
 export type ComposerRows = "one" | "two";
 
-/** The draft's laid-out height beside the controls (`oneRow`) and across the row (`twoRows`), the
- *  draft they were measured for (`null`: not measured yet), and whether both copies have laid that
- *  draft out (`settled`): the first copy to report it does so before the second has. */
+/** The draft's laid-out height across the row, the draft it was measured for (`null`: not measured
+ *  yet), and whether the copy has surely laid that draft out (`settled`): what is reported in the
+ *  frames right after an edit is the edit's, what comes later a new width's. */
 export interface ComposerMeasures {
-  oneRow: number;
-  twoRows: number;
+  height: number;
   text: string | null;
   settled: boolean;
 }
@@ -46,47 +36,50 @@ export interface ComposerLayout {
 
 export const ONE_ROW: ComposerLayout = { rows: "one", height: COMPOSER_LINE_HEIGHT };
 
-/** Whether a measured height is one line (a platform may measure a line a little taller). */
-export function composerOneLine(height: number, line = COMPOSER_LINE_HEIGHT): boolean {
-  return !(height > line * 1.5);
-}
-
-/** The layout for `text`, given its heights at the two widths and the layout shown now. An empty
- *  draft is one row at once; a line break is two lines or more at any width, so it is two rows at
- *  once too (headless engines measure a break as no break: it is held at two lines at least). */
-export function composerLayout(text: string, measures: ComposerMeasures, current: ComposerLayout = ONE_ROW, line = COMPOSER_LINE_HEIGHT): ComposerLayout {
-  if (text === "") return ONE_ROW;
-  const lineBreak = text.includes("\n");
-  // Two rows hold two lines at least: a draft that left one row has room to grow into at once.
+/** The layout for `text`, given its measures, the layout shown now and whether the composer is
+ *  `expanded` (focused, or otherwise in use). Only an empty draft in a composer not in use is one
+ *  row. A line break is two rows at once, measured or not (headless engines measure a break as no
+ *  break: two rows hold two lines at least). */
+export function composerLayout(
+  text: string,
+  measures: ComposerMeasures,
+  current: ComposerLayout = ONE_ROW,
+  line = COMPOSER_LINE_HEIGHT,
+  expanded = false,
+): ComposerLayout {
+  // Two lines at least: there is room to grow into at once.
   const minimum = 2 * line;
+  if (text === "") return expanded ? { rows: "two", height: minimum } : ONE_ROW;
   if (measures.text !== text) {
-    // Not measured yet: keep what shows, unless the text alone says otherwise.
-    if (!lineBreak) return current;
+    // Not measured yet: keep what shows, unless the text alone or the composer's use says two rows.
+    if (current.rows === "one" && !expanded && !text.includes("\n")) return current;
     return { rows: "two", height: Math.max(current.rows === "two" ? current.height : 0, minimum) };
   }
-  if (!lineBreak && composerOneLine(measures.oneRow, line)) return { rows: "one", height: measures.oneRow };
-  return { rows: "two", height: Math.max(measures.twoRows, minimum) };
+  // Reports are rounded up to whole points: two lines reported as such are the minimum, so that the
+  // field does not grow by a fraction of a point as the draft reaches its second line.
+  return { rows: "two", height: measures.height <= Math.ceil(minimum) ? minimum : measures.height };
 }
 
 export function sameComposerLayout(a: ComposerLayout, b: ComposerLayout): boolean {
   return a.rows === b.rows && Math.abs(a.height - b.height) < 0.5;
 }
 
-/** Keeps `layout` on composerLayout's answer for the draft and its measures. The rows and the
- *  height change together. A change of rows snaps: eased, the field's frame would sweep from the
- *  one-row width to the full width and the text reflow on the way (nsh animates frames), the narrow
- *  in-between layout the two rows must never show. Above the controls the width stays, so a change
- *  of height that an edit made there eases (the Vue composer's height transition). Two more snap,
- *  as an eased commit eases every frame in it and would take other moves along (both seen in
- *  Chrome): a height that comes in before a change of rows has been drawn (a pasted draft's
- *  full-width height just after its rows: the field slid in from the one-row place), and a height
- *  that a new width made (a resize: the controls' row eased to its new width). `line` is a line's
- *  height at the font size shown. */
+/** Keeps `layout` on composerLayout's answer for the draft and its measures. The rows and the height
+ *  change together. A change of rows snaps: eased, the field's frame would sweep from the one-row
+ *  width to the full width and the text reflow on the way (nsh animates frames). Above the
+ *  controls the width stays, so a change of height that an edit made there eases (the Vue
+ *  composer's height transition). Two more snap, as an eased commit eases every frame in it and
+ *  would take other moves along (both seen in Chrome): a height that comes in before a change of
+ *  rows has been drawn (a pasted draft's full-width height just after its rows: the field slid in
+ *  from the one-row place), and a height that a new width made (a resize: the controls' row eased
+ *  to its new width). `line` is a line's height at the font size shown; `expanded`: the composer
+ *  is in use (composerLayout). */
 export function followComposerLayout(
   layout: Signal<ComposerLayout>,
   text: Accessor<string>,
   measures: Accessor<ComposerMeasures>,
   line: Accessor<number> = () => COMPOSER_LINE_HEIGHT,
+  expanded: Accessor<boolean> = () => false,
 ): void {
   let rowsMoving = 0;
   // The draft the layout shown was decided for.
@@ -95,14 +88,14 @@ export function followComposerLayout(
     const draft = text();
     const measured = measures();
     const lineHeight = line();
+    const inUse = expanded();
     untracked(() => {
       const current = layout();
-      const next = composerLayout(draft, measured, current, lineHeight);
+      const next = composerLayout(draft, measured, current, lineHeight, inUse);
       if (sameComposerLayout(current, next)) {
-        // Unchanged once both copies have laid this draft out, the layout shown is this draft's: a
-        // height that comes next is a new width's. Not before: the first copy to report leaves the
-        // layout as it was while the second has still to report the edit's height (a paste, which
-        // must ease). Heights from an earlier draft leave it with that draft.
+        // Unchanged once the copy has laid this draft out, the layout shown is this draft's: a
+        // height that comes next is a new width's. Heights from an earlier draft leave it with that
+        // draft.
         if (measured.text === draft && measured.settled) shownFor = draft;
         return;
       }
