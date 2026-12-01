@@ -26,7 +26,11 @@ import { t } from "../i18n";
 const LANGUAGES = [
   { title: "🗽 English", value: "en" },
   { title: "🐼 简体中文", value: "zh" },
+  { title: "🧋 繁體中文（台灣）", value: "zh-tw" },
   { title: "🌸 日本語", value: "ja" },
+  { title: "💃 Español", value: "es" },
+  { title: "🐯 한국어", value: "ko" },
+  { title: "🥐 Français", value: "fr" },
 ];
 
 /** A row's control at the right (`.settings-console-control`): at least 180pt, full width on phones. */
