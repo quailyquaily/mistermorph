@@ -141,3 +141,13 @@ Moved to ready/ on the owner's word ("move to ready"), after a fix by hand follo
 - The round-3 P2 (the Chrome Tab-order test in `tests/web/chat-composer-rows.test.tsx`) is not the code's: it is the run's TMPDIR. The review's `$dir/tmp/review-FT230` is 69 characters, too long for the Unix sockets Chrome makes in TMPDIR (about 107 bytes with its own folder and socket names), so Chrome does not start and every Chrome test fails within milliseconds. With that TMPDIR both tests of the file fail in 170 ms; with an ordinary one they pass, three times each, before and after the merge. Round 3's own "10 Chrome files from TMPDIR path length" was the same.
 - Checks on the merged head: gofmt, `go vet ./...` and `go test ./...` pass; `nsh check` is clean; `scripts/test.sh`: 220 files, `todo-calendar` (pre-existing) fails, and `chat-attachments` failed beside the others and passes on its own twice.
 - Not done: the two P3 notes carried since round 1 (Send during a recording in a new topic loses the spoken words; dictation started for a message edit lands in the ordinary draft after Cancel).
+
+## factory · review · 2026-12-01 23:13
+head: ef42a6e782a9de491589533027e9e6011ab74a27
+verdict: pass
+notes:
+- [P3] `web/console-nsh/components/chat/insertSpaced.ts:8`: inserted text after `=`, `*`, `_`, `<`, `$` or `-` gets a stray space (`--config=` + `world` → `--config= world`). Base glued these; add the unambiguous ones to the join rules.
+- [P3] `web/console-nsh/components/chat/insertSpaced.ts:8`: a word ending in `#` is glued (`C#` + `world` → `C#world`); treat `#` as opening only when the char before it is not a word character.
+- [P3] `web/console-nsh/components/chat/insertSpaced.ts:66`: the trailing side treats every quote, `/` and `.` as closing (`he said "hi"`, insert `loudly` at the opening quote → `he said loudly"hi"`).
+- [P3] `ChatComposer.tsx` / `chatController.ts`: Send during a new-topic recording still loses the spoken words (carried from round 1).
+- [P3] `ChatComposer.tsx` / `chatController.ts`: dictation started for an edit lands in the ordinary draft after Cancel (carried from round 1).
