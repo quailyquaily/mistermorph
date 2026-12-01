@@ -9,7 +9,7 @@ import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { gutterX, InlineNotice } from "../../components/knowledge/parts";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
-import { BackButton, Badge, Button, confirm, EmptyState, Icon, Page, PageTitle, Spinner, Tip } from "../../components/ui";
+import { BackButton, Button, confirm, EmptyState, Page, PageTitle, Spinner, Tip } from "../../components/ui";
 import { runtimeEndpointByRef } from "../../lib/core/context.js";
 import { endpointRefFromRouteParam, endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { pushNotice } from "../../lib/core/notices.js";
@@ -20,13 +20,12 @@ import { isMobile } from "../../lib/shell";
 import { onSystemBack } from "../../lib/systemBack";
 import { createKnownWorkspaces, workspaceName, type KnownWorkspace } from "./knownWorkspaces";
 
-/** Where an entry is known from, and whether its folder is there. */
+/** Where an entry is known from, the one that says most first: a row shows that one. */
 function sourcesOf(item: KnownWorkspace) {
-  const sources: { id: string; label: string; tone: "info" | "neutral" | "warn" }[] = [];
-  if (item.isDefault) sources.push({ id: "default", label: t("solo_workspaces_source_default"), tone: "info" });
-  if (item.attached) sources.push({ id: "attached", label: t("solo_workspaces_source_attached"), tone: "neutral" });
-  if (item.recent) sources.push({ id: "recent", label: t("solo_workspaces_source_recent"), tone: "neutral" });
-  if (!item.exists) sources.push({ id: "missing", label: t("solo_workspaces_missing"), tone: "warn" });
+  const sources: string[] = [];
+  if (item.isDefault) sources.push(t("solo_workspaces_source_default"));
+  if (item.attached) sources.push(t("solo_workspaces_source_attached"));
+  if (item.recent) sources.push(t("solo_workspaces_source_recent"));
   return sources;
 }
 
@@ -39,24 +38,39 @@ function topicsOf(item: KnownWorkspace) {
     : t("solo_workspaces_topics", { topics: titles });
 }
 
-function WorkspaceRow(props: { item: KnownWorkspace; busy: boolean; forgetting: boolean; onForget: () => void }) {
-  const name = () => workspaceName(props.item.display);
+const QUIET = "text-xs text-(--text-xs) leading-(--leading-18)";
+
+/**
+ * A workspace: its name and, across from it, the one word for where it is known from (all of them in
+ * the word's tooltip and accessible name); the path under them; under that, only where there is any,
+ * that the folder is gone and the topics it is attached to. Forget, which only a recent use has, is at
+ * the row's end.
+ */
+function WorkspaceRow(props: { item: KnownWorkspace; first: boolean; busy: boolean; forgetting: boolean; onForget: () => void }) {
+  const sources = () => sourcesOf(props.item);
+  const topics = () => topicsOf(props.item);
+  const forgetLabel = () => t("solo_workspaces_forget_label", { path: props.item.display });
   return (
     <View
-      class="flex-row items-start gap-3 border-b border-line-faint px-1 py-3"
+      class={`flex-row items-start gap-2 px-3 py-3 ${props.first ? "" : "border-t border-line-faint"}`}
       testID={`solo-workspace-${props.item.path}`}
     >
-      <View class="pt-0.5" accessibilityElementsHidden>
-        <Icon name="PhCube" size={18} color={props.item.exists ? "subtle" : "muted-foreground"} />
-      </View>
-      <View class="min-w-0 flex-1 gap-1">
-        <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-          <Text class={`min-w-0 shrink text-sm text-(--text-sm) leading-(--leading-20) ${props.item.exists ? "text-foreground" : "text-muted-foreground"}`}>
-            {name()}
+      <View class="min-w-0 flex-1 gap-0.5">
+        <View class="flex-row items-start gap-3">
+          <Text class={`min-w-0 flex-1 text-sm text-(--text-sm) leading-(--leading-20) ${props.item.exists ? "text-foreground" : "text-muted-foreground"}`}>
+            {workspaceName(props.item.display)}
           </Text>
-          <Each of={sourcesOf(props.item)} key={(source) => source.id}>
-            {(source) => <Badge label={source().label} tone={source().tone} />}
-          </Each>
+          <If when={sources().length > 0}>
+            <View
+              class="max-w-[45%] shrink-0"
+              accessible
+              accessibilityLabel={sources().join(", ")}
+              tooltip={sources().length > 1 ? <Tip text={sources().join(", ")} /> : undefined}
+              testID={`solo-workspace-source-${props.item.path}`}
+            >
+              <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">{sources()[0]}</Text>
+            </View>
+          </If>
         </View>
         {/* The whole path, on as many lines as it takes: it tells two workspaces of one name apart. */}
         <View selectable tooltip={<Tip text={props.item.path} />}>
@@ -64,23 +78,37 @@ function WorkspaceRow(props: { item: KnownWorkspace; busy: boolean; forgetting: 
             {props.item.display}
           </Text>
         </View>
-        <If when={topicsOf(props.item)}>
-          <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">{topicsOf(props.item)}</Text>
+        <If when={!props.item.exists || topics()}>
+          <View class="flex-row flex-wrap gap-x-2">
+            <If when={!props.item.exists}>
+              <Text class={`${QUIET} text-warn-dark`} testID={`solo-workspace-missing-${props.item.path}`}>
+                {t("solo_workspaces_missing")}
+              </Text>
+            </If>
+            <If when={topics()}>
+              <Text class={`min-w-0 shrink ${QUIET} text-muted-foreground`} testID={`solo-workspace-topics-${props.item.path}`}>
+                {topics()}
+              </Text>
+            </If>
+          </View>
         </If>
       </View>
-      <If when={props.item.recent}>
-        <Button
-          variant="plain"
-          size="xs"
-          label={t("solo_workspaces_forget")}
-          title={t("solo_workspaces_forget_label", { path: props.item.display })}
-          accessibilityLabel={t("solo_workspaces_forget_label", { path: props.item.display })}
-          loading={props.forgetting}
-          disabled={props.busy}
-          onPress={props.onForget}
-          testID={`solo-workspace-forget-${props.item.path}`}
-        />
-      </If>
+      {/* As wide without its button: the sources end in one line down the list. */}
+      <View class="w-8 items-center">
+        <If when={props.item.recent}>
+          <Button
+            variant="plain"
+            size="xs"
+            icon="PhX"
+            class="-my-1.5"
+            label={forgetLabel()}
+            loading={props.forgetting}
+            disabled={props.busy}
+            onPress={props.onForget}
+            testID={`solo-workspace-forget-${props.item.path}`}
+          />
+        </If>
+      </View>
     </View>
   );
 }
@@ -199,10 +227,9 @@ export function SoloWorkspacesPage() {
           style={edges.style()}
           scrollbar={SCROLLBAR}
         >
-          <View onLayout={edges.onContentLayout} class="w-full max-w-[832px] self-center pb-6 pt-3" style={{ paddingHorizontal: gutterX() }}>
-            <Text class="pb-2 text-sm text-(--text-sm) leading-(--leading-20-3) text-muted-foreground">{t("solo_workspaces_note")}</Text>
+          <View onLayout={edges.onContentLayout} class="w-full max-w-[832px] self-center pb-6 pt-2" style={{ paddingHorizontal: isMobile() ? 0 : gutterX() }}>
             <If when={known.status() === "failed" || known.status() === "unsupported"}>
-              <View class="gap-2 py-2">
+              <View class="gap-2 px-3 py-2">
                 <InlineNotice
                   text={
                     known.status() === "unsupported"
@@ -217,9 +244,8 @@ export function SoloWorkspacesPage() {
               </View>
             </If>
             <If when={known.status() === "loading"}>
-              <View class="flex-row items-center justify-center gap-2 py-8" accessibilityLabel={t("solo_workspaces_loading")} testID="solo-workspaces-loading">
-                <Spinner size={16} />
-                <Text class="text-sm text-(--text-sm) text-muted-foreground">{t("solo_workspaces_loading")}</Text>
+              <View class="items-center py-3" accessibilityLabel={t("solo_workspaces_loading")} testID="solo-workspaces-loading">
+                <Spinner />
               </View>
             </If>
             <If when={known.status() === "ready" && known.items().length === 0}>
@@ -237,9 +263,10 @@ export function SoloWorkspacesPage() {
             <If when={known.items().length > 0}>
               <View role="list" accessibilityLabel={t("solo_workspaces_title")}>
                 <Each of={known.items()} key={(item) => item.path}>
-                  {(item) => (
+                  {(item, index) => (
                     <WorkspaceRow
                       item={item()}
+                      first={index() === 0}
                       busy={busy()}
                       forgetting={known.change()?.kind === "forget" && known.change()?.path === item().path}
                       onForget={() => void forget(untracked(item))}
