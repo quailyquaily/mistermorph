@@ -1,8 +1,8 @@
 // The Models page (pages/models/ModelsPage.tsx): what the models cost. It opens from Usage, prices
 // one request on every model the catalog prices, shows the latest generation unless every one is
-// asked for, and keeps the model looked at in sight over a long list.
+// asked for, pins the model looked at when the filter leaves it out, and scrolls as one page.
 import { expect, test } from "nsh/test";
-import { openConsole } from "./harness";
+import { LOCAL_REF, openConsole, scrollProbe } from "./harness";
 
 const tier = (max: number | undefined, input: number, output: number, cached: number) => ({ ...(max ? { max_input_tokens: max } : {}), input, output, cached_input: cached });
 const MODELS = [
@@ -11,7 +11,7 @@ const MODELS = [
   { provider: "anthropic", model: "claude-haiku-5-5", input: 0.1, output: 0.5, cached_input: 0.01, context_window_tokens: 1000000, latest: true },
   { provider: "deepseek", model: "deepseek-v4-pro", input: 0.66, output: 1.98, cached_input: 0.022, context_window_tokens: 1000000, latest: true },
   { provider: "openai", model: "gpt-5.5-pro", input: 30, output: 180, latest: false },
-  // Enough older ones for the list to scroll.
+  // Enough older ones for the page to scroll well past the list's first rows.
   ...Array.from({ length: 12 }, (_, i) => ({ provider: "zai", model: `GLM-4.${i}`, input: 0.5 + i * 0.1, output: 2 + i * 0.2, latest: false })),
 ];
 const USAGE = { body: { summary: { requests: 1, total_tokens: 2, total_cost: 0.5 }, api_hosts: [], models: [] } };
@@ -106,19 +106,17 @@ test("a provider and a search narrow the list; the model looked at stays in sigh
   expect(app.count("id:models-pinned-anthropic/claude-haiku-5-5")).toBe(1);
 });
 
-test("the list sorts by a price, and a long list pins the model looked at", async () => {
+test("the list sorts by a price, and a model among the rows is never pinned, however far down", async () => {
   const { app } = await open();
   await app.waitFor(row("openai/gpt-6.2-astra"));
-  // Four rows: no pin while the model looked at is among them.
   expect(app.count("id:models-pinned-openai/gpt-6.2-astra")).toBe(0);
   await app.press(row("anthropic/claude-haiku-5-5"));
   await app.press("id:models-scope >> text:Every generation");
-  // Seventeen rows, and the cheapest is the last of them, past what the list shows before it scrolls.
-  await app.waitFor("id:models-pinned-anthropic/claude-haiku-5-5");
-  // One among the first rows is in sight already: no pin.
-  await app.press(row("openai/gpt-6.2-astra"));
-  await app.waitFor("id:models-pinned-anthropic/claude-haiku-5-5", { state: "gone" });
-  expect(app.count("id:models-pinned-openai/gpt-6.2-astra")).toBe(0);
+  await app.waitFor(row("openai/gpt-5.5-pro"));
+  // Seventeen rows, and the one looked at is the last of them: its row is there, so none is pinned.
+  expect(reads(app, "models-selected-rank", "#17 of 17")).toBe(true);
+  expect(app.count(row("anthropic/claude-haiku-5-5"))).toBe(1);
+  expect(app.count("id:models-pinned-anthropic/claude-haiku-5-5")).toBe(0);
   await app.press("id:models-sort >> text:Input");
   await app.waitFor(row("openai/gpt-5.5-pro"));
   const names = app.texts().filter((text) => /^(gpt|claude|deepseek|GLM)-/.test(text));
@@ -126,6 +124,44 @@ test("the list sorts by a price, and a long list pins the model looked at", asyn
   expect(names.indexOf("gpt-5.5-pro")).toBeGreaterThan(-1);
   expect(names.indexOf("gpt-5.5-pro")).toBeLessThan(names.lastIndexOf("gpt-6.2-astra"));
 });
+
+// Where the page is scrolled (lib/scrollMemory.ts, through tests/scrollProbeConsole.tsx).
+const PAGE_AREA = `models|${LOCAL_REF}|2|body`;
+for (const { name, rowHeight, size } of [
+  { name: "desktop", rowHeight: 44, size: { width: 1280, height: 600 } },
+  { name: "phone", rowHeight: 52, size: { platform: "android" as const, width: 390, height: 844 } },
+]) {
+  test(`${name}: every row is laid out, and a scroll over the list is the page's`, async () => {
+    const { app } = await open("/e/default/models", { scrollProbe: true, ...size });
+    const probe = scrollProbe(app);
+    const pageAt = () => probe.live(PAGE_AREA) ?? 0;
+    // The probe's posts come without a change of the app, which `waitUntil` waits for.
+    const settled = async () => {
+      for (let last = -1; last !== pageAt(); ) {
+        last = pageAt();
+        await app.wait(300);
+      }
+      return pageAt();
+    };
+    await app.waitFor(row("openai/gpt-6.2-astra"));
+    // Pressed, it stays the one looked at: the hero over the list keeps its height.
+    await app.press(row("openai/gpt-6.2-astra"));
+    // The foot of the page with the latest generation's four rows.
+    await app.scroll("id:models-rows", 5000);
+    const four = await settled();
+    expect(four).toBeGreaterThan(0);
+    await app.press("id:models-scope >> text:Every generation");
+    await app.waitFor(row("zai/GLM-4.11"));
+    for (const model of MODELS) expect(app.count(row(`${model.provider}/${model.model}`))).toBe(1);
+    // A short scroll over the rows moves the page, and by all of it: the list takes none.
+    const before = await settled();
+    await app.scroll("id:models-rows", 200);
+    expect((await settled()) - before).toBe(200);
+    // The page's foot is further down by all thirteen rows that joined, none of them cut off.
+    await app.scroll("id:models-rows", 5000);
+    expect((await settled()) - four).toBeGreaterThanOrEqual(13 * rowHeight);
+  });
+}
 
 test("on a phone the page is one column with the same parts, and Back goes to Usage", async () => {
   const { app } = await open("/e/default/models", { platform: "android", width: 390, height: 844 });

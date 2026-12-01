@@ -21,8 +21,8 @@ would cost on each. It opens from Usage (the Models button in its bar) at
   written. Models the filter leaves out stay on the map, faint.
 - **The list**, by what the request costs (or by input price, output price or context window):
   each row a bar of the cost in its three parts, how many times the cheapest it is, its prices
-  and its context window. Ten rows show before the list scrolls in its own box. When the model
-  looked at is further down, or the filter leaves it out, its row is pinned over the list.
+  and its context window. Every row shows, and the list scrolls with the page. When the filter
+  leaves out the model looked at, its row is pinned over the list.
 
 ## How a request is priced
 
@@ -66,5 +66,6 @@ Prices are those of the catalog built into this version of morph, not live ones.
 
 - `lib/core/models-library.test.mjs`: the pricing, the tiers, the filter, the ranks and the scales.
 - `tests/models-page.test.tsx`: the way in and back, the default generation, tiers on the map, the
-  provider and search filters, sorting, the pinned row, the phone layout, a failed load.
+  provider and search filters, sorting, the pinned row, the list in the page's scroll, the phone
+  layout, a failed load.
 - `internal/modelslibrary`: the join, and that every model named as latest is priced.
