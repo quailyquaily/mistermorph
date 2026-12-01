@@ -72,3 +72,24 @@ notes:
 
 ## factory · 2026-12-02 07:05
 not shipped: conflicts with `master` (head `17aa643b`) in `docs/console/models.md` and `web/console-nsh/tests/models-page.test.tsx`. Back in `review/`; the next review merges `master` and fixes it.
+
+## factory · review · 2026-12-02 07:51
+head: 3fdf240ebaf3b06220bd69ed8769ff96c9016ede
+verdict: pass
+notes:
+- Reviewed `origin/master...3fdf240e` (base `02780e44`). The merge resolved master's conflict in
+  `docs/console/models.md` and `tests/models-page.test.tsx`: the docs sentence keeps both FT233's
+  dropdowns (and *Custom*) and FT234's "list in the page's scroll"; the long-list test keeps FT234's
+  version (no long-list pin), with master's `choose(...)` helper for the scope dropdown. No conflict
+  markers; `git diff --check` clean.
+- Independence caveat: the merge was made earlier in this same coder session, so the review is not a
+  second pair of eyes on the conflict resolution. Re-runs and mutation checks stand in: the head
+  tests fail on master's page (3), with rows clipped to `maxHeight` (3), and with the pin never
+  shown (1) — so they catch the old behaviour.
+- `gofmt`/`go vet`/`go test ./...` pass; `nsh check` passes; `models-page.test.tsx` 11/11.
+- Pre-existing, not from this item (fail the same way on untouched `origin/master`):
+  `tests/todo-calendar.test.tsx`, one case in `tests/web/chat-composer-rows.test.tsx`, and
+  `tests/i18n-languages.test.tsx` (master's zh-tw/es/ko/fr tables lack FT233's
+  `models_preset_custom`) — the last needs its own item.
+- Not checked: real-browser layout; the models-page tests run only in the headless engine
+  (`host.handlers` is unsupported in Chrome).
