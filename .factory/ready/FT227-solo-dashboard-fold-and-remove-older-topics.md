@@ -100,3 +100,8 @@ Installs: none.
 Tests: `go vet ./...` and `go test ./...` pass. `nsh check` passes. The Console suite (`scripts/test.sh`) has one pre-existing failure in `todo-calendar.test.tsx` (6 of 10 tests fail the same way without these changes — a timezone issue on this machine).
 
 Not checked: the UI was not visually verified in the real Console, desktop, Android or iOS apps. Chrome screenshot of the test fixture shows the hint aligned with the title.
+
+
+## factory · review · 2026-12-01 12:30
+head: 37f94e1edfc2aba04f99fd50928f0a6838a28994
+verdict: pass
