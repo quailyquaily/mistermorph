@@ -324,7 +324,8 @@ for (const viewport of [
       expect(size(topic.app, "text:Third")).toBe(scalePoints(16, level));
       expect(size(topic.app, "text:code")).toBe(scalePoints(14, level));
       expect(size(topic.app, "id:chat-code-block >> text:const")).toBe(scalePoints(12.88, level));
-      expect(size(topic.app, "text:Tell Morph anything")).toBe(scalePoints(14, level));
+      // The message being written is as large as the messages.
+      expect(size(topic.app, "text:Tell Morph anything")).toBe(scalePoints(16, level));
     });
   }
 }

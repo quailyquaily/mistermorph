@@ -43,7 +43,7 @@ import { isMobile } from "../../lib/shell";
 import { SystemBackScope } from "../../lib/systemBack";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { textPoints } from "../../lib/stores/index.js";
-import { COMPOSER_LINE_HEIGHT, COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_VOICE_BAR_CLASS, composerFieldBox, composerFrameClass, composerRowClass } from "./composerField";
+import { COMPOSER_LINE_HEIGHT, COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_VOICE_BAR_CLASS, composerActionsClass, composerFieldBox, composerFrameClass, composerLeadClass, composerRowClass } from "./composerField";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { COMPOSER_INPUT_CLASS, ComposerFieldSlot, composerPlaceholderShown } from "./ComposerFieldSlot";
 import { ComposerMeasure, INITIAL_MEASURES } from "./ComposerMeasure";
@@ -65,6 +65,9 @@ const POPUP_GAP = 8;
 const CONTROL_SIZE = 38;
 const CONTROL_FROM_BOTTOM = CONTROL_SIZE + 8 + 1;
 const VOICE_HIT_SLOP = 3;
+/** How long the empty composer stays expanded once no one is at it: past the moment between a menu
+ *  closing and the field taking the focus back, which would collapse it and expand it again. */
+const COLLAPSE_DELAY_MS = 100;
 
 export interface ComposerFileItem {
   id: string;
@@ -295,7 +298,6 @@ export function ChatComposer(props: ChatComposerProps) {
   const suggestionIndex = signal({ identity: "", index: 0 });
   const historyIndex = signal(-1);
   const measures = signal(INITIAL_MEASURES);
-  const actionsWidth = signal(0);
   let applyingHistory = false;
 
   const value = () => String(props.value ?? "");
@@ -357,9 +359,23 @@ export function ChatComposer(props: ChatComposerProps) {
     const chosen = String(selectedProfile()?.title ?? "").trim();
     return label && chosen ? `${label}: ${chosen}` : label || chosen;
   };
-  // One row while the text is one line beside the controls; past that (or with a line break), the
-  // field goes above them across the whole row at once. Decided from the text's height beside the
-  // controls, which the layout does not change, so it never flips back on its own (composerRows.ts).
+  // In use: the field has the focus, one of the composer's menus is open, the voice is heard or
+  // transcribed, or a sent message is being edited.
+  const profileSheetOpen = signal(false);
+  const addOpen = signal(false);
+  const inUse = () => focused() || addOpen() || profileSheetOpen() || voiceActive() || props.editQuote !== undefined;
+  const expanded = signal(untracked(inUse));
+  effect(() => {
+    if (inUse()) {
+      expanded.set(true);
+      return;
+    }
+    if (!untracked(expanded)) return;
+    const timer = setTimeout(() => expanded.set(false), COLLAPSE_DELAY_MS);
+    cleanup(() => clearTimeout(timer));
+  });
+  // One row while the draft is empty and the composer is not in use; else the field goes above the
+  // controls, across the whole row (composerRows.ts).
   const layout = signal<ComposerLayout>(ONE_ROW);
   const multiRow = () => layout().rows === "two";
   // On one row the field is as tall as the controls with its line on their centre line
@@ -368,7 +384,7 @@ export function ChatComposer(props: ChatComposerProps) {
   // One line, cut with an ellipsis, over the field's first line (ComposerFieldSlot.tsx).
   const placeholderShown = () => composerPlaceholderShown(props.placeholder, value(), composing());
   // Rows change in one snap, heights above the controls ease; the history above moves with them.
-  followComposerLayout(layout, value, measures, () => textPoints(COMPOSER_LINE_HEIGHT));
+  followComposerLayout(layout, value, measures, () => textPoints(COMPOSER_LINE_HEIGHT), expanded);
   // Enter sends where application shortcuts are on (lib/shortcutPolicy.ts) and is a new line where
   // they are off; while suggestions show it picks one, everywhere (the list is a popup).
   const enterSends = () => props.submitOnEnter !== false && shortcutsEligible();
@@ -610,7 +626,6 @@ export function ChatComposer(props: ChatComposerProps) {
     action();
   }
 
-  const profileSheetOpen = signal(false);
   trackPopup(profileSheetOpen);
   // The profile picker's and the add menu's lists open beyond the whole composer (as a dock's panel
   // over the dock): what they clear above and below their button is the frame around it
@@ -675,7 +690,6 @@ export function ChatComposer(props: ChatComposerProps) {
   // own box), its label for screen readers only (the Vue console's `.chat-composer-add-menu`); the
   // line-soft fill while the menu is open or a workspace is attached. `named`: it carries the label
   // and testID itself (the touch screens' menu); PopoverPicker's trigger carries them on desktops.
-  const addOpen = signal(false);
   const addTrigger = (named = true): JSX.Element => (
     <View
       class={`${circleButtonClass({ size: "md" })} aria-expanded:bg-segment ${props.attachActive || addOpen() ? "bg-segment" : ""}`}
@@ -961,7 +975,7 @@ export function ChatComposer(props: ChatComposerProps) {
   }
 
   const actions = () => (
-    <View class="shrink-0 flex-row items-center gap-2" onLayout={({ bounds }) => actionsWidth.set(bounds.size.width)}>
+    <View class={composerActionsClass(multiRow())}>
             <If when={profiles().length > 1}>
               {/* The profile picker: a 38pt pill as tall as the buttons beside it, the plain button's
                   hover and press, the whole of it the trigger. On desktops its list opens beyond the
@@ -1182,24 +1196,26 @@ export function ChatComposer(props: ChatComposerProps) {
             </If>
           </View>
         </If>
-        {/* One row (add, the field, actions) while the text is one line; longer, the field goes above
-            a row of the controls across the whole width, as the Vue composer's multi-row grid does
-            (composerRows.ts). The field stays the same element, so it keeps its focus, caret and
-            composition; ComposerMeasure measures the draft at both widths. Its slot draws the
-            placeholder on one line (ComposerFieldSlot.tsx). */}
+        {/* One row (add, the field, actions) while there is no draft and the composer is not in use;
+            else the field goes above the controls across the whole width (composerRows.ts). The
+            field stays the same element, so it keeps its focus, caret and composition;
+            ComposerMeasure measures the draft across the row. Its slot draws the placeholder on one
+            line (ComposerFieldSlot.tsx). */}
         <View class={composerRowClass(multiRow())} testID={props.onPasteContent ? "chat-composer-takes-files" : undefined}>
-          <ComposerMeasure text={value()} actionsWidth={actionsWidth()} onMeasure={(next) => measures.set(next)} />
-          {/* What stands before the field on one row, in a view that is always there (not laid out
-              on two rows). Put straight into the row, the add button (a trigger and its popover's
-              anchor) coming back as two rows became one made the row move the field's slot after
-              it: a native move of a focused field drops its focus on the phones while the keyboard
-              stays up (the web's runtime moves the siblings instead). Nothing in front of the slot
-              now comes or goes, so the field is never moved. */}
-          <View class="flex-row items-center" style={{ display: multiRow() ? "none" : "flex" }} testID="chat-composer-lead">
-            <If when={!multiRow() && !props.attachHidden}>{addControl()}</If>
-            {/* Without the add button the text keeps clear of the pill's round end (28pt in, as a
-                list's names stand from its markers). */}
-            <If when={!multiRow() && props.attachHidden}>
+          <ComposerMeasure text={value()} onMeasure={(next) => measures.set(next)} />
+          {/* The add button, in a view that is always there: before the field on one row, at the
+              frame's foot on two. It and the actions are the same views in both layouts, before and
+              after the field's slot. Were they made again as the rows change, a control that takes
+              the keyboard focus from the empty field (Tab) would go as it got it, and one coming
+              back before the slot made the row move the slot after it: a native move of a focused
+              field drops its focus on the phones while the keyboard stays up. */}
+          <View class={composerLeadClass(multiRow())} testID="chat-composer-lead">
+            <If
+              when={props.attachHidden}
+              else={addControl()}
+            >
+              {/* Without the add button the text keeps clear of the pill's round end (28pt in, as a
+                  list's names stand from its markers). */}
               <View class="w-2" accessibilityElementsHidden />
             </If>
           </View>
@@ -1249,16 +1265,7 @@ export function ChatComposer(props: ChatComposerProps) {
               style={fieldBox()}
             />
           </ComposerFieldSlot>
-          <If when={!multiRow()}>{actions()}</If>
-          <If when={multiRow()}>
-            <View class="flex-row items-center justify-between">
-              {/* Without an add button the actions keep their side. */}
-              <If when={!props.attachHidden} else={<View />}>
-                {addControl()}
-              </If>
-              {actions()}
-            </View>
-          </If>
+          {actions()}
         </View>
         {/* While files are dragged over the frame: a ring on its border and one line saying a drop
             lands here. It takes no pointer, so the frame under it stays the target. */}
