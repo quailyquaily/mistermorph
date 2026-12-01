@@ -38,7 +38,7 @@ import { EdgeScroll } from "../../components/motion/ScrollEdges";
 import { hint, ObserveSection, t, wholeNumber } from "../../components/observe/parts";
 import { Fader } from "../../components/shared/Fader";
 import { RollingNumber } from "../../components/shared/RollingNumber";
-import { BackButton, EmptyState, Page, PageTitle, ProgressBar, Tabs, TextField, Tip, TipButton } from "../../components/ui";
+import { BackButton, EmptyState, Page, PageTitle, ProgressBar, SelectField, Tabs, TextField, Tip, TipButton } from "../../components/ui";
 import { CONTROL_CORNERS } from "../../components/corners";
 import { pageGap } from "../../components/frame/metrics";
 
@@ -96,6 +96,10 @@ const LABEL = "font-mono text-(--text-11) uppercase leading-normal tracking-[0.6
 const MONO = "font-mono tabular-nums";
 /** The map's glide, and the bars': an instrument settling. */
 const GLIDE = { transitionDuration: motionMs(450), transitionTimingFunction: "cubic-bezier(0.2, 0.7, 0.2, 1)" } as const;
+/** The workload's and the generations' dropdowns in a wide window: one width, so what is beside them lines up. */
+const CONTROL_COLUMN = "w-55 shrink-0";
+/** The three faders in one row (200 each, 20 apart): with less beside the workload they go under it. */
+const FADERS_WIDTH = 640;
 /** A dot's press target, and its drawn sizes. */
 const DOT_BOX = 20;
 const DOT = 9;
@@ -221,6 +225,8 @@ export function ModelsBoard(props: { models: Model[]; gap?: number }) {
   const selected = computed<Priced | undefined>(() => library().all.find((model) => model.id === picked()) ?? library().scope[0]);
   const inRows = (id: string) => library().rows.some((model) => model.id === id);
   const wide = () => windowSize().width > 900;
+  // A dropdown's and the search's height: the faders' beside them, or a finger's on a phone.
+  const controlSize = () => (isMobile() ? "md" : "sm");
 
   // The workload the request is, if it is one of them.
   const preset = () => REQUEST_PRESETS.find((item) => item.input === request().input && item.output === request().output && item.cache === request().cache)?.id ?? "";
@@ -531,19 +537,26 @@ export function ModelsBoard(props: { models: Model[]; gap?: number }) {
 
   return (
     <View style={{ rowGap: props.gap ?? pageGap() }}>
-      {/* The request to price: a workload, or the three faders. */}
+      {/* The request to price: a workload beside the three faders, over them in a narrow window. A request
+          the faders made that is no workload's is a custom one. */}
       <View class="flex-row flex-wrap items-end gap-x-6 gap-y-3" testID="models-request">
-        <Tabs
-          accessibilityLabel={t("models_request")}
-          items={REQUEST_PRESETS.map((item) => ({ id: item.id, label: t(`models_preset_${item.id}`) }))}
-          value={preset()}
-          onChange={(id) => {
-            const next = REQUEST_PRESETS.find((item) => item.id === id);
-            if (next) request.set({ input: next.input, output: next.output, cache: next.cache });
-          }}
-          testID="models-presets"
-        />
-        <View class="min-w-0 flex-1 flex-row flex-wrap gap-x-5 gap-y-3" style={{ flexBasis: 420 }}>
+        {/* Its label on the line of the faders' labels beside it. */}
+        <View class={`gap-2 ${wide() ? CONTROL_COLUMN : "w-full"}`}>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("models_request")}</Text>
+          <SelectField
+            accessibilityLabel={t("models_request")}
+            placeholder={t("models_preset_custom")}
+            items={REQUEST_PRESETS.map((item) => ({ value: item.id, label: t(`models_preset_${item.id}`) }))}
+            value={preset() || null}
+            onChange={(id) => {
+              const next = REQUEST_PRESETS.find((item) => item.id === id);
+              if (next) request.set({ input: next.input, output: next.output, cache: next.cache });
+            }}
+            size={controlSize()}
+            testID="models-presets"
+          />
+        </View>
+        <View class="min-w-0 flex-1 flex-row flex-wrap gap-x-5 gap-y-3" style={{ flexBasis: FADERS_WIDTH }}>
           <RequestFader
             label={t("models_input_tokens")}
             readout={wholeNumber(request().input)}
@@ -569,30 +582,36 @@ export function ModelsBoard(props: { models: Model[]; gap?: number }) {
         </View>
       </View>
 
-      {/* Which models: the latest generation or every one, a search, and a provider (the map's legend). */}
-      <View class="flex-row flex-wrap items-center gap-x-3 gap-y-2" testID="models-filter">
-        <Tabs
-          accessibilityLabel={t("models_scope")}
-          items={[
-            { id: "latest", label: t("models_scope_latest"), count: models().filter((model) => model.latest).length },
-            { id: "all", label: t("models_scope_all"), count: models().length },
-          ]}
-          value={scope()}
-          onChange={(id) => scope.set(id as "latest" | "all")}
-          testID="models-scope"
-        />
-        <TextField
-          class={isMobile() ? "self-stretch" : "w-60"}
-          value={query()}
-          onChange={(value) => query.set(value)}
-          leadingIcon="PhMagnifyingGlass"
-          placeholder={t("models_search")}
-          accessibilityLabel={t("models_search")}
-          clearable
-          clearLabel={t("action_clear")}
-          testID="models-search"
-        />
-        <View class="min-w-0 flex-1 flex-row flex-wrap gap-1.5" style={{ flexBasis: 320 }} role="tablist" accessibilityLabel={t("models_provider")}>
+      {/* Which models: the latest generation or every one beside a search, and under them, on a row of
+          its own at every width, the providers (the map's legend). */}
+      <View class="gap-3" testID="models-filter">
+        <View class="flex-row flex-wrap items-center gap-x-6 gap-y-3">
+          <SelectField
+            placeholder={t("models_scope")}
+            items={[
+              { value: "latest", label: `${t("models_scope_latest")} · ${models().filter((model) => model.latest).length}` },
+              { value: "all", label: `${t("models_scope_all")} · ${models().length}` },
+            ]}
+            value={scope()}
+            onChange={(id) => scope.set(id as "latest" | "all")}
+            size={controlSize()}
+            class={wide() ? CONTROL_COLUMN : "min-w-0 grow shrink basis-[200px]"}
+            testID="models-scope"
+          />
+          <TextField
+            size={controlSize()}
+            class="min-w-0 grow shrink basis-[200px]"
+            value={query()}
+            onChange={(value) => query.set(value)}
+            leadingIcon="PhMagnifyingGlass"
+            placeholder={t("models_search")}
+            accessibilityLabel={t("models_search")}
+            clearable
+            clearLabel={t("action_clear")}
+            testID="models-search"
+          />
+        </View>
+        <View class="w-full flex-row flex-wrap gap-1.5" role="tablist" accessibilityLabel={t("models_provider")} testID="models-provider">
           <Each of={["all", ...PROVIDER_GROUPS, OTHER_GROUP].filter((id) => id === "all" || counts()[id] > 0)} key={(id) => id}>
             {(id) => (
               <TipButton
