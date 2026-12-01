@@ -63,8 +63,10 @@ func AgentFields() []Field {
 		{Path: "tools.coder.bypass_approvals.claude", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.bypass_approvals.agy", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.bypass_approvals.grok", Kind: KindBool, ApplyMode: ApplyNextGeneration},
-		// The name set of new spawn and coder workers (agent.WorkerNameSets).
-		{Path: "tools.agent_name_set", Kind: KindString, ApplyMode: ApplyNextGeneration, Enum: []string{"scientists", "musicians", "artists"}},
+		// The name set of new spawn and coder workers (agent.WorkerNameSets), and of new topics'
+		// avatars: never the same one (agentsettings refuses it).
+		{Path: "tools.agent_name_set", Kind: KindString, ApplyMode: ApplyNextGeneration, Enum: []string{"scientists", "musicians", "artists", "rare"}},
+		{Path: "avatars.name_set", Kind: KindString, ApplyMode: ApplyNextGeneration, Enum: []string{"scientists", "musicians", "artists", "rare"}},
 		{Path: "tools.contacts_send.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.job_manage.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		// The earlier switch of job_manage; it applies while tools.job_manage.enabled is not set.

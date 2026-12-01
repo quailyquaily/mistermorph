@@ -5091,15 +5091,25 @@ components:
         avatar:
           type: object
           description: Who works in the topic, the agent's avatar there (docs/agents.md). The runtime draws
-            it when the topic comes into being, with a name no other topic's avatar has while one is
-            left; a topic recorded before avatars gets the one its id gives. The name is two slugs the
-            Console puts into words in its own language ("frost" and "fox" are "Frost Fox", 霜狐, 霜の狐).
-          required: [prefix, core, profile_image_index]
+            it when the topic comes into being, from the set the avatars take (avatars.name_set), with a
+            name no other topic's avatar has while one is left; a topic recorded before avatars gets a
+            rare name its id gives. The Console puts the name into words in its own language (the rare
+            "frost" and "fox" are "Frost Fox", 霜狐, 霜の狐).
+          required: [profile_image_index]
           properties:
+            name_set:
+              type: string
+              enum: [scientists, musicians, artists, rare]
+            name_index:
+              type: integer
+              minimum: 0
+              description: The name's index in its set's pool.
             prefix:
               type: string
+              description: A rare name's first part; an avatar recorded before name sets has its parts alone.
             core:
               type: string
+              description: A rare name's second part.
             profile_image_index:
               type: integer
               minimum: 0
@@ -6520,6 +6530,13 @@ components:
           $ref: '#/components/schemas/AgentsettingsSkillsSettingsPayload'
         tools:
           $ref: '#/components/schemas/AgentsettingsToolsSettingsPayload'
+        avatars:
+          type: object
+          description: avatars.name_set, the name set new topics' avatars are named from. Never tools.agent_name_set. A missing or unknown stored value reads as rare.
+          properties:
+            name_set:
+              type: string
+              enum: [scientists, musicians, artists, rare]
         mcp:
           $ref: '#/components/schemas/AgentsettingsMCPSettingsPayload'
         config_path:
@@ -6885,7 +6902,8 @@ components:
           - scientists
           - musicians
           - artists
-          description: tools.agent_name_set, the name set of new spawn and coder workers. A missing or unknown stored value reads as scientists.
+          - rare
+          description: tools.agent_name_set, the name set of new spawn and coder workers (rare is two-part names, "Frost Fox"). Never avatars.name_set. A missing or unknown stored value reads as scientists.
       x-source: internal/agentsettings/handler.go:ToolsSettingsPayload
       required:
       - write_file
@@ -7006,6 +7024,13 @@ components:
           $ref: '#/components/schemas/AgentsettingsSkillsSettingsUpdate'
         tools:
           $ref: '#/components/schemas/AgentsettingsToolsSettingsUpdate'
+        avatars:
+          type: object
+          properties:
+            name_set:
+              type: string
+              nullable: true
+              description: One of scientists, musicians, artists or rare (any case); anything else, or the subagents' set (as saved with it, or else as stored), is rejected with 400.
         mcp:
           $ref: '#/components/schemas/AgentsettingsMCPSettingsUpdate'
       x-source: internal/agentsettings/handler.go:AgentSettingsUpdate
@@ -7216,7 +7241,7 @@ components:
         agent_name_set:
           type: string
           nullable: true
-          description: One of scientists, musicians or artists (any case); anything else is rejected with 400.
+          description: One of scientists, musicians, artists or rare (any case); anything else, or the avatars' set (as saved with it, or else as stored), is rejected with 400.
       x-source: internal/agentsettings/handler.go:ToolsSettingsUpdate
     AgentsettingsToolEnabledUpdate:
       type: object

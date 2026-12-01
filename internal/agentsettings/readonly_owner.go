@@ -64,6 +64,7 @@ func (o *readOnlyOwner) View(context.Context) (AgentSettingsView, error) {
 		EnvManaged:     envManaged,
 		Skills:         skills,
 		Tools:          toolsSettingsFromReader(o.reader),
+		Avatars:        avatarsSettingsFromReader(o.reader),
 		MCP:            mcpSettingsFromReader(o.reader),
 		ConfigPath:     configPath,
 		ConfigExists:   configExists,

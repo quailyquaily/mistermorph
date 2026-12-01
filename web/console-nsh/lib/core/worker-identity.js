@@ -4,10 +4,13 @@
 // switching the language changes only the name shown. The worker's identity is its id, never its
 // name.
 
-// The name sets a user can pick on the Tools page (tools.agent_name_set), in the order offered.
-// A task names its workers from the set it started with; scientists are the default, and the only
-// set before name sets existed.
-export const WORKER_NAME_SETS = Object.freeze(["scientists", "musicians", "artists"]);
+import { RARE_NAME_POOLS } from "./rare-names.js";
+
+// The name sets, in the order the Persona page offers them: the subagents and coders take one
+// (tools.agent_name_set), the avatars at work in topics another (avatars.name_set,
+// avatar-identity.js). A task names its workers from the set it started with; scientists are the
+// workers' default, and the only set before name sets existed.
+export const WORKER_NAME_SETS = Object.freeze(["scientists", "musicians", "artists", "rare"]);
 export const DEFAULT_WORKER_NAME_SET = "scientists";
 
 // The name pools of each set. Every language names the same person at the same position, in the
@@ -85,6 +88,8 @@ export const WORKER_NAME_SET_POOLS = Object.freeze({
   scientists: WORKER_NAME_POOLS,
   musicians: MUSICIAN_WORKER_NAME_POOLS,
   artists: ARTIST_WORKER_NAME_POOLS,
+  // Two parts, as a rare item's name in Diablo II ("Frost Fox"): rare-names.js.
+  rare: RARE_NAME_POOLS,
 });
 
 // The ordinary first names workers had before they were named after scientists. Records the

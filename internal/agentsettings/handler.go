@@ -154,6 +154,17 @@ type MCPSettingsUpdate struct {
 	Servers *[]MCPServerSettings `json:"servers,omitempty"`
 }
 
+// AvatarsSettingsPayload is avatars.name_set: the set new topics' avatars are named from
+// (internal/namesets). It is never tools.agent_name_set. A missing or unknown stored value reads as
+// the rare names.
+type AvatarsSettingsPayload struct {
+	NameSet string `json:"name_set"`
+}
+
+type AvatarsSettingsUpdate struct {
+	NameSet *string `json:"name_set,omitempty"`
+}
+
 type AgentSettingsUpdate struct {
 	ConfigRevision string                     `json:"config_revision,omitempty"`
 	ConfigChanges  map[string]json.RawMessage `json:"config_changes,omitempty"`
@@ -161,6 +172,7 @@ type AgentSettingsUpdate struct {
 	LLM            LLMSettingsUpdate          `json:"llm"`
 	Skills         *SkillsSettingsUpdate      `json:"skills,omitempty"`
 	Tools          *ToolsSettingsUpdate       `json:"tools,omitempty"`
+	Avatars        *AvatarsSettingsUpdate     `json:"avatars,omitempty"`
 	MCP            *MCPSettingsUpdate         `json:"mcp,omitempty"`
 }
 
@@ -174,6 +186,7 @@ type AgentSettingsView struct {
 	SecretFields   SecretFieldsPayload                  `json:"secret_fields,omitempty"`
 	Skills         SkillsSettingsPayload                `json:"skills"`
 	Tools          ToolsSettingsPayload                 `json:"tools"`
+	Avatars        AvatarsSettingsPayload               `json:"avatars"`
 	MCP            MCPSettingsPayload                   `json:"mcp"`
 	ConfigPath     string                               `json:"config_path"`
 	ConfigExists   bool                                 `json:"config_exists"`

@@ -45,7 +45,7 @@ function thread(kind: "card" | "summary"): SoloThreadView {
     summary: kind === "summary" ? SUMMARY : "",
     continued: false,
     participants: [{ id: "worker-1", name: "Ada", kind: "subagent", status: "running" }],
-    avatar: withAvatar() ? { prefix: "frost", core: "fox", profileImageIndex: 2 } : null,
+    avatar: withAvatar() ? { nameSet: "rare", nameIndex: 9 * 24, profileImageIndex: 2 } : null,
   };
 }
 

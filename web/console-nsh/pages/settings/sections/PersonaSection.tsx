@@ -1,5 +1,6 @@
 // Persona: the profile image, the identity (identity.yaml: name, emoji, creature, vibe) and the soul
-// (soul.md). Edits go to the section save bar; the profile image saves at once, as on the Vue page.
+// (soul.md), and below them the name sets its avatars and its subagents and coders are named from. Edits go
+// to the section save bar; the profile image saves at once, as on the Vue page.
 import { Text, View } from "nsh";
 import { API_BASE, authState } from "../../../lib/core/context.js";
 import {
@@ -13,6 +14,8 @@ import { TextField } from "../../../components/ui";
 import { ImageUploadField, type AdjustedImage, uploadAdjustedImage } from "../../../components/settings/ImageUploadField";
 import { AppMarkdownEditor } from "../../../components/shared/MarkdownEditor";
 import { LoadingLine, SettingField, SettingsCard } from "../../../components/settings-page/parts";
+import { SettingSelect } from "../../../components/settings/SettingFields";
+import { WORKER_NAME_SETS } from "../../../lib/core/worker-identity.js";
 import { markdownHeadingDecorations } from "../../../components/settings-page/markdownHeadings";
 import defaultProfileImage from "../../../assets/images/app_logo_current.svg";
 import { isMobile } from "../../../lib/shell";
@@ -40,6 +43,50 @@ async function uploadProfileImage(image: AdjustedImage, endpointRef: string) {
     error.status = result.status;
     throw error;
   }
+}
+
+/**
+ * The names the agent's helpers get: the avatars at work in its topics and its spawn subagents and
+ * coders, each from a set of its own (the people's sets, or the rare names: "Frost Fox"). A panel of
+ * its own under the persona, quiet: the two sets side by side and what a change does. Neither offers
+ * the set the other has. Agent settings (avatars.name_set, tools.agent_name_set), saved by the page's
+ * save bar with the persona.
+ */
+function NameSetsPanel(props: { s: SettingsStore; disabled: boolean }) {
+  const s = props.s;
+  const options = (taken: string) =>
+    WORKER_NAME_SETS.map((set) => ({ title: t(`settings_agent_name_set_${set}`), value: set, disabled: set === taken }));
+  return (
+    <SettingsCard title={t("settings_agent_name_set_group")} bodyClass="gap-[5px]" testID="settings-agent-name-set">
+      <View class={isMobile() ? "gap-2" : "flex-row gap-3"}>
+        <If when={s.avatarNameSetSupported()}>
+          <SettingField label={t("settings_name_set_avatars")} class="min-w-0 flex-1">
+            <SettingSelect
+              value={s.avatarNameSet()}
+              options={options(s.agentNameSet())}
+              onChange={(value) => s.setAvatarNameSet(value)}
+              label={t("settings_name_set_avatars")}
+              disabled={props.disabled}
+              testID="settings-avatar-name-set-select"
+            />
+          </SettingField>
+        </If>
+        <If when={s.agentNameSetSupported()}>
+          <SettingField label={t("settings_name_set_subagents")} class="min-w-0 flex-1">
+            <SettingSelect
+              value={s.agentNameSet()}
+              options={options(s.avatarNameSetSupported() ? s.avatarNameSet() : "")}
+              onChange={(value) => s.setAgentNameSet(value)}
+              label={t("settings_name_set_subagents")}
+              disabled={props.disabled}
+              testID="settings-agent-name-set-select"
+            />
+          </SettingField>
+        </If>
+      </View>
+      <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("settings_agent_name_set_note")}</Text>
+    </SettingsCard>
+  );
 }
 
 export function PersonaSection(props: { s: SettingsStore }) {
@@ -135,6 +182,9 @@ export function PersonaSection(props: { s: SettingsStore }) {
           />
         </SettingField>
       </SettingsCard>
+      <If when={s.agentSettingsLoaded() && (s.agentNameSetSupported() || s.avatarNameSetSupported())}>
+        <NameSetsPanel s={s} disabled={s.agentLoading() || s.agentSaving() || s.agentSettingsReadOnly()} />
+      </If>
     </View>
   );
 }

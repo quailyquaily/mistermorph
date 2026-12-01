@@ -90,10 +90,11 @@ function SoloParticipants(props: { roster: SoloRoster }) {
   );
 }
 
-/** A topic's avatar as the runtime records it, its parts read (lib/core/avatar-identity.js `topicAvatar`). */
+/** A topic's avatar as the runtime records it, read (lib/core/avatar-identity.js `topicAvatar`): its
+ *  name set, the name's index there, and its logo's colourway. */
 export interface TopicAvatar {
-  prefix: string;
-  core: string;
+  nameSet: string;
+  nameIndex: number;
   profileImageIndex: number;
 }
 

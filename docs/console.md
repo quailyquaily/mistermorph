@@ -226,12 +226,15 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   file content or search text. A reply from before uses were kept names its source and
   says its details were not recorded.
 - **Avatars.** Each topic records who works there, the agent's avatar in it
-  ([Agents](agents.md)): a name built from two parts, a prefix and a core, as a rare item's
-  in Diablo II is, and one of the Morph logo's colourways (the topic's `avatar`). The
-  runtime draws it when the topic comes into being, with a name no other topic's avatar has
-  while one is left; a topic from before avatars gets the one its id gives. The parts are
-  slugs, put into words in the Console's language and in its order ("Frost Fox", 霜狐,
-  霜の狐). On Solo's dashboard and its overviews a row leads with its avatar's logo, and the
+  ([Agents](agents.md)): a name from the set the avatars take, and one of the Morph logo's
+  colourways (the topic's `avatar`). The sets are the subagents' (Great scientists,
+  musicians, artists) and the rare names, built from two parts, a prefix and a core, as a
+  rare item's in Diablo II is; the avatars take the rare names unless the Persona page's
+  Agent names panel gives them another, and never the subagents' set. The runtime draws the
+  name when the topic comes into being, with one no other topic's avatar has while one is
+  left; a topic from before avatars gets a rare name its id gives. The name is recorded as
+  its set and index (and a rare name's parts), put into words in the Console's language and
+  in its order ("Frost Fox", 霜狐, 霜の狐). On Solo's dashboard and its overviews a row leads with its avatar's logo, and the
   name opens the line under the title; a thread's card and its summary are headed by it
   ("Frost Fox started", "Frost Fox is done").
 - **Participants.** A thread's card and its summary show the subagents and coders the

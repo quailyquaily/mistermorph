@@ -61,7 +61,7 @@ func TestConsoleFileStoreTopicsHaveAvatars(t *testing.T) {
 	reloaded := open()
 	for id, want := range avatars {
 		got, ok := reloaded.GetTopic(id)
-		if !ok || got.Avatar == nil || *got.Avatar != want {
+		if !ok || got.Avatar == nil || !taskdomain.SameTopicAvatar(*got.Avatar, want) {
 			t.Fatalf("reloaded topic %s avatar = %+v, want %+v", id, got, want)
 		}
 	}
@@ -70,11 +70,38 @@ func TestConsoleFileStoreTopicsHaveAvatars(t *testing.T) {
 func TestNormalizeTopicInfoDerivesAMissingAvatar(t *testing.T) {
 	legacy := normalizeTopicInfo(TopicInfo{ID: "01a23062-7bb8-7411-b1d2-8d74ed5064d7", Title: "From before avatars"})
 	want := taskdomain.DerivedTopicAvatar(legacy.ID)
-	if legacy.Avatar == nil || *legacy.Avatar != want {
+	if legacy.Avatar == nil || !taskdomain.SameTopicAvatar(*legacy.Avatar, want) {
 		t.Fatalf("legacy topic avatar = %+v, want the derived %+v", legacy.Avatar, want)
 	}
 	// Normalized again (as every save does), it keeps it.
-	if again := normalizeTopicInfo(legacy); *again.Avatar != want {
+	if again := normalizeTopicInfo(legacy); !taskdomain.SameTopicAvatar(*again.Avatar, want) {
 		t.Fatalf("normalized again = %+v", again.Avatar)
+	}
+}
+
+func TestConsoleFileStoreDrawsAvatarsFromTheConfiguredSet(t *testing.T) {
+	set := "scientists"
+	store, err := NewConsoleFileStore(ConsoleFileStoreOptions{RootDir: t.TempDir(), AvatarNameSet: func() string { return set }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.CreateNamedTopic("One")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Avatar == nil || first.Avatar.NameSet != "scientists" || first.Avatar.Prefix != "" {
+		t.Fatalf("avatar = %+v, want a scientist", first.Avatar)
+	}
+	// Read as each topic comes into being: a change names the next one, and leaves the first.
+	set = "musicians"
+	second, err := store.CreateNamedTopic("Two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Avatar.NameSet != "musicians" {
+		t.Fatalf("second avatar = %+v, want a musician", second.Avatar)
+	}
+	if got, _ := store.GetTopic(first.ID); got.Avatar.NameSet != "scientists" {
+		t.Fatalf("first avatar renamed: %+v", got.Avatar)
 	}
 }

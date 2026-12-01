@@ -30,6 +30,7 @@ const HAND_WRITTEN_FIELDS = {
     "settings_persona_identity_creature_label",
     "settings_persona_identity_vibe_label",
     "settings_persona_soul_title",
+    "settings_agent_name_set_group",
   ],
   agent: [
     "settings_agent_provider_label",

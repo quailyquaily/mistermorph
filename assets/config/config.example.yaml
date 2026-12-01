@@ -402,9 +402,11 @@ tools:
       # Grok Build `grok agent --always-approve stdio`. Its plan is then approved without asking.
       grok: false
   # The names new spawn subagents and coder workers get, shared by both tools:
-  # "scientists" (Einstein, Curie, ...), "musicians" (Bach, Mozart, ...) or "artists"
-  # (Leonardo, Michelangelo, ...). A missing or unknown value means "scientists". Changing it
-  # affects only workers started by later tasks; workers already named keep their names.
+  # "scientists" (Einstein, Curie, ...), "musicians" (Bach, Mozart, ...), "artists"
+  # (Leonardo, Michelangelo, ...) or "rare" (two-part names as rare items have in Diablo II:
+  # "Frost Fox", "Amber Crane", ...). A missing or unknown value means "scientists". It must not be
+  # avatars.name_set. Changing it affects only workers started by later tasks; workers already
+  # named keep their names.
   agent_name_set: "scientists"
   contacts_send:
     # Enable contacts_send tool. Awareness runs (heartbeat, cron) see it; ordinary runs
@@ -662,6 +664,13 @@ contacts:
 # own contacts as the owner with `owner: true` in their entry (Console > Contacts > Edit YAML).
 memories:
   enabled: true
+
+# The avatars: the agent at work in each topic (docs/agents.md). Each topic's avatar gets a name
+# when the topic comes into being, from name_set: one of the sets tools.agent_name_set takes
+# ("scientists", "musicians", "artists", "rare"), and not the one it takes. A missing or unknown
+# value means "rare". Changing it names later topics' avatars; those already named keep their names.
+avatars:
+  name_set: "rare"
 
 # Usage statistics.
 stats:

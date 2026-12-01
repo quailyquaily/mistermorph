@@ -13,7 +13,7 @@ test("a task's thread record", () => {
   assert.equal(soloThreadOf({ result: { final: { output: "x" } } }), null);
   assert.equal(soloThreadOf({ result: { solo_thread: { topic_id: "t1" } } }), null);
   const card = soloThreadOf({ result: { solo_thread: { kind: "card", topic_id: "t1", task_id: "k1", title: " Build ", workspace: "~/p", state: "bogus" } } });
-  assert.deepEqual(card, { kind: "card", topicID: "t1", taskID: "k1", title: "Build", workspace: "~/p", state: "running", summary: "", finishedAt: "", continued: false });
+  assert.deepEqual(card, { kind: "card", topicID: "t1", taskID: "k1", title: "Build", workspace: "~/p", state: "running", summary: "", finishedAt: "", continued: false, participants: [], participantsOmitted: 0, avatar: null });
   const summary = soloThreadOf({ result: { solo_thread: { kind: "summary", topic_id: "t1", task_id: "k1", state: "failed", summary: "boom", continued: true } } });
   assert.equal(summary.kind, "summary");
   assert.equal(summary.state, "failed");

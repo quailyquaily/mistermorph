@@ -59,11 +59,15 @@ type ConsoleFileStoreOptions struct {
 	// without a runtime API connection. Write failures are ignored; the
 	// journal remains the source of truth.
 	TopicsProjectionPath string
+	// AvatarNameSet is the name set new topics' avatars are named from (avatars.name_set), read as
+	// each topic comes into being; nil, or a set it does not know, is the rare names.
+	AvatarNameSet func() string
 }
 
 type ConsoleFileStore struct {
-	onTaskUpdate func(previous, next TaskInfo, trigger TaskTrigger)
-	mu           sync.RWMutex
+	onTaskUpdate  func(previous, next TaskInfo, trigger TaskTrigger)
+	avatarNameSet func() string
+	mu            sync.RWMutex
 
 	rootDir              string
 	target               string
@@ -105,6 +109,7 @@ func NewConsoleFileStore(opts ConsoleFileStoreOptions) (*ConsoleFileStore, error
 	s := &ConsoleFileStore{
 		rootDir:              filepath.Clean(rootDir),
 		onTaskUpdate:         opts.OnTaskUpdate,
+		avatarNameSet:        opts.AvatarNameSet,
 		target:               consoleStoreTarget(opts.Target),
 		topicsProjectionPath: cleanOptionalPath(opts.TopicsProjectionPath),
 		persist:              opts.Persist,
@@ -1512,7 +1517,11 @@ func (s *ConsoleFileStore) newTopicAvatarLocked() *TopicAvatar {
 			taken = append(taken, *topic.Avatar)
 		}
 	}
-	avatar := taskdomain.NewTopicAvatar(taken)
+	set := ""
+	if s.avatarNameSet != nil {
+		set = s.avatarNameSet()
+	}
+	avatar := taskdomain.NewTopicAvatar(taken, set)
 	return &avatar
 }
 
