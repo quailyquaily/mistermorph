@@ -5,7 +5,7 @@
 // questions and password requests, the topic and workspace panel, and the mobile split.
 //
 // It runs in the ChatPage component's body: its effects, timers and sockets go with the page.
-import { topicAvatar } from "../../lib/core/avatar-identity.js";
+import { avatarDisplayName, avatarProfileImageStyle, topicAvatar } from "../../lib/core/avatar-identity.js";
 import { batch, cleanup, computed, effect, LayoutAnimation, platform, reduceMotion, signal, untracked } from "nsh";
 import { MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import type { ListRef } from "nsh";
@@ -856,6 +856,15 @@ export function createChatController() {
     return { id, title: "", created_at: "", updated_at: "" };
   });
   const hasSelectedTopic = () => normalizeTopicID(selectedTopicID()) !== "";
+  // Who the conversation's replies are from (the line above each reply), when it is not the agent
+  // itself: in Solo mode a topic's replies are its avatar's, the one at work there
+  // (avatar-identity.js). Solo's own replies, and every reply outside Solo mode, are the agent's, and
+  // say nothing of who wrote them.
+  const replyAuthor = computed(() => {
+    const topic = selectedTopic();
+    const avatar = soloMode() && topic && !isSoloTopicID(normalizeTopicID(topic.id)) ? topicAvatar(topic) : null;
+    return avatar ? { name: avatarDisplayName(avatar, currentLocale()), profileImageStyle: avatarProfileImageStyle(avatar) } : null;
+  });
   const showChatPlaceholder = () => consoleTopicsEnabled() && !hasSelectedTopic() && chatHistoryItems().length === 0;
   const autoPreviewHistoryID = computed(() => {
     const items = chatHistoryItems();
@@ -4359,6 +4368,7 @@ export function createChatController() {
       const thread = soloThreadOfSource(source, chatHistoryItems());
       return thread ? soloThreadRoster(thread) : null;
     },
+    replyAuthor: () => replyAuthor(),
     topicAvatarOf: (topicID) => topicAvatar(topics().find((topic) => normalizeTopicID(topic?.id) === normalizeTopicID(topicID))),
   };
 

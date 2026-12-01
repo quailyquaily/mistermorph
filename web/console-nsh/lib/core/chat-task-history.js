@@ -499,14 +499,6 @@ function buildPollingHint(agentName, t, seed) {
   });
 }
 
-// The action of the polling hint, in English, for the mosaic word that stands in for it: the mosaic
-// font has Latin letters only. Same order as POLLING_ACTION_KEYS, so the word matches the hint.
-const POLLING_ACTION_WORDS = ["pondering", "thinking", "researching", "weighing", "reflecting", "tinkering"];
-
-function pollingActionWord(seed) {
-  return POLLING_ACTION_WORDS[stableHash(seed || "agent") % POLLING_ACTION_WORDS.length];
-}
-
 // Whether a task's reply has nothing to show yet: no output, no error, no approval to answer, and
 // still running. Its text is then the polling hint.
 function taskAwaitingReply(task) {
@@ -801,7 +793,6 @@ export {
   applyUserReaction,
   agentDisplayName,
   buildPollingHint,
-  pollingActionWord,
   taskAwaitingReply,
   taskWaitingForAnswer,
   chatApprovalReasonText,

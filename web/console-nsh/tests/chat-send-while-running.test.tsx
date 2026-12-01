@@ -90,6 +90,8 @@ for (const outcome of ["done", "failed"] as const) {
     finished = true;
     await app.waitFor(outcome === "done" ? "text:Disk cleaned." : "text:Disk unreachable.", { timeout: 6000 });
     await app.waitFor("id:chat-composer-beam", { state: "gone" });
+    // The cursor that stood in for the reply's text goes with it.
+    expect(app.count("id:chat-awaiting")).toBe(0);
     await app.type(INPUT, "Thanks");
     expectReadySend(app);
     expect(posts).toEqual(["Clean the disk"]);

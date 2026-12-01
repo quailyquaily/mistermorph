@@ -163,15 +163,13 @@ test("insights become the agent's messages, from the task result or a stream fra
 });
 
 test("a reply awaits until it has words, an error, an approval, or an end", async () => {
-  const { taskAwaitingReply, pollingActionWord } = await import("./chat-task-history.js");
+  const { taskAwaitingReply } = await import("./chat-task-history.js");
   assert.equal(taskAwaitingReply({ id: "t", status: "running" }), true);
   assert.equal(taskAwaitingReply({ id: "t", status: "queued" }), true);
   assert.equal(taskAwaitingReply({ id: "t", status: "running", result: { final: { output: "hi" } } }), false);
   assert.equal(taskAwaitingReply({ id: "t", status: "running", error: "boom" }), false);
   assert.equal(taskAwaitingReply({ id: "t", status: "done" }), false);
   assert.equal(taskAwaitingReply({ id: "t", status: "pending", approval_request_id: "a" }), false);
-  assert.equal(pollingActionWord("seed"), pollingActionWord("seed"));
-  assert.match(pollingActionWord("seed"), /^[a-z]+$/);
 });
 
 test("mergeRefreshedHistoryItems adds tasks from another device and keeps older pages", () => {

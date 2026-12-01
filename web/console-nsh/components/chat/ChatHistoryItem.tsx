@@ -28,7 +28,7 @@ import { Button as BaseButton } from "nsh/base";
 import { ICONS } from "../icons";
 import { Button, Icon, StatusMark, Tip, TipButton } from "../ui";
 import { approvalParameterEntries, skillInstallApproval } from "../../lib/core/chat-approvals.js";
-import { agentLinkMessages, insightMessages, planStepMessages, pollingActionWord, taskWaitingForAnswer } from "../../lib/core/chat-task-history.js";
+import { agentLinkMessages, insightMessages, planStepMessages, taskWaitingForAnswer } from "../../lib/core/chat-task-history.js";
 import { QUIET_RUNS_ROLE } from "../../lib/core/chat-quiet-runs.js";
 import { activityDetailKey, activityDetailWorkerID, type ActivityDetailRef } from "./activityDetail";
 import type { ArtifactPreviews } from "./ArtifactPreviewCard";
@@ -44,10 +44,10 @@ import { ChatSoloThread, type SoloRoster, type SoloThreadView, type TopicAvatar 
 import { ChatStatusCard } from "./ChatStatusCard";
 import { ChatStatusMark } from "./ChatStatusMark";
 import { ChatSystemMessage } from "./ChatSystemMessage";
-import { ChatWorkerRoster } from "./ChatWorkerRoster";
+import { ChatWorkerRoster, WorkerProfileImage } from "./ChatWorkerRoster";
 import { t } from "./i18n";
 import { watchTaskProcesses } from "./taskProcesses";
-import { MosaicText } from "./MosaicText";
+import { BlinkCursor } from "../motion/BlinkCursor";
 import { ReceivedFile, type ReceivedFiles } from "./ReceivedFile";
 import { canOpenReceivedFile } from "../../lib/core/received-files.js";
 import type { KeyedState } from "./rowState";
@@ -59,9 +59,19 @@ import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 
 export type HistoryItem = Record<string, any> & { id: string; role: string; text: string };
 
+/** Who a reply is from when it is not the agent itself, as the line above it shows: in Solo mode the
+ *  avatar at work in the topic, its name and its logo's colourway (avatar-identity.js). */
+export interface ReplyAuthor {
+  name: string;
+  profileImageStyle: string;
+}
+
 /** What every row of the conversation shares: the page's state by item, and its handlers. */
 export interface ChatRowContext {
   endpointRef: () => string;
+  /** Who the replies in the conversation are from when it is not the agent itself (an avatar);
+   *  null shows no line above them. */
+  replyAuthor?: () => ReplyAuthor | null;
   topicID: () => string;
   copiedItemID: () => string;
   /** Counts successful copies, so a copy repeated while the check still shows plays again. */
@@ -144,6 +154,16 @@ function Bubble(props: { system?: boolean; editing?: boolean; probe?: Record<str
   );
 }
 
+/** The line above a reply: who it is from, its 16pt logo and its name, quiet. */
+function ReplyAuthorLine(props: { author: ReplyAuthor }) {
+  return (
+    <View class="min-h-5 flex-row items-center gap-1.5 self-start" accessibilityLabel={props.author.name} testID="chat-reply-author">
+      <WorkerProfileImage profileImageStyle={props.author.profileImageStyle} size={16} testID="chat-reply-author-logo" />
+      <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-muted-foreground">{props.author.name}</Text>
+    </View>
+  );
+}
+
 /**
  * Copy, under a message: a quiet 24pt square that shows on hover, and a check once copied. Each
  * successful copy draws the check as a pen would (copyCheck.ts): the short stroke down, then the
@@ -182,7 +202,7 @@ function CopyButton(props: { copied: boolean; copySeq: number; label: string; on
       accessibilityLabel={props.label}
       tooltip={<Tip text={props.label} />}
       testID="chat-copy"
-      class={`-mt-0.5 size-6 items-center justify-center rounded-(--radius) transition duration-150 hover:bg-press hover:opacity-100 focus:opacity-100 ${
+      class={`size-6 items-center justify-center rounded-(--radius) transition duration-150 hover:bg-press hover:opacity-100 focus:opacity-100 ${
         props.copied ? "opacity-70" : HOVER ? "opacity-0 group-hover:opacity-70" : "opacity-70"
       }`}
     >
@@ -238,7 +258,7 @@ function EditButton(props: { editing: boolean; label: string; onPress: () => voi
       accessibilityLabel={props.label}
       tooltip={<Tip text={props.label} />}
       testID={props.editing ? "chat-edit.editing" : "chat-edit"}
-      class={`-mt-0.5 size-6 items-center justify-center rounded-(--radius) transition duration-150 hover:bg-press hover:opacity-100 focus:opacity-100 ${
+      class={`size-6 items-center justify-center rounded-(--radius) transition duration-150 hover:bg-press hover:opacity-100 focus:opacity-100 ${
         props.editing ? "bg-press opacity-100" : HOVER ? "opacity-0 group-hover:opacity-70" : "opacity-70"
       }`}
     >
@@ -358,17 +378,15 @@ export function ChatHistoryItem(props: {
   };
   const sources = (): SoloSource[] => (isAgent() && Array.isArray(item()?.sources) ? item().sources : []);
   const bubbleVisible = () => !approvalVisible() && !soloThread() && String(item()?.text || "") !== "";
-  const awaitingWord = () =>
-    isAgent() && item()?.awaiting === true && !questionOpen() && !isTerminalStatus(status())
-      ? pollingActionWord(item()?.pendingSeed || item()?.taskId || item()?.id)
-      : "";
+  // A reply on its way with nothing to show yet: a blinking cursor stands in for its text.
+  const awaitingReply = () => isAgent() && item()?.awaiting === true && !questionOpen() && !isTerminalStatus(status());
   const copyAvailable = () =>
     !contextCompact() &&
     !approvalVisible() &&
     !soloThread() &&
     (isAgent() || role() === "user") &&
     String(item()?.text || "").trim() !== "" &&
-    !awaitingWord() &&
+    !awaitingReply() &&
     !(questionOpen() && item()?.awaiting === true);
   const streaming = () => isAgent() && String(item()?.taskId || "").trim() !== "" && !isTerminalStatus(status());
   // A reply's task processes (taskProcesses.ts): its Processes column shows only while one runs,
@@ -438,24 +456,12 @@ export function ChatHistoryItem(props: {
     ctx.onPreviewFile({ ...previewItems[index], previewItems });
   }
 
+  const author = () => ctx.replyAuthor?.() ?? null;
+  const statusCardShown = () => Boolean(item()?.plan || taskActivity() || reasoningVisible() || processesLive());
   const agentBody = () => (
     <View class="max-w-[736px] gap-[7px]">
-      <If
-        when={item()?.plan || taskActivity() || reasoningVisible() || processesLive()}
-        else={statusMark()}
-      >
-        <ChatStatusCard
-          itemID={item()?.id}
-          plan={item()?.plan}
-          activity={taskActivity()}
-          hasReasoning={reasoningVisible()}
-          hasProcesses={processesLive()}
-          status={item()?.status}
-          selectedPanel={selectedPanel()}
-          focusPanel={focusPanel()}
-          onOpen={(panel) => openDetail(panel as ActivityDetailRef["kind"])}
-          summaryPrefix={statusMark(true)}
-        />
+      <If when={author()?.name}>
+        <ReplyAuthorLine author={author()!} />
       </If>
       <If when={item()?.activity?.workers?.length}>
         <ChatWorkerRoster
@@ -539,12 +545,10 @@ export function ChatHistoryItem(props: {
           </ChatSoloThread>
         )}
       </If>
-      <If when={bubbleVisible() && awaitingWord()}>
-        <View class="h-[27.2px] justify-center">
-          <MosaicText text={awaitingWord()} label={item()?.text} />
-        </View>
+      <If when={bubbleVisible() && awaitingReply()}>
+        <BlinkCursor label={item()?.text} testID="chat-awaiting" />
       </If>
-      <If when={bubbleVisible() && !awaitingWord() && !(questionOpen() && item()?.awaiting)}>
+      <If when={bubbleVisible() && !awaitingReply() && !(questionOpen() && item()?.awaiting)}>
         <ChatRichContent
           source={String(item()?.text ?? "")}
           ownerKey={`${item()?.id}:reply`}
@@ -618,8 +622,28 @@ export function ChatHistoryItem(props: {
           </If>
         </View>
       </If>
-      <If when={copyAvailable()}>
-        <CopyButton copied={copied()} copySeq={ctx.copySeq()} label={t("action_copy")} onPress={() => ctx.onCopy(item())} />
+      {/* Under the reply: how it went (the time it took, or its plan, activity, reasoning and
+          processes, which open the detail panel), and Copy after it. */}
+      <If when={statusCardShown() || statusText() || copyAvailable()}>
+        <View class="flex-row items-center gap-2" testID="chat-reply-footer">
+          <If when={statusCardShown()} else={statusMark(true)}>
+            <ChatStatusCard
+              itemID={item()?.id}
+              plan={item()?.plan}
+              activity={taskActivity()}
+              hasReasoning={reasoningVisible()}
+              hasProcesses={processesLive()}
+              status={item()?.status}
+              selectedPanel={selectedPanel()}
+              focusPanel={focusPanel()}
+              onOpen={(panel) => openDetail(panel as ActivityDetailRef["kind"])}
+              summaryPrefix={statusMark(true)}
+            />
+          </If>
+          <If when={copyAvailable()}>
+            <CopyButton copied={copied()} copySeq={ctx.copySeq()} label={t("action_copy")} onPress={() => ctx.onCopy(item())} />
+          </If>
+        </View>
       </If>
     </View>
   );
@@ -628,7 +652,6 @@ export function ChatHistoryItem(props: {
   // right, the bubble with its tail around its text and the files it carried, and copy.
   const messageBody = () => (
     <View class={`gap-[7px] ${role() === "system" ? "items-center" : "items-end"}`}>
-      <If when={statusText()}>{statusMark()}</If>
       <View class={role() === "system" ? "w-full" : "mr-2"}>
         <Bubble system={role() === "system"} editing={editingThis()} probe={parts.probe(() => "bubble")}>
           {/* A message of files alone has no text block: no blank slab above them. */}
@@ -681,9 +704,14 @@ export function ChatHistoryItem(props: {
           {String(item()?.reaction ?? "")}
         </Text>
       </If>
-      {/* Edit, then Copy, at the bubble's right edge (FT140). */}
-      <If when={copyAvailable() || editAvailable()}>
-        <View class="mr-2 flex-row items-center gap-1" testID="chat-message-actions">
+      {/* Its time, then Edit and Copy, at the bubble's right edge (FT140). */}
+      <If when={statusText() || copyAvailable() || editAvailable()}>
+        <View class="mr-2 flex-row items-center gap-1" testID="chat-message-actions" {...parts.probe(() => "actions")}>
+          <If when={statusText()}>
+            <View class="mr-1" {...parts.probe(() => "time")}>
+              {statusMark(true)}
+            </View>
+          </If>
           <If when={editAvailable()}>
             <EditButton editing={editingThis()} label={t("chat_message_edit")} onPress={() => ctx.onEdit(item())} />
           </If>
