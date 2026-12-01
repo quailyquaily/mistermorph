@@ -63,3 +63,9 @@ Installs: none.
 Tests: `gofmt`, `go vet`, `go test ./...` pass; `nsh check` passes; `tests/solo-workspaces.test.tsx` passes 24/24. `web/console-nsh/scripts/test.sh`: 11 of 220 files fail, all on this machine without the change too (`todo-calendar` fails in JST; several `tests/web/*` Chrome files fail to open Chrome, a socket-path/abort issue). `chat-attachments` fails only on the deep `TMPDIR` path and passes on a short one, on base as well.
 
 Not checked: a real Android/iOS device or the desktop app; the page against a live agent.
+
+## factory · review · 2026-12-02 05:44
+head: f32ec9b4844248924f3d82b1abd8aa638e585aca
+verdict: pass
+notes:
+- [P3] the row's source word (and the loading label) is an accessible name on a role-less, un-tabbable view (same pattern as ChatSoloThread/SoloRows); a real screen reader was not tested, and the tooltip is unreachable by keyboard.
