@@ -173,8 +173,8 @@ export function PopoverPicker(props: {
   filterPlaceholder?: string;
   /** Shown while the filter matches nothing. */
   emptyText?: string;
-  /** The filter takes the focus as the list opens (default true; touch screens: false, so the
-   *  keyboard comes up only once the filter is pressed). */
+  /** The filter takes the focus as the list opens (default: on desktop windows, not with the
+   *  phone's popups, so the keyboard comes up only once the filter is pressed). */
   filterAutoFocus?: boolean;
   /** Rows under the list, after a hairline: never filtered out, always shown (the overview). They
    *  are picked through `onChange` as the list's rows are. */

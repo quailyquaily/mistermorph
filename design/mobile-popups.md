@@ -118,6 +118,12 @@ paper. A menu's commands are `menuitem`s in a `menu`, a select's or picker's cho
 and Enter move through the rows and pick one, as in the agent switcher. Opening a popup from the
 composer lowers the software keyboard and gives the field its focus back on close.
 
+A filter never takes the focus as its popup opens on phones (`mobilePopups`): every list or dialog
+with a filter (a `PickerList`, the setup pickers, the Markdown editor's mention, chat and job
+pickers) leaves it alone, and the software keyboard comes up only once it is pressed. On desktop
+windows the filter takes the focus, so typing filters at once. One rule for all of them:
+`filtersTakeFocus()` in `web/console-nsh/lib/layout.ts` (`tests/filter-focus.test.tsx`).
+
 ### Checks
 
 `tests/mobile-popup.test.tsx` covers a representative of each category on an Android phone, an

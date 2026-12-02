@@ -8,6 +8,7 @@ import type { JSX } from "nsh";
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { CONTINUOUS, nestedRadius, RADIUS } from "../corners";
+import { filtersTakeFocus } from "../../lib/layout";
 
 /**
  * The rows' corners on the phone's floating paper (its 18pt dialog corners nested by its hairline
@@ -80,7 +81,9 @@ export function PickerList(props: {
   label?: string;
   /** A filter field over the rows, with this placeholder. */
   filterPlaceholder?: string;
-  /** The filter takes the focus as the list opens (default true). */
+  /** The filter takes the focus as the list opens (default: on desktop windows, not with the
+   *  phone's popups, where the keyboard comes up only once the filter is pressed: lib/layout.ts
+   *  `filtersTakeFocus`). */
   filterAutoFocus?: boolean;
   /** Shown while the filter matches nothing. */
   emptyText?: string;
@@ -208,7 +211,7 @@ export function PickerList(props: {
           onSubmit={() => choose(untracked(rows)[untracked(active)])}
           placeholder={props.filterPlaceholder}
           accessibilityLabel={props.filterPlaceholder}
-          autoFocus={props.filterAutoFocus !== false}
+          autoFocus={props.filterAutoFocus ?? filtersTakeFocus()}
           testID={props.part("filter")}
           style={{ marginHorizontal: (props.inset ?? 0) + 4 }}
           class="mb-1 rounded-full border border-input px-3 py-1.5 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder"

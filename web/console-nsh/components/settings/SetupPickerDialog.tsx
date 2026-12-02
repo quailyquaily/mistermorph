@@ -12,6 +12,7 @@ import { buildPickerRows, highlightParts } from "../../lib/core/setup-picker.js"
 import { Icon, TextField } from "../ui";
 import { DialogShell, InlineNotice, t } from "./DialogShell";
 import { LoadingLine } from "../settings-page/parts";
+import { filtersTakeFocus } from "../../lib/layout";
 
 /** A choice: `title` shown, `value` used; `note`, `meta` and `verdict` ("avoid" goes to Others). */
 export interface SetupPickerItem {
@@ -212,7 +213,8 @@ export function SetupPickerDialogContent(props: SetupPickerDialogContentProps) {
         onSubmit={() => selectItem(rowAt(untracked(active)))}
         placeholder={props.filterPlaceholder}
         disabled={props.loading}
-        autoFocus
+        // Not on a phone: the keyboard comes up only once the filter is pressed.
+        autoFocus={filtersTakeFocus()}
         leadingIcon="PhMagnifyingGlass"
         testID="setup-picker-filter"
       />

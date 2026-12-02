@@ -28,6 +28,7 @@ import { endpointState, runtimeApiFetchForEndpoint, translate } from "../../lib/
 import { textPoints } from "../../lib/stores/index.js";
 import { useContactsStore } from "../../lib/stores/contactsStore.js";
 import { Icon, Markdown, Modal, TextField, Tip, TipButton, type IconName } from "../ui";
+import { filtersTakeFocus } from "../../lib/layout";
 import { CONTROL_CORNERS, cornersClass, nestedRadius, RADIUS } from "../corners";
 
 /** The toolbar's buttons and tabs (in its 4pt padding, on the field's hairline): the field's corners nested (8 - 5: 3pt). */
@@ -453,8 +454,8 @@ export function jobItemsForTasks(tasks: any[]): PickerItem[] {
   return items;
 }
 
-/** A toolbar button that opens a filterable list in a dialog and inserts the chosen item. */
-function PickerButton(props: {
+/** A toolbar button that opens a filterable list in a dialog and inserts the chosen item (exported for tests). */
+export function PickerButton(props: {
   icon: IconName;
   title: string;
   placeholder: string;
@@ -501,7 +502,15 @@ function PickerButton(props: {
       </TipButton>
       <Modal open={open()} onClose={() => open.set(false)} title={props.title} size="sm" testID={`${props.testID}-dialog`}>
         {props.header}
-        <TextField value={filter()} onChange={(value) => filter.set(value)} placeholder={props.placeholder} leadingIcon="PhMagnifyingGlass" autoFocus />
+        <TextField
+          value={filter()}
+          onChange={(value) => filter.set(value)}
+          placeholder={props.placeholder}
+          leadingIcon="PhMagnifyingGlass"
+          // Not on a phone: the keyboard comes up only once the filter is pressed.
+          autoFocus={filtersTakeFocus()}
+          testID={`${props.testID}-filter`}
+        />
         <If when={!props.loading} else={<Text class="py-4 text-center text-sm text-(--text-sm) text-muted-foreground">…</Text>}>
           <If when={shown().length > 0} else={<Text class="py-4 text-center text-sm text-(--text-sm) text-muted-foreground">{props.empty}</Text>}>
             <View class="gap-0.5">
