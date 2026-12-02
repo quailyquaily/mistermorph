@@ -375,7 +375,9 @@ tools:
     #
     # Their PATH, in order: path_extra below, tools.bash.path_extra, the service's PATH, and, only
     # while path_extra is empty, the CLIs' default install locations that exist:
-    #   ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /home/linuxbrew/.linuxbrew/bin
+    #   ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /home/linuxbrew/.linuxbrew/bin,
+    #   then <nvm dir>/versions/node/v*/bin for every Node version nvm has installed, newest
+    #   first (the nvm dir is $NVM_DIR when set, else ~/.nvm; npm global installs land there)
     #   Windows: %USERPROFILE%\.local\bin, %LOCALAPPDATA%\Programs\OpenAI\Codex\bin,
     #            %LOCALAPPDATA%\agy\bin
     # (The Antigravity installer puts agy in ~/.local/bin, on Windows %LOCALAPPDATA%\agy\bin;
@@ -383,7 +385,7 @@ tools:
     # They come last, so they never replace a CLI the PATH already finds.
     #
     # Extra directories prepended to that PATH, for the coder only. Use this when the CLIs are
-    # somewhere else, such as an npm global directory under a version manager. Setting it turns
+    # somewhere else, such as an npm global directory under a version manager other than nvm. Setting it turns
     # the default install locations off.
     # path_extra:
     #   - "/opt/coder/bin"
