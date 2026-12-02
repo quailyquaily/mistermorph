@@ -22,3 +22,11 @@ Moved to `backlog/`: the item cannot be built here. Step 1 is a spike against an
 
 ## factory · 2026-12-02 20:49
 Moved to backlog/ on the owner's word ("mv FT244 back to backlog, and implement here"): it is built by hand in a session on the owner's machine, which has a signed-in `grok`, not by the factory.
+
+## factory · 2026-12-02 20:50
+Step 1 done by hand on the owner's machine (signed-in grok 1.0.98, the latest stable); it ends the item for now, as the item says.
+
+- `grok usage --json` answers from the shell route every time (about 50 ms): "can't show your plan's usage here yet". With a leader running (`grok agent leader --relay-on-demand --no-auto-update`) the answer is the same, so a running background service does not select the daemon route; nothing in grok's config or remote experiments names it, and its docs say what each route does but not what selects one. It reads as a rollout this stable build does not have.
+- No side effects stayed: the leader was stopped, no process or `leader.sock` is left, no grok setting changed.
+- Findings in `docs/feat/feat_20261126_coder_grok_build_acp.md` ("Quota on grok 1.0.98"). Nothing else changed: Grok Build has no quota yet.
+- Move it back to new/ when `grok usage --json` answers with a limit on a stable build, or a documented switch selects the daemon route.
