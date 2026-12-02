@@ -34,7 +34,6 @@ import { useScrollMemory } from "../../lib/scrollMemory";
 import { isMobile } from "../../lib/shell";
 import { onSystemBack, openParentPage } from "../../lib/systemBack";
 import { motionMs } from "../../components/motion/tokens";
-import { EdgeScroll } from "../../components/motion/ScrollEdges";
 import { hint, ObserveSection, t, wholeNumber } from "../../components/observe/parts";
 import { Fader } from "../../components/shared/Fader";
 import { RollingNumber } from "../../components/shared/RollingNumber";
@@ -104,8 +103,7 @@ const FADERS_WIDTH = 640;
 const DOT_BOX = 20;
 const DOT = 9;
 const DOT_SELECTED = 14;
-/** How many rows the list shows before it scrolls. */
-const LIST_ROWS = 10;
+/** A list row's least height. */
 const ROW_HEIGHT = 44;
 /** A narrow window's rows hold two lines. */
 const ROW_HEIGHT_NARROW = 52;
@@ -528,12 +526,9 @@ export function ModelsBoard(props: { models: Model[]; gap?: number }) {
     );
   };
 
-  // The model looked at stays in sight over the list: when it is further down than the list shows
-  // before it scrolls, and when the filter leaves it out. Among the first rows it is in sight already.
-  const pinnedShown = () => {
-    const at = selected() ? library().rows.findIndex((model) => model.id === selected()!.id) : 0;
-    return !!selected() && (at < 0 || at >= LIST_ROWS);
-  };
+  // The model looked at has a row over the list when the filter leaves it out of the rows: the
+  // hero is still about it.
+  const pinnedShown = () => !!selected() && !inRows(selected()!.id);
 
   return (
     <View style={{ rowGap: props.gap ?? pageGap() }}>
@@ -661,11 +656,12 @@ export function ModelsBoard(props: { models: Model[]; gap?: number }) {
             <View class="border-b border-line-soft px-2 py-1">{row(() => selected()!, true)}</View>
           </If>
           <If when={library().rows.length > 0} else={<View class="px-5 py-8"><Text class="text-center text-sm text-(--text-sm) text-muted-foreground" testID="models-none">{t("models_none")}</Text></View>}>
-            <EdgeScroll class="px-2" style={{ maxHeight: LIST_ROWS * (wide() ? ROW_HEIGHT : ROW_HEIGHT_NARROW) + 8 }} contentClass="py-1" testID="models-rows">
+            {/* Every row, in the page's own scroll: a scroller in here would be a second one on the page. */}
+            <View class="px-2 py-1" testID="models-rows">
               <Each of={library().rows} key={(model) => model.id}>
                 {(model) => row(model)}
               </Each>
-            </EdgeScroll>
+            </View>
           </If>
           <View class="flex-row flex-wrap items-center gap-x-4 gap-y-1 border-t border-line-soft px-5 py-2.5" accessibilityElementsHidden>
             <Each
