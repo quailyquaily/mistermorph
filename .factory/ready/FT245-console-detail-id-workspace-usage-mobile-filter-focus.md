@@ -128,3 +128,11 @@ way on plain `origin/master` (verified in a clean master worktree).
 Not checked: look at the id line and the workspace rows by hand in a browser, and the software
 keyboard itself on a real phone (headless runs draw none; the tests check that a typed key reaches
 the filter only after a press).
+
+## factory · review · 2026-12-02 17:42
+head: e89669588e866fd757aaeb22b6e36220cdce35f7
+verdict: pass
+notes:
+- [P2] web/console-nsh/lib/layout.ts:45: `filtersTakeFocus()` returns `!mobilePopups()`, which reads the window width, so a touch screen wider than the sheet width (an Android tablet or iPad in landscape, ~1280pt) still focuses the filter and raises the software keyboard. `ChatComposer` already treats any `!platform.desktop` screen as touch; `platform.desktop && !mobilePopups()` would match. Only the wide-touch case; the phone case the owner asked for is met.
+- Tests: `nsh check` exit 0; Console `scripts/test.sh` 222 files — the changed/new files (filter-focus, settings-credits-wall, solo-workspaces, i18n-languages) pass; `todo-calendar` (6/10) and Chrome `chat-composer-rows` test 1 fail the same on plain `origin/master` (02780e44); `chat-voice` and `mobile-popup` fail only in the parallel pass (a 30s per-case limit) and pass 15/15 and 88/88 alone on both head and master. Go gate (`gofmt`/`go vet`/`go test ./...`) exit 0.
+- Not checked: the software keyboard on a real device, the id line by eye, Android JVM tests (no JDK here).
