@@ -52,6 +52,10 @@ test("a path over a selection replaces it when it goes in as text, and nothing w
   await app.press("id:cancel");
   await app.waitUntil(() => shown(app, "released").length === 1);
   expect(shown(app, "draft")).toBe("one two");
+  // Since nsh 0.7 a press outside the field (the buttons) ends its editing, and the field takes
+  // the next paste with its caret at the end: back in it, the same word is selected again.
+  await app.press(INPUT);
+  await keys(app, "end", "shift+left", "shift+left", "shift+left");
   await app.paste(INPUT, { text: "'/tmp/a b'" });
   await app.press("id:answer");
   await app.waitUntil(() => shown(app, "question") === "/tmp/a b");

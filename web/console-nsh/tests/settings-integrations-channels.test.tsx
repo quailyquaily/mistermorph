@@ -105,20 +105,20 @@ test("X: needs the client ID first", async () => {
 });
 
 test("X: login opens X, waits for the redirect, and reports the account", async () => {
-  let polls = 0;
+  // X approves once the wait has been seen: under nsh 0.8 the press step settled over both quick
+  // answers, and the login had ended before the wait was looked for.
+  let approved = false;
   const { app, eventsNamed } = await openFixture({
     view: "channels",
     api: {
       "POST /settings/x/login/start": { body: { session_id: "x-1", authorize_url: "https://x.example/oauth?state=1" } },
-      "POST /settings/x/login/poll": () => {
-        polls += 1;
-        return polls === 1 ? { delay: 50, body: { done: false } } : { delay: 50, body: { done: true, connected: true, username: "morph" } };
-      },
+      "POST /settings/x/login/poll": () => (approved ? { delay: 50, body: { done: true, connected: true, username: "morph" } } : { delay: 50, body: { done: false } }),
     },
   });
   await app.press("Log in to X");
   await app.waitFor("Approve in the X tab that opened. This waits until X sends you back.");
   expect(app.openedUrls()).toContain("https://x.example/oauth?state=1");
+  approved = true;
   await app.waitFor("Logged in as @morph.");
   expect(eventsNamed("x.changed").length).toBe(1);
   await app.waitFor("@morph");

@@ -935,6 +935,11 @@ export function ChatComposer(props: ChatComposerProps) {
         testID={glass() ? "chat-composer-frame.glass" : "chat-composer-frame"}
         onLayout={({ bounds }) => frameHeight.set(bounds.size.height)}
         onPress={() => focus({ preserveSelection: true })}
+        // A toolbar's: a press in the frame (its add button, the model picker, Send, a suggestion)
+        // leaves the field the focus it has. Since nsh 0.7 a press elsewhere ends a field's
+        // editing on the desktops and the web. The frame itself is no stop of Tab (a press on it
+        // focuses the field); the buttons in it still are, each by its own `focusable`.
+        focusable={false}
         {...dropTarget}
       >
         {/* The candidates are a listbox of options; the skills' feedback alone (loading, a load

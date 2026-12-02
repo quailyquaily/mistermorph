@@ -165,9 +165,10 @@ function FieldRow(props: { name: keyof typeof PLACEHOLDERS; readonly?: boolean; 
       </View>
       {/* Drafts put in at once, as history, a topic switch or a restored draft does; cleared and
           retyped before the copy could measure the empty field; late measures on and off; the field
-          focused, and left. */}
+          focused, and left. A toolbar's presses (focusable={false}): since nsh 0.7 any other press
+          ends the field's editing on the desktops and the web, which these stand in for no user's. */}
       <If when={props.name === "live"}>
-        <View class="flex-row flex-wrap gap-2">
+        <View class="flex-row flex-wrap gap-2" focusable={false}>
           {Object.entries(PUT).map(([key, text]) => (
             <View class="px-2 py-1" testID={`${props.name}-put-${key}`} onPress={() => value.set(text)}>
               <Text>{key}</Text>

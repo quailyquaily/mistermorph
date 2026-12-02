@@ -26,8 +26,9 @@ test("the focus and the first key move the composer once; cleared it stays, and 
   const [compact, expanded, ...more] = heights(app);
   expect(expanded).toBeGreaterThan(compact);
   expect(more).toEqual([]);
-  // The second line grows the field once; cleared, it is one line again, still two rows.
-  await app.type("id:chat-composer-input", "The quick brown fox jumps over the lazy dog and keeps running across the wide green field");
+  // The second line grows the field once; cleared, it is one line again, still two rows. (Under nsh
+  // 0.8 the sentence without its last words fits one line of the field.)
+  await app.type("id:chat-composer-input", "The quick brown fox jumps over the lazy dog and keeps running across the wide green field until the long summer evening finally comes");
   await app.wait(250);
   const [, , grown, ...after] = heights(app);
   expect(grown).toBeGreaterThan(expanded);
