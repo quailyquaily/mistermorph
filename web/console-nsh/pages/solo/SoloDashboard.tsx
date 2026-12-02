@@ -32,7 +32,7 @@ function SectionHead(props: { title: string; seeAll: string; mobile: boolean; on
         accessibilityLabel={props.seeAll}
         tooltip={<Tip text={props.seeAll} />}
         testID={props.testID}
-        class={`${props.mobile ? "h-11 px-3" : "h-8 px-2.5"} items-center justify-center rounded-(--radius) transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
+        class={`${props.mobile ? "h-11 px-3" : "h-6 px-2.5"} items-center justify-center rounded-(--radius) transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
       >
         <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-ink">{t("solo_see_all")}</Text>
       </TipButton>
@@ -48,7 +48,7 @@ function PinnedSection(props: { mobile: boolean; onOpenTopic: (id: string, topic
   return (
     <View class="gap-1" testID="solo-pinned-section">
       <View
-        class={`${props.mobile ? "min-h-11" : "min-h-8"} flex-row items-center gap-2 px-3`}
+        class={`${props.mobile ? "min-h-11" : "min-h-6"} flex-row items-center gap-2 px-3`}
         role="header"
         accessibilityLabel={[group().title, group().countLabel()].filter(Boolean).join(", ")}
         testID="solo-pinned-heading"
