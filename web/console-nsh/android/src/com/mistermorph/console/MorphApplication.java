@@ -9,7 +9,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
-import com.longbridge.nsh.ModalKeyboardRoom;
 import com.longbridge.nsh.NshHostReply;
 import com.longbridge.nsh.NshView;
 import com.longbridge.nsh.PasteNotices;
@@ -37,9 +36,6 @@ import java.util.concurrent.Executors;
  * <p>And `morph.keyboard.state`: whether a hardware keyboard is connected
  * ({@link AndroidHardwareKeyboard}), which decides whether the console's keyboard shortcuts are on;
  * it tells the console (`morph.keyboard.changed`) when one is connected or taken away.
- *
- * <p>And the dialogs' fields over the software keyboard: {@link ModalKeyboardRoom} takes back the
- * room nsh 0.6.0 leaves under them.
  *
  * <p>And pasted images the runtime could not read (too large, an expired grant; the patched
  * InputBox's {@link PasteNotices}): it tells the console (`morph.paste.refused`, the reason and how
@@ -94,8 +90,6 @@ public final class MorphApplication extends Application implements Application.A
         if (existing != null || ours(activity) || activity.getWindow() == null) return existing;
         NshView view = findView(activity.getWindow().getDecorView());
         if (view == null) return null;
-        // The dialogs' fields: no keyboard room nsh 0.6.0 would leave under them (ModalKeyboardRoom).
-        ModalKeyboardRoom.install(view);
         ExecutorService executor = Executors.newSingleThreadExecutor();
         VoiceController voice = new VoiceController(new AndroidVoicePlatform(activity, view, executor));
         view.handle("morph.voice.support", (data, reply) -> reply.resolve(voice.support()));
