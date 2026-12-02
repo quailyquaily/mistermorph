@@ -122,11 +122,12 @@ test("a phone without a microphone says so instead of recording; a busy one says
 });
 
 test("without the native part, or without a ready route, there is no recording mic", async () => {
-  // An APK built without android/src: the host call fails, so the app does not record. Only nsh's
-  // speech recognizer is left, which the headless engine has and a real Android does not (no mic).
+  // An APK built without android/src: the host call fails, so the app does not record. Only
+  // nsh-extra's speech recognizer is left, whose fake the headless engine has and a real Android
+  // does not (no mic).
   const bare = await openPhone(undefined);
   await bare.app.press("label:Voice input");
-  await bare.app.hear("hello");
+  await bare.app.fake("nsh-extra/speech", "hear", ["hello"]);
   await bare.app.press("label:Discard recording");
   await bare.app.waitFor("id:chat-composer-voice-strip", { state: "gone" });
   // The route unset: nothing to transcribe with.

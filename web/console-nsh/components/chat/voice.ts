@@ -20,8 +20,11 @@
 // The words go into the draft of the conversation they were spoken for: when `scope` (the agent
 // and the topic) changes, or the host ends the recording (the phone app left the foreground), what
 // is under way is thrown away, and an answer that comes later is dropped.
-import type { Signal, SpeechSession } from "nsh";
-import { cleanup, effect, locale, signal, Speech, untracked } from "nsh";
+import type { Signal } from "nsh";
+import { cleanup, effect, locale, signal, untracked } from "nsh";
+// nsh-extra's Speech (an nshm since nsh 0.7: `nsh add nsh-extra --features speech`).
+import type { SpeechSession } from "nsh-extra";
+import { Speech } from "nsh-extra";
 import { hasFocus, isVisible, localStore, onVisibilityChange, voiceRecording, type PickedFile } from "../../lib/platform";
 
 // Longest recording; it stops by itself after this.
