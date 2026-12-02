@@ -29,26 +29,16 @@ function sourcesOf(item: KnownWorkspace) {
   return sources;
 }
 
-/** The topics it is attached to, or "". */
-function topicsOf(item: KnownWorkspace) {
-  if (!item.attached || item.topics.length === 0) return "";
-  const titles = item.topics.map((topic) => topic.title || t("chat_topic_untitled")).join(", ");
-  return item.topicsMore > 0
-    ? t("solo_workspaces_topics_more", { topics: titles, n: item.topicsMore })
-    : t("solo_workspaces_topics", { topics: titles });
-}
-
 const QUIET = "text-xs text-(--text-xs) leading-(--leading-18)";
 
 /**
  * A workspace: its name and, across from it, the one word for where it is known from (all of them in
- * the word's tooltip and accessible name); the path under them; under that, only where there is any,
- * that the folder is gone and the topics it is attached to. Forget, which only a recent use has, is at
+ * the word's tooltip and accessible name); the path under them; under that, only where it is so,
+ * that the folder is gone (which topics use it is not shown). Forget, which only a recent use has, is at
  * the row's end.
  */
 function WorkspaceRow(props: { item: KnownWorkspace; first: boolean; busy: boolean; forgetting: boolean; onForget: () => void }) {
   const sources = () => sourcesOf(props.item);
-  const topics = () => topicsOf(props.item);
   const forgetLabel = () => t("solo_workspaces_forget_label", { path: props.item.display });
   return (
     <View
@@ -78,19 +68,10 @@ function WorkspaceRow(props: { item: KnownWorkspace; first: boolean; busy: boole
             {props.item.display}
           </Text>
         </View>
-        <If when={!props.item.exists || topics()}>
-          <View class="flex-row flex-wrap gap-x-2">
-            <If when={!props.item.exists}>
-              <Text class={`${QUIET} text-warn-dark`} testID={`solo-workspace-missing-${props.item.path}`}>
-                {t("solo_workspaces_missing")}
-              </Text>
-            </If>
-            <If when={topics()}>
-              <Text class={`min-w-0 shrink ${QUIET} text-muted-foreground`} testID={`solo-workspace-topics-${props.item.path}`}>
-                {topics()}
-              </Text>
-            </If>
-          </View>
+        <If when={!props.item.exists}>
+          <Text class={`${QUIET} text-warn-dark`} testID={`solo-workspace-missing-${props.item.path}`}>
+            {t("solo_workspaces_missing")}
+          </Text>
         </If>
       </View>
       {/* As wide without its button: the sources end in one line down the list. */}
