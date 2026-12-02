@@ -179,14 +179,23 @@ fi
 # And in a real browser (`nsh test --target web`: the installed Chrome, Edge or Chromium, headless):
 # the pasted images, where a paste is a ClipboardEvent the page's runtime reads, and the contacts'
 # photos (tests/web/), which a headless run never loads. WEB_TESTS=0 skips them on a machine without
-# one, and says so. (A long TMPDIR makes Chrome refuse to start: its socket path is too long; a
-# short or relative one works.)
+# one, and says so. A long TMPDIR (a factory run's own folder, for one) makes Chrome refuse to
+# start: the sockets it makes there need a path of at most about 107 bytes, and its own folder and
+# socket names take some 41 of them. Chrome then runs through a short link in /tmp to that folder,
+# so what it writes still lands there; the link goes when the script ends.
 if [ "$all" -eq 1 ]; then
+  web_tmpdir=${TMPDIR:-/tmp}
+  if [ "${#web_tmpdir}" -gt 48 ]; then
+    web_link=$(mktemp -u /tmp/nsh.XXXXXX)
+    ln -s "$web_tmpdir" "$web_link"
+    trap 'rm -f "$web_link"' EXIT
+    web_tmpdir=$web_link
+  fi
   for file in tests/chat-image-paste-web.test.tsx tests/web/*.test.tsx; do
     log="$logs/web-$(basename "$file" .test.tsx).log"
     if [ "${WEB_TESTS:-1}" = 0 ]; then
       echo "skip  $file in Chrome (WEB_TESTS=0)"
-    elif nsh test --target web "$file" >"$log" 2>&1; then
+    elif TMPDIR="$web_tmpdir" nsh test --target web "$file" >"$log" 2>&1; then
       echo "ok    $file in Chrome  $(tail -n 1 "$log" | sed "s/^[^(]*//")"
     else
       failed=$((failed + 1))
