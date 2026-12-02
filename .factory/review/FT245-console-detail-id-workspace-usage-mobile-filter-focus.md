@@ -1,3 +1,7 @@
+---
+branch: factory/FT245-console-detail-id-workspace-usage-mobile-filter-focus
+round: 1
+---
 # Console: the co-contributor's id on their page, no topic list on a workspace, and no filter focus on a phone
 
 ## lyric · 2026-12-02 16:46
@@ -85,3 +89,42 @@ New ui fix to morph:
 - `nsh check` in `web/console-nsh`, then its tests with `web/console-nsh/scripts/test.sh` (the
   required run; not a whole-suite `nsh test`). Record which browser checks were run and at which
   widths, light and dark.
+
+## factory · plan · 2026-12-02 17:21
+Behaviour: (1) the co-contributor's page header also shows the person's `id` as quiet mono text, only
+when it differs from the name (case and outer spaces aside; the shipped credits use the name as id),
+in both the wide panel and the phone page. (2) A Manage workspaces row stops showing the topics it is
+attached to; the path, whether the folder exists and the sources word stay. (3) A filter over a list
+or in a dialog takes no focus when the phone's popups are in use (`mobilePopups`: a phone upright or
+on its side, a narrow window), so the keyboard comes up only on a press; desktop windows keep
+focusing it.
+Scope: `components/settings/CoContributors.tsx`, `pages/solo/SoloWorkspacesPage.tsx`,
+`lib/i18n/index.js`, and one shared focus rule: `lib/layout.ts` (`DIALOG_SHEET_WIDTH`, `mobilePopups`,
+`popupSheets`, `dialogIsSheet` moved there, `filtersTakeFocus()` added; re-exported from
+`components/ui.tsx`), `components/shared/PickerList.tsx`, `components/settings/SetupPickerDialog.tsx`,
+`components/shared/MarkdownEditor.tsx`.
+Decisions: the id shows only when it says more than the name; one phone-popup predicate in
+`lib/layout.ts` so `PickerList` can read it without importing `components/ui.tsx`; the two now-unused
+`solo_workspaces_topics(_more)` keys leave every language table.
+Checking: `nsh check`; `web/console-nsh/scripts/test.sh` on the touched files (a new
+`tests/filter-focus.test.tsx`, plus the credits wall, solo workspaces, i18n, picker-popups and
+popover-picker suites).
+
+## factory · 2026-12-02 17:21
+Built on `factory/FT245-console-detail-id-workspace-usage-mobile-filter-focus`, pushed.
+Decisions: the id is shown under the name in the header block, mono and muted, one line, when
+`idDiffers(person)` (id not empty and not equal to the name, case aside); the phone-popup predicates
+moved to `lib/layout.ts` with `filtersTakeFocus() = !mobilePopups()`, so `PickerList`'s filter
+default is `props.filterAutoFocus ?? filtersTakeFocus()` and `SetupPickerDialog` and the
+`MarkdownEditor` picker dialogs use the same rule; the owner's unrelated i18n parity gaps on master
+(`models_preset_custom` missing from zh-tw/es/ko/fr; unused `setup_reentry_note` and
+`solo_workspaces_note` left in those four tables) were fixed so `i18n-languages` passes.
+Installs: none.
+Tests: `nsh check` exit 0; `scripts/test.sh` on filter-focus, settings-credits-wall, solo-workspaces,
+i18n-languages, picker-popups, popover-picker: 6 files, 0 failed; `gofmt -l .` clean, `go vet ./...`
+clean, `go test ./...` ok. The whole Console suite has pre-existing failures unrelated to this item:
+`todo-calendar` (depends on the host time zone) and a Chrome `chat-composer-rows` case fail the same
+way on plain `origin/master` (verified in a clean master worktree).
+Not checked: look at the id line and the workspace rows by hand in a browser, and the software
+keyboard itself on a real phone (headless runs draw none; the tests check that a typed key reaches
+the filter only after a press).
