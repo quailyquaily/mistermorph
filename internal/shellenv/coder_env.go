@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -29,7 +31,8 @@ type ConfigReader interface {
 //  2. ShellPathExtra (tools.bash.path_extra),
 //  3. the runtime's PATH (the bash tool's fallback when it is empty),
 //  4. only when PathExtra is empty, the CLIs' default install locations that exist and are not
-//     listed already.
+//     listed already (DefaultCoderInstallDirs: the installers' and Homebrew's directories, then
+//     the bin directory of every Node version nvm has installed, newest first).
 //
 // It is built again for each run, so injected variables are the ones of that moment. The zero
 // value is the bash tool's environment without settings.
@@ -145,8 +148,11 @@ func uniquePathDirs(dirs []string, goos string) []string {
 // https://chatgpt.com/codex/install.sh and their .ps1, https://antigravity.google/cli/install.sh,
 // checked 2026-11-15; agy's Windows directory is from its docs), and Homebrew's prefixes. Grok
 // Build's installer keeps the CLI under ~/.grok and links ~/.local/bin/grok (seen on Linux with
-// grok 1.0.92, 2026-11-27; Windows not checked), so it adds no directory. getenv gives the home
-// directories.
+// grok 1.0.92, 2026-11-27; Windows not checked), so it adds no directory. Outside Windows they
+// are followed by the bin directory of each Node version nvm has installed, newest first
+// (nvmNodeBinDirs): npm installs a global CLI, with the node it runs on, into the version active
+// at the time, and a runtime started by launchd or systemd has no nvm PATH. getenv gives the
+// home directories and NVM_DIR.
 func DefaultCoderInstallDirs(goos string, getenv func(string) string) []string {
 	if goos == "windows" {
 		var dirs []string
@@ -160,10 +166,89 @@ func DefaultCoderInstallDirs(goos string, getenv func(string) string) []string {
 		return dirs
 	}
 	var dirs []string
-	if home := strings.TrimSpace(getenv("HOME")); home != "" {
+	home := strings.TrimSpace(getenv("HOME"))
+	if home != "" {
 		dirs = append(dirs, filepath.Join(home, ".local", "bin")) // the three installers
 	}
-	return append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
+	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
+	nvmDir := strings.TrimSpace(getenv("NVM_DIR"))
+	if nvmDir == "" && home != "" {
+		nvmDir = filepath.Join(home, ".nvm")
+	}
+	return append(dirs, nvmNodeBinDirs(nvmDir)...)
+}
+
+// nvmNodeBinDirs lists <nvmDir>/versions/node/<version>/bin for every installed version, newest
+// first by version number (v22.11.0 before v9.11.2); a name that is not vMAJOR.MINOR.PATCH comes
+// last. nvm's aliases (alias/default is often lts/* or 22) are not read. Whether a bin directory
+// exists is left to the caller.
+func nvmNodeBinDirs(nvmDir string) []string {
+	if nvmDir == "" {
+		return nil
+	}
+	root := filepath.Join(nvmDir, "versions", "node")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	type version struct {
+		name  string
+		parts [3]int
+		ok    bool
+	}
+	var versions []version
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "v") {
+			continue
+		}
+		// A version directory may be a link; follow it.
+		if info, err := os.Stat(filepath.Join(root, name)); err != nil || !info.IsDir() {
+			continue
+		}
+		parts, ok := parseNodeVersion(name)
+		versions = append(versions, version{name: name, parts: parts, ok: ok})
+	}
+	sort.SliceStable(versions, func(i, j int) bool {
+		a, b := versions[i], versions[j]
+		if a.ok != b.ok {
+			return a.ok
+		}
+		if a.ok && a.parts != b.parts {
+			for k := range a.parts {
+				if a.parts[k] != b.parts[k] {
+					return a.parts[k] > b.parts[k]
+				}
+			}
+		}
+		return a.name < b.name
+	})
+	dirs := make([]string, 0, len(versions))
+	for _, v := range versions {
+		dirs = append(dirs, filepath.Join(root, v.name, "bin"))
+	}
+	return dirs
+}
+
+// parseNodeVersion reads vMAJOR.MINOR.PATCH, ignoring a trailing -prerelease or +build.
+func parseNodeVersion(name string) ([3]int, bool) {
+	var parts [3]int
+	rest := strings.TrimPrefix(name, "v")
+	if i := strings.IndexAny(rest, "-+"); i >= 0 {
+		rest = rest[:i]
+	}
+	fields := strings.Split(rest, ".")
+	if len(fields) != len(parts) {
+		return parts, false
+	}
+	for i, field := range fields {
+		n, err := strconv.Atoi(field)
+		if err != nil {
+			return parts, false
+		}
+		parts[i] = n
+	}
+	return parts, true
 }
 
 // Command finds a CLI by name in the environment's PATH, never in the current directory, and

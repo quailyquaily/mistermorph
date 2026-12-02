@@ -171,6 +171,140 @@ func TestDefaultCoderInstallDirs(t *testing.T) {
 	}
 }
 
+// makeNvmVersions makes <nvmDir>/versions/node/<version>/bin for each version and returns the
+// bin directories by version.
+func makeNvmVersions(t *testing.T, nvmDir string, versions ...string) map[string]string {
+	t.Helper()
+	bins := map[string]string{}
+	for _, version := range versions {
+		bin := filepath.Join(nvmDir, "versions", "node", version, "bin")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bins[version] = bin
+	}
+	return bins
+}
+
+// Every installed nvm Node version's bin comes after the other defaults, newest version first.
+func TestDefaultCoderInstallDirsNvm(t *testing.T) {
+	home := t.TempDir()
+	nvm := filepath.Join(home, ".nvm")
+	bins := makeNvmVersions(t, nvm, "v9.11.2", "v22.11.0", "v18.20.4", "v22.2.0", "v23.0.0-rc.1", "vnext")
+	// Not versions: a file, a name without the v, and nvm's aliases.
+	if err := os.WriteFile(filepath.Join(nvm, "versions", "node", "v30.0.0"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	makeNvmVersions(t, nvm, "system")
+	if err := os.MkdirAll(filepath.Join(nvm, "alias"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nvm, "alias", "default"), []byte("lts/*\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"HOME": home}
+	getenv := func(key string) string { return env[key] }
+
+	got := DefaultCoderInstallDirs("darwin", getenv)
+	want := []string{
+		filepath.Join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin",
+		bins["v23.0.0-rc.1"], bins["v22.11.0"], bins["v22.2.0"], bins["v18.20.4"], bins["v9.11.2"], bins["vnext"],
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("dirs = %v\nwant   %v", got, want)
+	}
+
+	t.Run("NVM_DIR wins over ~/.nvm", func(t *testing.T) {
+		other := filepath.Join(t.TempDir(), "nvm")
+		otherBins := makeNvmVersions(t, other, "v20.1.0")
+		env := map[string]string{"HOME": home, "NVM_DIR": other}
+		got := DefaultCoderInstallDirs("linux", func(key string) string { return env[key] })
+		if want := append(append([]string(nil), want[:4]...), otherBins["v20.1.0"]); !reflect.DeepEqual(got, want) {
+			t.Fatalf("dirs = %v, want %v", got, want)
+		}
+		// Without a home, NVM_DIR is still read.
+		got = DefaultCoderInstallDirs("linux", func(key string) string { return map[string]string{"NVM_DIR": other}[key] })
+		if want := []string{"/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", otherBins["v20.1.0"]}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("dirs without a home = %v, want %v", got, want)
+		}
+	})
+	t.Run("not on Windows", func(t *testing.T) {
+		env := map[string]string{"USERPROFILE": home, "HOME": home, "NVM_DIR": nvm}
+		for _, dir := range DefaultCoderInstallDirs("windows", func(key string) string { return env[key] }) {
+			if strings.HasPrefix(dir, nvm) {
+				t.Fatalf("windows dirs include nvm's %s", dir)
+			}
+		}
+	})
+}
+
+func TestParseNodeVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want [3]int
+		ok   bool
+	}{
+		{"v22.11.0", [3]int{22, 11, 0}, true},
+		{"v23.0.0-rc.1", [3]int{23, 0, 0}, true},
+		{"v1.2.3+build", [3]int{1, 2, 3}, true},
+		{"v22", [3]int{}, false},
+		{"v1.2.3.4", [3]int{}, false},
+		{"v1.x.3", [3]int{}, false},
+		{"vnext", [3]int{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := parseNodeVersion(tc.name)
+			if ok != tc.ok || (ok && got != tc.want) {
+				t.Fatalf("parseNodeVersion(%q) = %v, %v, want %v, %v", tc.name, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+// A CLI npm installed under an older nvm Node version is found, with the newer version's bin
+// first in its PATH; with tools.coder.path_extra set, no nvm directory is added.
+func TestCoderEnvFindsNvmInstalledCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("nvm-windows differs")
+	}
+	home := t.TempDir()
+	bins := makeNvmVersions(t, filepath.Join(home, ".nvm"), "v9.11.2", "v22.11.0")
+	// A name no machine has, so that the real default locations never answer.
+	const cli = "ft242-nvm-coder-cli"
+	want := writeExecutable(t, bins["v9.11.2"], cli, 0o755)
+	t.Setenv("HOME", home)
+	t.Setenv("NVM_DIR", "")
+	t.Setenv("PATH", "/runtime/bin")
+
+	path, env, err := CoderEnv{}.Command(cli)
+	if err != nil || path != want {
+		t.Fatalf("Command() = %q, %v, want %s", path, err, want)
+	}
+	dirs := filepath.SplitList(envMap(t, env)["PATH"])
+	newer, older := -1, -1
+	for i, dir := range dirs {
+		switch dir {
+		case bins["v22.11.0"]:
+			newer = i
+		case bins["v9.11.2"]:
+			older = i
+		}
+	}
+	if dirs[0] != "/runtime/bin" || newer < 0 || older < 0 || newer > older {
+		t.Fatalf("PATH = %v, want /runtime/bin first and %s before %s", dirs, bins["v22.11.0"], bins["v9.11.2"])
+	}
+
+	coderDir := t.TempDir()
+	path, env, err = CoderEnv{PathExtra: []string{coderDir}}.Command(cli)
+	if err == nil {
+		t.Fatalf("Command() = %q, want not found with tools.coder.path_extra set", path)
+	}
+	env = CoderEnv{PathExtra: []string{coderDir}}.Env()
+	if got, want := envMap(t, env)["PATH"], pathList(coderDir, "/runtime/bin"); got != want {
+		t.Fatalf("PATH = %q, want %q", got, want)
+	}
+}
+
 // The default list reads the home directory the CLI is given.
 func TestCoderEnvDefaultsFollowHome(t *testing.T) {
 	if runtime.GOOS == "windows" {
