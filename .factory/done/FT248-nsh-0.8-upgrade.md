@@ -83,3 +83,7 @@ verdict: pass
 notes:
 - [P3] web/console-nsh/tests/todo-calendar.test.tsx: fails on this host (JST: 6 of 10; TZ=UTC: 1), exactly as on origin/master under nsh 0.6.0 — pre-existing, not from this branch; the fixture's "headless resolves to UTC" comment is wrong. Fix separately.
 - [P3] macOS/Windows link the real nsh-extra recognizer now; whether it needs a framework, entitlement or plist key was not checked.
+
+## factory · 2026-12-03 07:05
+Shipped: merged into `master` as e8606512f1cd2236b9c5577534e72e88c247bff7 (v0.3.163), pushed `master` and tag `v0.3.163` atomically.
+Linked issues/PRs: none (no `source`, no Closes/Fixes). `ship` in factory.toml: default merge, tag, push (no clean), so `factory/FT248-nsh-0.8-upgrade` was left in place.
