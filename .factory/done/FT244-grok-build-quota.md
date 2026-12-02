@@ -38,3 +38,10 @@ Step 1 done by hand on the owner's machine (signed-in grok 1.0.98, the latest st
 
 ## factory · 2026-12-02 21:11
 Moved to ready/ on the owner's word ("move to ready/"), without a review. The branch holds the spike's one change, its findings in `docs/feat/feat_20261126_coder_grok_build_acp.md` (15cc6e5b, on origin/master). Step 2 is not built: Grok Build still has no quota; a later item builds it once `grok usage --json` answers with a limit on a stable build.
+
+## factory · 2026-12-02 21:52
+Shipped in v0.3.162: merged into master as 5c2c5a1e.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check; the Console suite, its 10 Chrome files included, fails only `todo-calendar.test.tsx`, as master did before this ship.
+- Shipped on the owner's word: the spike's findings only (the Grok Build feat doc); Grok Build's quota itself is still to build.

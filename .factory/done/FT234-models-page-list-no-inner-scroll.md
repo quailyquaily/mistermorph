@@ -93,3 +93,9 @@ notes:
   `models_preset_custom`) — the last needs its own item.
 - Not checked: real-browser layout; the models-page tests run only in the headless engine
   (`host.handlers` is unsupported in Chrome).
+
+## factory · 2026-12-02 21:52
+Shipped in v0.3.162: merged into master as 9b77e408.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check; the Console suite, its 10 Chrome files included, fails only `todo-calendar.test.tsx`, as master did before this ship.

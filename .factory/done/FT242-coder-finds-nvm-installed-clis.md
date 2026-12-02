@@ -55,3 +55,9 @@ notes:
 - Reviewed against item request and plan. Version sort is newest-first by numeric component, unparseable names last, `alias/default` never read, `$NVM_DIR` over `~/.nvm`, Windows and the empty-`path_extra` gate unchanged. Docs match the code.
 - Test recipe `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes on the head.
 - Not checked: macOS/Windows; older nvm layouts (`~/.nvm/v*`) and `versions/io.js` are not scanned (out of scope).
+
+## factory · 2026-12-02 21:52
+Shipped in v0.3.162: merged into master as 151b720f.
+- Linked issues and PRs: issue #90 closed with the release comment. PR #91, mentioned in prose only, left open for the owner.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check; the Console suite, its 10 Chrome files included, fails only `todo-calendar.test.tsx`, as master did before this ship.

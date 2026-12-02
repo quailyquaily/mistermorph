@@ -98,3 +98,9 @@ notes:
 - [P3] pages/login/LoginPage.tsx:85: login and "/" can still disagree in one state — the console-local endpoint neither connected nor health-pending but another endpoint chat-ready: "/" goes to /overview, login falls back to consoleSetupTargetEndpointRef and opens the other endpoint's chat. Pre-existing (master did this), the build plan chose to keep the fallback, and the server always lists ep_console_local in-process. Drop the `|| consoleSetupTargetEndpointRef(...)` fallback and its import if login should match "/" exactly.
 - [P3] confirm the startup health-check path: while the console-local endpoint reports connected=false, health_pending=true, can_submit=false, Setup counts as ready, so "/" opens the chat without the Setup check — as on master when it was the sole endpoint, now also when other endpoints exist. The owner's request.
 - [P3] a connected-but-can_submit=false console-local endpoint beside a chat-ready other endpoint: "/" (and login) now open the console-local chat, where a message cannot be sent; before, /overview. The owner's request, worth knowing.
+
+## factory · 2026-12-02 21:52
+Shipped in v0.3.162: merged into master as 6cfd8e48.
+- Linked issues and PRs: none.
+- Branch kept (no `clean` in ship).
+- Merged base passed gofmt, go vet, go test ./... and nsh check; the Console suite, its 10 Chrome files included, fails only `todo-calendar.test.tsx`, as master did before this ship.
