@@ -47,3 +47,11 @@ Installs: none.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (all packages).
 
 Not checked: a real launchd/systemd runtime with Codex under nvm (unit tests only), and Windows beyond the "no nvm dirs" test. No UI change.
+
+## factory · review · 2026-12-02 11:43
+head: a47162a6a8e0d56d99bfb2e94a25e9ce257c8239
+verdict: pass
+notes:
+- Reviewed against item request and plan. Version sort is newest-first by numeric component, unparseable names last, `alias/default` never read, `$NVM_DIR` over `~/.nvm`, Windows and the empty-`path_extra` gate unchanged. Docs match the code.
+- Test recipe `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes on the head.
+- Not checked: macOS/Windows; older nvm layouts (`~/.nvm/v*`) and `versions/io.js` are not scanned (out of scope).
