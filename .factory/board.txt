@@ -1,32 +1,37 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 1 with the agent | 236 done | 31 sent back
-Drawn Dec 2, 15:31 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 1 with the agent | 236 done | 31 sent back
+Drawn Dec 2, 16:50 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (1)                                 never built
-    FT9     26d  Guard: redact streamed tool output instead of dropping it
+BACKLOG (2)                                 never built
+    FT9     27d  Guard: redact streamed tool output instead of dropping it
                  (round 4)
+    FT244   11m  Coding agents: Grok Build's plan usage, as Codex's, Claude
+                 Code's and the Antigravity CLI's
 
 NEW (1)                                     avg stay 2h
-    FT243    1m  Console opens on the Console endpoint's chat, whatever the
-                 endpoint count
+    FT245    1m  Console: the co-contributor's id on their page, no topic list
+                 on a workspace, and no filter focus on a phone
 
 REVIEW (0)                                  avg stay 36m
     Nothing here
 
-READY (2) [!]                               avg stay 5h
-  * FT234    7h  Models page: the list scrolls with the page, not in its own
+READY (3) [!]                               avg stay 5h
+  * FT234    8h  Models page: the list scrolls with the page, not in its own
                  area
                  > Check, then ship
-  * FT242    3h  coder finds CLIs installed with npm under nvm
+  * FT242    5h  coder finds CLIs installed with npm under nvm
+                 > Check, then ship
+  * FT243   42m  Console opens on the Console endpoint's chat, whatever the
+                 endpoint count
                  > Check, then ship
 
 DONE (236)
-    FT231    8h  Composer: smooth the shape change on focus and state change
-    FT232    8h  Composer: voice button is not a primary-styled button
-    FT233    8h  Models page: dropdowns for the workload and scope, and a
+    FT231    9h  Composer: smooth the shape change on focus and state change
+    FT232    9h  Composer: voice button is not a primary-styled button
+    FT233    9h  Models page: dropdowns for the workload and scope, and a
                  cleaner filter row
-    FT235    8h  Usage page: quieter daily chart head, two more chart colours,
+    FT235    9h  Usage page: quieter daily chart head, two more chart colours,
                  no "Today, so far", skeleton while the figures load
     ... 232 more in .factory/done/
 
