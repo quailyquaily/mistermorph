@@ -1,11 +1,55 @@
 import { expect, test } from "nsh/test";
-import { type LoginFrame, loginProbe, openConsole } from "./harness";
+import { type LoginFrame, localEndpoint, loginProbe, openConsole } from "./harness";
+
+const REMOTE = { ...localEndpoint(), endpoint_ref: "ep_remote", name: "Remote", url: "https://agent.example.com", agent_name: "Atlas", instance_id: "remote" };
+const THIRD = { ...REMOTE, endpoint_ref: "ep_third", name: "Third", url: "https://third.example.com", agent_name: "Borealis", instance_id: "third" };
+
+/** The last location the app wrote to the address bar. */
+function lastLocation(app: { host: { calls(): { name: string; data: any }[] } }) {
+  const writes = app.host.calls().filter((call) => call.name === "morph.history");
+  return String(writes.at(-1)?.data?.url || "");
+}
 
 test("without a password the console logs in by itself and opens the agent's chat", async () => {
   const { app, calls } = await openConsole({ location: "/" });
   await app.waitUntil(() => calls.some((call) => call.path === "/auth/me"));
   expect(calls.some((call) => call.path === "/auth/login")).toBe(true);
   await app.waitFor("id:nav-chat"); // the workspace sidebar
+});
+
+test("the console opens on its own agent's chat, however many agents there are", async () => {
+  for (const endpoints of [[localEndpoint()], [REMOTE, localEndpoint()], [REMOTE, THIRD, localEndpoint()]]) {
+    const { app } = await openConsole({ location: "/", endpoints });
+    await app.waitUntil(() => lastLocation(app).startsWith("/e/"));
+    expect({ count: endpoints.length, at: lastLocation(app) }).toEqual({ count: endpoints.length, at: "/e/default/chat" });
+  }
+  // Still while its health check is pending.
+  const { app } = await openConsole({ location: "/", endpoints: [REMOTE, localEndpoint({ connected: false, health_pending: true })] });
+  await app.waitUntil(() => lastLocation(app).startsWith("/e/"));
+  expect(lastLocation(app)).toBe("/e/default/chat");
+});
+
+test("without its own agent online the console opens on the overview, which also opens by itself", async () => {
+  for (const endpoints of [[REMOTE], [REMOTE, THIRD], [localEndpoint({ connected: false }), REMOTE]]) {
+    const { app } = await openConsole({ location: "/", endpoints });
+    await app.waitUntil(() => lastLocation(app) !== "");
+    expect({ count: endpoints.length, at: lastLocation(app) }).toEqual({ count: endpoints.length, at: "/overview" });
+  }
+  const { app } = await openConsole({ location: "/overview", endpoints: [localEndpoint(), REMOTE] });
+  await app.waitFor("id:overview-page");
+  expect(lastLocation(app)).toBe("/overview");
+});
+
+test("logging in at / goes on to the console's own agent's chat beside other agents", async () => {
+  // Its health check still pending, too: not another agent that is ready to chat.
+  for (const local of [localEndpoint(), localEndpoint({ connected: false, health_pending: true })]) {
+    const { app } = await openConsole({ location: "/", password: true, endpoints: [REMOTE, THIRD, local] });
+    await app.waitFor("id:login-password");
+    await app.type("id:login-password", "secret");
+    await app.press("role:button[Log in]");
+    await app.waitUntil(() => lastLocation(app).startsWith("/e/"));
+    expect({ pending: local.health_pending, at: lastLocation(app) }).toEqual({ pending: local.health_pending, at: "/e/default/chat" });
+  }
 });
 
 test("a wrong password says so, and the right one goes on to the page asked for", async () => {

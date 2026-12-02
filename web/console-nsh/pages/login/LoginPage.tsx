@@ -18,6 +18,7 @@ import {
   translate as t,
 } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
+import { rootEntryEndpoint } from "../../lib/core/endpoints.js";
 import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
 import { isMobile, origin, serverAddress } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
@@ -75,11 +76,13 @@ export function LoginPage() {
       await navigate(locationOf(setupStagePath(setupEntryStage(setupState.stage)), keep ? { redirect } : {}), { replace: true });
       return;
     }
-    const targetRef = consoleSetupTargetEndpointRef(setupState.setup);
     if (redirect && redirect !== "/overview" && redirect !== "/") {
       await navigate(redirect, { replace: true });
       return;
     }
+    // The Console's own endpoint's chat first, however many endpoints there are (as "/" opens);
+    // without it, Setup's target endpoint, then the overview.
+    const targetRef = rootEntryEndpoint(endpointState.items)?.endpoint_ref || consoleSetupTargetEndpointRef(setupState.setup);
     if (targetRef) {
       await navigate(endpointRoutePath(targetRef, "/chat"), { replace: true });
       return;

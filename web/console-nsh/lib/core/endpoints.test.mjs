@@ -15,33 +15,43 @@ test("connected and health-pending endpoints are selectable", () => {
   );
 });
 
-test("root entry accepts a sole endpoint while its health check is pending", () => {
-  const endpoint = {
-    endpoint_ref: "ep_remote",
-    connected: false,
-    health_pending: true,
-  };
+test("root entry is the console's own endpoint, however many endpoints there are", () => {
+  const local = { endpoint_ref: "ep_console_local", connected: true };
+  const remote = (ref) => ({ endpoint_ref: ref, connected: true });
 
-  assert.equal(rootEntryEndpoint([endpoint]), endpoint);
+  assert.equal(rootEntryEndpoint([local]), local);
+  assert.equal(rootEntryEndpoint([remote("ep_one"), local]), local);
+  assert.equal(
+    rootEntryEndpoint([remote("ep_one"), remote("ep_two"), local, remote("ep_three"), remote("ep_four")]),
+    local,
+  );
 });
 
-test("root entry rejects disconnected and ambiguous endpoints", () => {
-  assert.equal(
-    rootEntryEndpoint([
-      {
-        endpoint_ref: "ep_remote",
-        connected: false,
-        health_pending: false,
-      },
-    ]),
-    null
-  );
+test("root entry accepts the console's endpoint while its health check is pending", () => {
+  const local = { endpoint_ref: "ep_console_local", connected: false, health_pending: true };
+
+  assert.equal(rootEntryEndpoint([local, { endpoint_ref: "ep_remote", connected: true }]), local);
+});
+
+test("root entry is null without a selectable console endpoint", () => {
+  // No console endpoint: not even a sole selectable remote one.
+  assert.equal(rootEntryEndpoint([]), null);
+  assert.equal(rootEntryEndpoint(undefined), null);
+  assert.equal(rootEntryEndpoint([{ endpoint_ref: "ep_remote", connected: true }]), null);
   assert.equal(
     rootEntryEndpoint([
       { endpoint_ref: "ep_one", connected: true },
       { endpoint_ref: "ep_two", connected: true },
     ]),
-    null
+    null,
+  );
+  // The console endpoint offline.
+  assert.equal(
+    rootEntryEndpoint([
+      { endpoint_ref: "ep_console_local", connected: false, health_pending: false },
+      { endpoint_ref: "ep_remote", connected: true },
+    ]),
+    null,
   );
 });
 
