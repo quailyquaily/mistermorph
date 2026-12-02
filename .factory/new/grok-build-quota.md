@@ -1,0 +1,18 @@
+# Coding agents: Grok Build's plan usage, as Codex's, Claude Code's and the Antigravity CLI's
+
+## lyric · 2026-12-02 16:24
+(Written by Claude Code from my words in a session.)
+
+Show Grok Build's usage limit on the Coding agents page and in `GET /stats/coder/quota`, the way Codex, Claude Code and the Antigravity CLI's quotas are read, stored and shown.
+
+What there is today (checked on this machine with grok 1.0.98):
+
+- Grok Build is the fourth coder (`coder=grok`, `grok agent stdio`). Its runs' tokens already reach `usage.db` (host `grok-build`), but it has no quota: `coderusage.Backends` leaves it out, `readCoderQuota` answers "grok reports no quota", and `TestCoderQuotaRoutesLeaveGrokAlone` checks that a refresh never starts `grok`. `docs/feat/feat_20261126_coder_grok_build_acp.md` (seen on 1.0.92) says no command reported a quota outside the interactive screen, and that a later release documenting one would be a separate change. This is that change.
+- 1.0.98 has one: `grok usage [--json]` with no session ID "prints your plan's usage limit" (`grok usage --help`; the CLI's own docs, `~/.grok/docs/user-guide/17-sessions.md#the-grok-usage-subcommand`). It reads it from Grok's background service, on what the docs call the daemon route. On the shell route it prints `Error: \`grok usage\` can't show your plan's usage here yet. Run /usage inside grok instead.` and exits 1 without reading the account (what this machine got). Not signed in, on the daemon route: an error on stderr, exit 1. A team that meters its own turns: `Usage limits are managed by your team.`, exit 0. A background service too old to report usage: an error, exit 1.
+
+Do it in two steps.
+
+1. A spike first, its findings in the feat doc: what puts `grok usage` on the daemon route for a runtime that starts it headless (a config key such as `features.shared_daemon` or `cli.use_leader`, `--leader`, a leader already running; the docs' config reference, `26-config-reference.md`); whether reading it starts a background service or a model call, and what is left running afterwards; the `--json` shape (windows, used and left, resets, per-model limits, credits); and how long it takes. Nothing here may change the user's grok settings or leave a service running that was not running before.
+2. Then build it like the others: a `ReadGrokQuota` in `internal/coderusage` that runs `grok usage --json` with the coder's environment and a timeout, maps the plan's limits to `Quota` windows, and never reads grok's credentials or calls xAI's API itself (that package's rule); grok back in `coderusage.Backends` and a case in `readCoderQuota`; the last quota kept in `usage.db` as the others' are; the Coding agents page with a Grok Build panel and its tanks, as the other three have. The shell route, a missing sign-in, a team-managed plan and an old background service each show as what they are (a note, not a quota and not a red error that repeats on every refresh). `TestCoderQuotaRoutesLeaveGrokAlone` becomes the test of all that, with a stand-in `grok` replaying the spike's outputs.
+
+If the spike finds no way to read it headless without side effects, stop after step 1: say so in the feat doc and in the item, and change nothing else.
