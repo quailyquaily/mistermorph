@@ -31,13 +31,12 @@ function visibleEndpoints(items, options = {}) {
   return visibleRows;
 }
 
+// Where the Console opens at "/": the Console's own endpoint (its chat), however many other
+// endpoints there are, when it is there and selectable (connected, or its health check pending).
+// Null otherwise, and "/" goes on to the overview.
 function rootEntryEndpoint(items) {
-  const endpoints = visibleEndpoints(items);
-  if (endpoints.length !== 1) {
-    return null;
-  }
-  const [endpoint] = endpoints;
-  if (!isEndpointSelectable(endpoint)) {
+  const endpoint = visibleEndpoints(items).find(isConsoleLocalEndpoint);
+  if (!endpoint || !isEndpointSelectable(endpoint)) {
     return null;
   }
   return endpoint;
