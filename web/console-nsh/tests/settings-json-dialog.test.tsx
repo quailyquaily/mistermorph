@@ -277,8 +277,8 @@ test("llm form: HTTP headers are edited in the dialog and reported to the form o
   await write(app, LLM_HEADERS, '{"X-Team": ');
   await apply(app, LLM_HEADERS);
   await app.waitFor("text:/^HTTP headers must be valid JSON/");
-  // Typing, failing and dropping told the form nothing.
-  await app.keyboard.press("Tab");
+  // Typing, failing and dropping told the form nothing. Apply took the focus off the field (since
+  // nsh 0.7 a press ends a field's editing on the desktops), so Escape reaches the dialog.
   await app.keyboard.press("Escape");
   await closed(app, LLM_HEADERS);
   expect(events(app).some((event) => event.startsWith("headers_text="))).toBe(false);

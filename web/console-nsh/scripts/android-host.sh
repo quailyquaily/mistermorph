@@ -2,14 +2,11 @@
 # The phone app's native part (android/src): the microphone behind the console's `morph.voice.*`
 # host calls, the task notifications behind `morph.notify.*`, the saving of files behind
 # `morph.file.save*`, the app's version behind `morph.shell.info` and the hardware keyboard's state
-# behind `morph.keyboard.state`, which nsh's prebuilt Android runtime does not have; and ModalKeyboardRoom (com/longbridge/nsh, in nsh's package), which takes
-# back the keyboard room nsh 0.6.0 leaves under a dialog's fields; and ScrollBox, nsh 0.6.0's scroll
-# view with the fix for scroll views inside scroll views (ScrollClaim: a sideways drag on a wide table
-# or code block in the chat, or on the Jobs graph, is no longer cancelled by the scroll view around
-# it), which replaces the runtime's own ScrollBox classes; and InputBox, nsh 0.6.0's text field with
-# pasted images read within a bound, refusals told to the console (PasteNotices,
-# `morph.paste.refused`) and, before Android 12, the menu's Paste of an image never inserting its URI
-# as text, which replaces the runtime's own InputBox classes. build-android.sh compiles it into
+# behind `morph.keyboard.state`, which nsh's prebuilt Android runtime does not have; and InputBox
+# (com/longbridge/nsh, in nsh's package), nsh 0.8.0's text field with pasted images read within a
+# bound, refusals told to the console (PasteNotices, `morph.paste.refused`) and, before Android 12,
+# the menu's Paste of an image never inserting its URI as text, which replaces the runtime's own
+# InputBox classes. build-android.sh compiles it into
 # the APK's classes.dex next to the runtime's own classes; MorphApplication (named in the manifest
 # by scripts/android-manifest.mjs) attaches it to nsh's AppActivity.
 #
@@ -22,8 +19,7 @@
 #       The JVM tests (android/test) of the parts that need no Android: the recording's states,
 #       permission outcomes, cleanup and the upload; the task notifications' watcher; saving a file
 #       (the download, its failures and the cleanup after a failed save); the app's version answer; the hardware
-#       keyboard's state from the input devices; who keeps a touch among scroll views inside scroll views;
-#       a pasted image's bounded read and its refusals.
+#       keyboard's state from the input devices; a pasted image's bounded read and its refusals.
 #
 # Needs a JDK (javac, jar, java); `dex` also the SDK's build tools (d8).
 set -euo pipefail
@@ -41,8 +37,8 @@ done
 
 # nsh's own classes that android/src replaces (com/longbridge/nsh/<name>.java, with their nested
 # classes), and the nsh release they were taken from.
-patched_nsh=0.6.0
-patched_classes=(ScrollBox InputBox)
+patched_nsh=0.8.0
+patched_classes=(InputBox)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -53,7 +49,7 @@ case "${1:-}" in
     runtime_dex=$2 aar=$3 android_jar=$4 build_tools=$5 out=$6 nsh_version=$7
     if [[ "$nsh_version" != "$patched_nsh" ]]; then
       echo "android/src patches nsh $patched_nsh's Android runtime (com.longbridge.nsh: ${patched_classes[*]}), not nsh $nsh_version's:" >&2
-      echo "check whether nsh $nsh_version fixed what they fix (docs/feat/feat_20261125_android_nested_scroll.md), then drop them or patch its own files" >&2
+      echo "check whether nsh $nsh_version fixed what they fix (docs/feat/feat_20261128_composer_image_paste.md), then drop them or patch its own files" >&2
       exit 1
     fi
     for file in "$runtime_dex" "$aar" "$android_jar" "$build_tools/d8" "$build_tools/core-lambda-stubs.jar"; do
@@ -79,9 +75,9 @@ case "${1:-}" in
         echo "the runtime ($runtime_dex) or android/src has no com.longbridge.nsh.$name to replace" >&2
         exit 1
       fi
-      # Every named nested class of the runtime's (ScrollBox$VScroll) has one of the app's in its
-      # place. Anonymous and synthetic ones (ScrollBox$1, ScrollBox$$ExternalSyntheticLambda0,
-      # ScrollBox$0 and ScrollBox-IA from older d8s) are the compiler's: they go with their class.
+      # Every named nested class of the runtime's (InputBox$Name) has one of the app's in its
+      # place. Anonymous and synthetic ones (InputBox$1, InputBox$$ExternalSyntheticLambda0,
+      # InputBox$0 and InputBox-IA from older d8s) are the compiler's: they go with their class.
       for nested in "$nsh_dir/$name\$"*.dex; do
         [[ -e "$nested" ]] || continue
         nested=$(basename "$nested" .dex)
@@ -118,7 +114,6 @@ case "${1:-}" in
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.FileSaverTest
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.ShellInfoTest
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.HardwareKeyboardTest
-    "${java_home_bin}java" -cp "$work/classes" com.longbridge.nsh.ScrollClaimTest
     "${java_home_bin}java" -cp "$work/classes" com.longbridge.nsh.PasteReadsTest
     ;;
   *)

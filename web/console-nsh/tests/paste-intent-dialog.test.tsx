@@ -62,8 +62,9 @@ test("a card is the whole answer; the keyboard reaches both and Escape is neithe
   await app.waitFor(TEXT);
   await app.keyboard.press("escape");
   await app.waitUntil(() => answers(app) === 'answers=["take","text","cancel"] closed=3');
-  // Tab goes round the dialog alone: the close button, then the cards in their order.
-  for (const [tabs, key] of [[2, "enter"], [3, "space"]] as const) {
+  // Tab goes round the dialog alone: the close button, then the cards in their order. Since nsh
+  // 0.7 the dialog opens with its first control, the close button, focused.
+  for (const [tabs, key] of [[1, "enter"], [2, "space"]] as const) {
     await app.press("id:do-file");
     await app.waitFor(TEXT);
     for (let i = 0; i < tabs; i++) await app.keyboard.press("tab");

@@ -111,7 +111,9 @@ function expectExpanded(report: Record<string, any>, name: string, step = "") {
   // it has.
   const shown = Math.max(state.shown, state.value.split("\n").length * COMPOSER_LINE_HEIGHT);
   near(state.height, shown);
-  near(field.h, Math.min(shown, MAX_LINES * COMPOSER_LINE_HEIGHT));
+  // A whole point either way: the field's frame is on whole points (27.2 is 27), and since nsh 0.7
+  // one line's content size is too, upwards (28).
+  near(field.h, Math.min(shown, MAX_LINES * COMPOSER_LINE_HEIGHT), 1.01);
   near(state.box.paddingTop, 0);
   // The add button and the actions in one line under it, at the row's ends.
   near(row.h, ROW_AROUND + field.h + COMPOSER_CONTROL_SIZE);

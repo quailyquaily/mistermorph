@@ -58,5 +58,24 @@
       "NSLocalNetworkUsageDescription": "Morph connects to your Mister Morph server on the local network.",
       "NSCameraUsageDescription": "Morph uses the camera to scan the QR code of your Mister Morph server's address."
     }
+  },
+  "dependencies": {
+    "nsh-extra": {
+      "version": "^0.8.0",
+      "features": [
+        "speech"
+      ],
+      "targets": [
+        "ios",
+        "macos",
+        "windows",
+        "linux"
+      ]
+    }
+  },
+  "resolve": {
+    "alias": {
+      "nsh-extra": "./lib/speechStandIn.ts"
+    }
   }
 }

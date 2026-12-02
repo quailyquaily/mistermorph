@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Builds the phone app: the console as an Android app (APK, or an App Bundle for Google Play).
 # The app is a client of a `morph console serve` elsewhere, whose address the user enters on the
-# login page (lib/mobileHost.ts). Needs nsh 0.6.0 with its Android runtime (`nsh component add
+# login page (lib/mobileHost.ts). Needs nsh 0.8.0 with its Android runtime (`nsh component add
 # android`, added here when missing) and that release's nsh.aar (embedding SDK, fetched and checked
 # here when missing), Node, a JDK, curl, unzip and the Android SDK (build tools and
 # `platforms;android-35`, found through ANDROID_HOME); no NDK, no Gradle. The app's own Java (android/src: voice input's
-# recorder, the task notifications' background watcher, saving files, nsh 0.6.0's ScrollBox with the
-# fix for scroll views inside scroll views and its InputBox with pasted images read within a bound, in
-# place of the runtime's) goes into the runtime's classes.dex
-# (scripts/android-host.sh).
+# recorder, the task notifications' background watcher, saving files, and nsh 0.8.0's InputBox with
+# pasted images read within a bound, in place of the runtime's) goes into the runtime's classes.dex
+# (scripts/android-host.sh). nsh-extra (nsh.json) is left out of Android: the app records with its
+# native part, so the prebuilt runtime is all it needs.
 #
 #   scripts/build-android.sh [--out FILE] [--abi ABI]... [--format apk|aab] [--run]
 #                            [--keystore FILE --key-alias ALIAS]   (password: NSH_KEYSTORE_PASSWORD)
@@ -145,8 +145,15 @@ node "$app/scripts/generate.mjs"
 name=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).name)' "$app/nsh.json")
 built="$app/.nsh/out/$name.$format"
 rm -f "$built"
-(cd "$app" && ANDROID_HOME="$shim/sdk" ANDROID_SDK_ROOT="$shim/sdk" NSH_RUNTIME="$shim/nsh-runtime" \
-  nsh package App.tsx --target android ${args[@]+"${args[@]}"})
+# Since nsh 0.7 `nsh package` builds the app's own runtime library when Cargo is on the machine
+# (which takes the NDK), and the prebuilt one only without Cargo or when that build fails. The app's
+# Java is merged into the prebuilt runtime's classes.dex above, so nsh is shown no Cargo here: it
+# packages the prebuilt runtime, as on a machine without Rust ("no cargo here").
+mkdir -p "$shim/no-cargo"
+printf '#!/bin/sh\necho "build-android.sh packages the prebuilt runtime: no cargo" >&2\nexit 1\n' >"$shim/no-cargo/cargo"
+chmod +x "$shim/no-cargo/cargo"
+(cd "$app" && PATH="$shim/no-cargo:$PATH" ANDROID_HOME="$shim/sdk" ANDROID_SDK_ROOT="$shim/sdk" \
+  NSH_RUNTIME="$shim/nsh-runtime" nsh package App.tsx --target android ${args[@]+"${args[@]}"})
 
 if [[ "$format" == apk ]]; then
   manifest=$("$build_tools/aapt2" dump xmltree --file AndroidManifest.xml "$built")

@@ -133,13 +133,34 @@ impl GpuiNative {
         })
     }
 
-    /// Presses key `vk` in the focused window; Escape nothing took closes
-    /// a window of the app's own that says so, as a real one does.
-    fn keystroke(&self, vk: u16, modifiers: Modifiers) -> Option<()> {
+    /// Finish a simulated edit before sending the next one. Return may move
+    /// focus, and a controlled Editor writes its value back after each edit.
+    fn edit_in_focus(
+        &self,
+        edit: impl FnOnce(&Rc<Surface>) + Send + 'static,
+    ) -> Result<(), String> {
+        let (done, handled) = std::sync::mpsc::channel();
         self.press_in_focus(
-            move |surface| synth::press(surface, vk, modifiers),
-            vk == crate::keys::VK_ESCAPE,
+            move |surface| {
+                edit(surface);
+                surface.control(|engine| {
+                    engine.flush(move |_| {
+                        let _ = done.send(());
+                    })
+                });
+                true
+            },
+            false,
         )
+        .ok_or_else(|| "the focused window did not take the keyboard edit".to_owned())?;
+        handled.recv_timeout(MAIN).map_err(|error| match error {
+            std::sync::mpsc::RecvTimeoutError::Timeout => {
+                "timed out waiting for a keyboard edit".to_owned()
+            }
+            std::sync::mpsc::RecvTimeoutError::Disconnected => {
+                "the keyboard edit was not acknowledged".to_owned()
+            }
+        })
     }
 
     /// `f` with the window's view on the main thread, waited for (what it
@@ -341,7 +362,13 @@ impl Native for GpuiNative {
         }
     }
 
-    fn drag(&self, from: Point<Points>, to: Point<Points>) {
+    fn drag(
+        &self,
+        from: Point<Points>,
+        to: Point<Points>,
+        options: nsh_testing::DragOptions,
+    ) -> Result<(), String> {
+        nsh_testing::agent::refuse_custom_drag("drag", options)?;
         self.mouse(PointerKind::Move, from, 0, false);
         self.mouse(PointerKind::Down, from, 0, false);
         std::thread::sleep(nsh_testing::agent::LANDING);
@@ -352,14 +379,31 @@ impl Native for GpuiNative {
             last = at;
         }
         self.mouse(PointerKind::Up, last, 0, false);
+        Ok(())
     }
 
     fn type_text(&self, text: &str) {
-        let text = text.to_owned();
-        self.in_focused(move |surface, _, _| crate::text_input::char_input(surface, &text));
+        if let Err(error) = self.try_type_text(text) {
+            log::warn!("test: {error}");
+        }
+    }
+
+    fn try_type_text(&self, text: &str) -> Result<(), String> {
+        for ch in text.chars() {
+            self.edit_in_focus(move |surface| {
+                crate::text_input::char_input(surface, ch.encode_utf8(&mut [0; 4]));
+            })?;
+        }
+        Ok(())
     }
 
     fn key(&self, key: Key) {
+        if let Err(error) = self.try_key(key) {
+            log::warn!("test: {error}");
+        }
+    }
+
+    fn try_key(&self, key: Key) -> Result<(), String> {
         let (vk, command) = match key {
             Key::Return => (0x0D, false),
             Key::Backspace => (0x08, false),
@@ -371,7 +415,9 @@ impl Native for GpuiNative {
             ctrl: command && !cfg!(target_os = "macos"),
             ..Modifiers::default()
         };
-        self.keystroke(vk, modifiers);
+        self.edit_in_focus(move |surface| {
+            synth::press(surface, vk, modifiers);
+        })
     }
 
     fn mouse(&self) -> bool {
@@ -381,6 +427,20 @@ impl Native for GpuiNative {
     fn focused(&self) -> Option<NodeId> {
         self.in_app(|surface, _| crate::text_input::focused(surface).map(|view| view.id()))
             .flatten()
+    }
+
+    fn paste(&self, content: &nsh_core::PasteEvent) -> Result<(), String> {
+        // As the user's paste of `content` does, without the system's
+        // clipboard: reported, then its text inserted as `pasteBehavior`
+        // says.
+        let content = content.clone();
+        let (done, result) = std::sync::mpsc::channel();
+        self.edit_in_focus(move |surface| {
+            let _ = done.send(crate::text_input::paste_focused(surface, content));
+        })?;
+        result
+            .try_recv()
+            .unwrap_or_else(|_| Err("the focused window did not take the paste".into()))
     }
 
     fn right_click(&self, at: Point<Points>) -> Result<(), String> {
@@ -480,7 +540,19 @@ impl Native for GpuiNative {
     }
 
     fn screenshot(&self) -> Result<Vec<u8>, String> {
-        self.window_screenshot(ROOT_ID)
+        // The window the app shows: the targeted one, else the frontmost
+        // of the app's own. A desktop app's content is in a window of its
+        // own (its implicit `<Window>`), and the surface's own window shows
+        // none of it.
+        let target = self.target();
+        let window = if target != ROOT_ID {
+            target
+        } else {
+            self.in_app(|surface, cx| crate::window::shown_front(surface, cx))
+                .flatten()
+                .unwrap_or(ROOT_ID)
+        };
+        self.window_screenshot(window)
     }
 
     fn window_screenshot(&self, window: NodeId) -> Result<Vec<u8>, String> {

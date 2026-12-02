@@ -20,7 +20,7 @@ stops it on quit.
 ## Build
 
 Needs Rust (the toolchain in `rust-toolchain.toml` is installed by rustup on first use),
-[nsh 0.6.0](https://nsh.dev/docs/installation), Node (for `scripts/generate.mjs`) and Go.
+[nsh 0.8.0](https://nsh.dev/docs/installation), Node (for `scripts/generate.mjs`) and Go.
 
 On Ubuntu or Debian, GPUI also needs these development packages:
 
@@ -49,6 +49,12 @@ with `GOFLAGS=-buildvcs=false`.
 
 `MISTERMORPH_DESKTOP_APP_DIR=<dir>` embeds a bundle `nsh build -o <dir> web/console-nsh` made
 already, instead of building `web/console-nsh` (CI caching, or a tree that does not build).
+
+The Console depends on the nshm nsh-extra (its `Speech`; `web/console-nsh/nsh.json`), which has
+Rust: `nsh build` builds a small crate of it with Cargo to read its declarations, in nsh's own
+target directory (`build.rs` keeps a `CARGO_TARGET_DIR` set for this build from it: that Cargo
+would wait for ever for this build's lock). The bundle imports nsh-extra's module, so the shell
+depends on the `nsh-extra` crate and registers it (`src/main.rs`).
 
 Tests: `cargo test` (pure parts: config, saved values, window state, port reservation, backend
 lookup, update check, uploads against a local server, image re-encoding). With a built backend,
@@ -281,16 +287,21 @@ once, in the window (`nsh-paste-intent.patch`). See `docs/feat/feat_20261130_com
 
 ## Patches to nsh-platform-gpui
 
-`vendor/nsh-platform-gpui` is nsh-platform-gpui 0.6.0 with the patches in `patches/` applied, wired
+`vendor/nsh-platform-gpui` is nsh-platform-gpui 0.8.0 with the patches in `patches/` applied, wired
 in through `[patch.crates-io]` in Cargo.toml. Drop the vendored copy once nsh or GPUI Fast ship
 these. To rebuild it: copy the crate from the cargo registry to `crates/gpui/nsh-platform-gpui` in a
 scratch git repo, `git apply` each patch in order, and copy the result back.
+
+`Cargo.lock` keeps every gpui-fast crate at 0.1.19, the version nsh 0.8.0's own lock has: 0.1.20's
+gpui-fast-macros uses a Rust feature the toolchain in `rust-toolchain.toml` does not have yet.
+`cargo update` moves them; `cargo update -p <crate> --precise 0.1.19` puts each back.
 
 - `nsh-wayland-touchpad.patch`: GPUI's Wayland client multiplies touchpad scroll amounts by 3 and
   reports a finger lift as an empty move, so without it scrolling runs about three times too far
   and never glides. The patch divides the amount back and treats the empty move as the lift, so
   nsh's own momentum runs. It was found and tested by hand in the inua System Monitor spike; on
-  X11 the divide has not been checked.
+  X11 the divide has not been checked. gpui-fast-linux 0.1.19 (the version nsh 0.8.0 locks, and
+  `Cargo.lock` here) still multiplies by 3.
 - `nsh-gpui-masks.patch`: GPUI has no alpha masks, so upstream ignores `maskImage` and the
   console's fade truncation and scroll-edge fades did not show on the desktop. The patch keeps the
   linear masks of the views being drawn and fades each glyph by the mask's alpha at its middle

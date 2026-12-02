@@ -6,7 +6,8 @@ import java.io.InputStream;
 
 /**
  * Reading a pasted image's bytes from its content URI within a bound (InputBox, patched for
- * FT197). nsh 0.6.0 read the whole stream, however large, into memory. The bounds are the
+ * FT197). nsh 0.6.0 read the whole stream, however large, into memory; nsh 0.8.0 still does for a
+ * field without `pasteMaxSize` (only an allocation failure stops it). The bounds are the
  * console's: an upload takes at most 128 MiB a file (internal/daemonruntime upload_limits.go) and
  * a paste at most 256 MiB of images (web/console-nsh/components/chat/uploads.ts), so more is never
  * read. They bound what is read, not what the device can spare: a large image still takes its

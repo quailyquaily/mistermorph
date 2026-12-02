@@ -131,14 +131,19 @@ test("on a narrow phone the places scroll sideways in a row no wider than the di
 test("a tap on a place offscreen browses it and brings its tab into view; a swipe along the row picks nothing", async () => {
   const { app, browsed } = await openPicker({ width: 320 });
   await app.waitUntil(() => Boolean(strip(app)?.boxes.cache_dir));
-  // A swipe to the end and back: no place loads.
+  // A swipe to the end and back: no place loads. Since nsh 0.7 a drag here (a desktop) is the
+  // mouse, which picks nothing and does not move a scroll view; the row is scrolled as by a
+  // wheel or a touchpad.
   const before = browsed.length;
   await app.drag("id:workspace-sources-scroll", { x: -400 });
+  await app.wait(200);
+  expect(browsed.length).toBe(before);
+  await app.scroll("id:workspace-sources-scroll", 400);
   await app.wait(200);
   const swiped = strip(app)!;
   expect(swiped.offset).toBeGreaterThan(0);
   expect(inView(swiped, "cache_dir")).toEqual({ id: "cache_dir", inView: true });
-  await app.drag("id:workspace-sources-scroll", { x: 400 });
+  await app.scroll("id:workspace-sources-scroll", -400);
   await app.wait(200);
   expect(strip(app)!.offset).toBe(0);
   expect(browsed.length).toBe(before);

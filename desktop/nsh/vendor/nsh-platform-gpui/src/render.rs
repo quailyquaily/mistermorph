@@ -24,8 +24,10 @@
 //! rectangles (translations and scales) are GPUI's quads, exact; under a
 //! rotation, skew or perspective they are filled as paths whose points are
 //! mapped one by one ([`DrawCx::fill_contours`]), so they turn and project
-//! with the view; glyphs are placed at their mapped origins, upright, and
-//! images are turned by `image::turn`.
+//! with the view, as are glyphs, filled as their outlines (from the
+//! font's file, as canvas text is: `text::fill_outlines`); glyphs without
+//! one (emoji, a font whose file is not found) are placed at their mapped
+//! origins, upright, and images are turned by `image::turn`.
 //!
 //! Clips are rectangles in window coordinates (GPUI's content masks),
 //! intersected as they nest. A clip that is rounded or not axis-aligned
@@ -39,8 +41,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels, Point,
-    Window, point, px, size,
+    HitboxBehavior, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels, Point, Window, point,
+    px, size,
 };
 use nsh_core::{Color, Points};
 
@@ -162,6 +164,14 @@ impl<'a> DrawCx<'a> {
     pub(crate) fn axis_aligned(&self) -> bool {
         let [_, b, c, _, _, _] = self.transform.affine();
         self.transform.is_affine() && b.abs() < 1e-6 && c.abs() < 1e-6
+    }
+
+    /// True when the transform keeps glyphs as GPUI draws them: axis-
+    /// aligned, and neither axis flipped (a turn by 180° or a negative
+    /// scale is axis-aligned, but turns them over).
+    pub(crate) fn unflipped(&self) -> bool {
+        let [a, _, _, d, _, _] = self.transform.affine();
+        self.axis_aligned() && a > 0.0 && d > 0.0
     }
 
     /// The scale of the transform (the larger of its axes'): sizes that
@@ -334,8 +344,6 @@ impl<'a> DrawCx<'a> {
         self.clip_polygon = Some(polygon.into());
     }
 
-    /// True when the clip is rounded or not axis-aligned (kept as a
-    /// polygon, [`DrawCx::shows`]).
     /// Draws what follows through `mask` (with the masks already pushed).
     pub(crate) fn push_mask(&mut self, mask: crate::decor::Mask) {
         self.save();
@@ -353,6 +361,8 @@ impl<'a> DrawCx<'a> {
         self.masks.iter().map(|m| m.alpha((x, y))).product()
     }
 
+    /// True when the clip is rounded or not axis-aligned (kept as a
+    /// polygon, [`DrawCx::shows`]).
     pub(crate) fn has_clip_polygon(&self) -> bool {
         self.clip_polygon.is_some()
     }
@@ -486,8 +496,23 @@ impl<'a> DrawCx<'a> {
             return;
         }
         let c = self.color(color);
+        self.fill_polygons(contours, c, gpui::FillRule::EvenOdd);
+    }
+
+    /// Fills the contours (current coordinates) with `c` (a color the
+    /// pass's filters and opacity are already applied to) by `rule`, cut
+    /// to the clip.
+    pub(crate) fn fill_polygons(
+        &mut self,
+        contours: &[Vec<shape::Pt>],
+        c: Hsla,
+        rule: gpui::FillRule,
+    ) {
+        if self.culled() {
+            return;
+        }
         let mut builder = gpui::PathBuilder::fill()
-            .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
+            .with_style(gpui::PathStyle::Fill(gpui::FillOptions { fill_rule: rule }));
         let mut any = false;
         for contour in contours {
             if contour.len() < 3 {
@@ -662,6 +687,9 @@ pub(crate) fn draw_view(cx: &mut DrawCx<'_>, view: &NshView, parent: Mat4, local
         return;
     }
     let matrix = crate::decor::color_matrix(&state);
+    // `clipPath`: everything below is drawn inside it, the view's border
+    // and children included.
+    let clip_path = state.style.clip_path().map(|c| c.resolve(state.frame.size));
     let masks = crate::decor::mask_images(&state);
     let (w, h) = (state.frame.size.width.0, state.frame.size.height.0);
     drop(state);
@@ -671,6 +699,10 @@ pub(crate) fn draw_view(cx: &mut DrawCx<'_>, view: &NshView, parent: Mat4, local
         cx.push_color_matrix(m);
     }
     let mut pushed = 0;
+    if let Some((rect, radii)) = clip_path {
+        cx.push_clip_rounded(rect, radii.to_array().map(|r| r.0));
+        pushed += 1;
+    }
     for g in &masks {
         if let Some(mask) = crate::decor::Mask::new(cx, g, w, h) {
             cx.push_mask(mask);
@@ -904,6 +936,7 @@ impl Element for SurfaceElement {
             std::mem::take(&mut dcx.drawn)
         };
         surface.items_placed(drawn);
+        crate::window::main_drawn(window);
         // Animations tick on the window's frames while they run (and stop
         // asking when idle); a change made while painting (a frame client
         // added, an item placed) is drawn in the next frame, as no entry

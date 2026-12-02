@@ -113,6 +113,10 @@ enum Drag {
     Word(usize, usize),
     /// Whole lines, from the line triple-clicked.
     Line(usize, usize),
+    /// The whole text, selected by the press that focused a field that
+    /// selects on focus (`selectTextOnFocus`); dragging away from where it
+    /// was pressed (the offset) selects characters from there instead.
+    All(usize),
 }
 
 /// The text input `view` holds now (`None`: it is no input).
@@ -166,16 +170,18 @@ pub(crate) struct InputState {
     /// Scroll offset of the text: horizontal for one line, vertical for
     /// several.
     scroll: Cell<f32>,
-    /// The scroll of several lines as last reported to a built-in bar
-    /// (`InputConfig::replaced`): offset, text height, width, viewport
+    reveal_on_layout: Cell<bool>,
+    /// The scroll of several lines as last reported to a bar of the app's
+    /// (`InputConfig::report_scroll`): offset, text height, width, viewport
     /// height. `None` until reported (again).
     reported_scroll: Cell<Option<(f32, f32, f32, f32)>>,
     /// The x the caret keeps while it moves up and down lines.
     goal_x: Cell<Option<f32>>,
     /// A press is selecting.
     drag: Cell<Option<Drag>>,
-    /// The font, made from the config's style.
-    style: RefCell<Option<Style>>,
+    /// The font, made from the config's style, and the font generation it
+    /// was resolved at.
+    style: RefCell<Option<(u64, Style)>>,
     /// The shown text, laid out (cleared by every change).
     layout: RefCell<Option<Rc<Layout>>>,
     /// The placeholder, laid out.
@@ -203,6 +209,7 @@ impl InputState {
             active: Cell::new(true),
             caret_on: Cell::new(true),
             scroll: Cell::new(0.0),
+            reveal_on_layout: Cell::new(false),
             reported_scroll: Cell::new(None),
             goal_x: Cell::new(None),
             drag: Cell::new(None),
@@ -242,7 +249,7 @@ impl InputState {
 
     /// The font of the config's style.
     fn style(&self) -> Style {
-        if let Some(s) = &*self.style.borrow() {
+        if let Some((_, s)) = &*self.style.borrow() {
             return s.clone();
         }
         let config = self.config.borrow();
@@ -256,20 +263,36 @@ impl InputState {
         } else {
             0.0
         };
+        let generation = crate::text::font_generation();
         let style = Style {
-            font: font(s),
+            font: font(self.system.as_ref(), s),
             size: s.font_size.0.max(1.0),
             line_height,
             spacing: s.letter_spacing.0,
         };
-        *self.style.borrow_mut() = Some(style.clone());
+        *self.style.borrow_mut() = Some((generation, style.clone()));
         style
+    }
+
+    /// Drops the font and what was laid out in it when a font was
+    /// registered since it was resolved (its family may be that one).
+    fn fonts_current(&self) {
+        let stale = matches!(
+            &*self.style.borrow(),
+            Some((g, _)) if *g != crate::text::font_generation()
+        );
+        if stale {
+            self.style.borrow_mut().take();
+            self.relayout();
+            self.placeholder.borrow_mut().take();
+        }
     }
 
     /// The shown text, laid out: one unwrapped line, placed by
     /// [`InputState::origin`], or lines wrapped in the editor's width and
     /// aligned.
     fn layout(&self) -> Option<Rc<Layout>> {
+        self.fonts_current();
         if let Some(l) = &*self.layout.borrow() {
             return Some(l.clone());
         }
@@ -294,12 +317,16 @@ impl InputState {
             align,
             None,
         ));
+        if self.reveal_on_layout.replace(false) {
+            self.reveal_in(&layout);
+        }
         *self.layout.borrow_mut() = Some(layout.clone());
         Some(layout)
     }
 
     /// The placeholder, laid out (cut with an ellipsis on one line).
     fn placeholder_layout(&self) -> Option<Rc<Layout>> {
+        self.fonts_current();
         if let Some(l) = &*self.placeholder.borrow() {
             return Some(l.clone());
         }
@@ -378,7 +405,12 @@ impl InputState {
 
     /// Scrolls so that the caret shows.
     fn reveal(&self) {
-        let Some(layout) = self.layout() else { return };
+        if let Some(layout) = self.layout() {
+            self.reveal_in(&layout);
+        }
+    }
+
+    fn reveal_in(&self, layout: &Layout) {
         let pos = self.model.borrow().display_caret(self.secure());
         let (x, y, h) = layout.caret(pos);
         let (w, height) = self.size.get();
@@ -400,17 +432,17 @@ impl InputState {
         };
         self.scroll.set(scroll);
         // Clamped to the text.
-        self.origin(&layout);
+        self.origin(layout);
     }
 
     /// Reports how far several lines scrolled, the text's height and the
-    /// viewport's to the built-in bar that takes the place of an
-    /// indicator (`InputConfig::replaced`), when any of them changed since
+    /// viewport's to a bar of the app's that follows them
+    /// (`InputConfig::report_scroll`), when any of them changed since
     /// last reported. Called with the clamped scroll ([`InputState::origin`]).
     fn report_scroll(&self, layout: &Layout) {
         {
             let config = self.config.borrow();
-            if !config.replaced || !config.multiline {
+            if !config.report_scroll || !config.multiline {
                 return;
             }
         }
@@ -581,11 +613,22 @@ fn paint_glyphs(cx: &mut DrawCx<'_>, layout: &Layout, ox: f32, oy: f32, color: C
         return;
     }
     let size = px(layout.size * cx.transform_scale());
-    let mut glyphs = Vec::with_capacity(layout.glyphs.len());
+    // Only the glyphs the clip shows: a long line scrolled in a narrow
+    // field would otherwise hand GPUI every glyph of it each frame. A
+    // glyph reaches about its size from its origin; two sizes of slack
+    // keep wide glyphs, overhangs and emoji at the edges.
+    let reach = size * 2.0;
+    let clip = cx.clip;
+    let (left, right) = (clip.left() - reach, clip.right() + reach);
+    let (top, bottom) = (clip.top() - reach, clip.bottom() + reach);
+    let mut glyphs = Vec::new();
     for line in &layout.lines {
         let y = oy + line.y + line.baseline;
         for g in &layout.glyphs[line.glyphs.clone()] {
-            glyphs.push((cx.map(ox + line.x + g.x, y), *g));
+            let p = cx.map(ox + line.x + g.x, y);
+            if p.x >= left && p.x <= right && p.y >= top && p.y <= bottom {
+                glyphs.push((p, *g));
+            }
         }
     }
     let tint = cx.color(color);
@@ -604,15 +647,17 @@ fn paint_glyphs(cx: &mut DrawCx<'_>, layout: &Layout, ox: f32, oy: f32, color: C
 }
 
 /// The font of a text style, resolved as the engine's text resolves it
-/// ([`crate::text`]), so that a field's text measures as the core
-/// measured it.
-fn font(s: &nsh_core::ResolvedTextStyle) -> Font {
-    let family = match &s.font_family {
-        Some(f) => SharedString::from(f.name().to_string()),
-        None => SharedString::from(crate::text::ui_family().to_string()),
-    };
+/// ([`crate::text::resolved_font`]: the first family of a `fontFamily`
+/// list the system has, the others as fallbacks), so that a field's text
+/// measures as the core measured it. Resolved once per style (and font
+/// registration), not per frame.
+fn font(system: Option<&Arc<TextSystem>>, s: &nsh_core::ResolvedTextStyle) -> Font {
+    if let Some(system) = system {
+        return crate::text::resolved_font(system, s);
+    }
+    // No text system (nothing is laid out): the UI font.
     Font {
-        family,
+        family: SharedString::from(crate::text::ui_family().to_string()),
         features: FontFeatures::default(),
         fallbacks: None,
         weight: FontWeight(s.font_weight as f32),
@@ -751,6 +796,9 @@ fn set_focus(surface: &Rc<Surface>, view: Option<&NshView>) {
     set_changing(surface, true);
     if old.as_ref() != view {
         move_focus(surface, view, old.as_ref());
+        if let Some(view) = view {
+            select_on_focus(surface, view);
+        }
         // The new field's value may still be on its way from the engine,
         // after what the old one reported. Text typed now waits for it.
         if view.is_some() {
@@ -763,6 +811,21 @@ fn set_focus(surface: &Rc<Surface>, view: Option<&NshView>) {
     }
     set_changing(surface, false);
     flush_pending(surface);
+}
+
+/// `selectTextOnFocus`: the field that just took the focus selects its
+/// whole text, decided here as the focus arrives rather than by JS, and
+/// before text typed meanwhile is given to it (which then replaces it).
+fn select_on_focus(surface: &Surface, view: &NshView) {
+    let Some(input) = input_of(view) else {
+        return;
+    };
+    if !input.focused.get() || !input.config.borrow().select_text_on_focus {
+        return;
+    }
+    input.model.borrow_mut().select_all();
+    input.goal_x.set(None);
+    after_edit(surface, view, &input, false);
 }
 
 fn set_changing(surface: &Surface, changing: bool) {
@@ -900,6 +963,7 @@ pub(crate) fn removing(surface: &Surface, view: &NshView) {
                 input.drag.set(None);
                 input.model.borrow_mut().composition = None;
                 input.relayout();
+                report_composition(surface, &field, &input);
             }
             FOCUS.with(|f| {
                 if let Some(f) = f.borrow_mut().get_mut(&surface.key()) {
@@ -1558,7 +1622,13 @@ fn after_edit(surface: &Surface, view: &NshView, input: &InputState, changed: bo
         );
     }
     input.wake_caret();
-    input.reveal();
+    if changed && !input.multiline() {
+        // Shape the new line when a draw, hit test or caret observer needs it.
+        // Several edits can arrive before any of them reads the layout.
+        input.reveal_on_layout.set(true);
+    } else {
+        input.reveal();
+    }
     report_selection(surface, view, input);
     view.changed();
 }
@@ -1640,6 +1710,7 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
         }
         input.placeholder.borrow_mut().take();
         if config.multiline != input.multiline() {
+            input.reveal_on_layout.set(false);
             input.scroll.set(0.0);
         }
     }
@@ -1654,10 +1725,10 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
         auto_focus(surface, view);
     }
     place(view, &input);
-    // A built-in bar (newly) taking the indicator's place hears where the
-    // text is now, once placed (else on the first draw).
+    // A bar of the app's (newly) following the text hears where it is
+    // now, once placed (else on the first draw).
     input.reported_scroll.set(None);
-    if config.replaced
+    if config.report_scroll
         && config.multiline
         && let Some(layout) = input.layout()
     {
@@ -1716,16 +1787,20 @@ fn place(view: &NshView, input: &Rc<InputState>) {
 
 /// `InputValue`: JS's text, unless the user typed since JS saw `count`.
 /// While the input method composes, the value waits for the composition
-/// to end (the newest one; whether it is stale is decided then).
-pub(crate) fn value(view: &NshView, text: &str, count: u32) {
+/// to end (the newest one; whether it is stale is decided then). True
+/// when it is dropped as stale now: a selection JS set with it is stale
+/// too.
+pub(crate) fn value(view: &NshView, text: &str, count: u32) -> bool {
     let Some(input) = input_of(view) else {
-        return;
+        return false;
     };
     if input.composing() {
         input.pending.replace(Some((text.to_owned(), count)));
-        return;
+        return false;
     }
+    let stale = count < input.count.get();
     set_value(view, &input, text, count);
+    stale
 }
 
 /// The value JS set that waits for the composition to end (tests).
@@ -1900,12 +1975,30 @@ pub(crate) fn pointer(surface: &Rc<Surface>, view: &NshView, event: &ItemPointer
                 // the input method on a press).
                 ime::unmark_text(surface);
             }
+            // A plain click that focuses a field selecting on focus keeps
+            // the whole text `set_focus` selected; Shift-clicks, multiple
+            // clicks and clicks in the focused field select as usual.
+            let keep_all = !input.focused.get()
+                && event.clicks <= 1
+                && !event.modifiers.shift
+                && input.config.borrow().select_text_on_focus;
+            // A Shift-press that focuses the field extends the selection
+            // the field kept rather than the one focusing selects.
+            let kept = (event.modifiers.shift && !input.focused.get()).then(|| {
+                let model = input.model.borrow();
+                let ((start, end), caret) = (model.selection(), model.caret());
+                (if caret == start { end } else { start }, caret)
+            });
             set_focus(surface, Some(view));
+            if let Some((anchor, caret)) = kept {
+                input.model.borrow_mut().select(anchor, caret);
+            }
             let at = input.hit(x, y);
             let secure = input.secure();
             let drag = {
                 let mut model = input.model.borrow_mut();
                 match event.clicks {
+                    0 | 1 if keep_all && input.focused.get() => Drag::All(at),
                     0 | 1 => {
                         model.move_to(at, event.modifiers.shift);
                         Drag::Char
@@ -1941,6 +2034,15 @@ pub(crate) fn pointer(surface: &Rc<Surface>, view: &NshView, event: &ItemPointer
             {
                 let mut model = input.model.borrow_mut();
                 match drag {
+                    Drag::All(from) => {
+                        // Until the pointer leaves the offset it pressed,
+                        // the whole text stays selected.
+                        if at == from {
+                            return true;
+                        }
+                        model.select(from, at);
+                        input.drag.set(Some(Drag::Char));
+                    }
                     Drag::Char => model.move_to(at, true),
                     Drag::Word(s, e) | Drag::Line(s, e) => {
                         let (ws, we) = match drag {
@@ -2313,14 +2415,8 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
         }
         _ if is_command(m) => match vk {
             0x41 => moved(&|model| model.select_all()),
-            0x43 => {
-                copy(&input, secure);
-                true
-            }
-            _ if vk == VK_INSERT && !m.shift => {
-                copy(&input, secure);
-                true
-            }
+            0x43 => copy(&input, secure),
+            _ if vk == VK_INSERT && !m.shift => copy(&input, secure),
             0x58 => {
                 if editable {
                     cut(surface, &view, &input, secure);
@@ -2357,16 +2453,17 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
     }
 }
 
-/// Copies the selection (never a password's).
-fn copy(input: &InputState, secure: bool) {
+/// True if there was a selection to copy. A password is never copied.
+fn copy(input: &InputState, secure: bool) -> bool {
     let text = {
         let model = input.model.borrow();
         if secure || !model.has_selection() {
-            return;
+            return false;
         }
         model.selected().to_owned()
     };
     crate::rt::on_app(move |cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)));
+    true
 }
 
 fn cut(surface: &Surface, view: &NshView, input: &InputState, secure: bool) -> bool {
@@ -2402,31 +2499,56 @@ fn paste(surface: &Surface, view: &NshView) {
             return;
         };
         let text = item.as_ref().and_then(|item| item.text());
-        let mut inserts =
-            input.config.borrow().paste_behavior == nsh_core::PasteBehavior::Insert;
-        if view.state().events.contains(EventKind::Paste) {
-            let mut content = pasted_content(text.clone(), item);
-            if !inserts {
-                let test_id = view.state().props.test_id.clone();
-                inserts = crate::paste_gate::lets_in(test_id.as_deref(), &mut content);
-            }
-            surface.event(
-                view.id(),
-                EventKind::Paste,
-                EventPayload::Paste(Box::new(content)),
-            );
-        }
-        if !inserts {
-            return;
-        }
-        let Some(text) = text else {
-            return;
-        };
-        let text = pasted(&text, input.multiline());
-        if !text.is_empty() {
-            insert(&surface, &view, &input, &text, false);
-        }
+        paste_content(&surface, &view, &input, pasted_content(text, item));
     });
+}
+
+/// Pastes `paste` into `view` as the user's paste of it does: reports it
+/// (`onPaste`) if the app listens, then inserts its text as
+/// `pasteBehavior` says (and, where that only reports, a paste the app lets
+/// in at once: [`crate::paste_gate`]).
+fn paste_content(
+    surface: &Rc<Surface>,
+    view: &NshView,
+    input: &InputState,
+    mut paste: nsh_core::PasteEvent,
+) {
+    let text = paste.text.clone();
+    let mut inserts = input.config.borrow().paste_behavior == nsh_core::PasteBehavior::Insert;
+    if view.state().events.contains(EventKind::Paste) {
+        if !inserts {
+            let test_id = view.state().props.test_id.clone();
+            inserts = crate::paste_gate::lets_in(test_id.as_deref(), &mut paste);
+        }
+        surface.event(
+            view.id(),
+            EventKind::Paste,
+            EventPayload::Paste(Box::new(paste)),
+        );
+    }
+    if !inserts {
+        return;
+    }
+    let text = pasted(&text, input.multiline());
+    if !text.is_empty() {
+        insert(surface, view, input, &text, false);
+    }
+}
+
+/// The test agent's paste of `content` into the focused input, without
+/// the system's clipboard.
+#[cfg(feature = "dev")]
+pub(crate) fn paste_focused(
+    surface: &Rc<Surface>,
+    content: nsh_core::PasteEvent,
+) -> Result<(), String> {
+    let view = focused(surface).ok_or("no focused input to paste into")?;
+    let input = input_of(&view).ok_or("the focused view is no input")?;
+    if !input.config.borrow().editable {
+        return Err("the focused input is read-only".into());
+    }
+    paste_content(surface, &view, &input, content);
+    Ok(())
 }
 
 /// What clipboard `item` holds, for `onPaste`: `text`, its images and its
@@ -2607,6 +2729,114 @@ mod blink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_only_handles_a_selection_it_can_copy() {
+        let surface = Surface::new(nsh_engine::Environment::default());
+        let field = NshView::new(4, nsh_core::ViewKind::Input);
+        field.insert_before(&surface.root, None);
+        focus_for_test(&surface, &field);
+        let input = input_of(&field).unwrap();
+        input.model.borrow_mut().set_text("hello");
+        input.model.borrow_mut().select(5, 5);
+        let mac = cfg!(target_os = "macos");
+        let copy = KeyEvent {
+            vk: 0x43,
+            down: true,
+            repeat: false,
+            modifiers: Modifiers {
+                ctrl: !mac,
+                meta: mac,
+                ..Default::default()
+            },
+        };
+        assert!(!key(&surface, &copy));
+        input.model.borrow_mut().select(0, 5);
+        assert!(key(&surface, &copy));
+        input.config.borrow_mut().secure = true;
+        assert!(!key(&surface, &copy));
+        surface_stopped(surface.key());
+    }
+
+    #[test]
+    fn removing_a_composing_field_reports_the_end_without_committing() {
+        let surface = Surface::new(nsh_engine::Environment::default());
+        let field = NshView::new(4, nsh_core::ViewKind::Input);
+        field.insert_before(&surface.root, None);
+        focus_for_test(&surface, &field);
+        ime::replace_and_mark_text_in_range(&surface, None, "ni", None);
+        let input = input_of(&field).unwrap();
+        assert_eq!(input.composed.borrow().as_deref(), Some("ni"));
+
+        removing(&surface, &field);
+
+        assert!(input.composed.borrow().is_none());
+        assert!(input.model.borrow().text().is_empty());
+        assert!(focused(&surface).is_none());
+        surface_stopped(surface.key());
+    }
+
+    /// A field sets its text in the font a text view of the same style is
+    /// set in: the first family of its `fontFamily` list the system has,
+    /// the others it has as fallbacks, never the whole list as one family
+    /// (#3622).
+    #[test]
+    fn fields_resolve_font_family_lists() {
+        // macOS makes its text system on the main thread only.
+        if cfg!(target_os = "macos") || !crate::text::tests::lists_fonts() {
+            return;
+        }
+        let system = crate::text::tests::system();
+        let names = system.all_font_names();
+        let plain = |n: &&String| !n.contains([',', '"', '\'', '\\']);
+        let Some(a) = names.iter().find(plain) else {
+            return;
+        };
+        let Some(b) = names
+            .iter()
+            .filter(plain)
+            .find(|n| !n.eq_ignore_ascii_case(a))
+        else {
+            return;
+        };
+        let text = crate::text::GpuiTextEngine::new(system.clone(), crate::text::ui_family());
+        let field = InputState::new(0, 4, Some(system.clone()));
+        let font = |family: &str| {
+            let style = nsh_core::ResolvedTextStyle {
+                font_family: Some(nsh_core::FontFamily::new(family)),
+                font_size: Points(16.0),
+                ..Default::default()
+            };
+            field.config.borrow_mut().style = style;
+            field.style.borrow_mut().take();
+            let font = field.style().font;
+            assert_eq!(font, text.font(&style), "{family}");
+            font
+        };
+        let first_fallback = |font: &Font| {
+            font.fallbacks
+                .as_ref()
+                .and_then(|f| f.fallback_list().first().cloned())
+        };
+
+        // One family.
+        assert_eq!(&*font(a).family, a.as_str());
+
+        // A quoted list: its first family, the next one first among the
+        // fallbacks.
+        let listed = font(&format!("\"{a}\", \"{b}\", sans-serif"));
+        assert_eq!(&*listed.family, a.as_str());
+        assert_eq!(first_fallback(&listed).as_ref(), Some(b));
+
+        // A list whose first family is missing: the next one.
+        let missing = font(&format!("\"No Such Family 3622\", \"{b}\", sans-serif"));
+        assert_eq!(&*missing.family, b.as_str());
+
+        // Only a generic family after a missing one: what a text view
+        // takes (checked above), not the list.
+        let generic = font("\"No Such Family 3622\", sans-serif");
+        assert!(!generic.family.contains([',', '"']), "{generic:?}");
+    }
 
     /// Use a cached layout so routing tests need neither a window nor fonts.
     fn scrolling_field() -> (Rc<Surface>, NshView, Rc<InputState>, NshView) {

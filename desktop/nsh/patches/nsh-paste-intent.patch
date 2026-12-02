@@ -1,5 +1,5 @@
 diff --git a/crates/gpui/nsh-platform-gpui/src/lib.rs b/crates/gpui/nsh-platform-gpui/src/lib.rs
-index b4ad0037..f04a5932 100644
+index b4ad003..f04a593 100644
 --- a/crates/gpui/nsh-platform-gpui/src/lib.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/lib.rs
 @@ -46,6 +46,7 @@ mod keys;
@@ -17,11 +17,11 @@ index b4ad0037..f04a5932 100644
 +    paste_gate::{PasteGate, set_paste_gate},
  };
 diff --git a/crates/gpui/nsh-platform-gpui/src/mount.rs b/crates/gpui/nsh-platform-gpui/src/mount.rs
-index 75d13d45..4f51b24c 100644
+index 9ba17ac..a9fff97 100644
 --- a/crates/gpui/nsh-platform-gpui/src/mount.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/mount.rs
-@@ -440,10 +440,10 @@ impl Mounter {
-                     crate::text_input::set_selection(view, *start, *end);
+@@ -467,10 +467,10 @@ impl Mounter {
+                     crate::selectable_view::select_in(surface, view);
                  }
              }
 -            // Not carried out on this platform yet: the app's paste is lost,
@@ -37,7 +37,7 @@ index 75d13d45..4f51b24c 100644
                  crate::text_input::scroll_to(view.expect("an input"), *y);
 diff --git a/crates/gpui/nsh-platform-gpui/src/paste_gate.rs b/crates/gpui/nsh-platform-gpui/src/paste_gate.rs
 new file mode 100644
-index 00000000..1a07b007
+index 0000000..1a07b00
 --- /dev/null
 +++ b/crates/gpui/nsh-platform-gpui/src/paste_gate.rs
 @@ -0,0 +1,34 @@
@@ -76,18 +76,18 @@ index 00000000..1a07b007
 +    lets
 +}
 diff --git a/crates/gpui/nsh-platform-gpui/src/tests.rs b/crates/gpui/nsh-platform-gpui/src/tests.rs
-index d2b6deee..0226c422 100644
+index 02d884d..a068458 100644
 --- a/crates/gpui/nsh-platform-gpui/src/tests.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/tests.rs
-@@ -193,6 +193,7 @@ fn windows(cx: &mut TestAppContext) {
-     presses_carry_where_the_pointer_was(cx);
+@@ -301,6 +301,7 @@ fn windows(cx: &mut TestAppContext) {
      files_dropped_from_outside_reach_the_view_under_them(cx);
+     files_dropped_after_a_key_press_still_reach_the_view_under_them(cx);
      copied_files_are_pasted_as_the_urls_of_those_files(cx);
 +    an_app_puts_in_the_pastes_it_holds_and_the_others_go_in_at_once(cx);
      presses_carry_the_modifier_keys_and_click_count(cx);
      mouse_events_carry_the_position_button_and_modifiers(cx);
      a_view_removed_under_the_mouse_hears_no_leave(cx);
-@@ -1233,6 +1234,48 @@ mount(() => <View style={{ flex: 1 }}>
+@@ -1455,6 +1456,48 @@ mount(() => <View style={{ flex: 1 }}>
      );
  }
  
@@ -134,13 +134,13 @@ index d2b6deee..0226c422 100644
 +}
 +
  fn presses_carry_where_the_pointer_was(cx: &mut TestAppContext) {
-     let (view, cx) =
-         cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+     let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
+     view.update(cx, |view, _| {
 diff --git a/crates/gpui/nsh-platform-gpui/src/text_input.rs b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-index 12d87fc8..6e4f70c7 100644
+index 4a79513..2727892 100644
 --- a/crates/gpui/nsh-platform-gpui/src/text_input.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-@@ -1854,6 +1854,24 @@ pub(crate) fn set_selection(view: &NshView, start: u32, end: u32) {
+@@ -1929,6 +1929,24 @@ pub(crate) fn set_selection(view: &NshView, start: u32, end: u32) {
      view.changed();
  }
  
@@ -165,7 +165,7 @@ index 12d87fc8..6e4f70c7 100644
  /// Characters typed into the focused field (the test agent's), as the
  /// input handler's `replace_text_in_range` brings them.
  #[cfg(any(feature = "dev", all(test, feature = "shot")))]
-@@ -2367,7 +2385,8 @@ fn cut(surface: &Surface, view: &NshView, input: &InputState, secure: bool) -> b
+@@ -2464,7 +2482,8 @@ fn cut(surface: &Surface, view: &NshView, input: &InputState, secure: bool) -> b
  /// Pastes the clipboard into `view` (once the app is at hand: the
  /// clipboard is read with it, only on the user's paste), if it still has
  /// the focus then: reports what it holds (`onPaste`) if the app listens,
@@ -175,27 +175,35 @@ index 12d87fc8..6e4f70c7 100644
  fn paste(surface: &Surface, view: &NshView) {
      let key = surface.key();
      let view = view.clone();
-@@ -2383,14 +2402,21 @@ fn paste(surface: &Surface, view: &NshView) {
-             return;
-         };
-         let text = item.as_ref().and_then(|item| item.text());
-+        let mut inserts =
-+            input.config.borrow().paste_behavior == nsh_core::PasteBehavior::Insert;
-         if view.state().events.contains(EventKind::Paste) {
-+            let mut content = pasted_content(text.clone(), item);
-+            if !inserts {
-+                let test_id = view.state().props.test_id.clone();
-+                inserts = crate::paste_gate::lets_in(test_id.as_deref(), &mut content);
-+            }
-             surface.event(
-                 view.id(),
-                 EventKind::Paste,
--                EventPayload::Paste(Box::new(pasted_content(text.clone(), item))),
-+                EventPayload::Paste(Box::new(content)),
-             );
-         }
--        if input.config.borrow().paste_behavior != nsh_core::PasteBehavior::Insert {
+@@ -2486,22 +2505,28 @@ fn paste(surface: &Surface, view: &NshView) {
+ 
+ /// Pastes `paste` into `view` as the user's paste of it does: reports it
+ /// (`onPaste`) if the app listens, then inserts its text as
+-/// `pasteBehavior` says.
++/// `pasteBehavior` says (and, where that only reports, a paste the app lets
++/// in at once: [`crate::paste_gate`]).
+ fn paste_content(
+     surface: &Rc<Surface>,
+     view: &NshView,
+     input: &InputState,
+-    paste: nsh_core::PasteEvent,
++    mut paste: nsh_core::PasteEvent,
+ ) {
+     let text = paste.text.clone();
++    let mut inserts = input.config.borrow().paste_behavior == nsh_core::PasteBehavior::Insert;
+     if view.state().events.contains(EventKind::Paste) {
 +        if !inserts {
-             return;
-         }
-         let Some(text) = text else {
++            let test_id = view.state().props.test_id.clone();
++            inserts = crate::paste_gate::lets_in(test_id.as_deref(), &mut paste);
++        }
+         surface.event(
+             view.id(),
+             EventKind::Paste,
+             EventPayload::Paste(Box::new(paste)),
+         );
+     }
+-    if input.config.borrow().paste_behavior != nsh_core::PasteBehavior::Insert {
++    if !inserts {
+         return;
+     }
+     let text = pasted(&text, input.multiline());

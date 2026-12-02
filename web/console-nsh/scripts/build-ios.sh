@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Builds the iPhone app: the console as an iOS app signed for the App Store (Morph.ipa), a client of
 # a `morph console serve` elsewhere like the Android app (scripts/build-android.sh). Needs macOS with
-# Xcode, nsh 0.6.0 with its iOS runtime (`nsh component add ios`, added here when missing; it is not
-# published for Linux), Node, an Apple Distribution identity in the keychain and an App Store
-# provisioning profile for nsh.json's id. `xcrun altool --upload-app` uploads it to TestFlight.
+# Xcode, nsh 0.8.0 with its iOS runtime (`nsh component add ios`, added here when missing; it is not
+# published for Linux), Rust (rustup; the iOS target is added here when missing: the app's runner
+# links the nshm nsh-extra, the speech recognizer, which has Rust), Node, an Apple Distribution
+# identity in the keychain and an App Store provisioning profile for nsh.json's id.
+# `xcrun altool --upload-app` uploads it to TestFlight.
 #
 #   scripts/build-ios.sh --sign IDENTITY --profile FILE [--out FILE]
 #
@@ -24,7 +26,7 @@ while [[ $# -gt 0 ]]; do
     --out) out="${2:?--out needs a file}"; shift 2 ;;
     --sign) sign="${2:?--sign needs an identity}"; shift 2 ;;
     --profile) profile="${2:?--profile needs a .mobileprovision file}"; shift 2 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -56,6 +58,10 @@ fi
 # nsh 0.5 ships the platforms' runtimes as components, added on demand.
 if ! nsh component list | grep -qE '^ios[[:space:]]+installed'; then
   nsh component add ios
+fi
+# nsh 0.8 builds the app's own runner with Cargo, nsh-extra's Rust in it (nsh.json dependencies).
+if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx aarch64-apple-ios; then
+  rustup target add aarch64-apple-ios
 fi
 
 work=$(mktemp -d)

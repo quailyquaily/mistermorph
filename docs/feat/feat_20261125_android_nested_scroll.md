@@ -6,6 +6,11 @@ status: implemented (device check pending)
 
 # Scroll views inside scroll views in the Android app
 
+> Superseded by the nsh 0.8.0 upgrade (`feat_20261202_nsh_0_8_upgrade.md`): nsh 0.8.0's own
+> `ScrollBox` stands aside once a scroll view inside has claimed the drag (`childClaimed`), so the
+> patched `ScrollBox`, `ScrollClaim` and `ScrollClaimTest` described here were removed. The device
+> check below is still pending, now for nsh's own code.
+
 ## Problem
 
 In the Android app, a wide Markdown table or a wide code block in a reply could not be dragged

@@ -162,6 +162,11 @@ pub struct AppOptions {
     /// functions read it with `nsh_core::element::engine_context`, so each view
     /// reaches its own part of the embedding app.
     pub context: nsh_engine::EngineContext,
+    /// Mounts a plain JS root in the view instead of opening an implicit
+    /// desktop window. The host still controls its own window; explicit
+    /// windows, the platform environment and Rust roots are unchanged.
+    /// False by default; [`open_app_window`] and [`run_app`] ignore this option.
+    pub inline_root: bool,
     /// The embedding app's channel with the apps the view runs
     /// (`nsh/host`): their launch parameters, events to them and handlers of
     /// their calls and posts ([`AppView::host`]). One for every app the view
@@ -233,6 +238,7 @@ impl std::fmt::Debug for AppOptions {
             .field("cache", &self.cache)
             .field("storage", &self.storage)
             .field("context", &self.context)
+            .field("inline_root", &self.inline_root)
             .field("host", &self.host)
             .field("transparent", &self.transparent)
             .field("windows", &self.windows.is_some())
@@ -259,6 +265,7 @@ impl Default for AppOptions {
             data_dir: None,
             storage: None,
             context: Default::default(),
+            inline_root: false,
             host: nsh_engine::HostChannel::default(),
             transparent: false,
             windows: None,
@@ -326,7 +333,11 @@ pub enum CloseRequest {
 /// gpui_platform::application().run(|cx| {
 ///     cx.open_window(WindowOptions::default(), |window, cx| {
 ///         cx.new(|cx| {
-///             let view = AppView::new(AppOptions::default(), window, cx);
+///             let options = AppOptions {
+///                 inline_root: true,
+///                 ..AppOptions::default()
+///             };
+///             let view = AppView::new(options, window, cx);
 ///             let code = std::fs::read_to_string("app/bundle.js").expect("bundle");
 ///             view.load(App::Js(Bundle::source(code)));
 ///             view
@@ -351,8 +362,18 @@ pub struct AppView {
 }
 
 impl AppView {
-    /// A view with no app yet (in `cx.new(|cx| AppView::new(...))`).
+    /// A view with no app yet (in `cx.new(|cx| AppView::new(...))`). Set
+    /// [`AppOptions::inline_root`] to embed a plain JS root in the view.
     pub fn new(options: AppOptions, window: &mut Window, cx: &mut Context<Self>) -> AppView {
+        #[cfg(feature = "js")]
+        let options = if options.inline_root {
+            AppOptions {
+                context: nsh_engine::with_inline_root(options.context),
+                ..options
+            }
+        } else {
+            options
+        };
         crate::rt::init(cx);
         // The focused field's caret follows the window's activation
         // (`text_input::window_focus`, checked as the view is drawn).
@@ -497,10 +518,11 @@ impl AppView {
     }
 
     /// Makes the window this view is drawn in its own, as
-    /// [`open_app_window`]'s is: the app's title (`currentWindow().set({ title })`), title
-    /// bar, application menu (macOS's menu bar, the menu bar drawn above
-    /// the view elsewhere) and window operations act on it, and the
-    /// window's reserved keys are the view's. The embedding app opens the
+    /// [`open_app_window`]'s is: it gets the view's title, title bar,
+    /// application menu (macOS's menu bar, the menu bar drawn above the
+    /// view elsewhere) and reserved keys. This does not change where a JS root
+    /// mounts or let an inline JS root control the host window. Use
+    /// [`AppOptions::inline_root`] for inline mounting. The embedding app opens the
     /// window itself (its bounds, its root element: GPUI Kit's `Root`
     /// around the view, say), best with [`crate::titlebar_options`], and
     /// calls this once, from the window's build closure.
@@ -522,9 +544,8 @@ impl AppView {
 
     /// Hands the quit and close requests of the window the view owns
     /// ([`AppView::own_window`]) to `f`, which decides: the reserved quit
-    /// key, Ctrl+W, the `quit` and `close` menu roles, `Application.quit()`,
-    /// the main window's `WindowRef.close()` and the window's close button no longer quit or
-    /// close by themselves.
+    /// key, Ctrl+W, the `quit` and `close` menu roles, `Application.quit()`
+    /// and the window's close button no longer quit or close by themselves.
     /// `f` runs on the main thread after the event that asked; it quits
     /// with `cx.quit()` or closes with `window.remove_window()` when the
     /// embedding app is ready to. Replaces the handler set before.
@@ -649,6 +670,18 @@ impl AppView {
         self.surface.set_error_handler(Box::new(f));
     }
 
+    /// The bottom edge of the logical root's in-flow children in surface points.
+    ///
+    /// `None` until in-flow content is laid out. Overlays, modals and fixed or
+    /// absolutely positioned root children do not contribute. Observe this view's
+    /// GPUI notifications to read updated geometry after commits. This is not an
+    /// intrinsic-size layout pass: viewport-relative heights and flex growth
+    /// still depend on the viewport the embedding host supplies. When the host
+    /// owns the app, its root's `.on_layout(..)` can report its frame directly.
+    pub fn content_height(&self) -> Option<nsh_core::Points> {
+        self.surface.content_height.get()
+    }
+
     pub(crate) fn surface(&self) -> &Rc<Surface> {
         &self.surface
     }
@@ -666,15 +699,11 @@ impl AppView {
         crate::rt::flush(cx);
     }
 
-    /// Files dragged in from another application were dropped.
-    fn drop_files(
-        &mut self,
-        paths: &gpui::ExternalPaths,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (x, y) = self.root_point(window.mouse_position());
-        crate::file_drop::perform(&self.surface, x, y, paths.paths());
+    /// Files dragged in from another application were dropped at `position`.
+    fn drop_files(&mut self, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        let paths = crate::file_drop::take_paths(&self.surface);
+        let (x, y) = self.root_point(position);
+        crate::file_drop::perform(&self.surface, x, y, &paths);
         crate::rt::flush(cx);
     }
 
@@ -920,6 +949,9 @@ impl Render for AppView {
         // The window's chrome (title bar, menu bar) goes around the surface.
         let content = crate::chrome::render(&self.surface, surface, window, cx);
         let dragging = cx.has_active_drag();
+        if !dragging {
+            crate::file_drop::forget_paths(&self.surface);
+        }
         // A file drag that left the window, or ended without a drop, leaves
         // its destination (GPUI redraws the window as it ends).
         if !dragging && crate::file_drop::take_needs_clear(&self.surface) {
@@ -944,15 +976,64 @@ impl Render for AppView {
             // GPUI does not tell what is dragged, so the layer comes with any
             // drag; it listens only to `ExternalPaths`, and its hitbox does
             // not block the mouse, so the surface under it stays hovered.
+            // The drop is the release over the layer's own hitbox, not
+            // GPUI's `on_drop`: that one asks whether the hitbox is hovered,
+            // which no hitbox is after a key press, and a file drag's events
+            // do not turn the window's input back to the mouse (#3459).
             .when(dragging, |div| {
+                let view = cx.entity().downgrade();
                 div.child(
                     gpui::div()
                         .absolute()
                         .inset_0()
                         .on_drag_move(cx.listener(Self::drag_files))
-                        .on_drop(cx.listener(Self::drop_files)),
+                        .child(
+                            gpui::canvas(
+                                |bounds, window, _| {
+                                    window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                                },
+                                move |_, hitbox, window, _| {
+                                    window.on_mouse_event(move |event, phase, window, cx| {
+                                        drop_on_release(&view, &hitbox, event, phase, window, cx)
+                                    });
+                                },
+                            )
+                            .size_full(),
+                        ),
                 )
             })
+    }
+}
+
+/// The drop layer's release (`render`): over the layer's hitbox, during a
+/// file drag that moved over the surface, it drops the drag's files.
+fn drop_on_release(
+    view: &gpui::WeakEntity<AppView>,
+    hitbox: &gpui::Hitbox,
+    event: &gpui::MouseUpEvent,
+    phase: gpui::DispatchPhase,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    if phase != gpui::DispatchPhase::Bubble
+        || !cx.has_active_drag()
+        || !hitbox.is_hovered_at(event.position, window)
+    {
+        return;
+    }
+    let Some(view) = view.upgrade() else {
+        return;
+    };
+    let dropped = view.update(cx, |view, cx| {
+        let held = crate::file_drop::holds_paths(&view.surface);
+        if held {
+            view.drop_files(event.position, cx);
+        }
+        held
+    });
+    if dropped {
+        cx.stop_active_drag(window);
+        cx.stop_propagation();
     }
 }
 
@@ -975,6 +1056,8 @@ fn initial_environment() -> Environment {
         web_views: cfg!(feature = "webview"),
         // wgpu, until it finds no GPU.
         shaders: nsh_engine::shader::LINKED,
+        // GPUI hands the app no links of its schemes.
+        scheme_links: Some(false),
         ..Environment::default()
     }
 }
@@ -992,9 +1075,11 @@ pub fn open_app_window(
 /// [`open_app_window`], and whether the window shows as it opens.
 fn open(
     source: AppSource,
-    options: AppOptions,
+    mut options: AppOptions,
     cx: &mut GpuiApp,
 ) -> anyhow::Result<(gpui::WindowHandle<AppView>, bool)> {
+    // A standalone launch keeps the implicit desktop window.
+    options.inline_root = false;
     // nsh.json `window` (a JS bundle's or a Rust root's), read before the
     // window is made so that its first frame has them (a dev server's
     // comes with its first bundle, and the engine applies its attributes
@@ -1057,6 +1142,7 @@ fn open(
     let handle = cx.open_window(window_options, move |window, cx| {
         let view: Entity<AppView> = cx.new(|cx| AppView::new(options, window, cx));
         view.read(cx).own_window(window, cx);
+        crate::chrome::refresh_native_menu_later(view.read(cx).surface());
         view.read(cx)
             .surface()
             .chrome
@@ -1096,10 +1182,10 @@ fn engine_config(options: &AppOptions, app: App) -> EngineConfig {
         trace: options.trace,
         content_culling: true,
         // Without `net`, `fetch` rejects and remote images fail.
-            #[cfg(feature = "net")]
-            network: Some(nsh_engine::net::network()),
-            #[cfg(not(feature = "net"))]
-            network: None,
+        #[cfg(feature = "net")]
+        network: Some(nsh_engine::net::network()),
+        #[cfg(not(feature = "net"))]
+        network: None,
         websocket: None,
         refuse_connections: None,
         filesystem: None,
@@ -1120,7 +1206,6 @@ fn engine_config(options: &AppOptions, app: App) -> EngineConfig {
         clipboard: None,
         host: options.host.clone(),
         picker: None,
-        speech: None,
         audio: None,
         windows: options.windows.clone(),
         login_item: None,
@@ -1211,7 +1296,28 @@ fn main_window_options(
 pub fn run_app(source: AppSource, options: AppOptions) -> std::process::ExitCode {
     let ok = Rc::new(std::cell::Cell::new(true));
     let result = ok.clone();
-    gpui_platform::application().run(move |cx| {
+    let application = gpui_platform::application();
+    #[cfg(target_os = "macos")]
+    let reopen = {
+        let target = Rc::new(std::cell::Cell::new(None::<gpui::WindowHandle<AppView>>));
+        let window = target.clone();
+        application.on_reopen(move |cx| {
+            if let Some(handle) = window.get() {
+                let _ = handle.update(cx, |view, _, _| {
+                    // The app decides which of its windows to open or focus.
+                    view.surface().event(
+                        nsh_core::ROOT_ID,
+                        nsh_core::EventKind::Window,
+                        nsh_core::EventPayload::Window(Box::new(
+                            nsh_core::desktop::WindowEvent::Reopen,
+                        )),
+                    );
+                });
+            }
+        });
+        target
+    };
+    application.run(move |cx| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -1224,16 +1330,18 @@ pub fn run_app(source: AppSource, options: AppOptions) -> std::process::ExitCode
         }
         crate::window::place_windows(options.display, options.keep_size, cx);
         match open(source, options, cx) {
-            // Shown without activating anything: the window that would have
-            // the keyboard.
-            Ok((handle, true)) if background => {
-                let _ = handle.update(cx, |_, window, cx| {
-                    crate::window::show_window(window, true, cx)
-                });
+            Ok((handle, shown)) => {
+                #[cfg(target_os = "macos")]
+                reopen.set(Some(handle));
+                if shown && background {
+                    // Give it the keyboard without activating the app.
+                    let _ = handle.update(cx, |_, window, cx| {
+                        crate::window::show_window(window, true, cx)
+                    });
+                } else if shown {
+                    cx.activate(true);
+                }
             }
-            Ok((_, true)) => cx.activate(true),
-            // Hidden: the app stays where the user is.
-            Ok((_, false)) => {}
             Err(err) => {
                 log::error!("cannot open a window: {err}");
                 ok.set(false);

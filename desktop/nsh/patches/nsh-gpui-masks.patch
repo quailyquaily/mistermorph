@@ -74,10 +74,10 @@ index 8d50fd1..6207e6d 100644
  struct Ramp {
      stops: Vec<([f32; 4], f32)>,
 diff --git a/crates/gpui/nsh-platform-gpui/src/render.rs b/crates/gpui/nsh-platform-gpui/src/render.rs
-index 97326d9..e7c726d 100644
+index 1200418..81708d8 100644
 --- a/crates/gpui/nsh-platform-gpui/src/render.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/render.rs
-@@ -85,6 +85,7 @@ struct Saved {
+@@ -87,6 +87,7 @@ struct Saved {
      matrix: Option<[f32; 20]>,
      rounded: Option<RoundedClip>,
      clip_polygon: Option<Rc<[shape::Pt]>>,
@@ -85,7 +85,7 @@ index 97326d9..e7c726d 100644
  }
  
  /// The state of one drawing pass.
-@@ -112,6 +113,9 @@ pub(crate) struct DrawCx<'a> {
+@@ -114,6 +115,9 @@ pub(crate) struct DrawCx<'a> {
      /// The clip as a convex polygon (window coordinates) when it is
      /// rounded or not axis-aligned: paths are cut to it.
      clip_polygon: Option<Rc<[shape::Pt]>>,
@@ -95,7 +95,7 @@ index 97326d9..e7c726d 100644
      saved: Vec<Saved>,
      /// Hosted items drawn in this pass, with their window bounds.
      pub(crate) drawn: Vec<(Rc<dyn Hosted>, Bounds<Pixels>)>,
-@@ -141,6 +145,7 @@ impl<'a> DrawCx<'a> {
+@@ -143,6 +147,7 @@ impl<'a> DrawCx<'a> {
              matrix: None,
              rounded: None,
              clip_polygon: None,
@@ -103,7 +103,7 @@ index 97326d9..e7c726d 100644
              saved: Vec::new(),
              drawn: Vec::new(),
              measured: None,
-@@ -187,7 +192,7 @@ impl<'a> DrawCx<'a> {
+@@ -197,7 +202,7 @@ impl<'a> DrawCx<'a> {
      }
  
      /// [`DrawCx::map`] as a pair.
@@ -112,10 +112,10 @@ index 97326d9..e7c726d 100644
          if let Some(p) = self.transform.map(x, y) {
              return p;
          }
-@@ -331,6 +336,23 @@ impl<'a> DrawCx<'a> {
+@@ -339,6 +344,23 @@ impl<'a> DrawCx<'a> {
+         self.clip_polygon = Some(polygon.into());
+     }
  
-     /// True when the clip is rounded or not axis-aligned (kept as a
-     /// polygon, [`DrawCx::shows`]).
 +    /// Draws what follows through `mask` (with the masks already pushed).
 +    pub(crate) fn push_mask(&mut self, mask: crate::decor::Mask) {
 +        self.save();
@@ -133,10 +133,10 @@ index 97326d9..e7c726d 100644
 +        self.masks.iter().map(|m| m.alpha((x, y))).product()
 +    }
 +
+     /// True when the clip is rounded or not axis-aligned (kept as a
+     /// polygon, [`DrawCx::shows`]).
      pub(crate) fn has_clip_polygon(&self) -> bool {
-         self.clip_polygon.is_some()
-     }
-@@ -372,6 +394,7 @@ impl<'a> DrawCx<'a> {
+@@ -382,6 +404,7 @@ impl<'a> DrawCx<'a> {
              matrix: self.matrix,
              rounded: self.rounded,
              clip_polygon: self.clip_polygon.clone(),
@@ -144,7 +144,7 @@ index 97326d9..e7c726d 100644
          });
      }
  
-@@ -384,6 +407,7 @@ impl<'a> DrawCx<'a> {
+@@ -394,6 +417,7 @@ impl<'a> DrawCx<'a> {
                  self.matrix = s.matrix;
                  self.rounded = s.rounded;
                  self.clip_polygon = s.clip_polygon;
@@ -152,10 +152,10 @@ index 97326d9..e7c726d 100644
              }
              None => log::error!("render: pop without push"),
          }
-@@ -638,13 +662,25 @@ pub(crate) fn draw_view(cx: &mut DrawCx<'_>, view: &NshView, parent: Mat4, local
-         return;
-     }
-     let matrix = crate::decor::color_matrix(&state);
+@@ -666,17 +690,27 @@ pub(crate) fn draw_view(cx: &mut DrawCx<'_>, view: &NshView, parent: Mat4, local
+     // `clipPath`: everything below is drawn inside it, the view's border
+     // and children included.
+     let clip_path = state.style.clip_path().map(|c| c.resolve(state.frame.size));
 +    let masks = crate::decor::mask_images(&state);
 +    let (w, h) = (state.frame.size.width.0, state.frame.size.height.0);
      drop(state);
@@ -165,24 +165,27 @@ index 97326d9..e7c726d 100644
          cx.push_color_matrix(m);
      }
 +    let mut pushed = 0;
+     if let Some((rect, radii)) = clip_path {
+         cx.push_clip_rounded(rect, radii.to_array().map(|r| r.0));
++        pushed += 1;
++    }
 +    for g in &masks {
 +        if let Some(mask) = crate::decor::Mask::new(cx, g, w, h) {
 +            cx.push_mask(mask);
 +            pushed += 1;
 +        }
-+    }
+     }
      draw_content(cx, view, world);
+-    if clip_path.is_some() {
 +    for _ in 0..pushed {
-+        cx.pop();
-+    }
-     if matrix.is_some() {
          cx.pop();
      }
+     if matrix.is_some() {
 diff --git a/crates/gpui/nsh-platform-gpui/src/text.rs b/crates/gpui/nsh-platform-gpui/src/text.rs
-index c8fd701..95ed0ab 100644
+index a4317a6..3585188 100644
 --- a/crates/gpui/nsh-platform-gpui/src/text.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/text.rs
-@@ -2311,6 +2311,23 @@ fn paint_glyphs(cx: &mut DrawCx<'_>, mut glyphs: Vec<Painted>) {
+@@ -2442,6 +2442,23 @@ fn paint_glyphs(cx: &mut DrawCx<'_>, glyphs: Vec<Placed>) {
              )
          });
      }

@@ -6,6 +6,10 @@ status: implemented (no real browser menu, desktop OS, device, deployment or pro
 
 # Pasting images into the chat composer
 
+> Since the nsh 0.8.0 upgrade (`feat_20261202_nsh_0_8_upgrade.md`) the patched `InputBox` is nsh
+> 0.8.0's with this change made again, and `scripts/android-host.sh` takes nsh 0.8.0 only. The
+> version numbers below are those this was checked on.
+
 Other files, and paths of local files, are attached by a paste too since FT205
 (`feat_20261129_composer_file_paste.md`): the paste's handling moved to
 `components/chat/filePaste.ts`, and its 256 MiB is of all its files.

@@ -1,9 +1,9 @@
-// Voice input. Where nsh's Speech module recognizes speech (the iPhone app), the mic listens, the
+// Voice input. Where nsh-extra's Speech module recognizes speech (the iPhone app), the mic listens, the
 // live words show while it does, and the final text goes into the draft; discarding throws it away.
 // Where the host records instead (a browser, the desktop app), the agent transcribes the recording
 // into the draft, spaced from the words typed there. Either way the mic shows only while the agent's
 // transcription route is ready.
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type App } from "nsh/test";
 import { insertSpaced } from "../components/chat/insertSpaced";
 import { openConsole, type ApiHandler } from "./harness";
 
@@ -12,6 +12,10 @@ const TOPICS = { body: { items: [{ id: "topic-1", title: "Voice", created_at: NO
 const CHAT = { "GET /proxy:/topics": TOPICS, "GET /proxy:/tasks": { body: { items: [] } } };
 const READY = { body: { available: true, profile: "ears", model: "gpt-4o-mini-transcribe" } };
 const UNSET = { body: { available: false } };
+// The user speaks (nsh-extra's headless recognizer, its fake since nsh 0.7): `text` is the whole
+// transcript so far.
+const hear = (app: App, text: string) => app.fake("nsh-extra/speech", "hear", [text]);
+
 const RECORDING = { id: "rec-1", name: "voice.webm", size: 1200, type: "audio/webm", preview: "" };
 
 // A host that records, as host.js does in a browser (or the desktop app, with `runtime: "desktop"`).
@@ -55,7 +59,7 @@ test("speaking fills the draft, and discarding keeps it as it was", async () => 
   await app.waitFor("id:chat-composer-voice");
   await app.press("id:chat-composer-voice");
   await app.waitFor("id:chat-composer-voice-strip");
-  await app.hear("book a table");
+  await hear(app, "book a table");
   await app.waitFor("book a table");
   // Stopping ends the session with the words heard as its final text.
   await app.press("id:chat-composer-voice");
@@ -65,7 +69,7 @@ test("speaking fills the draft, and discarding keeps it as it was", async () => 
   await app.clear("id:chat-composer-input");
   await app.waitFor("label:Voice input");
   await app.press("id:chat-composer-voice");
-  await app.hear("never mind");
+  await hear(app, "never mind");
   await app.press("label:Discard recording");
   await app.waitFor("id:chat-composer-voice-strip", { state: "gone" });
   expect(app.value("id:chat-composer-input")).toBe("");

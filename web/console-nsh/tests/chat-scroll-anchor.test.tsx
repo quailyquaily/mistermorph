@@ -92,7 +92,13 @@ for (const screen of SCREENS) {
   test(`${screen.name}: scrolled up above the running reply, tool steps, words and the finish keep the place`, async () => {
     const app = await openList(screen.options);
     await app.scroll("id:chat-history", -1800);
-    const before = await snap(app);
+    let before = await snap(app);
+    // Up until the running reply is below the viewport: how far that is depends on the text's
+    // metrics (on a phone the reply is over 2000pt tall under nsh 0.8).
+    for (let i = 0; i < 10 && before.rows["a-a8"]; i += 1) {
+      await app.scroll("id:chat-history", -300);
+      before = await snap(app);
+    }
     expect(before.rows["a-a8"]).toBeUndefined();
     await act(app, "status");
     await act(app, "stream");

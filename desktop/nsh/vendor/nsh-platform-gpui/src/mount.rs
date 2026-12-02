@@ -49,6 +49,10 @@ pub(crate) struct Mounter {
     pub(crate) layout_animation: Option<LayoutAnimation>,
     /// The surface lays out right to left.
     pub(crate) rtl: bool,
+    /// The inputs whose value from JS this batch dropped as stale: a
+    /// selection JS set with it in the batch is stale too (its offsets are
+    /// for the text JS had, not for what the user typed since).
+    stale_values: Vec<NodeId>,
 }
 
 impl Mounter {
@@ -60,6 +64,7 @@ impl Mounter {
             root,
             layout_animation: None,
             rtl: false,
+            stale_values: Vec::new(),
         }
     }
 
@@ -81,6 +86,7 @@ impl Mounter {
     /// The batch is applied.
     pub(crate) fn end_batch(&mut self, surface: &Rc<Surface>) {
         self.layout_animation = None;
+        self.stale_values.clear();
         for view in crate::navigation::take_deferred(surface) {
             self.detach(surface, &view);
         }
@@ -330,6 +336,9 @@ impl Mounter {
             MountItem::ShaderTransition { .. }
             | MountItem::ShaderInput { .. }
             | MountItem::NavShader { .. } => {}
+            // GPU views draw nothing on this backend yet
+            // (`docs/dev/gpu-views.md`).
+            MountItem::GpuView { .. } => {}
             MountItem::Shader { id, layer } => {
                 if let Some(view) = &self.get(*id) {
                     let fill = layer
@@ -356,8 +365,10 @@ impl Mounter {
                 }
             }
             MountItem::InputValue { id, text, count } => {
-                if let Some(view) = &self.get(*id) {
-                    crate::text_input::value(view, text, *count);
+                if let Some(view) = &self.get(*id)
+                    && crate::text_input::value(view, text, *count)
+                {
+                    self.stale_values.push(*id);
                 }
             }
             MountItem::InputContent { id, content } => {
@@ -430,14 +441,30 @@ impl Mounter {
                 Some(view) => crate::key_focus::focus(surface, view),
                 None => {}
             },
+            // A view that is not an input lets go of its own focus only: an
+            // input editing elsewhere keeps it. The root (`dismiss_keyboard`)
+            // ends any editing.
             Command::Blur => match view {
                 Some(view) if view.kind() == ViewKind::Input => crate::text_input::blur(view),
-                Some(view) if crate::key_focus::blur(surface, view) => {}
-                _ => crate::text_input::blur_all(surface),
+                Some(view) if id != ROOT_ID => crate::key_focus::blur(surface, view),
+                _ if id == ROOT_ID => crate::text_input::blur_all(surface),
+                _ => {}
             },
             Command::SetSelection { start, end } => {
-                if let Some(view) = view {
+                if let Some(view) = view
+                    && !self.stale_values.contains(&id)
+                {
                     crate::text_input::set_selection(view, *start, *end);
+                }
+            }
+            Command::ClearSelection => {
+                if let Some(view) = view {
+                    crate::selectable_view::clear_in(view);
+                }
+            }
+            Command::SelectAll => {
+                if let Some(view) = view {
+                    crate::selectable_view::select_in(surface, view);
                 }
             }
             Command::InsertText(text) => {

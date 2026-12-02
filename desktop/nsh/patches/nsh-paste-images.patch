@@ -211,10 +211,10 @@ index 0000000..59e16cb
 +    }
 +}
 diff --git a/crates/gpui/nsh-platform-gpui/src/text_input.rs b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-index df55b6a..8aa5962 100644
+index 0d16cd8..aee4fd7 100644
 --- a/crates/gpui/nsh-platform-gpui/src/text_input.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-@@ -2404,13 +2404,27 @@ fn paste(surface: &Surface, view: &NshView) {
+@@ -2527,13 +2527,27 @@ pub(crate) fn paste_focused(
  }
  
  /// What clipboard `item` holds, for `onPaste`: `text`, its images and its

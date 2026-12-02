@@ -76,13 +76,11 @@ pub(crate) fn focus(surface: &Rc<Surface>, view: &NshView) {
     surface.invalidate();
 }
 
-/// `blur()` on a view that is not an input: true when it had the focus.
-pub(crate) fn blur(surface: &Surface, view: &NshView) -> bool {
-    if focused(surface).as_ref() != Some(view) {
-        return false;
+/// `blur()` on a view that is not an input, when it has the focus.
+pub(crate) fn blur(surface: &Surface, view: &NshView) {
+    if focused(surface).as_ref() == Some(view) {
+        clear(surface);
     }
-    clear(surface);
-    true
 }
 
 /// The focused stop, if any, lets go of the focus.
@@ -169,6 +167,7 @@ pub(crate) fn key(surface: &Surface, event: &KeyEvent) -> bool {
         alt: m.alt,
         shift: m.shift,
         cmd: m.meta,
+        alt_graph: false,
     };
     if !event.down || !nsh_core::input::presses_focused_control(key, held) {
         return false;
