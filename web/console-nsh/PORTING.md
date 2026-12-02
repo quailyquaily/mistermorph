@@ -1,6 +1,6 @@
 # The Mister Morph console in nsh
 
-One TSX app (nsh 0.6.0, Native Shell) that builds as the web console (`scripts/build-web.sh`, served by
+One TSX app (nsh 0.8.0, Native Shell) that builds as the web console (`scripts/build-web.sh`, served by
 `console serve --console-static-dir`), as the desktop app (`desktop/nsh`, a GPUI shell that embeds
 it and runs the backend) and as the Android app (`scripts/build-android.sh`, a client of a console
 server elsewhere). It reimplements `web/console` (Vue) screen for screen; `web/console/src`
@@ -14,7 +14,7 @@ stays the reference for behaviour, states and copy until the cutover.
 | `host.js` | The web page's host: answers `morph.*` in the browser (address bar, storage, files, notifications) |
 | `lib/platform.ts` | The `morph.*` host contract. The only file that knows a host exists |
 | `lib/mobileHost.ts` | The contract answered inside the app on Android (no embedding app): saved values, the server address, the pickers (Gallery: the photo picker; File: the document picker), voice input and task notifications through the native part |
-| `android/src` | The Android app's own Java, built into the APK's classes.dex (`scripts/android-host.sh`): the microphone behind `morph.voice.*` (`MorphApplication`, `VoiceController`), the background task notifications behind `morph.notify.*` (`TaskNotifier`, `TaskNotifierJob`) saving files behind `morph.file.save` (`FileSaver`, `SaveDocumentActivity`) and whether a hardware keyboard is connected behind `morph.keyboard.state` (`HardwareKeyboard`, `AndroidHardwareKeyboard`), which the keyboard shortcuts need on a phone (`lib/shortcutPolicy.ts`); and nsh 0.6.0's `ScrollBox` patched so a scroll view no longer cancels a drag a scroll view inside it takes (`ScrollClaim`) |
+| `android/src` | The Android app's own Java, built into the APK's classes.dex (`scripts/android-host.sh`): the microphone behind `morph.voice.*` (`MorphApplication`, `VoiceController`), the background task notifications behind `morph.notify.*` (`TaskNotifier`, `TaskNotifierJob`) saving files behind `morph.file.save` (`FileSaver`, `SaveDocumentActivity`) and whether a hardware keyboard is connected behind `morph.keyboard.state` (`HardwareKeyboard`, `AndroidHardwareKeyboard`), which the keyboard shortcuts need on a phone (`lib/shortcutPolicy.ts`); and nsh 0.8.0's field (`InputBox`) patched to read a pasted image within the Console's limits (`PasteReads`, `PasteNotices`) |
 | `pages/login/ServerDialog.tsx` | The Android app's console server: typed on the login page or read from a QR code, checked before it is saved |
 | `pages/login/QrScanner.tsx`, `lib/qrScan.ts`, `lib/qrScannerPage.js` | The QR scanner: a web view whose page has the camera and the decoder, the app's side of a scan, and the page |
 | `lib/core/*.js` | Logic from `web/console/src/core`, nearly verbatim. Change as little as possible |
@@ -584,19 +584,17 @@ Headless tests prove behaviour, not the look.
   software keyboard: its root is the window's height less the keyboard's. `keyboardFrame()` still
   reports the keyboard there, so a layer that also pads by it stands a keyboard's height too high
   (`popupFrame`'s `layerAboveKeyboard`, lib/mobilePopup.ts). And as the keyboard comes up,
-  nsh pads the scroll view around the focused field by what the keyboard covers before the window
-  shrinks, and keeps it until the keyboard goes down: an empty band under the field, the body
-  scrolled into it. The app's native part takes that room back in dialog windows
-  (android/src/com/longbridge/nsh/ModalKeyboardRoom.java, in nsh's package for its
-  package-private parts); headless tests draw no keyboard and cannot show either.
-- On Android a scroll view (`ScrollBox`) decides at the first move past the slop whether it keeps
-  the drag, and one that does not cancels everything inside it, before the scroll view inside sees
-  the move: a sideways drag on a wide table or code block in the chat, or a vertical drag on the
-  Jobs graph once it is wider than the view, scrolled nothing. The app builds a patched copy in
-  place of the runtime's (android/src/com/longbridge/nsh/ScrollBox.java and ScrollClaim.java; the
-  outer scroll view stands aside when one inside takes the drag); `scripts/android-host.sh` refuses
-  any other nsh version. Headless and browser runs never use that code: the JDK test
-  (`ScrollClaimTest`) drives the decision through a model of Android's dispatch. See
+  nsh 0.6.0 padded the scroll view around the focused field by what the keyboard covers before the
+  window shrank, and kept it until the keyboard went down: an empty band under the field, the body
+  scrolled into it. The app's native part took that room back in dialog windows
+  (`ModalKeyboardRoom`) until nsh 0.8.0, which pads no scroll view in another window than the app's
+  root; headless tests draw no keyboard and cannot show either.
+- On Android nsh 0.6.0's scroll view (`ScrollBox`) decided at the first move past the slop whether
+  it kept the drag, and one that did not cancelled everything inside it, before the scroll view
+  inside saw the move: a sideways drag on a wide table or code block in the chat, or a vertical drag
+  on the Jobs graph once it is wider than the view, scrolled nothing. The app built a patched copy
+  (`ScrollBox`, `ScrollClaim`) until nsh 0.8.0, whose scroll view stands aside once a scroll view
+  inside has claimed the drag (`childClaimed`). See
   `docs/feat/feat_20261125_android_nested_scroll.md`.
 - The desktop runtime's parts are cargo features of `nsh-platform-gpui`, on by default: `net`
   (fetch), `websocket`, `svg`, `shader`, `crypto`, `zlib` and the base components. 0.5.0 built
@@ -612,7 +610,8 @@ Headless tests prove behaviour, not the look.
   file that came without a name `image.png`, whatever it is. Android's runtime read a pasted image's content URI
   whole, logged a failed read and went on, and before Android 12 its menu Paste left the URI to
   TextView's own paste: the app builds a patched InputBox
-  (android/src/com/longbridge/nsh/InputBox.java). `nsh test --target web` runs `app.paste` as a
+  (android/src/com/longbridge/nsh/InputBox.java, nsh 0.8.0's since the upgrade; `scripts/android-host.sh`
+  refuses any other nsh version). `nsh test --target web` runs `app.paste` as a
   real ClipboardEvent in Chrome; Chrome refuses to start under a long TMPDIR (its socket path), a
   short or relative one works. See `docs/feat/feat_20261128_composer_image_paste.md`.
 - The web runtime reads a paste's files before it raises `onPaste`, to the handler of the time of the
@@ -631,6 +630,42 @@ Headless tests prove behaviour, not the look.
   whose header is whole, so it says nothing about whether a picture can be drawn; an Image's `onLoad`
   does (`components/shared/usableImage.tsx`), except that browsers also send it for a damaged PNG,
   which paints nothing.
+
+### nsh 0.8.0
+
+- `Speech` is no longer in `nsh`: it is the nshm nsh-extra's (`nsh add nsh-extra --features speech`,
+  `import { Speech } from "nsh-extra"`), and its headless fake is `app.fake("nsh-extra/speech",
+  "hear", [text])` (`app.hear` is gone). nsh-extra has Rust: an app that links it builds its own
+  runtime for the web (Rust, clang, wasm-bindgen) and its own runner for Android (the NDK). The
+  Console records with the host there, so `nsh.json` links nsh-extra only on iOS and the desktops
+  (`targets`) and `resolve.alias` makes the module `lib/speechStandIn.ts` elsewhere (no recognizer).
+  `nsh test` runs as a desktop, so the fake is there. `Share`, `SegmentedControl`, `Switch` and
+  `DateTimePicker` left `nsh` too (nsh-extra, nsh-system-controls); the Console's `Switch` is
+  `nsh/base`'s and it shares nothing.
+- `nsh package` builds the app's own runner (only the native features it uses) whenever `cargo` is
+  on `PATH`, and keeps the prebuilt one only when there is no `cargo` or that build fails ("no cargo
+  here", "kept the prebuilt runner"). `scripts/build-android.sh` puts a failing `cargo` first on
+  `PATH`, so the APK keeps the prebuilt runner, as before, which the patched InputBox is built
+  against. A web package without an nshm that has Rust there keeps the prebuilt runtime.
+- On the desktops and the web a press outside the focused field ends its editing (a page's click);
+  a press in a view inside `focusable={false}` leaves the focus where it is (a toolbar, a completion
+  list). The chat page's columns and the composer's frame are `focusable={false}`, so pressing the
+  add button, the model picker, an entry of a reply, a fold of Solo's dashboard or a topic leaves
+  the composer focused, as before. `focusable` is the view's own: the buttons inside are still
+  stops of Tab. Android keeps the focus on a press anywhere.
+- A dialog opens with its first control focused on the desktops (the close button of ours): one
+  Tab fewer to reach a card (tests/paste-intent-dialog.test.tsx). A field a press left keeps no
+  focus, so a Tab after it goes to the first stop, which may be that field again.
+- Headless `drag` on a desktop or the web is the mouse, which scroll views do not follow (they
+  scroll with a finger): scroll them with `app.scroll` (tests/workspace-dir-picker.test.tsx).
+- A one-line field's content size is a whole point, rounded up (28 for the composer's 27.2 line);
+  text measures a little taller on the phones (a long reply in tests/chat-scroll-anchor.test.tsx).
+- A paste has `tooLarge` (files over a field's `pasteMaxSize`, which Input takes now). The Console
+  sets no `pasteMaxSize`: it checks sizes itself (components/chat/filePaste.ts, imagePaste.ts), and
+  on Android the patched InputBox reads within its limits only for a field without one.
+- The desktop app's `build.rs` runs `nsh build`, which builds nsh-extra's declarations with Cargo:
+  a `CARGO_TARGET_DIR` set for the outer build would make that Cargo wait for the outer build's
+  lock, so `build.rs` removes it (desktop/nsh/README.md).
 
 ## The QR scanner (the phone app's server address)
 
