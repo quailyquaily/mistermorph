@@ -1,8 +1,8 @@
 diff --git a/crates/gpui/nsh-platform-gpui/src/events.rs b/crates/gpui/nsh-platform-gpui/src/events.rs
-index 227a2ee..33741f9 100644
+index e0a25de..87d9fc1 100644
 --- a/crates/gpui/nsh-platform-gpui/src/events.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/events.rs
-@@ -43,6 +43,35 @@ const LINE: f32 = 16.0;
+@@ -43,6 +43,35 @@ pub(crate) const LINE: f32 = 16.0;
  /// `wl_pointer::Event::Axis`), so scrolling runs ahead of every other app.
  const WAYLAND_TOUCHPAD_GAIN: f32 = if cfg!(target_os = "linux") { 3.0 } else { 1.0 };
  

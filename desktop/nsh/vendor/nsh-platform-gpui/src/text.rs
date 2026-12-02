@@ -54,9 +54,11 @@ use nsh_core::{
     geometry::{point, size},
 };
 use rustc_hash::FxHashMap;
+use tiny_skia as sk;
 use unicode_bidi::{Level, ParagraphBidiInfo};
 
 use crate::{
+    decor::shape::Pt,
     render::DrawCx,
     view::{NshView, ViewState},
 };
@@ -303,6 +305,35 @@ pub(crate) fn ui_family_for(system: &TextSystem) -> SharedString {
 /// again.
 static FONT_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// The current [`FONT_GENERATION`]: a font resolved at another one may
+/// name a family that is now registered.
+pub(crate) fn font_generation() -> u64 {
+    FONT_GENERATION.load(Ordering::Acquire)
+}
+
+/// The GPUI font `style` is set in, as text views resolve it: the first
+/// family of its `fontFamily` list the system has, the others it has as
+/// fallbacks (canvas text and inputs, which must measure as text views
+/// do). Resolved by an engine this thread keeps over `system`, which
+/// caches each style's font.
+pub(crate) fn resolved_font(system: &Arc<TextSystem>, style: &ResolvedTextStyle) -> Font {
+    thread_local! {
+        /// A text engine over the app's text system, for its font choice.
+        static ENGINE: RefCell<Option<(usize, GpuiTextEngine)>> = const { RefCell::new(None) };
+    }
+    let key = Arc::as_ptr(system) as usize;
+    ENGINE.with_borrow_mut(|engine| {
+        let engine = match engine {
+            Some((k, engine)) if *k == key => engine,
+            _ => {
+                let made = GpuiTextEngine::new(system.clone(), ui_family());
+                &mut engine.insert((key, made)).1
+            }
+        };
+        engine.font(style)
+    })
+}
+
 /// Fonts registered so far: the text system they went to, a hash of their
 /// data and their family names (a family a platform does not list yet
 /// still resolves).
@@ -465,8 +496,7 @@ impl GpuiTextEngine {
         fonts
     }
 
-    /// The GPUI font `style` is set in (canvas text, which must measure as
-    /// `measureText` does).
+    /// The GPUI font `style` is set in (see [`resolved_font`]).
     pub(crate) fn font(&self, style: &ResolvedTextStyle) -> Font {
         self.face(style).font.clone()
     }
@@ -851,6 +881,10 @@ pub(crate) struct Prepared {
     text: AttributedText,
     /// The paragraphs' base direction is right to left.
     rtl: bool,
+    /// `textIndent`: how far each paragraph's first line starts in from its
+    /// leading edge (`TextOptions` has dropped a value that is not
+    /// positive).
+    indent: f32,
     clusters: Vec<Cluster>,
     glyphs: Vec<PGlyph>,
     /// Advances summed from the start (`clusters.len() + 1` entries).
@@ -858,6 +892,12 @@ pub(crate) struct Prepared {
     paragraphs: Vec<Paragraph>,
     /// One per style run (one for text without spans).
     spans: Vec<SpanBox>,
+    /// The line box empty text falls back to: the root font's natural box,
+    /// or its strut box with a fixed `lineHeight`.
+    base: (f32, f32),
+    /// The root paragraph's fixed strut box (`lineHeight`; `None`: none),
+    /// the minimum of every line.
+    strut: Option<(f32, f32)>,
     /// The fonts of the style runs and their sizes.
     fonts: Vec<(Font, f32)>,
     /// Ellipses shaped so far, by span.
@@ -873,6 +913,8 @@ struct Broken {
     end: u32,
     /// Width without trailing whitespace.
     width: f32,
+    /// How far it starts in (`textIndent`; only a paragraph's first line).
+    indent: f32,
     /// It ends its paragraph.
     last: bool,
 }
@@ -914,11 +956,14 @@ impl Prepared {
             let (first, end) = (p.clusters.start, p.clusters.end);
             let mut start = first;
             let mut last_break: Option<u32> = None;
+            // A paragraph's first line starts in, and has that much less
+            // room; the lines it wraps onto take the full width.
+            let mut room = (max - self.indent).max(0.0);
             let mut i = start;
             while i < end {
                 let c = &self.clusters[i as usize];
                 let pen = (self.prefix[i as usize + 1] - self.prefix[start as usize]) as f32;
-                if c.flags & SPACE == 0 && pen > max + EPSILON && i > start {
+                if c.flags & SPACE == 0 && pen > room + EPSILON && i > start {
                     // At the last opportunity, or inside a word too long
                     // for its line.
                     let cut = last_break.filter(|&b| b > start).unwrap_or(i);
@@ -927,6 +972,7 @@ impl Prepared {
                         start,
                         end: cut,
                         width: self.width(start, cut),
+                        indent: if start == first { self.indent } else { 0.0 },
                         last: false,
                     };
                     if !f(line) {
@@ -934,6 +980,7 @@ impl Prepared {
                     }
                     start = cut;
                     last_break = None;
+                    room = max;
                     i = start;
                     continue;
                 }
@@ -947,6 +994,7 @@ impl Prepared {
                 start,
                 end,
                 width: self.width(start, end),
+                indent: if start == first { self.indent } else { 0.0 },
                 last: true,
             };
             if !f(line) {
@@ -978,8 +1026,8 @@ impl Prepared {
     /// to `end` (UTF-16): those of the spans in it (spans that only hold
     /// attachments there aside) and of its attachments.
     fn line_box(&self, start: u32, end: u32) -> (f32, f32) {
-        let mut ascent = f32::NEG_INFINITY;
-        let mut descent = f32::NEG_INFINITY;
+        let (mut ascent, mut descent) =
+            self.strut.unwrap_or((f32::NEG_INFINITY, f32::NEG_INFINITY));
         let attachments = &self.text.attachments;
         let placeholders = |a: u32, b: u32| {
             attachments
@@ -993,7 +1041,9 @@ impl Prepared {
                 .spans
                 .partition_point(|s| s.end < start)
                 .min(self.spans.len() - 1);
-            (ascent, descent) = self.spans[i].extents();
+            let (up, down) = self.spans[i].extents();
+            ascent = ascent.max(up);
+            descent = descent.max(down);
         } else {
             let first = self.spans.partition_point(|s| s.end <= start);
             for s in self.spans[first..].iter().take_while(|s| s.start < end) {
@@ -1014,7 +1064,7 @@ impl Prepared {
             }
         }
         if ascent == f32::NEG_INFINITY {
-            return self.spans[0].extents();
+            return self.base;
         }
         (ascent, descent)
     }
@@ -1347,6 +1397,20 @@ impl TextEngine for GpuiTextEngine {
             });
             fonts.push((face.font.clone(), size));
         }
+        let root_style = t.paragraph_strut_or_first();
+        let (base, strut) = {
+            let face = self.face(&root_style);
+            let size = root_style.font_size.0;
+            let m = face.metrics;
+            let (ascent, descent) = (m.ascent * size, m.descent * size);
+            if root_style.line_height.0 > 0.0 {
+                let half = (root_style.line_height.0 - ascent - descent) / 2.0;
+                let strut = (ascent + half, descent + half);
+                (strut, Some(strut))
+            } else {
+                ((ascent, descent), None)
+            }
+        };
         let mut allowed = vec![false; s.len() + 1];
         for (i, op) in unicode_linebreak::linebreaks(s) {
             if op == unicode_linebreak::BreakOpportunity::Allowed {
@@ -1414,9 +1478,35 @@ impl TextEngine for GpuiTextEngine {
             prefix,
             paragraphs,
             spans,
+            base,
+            strut,
             fonts: b.fonts,
             ellipses: RefCell::default(),
+            indent: 0.0,
         }
+    }
+
+    fn prepare_with(
+        &self,
+        t: &AttributedText,
+        alignments: &nsh_core::AttachmentAlignments,
+        options: &nsh_core::TextOptions,
+    ) -> Prepared {
+        let mut prepared = self.prepare_aligned(t, alignments);
+        // An empty text has no first line to start in (`TextOptions` has
+        // dropped a value that is not positive).
+        prepared.indent = if t.text.is_empty() {
+            0.0
+        } else {
+            options.indent.map_or(0.0, |indent| indent.0)
+        };
+        prepared
+    }
+
+    fn uniform_input_line_height(&self) -> bool {
+        // A plain input has one span. Its line box uses that span's font
+        // extents even when individual glyphs use a fallback font.
+        true
     }
 
     fn measure(&self, p: &Prepared, max_width: Option<Points>) -> Size<Points> {
@@ -1438,7 +1528,7 @@ impl TextEngine for GpuiTextEngine {
             let (start, end) = p.line_range(&line);
             let (a, d) = p.line_box(start, end);
             height += a + d;
-            width = width.max(line.width);
+            width = width.max(line.width + line.indent);
             last = Some(line);
             true
         });
@@ -1454,7 +1544,7 @@ impl TextEngine for GpuiTextEngine {
                 let span = p.clusters[..line.end as usize]
                     .last()
                     .map_or(p.paragraphs[line.paragraph as usize].span, |c| c.span);
-                width = width.max(line.width + self.ellipsis(p, span).advance);
+                width = width.max(line.width + line.indent + self.ellipsis(p, span).advance);
             } else {
                 width = max;
             }
@@ -1490,11 +1580,14 @@ impl TextEngine for GpuiTextEngine {
         });
         let mut rows: Vec<Row> = Vec::with_capacity(broken.len());
         let whole = p.paragraphs.first().map(|p| p.clusters.clone());
+        // The single paragraph's first line has that much less room
+        // (`textIndent`).
+        let room = (avail.0 - p.indent).max(0.0);
         let cut = match whole {
             Some(c)
                 if p.ellipsizes()
                     && p.cuts_inside()
-                    && p.width(c.start, c.end) > avail.0 + EPSILON =>
+                    && p.width(c.start, c.end) > room + EPSILON =>
             {
                 Some(c)
             }
@@ -1506,14 +1599,16 @@ impl TextEngine for GpuiTextEngine {
                 start: c.start,
                 end: c.end,
                 width: p.width(c.start, c.end),
+                indent: p.indent,
                 last: true,
             };
             rows.push(Row {
-                items: self.cut(p, c.start, c.end, avail.0),
+                items: self.cut(p, c.start, c.end, room),
                 range: p.line_range(&line),
                 last: true,
                 ellipsis: true,
                 paragraph: 0,
+                indent: p.indent,
             });
         } else {
             let count = broken.len();
@@ -1535,11 +1630,11 @@ impl TextEngine for GpuiTextEngine {
                 } else {
                     *line
                 };
-                let trim =
-                    clamped || (p.ellipsizes() && t.no_wrap && line.width > avail.0 + EPSILON);
+                let room = (avail.0 - line.indent).max(0.0);
+                let trim = clamped || (p.ellipsizes() && t.no_wrap && line.width > room + EPSILON);
                 let mut items: Vec<Item> = Vec::new();
                 if trim {
-                    self.trim_tail(p, line, &mut items, avail.0);
+                    self.trim_tail(p, line, &mut items, room);
                 } else {
                     items.extend((line.start..line.end).map(Item::Cluster));
                 }
@@ -1549,6 +1644,7 @@ impl TextEngine for GpuiTextEngine {
                     last: line.last,
                     ellipsis: trim,
                     paragraph: line.paragraph,
+                    indent: line.indent,
                 });
             }
         }
@@ -1647,6 +1743,8 @@ struct Row {
     /// It has an ellipsis.
     ellipsis: bool,
     paragraph: u32,
+    /// How far it starts in (`textIndent`; only a paragraph's first line).
+    indent: f32,
 }
 
 /// The order in which items of bidi `levels` show from left to right
@@ -1763,6 +1861,12 @@ impl GpuiTextEngine {
     /// Places `row` at `y` in a box `avail` wide; returns its height.
     fn place(&self, p: &Prepared, row: &Row, avail: f32, y: f32, out: &mut GpuiLayout) -> f32 {
         let t = &p.text;
+        // `textIndent` insets the first line at its leading edge: the left
+        // for left-to-right text, the right for right-to-left, where the
+        // line simply ends that much earlier.
+        let start_right = t.rtl || p.rtl;
+        let start_inset = if start_right { 0.0 } else { row.indent };
+        let avail = (avail - row.indent).max(0.0);
         let base = u8::from(p.rtl);
         // Per item: level, advance, it is trailing whitespace.
         let n = row.items.len();
@@ -1898,8 +2002,19 @@ impl GpuiTextEngine {
             (left, right) = (at, at);
         }
         let width = right - left;
+        // Whitespace hanging past the end of a paragraph's last line is
+        // not drawn and takes no room in the box, but a caret after it
+        // stands past it: that line reports it in its width. A line broken
+        // inside its paragraph does not: a caret after its break-space
+        // stands at the next line's start, and its width stays within the
+        // box (a justified line fills it exactly). A clamped line's
+        // ellipsis takes the whitespace's place.
+        let hanging: f32 = if row.last && !row.ellipsis {
+            advances[trailing..].iter().sum()
+        } else {
+            0.0
+        };
         let free = avail - width;
-        let start_right = t.rtl || p.rtl;
         let x0 = match t.align {
             TextAlign::Left => 0.0,
             TextAlign::Right => free,
@@ -1911,11 +2026,11 @@ impl GpuiTextEngine {
             TextAlign::Justify => 0.0,
         };
         // Text wider than its box keeps its start in sight.
-        let x0 = if free < 0.0 {
+        let x0 = (if free < 0.0 {
             if start_right { free } else { 0.0 }
         } else {
             x0
-        };
+        }) + start_inset;
         let shift = x0 - left;
         let (start, end) = row.range;
         let (ascent, descent) = p.line_box(start, end);
@@ -1959,7 +2074,7 @@ impl GpuiTextEngine {
                 end,
                 x: Points(x0),
                 y: Points(y),
-                width: Points(width),
+                width: Points(width + hanging),
                 height: Points(ascent + descent),
                 ascender: Points(ascent),
                 descender: Points(descent),
@@ -2298,8 +2413,24 @@ type Painted = (
     Option<gpui::Hsla>,
 );
 
-/// Paints `glyphs`.
-fn paint_glyphs(cx: &mut DrawCx<'_>, mut glyphs: Vec<Painted>) {
+/// A glyph to paint: origin (view coordinates), font, glyph, size
+/// (points), color (`None` for an emoji, painted in its own colors).
+type Placed = (f32, f32, FontId, GlyphId, f32, Option<gpui::Hsla>);
+
+/// Paints `glyphs`: as GPUI's glyph sprites, which stay upright, unless the
+/// transform turns, flips, skews or projects them, which fills the outlines of
+/// those whose font's file gives them as paths ([`fill_outlines`]).
+fn paint_glyphs(cx: &mut DrawCx<'_>, glyphs: Vec<Placed>) {
+    let glyphs = if cx.unflipped() {
+        glyphs
+    } else {
+        fill_outlines(cx, glyphs)
+    };
+    let k = cx.transform_scale();
+    let mut glyphs: Vec<Painted> = glyphs
+        .into_iter()
+        .map(|(x, y, font, id, size, color)| (cx.map(x, y), font, id, px(size * k), color))
+        .collect();
     // GPUI clips glyphs to rectangles only: under a rounded or rotated
     // clip, a glyph shows when its middle (above the baseline) does.
     if cx.has_clip_polygon() {
@@ -2344,6 +2475,111 @@ fn paint_glyphs(cx: &mut DrawCx<'_>, mut glyphs: Vec<Painted>) {
     });
 }
 
+/// Fills the outlines of `glyphs` (not emoji) through the transform, so
+/// they turn, skew and project with the view as its other content does;
+/// returns those whose font's file gives no outline (emoji, a font GPUI
+/// fell back to, any before the system's fonts are found), which are
+/// painted upright at their origins.
+fn fill_outlines(cx: &mut DrawCx<'_>, glyphs: Vec<Placed>) -> Vec<Placed> {
+    let system = cx.app.text_system().clone();
+    // Device pixels a point of the text covers.
+    let px_per_pt = cx.scale * cx.transform_scale();
+    let mut rest = Vec::new();
+    let mut contours: Vec<Vec<Pt>> = Vec::new();
+    let mut color: Option<gpui::Hsla> = None;
+    for glyph in glyphs {
+        let (x, y, font, id, size, c) = glyph;
+        let Some(c) = c else {
+            rest.push(glyph);
+            continue;
+        };
+        let Some((outline, upem)) = crate::canvas::glyph_outline(&system, font, id.0 as u16) else {
+            rest.push(glyph);
+            continue;
+        };
+        // Glyphs of one color are one path.
+        if let Some(was) = color
+            && was != c
+        {
+            cx.fill_polygons(&contours, was, gpui::FillRule::NonZero);
+            contours.clear();
+        }
+        color = Some(c);
+        let k = size / upem.max(1) as f32;
+        flatten(
+            &outline,
+            |ux, uy| (x + ux * k, y - uy * k),
+            px_per_pt,
+            &mut contours,
+        );
+    }
+    if let Some(c) = color {
+        cx.fill_polygons(&contours, c, gpui::FillRule::NonZero);
+    }
+    rest
+}
+
+/// Adds the contours of `path` (mapped by `to` to view coordinates) to
+/// `out` as polygons, curves in steps of a few device pixels
+/// (`px_per_pt`).
+fn flatten(path: &sk::Path, to: impl Fn(f32, f32) -> Pt, px_per_pt: f32, out: &mut Vec<Vec<Pt>>) {
+    let mut contour: Vec<Pt> = Vec::new();
+    let mut last: Pt = (0.0, 0.0);
+    // Steps for a curve whose control points span `len` points: its
+    // flattening error falls with the square of the steps.
+    let steps = |len: f32| ((len * px_per_pt / 2.0).sqrt().ceil() as usize).clamp(1, 24);
+    let dist = |a: Pt, b: Pt| (b.0 - a.0).hypot(b.1 - a.1);
+    let end = |contour: &mut Vec<Pt>, out: &mut Vec<Vec<Pt>>| {
+        if contour.len() >= 3 {
+            out.push(std::mem::take(contour));
+        } else {
+            contour.clear();
+        }
+    };
+    for segment in path.segments() {
+        match segment {
+            sk::PathSegment::MoveTo(p) => {
+                end(&mut contour, out);
+                last = to(p.x, p.y);
+                contour.push(last);
+            }
+            sk::PathSegment::LineTo(p) => {
+                last = to(p.x, p.y);
+                contour.push(last);
+            }
+            sk::PathSegment::QuadTo(c, p) => {
+                let (c, p) = (to(c.x, c.y), to(p.x, p.y));
+                let n = steps(dist(last, c) + dist(c, p));
+                for i in 1..=n {
+                    let t = i as f32 / n as f32;
+                    let u = 1.0 - t;
+                    contour.push((
+                        u * u * last.0 + 2.0 * u * t * c.0 + t * t * p.0,
+                        u * u * last.1 + 2.0 * u * t * c.1 + t * t * p.1,
+                    ));
+                }
+                last = p;
+            }
+            sk::PathSegment::CubicTo(c1, c2, p) => {
+                let (c1, c2, p) = (to(c1.x, c1.y), to(c2.x, c2.y), to(p.x, p.y));
+                let n = steps(dist(last, c1) + dist(c1, c2) + dist(c2, p));
+                for i in 1..=n {
+                    let t = i as f32 / n as f32;
+                    let u = 1.0 - t;
+                    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                    contour.push((
+                        a * last.0 + b * c1.0 + c * c2.0 + d * p.0,
+                        a * last.1 + b * c1.1 + c * c2.1 + d * p.1,
+                    ));
+                }
+                last = p;
+            }
+            sk::PathSegment::Close => end(&mut contour, out),
+        }
+    }
+    end(&mut contour, out);
+}
+
 /// Draws a text view's text shadow (view coordinates set on `cx`): before
 /// the view's content is clipped to its bounds, as a shadow spreads past
 /// them.
@@ -2362,7 +2598,6 @@ pub(crate) fn draw_shadow(cx: &mut DrawCx<'_>, state: &ViewState) {
         drawn.content.origin.x.0 + shadow.offset_x.0,
         drawn.content.origin.y.0 + shadow.offset_y.0,
     );
-    let k = cx.transform_scale();
     // GPUI blurs no glyphs: a blurred shadow is the glyphs painted on
     // rings out to the blur's radius, each faint, which spreads them as a
     // blur does.
@@ -2387,8 +2622,14 @@ pub(crate) fn draw_shadow(cx: &mut DrawCx<'_>, state: &ViewState) {
     let mut glyphs = Vec::with_capacity(layout.glyphs.len() * offsets.len());
     for &(dx, dy) in &offsets {
         for g in layout.shown_glyphs(&drawn.text) {
-            let o = cx.map(ox + dx + g.x, oy + dy + g.y);
-            glyphs.push((o, g.font, g.id, px(g.size * k), Some(color)));
+            glyphs.push((
+                ox + dx + g.x,
+                oy + dy + g.y,
+                g.font,
+                g.id,
+                g.size,
+                Some(color),
+            ));
         }
     }
     paint_glyphs(cx, glyphs);
@@ -2430,7 +2671,6 @@ pub(crate) fn draw(cx: &mut DrawCx<'_>, state: &ViewState) {
     if layout.boxes.is_empty() {
         return;
     }
-    let k = cx.transform_scale();
     let default = ResolvedTextStyle::default();
     let style = |index: u32| {
         text.spans
@@ -2445,7 +2685,6 @@ pub(crate) fn draw(cx: &mut DrawCx<'_>, state: &ViewState) {
         .or_else(|| state.live.as_ref()?.text_color());
     let mut glyphs = Vec::with_capacity(layout.glyphs.len());
     for g in layout.shown_glyphs(text) {
-        let o = cx.map(ox + g.x, oy + g.y);
         let color = if g.emoji {
             None
         } else {
@@ -2455,7 +2694,7 @@ pub(crate) fn draw(cx: &mut DrawCx<'_>, state: &ViewState) {
             }
             Some(cx.color(c))
         };
-        glyphs.push((o, g.font, g.id, px(g.size * k), color));
+        glyphs.push((ox + g.x, oy + g.y, g.font, g.id, g.size, color));
     }
     paint_glyphs(cx, glyphs);
     decorate(cx, text, layout, ox, oy, animated);
@@ -2630,15 +2869,13 @@ pub(crate) fn draw_silhouette(
     if cx.culled() || color.is_transparent() {
         return;
     }
-    let k = cx.transform_scale();
     let (ox, oy) = (drawn.content.origin.x.0, drawn.content.origin.y.0);
     let tint = Some(cx.color(color));
     let mut glyphs = Vec::with_capacity(layout.glyphs.len() * offsets.len());
     // Emoji draw in their own colors: they cast no silhouette.
     for g in layout.shown_glyphs(&drawn.text).filter(|g| !g.emoji) {
         for &(dx, dy) in offsets {
-            let o = cx.map(ox + g.x + dx, oy + g.y + dy);
-            glyphs.push((o, g.font, g.id, px(g.size * k), tint));
+            glyphs.push((ox + g.x + dx, oy + g.y + dy, g.font, g.id, g.size, tint));
         }
     }
     paint_glyphs(cx, glyphs);
@@ -2983,8 +3220,8 @@ pub(crate) fn context_menu(surface: &Rc<crate::surface::Surface>, view: &NshView
     );
 }
 
-/// The selected text of `view`, without attachments' placeholders and
-/// hidden runs.
+/// The selected text of `view` as a copy gives it
+/// ([`nsh_core::AttributedText::copied_text`]).
 fn selected_text(view: &NshView) -> Option<String> {
     let (a, b) = view_selection(view)?.range.get()?;
     let state = view.state();
@@ -3118,7 +3355,7 @@ fn unit_at(text: &str, index: u32, unit: Unit) -> (u32, u32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::OnceLock;
 
     use super::*;
@@ -3142,7 +3379,7 @@ mod tests {
         fn flush(&self) {}
     }
 
-    fn system() -> Arc<TextSystem> {
+    pub(crate) fn system() -> Arc<TextSystem> {
         static LOGGER: TestLogger = TestLogger;
         if log::set_logger(&LOGGER).is_ok() {
             log::set_max_level(log::LevelFilter::Info);
@@ -3184,7 +3421,7 @@ mod tests {
     /// list none (DirectWrite enumerates no fonts in their session), and
     /// every font then resolves to GPUI's fallback, so weights and
     /// registered fonts cannot be told apart there.
-    fn lists_fonts() -> bool {
+    pub(crate) fn lists_fonts() -> bool {
         !system().all_font_names().is_empty()
     }
 
@@ -3263,6 +3500,36 @@ mod tests {
             .iter()
             .map(|l| String::from_utf16_lossy(&units[l.start as usize..l.end as usize]))
             .collect()
+    }
+
+    #[test]
+    fn single_line_inputs_keep_the_field_samples_height() {
+        let Some(engine) = engine() else { return };
+        for style in [
+            plain(15.0),
+            ResolvedTextStyle {
+                line_height: Points(28.0),
+                ..plain(18.0)
+            },
+        ] {
+            let sample = engine.measure(
+                &engine.prepare(&text(&[("00000000000000000000", style)])),
+                None,
+            );
+            for value in [
+                "\u{200b}",
+                "a long line that does not fit",
+                "第二行🙂",
+                "ab\ncd",
+            ] {
+                let mut field = text(&[(value, style)]);
+                field.max_lines = 1;
+                let value = engine.prepare(&field);
+                for width in [None, Some(Points(5.0)), Some(Points(80.0))] {
+                    assert_eq!(engine.measure(&value, width).height, sample.height);
+                }
+            }
+        }
     }
 
     #[test]
@@ -3819,6 +4086,29 @@ mod tests {
     }
 
     #[test]
+    fn trailing_spaces_hang_in_the_line_width() {
+        let Some(engine) = engine() else {
+            return;
+        };
+        let width = |s: &str| {
+            let (_, layout) = layout_of(&engine, &text(&[(s, plain(20.0))]), None);
+            engine.lines(&layout)[0].width.0
+        };
+        let (word, spaced) = (width("Hx"), width("Hx  "));
+        // A caret after the spaces (`RichEditor` puts one at the line's
+        // width) stands past them.
+        assert!(spaced > word + 5.0, "{word} {spaced}");
+        // A line broken at a space keeps its width within the box.
+        let (size, layout) = layout_of(&engine, &text(&[("Hx Hx", plain(20.0))]), Some(word + 1.0));
+        let lines = engine.lines(&layout);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].width.0 <= size.width.0 + 0.01,
+            "{lines:?} {size:?}"
+        );
+    }
+
+    #[test]
     fn alignment() {
         let Some(engine) = engine() else {
             return;
@@ -3842,6 +4132,108 @@ mod tests {
         assert!(x(&hebrew) > 200.0);
         hebrew.align = TextAlign::Left;
         assert!(x(&hebrew) < 1.0);
+    }
+
+    /// CSS's `text-indent`: the first line of every paragraph starts
+    /// `indent` in from its leading edge, has that much less room, and the
+    /// lines it wraps onto do not; a measure counts it in.
+    #[test]
+    fn text_indent_starts_each_paragraphs_first_line_in() {
+        let Some(engine) = engine() else {
+            return;
+        };
+        let t = text(&[(
+            "one two three four five six seven eight nine ten\n\
+             second paragraph starts here too",
+            plain(15.0),
+        )]);
+        let prepared = |indent: f32| {
+            let options = nsh_core::TextOptions::default().indent(Points(indent));
+            engine.prepare_with(&t, &Default::default(), &options)
+        };
+        let lines = |indent: f32, width: Option<f32>| {
+            let p = prepared(indent);
+            let size = engine.measure(&p, width.map(Points));
+            engine.lines(&engine.layout(&p, size))
+        };
+        let plain = lines(0.0, Some(220.0));
+        let indented = lines(30.0, Some(220.0));
+        assert!(plain[0].x.0 < 0.5, "flush left by default: {plain:?}");
+        assert!(
+            (indented[0].x.0 - 30.0).abs() < 0.5,
+            "the first line starts 30 in: {indented:?}"
+        );
+        // The first line holds less text, and the line it wraps onto
+        // starts at the box's edge.
+        assert!(indented[0].end < plain[0].end);
+        assert!(indented[1].x.0 < 0.5, "a wrapped line: {indented:?}");
+        // The second paragraph's first line starts in too.
+        let paragraph = t.text.find('\n').map_or(0, |at| at as u32 + 1);
+        let second = indented
+            .iter()
+            .position(|l| l.start >= paragraph)
+            .expect("a second paragraph");
+        assert!(
+            (indented[second].x.0 - 30.0).abs() < 0.5,
+            "the second paragraph's first line: {indented:?}"
+        );
+        // Unwrapped, the indent is the width it adds.
+        let (flush, indented) = (lines(0.0, None), lines(30.0, None));
+        let width = |lines: &[TextLine]| lines.iter().map(|l| l.width.0).fold(0.0f32, f32::max);
+        assert!(
+            (width(&indented) - width(&flush) - 30.0).abs() < 0.5,
+            "{} wide indented, {} flush",
+            width(&indented),
+            width(&flush)
+        );
+    }
+
+    #[test]
+    fn a_justified_first_line_fills_the_indented_box() {
+        let Some(engine) = engine() else {
+            return;
+        };
+        let mut t = text(&[(
+            "Justified text spreads the spaces of every line but the last one of a paragraph",
+            plain(15.0),
+        )]);
+        t.align = TextAlign::Justify;
+        let options = nsh_core::TextOptions::default().indent(Points(30.0));
+        let p = engine.prepare_with(&t, &Default::default(), &options);
+        let size = engine.measure(&p, Some(Points(300.0)));
+        let lines = engine.lines(&engine.layout(&p, size));
+        assert!(
+            (lines[0].x.0 + lines[0].width.0 - size.width.0).abs() < 0.5,
+            "{:?} {size:?}",
+            lines[0]
+        );
+        assert!(lines[0].x.0 > 29.5);
+    }
+
+    #[test]
+    fn a_right_to_left_first_line_ends_before_the_indent() {
+        let Some(engine) = engine() else {
+            return;
+        };
+        let mut t = text(&[(
+            "שלום עולם, זהו טקסט ארוך מאוד בעברית שלא נכנס בשורה אחת",
+            plain(15.0),
+        )]);
+        t.rtl = true;
+        let options = nsh_core::TextOptions::default().indent(Points(30.0));
+        let p = engine.prepare_with(&t, &Default::default(), &options);
+        let size = engine.measure(&p, Some(Points(300.0)));
+        let lines = engine.lines(&engine.layout(&p, size));
+        assert!(
+            (lines[0].x.0 + lines[0].width.0 - (size.width.0 - 30.0)).abs() < 0.5,
+            "{:?} {size:?}",
+            lines[0]
+        );
+        assert!(
+            lines[1].x.0 + lines[1].width.0 > size.width.0 - 0.5,
+            "{:?}",
+            lines[1]
+        );
     }
 
     #[test]

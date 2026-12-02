@@ -426,7 +426,14 @@ pub(crate) fn draw_indicator(cx: &mut DrawCx<'_>, view: &NshView, state: &ViewSt
     if let Some((center, progress)) =
         s.spinner(size.width, state.events.contains(EventKind::Refresh))
     {
-        draw_spinner(cx, center.x.0, center.y.0, progress, s.live.spin);
+        draw_spinner(
+            cx,
+            center.x.0,
+            center.y.0,
+            progress,
+            s.spinner_opacity(),
+            s.live.spin,
+        );
     }
     if !s.indicator || s.live.alpha <= 0.0 {
         return;
@@ -474,7 +481,14 @@ fn fill_rounded(cx: &mut DrawCx<'_>, x: f32, y: f32, w: f32, h: f32, radius: f32
 }
 
 /// The activity spinner's spokes ([`shared::spokes`]) at `(x, y)`.
-fn draw_spinner(cx: &mut DrawCx<'_>, x: f32, y: f32, progress: Percentage, spin: Radians) {
+fn draw_spinner(
+    cx: &mut DrawCx<'_>,
+    x: f32,
+    y: f32,
+    progress: Percentage,
+    opacity: f32,
+    spin: Radians,
+) {
     let base = if cx.dark { 255.0 } else { 64.0 };
     let world = cx.transform;
     for (angle, fade) in shared::spokes(progress, spin) {
@@ -491,7 +505,7 @@ fn draw_spinner(cx: &mut DrawCx<'_>, x: f32, y: f32, progress: Percentage, spin:
             2.5,
             5.5,
             1.25,
-            Color::rgba(gray, gray, gray, (fade * 255.0) as u8),
+            Color::rgba(gray, gray, gray, (fade * opacity * 255.0) as u8),
         );
     }
     cx.set_transform(world);
@@ -507,6 +521,26 @@ pub(crate) fn wheel_begin(surface: &Rc<Surface>, view: &NshView) {
 /// [`wheel_begin`] it is a mouse wheel, which settles when idle.
 pub(crate) fn wheel(surface: &Rc<Surface>, view: &NshView, dx: f32, dy: f32) {
     shared::wheel(&Host::new(surface, view), point(Points(dx), Points(dy)));
+}
+
+/// A mouse wheel's notch of `(dx, dy)` points, `line` points a line along
+/// each axis: in the view's own lines (`wheelLineHeight`), and gliding on
+/// a `smoothWheel` view unless the system reduces motion. `None` once it
+/// glides, else the notch for the platform's own wheel to take.
+pub(crate) fn wheel_notch(
+    surface: &Rc<Surface>,
+    view: &NshView,
+    dx: f32,
+    dy: f32,
+    line: Point<Points>,
+) -> Option<(f32, f32)> {
+    let host = Host::new(surface, view);
+    let d = shared::wheel_line(&host, point(Points(dx), Points(dy)), line);
+    if !surface.environment.get().reduce_motion && shared::smooth_wheel(&host) {
+        shared::wheel_smooth(&host, d);
+        return None;
+    }
+    Some((d.x.0, d.y.0))
 }
 
 /// The wheel scroll ended (velocity in points per second; 0 for wheels
@@ -639,6 +673,15 @@ fn pick(view: &NshView, x: f32, y: f32) -> Option<NshView> {
     let inside =
         x >= 0.0 && y >= 0.0 && x < state.frame.size.width.0 && y < state.frame.size.height.0;
     if !inside && (state.clips() || state.overflow.is_none()) {
+        return None;
+    }
+    // Outside its clip path, neither it nor anything in it.
+    if state.style.clip_path().is_some_and(|c| {
+        !c.contains(
+            state.frame.size,
+            nsh_core::geometry::point(Points(x), Points(y)),
+        )
+    }) {
         return None;
     }
     let hit = view.with_children(|children| {

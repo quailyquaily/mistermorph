@@ -29,12 +29,16 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 log = "0.4"
 mime_guess = "2"
 notify-rust = "4"
-nsh-base = "=0.6.0"
-nsh-engine = { version = "=0.6.0", default-features = false }
+nsh-base = "=0.8.0"
+nsh-engine = { version = "=0.8.0", default-features = false }
+# The Console imports Speech from the nsh-extra nshm (nsh 0.7 moved it out of nsh): its bundle
+# (`nsh build`, build.rs) imports the module, so the app registers it (main.rs). The Console only
+# records with this app's own recorder (src/voice.rs); the module is here for the import.
+nsh-extra = { version = "=0.8.0", features = ["speech"] }
 # Since 0.6.0 the runtime's parts are features, on by default; 0.5.0 built them in. Without `net`
 # the Console's fetch fails ("this host has no network stack") and the app never logs in. All the
 # defaults but `webview` (the app has none) and `updater` (src/update.rs is the app's own).
-nsh-platform-gpui = { version = "=0.6.0", default-features = false, features = [
+nsh-platform-gpui = { version = "=0.8.0", default-features = false, features = [
     "js",
     "net",
     "websocket",
@@ -50,7 +54,8 @@ nsh-platform-gpui = { version = "=0.6.0", default-features = false, features = [
     "rich-editor",
     "term",
 ] }
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.16", default-features = false, features = ["font-kit", "wayland", "x11"] }
+# The gpui-fast crates stay at 0.1.19 in Cargo.lock, as nsh 0.8.0 locks them (README.md, Patches).
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.19", default-features = false, features = ["font-kit", "wayland", "x11"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -95,7 +100,7 @@ winresource = "0.1"
 lto = "thin"
 strip = true
 
-# nsh-platform-gpui 0.6.0 with patches/nsh-wayland-touchpad.patch: GPUI's Wayland client
+# nsh-platform-gpui 0.8.0 with patches/nsh-wayland-touchpad.patch: GPUI's Wayland client
 # multiplies touchpad scroll amounts by 3 and reports finger lifts as empty moves, so scrolling
 # ran ahead of other apps and never glided; patches/nsh-gpui-masks.patch (masks);
 # patches/nsh-scroll-speed.patch (wheel and touchpad scroll twice the system's amount);

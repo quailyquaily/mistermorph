@@ -73,6 +73,10 @@ fn build_app(app: &Path, out: &Path) {
 
     let nsh = env::var("NSH").unwrap_or_else(|_| "nsh".to_owned());
     let status = Command::new(&nsh)
+        // The Console's nshm (nsh-extra) has Rust, which `nsh build` builds with Cargo in its own
+        // target directory. One set for this build would be this build's, whose lock this build
+        // holds: that Cargo would wait for ever.
+        .env_remove("CARGO_TARGET_DIR")
         .args(["build", "--release", "-o"])
         .arg(out)
         .arg(app)

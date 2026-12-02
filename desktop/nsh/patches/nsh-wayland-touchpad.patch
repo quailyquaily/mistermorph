@@ -1,10 +1,10 @@
 diff --git a/crates/gpui/nsh-platform-gpui/src/events.rs b/crates/gpui/nsh-platform-gpui/src/events.rs
-index 3b52739..227a2ee 100644
+index 080cacb..e0a25de 100644
 --- a/crates/gpui/nsh-platform-gpui/src/events.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/events.rs
-@@ -39,6 +39,10 @@ const LINE: f32 = 10.0;
+@@ -39,6 +39,10 @@ pub(crate) const LINE: f32 = 10.0;
  #[cfg(not(target_os = "macos"))]
- const LINE: f32 = 16.0;
+ pub(crate) const LINE: f32 = 16.0;
  
 +/// GPUI multiplies Wayland's touchpad amounts by this (`gpui-fast-linux`,
 +/// `wl_pointer::Event::Axis`), so scrolling runs ahead of every other app.
@@ -60,10 +60,10 @@ index 3b52739..227a2ee 100644
              crate::input::touchpad(&s, event, phase)
          } else {
 diff --git a/crates/gpui/nsh-platform-gpui/src/input.rs b/crates/gpui/nsh-platform-gpui/src/input.rs
-index f02f973..5ce4c58 100644
+index 40b65a8..1a93128 100644
 --- a/crates/gpui/nsh-platform-gpui/src/input.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/input.rs
-@@ -3332,6 +3332,16 @@ pub(crate) fn touchpad(surface: &Rc<Surface>, event: WheelEvent, phase: GestureP
+@@ -3504,6 +3504,16 @@ pub(crate) fn touchpad(surface: &Rc<Surface>, event: WheelEvent, phase: GestureP
      handled || ongoing
  }
  

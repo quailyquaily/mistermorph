@@ -111,18 +111,18 @@ index 0000000..89c217e
 +    }
 +}
 diff --git a/crates/gpui/nsh-platform-gpui/src/tests.rs b/crates/gpui/nsh-platform-gpui/src/tests.rs
-index 58501fb..d2b6dee 100644
+index 6160c47..02d884d 100644
 --- a/crates/gpui/nsh-platform-gpui/src/tests.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/tests.rs
-@@ -192,6 +192,7 @@ fn windows(cx: &mut TestAppContext) {
-     menu_shortcuts_leave_a_focused_field_the_keys_it_uses(cx);
-     presses_carry_where_the_pointer_was(cx);
+@@ -300,6 +300,7 @@ fn windows(cx: &mut TestAppContext) {
+     a_click_that_focuses_a_field_selecting_on_focus_selects_its_text(cx);
      files_dropped_from_outside_reach_the_view_under_them(cx);
+     files_dropped_after_a_key_press_still_reach_the_view_under_them(cx);
 +    copied_files_are_pasted_as_the_urls_of_those_files(cx);
      presses_carry_the_modifier_keys_and_click_count(cx);
      mouse_events_carry_the_position_button_and_modifiers(cx);
      a_view_removed_under_the_mouse_hears_no_leave(cx);
-@@ -1193,6 +1194,45 @@ mount(() => <View style={{ flex: 1 }}>
+@@ -1416,6 +1417,44 @@ mount(() => <View style={{ flex: 1 }}>
      );
  }
  
@@ -139,8 +139,7 @@ index 58501fb..d2b6dee 100644
 +</View>);
 +"#;
 +    let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
-+    let (view, cx) =
-+        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
++    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
 +    view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
 +    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
 +    wait_for(&view, cx, "none");
@@ -166,13 +165,13 @@ index 58501fb..d2b6dee 100644
 +}
 +
  fn presses_carry_where_the_pointer_was(cx: &mut TestAppContext) {
-     let (view, cx) =
-         cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+     let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
+     view.update(cx, |view, _| {
 diff --git a/crates/gpui/nsh-platform-gpui/src/text_input.rs b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-index 8aa5962..12d87fc 100644
+index aee4fd7..4a79513 100644
 --- a/crates/gpui/nsh-platform-gpui/src/text_input.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-@@ -2405,7 +2405,8 @@ fn paste(surface: &Surface, view: &NshView) {
+@@ -2528,7 +2528,8 @@ pub(crate) fn paste_focused(
  
  /// What clipboard `item` holds, for `onPaste`: `text`, its images and its
  /// local files' `file:` URLs. An image is typed after the format GPUI read
@@ -182,7 +181,7 @@ index 8aa5962..12d87fc 100644
  fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> nsh_core::PasteEvent {
      let mut paste = nsh_core::PasteEvent::new(text.unwrap_or_default());
      for entry in item.into_iter().flat_map(|item| item.into_entries()) {
-@@ -2430,8 +2431,7 @@ fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> ns
+@@ -2553,8 +2554,7 @@ fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> ns
                  paths
                      .paths()
                      .iter()

@@ -49,10 +49,13 @@ const PADDING: f32 = 4.0;
 const BORDER: f32 = 1.0;
 /// How far items are inset from the panel's sides.
 const INSET: f32 = 4.0;
-/// Where the label starts in an item (the check mark is left of it), the
-/// space between the label and the shortcut, and what is right of the
-/// shortcut (more for a submenu's arrow).
-const LABEL_X: f32 = 28.0;
+/// Where an item's label starts: further in when an item of its menu is
+/// checked (the check mark is left of it), as the system's menus leave the
+/// mark's column out of a menu with nothing checked. Then the space between
+/// the label and the shortcut, and what is right of the shortcut (more for a
+/// submenu's arrow).
+const LABEL_X: f32 = 10.0;
+const CHECKED_LABEL_X: f32 = 28.0;
 /// In a menu with icons they start where the labels would, and the labels
 /// this far on (the icon's side and the gap after it).
 const ICON_ADVANCE: f32 = menu_icon::SIDE.0 + 6.0;
@@ -282,19 +285,26 @@ fn next(items: &[MenuItem], from: Option<usize>, step: isize) -> Option<usize> {
     None
 }
 
-/// Where a level's labels start: its icons take a column of their own, so
-/// the labels line up whichever items have one.
-fn label_x(items: &[MenuItem]) -> f32 {
+/// Where a level's icons and labels start. A check mark takes a column only
+/// while an item is checked, and icons take one of their own, so the labels
+/// line up whichever items have either.
+fn columns(items: &[MenuItem]) -> (f32, f32) {
+    let mut checked = false;
     let mut icons = false;
     for item in items {
+        checked |= matches!(
+            item,
+            MenuItem::Action(MenuAction {
+                checked: Some(true),
+                ..
+            })
+        );
         icons |= matches!(item, MenuItem::Action(MenuAction { icon: Some(_), .. }))
             || matches!(item, MenuItem::Submenu { icon: Some(_), .. });
     }
-    if icons {
-        LABEL_X + ICON_ADVANCE
-    } else {
-        LABEL_X
-    }
+    let icon_x = if checked { CHECKED_LABEL_X } else { LABEL_X };
+    let label_x = if icons { icon_x + ICON_ADVANCE } else { icon_x };
+    (icon_x, label_x)
 }
 
 /// A level's size and its items' rows, with `width` measuring a text.
@@ -303,7 +313,7 @@ fn measure(
     text: impl Fn(&MenuAction) -> String,
     width: impl Fn(&str) -> f32,
 ) -> (f32, f32, Vec<(f32, f32)>) {
-    let label_x = label_x(items);
+    let (_, label_x) = columns(items);
     let mut y = BORDER + PADDING;
     let mut rows = Vec::with_capacity(items.len());
     let mut w = MIN_WIDTH;
@@ -1212,7 +1222,7 @@ fn panel(
     icons: &RefCell<Icons>,
 ) -> Option<AnyElement> {
     let g = level.geom.as_ref()?;
-    let label_x = label_x(&level.items);
+    let (icon_x, label_x) = columns(&level.items);
     let mut panel = div()
         .absolute()
         .left(px(g.rect.x))
@@ -1284,7 +1294,7 @@ fn panel(
             row = row.child(
                 div()
                     .absolute()
-                    .left(px(LABEL_X))
+                    .left(px(icon_x))
                     .top(px((h - menu_icon::SIDE.0) / 2.0))
                     .child(image),
             );
@@ -1539,8 +1549,8 @@ mod tests {
             icon: Some(source.clone()),
             ..with
         })];
-        assert_eq!(label_x(&plain), LABEL_X);
-        assert_eq!(label_x(&iconic), LABEL_X + ICON_ADVANCE);
+        assert_eq!(columns(&plain), (LABEL_X, LABEL_X));
+        assert_eq!(columns(&iconic), (LABEL_X, LABEL_X + ICON_ADVANCE));
         assert_eq!(
             measure(&iconic, |a| a.label.clone(), width).0,
             measure(&plain, |a| a.label.clone(), width).0 + ICON_ADVANCE
@@ -1557,7 +1567,52 @@ mod tests {
                 inline: false,
             },
         ];
-        assert_eq!(label_x(&mixed), LABEL_X + ICON_ADVANCE);
+        assert_eq!(columns(&mixed), (LABEL_X, LABEL_X + ICON_ADVANCE));
+    }
+
+    #[test]
+    fn a_check_mark_takes_a_column_only_while_an_item_is_checked() {
+        let width = |t: &str| t.len() as f32 * 10.0;
+        let with = |checked| {
+            let MenuItem::Action(a) = action(1, "A long enough label for the width", true) else {
+                unreachable!()
+            };
+            [
+                MenuItem::Action(MenuAction { checked, ..a }),
+                action(2, "Other", true),
+            ]
+        };
+        // Like the system's menus, a checkable item that is not checked
+        // leaves the column out too.
+        assert_eq!(columns(&with(None)), (LABEL_X, LABEL_X));
+        assert_eq!(columns(&with(Some(false))), (LABEL_X, LABEL_X));
+        assert_eq!(
+            columns(&with(Some(true))),
+            (CHECKED_LABEL_X, CHECKED_LABEL_X)
+        );
+        assert_eq!(
+            measure(&with(Some(true)), |a| a.label.clone(), width).0,
+            measure(&with(None), |a| a.label.clone(), width).0 + CHECKED_LABEL_X - LABEL_X
+        );
+        // Icons move right of the mark, and the labels with them.
+        let source = ImageSource {
+            uri: "asset:/new.svg".into(),
+            ..ImageSource::default()
+        };
+        let [MenuItem::Action(checked), other] = with(Some(true)) else {
+            unreachable!()
+        };
+        let iconic = [
+            MenuItem::Action(MenuAction {
+                icon: Some(source),
+                ..checked
+            }),
+            other,
+        ];
+        assert_eq!(
+            columns(&iconic),
+            (CHECKED_LABEL_X, CHECKED_LABEL_X + ICON_ADVANCE)
+        );
     }
 
     #[test]

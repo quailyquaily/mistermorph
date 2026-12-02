@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "nsh-platform-gpui"
-version = "0.6.0"
+version = "0.8.0"
 build = false
 autolib = false
 autobins = false
@@ -50,20 +50,6 @@ default = [
 ]
 dev = [
     "js",
-    "shader",
-    "editor",
-    "emoji-picker",
-    "highlight",
-    "math",
-    "plot",
-    "rich-editor",
-    "term",
-    "zlib",
-    "crypto",
-    "websocket",
-    "updater",
-    "svg",
-    "net",
     "dep:nsh-dev",
     "dep:nsh-testing",
 ]
@@ -142,7 +128,7 @@ features = ["std"]
 default-features = false
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.gpui]
-version = "0.1.16"
+version = "0.1.19"
 features = [
     "font-kit",
     "wayland",
@@ -152,7 +138,7 @@ default-features = false
 package = "gpui-fast"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.gpui_platform]
-version = "0.1.16"
+version = "0.1.19"
 features = [
     "font-kit",
     "wayland",
@@ -187,23 +173,24 @@ features = [
 default-features = false
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.nsh-base]
-version = "0.6.0"
+version = "0.8.0"
 default-features = false
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.nsh-core]
-version = "0.6.0"
+version = "0.8.0"
+features = ["animation"]
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.nsh-dev]
-version = "0.6.0"
+version = "0.8.0"
 features = ["client"]
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.nsh-engine]
-version = "0.6.0"
+version = "0.8.0"
 default-features = false
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.nsh-testing]
-version = "0.6.0"
+version = "0.8.0"
 features = ["agent"]
 optional = true
 default-features = false
@@ -224,6 +211,7 @@ default-features = false
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.ttf-parser]
 version = "0.25"
+features = ["gvar-alloc"]
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.unicode-bidi]
 version = "0.3.18"
@@ -240,7 +228,7 @@ package = "lb-wry"
 version = "0.38"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dev-dependencies.gpui]
-version = "0.1.16"
+version = "0.1.19"
 features = [
     "font-kit",
     "wayland",
@@ -251,7 +239,12 @@ default-features = false
 package = "gpui-fast"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dev-dependencies.nsh-bundler]
-version = "0.6.0"
+version = "0.8.0"
+default-features = false
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dev-dependencies.tungstenite]
+version = "0.30"
+features = ["handshake"]
 default-features = false
 
 [target.'cfg(target_os = "linux")'.dependencies.gtk]
@@ -272,6 +265,7 @@ features = [
     "composite",
     "dri3",
     "present",
+    "shape",
 ]
 default-features = false
 
@@ -283,6 +277,9 @@ features = [
 ]
 default-features = false
 
+[target.'cfg(target_os = "macos")'.dependencies.block2]
+version = "0.6.2"
+
 [target.'cfg(target_os = "macos")'.dependencies.objc2]
 version = "0.6"
 
@@ -290,6 +287,8 @@ version = "0.6"
 version = "0.3.2"
 features = [
     "std",
+    "block2",
+    "NSEvent",
     "NSView",
     "NSWindow",
     "NSResponder",
@@ -306,9 +305,13 @@ default-features = false
 version = "0.3.2"
 features = [
     "std",
+    "block2",
     "NSArray",
     "NSDictionary",
     "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSOperation",
     "NSString",
     "NSValue",
     "objc2-core-foundation",

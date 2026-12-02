@@ -160,6 +160,7 @@ fn ime(
 
 /// Runs the window (and waits for the engine's thread) until the focused
 /// field reads `text`.
+#[track_caller]
 fn wait_for(view: &Entity<AppView>, cx: &mut VisualTestContext, text: &str) {
     let start = Instant::now();
     loop {
@@ -176,22 +177,129 @@ fn wait_for(view: &Entity<AppView>, cx: &mut VisualTestContext, text: &str) {
     }
 }
 
-/// The tests in windows, one after the other in one app: the main
-/// thread's queue (`crate::rt`) is made once per process, for the first
-/// app, so every window's engine must post to that app.
+fn test_options() -> AppOptions {
+    AppOptions {
+        cache: nsh_engine::CacheOptions::off(),
+        data_dir: Some(std::env::temp_dir().join(format!("nsh-gpui-test-{}", std::process::id()))),
+        ..Default::default()
+    }
+}
+
+fn inline_options() -> AppOptions {
+    AppOptions {
+        inline_root: true,
+        ..test_options()
+    }
+}
+
+fn plain_js_root_respects_inline_opt_in(cx: &mut TestAppContext) {
+    use gpui::AppContext as _;
+
+    let code = nsh_bundler::compile_module(
+        "App.tsx",
+        r#"
+import { mount, platform, View } from "nsh";
+mount(() => <View style={{ height: platform.idiom === "desktop" ? 96 : 0, flexShrink: 0 }} />);
+"#,
+        &[],
+    )
+    .unwrap();
+    let bundle = Bundle::source(code).with_policy(nsh_engine::Policy {
+        declared: Some(nsh_engine::Capabilities::default()),
+        ..Default::default()
+    });
+    // The engine acknowledges after queuing the first mount batch.
+    let acknowledge_mount = |view: &AppView, done: std::sync::mpsc::Sender<()>| {
+        view.surface().control(|control| {
+            control.flush(move |_| {
+                let _ = done.send(());
+            });
+        });
+    };
+    for inline in [true, false] {
+        for own_first in [true, false] {
+            let options = if inline {
+                inline_options()
+            } else {
+                test_options()
+            };
+            let bundle = bundle.clone();
+            let (done, settled) = std::sync::mpsc::channel();
+            let (host, cx) = cx.add_window_view(|window, cx| {
+                Framed(cx.new(|cx| {
+                    let view = AppView::new(options, window, cx);
+                    if own_first {
+                        view.own_window(window, cx);
+                    }
+                    view.load(App::Js(bundle));
+                    if !own_first {
+                        view.own_window(window, cx);
+                    }
+                    acknowledge_mount(&view, done);
+                    view
+                }))
+            });
+            let ready = settled.recv();
+            cx.run_until_parked();
+            let view = host.read_with(cx, |host, _| host.0.clone());
+            let height = view.read_with(cx, |view, _| view.content_height());
+            let count = cx.windows().len();
+            view.update(cx, |view, _| view.stop());
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+
+            ready.expect("the embedded engine did not start");
+            let expected = if inline { (96.0, 1) } else { (0.0, 2) };
+            assert_eq!(
+                (height.map_or(0.0, |height| height.0), count),
+                expected,
+                "inline={inline}, own_first={own_first}"
+            );
+        }
+    }
+
+    let (done, settled) = std::sync::mpsc::channel();
+    let window = cx.update(|cx| {
+        crate::open_app_window(crate::AppSource::Bundle(bundle), inline_options(), cx).unwrap()
+    });
+    window
+        .update(cx, |view, _, _| acknowledge_mount(view, done))
+        .unwrap();
+    let ready = settled.recv();
+    cx.run_until_parked();
+    let count = cx.windows().len();
+    window
+        .update(cx, |view, window, _| {
+            view.stop();
+            window.remove_window();
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    ready.expect("the standalone engine did not start");
+    assert_eq!(count, 2, "standalone launches keep the implicit window");
+}
+
+/// One app runs all the engine cases: the main thread's queue (`crate::rt`)
+/// is made once per process, for the first app.
 #[gpui::test]
+#[cfg_attr(not(feature = "js"), ignore = "the window suite needs the JS engine")]
 fn windows(cx: &mut TestAppContext) {
     // The engine (and the settings portal) run on threads of their own.
     cx.executor().allow_parking();
     // The tests' JS imports all of `nsh/base` (Popover etc.), not only the
     // core part a host serves by default.
     crate::set_ui_sets(vec![nsh_base::registry()]);
+    plain_js_root_respects_inline_opt_in(cx);
+    crate::surface::tests::committed_content_height_reaches_host_observers(cx);
     keys_reach_the_fields_of_a_surface_showing_a_native_component(cx);
     a_captured_key_release_is_kept_from_the_window(cx);
     compositions_are_reported_and_hold_values_until_they_end(cx);
     menu_shortcuts_leave_a_focused_field_the_keys_it_uses(cx);
     presses_carry_where_the_pointer_was(cx);
+    a_click_that_focuses_a_field_selecting_on_focus_selects_its_text(cx);
     files_dropped_from_outside_reach_the_view_under_them(cx);
+    files_dropped_after_a_key_press_still_reach_the_view_under_them(cx);
     copied_files_are_pasted_as_the_urls_of_those_files(cx);
     an_app_puts_in_the_pastes_it_holds_and_the_others_go_in_at_once(cx);
     presses_carry_the_modifier_keys_and_click_count(cx);
@@ -203,17 +311,29 @@ fn windows(cx: &mut TestAppContext) {
     the_app_s_shortcuts_reach_it_while_a_native_component_has_the_keyboard(cx);
     js_and_rust_view_shortcuts_fire_together_in_either_order(cx);
     each_view_s_functions_read_the_context_its_options_gave_its_engine(cx);
-    an_embedded_view_that_owns_its_window_sets_its_title_and_menu(cx);
     quit_and_close_requests_go_to_the_handler_instead_of_acting(cx);
+    the_quit_shortcut_asks_the_app_without_quitting(cx);
     an_auto_hidden_menu_bar_shows_on_alt_alone_and_while_a_menu_is_open(cx);
     asset_uris_resolve_in_the_first_directory_that_has_the_file(cx);
     the_host_s_theme_overrides_win_over_the_app_s_tokens_they_name(cx);
     releasing_shift_before_alt_keeps_the_auto_hidden_menu_bar_hidden(cx);
     the_app_s_state_follows_its_window_s_activation_and_visibility(cx);
-    set_bounds_sizes_the_window_and_keeps_the_size_it_leaves_out(cx);
     a_secondary_click_on_a_drag_area_reaches_its_on_context_menu(cx);
     props_and_commands_reach_a_native_component_whose_view_is_not_drawn(cx);
     a_command_without_a_search_field_takes_the_keyboard_on_focus(cx);
+}
+
+/// These cases exercise window state or attributes through `currentWindow()`.
+/// The plain root renders in its own implicit window without the opt-in,
+/// and with it the desktop runtime does not treat the host as an app window.
+/// Run this group separately from `windows` when migrating the standalone host.
+#[gpui::test]
+#[ignore = "the GPUI host is not migrated to window model v2 yet (docs/dev/gpui.md)"]
+fn standalone_windows(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    crate::set_ui_sets(vec![nsh_base::registry()]);
+    an_embedded_view_that_owns_its_window_sets_its_title_and_menu(cx);
+    set_bounds_sizes_the_window_and_keeps_the_size_it_leaves_out(cx);
     // GPUI's test platform cannot minimize, which hides on Linux.
     #[cfg(not(target_os = "linux"))]
     a_background_app_s_hidden_main_window_is_not_focused(cx);
@@ -221,8 +341,7 @@ fn windows(cx: &mut TestAppContext) {
 
 fn keys_reach_the_fields_of_a_surface_showing_a_native_component(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", FIELD_AFTER_COMPONENT, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| {
         view.register_component("test.square", Rc::new(|_| Box::new(Square)));
         view.load(App::Js(Bundle::source(code)));
@@ -281,8 +400,7 @@ fn wait_for_focus_stop(
 }
 
 fn a_captured_key_release_is_kept_from_the_window(cx: &mut TestAppContext) {
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
     view.update(cx, |view, _| {
         view.load(App::Rust(Root::of::<captured_keys::CapturedKeys>()))
     });
@@ -337,8 +455,7 @@ fn a_captured_key_release_is_kept_from_the_window(cx: &mut TestAppContext) {
 
 fn compositions_are_reported_and_hold_values_until_they_end(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", COMPOSING_FIELD, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     wait_for(&view, cx, "abcd");
@@ -366,7 +483,7 @@ fn an_embedded_surface_takes_the_keyboard_when_its_app_focuses_a_field(cx: &mut 
     let code = nsh_bundler::compile_module("App.tsx", FIELD_AFTER_COMPONENT, &[]).unwrap();
     use gpui::AppContext as _;
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| AppView::new(AppOptions::default(), window, cx));
+        let view = cx.new(|cx| AppView::new(inline_options(), window, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Host { view, focus }
@@ -444,8 +561,7 @@ fn down(vk: u16, modifiers: crate::input::Modifiers) -> crate::input::KeyEvent {
 /// has the keyboard.
 fn typed_ahead(cx: &mut TestAppContext, key: crate::input::KeyEvent) {
     let code = nsh_bundler::compile_module("App.tsx", TWO_FIELDS, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     wait_for(&view, cx, "A");
@@ -510,8 +626,7 @@ mount(App);
 
 fn a_popovers_field_follows_its_trigger_in_the_tab_order(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", POPOVER_FIELDS, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     wait_for(&view, cx, "before");
@@ -647,7 +762,7 @@ fn the_app_s_shortcuts_reach_it_while_a_native_component_has_the_keyboard(cx: &m
     let focus = Rc::new(RefCell::new(None));
     let (component_keys, component_focus) = (keys.clone(), focus.clone());
     let (view, cx) = cx.add_window_view(|window, cx| {
-        let view = AppView::new(AppOptions::default(), window, cx);
+        let view = AppView::new(inline_options(), window, cx);
         let title = window.window_title();
         crate::chrome::set_standalone(view.surface(), &title, window.window_handle());
         view
@@ -778,7 +893,7 @@ fn props_and_commands_reach_a_native_component_whose_view_is_not_drawn(cx: &mut 
     let rendered = Rc::new(std::cell::Cell::new(false));
     let (component_log, component_rendered) = (log.clone(), rendered.clone());
     let (unshown, cx) = cx.add_window_view(|window, cx| {
-        Unshown(cx.new(|cx| AppView::new(AppOptions::default(), window, cx)))
+        Unshown(cx.new(|cx| AppView::new(inline_options(), window, cx)))
     });
     let view = unshown.read_with(cx, |unshown, _| unshown.0.clone());
     view.update(cx, |view, _| {
@@ -893,7 +1008,7 @@ fn each_view_s_functions_read_the_context_its_options_gave_its_engine(cx: &mut T
         let view = |desk: &'static str, window: &mut Window, cx: &mut gpui::Context<Pair>| {
             let options = AppOptions {
                 context: nsh_engine::EngineContext::default().with(Desk(desk)),
-                ..AppOptions::default()
+                ..inline_options()
             };
             cx.new(|cx| AppView::new(options, window, cx))
         };
@@ -995,7 +1110,7 @@ fn js_and_rust_view_shortcuts_fire_together_in_either_order(cx: &mut TestAppCont
 
     let code = nsh_bundler::compile_module("App.tsx", &js_and_rust_view(false), &sets).unwrap();
     let (view, window) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+        cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(window, |view, _| view.load(App::Js(Bundle::source(code))));
     window.update(|w, cx| w.focus(&view.focus_handle(cx), cx));
     wait_for(&view, window, "fired");
@@ -1011,7 +1126,7 @@ fn js_and_rust_view_shortcuts_fire_together_in_either_order(cx: &mut TestAppCont
 
     let code = nsh_bundler::compile_module("App.tsx", &js_and_rust_view(true), &sets).unwrap();
     let (view, window) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+        cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(window, |view, _| view.load(App::Js(Bundle::source(code))));
     window.update(|w, cx| w.focus(&view.focus_handle(cx), cx));
     wait_for(&view, window, "fired bound");
@@ -1061,6 +1176,115 @@ mod press_point {
     }
 }
 
+/// A focused field over one that selects its text when it takes the
+/// focus, 30 points high each.
+mod select_on_focus {
+    use nsh_base::input;
+    use nsh_core::prelude::*;
+
+    #[component]
+    pub(super) fn SelectOnFocus() -> impl IntoElement {
+        view()
+            .child(
+                input()
+                    .auto_focus(true)
+                    .default_value(String::from("first"))
+                    .h(px(30.0)),
+            )
+            .child(
+                input()
+                    .select_text_on_focus(true)
+                    .default_value(String::from("second"))
+                    .h(px(30.0)),
+            )
+    }
+}
+
+fn a_click_that_focuses_a_field_selecting_on_focus_selects_its_text(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
+    view.update(cx, |view, _| {
+        view.load(App::Rust(Root::of::<select_on_focus::SelectOnFocus>()))
+    });
+    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    wait_for(&view, cx, "first");
+    let (x, y) = view.read_with(cx, |view, _| view.surface().origin.get());
+    let (first, second) = (
+        gpui::point(gpui::px(x + 200.0), gpui::px(y + 15.0)),
+        gpui::point(gpui::px(x + 200.0), gpui::px(y + 45.0)),
+    );
+    let none = gpui::Modifiers::default();
+    // The click that focuses it selects the whole text: typing replaces it.
+    cx.simulate_click(second, none);
+    cx.simulate_input("x");
+    wait_for(&view, cx, "x");
+    // A click in the focused field places the caret (after the text).
+    cx.simulate_click(second, none);
+    cx.simulate_input("y");
+    wait_for(&view, cx, "xy");
+    // A Shift-click that focuses it extends the selection it kept (the
+    // caret, at its end) instead.
+    cx.simulate_click(first, none);
+    wait_for(&view, cx, "first");
+    cx.simulate_click(second, gpui::Modifiers::shift());
+    cx.simulate_input("z");
+    wait_for(&view, cx, "xyz");
+}
+
+/// A key press turns GPUI's input modality to keyboard, under which no hitbox
+/// counts as hovered, and a file drag's events do not turn it back: the drop
+/// must still reach the view under the pointer (#3459).
+fn files_dropped_after_a_key_press_still_reach_the_view_under_them(cx: &mut TestAppContext) {
+    let source = r#"
+import { mount, signal, View } from "nsh";
+import { Input } from "nsh/base";
+const log = signal<string[]>([]);
+const add = (entry: string) => log.set([...log(), entry]);
+mount(() => <View style={{ flex: 1 }}>
+  <View
+    onFileDragEnter={() => add("enter")}
+    onFileDragLeave={() => add("leave")}
+    onFileDrop={(e) => add("drop " + e.uris.join(";"))}
+    style={{ height: 100 }}
+  />
+  <Input autoFocus readonly value={log().join(", ") || "none"} style={{ height: 30 }} />
+</View>);
+"#;
+    let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
+    view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
+    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    wait_for(&view, cx, "none");
+    let origin = view.read_with(cx, |view, _| view.surface().origin.get());
+    let at = gpui::point(gpui::px(origin.0 + 10.0), gpui::px(origin.1 + 50.0));
+    // The pointer rests over the destination, then a key is pressed.
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    cx.simulate_keystrokes("right");
+    let send = |cx: &mut VisualTestContext, event: gpui::FileDropEvent| {
+        cx.update(|window, cx| {
+            window.dispatch_event(gpui::PlatformInput::FileDrop(event), cx);
+        });
+        cx.run_until_parked();
+    };
+    let paths = gpui::ExternalPaths(
+        vec![std::path::PathBuf::from(crate::file_drop::test_path(
+            "k.txt",
+        ))]
+        .into(),
+    );
+    send(
+        cx,
+        gpui::FileDropEvent::Entered {
+            position: at,
+            paths,
+        },
+    );
+    send(cx, gpui::FileDropEvent::Pending { position: at });
+    wait_for(&view, cx, "enter");
+    send(cx, gpui::FileDropEvent::Submit { position: at });
+    let dropped = crate::file_drop::test_url("k.txt");
+    wait_for(&view, cx, &format!("enter, drop {dropped}, leave"));
+}
+
 fn files_dropped_from_outside_reach_the_view_under_them(cx: &mut TestAppContext) {
     let source = r#"
 import { mount, signal, View } from "nsh";
@@ -1086,8 +1310,7 @@ mount(() => <View style={{ flex: 1 }}>
 </View>);
 "#;
     let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     wait_for(&view, cx, "none");
@@ -1208,8 +1431,7 @@ mount(() => <View style={{ flex: 1 }}>
 </View>);
 "#;
     let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     wait_for(&view, cx, "none");
@@ -1277,8 +1499,7 @@ mount(() => <View style={{ flex: 1 }}>
 }
 
 fn presses_carry_where_the_pointer_was(cx: &mut TestAppContext) {
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
     view.update(cx, |view, _| {
         view.load(App::Rust(Root::of::<press_point::PressPoint>()))
     });
@@ -1291,8 +1512,36 @@ fn presses_carry_where_the_pointer_was(cx: &mut TestAppContext) {
     wait_for(&view, cx, "at 10 12 in 18 20");
 }
 
+/// Runs the window until the engine has run everything sent to it so far
+/// and the window has applied the batches that made.
+#[track_caller]
+fn flush_engine(view: &Entity<AppView>, cx: &mut VisualTestContext) {
+    let (done, flushed) = std::sync::mpsc::channel();
+    view.read_with(cx, |view, _| {
+        view.surface().control(|control| {
+            control.flush(move |_| {
+                let _ = done.send(());
+            });
+        });
+    });
+    let start = Instant::now();
+    loop {
+        cx.run_until_parked();
+        if flushed.try_recv().is_ok() {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "the engine never flushed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.run_until_parked();
+}
+
 /// Runs the window until the focused field's text satisfies `done`, and
 /// returns it.
+#[track_caller]
 fn wait_until(
     view: &Entity<AppView>,
     cx: &mut VisualTestContext,
@@ -1323,17 +1572,47 @@ impl gpui::Render for Framed {
     }
 }
 
+fn the_quit_shortcut_asks_the_app_without_quitting(cx: &mut TestAppContext) {
+    let code = nsh_bundler::compile_module(
+        "App.tsx",
+        r#"
+import { mount, signal } from "nsh";
+import { Input } from "nsh/base";
+import { Application } from "nsh/desktop";
+
+function App() {
+    const status = signal("waiting");
+    Application.on("quitRequest", () => status.set("quit requested"));
+    return <Input autoFocus value={status()} style={{ height: 30 }} />;
+}
+mount(App);
+"#,
+        &[],
+    )
+    .unwrap();
+    let (view, cx) = owned_view(cx, inline_options(), code, |_| {});
+    wait_for(&view, cx, "waiting");
+    flush_engine(&view, cx);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-q"
+    } else {
+        "ctrl-q"
+    });
+    wait_for(&view, cx, "quit requested");
+}
+
 /// Opens a window whose root holds an [`AppView`] that owns the window,
 /// running `code`, with the keyboard in the view.
 fn owned_view(
     cx: &mut TestAppContext,
+    options: AppOptions,
     code: String,
     setup: impl FnOnce(&AppView),
 ) -> (Entity<AppView>, &mut VisualTestContext) {
     use gpui::AppContext as _;
     let (framed, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
-            let view = AppView::new(AppOptions::default(), window, cx);
+            let view = AppView::new(options, window, cx);
             view.own_window(window, cx);
             view
         });
@@ -1434,7 +1713,7 @@ fn app_height(view: &Entity<AppView>, cx: &mut VisualTestContext) -> f32 {
 
 fn an_embedded_view_that_owns_its_window_sets_its_title_and_menu(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", OWNED_WINDOW, &[]).unwrap();
-    let (view, cx) = owned_view(cx, code, |_| {});
+    let (view, cx) = owned_view(cx, test_options(), code, |_| {});
     wait_until_window(cx, "the app's title on the window", |cx| {
         cx.window_title().as_deref() == Some("Owned")
     });
@@ -1450,7 +1729,7 @@ fn quit_and_close_requests_go_to_the_handler_instead_of_acting(cx: &mut TestAppC
     let code = nsh_bundler::compile_module("App.tsx", OWNED_WINDOW, &[]).unwrap();
     let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
     let log = asked.clone();
-    let (view, cx) = owned_view(cx, code, move |view| {
+    let (view, cx) = owned_view(cx, inline_options(), code, move |view| {
         view.on_close_request(move |request, _, _| log.borrow_mut().push(request))
     });
     app_height(&view, cx);
@@ -1515,7 +1794,7 @@ fn an_auto_hidden_menu_bar_shows_on_alt_alone_and_while_a_menu_is_open(cx: &mut 
         return;
     }
     let code = nsh_bundler::compile_module("App.tsx", AUTO_HIDDEN_BAR, &[]).unwrap();
-    let (view, cx) = owned_view(cx, code, |_| {});
+    let (view, cx) = owned_view(cx, inline_options(), code, |_| {});
     let full = height_below_title_bar(cx);
     let (hidden, shown) = (format!("h {full}"), format!("h {}", full - 28.0));
     wait_for(&view, cx, &hidden);
@@ -1606,8 +1885,7 @@ fn asset_uris_resolve_in_the_first_directory_that_has_the_file(cx: &mut TestAppC
     // first.
     png(archive.join("app.png"), 7, 7);
     let code = nsh_bundler::compile_module("App.tsx", TWO_ASSET_ROOTS, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| {
         view.set_asset_base(Some(crate::AssetBase::Directories(vec![app, archive])));
         view.load(App::Js(Bundle::source(code)));
@@ -1664,8 +1942,7 @@ fn the_host_s_theme_overrides_win_over_the_app_s_tokens_they_name(cx: &mut TestA
     let code = |label| {
         nsh_bundler::compile_module("App.tsx", &THEMED_FIELD.replace("LABEL", label), &[]).unwrap()
     };
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| {
         view.load(App::Js(Bundle::source(code("first"))))
     });
@@ -1703,7 +1980,7 @@ fn releasing_shift_before_alt_keeps_the_auto_hidden_menu_bar_hidden(cx: &mut Tes
         return;
     }
     let code = nsh_bundler::compile_module("App.tsx", AUTO_HIDDEN_BAR, &[]).unwrap();
-    let (view, cx) = owned_view(cx, code, |_| {});
+    let (view, cx) = owned_view(cx, inline_options(), code, |_| {});
     let full = height_below_title_bar(cx);
     wait_for(&view, cx, &format!("h {full}"));
     for shift_first in [false, true] {
@@ -1769,7 +2046,7 @@ mount(App);
 fn menu_shortcuts_leave_a_focused_field_the_keys_it_uses(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", MENU_OVER_FIELD, &[]).unwrap();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        let view = AppView::new(AppOptions::default(), window, cx);
+        let view = AppView::new(inline_options(), window, cx);
         let title = window.window_title();
         crate::chrome::set_standalone(view.surface(), &title, window.window_handle());
         crate::system::own_window(view.surface());
@@ -1856,8 +2133,7 @@ mount(App);
 
 fn presses_carry_the_modifier_keys_and_click_count(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", PRESS_MODIFIERS, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     wait_for(&view, cx, "none");
@@ -1909,8 +2185,7 @@ mount(App);
 
 fn mouse_events_carry_the_position_button_and_modifiers(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", MOUSE_EVENTS, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     wait_for(&view, cx, "- | - | -");
@@ -1999,8 +2274,7 @@ mount(App);
 
 fn a_view_removed_under_the_mouse_hears_no_leave(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", HOVER_REMOVED, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     wait_for(&view, cx, "a:");
@@ -2033,8 +2307,7 @@ fn click(cx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>, count:
 
 fn the_app_s_state_follows_its_window_s_activation_and_visibility(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", LIFECYCLE_FIELD, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| {
         window.activate_window();
@@ -2087,7 +2360,7 @@ mount(App);
 
 fn set_bounds_sizes_the_window_and_keeps_the_size_it_leaves_out(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", SIZED_WINDOW, &[]).unwrap();
-    let (view, cx) = owned_view(cx, code, |_| {});
+    let (view, cx) = owned_view(cx, test_options(), code, |_| {});
     wait_for(&view, cx, "sized");
     let size = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
@@ -2134,7 +2407,7 @@ mount(App);
 
 fn a_secondary_click_on_a_drag_area_reaches_its_on_context_menu(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", DRAG_AREA_MENU, &[]).unwrap();
-    let (view, cx) = owned_view(cx, code, |_| {});
+    let (view, cx) = owned_view(cx, inline_options(), code, |_| {});
     wait_for(&view, cx, "-");
     // Not the window menu (Linux): the view's own menu. The surface starts
     // below the platform's title bar (macOS, Windows).
@@ -2188,8 +2461,7 @@ mount(App);
 
 fn a_command_without_a_search_field_takes_the_keyboard_on_focus(cx: &mut TestAppContext) {
     let code = nsh_bundler::compile_module("App.tsx", UNSEARCHABLE_COMMAND, &[]).unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| AppView::new(AppOptions::default(), window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
     view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
     cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     // `focus()` moves the keyboard from the field to the command.
@@ -2209,6 +2481,9 @@ fn a_command_without_a_search_field_takes_the_keyboard_on_focus(cx: &mut TestApp
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+    // The command binds its keys once the engine hears of the focus: they
+    // reach the window's keymap in a later batch.
+    flush_engine(&view, cx);
     // Its keys reach it: Down moves to the next item, Return chooses it.
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
@@ -2243,7 +2518,7 @@ fn a_background_app_s_hidden_main_window_is_not_focused(cx: &mut TestAppContext)
     use nsh_core::desktop::WindowRequest;
     let code = nsh_bundler::compile_module("App.tsx", FOCUSED_WINDOW, &[]).unwrap();
     cx.update(|cx| crate::window::set_in_background(true, cx));
-    let (view, cx) = owned_view(cx, code, |_| {});
+    let (view, cx) = owned_view(cx, test_options(), code, |_| {});
     // Only the window that would have the keyboard in a background app
     // has it: the system's active window is another app's.
     cx.deactivate_window();

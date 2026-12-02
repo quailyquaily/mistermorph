@@ -101,7 +101,8 @@ fn main() -> ExitCode {
         shell::start_backend(&desktop);
     }
     let assets = extract_assets(&log);
-    set_ui_sets(vec![nsh_base::registry()]);
+    // nsh-extra: the Console's bundle imports its Speech (Cargo.toml).
+    set_ui_sets(vec![nsh_base::registry(), nsh_extra::registry()]);
     nsh_platform_gpui::set_paste_gate(paste::goes_in_at_once);
 
     let ok = Arc::new(AtomicBool::new(true));
