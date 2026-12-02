@@ -1,3 +1,6 @@
+---
+source: issue #90
+---
 # coder finds CLIs installed with npm under nvm
 
 ## lyric · 2026-12-02 11:11
