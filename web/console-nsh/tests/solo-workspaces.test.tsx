@@ -157,7 +157,7 @@ for (const [name, size] of [["desktop", {}], ["phone", { ...PHONE, platform: "an
 
 /* ---------- the list ---------- */
 
-test("the list: every entry in the runtime's order, with where each is known from, its path, its topics and what is missing", async () => {
+test("the list: every entry in the runtime's order, with where each is known from, its path and what is missing, but not its topics", async () => {
   const many: Entry[] = Array.from({ length: 70 }, (_, n) => ({ path: `/home/u/many/w${String(n).padStart(2, "0")}`, kinds: ["recent"] }));
   const entries: Entry[] = [
     { path: "/home/u/api", kinds: ["attached", "recent"], topics: [{ id: "a", title: "API work" }, { id: "b" }], topics_more: 3 },
@@ -173,15 +173,17 @@ test("the list: every entry in the runtime's order, with where each is known fro
   for (const entry of entries) expect([entry.path, app.count(row(entry.path))]).toEqual([entry.path, 1]);
   // One word for where each is known from, the one that says most; all of them in its name.
   for (const [path, words, without, sources] of [
-    ["/home/u/api", ["api", "~/api", "Attached", "Topics: API work, Untitled Topic and 3 more"], ["Default", "Recent", "Unavailable"], "Attached, Recent"],
+    ["/home/u/api", ["api", "~/api", "Attached"], ["Default", "Recent", "Unavailable", "Topics: API work, Untitled Topic and 3 more", "API work"], "Attached, Recent"],
     ["/mnt/away/api", ["api", "/mnt/away/api", "Recent", "Unavailable"], ["Attached", "Default"], "Recent"],
     ["/home/u/default", ["default", "~/default", "Default"], ["Attached", "Recent", "Unavailable"], "Default"],
-    ["/home/u/all", ["all", "~/all", "Default", "Unavailable", "Topics: Notes"], ["Attached", "Recent"], "Default, Attached, Recent"],
-    ["/home/u/site", ["site", "~/site", "Attached", "Topics: Website"], ["Default", "Recent", "Unavailable"], "Attached"],
+    ["/home/u/all", ["all", "~/all", "Default", "Unavailable"], ["Attached", "Recent", "Topics: Notes", "Notes"], "Default, Attached, Recent"],
+    ["/home/u/site", ["site", "~/site", "Attached"], ["Default", "Recent", "Unavailable", "Topics: Website", "Website"], "Attached"],
   ] as const) {
     for (const word of words) expect([path, word, says(app, row(path), word)]).toEqual([path, word, true]);
     for (const word of without) expect([path, word, says(app, row(path), word)]).toEqual([path, word, false]);
     expect([path, app.count(`${source(path)} >> text:/^(Default|Attached|Recent)$/`), app.count(`label:${sources}`) > 0]).toEqual([path, 1, true]);
+    // The topics a workspace is attached to are not shown on its row.
+    expect([path, app.count(`${row(path)} >> text:/^Topics/`), app.count(`id:solo-workspace-topics-${path}`)]).toEqual([path, 0, 0]);
   }
   // The others are in the word's tooltip.
   await app.hover(source("/home/u/api"));

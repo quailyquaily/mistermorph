@@ -3,7 +3,7 @@
 // addresses that name nothing.
 import { expect, test } from "nsh/test";
 import { MOBILE_LOCATION_KEY, openConsole } from "./harness";
-import { CO_SORT_STORAGE_KEY, normalizeCoContributors, sortCoContributors } from "../components/settings/CoContributors";
+import { CO_SORT_STORAGE_KEY, idDiffers, normalizeCoContributors, sortCoContributors } from "../components/settings/CoContributors";
 
 const SHA_A = "1707f05c83911431fa8b621681ca7a5485268b23";
 const SHA_B = "3a50a38c784dad10e8558ff1170c457daacbe856";
@@ -170,4 +170,52 @@ test("a phone opened on a person's address loads the people itself", async () =>
   await app.waitFor("Mia's second.");
   await app.back();
   await app.waitFor("id:co-contributor-mia");
+});
+
+// Someone whose id is not their name: the id is told on their page, quiet and mono, under the name.
+const KAI = { id: "kai-n", name: "Kai Nakamura", link: "https://example.org/kai", requests: [request("k1", "Kai's request.", "2026-05-01")] };
+const withKai = () => credits([...PEOPLE, KAI]);
+
+test("a person's page tells their id when it is not their name (wide panel), and never prints it twice", async () => {
+  const { app } = await openConsole({ location: "/e/default/settings/credits/co-contributors", ...wide, api: withKai() });
+  await app.waitFor("id:co-contributor-kai-n");
+  // The wall's tiles carry no id.
+  expect(app.count("id:co-contributor-person-id")).toBe(0);
+  expect(app.count("id:co-contributor-kai-n >> text:kai-n")).toBe(0);
+  await app.press("id:co-contributor-kai-n");
+  await app.waitFor("id:co-contributor-panel");
+  await app.waitFor("id:co-contributor-person-id");
+  expect(app.count("id:co-contributor-detail >> text:Kai Nakamura")).toBe(1);
+  expect(app.count("id:co-contributor-detail >> text:kai-n")).toBe(1);
+  // The header keeps its buttons beside the name and id.
+  expect(app.shows("id:co-contributor-link")).toBe(true);
+  expect(app.shows("id:co-contributor-close")).toBe(true);
+
+  // Ada's id is her name, case aside (the shipped credits' ids are the names): not printed twice.
+  await app.press("id:co-contributor-ada");
+  await app.waitFor("Drop files.");
+  await app.waitFor("id:co-contributor-person-id", { state: "gone" });
+  expect(app.count("id:co-contributor-detail >> text:/^ada$/")).toBe(0);
+});
+
+test("a phone: a person's page tells their id when it is not their name, and not when it is", async () => {
+  const { app } = await openConsole({ platform: "android", location: "/e/default/settings/credits/co-contributors/kai-n", api: withKai() });
+  await app.waitFor("id:settings-co-person-pane");
+  await app.waitFor("Kai's request.");
+  await app.waitFor("id:co-contributor-person-id");
+  expect(app.shows("id:co-contributor-person-id")).toBe(true);
+  expect(app.count("id:co-contributor-detail >> text:kai-n")).toBe(1);
+  expect(app.shows("id:co-contributor-link")).toBe(true);
+
+  const same = await openConsole({ platform: "android", location: "/e/default/settings/credits/co-contributors/mia", api: withKai() });
+  await same.app.waitFor("Mia's second.");
+  expect(same.app.count("id:co-contributor-person-id")).toBe(0);
+});
+
+test("an id is told only when it is not the name, case and outer spaces aside", () => {
+  expect(idDiffers({ id: "kai-n", name: "Kai Nakamura" })).toBe(true);
+  expect(idDiffers({ id: "Lyric", name: "Lyric" })).toBe(false);
+  expect(idDiffers({ id: "ada", name: "Ada" })).toBe(false);
+  expect(idDiffers({ id: " Mia ", name: "mia" })).toBe(false);
+  expect(idDiffers({ id: "", name: "Zed" })).toBe(false);
 });
