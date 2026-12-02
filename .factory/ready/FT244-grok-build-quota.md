@@ -1,3 +1,8 @@
+---
+branch: factory/FT244-grok-build-quota
+round: 1
+---
+
 # Coding agents: Grok Build's plan usage, as Codex's, Claude Code's and the Antigravity CLI's
 
 ## lyric · 2026-12-02 16:24
@@ -30,3 +35,6 @@ Step 1 done by hand on the owner's machine (signed-in grok 1.0.98, the latest st
 - No side effects stayed: the leader was stopped, no process or `leader.sock` is left, no grok setting changed.
 - Findings in `docs/feat/feat_20261126_coder_grok_build_acp.md` ("Quota on grok 1.0.98"). Nothing else changed: Grok Build has no quota yet.
 - Move it back to new/ when `grok usage --json` answers with a limit on a stable build, or a documented switch selects the daemon route.
+
+## factory · 2026-12-02 21:11
+Moved to ready/ on the owner's word ("move to ready/"), without a review. The branch holds the spike's one change, its findings in `docs/feat/feat_20261126_coder_grok_build_acp.md` (15cc6e5b, on origin/master). Step 2 is not built: Grok Build still has no quota; a later item builds it once `grok usage --json` answers with a limit on a stable build.
