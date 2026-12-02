@@ -76,3 +76,10 @@ Test result:
 Not checked: the Android native part (no JDK/SDK here; android-host.sh test not run, no APK built), iOS/macOS/Windows builds, CI installing v0.8.0, the desktop app in a real window (touchpad scroll, masks, pastes) and the focus behaviour outside the headless tests.
 
 Written outside dir: `/tmp/nshrel` (a scratch dir the coder left; not named after the item) — noted for a later `factory clean`.
+
+## factory · review · 2026-12-03 00:57
+head: 882aed94c874…
+verdict: pass
+notes:
+- [P3] web/console-nsh/tests/todo-calendar.test.tsx: fails on this host (JST: 6 of 10; TZ=UTC: 1), exactly as on origin/master under nsh 0.6.0 — pre-existing, not from this branch; the fixture's "headless resolves to UTC" comment is wrong. Fix separately.
+- [P3] macOS/Windows link the real nsh-extra recognizer now; whether it needs a framework, entitlement or plist key was not checked.
