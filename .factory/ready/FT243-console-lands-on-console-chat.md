@@ -90,3 +90,11 @@ Installs — none.
 
 Not checked — the real Console was not opened in a browser, the desktop app or Android; the landing
 is covered by the headless tests only.
+
+## factory · review · 2026-12-02 16:08
+head: 7ecbf4fff7d5502161d2adbcbba95f0d814dc9b5
+verdict: pass
+notes:
+- [P3] pages/login/LoginPage.tsx:85: login and "/" can still disagree in one state — the console-local endpoint neither connected nor health-pending but another endpoint chat-ready: "/" goes to /overview, login falls back to consoleSetupTargetEndpointRef and opens the other endpoint's chat. Pre-existing (master did this), the build plan chose to keep the fallback, and the server always lists ep_console_local in-process. Drop the `|| consoleSetupTargetEndpointRef(...)` fallback and its import if login should match "/" exactly.
+- [P3] confirm the startup health-check path: while the console-local endpoint reports connected=false, health_pending=true, can_submit=false, Setup counts as ready, so "/" opens the chat without the Setup check — as on master when it was the sole endpoint, now also when other endpoints exist. The owner's request.
+- [P3] a connected-but-can_submit=false console-local endpoint beside a chat-ready other endpoint: "/" (and login) now open the console-local chat, where a message cannot be sent; before, /overview. The owner's request, worth knowing.
