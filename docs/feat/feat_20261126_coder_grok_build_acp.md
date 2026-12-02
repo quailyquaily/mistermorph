@@ -268,6 +268,30 @@ Grok Build documents no way to read a subscription quota outside its interactive
 
 If a later Grok release documents a quota command, that is a separate change.
 
+#### Quota on grok 1.0.98 (2026-12-02, FT244's spike)
+
+grok 1.0.98 documents one: `grok usage [--json]` with no session ID prints the plan's usage limit
+(`grok usage --help`; the CLI's `~/.grok/docs/user-guide/17-sessions.md`, "The grok usage
+Subcommand"). It reads it from Grok's background service on what the CLI's docs call the daemon
+route. On the shell route it prints ``Error: `grok usage` can't show your plan's usage here yet. Run
+/usage inside grok instead.`` and reads nothing from the account; a team that meters its own turns
+gets `Usage limits are managed by your team.` on either route.
+
+Tried on the owner's machine, signed in, with 1.0.98 the latest stable (`grok update --check`):
+
+- `grok usage --json` answers from the shell route in about 50 ms, every time.
+- With a leader running (`grok agent leader --relay-on-demand --no-auto-update`), the same answer:
+  a running background service does not put it on the daemon route. Nothing in `~/.grok/config.toml`
+  or the remote experiments names the route, and the CLI's docs say what each route does but not
+  what selects one: it reads as a rollout this machine's stable build does not have.
+- The leader was stopped after (`grok leader kill`; it also exits once its last client leaves):
+  no process and no `~/.grok/leader.sock` stayed, and no grok setting was changed.
+
+So no headless read without side effects exists here yet, and nothing was built: Grok Build still
+has no quota, `TestCoderQuotaRoutesLeaveGrokAlone` stands. When `grok usage --json` answers with a
+limit on a stable build (or a documented switch selects the daemon route), FT244's step 2 can be
+built from that answer: record its `--json` shape here first.
+
 ### Where the fourth coder is named
 
 | Place | File |
