@@ -465,6 +465,13 @@ function CommitLink(props: { commit: CreditCommit }) {
   );
 }
 
+/** Whether a person's id says more than their name: not the same words, case aside (the shipped
+ *  credits give everyone their name as id), so the page never prints the name twice. */
+export function idDiffers(person: Pick<CoContributor, "id" | "name">) {
+  const id = person.id.trim();
+  return id !== "" && id.toLowerCase() !== person.name.trim().toLowerCase();
+}
+
 /** A person: who they are, and each request with the commit that first built it (none while that is not verified). */
 export function CoContributorBody(props: { person: CoContributor; onClose?: () => void }) {
   const pad = () => (isMobile() ? "px-3" : "px-4");
@@ -476,6 +483,16 @@ export function CoContributorBody(props: { person: CoContributor; onClose?: () =
           {/* A phone's bar carries the name. */}
           <If when={!isMobile()}>
             <Text role="header" class="text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-foreground">{props.person.name}</Text>
+          </If>
+          {/* Their id, quiet and mono, when it says more than the name (on a phone, under the bar's name). */}
+          <If when={idDiffers(props.person)}>
+            <Text
+              class="font-mono text-xs text-(--text-xs) leading-(--leading-16-2) text-muted-foreground"
+              style={{ numberOfLines: 1 }}
+              testID="co-contributor-person-id"
+            >
+              {props.person.id}
+            </Text>
           </If>
         </View>
         <View class="flex-row items-center gap-1">
