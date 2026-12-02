@@ -19,3 +19,6 @@ If the spike finds no way to read it headless without side effects, stop after s
 
 ## factory · 2026-12-02 16:38
 Moved to `backlog/`: the item cannot be built here. Step 1 is a spike against an installed, signed-in `grok`, and its findings overrule the plan; step 2 must not be built from the documents alone. This machine has no `grok`: not on PATH, no `~/.grok`, no `~/.local/bin/grok`, no `XAI_API_KEY`, and no other copy on disk. The factory cannot sign in to the owner's xAI account, so it cannot produce the spike. The item itself says to leave it for the owner when no signed-in `grok` is available; unblock it by installing `grok` and signing in on this machine, then moving the item back to `new/`.
+
+## factory · 2026-12-02 20:49
+Moved to backlog/ on the owner's word ("mv FT244 back to backlog, and implement here"): it is built by hand in a session on the owner's machine, which has a signed-in `grok`, not by the factory.
