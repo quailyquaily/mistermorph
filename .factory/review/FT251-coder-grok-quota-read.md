@@ -1,3 +1,7 @@
+---
+branch: factory/FT251-coder-grok-quota-read
+round: 1
+---
 # Coding agents: read Grok Build's plan usage via `grok usage --json`
 
 ## lyric · 2026-12-03 20:15
@@ -35,3 +39,23 @@ An independent Claude Code pass judged it buildable and named the minimal touch 
 Open items the build must handle rather than assume: `Quota` has no `payAsYouGo` field, so map only plan/usedPercent/resetsAt and drop the rest; `usedPercent` units and the `period` values a paid plan returns are unverified on this machine (only a Free, 0% sample was seen); the per-call daemon leaves a `~/.grok/agent-host/daemon-logs/daemon-*.log` behind, so this belongs on the existing manual refresh (`POST /stats/coder/quota/refresh`), not a high-frequency poll; and running it needs the same `GROK_HOME` the grok coder uses.
 
 Nothing here changes any code. Feasible via `grok usage --json`; the reachable fallbacks (ACP `x.ai/limit` / `x.ai/turnUsage` strings, reading `~/.grok`) are undocumented or absent and are not to be used.
+
+## factory · plan · 2026-12-03 20:25
+
+**Behaviour.** `grok usage --json` is read on a quota refresh (not after a grok run), so it raises its short-lived host daemon only when the owner asks. `status: "ok"` maps to a `Quota`: `plan` → `Plan`; `usedPercent` (already 0–100) → the single window's used share; `resetsAt` → its reset; `period` names the window (`weekly` → 10080 minutes; an unknown or null period keeps its name with no length rather than a guessed one). The quota routes list grok again (`available["grok"]`), refresh it, and keep it in `usage.db`. A missing sign-in, a shell grok that cannot print usage, and a team-managed plan surface as a note, not a fabricated quota and not a red error repeated on every refresh; any other failure is an error that stores nothing, so the last quota stays. The Coding agents page gains a Grok Build panel.
+
+**Scope.** New `internal/coderusage/grok_read.go` (`ReadGrokQuota`, the JSON envelope, a read timeout, the sign-in/team notes) modelled on `agy.go`; `BackendGrok` back in `Backends` and the package comment updated in `usage.go`; a `BackendGrok` case and a `notes` map in `server_routes_coder_quota.go`; tests rewritten/added in `internal/coderusage` and `internal/daemonruntime` with a stand-in `grok`; the Console `CODERS`, `LOGOS` and its quota test; the feat doc and the "grok reports no quota" comments updated. Out of scope: grok's credentials, xAI's API, the ACP `x.ai/*` strings, and the other coders.
+
+**Decisions.** Command `grok usage --json`, no session id, no leader. `payAsYouGo` and `partialFailure` are dropped (`Quota` has no field). A non-ok status or bad JSON is an error that stores nothing. The owner ruled out a red error repeating on every refresh, so the missing sign-in and the team-managed plan are notes.
+
+**Checking.** `test` (`gofmt`, `go vet`, `go test ./...`); `nsh check` and `web/console-nsh/scripts/test.sh` for the Console change; new unit tests over the sample output and the routes test.
+
+## factory · 2026-12-03 20:40
+
+Built on `factory/FT251-coder-grok-quota-read` at `daad10e8` (two commits: `57d68de4` Go + docs, `daad10e8` Console). `ReadGrokQuota` runs `grok usage --json` with the coder's environment and a 30 s timeout, reads nothing else of grok; `BackendGrok` is in `Backends`, and `readCoderQuota` has its case. The routes gained a `notes` map beside `errors`: a missing sign-in, a shell grok that cannot print usage, and a team-managed plan go there and store nothing.
+
+Decisions: `plan`/`usedPercent`/`resetsAt` map to the window; `period: "weekly"` → 10080 minutes, another period keeps its name with no length, and a null period (Free) gives the kind `usage` with no length; the plan's requested sentinel error was replaced by a note, because a sentinel would show as the red error on every refresh the owner ruled out.
+
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed. `nsh check` passed. `web/console-nsh/scripts/test.sh`: 223 files, `tests/todo-calendar.test.tsx` failed — a file this change does not touch, recorded as failing on untouched HEAD before (host time zone). One real `grok usage --json` was run against the installed grok 2.0.7 in `TestInstalledGrokUsage` and parsed correctly.
+
+Installs: none. Not checked: a paid plan, a non-null `period`, a plan near or at its limit; the real shell route and a team-managed plan (the stand-in replays grok's own documented wording); macOS and Windows; the panel in a real browser. Written outside `dir`: nothing named after the item (`~/.grok/agent-host/daemon-logs/daemon-*.log` from real grok calls, per the item).
