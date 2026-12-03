@@ -9,17 +9,17 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 )
 
-// Grok Build's runs have a host of their own, never Codex's; it is not among the coders a quota
-// is looked for.
-func TestGrokHostAndNoQuota(t *testing.T) {
+// Grok Build's runs have a host of their own, never Codex's, and it is among the coders a quota
+// is looked for (`grok usage --json`, ReadGrokQuota).
+func TestGrokHostAndBackend(t *testing.T) {
 	if got := Host(BackendGrok); got != "grok-build" {
 		t.Fatalf("Host(grok) = %q", got)
 	}
 	if got := Host(BackendCodex); got != "codex-cli" {
 		t.Fatalf("Host(codex) = %q", got)
 	}
-	if slices.Contains(Backends, BackendGrok) {
-		t.Fatalf("Backends = %v: Grok Build has no quota to read", Backends)
+	if want := []string{BackendCodex, BackendClaude, BackendAgy, BackendGrok}; !slices.Equal(Backends, want) {
+		t.Fatalf("Backends = %v, want %v", Backends, want)
 	}
 	run := Run{Backend: BackendGrok, Turns: 1, Models: []ModelUsage{
 		{Model: "grok-4.7-build", InputTokens: 18024, CachedInputTokens: 2176, OutputTokens: 31, ReasoningTokens: 30},

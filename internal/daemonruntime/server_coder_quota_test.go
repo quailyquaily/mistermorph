@@ -245,7 +245,7 @@ func TestCoderQuotaRoutesWithAgy(t *testing.T) {
 	}
 
 	code, payload, _ := call(http.MethodGet, "/stats/coder/quota")
-	if code != http.StatusOK || len(payload.Quotas) != 0 || len(payload.Available) != 3 || !payload.Available["agy"] || payload.Available["codex"] || payload.Available["claude"] {
+	if code != http.StatusOK || len(payload.Quotas) != 0 || len(payload.Available) != 4 || !payload.Available["agy"] || payload.Available["codex"] || payload.Available["claude"] {
 		t.Fatalf("GET = %d %+v", code, payload)
 	}
 	code, payload, body := call(http.MethodPost, "/stats/coder/quota/refresh")
@@ -279,8 +279,10 @@ func TestCoderQuotaRoutesWithAgy(t *testing.T) {
 	}
 }
 
-// Grok Build reports no quota: with grok installed, the routes do not list it, a refresh does
-// not start it, and its quota is never read as another coder's.
+// Four coders: Grok Build is found and read as the others, with a stand-in grok replaying what
+// `grok usage --json` printed (grok 2.0.7, 2026-12-03). Its plan's usage limit is kept in usage.db;
+// a missing sign-in, a CLI that cannot say and a team's limits are notes, not errors and not
+// quotas; a failed read is an error and keeps the last quota. No other coder's reader runs on it.
 func TestCoderQuotaRoutesLeaveGrokAlone(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script stand-in")
@@ -288,10 +290,30 @@ func TestCoderQuotaRoutesLeaveGrokAlone(t *testing.T) {
 	paths := testRuntimePaths(t.TempDir())
 	binDir := t.TempDir()
 	ran := filepath.Join(binDir, "ran")
-	if err := os.WriteFile(filepath.Join(binDir, "grok"), []byte("#!/bin/sh\necho \"$@\" >> '"+ran+"'\n"), 0o755); err != nil {
+	envFile := filepath.Join(binDir, "env")
+	mode := filepath.Join(binDir, "mode")
+	usage := `{"status":"ok","plan":"Free","period":null,"usedPercent":0.0,"resetsAt":"2026-12-28T00:55:02Z","payAsYouGo":{"mode":"disabled"},"partialFailure":null}`
+	script := "#!/bin/sh\necho \"$@\" >> '" + ran + "'\nenv > '" + envFile + "'\n" +
+		"[ \"$1 $2\" = 'usage --json' ] && [ $# -eq 2 ] || { echo 'unexpected arguments' >&2; exit 64; }\n" +
+		"case \"$(cat '" + mode + "' 2>/dev/null)\" in\n" +
+		"signed-out) printf '%s\\n' 'Error: Not signed in. To authenticate without a browser, run:' '  grok login --device-code' >&2; exit 1 ;;\n" +
+		"shell-route) printf '%s\\n' \"Error: \\`grok usage\\` can't show your plan's usage here yet. Run /usage inside grok instead.\" >&2; exit 1 ;;\n" +
+		"team) printf '%s\\n' 'Usage limits are managed by your team.' ;;\n" +
+		"used) printf '%s\\n' '{\"status\":\"ok\",\"plan\":\"SuperGrok\",\"period\":\"weekly\",\"usedPercent\":41.5,\"resetsAt\":\"2026-12-28T00:55:02Z\"}' ;;\n" +
+		"odd) printf '%s\\n' '{\"status\":\"unavailable\"}' ;;\n" +
+		"broken) echo 'Error: connection refused' >&2; exit 1 ;;\n" +
+		"*) printf '%s\\n' '" + usage + "' ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(binDir, "grok"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	setMode := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(mode, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("SERVICE_SECRET", "do-not-leak")
 	origEnv := coderEnvFromSettings
 	t.Cleanup(func() { coderEnvFromSettings = origEnv })
 	coderEnvFromSettings = func(settings agentsettings.Reader) shellenv.CoderEnv {
@@ -301,26 +323,109 @@ func TestCoderQuotaRoutesLeaveGrokAlone(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	RegisterRoutes(mux, RoutesOptions{Mode: "serve", AuthToken: "token", RuntimePaths: paths})
-	for _, route := range [][2]string{{http.MethodGet, "/stats/coder/quota"}, {http.MethodPost, "/stats/coder/quota/refresh"}} {
-		req := httptest.NewRequest(route[0], route[1], nil)
+	call := func(method, path string) (coderQuotaPayload, string) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
 		req.Header.Set("Authorization", "Bearer token")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		var payload coderQuotaPayload
-		_ = json.Unmarshal(rec.Body.Bytes(), &payload)
-		if _, listed := payload.Available["grok"]; rec.Code != http.StatusOK || listed || len(payload.Available) != 3 || len(payload.Quotas) != 0 || payload.Errors["grok"] != "" {
-			t.Fatalf("%s %s = %d %+v", route[0], route[1], rec.Code, payload)
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		return payload, rec.Body.String()
+	}
+	runs := func() []string {
+		data, _ := os.ReadFile(ran)
+		return strings.Fields(strings.ReplaceAll(strings.TrimSpace(string(data)), " ", "_"))
+	}
+
+	// Listed with the other three, and nothing started before a refresh.
+	payload, _ := call(http.MethodGet, "/stats/coder/quota")
+	if len(payload.Available) != 4 || !payload.Available["grok"] || payload.Available["codex"] || len(payload.Quotas) != 0 || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
+		t.Fatalf("GET = %+v", payload)
+	}
+	if got := runs(); len(got) != 0 {
+		t.Fatalf("grok was started by a GET: %v", got)
+	}
+
+	// A refresh runs `grok usage --json`, once, in the coder's environment, and keeps the answer.
+	payload, body := call(http.MethodPost, "/stats/coder/quota/refresh")
+	if len(payload.Quotas) != 1 || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
+		t.Fatalf("refresh = %s", body)
+	}
+	q := payload.Quotas[0]
+	if q.Backend != "grok" || q.Plan != "Free" || q.Status != coderusage.StatusAllowed || q.Source != coderusage.SourceRead || len(q.Windows) != 1 || len(q.Groups) != 0 ||
+		q.Windows[0].Kind != "usage" || q.Windows[0].WindowMinutes != 0 || q.Windows[0].UsedPercent == nil || *q.Windows[0].UsedPercent != 0 ||
+		q.Windows[0].ResetsAt != "2026-12-28T00:55:02Z" {
+		t.Fatalf("grok quota = %+v", q)
+	}
+	// Nothing of the answer that a Quota has no place for is passed on.
+	for _, absent := range []string{"payAsYouGo", "partialFailure", "window_minutes"} {
+		if strings.Contains(body, absent) {
+			t.Fatalf("body has %s: %s", absent, body)
 		}
 	}
-	// Asked for directly, it is an error, not Codex's reader on the grok command.
+	if got := runs(); len(got) != 1 || got[0] != "usage_--json" {
+		t.Fatalf("grok runs = %v", got)
+	}
+	seen, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := "\n" + string(seen); !strings.Contains(got, "\nPATH=/usr/bin:/bin:"+binDir+"\n") || strings.Contains(got, "SERVICE_SECRET") {
+		t.Fatalf("the grok read's environment:\n%s", got)
+	}
+	// The saved quota is what a GET gives, without another run.
+	payload, _ = call(http.MethodGet, "/stats/coder/quota")
+	if len(payload.Quotas) != 1 || payload.Quotas[0].Backend != "grok" || payload.Quotas[0].Plan != "Free" || len(runs()) != 1 {
+		t.Fatalf("GET after the refresh = %+v (runs %v)", payload, runs())
+	}
+
+	// States with nothing to read: a note each, no error, and the last quota stays.
+	for _, c := range []struct{ mode, note string }{
+		{"signed-out", coderusage.ErrGrokSignIn.Error()},
+		{"shell-route", coderusage.ErrGrokNoUsageHere.Error()},
+		{"team", coderusage.ErrGrokTeamManaged.Error()},
+	} {
+		setMode(c.mode)
+		payload, body = call(http.MethodPost, "/stats/coder/quota/refresh")
+		if payload.Notes["grok"] != c.note || len(payload.Errors) != 0 || len(payload.Quotas) != 1 || payload.Quotas[0].Plan != "Free" {
+			t.Fatalf("%s refresh = %s", c.mode, body)
+		}
+	}
+	// A status that is not "ok" and a failed run are errors, and store nothing.
+	for _, c := range []struct{ mode, want string }{{"odd", `status "unavailable"`}, {"broken", "connection refused"}} {
+		setMode(c.mode)
+		payload, body = call(http.MethodPost, "/stats/coder/quota/refresh")
+		if !strings.Contains(payload.Errors["grok"], c.want) || len(payload.Notes) != 0 || len(payload.Quotas) != 1 || payload.Quotas[0].Plan != "Free" {
+			t.Fatalf("%s refresh = %s", c.mode, body)
+		}
+	}
+	// A later answer replaces the saved one: a named period gives the window its length.
+	setMode("used")
+	payload, body = call(http.MethodPost, "/stats/coder/quota/refresh")
+	if len(payload.Quotas) != 1 || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
+		t.Fatalf("refresh = %s", body)
+	}
+	if q := payload.Quotas[0]; q.Plan != "SuperGrok" || q.Windows[0].Kind != "weekly" || q.Windows[0].WindowMinutes != 10080 || *q.Windows[0].UsedPercent != 41.5 {
+		t.Fatalf("grok quota = %+v", q)
+	}
+	// Every run was the one command.
+	for _, got := range runs() {
+		if got != "usage_--json" {
+			t.Fatalf("grok runs = %v", runs())
+		}
+	}
+
+	// Asked for directly, it is grok's own reader on the grok command, never another coder's.
 	env := coderEnvFromSettings(viper.New())
-	if _, _, err := findCoderCommand(coderusage.BackendGrok, env); err != nil {
-		t.Fatalf("the stand-in grok is not found: %v", err)
+	setMode("")
+	direct, err := readCoderQuota(context.Background(), coderusage.BackendGrok, env)
+	if err != nil || direct.Backend != coderusage.BackendGrok || direct.Plan != "Free" {
+		t.Fatalf("readCoderQuota(grok) = %+v, %v", direct, err)
 	}
-	if _, err := readCoderQuota(context.Background(), coderusage.BackendGrok, env); err == nil || !strings.Contains(err.Error(), "reports no quota") {
-		t.Fatalf("readCoderQuota(grok) error = %v", err)
-	}
-	if data, err := os.ReadFile(ran); err == nil {
-		t.Fatalf("grok was started: %s", data)
+	if _, err := readCoderQuota(context.Background(), "other", env); err == nil {
+		t.Fatal("an unknown coder was read")
 	}
 }
