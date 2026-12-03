@@ -128,3 +128,20 @@ verdict: pass
 notes:
 - [P2] web/console-nsh/pages/settings/RuntimePanel.tsx:264: in a browser the Nodes and JS objects rows show "Not measured yet" permanently (browserVm sends nodes/jsObjects/maxNodes as null and never changes them), which the acceptance's "not the placeholder" rules out; leave out the rows a host reports as null beside a real reading, or word them as not reported by this browser.
 - [P2] web/console-nsh/lib/mobileHost.ts:407: the Android/iOS app advertises no vmStats, so Settings › Status has no App JS VM card there and the request's "mobile app" part is unmet (nsh 0.8.0 exposes app JS only process memory, not the JS heap/objects/nodes); the owner should accept browser-only or open a follow-up for a native VM reading rather than faking one.
+
+## factory · 2026-12-03 20:10
+Shipped on the owner's word.
+
+- Merged `factory/FT250-app-js-vm-stats-nondesktop-settings-status` (`9d9fe8d`) into `master`
+  with merge commit `1223b38` (`--no-ff`); `master` published at `39650719` after rebasing onto the
+  `8db5f17c` that landed mid-run (`update docs`).
+- Tagged `v0.3.166`, pushed atomically with `master`.
+- Checks on the merged base: Go gate (`gofmt` / `go vet` / `go test ./...`) clean; `nsh check` clean;
+  the three touched Console test files pass (`settings-page-runtime-vm`, `settings-page-sections`,
+  `settings-page-runtime-layout`).
+- No linked issue or PR (`source` empty), so nothing was closed. Branch not deleted (`ship` is the
+  default `merge`, `tag`, `push`).
+- The review's two P2 notes stand unaddressed and are recorded here: (1) browser Nodes / JS objects
+  rows show "Not measured yet" permanently, which the acceptance's "not the placeholder" wording
+  disallows; (2) the Android/iOS mobile-app part of the request is not met — nsh 0.8.0 exposes app JS
+  only as process memory, so the card stays hidden there. Both are owner calls, not shipped fixes.
