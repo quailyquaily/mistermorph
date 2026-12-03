@@ -259,17 +259,28 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   topic chip, or a thread's card) returns to Solo: the bar's arrow, Android's Back
   and the iPhone's edge swipe. A topic opened any other way goes back to the topic
   list. The desktop layout has no such Back.
-- **Dashboard.** Beside Solo's own conversation on a wide window (about 314 points, one
-  column with the workspace panel, which takes its place), and on a phone in a sheet from
-  the bar's toggle, also with no thread and no job. Two sections, each with **See all**:
+- **Dashboard.** Solo mode's column on a wide window (about 314 points), and on a phone a
+  sheet from the bar's toggle, also with no thread and no job. On the wide window it stands
+  at the right of Solo's own conversation (one column there with the workspace panel,
+  which takes its place), and at the left of a topic opened from it: the same dashboard
+  crosses over, with the groups the reader opened and where they had scrolled, and is the
+  page's list there as the topics are in Topics mode, beside the workspace panel when that
+  is open. Its head is the **Solo** row, which stays while the rows scroll: the way back to
+  Solo's conversation, and the selected row while that conversation is shown. The row of the open topic is the selected one (a
+  soft fill, its words stronger), in whichever section lists it, and stays so as its work
+  moves it from group to group. A topic opened from an overview also has the way back to
+  that overview in the head. The toolbar's dashboard toggle hides and shows the dashboard
+  in either place, one choice for both, kept on the device. Under the head are the
+  pinned topics and two sections, each with **See all**:
   - *Current threads*, the threads Solo started, in three groups, each with its count and at
     most five rows, latest update first: **Wait for you** (an open question, an approval to
     decide, or a completion not viewed yet), **Working** (a task executes now and none waits
     for you) and **Other threads** (the rest: queued work, a pending task without an approval,
     failed, canceled and historical ones). A thread is in one group and moves by itself. Each
     group folds on its own. On a visit Working and Other threads are shut, and Wait for you is open
-    while a thread is in it; a group the reader opened or shut stays so until Solo's conversation
-    is left. Shut, Other threads reads no older topics. A completion is new when it came
+    while a thread is in it; a group the reader opened or shut stays so through the topics
+    opened from the dashboard and the way back, until Solo mode or the agent is left (on a
+    phone, until Solo's conversation is left). Shut, Other threads reads no older topics. A completion is new when it came
     after the topic's first look of this session, and stays until the topic itself is viewed
     in an active window; the dashboard, the overviews and Solo do not view it, and a
     question or an approval stays until it is answered. A count is what is known: `3+` while

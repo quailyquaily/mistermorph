@@ -191,7 +191,7 @@ test("a thread opened from the page is that thread; Back returns to the same pla
   await openGroups(app, ["other"]);
   await app.press(row("t0"));
   await app.waitFor("text:Conversation of t0.");
-  await app.press("id:chat-solo-back");
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
   expect(lastURL(app)).toBe("/e/default/chat/_solo");
 });
@@ -278,7 +278,7 @@ test("an address opens its page, whatever it was to show; the browser's back and
   expect(odd.app.count(row("run"))).toBe(1);
   const direct = await openSoloWork(w, { location: "/e/default/chat/run" });
   await direct.app.waitFor("text:Conversation of run.");
-  await direct.app.press("id:chat-solo-back");
+  await direct.app.press("id:solo-home");
   await direct.app.waitFor("text:Solo answers here.");
   // Without the endpoint in it, as the other pages' addresses.
   const short = await openSoloWork(w, { location: "/solo/jobs?show=all" });
@@ -390,7 +390,7 @@ test("opened by its address there is no entry to step back to: Solo takes the pl
   expect(await page.tab.back()).toBe(false);
   const topic = await openTab(mixed(), "/e/default/chat/idle");
   await topic.app.waitFor(CONVERSATION("idle"));
-  await topic.app.press("id:chat-solo-back");
+  await topic.app.press("id:solo-home");
   await topic.on(SOLO_AT, SOLO_SAYS);
   expect(topic.tab.entries()).toEqual([SOLO_AT]);
 });

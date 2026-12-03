@@ -2,7 +2,9 @@
 // they are in, and what a list shows in their place: that it is loading (with placeholder rows on the
 // pages), empty, or could not be refreshed. One row for both: who works there (the topic's avatar: its logo, and its name
 // opening the quiet line; a row without one has the topic's icon), the title (its whole text in the tooltip), one quiet line
-// that says its state or when it changed last, and the topic list's status mark.
+// that says its state or when it changed last, and the topic list's status mark. On the dashboard the
+// row of the topic that is open is the selected one (the topic list's soft fill, its words in a
+// stronger ink), and Solo has a row of its own in the head, the way back to its conversation (FT255).
 import type { JSX } from "nsh";
 import { cleanup, effect, Image, signal, Text, token, untracked, View } from "nsh";
 import { WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
@@ -112,6 +114,9 @@ function avatarOf(topic: unknown): RowAvatar | null {
   return avatar ? { name: avatarDisplayName(avatar, localeState.lang), style: avatarProfileImageStyle(avatar) } : null;
 }
 
+/** The selected row's fill: the topic list's (pages/chat/TopicSidebar.tsx), kept under the pointer and the keyboard's focus. */
+const SELECTED_ROW = "bg-selection focus-visible:bg-selection-strong";
+
 /** A row. Without `onPress` it is words only: nothing to open. */
 function Row(props: {
   title: string;
@@ -121,6 +126,8 @@ function Row(props: {
   /** Who works in the topic: its logo leads the row in place of `icon`, its name opens the note. */
   avatar?: RowAvatar | null;
   mobile: boolean;
+  /** Its topic is the one open beside the list. */
+  selected?: boolean;
   onPress?: () => void;
   /** Hears that the row has the keyboard's focus, and that it has not any more (gone with it, too). */
   focus?: AccordionFocus;
@@ -138,8 +145,13 @@ function Row(props: {
         </If>
       </View>
       <View class="min-w-0 flex-1 gap-px">
-        <FadeText text={props.title} class={topicTitleClass(props.mobile)} noTooltip />
-        <FadeText text={note()} class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground" noTooltip testID={`${props.testID}-note`} />
+        <FadeText text={props.title} class={`${topicTitleClass(props.mobile)} ${props.selected ? "font-medium" : ""}`} noTooltip />
+        <FadeText
+          text={note()}
+          class={`text-xs text-(--text-xs) leading-(--leading-16) ${props.selected ? "text-subtle" : "text-muted-foreground"}`}
+          noTooltip
+          testID={`${props.testID}-note`}
+        />
       </View>
       <If when={props.dot}>
         <StatusDot status={props.dot} label={dotLabel(props.dot, props.note)} testID={`${props.testID}-${props.dot}`} />
@@ -163,9 +175,10 @@ function Row(props: {
           onFocus={() => props.focus?.onFocus()}
           onBlur={() => props.focus?.onBlur()}
           accessibilityLabel={name()}
+          accessibilityState={{ selected: Boolean(props.selected) }}
           tooltip={<Tip text={props.title} />}
           testID={props.testID}
-          class={`${box()} transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
+          class={`${box()} transition-colors duration-[180ms] ${props.selected ? SELECTED_ROW : "hover:bg-hover-soft focus-visible:bg-hover"}`}
         >
           {content()}
         </View>
@@ -174,13 +187,14 @@ function Row(props: {
   );
 }
 
-export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; onOpen: (row: SoloThreadRow) => void; focus?: AccordionFocus }) {
+export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; selected?: boolean; onOpen: (row: SoloThreadRow) => void; focus?: AccordionFocus }) {
   return (
     <Row
       title={titleOf(props.row.topic)}
       note={soloThreadNote(props.row)}
       dot={threadDot(props.row.state)}
       mobile={props.mobile}
+      selected={props.selected}
       icon={<Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />}
       avatar={avatarOf(props.row.topic)}
       onPress={() => props.onOpen(props.row)}
@@ -191,13 +205,14 @@ export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; 
 }
 
 /** A pinned topic's: the same as a thread's, whoever began the topic. (It may be listed as a thread too.) */
-export function SoloPinnedRowView(props: { row: SoloThreadRow; mobile: boolean; onOpen: (row: SoloThreadRow) => void }) {
+export function SoloPinnedRowView(props: { row: SoloThreadRow; mobile: boolean; selected?: boolean; onOpen: (row: SoloThreadRow) => void }) {
   return (
     <Row
       title={titleOf(props.row.topic)}
       note={soloThreadNote(props.row)}
       dot={threadDot(props.row.state)}
       mobile={props.mobile}
+      selected={props.selected}
       icon={<Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />}
       avatar={avatarOf(props.row.topic)}
       onPress={() => props.onOpen(props.row)}
@@ -206,13 +221,14 @@ export function SoloPinnedRowView(props: { row: SoloThreadRow; mobile: boolean; 
   );
 }
 
-export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; onOpen: (row: SoloJobRow) => void }) {
+export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; selected?: boolean; onOpen: (row: SoloJobRow) => void }) {
   return (
     <Row
       title={props.row.topic ? titleOf(props.row.topic) : soloJobTitle(props.row.jobID) || t("chat_topic_cron_untitled")}
       note={soloJobNote(props.row)}
       dot={jobDot(props.row)}
       mobile={props.mobile}
+      selected={props.selected}
       icon={
         <If when={props.row.topic?.icon} else={<Icon name="PhAlarm" size={20} color="subtle" />}>
           <Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />
@@ -222,6 +238,31 @@ export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; onOpen
       onPress={props.row.topicID ? () => props.onOpen(props.row) : undefined}
       testID={`solo-job-${props.row.jobID}`}
     />
+  );
+}
+
+/**
+ * Solo's own row, the dashboard's head: the way to Solo's conversation from a topic opened beside
+ * the dashboard, and the selected row while that conversation is the one shown.
+ */
+export function SoloHomeRow(props: { selected: boolean; onPress: () => void }) {
+  return (
+    <View
+      role="button"
+      onPress={() => props.onPress()}
+      accessibilityLabel={t("chat_topic_solo")}
+      accessibilityState={{ selected: props.selected }}
+      tooltip={props.selected ? undefined : <Tip text={t("chat_back_to_solo")} />}
+      testID="solo-home"
+      class={`min-h-10 flex-row items-center gap-2.5 rounded-(--radius) border border-transparent px-3 py-2 transition-colors duration-[180ms] ${
+        props.selected ? SELECTED_ROW : "hover:bg-hover-soft focus-visible:bg-hover"
+      }`}
+    >
+      <View class="size-5 items-center justify-center overflow-hidden" accessibilityElementsHidden>
+        <Icon name="PhUserCircle" size={20} color="subtle" />
+      </View>
+      <Text class={`min-w-0 flex-1 ${topicTitleClass(false)} ${props.selected ? "font-medium" : ""} line-clamp-1`}>{t("chat_topic_solo")}</Text>
+    </View>
   );
 }
 

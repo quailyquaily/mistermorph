@@ -205,14 +205,32 @@ test("a group folds on its own, by a press, with the others open; a refresh does
   await app.waitFor(heading("waiting"));
   await settle(app);
   expect([countOf(app, "waiting"), open(app)]).toEqual(["1", ["waiting"]]);
-  // Another conversation and back is one too.
+  // A thread opened from it and the way back are the same visit on a wide window: the dashboard
+  // is beside the thread meanwhile, as the reader left it (tests/chat-solo-columns.test.tsx).
   await fold(app, "other");
   await app.press(row("ask"));
   await app.waitFor("text:Conversation of ask.");
-  await app.press("id:chat-solo-back");
+  expect(open(app)).toEqual(["waiting", "other"]);
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
   await settle(app);
-  expect(open(app)).toEqual(["waiting"]);
+  expect(open(app)).toEqual(["waiting", "other"]);
+  const phone = await openSoloWork(mixed(), PHONE);
+  await phone.app.press(BUTTON);
+  await settle(phone.app);
+  await openGroups(phone.app, ["other"]);
+  expect(open(phone.app)).toEqual(["waiting", "other"]);
+  // On a phone a thread opened from the sheet and Back is one too, as it was.
+  await phone.app.press(`${SHEET} >> ${row("idle")}`);
+  await settle(phone.app, 2000);
+  await phone.app.waitFor("text:Conversation of idle.");
+  await phone.app.press("id:chat-back");
+  await settle(phone.app, 2000);
+  await phone.app.waitFor("text:Solo answers here.");
+  await phone.app.press(BUTTON);
+  await settle(phone.app);
+  await phone.app.waitFor(`${SHEET} >> ${heading("waiting")}`);
+  expect(open(phone.app)).toEqual(["waiting"]);
 });
 
 test("a question answered, an approval decided and a run that ends move a thread once between the groups by themselves", async () => {
@@ -272,7 +290,7 @@ test("only the topic itself being viewed acknowledges its completion: not the da
   await app.press(row("a"));
   await app.waitFor("text:Conversation of a.");
   await poll(app);
-  await app.press("id:chat-solo-back");
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
   await settle(app);
   expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["b"]);
@@ -280,7 +298,7 @@ test("only the topic itself being viewed acknowledges its completion: not the da
   await app.press(row("b"));
   await app.waitFor("text:Conversation of b.");
   await poll(app);
-  await app.press("id:chat-solo-back");
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
   await settle(app);
   expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["b"]);
@@ -304,7 +322,7 @@ test("a topic open in a window nobody looks at is not viewed: its completion wai
   w.activity = [idle("a", "t1", 0)];
   await poll(app);
   // To Solo with the window still behind another: not acknowledged on the way either.
-  await app.press("id:chat-solo-back");
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
   await poll(app);
   expect(inGroup(app, "waiting", ["a"])).toEqual(["a"]);
@@ -314,7 +332,7 @@ test("a topic open in a window nobody looks at is not viewed: its completion wai
   // Looked at, in the topic.
   await app.press(row("a"));
   await app.waitFor("text:Conversation of a.");
-  await app.press("id:chat-solo-back");
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
   await settle(app);
   expect(inGroup(app, "waiting", ["a"])).toEqual([]);
@@ -595,8 +613,8 @@ test("a job's topic opens from the dashboard in Solo mode, and Back goes to Solo
   await poll(app);
   expect(lastURL(app)).toBe("/e/default/chat/_cron_backup");
   expect(app.shows("text:Conversation of _cron_backup.")).toBe(true);
-  // No threads: the list at the left is there for the way back.
-  await app.press("id:chat-solo-back");
+  // The dashboard is the list at its left now: Solo's row is the way back.
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
   expect(lastURL(app)).toBe("/e/default/chat/_solo");
   // Its address too.

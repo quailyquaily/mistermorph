@@ -1,8 +1,9 @@
 // Solo mode (lib/stores/chatModeStore.js): the chat page is Solo's conversation and the work threads
 // it started, and Topics mode is the topic list as it always was; one or the other, chosen on this
 // device. In Solo mode the navigation's item is named Solo, the page opens on Solo with its dashboard at
-// the conversation's right (tests/chat-solo-dashboard.test.tsx), the list at the left of an open thread
-// holds only Solo's threads, and on a phone Solo is the page itself, with its dashboard in a sheet.
+// the conversation's right (tests/chat-solo-dashboard.test.tsx), the same dashboard is the list at the
+// left of an open thread (tests/chat-solo-columns.test.tsx), and on a phone Solo is the page itself,
+// with its dashboard in a sheet.
 import { expect, test } from "nsh/test";
 import { openConsole, type ApiHandler, type ApiRequest } from "./harness";
 import { openGroups } from "./soloWorkStub";
@@ -80,11 +81,12 @@ test("Solo mode on a desktop: the page opens on Solo, the navigation says Solo, 
   // Nothing else of the topic list: not the other topics, not Solo as a row.
   expect(app.count("text:Trip plans")).toBe(0);
   expect(app.count("id:chat-topic-row-_solo") + app.count("id:solo-thread-_solo")).toBe(0);
-  // On Solo itself there is nowhere to go back to.
+  // On Solo itself there is nowhere to go back to: its own row is the selected one.
   expect(app.count("id:chat-solo-back")).toBe(0);
+  expect(app.accessibility("id:solo-home")?.selected).toBe(true);
 });
 
-test("a thread opened from the list shows with the way back to Solo as the list's head", async () => {
+test("a thread opened from the dashboard has the dashboard at its left, with Solo's row as the way back", async () => {
   const { app } = await openConsole({ location: "/e/default/chat", kv: SOLO, api: runtime() });
   await app.waitFor("text:Solo answers here.");
   await dashboardShown(app);
@@ -92,16 +94,18 @@ test("a thread opened from the list shows with the way back to Solo as the list'
   await app.press("id:solo-thread-thread-1");
   await app.waitFor("text:Working in the thread.");
   expect(lastLocation(app).endsWith("/chat/thread-1")).toBe(true);
-  await app.waitFor("id:chat-solo-back");
-  // The list stays, with the same threads; its head is the way back only.
-  expect(app.shows("id:chat-topic-sidebar >> text:Build report")).toBe(true);
+  // The dashboard stays, with the same threads; no topic list takes its place, and nothing of one.
+  expect(app.shows("id:chat-solo-dashboard >> text:Build report")).toBe(true);
+  expect(app.count("id:chat-topic-sidebar")).toBe(0);
   expect(app.count("id:chat-topics-title")).toBe(0);
   expect(app.count("id:chat-mode-menu-trigger")).toBe(0);
   expect(app.count("id:chat-topics-view-agents")).toBe(0);
   expect(app.count("id:chat-topic-new")).toBe(0);
-  await app.press("id:chat-solo-back");
+  expect(app.count("id:chat-solo-back")).toBe(0);
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
-  await app.waitFor("id:chat-solo-back", { state: "gone" });
+  expect(lastLocation(app).endsWith("/chat/_solo")).toBe(true);
+  expect(app.shows("id:chat-solo-dashboard >> text:Build report")).toBe(true);
 });
 
 test("a topic outside Solo's threads is not on the Solo page: its address opens Solo", async () => {
@@ -216,10 +220,14 @@ test("the panel kept open stays so on a wide window: on Solo, back from a thread
   const { app } = await openConsole({ location: "/e/default/chat/thread-1", kv: { ...SOLO, [PANEL_KEY]: "true" }, api: runtime() });
   await app.waitFor("text:Working in the thread.");
   await app.waitFor("id:chat-right-panel");
-  await app.press("id:chat-solo-back");
+  // Beside the thread both stand: the dashboard at its left, the panel at its right.
+  expect(app.count("id:chat-solo-dashboard")).toBe(1);
+  await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
   await app.wait(400);
   expect(app.count("id:chat-right-panel")).toBe(1);
+  // At Solo's right one column stands at a time: the panel, kept open, is the one.
+  expect(app.count("id:chat-solo-dashboard")).toBe(0);
   await app.setViewport(PHONE.width, PHONE.height);
   await app.waitFor("id:chat-solo-threads-button");
   expect(panelKept(app)).toEqual([]);
@@ -244,7 +252,7 @@ test("the mode is chosen in Settings and in the phone's bar, and kept on the dev
   await chat.app.waitFor("id:chat-topic-sidebar >> text:Trip plans");
 });
 
-test("the list beside an open thread groups Solo's threads by what they ask of the reader, each with a second line", async () => {
+test("the list beside an open thread is the dashboard: its groups, each thread once with its second line", async () => {
   const older = new Date(Date.now() - 3 * 86_400_000).toISOString();
   const topics = [
     ...TOPICS,
@@ -267,23 +275,25 @@ test("the list beside an open thread groups Solo's threads by what they ask of t
       },
     },
   });
-  await app.waitFor("id:chat-topic-sidebar >> text:WAITING ON YOU");
+  await app.waitFor("text:Working in the thread.");
+  await app.waitFor("id:chat-solo-dashboard >> id:solo-thread-thread-3");
+  await openGroups(app, ["working", "other"]);
   const texts = app.texts();
   const at = (text: string) => texts.indexOf(text);
-  // Waiting first, then running, then the rest by day; a thread is listed once.
-  expect(at("WAITING ON YOU")).toBeGreaterThan(-1);
-  expect(at("WAITING ON YOU")).toBeLessThan(at("Backup check"));
-  expect(at("Backup check")).toBeLessThan(at("RUNNING"));
-  expect(at("RUNNING")).toBeLessThan(at("Weekly summary"));
+  // The dashboard's groups, not a flat list: what waits, what works, then the others.
+  expect(app.count("id:chat-topic-sidebar")).toBe(0);
+  expect(at("Wait for you")).toBeGreaterThan(-1);
+  expect(at("Wait for you")).toBeLessThan(at("Backup check"));
+  expect(at("Backup check")).toBeLessThan(at("Working"));
+  expect(at("Working")).toBeLessThan(at("Weekly summary"));
   expect(at("Weekly summary")).toBeLessThan(at("Build report"));
   expect(at("Build report")).toBeLessThan(at("Old notes"));
   expect(texts.filter((text) => text === "Backup check").length).toBe(1);
   // The second line: the state while it waits or runs, else when the thread last changed.
-  expect(app.count("id:chat-solo-thread-note-thread-3")).toBe(1);
-  expect(texts[at("Backup check") + 1]).toBe("Waiting for you");
+  expect(texts[at("Backup check") + 1]).toBe("Waiting for your answer");
   expect(texts[at("Weekly summary") + 1]).toBe("Running");
-  expect(app.count("id:chat-solo-thread-note-thread-1")).toBe(1);
-  expect(app.count("id:chat-solo-thread-note-thread-4")).toBe(1);
+  expect(app.count("id:solo-thread-thread-1-note")).toBe(1);
+  expect(app.count("id:solo-thread-thread-4-note")).toBe(1);
   // Every row here is one of Solo's threads: none is marked as such.
   expect(app.count("id:chat-topic-from-solo-thread-1")).toBe(0);
 });
@@ -305,16 +315,16 @@ test("the dashboard toggle beside the panel toggle hides and shows Solo's dashbo
   await app.waitFor("id:chat-solo-dashboard");
   expect(dashboardKept(app)).toEqual(["false", "true"]);
 
-  // Shut on this device: it opens shut, and a thread still has its list at its left.
+  // Shut on this device: it opens shut, beside Solo and beside a thread, with its toggle in both.
   const shut = await openConsole({ location: "/e/default/chat", kv: { ...SOLO, "mistermorph.chat.soloDashboard": "false" }, api: runtime() });
   await shut.app.waitFor("text:Solo answers here.");
   expect(shut.app.count("id:chat-solo-dashboard")).toBe(0);
   expect(shut.app.count("id:chat-solo-dashboard-toggle")).toBe(1);
   const thread = await openConsole({ location: "/e/default/chat/thread-1", kv: { ...SOLO, "mistermorph.chat.soloDashboard": "false" }, api: runtime() });
   await thread.app.waitFor("text:Working in the thread.");
-  expect(thread.app.count("id:chat-topic-sidebar")).toBe(1);
-  // The toggle is the dashboard's: not beside a thread, not in Topics mode, not on a phone.
-  expect(thread.app.count("id:chat-solo-dashboard-toggle")).toBe(0);
+  expect(thread.app.count("id:chat-solo-dashboard") + thread.app.count("id:chat-topic-sidebar")).toBe(0);
+  expect(thread.app.count("id:chat-solo-dashboard-toggle")).toBe(1);
+  // The toggle is the dashboard's: not in Topics mode, not on a phone.
   const topicsMode = await openConsole({ location: "/e/default/chat/_solo", api: runtime() });
   await topicsMode.app.waitFor("text:Solo answers here.");
   expect(topicsMode.app.count("id:chat-solo-dashboard-toggle")).toBe(0);
@@ -368,13 +378,20 @@ test("the two toggles are one toolbar pill; one column at a time, and opening on
   await both.app.waitFor("id:chat-right-panel");
   expect(both.app.count("id:chat-solo-dashboard")).toBe(0);
 
-  // Beside a thread the pill holds the panel toggle alone, and the thread list stays with the panel.
+  // Beside a thread the pill holds both too, and there the two stand together: the dashboard is
+  // at the thread's left, the panel at its right.
   const thread = await openConsole({ location: "/e/default/chat/thread-1", kv: SOLO, api: runtime() });
   await thread.app.waitFor("text:Working in the thread.");
   await thread.app.waitFor("id:chat-workspace-toggle");
   expect(thread.app.count("id:chat-toolbar >> id:chat-workspace-toggle")).toBe(1);
-  expect(thread.app.count("id:chat-solo-dashboard-toggle")).toBe(0);
+  expect(thread.app.count("id:chat-toolbar >> id:chat-solo-dashboard-toggle")).toBe(1);
   await thread.app.press("id:chat-workspace-toggle");
   await thread.app.waitFor("id:chat-right-panel");
-  expect(thread.app.count("id:chat-topic-sidebar")).toBe(1);
+  expect(thread.app.count("id:chat-solo-dashboard")).toBe(1);
+  await thread.app.press("id:chat-solo-dashboard-toggle");
+  await thread.app.waitFor("id:chat-solo-dashboard", { state: "gone" });
+  expect(thread.app.count("id:chat-right-panel")).toBe(1);
+  await thread.app.press("id:chat-solo-dashboard-toggle");
+  await thread.app.waitFor("id:chat-solo-dashboard");
+  expect(thread.app.count("id:chat-right-panel")).toBe(1);
 });
