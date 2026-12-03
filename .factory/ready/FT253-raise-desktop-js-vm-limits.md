@@ -108,3 +108,7 @@ Installs: none beyond the repository's pinned dependencies. The Linux `desktop/n
 Test result: `cargo test` in `desktop/nsh` — 121 passed, 0 failed, 5 ignored; integration suites `nsh_features` (1 passed) and `paste_image` (5 passed) ok. Repo `test` — `gofmt -l .` clean, `go vet ./...` clean, `go test ./...` ok.
 Not checked: the Settings › Status card in a running window (the limits apply to a window opened after the change), and macOS/Windows builds. This change touches no Console source, so `web/console-nsh/scripts/test.sh` was not run.
 Not claimed: whether the reported freeze was the heap, the call budget or the node count; this raises all three and does not claim which one the user hit.
+
+## factory · review · 2026-12-03 21:34
+head: 2d75ad5cb40310798e8581c9017e48cffc5ebd51
+verdict: pass
