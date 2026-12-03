@@ -1,7 +1,9 @@
 // The phone's page bar as floating islands (components/frame/phoneBar.tsx,
 // design/floating-page-bar.md), on the real pages: a topic an avatar works on has an island with
 // its picture, its title and what the avatar does; a topic without one, and a Settings subpage,
-// have their title plain; Solo's island is the mode menu's trigger. The row's room (its 8pt top gap
+// have their title plain; Solo's island is the mode menu's trigger. The island form's fade covers
+// the row's top gap only; the plain form's runs the full width to the row's foot and is gone 24pt
+// below it. The row's room (its 8pt top gap
 // and its 44pt islands) starts the page's scroller with glass and without, since the islands float
 // either way; a wide window keeps the 57pt bar, and a phone's top-level pages their own heads.
 // Headless nsh reads no styles: the glass is told by the islands' test ids, the sizes by the
@@ -9,7 +11,7 @@
 // checked in Chrome.
 import { expect, test } from "nsh/test";
 import { barRooms, openConsole, type ApiHandler, type ApiRequest } from "./harness";
-import { ISLAND_IMAGE, ISLAND_IMAGE_INSET, PHONE_BAR_GAP, PHONE_BAR_ISLAND, PHONE_BAR_SIDE, PHONE_BAR_TOP } from "../components/frame/phoneBar";
+import { ISLAND_IMAGE, ISLAND_IMAGE_INSET, PHONE_BAR_GAP, PHONE_BAR_ISLAND, PHONE_BAR_PLAIN_FADE, PHONE_BAR_SIDE, PHONE_BAR_TOP } from "../components/frame/phoneBar";
 import { toolbarPillWidth, TOOLBAR_PILL_HEIGHT } from "../components/shared/ToolbarPill";
 import { GLASS_BLUR, GLASS_TINT, glassFill } from "../lib/glassPolicy";
 
@@ -53,6 +55,9 @@ const SOLO = { "mistermorph.chatMode": "solo" };
 
 test("the row's numbers are the design's", () => {
   expect([PHONE_BAR_ISLAND, PHONE_BAR_SIDE, PHONE_BAR_TOP, PHONE_BAR_GAP]).toEqual([44, 12, 8, 8]);
+  // The plain form's fade is gone 24pt below the row's foot: 76pt from the row's top.
+  expect(PHONE_BAR_PLAIN_FADE).toBe(24);
+  expect(ROOM + PHONE_BAR_PLAIN_FADE).toBe(76);
   expect([ISLAND_IMAGE, ISLAND_IMAGE_INSET]).toEqual([36, 3]);
   // The picture is concentric with the island's end.
   expect(ISLAND_IMAGE + 2 * ISLAND_IMAGE_INSET + 2).toBe(PHONE_BAR_ISLAND);
@@ -77,6 +82,9 @@ test("a topic an avatar works on: an island with its picture, its title and when
   // No plain title beside the island, and no slot at its end: the workspace's toggle is the pill.
   expect(app.count("id:phone-bar-title")).toBe(0);
   expect(app.count("id:chat-bar-pill >> id:chat-workspace-toggle")).toBe(1);
+  // The island form's fade covers the row's top gap only, gone at the islands' top: the glass has the page to blur.
+  expect(app.count(`id:chat-bar >> id:phone-bar-fade.island-${PHONE_BAR_TOP}`)).toBe(1);
+  expect(app.count(`id:chat-bar >> id:phone-bar-fade.plain-${ROOM + PHONE_BAR_PLAIN_FADE}`)).toBe(0);
   // The island is not a button: pressing it opens nothing and leaves the topic open.
   expect(app.count("id:chat-bar-island >> role:button")).toBe(0);
   // The history starts under the row's room; no 57pt bar is left.
@@ -104,9 +112,10 @@ test("a topic without an avatar: its title plain and centred, between the back c
   expect(app.shows("id:chat-bar >> text:Trip plans")).toBe(true);
   expect(app.count("id:chat-bar-island")).toBe(0);
   expect(app.shows("id:chat-bar >> id:chat-back")).toBe(true);
-  // The title has a fade of its own behind its line.
-  expect(app.count("id:chat-bar >> id:phone-bar-title-fade")).toBe(1);
-  expect(app.count("id:chat-bar >> id:phone-bar-fade")).toBe(1);
+  // The plain form's fade: the full width, down to the row's foot and gone 24pt below it (the
+  // title has the page's colour behind its line, and no fade of its own).
+  expect(app.count(`id:chat-bar >> id:phone-bar-fade.plain-${ROOM + PHONE_BAR_PLAIN_FADE}`)).toBe(1);
+  expect(app.count("id:chat-bar >> id:phone-bar-fade.island-8")).toBe(0);
 });
 
 test("Solo: its name in an island that opens the mode menu, and the pill with its two toggles", async () => {
@@ -117,6 +126,7 @@ test("Solo: its name in an island that opens the mode menu, and the pill with it
   expect(app.count("id:chat-back")).toBe(0);
   expect(app.count("id:chat-bar >> id:phone-bar-slot-start")).toBe(0);
   expect(app.count("id:phone-bar-title")).toBe(0);
+  expect(app.count(`id:chat-bar >> id:phone-bar-fade.island-${PHONE_BAR_TOP}`)).toBe(1);
   for (const id of ["chat-solo-threads-button", "chat-workspace-toggle"]) expect(app.count(`id:chat-toolbar >> id:${id}`)).toBe(1);
   // The island is the menu's trigger.
   await app.press("id:chat-mode-menu-trigger");
@@ -150,6 +160,8 @@ for (const glass of [false, true]) {
     // The back circle lies on an island's ground: glass where the window draws it, else solid.
     expect(app.count("id:settings-back-island.glass")).toBe(glass ? 1 : 0);
     expect(app.count("id:settings-back-island")).toBe(glass ? 0 : 1);
+    // The plain form's fade, to 24pt below the row's foot.
+    expect(app.count(`id:phone-bar-fade.plain-${ROOM + PHONE_BAR_PLAIN_FADE}`)).toBe(1);
     // A side without a button keeps an empty slot, so the title does not move between levels.
     expect(app.count("id:phone-bar-slot-end")).toBe(1);
     // Back: the Settings list, a top-level page, with its own head and no row.

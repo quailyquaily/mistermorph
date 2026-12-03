@@ -20,8 +20,9 @@
 // glass the islands are solid, and float all the same.
 //
 // The page lies below the status bar (the app's frame keeps it there, lib/systemInsets.ts), so the
-// row's top is the top safe area's foot. The fade over the page's top ends at the islands' top:
-// over them the glass would have nothing to blur.
+// row's top is the top safe area's foot. With an island in the middle the fade over the page's top
+// ends at the islands' top: over them the glass would have nothing to blur. With a plain title it
+// runs the full width to the row's foot and is gone 24pt below it.
 import type { JSX } from "nsh";
 import { platform, signal, token, View } from "nsh";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
@@ -48,13 +49,15 @@ export const ISLAND_END = 16;
 /** The middle island's two lines at the standard font size: the 15pt title's and the 12pt note's. */
 const ISLAND_TITLE_LINE = 18;
 const ISLAND_NOTE_LINE = 15;
-/** How far the plain title's fade reaches past its line above and below. */
-const PLAIN_FADE_REACH = 5;
+/** How far below the row's foot the plain form's fade is gone. */
+export const PHONE_BAR_PLAIN_FADE = 24;
 
 /** The islands' height at the font size shown: 44pt, more only where the island's two lines need it. */
 export const phoneBarIsland = () => Math.max(PHONE_BAR_ISLAND, Math.ceil(textPoints(ISLAND_TITLE_LINE) + textPoints(ISLAND_NOTE_LINE) + 2 * ISLAND_IMAGE_INSET));
 /** The room the row takes at the top of its page: its top gap and its islands. */
 export const phoneBarRoom = () => PHONE_BAR_TOP + phoneBarIsland();
+/** How far down from the row's top its fade reaches: `plain`, 24pt past the row's foot; else (an island in the middle) to the islands' top. */
+export const phoneBarFade = (plain: boolean) => (plain ? phoneBarRoom() + PHONE_BAR_PLAIN_FADE : PHONE_BAR_TOP);
 
 /** The room a page's bar takes over the scroller under it: the phone's row, or a wide window's glass bar (0 there without glass). */
 export function pageBarRoom(): number {
@@ -209,9 +212,15 @@ export function PhoneBar(props: {
   // The title's room: the row less twice the wider side (its inset, its buttons and the gap after them).
   const titleRoom = () => Math.max(0, width() - 2 * (PHONE_BAR_SIDE + Math.max(left(), right(), PHONE_BAR_ISLAND) + PHONE_BAR_GAP));
   const paper = () => String(token("paper"));
-  // The soft oval behind the plain title: capsules of the page's colour one inside another, each
-  // a part of the way to solid, so the oval is nearly the paper at its middle and gone at its rim.
-  const FADE_STEPS = [0, 3, 6, 9];
+  const clear = () => withAlpha(paper(), "00");
+  // The fade over the page's top, in place of a bar's fill and hairline, in the page's colour.
+  // Island form: over the row's top gap only, gone at the islands' top (over them the glass would
+  // have nothing to blur). Plain form: the full width down to the row's foot, gone 24pt below it,
+  // so the title has the page's own colour behind its line.
+  const fade = () =>
+    plain()
+      ? `linear-gradient(to bottom, ${paper()} 0px, ${paper()} ${phoneBarRoom()}px, ${clear()} ${phoneBarFade(true)}px)`
+      : `linear-gradient(to bottom, ${paper()}, ${clear()})`;
   return (
     <View
       class={`relative z-10 ${props.class ?? ""}`}
@@ -219,12 +228,12 @@ export function PhoneBar(props: {
       onLayout={(event: LayoutEvent) => width.set(event.bounds.size.width)}
       testID={props.testID ?? "phone-bar"}
     >
-      {/* The fade over the page's top, in place of a bar's fill and hairline: the page's colour, gone at the islands' top. */}
+      {/* The fade (see above). In the plain form it reaches past the row's foot, over the page under it. */}
       <View
         accessibilityElementsHidden
         class="absolute left-0 right-0 top-0"
-        style={{ height: PHONE_BAR_TOP, pointerEvents: "none", backgroundImage: `linear-gradient(to bottom, ${paper()}, ${withAlpha(paper(), "00")})` }}
-        testID="phone-bar-fade"
+        style={{ height: phoneBarFade(plain()), pointerEvents: "none", backgroundImage: fade() }}
+        testID={`phone-bar-fade.${plain() ? "plain" : "island"}-${Math.round(phoneBarFade(plain()))}`}
       />
       {/* The plain title, centred on the row whatever its sides hold. */}
       <If when={plain() && props.title}>
@@ -233,26 +242,13 @@ export function PhoneBar(props: {
           style={{ top: PHONE_BAR_TOP, height: phoneBarIsland(), pointerEvents: "none" }}
         >
           <View class="items-center" style={{ width: titleRoom() }}>
-            {/* As wide as the title's line (or its room, when it is cut): the fade reaches past it on every side. */}
-            <View class="relative max-w-full">
-              <View
-                class="absolute"
-                style={{ left: -ISLAND_END, right: -ISLAND_END, top: -PLAIN_FADE_REACH, bottom: -PLAIN_FADE_REACH }}
-                accessibilityElementsHidden
-                testID="phone-bar-title-fade"
-              >
-                <Each of={FADE_STEPS} key={(step) => step}>
-                  {(step) => <View class="absolute rounded-full bg-paper/45" style={{ left: step(), right: step(), top: step() / 3, bottom: step() / 3 }} />}
-                </Each>
-              </View>
-              <FadeText
-                text={props.title ?? ""}
-                role="header"
-                noTooltip
-                class="text-(--text-17) font-semibold leading-(--leading-22) text-foreground"
-                testID="phone-bar-title"
-              />
-            </View>
+            <FadeText
+              text={props.title ?? ""}
+              role="header"
+              noTooltip
+              class="text-(--text-17) font-semibold leading-(--leading-22) text-foreground"
+              testID="phone-bar-title"
+            />
           </View>
         </View>
       </If>
