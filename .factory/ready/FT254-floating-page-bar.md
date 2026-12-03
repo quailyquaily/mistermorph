@@ -91,3 +91,11 @@ One remaining difference from `design/floating-page-bar.md`: the island form's s
 the status bar and clips there; the owner's amended wording keeps this form's fade as the status bar
 only). Phone-width screenshots (390×844, headless Chrome) otherwise matched the spec's sizes, colours
 and spacing.
+
+## factory · review · 2026-12-04 02:20
+head: d2873b4c2a470f737d2f40dce5b80961a4f6afd3
+verdict: pass
+notes:
+- [P3] web/console-nsh/pages/chat/chatController.ts:886: a topic waiting for approval reads "<name> · working" (composerRunning() is true for pending/queued tasks); the handoff says waiting shows "last active".
+- [P3] web/console-nsh/pages/solo/SoloWorkspacesPage.tsx:180: the row's end is a 38pt solid primary Add button, not a 44pt glass island/ToolbarPill.
+- [P3] web/console-nsh/pages/logs/LogsPage.tsx:546: a phone Logs page floats its bar but its body takes no underPageBar()/PageBarRoom, so the 76pt plain fade lies over a body that never scrolls under the row.
