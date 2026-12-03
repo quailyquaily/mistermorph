@@ -108,7 +108,7 @@ export const origin = () => config.origin;
 /** The browser's `isSecureContext`, or null when the host did not report it. */
 export const secureContext = (): boolean | null =>
   typeof config.secureContext === "boolean" ? config.secureContext : null;
-/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `openLog`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`. */
+/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `openLog`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
 export const hasFeature = (name: string) => config.features.includes(name);
 
 /* ---------- the hardware keyboard (phone app) ---------- */
@@ -733,6 +733,97 @@ export async function saveNetworkProxy(change: NetworkProxyChange): Promise<Netw
   if (!answer.ok) throw new NetworkProxyError(answer.error, answer.fields ?? {}, answer.message ?? "");
   return { saved: answer.saved, running: answer.running, pending: answer.pending, credentialStore: answer.credentialStore };
 }
+
+/* ---------- the desktop app's JS VM (`hasFeature("vmStats")`) ---------- */
+
+/** The app's JS VM as the desktop shell reports it (`morph.desktop.vm`, desktop/nsh/src/host.rs). */
+export interface VmStats {
+  /** The VM's limits; null for one it does not have. */
+  limits: { memoryBytes: number | null; callBudgetMs: number | null; maxNodes: number | null };
+  /**
+   * What it holds, as the engine read it after its last idle collection (not this moment's);
+   * null until the first one after the watch began.
+   */
+  usage: { jsHeapBytes: number; jsObjects: number; nodes: number; nodeIds: number } | null;
+}
+
+/** The host shows the VM: only the desktop app, which embeds it, can. */
+export const hasVmStats = () => hosted && isDesktop() && hasFeature("vmStats");
+
+const wholeOrNull = (value: unknown) => (typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null);
+
+/** A host answer as VmStats; null when it is not one (a limit or a count that is not a whole number). */
+export function parseVmStats(raw: unknown): VmStats | null {
+  if (!raw || typeof raw !== "object") return null;
+  const { limits, usage } = raw as { limits?: unknown; usage?: unknown };
+  if (!limits || typeof limits !== "object") return null;
+  const l = limits as Record<string, unknown>;
+  // A limit is a whole number, or null for one the VM does not have.
+  const limitKeys = ["memoryBytes", "callBudgetMs", "maxNodes"] as const;
+  if (limitKeys.some((key) => l[key] !== null && wholeOrNull(l[key]) === null)) return null;
+  const parsedLimits = { memoryBytes: wholeOrNull(l.memoryBytes), callBudgetMs: wholeOrNull(l.callBudgetMs), maxNodes: wholeOrNull(l.maxNodes) };
+  if (usage === null || usage === undefined) return { limits: parsedLimits, usage: null };
+  if (typeof usage !== "object") return null;
+  const u = usage as Record<string, unknown>;
+  const jsHeapBytes = wholeOrNull(u.jsHeapBytes);
+  const jsObjects = wholeOrNull(u.jsObjects);
+  const nodes = wholeOrNull(u.nodes);
+  const nodeIds = wholeOrNull(u.nodeIds);
+  if (jsHeapBytes === null || jsObjects === null || nodes === null || nodeIds === null) return null;
+  return { limits: parsedLimits, usage: { jsHeapBytes, jsObjects, nodes, nodeIds } };
+}
+
+/**
+ * Counts what watches something the host does while watched: `send(true)` when the first watcher
+ * starts, `send(false)` when the last one stops. Each watch's `stop` counts once.
+ */
+export function watchCounter(send: (on: boolean) => Promise<void>) {
+  let watchers = 0;
+  return (): { started: Promise<void>; stop: () => void } => {
+    watchers += 1;
+    const started = watchers === 1 ? send(true) : Promise.resolve();
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      watchers -= 1;
+      if (watchers === 0) void send(false);
+    };
+    return { started, stop };
+  };
+}
+
+/** Tells the host to sample the VM or to stop; a refusal is not the caller's to handle. */
+async function sendVmWatch(on: boolean) {
+  try {
+    await hostChannel.call("morph.desktop.vm.watch", { on }, { timeout: 3000 });
+  } catch {
+    // The card says the VM is not measured yet: nothing else to tell.
+  }
+}
+
+const watchVmCounted = watchCounter(sendVmWatch);
+
+/**
+ * Has the host sample the VM until the returned `stop` is called. The host wakes the engine every
+ * second while it samples, so only what shows the VM watches it, and only while it does. `started`
+ * settles once the host has the request. Nothing without the feature.
+ */
+export function watchVm(): { started: Promise<void>; stop: () => void } {
+  if (!hasVmStats()) return { started: Promise.resolve(), stop: () => {} };
+  return watchVmCounted();
+}
+
+/** The VM's limits and last sample; null without the feature, or when the host does not answer one. */
+export async function vmStats(): Promise<VmStats | null> {
+  if (!hasVmStats()) return null;
+  try {
+    return parseVmStats(await hostChannel.call("morph.desktop.vm", {}, { timeout: 3000 }));
+  } catch {
+    return null;
+  }
+}
+
 export async function openDesktopLog() {
   await hostChannel.call("morph.desktop.openLog");
 }

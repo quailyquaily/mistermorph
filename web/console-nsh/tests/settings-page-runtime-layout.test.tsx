@@ -35,16 +35,29 @@ const OVERVIEW = {
 
 const UNCONFIGURED = ["slack", "line", "lark", "mixin", "wechat", "whatsapp", "bluesky"];
 
-async function openPanel(width: number, language = "en") {
+/** The desktop app's VM card: its runtime, the feature and the shell's answers (`morph.desktop.vm`). */
+const VM_SHELL = {
+  runtime: "desktop",
+  features: ["vmStats"],
+  handlers: {
+    "morph.desktop.vm.watch": null,
+    "morph.desktop.vm": {
+      limits: { memoryBytes: 268435456, callBudgetMs: 2000, maxNodes: 200000 },
+      usage: { jsHeapBytes: 48234496, jsObjects: 312004, nodes: 18342, nodeIds: 20480 },
+    },
+  },
+};
+
+async function openPanel(width: number, language = "en", shell?: typeof VM_SHELL, height = 2000) {
   const app = await open("./fixtures/runtime-panel-app.tsx", {
     width,
-    height: 2000,
+    height,
     platform: "linux",
     locale: "en-US",
     host: {
       handlers: {
         "morph.boot": {
-          runtime: "web",
+          runtime: shell?.runtime ?? "web",
           origin: "http://console.test",
           basePath: "/",
           location: "/",
@@ -52,9 +65,10 @@ async function openPanel(width: number, language = "en") {
           session: {},
           languages: ["en-US"],
           desktopVersion: "",
-          features: [],
+          features: shell?.features ?? [],
         },
         "morph.kv.set": null,
+        ...(shell?.handlers ?? {}),
       },
     },
     network: Object.fromEntries(["GET", "POST"].map((method) => [`${method} *`, answer])),
@@ -145,3 +159,21 @@ test("the channels card holds its longer lines in Japanese on a narrow phone", a
   expectContained(app, 320, true);
   app.dispose();
 });
+
+for (const [name, width] of [
+  ["a desktop", 1100],
+  ["a narrow phone", 320],
+] as const) {
+  test(`on ${name} the app VM card holds its lines, under the agent's cards`, async () => {
+    // Tall enough for the whole panel, the frames' JSON under it, on a phone's one column.
+    const app = await openPanel(width, "en", VM_SHELL, 3200);
+    await app.waitFor("id:runtime-vm-rows >> text:46.0 MiB of 256 MiB (18%)");
+    await app.waitUntil(() => !!frames(app).vm && !!frames(app).metrics);
+    await app.wait(100);
+    const all = frames(app);
+    expectInside(all.vm, { x: 0, y: 0, w: width, h: 1e6 }, "VM card on the page");
+    expect(all.vm.y).toBeGreaterThanOrEqual(all.metrics.y + all.metrics.h);
+    expect(all.vm.y + all.vm.h).toBeLessThanOrEqual(all.panel.y + all.panel.h + 0.5);
+    app.dispose();
+  });
+}
