@@ -246,6 +246,10 @@ pub(crate) struct Surface {
     test_model: RefCell<Option<std::sync::Arc<nsh_testing::agent::Model>>>,
     /// Frame statistics, while they are logged ([`crate::stats`]).
     pub(crate) stats: RefCell<Option<crate::stats::FrameStats>>,
+    /// The embedding app's own performance monitor for the running app
+    /// ([`crate::AppView::set_perf_monitor`]); the engine records into it
+    /// rather than into a monitor of the frame statistics' own.
+    app_perf: RefCell<Option<Arc<nsh_engine::perf::PerfMonitor>>>,
     epoch: std::time::Instant,
     on_error: Handler<dyn Fn(&AppError)>,
     /// A dev session's error overlay: hears the errors besides `on_error`.
@@ -349,6 +353,7 @@ impl Surface {
             #[cfg(feature = "dev")]
             test_model: RefCell::default(),
             stats: RefCell::new(None),
+            app_perf: RefCell::new(None),
             epoch: std::time::Instant::now(),
             on_error: RefCell::new(None),
             #[cfg(feature = "dev")]
@@ -486,8 +491,8 @@ impl Surface {
                 if let Some(model) = &*self.test_model.borrow() {
                     model.engine_started(engine.control());
                 }
-                if self.stats.borrow().is_some() {
-                    engine.control().set_perf_monitor(Some(Default::default()));
+                if let Some(monitor) = self.perf_monitor() {
+                    engine.control().set_perf_monitor(Some(monitor));
                 }
                 *self.control.borrow_mut() = Some(engine.control());
                 *self.engine.borrow_mut() = Some(engine);
@@ -502,6 +507,8 @@ impl Surface {
         // Dropping the engine joins its thread.
         self.control.borrow_mut().take();
         self.engine.borrow_mut().take();
+        // The embedding app's monitor was the stopped app's.
+        self.app_perf.borrow_mut().take();
         self.rx.borrow_mut().take();
         crate::window::close_all(self);
         self.mounter.borrow_mut().clear();
@@ -530,7 +537,24 @@ impl Surface {
     /// commits meanwhile, which `fpsEnabled()` follows.
     pub(crate) fn set_stats(&self, on: bool) {
         *self.stats.borrow_mut() = on.then(Default::default);
-        self.control(|c| c.set_perf_monitor(on.then(Default::default)));
+        let monitor = self.perf_monitor();
+        self.control(|c| c.set_perf_monitor(monitor));
+    }
+
+    /// Has the running app's engine record into `monitor` (`None`: stops
+    /// it, unless the frame statistics measure: [`Surface::set_stats`]).
+    pub(crate) fn set_app_perf_monitor(&self, monitor: Option<Arc<nsh_engine::perf::PerfMonitor>>) {
+        *self.app_perf.borrow_mut() = monitor;
+        let monitor = self.perf_monitor();
+        self.control(|c| c.set_perf_monitor(monitor));
+    }
+
+    /// The monitor the engine records into: the embedding app's, or a new
+    /// one while the frame statistics measure, or none. The two share
+    /// the embedding app's, so neither stops the other's.
+    pub(crate) fn perf_monitor(&self) -> Option<Arc<nsh_engine::perf::PerfMonitor>> {
+        let app = self.app_perf.borrow().clone();
+        app.or_else(|| self.stats.borrow().is_some().then(Default::default))
     }
 
     /// The tokens the embedding app gives the engine: its overrides over

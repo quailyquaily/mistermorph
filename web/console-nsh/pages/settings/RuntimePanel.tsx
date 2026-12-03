@@ -1,6 +1,7 @@
 // Settings › Runtime (the Vue console's RuntimeView, mounted as RuntimePanel): the selected agent's
 // health, its model, its channels with the tasks running in each, process and database metrics and technical
 // details, refreshed every minute, and Poke, which wakes the agent's awareness loop with a message.
+// In the desktop app, also the app's own JS VM: what it holds against its limits.
 import type { JSX } from "nsh";
 import { batch, cleanup, computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import {
@@ -21,6 +22,7 @@ import { CONTROL_CORNERS } from "../../components/corners";
 import { compactNumber } from "../../components/observe/parts";
 import { Button as BaseButton } from "nsh/base";
 import { isMobile } from "../../lib/shell";
+import { hasVmStats, type VmStats, vmStats, watchVm } from "../../lib/platform";
 import { createPartProbe, type PartLayoutListener } from "../../components/shared/partProbe";
 import { GroupTitle, SettingsCard } from "../../components/settings-page/parts";
 import { PokeDialog } from "../../components/settings-page/PokeDialog";
@@ -232,6 +234,39 @@ export function modelDetailRows(details: ModelDetails | null): { key: string; la
     rows.push({ key: "fallbacks", label: t("runtime_model_fallbacks"), value: details.fallbacks.map(profileWithModel).join(" → ") });
   }
   return rows;
+}
+
+/** "18%" of `limit`; "<1%" for a share that rounds to none but is not none. */
+function percentOf(used: number, limit: number) {
+  const percent = Math.round((used / limit) * 100);
+  return percent === 0 && used > 0 ? "<1" : String(percent);
+}
+
+/** "46.0 MiB of 256 MiB (18%)", or only the figure for a VM without that limit. */
+function againstLimit(used: number, limit: number | null, format: (value: number) => string) {
+  if (!limit) return format(used);
+  return t("runtime_vm_of", { used: format(used), limit: format(limit), percent: percentOf(used, limit) });
+}
+
+/**
+ * The VM card's lines: the heap and the nodes against their limits, the live objects, and the time
+ * a call may take. Until the host has a sample (or answered at all) the figures say so, never 0.
+ */
+export function vmRows(stats: VmStats | null): { key: string; label: string; value: string }[] {
+  const limits = stats?.limits ?? null;
+  const usage = stats?.usage ?? null;
+  const notMeasured = t("runtime_vm_not_measured");
+  const callMs = limits?.callBudgetMs ?? null;
+  return [
+    { key: "heap", label: t("runtime_vm_heap"), value: limits && usage ? againstLimit(usage.jsHeapBytes, limits.memoryBytes, formatBytes) : notMeasured },
+    { key: "nodes", label: t("runtime_vm_nodes"), value: limits && usage ? againstLimit(usage.nodes, limits.maxNodes, formatCount) : notMeasured },
+    { key: "objects", label: t("runtime_vm_objects"), value: usage ? formatCount(usage.jsObjects) : notMeasured },
+    {
+      key: "call",
+      label: t("runtime_vm_call"),
+      value: !limits ? "-" : callMs === null ? t("runtime_vm_no_limit") : t("runtime_vm_per_call", { seconds: String(callMs / 1000) }),
+    },
+  ];
 }
 
 function stringValue(value: unknown, fallback = "-") {
@@ -683,6 +718,30 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
     clearInterval(refreshTimer);
   });
 
+  // The app's own VM (the desktop app's), whatever the agent's overview does. The host samples it
+  // only while this panel is open, after the engine's idle collections (about once a second while
+  // the app does anything), so a read every 2 s shows the first sample soon after the panel opens.
+  // A read that fails keeps the last figures.
+  const showVm = hasVmStats();
+  const vm = signal<VmStats | null>(null);
+  if (showVm) {
+    let vmClosed = false;
+    const readVm = async () => {
+      const stats = await vmStats();
+      if (vmClosed || !stats) return;
+      // The same figures again change nothing on the page.
+      if (JSON.stringify(stats) !== JSON.stringify(untracked(vm))) vm.set(stats);
+    };
+    const watch = watchVm();
+    void watch.started.then(readVm);
+    const vmTimer = setInterval(() => void readVm(), 2000);
+    cleanup(() => {
+      vmClosed = true;
+      clearInterval(vmTimer);
+      watch.stop();
+    });
+  }
+
   return (
     <View class="gap-[18px] pb-6" testID="runtime-panel" {...parts.probe(() => "panel")}>
       <SettingsCard
@@ -817,6 +876,17 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
         <SettingsCard title={t("runtime_technical_details")} list testID="runtime-technical-card">
           <Ledger rows={technicalRows()} columns={2} testID="runtime-technical" />
         </SettingsCard>
+      </If>
+
+      <If when={showVm}>
+        <View {...parts.probe(() => "vm")}>
+          <SettingsCard title={t("runtime_vm")} list testID="runtime-vm">
+            <View>
+              <Text class="pb-1 pt-2.5 text-sm text-(--text-sm) leading-normal text-subtle">{t("runtime_vm_hint")}</Text>
+              <Ledger rows={vmRows(vm())} columns={2} testID="runtime-vm-rows" />
+            </View>
+          </SettingsCard>
+        </View>
       </If>
 
       <PokeDialog

@@ -652,6 +652,16 @@ impl AppView {
         self.surface.set_stats(on);
     }
 
+    /// Has the running app's engine record into `monitor` (`None`: stops),
+    /// for the embedding app to read (`PerfMonitor::snapshot`: the JS heap
+    /// and the nodes after the engine's idle collections). It replaces the
+    /// one [`AppView::set_fps_monitor`] installs, which measures into it
+    /// meanwhile. It goes with the running app: the next app loaded starts
+    /// without one.
+    pub fn set_perf_monitor(&self, monitor: Option<Arc<nsh_engine::perf::PerfMonitor>>) {
+        self.surface.set_app_perf_monitor(monitor);
+    }
+
     /// Calls `f` with the text (the message and the stack) of every error
     /// of the app, which is also logged: [`AppView::on_app_error`] with
     /// [`AppError`]'s text, replacing the handler either set. A dev

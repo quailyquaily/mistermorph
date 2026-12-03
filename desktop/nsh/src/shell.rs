@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_engine::HostReply;
+use nsh_engine::{HostReply, Limits, perf::PerfMonitor};
 use nsh_platform_gpui::{
     App as NshApp, AppOptions, AppView, AssetBase, Bundle, CloseRequest,
     gpui::{
@@ -56,6 +56,13 @@ pub struct Shell {
     _subscriptions: Vec<Subscription>,
 }
 
+/// The JS VM's limits: nsh's defaults for an embedded app (a 256 MB heap, 2 s a call, 200,000
+/// nodes). Named here so that the window sets them and Settings › Runtime reports them from one
+/// place (`morph.desktop.vm`).
+pub fn vm_limits() -> Limits {
+    Limits::default()
+}
+
 /// Opens the main window where the Wails app left it.
 pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<PathBuf>) -> anyhow::Result<WindowHandle<Shell>> {
     let saved = window_state::load(crate::paths::window_state_file().as_deref());
@@ -89,6 +96,7 @@ pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<
         size: (f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32),
         asset_base: assets.map(AssetBase::Directory),
         data_dir: crate::paths::nsh_data_dir(),
+        limits: vm_limits(),
         ..Default::default()
     };
     let window_options = gpui::WindowOptions {
@@ -207,6 +215,8 @@ impl Shell {
         self.switch = SwitchPrompt::Idle;
         self.desktop.log.line("desktop_window restart");
         self.state = State::Starting;
+        // The app's next engine starts without the monitor: no sample of this one is shown as its.
+        self.desktop.set_vm_monitor(None);
         self.app.read(cx).stop();
         cx.notify();
         let desktop = self.desktop.clone();
@@ -261,6 +271,12 @@ impl Shell {
                     .with_proxy(self.desktop.proxy.running_label());
                 self.state = State::Failed { info, copied: false };
                 cx.notify();
+            }
+            // A new monitor each time, so a reading is never one from before the watch began.
+            Ui::VmWatch(on) => {
+                let monitor = on.then(|| Arc::new(PerfMonitor::new()));
+                self.desktop.set_vm_monitor(monitor.clone());
+                self.app.read(cx).set_perf_monitor(monitor);
             }
         }
     }

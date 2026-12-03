@@ -105,7 +105,9 @@ strip = true
 # ran ahead of other apps and never glided; patches/nsh-gpui-masks.patch (masks);
 # patches/nsh-scroll-speed.patch (wheel and touchpad scroll twice the system's amount);
 # patches/nsh-paste-images.patch (pasted clipboard images typed by GPUI's format, BMP/TIFF as PNG);
-# patches/nsh-paste-paths.patch (a copied file's URL names exactly that file).
+# patches/nsh-paste-paths.patch (a copied file's URL names exactly that file);
+# patches/nsh-paste-intent.patch (insertText, the paste gate);
+# patches/nsh-perf-monitor.patch (the app reads the engine's JS heap and node samples).
 # See README.md. Drop this once nsh/GPUI Fast ship the fixes.
 [patch.crates-io]
 nsh-platform-gpui = { path = "vendor/nsh-platform-gpui" }
