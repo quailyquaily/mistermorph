@@ -1,8 +1,8 @@
 # Mister Morph design
 
-The brand identity. [`DESIGN.md`](DESIGN.md) is the specification: the idea, how the
-mark is built, and the rules for colour, type, motion and the UI. The living design canvas, with every board and the
-exploration rounds, is at <https://claude.ai/artifact/6TyRi4ba7hmnEWbw75BuhM> (private until its owner shares it).
+The brand identity and the console's design. [`DESIGN.md`](DESIGN.md) is the specification: the idea, how the
+mark is built, and the rules for colour, type, motion and the UI. Every board and the exploration rounds are in
+[`boards/`](boards/) as PNGs, and the UI designs are plain HTML files here, to open in a browser.
 
 ![Brand · Identity](boards/01-brand-identity.png)
 
