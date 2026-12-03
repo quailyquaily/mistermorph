@@ -22,7 +22,7 @@ import { CONTROL_CORNERS } from "../../components/corners";
 import { compactNumber } from "../../components/observe/parts";
 import { Button as BaseButton } from "nsh/base";
 import { isMobile } from "../../lib/shell";
-import { hasVmStats, type VmStats, vmStats, watchVm } from "../../lib/platform";
+import { hasVmStats, isDesktop, type VmStats, vmStats, watchVm } from "../../lib/platform";
 import { createPartProbe, type PartLayoutListener } from "../../components/shared/partProbe";
 import { GroupTitle, SettingsCard } from "../../components/settings-page/parts";
 import { PokeDialog } from "../../components/settings-page/PokeDialog";
@@ -242,15 +242,17 @@ function percentOf(used: number, limit: number) {
   return percent === 0 && used > 0 ? "<1" : String(percent);
 }
 
-/** "46.0 MiB of 256 MiB (18%)", or only the figure for a VM without that limit. */
-function againstLimit(used: number, limit: number | null, format: (value: number) => string) {
+/** "46.0 MiB of 256 MiB (18%)", only the figure for a VM without that limit, null for a figure the host has not. */
+function againstLimit(used: number | null, limit: number | null, format: (value: number) => string) {
+  if (used === null) return null;
   if (!limit) return format(used);
   return t("runtime_vm_of", { used: format(used), limit: format(limit), percent: percentOf(used, limit) });
 }
 
 /**
  * The VM card's lines: the heap and the nodes against their limits, the live objects, and the time
- * a call may take. Until the host has a sample (or answered at all) the figures say so, never 0.
+ * a call may take. Until the host has a sample (or answered at all) the figures say so, never 0;
+ * so does a figure its host cannot read (a browser tells its heap, and counts no nodes or objects).
  */
 export function vmRows(stats: VmStats | null): { key: string; label: string; value: string }[] {
   const limits = stats?.limits ?? null;
@@ -258,9 +260,9 @@ export function vmRows(stats: VmStats | null): { key: string; label: string; val
   const notMeasured = t("runtime_vm_not_measured");
   const callMs = limits?.callBudgetMs ?? null;
   return [
-    { key: "heap", label: t("runtime_vm_heap"), value: limits && usage ? againstLimit(usage.jsHeapBytes, limits.memoryBytes, formatBytes) : notMeasured },
-    { key: "nodes", label: t("runtime_vm_nodes"), value: limits && usage ? againstLimit(usage.nodes, limits.maxNodes, formatCount) : notMeasured },
-    { key: "objects", label: t("runtime_vm_objects"), value: usage ? formatCount(usage.jsObjects) : notMeasured },
+    { key: "heap", label: t("runtime_vm_heap"), value: (limits && usage && againstLimit(usage.jsHeapBytes, limits.memoryBytes, formatBytes)) || notMeasured },
+    { key: "nodes", label: t("runtime_vm_nodes"), value: (limits && usage && againstLimit(usage.nodes, limits.maxNodes, formatCount)) || notMeasured },
+    { key: "objects", label: t("runtime_vm_objects"), value: usage && usage.jsObjects !== null ? formatCount(usage.jsObjects) : notMeasured },
     {
       key: "call",
       label: t("runtime_vm_call"),
@@ -718,10 +720,11 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
     clearInterval(refreshTimer);
   });
 
-  // The app's own VM (the desktop app's), whatever the agent's overview does. The host samples it
-  // only while this panel is open, after the engine's idle collections (about once a second while
-  // the app does anything), so a read every 2 s shows the first sample soon after the panel opens.
-  // A read that fails keeps the last figures.
+  // The app's own VM (the desktop app's engine, a browser page's heap), whatever the agent's overview
+  // does, where the host reports one. The desktop shell samples it only while this panel is open,
+  // after the engine's idle collections (about once a second while the app does anything), so a read
+  // every 2 s shows the first sample soon after the panel opens. A read that fails keeps the last
+  // figures.
   const showVm = hasVmStats();
   const vm = signal<VmStats | null>(null);
   if (showVm) {
@@ -882,7 +885,7 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
         <View {...parts.probe(() => "vm")}>
           <SettingsCard title={t("runtime_vm")} list testID="runtime-vm">
             <View>
-              <Text class="pb-1 pt-2.5 text-sm text-(--text-sm) leading-normal text-subtle">{t("runtime_vm_hint")}</Text>
+              <Text class="pb-1 pt-2.5 text-sm text-(--text-sm) leading-normal text-subtle">{t(isDesktop() ? "runtime_vm_hint" : "runtime_vm_hint_browser")}</Text>
               <Ledger rows={vmRows(vm())} columns={2} testID="runtime-vm-rows" />
             </View>
           </SettingsCard>

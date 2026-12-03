@@ -57,8 +57,8 @@ pub struct Shell {
 }
 
 /// The JS VM's limits: nsh's defaults for an embedded app (a 256 MB heap, 2 s a call, 200,000
-/// nodes). Named here so that the window sets them and Settings › Runtime reports them from one
-/// place (`morph.desktop.vm`).
+/// nodes). Named here so that the window sets them and Settings › Status reports them from one
+/// place (`morph.vm`).
 pub fn vm_limits() -> Limits {
     Limits::default()
 }

@@ -404,6 +404,9 @@ async function bootData() {
     languages: [locale()],
     desktopVersion: "",
     shell,
+    // No `vmStats` (Settings › Status's App JS VM card): nsh tells an app nothing of the VM it runs in.
+    // Its `perfStats()` has the frame rate and the whole process's memory, not the JS heap, its
+    // objects, the nodes or the limits, and only while the performance monitor measures.
     features: [
       "pickFile",
       ...(nativeSave ? ["saveFile"] : []),

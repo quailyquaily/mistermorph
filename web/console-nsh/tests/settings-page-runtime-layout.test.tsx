@@ -35,13 +35,13 @@ const OVERVIEW = {
 
 const UNCONFIGURED = ["slack", "line", "lark", "mixin", "wechat", "whatsapp", "bluesky"];
 
-/** The desktop app's VM card: its runtime, the feature and the shell's answers (`morph.desktop.vm`). */
+/** The desktop app's VM card: its runtime, the feature and the shell's answers (`morph.vm`). */
 const VM_SHELL = {
   runtime: "desktop",
   features: ["vmStats"],
   handlers: {
-    "morph.desktop.vm.watch": null,
-    "morph.desktop.vm": {
+    "morph.vm.watch": null,
+    "morph.vm": {
       limits: { memoryBytes: 268435456, callBudgetMs: 2000, maxNodes: 200000 },
       usage: { jsHeapBytes: 48234496, jsObjects: 312004, nodes: 18342, nodeIds: 20480 },
     },

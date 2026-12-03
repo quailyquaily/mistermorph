@@ -215,6 +215,45 @@ test("the sections are grouped: the agent's, the server's, then this device's", 
   expect(app.shows("id:settings-section-app")).toBe(false);
 });
 
+test("the App JS VM card is in Status, the section whose id is `runtime`, and not in System", async () => {
+  // The host reports a VM (`vmStats`, `morph.vm`): the desktop shell's, or a browser's page heap.
+  const vm = {
+    limits: { memoryBytes: 268435456, callBudgetMs: 2000, maxNodes: 200000 },
+    usage: { jsHeapBytes: 48234496, jsObjects: 312004, nodes: 18342, nodeIds: 20480 },
+  };
+  const browser = {
+    limits: { memoryBytes: 4294705152, callBudgetMs: null, maxNodes: null },
+    usage: { jsHeapBytes: 48300000, jsObjects: null, nodes: null, nodeIds: null },
+  };
+  for (const [runtime, report, heap] of [
+    ["desktop", vm, "46.0 MiB of 256 MiB (18%)"],
+    ["web", browser, "46.1 MiB of 4.00 GiB (1%)"],
+  ] as const) {
+    const { app } = await openConsole({
+      location: "/e/default/settings/system",
+      runtime,
+      features: ["pickFile", "saveFile", "vmStats"],
+      host: { "morph.vm.watch": null, "morph.vm": report },
+      api: {
+        ...PERSONA,
+        "GET /settings/console": { body: consoleSettings() },
+        "GET /settings/system": { body: { config_path: "/etc/morph/config.yaml", config_revision: "rev-1", config_values: {}, field_states: {} } },
+        "GET /settings/auto-update": { body: { auto_update: { enabled: false, channel: "" }, channels: [] } },
+      },
+    });
+    // System, the other server section, has no such card.
+    await app.waitFor("id:settings-open-logs");
+    expect([runtime, app.count("id:runtime-vm")]).toEqual([runtime, 0]);
+    // The index names the `runtime` section "Status"; the card is in its panel.
+    expect(app.shows("id:settings-section-runtime >> text:Status")).toBe(true);
+    await app.press("id:settings-section-runtime");
+    await app.waitFor(`id:runtime-vm-rows >> text:${heap}`);
+    expect(app.shows("id:runtime-vm >> text:APP JS VM")).toBe(true);
+    expect(app.count("id:settings-open-logs")).toBe(0);
+    app.dispose();
+  }
+});
+
 test("the old addresses of merged sections open the section that holds them now", async () => {
   const routes = await openConsole({ location: "/e/default/settings/routes", api: { "GET /proxy:/settings/agent": { body: agentSettings() } } });
   await routes.app.waitFor("id:settings-agent");
