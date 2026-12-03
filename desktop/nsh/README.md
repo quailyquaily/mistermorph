@@ -288,7 +288,8 @@ once, in the window (`nsh-paste-intent.patch`). See `docs/feat/feat_20261130_com
 ## Patches to nsh-platform-gpui
 
 `vendor/nsh-platform-gpui` is nsh-platform-gpui 0.8.0 with the patches in `patches/` applied, wired
-in through `[patch.crates-io]` in Cargo.toml. Drop the vendored copy once nsh or GPUI Fast ship
+in through `[patch.crates-io]` in Cargo.toml. Which of them have gone to nsh, and the pull requests
+that carry them: [docs/trace-upstream.md](../../docs/trace-upstream.md). Drop the vendored copy once nsh or GPUI Fast ship
 these. To rebuild it: copy the crate from the cargo registry to `crates/gpui/nsh-platform-gpui` in a
 scratch git repo, `git apply` each patch in order, and copy the result back.
 

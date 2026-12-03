@@ -27,6 +27,7 @@
 - [Runtime Layers](./runtime_layers.md)
 - [Prompt System](./prompt.md)
 - [Bus](./bus.md)
+- [nsh Upstream](./trace-upstream.md)
 
 ## Channels
 
