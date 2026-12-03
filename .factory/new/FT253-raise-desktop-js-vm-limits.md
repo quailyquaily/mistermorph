@@ -22,7 +22,7 @@ sits at its ceiling.
 Note: FT249's own thread and FT250/FT252 are the surrounding work (the card, its platform, mobile
 sampling). This item is a different one — the card and this function already exist on `master`; here
 we only change what the function returns. Do not confuse it with FT250 (`App JS VM card on
-non-desktop, moved to Settings › Status`) or FT252 (mobile JS VM sampling in upstrean nsh).
+non-desktop, moved to Settings › Status`) or FT252 (mobile JS VM sampling in upstream nsh).
 
 ### The change
 
