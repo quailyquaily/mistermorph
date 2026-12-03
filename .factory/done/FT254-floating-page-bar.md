@@ -99,3 +99,8 @@ notes:
 - [P3] web/console-nsh/pages/chat/chatController.ts:886: a topic waiting for approval reads "<name> · working" (composerRunning() is true for pending/queued tasks); the handoff says waiting shows "last active".
 - [P3] web/console-nsh/pages/solo/SoloWorkspacesPage.tsx:180: the row's end is a 38pt solid primary Add button, not a 44pt glass island/ToolbarPill.
 - [P3] web/console-nsh/pages/logs/LogsPage.tsx:546: a phone Logs page floats its bar but its body takes no underPageBar()/PageBarRoom, so the 76pt plain fade lies over a body that never scrolls under the row.
+
+## factory · 2026-12-04 07:12
+Merged into `master` at `9a1a94e3` (scheduled ship, tests passed). Now in `done/`.
+Tagged: `v0.3.167`
+Closed: no linked issue or PR.

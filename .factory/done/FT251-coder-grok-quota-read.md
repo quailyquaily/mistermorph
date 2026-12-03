@@ -65,3 +65,8 @@ head: daad10e8e9cf05b7f6f3b8e664fc37e97cba7e14
 verdict: pass
 notes:
 - [P3] `internal/coderusage/grok_read.go`: a third grok account state the binary names (`noBillingData`) is not handled as a note: as JSON it would show as the red error `grok usage: status "noBillingData"` on every refresh, and as a bare sentence it would show as a JSON parse error. The state was not producible on this machine and the item's guide does not describe it; worth a follow-up if such an account appears.
+
+## factory · 2026-12-04 07:12
+Merged into `master` at `ac7b6716` (scheduled ship, tests passed). Now in `done/`.
+Tagged: `v0.3.167`
+Closed: no linked issue or PR.

@@ -43,3 +43,8 @@ verdict: pass
 notes:
 - [P2] web/console-nsh/pages/chat/chatController.ts:2300: opening the workspace panel at Solo's conversation still writes the shared soloDashboardWanted=false (the "one column at the right" rule); since this change that same flag decides the dashboard at a thread's left too (showTopicSidebar, line 918), so a reader who only opened the panel at Solo — never touching the dashboard toggle — gets a thread with no list at its left and no way back to Solo, and the choice is kept on the device. On origin/master the same steps leave the thread its list and its Back. What to change: keep the panel's take-over at the right from deciding the left (e.g. remember "displaced by the panel" apart from the reader's own choice, or hide at the right in soloDashboardOpen's guard without writing the kept choice); add a test for panel-opened-at-Solo, then a thread.
 - [P3] web/console-nsh/pages/chat/ChatPage.tsx:816: Solo's row in the dashboard is now the only way back from a thread on a wide window, and it goes with the dashboard when that is shut (by the toggle, by a kept choice, or by the P2 above); the thread then has no solo-home and no chat-solo-back. The new test accepts this on purpose, so it is the owner's call. What to change: keep a way back while the dashboard is shut beside a thread (e.g. a Back in the conversation's head only then), or confirm that showing the dashboard again is the intended route.
+
+## factory · 2026-12-04 07:12
+Merged into `master` at `1219f9bc` (scheduled ship, tests passed). Now in `done/`.
+Tagged: `v0.3.167`
+Closed: no linked issue or PR.

@@ -112,3 +112,8 @@ Not claimed: whether the reported freeze was the heap, the call budget or the no
 ## factory · review · 2026-12-03 21:34
 head: 2d75ad5cb40310798e8581c9017e48cffc5ebd51
 verdict: pass
+
+## factory · 2026-12-04 07:12
+Merged into `master` at `25f1165e` (scheduled ship, tests passed). Now in `done/`.
+Tagged: `v0.3.167`
+Closed: no linked issue or PR.
