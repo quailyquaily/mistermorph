@@ -62,8 +62,7 @@ exactly this responsive count — `gridColumns()` returns `grid-cols-3` off-mobi
 - Add a test asserting the computed column count of the Channels tile grid at the widths above and
   in both schemes (three on mobile at or above the narrow threshold, two below it), the way the
   ThemePicker grid is covered.
-- Keep the existing Channels tests green: `web/console-nsh/tests/settings-integrations-channels.
-  test.tsx` (open/close pane, drafts, triggers) and any tile-count or tile-size expectation it
+- Keep the existing Channels tests green: `web/console-nsh/tests/settings-integrations-channels.test.tsx` (open/close pane, drafts, triggers) and any tile-count or tile-size expectation it
   carries; update the ones this changes on purpose.
 - Before reporting, take phone-width screenshots of Settings › Channels (portrait and a narrow
   width) and check them against this item: a screenshot, not only a measured column count, is the
