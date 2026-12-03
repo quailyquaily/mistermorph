@@ -1,39 +1,32 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 1 with the agent | 236 done | 31 sent back
-Drawn Dec 2, 16:50 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 243 done | 31 sent back
+Drawn Dec 3, 20:04 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (2)                                 never built
-    FT9     27d  Guard: redact streamed tool output instead of dropping it
+BACKLOG (3)                                 never built
+    FT9     28d  Guard: redact streamed tool output instead of dropping it
                  (round 4)
-    FT244   11m  Coding agents: Grok Build's plan usage, as Codex's, Claude
-                 Code's and the Antigravity CLI's
+    FT246    1d  Per-skill persistable canvas: Option C (interactive canvas)
+    FT247   23h  Desktop updater: use nsh's native updater (download,
+                 auto-install, restart)
 
-NEW (1)                                     avg stay 2h
-    FT245    1m  Console: the co-contributor's id on their page, no topic list
-                 on a workspace, and no filter focus on a phone
+NEW (0)                                     avg stay 2h
+    Nothing here
 
 REVIEW (0)                                  avg stay 36m
     Nothing here
 
-READY (3) [!]                               avg stay 5h
-  * FT234    8h  Models page: the list scrolls with the page, not in its own
-                 area
-                 > Check, then ship
-  * FT242    5h  coder finds CLIs installed with npm under nvm
-                 > Check, then ship
-  * FT243   42m  Console opens on the Console endpoint's chat, whatever the
-                 endpoint count
-                 > Check, then ship
+READY (0)                                   avg stay 5h
+    Nothing here
 
-DONE (236)
-    FT231    9h  Composer: smooth the shape change on focus and state change
-    FT232    9h  Composer: voice button is not a primary-styled button
-    FT233    9h  Models page: dropdowns for the workload and scope, and a
-                 cleaner filter row
-    FT235    9h  Usage page: quieter daily chart head, two more chart colours,
-                 no "Today, so far", skeleton while the figures load
-    ... 232 more in .factory/done/
+DONE (243)
+    FT250    1m  App JS VM usage card on non-desktop, moved to Settings › Status
+    FT249   10h  Settings › Runtime shows the app's own JS VM: its limits and
+                 live usage
+    FT234   22h  Models page: the list scrolls with the page, not in its own
+                 area
+    FT242   22h  coder finds CLIs installed with npm under nvm
+    ... 239 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
