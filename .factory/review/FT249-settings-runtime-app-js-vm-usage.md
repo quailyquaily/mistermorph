@@ -1,3 +1,7 @@
+---
+branch: factory/FT249-settings-runtime-app-js-vm-usage
+round: 1
+---
 # Settings › Runtime shows the app's own JS VM: its limits and live usage
 
 ## lyric · 2026-12-03 08:25
@@ -82,3 +86,54 @@ is open (start on mount, stop on cleanup), never always-on.
 - The vendored Rust change compiles only in the desktop build; the web Console and the repo's Go
   test suite do not cover it. Run the desktop `cargo build`/`cargo test` (Linux at least) and say
   what could not be checked (macOS/Windows).
+
+## factory · plan · 2026-12-03 09:20
+
+**Behaviour.** In the desktop app (hosted + `isDesktop()` + the `vmStats` feature) Settings › Runtime
+gains an "App JS VM" card after the agent's metric cards. It shows the JS heap and the nodes against
+their limits, the live JS objects and the per-call time limit. Before the engine's first
+idle-collection sample the figures say so, never 0; a limit the VM does not have shows the figure
+alone (or "No limit"). The web Console and mobile show nothing. The host samples the VM only while the
+panel is open: `morph.desktop.vm.watch` on mount, off on cleanup, and polls `morph.desktop.vm`.
+
+**Scope.** Console: `lib/platform.ts` (`VmStats`, `hasVmStats`, `parseVmStats`, `watchVm`, `vmStats`),
+`pages/settings/RuntimePanel.tsx` (the card, `vmRows`), i18n keys in every language, tests. Desktop
+Rust: `src/host.rs` (the `vmStats` feature, `vm_report`, `set_vm_monitor`, the two handlers),
+`src/shell.rs` (`vm_limits`, `AppOptions.limits`, `Ui::VmWatch`), the vendored
+`vendor/nsh-platform-gpui` patch and `patches/nsh-perf-monitor.patch`, README and the Cargo patch
+comment. Left out: raising the limit or hunting an overflow; that is what the baseline is for.
+
+**Decisions.** Harden the prototype (the item says so), do not restart. The vendored patch adds one
+method, `AppView::set_perf_monitor`, since upstream keeps no handle to its own monitor.
+
+**Checking.** Desktop `cargo build`/`cargo test` (Linux), the vendored crate's GPUI test, `nsh check`,
+`web/console-nsh/scripts/test.sh`, and the repo `test` (`gofmt`/`go vet`/`go test`).
+
+## factory · 2026-12-03 09:20
+
+Built on `factory/FT249-settings-runtime-app-js-vm-usage`, three commits (`1a08299d` desktop,
+`ea919a9e` console, `3738cd1d` docs), pushed.
+
+**What changed.** Settings › Runtime's "App JS VM" card (testID `runtime-vm`) in the desktop app:
+`lib/platform.ts` reads `morph.desktop.vm` (`VmStats`; `hasVmStats()` gates it), `RuntimePanel.tsx`
+renders it and watches while open (poll every 2 s), `lib/i18n/index.js` carries `runtime_vm*` in all
+seven languages. The desktop host gains the `vmStats` feature, `morph.desktop.vm` / `morph.desktop.vm.watch`,
+`Desktop::vm_report()` and `set_vm_monitor()`; `src/shell.rs` names `vm_limits()` and installs a fresh
+`PerfMonitor` per watch. `patches/nsh-perf-monitor.patch` adds `AppView::set_perf_monitor` to the
+vendored `nsh-platform-gpui`, so the embedding app reads the engine's `MemorySample`.
+
+**Decisions.** The frame-rate monitor (`--fps`/`NSH_FPS=1`) and the card's monitor are the same engine
+monitor, so the window keeps the card's monitor and lets the frame-rate monitor record into it; the
+card's monitor is dropped on stop/reload. The Console counts watchers so two open panels do not stop
+each other's sampling. A failed read keeps the last figures.
+
+**Installs.** None.
+
+**Test result.** Repo `test` (gofmt, go vet, go test) passes (173 packages). Desktop `cargo build
+--offline` (no warnings) and `cargo test --offline` pass (120 + 1 + 5). The vendored crate's GPUI test
+passes. `nsh check` passes; `web/console-nsh/scripts/test.sh` passes except `tests/todo-calendar.test.tsx`,
+which fails the same way on `master` without this change (times off by a timezone). The two VM test
+files pass (10 + 6).
+
+**Not checked.** The card in a running desktop window (no display here); macOS and Windows desktop
+builds (no targets installed).
