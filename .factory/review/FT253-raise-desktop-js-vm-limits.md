@@ -1,3 +1,7 @@
+---
+branch: factory/FT253-raise-desktop-js-vm-limits
+round: 1
+---
 # Raise the embedded desktop JS VM's limits (1 GB heap / 3 s per call / 600,000 nodes)
 
 ## lyric · 2026-12-03 21:20
@@ -86,3 +90,21 @@ figures as soon as the window is reopened — no card-side change is needed.
   checked — the card in a running window, macOS/Windows).
 - The web Console tests (`web/console-nsh/scripts/test.sh`) and the repo `test` (gofmt/go vet/go test)
   must still pass; the Console has no change here but its card reads these numbers.
+
+## factory · plan · 2026-12-03 21:27
+Behaviour: `vm_limits()` in `desktop/nsh/src/shell.rs` returns `Limits { memory_bytes: 1<<30, call_budget: Duration::from_secs(3), max_nodes: 600_000, ..Limits::default() }`. The window's `AppOptions.limits` uses it, and `Desktop::vm_report()` reports the same figures through `vm_report()`, so the Settings › Status "App JS VM" card and the window never disagree.
+Scope: `desktop/nsh/src/shell.rs` (the function and its tests), `desktop/nsh/src/host.rs` (the existing report test pinned to the old defaults), the note in `docs/feat/feat_20261203_settings_runtime_app_js_vm.md`. No Console change (`web/console-nsh` untouched).
+Decisions: keep `..Limits::default()` and leave `stack_bytes` alone; update the host test's literal rather than loosen it, so the card read stays pinned to `vm_limits()`.
+Checking: a unit test on `vm_limits()` and the host report test; `cargo test` and `cargo build` in `desktop/nsh` (Linux); the repo `test` (`gofmt -l .`, `go vet ./...`, `go test ./...`).
+
+## factory · 2026-12-03 21:27
+Built on `factory/FT253-raise-desktop-js-vm-limits` at `2d75ad5c`.
+Changed:
+- `desktop/nsh/src/shell.rs`: `vm_limits()` now returns an explicit `Limits` with a 1 GB heap, a 3 s call budget and 600,000 nodes, every other field `Limits::default()`'s (`stack_bytes` untouched); the doc comment says so. A `#[cfg(test)] mod tests` unit test asserts the three raised fields, the untouched defaults, and full struct equality.
+- `desktop/nsh/src/host.rs`: `the_vm_report_has_the_limits_and_a_sample_once_there_is_one` now pins `{ "memoryBytes": 1073741824, "callBudgetMs": 3000, "maxNodes": 600000 }`, so the `morph.vm` report and the window's limits cannot drift.
+- `docs/feat/feat_20261203_settings_runtime_app_js_vm.md`: the FT253 sentence naming the raised limits.
+Decisions: `..Limits::default()` kept; the host test literal updated, not loosened.
+Installs: none beyond the repository's pinned dependencies. The Linux `desktop/nsh` build needs the system `libfontconfig-dev`, `libfreetype-dev`, `libxkbcommon-dev` and `libxkbcommon-x11-dev` (README.md, `.github/actions/setup-desktop-build`); they are installed as runtime `.so`s here but not their `pkg-config` files, so the build ran with a local `pkg-config` shim pointing at the running libraries — no manifest or lockfile changed.
+Test result: `cargo test` in `desktop/nsh` — 121 passed, 0 failed, 5 ignored; integration suites `nsh_features` (1 passed) and `paste_image` (5 passed) ok. Repo `test` — `gofmt -l .` clean, `go vet ./...` clean, `go test ./...` ok.
+Not checked: the Settings › Status card in a running window (the limits apply to a window opened after the change), and macOS/Windows builds. This change touches no Console source, so `web/console-nsh/scripts/test.sh` was not run.
+Not claimed: whether the reported freeze was the heap, the call budget or the node count; this raises all three and does not claim which one the user hit.
