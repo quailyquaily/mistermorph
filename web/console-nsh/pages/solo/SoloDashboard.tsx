@@ -1,6 +1,10 @@
-// Solo's dashboard (FT215): the column at the right of Solo's own conversation on a wide window, and
-// on a phone a sheet from the right over it (pages/chat/ChatPage.tsx). Three sections, one under another
-// in one scroller. The last two are a few rows each and a way to all of them
+// Solo's dashboard (FT215): Solo mode's column on a wide window, and on a phone a sheet from the
+// right over Solo's conversation (pages/chat/ChatPage.tsx). On the wide window it stands at the right
+// of Solo's own conversation and at the left of a topic opened from it: the same column there, with
+// its groups and its place in the scroller as they were (FT255). So it has what a page's list has:
+// Solo's own row as its head, the way back to its conversation, which stays while the rows scroll,
+// and the open topic's row is the selected one, wherever its work moves it. Under the head, three
+// sections, one under another in one scroller. The last two are a few rows each and a way to all of them
 // (pages/solo/SoloOverviewPages.tsx):
 //
 //   - the pinned topics, Solo's threads and the ordinary ones, all that were read of them (FT222): no
@@ -12,13 +16,14 @@
 // A group is shut until the reader opens it, but the one that waits for them is open while a thread is
 // in it, unless they shut it (FT227, pages/chat/chatController.ts `soloGroupsDerived`). It only shows:
 // what the rows are is decided in lib/core/solo-overview.js and read in ./soloWork.ts.
+import type { JSX } from "nsh";
 import { computed, Scroll, Text, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { Accordion, ACCORDION_TITLE_INSET, type AccordionFocus } from "../../components/shared/Accordion";
 import { TipButton, Tip } from "../../components/ui";
 import { SOLO_PREVIEW_ROWS } from "../../lib/core/solo-overview.js";
-import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
+import { SoloGroupState, SoloHomeRow, SoloJobRowView, SoloListState, SoloLoadError, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
 import { soloJobs, soloJobsError, soloJobsStatus, soloThreadsError, soloThreadsStatus, useSoloPinnedOrder, useSoloWork, type SoloThreadGroup } from "./soloWork";
 
 function SectionHead(props: { title: string; seeAll: string; mobile: boolean; onSeeAll: () => void; testID: string }) {
@@ -41,7 +46,7 @@ function SectionHead(props: { title: string; seeAll: string; mobile: boolean; on
 }
 
 /** The pinned topics, or the few words in their place. */
-function PinnedSection(props: { mobile: boolean; onOpenTopic: (id: string, topic: any) => void }) {
+function PinnedSection(props: { mobile: boolean; selected: string; onOpenTopic: (id: string, topic: any) => void }) {
   useSoloPinnedOrder();
   const group = computed(soloPinnedGroup);
   const rows = () => group().rows();
@@ -62,7 +67,7 @@ function PinnedSection(props: { mobile: boolean; onOpenTopic: (id: string, topic
       </View>
       <View>
         <Each of={rows()} key={(row) => row.id}>
-          {(row) => <SoloPinnedRowView row={row()} mobile={props.mobile} onOpen={(open) => props.onOpenTopic(open.id, open.topic)} />}
+          {(row) => <SoloPinnedRowView row={row()} mobile={props.mobile} selected={row().id === props.selected} onOpen={(open) => props.onOpenTopic(open.id, open.topic)} />}
         </Each>
         <SoloListState rows={rows().length} status={group().status()} error={group().error()} empty={group().empty()} testID="solo-pinned" />
       </View>
@@ -77,6 +82,17 @@ export function SoloDashboard(props: {
   onOpenTopic: (id: string, topic: any) => void;
   onSeeAll: (page: "threads" | "jobs") => void;
   mobile: boolean;
+  /**
+   * The wide window's column only. `selected`: the topic open beside it, whose rows are the selected
+   * ones ("" for none); `home`: Solo's own row, the column's head over the scroller, selected while
+   * its conversation is the one shown, and what a press on it does.
+   */
+  selected?: string;
+  home?: { selected: boolean; onPress: () => void };
+  /** In the head before Solo's row: the way back to an overview. */
+  top?: JSX.Element;
+  /** How much of the head's end the toolbar pill lies over, in points (the column at the page's right). */
+  headEnd?: number;
   /**
    * In the phone's sheet: from its top, with no toolbar pill over it, and on the sheet's own paper.
    * The sheet's paper runs under the system bars and pads what is in it out from under them
@@ -93,12 +109,21 @@ export function SoloDashboard(props: {
   const groups = computed(soloThreadGroups);
   const groupOf = (id: string) => groups().find((group) => group.id === id)!;
   const jobs = () => soloJobs("working");
+  const selected = () => props.selected ?? "";
   const threadGroup = (id: string, focus: AccordionFocus) => {
     const rows = () => groupOf(id).rows();
     return (
       <View class="pb-1">
         <Each of={rows().slice(0, SOLO_PREVIEW_ROWS)} key={(row) => row.id}>
-          {(row) => <SoloThreadRowView row={row()} mobile={props.mobile} onOpen={(open) => props.onOpenTopic(open.id, open.topic)} focus={focus} />}
+          {(row) => (
+            <SoloThreadRowView
+              row={row()}
+              mobile={props.mobile}
+              selected={row().id === selected()}
+              onOpen={(open) => props.onOpenTopic(open.id, open.topic)}
+              focus={focus}
+            />
+          )}
         </Each>
         <SoloGroupState
           rows={rows().length}
@@ -113,6 +138,15 @@ export function SoloDashboard(props: {
   };
   return (
     <View class={`${props.sheet ? "" : "bg-sidebar"} ${props.class ?? ""}`} style={props.style} accessibilityLabel={t("solo_dashboard_title")} testID="chat-solo-dashboard">
+      {/* The head, as high as the topic list's: it does not scroll, so the way back is always there. */}
+      <If when={props.home}>
+        <View class="h-[57px] flex-row items-center gap-1 px-3" style={{ paddingRight: props.headEnd ? props.headEnd + 20 : 12 }} testID="chat-solo-dashboard-head">
+          {props.top}
+          <View class="min-w-0 flex-1">
+            <SoloHomeRow selected={Boolean(props.home?.selected)} onPress={() => props.home?.onPress()} />
+          </View>
+        </View>
+      </If>
       <Scroll
         class="flex-1"
         testID="chat-solo-dashboard-scroll"
@@ -123,9 +157,9 @@ export function SoloDashboard(props: {
         scrollbar={SCROLLBAR}
       >
         <View onLayout={edges.onContentLayout} class={props.mobile ? "px-1" : "px-3"}>
-          {/* The toolbar pill lies over the column's top right corner. */}
-          <View class={props.sheet ? "h-3" : "h-[57px]"} testID="chat-solo-dashboard-top" />
-          <PinnedSection mobile={props.mobile} onOpenTopic={(id, topic) => props.onOpenTopic(id, topic)} />
+          {/* Without a head (the sheet has none), a little room; a column without one keeps the toolbar pill's. */}
+          <View class={props.sheet || props.home ? "h-3" : "h-[57px]"} testID="chat-solo-dashboard-top" />
+          <PinnedSection mobile={props.mobile} selected={selected()} onOpenTopic={(id, topic) => props.onOpenTopic(id, topic)} />
           <View class="h-5" />
           <View class="gap-1" testID="solo-threads-section">
             <SectionHead
@@ -158,7 +192,14 @@ export function SoloDashboard(props: {
             />
             <View>
               <Each of={jobs().slice(0, SOLO_PREVIEW_ROWS)} key={(row) => row.key}>
-                {(row) => <SoloJobRowView row={row()} mobile={props.mobile} onOpen={(open) => props.onOpenTopic(open.topicID, open.topic)} />}
+                {(row) => (
+                  <SoloJobRowView
+                    row={row()}
+                    mobile={props.mobile}
+                    selected={Boolean(selected()) && row().topicID === selected()}
+                    onOpen={(open) => props.onOpenTopic(open.topicID, open.topic)}
+                  />
+                )}
               </Each>
               <SoloListState
                 rows={jobs().length}

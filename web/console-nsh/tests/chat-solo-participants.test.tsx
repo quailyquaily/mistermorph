@@ -257,7 +257,7 @@ test("a thread's card shows its task's subagent and coder live, and its summary 
   expect(calls.some((call) => call.uri?.includes("topic_id=thread-1"))).toBe(true);
   await chooseChatMode(app, "solo");
   // The thread is one of Solo's: Solo mode keeps it open, with the way back to Solo.
-  await app.press("id:chat-solo-back");
+  await app.press("id:solo-home");
   await app.waitFor(`${CHIP} >> id:chat-solo-source-participants`);
   await app.press(CHIP);
   await app.waitFor("text:Working on the report in the thread.");

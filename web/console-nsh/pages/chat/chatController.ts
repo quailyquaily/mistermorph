@@ -171,7 +171,7 @@ import {
 import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
 import { createTodoJobControl } from "../../components/chat/todoJob";
-import { attentionWaits, attentionWorks, isPinnedTopic, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
+import { isPinnedTopic, SOLO_THREAD_GROUPS } from "../../lib/core/solo-overview.js";
 import { acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
 import { SystemBackScope } from "../../lib/systemBack";
 import { beginTopicsPage, soloThreads as soloThreadsOfGroup, type SoloThreadGroup } from "../solo/soloWork";
@@ -741,8 +741,6 @@ export function createChatController() {
   // threads it started, and nothing else of the topic list; Topics mode is the list as it was. One
   // or the other. A runtime without Solo has no Solo mode, whatever this device chose.
   const soloMode = computed(() => chatModeState.mode === "solo" && consoleTopicsEnabled() && soloTopic() !== null);
-  /** The work threads Solo started, newest first as the list has them. */
-  const soloThreads = computed(() => visibleTopics().filter((topic) => topicStartedFromSolo(topic)));
   /** Whether Solo's own conversation is the one shown (not one of its threads, not a new topic). */
   const soloConversationShown = () => soloMode() && !creatingTopic() && isSoloTopicID(normalizeTopicID(selectedTopicID()));
   const cronTopics = computed(() => cronTopicsOf(topics()));
@@ -797,15 +795,18 @@ export function createChatController() {
     });
   }
 
-  // Solo's dashboard: the column at the right of Solo's own conversation on a wide window (its
-  // current threads and the jobs at work, pages/solo/SoloDashboard.tsx). There with or without any of
-  // them. Open unless the reader shut it; the choice is kept on this device. One
-  // column stands at the conversation's right at a time: the workspace panel, while it is open,
-  // takes the dashboard's place, and opening either closes the other (the two toggles of the chat
-  // page's toolbar pill).
+  // Solo's dashboard: Solo mode's one column on a wide window (the pinned topics, the current
+  // threads and the jobs at work, pages/solo/SoloDashboard.tsx). It stands at the right of Solo's
+  // own conversation, and crosses to the left of a topic opened from it, where it is the page's
+  // list as the topics are in Topics mode: the same column, as the reader left it (FT255). There
+  // with or without any thread. Open unless the reader shut it, in either place; the choice is
+  // kept on this device. One column stands at the conversation's right at a time: the workspace
+  // panel, while it is open, takes the dashboard's place there, and opening either closes the
+  // other (the two toggles of the chat page's toolbar pill). At a topic's left it stands whatever
+  // the panel does.
   const soloDashboardWanted = signal(localStore.getItem(SOLO_DASHBOARD_STORAGE_KEY) !== "false");
-  const soloDashboardAvailable = () => soloConversationShown() && !mobileTopicSplitEnabled();
-  const soloDashboardOpen = () => soloDashboardWanted() && !(workspaceSidebarAvailable() && workspaceSidebarOpen());
+  const soloDashboardAvailable = () => soloMode() && !mobileTopicSplitEnabled();
+  const soloDashboardOpen = () => soloDashboardWanted() && !(soloThreadsAtRight() && workspaceSidebarAvailable() && workspaceSidebarOpen());
   const soloDashboardToggleLabel = () => (soloDashboardOpen() ? t("chat_solo_dashboard_close") : t("chat_solo_dashboard_open"));
   function setSoloDashboardWanted(open: boolean) {
     soloDashboardWanted.set(open);
@@ -815,8 +816,8 @@ export function createChatController() {
     const open = !untracked(soloDashboardOpen);
     easeRightColumns();
     batch(() => {
-      // Opened, it takes the workspace panel's place.
-      if (open && untracked(workspaceSidebarOpen)) {
+      // Opened at the conversation's right, it takes the workspace panel's place.
+      if (open && untracked(soloThreadsAtRight) && untracked(workspaceSidebarOpen)) {
         rightPanel.set(RIGHT_PANEL_NONE);
         rememberWorkspaceSidebarOpen(false);
       }
@@ -824,9 +825,11 @@ export function createChatController() {
     });
   }
   // Which groups of its threads the dashboard has open. `soloGroupsOpen`: those the reader opened
-  // (true) or shut (false), for as long as Solo's conversation is the one shown, the sheet shut and
-  // opened or the window resized meanwhile. A group not chosen about is shut, but the one that waits
-  // for the reader is open while a thread is in it.
+  // (true) or shut (false). On a wide window for as long as the page is Solo mode's, through the
+  // topics opened from the dashboard and the way back; on a phone for as long as Solo's conversation
+  // is the one shown, the sheet shut and opened meanwhile. Resizing the window at Solo keeps it. A
+  // group not chosen about is shut, but the one that waits for the reader is open while a thread is
+  // in it.
   const soloGroupsOpen = signal<Partial<Record<SoloThreadGroup, boolean>>>({});
   const soloGroupsDerived = computed(() =>
     (SOLO_THREAD_GROUPS as SoloThreadGroup[]).filter((id) => soloGroupsOpen()[id] ?? (id === "waiting" && soloThreadsOfGroup(id).length > 0)),
@@ -840,8 +843,8 @@ export function createChatController() {
     }
     soloGroupsOpen.set(choice);
   }
-  const soloGroupsScope = computed(() => (soloConversationShown() ? `agent ${submitEndpointRef()}` : ""));
-  // Another agent or conversation: the choice is forgotten.
+  const soloGroupsScope = computed(() => ((mobileTopicSplitEnabled() ? soloConversationShown() : soloMode()) ? `agent ${submitEndpointRef()}` : ""));
+  // Another agent, another mode, or on a phone another conversation: the choice is forgotten.
   effect(() => {
     void soloGroupsScope();
     untracked(() => soloGroupsOpen.set({}));
@@ -934,13 +937,13 @@ export function createChatController() {
       : mobileTopicSplitEnabled() && hasSidebarTopics() && mobileTopicView() === "chat";
   const showTopicSidebar = () => {
     if (!consoleTopicsEnabled()) return false;
-    // On a wide window the list, except Solo's dashboard while it is shut.
-    if (!mobileTopicSplitEnabled()) return hasSidebarTopics() && !(soloConversationShown() && !soloDashboardOpen());
+    // On a wide window the list; in Solo mode that is its dashboard, in either place, unless it is shut.
+    if (!mobileTopicSplitEnabled()) return hasSidebarTopics() && !(soloMode() && !soloDashboardOpen());
     if (soloMode()) return false;
     return mobileTopicView() === "topics";
   };
   const showChatPane = () => !mobileTopicSplitEnabled() || soloMode() || mobileTopicView() === "chat";
-  /** Solo mode on a wide window: the threads stand at the conversation's right while it is Solo's own, and become the list at its left once a thread is open. */
+  /** Solo mode on a wide window: the dashboard stands at the conversation's right while it is Solo's own, and is the list at its left once a topic is open. */
   const soloThreadsAtRight = () => soloConversationShown() && !mobileTopicSplitEnabled();
 
   const workspaceTopicID = computed(() => {
@@ -1058,29 +1061,6 @@ export function createChatController() {
       .sort((a, b) => String(b?.updated_at || "").localeCompare(String(a?.updated_at || ""))),
   );
   const topicSidebarGroups = computed((): any[] => {
-    // Solo mode: the threads Solo started, by what they ask of the reader: those waiting for the
-    // person first, then those running, then the rest by day. Solo itself is the page, not a row.
-    if (soloMode()) {
-      const waiting: any[] = [];
-      const running: any[] = [];
-      const days: any[] = [];
-      for (const topic of soloThreads()) {
-        const state = soloThreadState(topic);
-        if (state === "waiting") waiting.push(topic);
-        else if (state === "running") running.push(topic);
-        else {
-          const dayKey = topicDayKey(topic);
-          const last = days[days.length - 1];
-          if (last && last.dayKey === dayKey) last.topics.push(topic);
-          else days.push({ key: `${dayKey}:${normalizeTopicID(topic?.id)}`, dayKey, label: topicDayLabel(topic), topics: [topic] });
-        }
-      }
-      return [
-        ...(waiting.length > 0 ? [{ key: "solo-waiting", label: t("chat_solo_group_waiting"), count: waiting.length, topics: waiting }] : []),
-        ...(running.length > 0 ? [{ key: "solo-running", label: t("chat_solo_group_running"), count: running.length, topics: running }] : []),
-        ...days,
-      ];
-    }
     if (topicSidebarView() === "agents") return agentTopics().length > 0 ? [{ key: "agents", label: "", topics: agentTopics() }] : [];
     if (topicSidebarView() === "cron") return cronSidebarGroups(topics());
     if (topicSidebarView() === "tags") return topicTagGroups();
@@ -1536,13 +1516,26 @@ export function createChatController() {
       return;
     }
     if (untracked(soloMode) || untracked(mobileReturnsToSolo)) {
-      // Solo takes the topic's place in the history, as the topic list does when Back goes there.
-      const topicID = normalizeTopicID(untracked(selectedTopicID));
-      selectTopic(SOLO_TOPIC_ID, { replace: true, ...(topicID && !isSoloTopicID(topicID) && !untracked(creatingTopic) ? { turn: "pop" as const } : {}) });
+      goToSolo();
       return;
     }
     showTopicsView();
   }
+  /** Solo takes the open topic's place in the history, as the topic list does when Back goes there. */
+  function goToSolo() {
+    const topicID = normalizeTopicID(untracked(selectedTopicID));
+    selectTopic(SOLO_TOPIC_ID, { replace: true, ...(topicID && !isSoloTopicID(topicID) && !untracked(creatingTopic) ? { turn: "pop" as const } : {}) });
+  }
+
+  /** Solo's row of its dashboard: to Solo's own conversation, wherever the open topic was opened from. */
+  function backToSolo() {
+    if (!untracked(soloConversationShown)) goToSolo();
+  }
+  /** The topic the dashboard marks as the open one ("" at Solo itself and in a new topic). */
+  const soloOpenTopicID = () => {
+    const id = creatingTopic() ? "" : normalizeTopicID(selectedTopicID());
+    return isSoloTopicID(id) ? "" : id;
+  };
 
   // The details of a workspace, memory or journal chip under a Solo reply (FT188), in a dialog
   // over the conversation. The source stays while the dialog closes, so its words do not empty on
@@ -2327,7 +2320,7 @@ export function createChatController() {
       setRightPanel(open ? RIGHT_PANEL_WORKSPACE : RIGHT_PANEL_NONE);
       rememberWorkspaceSidebarOpen(open);
       // Opened over Solo's dashboard, it takes its place: the dashboard is shut, not waiting under it.
-      if (open && untracked(soloDashboardAvailable) && untracked(soloDashboardWanted)) setSoloDashboardWanted(false);
+      if (open && untracked(soloThreadsAtRight) && untracked(soloDashboardWanted)) setSoloDashboardWanted(false);
     });
   }
 
@@ -2755,24 +2748,6 @@ export function createChatController() {
 
   function topicActivityState(topic: any) {
     return topicActivity().get(normalizeTopicID(topic?.id))?.status || "";
-  }
-
-  /**
-   * A work thread's state for Solo's list: waiting for the person, running, or neither (queued work, and
-   * a completion not viewed yet, which its mark says). As Solo's dashboard has it.
-   */
-  function soloThreadState(topic: any): "waiting" | "running" | "" {
-    const state = topicAttention(topicActivity().get(normalizeTopicID(topic?.id)));
-    if (state !== "done" && attentionWaits(state)) return "waiting";
-    return attentionWorks(state) ? "running" : "";
-  }
-
-  /** A work thread's second line in Solo's list: its state while it waits or runs, else when it last changed. */
-  function soloThreadNote(topic: any) {
-    const state = soloThreadState(topic);
-    if (state === "waiting") return t("chat_solo_thread_state_waiting");
-    if (state === "running") return t("chat_solo_thread_state_running");
-    return topicTimeLabel(topic);
   }
 
   function topicActivityLabel(topic: any) {
@@ -4731,12 +4706,13 @@ export function createChatController() {
     mobileShowBack,
     soloMode,
     soloTopic,
-    soloThreads,
     soloConversationShown,
     conversationSlot,
     conversationTurn,
     resetConversationSlot,
     soloThreadsAtRight,
+    backToSolo,
+    soloOpenTopicID,
     soloDashboardOpen,
     soloDashboardAvailable,
     soloDashboardToggleLabel,
@@ -4744,7 +4720,6 @@ export function createChatController() {
     soloGroupsDerived,
     chooseSoloGroups,
     openSoloOverview,
-    soloThreadNote,
     showTopicSidebar,
     showChatPane,
     showChatPlaceholder,

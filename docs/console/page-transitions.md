@@ -39,7 +39,8 @@ On phones (the bottom-navigation layout, at most 980 points wide):
 Wide windows (the sidebar layout) keep the Console's page entrance: a new top-level page rises 6
 points into place as it fades in; the old page goes at once. Their list and detail stand side by
 side, so nothing slides. In Solo mode a thread opened there, and Solo again, come in a little from
-the side they are on (`SLIDE_IN`) as the threads' list crosses the window, both ways, also with Solo's
+the side they are on (`SLIDE_IN`) as Solo's dashboard itself crosses the window (one view, laid out at the
+conversation's other side, so its groups and its scroller stay as they were), both ways, also with Solo's
 dashboard shut (the conversation alone then). In Topics mode the item beside the list changes at once.
 
 Only navigations that commit move a page. A navigation whose guard is still running (the session

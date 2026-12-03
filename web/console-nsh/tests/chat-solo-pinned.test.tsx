@@ -227,7 +227,7 @@ for (const size of [{}, PHONE] as { width?: number; height?: number }[]) {
         expect(lastURL(app)).toBe("/e/default/chat/plain");
         w.topics = w.topics.map((item) => (item.id === "plain" ? { ...item, ...PINNED } : item));
       }
-      await app.press(phone ? "id:chat-back" : "id:chat-solo-back");
+      await app.press(phone ? "id:chat-back" : "id:solo-home");
       await settle(app, 2000);
       await app.waitFor("text:Solo answers here.");
       expect(lastURL(app)).toBe("/e/default/chat/_solo");

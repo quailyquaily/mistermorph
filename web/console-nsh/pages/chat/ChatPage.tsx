@@ -231,7 +231,7 @@ function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: bool
 export const chatToolbarWidth = toolbarPillWidth;
 
 // Solo's dashboard toggle, in the toolbar pill before the panel toggle. It shows and hides the
-// column at the right of Solo's own conversation (its work threads).
+// dashboard wherever it stands: at the right of Solo's own conversation, at the left of a topic.
 function SoloDashboardToggle(props: { c: ChatController }) {
   return (
     <ToolbarPillToggle
@@ -560,11 +560,12 @@ export function ChatPage() {
   );
 
   /* --- Solo mode (lib/stores/chatModeStore.js) ---
-     On a wide window Solo's dashboard stands at the right of its conversation. Opening a thread
-     slides the view to the left: the column crosses to the conversation's left, where the threads
-     are the page's list (as the topics are in Topics mode), and the thread comes in from the right.
-     Back at Solo, the same the other way. The slide is drawn over the column's new place, from
-     where it stood. */
+     On a wide window Solo's dashboard stands at the right of its conversation. Opening a topic
+     from it slides the view to the left: the dashboard itself crosses to the conversation's left,
+     where it is the page's list (as the topics are in Topics mode), and the topic comes in from
+     the right. Back at Solo, the same the other way. It is one view in both places (the row it is
+     in is laid out the other way round, `soloRow`), so its groups and its scroller stay as they
+     were; the slide is drawn over its new place, from where it stood. */
   const SIDE_WIDTH = 314;
   const SLIDE_IN = 56;
   const rowWidth = signal(0);
@@ -593,9 +594,9 @@ export function ChatPage() {
         mainInk.set(1);
         return;
       }
-      // With Solo's dashboard shut there is no list to cross over: the conversation alone moves.
+      // With Solo's dashboard shut there is no column to cross over: the conversation alone moves.
       const across = listed && listedBefore ? Math.max(0, rowWidth() - SIDE_WIDTH) : 0;
-      // To the left (a thread opened): the list comes from the right edge, the thread from the right.
+      // To the left (a topic opened): the dashboard comes from the right edge, the topic from the right.
       sideX.set(atRight ? -across : across);
       mainX.set(atRight ? -SLIDE_IN : SLIDE_IN);
       mainInk.set(0);
@@ -605,6 +606,7 @@ export function ChatPage() {
     });
   });
   const soloWide = () => c.soloMode() && !c.mobileTopicSplitEnabled();
+  const soloAtLeft = () => soloWide() && !c.soloThreadsAtRight();
   // The panel toggle shows on a wide window beside an open conversation, and while the panel is open.
   const workspaceToggleShown = () =>
     !c.mobileMode() &&
@@ -807,39 +809,54 @@ export function ChatPage() {
             dashboard, a topic) leaves the keyboard focus where it is, so typing goes on in the
             composer. Since nsh 0.7 a press elsewhere ends a field's editing on the desktops and
             the web; the views in the columns are still stops of Tab, each by its own `focusable`. */}
-        <View class="flex-1 flex-row" focusable={false} onLayout={({ bounds }) => rowWidth.set(bounds.size.width)}>
-          <If when={panes.shown(0, c.showTopicSidebar()) && !c.soloThreadsAtRight()}>
-            <TopicSidebar
-              c={c}
-              class={c.mobileTopicSplitEnabled() ? "flex-1" : "w-[314px] pr-1"}
-              style={soloWide() ? { transform: [{ translateX: sideX }] } : panes.style(0)}
-              hidden={panes.hidden(0)}
-            />
-          </If>
-          {conversationPane(1)}
-          {conversationPane(2)}
-          {/* Solo mode: its dashboard, at the right while the conversation is Solo's own. */}
-          {/* One column at a time, with one motion as either comes or goes (the controller's
-              `easeRightColumns`). */}
-          <If when={c.showTopicSidebar() && c.soloThreadsAtRight()}>
-            <SoloDashboard
-              open={c.soloGroupsDerived()}
-              onOpenChange={(open) => c.chooseSoloGroups(open)}
-              onOpenTopic={(id, topic) => c.openTopicFromSolo(id, topic)}
-              onSeeAll={(page) => c.openSoloOverview(page)}
-              mobile={false}
-              class="w-[314px] pl-1"
-              style={{ transform: [{ translateX: sideX }] }}
-            />
-          </If>
+        <View class="flex-1 flex-row" focusable={false}>
+          {/* The list and the conversation. In Solo mode on a wide window the list is Solo's
+              dashboard, one view that stands after the conversation (at its right) while that is
+              Solo's own, and before it (at its left) beside a topic: the row is then laid out from
+              its end, which moves the dashboard without making it anew. */}
+          <View
+            class={`min-w-0 flex-1 ${soloAtLeft() ? "flex-row-reverse" : "flex-row"}`}
+            focusable={false}
+            onLayout={({ bounds }) => rowWidth.set(bounds.size.width)}
+            testID="chat-columns"
+          >
+            <If when={panes.shown(0, c.showTopicSidebar()) && !soloWide()}>
+              <TopicSidebar c={c} class={c.mobileTopicSplitEnabled() ? "flex-1" : "w-[314px] pr-1"} style={panes.style(0)} hidden={panes.hidden(0)} />
+            </If>
+            {conversationPane(1)}
+            {conversationPane(2)}
+            {/* One column at a time at the conversation's right, with one motion as either comes
+                or goes (the controller's `easeRightColumns`). */}
+            <If when={soloWide() && c.showTopicSidebar()}>
+              <SoloDashboard
+                open={c.soloGroupsDerived()}
+                onOpenChange={(open) => c.chooseSoloGroups(open)}
+                onOpenTopic={(id, topic) => c.openTopicFromSolo(id, topic)}
+                onSeeAll={(page) => c.openSoloOverview(page)}
+                selected={c.soloOpenTopicID()}
+                home={{ selected: c.soloConversationShown(), onPress: () => c.backToSolo() }}
+                top={
+                  // A topic opened from one of Solo's overviews: the way back there.
+                  <If when={c.overviewOrigin() !== null}>
+                    <BackButton title={c.mobileBackTitle()} onPress={() => c.leaveConversation()} testID="chat-solo-back" />
+                  </If>
+                }
+                // At the right the toolbar pill lies over the head's end.
+                headEnd={soloAtLeft() ? 0 : chatToolbarWidth(toolbarCount())}
+                mobile={false}
+                class={`w-[314px] ${soloAtLeft() ? "pr-1" : "pl-1"}`}
+                style={{ transform: [{ translateX: sideX }] }}
+              />
+            </If>
+          </View>
           <If when={c.desktopRightPanelVisible()}>
             <View class="w-[314px] pl-1" testID="chat-right-panel">
               {/* The toolbar pill lies over the tab row's end: its room is kept there. */}
               <WorkspacePanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />
             </View>
           </If>
-          {/* The toolbar pill: the toggles of the columns at the conversation's right, Solo's
-              dashboard then the workspace panel. One pill, always at the page's top right corner,
+          {/* The toolbar pill: the toggles of the page's columns, Solo's dashboard (wherever it
+              stands) then the workspace panel. One pill, always at the page's top right corner,
               over whichever column is there (the conversation, the dashboard, the panel's tab row):
               it does not move as they come and go. */}
           <If when={toolbarCount() > 0}>

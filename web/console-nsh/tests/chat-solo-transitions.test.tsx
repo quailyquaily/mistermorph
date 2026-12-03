@@ -382,11 +382,11 @@ test("a window turned wide part-way ends the slide on the conversation opened; w
   await viaCard(app);
   await goingIn(app);
   await app.setViewport(1280, 800);
-  await app.waitFor("id:chat-solo-back");
+  await app.waitFor("id:solo-home");
   expect(app.count(OUT)).toBe(0);
   expect(app.shows(`text:${THREAD}`)).toBe(true);
   expect(app.count("id:chat-composer")).toBe(1);
-  await app.press("id:chat-solo-back");
+  await app.press("id:solo-home");
   await app.waitFor(`text:${SOLO}`);
   expect(slides(app)).toEqual(PUSH);
   // And narrow again: nothing is left to slide.
