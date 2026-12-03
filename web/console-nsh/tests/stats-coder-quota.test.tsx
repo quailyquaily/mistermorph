@@ -57,6 +57,17 @@ const AGY = {
   ],
 };
 
+// Grok Build's plan limit as `grok usage --json` gave it for a Free plan: one window, no period
+// named, so no length.
+const GROK = {
+  backend: "grok",
+  plan: "Free",
+  status: "allowed",
+  observed_at: "2026-12-03T11:15:00Z",
+  source: "read",
+  windows: [{ kind: "usage", used_percent: 0, resets_at: LATER, status: "allowed" }],
+};
+
 test("windows are named by their length, and the bars warn near the limit", () => {
   expect(windowLabel({ kind: "five_hour", window_minutes: 300 })).toBe("5h");
   expect(windowLabel({ kind: "primary", window_minutes: 10080 })).toBe("7d");
@@ -95,6 +106,15 @@ test("the coders shown: installed here or with a quota, in a fixed order", () =>
   expect(shown[1].quota?.windows.length).toBe(2);
   expect(shownCoders(normalizeCoderQuota({ quotas: [], available: {} }))).toEqual([]);
   expect(shownCoders(normalizeCoderQuota(null))).toEqual([]);
+  // Grok Build is the fourth, when installed or with a quota; why it has none to read is a note.
+  const four = shownCoders(
+    normalizeCoderQuota({ quotas: [], available: { codex: true, claude: true, agy: true, grok: true }, notes: { grok: "grok is not signed in", agy: 3, codex: "" } }),
+  );
+  expect(four.map((c) => [c.backend, c.title])).toEqual([["codex", "Codex"], ["claude", "Claude Code"], ["agy", "Antigravity CLI"], ["grok", "Grok Build"]]);
+  expect(four.map((c) => c.note)).toEqual(["", "", "", "grok is not signed in"]);
+  expect(four[3].error).toBe("");
+  expect(shownCoders(normalizeCoderQuota({ quotas: [GROK], available: {} })).map((c) => c.backend)).toEqual(["grok"]);
+  expect(shownCoders(normalizeCoderQuota({ quotas: [], available: { grok: false } }))).toEqual([]);
 });
 
 test("the page shows the saved quotas at once and reads them now, each panel saying so meanwhile", async () => {
@@ -283,4 +303,67 @@ test("the Antigravity CLI not signed in: the read's reason shows under it", asyn
   await app.waitFor("id:stats-coder-agy-error");
   expect(app.texts().some((text) => text.startsWith("agy is not signed in"))).toBe(true);
   expect(app.shows("id:stats-coder-agy-empty")).toBe(true);
+});
+
+test("Grok Build is a fourth coder: its plan and its one window, read with the others", async () => {
+  let reads = 0;
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      ...USAGE,
+      // Only grok is installed here: the button shows for it, and the page reads its quota.
+      "GET /proxy:/stats/coder/quota": { body: { quotas: [], available: { codex: false, claude: false, agy: false, grok: true } } },
+      "POST /proxy:/stats/coder/quota/refresh": () => {
+        reads++;
+        return { body: { quotas: [GROK], available: { codex: false, claude: false, agy: false, grok: true } } };
+      },
+    },
+  });
+  await app.press("id:stats-coders-open");
+  await app.waitFor("id:stats-coder-grok-usage");
+  expect(reads).toBe(1);
+  expect(app.shows("id:stats-coder-grok >> text:Grok Build")).toBe(true);
+  expect(app.shows("id:stats-coder-grok >> text:Free")).toBe(true);
+  expect(app.shows("id:stats-coder-codex")).toBe(false);
+  // The window is named as the CLI names the figure, with all of it left.
+  expect(app.shows("id:stats-coder-grok-usage >> text:usage")).toBe(true);
+  expect(app.shows("id:stats-coder-grok-usage >> text:100%")).toBe(true);
+  expect(app.shows("label:usage: 100% left, Resets in 3h10m")).toBe(true);
+  expect(app.shows("id:stats-coder-grok-note")).toBe(false);
+  expect(app.shows("id:stats-coder-grok-error")).toBe(false);
+});
+
+test("Grok Build with nothing to read says why in a note, not as an error, and keeps what it had", async () => {
+  const note = "grok is not signed in: run `grok login` in a terminal, then try again";
+  const { app } = await openConsole({
+    location: "/e/default/coders",
+    api: {
+      ...USAGE,
+      "GET /proxy:/stats/coder/quota": { body: { quotas: [CODEX], available: { codex: true, grok: true } } },
+      "POST /proxy:/stats/coder/quota/refresh": { body: { quotas: [CODEX], available: { codex: true, grok: true }, notes: { grok: note } } },
+    },
+  });
+  await app.waitFor("id:stats-coder-grok-note");
+  expect(app.texts()).toContain(note);
+  // The note is all its panel says: no red error, and no "Nothing reported yet." beside it.
+  expect(app.shows("id:stats-coder-grok-error")).toBe(false);
+  expect(app.shows("id:stats-coder-grok-empty")).toBe(false);
+  expect(app.shows("id:stats-coder-codex-primary")).toBe(true);
+  expect(app.shows("id:stats-coder-codex-note")).toBe(false);
+  await app.dispose();
+
+  // With a quota saved earlier, the tank stays and the note is under it.
+  const kept = await openConsole({
+    location: "/e/default/coders",
+    api: {
+      ...USAGE,
+      "GET /proxy:/stats/coder/quota": { body: { quotas: [GROK], available: { grok: true } } },
+      "POST /proxy:/stats/coder/quota/refresh": {
+        body: { quotas: [GROK], available: { grok: true }, notes: { grok: "grok usage limits are managed by your team" } },
+      },
+    },
+  });
+  await kept.app.waitFor("id:stats-coder-grok-note");
+  expect(kept.app.shows("id:stats-coder-grok-usage-tank")).toBe(true);
+  expect(kept.app.texts()).toContain("grok usage limits are managed by your team");
 });

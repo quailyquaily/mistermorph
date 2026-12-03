@@ -15,7 +15,8 @@ import (
 )
 
 // findCoderCommand and readCoderQuota are the CLI lookups the quota routes use (tests replace
-// them): Codex's app server, Claude Code's /usage, the Antigravity CLI's /usage; none uses quota.
+// them): Codex's app server, Claude Code's /usage, the Antigravity CLI's /usage, Grok Build's
+// `grok usage --json`; none uses quota.
 // The CLIs are found and started as the coder tool does it: in the bash tool's environment, with
 // the coder's PATH.
 var (
@@ -36,27 +37,32 @@ var (
 			return coderusage.ReadClaudeQuota(ctx, command, env)
 		case coderusage.BackendAgy:
 			return coderusage.ReadAgyQuota(ctx, command, env)
+		case coderusage.BackendGrok:
+			return coderusage.ReadGrokQuota(ctx, command, env)
 		case coderusage.BackendCodex:
 			return coderusage.ReadCodexQuota(ctx, command, env)
 		}
-		// A coder without a quota (Grok Build) is never read as another one's.
+		// A coder without a quota read is never read as another one's.
 		return coderusage.Quota{}, fmt.Errorf("%s reports no quota", backend)
 	}
 )
 
 // coderQuotaPayload is the coders' last quotas, which of the CLIs this runtime finds, and, after a
-// refresh, why a coder's quota could not be read.
+// refresh, why a coder's quota could not be read (errors) or why it has none to read (notes: Grok
+// Build without a sign-in, on a CLI that cannot say, or with limits its team manages;
+// coderusage.IsQuotaNote).
 type coderQuotaPayload struct {
 	GeneratedAt string             `json:"generated_at"`
 	Quotas      []coderusage.Quota `json:"quotas"`
 	Available   map[string]bool    `json:"available"`
 	Errors      map[string]string  `json:"errors,omitempty"`
+	Notes       map[string]string  `json:"notes,omitempty"`
 }
 
 // registerCoderQuotaRoutes serves the local coding CLIs' subscription quotas: GET
 // /stats/coder/quota gives the last ones saved; POST /stats/coder/quota/refresh reads each
 // installed coder's first, at once (Codex's app server, Claude Code's /usage, the Antigravity
-// CLI's /usage).
+// CLI's /usage, Grok Build's `grok usage --json`).
 func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore func(context.Context) (*llmstats.UsageStore, error), settings agentsettings.Reader) {
 	serve := func(w http.ResponseWriter, r *http.Request, refresh bool) {
 		if !checkAuth(r, authToken) {
@@ -91,7 +97,15 @@ func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore fu
 					if err == nil {
 						err = coderusage.StoreQuota(r.Context(), store, quota)
 					}
-					if err != nil {
+					switch {
+					case err == nil:
+					case coderusage.IsQuotaNote(err):
+						// Nothing to read is not a failed read: said once, plainly.
+						if payload.Notes == nil {
+							payload.Notes = map[string]string{}
+						}
+						payload.Notes[backend] = err.Error()
+					default:
 						if payload.Errors == nil {
 							payload.Errors = map[string]string{}
 						}

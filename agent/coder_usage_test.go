@@ -289,8 +289,8 @@ func TestCoderSessionsReportAllBackends(t *testing.T) {
 	}
 }
 
-// Grok Build reports no quota: its run's usage line has no quota part, nothing is read or kept
-// for it, and its usage.db row is under its own host.
+// A Grok Build run reports no quota: its usage line has no quota part, nothing is read or kept
+// for it after the run, and its usage.db row is under its own host.
 func TestCoderGrokRunHasUsageAndNoQuota(t *testing.T) {
 	ctx := context.Background()
 	usagePath := filepath.Join(t.TempDir(), "usage.db")

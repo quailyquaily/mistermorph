@@ -41,7 +41,7 @@ A throwaway client drove `grok agent --no-leader stdio` in an empty scratch fold
 - **Usage.** The prompt's result is `{ stopReason, _meta: { modelId, usage: { inputTokens, outputTokens, totalTokens, cachedReadTokens, cacheCreationTokens, reasoningTokens, modelCalls, costUsdTicks, modelUsage: { "<model>": { the same fields } }, numTurns } } }`. `usage` is the prompt's own, not a running total (two model calls in one prompt summed; the next prompt started again). `inputTokens` includes the cached reads. The per-model key is the served model (`grok-4.7-build` while `modelId` said `grok-4.7`). The rows use `modelUsage`; the CLI's `costUsdTicks` is not used (catalog pricing, as for the other coders).
 - **Errors.** A failed prompt is a JSON-RPC error `-32603 "Internal error"` whose `data.message` says what happened and `data.http_status` the status; the task's error quotes `data.message`. Status 401 is taken as a missing sign-in.
 - **Install location.** The installer keeps the CLI under `~/.grok` and links `~/.local/bin/grok`, which is already among the default install directories.
-- **Quota.** Nothing outside the interactive screen reports one.
+- **Quota.** Nothing outside the interactive screen reported one on 1.0.92. On grok 2.0.7 `grok usage --json` does, and the Coding agents page reads it: see [Quota on grok 2.0.7](#quota-on-grok-207-2026-12-03-ft251-step-2-built).
 
 ### Differences from the plan below
 
@@ -259,6 +259,8 @@ The task ends as cancelled, not as done, whatever the CLI answered. The risk is 
 
 ### Quota
 
+*Superseded on 2026-12-03 by [Quota on grok 2.0.7](#quota-on-grok-207-2026-12-03-ft251-step-2-built): the quota is read with `grok usage --json`. What follows is the plan as it was written.*
+
 Grok Build documents no way to read a subscription quota outside its interactive screen, so none is read, stored or shown:
 
 - A Grok run's result and activity carry its usage line without a quota part.
@@ -291,6 +293,69 @@ So no headless read without side effects exists here yet, and nothing was built:
 has no quota, `TestCoderQuotaRoutesLeaveGrokAlone` stands. When `grok usage --json` answers with a
 limit on a stable build (or a documented switch selects the daemon route), FT244's step 2 can be
 built from that answer: record its `--json` shape here first.
+
+#### Quota on grok 2.0.7 (2026-12-03, FT251: step 2 built)
+
+The premise changed with `grok 2.0.7 (11c359439e88, public 1.0.98) [unified]` on Linux x86_64, signed
+in under `~/.grok`. Measured there, then built:
+
+- `grok usage --json` exits 0 in about 3 s with (a Free plan):
+
+  ```json
+  {"status":"ok","plan":"Free","period":null,"usedPercent":0.0,"resetsAt":"2026-12-28T00:55:02Z","payAsYouGo":{"mode":"disabled"},"partialFailure":null}
+  ```
+
+  `grok usage` at the same moment printed `Plan: Free`, `Usage: 0%`, `Next reset: December 28, 09:55`
+  (local time, UTC+9): `usedPercent` is 0–100 and `resetsAt` the next reset.
+- No leader is needed and none stays (`grok leader list`: `No background service processes found.`).
+  Each call raises a short-lived agent-host process that ends with the command; no process whose
+  executable is under `~/.grok` was left after the reads. It leaves a
+  `~/.grok/agent-host/daemon-logs/daemon-*.log` behind.
+- Without a sign-in (`GROK_HOME` at an empty folder) it exits 1 with nothing on stdout and, on
+  stderr, ``Error: Not signed in. To authenticate without a browser, run: grok login --device-code``.
+- The CLI's own guide (`~/.grok/docs/user-guide/17-sessions.md`, "The grok usage Subcommand") gives
+  the other answers: the shell route's ``Error: `grok usage` can't show your plan's usage here yet.
+  Run /usage inside grok instead.`` and a background service "too old to report usage" (stderr,
+  exit 1), and `Usage limits are managed by your team.` (exit 0) for a team that meters its own turns.
+
+What was built (`internal/coderusage/grok_read.go`, `ReadGrokQuota`):
+
+- It runs `grok usage --json` (no session id, no leader option, no shell) with the coder's
+  environment, in the home folder, for at most 30 s (`GrokReadTimeout`). It reads only what the
+  command prints: never `~/.grok/auth.json`, never xAI's API, never the ACP `x.ai/limit` strings.
+- `status: "ok"` becomes a `Quota` with one window of the whole subscription: `plan` is the plan,
+  `usedPercent` the share used (clamped to 0–100; 100 is `rejected`), `resetsAt` the reset.
+  `period` names the window (its `kind`) and its length: `weekly` is 10080 minutes; any other
+  period keeps its name and has no length (a month has no one length); a null period, as the Free
+  plan's, gives the kind `usage` (the CLI's word for the figure) and no length. Nothing is guessed.
+  `payAsYouGo` and `partialFailure` are dropped: a `Quota` has no place for them.
+- Anything else stores nothing, so the last quota stays. Three answers are states, not failures,
+  and the routes give them under `notes` (`coderusage.IsQuotaNote`), which the Console shows as a
+  plain note under the panel, not as a red error: no sign-in (`ErrGrokSignIn`), a grok that cannot
+  print the plan's usage from the shell (`ErrGrokNoUsageHere`), and a team's limits
+  (`ErrGrokTeamManaged`). Another `status`, an answer that is not JSON, a failed run and a timeout
+  are errors, under `errors`.
+- grok is in `coderusage.Backends` again: `GET /stats/coder/quota` lists it and gives its saved
+  quota, `POST /stats/coder/quota/refresh` reads it with the others, and the Coding agents page has
+  a Grok Build panel (xAI's mark).
+- A grok run still reports no quota: nothing is read after a task, and its usage line has no quota
+  part. The quota is read on a refresh only.
+
+Not seen, and so handled only as far as the CLI's guide and its messages say:
+
+- A `period` that is not null. `weekly` is the only value mapped to a length; the CLI's screen
+  has the words "Weekly limit" and "Monthly limit".
+- The `--json` answer of a team-managed plan. Both the sentence and a status that says so
+  (`managedByTeam`) are taken as the team's limits; any other status is an error naming it.
+- A plan near or at its limit, a paid plan, `payAsYouGo` other than `disabled`, a `partialFailure`
+  that is not null.
+- macOS and Windows.
+
+Tests: `internal/coderusage/grok_read_test.go` (the sample answer, the other statuses, a stand-in
+`grok` for each outcome) and `TestCoderQuotaRoutesLeaveGrokAlone`
+(`internal/daemonruntime/server_coder_quota_test.go`), which keeps its name and is now the test of
+the routes with a stand-in `grok`. Opt-in against the installed CLI:
+`MISTERMORPH_TEST_GROK=1 go test ./internal/coderusage -run TestInstalledGrokUsage`.
 
 ### Where the fourth coder is named
 

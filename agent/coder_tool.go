@@ -184,8 +184,9 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 
 // reportUsage records what a run used and the coder's quota, and says both in a line for the
 // result and the activity: Claude Code reports its quota during the task; Codex's is read from its
-// app server and the Antigravity CLI's from its /usage after the task (no quota used); Grok Build
-// reports none, and its line has no quota part. A quota that
+// app server and the Antigravity CLI's from its /usage after the task (no quota used); a Grok Build
+// run reports none and none is read after it (its plan's limit is read on a refresh of the quota
+// routes), so its line has no quota part. A quota that
 // cannot be read is left out: nothing is made up, and the run's own outcome stands. It returns ""
 // when there is nothing to say.
 func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coderusage.Run, quota *coderusage.Quota) string {

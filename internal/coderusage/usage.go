@@ -18,8 +18,9 @@
 //     which the CLI answers itself.
 //
 //   - Grok Build: a `grok agent stdio` prompt's result carries the prompt's usage per model
-//     (`_meta.usage.modelUsage`, tokens). It reports no subscription quota outside its
-//     interactive screen: none is read, kept or shown for it.
+//     (`_meta.usage.modelUsage`, tokens); its plan's usage limit comes from `grok usage --json`
+//     (ReadGrokQuota), which the CLI answers through a background service of its own, on a
+//     refresh. A run reports none, so a run's line has no quota part.
 //
 // Nothing here reads the CLIs' credentials or calls their services directly.
 package coderusage
@@ -43,9 +44,8 @@ const (
 	BackendGrok   = "grok"
 )
 
-// Backends are the coders that report a subscription quota, in the order they are listed. Grok
-// Build reports none and is not among them: nothing looks for it or starts it for a quota.
-var Backends = []string{BackendCodex, BackendClaude, BackendAgy}
+// Backends are the coders that report a subscription quota, in the order they are listed.
+var Backends = []string{BackendCodex, BackendClaude, BackendAgy, BackendGrok}
 
 // ModelUsage is what one run used of one model. InputTokens counts every input token, cached
 // reads and cache writes included (as llmstats counts them).
