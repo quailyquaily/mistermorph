@@ -12,7 +12,10 @@ use std::{
 };
 
 use futures::channel::mpsc::UnboundedSender;
-use nsh_engine::{HostCall, HostChannel, HostReply};
+use nsh_engine::{
+    HostCall, HostChannel, HostReply, Limits,
+    perf::{MemorySample, PerfMonitor},
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -29,8 +32,9 @@ use crate::{
 /// file manager are looked at here (`morph.file.drop`). `filePaste`: so are the local files a paste
 /// names (`morph.file.paste`, src/paste.rs). `pasteIntent`: a directory among them is told when it is
 /// asked for, and the window can hold a paste's text and put it in later (nsh-platform-gpui's
-/// `insertText` and `set_paste_gate`).
-pub const FEATURES: [&str; 13] = [
+/// `insertText` and `set_paste_gate`). `vmStats`: Settings › Runtime shows the app's JS VM, its limits
+/// and what it holds (`morph.desktop.vm`).
+pub const FEATURES: [&str; 14] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -44,6 +48,7 @@ pub const FEATURES: [&str; 13] = [
     "fileDrop",
     "filePaste",
     "pasteIntent",
+    "vmStats",
 ];
 
 /// Work for the main thread, where the window and GPUI's dialogs are.
@@ -58,6 +63,9 @@ pub enum Ui {
     Save { name: String, bytes: Vec<u8>, reply: HostReply },
     BackendReady(String),
     BackendFailed(String),
+    /// Installs a performance monitor in the app's engine (`true`) or takes it out: Settings ›
+    /// Runtime watches the VM only while it is open, as a monitor wakes the engine every second.
+    VmWatch(bool),
 }
 
 /// What the shell shares between the window and the host's handlers.
@@ -79,6 +87,8 @@ pub struct Desktop {
     files: Mutex<Registry>,
     pub voice: crate::voice::Recorder,
     ready: AtomicBool,
+    /// The monitor installed in the app's engine while Settings › Runtime watches it.
+    vm: Mutex<Option<Arc<PerfMonitor>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -111,6 +121,7 @@ impl Desktop {
             files: Mutex::new(Registry::default()),
             voice: crate::voice::Recorder::new(crate::voice::Recorder::default_parent()),
             ready: AtomicBool::new(false),
+            vm: Mutex::new(None),
         }
     }
 
@@ -120,6 +131,17 @@ impl Desktop {
 
     pub fn set_origin(&self, origin: String) {
         *lock(&self.origin) = origin;
+    }
+
+    /// The monitor the app's engine records into now (`None`: none, as after a restart).
+    pub fn set_vm_monitor(&self, monitor: Option<Arc<PerfMonitor>>) {
+        *lock(&self.vm) = monitor;
+    }
+
+    /// What `morph.desktop.vm` answers: the VM's limits and its last memory sample.
+    pub fn vm_report(&self) -> Value {
+        let memory = lock(&self.vm).as_ref().and_then(|m| m.snapshot().memory);
+        vm_report(&crate::shell::vm_limits(), memory)
     }
 
     pub fn ui(&self, command: Ui) {
@@ -245,6 +267,26 @@ pub fn languages(locales: impl Iterator<Item = String>) -> Vec<String> {
 
 fn text(data: &Value, key: &str) -> String {
     data.get(key).and_then(Value::as_str).unwrap_or("").to_owned()
+}
+
+/// The JS VM's limits and what it holds (`VmStats` in platform.ts). A limit the VM does not have
+/// is null. `usage` is null until the engine sampled the heap, after its first idle collection
+/// once a monitor was installed: the sample is that collection's, not this moment's.
+fn vm_report(limits: &Limits, memory: Option<MemorySample>) -> Value {
+    let call_ms = Some(limits.call_budget).filter(|b| *b != Duration::MAX).and_then(|b| u64::try_from(b.as_millis()).ok());
+    json!({
+        "limits": {
+            "memoryBytes": (limits.memory_bytes != 0).then_some(limits.memory_bytes),
+            "callBudgetMs": call_ms,
+            "maxNodes": (limits.max_nodes != usize::MAX).then_some(limits.max_nodes),
+        },
+        "usage": memory.map(|m| json!({
+            "jsHeapBytes": m.js_heap,
+            "jsObjects": m.js_objects,
+            "nodes": m.nodes,
+            "nodeIds": m.node_ids,
+        })),
+    })
 }
 
 /// Answers on a thread of its own: for work that waits (the network, the disk).
@@ -561,6 +603,16 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         });
     });
 
+    // The JS VM, for Settings › Runtime: its monitor goes in on the main thread, where the view is.
+    let d = desktop.clone();
+    host.handle("morph.desktop.vm.watch", move |call| {
+        d.ui(Ui::VmWatch(call.data().get("on").and_then(Value::as_bool).unwrap_or(false)));
+        call.resolve(Value::Null);
+    });
+
+    let d = desktop.clone();
+    host.handle("morph.desktop.vm", move |call| call.resolve(d.vm_report()));
+
     let d = desktop.clone();
     host.handle("morph.desktop.ready", move |call| {
         d.frontend_ready();
@@ -631,6 +683,36 @@ mod tests {
     }
 
     #[test]
+    fn the_vm_report_has_the_limits_and_a_sample_once_there_is_one() {
+        let desktop = test_desktop();
+        let limits = json!({ "memoryBytes": 268435456, "callBudgetMs": 2000, "maxNodes": 200000 });
+        assert_eq!(desktop.vm_report(), json!({ "limits": limits, "usage": null }));
+
+        // Installed, before the engine's first idle collection: no sample yet.
+        let monitor = Arc::new(PerfMonitor::new());
+        desktop.set_vm_monitor(Some(monitor.clone()));
+        assert_eq!(desktop.vm_report()["usage"], Value::Null);
+
+        monitor.set_memory(MemorySample { js_heap: 48234496, js_objects: 312004, nodes: 18342, node_ids: 20480 });
+        assert_eq!(
+            desktop.vm_report(),
+            json!({
+                "limits": limits,
+                "usage": { "jsHeapBytes": 48234496, "jsObjects": 312004, "nodes": 18342, "nodeIds": 20480 },
+            })
+        );
+
+        desktop.set_vm_monitor(None);
+        assert_eq!(desktop.vm_report()["usage"], Value::Null);
+    }
+
+    #[test]
+    fn limits_the_vm_does_not_have_are_null() {
+        let report = vm_report(&Limits::standalone(), None);
+        assert_eq!(report["limits"], json!({ "memoryBytes": null, "callBudgetMs": null, "maxNodes": null }));
+    }
+
+    #[test]
     fn features_match_the_contract() {
         for feature in [
             "notifications",
@@ -646,6 +728,7 @@ mod tests {
             "fileDrop",
             "filePaste",
             "pasteIntent",
+            "vmStats",
         ] {
             assert!(FEATURES.contains(&feature));
         }

@@ -321,6 +321,7 @@ fn windows(cx: &mut TestAppContext) {
     a_secondary_click_on_a_drag_area_reaches_its_on_context_menu(cx);
     props_and_commands_reach_a_native_component_whose_view_is_not_drawn(cx);
     a_command_without_a_search_field_takes_the_keyboard_on_focus(cx);
+    the_embedding_app_s_monitor_reads_what_the_app_holds(cx);
 }
 
 /// These cases exercise window state or attributes through `currentWindow()`.
@@ -2538,4 +2539,80 @@ fn a_background_app_s_hidden_main_window_is_not_focused(cx: &mut TestAppContext)
     request(WindowRequest::Show, cx);
     wait_for(&view, cx, "focused=true");
     cx.update(|_, cx| crate::window::set_in_background(false, cx));
+}
+
+/// The embedding app's performance monitor ([`AppView::set_perf_monitor`]):
+/// the engine samples what the app holds into it after its idle
+/// collections; it and the frame statistics' monitor do not stop each
+/// other's measuring; it goes with the app it was installed in.
+fn the_embedding_app_s_monitor_reads_what_the_app_holds(cx: &mut TestAppContext) {
+    use nsh_engine::perf::PerfMonitor;
+    use std::sync::Arc;
+
+    let source = r#"
+import { fpsEnabled, mount, View } from "nsh";
+import { Input } from "nsh/base";
+mount(() => <View style={{ flex: 1 }}>
+  <Input autoFocus readonly value={fpsEnabled() ? "measured" : "not measured"} style={{ height: 30 }} />
+</View>);
+"#;
+    let code = nsh_bundler::compile_module("App.tsx", source, &[]).unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
+    let load = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| {
+            view.load(App::Js(Bundle::source(code.clone())))
+        });
+        cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    };
+    load(cx);
+    wait_for(&view, cx, "not measured");
+
+    let monitor = Arc::new(PerfMonitor::new());
+    view.update(cx, |view, _| view.set_perf_monitor(Some(monitor.clone())));
+    wait_for(&view, cx, "measured");
+    // A sample after the engine's next idle collection, which the change
+    // of `fpsEnabled()` it just committed brings.
+    let start = Instant::now();
+    let sample = loop {
+        cx.run_until_parked();
+        if let Some(sample) = monitor.snapshot().memory {
+            break sample;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "no memory sample"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(sample.js_heap > 0 && sample.js_objects > 0, "{sample:?}");
+    assert!(
+        sample.nodes > 1 && sample.node_ids >= sample.nodes,
+        "{sample:?}"
+    );
+
+    // The frame statistics turned on meanwhile keep measuring without it,
+    // and it is not replaced by theirs.
+    view.update(cx, |view, _| view.set_fps_monitor(true));
+    view.read_with(cx, |view, _| {
+        let installed = view.surface().perf_monitor();
+        assert!(installed.is_some_and(|m| Arc::ptr_eq(&m, &monitor)));
+    });
+    view.update(cx, |view, _| view.set_perf_monitor(None));
+    view.read_with(cx, |view, _| {
+        let installed = view.surface().perf_monitor();
+        assert!(installed.is_some_and(|m| !Arc::ptr_eq(&m, &monitor)));
+    });
+    cx.run_until_parked();
+    wait_for(&view, cx, "measured");
+    view.update(cx, |view, _| view.set_fps_monitor(false));
+    wait_for(&view, cx, "not measured");
+
+    // The next app loaded starts without it.
+    view.update(cx, |view, _| view.set_perf_monitor(Some(monitor.clone())));
+    wait_for(&view, cx, "measured");
+    load(cx);
+    wait_for(&view, cx, "not measured");
+    view.read_with(cx, |view, _| {
+        assert!(view.surface().perf_monitor().is_none())
+    });
 }
