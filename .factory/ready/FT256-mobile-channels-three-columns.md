@@ -126,3 +126,9 @@ Not checked:
 - The item asked for phone-width screenshots; none were taken (headless runner only). The measured column count is the proof we have.
 
 Installs: none at user level. `nsh` built its own runner inside a throwaway HOME. Shared caches used: the existing `~/.rustup`, `~/.cargo` and Go module cache. Nothing written outside the worktree and `$TMPDIR`. `/tmp` filled twice mid-run (a 3.4 GB runner per throwaway HOME); the coder removed only folders it had made.
+
+## factory · review · 2026-12-04 08:21
+head: 8d6dd00d0da2e14962d9597ee0872c9ca18b2919
+verdict: pass
+notes:
+- [P2] web/console-nsh/pages/settings/sections/ChannelsSection.tsx:209: `isMobile()` is true up to 980pt, so mid-width windows (phone landscape, tablet portrait, narrow desktop) now get three large tiles instead of the four to six 144pt squares they had; the owner's "at least three" is met but those widths regressed in density. Measure on the real page: 844pt wide was 5 tiles/row, now 3 at 265pt; 768pt was 4, now 3 at 240pt. Consider capping the phone tile near 144pt (e.g. columns = max(3, floor((width+12)/156))) or keeping the wrapping 144pt row once three fit. The new test stops at 430pt and does not see this band; not a blocker for the request as written.
