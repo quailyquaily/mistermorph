@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launcher icon (scripts/build-android.sh links it next to nsh's): an adaptive icon, which the
+<!-- The launcher icon (`nsh package` links android/res next to its own): an adaptive icon, which the
      launcher masks to its own shape, instead of nsh's one PNG, which launchers shrink onto a plate.
      The app's minimum SDK is 26, so every device takes this one. Its layers come from
      design/brand/generator/platforms.py; the foreground's lines are the themed icon's monochrome. -->

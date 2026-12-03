@@ -20,7 +20,7 @@ Every bitmap uses the drawing made for its size, never a scaled-down large one:
   mode, Suimen in dark. The worker profile images (worker-profile-images/) are the 64 circle in each of the
   seven colourways the icons come in.
   safari-pinned-tab.svg is the 16 drawing's lines in one colour.
-- Android (web/console-nsh/android/res, linked into the phone app by scripts/build-android.sh): the
+- Android (web/console-nsh/android/res, linked into the phone app by `nsh package`): the
   adaptive icon's foreground at each density, mipmap-<density>/ic_launcher_foreground.png, which is
   the lines alone on a 108 dp layer, the panel's radius on the mask's 36 dp. The ground is the
   background layer (values/ic_launcher.xml) and the launcher's mask draws the edge, so there is no
