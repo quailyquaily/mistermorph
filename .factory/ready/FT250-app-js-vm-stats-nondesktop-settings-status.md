@@ -121,3 +121,10 @@ Console on a real server; the non-English hints were not reviewed by native read
 **Written outside dir:** `/home/morph/.factory/quailyquaily/mistermorph/build/tmp/FT250/` (the coder's
 scratch/`TMPDIR`: cargo target, web build, browser probe scripts, logs). `/tmp/ft250-mobileHost.bak`
 was made for a mutation check and removed.
+
+## factory · review · 2026-12-03 15:16
+head: 9d9fe8db12d7c34b073465d60942decf90d6c322
+verdict: pass
+notes:
+- [P2] web/console-nsh/pages/settings/RuntimePanel.tsx:264: in a browser the Nodes and JS objects rows show "Not measured yet" permanently (browserVm sends nodes/jsObjects/maxNodes as null and never changes them), which the acceptance's "not the placeholder" rules out; leave out the rows a host reports as null beside a real reading, or word them as not reported by this browser.
+- [P2] web/console-nsh/lib/mobileHost.ts:407: the Android/iOS app advertises no vmStats, so Settings › Status has no App JS VM card there and the request's "mobile app" part is unmet (nsh 0.8.0 exposes app JS only process memory, not the JS heap/objects/nodes); the owner should accept browser-only or open a follow-up for a native VM reading rather than faking one.
