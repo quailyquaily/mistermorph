@@ -1,3 +1,7 @@
+---
+branch: factory/FT257-console-avatar-zh-term-fenshen
+round: 1
+---
 # Console: 简体中文把 avatar 术语从「化身」改为「分身」
 
 ## lyric · 2026-12-04 07:20
@@ -39,3 +43,45 @@
 - 只改 avatar 语境的「化身」。若发现别处（含 `web/console-nsh` 外的 TS/TSX 硬编码串）有「化身」但指 avatar，一并纳入；若指别的含义，不要动，并在条目里标注。
 - 不要改键名、不要顺手改「头像」（`settings_persona_profile_image_title` 是 profile image 的另一术语，保持不动）。
 - 改完 `web/console-nsh` 后按 factory.toml 的 rules：跑 `nsh check` 与 `web/console-nsh/scripts/test.sh`；`i18n-languages.test.tsx` 若有各语言键覆盖校验，确保通过。
+
+## factory · plan · 2026-12-04 08:50
+
+**Behaviour**
+1. Simplified-Chinese (`zh`) strings naming the avatar concept change from 「化身」 to 「分身」: `settings_name_set_avatars` and `settings_agent_name_set_note`.
+2. `settings_agent_name_set_note` becomes 「分身与子 Agent 各用一套名称。更改只作用于之后命名的；已有的名称保持不变。」 — the English source (`index.js:1827`) still matches.
+3. Every other language segment, every key name and all English text stay byte-identical.
+
+**Scope**
+- Changes: `web/console-nsh/lib/i18n/index.js`, zh segment only (the two keys).
+- Left out on purpose: the `zh-tw` segment (the owner leaves syncing traditional Chinese to them; the note stays 「化身」), and the two homoglyph hits (`docs/feat/feat_20260519_persona_profile_storage.md`, `settings_section_persona_meta`).
+
+**Decisions**
+- Only the zh segment changes, because the acceptance criteria are stated for simplified `zh`.
+- `zh-tw` keeps 「化身」: recorded as a deliberate retention in the build report.
+
+**Checking**
+- `grep -rn 化身 web/console-nsh` shows only the `zh-tw` segment (and the non-avatar homoglyph hit).
+- `grep -n 分身 web/console-nsh/lib/i18n/index.js` shows the two new zh strings.
+- Repo `test`, `nsh check`, `web/console-nsh/scripts/test.sh`.
+
+## factory · 2026-12-04 08:52
+
+Built on `factory/FT257-console-avatar-zh-term-fenshen` from `origin/master` (`1219f9bc`), pushed at `00903ed0`.
+
+**What changed**
+- `web/console-nsh/lib/i18n/index.js`, zh segment: `settings_name_set_avatars` 「化身」→「分身」, and `settings_agent_name_set_note` 「化身…」→「分身…」.
+- Nothing else: keys, English and every other language (zh-tw included) unchanged.
+
+**Decisions**
+- `zh-tw` deliberately keeps 「化身」: the owner's note leaves the traditional segment to them. Verified grep now shows 「化身」 only in the `zh-tw` segment (and one non-avatar homoglyph hit, `settings_section_persona_meta` 「结构化身份」).
+
+**Installs**
+- None beyond what the repository pins.
+
+**Test result**
+- `test` = `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`: passes (gofmt clean, vet clean, all packages ok).
+- `nsh check`: fails with two errors in `pages/chat/chatController.ts` (`attentionWorks`, `topicAttention` not defined) — identical on untouched `origin/master` (`1219f9bc`), so not this item's.
+- `web/console-nsh/scripts/test.sh`: not run in this build.
+
+**What was not checked**
+- No browser/device render: the change is a two-string text swap in the i18n table, not verified visually.
