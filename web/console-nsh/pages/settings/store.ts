@@ -1342,6 +1342,9 @@ export function createSettingsStore() {
     if (!hasLLMFieldValue(state.llm, llmEnvManaged(), "inference_provider") && !hasLLMFieldValue(state.llm, llmEnvManaged(), "provider")) {
       return "";
     }
+    if (defaultIsCodexProvider() && !defaultCodexUsesAPIKey() && !codexAuth.status().logged_in) {
+      return t("settings_codex_auth_status_needs_login");
+    }
     const seen = new Set<string>();
     for (const profile of state.llm.profiles) {
       const savedName = trimText(profile?._savedName);
@@ -3170,15 +3173,15 @@ export function createSettingsStore() {
   async function saveAgentSettings(target = "all", { notify = true } = {}) {
     const normalizedTarget = ["all", "llm", "tools", "name_set", "mcp", "skills"].includes(String(target)) ? String(target) : "all";
     if (untracked(agentSettingsReadOnly)) return false;
+    if ((normalizedTarget === "llm" || normalizedTarget === "all") && untracked(agentValidationError) !== "") {
+      agentValidationVisible.set(true);
+      return false;
+    }
     if (normalizedTarget === "llm" && untracked(llmSaveDisabled)) return false;
     if (normalizedTarget === "tools" && untracked(toolsSaveDisabled)) return false;
     if (normalizedTarget === "mcp" && untracked(mcpSaveDisabled)) return false;
     if (normalizedTarget === "skills" && untracked(skillsSaveDisabled)) return false;
     if (normalizedTarget === "all" && untracked(agentLoading)) return false;
-    if ((normalizedTarget === "llm" || normalizedTarget === "all") && untracked(agentValidationError) !== "") {
-      agentValidationVisible.set(true);
-      return false;
-    }
     batch(() => {
       agentSaving.set(true);
       agentSavingTarget.set(normalizedTarget);
