@@ -8,7 +8,9 @@ status: implemented (Linux build and tests; the live card not seen in a running 
 
 A user saw the desktop window freeze at its 256 MB JavaScript memory limit. That limit is nsh's
 default for an embedded app (`nsh_engine::Limits::default()`: a 256 MiB heap, 2 s a call, 200,000
-nodes), and the desktop app keeps it (`vm_limits()` in `desktop/nsh/src/shell.rs`). To see what the
+nodes), and the desktop app kept it until FT253, which raised its limits to a 1 GB heap, 3 s a call
+and 600,000 nodes (`vm_limits()` in `desktop/nsh/src/shell.rs`, the one place both the window and
+the card's report read them from; the examples below still show the earlier limits). To see what the
 VM holds while the app runs normally, Settings › Status has an **App JS VM** card wherever the
 Console's host can report the VM it runs in (FT249: the desktop app; FT250: a browser that tells its
 heap).
