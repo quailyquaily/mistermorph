@@ -2,7 +2,7 @@
 // right (a sheet on phones). Closing the pane keeps the draft: it stays in the save bar, and the
 // tile shows it is unsaved.
 import type { JSX } from "nsh";
-import { Image, Scroll, signal, Text, untracked, View } from "nsh";
+import { Image, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { endpointApiFetch } from "../../../lib/core/context.js";
 import { CHANNEL_TRIGGER_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.js";
@@ -14,6 +14,9 @@ import { InSidePane } from "../../../components/settings/SettingFields";
 import { SecretInput } from "../../../components/settings/SecretInput";
 import { WeChatLoginPanel, XLoginPanel } from "../../../components/settings/ChannelLoginPanels";
 import { DirtyDot, PaneHead, SettingField, SettingToggleRow } from "../../../components/settings-page/parts";
+import { NARROW_PHONE } from "../../../lib/layout";
+import { isMobile } from "../../../lib/shell";
+import { textScale } from "../../../lib/stores/index.js";
 import { CHANNEL_LOGOS } from "../constants";
 import type { SettingsStore } from "../store";
 import { t } from "../i18n";
@@ -126,42 +129,69 @@ const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
 };
 
 /**
- * A channel's tile (`.settings-channel-tile`): a 144pt square with the logo over the name, in
- * colour once the channel is configured and grey until then (in colour on hover); the frame turns
- * blue on hover and while its pane is open. Top right: running in Console; top left: unsaved.
+ * The phone's tile grid: three equal columns, and two only where three would be too narrow for the
+ * names (a phone under `NARROW_PHONE` at the standard text size; the bar rises with enlarged text,
+ * as the theme grid's does, components/settings/ThemePicker.tsx).
+ */
+function phoneColumns() {
+  return windowSize().width < NARROW_PHONE * textScale() ? "grid-cols-2" : "grid-cols-3";
+}
+
+/**
+ * A channel's tile (`.settings-channel-tile`): a square with the logo over the name, in colour
+ * once the channel is configured and grey until then (in colour on hover); the frame turns blue on
+ * hover and while its pane is open. Top right: running in Console; top left: unsaved. On desktops
+ * the square is 144pt; on phones it is its grid column's width, and the logo, the padding and the
+ * corner dots shrink with it. A name too long for the square wraps, and is cut after two lines.
  */
 function ChannelTile(props: { s: SettingsStore; item: { id: string; titleKey: string; configured: boolean; running: boolean; dirty: boolean } }) {
   const s = props.s;
   const hovered = signal(false);
   const active = () => s.openChannel() === props.item.id;
   const lit = () => props.item.configured || hovered();
+  const phone = () => isMobile();
   return (
-    <View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)}>
+    <View class={phone() ? "min-w-0" : ""} onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)}>
       <BaseButton
         onPress={() => s.openChannelPane(props.item.id)}
         selected={active()}
         accessibilityLabel={t(props.item.titleKey)}
         testID={`settings-channel-${props.item.id}`}
-        class={`size-36 items-center justify-center gap-2.5 overflow-hidden ${CARD_CORNERS} border bg-card p-3 transition-colors duration-120 focus:outline-2 focus:outline-blue ${
+        class={`${phone() ? "w-full gap-1.5 p-2" : "size-36 gap-2.5 p-3"} items-center justify-center overflow-hidden ${CARD_CORNERS} border bg-card transition-colors duration-120 focus:outline-2 focus:outline-blue ${
           active() || hovered() ? "border-blue/45" : "border-line"
         }`}
+        style={phone() ? { aspectRatio: 1 } : undefined}
       >
         <Image
           src={CHANNEL_LOGOS[props.item.id]}
           accessibilityElementsHidden
+          testID={`settings-channel-${props.item.id}-logo`}
           class={`overflow-hidden ${lit() ? "" : "grayscale"}`}
-          style={{ width: 44, height: 44, opacity: props.item.configured ? 1 : hovered() ? 0.8 : 0.45 }}
+          style={{
+            ...(phone() ? { width: "44%", maxWidth: 44, maxHeight: 44, aspectRatio: 1 } : { width: 44, height: 44 }),
+            opacity: props.item.configured ? 1 : hovered() ? 0.8 : 0.45,
+          }}
         />
-        <Text class="max-w-full text-center text-xs text-(--text-xs) leading-(--leading-16-2) text-subtle">{t(props.item.titleKey)}</Text>
+        <Text
+          testID={`settings-channel-${props.item.id}-name`}
+          class="max-w-full text-center text-xs text-(--text-xs) leading-(--leading-16-2) text-subtle"
+          style={phone() ? { numberOfLines: 2 } : undefined}
+        >
+          {t(props.item.titleKey)}
+        </Text>
         <If when={props.item.running}>
           <View
             accessibilityLabel={t("settings_channel_state_running")}
             testID={`settings-channel-${props.item.id}-running`}
-            class="absolute right-3 top-3 size-[7px] rounded-[1px] bg-info"
+            class={`absolute size-[7px] rounded-[1px] bg-info ${phone() ? "right-2 top-2" : "right-3 top-3"}`}
           />
         </If>
         <If when={props.item.dirty}>
-          <DirtyDot label={t("settings_channel_unsaved")} testID={`settings-channel-${props.item.id}-dirty`} class="absolute left-3 top-3" />
+          <DirtyDot
+            label={t("settings_channel_unsaved")}
+            testID={`settings-channel-${props.item.id}-dirty`}
+            class={`absolute ${phone() ? "left-2 top-2" : "left-3 top-3"}`}
+          />
         </If>
       </BaseButton>
     </View>
@@ -176,7 +206,7 @@ export function ChannelsSection(props: { s: SettingsStore }) {
         {(group) => (
           <View class="gap-2.5">
             <Kicker>{t(group().titleKey)}</Kicker>
-            <View class="flex-row flex-wrap gap-3">
+            <View class={isMobile() ? `grid gap-3 ${phoneColumns()}` : "flex-row flex-wrap gap-3"} testID={`settings-channels-${group().id}`}>
               <Each of={group().items} key={(item) => item.id}>
                 {(item) => <ChannelTile s={s} item={item()} />}
               </Each>
