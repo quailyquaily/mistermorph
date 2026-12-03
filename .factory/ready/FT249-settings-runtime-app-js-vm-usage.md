@@ -137,3 +137,7 @@ files pass (10 + 6).
 
 **Not checked.** The card in a running desktop window (no display here); macOS and Windows desktop
 builds (no targets installed).
+
+## factory · review · 2026-12-03 09:38
+head: 3738cd1dfdd3
+verdict: pass
