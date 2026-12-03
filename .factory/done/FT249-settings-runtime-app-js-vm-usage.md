@@ -141,3 +141,13 @@ builds (no targets installed).
 ## factory · review · 2026-12-03 09:38
 head: 3738cd1dfdd3
 verdict: pass
+
+## factory · 2026-12-03 10:05
+Shipped. Merged into `master` at `4f9844fb` (no-ff, "Merge FT249: …"), tagged `v0.3.164`, both pushed.
+No linked issue or PR to close. Branch `factory/FT249-settings-runtime-app-js-vm-usage` left in place (`ship` has no `clean`).
+
+base `4f9844fb`: repo `test` (gofmt, go vet, go test) passes (173 packages). The desktop `cargo test`
+(and `cargo build`) could not link here: the machine has no `fontconfig`/`xkbcommon` `-dev` packages
+(`yeslogic-fontconfig-sys` and `-lxkbcommon` fail; both fail the same way on clean `master`), and it
+cannot install them without sudo. Console `web/console-nsh/scripts/test.sh`: 222 of 223 files pass;
+`tests/todo-calendar.test.tsx` fails on the timezone and fails the same way on clean `master`.
