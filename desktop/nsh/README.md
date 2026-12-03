@@ -336,8 +336,8 @@ gpui-fast-macros uses a Rust feature the toolchain in `rust-toolchain.toml` does
 - `nsh-perf-monitor.patch`: `AppView::set_perf_monitor` installs the embedding app's own
   `PerfMonitor` in the running app's engine. Upstream installs one only for its frame statistics
   and keeps no handle to it, so the app could not read what the engine samples after its idle
-  collections (the JS heap and objects, the live nodes): Settings › Runtime shows them, against
-  the VM's limits, while it is open (`morph.desktop.vm`, `src/host.rs`). The frame statistics
+  collections (the JS heap and objects, the live nodes): Settings › Status shows them, against
+  the VM's limits, while it is open (`morph.vm`, `src/host.rs`). The frame statistics
   (`--fps`, `NSH_FPS=1`) measure into the app's monitor while it is installed, so neither stops the
   other; the monitor goes with the app it was installed in. Applied last; its test is a GPUI window
   test of the crate (`tests.rs`).
