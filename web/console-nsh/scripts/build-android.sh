@@ -111,12 +111,13 @@ ln -s "$runtime/lib" "$shim/nsh-runtime/android/release/lib"
 # notifications' permissions, activities and job, and the save activity with the `<queries>` entry
 # for the system's document picker; and it labels the app with nsh.json's name, which
 # Android's launcher and app settings show as Morph instead. Nor has it a launcher icon that fits
-# Android's launchers: nsh links one PNG (nsh.json's icon), which they shrink onto a plate, so the link also
-# takes android/res (from design/brand/generator/platforms.py): the adaptive icon
+# Android's launchers: nsh links one PNG (nsh.json's icon), which they shrink onto a plate. The app's
+# android/res (from design/brand/generator/platforms.py) has the adaptive icon
 # (mipmap-anydpi-v26/ic_launcher), which every device the app runs on (min SDK 26) takes instead,
-# and the task notifications' icon (drawable-*/ic_stat_morph). So nsh runs with an SDK whose aapt2
-# patches the manifest before linking it and links android/res with it; everything else is the real SDK.
-"$build_tools/aapt2" compile --dir "$app/android/res" -o "$shim/res.zip"
+# and the task notifications' icon (drawable-*/ic_stat_morph); since nsh 0.8 `nsh package` compiles
+# and links android/res next to nsh.json itself (linking it here too defined every resource twice).
+# So nsh runs with an SDK whose aapt2 patches the manifest before linking it; everything else is the
+# real SDK.
 tools="$shim/sdk/build-tools/$(basename "$build_tools")"
 mkdir -p "$tools"
 for entry in "$sdk"/*; do
@@ -135,7 +136,6 @@ if [ "\$1" = link ]; then
     fi
     previous="\$arg"
   done
-  exec "$build_tools/aapt2" "\$@" "$shim/res.zip"
 fi
 exec "$build_tools/aapt2" "\$@"
 EOF
@@ -181,7 +181,7 @@ if [[ "$format" == apk ]]; then
   resources=$("$build_tools/aapt2" dump resources "$built")
   for wanted in "anydpi-v26/ic_launcher.xml" "drawable-xxxhdpi-v4/ic_stat_morph.png"; do
     if ! grep -q "$wanted" <<<"$resources"; then
-      echo "the APK lacks $wanted: did nsh stop linking its resources with aapt2?" >&2
+      echo "the APK lacks $wanted: did nsh stop linking android/res (nsh 0.8 does)?" >&2
       exit 1
     fi
   done

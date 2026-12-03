@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Builds the iPhone app: the console as an iOS app signed for the App Store (Morph.ipa), a client of
 # a `morph console serve` elsewhere like the Android app (scripts/build-android.sh). Needs macOS with
-# Xcode, nsh 0.8.0 with its iOS runtime (`nsh component add ios`, added here when missing; it is not
-# published for Linux), Rust (rustup; the iOS target is added here when missing: the app's runner
-# links the nshm nsh-extra, the speech recognizer, which has Rust), Node, an Apple Distribution
-# identity in the keychain and an App Store provisioning profile for nsh.json's id.
+# Xcode 26 or later (App Store Connect takes only the iOS 26 SDK; the app's runner is built here
+# against the selected Xcode's SDK), nsh 0.8.0 with its iOS runtime (`nsh component add ios`, added
+# here when missing; it is not published for Linux), Rust (rustup; the iOS target is added here
+# when missing: the app's runner links the nshm nsh-extra, the speech recognizer, which has Rust),
+# Node, an Apple Distribution identity in the keychain and an App Store provisioning profile for
+# nsh.json's id.
 # `xcrun altool --upload-app` uploads it to TestFlight.
 #
 #   scripts/build-ios.sh --sign IDENTITY --profile FILE [--out FILE]
@@ -26,7 +28,7 @@ while [[ $# -gt 0 ]]; do
     --out) out="${2:?--out needs a file}"; shift 2 ;;
     --sign) sign="${2:?--sign needs an identity}"; shift 2 ;;
     --profile) profile="${2:?--profile needs a .mobileprovision file}"; shift 2 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done

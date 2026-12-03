@@ -115,8 +115,8 @@ final class AndroidTaskNotifications implements TaskNotifier.Platform {
     /** The logo's line colour (design/brand), which tints the small icon in the shade. */
     private static final int LINE = 0xFF2463AE;
 
-    /** The logo's lines (android/res/drawable-<density>/ic_stat_morph.png, which scripts/build-android.sh
-     *  links in after compiling this, so there is no R class to name it by); Android's chat icon without them. */
+    /** The logo's lines (android/res/drawable-<density>/ic_stat_morph.png, which `nsh package` links
+     *  in after this is compiled, so there is no R class to name it by); Android's chat icon without them. */
     private int smallIcon() {
         int id = context.getResources().getIdentifier("ic_stat_morph", "drawable", context.getPackageName());
         return id != 0 ? id : android.R.drawable.stat_notify_chat;

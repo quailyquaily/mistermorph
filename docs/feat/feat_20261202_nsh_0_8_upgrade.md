@@ -135,11 +135,22 @@ byte-for-byte the vendored copy (apart from cargo's `.cargo-ok` and `.cargo_vcs_
 - `scripts/build-android.sh` runs `nsh package` with a failing `cargo` first on `PATH`. nsh 0.8
   builds an app's own runner whenever it finds Cargo ("no cargo here" otherwise); the stub keeps the
   prebuilt runner, the one the patched InputBox is built against, and needs no NDK.
+- **`android/res` is nsh's now** (fix after v0.3.164's release run). nsh 0.8 compiles and links the
+  app's `android/res` itself; the script's own `res.zip`, appended to each `aapt2 link`, defined the
+  launcher and notification icons twice and aapt2 refused the link. The script no longer compiles
+  or appends it; its aapt2 shim still patches the manifest (`android-manifest.mjs`).
 
 ## iOS
 
 `scripts/build-ios.sh` adds Rust's `aarch64-apple-ios` target when rustup is there and the target is
 missing: the iOS app links nsh-extra, which has Rust.
+
+That runner is built against the active Xcode's iOS SDK, which `nsh package` also writes into
+Info.plist (`DTSDKName`). nsh 0.6's prebuilt runner had been built with the iOS 26.5 SDK; on
+macos-15, whose default Xcode is 16.4 (iOS 18.5), v0.3.163 and v0.3.164 were refused by App Store
+Connect (409, "must be built with the iOS 26 SDK or later"). `.github/workflows/build_ios.yml` now
+selects `/Applications/Xcode_26.3.app` (iOS 26.2 SDK) before the build and fails early when the
+selected iOS SDK is older than 26. Not run: no macOS here.
 
 ## CI and docs
 

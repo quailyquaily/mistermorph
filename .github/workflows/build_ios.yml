@@ -80,6 +80,24 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         uses: actions/checkout@v5
 
+      # App Store Connect takes only apps built with the iOS 26 SDK or later, and macos-15's default
+      # Xcode is 16.4 (iOS 18.5 SDK). Since nsh 0.8 the app's runner is built here (Cargo, linked
+      # against the selected Xcode's SDK), not nsh's prebuilt one, and nsh writes the same SDK into
+      # Info.plist (DTSDKName). So the job selects an Xcode 26 by its path (the runner image's list),
+      # which also gives the upload step its altool, and fails here when the SDK is older.
+      - name: Select Xcode 26
+        if: steps.secrets.outputs.ready == 'true'
+        shell: bash
+        env:
+          XCODE_APP: /Applications/Xcode_26.3.app
+        run: |
+          [[ -d "${XCODE_APP}" ]] || { echo "::error::${XCODE_APP} is not on this runner"; exit 1; }
+          sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK ${sdk}"
+          (( ${sdk%%.*} >= 26 )) || { echo "::error::iOS SDK ${sdk}: App Store Connect wants 26 or later"; exit 1; }
+
       - name: Set up the console build
         if: steps.secrets.outputs.ready == 'true'
         uses: ./.github/actions/setup-desktop-build
