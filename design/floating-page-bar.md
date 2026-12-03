@@ -4,8 +4,9 @@ The phone's page bar becomes floating glass islands over the page: a back circle
 a plain centred title, and the actions pill. The page scrolls on under them, as it does under the
 bottom navigation's capsule, so the phone has a floating capsule at either end and no bars.
 
-Design canvas: <https://claude.ai/artifact/HUPj7QcuDWStrAp7XAw9xZ> (private until its owner shares
-it). Frames: Today (the bar as it was), Island, Plain, Top level, Solo, and the sizes sheet.
+The frames are in [`floating-page-bar.html`](floating-page-bar.html): Today (the bar as it was),
+Island, Plain, Top level, Solo, and a sheet of the islands' sizes. Open it from the repository, so
+the profile image loads.
 
 ## Scope
 
@@ -70,11 +71,12 @@ shadow.
 - The page scrolls under the islands from its first row: the content starts below the row (room
   as `BarRoom` gives today, the row's height plus its top gap), and scrolled, it passes behind the
   islands, blurred.
-- A fade covers the status bar only: the page's colour (`paper`), solid to 34 pt, gone at the
-  islands' top. It replaces today's bar fill and its hairline. It does not reach over the islands,
-  or the glass would have nothing to blur.
-- The plain title has no island, so it gets a fade of its own: a soft oval of the page's colour
-  behind its line, so text passing under it stays readable.
+- Island form: a fade covers the status bar only: the page's colour (`paper`), solid to 34 pt,
+  gone at the islands' top. It replaces today's bar fill and its hairline. It does not reach over
+  the islands, or the glass would have nothing to blur.
+- Plain form: the title has no island of its own, and text passing under a bare title collides
+  with it. So the fade runs full width down to the row's foot, solid there, and is gone 24 pt
+  below it. The back circle is still glass, over the fade.
 
 ## Not part of this
 

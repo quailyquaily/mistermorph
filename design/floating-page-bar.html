@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Floating page bar · phone</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+/* The console's Aojashin theme (web/console-nsh/theme.json), the values floating-page-bar.md names. */
+* { box-sizing: border-box; }
+body { margin: 0; background: #e7edf4; color: #17182b; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.page { padding: 48px 32px 96px; display: flex; flex-direction: column; gap: 32px; }
+h1 { margin: 0; font-size: 28px; font-weight: 600; }
+.lead { margin: 0; max-width: 760px; font-size: 15px; line-height: 1.65; color: #2c435c; }
+.lead code { font-family: "IBM Plex Mono", monospace; font-size: 13px; }
+.frames { display: flex; flex-wrap: wrap; gap: 48px 40px; align-items: flex-start; }
+.frame { margin: 0; width: 390px; display: flex; flex-direction: column; gap: 12px; }
+.screen { border-radius: 28px; overflow: hidden; box-shadow: 0 0 0 1px #39587b24, 0 12px 32px #17182b14; width: fit-content; }
+figcaption { font-size: 13px; line-height: 1.55; color: #4d6683; }
+figcaption b { color: #17182b; font-weight: 600; margin-right: 4px; }
+</style>
+</head>
+<body>
+<main class="page">
+<h1>Floating page bar</h1>
+<p class="lead">The phone's page bar as floating glass islands over the page. The specification, with the sizes, the glass and what lies behind the bar, is <code>floating-page-bar.md</code>; these frames show it. Open this file from the repository, so the profile image loads.</p>
+<div class="frames">
+<figure class="frame">
+<div class="screen">
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #f3f7fb; font-family: 'IBM Plex Sans', sans-serif; color: #17182b">
+
+<div style="position: absolute; left: 0; right: 0; top: 28px; padding: 0 16px; display: flex; flex-direction: column; gap: 18px">
+<p style="margin: 0; font-size: 15px; line-height: 22px">It points at the staging host directly, and nothing else reads that variable any more.</p>
+<div style="display: flex; gap: 10px; align-items: center; font-size: 12px; color: #4d6683; height: 24px">
+<span>21:31</span>
+<svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="88" y="88" width="128" height="128" rx="8"></rect><path d="M168 88V48H48v120h40"></path></svg>
+</div>
+<div style="align-self: flex-end; max-width: 300px; background: #fcfcff; border: 1px solid #39587b24; border-radius: 14px 2px 14px 14px; padding: 10px 14px; font-size: 15px; line-height: 22px">Drop the staging target too, and keep the rollback step.</div>
+<p style="margin: 0; font-size: 15px; line-height: 22px">Done. The script now has two targets, <code style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #e7edf4; border-radius: 4px; padding: 1px 4px">prod</code> and <code style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #e7edf4; border-radius: 4px; padding: 1px 4px">canary</code>. The rollback step runs after a failed health check, as before.</p>
+<p style="margin: 0; font-size: 15px; line-height: 22px">I also removed <code style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #e7edf4; border-radius: 4px; padding: 1px 4px">STAGING_HOST</code> from the example env file.</p>
+<div style="display: flex; gap: 10px; align-items: center; font-size: 12px; color: #4d6683; height: 24px">
+<span>21:36</span>
+<svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="88" y="88" width="128" height="128" rx="8"></rect><path d="M168 88V48H48v120h40"></path></svg>
+</div>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; top: 0; height: 104px; box-sizing: border-box; padding: 47px 16px 0; background: #f3f7fbc7; backdrop-filter: blur(20px); border-bottom: 1px solid #39587b24; display: flex; align-items: center; gap: 8px">
+<button aria-label="Topics" style="width: 38px; height: 38px; flex: none; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M216 128H40"></path><path d="M112 56l-72 72 72 72"></path></svg>
+</button>
+<h1 style="flex: 1; min-width: 0; margin: 0; font-size: 20px; line-height: 24px; font-weight: 400; letter-spacing: -0.6px; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent)">Deploy script cleanup</h1>
+<button aria-label="Workspace" style="width: 38px; height: 38px; flex: none; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="32" y="48" width="192" height="160" rx="8"></rect><path d="M160 48v160"></path></svg>
+</button>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: linear-gradient(#f3f7fb00, #f3f7fb 45%); pointer-events: none"></div>
+<div style="position: absolute; left: 12px; right: 12px; bottom: 42px; height: 50px; box-sizing: border-box; border-radius: 25px; border: 1px solid #39587b24; background: #ffffffc7; backdrop-filter: blur(20px); display: flex; align-items: center; gap: 6px; padding: 0 5px">
+<button aria-label="Add" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" aria-hidden="true"><path d="M40 128h176"></path><path d="M128 40v176"></path></svg>
+</button>
+<span style="flex: 1; font-size: 15px; color: #6b7f96">Message</span>
+</div>
+</div>
+</div>
+<figcaption><b>Today</b> The same topic with today's full-width glass bar, for comparison.</figcaption>
+</figure>
+<figure class="frame">
+<div class="screen">
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #f3f7fb; font-family: 'IBM Plex Sans', sans-serif; color: #17182b">
+
+<div style="position: absolute; left: 0; right: 0; top: 28px; padding: 0 16px; display: flex; flex-direction: column; gap: 18px">
+<p style="margin: 0; font-size: 15px; line-height: 22px">It points at the staging host directly, and nothing else reads that variable any more.</p>
+<div style="display: flex; gap: 10px; align-items: center; font-size: 12px; color: #4d6683; height: 24px">
+<span>21:31</span>
+<svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="88" y="88" width="128" height="128" rx="8"></rect><path d="M168 88V48H48v120h40"></path></svg>
+</div>
+<div style="align-self: flex-end; max-width: 300px; background: #fcfcff; border: 1px solid #39587b24; border-radius: 14px 2px 14px 14px; padding: 10px 14px; font-size: 15px; line-height: 22px">Drop the staging target too, and keep the rollback step.</div>
+<p style="margin: 0; font-size: 15px; line-height: 22px">Done. The script now has two targets, <code style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #e7edf4; border-radius: 4px; padding: 1px 4px">prod</code> and <code style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #e7edf4; border-radius: 4px; padding: 1px 4px">canary</code>. The rollback step runs after a failed health check, as before.</p>
+<p style="margin: 0; font-size: 15px; line-height: 22px">I also removed <code style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #e7edf4; border-radius: 4px; padding: 1px 4px">STAGING_HOST</code> from the example env file.</p>
+<div style="display: flex; gap: 10px; align-items: center; font-size: 12px; color: #4d6683; height: 24px">
+<span>21:36</span>
+<svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="88" y="88" width="128" height="128" rx="8"></rect><path d="M168 88V48H48v120h40"></path></svg>
+</div>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; top: 0; height: 55px; background: linear-gradient(#f3f7fb 0px, #f3f7fb 34px, #f3f7fb00 55px); pointer-events: none"></div>
+
+<div style="position: absolute; left: 12px; right: 12px; top: 55px; height: 44px; display: flex; gap: 8px; align-items: center">
+<button aria-label="Topics" style="width: 44px; height: 44px; flex: none; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M216 128H40"></path><path d="M112 56l-72 72 72 72"></path></svg>
+</button>
+<button aria-label="Topic details" style="flex: 1; min-width: 0; height: 44px; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; gap: 10px; padding: 0 16px 0 3px; text-align: left">
+<img src="../web/console-nsh/assets/worker-profile-images/suimen.svg" alt="" style="width: 36px; height: 36px; border-radius: 18px; flex: none">
+<span style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-size: 15px; line-height: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent)">Deploy script cleanup</span>
+<span style="font-size: 12px; line-height: 15px; color: #4d6683; white-space: nowrap">Lovelace · last active 21:36</span>
+</span>
+</button>
+<div style="height: 44px; flex: none; box-sizing: border-box; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; padding: 2px; display: flex; gap: 2px">
+<button aria-label="Workspace" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="32" y="48" width="192" height="160" rx="8"></rect><path d="M160 48v160"></path></svg>
+</button>
+</div>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: linear-gradient(#f3f7fb00, #f3f7fb 45%); pointer-events: none"></div>
+<div style="position: absolute; left: 12px; right: 12px; bottom: 42px; height: 50px; box-sizing: border-box; border-radius: 25px; border: 1px solid #39587b24; background: #ffffffc7; backdrop-filter: blur(20px); display: flex; align-items: center; gap: 6px; padding: 0 5px">
+<button aria-label="Add" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" aria-hidden="true"><path d="M40 128h176"></path><path d="M128 40v176"></path></svg>
+</button>
+<span style="flex: 1; font-size: 15px; color: #6b7f96">Message</span>
+</div>
+</div>
+</div>
+<figcaption><b>Island</b> A topic an avatar works on: back circle, the island (profile image, title, avatar and state), the actions pill. The conversation passes under the glass.</figcaption>
+</figure>
+<figure class="frame">
+<div class="screen">
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #f3f7fb; font-family: 'IBM Plex Sans', sans-serif; color: #17182b">
+
+<div style="position: absolute; left: 0; right: 0; top: 52px; padding: 0 16px; display: flex; flex-direction: column; gap: 14px">
+<p style="margin: 0; font-size: 13px; line-height: 19px; color: #4d6683">This device's language, notifications and session, the same for every agent.</p>
+<div style="background: #fcfcff; border: 1px solid #39587b24; border-radius: 12px; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 0 14px; height: 52px; border-bottom: 1px solid #39587b1f"><span style="font-size: 15px">Language</span><span style="font-size: 14px; color: #4d6683">English</span></div>
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 0 14px; height: 52px; border-bottom: 1px solid #39587b1f"><span style="font-size: 15px">Notifications</span><span style="font-size: 14px; color: #4d6683">On</span></div>
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 0 14px; height: 52px"><span style="font-size: 15px">Session</span><span style="font-size: 14px; color: #4d6683">Signed in</span></div>
+</div>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; top: 0; height: 123px; background: linear-gradient(#f3f7fb 0px, #f3f7fb 99px, #f3f7fb00 123px); pointer-events: none"></div>
+
+<div style="position: absolute; left: 12px; right: 12px; top: 55px; height: 44px; display: flex; gap: 8px; align-items: center">
+<button aria-label="Settings" style="width: 44px; height: 44px; flex: none; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M216 128H40"></path><path d="M112 56l-72 72 72 72"></path></svg>
+</button>
+<h1 style="flex: 1; min-width: 0; margin: 0; text-align: center; font-size: 17px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden">General</h1>
+<div style="width: 44px; height: 44px; flex: none"></div>
+</div>
+</div>
+</div>
+<figcaption><b>Plain</b> A Settings subpage: back circle and a title centred on the screen; an empty 44 pt slot keeps it centred.</figcaption>
+</figure>
+<figure class="frame">
+<div class="screen">
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #f3f7fb; font-family: 'IBM Plex Sans', sans-serif; color: #17182b">
+
+<div style="position: absolute; left: 0; right: 0; top: 47px; padding: 0 16px; display: flex; flex-direction: column">
+<h1 style="margin: 0; height: 57px; display: flex; align-items: center; font-size: 20px; line-height: 24px; font-weight: 400; letter-spacing: -0.6px">Chat</h1>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: #39587b1a">
+<img src="../web/console-nsh/assets/worker-profile-images/suimen.svg" alt="" style="width: 32px; height: 32px; border-radius: 16px; flex: none">
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; line-height: 20px">Deploy script cleanup</span><span style="font-size: 12px; line-height: 16px; color: #4d6683">Lovelace</span></span>
+<span style="font-size: 12px; color: #4d6683">21:36</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px">
+<span style="width: 32px; height: 32px; flex: none"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; line-height: 20px">Weekly report</span><span style="font-size: 12px; line-height: 16px; color: #4d6683">Main agent</span></span>
+<span style="font-size: 12px; color: #4d6683">Mon</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px">
+<span style="width: 32px; height: 32px; flex: none"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; line-height: 20px">Trip to Kyoto</span><span style="font-size: 12px; line-height: 16px; color: #4d6683">Main agent</span></span>
+<span style="font-size: 12px; color: #4d6683">Nov 28</span>
+</div>
+</div>
+</div>
+
+<div style="position: absolute; left: 50%; transform: translateX(-50%); bottom: 42px; height: 58px; box-sizing: border-box; border-radius: 29px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; padding: 4px; display: flex; gap: 2px">
+<button aria-label="Chat" style="width: 64px; height: 48px; border-radius: 24px; border: 0; background: #39587b1a; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="20" height="20" viewBox="0 0 256 256" fill="none" stroke="#3f6793" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M45.4 177A95.9 95.9 0 1 1 79 210.6l-34.4 10a8 8 0 0 1-9.9-9.9z"></path></svg>
+</button>
+<button aria-label="Contacts" style="width: 64px; height: 48px; border-radius: 24px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="20" height="20" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="128" cy="96" r="56"></circle><path d="M32 216c19.4-33.5 54.9-56 96-56s76.6 22.5 96 56"></path></svg>
+</button>
+<button aria-label="TODO" style="width: 64px; height: 48px; border-radius: 24px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="20" height="20" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="40" y="40" width="176" height="176" rx="8"></rect><path d="M88 136l24 24 56-56"></path></svg>
+</button>
+<button aria-label="More" style="width: 64px; height: 48px; border-radius: 24px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="20" height="20" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="18" stroke-linejoin="round" aria-hidden="true"><rect x="48" y="48" width="64" height="64" rx="8"></rect><rect x="144" y="48" width="64" height="64" rx="8"></rect><rect x="48" y="144" width="64" height="64" rx="8"></rect><rect x="144" y="144" width="64" height="64" rx="8"></rect></svg>
+</button>
+</div>
+</div>
+</div>
+<figcaption><b>Top level</b> Unchanged: the large left title and no bar; the bottom navigation says where the reader is.</figcaption>
+</figure>
+<figure class="frame">
+<div class="screen">
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #f3f7fb; font-family: 'IBM Plex Sans', sans-serif; color: #17182b">
+
+<div style="position: absolute; left: 0; right: 0; top: 30px; padding: 0 16px; display: flex; flex-direction: column; gap: 18px">
+<p style="margin: 0; font-size: 15px; line-height: 22px">Three threads are still open from yesterday. Lovelace finished the deploy script; the report and the Kyoto plan are waiting on you.</p>
+<div style="display: flex; gap: 10px; align-items: center; font-size: 12px; color: #4d6683; height: 24px">
+<span>09:02</span>
+<svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="88" y="88" width="128" height="128" rx="8"></rect><path d="M168 88V48H48v120h40"></path></svg>
+</div>
+<div style="align-self: flex-end; max-width: 300px; background: #fcfcff; border: 1px solid #39587b24; border-radius: 14px 2px 14px 14px; padding: 10px 14px; font-size: 15px; line-height: 22px">Start on the report. Use last week's numbers.</div>
+<p style="margin: 0; font-size: 15px; line-height: 22px">On it. I'll put the draft in the workspace when the totals are in.</p>
+<div style="display: flex; gap: 10px; align-items: center; font-size: 12px; color: #4d6683; height: 24px">
+<span>09:04</span>
+<svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="88" y="88" width="128" height="128" rx="8"></rect><path d="M168 88V48H48v120h40"></path></svg>
+</div>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; top: 0; height: 55px; background: linear-gradient(#f3f7fb 0px, #f3f7fb 34px, #f3f7fb00 55px); pointer-events: none"></div>
+
+<div style="position: absolute; left: 12px; right: 12px; top: 55px; height: 44px; display: flex; gap: 8px; align-items: center">
+<button aria-label="Mode: Solo" style="height: 44px; flex: none; box-sizing: border-box; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; gap: 6px; padding: 0 14px 0 18px">
+<span style="font-size: 17px; line-height: 22px; font-weight: 600">Solo</span>
+<svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M208 96l-80 80-80-80"></path></svg>
+</button>
+<div style="flex: 1"></div>
+<div style="height: 44px; flex: none; box-sizing: border-box; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; padding: 2px; display: flex; gap: 2px">
+<button aria-label="Solo dashboard" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linejoin="round" aria-hidden="true"><rect x="48" y="48" width="64" height="64" rx="8"></rect><rect x="144" y="48" width="64" height="64" rx="8"></rect><rect x="48" y="144" width="64" height="64" rx="8"></rect><rect x="144" y="144" width="64" height="64" rx="8"></rect></svg>
+</button>
+<button aria-label="Workspace" aria-pressed="true" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: #3f67931f; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#3f6793" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="32" y="48" width="192" height="160" rx="8"></rect><path d="M160 48v160"></path></svg>
+</button>
+</div>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: linear-gradient(#f3f7fb00, #f3f7fb 45%); pointer-events: none"></div>
+<div style="position: absolute; left: 12px; right: 12px; bottom: 42px; height: 50px; box-sizing: border-box; border-radius: 25px; border: 1px solid #39587b24; background: #ffffffc7; backdrop-filter: blur(20px); display: flex; align-items: center; gap: 6px; padding: 0 5px">
+<button aria-label="Add" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" aria-hidden="true"><path d="M40 128h176"></path><path d="M128 40v176"></path></svg>
+</button>
+<span style="flex: 1; font-size: 15px; color: #778da6">Message</span>
+</div>
+</div>
+</div>
+<figcaption><b>Solo</b> Island with a two-item pill: “Solo” opens the mode menu; the dashboard and workspace toggles, workspace on.</figcaption>
+</figure>
+<figure class="frame">
+<div class="screen">
+<div style="width: 390px; height: 560px; box-sizing: border-box; background: #f3f7fb; font-family: 'IBM Plex Sans', sans-serif; color: #17182b; padding: 28px 12px; display: flex; flex-direction: column; gap: 36px">
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<p style="margin: 0 4px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 16px; color: #4d6683">One item: 44 wide, a circle like the back button</p>
+<div style="height: 44px; display: flex; gap: 8px; align-items: center">
+<button aria-label="Topics" style="width: 44px; height: 44px; flex: none; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M216 128H40"></path><path d="M112 56l-72 72 72 72"></path></svg>
+</button>
+<div style="flex: 1"></div>
+<div style="height: 44px; flex: none; box-sizing: border-box; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; padding: 2px; display: flex; gap: 2px">
+<button aria-label="Workspace" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="32" y="48" width="192" height="160" rx="8"></rect><path d="M160 48v160"></path></svg>
+</button>
+</div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<p style="margin: 0 4px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 16px; color: #4d6683">Two items: 84 wide. 38pt buttons, 2 in, 2 apart; on = blue icon on a blue 12% fill</p>
+<div style="height: 44px; display: flex; gap: 8px; align-items: center">
+<button aria-label="Mode: Solo" style="height: 44px; flex: none; box-sizing: border-box; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; gap: 6px; padding: 0 14px 0 18px">
+<span style="font-size: 17px; line-height: 22px; font-weight: 600">Solo</span>
+<svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M208 96l-80 80-80-80"></path></svg>
+</button>
+<div style="flex: 1"></div>
+<div style="height: 44px; flex: none; box-sizing: border-box; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; padding: 2px; display: flex; gap: 2px">
+<button aria-label="Solo dashboard" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linejoin="round" aria-hidden="true"><rect x="48" y="48" width="64" height="64" rx="8"></rect><rect x="144" y="48" width="64" height="64" rx="8"></rect><rect x="48" y="144" width="64" height="64" rx="8"></rect><rect x="144" y="144" width="64" height="64" rx="8"></rect></svg>
+</button>
+<button aria-label="Workspace" aria-pressed="true" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: #3f67931f; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#3f6793" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="32" y="48" width="192" height="160" rx="8"></rect><path d="M160 48v160"></path></svg>
+</button>
+</div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<p style="margin: 0 4px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 16px; color: #4d6683">Plain title between uneven sides: centred on the screen, never in the space left over; it fades before the wider side</p>
+<div style="height: 44px; position: relative; display: flex; gap: 8px; align-items: center">
+<button aria-label="Back" style="width: 44px; height: 44px; flex: none; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M216 128H40"></path><path d="M112 56l-72 72 72 72"></path></svg>
+</button>
+<h2 style="position: absolute; left: 92px; right: 92px; top: 11px; margin: 0; text-align: center; font-size: 17px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden">General</h2>
+<div style="flex: 1"></div>
+<div style="height: 44px; flex: none; box-sizing: border-box; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; padding: 2px; display: flex; gap: 2px">
+<button aria-label="Solo dashboard" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linejoin="round" aria-hidden="true"><rect x="48" y="48" width="64" height="64" rx="8"></rect><rect x="144" y="48" width="64" height="64" rx="8"></rect><rect x="48" y="144" width="64" height="64" rx="8"></rect><rect x="144" y="144" width="64" height="64" rx="8"></rect></svg>
+</button>
+<button aria-label="Workspace" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="32" y="48" width="192" height="160" rx="8"></rect><path d="M160 48v160"></path></svg>
+</button>
+</div>
+<div style="position: absolute; left: 182px; top: -6px; bottom: -6px; width: 0; border-left: 1px dashed #3f679366"></div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<p style="margin: 0 4px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 16px; color: #4d6683">Islands 8 apart and 12 from the screen's sides; every one 44 tall, so the row reads as one bar</p>
+<div style="height: 44px; display: flex; gap: 8px; align-items: center">
+<button aria-label="Topics" style="width: 44px; height: 44px; flex: none; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M216 128H40"></path><path d="M112 56l-72 72 72 72"></path></svg>
+</button>
+<button aria-label="Topic details" style="flex: 1; min-width: 0; height: 44px; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; display: flex; align-items: center; gap: 10px; padding: 0 16px 0 3px; text-align: left">
+<img src="../web/console-nsh/assets/worker-profile-images/suimen.svg" alt="" style="width: 36px; height: 36px; border-radius: 18px; flex: none">
+<span style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-size: 15px; line-height: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 80%, transparent)">Deploy script cleanup</span>
+<span style="font-size: 12px; line-height: 15px; color: #4d6683; white-space: nowrap">Lovelace · working</span>
+</span>
+</button>
+<div style="height: 44px; flex: none; box-sizing: border-box; border-radius: 22px; border: 1px solid #39587b1f; background: #fcfcffc7; backdrop-filter: blur(20px); box-shadow: 0 2px 10px #17182b14; padding: 2px; display: flex; gap: 2px">
+<button aria-label="Workspace" style="width: 38px; height: 38px; border-radius: 19px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0">
+<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="32" y="48" width="192" height="160" rx="8"></rect><path d="M160 48v160"></path></svg>
+</button>
+</div>
+</div>
+</div>
+
+</div>
+</div>
+<figcaption><b>Sizes</b> The pill with one and two items, a plain title between uneven sides, and the full row.</figcaption>
+</figure>
+</div>
+</main>
+</body>
+</html>
