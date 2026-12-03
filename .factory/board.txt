@@ -1,14 +1,15 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 0 with the agent | 243 done | 31 sent back
-Drawn Dec 3, 20:04 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 0 with the agent | 243 done | 31 sent back
+Drawn Dec 3, 20:51 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (3)                                 never built
+BACKLOG (4)                                 never built
     FT9     28d  Guard: redact streamed tool output instead of dropping it
                  (round 4)
     FT246    1d  Per-skill persistable canvas: Option C (interactive canvas)
-    FT247   23h  Desktop updater: use nsh's native updater (download,
+    FT247    1d  Desktop updater: use nsh's native updater (download,
                  auto-install, restart)
+    FT252   30m  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
 
 NEW (0)                                     avg stay 2h
     Nothing here
@@ -16,11 +17,13 @@ NEW (0)                                     avg stay 2h
 REVIEW (0)                                  avg stay 36m
     Nothing here
 
-READY (0)                                   avg stay 5h
-    Nothing here
+READY (1) [!]                               avg stay 5h
+  * FT251    1m  Coding agents: read Grok Build's plan usage via `grok usage
+                 --json`
+                 > Check, then ship
 
 DONE (243)
-    FT250    1m  App JS VM usage card on non-desktop, moved to Settings › Status
+    FT250   47m  App JS VM usage card on non-desktop, moved to Settings › Status
     FT249   10h  Settings › Runtime shows the app's own JS VM: its limits and
                  live usage
     FT234   22h  Models page: the list scrolls with the page, not in its own
