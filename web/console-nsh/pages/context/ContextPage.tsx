@@ -7,6 +7,7 @@
 import { batch, Canvas, computed, effect, platform, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { BackButton, Icon, Page, Spinner, Tip } from "../../components/ui";
+import { isMobile } from "../../lib/shell";
 import { t } from "../../components/chat/i18n";
 import { contextCellGrid, contextRing } from "../../lib/core/context-inspector.js";
 import { currentLocale, endpointState, runtimeApiFetch } from "../../lib/core/context.js";
@@ -444,15 +445,19 @@ export function ContextPage() {
 
   return (
     <Page
-      title={t("context_inspector_title")}
       testID="context-page"
+      // A phone's floating bar: the back circle and the title, plain and centred.
+      title={isMobile() ? barTitle() : t("context_inspector_title")}
+      back={isMobile() ? <BackButton title={t("context_inspector_back")} onPress={back} testID="context-back" /> : undefined}
       leading={
-        <View class="flex-1 flex-row items-center gap-2">
-          <BackButton title={t("context_inspector_back")} onPress={back} desktopSize="xs" testID="context-back" />
-          <Text class="flex-1 text-lg text-(--text-lg) font-semibold text-foreground line-clamp-1" role="header" testID="context-bar-title">
-            {barTitle()}
-          </Text>
-        </View>
+        isMobile() ? undefined : (
+          <View class="flex-1 flex-row items-center gap-2">
+            <BackButton title={t("context_inspector_back")} onPress={back} desktopSize="xs" testID="context-back" />
+            <Text class="flex-1 text-lg text-(--text-lg) font-semibold text-foreground line-clamp-1" role="header" testID="context-bar-title">
+              {barTitle()}
+            </Text>
+          </View>
+        )
       }
     >
       <If when={loading() && !grid()}>

@@ -22,6 +22,8 @@ import { MarkdownEditor } from "../../components/shared/MarkdownEditor";
 import { withAlpha } from "../../components/motion/color";
 import { boundsFrame, type LayoutBounds, type PartLayoutListener } from "../../components/shared/partProbe";
 import { BackButton, Button, Icon, TextField, Tip, TipButton, type IconName } from "../../components/ui";
+import { PhoneBar, phoneBarRoom, underPageBar } from "../../components/frame/phoneBar";
+import { isMobile } from "../../lib/shell";
 import { textEnlarged, textScale } from "../../lib/stores/index.js";
 import { isNetworkErrorMessage } from "../../lib/core/notices.js";
 import {
@@ -792,9 +794,24 @@ export function SetupPage() {
   const narrow = () => windowSize().width <= NARROW;
   return (
     <View class="flex-1" testID="setup-page">
-      <Scroll class="flex-1" contentClass={`grow items-center justify-center ${narrow() ? "p-4" : "p-6"}`}>
-        {/* Opened again from Settings: the way back, above the panel and as wide as it. */}
-        <If when={s.inReentryMode()}>
+      {/* Opened again from Settings, on a phone: the way back is the floating bar's circle, and the
+          page scrolls on under it (components/frame/phoneBar.tsx). */}
+      <If when={s.inReentryMode() && isMobile()}>
+        <PhoneBar
+          testID="setup-reentry"
+          back={<BackButton title={t("setup_action_back_to_settings")} onPress={() => void s.backToSettings()} testID="setup-back-to-settings" />}
+        />
+      </If>
+      <Scroll
+        class="flex-1"
+        contentClass={`grow items-center justify-center ${narrow() ? "p-4" : "p-6"}`}
+        style={s.inReentryMode() && isMobile() ? underPageBar() : undefined}
+      >
+        <If when={s.inReentryMode() && isMobile()}>
+          <View class="self-stretch" style={{ height: Math.max(0, phoneBarRoom() - (narrow() ? 16 : 24)), marginBottom: 12 }} accessibilityElementsHidden />
+        </If>
+        {/* Opened again from Settings on a wide window: the way back, above the panel and as wide as it. */}
+        <If when={s.inReentryMode() && !isMobile()}>
           <View class="mb-3 w-full flex-row" style={{ maxWidth: 640 }} testID="setup-reentry">
             <BackButton
               title={t("setup_action_back_to_settings")}

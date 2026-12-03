@@ -19,7 +19,7 @@ import { endpointState, runtimeApiFetch } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { onSystemBack, openParentPage } from "../../lib/systemBack";
-import { BackButton, Page, PageTitle, ProgressBar } from "../../components/ui";
+import { BackButton, Page, ProgressBar } from "../../components/ui";
 import { InlineNotice } from "../../components/settings/DialogShell";
 import { LogoMark } from "../../components/shared/LogoMark";
 import { t } from "../../components/observe/parts";
@@ -103,12 +103,8 @@ export function CodersPage() {
   const memory = useScrollMemory({ column: 2, area: "body", ready: () => loaded() });
   return (
     <Page
-      leading={
-        <View class="flex-1 flex-row items-center gap-2">
-          <BackButton title={t("nav_stats")} onPress={back} testID="coders-back" />
-          <PageTitle text={t("stats_coders_title")} />
-        </View>
-      }
+      title={t("stats_coders_title")}
+      back={<BackButton title={t("nav_stats")} onPress={back} testID="coders-back" />}
       error={err()}
       memory={memory}
       testID="coders-page"

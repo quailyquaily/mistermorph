@@ -9,7 +9,7 @@ import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { gutterX, InlineNotice } from "../../components/knowledge/parts";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
-import { BackButton, Button, confirm, EmptyState, Page, PageTitle, Spinner, Tip } from "../../components/ui";
+import { BackButton, Button, confirm, EmptyState, Page, Spinner, Tip } from "../../components/ui";
 import { runtimeEndpointByRef } from "../../lib/core/context.js";
 import { endpointRefFromRouteParam, endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { pushNotice } from "../../lib/core/notices.js";
@@ -17,6 +17,7 @@ import { SOLO_TOPIC_ID } from "../../lib/core/solo.js";
 import { currentRoute, goBackTo } from "../../lib/router";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { isMobile } from "../../lib/shell";
+import { PageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { onSystemBack } from "../../lib/systemBack";
 import { createKnownWorkspaces, workspaceName, type KnownWorkspace } from "./knownWorkspaces";
 
@@ -174,12 +175,8 @@ export function SoloWorkspacesPage() {
   return (
     <Page
       scroll={false}
-      leading={
-        <View class="flex-1 flex-row items-center gap-2">
-          <BackButton title={t("chat_back_to_solo")} onPress={back} testID="solo-workspaces-back" />
-          <PageTitle text={t("solo_workspaces_title")} />
-        </View>
-      }
+      title={t("solo_workspaces_title")}
+      back={<BackButton title={t("chat_back_to_solo")} onPress={back} testID="solo-workspaces-back" />}
       actions={
         <Button
           variant="primary"
@@ -205,9 +202,13 @@ export function SoloWorkspacesPage() {
           }}
           onLayout={edges.handlers.onLayout}
           scrollEventThrottle={edges.handlers.scrollEventThrottle}
-          style={edges.style()}
+          // On a phone the list runs on under the floating bar.
+          style={{ ...edges.style(), ...(isMobile() ? underPageBar() : {}) }}
           scrollbar={SCROLLBAR}
         >
+          <If when={isMobile()}>
+            <PageBarRoom />
+          </If>
           <View onLayout={edges.onContentLayout} class="w-full max-w-[832px] self-center pb-6 pt-2" style={{ paddingHorizontal: isMobile() ? 0 : gutterX() }}>
             <If when={known.status() === "failed" || known.status() === "unsupported"}>
               <View class="gap-2 px-3 py-2">

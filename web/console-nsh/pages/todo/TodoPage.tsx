@@ -21,7 +21,7 @@ import { Entrance, SCROLLBAR } from "../../components/motion";
 import { TodoEnabledSwitch, todoRunsBeside, TodoJobToolbar, TodoTaskEditor, todoToolbarAtFoot } from "../../components/todo/TodoTaskEditor";
 import { createTodoState, type TodoState, type TodoTask } from "../../components/todo/todo-state";
 import { TODO_TOPIC_ERROR, TODO_TOPIC_READY, TODO_TOPIC_UNAVAILABLE } from "../../lib/core/todo-topic.js";
-import { BarRoom, underBar } from "../../components/frame/glassBar";
+import { PageBarRoom, PhoneBarCapsule, underPageBar } from "../../components/frame/phoneBar";
 import { BAR_BELOW, MobileBarSpacer } from "../../components/frame/mobileBar";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
@@ -131,17 +131,17 @@ function EditorPane(props: { state: TodoState; mobile?: boolean; page?: boolean 
   });
   return (
     <If when={mode() !== "placeholder"} else={<Placeholder state={state} mobile={props.mobile} />}>
-      {/* On a phone the editor runs on under its bar where the bar is glass. */}
+      {/* On a phone the editor runs on under its floating bar; a wide window's under its bar where the bar is glass. */}
       <Scroll
         class="flex-1"
         scrollbar={SCROLLBAR}
         contentClass="min-h-full"
-        style={barred() ? underBar() : undefined}
+        style={barred() ? underPageBar() : undefined}
         ref={memory.ref}
         onScroll={memory.onScroll}
       >
         <If when={barred()}>
-          <BarRoom />
+          <PageBarRoom />
         </If>
         <Entrance watch={shown()} class="flex-1" rise={4}>
           <View class="flex-1" style={margin()}>
@@ -324,7 +324,20 @@ export function TodoPage() {
                 <View class="min-w-0 flex-1">
                 <PageBar
                   glass
-                  leading={
+                  // A phone: the floating row. The back circle; Heartbeat's name, plain and centred
+                  // (a job is named by its title field, below); the open job's switch as the
+                  // row's last island.
+                  testID="todo-bar-row"
+                  back={isMobile() ? <BackButton title={t("todo_nav_title")} testID="todo-back" onPress={state.showIndexView} /> : undefined}
+                  title={state.selectedTask() ? "" : barTitle()}
+                  phoneActions={
+                    state.selectedTask() ? (
+                      <PhoneBarCapsule testID="todo-bar-switch">
+                        <TodoEnabledSwitch state={state} />
+                      </PhoneBarCapsule>
+                    ) : undefined
+                  }
+                  leading={isMobile() ? undefined : (
                     // The bar is the page's column (the title field's width): back and the open
                     // job's switch at its left, the toolbar at its right (on a phone the toolbar
                     // floats at the page's foot). A job is named by its title field, below, not
@@ -341,7 +354,7 @@ export function TodoPage() {
                         </If>
                       </View>
                     </View>
-                  }
+                  )}
                 />
                 <EditorPane state={state} mobile={isMobile()} page={!isMobile()} />
                 {/* A phone: the open job's toolbar floats at the page's foot, where the bottom

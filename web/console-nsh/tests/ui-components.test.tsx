@@ -179,7 +179,7 @@ test("every inventory entry is on the page once, in its card, and nothing else i
   }
   for (const card of GALLERY_CARDS) expect(app.count(`id:uig-demo-${card.id}`)).toBe(1);
   // A component of a family has no card of its own.
-  for (const id of ["PageBar", "PageTitle", "BackButton", "Modal", "MessageDialog", "IndexRow", "MoreTrigger", "SwitchOnly", "Blocks"]) {
+  for (const id of ["PageBar", "BackButton", "Modal", "MessageDialog", "IndexRow", "MoreTrigger", "SwitchOnly", "Blocks"]) {
     expect(app.count(`id:uig-demo-${id}`)).toBe(0);
   }
   // Only reused components are listed: a page's own part, a feature's part and the frame are not.
@@ -198,13 +198,14 @@ test("a family's card names each of its components once: its parts by name, with
   }
   // A component with its parts, all in one file: the card's head has the file, the component the
   // card is named after has no part of its own, and one drawn inside another's demo has none.
-  await find(app, "PageTitle", "Page");
+  await find(app, "PageBar", "Page");
   expect(app.count("id:uig-demo-Page >> text:components/ui.tsx")).toBe(1);
   expect(app.count("id:uig-part-Page")).toBe(0);
   expect(app.count("id:uig-part-PageBar")).toBe(1);
   expect(app.count("id:uig-part-BackButton")).toBe(1);
-  expect(GALLERY_INSIDE).toContain("PageTitle");
-  expect(app.count("id:uig-part-PageTitle")).toBe(0);
+  await find(app, "MoreTrigger", "DetailCard");
+  expect(GALLERY_INSIDE).toContain("MoreTrigger");
+  expect(app.count("id:uig-part-MoreTrigger")).toBe(0);
   // A card of one component has no parts.
   await find(app, "Button");
   expect(app.count("id:uig-demo-Button >> id:uig-part-Button")).toBe(0);

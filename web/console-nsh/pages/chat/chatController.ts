@@ -301,6 +301,15 @@ function topicDayLabel(topic: any) {
   );
 }
 
+/** When a topic was last active, for the phone bar's island: today the time on a 24-hour clock (21:36), an earlier day as the lists say it. */
+function lastActiveLabel(topic: any) {
+  const date = topicDate(topic);
+  if (!date) return "";
+  const now = new Date();
+  if (now.getFullYear() !== date.getFullYear() || now.getMonth() !== date.getMonth() || now.getDate() !== date.getDate()) return topicTimeLabel(topic);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 export function topicTimeLabel(topic: any) {
   const raw = String(topic?.updated_at || topic?.created_at || "").trim();
   if (!raw) return "";
@@ -864,6 +873,20 @@ export function createChatController() {
     const topic = selectedTopic();
     const avatar = soloMode() && topic && !isSoloTopicID(normalizeTopicID(topic.id)) ? topicAvatar(topic) : null;
     return avatar ? { name: avatarDisplayName(avatar, currentLocale()), profileImageStyle: avatarProfileImageStyle(avatar) } : null;
+  });
+  // The phone bar's island (design/floating-page-bar.md): who works in the open topic, with what
+  // it does now. A topic's own avatar, in either mode; Solo's own conversation, a new topic and a
+  // topic without an avatar have none (the bar's title is plain there).
+  const mobileBarAvatar = computed(() => {
+    const topic = creatingTopic() ? null : selectedTopic();
+    const id = normalizeTopicID(topic?.id);
+    const avatar = topic && id && !isSoloTopicID(id) ? topicAvatar(topic) : null;
+    const name = avatar ? avatarDisplayName(avatar, currentLocale()) : "";
+    if (!avatar || !name) return null;
+    const working = composerRunning() || attentionWorks(topicAttention(topicActivity().get(id)));
+    const time = working ? "" : lastActiveLabel(topic);
+    const note = working ? t("chat_bar_avatar_working", { name }) : time ? t("chat_bar_avatar_last_active", { name, time }) : name;
+    return { name, profileImageStyle: avatarProfileImageStyle(avatar), note };
   });
   const showChatPlaceholder = () => consoleTopicsEnabled() && !hasSelectedTopic() && chatHistoryItems().length === 0;
   const autoPreviewHistoryID = computed(() => {
@@ -4704,6 +4727,7 @@ export function createChatController() {
     composerInputHistory,
     mobileTopicSplitEnabled,
     mobileBarTitle,
+    mobileBarAvatar,
     mobileShowBack,
     soloMode,
     soloTopic,

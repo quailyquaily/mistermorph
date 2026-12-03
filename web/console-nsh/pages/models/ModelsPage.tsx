@@ -37,7 +37,7 @@ import { motionMs } from "../../components/motion/tokens";
 import { hint, ObserveSection, t, wholeNumber } from "../../components/observe/parts";
 import { Fader } from "../../components/shared/Fader";
 import { RollingNumber } from "../../components/shared/RollingNumber";
-import { BackButton, EmptyState, Page, PageTitle, ProgressBar, SelectField, Tabs, TextField, Tip, TipButton } from "../../components/ui";
+import { BackButton, EmptyState, Page, ProgressBar, SelectField, Tabs, TextField, Tip, TipButton } from "../../components/ui";
 import { CONTROL_CORNERS } from "../../components/corners";
 import { pageGap } from "../../components/frame/metrics";
 
@@ -180,12 +180,8 @@ export function ModelsPage() {
   const memory = useScrollMemory({ column: 2, area: "body", ready: () => !loading() });
   return (
     <Page
-      leading={
-        <View class="flex-1 flex-row items-center gap-2">
-          <BackButton title={t("nav_stats")} onPress={back} testID="models-back" />
-          <PageTitle text={t("models_title")} />
-        </View>
-      }
+      title={t("models_title")}
+      back={<BackButton title={t("nav_stats")} onPress={back} testID="models-back" />}
       error={err()}
       memory={memory}
       testID="models-page"

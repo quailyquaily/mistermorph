@@ -25,6 +25,7 @@ import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import { sagHalf, SagRule } from "../motion/Sag";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../frame/glassBar";
+import { PHONE_BAR_ISLAND, PhoneBar } from "../frame/phoneBar";
 import { MobileBarSpacer } from "../frame/mobileBar";
 import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 import { CHROME_BAR_HEIGHT, listTitleSize } from "../frame/metrics";
@@ -618,8 +619,8 @@ export function MobileBar(props: {
   backLabel: string;
   onBack?: () => void;
   actions?: JSX.Element;
-  /** The scroller under it runs on behind it (components/frame/glassBar.tsx: `underBar()` on that
-   * scroller, `BarRoom` at the start of its content). */
+  /** The scroller under it runs on behind it (components/frame/phoneBar.tsx: `underPageBar()` on
+   * that scroller, `PageBarRoom` at the start of its content). */
   glass?: boolean;
   /** Hears where the back arrow lies on the page as `back` (tests). */
   onPartLayout?: PartLayoutListener;
@@ -628,19 +629,31 @@ export function MobileBar(props: {
     () => Boolean(props.onBack),
     () => props.onBack?.(),
   );
+  const back = () => (
+    <If when={props.onBack}>
+      <BackButton title={props.backLabel} onPress={() => props.onBack?.()} testID="mobile-back" onPartLayout={props.onPartLayout} />
+    </If>
+  );
   return (
-    <View
-      class={`h-[57px] flex-row items-center gap-2 border-b border-line-soft ${props.glass ? glassBarClass() : ""}`}
-      style={{ paddingLeft: gutterX(), paddingRight: gutterX(), ...(props.glass ? glassBarStyle() : {}) }}
+    // On a phone, the floating row (components/frame/phoneBar.tsx): the back circle and the title,
+    // plain and centred. The slot keeps the back circle's room while the pane goes out without it.
+    <If
+      when={isMobile()}
+      else={
+        <View
+          class={`h-[57px] flex-row items-center gap-2 border-b border-line-soft ${props.glass ? glassBarClass() : ""}`}
+          style={{ paddingLeft: gutterX(), paddingRight: gutterX(), ...(props.glass ? glassBarStyle() : {}) }}
+        >
+          {back()}
+          <View class="flex-1">
+            <WorkspaceTitle text={props.title} />
+          </View>
+          {props.actions}
+        </View>
+      }
     >
-      <If when={props.onBack}>
-        <BackButton title={props.backLabel} onPress={() => props.onBack?.()} testID="mobile-back" onPartLayout={props.onPartLayout} />
-      </If>
-      <View class="flex-1">
-        <WorkspaceTitle text={props.title} />
-      </View>
-      {props.actions}
-    </View>
+      <PhoneBar back={<View style={{ minWidth: PHONE_BAR_ISLAND, minHeight: PHONE_BAR_ISLAND }}>{back()}</View>} title={props.title} actions={props.actions} />
+    </If>
   );
 }
 

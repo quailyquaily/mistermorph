@@ -41,6 +41,7 @@ import { touchSlop } from "../lib/touchTarget";
 import { headMetaClass, headRowClass, headRowHeight } from "./shared/headRow";
 import { markdownClasses } from "./shared/markdownSizes";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "./frame/glassBar";
+import { IslandGround, PageBarRoom, PhoneBar, underPageBar } from "./frame/phoneBar";
 import { CHROME_BAR_HEIGHT, gutterX, gutterY, pageGap, pageTop } from "./frame/metrics";
 import { dialogLayerInsets } from "../lib/systemInsets";
 import { mobilePopupEntrance, mobilePopupFrame } from "../lib/mobilePopup";
@@ -2882,7 +2883,13 @@ export function Page(props: {
   title?: string;
   /** Replaces the title in the bar (a picker, a breadcrumb). */
   leading?: JSX.Element;
+  /** The bar's back arrow (a `BackButton`), before the title: see `PageBar`. */
+  back?: JSX.Element;
+  /** On a phone, the bar's middle island in place of the plain title: see `PageBar`. */
+  island?: JSX.Element;
   actions?: JSX.Element;
+  /** The `actions` of the phone's floating bar, where they are not the wide bar's: see `PageBar`. */
+  phoneActions?: JSX.Element;
   /** A page-level error: shown in the notice stack while set. */
   error?: string;
   /** Whether the body scrolls as one (default true); false for pages that own their scrolling. */
@@ -2898,22 +2905,33 @@ export function Page(props: {
   memory?: ScrollMemory;
 }) {
   usePageError(() => props.error ?? "");
+  const floats = () => pageBarFloats(props);
   return (
     <View class="flex-1" testID={props.testID}>
       <If when={!props.hideBar}>
         {/* Over a body that scrolls as one, the bar is glass: the body runs on under it. */}
-        <PageBar title={props.title} leading={props.leading} actions={props.actions} glass={props.scroll !== false || props.glassBar} />
+        <PageBar
+          title={props.title}
+          leading={props.leading}
+          back={props.back}
+          island={props.island}
+          actions={props.actions}
+          phoneActions={props.phoneActions}
+          glass={props.scroll !== false || props.glassBar}
+        />
       </If>
       <If when={props.scroll !== false} else={<View class={`flex-1 ${props.bodyClass ?? ""}`}>{props.children}</View>}>
         <EdgeScroll
           class="flex-1"
           start={false}
-          style={props.hideBar ? undefined : underBar()}
+          style={props.hideBar ? undefined : floats() ? underPageBar() : underBar()}
           ref={(node) => props.memory?.ref(node)}
           onScroll={(event) => props.memory?.onScroll(event)}
         >
           <If when={!props.hideBar}>
-            <BarRoom />
+            <If when={floats()} else={<BarRoom />}>
+              <PageBarRoom />
+            </If>
           </If>
           <View
             class={props.bodyClass ?? ""}
@@ -2929,25 +2947,68 @@ export function Page(props: {
 }
 
 /**
+ * Whether a page's bar is the phone's floating row of islands (components/frame/phoneBar.tsx,
+ * design/floating-page-bar.md): on a phone, a bar with a way back or a middle island. A phone's
+ * top-level page keeps the 57pt bar with its title at the left, as a wide window does.
+ */
+export function pageBarFloats(props: { back?: JSX.Element; island?: JSX.Element; floating?: boolean }): boolean {
+  return isMobile() && Boolean(props.back || props.island || props.floating);
+}
+
+/**
  * A page's bar alone (AppPage.css `.page-bar`), for pages that lay out their own body. `glass`: the
  * scroller under it runs on behind it (components/frame/glassBar.tsx: give that scroller
  * `underBar()` and start its content with `BarRoom`).
+ *
+ * `back` is its back arrow (a `BackButton`), before the title. With one, or with an `island`, a
+ * phone draws the bar as floating islands (`pageBarFloats`): the back circle, the `island` or the
+ * `title` plain and centred, and the `actions` (`phoneActions` where they differ: the pill is a
+ * `ToolbarPill` with `glass`). The scroller under it then takes `underPageBar()` and starts with
+ * `PageBarRoom`, glass or not. `leading` is the wide bar's alone.
  */
-export function PageBar(props: { title?: string; leading?: JSX.Element; actions?: JSX.Element; class?: string; glass?: boolean }) {
+export function PageBar(props: {
+  title?: string;
+  leading?: JSX.Element;
+  back?: JSX.Element;
+  island?: JSX.Element;
+  actions?: JSX.Element;
+  phoneActions?: JSX.Element;
+  /** A phone's bar floats whatever it holds (a conversation's, which has a way back or not as its topic changes). */
+  floating?: boolean;
+  class?: string;
+  glass?: boolean;
+  /** The phone row's test id (`phone-bar` without one). */
+  testID?: string;
+}) {
   return (
-    <View
-      class={`flex-row items-center gap-2 border-b border-line-soft py-2 ${props.glass ? glassBarClass() : ""} ${props.class ?? ""}`}
-      style={{ height: CHROME_BAR_HEIGHT, paddingHorizontal: gutterX(), ...(props.glass ? glassBarStyle() : {}) }}
+    <If
+      when={pageBarFloats(props)}
+      else={
+        <View
+          class={`flex-row items-center gap-2 border-b border-line-soft py-2 ${props.glass ? glassBarClass() : ""} ${props.class ?? ""}`}
+          style={{ height: CHROME_BAR_HEIGHT, paddingHorizontal: gutterX(), ...(props.glass ? glassBarStyle() : {}) }}
+        >
+          <View class="flex-1 flex-row items-center gap-2">
+            <If
+              when={props.leading}
+              else={
+                <>
+                  {props.back}
+                  <PageTitle text={props.title ?? ""} />
+                </>
+              }
+            >
+              {props.leading}
+            </If>
+          </View>
+          <If when={props.actions}>
+            <View class="flex-row items-center gap-2">{props.actions}</View>
+          </If>
+        </View>
+      }
     >
-      <View class="flex-1 flex-row items-center gap-2">
-        <If when={props.leading} else={<PageTitle text={props.title ?? ""} />}>
-          {props.leading}
-        </If>
-      </View>
-      <If when={props.actions}>
-        <View class="flex-row items-center gap-2">{props.actions}</View>
-      </If>
-    </View>
+      <PhoneBar back={props.back} title={props.title} island={props.island} actions={props.phoneActions ?? props.actions} class={props.class} testID={props.testID} />
+    </If>
   );
 }
 
@@ -2988,10 +3049,11 @@ export function backButtonCircle(mobile: boolean, desktopSize?: BackButtonSize):
 
 /**
  * A page bar's back arrow: the standard round icon button (CircleButton, plain) with a regular icon
- * button's 16pt arrow (BAR_ICON_SIZE), as the index heads' buttons are. On a phone it is as big as
- * the bar's other icon buttons (BAR_BUTTON_SIZE, 38pt, as Todo's calendar toggle); a bar that also
- * shows on wide windows keeps its `desktopSize` there (Context's 32pt). Like the calendar toggle it
- * sits in a wrapper that the bar's row centres. `title` is its tooltip and accessible name.
+ * button's 16pt arrow (BAR_ICON_SIZE), as the index heads' buttons are. On a phone it is the back
+ * circle of the floating page bar (components/frame/phoneBar.tsx): 44pt, on an island's glass
+ * ground; a bar that also shows on wide windows keeps its `desktopSize` there (Context's 32pt).
+ * It sits in a wrapper that the bar's row centres. `title` is its tooltip and accessible name:
+ * where it goes back to.
  */
 export function BackButton(props: {
   title: string;
@@ -3012,11 +3074,16 @@ export function BackButton(props: {
   };
   return (
     <View
+      class="relative"
       ref={(node: ViewRef) => {
         box = node;
       }}
       onLayout={report}
     >
+      {/* On a phone it is an island of the floating page bar: the glass circle under the button. */}
+      <If when={isMobile()}>
+        <IslandGround testID={props.testID ? `${props.testID}-island` : "back-island"} />
+      </If>
       <CircleButton
         size={backButtonCircle(isMobile(), props.desktopSize)}
         variant="plain"

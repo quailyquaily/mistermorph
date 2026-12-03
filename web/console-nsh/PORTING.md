@@ -33,6 +33,7 @@ stays the reference for behaviour, states and copy until the cutover.
 | `components/ui.tsx` | The design system: Button, TextField, Toggle, SelectField, DropdownMenu, Modal, MessageDialog, confirm, Badge, Section, Page, Markdown, Icon, ... |
 | `components/icons.ts` | The Phosphor icons the console uses, by their Vue names (`PhChats`) |
 | `components/Shell.tsx` | Sidebar, mobile bottom nav, notice stack |
+| `components/frame/phoneBar.tsx` | The phone's page bar: floating glass islands over the page (design/floating-page-bar.md). `PageBar` with a `back` or an `island` draws it on a phone; the scroller under it takes `underPageBar()` and starts with `PageBarRoom`, glass or not |
 | `components/frame/PageStack.tsx` | The page host: a layer per page instance and the slide between two (docs/console/page-transitions.md) |
 | `pages/<area>/` | One folder per screen; `pages/routes.tsx` maps routes to pages |
 | `pages/ui-components/` | The UI component gallery, a testing page at `/__ui-components` with no navigation entry (its head's Logout is the way out, lib/logout.ts): every component from synthetic data (docs/console/ui-components.md). A new component goes in its `inventory.js` |

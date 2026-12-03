@@ -1,12 +1,12 @@
 // A test entry for tests/mobile-back-button.test.tsx: the page bars that carry a back arrow, laid
-// out one under another as the pages do, beside the reference they must match, the real TODO list
-// head (TodoIndex on a phone, its calendar toggle last). The bars: MobileBar (Contacts, Memories,
-// Skills while an item is open), a PageBar whose leading row starts with BackButton (Chat, TODO,
-// Settings, the skill store), and the same with a desktop size (Context, which keeps its 32pt arrow
-// on wide windows). Each bar, each back arrow and its arrow glyph report their frames on the page;
+// out one under another as the pages do, beside the real TODO list head (TodoIndex on a phone, its
+// calendar toggle last), whose circle a back arrow is as big as. The bars: MobileBar (Contacts,
+// Memories, Skills while an item is open), a PageBar with a `back` (Chat, TODO, Settings, the skill
+// store), and the same with a desktop size (Context, which keeps its 32pt arrow on wide windows).
+// On a phone each is the floating row of islands (components/frame/phoneBar.tsx). Each bar, each back arrow and its arrow glyph report their frames on the page;
 // they are read out as JSON beside them, and presses on the arrows are counted.
 import { mount, signal, Text, View, type JSX, type ViewRef } from "nsh";
-import { BackButton, PageBar, PageTitle } from "../../components/ui";
+import { BackButton, PageBar } from "../../components/ui";
 import { MobileBar } from "../../components/knowledge/parts";
 import { TodoIndex } from "../../components/todo/TodoIndex";
 import type { PartFrame } from "../../components/shared/partProbe";
@@ -75,39 +75,36 @@ function Probe(props: { name: string; children?: JSX.Element; class?: string }) 
 function Page() {
   return (
     <View class="flex-1 bg-paper">
-      <Text class="text-[6px]">{JSON.stringify(frames())}</Text>
-      <Text class="text-[6px]">{`presses:${presses().join(",")}`}</Text>
       <Probe name="mobile-bar">
         <MobileBar title="An open contact" backLabel="Contacts" onBack={pressed("mobile-bar")} onPartLayout={(part, frame) => report(`mobile-bar.${part}`, frame)} />
       </Probe>
       <Probe name="page-bar">
         <PageBar
-          leading={
-            <View class="flex-1 flex-row items-center gap-2">
-              <BackButton title="Topics" testID="page-back" onPress={pressed("page-bar")} onPartLayout={(part, frame) => report(`page-bar.${part}`, frame)} />
-              <PageTitle text="An open topic" />
-            </View>
-          }
+          title="An open topic"
+          back={<BackButton title="Topics" testID="page-back" onPress={pressed("page-bar")} onPartLayout={(part, frame) => report(`page-bar.${part}`, frame)} />}
         />
       </Probe>
       <Probe name="desktop-bar">
         <PageBar
-          leading={
-            <View class="flex-1 flex-row items-center gap-2">
-              <BackButton
-                title="Back to the topic"
-                testID="desktop-back"
-                desktopSize="xs"
-                onPress={pressed("desktop-bar")}
-                onPartLayout={(part, frame) => report(`desktop-bar.${part}`, frame)}
-              />
-              <PageTitle text="Context" />
-            </View>
+          title="Context"
+          back={
+            <BackButton
+              title="Back to the topic"
+              testID="desktop-back"
+              desktopSize="xs"
+              onPress={pressed("desktop-bar")}
+              onPartLayout={(part, frame) => report(`desktop-bar.${part}`, frame)}
+            />
           }
         />
       </Probe>
       <View class="flex-1">
         <TodoIndex state={state} mobile onPartLayout={report} />
+      </View>
+      {/* The read-out, out of the flow: its length never moves what is measured. */}
+      <View class="absolute left-0 top-0 w-full opacity-0" style={{ pointerEvents: "none" }}>
+        <Text class="text-[6px]">{JSON.stringify(frames())}</Text>
+        <Text class="text-[6px]">{`presses:${presses().join(",")}`}</Text>
       </View>
     </View>
   );

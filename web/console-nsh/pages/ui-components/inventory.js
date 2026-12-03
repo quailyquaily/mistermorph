@@ -27,9 +27,10 @@ const FILES = {
   "components/ui.tsx": [
     "Icon", "StatusMark", "Spinner", "Kicker", "Markdown", "Tip", "TipButton", "BusyBeam", "CircleButton", "Button",
     "TextField", "Toggle", "SelectField", "DropdownMenu", "Section", "Skeleton", "LoadingLine", "ProgressBar",
-    "Tabs", "DialogLayer", "Modal", "MessageDialog", "NoticeHost", "Page", "PageBar", "PageTitle", "BackButton", "SidePane", "Fab",
+    "Tabs", "DialogLayer", "Modal", "MessageDialog", "NoticeHost", "Page", "PageBar", "BackButton", "SidePane", "Fab",
   ],
   "components/frame/AgentSwitcher.tsx": ["AgentSwitcher"],
+  "components/frame/phoneBar.tsx": ["PhoneBar"],
   "components/motion/BorderBeam.tsx": ["BorderBeam"],
   "components/motion/Entrance.tsx": ["Entrance"],
   "components/motion/FadeText.tsx": ["FadeText"],
@@ -76,7 +77,7 @@ const FILES = {
  * @type {Record<string, { title?: string, members: string[], inside?: string[] }>}
  */
 const FAMILIES = {
-  Page: { members: ["Page", "PageBar", "PageTitle", "BackButton"], inside: ["PageTitle"] },
+  Page: { members: ["Page", "PageBar", "BackButton"] },
   IndexColumn: { members: ["IndexColumn", "IndexRow"] },
   DetailCard: { members: ["DetailCard", "MoreTrigger"], inside: ["MoreTrigger"] },
   Dialogs: { title: "Dialogs", members: ["DialogLayer", "Modal", "MessageDialog", "DialogShell", "RawJsonDialog"] },
@@ -102,7 +103,7 @@ export const GALLERY_GROUPS = [
     titleKey: "uig_group_fields",
     cards: ["TextField", "SearchFields", "SelectField", "DateField", "Switches", "Fader", "EnvManagedField", "ImageUploadField", "MarkdownEditor"],
   },
-  { id: "bars", titleKey: "uig_group_bars", cards: ["Tabs", "HeadTabs", "CapsuleNav", "CapsuleToolbar", "ToolbarPill", "MobileBar", "TodoJobBar", "AgentSwitcher"] },
+  { id: "bars", titleKey: "uig_group_bars", cards: ["Tabs", "HeadTabs", "CapsuleNav", "CapsuleToolbar", "ToolbarPill", "PhoneBar", "MobileBar", "TodoJobBar", "AgentSwitcher"] },
   {
     id: "overlays",
     titleKey: "uig_group_overlays",
