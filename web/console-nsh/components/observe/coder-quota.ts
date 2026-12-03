@@ -1,6 +1,6 @@
 // The local coding CLIs' subscription quotas (GET /stats/coder/quota; internal/coderusage): each
 // coder's windows (Claude Code's 5-hour and 7-day ones, Codex's weekly one, the Antigravity CLI's
-// per model group), how much of each is used and when it starts again. Pure helpers for the Usage
+// per model group, Grok Build's plan limit), how much of each is used and when it starts again. Pure helpers for the Usage
 // page's Coding agents block.
 
 export type QuotaStatus = "allowed" | "allowed_warning" | "rejected" | "";
@@ -41,6 +41,11 @@ export interface CoderQuotaPayload {
   quotas: CoderQuota[];
   available: Record<string, boolean>;
   errors: Record<string, string>;
+  /**
+   * Why a coder has no quota to read, after a refresh: not a failed read (Grok Build without a
+   * sign-in, or with limits its team manages).
+   */
+  notes: Record<string, string>;
 }
 
 /** The coders, in the order shown, with their names. */
@@ -48,6 +53,7 @@ export const CODERS = [
   { backend: "codex", title: "Codex" },
   { backend: "claude", title: "Claude Code" },
   { backend: "agy", title: "Antigravity CLI" },
+  { backend: "grok", title: "Grok Build" },
 ] as const;
 
 /** A response as the block reads it: missing or odd fields made empty. */
@@ -78,11 +84,14 @@ export function normalizeCoderQuota(data: any): CoderQuotaPayload {
   for (const [key, value] of Object.entries(data?.available && typeof data.available === "object" ? data.available : {})) {
     available[key] = value === true;
   }
-  const errors: Record<string, string> = {};
-  for (const [key, value] of Object.entries(data?.errors && typeof data.errors === "object" ? data.errors : {})) {
-    if (typeof value === "string" && value) errors[key] = value;
-  }
-  return { quotas, available, errors };
+  const texts = (raw: any) => {
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(raw && typeof raw === "object" ? raw : {})) {
+      if (typeof value === "string" && value) out[key] = value;
+    }
+    return out;
+  };
+  return { quotas, available, errors: texts(data?.errors), notes: texts(data?.notes) };
 }
 
 /** The coders the block shows: those installed here and those that reported a quota. */
@@ -94,6 +103,7 @@ export function shownCoders(payload: CoderQuotaPayload) {
     quota: payload.quotas.find((q) => q.backend === coder.backend) ?? null,
     available: payload.available[coder.backend] === true,
     error: payload.errors[coder.backend] ?? "",
+    note: payload.notes[coder.backend] ?? "",
   }));
 }
 

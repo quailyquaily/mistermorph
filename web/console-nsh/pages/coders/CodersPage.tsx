@@ -1,5 +1,5 @@
 // Coding agents: the subscription quota of each local coding CLI the coder tool runs (Codex,
-// Claude Code, the Antigravity CLI), from GET /stats/coder/quota (internal/coderusage).
+// Claude Code, the Antigravity CLI, Grok Build), from GET /stats/coder/quota (internal/coderusage).
 //
 // A panel per coder: its maker's mark, its name and its plan; a tank of water per window
 // (5 hours, 7 days, a model's own week; the Antigravity CLI's per model group), the water the
@@ -7,9 +7,11 @@
 // amber or red near the limit, and when the window starts again.
 //
 // Opening the page shows the saved quotas at once and reads every installed coder's now (Codex's
-// app server, Claude Code's and the Antigravity CLI's /usage: no quota used); the panels say
+// app server, Claude Code's and the Antigravity CLI's /usage, `grok usage --json`: no quota used);
+// the panels say
 // "Reading…" meanwhile, and the water moves to the new levels when the read answers. A coder run
-// saves its coder's quota too.
+// saves its coder's quota too. A coder with nothing to read (Grok Build without a sign-in) says so
+// in a plain note; a read that failed says why in red.
 //
 // It opens from Usage (its bar's Coding agents button) and goes back there.
 import { batch, effect, signal, Text, untracked, View } from "nsh";
@@ -38,11 +40,12 @@ import {
 import claudeLogo from "../../assets/model-vendors/claude.svg";
 import geminiLogo from "../../assets/model-vendors/gemini.png";
 import openaiLogo from "../../assets/model-vendors/openai.svg";
+import xaiLogo from "../../assets/model-vendors/xai.svg";
 
-const EMPTY: CoderQuotaPayload = { quotas: [], available: {}, errors: {} };
+const EMPTY: CoderQuotaPayload = { quotas: [], available: {}, errors: {}, notes: {} };
 
 /** Each coder's maker's mark. */
-const LOGOS: Record<string, any> = { codex: openaiLogo, claude: claudeLogo, agy: geminiLogo };
+const LOGOS: Record<string, any> = { codex: openaiLogo, claude: claudeLogo, agy: geminiLogo, grok: xaiLogo };
 
 /** A tank's least width, its gap to the next, and a panel's padding and gap to the next (points). */
 const TANK_MIN = 112;
@@ -168,13 +171,16 @@ export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolea
             <If
               when={(coder().quota?.windows.length ?? 0) > 0}
               else={
-                // Nothing saved yet: a scanning line while it is read; after, why not.
+                // Nothing saved yet: a scanning line while it is read; after, why not (its note
+                // says it, when it has one).
                 <If
                   when={props.reading && coder().available}
                   else={
-                    <Text class="text-sm text-(--text-sm) text-muted-foreground" testID={`stats-coder-${coder().backend}-empty`}>
-                      {t("stats_coders_empty")}
-                    </Text>
+                    <If when={!coder().note}>
+                      <Text class="text-sm text-(--text-sm) text-muted-foreground" testID={`stats-coder-${coder().backend}-empty`}>
+                        {t("stats_coders_empty")}
+                      </Text>
+                    </If>
                   }
                 >
                   <View testID={`stats-coder-${coder().backend}-loading`}>
@@ -195,6 +201,9 @@ export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolea
                   )}
                 </Each>
               </View>
+            </If>
+            <If when={coder().note && !(props.reading && coder().available)}>
+              <InlineNotice type="info" text={coder().note} testID={`stats-coder-${coder().backend}-note`} />
             </If>
             <If when={coder().error}>
               <InlineNotice type="error" text={coder().error} testID={`stats-coder-${coder().backend}-error`} />

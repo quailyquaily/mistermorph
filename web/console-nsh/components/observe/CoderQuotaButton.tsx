@@ -1,6 +1,6 @@
 // The Usage page's Coding agents button: it opens the Coding agents page (pages/coders), the
 // subscription quota of each local coding CLI the coder tool runs (Codex, Claude Code, the
-// Antigravity CLI). It is in the page's bar only for the coders installed where the agent runs or
+// Antigravity CLI, Grok Build). It is in the bar only for the coders installed where the agent runs or
 // that reported a quota, and not for an agent built before the quota routes (they answer 404).
 import { effect, signal, untracked } from "nsh";
 import { endpointState, runtimeApiFetch } from "../../lib/core/context.js";
@@ -10,7 +10,7 @@ import { Button } from "../ui";
 import { normalizeCoderQuota, shownCoders, type CoderQuotaPayload } from "./coder-quota";
 import { t } from "./parts";
 
-const EMPTY: CoderQuotaPayload = { quotas: [], available: {}, errors: {} };
+const EMPTY: CoderQuotaPayload = { quotas: [], available: {}, errors: {}, notes: {} };
 
 export function CoderQuotaButton() {
   const payload = signal<CoderQuotaPayload>(EMPTY);
