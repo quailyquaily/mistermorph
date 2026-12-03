@@ -59,3 +59,9 @@ Decisions: `plan`/`usedPercent`/`resetsAt` map to the window; `period: "weekly"`
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed. `nsh check` passed. `web/console-nsh/scripts/test.sh`: 223 files, `tests/todo-calendar.test.tsx` failed — a file this change does not touch, recorded as failing on untouched HEAD before (host time zone). One real `grok usage --json` was run against the installed grok 2.0.7 in `TestInstalledGrokUsage` and parsed correctly.
 
 Installs: none. Not checked: a paid plan, a non-null `period`, a plan near or at its limit; the real shell route and a team-managed plan (the stand-in replays grok's own documented wording); macOS and Windows; the panel in a real browser. Written outside `dir`: nothing named after the item (`~/.grok/agent-host/daemon-logs/daemon-*.log` from real grok calls, per the item).
+
+## factory · review · 2026-12-03 20:50
+head: daad10e8e9cf05b7f6f3b8e664fc37e97cba7e14
+verdict: pass
+notes:
+- [P3] `internal/coderusage/grok_read.go`: a third grok account state the binary names (`noBillingData`) is not handled as a note: as JSON it would show as the red error `grok usage: status "noBillingData"` on every refresh, and as a bare sentence it would show as a JSON parse error. The state was not producible on this machine and the item's guide does not describe it; worth a follow-up if such an account appears.
