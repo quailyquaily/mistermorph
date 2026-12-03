@@ -43,7 +43,7 @@ import { createPaneStack } from "../../components/motion/PaneStack";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { isMobile, markMobileDetail } from "../../lib/shell";
 import { useContactsStore } from "../../lib/stores/contactsStore.js";
-import { BarRoom, underBar } from "../../components/frame/glassBar";
+import { PageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
 /** A visibility choice inside its 8pt box: the box's corner, nested by its hairline and 2pt inset. */
@@ -664,8 +664,8 @@ export function MemoriesPage() {
               contentClass="gap-5"
               style={
                 isMobile()
-                  ? // Under the phone's bar, which the cards run on behind where it is glass.
-                    { paddingLeft: gutterX(), paddingRight: gutterX(), paddingTop: 16, ...underBar() }
+                  ? // Under the phone's floating bar, which the cards run on behind.
+                    { paddingLeft: gutterX(), paddingRight: gutterX(), paddingTop: 16, ...underPageBar() }
                   : // None at the left: the cards meet the index's column, whose rows then sit its
                     // 16pt gutter from them as from the sidebar on the other side.
                     { paddingRight: gutterX(), paddingTop: 18 }
@@ -675,7 +675,7 @@ export function MemoriesPage() {
               onScroll={mainMemory.onScroll}
             >
               <If when={isMobile()}>
-                <BarRoom gap={20} />
+                <PageBarRoom gap={20} />
               </If>
               <If when={err()}>
                 <InlineNotice type="error" text={err()} testID="memories-error" />

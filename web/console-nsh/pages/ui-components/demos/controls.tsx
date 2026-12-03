@@ -16,7 +16,6 @@ import {
   MenuIconTrigger,
   Muted,
   PageBar,
-  PageTitle,
   ProgressBar,
   Section,
   SelectField,
@@ -604,9 +603,9 @@ export const CONTROL_DEMOS: DemoMap = {
             />
           </View>
         </V>
-        <V s="long" l="leading: BackButton · PageTitle">
+        <V s="long" l="back: BackButton · title (a phone: the floating row)">
           <View class="border border-line-faint">
-            <PageBar leading={<><BackButton title={t("uig_fixture_back")} onPress={() => act("BackButton")} /><PageTitle text={LONG_TEXT} /></>} />
+            <PageBar back={<BackButton title={t("uig_fixture_back")} onPress={() => act("BackButton")} />} title={LONG_TEXT} />
           </View>
         </V>
       </Col>

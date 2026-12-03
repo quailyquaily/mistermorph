@@ -14,7 +14,9 @@ import { ChatHistoryList, chatGutter } from "../../components/chat/ChatHistoryLi
 import { createHistoryJump, type HistoryJump } from "../../components/chat/historyJump";
 import { JumpToLatest } from "../../components/chat/JumpToLatest";
 import { COMPOSER_RADIUS } from "../../components/chat/composerField";
-import { barRoom, underBar } from "../../components/frame/glassBar";
+import { barRoom } from "../../components/frame/glassBar";
+import { ISLAND_IMAGE, PhoneBarIsland, phoneBarRoom } from "../../components/frame/phoneBar";
+import { WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
 import { MobileBarSpacer, mobileFootRoom } from "../../components/frame/mobileBar";
 import { glassEnabled } from "../../lib/glass";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
@@ -193,7 +195,7 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
 // same place whether the panel is shut (over the conversation) or open (at the end of the panel's
 // tab row). Open, a blue icon on a blue tint. The drawn sidebar is mirrored: the panel opens on the
 // right.
-function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: boolean }) {
+function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: boolean; /** No tooltip (a phone's bar). */ plain?: boolean }) {
   const open = () => props.c.workspaceSidebarOpen();
   // In the toolbar pill it is one of the pill's toggles.
   if (props.pill) {
@@ -201,6 +203,7 @@ function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: bool
       <ToolbarPillToggle
         icon="PhSidebarSimple"
         mirrored
+        plain={props.plain}
         label={props.c.workspaceSidebarToggleLabel()}
         selected={open()}
         onPress={() => props.c.toggleWorkspaceSidebar()}
@@ -351,7 +354,9 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
   );
   // Not a failed load's panel, which is centred in the room under the bar.
   const underGlassBar = () => Boolean(props.underBar) && !c.chatLoadErrorFull();
-  const barInset = () => (underGlassBar() ? barRoom() : 0);
+  // With topics the phone's bar is the conversation's floating row (its room is there with or
+  // without glass); without, the page's own 57pt bar, glass or not.
+  const barInset = () => (underGlassBar() ? (c.mobileTopicSplitEnabled() ? phoneBarRoom() : barRoom()) : 0);
   // A failed load with nothing to show takes the place of the landing (no topic) and the history.
   const placeholder = () => c.showChatPlaceholder() && !c.chatLoadErrorFull();
   const dockVisible = () =>
@@ -398,7 +403,7 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
       <If
         when={placeholder()}
         else={
-          <View class="relative flex-1" style={underGlassBar() ? underBar() : undefined}>
+          <View class="relative flex-1" style={barInset() > 0 ? { marginTop: -barInset() } : undefined}>
             <If when={c.chatLoadErrorFull()} else={<History conversation={props.conversation} topInset={(dockVisible() || c.soloDashboardAvailable() ? 64 : 20) + barInset()} endInset={composerRoom()} jump={jump} />}>
               <LoadError c={c} testID="chat-load-error" />
             </If>
@@ -637,53 +642,59 @@ export function ChatPage() {
     backTitle: panes.held(slot, () => view.mobileBackTitle()),
     title: panes.held(slot, () => (view.mobileTopicSplitEnabled() ? view.mobileBarTitle() : t("chat_title"))),
     workspace: panes.held(slot, () => view.mobileTopicSplitEnabled() && view.showChatPane() && view.workspaceSidebarAvailable()),
+    avatar: panes.held(slot, () => view.mobileBarAvatar()),
   });
-  const mobileLeading = (view: ChatController, bar: ReturnType<typeof barOf>) => (
-    <View class="flex-1 flex-row items-center gap-2">
-      <If when={bar.back()}>
-        <BackButton title={bar.backTitle()} onPress={() => view.mobileBack()} testID="chat-back" />
-      </If>
-      <Text
-        class={`text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.03em] text-foreground line-clamp-1 ${view.soloConversationShown() ? "" : "flex-1"}`}
-        role="header"
-      >
-        {bar.title()}
-      </Text>
-      {/* Solo's own bar: the mode beside its name. */}
-      <If when={view.soloConversationShown() && view.mobileTopicSplitEnabled()}>
-        <ChatModeMenu testID="chat-mode-menu" />
-        <View class="flex-1" />
-      </If>
-      {/* In Solo mode the bar ends in the toolbar pill, as the wide window's top right corner does:
-          Solo's dashboard (a sheet here) and the workspace panel. */}
-      <If
-        when={view.soloMode()}
-        else={
-          <If when={bar.workspace()}>
-            <WorkspaceToggle c={view} bare />
-          </If>
+  // The phone's floating bar (components/frame/phoneBar.tsx): the back circle, the middle, the pill.
+  // Solo's own conversation has its name in an island that is the mode menu's trigger; a topic an
+  // avatar works on has an island with its picture, its title and what the avatar does; any other
+  // has its title, plain and centred.
+  const soloIsland = (view: ChatController) => view.soloConversationShown() && view.mobileTopicSplitEnabled();
+  const mobileIsland = (view: ChatController, bar: ReturnType<typeof barOf>) =>
+    soloIsland(view) ? (
+      <ChatModeMenu
+        testID="chat-mode-menu"
+        trigger={
+          <PhoneBarIsland
+            role="button"
+            accessibilityLabel={t("chat_mode_label")}
+            title={bar.title()}
+            large
+            hug
+            trailing={<Icon name="PhCaretDown" size={BAR_ICON_SIZE} color="subtle" />}
+            testID="chat-mode-menu-trigger"
+          />
         }
-      >
-        <If when={hasThreadsButton(view) || bar.workspace()}>
-          <ToolbarPill testID="chat-toolbar">
-            <If when={hasThreadsButton(view)}>
-              <ToolbarPillToggle
-                icon="PhSquaresFour"
-                plain
-                label={t("solo_dashboard_title")}
-                selected={threadsOpen()}
-                onPress={() => threadsOpen.set(true)}
-                testID="chat-solo-threads-button"
-              />
-            </If>
-            <If when={bar.workspace()}>
-              <WorkspaceToggle c={view} pill />
-            </If>
-          </ToolbarPill>
+      />
+    ) : bar.avatar() ? (
+      <PhoneBarIsland
+        title={bar.title()}
+        note={bar.avatar()?.note}
+        image={<WorkerProfileImage profileImageStyle={bar.avatar()?.profileImageStyle ?? ""} size={ISLAND_IMAGE} testID={`chat-bar-avatar.${bar.avatar()?.profileImageStyle ?? ""}`} />}
+        testID="chat-bar-island"
+      />
+    ) : undefined;
+  const mobileBack = (view: ChatController, bar: ReturnType<typeof barOf>) =>
+    bar.back() ? <BackButton title={bar.backTitle()} onPress={() => view.mobileBack()} testID="chat-back" /> : undefined;
+  // The bar ends in the toolbar pill, as the wide window's top right corner does: in Solo mode
+  // Solo's dashboard (a sheet here) and the workspace panel, else the workspace panel alone.
+  const mobileActions = (view: ChatController, bar: ReturnType<typeof barOf>) =>
+    (view.soloMode() && hasThreadsButton(view)) || bar.workspace() ? (
+      <ToolbarPill glass testID={view.soloMode() ? "chat-toolbar" : "chat-bar-pill"}>
+        <If when={view.soloMode() && hasThreadsButton(view)}>
+          <ToolbarPillToggle
+            icon="PhSquaresFour"
+            plain
+            label={t("solo_dashboard_title")}
+            selected={threadsOpen()}
+            onPress={() => threadsOpen.set(true)}
+            testID="chat-solo-threads-button"
+          />
         </If>
-      </If>
-    </View>
-  );
+        <If when={bar.workspace()}>
+          <WorkspaceToggle c={view} pill plain />
+        </If>
+      </ToolbarPill>
+    ) : undefined;
   const pageBar = barOf(c, 1);
 
   // One of the two places of the conversation. Wide windows use one place, the one it was in.
@@ -754,7 +765,7 @@ export function ChatPage() {
               return (
                 <View class="flex-1">
                   <If when={view.mobileMode() && view.mobileTopicSplitEnabled()}>
-                    <PageBar leading={mobileLeading(view, bar)} glass />
+                    <PageBar floating glass title={bar.title()} back={mobileBack(view, bar)} island={mobileIsland(view, bar)} actions={mobileActions(view, bar)} testID="chat-bar" />
                   </If>
                   <ChatMain conversation={conversation} underBar={view.mobileMode()} />
                 </View>
@@ -768,14 +779,17 @@ export function ChatPage() {
 
   return (
     <Page
-      title={t("chat_title")}
+      // Without topics the phone's bar is the page's own, a top-level one: its title at the left.
+      title={pageBar.title()}
+      back={c.consoleTopicsEnabled() ? mobileBack(c, pageBar) : undefined}
+      island={c.consoleTopicsEnabled() ? mobileIsland(c, pageBar) : undefined}
+      actions={c.consoleTopicsEnabled() ? mobileActions(c, pageBar) : undefined}
       error={c.err()}
       scroll={false}
       // The conversation runs on under the phone's bar (ChatMain).
       glassBar
       // With topics, the phone's bar belongs to the conversation (it slides with it), below.
       hideBar={!c.mobileMode() || (c.chatReadonly() ? c.showTopicSidebar() : c.mobileTopicSplitEnabled())}
-      leading={c.consoleTopicsEnabled() ? mobileLeading(c, pageBar) : undefined}
       testID="chat-page"
     >
       <If

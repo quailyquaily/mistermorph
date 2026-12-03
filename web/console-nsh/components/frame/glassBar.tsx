@@ -19,6 +19,9 @@
 //
 // Where the window draws no glass, all of these are nothing: no room, no pull, no fill, and the
 // column is laid out exactly as before.
+//
+// A phone's page bar is not this bar: it is a row of floating islands, whose room is there with or
+// without glass (components/frame/phoneBar.tsx: `underPageBar()`, `PageBarRoom`).
 import type { ViewRef } from "nsh";
 import { View } from "nsh";
 import { glassClass, glassEnabled, glassMounted, glassStyle } from "../../lib/glass";
@@ -61,8 +64,8 @@ export function underBar(height: number = CHROME_BAR_HEIGHT): { marginTop?: numb
  * (`bar-room-57`). `gap`: the gap the content puts after it (a `gap-*` column), which is part of
  * the room.
  */
-export function BarRoom(props: { height?: number; gap?: number } = {}) {
-  const room = () => barRoom(props?.height ?? CHROME_BAR_HEIGHT);
+export function BarRoom(props: { height?: number; gap?: number; /** The room itself, glass or not (the phone's floating page bar, components/frame/phoneBar.tsx). */ room?: number } = {}) {
+  const room = () => props?.room ?? barRoom(props?.height ?? CHROME_BAR_HEIGHT);
   // Android draws a new bar without its blur until it is painted again (lib/glass.ts).
   glassMounted();
   // A watched room tells its frame; without glass a mark of no height stands at the content's

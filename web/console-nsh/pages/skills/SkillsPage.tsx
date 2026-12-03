@@ -56,7 +56,7 @@ import { createPaneStack } from "../../components/motion/PaneStack";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { isMobile, markMobileDetail } from "../../lib/shell";
 import { scrollIntoViewNearest } from "./scroll";
-import { BarRoom, barRoom, underBar } from "../../components/frame/glassBar";
+import { PageBarRoom, pageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { CARD_CORNERS } from "../../components/corners";
 
@@ -355,7 +355,7 @@ export function SkillsPage() {
     if (!skill || untracked(editing)) return;
     void preview.open(skill.id, path);
     if (untracked(viewPath)) {
-      setTimeout(() => void scrollIntoViewNearest(detailScroll, docSection, detailOffset, detailHeight, isMobile() ? barRoom() : 0), 0);
+      setTimeout(() => void scrollIntoViewNearest(detailScroll, docSection, detailOffset, detailHeight, isMobile() ? pageBarRoom() : 0), 0);
     }
   }
 
@@ -674,8 +674,8 @@ export function SkillsPage() {
               class="flex-1"
               scrollbar={SCROLLBAR}
               contentClass="grow"
-              // On a phone the skill runs on under its bar where the bar is glass.
-              style={isMobile() ? underBar() : undefined}
+              // On a phone the skill runs on under its floating bar.
+              style={isMobile() ? underPageBar() : undefined}
               onScroll={(event) => {
                 detailOffset = event.offset.y;
                 detailHeight = event.size.height;
@@ -686,7 +686,7 @@ export function SkillsPage() {
               }}
             >
               <If when={isMobile()}>
-                <BarRoom />
+                <PageBarRoom />
               </If>
               <If
                 when={selected()}

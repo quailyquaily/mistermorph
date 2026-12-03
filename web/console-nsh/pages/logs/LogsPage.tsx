@@ -20,7 +20,7 @@ import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { isMobile } from "../../lib/shell";
 import { onSystemBack, openParentPage } from "../../lib/systemBack";
 import type { IconName } from "../../components/icons";
-import { BackButton, Button, Icon, Page, PageTitle, ProgressBar, SelectField, Skeleton, TextField, Tip, TipButton } from "../../components/ui";
+import { BackButton, Button, Icon, Page, ProgressBar, SelectField, Skeleton, TextField, Tip, TipButton } from "../../components/ui";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
 
@@ -543,14 +543,7 @@ export function LogsPage() {
   return (
     <Page
       title={t("logs_title")}
-      leading={
-        <If when={isMobile()} else={<PageTitle text={t("logs_title")} />}>
-          <View class="flex-1 flex-row items-center gap-2">
-            <BackButton title={t("settings_title")} onPress={backToSettings} testID="logs-back" />
-            <PageTitle text={t("logs_title")} />
-          </View>
-        </If>
-      }
+      back={isMobile() ? <BackButton title={t("settings_title")} onPress={backToSettings} testID="logs-back" /> : undefined}
       error={err()}
       scroll={false}
       testID="logs-page"

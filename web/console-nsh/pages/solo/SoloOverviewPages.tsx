@@ -12,13 +12,14 @@ import { t } from "../../components/chat/i18n";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { gutterX } from "../../components/knowledge/parts";
-import { BackButton, Page, PageTitle } from "../../components/ui";
+import { BackButton, Page } from "../../components/ui";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { endpointState } from "../../lib/core/context.js";
 import { soloShownGroup } from "../../lib/core/solo-overview.js";
 import { SOLO_TOPIC_ID } from "../../lib/core/solo.js";
 import { currentRoute, goBackTo, navigate, navigation } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
+import { PageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { forgetScroll, scrollAreaKey, useScrollMemory } from "../../lib/scrollMemory";
 import { onSystemBack } from "../../lib/systemBack";
 import { SoloGroupSkeleton, SoloGroupState, SoloJobRowView, SoloLoadError, SoloOlderRow, soloJobGroups, soloThreadGroups, SoloThreadRowView, SoloUnavailable, type SoloGroup } from "./SoloRows";
@@ -139,12 +140,8 @@ function Sections<Row, ID extends string>(props: {
   return (
     <Page
       scroll={false}
-      leading={
-        <View class="flex-1 flex-row items-center gap-2">
-          <BackButton title={t("chat_back_to_solo")} onPress={backToSolo} testID="solo-overview-back" />
-          <PageTitle text={props.title} />
-        </View>
-      }
+      title={props.title}
+      back={<BackButton title={t("chat_back_to_solo")} onPress={backToSolo} testID="solo-overview-back" />}
       testID={props.testID}
     >
       <Scroll
@@ -160,9 +157,13 @@ function Sections<Row, ID extends string>(props: {
         }}
         onLayout={edges.handlers.onLayout}
         scrollEventThrottle={edges.handlers.scrollEventThrottle}
-        style={edges.style()}
+        // On a phone the list runs on under the floating bar.
+        style={{ ...edges.style(), ...(isMobile() ? underPageBar() : {}) }}
         scrollbar={SCROLLBAR}
       >
+        <If when={isMobile()}>
+          <PageBarRoom />
+        </If>
         <View onLayout={edges.onContentLayout} class="w-full max-w-[832px] self-center pb-4 pt-2" style={{ paddingHorizontal: isMobile() ? 0 : gutterX() }}>
           <SoloLoadError status={props.groups[0].status()} error={props.error} testID={props.testID} />
           <If when={!unavailable()} else={<SoloUnavailable testID={props.testID} />}>

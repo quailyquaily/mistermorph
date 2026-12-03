@@ -7,6 +7,7 @@
 import type { JSX } from "nsh";
 import { View } from "nsh";
 import { touchSlop } from "../../lib/touchTarget";
+import { islandClass, islandStyle } from "../frame/phoneBar";
 import { BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Icon, type IconName, Tip, TipButton } from "../ui";
 
 /** The pill's box: its buttons 2pt in and 2pt apart. */
@@ -19,11 +20,12 @@ export const toolbarPillWidth = (count: number) =>
   count <= 0 ? 0 : count * CIRCLE_BUTTON_SIZES.md + (count - 1) * TOOLBAR_PILL_GAP + 2 * TOOLBAR_PILL_PAD + 2;
 
 /** The pill. `class` places it (the chat page: `absolute right-3 top-[6px]`). */
-export function ToolbarPill(props: { class?: string; testID?: string; children?: JSX.Element }) {
+/** `glass`: an island of the phone's floating page bar (components/frame/phoneBar.tsx): the capsule's glass and shadow in place of the card's fill. */
+export function ToolbarPill(props: { class?: string; testID?: string; glass?: boolean; children?: JSX.Element }) {
   return (
     <View
-      class={`flex-row items-center rounded-full border border-line-faint bg-card ${props.class ?? ""}`}
-      style={{ padding: TOOLBAR_PILL_PAD, gap: TOOLBAR_PILL_GAP }}
+      class={`flex-row items-center ${props.glass ? islandClass() : "rounded-full border border-line-faint bg-card"} ${props.class ?? ""}`}
+      style={{ padding: TOOLBAR_PILL_PAD, gap: TOOLBAR_PILL_GAP, ...(props.glass ? islandStyle() : {}) }}
       testID={props.testID}
     >
       {props.children}

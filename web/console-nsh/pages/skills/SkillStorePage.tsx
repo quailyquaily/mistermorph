@@ -24,6 +24,7 @@ import { isMobile, rightSheetPopupStyle } from "../../lib/shell";
 import { onSystemBack, openParentPage } from "../../lib/systemBack";
 import { StoreSkillDetail, type StoreDoc, type StoreSkill } from "./StoreSkillDetail";
 import { BarRoom, underBar } from "../../components/frame/glassBar";
+import { pageBarRoom } from "../../components/frame/phoneBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
 // How many tags a card shows; the panel shows them all.
@@ -219,32 +220,33 @@ export function SkillStorePage() {
       // The grid runs on under the bar where the bar is glass.
       glassBar
       testID="store-page"
+      // A phone's floating bar takes the shared back circle and the title, plain and centred; a
+      // desktop's keeps its small 13pt arrow.
+      title={t("skills_store_title")}
+      back={isMobile() ? <BackButton title={t("skills_title")} onPress={backToSkills} testID="store-back" /> : undefined}
       leading={
-        <View class="flex-row items-center gap-2">
-          {/* A phone's bar takes the shared back arrow; a desktop's keeps its small 13pt one. */}
-          <If
-            when={isMobile()}
-            else={
-              <BaseButton
-                onPress={backToSkills}
-                accessibilityLabel={t("skills_title")}
-                testID="store-back"
-                class={circleButtonClass({ size: "sm" })}
-                style={ROW_TRANSITION}
-              >
-                <Icon name="PhArrowLeft" size={13} color="subtle" />
-              </BaseButton>
-            }
-          >
-            <BackButton title={t("skills_title")} onPress={backToSkills} testID="store-back" />
-          </If>
-          <WorkspaceTitle text={t("skills_store_title")} />
-        </View>
+        isMobile() ? undefined : (
+          <View class="flex-row items-center gap-2">
+            <BaseButton
+              onPress={backToSkills}
+              accessibilityLabel={t("skills_title")}
+              testID="store-back"
+              class={circleButtonClass({ size: "sm" })}
+              style={ROW_TRANSITION}
+            >
+              <Icon name="PhArrowLeft" size={13} color="subtle" />
+            </BaseButton>
+            <WorkspaceTitle text={t("skills_store_title")} />
+          </View>
+        )
       }
     >
       <View class="flex-1 flex-row" style={{ paddingLeft: gutterX(), paddingTop: gutterY(), paddingRight: isMobile() ? gutterX() : selected() ? 0 : gutterX() }}>
-        <EdgeScroll class="flex-1" contentClass="gap-4" style={{ maxWidth: 1120, ...underBar() }}>
-          <BarRoom gap={16} />
+        {/* On a phone the grid runs on under the floating bar, from the page's top (past this column's own top gutter). */}
+        <EdgeScroll class="flex-1" contentClass="gap-4" style={{ maxWidth: 1120, ...(isMobile() ? { marginTop: -(pageBarRoom() + gutterY()) } : underBar()) }}>
+          <If when={isMobile()} else={<BarRoom gap={16} />}>
+            <BarRoom gap={16} room={pageBarRoom() + gutterY()} />
+          </If>
           <If when={skills().length}>
             <View class="gap-2.5">
               <SearchField

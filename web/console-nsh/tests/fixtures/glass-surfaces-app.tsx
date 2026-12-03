@@ -7,6 +7,7 @@
 import { mount, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { IndexColumn, IndexSearch, MobileBar } from "../../components/knowledge/parts";
 import { BarRoom, barRoom, glassBarClass, glassBarStyle, underBar } from "../../components/frame/glassBar";
+import { PageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { Page } from "../../components/ui";
 import { composerFrameClass } from "../../components/chat/composerField";
 import { forceGlass, glassClass, glassEnabled, glassStyle } from "../../lib/glass";
@@ -91,8 +92,9 @@ function App() {
         <Probe name="detail" class="w-50">
           <View style={{ height: 400 }}>
             <MobileBar title="Detail" backLabel="Back" onBack={() => undefined} glass />
-            <Scroll class="flex-1" style={underBar()}>
-              <BarRoom />
+            {/* The phone's floating row: its room is there with or without glass (components/frame/phoneBar.tsx). */}
+            <Scroll class="flex-1" style={underPageBar()}>
+              <PageBarRoom />
               <Rows name="detail" />
             </Scroll>
           </View>

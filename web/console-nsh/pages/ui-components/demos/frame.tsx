@@ -1,8 +1,10 @@
 // Gallery demos: the navigation's and the frame's parts (components/frame) and the Contacts page's
 // cards (pages/contacts), with stand-in agents, pages and people. Choosing an agent or a page here
 // only notes the action: nothing navigates and no agent is selected.
-import { signal, Text, token, View } from "nsh";
+import { Image, signal, Text, token, View } from "nsh";
 import { AgentSwitcher } from "../../../components/frame/AgentSwitcher";
+import { PhoneBar, PhoneBarIsland } from "../../../components/frame/phoneBar";
+import { BackButton, Icon } from "../../../components/ui";
 import defaultEndpointProfileImage from "../../../assets/images/app_logo_current.svg";
 import type { EndpointItem } from "../../../lib/shell";
 import { KindProfileImage } from "../../contacts/ContactCard";
@@ -199,6 +201,53 @@ export const FRAME_DEMOS: DemoMap = {
         </Row>
       );
     },
+  },
+  PhoneBar: {
+    // The phone's floating page bar (design/floating-page-bar.md): its two forms, and Solo's island.
+    render: () => (
+      <Col>
+        <V s="default" l="island">
+          <View class="w-[390px] max-w-full bg-paper">
+            <PhoneBar
+              testID="uig-phonebar"
+              back={<BackButton title={t("uig_fixture_back")} onPress={() => act("PhoneBar", "back")} />}
+              island={
+                <PhoneBarIsland
+                  title={t("uig_fixture_title")}
+                  note={t("uig_fixture_working")}
+                  image={<Image class="size-9 overflow-hidden" src={defaultEndpointProfileImage} accessibilityElementsHidden />}
+                  testID="uig-phonebar-island"
+                />
+              }
+              actions={
+                <ToolbarPill glass>
+                  <ToolbarPillToggle icon="PhSidebarSimple" mirrored plain label="Workspace" selected={false} onPress={() => act("PhoneBar", "panel")} />
+                </ToolbarPill>
+              }
+            />
+          </View>
+        </V>
+        <V s="long" l="plain">
+          <View class="w-[390px] max-w-full bg-paper">
+            <PhoneBar back={<BackButton title={t("uig_fixture_back")} onPress={() => act("PhoneBar", "back")} />} title={LONG_TEXT} />
+          </View>
+        </V>
+        <V l="island hugging its content · two toggles">
+          <View class="w-[390px] max-w-full bg-paper">
+            <PhoneBar
+              island={<PhoneBarIsland title="Solo" large hug trailing={<Icon name="PhCaretDown" size={16} color="subtle" />} />}
+              actions={
+                <ToolbarPill glass>
+                  <ToolbarPillToggle icon="PhSquaresFour" plain label="Dashboard" selected onPress={() => act("PhoneBar", "dashboard")} />
+                  <ToolbarPillToggle icon="PhSidebarSimple" mirrored plain label="Workspace" selected={false} onPress={() => act("PhoneBar", "panel")} />
+                </ToolbarPill>
+              }
+            />
+          </View>
+        </V>
+      </Col>
+    ),
+    wide: true,
   },
   Fader: {
     render: () => {

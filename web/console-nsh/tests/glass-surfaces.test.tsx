@@ -108,7 +108,9 @@ test("the composer's frame changes only its fill for glass", () => {
 /** The index search's box under a column's head: its field (44pt in the phone layout, 38 on a desktop) and its 6 + 2pt spacing. */
 const SEARCH_BOX = 52;
 const DESKTOP_SEARCH_BOX = 46;
-/** No scroller starts with a bar's room (selectors match whole test ids). */
+/** The phone's floating page bar's room: its 8pt top gap and its 44pt islands (components/frame/phoneBar.tsx). */
+const PHONE_BAR_ROOM = 52;
+/** No scroller starts with a 57pt bar's room (selectors match whole test ids). */
 const noBarRoom = (app: App) => [57, 57 + SEARCH_BOX, 57 + DESKTOP_SEARCH_BOX].every((room) => !app.shows(`id:bar-room-${room}`));
 
 async function openSurfaces(platform: "linux" | "android" = "linux") {
@@ -174,15 +176,18 @@ test("a glass bar's list runs on under the bar, and nothing moves at the top of 
   // Its content starts with the bar's room: the first row lies at the bar's foot, as before.
   expect(Math.abs(on.frames["bare-first"].y - 57)).toBeLessThan(0.5);
   // The real bars: a Page that scrolls as one, an index column (its head and the search under it
-  // are one bar), a phone's MobileBar. Each first row is where it was without glass.
+  // are one bar), a phone's MobileBar (the floating row). Each first row is where it was without glass.
   for (const name of ["page", "index", "detail"]) {
     expect(on.frames[name]).toEqual(off.frames[name]);
     expect(Math.abs(on.frames[`${name}-row`].y - off.frames[`${name}-row`].y)).toBeLessThan(0.5);
     expect(Math.abs(on.frames[`${name}-row`].x - off.frames[`${name}-row`].x)).toBeLessThan(0.5);
-    // Below its bar.
-    expect(on.frames[`${name}-row`].y).toBeGreaterThanOrEqual(on.frames[name].y + 57);
+    // Below its bar: the 57pt one, or the phone's floating row over an open item (MobileBar).
+    expect(on.frames[`${name}-row`].y).toBeGreaterThanOrEqual(on.frames[name].y + (name === "detail" ? PHONE_BAR_ROOM : 57));
   }
-  expect(app.count("id:bar-room-57")).toBe(3);
+  expect(app.count("id:bar-room-57")).toBe(2);
+  // The floating row's room is the scroller's with glass and without: its islands float either way.
+  expect(app.count(`id:bar-room-${PHONE_BAR_ROOM}`)).toBe(1);
+  expect(off.frames["detail-row"].y).toBeGreaterThanOrEqual(off.frames.detail.y + PHONE_BAR_ROOM);
   // The index column's room is its head and its search together.
   expect(app.count(`id:bar-room-${57 + SEARCH_BOX}`)).toBe(1);
   // Back without glass (a reader turning "reduce transparency" on): the rooms go, the rows stay.

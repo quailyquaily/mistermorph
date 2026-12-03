@@ -79,6 +79,7 @@ import {
 } from "./ContactCard";
 import { createPartProbe, type PartLayoutListener } from "../../components/shared/partProbe";
 import { BarRoom, barRoom, underBar } from "../../components/frame/glassBar";
+import { PageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { createPullSearch } from "../../components/shared/pullSearch";
 
@@ -1192,8 +1193,8 @@ export function ContactsPage(props: {
             importantForAccessibility={panes.hidden(1) ? "no-hide-descendants" : undefined}
           >
             <MobileBar title={heldBarTitle()} backLabel={t("contacts_title")} onBack={panes.hidden(1) ? undefined : showIndexView} glass />
-            <Scroll class="flex-1" scrollbar={SCROLLBAR} contentClass="grow" style={underBar()} ref={contactMemory.ref} onScroll={contactMemory.onScroll}>
-              <BarRoom />
+            <Scroll class="flex-1" scrollbar={SCROLLBAR} contentClass="grow" style={underPageBar()} ref={contactMemory.ref} onScroll={contactMemory.onScroll}>
+              <PageBarRoom />
               <If when={shownContact()}>{(contact) => <ContactBody contact={contact()} />}</If>
               <MobileBarSpacer testID="contact-detail-bar-room" />
             </Scroll>

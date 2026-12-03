@@ -14,7 +14,7 @@ import { useScrollMemory } from "../../lib/scrollMemory";
 import { isMobile, markMobileDetail } from "../../lib/shell";
 import { onSystemBack } from "../../lib/systemBack";
 import { createPaneStack } from "../../components/motion/PaneStack";
-import { BackButton, confirm, Icon, type IconName, MessageDialog, Page, PageBar, PageTitle } from "../../components/ui";
+import { BackButton, confirm, Icon, type IconName, MessageDialog, Page, PageBar } from "../../components/ui";
 import { IndexColumn, IndexDivider, IndexSearch } from "../../components/knowledge/parts";
 import { createScrollEdges, createSlidingSelection, SCROLLBAR } from "../../components/motion";
 import { CARD_CORNERS } from "../../components/corners";
@@ -63,7 +63,7 @@ import {
   ensureCoContributors,
   resetCoContributors,
 } from "../../components/settings/CoContributors";
-import { BarRoom, barRoom, underBar } from "../../components/frame/glassBar";
+import { PageBarRoom, pageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
 function routeSection() {
@@ -475,15 +475,15 @@ export function SettingsPage() {
       }}
       onLayout={panelEdges.handlers.onLayout}
       scrollEventThrottle={panelEdges.handlers.scrollEventThrottle}
-      // On a phone the section runs on under its bar where the bar is glass.
-      style={mobile() ? { ...panelEdges.style(), ...underBar() } : panelEdges.style()}
+      // On a phone the section runs on under its floating bar.
+      style={mobile() ? { ...panelEdges.style(), ...underPageBar() } : panelEdges.style()}
       class="flex-1"
       contentClass="grow"
       scrollbar={SCROLLBAR}
       testID="settings-panel"
     >
       <If when={mobile()}>
-        <BarRoom />
+        <PageBarRoom />
       </If>
       <View
         onLayout={panelEdges.onContentLayout}
@@ -499,7 +499,7 @@ export function SettingsPage() {
           onCancelForce={() => {
             s.restartState.tasksRunning = false;
           }}
-          topInset={mobile() ? barRoom() : 0}
+          topInset={mobile() ? pageBarRoom() : 0}
         />
         <Each of={[panelKey()]} key={(id) => id}>
           {(key) =>
@@ -527,17 +527,9 @@ export function SettingsPage() {
       importantForAccessibility={panes.hidden(level) ? "no-hide-descendants" : undefined}
       testID={testID}
     >
-      <PageBar
-        glass
-        leading={
-          <View class="flex-1 flex-row items-center gap-2">
-            <BackButton title={backTitle} onPress={() => !panes.hidden(level) && onBack()} testID={`${testID}-back`} />
-            <PageTitle text={title} />
-          </View>
-        }
-      />
-      <Scroll class="flex-1" contentClass="grow" scrollbar={SCROLLBAR} style={underBar()}>
-        <BarRoom />
+      <PageBar glass title={title} back={<BackButton title={backTitle} onPress={() => !panes.hidden(level) && onBack()} testID={`${testID}-back`} />} />
+      <Scroll class="flex-1" contentClass="grow" scrollbar={SCROLLBAR} style={underPageBar()}>
+        <PageBarRoom />
         <View class="grow gap-4 px-3 pb-4 pt-4">{body()}</View>
         <MobileBarSpacer />
       </Scroll>
@@ -568,12 +560,8 @@ export function SettingsPage() {
                         <If when={mobile()}>
                           <PageBar
                             glass
-                            leading={
-                              <View class="flex-1 flex-row items-center gap-2">
-                                <BackButton title={t("settings_title")} onPress={() => mobilePanelVisible.set(false)} testID="settings-back" />
-                                <PageTitle text={heldBarTitle()} />
-                              </View>
-                            }
+                            title={heldBarTitle()}
+                            back={<BackButton title={t("settings_title")} onPress={() => mobilePanelVisible.set(false)} testID="settings-back" />}
                           />
                         </If>
                         {content()}
