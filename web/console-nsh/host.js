@@ -758,6 +758,23 @@ export function writeHistoryEntry(op, target, entries = history) {
   else entries.pushState("nsh" in kept ? { ...kept, nsh: 0 } : { ...kept }, "", target);
 }
 
+/**
+ * The JS VM the Console runs in, for Settings › Status (`morph.vm`, `VmStats` in lib/platform.ts): the
+ * heap of the page, which the app's own realm shares, against the browser's limit for it, read from
+ * `performance.memory`. Only Chromium browsers have it, and they may round the figures or renew them
+ * late (the card's hint says so). A browser counts no live objects and
+ * no nodes, and sets a call no budget the page can read: those are null (unknown), never 0. null
+ * where the browser tells nothing: then the host has no `vmStats` feature and the app shows no card.
+ */
+export function browserVm(memory = globalThis.performance?.memory) {
+  const whole = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0;
+  if (!memory || !whole(memory.usedJSHeapSize) || !whole(memory.jsHeapSizeLimit) || memory.jsHeapSizeLimit === 0) return null;
+  return {
+    limits: { memoryBytes: memory.jsHeapSizeLimit, callBudgetMs: null, maxNodes: null },
+    usage: { jsHeapBytes: memory.usedJSHeapSize, jsObjects: null, nodes: null, nodeIds: null },
+  };
+}
+
 export function createHost(player) {
   const notifications = new Map();
   const voice = createVoiceRecorder(player);
@@ -791,7 +808,7 @@ export function createHost(player) {
         languages: [...(navigator.languages || [navigator.language || "en"])],
         desktopVersion: "",
         secureContext: window.isSecureContext,
-        features: ["pickFile", "saveFile", "voiceRecord", "voicePreview", ...(typeof Notification === "undefined" ? [] : ["notifications"])],
+        features: ["pickFile", "saveFile", "voiceRecord", "voicePreview", ...(typeof Notification === "undefined" ? [] : ["notifications"]), ...(browserVm() ? ["vmStats"] : [])],
       }),
     ],
     [
@@ -856,6 +873,9 @@ export function createHost(player) {
       },
     ],
     ["morph.client.platform", () => clientPlatform()],
+    // The page's heap is read when asked: there is no sampling to start or to stop.
+    ["morph.vm.watch", () => null],
+    ["morph.vm", () => browserVm()],
     ["morph.file.pick", (args) => pickFiles(args)],
     ["morph.file.upload", (args) => uploadFile(player, args)],
     ["morph.file.release", ({ id }) => releasePickedFile(id)],

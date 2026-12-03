@@ -32,8 +32,8 @@ use crate::{
 /// file manager are looked at here (`morph.file.drop`). `filePaste`: so are the local files a paste
 /// names (`morph.file.paste`, src/paste.rs). `pasteIntent`: a directory among them is told when it is
 /// asked for, and the window can hold a paste's text and put it in later (nsh-platform-gpui's
-/// `insertText` and `set_paste_gate`). `vmStats`: Settings › Runtime shows the app's JS VM, its limits
-/// and what it holds (`morph.desktop.vm`).
+/// `insertText` and `set_paste_gate`). `vmStats`: Settings › Status shows the app's JS VM, its limits
+/// and what it holds (`morph.vm`).
 pub const FEATURES: [&str; 14] = [
     "notifications",
     "pickDirectory",
@@ -87,7 +87,7 @@ pub struct Desktop {
     files: Mutex<Registry>,
     pub voice: crate::voice::Recorder,
     ready: AtomicBool,
-    /// The monitor installed in the app's engine while Settings › Runtime watches it.
+    /// The monitor installed in the app's engine while Settings › Status watches it.
     vm: Mutex<Option<Arc<PerfMonitor>>>,
 }
 
@@ -138,7 +138,7 @@ impl Desktop {
         *lock(&self.vm) = monitor;
     }
 
-    /// What `morph.desktop.vm` answers: the VM's limits and its last memory sample.
+    /// What `morph.vm` answers: the VM's limits and its last memory sample.
     pub fn vm_report(&self) -> Value {
         let memory = lock(&self.vm).as_ref().and_then(|m| m.snapshot().memory);
         vm_report(&crate::shell::vm_limits(), memory)
@@ -603,15 +603,15 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         });
     });
 
-    // The JS VM, for Settings › Runtime: its monitor goes in on the main thread, where the view is.
+    // The JS VM, for Settings › Status: its monitor goes in on the main thread, where the view is.
     let d = desktop.clone();
-    host.handle("morph.desktop.vm.watch", move |call| {
+    host.handle("morph.vm.watch", move |call| {
         d.ui(Ui::VmWatch(call.data().get("on").and_then(Value::as_bool).unwrap_or(false)));
         call.resolve(Value::Null);
     });
 
     let d = desktop.clone();
-    host.handle("morph.desktop.vm", move |call| call.resolve(d.vm_report()));
+    host.handle("morph.vm", move |call| call.resolve(d.vm_report()));
 
     let d = desktop.clone();
     host.handle("morph.desktop.ready", move |call| {
