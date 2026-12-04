@@ -9,6 +9,7 @@ import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { gutterX, InlineNotice } from "../../components/knowledge/parts";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
+import { HeadButton } from "../../components/knowledge/parts";
 import { BackButton, Button, confirm, EmptyState, Page, Spinner, Tip } from "../../components/ui";
 import { runtimeEndpointByRef } from "../../lib/core/context.js";
 import { endpointRefFromRouteParam, endpointRoutePath } from "../../lib/core/endpoint-routes.js";
@@ -180,16 +181,8 @@ export function SoloWorkspacesPage() {
       title={t("solo_workspaces_title")}
       back={<BackButton title={t("chat_back_to_solo")} onPress={back} testID="solo-workspaces-back" />}
       actions={
-        <Button
-          variant="primary"
-          size="sm"
-          icon={isMobile() ? "PhPlus" : undefined}
-          label={t("solo_workspaces_add")}
-          loading={known.change()?.kind === "add"}
-          disabled={busy()}
-          onPress={openPicker}
-          testID="solo-workspaces-add"
-        />
+        // The index heads' plus (Skills, Topics, Jobs): the round icon button, its title the tooltip.
+        <HeadButton icon="PhPlus" title={t("solo_workspaces_add")} disabled={busy()} onPress={openPicker} testID="solo-workspaces-add" />
       }
       testID="solo-workspaces-page"
     >
