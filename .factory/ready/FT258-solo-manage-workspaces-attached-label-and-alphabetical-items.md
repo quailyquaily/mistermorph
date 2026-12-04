@@ -108,3 +108,9 @@ Test result
 - Repo `test` (`gofmt` + `go vet` + `go test ./...`): pass. (`go test ./...` only built once `TMPDIR` was moved off the machine's full `/tmp`, which is at 100%.)
 - Not checked: no UI was opened; the change was verified by `nsh check` and the Console test only.
 - Installs: none. Paths written outside the worktree and `$TMPDIR`: `/tmp/cc-master.ts` (a scratch file a tool left; recorded in the run's `outside`).
+
+## factory · review · 2026-12-04 09:23
+head: b0d88bebed111cd54d7d68743f9ad7f804dc7c2c
+verdict: pass
+notes:
+- [P3] web/console-nsh/pages/solo/SoloWorkspacesPage.tsx:38: `sortName` strips accents before `localeCompare`, so in a browser (which has real collation) the order is not the reader's locale order ("Ål"/"Örebro" sort as "Al"/"Orebro"). The Console ships en/zh/ja, so only accented folder names in those locales could notice. Fold only where the engine has no collation.
