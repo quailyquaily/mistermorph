@@ -1,6 +1,6 @@
 // The toolbar pill: a few round toggles in one pill, at the end of a head's line. The chat page has
 // one at its top right corner (Solo's dashboard and the workspace panel), and in a phone's bar in
-// Solo mode. With its hairline the pill is 44pt tall, a button's default height and the head tabs'
+// Solo mode; the Usage page has one of plain buttons (its Models and Coding agents pages). With its hairline the pill is 44pt tall, a button's default height and the head tabs'
 // circle (components/shared/HeadTabs.tsx), beside which it sits; its toggles are the middle round
 // button (38pt), a blue icon on a blue tint while on. Each toggle's target is 44pt
 // tall (lib/touchTarget.ts), reaching past the pill; side by side they keep to half their gap.
@@ -58,6 +58,22 @@ export function ToolbarPillToggle(props: {
       <View style={props.mirrored ? { scale: [-1, 1] } : undefined}>
         <Icon name={props.icon} size={BAR_ICON_SIZE} color={props.selected ? "blue" : "subtle"} />
       </View>
+    </TipButton>
+  );
+}
+
+/** A plain button of the pill, for an action that is not a toggle (it opens a page): its icon, and its name (the accessible name and the tooltip). */
+export function ToolbarPillButton(props: { icon: IconName; label: string; onPress: () => void; testID?: string }) {
+  return (
+    <TipButton
+      accessibilityLabel={props.label}
+      tooltip={<Tip text={props.label} />}
+      onPress={() => props.onPress()}
+      testID={props.testID}
+      hitSlop={touchSlop(CIRCLE_BUTTON_SIZES.md, CIRCLE_BUTTON_SIZES.md, TOOLBAR_PILL_GAP)}
+      class={circleButtonClass({ size: "md" })}
+    >
+      <Icon name={props.icon} size={BAR_ICON_SIZE} color="subtle" />
     </TipButton>
   );
 }

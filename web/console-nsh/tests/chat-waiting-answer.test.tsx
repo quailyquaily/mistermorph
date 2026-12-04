@@ -109,7 +109,7 @@ test("queued work and a task without questions keep their own marks", async () =
 
 test("the task list calls a running task waiting for its answer so, and nothing else", async () => {
   const { app } = await openConsole({
-    location: "/e/default/audit",
+    location: "/e/default/settings/audit",
     api: {
       "GET /proxy:/audit/files": { body: { default_file: "guard_audit.jsonl", items: [{ name: "guard_audit.jsonl" }] } },
       "GET /proxy:/audit/logs": { body: { exists: true, items: [] } },

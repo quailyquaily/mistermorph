@@ -4,6 +4,10 @@ import { type ApiHandler, openConsole } from "./harness";
 import { CARD_CORNERS } from "../components/corners";
 import { BOX_FOLD_BAR_CLASS } from "../components/settings-page/parts";
 
+/** The last address the app wrote to the address bar. */
+const lastURL = (app: Awaited<ReturnType<typeof openConsole>>["app"]) =>
+  String((app.host.calls().filter((call) => call.name === "morph.history").at(-1)?.data as any)?.url || "");
+
 const PERSONA: Record<string, ApiHandler> = {
   "GET /proxy:/persona/identity": {
     body: { exists: true, identity: { name: "Morph", name_alts: [], creature: "", vibe: "", emoji: "", soul: "# Soul", extra: {} } },
@@ -199,6 +203,7 @@ test("the sections are grouped: the agent's, the server's, then this device's", 
     "Status",
     "Channels",
     "Security",
+    "Audit",
     "Remote Control",
     "System",
     "THIS DEVICE",
@@ -215,7 +220,7 @@ test("the sections are grouped: the agent's, the server's, then this device's", 
   expect(app.shows("id:settings-section-app")).toBe(false);
 });
 
-test("the App JS VM card is in Status, the section whose id is `runtime`, and not in System", async () => {
+test("the App JS VM card is in Status, the section whose id is `usage`, and not in System", async () => {
   // The host reports a VM (`vmStats`, `morph.vm`): the desktop shell's, or a browser's page heap.
   const vm = {
     limits: { memoryBytes: 268435456, callBudgetMs: 2000, maxNodes: 200000 },
@@ -244,9 +249,10 @@ test("the App JS VM card is in Status, the section whose id is `runtime`, and no
     // System, the other server section, has no such card.
     await app.waitFor("id:settings-open-logs");
     expect([runtime, app.count("id:runtime-vm")]).toEqual([runtime, 0]);
-    // The index names the `runtime` section "Status"; the card is in its panel.
-    expect(app.shows("id:settings-section-runtime >> text:Status")).toBe(true);
-    await app.press("id:settings-section-runtime");
+    // The index names the `usage` section "Status"; the card is in its panel.
+    expect(app.shows("id:settings-section-usage >> text:Status")).toBe(true);
+    await app.press("id:settings-section-usage");
+    await app.waitUntil(() => lastURL(app) === "/e/default/settings/usage");
     await app.waitFor(`id:runtime-vm-rows >> text:${heap}`);
     expect(app.shows("id:runtime-vm >> text:APP JS VM")).toBe(true);
     expect(app.count("id:settings-open-logs")).toBe(0);
@@ -261,6 +267,114 @@ test("the old addresses of merged sections open the section that holds them now"
   const app = await openConsole({ location: "/e/default/settings/app" });
   await app.app.waitFor("id:settings-general");
   await app.app.waitFor("id:settings-app");
+  // Status was at /settings/runtime, and at /runtime before that: both open it at /settings/usage.
+  for (const old of ["/e/default/settings/runtime", "/runtime"]) {
+    const status = await openConsole({ location: old, api: { "GET /proxy:/overview": { body: { version: "1.2.3", health: "ok", mode: "console" } } } });
+    await status.app.waitFor("id:runtime-panel");
+    await status.app.waitUntil(() => /\/settings\/usage$/.test(lastURL(status.app)));
+    expect(status.app.shows("id:settings-section-usage")).toBe(true);
+    status.app.dispose();
+  }
+});
+
+const AUDIT_API: Record<string, ApiHandler> = {
+  "GET /proxy:/audit/files": { body: { default_file: "guard_audit.jsonl", items: [{ name: "guard_audit.jsonl" }, { name: "guard_audit.deny.jsonl" }] } },
+  "GET /proxy:/audit/logs": { body: { exists: true, items: [] } },
+};
+
+test("Audit is a section of Settings, after Security: its files and ledger beside the sections, also by its old address", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/settings",
+    api: { ...PERSONA, ...AUDIT_API, "GET /settings/console": { body: consoleSettings() } },
+  });
+  await app.waitFor("id:settings-section-audit");
+  expect(app.shows("id:settings-section-audit >> text:Audit")).toBe(true);
+  await app.press("id:settings-section-audit");
+  await app.waitFor("id:settings-audit >> id:audit-ledger");
+  expect(lastURL(app)).toBe("/e/default/settings/audit");
+  // The whole page, in the section's place: the sections stay at its left.
+  expect(app.shows("id:settings-index")).toBe(true);
+  expect(app.shows("id:audit-index >> id:audit-file-guard_audit.deny.jsonl")).toBe(true);
+  expect(app.shows("id:audit-index >> id:audit-tasks")).toBe(true);
+  const sections = app.layout("id:settings-index")!;
+  const files = app.layout("id:audit-index")!;
+  const ledger = app.layout("id:audit-ledger")!;
+  expect(files.x).toBeGreaterThanOrEqual(sections.x + sections.width - 0.5);
+  expect(ledger.x).toBeGreaterThanOrEqual(files.x + files.width - 0.5);
+  // The navigation has no Audit page: Settings is the page it marks.
+  expect(app.count("id:nav-audit")).toBe(0);
+  expect(app.shows("id:nav-settings")).toBe(true);
+  // Another section and back: the page is there again.
+  await app.press("id:settings-section-persona");
+  await app.waitFor("id:settings-persona");
+  expect(app.count("id:audit-page")).toBe(0);
+  await app.press("id:settings-section-audit");
+  await app.waitFor("id:audit-ledger");
+  app.dispose();
+
+  // The address Audit had as a page of the navigation, for this agent and without one.
+  for (const old of ["/e/default/audit", "/audit"]) {
+    const opened = await openConsole({ location: old, api: { ...PERSONA, ...AUDIT_API } });
+    await opened.app.waitFor("id:settings-audit >> id:audit-ledger");
+    await opened.app.waitUntil(() => /\/settings\/audit$/.test(lastURL(opened.app)));
+    opened.app.dispose();
+  }
+});
+
+test("a remote agent's Settings has Audit too, after Status", async () => {
+  const { app } = await openConsole({ location: "/e/default/settings", api: { ...PERSONA, ...AUDIT_API } });
+  await app.waitFor("id:settings-section-audit");
+  const texts = app.texts();
+  expect(texts.indexOf("Audit")).toBeGreaterThan(texts.indexOf("Status"));
+  expect(texts.indexOf("Audit")).toBeLessThan(texts.indexOf("General"));
+});
+
+test("Remote Control: the Web Console panel is open, its sign-in row first, with nothing folded", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/settings/console",
+    api: { ...PERSONA, "GET /settings/console": { body: consoleSettings({ config_values: { "console.listen": "127.0.0.1:9080" } }) } },
+  });
+  // Shown at once: there is no Advanced to open.
+  await app.waitFor("id:setting-console.listen");
+  expect(app.count("id:settings-console-advanced")).toBe(0);
+  expect(app.shows("text:Advanced")).toBe(false);
+  for (const id of ["console.base_path", "console.session_ttl", "console.static_dir"]) expect(app.shows(`id:setting-${id}`)).toBe(true);
+  // One Web Console panel: its head, the sign-in row, then the fields.
+  const texts = app.texts();
+  const at = ["WEB CONSOLE", "Web Console sign-in", "Set password", "Listen address"].map((text) => texts.indexOf(text));
+  expect(at.every((index) => index >= 0)).toBe(true);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+  expect(texts.filter((text) => text === "WEB CONSOLE" || text === "WEB CONSOLE SIGN-IN")).toEqual(["WEB CONSOLE"]);
+  const row = app.layout("id:console-password")!;
+  const field = app.layout("id:setting-console.listen")!;
+  expect(row.y + row.height).toBeLessThanOrEqual(field.y);
+  // The row still sets the password.
+  await app.press("id:console-password-open");
+  await app.waitFor("id:console-password-dialog");
+});
+
+test("System: the Logs row is the Logging panel's first; there is no System panel", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/settings/system",
+    api: {
+      "GET /settings/system": { body: { config_path: "/etc/morph/config.yaml", config_revision: "rev-1", config_values: {}, field_states: {} } },
+      "GET /settings/auto-update": { body: { auto_update: { enabled: false, channel: "" }, channels: [] } },
+    },
+  });
+  await app.waitFor("id:settings-open-logs");
+  await app.waitFor("id:setting-logging.level");
+  const texts = app.texts();
+  // No card under the section's own name; Logs follows the Logging head, over its fields.
+  expect(app.count("id:settings-system >> text:SYSTEM")).toBe(0);
+  const at = ["LOGGING", "Logs", "Open the latest runtime log stream.", "Level"].map((text) => texts.indexOf(text));
+  expect(at.every((index) => index >= 0)).toBe(true);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+  const row = app.layout("id:settings-open-logs")!;
+  const field = app.layout("id:setting-logging.level")!;
+  expect(row.y + row.height).toBeLessThanOrEqual(field.y);
+  // Still the way to the logs.
+  await app.press("id:settings-open-logs");
+  await app.waitUntil(() => lastURL(app) === "/e/default/logs");
 });
 
 test("System keeps the server's settings; language, notifications and Log out are in General", async () => {

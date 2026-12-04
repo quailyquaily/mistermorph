@@ -50,7 +50,6 @@ export type PageKey =
   | "stats"
   | "models"
   | "coders"
-  | "audit"
   | "logs"
   | "todo"
   | "memories"
@@ -131,7 +130,8 @@ const ROUTES: RouteDef[] = [
   { pattern: `${ENDPOINT_SCOPE}/models`, page: "models", meta: { endpointScoped: true } },
   // The coding CLIs' subscription quotas, from Usage.
   { pattern: `${ENDPOINT_SCOPE}/coders`, page: "coders", meta: { endpointScoped: true } },
-  { pattern: `${ENDPOINT_SCOPE}/audit`, page: "audit", meta: { endpointScoped: true } },
+  // Audit is a section of Settings; its old address opens it there, for the same agent.
+  { pattern: `${ENDPOINT_SCOPE}/audit`, redirect: "/settings/audit" },
   { pattern: `${ENDPOINT_SCOPE}/logs`, page: "logs", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/todo`, page: "todo", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/memories`, page: "memories", meta: { endpointScoped: true } },
@@ -160,12 +160,12 @@ const ROUTES: RouteDef[] = [
   { pattern: "/solo/threads", redirect: "/solo/threads" },
   { pattern: "/solo/jobs", redirect: "/solo/jobs" },
   { pattern: "/solo/workspaces", redirect: "/solo/workspaces" },
-  { pattern: "/runtime", redirect: "/settings/runtime" },
-  { pattern: "/dashboard", redirect: "/settings/runtime" },
+  { pattern: "/runtime", redirect: "/settings/usage" },
+  { pattern: "/dashboard", redirect: "/settings/usage" },
   { pattern: "/stats", redirect: "/stats" },
   { pattern: "/models", redirect: "/models" },
   { pattern: "/coders", redirect: "/coders" },
-  { pattern: "/audit", redirect: "/audit" },
+  { pattern: "/audit", redirect: "/settings/audit" },
   { pattern: "/logs", redirect: "/logs" },
   { pattern: "/todo", redirect: "/todo" },
   { pattern: "/memories", redirect: "/memories" },
@@ -205,6 +205,8 @@ const SETUP_FREE_PATHS = new Set([
   "/settings/system",
   "/settings/general",
   "/settings/console",
+  "/settings/usage",
+  // Its old address (pages/settings/constants.ts SETTINGS_SECTION_ALIASES).
   "/settings/runtime",
   "/settings/credits",
   "/settings/credits/co-contributors",
@@ -277,7 +279,9 @@ function resolve(location: string): Resolved {
     const params = matchPattern(def.pattern, path);
     if (!params) continue;
     if (def.redirect) {
-      return { redirect: `${endpointRoutePath(CONSOLE_LOCAL_ENDPOINT_REF, fillPattern(def.redirect, params))}${search}${hash}` };
+      // A redirect from an agent's own address stays with that agent.
+      const endpointRef = params.endpoint_ref || CONSOLE_LOCAL_ENDPOINT_REF;
+      return { redirect: `${endpointRoutePath(endpointRef, fillPattern(def.redirect, params))}${search}${hash}` };
     }
     return {
       route: { path, fullPath: `${path}${search}${hash}`, query, hash, params, meta: def.meta || {}, page: def.page || "notFound" },

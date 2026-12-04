@@ -1,4 +1,4 @@
-// System: the logs; updates; the system config groups, with the
+// System: updates; the system config groups (Logging first, the logs its first row), with the
 // rarely changed ones folded under Advanced. Language, notifications and the session belong to this
 // device, not to the server, so they are in General.
 import { signal, View } from "nsh";
@@ -9,16 +9,30 @@ import { navigate } from "../../../lib/router";
 import { Button } from "../../../components/ui";
 import { ConfigSettingsPanel, type ConfigGroup } from "../../../components/settings/ConfigSettingsPanel";
 import { SettingsUpdatePanel } from "../../../components/settings/SettingsAppPanel";
-import { BoxFold, SettingRow, SettingsCard } from "../../../components/settings-page/parts";
+import { BoxFold, SettingRow } from "../../../components/settings-page/parts";
 import type { SettingsStore } from "../store";
 import { t } from "../i18n";
 
 export function SystemSection(props: { s: SettingsStore }) {
   const s = props.s;
   const advancedOpen = signal(false);
+  // The Logging panel's first row: the logs' page.
+  const logsRow = () => (
+    <SettingRow first inline title={t("settings_logs_title")} note={t("settings_logs_hint")}>
+      <Button
+        variant="outlined"
+        size="md"
+        icon="PhCode"
+        label={t("settings_logs_open")}
+        onPress={() => void navigate(endpointRoutePath(endpointState.selectedRef, "/logs"))}
+        testID="settings-open-logs"
+      />
+    </SettingRow>
+  );
   const panel = (group: ConfigGroup) => (
     <ConfigSettingsPanel
       groups={[group]}
+      lead={group.id === "logging" ? logsRow() : undefined}
       values={s.systemConfigValues()}
       fieldStates={s.systemFieldStates()}
       loading={s.systemLoading()}
@@ -29,21 +43,6 @@ export function SystemSection(props: { s: SettingsStore }) {
   );
   return (
     <View class="gap-4" testID="settings-system">
-      <SettingsCard title={s.selectedSection()?.title} list>
-        <View>
-          <SettingRow first inline title={t("settings_logs_title")} note={t("settings_logs_hint")}>
-            <Button
-              variant="outlined"
-              size="md"
-              icon="PhCode"
-              label={t("settings_logs_open")}
-              onPress={() => void navigate(endpointRoutePath(endpointState.selectedRef, "/logs"))}
-              testID="settings-open-logs"
-            />
-          </SettingRow>
-        </View>
-      </SettingsCard>
-
       <SettingsUpdatePanel
         endpointRef={s.consoleEndpointRef()}
         configRevision={s.settingsConfigRevision()}

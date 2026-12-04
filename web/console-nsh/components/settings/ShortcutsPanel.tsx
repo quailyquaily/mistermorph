@@ -38,7 +38,9 @@ export function shortcutActionTitle(id: string) {
   const action = shortcutAction(id);
   if (!action) return id;
   if (!action.page) return t(action.titleKey);
-  const page = navItems().find((item) => item.pagePath === action.page)?.title || action.page.slice(1);
+  // Audit is a section of Settings, not a navigation page: its own name.
+  const page =
+    navItems().find((item) => item.pagePath === action.page)?.title || (action.page === "/settings/audit" ? t("nav_audit") : action.page.slice(1));
   return t(action.titleKey, { page });
 }
 

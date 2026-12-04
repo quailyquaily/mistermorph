@@ -168,11 +168,13 @@ for (const [name, width] of [
     // Tall enough for the whole panel, the frames' JSON under it, on a phone's one column.
     const app = await openPanel(width, "en", VM_SHELL, 3200);
     await app.waitFor("id:runtime-vm-rows >> text:46.0 MiB of 256 MiB (18%)");
-    await app.waitUntil(() => !!frames(app).vm && !!frames(app).metrics);
+    await app.waitUntil(() => !!frames(app).vm && !!frames(app).metrics && !!frames(app).technical);
     await app.wait(100);
     const all = frames(app);
     expectInside(all.vm, { x: 0, y: 0, w: width, h: 1e6 }, "VM card on the page");
+    // Directly under Runtime Metrics, over the technical details.
     expect(all.vm.y).toBeGreaterThanOrEqual(all.metrics.y + all.metrics.h);
+    expect(all.technical.y).toBeGreaterThanOrEqual(all.vm.y + all.vm.h);
     expect(all.vm.y + all.vm.h).toBeLessThanOrEqual(all.panel.y + all.panel.h + 0.5);
     app.dispose();
   });

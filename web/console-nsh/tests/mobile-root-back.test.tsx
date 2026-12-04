@@ -27,7 +27,7 @@ async function expectSystemBack(app: App) {
   await expect(app.back()).rejects.toMatchObject({ code: "ERR_NSH_TEST_NO_BACK" });
 }
 
-const ROOTS = ["contacts", "todo", "memories", "skills", "stats", "audit", "settings"];
+const ROOTS = ["contacts", "todo", "memories", "skills", "stats", "settings"];
 
 for (const root of ROOTS) {
   test(`Android, opened on ${root}: Back opens the chat page's topic list, and the next Back is the system's`, async () => {
@@ -43,6 +43,33 @@ for (const root of ROOTS) {
     expect(location(app)).toBe("/e/default/chat");
   });
 }
+
+test("Android, opened on Audit's old address: the Audit section of Settings; Back goes to its files, the sections, then the chat page", async () => {
+  const { app } = await openConsole({
+    platform: "android",
+    location: "/e/default/audit",
+    api: api(TOPICS, {
+      "GET /proxy:/audit/files": { body: { default_file: "guard_audit.jsonl", items: [{ name: "guard_audit.jsonl" }] } },
+      "GET /proxy:/audit/logs": { body: { exists: true, items: [] } },
+    }),
+  });
+  await app.waitFor("id:audit-index");
+  expect(location(app)).toBe("/e/default/settings/audit");
+  // A section of Settings: its bar's Back, and no head of the index's own under it.
+  expect(app.shows("id:settings-back")).toBe(true);
+  expect(app.count("id:audit-index-head")).toBe(0);
+  await app.press("id:audit-file-guard_audit.jsonl");
+  await app.waitFor("id:audit-ledger-back");
+  await app.back();
+  await app.waitFor("id:audit-ledger-back", { state: "gone" });
+  expect(app.shows("id:audit-index")).toBe(true);
+  await app.back();
+  await app.waitFor("id:settings-index");
+  await app.waitFor("id:audit-index", { state: "gone" });
+  await app.back();
+  await app.waitUntil(() => location(app) === "/e/default/chat");
+  await expectSystemBack(app);
+});
 
 test("Android, a wide window: the same from a navigation page that is not the chat page", async () => {
   const { app } = await openConsole({ platform: "android", width: 1280, height: 800, location: "/e/default/contacts", api: api() });

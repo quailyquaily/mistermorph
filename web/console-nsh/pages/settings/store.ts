@@ -1028,10 +1028,14 @@ export function createSettingsStore() {
       });
     }
     // The selected agent's health: shown for any agent, first among the server's sections.
-    items.push({ id: "runtime", group: "server", icon: "PhPulse", title: t("settings_status_title"), saveKind: "" });
+    items.push({ id: "usage", group: "server", icon: "PhPulse", title: t("settings_status_title"), saveKind: "" });
     if (isConsole) {
       items.push({ id: "channels", group: "server", icon: "PhChats", title: t("settings_console_channels_title"), saveKind: "console" });
       items.push({ id: "security", group: "server", icon: "PhShieldCheck", title: t("settings_console_guard_title"), meta: t("settings_section_guard_meta"), saveKind: "console" });
+    }
+    // The guard's audit files and the task feed (pages/audit), for any agent: after Security where there is one.
+    items.push({ id: "audit", group: "server", icon: "PhFingerprint", title: t("nav_audit"), saveKind: "" });
+    if (isConsole) {
       items.push({ id: "console", group: "server", icon: "PhNetwork", title: t("settings_console_title"), meta: t("settings_section_console_meta"), saveKind: "" });
       items.push({ id: "system", group: "server", icon: "PhGearSix", title: t("settings_system_title"), meta: t("settings_section_system_meta"), saveKind: "system-config" });
     }

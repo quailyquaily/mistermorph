@@ -26,7 +26,7 @@ const files = {
 
 test("audit lists the file's events by run, opens one in the side pane, and filters the page", async () => {
   const { app, calls } = await openConsole({
-    location: "/e/default/audit",
+    location: "/e/default/settings/audit",
     api: {
       "GET /proxy:/audit/files": { body: files },
       "GET /proxy:/audit/logs": (request) => {
@@ -100,7 +100,7 @@ test("audit lists the file's events by run, opens one in the side pane, and filt
 
 test("a failing file list shows the error, and a missing file says so", async () => {
   const { app } = await openConsole({
-    location: "/e/default/audit",
+    location: "/e/default/settings/audit",
     api: {
       "GET /proxy:/audit/files": { status: 500, body: { error: "audit store unavailable" } },
     },
@@ -108,7 +108,7 @@ test("a failing file list shows the error, and a missing file says so", async ()
   await app.waitFor("audit store unavailable");
 
   const second = await openConsole({
-    location: "/e/default/audit",
+    location: "/e/default/settings/audit",
     api: {
       "GET /proxy:/audit/files": { body: { default_file: "guard_audit.jsonl", items: [{ name: "guard_audit.jsonl" }] } },
       "GET /proxy:/audit/logs": { body: { exists: false, items: [] } },
@@ -119,7 +119,7 @@ test("a failing file list shows the error, and a missing file says so", async ()
 
 test("tasks list a page of tasks; opening one fetches its JSON, and a failure shows in the pane", async () => {
   const { app } = await openConsole({
-    location: "/e/default/audit",
+    location: "/e/default/settings/audit",
     api: {
       "GET /proxy:/audit/files": { body: files },
       "GET /proxy:/audit/logs": { body: { exists: true, items: [event()] } },
@@ -149,7 +149,7 @@ test("tasks list a page of tasks; opening one fetches its JSON, and a failure sh
 
 test("an empty task feed offers to open Chat", async () => {
   const { app } = await openConsole({
-    location: "/e/default/audit",
+    location: "/e/default/settings/audit",
     api: {
       "GET /proxy:/audit/files": { body: files },
       "GET /proxy:/audit/logs": { body: { exists: true, items: [] } },
@@ -166,7 +166,7 @@ test("an empty task feed offers to open Chat", async () => {
 for (const platform of ["android", undefined] as const) {
   test(`on a phone (${platform ?? "web"}) the ledger's back arrow (a round button) goes back to the files, named as before`, async () => {
     const { app } = await openConsole({
-      location: "/e/default/audit",
+      location: "/e/default/settings/audit",
       platform,
       width: 390,
       height: 844,

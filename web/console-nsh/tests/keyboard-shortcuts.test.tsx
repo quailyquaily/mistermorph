@@ -49,6 +49,9 @@ test("Settings lists every action with the browser's keys, and the desktop app's
   expect(showsKeys(app, "nav-contacts", "Alt+Shift+2")).toBe(true);
   expect(showsKeys(app, "help-shortcuts", "Shift+/")).toBe(true);
   expect(app.texts()).toContain("Go to Contacts");
+  // Audit is a section of Settings now; its action keeps its name and its keys.
+  expect(app.texts()).toContain("Go to Audit");
+  expect(showsKeys(app, "nav-audit", "Alt+Shift+7")).toBe(true);
   expect(app.shows("id:shortcut-row-chat-newTopic >> text:Default")).toBe(true);
   // Alt+Shift with a digit types on some keyboards: the row says it acts outside text fields.
   expect(app.shows("id:shortcut-issue-nav-contacts")).toBe(true);
@@ -205,6 +208,10 @@ test("outside text fields the typing keys act: the pages, then the shortcut list
   await app.keyboard.press("alt+shift+3");
   await app.waitFor("id:todo-page");
   expect(lastLocation(app)).toContain("/todo");
+  // Audit's keys open Settings' Audit section.
+  await app.keyboard.press("alt+shift+7");
+  await app.waitFor("id:settings-audit");
+  expect(lastLocation(app)).toContain("/settings/audit");
   await app.keyboard.press("shift+/");
   await app.waitFor("id:settings-shortcuts");
   expect(lastLocation(app)).toContain("/settings/shortcuts");

@@ -1,5 +1,8 @@
-// Audit (the Vue console's AuditView): the guard's audit files and the task feed of the selected
-// agent. The index at the left picks a file (current ones, then archives) or the tasks; the ledger
+// Audit (the Vue console's AuditView), a section of Settings (/settings/audit, mounted by
+// pages/settings/SettingsPage.tsx in the section's place, outside its scroller): the guard's audit
+// files and the task feed of the selected agent. On phones the section's bar (Settings') names it
+// and goes back to the sections, so the index has no head of its own there.
+// The index at the left picks a file (current ones, then archives) or the tasks; the ledger
 // lists a page of the file's events, newest first and grouped by run, or a page of tasks; the side
 // pane shows the one opened with its raw JSON. Pages move by cursor; the first page refreshes every
 // 15 seconds while the window shows it, and what arrives flashes.
@@ -45,7 +48,7 @@ import {
 import { AuditBadge, hint, ObserveSection, t } from "../../components/observe/parts";
 import { createSlidingSelection, SCROLLBAR } from "../../components/motion";
 import { gutterX } from "../../components/frame/metrics";
-import { BAR_ICON_SIZE, Button, CircleButton, EmptyState, Icon, Page, ProgressBar, SidePane, Skeleton, TextField, TipButton } from "../../components/ui";
+import { BAR_ICON_SIZE, Button, CircleButton, EmptyState, Icon, ProgressBar, SidePane, Skeleton, TextField, TipButton } from "../../components/ui";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../../components/frame/glassBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
@@ -954,12 +957,13 @@ export function AuditPage() {
   const indexSelection = createSlidingSelection(() => indexKey());
   const fileRowKey = (item: AuditFileItem) => `file:${item.value}`;
   // Where the index and the open ledger are scrolled, across visits of the page.
-  const indexMemory = useScrollMemory({ column: 2, area: "index" });
+  // (Settings' own section list is the page's "index" area.)
+  const indexMemory = useScrollMemory({ column: 2, area: "audit-index" });
   const feedMemory = useScrollMemory({ column: 3, area: "feed", selection: () => indexKey() ?? "", ready: () => !loading() });
   const taskFeedMemory = useScrollMemory({ column: 3, area: "tasks", selection: () => indexKey() ?? "" });
 
   return (
-    <Page title={t("audit_title")} hideBar scroll={false} testID="audit-page">
+    <View class="flex-1" testID="audit-page">
       <View class="flex-1 flex-row">
         <If when={panes.shown(0, showIndexPane())}>
           <View
@@ -973,23 +977,29 @@ export function AuditPage() {
           >
             {/* The head: the page's title, as tall as the page bar (Vue's workspace-sidebar-head). */}
             {/* Glass over the list of logs, which runs on under it (components/frame/glassBar.tsx). */}
-            <View
-              class={`flex-row items-center ${glassBarClass()}`}
-              style={{ ...glassBarStyle(), height: HEAD_HEIGHT, paddingLeft: gutterX(), paddingRight: gutterX() }}
-            >
-              <Text class="flex-1 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground line-clamp-1" role="header">
-                {t("audit_title")}
-              </Text>
-            </View>
+            {/* Not on phones: the section's bar is over it there. */}
+            <If when={!isMobile()}>
+              <View
+                class={`flex-row items-center ${glassBarClass()}`}
+                style={{ ...glassBarStyle(), height: HEAD_HEIGHT, paddingLeft: gutterX(), paddingRight: gutterX() }}
+                testID="audit-index-head"
+              >
+                <Text class="flex-1 text-xl text-(--text-xl) font-normal leading-(--leading-24) tracking-[-0.6px] text-foreground line-clamp-1" role="header">
+                  {t("audit_title")}
+                </Text>
+              </View>
+            </If>
             <Scroll
               class="flex-1"
               scrollbar={SCROLLBAR}
               contentClass={isMobile() ? "py-4" : "p-4"}
-              style={underBar(HEAD_HEIGHT)}
+              style={isMobile() ? undefined : underBar(HEAD_HEIGHT)}
               ref={indexMemory.ref}
               onScroll={indexMemory.onScroll}
             >
-              <BarRoom height={HEAD_HEIGHT} />
+              <If when={!isMobile()}>
+                <BarRoom height={HEAD_HEIGHT} />
+              </If>
               <If when={loading() && fileItems().length === 0}>
                 <ProgressBar indeterminate label={t("runtime_loading")} />
               </If>
@@ -1186,6 +1196,6 @@ export function AuditPage() {
           </If>
         </SidePane>
       </View>
-    </Page>
+    </View>
   );
 }

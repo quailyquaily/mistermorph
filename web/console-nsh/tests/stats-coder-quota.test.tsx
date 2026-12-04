@@ -5,6 +5,8 @@
 // the route.
 import { expect, test } from "nsh/test";
 import { normalizeCoderQuota, runsOutAt, shownCoders, untilText, windowExpired, windowGroups, windowLabel, windowTone } from "../components/observe/coder-quota";
+import { CIRCLE_BUTTON_SIZES } from "../components/ui";
+import { TOOLBAR_PILL_HEIGHT, toolbarPillWidth } from "../components/shared/ToolbarPill";
 import { openConsole } from "./harness";
 
 const USAGE = { "GET /proxy:/stats/llm/usage": { body: { summary: {}, api_hosts: [], models: [] } }, "GET /proxy:/stats/llm/daily": { body: { days: [], summary: {}, models: [] } } };
@@ -224,6 +226,48 @@ test("an agent with a saved quota and neither CLI here shows it without a read",
   await app.wait(100);
   expect(reads).toBe(0);
   expect(app.shows("text:Reading…")).toBe(false);
+});
+
+test("Usage's two actions are one toolbar pill at the bar's right: round icon buttons named by what they open", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: { ...USAGE, "GET /proxy:/stats/coder/quota": { body: { quotas: [CLAUDE], available: { claude: true } } } },
+  });
+  await app.waitFor("id:stats-toolbar >> id:stats-coders-open");
+  expect(app.shows("id:stats-toolbar >> id:stats-open-models")).toBe(true);
+  // The pill the chat page has: 44pt tall, as wide as its two 38pt buttons, 2pt in and apart.
+  const pill = app.layout("id:stats-toolbar")!;
+  expect([pill.width, pill.height]).toEqual([toolbarPillWidth(2), TOOLBAR_PILL_HEIGHT]);
+  // At the bar's right end, its gutter from the page's edge.
+  const page = app.layout("id:stats-page")!;
+  expect(page.x + page.width - (pill.x + pill.width)).toBeLessThanOrEqual(32);
+  expect(pill.x).toBeGreaterThan(page.x + page.width / 2);
+  const models = app.layout("id:stats-open-models")!;
+  const coders = app.layout("id:stats-coders-open")!;
+  for (const button of [models, coders]) expect([button.width, button.height]).toEqual([CIRCLE_BUTTON_SIZES.md, CIRCLE_BUTTON_SIZES.md]);
+  expect(models.x).toBeLessThan(coders.x);
+  expect(coders.x + coders.width).toBeLessThanOrEqual(pill.x + pill.width);
+  // No drawn labels: the names are the buttons' accessible names.
+  expect(app.shows("id:stats-toolbar >> text:Model prices")).toBe(false);
+  expect(app.shows("id:stats-toolbar >> text:Coding agents")).toBe(false);
+  expect(app.shows("role:button[Model prices]")).toBe(true);
+  expect(app.shows("role:button[Coding agents]")).toBe(true);
+  // Each still opens its page.
+  await app.press("role:button[Coding agents]");
+  await app.waitFor("id:coders-page");
+  app.dispose();
+});
+
+test("without the coders the pill holds Models alone", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: { ...USAGE, "GET /proxy:/stats/coder/quota": { status: 404, body: { error: "not found" } } },
+  });
+  await app.waitFor("id:stats-toolbar >> id:stats-open-models");
+  await app.wait(100);
+  expect(app.count("id:stats-coders-open")).toBe(0);
+  expect(app.layout("id:stats-toolbar")!.width).toBe(toolbarPillWidth(1));
+  app.dispose();
 });
 
 test("no button where neither CLI is installed, nor for an agent without the route", async () => {
