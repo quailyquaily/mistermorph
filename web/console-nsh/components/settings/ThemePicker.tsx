@@ -8,6 +8,7 @@ import { Button as BaseButton } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
 import { THEMES, themeOf, themePreview } from "../../lib/core/themes.js";
 import { textScale, themeState } from "../../lib/stores/index.js";
+import { NARROW_PHONE } from "../../lib/layout";
 import { isMobile } from "../../lib/shell";
 import { Icon, Modal } from "../ui";
 import { CARD_CORNERS } from "../corners";
@@ -17,9 +18,6 @@ import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
 
 type Theme = (typeof THEMES)[number];
-
-/** At the standard size, a phone this wide and up has room for two cards beside each other. */
-const NARROW_PHONE = 300;
 
 /** A preview's width over its height (the old fixed 220 × 124 picture). */
 const PREVIEW_RATIO = 220 / 124;

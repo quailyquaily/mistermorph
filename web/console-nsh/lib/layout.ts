@@ -8,6 +8,12 @@ import { computed, platform, windowSize } from "nsh";
 export const MOBILE_BREAKPOINT = 980;
 export const isMobile = computed(() => windowSize().width <= MOBILE_BREAKPOINT);
 
+/**
+ * At the standard text size, a phone this wide and up has room for a phone grid's full column
+ * count (two theme cards, three channel tiles); multiply by `textScale()` for enlarged text.
+ */
+export const NARROW_PHONE = 300;
+
 /** Below this window width every popup takes the phone's presentation, whatever points at it. */
 export const DIALOG_SHEET_WIDTH = 720;
 
