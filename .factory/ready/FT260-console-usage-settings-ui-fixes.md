@@ -68,3 +68,11 @@ Test result
 - `WEB_TESTS=0 web/console-nsh/scripts/test.sh tests/audit.test.tsx tests/settings-page-sections.test.tsx tests/chat-waiting-answer.test.tsx`: 3 files, pass (`chat-waiting-answer` failed beside the others and passed on its own, the script's flake retry).
 - Repo test (`gofmt -l` + `go vet ./...` + `go test ./...`): pass.
 - Not checked: no UI was opened. Installs: none.
+
+## factory · review · 2026-12-05 02:04
+head: fe0c4bdbd1ee21fc3a672c2cb31fb3728132144f
+verdict: pass
+notes:
+- Reviewed `origin/master...HEAD` (32 files, `web/console-nsh`) with the review-code skill. All six requests met; the round-2 P1 (Audit's ledger squeezed beside Settings' section list) is fixed — a probe across 981–1700pt windows showed the ledger never falls under 360pt with an event open (index folds to a select below ~1572, event pane a drawer below ~1280), and the changed tests pass.
+- One suite test fails, `scripts/color-steps.test.mjs` on `components/chat/ChatModeMenu.tsx:124 bg-background`; it fails identically on `origin/master` and is not caused by this change (came in with cbcca276). Not a finding here.
+- Not checked: no real browser / desktop app; the folded index select's look and the sign-in row inside the Web Console card are unverified visually. Installs: none.
