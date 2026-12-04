@@ -200,3 +200,14 @@ Built on `factory/FT259-solo-workspaces-drop-attached-label-and-sort` (`f5f39688
 - `nsh check` fails, but on `pages/chat/chatController.ts:889` (`attentionWorks`/`topicAttention` not imported), a pre-existing break on `origin/master` from the FT254/FT255 merge; verified identical on a clean `origin/master` worktree. Not this item's, not fixed here. A coder commit that fixed it was reverted (out of plan).
 - Not checked by hand: the rendered page (no browser looked at it).
 - Written outside the worktree: /tmp/factory_dir_path.txt (named "factory" but not after the item; possibly another program's).
+
+## factory · review · 2026-12-04 10:15
+head: f5f396887e3a
+verdict: pass
+notes:
+- Both fixes hold: `sourcesOf` no longer pushes `attached` (an attached-only row renders no source view, no `recent` fallback, no new i18n key); `normalizeKnownWorkspaces` sorts by the shown name with one `Intl.Collator(currentLocale(), {sensitivity: "base"})`, ties by path. Go order, `/workspace/known`, `workspace_list` and the Forget button untouched; the now-dead `solo_workspaces_source_attached` key stays in all seven languages.
+- `currentLocale` import via `lib/core/context.js` is correct (re-exported there, no new cycle). `out` is a fresh local array; sort comparator a consistent total order (paths unique).
+- Tests strengthened, not weakened: against base code the head test file fails exactly the new assertions; removed `Attached` expectations replaced by "no source view" checks.
+- test gate (`gofmt`/`go vet`/`go test ./...`) passes (173 pkgs). Console `scripts/test.sh`: `solo-workspaces.test.tsx` 24/24.
+- [P2] pre-existing, not this item's: `nsh check` fails on `pages/chat/chatController.ts:889` (`attentionWorks`/`topicAttention` not imported), and `tests/phone-page-bar.test.tsx` + `tests/todo-calendar.test.tsx` fail identically on a clean `origin/master` — the FT254/FT255 merge. Needs its own fix (import both into chatController.ts).
+- Residual: web (browser `Intl.Collator`) ordering has no Chrome test; non-ASCII order may differ web vs native; a language switch does not re-sort until the next load.
