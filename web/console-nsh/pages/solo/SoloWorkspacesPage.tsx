@@ -21,11 +21,13 @@ import { PageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { onSystemBack } from "../../lib/systemBack";
 import { createKnownWorkspaces, workspaceName, type KnownWorkspace } from "./knownWorkspaces";
 
-/** Where an entry is known from, the one that says most first: a row shows that one. */
+/**
+ * Where an entry is known from, the one that says most first: a row shows that one. That a topic has
+ * it attached is not one of them: such an entry, known from nothing else, shows no word.
+ */
 function sourcesOf(item: KnownWorkspace) {
   const sources: string[] = [];
   if (item.isDefault) sources.push(t("solo_workspaces_source_default"));
-  if (item.attached) sources.push(t("solo_workspaces_source_attached"));
   if (item.recent) sources.push(t("solo_workspaces_source_recent"));
   return sources;
 }

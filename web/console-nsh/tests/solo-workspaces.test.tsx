@@ -157,7 +157,7 @@ for (const [name, size] of [["desktop", {}], ["phone", { ...PHONE, platform: "an
 
 /* ---------- the list ---------- */
 
-test("the list: every entry in the runtime's order, with where each is known from, its path and what is missing, but not its topics", async () => {
+test("the list: every entry by its name, with where each is known from, its path and what is missing, but not its topics", async () => {
   const many: Entry[] = Array.from({ length: 70 }, (_, n) => ({ path: `/home/u/many/w${String(n).padStart(2, "0")}`, kinds: ["recent"] }));
   const entries: Entry[] = [
     { path: "/home/u/api", kinds: ["attached", "recent"], topics: [{ id: "a", title: "API work" }, { id: "b" }], topics_more: 3 },
@@ -171,32 +171,39 @@ test("the list: every entry in the runtime's order, with where each is known fro
   await app.waitFor(row("/home/u/api"));
   expect(asked(calls, "GET").map((call) => [call.endpoint, call.uri])).toEqual([[LOCAL_REF, "/workspace/known"]]);
   for (const entry of entries) expect([entry.path, app.count(row(entry.path))]).toEqual([entry.path, 1]);
-  // One word for where each is known from, the one that says most; all of them in its name.
+  // One word for where each is known from, the one that says most; all of them in its name. That a
+  // topic has it attached is not said: an entry known from that alone has no word.
   for (const [path, words, without, sources] of [
-    ["/home/u/api", ["api", "~/api", "Attached"], ["Default", "Recent", "Unavailable", "Topics: API work, Untitled Topic and 3 more", "API work"], "Attached, Recent"],
+    ["/home/u/api", ["api", "~/api", "Recent"], ["Default", "Attached", "Unavailable", "Topics: API work, Untitled Topic and 3 more", "API work"], "Recent"],
     ["/mnt/away/api", ["api", "/mnt/away/api", "Recent", "Unavailable"], ["Attached", "Default"], "Recent"],
     ["/home/u/default", ["default", "~/default", "Default"], ["Attached", "Recent", "Unavailable"], "Default"],
-    ["/home/u/all", ["all", "~/all", "Default", "Unavailable"], ["Attached", "Recent", "Topics: Notes", "Notes"], "Default, Attached, Recent"],
-    ["/home/u/site", ["site", "~/site", "Attached"], ["Default", "Recent", "Unavailable", "Topics: Website", "Website"], "Attached"],
+    ["/home/u/all", ["all", "~/all", "Default", "Unavailable"], ["Attached", "Recent", "Topics: Notes", "Notes"], "Default, Recent"],
+    ["/home/u/site", ["site", "~/site"], ["Default", "Attached", "Recent", "Unavailable", "Topics: Website", "Website"], ""],
   ] as const) {
     for (const word of words) expect([path, word, says(app, row(path), word)]).toEqual([path, word, true]);
     for (const word of without) expect([path, word, says(app, row(path), word)]).toEqual([path, word, false]);
-    expect([path, app.count(`${source(path)} >> text:/^(Default|Attached|Recent)$/`), app.count(`label:${sources}`) > 0]).toEqual([path, 1, true]);
+    if (sources) expect([path, app.count(`${source(path)} >> text:/^(Default|Recent)$/`), app.count(`label:/^${sources}$/`) > 0]).toEqual([path, 1, true]);
+    else expect([path, app.count(source(path))]).toEqual([path, 0]);
     // The topics a workspace is attached to are not shown on its row.
     expect([path, app.count(`${row(path)} >> text:/^Topics/`), app.count(`id:solo-workspace-topics-${path}`)]).toEqual([path, 0, 0]);
   }
+  expect(app.texts().some((text) => text.includes("Attached"))).toBe(false);
+  expect(app.count("label:/Attached/")).toBe(0);
   // The others are in the word's tooltip.
-  await app.hover(source("/home/u/api"));
-  await app.waitUntil(() => app.texts().includes("Attached, Recent"));
+  await app.hover(source("/home/u/all"));
+  await app.waitUntil(() => app.texts().includes("Default, Recent"));
+  expect(app.texts().some((text) => text.includes("Attached"))).toBe(false);
   // No paragraph explains the list.
   expect(app.texts().some((text) => text.startsWith("The folders this agent knows"))).toBe(false);
   // Only a recent use can be forgotten; each button says which.
   for (const entry of entries) expect([entry.path, app.count(forget(entry.path))]).toEqual([entry.path, entry.kinds.includes("recent") ? 1 : 0]);
   expect(app.count("role:button[Forget the recent use of /mnt/away/api]")).toBe(1);
+  // By name, whatever the runtime's order: two of one name by their paths.
+  expect(rows(app).slice(0, 6)).toEqual(["~/all", "~/api", "/mnt/away/api", "~/default", "~/site", "~/many/w00"]);
   // The last of them is reached by scrolling.
   await app.scroll("id:solo-workspaces-list", 20000);
   await settle(app);
-  expect(rows(app).at(-1)).toBe("~/site");
+  expect(rows(app).at(-1)).toBe("~/many/w69");
   // A press on an entry does nothing: there is nothing to choose.
   expect(meddled(calls)).toEqual([]);
   expect(app.texts().some((text) => /current/i.test(text))).toBe(false);
@@ -216,6 +223,11 @@ test("the runtime's list as it is read: no blank or second path, unknown kinds a
     { path: "/a", display: "/a", exists: true, attached: false, recent: true, isDefault: false, topics: [], topicsMore: 0 },
     { path: "/b", display: "~/b", exists: false, attached: false, recent: false, isDefault: false, topics: [{ id: "t", title: "" }], topicsMore: 2 },
   ]);
+  // By the name a row shows, not by the path; case apart; one name's two by their paths.
+  const sorted = (paths: string[]) => normalizeKnownWorkspaces(paths.map((path) => ({ path, kinds: ["recent"] }))).map((item) => item.path);
+  expect(sorted(["/z/beta", "/y/Gamma", "/b/web", "/x/alpha", "/a/web", "/w/Delta", "/v/web10", "/v/Web2"])).toEqual(["/x/alpha", "/z/beta", "/w/Delta", "/y/Gamma", "/a/web", "/b/web", "/v/web10", "/v/Web2"]);
+  expect(sorted(["/n/zeta", "/n/Éclair", "/n/eclair", "/n/delta"])).toEqual(["/n/delta", "/n/eclair", "/n/Éclair", "/n/zeta"]);
+  expect(normalizeKnownWorkspaces([{ path: "/home/u/zed", display: "~/zed" }, { path: "/srv/Abc/", display: "/srv/Abc/" }, { path: "/" }]).map((item) => item.path)).toEqual(["/", "/srv/Abc/", "/home/u/zed"]);
   expect(["~/a/b", "/", "~", "C:\\work\\repo", "/a/b/"].map(workspaceName)).toEqual(["b", "/", "~", "repo", "b"]);
 });
 
@@ -272,7 +284,7 @@ test("a folder chosen with the picker joins the list, and is there when the page
   expect(app.count("id:workspace-dir-picker")).toBe(0);
   expect(asked(calls, "POST").map((call) => [call.endpoint, call.json])).toEqual([[LOCAL_REF, { path: "/home/u/new" }]]);
   expect(app.texts().includes("~/new is in the list now.")).toBe(true);
-  expect(rows(app)).toEqual(["~/new", "~/api"]);
+  expect(rows(app)).toEqual(["~/api", "~/new"]);
   await app.press("id:solo-workspaces-back");
   await settle(app, 2000);
   await app.waitFor(SOLO_SAYS);
@@ -358,14 +370,18 @@ test("forgetting asks first, says no file goes, and takes a recent use only", as
   };
   await confirmForget("/home/u/old");
   expect(app.count(row("/home/u/old"))).toBe(0);
-  for (const [path, stays] of [["/home/u/api", "Attached"], ["/home/u/default", "Default"]] as const) {
-    expect([path, says(app, row(path), stays), app.count(`label:${stays}, Recent`)]).toEqual([path, true, 1]);
+  // What stays is in the list for another reason; an attached one says none, before or after.
+  for (const [path, before, after] of [["/home/u/api", "Recent", ""], ["/home/u/default", "Default, Recent", "Default"]] as const) {
+    expect([path, app.count(`${source(path)} >> text:${before.split(", ")[0]}`), app.count(`label:/^${before}$/`)]).toEqual([path, 1, 1]);
     await app.press(forget(path));
     await settle(app);
     expect(app.texts().some((text) => text.includes("It stays in the list"))).toBe(true);
     await app.press("role:dialog >> role:button[Forget]");
     await settle(app);
-    expect([path, app.count(row(path)), says(app, row(path), stays), app.count(`label:${stays}, Recent`), app.count(forget(path))]).toEqual([path, 1, true, 0, 0]);
+    expect([path, app.count(row(path)), app.count(`label:/^${before}$/`), app.count(forget(path))]).toEqual([path, 1, 0, 0]);
+    if (after) expect([path, app.count(`${source(path)} >> text:${after}`), app.count(`label:/^${after}$/`)]).toEqual([path, 1, 1]);
+    else expect([path, app.count(source(path))]).toEqual([path, 0]);
+    expect(app.texts().some((text) => text.includes("Attached"))).toBe(false);
   }
   expect(asked(calls, "DELETE").map((call) => new URLSearchParams(call.uri!.split("?")[1]).get("path"))).toEqual(["/home/u/old", "/home/u/api", "/home/u/default"]);
   expect(meddled(calls)).toEqual([]);
@@ -445,7 +461,7 @@ test("a list read before a change does not come back over it; an answer after th
   await settle(app, 1000);
   await app.waitFor(row("/home/u/new"));
   await settle(app, 7000);
-  expect(rows(app)).toEqual(["~/new", "~/api"]);
+  expect(rows(app)).toEqual(["~/api", "~/new"]);
 
   known.state.slow.set("POST", 4000);
   known.state.fail.set("POST", { status: 503, error: "too late" });
