@@ -1,5 +1,5 @@
 // The agent's known workspaces (FT221), from the composer's menu in Solo: the list its runtime has
-// (./knownWorkspaces.ts), where each one is known from, adding one and forgetting a recent one. It is
+// (./knownWorkspaces.ts) by name, where each one is known from, adding one and forgetting a recent one. It is
 // that list alone: no topic is attached to anything here, nothing is sent, and no folder is touched.
 // A page under the agent's address, as Solo's overviews are; the conversation's draft waits for the way
 // back (lib/composerDrafts.ts).
@@ -21,13 +21,37 @@ import { PageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { onSystemBack } from "../../lib/systemBack";
 import { createKnownWorkspaces, workspaceName, type KnownWorkspace } from "./knownWorkspaces";
 
-/** Where an entry is known from, the one that says most first: a row shows that one. */
+/**
+ * Where an entry is known from, the one that says most first: a row shows that one. That a topic has it
+ * attached is not one of them (FT258): such an entry alone has no word.
+ */
 function sourcesOf(item: KnownWorkspace) {
   const sources: string[] = [];
   if (item.isDefault) sources.push(t("solo_workspaces_source_default"));
-  if (item.attached) sources.push(t("solo_workspaces_source_attached"));
   if (item.recent) sources.push(t("solo_workspaces_source_recent"));
   return sources;
+}
+
+/**
+ * A name as it is compared: without its case and its accents. The apps' own JavaScript engine compares
+ * strings by their code units whatever `localeCompare` is asked for (and has no `Intl.Collator`), so
+ * the folding is done here; a browser then sorts what is left as a reader of the language does.
+ */
+const sortName = (item: KnownWorkspace) =>
+  workspaceName(item.display)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+/**
+ * The list's order: by the name a row shows, as a reader of the language sorts it and whatever its case;
+ * two of one name by their paths, so that a list is in one order every time. The runtime's own order
+ * (the latest use first) is left as it is in ./knownWorkspaces.ts.
+ */
+export function byWorkspaceName(a: KnownWorkspace, b: KnownWorkspace) {
+  const names = sortName(a).localeCompare(sortName(b), undefined, { sensitivity: "base" });
+  if (names !== 0) return names;
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
 const QUIET = "text-xs text-(--text-xs) leading-(--leading-18)";
@@ -170,6 +194,7 @@ export function SoloWorkspacesPage() {
   }
 
   const busy = () => known.change() !== null;
+  const sorted = () => [...known.items()].sort(byWorkspaceName);
   const edges = createScrollEdges({ start: false });
   const memory = useScrollMemory({ column: 2, area: "solo-workspaces", ready: () => known.status() === "ready" });
   return (
@@ -244,7 +269,7 @@ export function SoloWorkspacesPage() {
             </If>
             <If when={known.items().length > 0}>
               <View role="list" accessibilityLabel={t("solo_workspaces_title")}>
-                <Each of={known.items()} key={(item) => item.path}>
+                <Each of={sorted()} key={(item) => item.path}>
                   {(item, index) => (
                     <WorkspaceRow
                       item={item()}
