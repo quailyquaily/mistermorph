@@ -125,7 +125,11 @@ test("the task list calls a running task waiting for its answer so, and nothing 
       },
     },
   });
-  await app.press("id:audit-tasks");
+  // In a window this wide the files and Tasks are a select in the ledger's head.
+  await app.waitFor("id:audit-index-select");
+  await app.press("id:audit-index-select");
+  await app.waitFor("text:Tasks");
+  await app.press("text:Tasks");
   await app.waitFor("Ask about the trip");
   await app.waitFor("Waiting for answer");
   await app.waitFor("Running");

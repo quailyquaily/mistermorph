@@ -48,7 +48,8 @@ import {
 import { AuditBadge, hint, ObserveSection, t } from "../../components/observe/parts";
 import { createSlidingSelection, SCROLLBAR } from "../../components/motion";
 import { gutterX } from "../../components/frame/metrics";
-import { BAR_ICON_SIZE, Button, CircleButton, EmptyState, Icon, ProgressBar, SidePane, Skeleton, TextField, TipButton } from "../../components/ui";
+import type { Choice } from "../../components/ui";
+import { BAR_ICON_SIZE, Button, CircleButton, EmptyState, Icon, ProgressBar, SelectField, SidePane, Skeleton, TextField, TipButton } from "../../components/ui";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../../components/frame/glassBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
@@ -70,6 +71,15 @@ const RISK_TEXT: Record<RiskType, string> = {
 };
 /** The Vue index's width (`--workspace-sidebar-max-width`) and head height (`--workspace-head-height`). */
 const INDEX_WIDTH = 310;
+// The least the ledger keeps on a wide window. The page is a section of Settings, beside its list
+// of sections, so it has much less than the window (770 of a 1280 one, 490 of a 1000 one). The
+// index stays beside the ledger only where the event pane fits as a column too (components/ui.tsx
+// SidePane, `w-96`); otherwise it folds into the ledger's head (a select of the logs and Tasks).
+// Where even then a column would leave the ledger less, the pane is a drawer over the page.
+const LEDGER_MIN_WIDTH = 360;
+const PANE_WIDTH = 384;
+// The ledger's margin from the page's edges on a wide window (none at the index's side).
+const LEDGER_MARGIN = 8;
 const HEAD_HEIGHT = 57;
 // A row's hover fill fades in after a short pause and out at once (styles/base.css).
 const ROW_TRANSITION = { transitionProperty: "colors", transitionDuration: 180, transitionTimingFunction: "ease" } as const;
@@ -108,7 +118,17 @@ export function AuditPage() {
   const selectedFileItem = () => fileItems().find((item) => item.value === selectedFile()) || fileItems()[0] || null;
   const isTasks = () => selectedStream() === "tasks";
   const selectedFileTitle = () => String(selectedFileItem()?.title || "").trim() || t("audit_title");
-  const showIndexPane = () => !isMobile() || !mobileLedgerVisible();
+  // The width the page has: all the window's on a phone, what Settings' section list leaves it otherwise.
+  const pageWidth = signal(0);
+  // Wide windows only: the index is a select in the ledger's head, for want of room for the index,
+  // the ledger and an open event side by side. (Decided for the open event, so opening one moves nothing.)
+  const indexFolded = () =>
+    !isMobile() && pageWidth() > 0 && pageWidth() - INDEX_WIDTH - LEDGER_MARGIN < LEDGER_MIN_WIDTH + PANE_WIDTH;
+  // What the ledger has with no event open.
+  const ledgerRoom = () => pageWidth() - (indexFolded() ? 2 * LEDGER_MARGIN : INDEX_WIDTH + LEDGER_MARGIN);
+  // The event pane is a drawer where a column would leave the ledger too little (and on phones).
+  const paneIsSheet = () => isMobile() || (pageWidth() > 0 && ledgerRoom() - PANE_WIDTH < LEDGER_MIN_WIDTH);
+  const showIndexPane = () => (isMobile() ? !mobileLedgerVisible() : !indexFolded());
   const showLedgerPane = () => !isMobile() || mobileLedgerVisible();
   const mobileShowBack = () => isMobile() && mobileLedgerVisible();
   // An open log is not the navigation's page: the bottom navigation steps aside.
@@ -956,6 +976,16 @@ export function AuditPage() {
   const indexKey = () => (isTasks() ? "tasks" : selectedStream() === "audit" && selectedFile() ? `file:${selectedFile()}` : null);
   const indexSelection = createSlidingSelection(() => indexKey());
   const fileRowKey = (item: AuditFileItem) => `file:${item.value}`;
+  // The folded index: the same logs and Tasks, as the choices of a select.
+  const indexChoices = (): Choice[] => [
+    ...fileItems().map((item) => ({ value: fileRowKey(item), label: item.title, description: item.archived ? item.subtitle : undefined })),
+    { value: "tasks", label: t("tasks_title") },
+  ];
+  function onIndexChoice(value: string) {
+    if (value === "tasks") return selectTaskStream();
+    const item = untracked(fileItems).find((file) => fileRowKey(file) === value);
+    if (item) void onFileChange(item);
+  }
   // Where the index and the open ledger are scrolled, across visits of the page.
   // (Settings' own section list is the page's "index" area.)
   const indexMemory = useScrollMemory({ column: 2, area: "audit-index" });
@@ -963,7 +993,7 @@ export function AuditPage() {
   const taskFeedMemory = useScrollMemory({ column: 3, area: "tasks", selection: () => indexKey() ?? "" });
 
   return (
-    <View class="flex-1" testID="audit-page">
+    <View class="flex-1" testID="audit-page" onLayout={(event) => pageWidth.set(event.bounds.size.width)}>
       <View class="flex-1 flex-row">
         <If when={panes.shown(0, showIndexPane())}>
           <View
@@ -1087,14 +1117,32 @@ export function AuditPage() {
               padding={16}
               class="flex-1"
               bodyClass="flex-1"
-              title={isTasks() ? t("tasks_title") : selectedFileTitle()}
+              // Folded, the select names the open log in the title's place.
+              title={indexFolded() ? undefined : isTasks() ? t("tasks_title") : selectedFileTitle()}
               meta={
                 <If when={!isTasks() && selectedFileItem()?.subtitle}>
                   <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground line-clamp-1">{selectedFileItem()?.subtitle}</Text>
                 </If>
               }
               lead={
-                <If when={ledgerShowsBack()}>
+                <If
+                  when={ledgerShowsBack()}
+                  else={
+                    <If when={indexFolded()}>
+                      {/* The head's lead sits 8pt out at the left: back in line with the toolbar under it. */}
+                      <SelectField
+                        items={indexChoices()}
+                        value={indexKey()}
+                        onChange={onIndexChoice}
+                        accessibilityLabel={t("audit_title")}
+                        placeholder={t("audit_title")}
+                        size="xs"
+                        class="ml-2 w-56"
+                        testID="audit-index-select"
+                      />
+                    </If>
+                  }
+                >
                   <CircleButton
                     size="sm"
                     variant="plain"
@@ -1120,7 +1168,7 @@ export function AuditPage() {
               }
               // No left margin: the ledger's frame meets the index's column, so the index's rows sit its
               // 16pt gutter from the frame as from the sidebar on the other side.
-              style={isMobile() ? { margin: 12 } : { marginTop: 8, marginRight: 8, marginBottom: 8 }}
+              style={isMobile() ? { margin: 12 } : indexFolded() ? { margin: LEDGER_MARGIN } : { marginTop: 8, marginRight: LEDGER_MARGIN, marginBottom: 8 }}
               flush
               testID="audit-ledger"
             >
@@ -1186,7 +1234,7 @@ export function AuditPage() {
           </View>
         </If>
 
-        <SidePane open={pane() !== null} onClose={closePane} sheet={isMobile()} label={paneLabel()}>
+        <SidePane open={pane() !== null} onClose={closePane} sheet={paneIsSheet()} label={paneLabel()}>
           <If when={pane()}>
             {(entry) => (
               <If when={entry().kind === "audit"} else={<TaskPane item={entry().item} />}>

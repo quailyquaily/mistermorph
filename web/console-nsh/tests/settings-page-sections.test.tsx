@@ -284,6 +284,8 @@ const AUDIT_API: Record<string, ApiHandler> = {
 
 test("Audit is a section of Settings, after Security: its files and ledger beside the sections, also by its old address", async () => {
   const { app } = await openConsole({
+    // Room for the files beside the ledger (narrower, they are a select in its head: below).
+    width: 1800,
     location: "/e/default/settings",
     api: { ...PERSONA, ...AUDIT_API, "GET /settings/console": { body: consoleSettings() } },
   });
@@ -319,6 +321,90 @@ test("Audit is a section of Settings, after Security: its files and ledger besid
     await opened.app.waitUntil(() => /\/settings\/audit$/.test(lastURL(opened.app)));
     opened.app.dispose();
   }
+});
+
+// The least the ledger keeps on a wide window with an event open (pages/audit/AuditPage.tsx LEDGER_MIN_WIDTH).
+const AUDIT_LEDGER_USABLE = 360;
+const AUDIT_EVENT = JSON.stringify({
+  event_id: "evt_one",
+  run_id: "run_one",
+  ts: "2026-09-21T08:00:00Z",
+  step: 1,
+  action_type: "ToolCallPre",
+  tool_name: "url_fetch",
+  decision: "allow",
+  risk_level: "low",
+  action_summary_redacted: "GET https://example.com/report",
+});
+
+for (const width of [1000, 1280]) {
+  test(`Settings > Audit keeps a usable ledger with an event open, in a ${width} window`, async () => {
+    const { app, calls } = await openConsole({
+      width,
+      location: "/e/default/settings/audit",
+      api: { ...PERSONA, ...AUDIT_API, "GET /proxy:/audit/logs": { body: { exists: true, items: [AUDIT_EVENT] } } },
+    });
+    await app.waitFor("id:settings-audit >> id:audit-ledger");
+    await app.waitFor("label:url_fetch");
+    // No room for the files beside the ledger and an event: they are a select in the ledger's head,
+    // and the ledger follows the sections.
+    const sections = app.layout("id:settings-index")!;
+    const before = app.layout("id:audit-ledger")!;
+    expect(app.count("id:audit-index")).toBe(0);
+    expect(app.shows("id:audit-ledger >> id:audit-index-select")).toBe(true);
+    expect(before.x).toBeGreaterThanOrEqual(sections.x + sections.width - 0.5);
+    expect(before.width).toBeGreaterThanOrEqual(AUDIT_LEDGER_USABLE);
+    await app.press("label:url_fetch");
+    await app.waitFor("id:audit-pane");
+    await app.waitFor("id:audit-pane-json");
+    const ledger = app.layout("id:audit-ledger")!;
+    const pane = app.layout("id:audit-pane")!;
+    expect(ledger.width).toBeGreaterThanOrEqual(AUDIT_LEDGER_USABLE);
+    expect(ledger.x + ledger.width).toBeLessThanOrEqual(width);
+    expect(Math.abs(pane.x + pane.width - width)).toBeLessThan(1);
+    expect(app.count("id:audit-index")).toBe(0);
+    if (width >= 1280) {
+      // The event is a column beside the ledger, which gives it its 384: nothing of the ledger is under it.
+      expect(Math.abs(ledger.width - (before.width - 384))).toBeLessThan(1);
+      expect(pane.x).toBeGreaterThanOrEqual(ledger.x + ledger.width - 0.5);
+    } else {
+      // A column would leave the ledger too little: the event is a drawer over the page, the ledger as it was.
+      expect(Math.abs(ledger.width - before.width)).toBeLessThan(1);
+      expect(pane.x).toBeLessThan(ledger.x + ledger.width);
+    }
+    await app.press("id:audit-pane-close");
+    await app.waitUntil(() => !app.shows("id:audit-pane"));
+    expect(Math.abs(app.layout("id:audit-ledger")!.width - before.width)).toBeLessThan(1);
+    // The select opens the other logs and Tasks, as the index's rows do.
+    await app.press("id:audit-index-select");
+    await app.waitFor("text:Deny");
+    await app.press("text:Deny");
+    await app.waitUntil(() => calls.some((call) => /guard_audit\.deny\.jsonl/.test(JSON.stringify(call))));
+    await app.press("id:audit-index-select");
+    await app.waitFor("text:Tasks");
+    await app.press("text:Tasks");
+    await app.waitUntil(() => app.shows("id:audit-index-select >> text:Tasks"));
+  });
+}
+
+test("Settings > Audit: a window with room for it has the event beside the ledger", async () => {
+  const { app } = await openConsole({
+    width: 1800,
+    location: "/e/default/settings/audit",
+    api: { ...PERSONA, ...AUDIT_API, "GET /proxy:/audit/logs": { body: { exists: true, items: [AUDIT_EVENT] } } },
+  });
+  await app.waitFor("label:url_fetch");
+  const before = app.layout("id:audit-ledger")!;
+  await app.press("label:url_fetch");
+  await app.waitFor("id:audit-pane");
+  const ledger = app.layout("id:audit-ledger")!;
+  const pane = app.layout("id:audit-pane")!;
+  const files = app.layout("id:audit-index")!;
+  expect(app.count("id:audit-index-select")).toBe(0);
+  expect(ledger.x).toBeGreaterThanOrEqual(files.x + files.width - 0.5);
+  expect(Math.abs(ledger.width - (before.width - 384))).toBeLessThan(1);
+  expect(ledger.width).toBeGreaterThanOrEqual(420);
+  expect(pane.x).toBeGreaterThanOrEqual(ledger.x + ledger.width - 0.5);
 });
 
 test("a remote agent's Settings has Audit too, after Status", async () => {
