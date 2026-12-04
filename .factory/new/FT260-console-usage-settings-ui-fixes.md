@@ -49,3 +49,11 @@ Test result
 - Repo test (`gofmt -l` + `go vet ./...` + `go test ./...`): pass.
 - Not checked: no UI was opened.
 - Installs: none. Written outside the worktree and `$TMPDIR`: scratch `/tmp` entries left by tools (recorded in the run's `outside`).
+
+## factory · review · 2026-12-05 01:03
+head: 24e665e98c1acb0cc7fcbf24f6c1263581e03cb0
+verdict: fix
+fix:
+- [P1] web/console-nsh/pages/settings/SettingsPage.tsx:570 (with pages/audit/AuditPage.tsx:972): Audit is mounted whole beside Settings' own 310pt section list, so its ledger loses 310pt at every desktop width; with an event open (384pt side pane) the ledger is about 68pt at a 1280 window and 2pt at the desktop app's 1000 minimum (378/98 on base). Make Audit fit the section's width — e.g. fold its file index into the ledger's head below a container width, or open the event pane as an overlay/sheet when the ledger would fall under a usable minimum — and add a test at 1000 and 1280 that asserts a minimum ledger width with the pane open; the new test in tests/settings-page-sections.test.tsx only checks the column order.
+notes:
+- [P3] web/console-nsh/components/shared/ToolbarPill.tsx:76: ToolbarPillButton always attaches a tooltip while ToolbarPillToggle has `plain` for phones; Usage's pill also shows in the phone bar — consider the same switch.
