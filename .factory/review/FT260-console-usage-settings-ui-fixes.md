@@ -1,6 +1,6 @@
 ---
 branch: factory/FT260-console-usage-settings-ui-fixes
-round: 1
+round: 2
 ---
 # Console UI fixes: Usage page toolbar, Audit and Usage under Settings, unfolded Web console and Logging panels
 
@@ -57,3 +57,14 @@ fix:
 - [P1] web/console-nsh/pages/settings/SettingsPage.tsx:570 (with pages/audit/AuditPage.tsx:972): Audit is mounted whole beside Settings' own 310pt section list, so its ledger loses 310pt at every desktop width; with an event open (384pt side pane) the ledger is about 68pt at a 1280 window and 2pt at the desktop app's 1000 minimum (378/98 on base). Make Audit fit the section's width — e.g. fold its file index into the ledger's head below a container width, or open the event pane as an overlay/sheet when the ledger would fall under a usable minimum — and add a test at 1000 and 1280 that asserts a minimum ledger width with the pane open; the new test in tests/settings-page-sections.test.tsx only checks the column order.
 notes:
 - [P3] web/console-nsh/components/shared/ToolbarPill.tsx:76: ToolbarPillButton always attaches a tooltip while ToolbarPillToggle has `plain` for phones; Usage's pill also shows in the phone bar — consider the same switch.
+
+## factory · 2026-12-05 01:49
+Fixed the review's P1. Commit `fe0c4bdb` on `factory/FT260-console-usage-settings-ui-fixes`.
+- `AuditPage.tsx` measures the page's own width (`audit-page` `onLayout`), the width Settings leaves it beside the 310pt section list. The file index stays beside the ledger only where the index, the ledger (>=360pt) and an open event pane (384pt) all fit; otherwise it folds into the ledger's head as a `SelectField` of the logs and Tasks (`audit-index-select`) and the ledger takes the full width (a 1280 or 1000 window; `pageWidth - 310 - 8 < 360 + 384`).
+- The event `SidePane` is a column while the ledger keeps its 360pt beside it, and a drawer over the page where it would not (a 1000 window: `ledgerRoom - 384 < 360`). At 1280 the ledger keeps 370pt with the pane open as a column, so an event no longer collapses it.
+- Tests: `settings-page-sections.test.tsx` asserts the ledger's width with an event open at 1000, 1280 and 1800 and the index folded/kept; `audit.test.tsx` and `chat-waiting-answer.test.tsx` (which press the index's rows) run in a window with room for the index.
+Test result
+- `nsh check` (web/console-nsh): pass.
+- `WEB_TESTS=0 web/console-nsh/scripts/test.sh tests/audit.test.tsx tests/settings-page-sections.test.tsx tests/chat-waiting-answer.test.tsx`: 3 files, pass (`chat-waiting-answer` failed beside the others and passed on its own, the script's flake retry).
+- Repo test (`gofmt -l` + `go vet ./...` + `go test ./...`): pass.
+- Not checked: no UI was opened. Installs: none.
