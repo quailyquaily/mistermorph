@@ -211,3 +211,7 @@ notes:
 - test gate (`gofmt`/`go vet`/`go test ./...`) passes (173 pkgs). Console `scripts/test.sh`: `solo-workspaces.test.tsx` 24/24.
 - [P2] pre-existing, not this item's: `nsh check` fails on `pages/chat/chatController.ts:889` (`attentionWorks`/`topicAttention` not imported), and `tests/phone-page-bar.test.tsx` + `tests/todo-calendar.test.tsx` fail identically on a clean `origin/master` — the FT254/FT255 merge. Needs its own fix (import both into chatController.ts).
 - Residual: web (browser `Intl.Collator`) ordering has no Chrome test; non-ASCII order may differ web vs native; a language switch does not re-sort until the next load.
+
+## factory · 2026-12-04 21:22
+Shipped: merged into master as e3a0425e, tagged v0.3.168. No linked issue or PR. Branch kept.
+The merge conflicted with FT258 (the same request, already on master) in SoloWorkspacesPage.tsx and tests/solo-workspaces.test.tsx; the coder resolved it. One sort is kept: this item's, in normalizeKnownWorkspaces (knownWorkspaces.ts, by the Console's language); FT258's sort in the page (sortName, byWorkspaceName, sorted) was removed. Tests: this item's source-word and forget checks, FT258's full row order and its order test. On the merged master: gofmt, go vet and go test pass; nsh check passes; settings-channels-grid 22/22, solo-workspaces 25/25, theme-picker-grid 16/16, themes 14/14. The whole Console suite (scripts/test.sh) was not run on the merged master.

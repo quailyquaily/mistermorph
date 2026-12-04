@@ -114,3 +114,6 @@ head: b0d88bebed111cd54d7d68743f9ad7f804dc7c2c
 verdict: pass
 notes:
 - [P3] web/console-nsh/pages/solo/SoloWorkspacesPage.tsx:38: `sortName` strips accents before `localeCompare`, so in a browser (which has real collation) the order is not the reader's locale order ("Ål"/"Örebro" sort as "Al"/"Orebro"). The Console ships en/zh/ja, so only accented folder names in those locales could notice. Fold only where the engine has no collation.
+
+## factory · 2026-12-04 21:22
+Shipped: merged into master as a16c4726, tagged v0.3.168. No linked issue or PR. Branch kept. FT259, the same request built a second time, was merged after it; that merge replaced this item's sort in the page with FT259's in knownWorkspaces.ts (see FT259).

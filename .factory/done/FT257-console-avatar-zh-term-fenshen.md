@@ -96,3 +96,6 @@ notes:
 Checks: `test` (gofmt + go vet + go test ./...) passes (173 packages ok). `nsh check` exit 1 on head and on an origin/master copy with the same two chatController.ts errors — pre-existing. `web/console-nsh/scripts/test.sh`: 225 files, 2 failed (phone-page-bar.test.tsx 3/9, todo-calendar.test.tsx 6/10), the same counts and tests on an origin/master copy; tests/settings-agent-name-set.test.tsx passes 12/12.
 
 Acceptance criteria met: zh `settings_name_set_avatars` is 「分身」 (index.js:4402) and `settings_agent_name_set_note` starts 「分身与子 Agent…」 (index.js:4397); no simplified-Chinese avatar use of 「化身」 remains (only the two allowed homoglyph hits and the deliberately retained zh-tw lines 9530/9535); key names, English and all other languages byte-identical; 「头像」 untouched.
+
+## factory · 2026-12-04 21:22
+Shipped: merged into master as c3720b6b, tagged v0.3.168. No linked issue or PR. Branch kept.
