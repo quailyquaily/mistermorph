@@ -1,3 +1,7 @@
+---
+branch: factory/FT258-solo-manage-workspaces-attached-label-and-alphabetical-items
+round: 1
+---
 # Solo Manage workspaces: drop the `attached` source label, and put the items in alphabetical order
 
 ## lyric · 2026-12-04 07:30
@@ -74,3 +78,33 @@ names differ only in case treat as equal, then fall back to the path so the orde
 - No i18n churn beyond what is already there: if `solo_workspaces_source_attached` becomes unused, its
   removal is out of scope unless the owner asks.
 - Do not reorder or dedup in `normalizeKnownWorkspaces`; the sort is the page's, not the data's.
+
+## factory · plan · 2026-12-04 09:05
+Behaviour
+- (a) Display only: `sourcesOf` drops the `attached` branch, so a row shows `Default` or `Recent` only; an `attached`-only workspace draws no source word. The row keeps its shape (first word shown, full set in the tooltip/accessible name) and the X (Forget) button stays keyed on `recent` alone.
+- (b) The list renders sorted by the name each row shows, case-insensitive and locale-aware, at display time in the page; `normalizeKnownWorkspaces` and the backend order are left as they are.
+
+Scope
+- Only `web/console-nsh`: `pages/solo/SoloWorkspacesPage.tsx` and `tests/solo-workspaces.test.tsx`.
+- Left out on purpose: the runtime, `KnownWorkspace`, `normalizeKnownWorkspaces`, `kinds`, the `kinds.includes("attached")` mapping, the backend sort, and the now-unused `solo_workspaces_source_attached` i18n key.
+
+Decisions
+- Sort comparator: names folded to lower case and without accents, compared with `localeCompare(..., { sensitivity: "base" })`, ties broken by path. The folding is done in the page because the app's JS engine compares by code units whatever `localeCompare` is asked for.
+- The sort lives in the page, not in `knownWorkspaces.ts`.
+
+Checking
+- The list test rewritten to the alphabetical order with no `Attached` word; a new test that a non-alphabetical runtime list renders alphabetically and that case-insensitive ties fall back to path.
+- `web/console-nsh/scripts/test.sh`, `nsh check`, and the repo `test`.
+
+## factory · 2026-12-04 09:15
+Built. Commit `b0d88beb` on `factory/FT258-solo-manage-workspaces-attached-label-and-alphabetical-items`.
+- (a) `SoloWorkspacesPage.tsx`: `sourcesOf` no longer pushes the `attached` label; the row's `<If when={sources().length > 0}>` then hides the word for an attached-only workspace, while `default`/`recent` show as before. The X (Forget) button, keyed on `recent`, is untouched. The `solo_workspaces_source_attached` i18n key is left in place (now unused), as the request asked.
+- (b) `byWorkspaceName(a, b)` (exported) sorts by the shown name: `workspaceName(display)` folded with `normalize("NFD")` + accent strip + lower case, compared by `localeCompare(..., { sensitivity: "base" })`, ties broken by path. The list renders `[...known.items()].sort(byWorkspaceName)`; `knownWorkspaces.ts` and the backend order are unchanged.
+- Tests: the list test now expects the alphabetical order and no `Attached` word (an attached-only row asserts no source word); a new test covers a non-alphabetical runtime list rendering alphabetically and the case-insensitive path tie-break; two other tests' expected row orders updated.
+
+Test result
+- `web/console-nsh/scripts/test.sh tests/solo-workspaces.test.tsx`: pass (1m 59s).
+- `nsh check`: fails on `pages/chat/chatController.ts:889` (`attentionWorks`/`topicAttention` undefined) — the same failure on `origin/master` (checked in a clean worktree), so it is pre-existing and unrelated to this item's two files.
+- Repo `test` (`gofmt` + `go vet` + `go test ./...`): pass. (`go test ./...` only built once `TMPDIR` was moved off the machine's full `/tmp`, which is at 100%.)
+- Not checked: no UI was opened; the change was verified by `nsh check` and the Console test only.
+- Installs: none. Paths written outside the worktree and `$TMPDIR`: `/tmp/cc-master.ts` (a scratch file a tool left; recorded in the run's `outside`).
