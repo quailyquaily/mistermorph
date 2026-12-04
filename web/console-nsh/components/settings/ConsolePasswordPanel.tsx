@@ -1,10 +1,11 @@
-// The Web Console password (the Vue console's ConsolePasswordPanel): Set or Change opens a dialog
-// asking for the new password twice. The copy is the Vue panel's (it had no translations).
+// The Web Console password (the Vue console's ConsolePasswordPanel), a row of the Web Console
+// panel (its first: ConfigSettingsPanel's `lead`): Set or Change opens a dialog asking for the new
+// password twice. The copy is the Vue panel's (it had no translations).
 //
 // Vue to nsh: `save` is `onSave({ new_password })`.
 import { effect, signal, Text, untracked, View } from "nsh";
 import { Button, TextField } from "../ui";
-import { RestartTag, SettingsCard } from "../settings-page/parts";
+import { RestartTag, SettingRow } from "../settings-page/parts";
 import { SettingDialog } from "./SettingDialog";
 
 export interface ConsolePasswordPanelProps {
@@ -47,22 +48,15 @@ export function ConsolePasswordPanel(props: ConsolePasswordPanelProps) {
   }
 
   return (
-    <SettingsCard
-      title="Web Console sign-in"
-      headOnly
-      metaLead={<RestartTag />}
-
-      actions={
-        <Button
-          variant="plain"
-          size="xs"
-          label={props.configured ? "Change password" : "Set password"}
-          disabled={props.saving}
-          onPress={() => open.set(true)}
-          testID="console-password-open"
-        />
-      }
-    >
+    <SettingRow first inline title="Web Console sign-in" status={<RestartTag />} testID="console-password">
+      <Button
+        variant="outlined"
+        size="md"
+        label={props.configured ? "Change password" : "Set password"}
+        disabled={props.saving}
+        onPress={() => open.set(true)}
+        testID="console-password-open"
+      />
       <SettingDialog
         open={open()}
         onOpenChange={(value) => open.set(value)}
@@ -99,6 +93,6 @@ export function ConsolePasswordPanel(props: ConsolePasswordPanelProps) {
           />
         </View>
       </SettingDialog>
-    </SettingsCard>
+    </SettingRow>
   );
 }

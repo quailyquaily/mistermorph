@@ -157,9 +157,10 @@ export const SETTINGS_SECTION_IDS = new Set([
   "tools",
   "mcp",
   "automation",
-  "runtime",
+  "usage",
   "channels",
   "security",
+  "audit",
   "console",
   "system",
   "general",
@@ -174,6 +175,8 @@ export const SETTINGS_SECTION_ALIASES: Record<string, string> = {
   routes: "agent",
   // Installing as an app is a card of General.
   app: "general",
+  // Status (the agent's health and metrics) was at /settings/runtime.
+  runtime: "usage",
 };
 export const UPDATE_RELEASES_URL = "https://mistermorph.com/releases/";
 

@@ -29,7 +29,7 @@ const OVERVIEW = {
 };
 
 test("the runtime panel shows health, model, channels and metrics", async () => {
-  const { app } = await openConsole({ location: "/e/default/settings/runtime", api: { "GET /proxy:/overview": { body: OVERVIEW } } });
+  const { app } = await openConsole({ location: "/e/default/settings/usage", api: { "GET /proxy:/overview": { body: OVERVIEW } } });
   await app.waitFor("id:runtime-panel");
   await app.waitFor("Healthy");
   expect(app.shows("1h 2m")).toBe(true);
@@ -57,7 +57,7 @@ test("the model card shows what the agent reports of its model, and only that", 
     ],
     fallbacks: [{ profile: "backup", provider: "anthropic", model: "claude-sonnet-5-5" }],
   };
-  const { app } = await openConsole({ location: "/e/default/settings/runtime", api: { "GET /proxy:/overview": { body: { ...OVERVIEW, llm } } } });
+  const { app } = await openConsole({ location: "/e/default/settings/usage", api: { "GET /proxy:/overview": { body: { ...OVERVIEW, llm } } } });
   await app.waitFor("id:runtime-model >> text:api.openai.com");
   for (const text of ["fast", "400K tokens", "high", "fast (gpt-5.2) 75%, cheap (gpt-5-mini) 25%", "backup (claude-sonnet-5-5)"]) {
     expect(app.shows(`id:runtime-model >> text:${text}`)).toBe(true);
@@ -84,7 +84,7 @@ test("model details: an earlier agent's provider and model alone add no lines", 
 
 test("a failed overview says so", async () => {
   const { app } = await openConsole({
-    location: "/e/default/settings/runtime",
+    location: "/e/default/settings/usage",
     api: { "GET /proxy:/overview": { status: 502, body: { error: "agent unreachable" } } },
   });
   await app.waitFor("id:runtime-error");
@@ -96,7 +96,7 @@ test("Poke sends the message; a 400 shows in the dialog", async () => {
   const bodies: string[] = [];
   let reject = true;
   const { app } = await openConsole({
-    location: "/e/default/settings/runtime",
+    location: "/e/default/settings/usage",
     api: {
       "GET /proxy:/overview": { body: OVERVIEW },
       "POST /proxy:/poke": (request) => {
@@ -137,7 +137,7 @@ function tasksLine(app: Awaited<ReturnType<typeof openConsole>>["app"], id: stri
 }
 
 test("each entry shows the tasks running in it, nothing when none run; an uncounted one says it is unknown, never 0", async () => {
-  const { app } = await openConsole({ location: "/e/default/settings/runtime", api: { "GET /proxy:/overview": { body: COUNTED } } });
+  const { app } = await openConsole({ location: "/e/default/settings/usage", api: { "GET /proxy:/overview": { body: COUNTED } } });
   await app.waitFor("id:runtime-entry-console");
   // The Console and the chat command need no configuring: they are there in the Console's runtime.
   expect(tasksLine(app, "console")).toBe("2 tasks running");
@@ -159,7 +159,7 @@ test("each entry shows the tasks running in it, nothing when none run; an uncoun
 
 test("an agent that does not count its tasks leaves every count unknown", async () => {
   // OVERVIEW has no running_tasks, as an older agent answers.
-  const { app } = await openConsole({ location: "/e/default/settings/runtime", api: { "GET /proxy:/overview": { body: OVERVIEW } } });
+  const { app } = await openConsole({ location: "/e/default/settings/usage", api: { "GET /proxy:/overview": { body: OVERVIEW } } });
   await app.waitFor("id:runtime-entry-console");
   expect(tasksLine(app, "console")).toBe("Running tasks unknown");
   expect(tasksLine(app, "cli")).toBe("Running tasks unknown");
@@ -169,7 +169,7 @@ test("an agent that does not count its tasks leaves every count unknown", async 
 
 test("a channel's own runtime shows its count, without Console or CLI lines", async () => {
   const { app } = await openConsole({
-    location: "/e/default/settings/runtime",
+    location: "/e/default/settings/usage",
     endpoints: [localEndpoint({ mode: "telegram", url: "http://127.0.0.1:8787" })],
     api: {
       "GET /proxy:/overview": {
@@ -186,7 +186,7 @@ test("a channel's own runtime shows its count, without Console or CLI lines", as
 test("the counts follow tasks starting and finishing with the minute's refresh", async () => {
   let running = { console: 0, cli: 0, telegram: 0 };
   const { app } = await openConsole({
-    location: "/e/default/settings/runtime",
+    location: "/e/default/settings/usage",
     clock: true,
     api: { "GET /proxy:/overview": () => ({ body: { ...OVERVIEW, running_tasks: running } }) },
   });
@@ -225,7 +225,7 @@ test("running counts: only whole counts the agent took are known", () => {
 });
 
 test("the unconfigured channels are listed under their own head, with nothing to unfold", async () => {
-  const { app } = await openConsole({ location: "/e/default/settings/runtime", api: { "GET /proxy:/overview": { body: COUNTED } } });
+  const { app } = await openConsole({ location: "/e/default/settings/usage", api: { "GET /proxy:/overview": { body: COUNTED } } });
   await app.waitFor("id:runtime-unconfigured-list");
   expect(app.shows("id:runtime-unconfigured >> text:NOT CONFIGURED") || app.shows("id:runtime-unconfigured >> text:Not configured")).toBe(true);
   for (const name of ["LINE", "Lark", "Mixin", "WeChat", "WhatsApp", "Bluesky"]) {
@@ -259,7 +259,7 @@ function overviewWithDatabases(databases: unknown) {
 
 test("Runtime metrics list the databases: each file once with its records and size, no tables", async () => {
   const { app } = await openConsole({
-    location: "/e/default/settings/runtime",
+    location: "/e/default/settings/usage",
     api: { "GET /proxy:/overview": { body: overviewWithDatabases(DATABASES) } },
   });
   await app.waitFor("id:runtime-database-rows");
@@ -305,7 +305,7 @@ test("Runtime metrics list the databases: each file once with its records and si
 
 test("an agent that reports no database metrics says so, and the rest of the panel stays", async () => {
   // An agent of an earlier build: no `databases` at all.
-  const { app } = await openConsole({ location: "/e/default/settings/runtime", api: { "GET /proxy:/overview": { body: OVERVIEW } } });
+  const { app } = await openConsole({ location: "/e/default/settings/usage", api: { "GET /proxy:/overview": { body: OVERVIEW } } });
   await app.waitFor("id:runtime-databases-unreported");
   expect(app.shows("This agent does not report database metrics.")).toBe(true);
   expect(app.count("id:runtime-database-rows")).toBe(0);
@@ -315,7 +315,7 @@ test("an agent that reports no database metrics says so, and the rest of the pan
 
 test("malformed database metrics do not break the panel", async () => {
   const { app } = await openConsole({
-    location: "/e/default/settings/runtime",
+    location: "/e/default/settings/usage",
     api: {
       "GET /proxy:/overview": {
         body: overviewWithDatabases([null, "agent.db", { status: "ok" }, { file: "agent.db", status: "odd", size_bytes: "big", tables: "none" }]),

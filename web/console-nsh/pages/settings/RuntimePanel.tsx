@@ -1,4 +1,4 @@
-// Settings › Runtime (the Vue console's RuntimeView, mounted as RuntimePanel): the selected agent's
+// Settings › Status, at /settings/usage (the Vue console's RuntimeView, mounted as RuntimePanel): the selected agent's
 // health, its model, its channels with the tasks running in each, process and database metrics and technical
 // details, refreshed every minute, and Poke, which wakes the agent's awareness loop with a message.
 // In the desktop app, also the app's own JS VM: what it holds against its limits.
@@ -875,19 +875,27 @@ export function RuntimePanel(props: { onPartLayout?: PartLayoutListener } = {}):
             </View>
           </SettingsCard>
         </View>
-
-        <SettingsCard title={t("runtime_technical_details")} list testID="runtime-technical-card">
-          <Ledger rows={technicalRows()} columns={2} testID="runtime-technical" />
-        </SettingsCard>
       </If>
 
+      {/* The app's own VM, under the agent's metrics. It is not the agent's: it shows without the
+          agent's figures too. The desktop app says which VM it is; a browser tab's card has no note. */}
       <If when={showVm}>
         <View {...parts.probe(() => "vm")}>
           <SettingsCard title={t("runtime_vm")} list testID="runtime-vm">
             <View>
-              <Text class="pb-1 pt-2.5 text-sm text-(--text-sm) leading-normal text-subtle">{t(isDesktop() ? "runtime_vm_hint" : "runtime_vm_hint_browser")}</Text>
+              <If when={isDesktop()}>
+                <Text class="pb-1 pt-2.5 text-sm text-(--text-sm) leading-normal text-subtle" testID="runtime-vm-hint">{t("runtime_vm_hint")}</Text>
+              </If>
               <Ledger rows={vmRows(vm())} columns={2} testID="runtime-vm-rows" />
             </View>
+          </SettingsCard>
+        </View>
+      </If>
+
+      <If when={hasData()}>
+        <View {...parts.probe(() => "technical")}>
+          <SettingsCard title={t("runtime_technical_details")} list testID="runtime-technical-card">
+            <Ledger rows={technicalRows()} columns={2} testID="runtime-technical" />
           </SettingsCard>
         </View>
       </If>

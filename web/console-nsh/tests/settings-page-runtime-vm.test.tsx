@@ -1,4 +1,4 @@
-// Settings › Status's app VM card (the section's id is `runtime`): the JS VM the Console runs in, as
+// Settings › Status's app VM card (the section's id is `usage`): the JS VM the Console runs in, as
 // its host reports it (`morph.vm`). In the desktop app, its heap and nodes against its limits, as the
 // shell reads them (desktop/nsh/src/host.rs), sampled only while the card is open (`morph.vm.watch`).
 // In a browser that tells its page's heap (`performance.memory`, host.js `browserVm`), that heap
@@ -24,7 +24,7 @@ const OVERVIEW = {
 
 const LIMITS = { memoryBytes: 268435456, callBudgetMs: 2000, maxNodes: 200000 };
 const USAGE = { jsHeapBytes: 48234496, jsObjects: 312004, nodes: 18342, nodeIds: 20480 };
-const LOCATION = "/e/default/settings/runtime";
+const LOCATION = "/e/default/settings/usage";
 
 const values = (stats: VmStats | null) => Object.fromEntries(vmRows(stats).map((row) => [row.key, row.value]));
 
@@ -183,6 +183,7 @@ test("in the desktop app the card shows the VM against its limits, and is watche
   expect(app.shows("id:runtime-vm-rows >> text:312,004")).toBe(true);
   expect(app.shows("id:runtime-vm-rows >> text:2 s per call")).toBe(true);
   expect(app.shows(`id:runtime-vm >> ${DESKTOP_HINT}`)).toBe(true);
+  expect(app.count("id:runtime-vm-hint")).toBe(1);
   expect(app.shows(`id:runtime-vm >> ${BROWSER_HINT}`)).toBe(false);
   expect(fake.watches).toEqual([true]);
 
@@ -237,9 +238,11 @@ test("in a browser that tells its heap the card shows it against the browser's l
   expect(app.count("id:runtime-vm-rows >> text:Not measured yet")).toBe(2);
   expect(app.shows("id:runtime-vm-rows >> text:No limit")).toBe(true);
   expect(app.count("id:runtime-vm-rows >> text:0")).toBe(0);
-  // The hint is the browser's: what the browser says, which it may round or renew late.
-  expect(app.shows(`id:runtime-vm >> ${BROWSER_HINT}`)).toBe(true);
+  // A browser tab's card has no note: its lines only.
+  expect(app.count("id:runtime-vm-hint")).toBe(0);
+  expect(app.shows(`id:runtime-vm >> ${BROWSER_HINT}`)).toBe(false);
   expect(app.shows(`id:runtime-vm >> ${DESKTOP_HINT}`)).toBe(false);
+  expect(app.texts().some((text) => /not the agent/.test(text))).toBe(false);
   // The card is in the Status section, beside the agent's own figures.
   expect(app.shows("id:runtime-metrics")).toBe(true);
   app.dispose();

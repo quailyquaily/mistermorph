@@ -48,6 +48,7 @@ import { GeneralSection } from "./sections/GeneralSection";
 import { ConsoleSection } from "./sections/ConsoleSection";
 import { UnsupportedSection } from "./sections/UnsupportedSection";
 import { RuntimePanel } from "./RuntimePanel";
+import { AuditPage } from "../audit/AuditPage";
 import { ShortcutsPanel } from "../../components/settings/ShortcutsPanel";
 import { SettingsCreditsPanel } from "../../components/settings/SettingsCreditsPanel";
 import {
@@ -100,7 +101,7 @@ const SECTIONS: Record<string, (s: SettingsStore, pane: PaneTargetValue) => JSX.
   console: (s, pane) => <ConsoleSection s={s} pane={pane} />,
   general: (s) => <GeneralSection s={s} />,
   shortcuts: () => <ShortcutsPanel />,
-  runtime: () => <RuntimePanel />,
+  usage: () => <RuntimePanel />,
   credits: () => <SettingsCreditsPanel />,
 };
 
@@ -564,7 +565,13 @@ export function SettingsPage() {
                             back={<BackButton title={t("settings_title")} onPress={() => mobilePanelVisible.set(false)} testID="settings-back" />}
                           />
                         </If>
-                        {content()}
+                        {/* Audit is a workbench of its own (an index, a ledger, a side pane) with its own
+                            scrollers: it takes the section's place whole, under the section's bar on a phone. */}
+                        <If when={panelKey() === "audit"} else={content()}>
+                          <View class="flex-1" testID="settings-audit">
+                            <AuditPage />
+                          </View>
+                        </If>
                       </View>
                     </If>
                     <If when={panes.shown(2, mobile() && mobileLevel() === 2)}>

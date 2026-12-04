@@ -1,4 +1,4 @@
-// The Usage page's Coding agents button: it opens the Coding agents page (pages/coders), the
+// The Usage page's Coding agents button, in its toolbar pill (components/shared/ToolbarPill.tsx): it opens the Coding agents page (pages/coders), the
 // subscription quota of each local coding CLI the coder tool runs (Codex, Claude Code, the
 // Antigravity CLI, Grok Build). It is in the bar only for the coders installed where the agent runs or
 // that reported a quota, and not for an agent built before the quota routes (they answer 404).
@@ -6,7 +6,7 @@ import { effect, signal, untracked } from "nsh";
 import { endpointState, runtimeApiFetch } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { navigate } from "../../lib/router";
-import { Button } from "../ui";
+import { ToolbarPillButton } from "../shared/ToolbarPill";
 import { normalizeCoderQuota, shownCoders, type CoderQuotaPayload } from "./coder-quota";
 import { t } from "./parts";
 
@@ -38,8 +38,7 @@ export function CoderQuotaButton() {
 
   return (
     <If when={shown()}>
-      <Button
-        variant="outlined"
+      <ToolbarPillButton
         icon="PhTerminalWindow"
         label={t("stats_coders_title")}
         onPress={() => void navigate(endpointRoutePath(endpointState.selectedRef, "/coders"))}

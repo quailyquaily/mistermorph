@@ -109,7 +109,7 @@ test("queued work and a task without questions keep their own marks", async () =
 
 test("the task list calls a running task waiting for its answer so, and nothing else", async () => {
   const { app } = await openConsole({
-    location: "/e/default/audit",
+    location: "/e/default/settings/audit",
     api: {
       "GET /proxy:/audit/files": { body: { default_file: "guard_audit.jsonl", items: [{ name: "guard_audit.jsonl" }] } },
       "GET /proxy:/audit/logs": { body: { exists: true, items: [] } },
@@ -125,7 +125,11 @@ test("the task list calls a running task waiting for its answer so, and nothing 
       },
     },
   });
-  await app.press("id:audit-tasks");
+  // In a window this wide the files and Tasks are a select in the ledger's head.
+  await app.waitFor("id:audit-index-select");
+  await app.press("id:audit-index-select");
+  await app.waitFor("text:Tasks");
+  await app.press("text:Tasks");
   await app.waitFor("Ask about the trip");
   await app.waitFor("Waiting for answer");
   await app.waitFor("Running");

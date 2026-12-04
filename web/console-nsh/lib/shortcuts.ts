@@ -63,7 +63,7 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   { id: "nav.memories", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/memories", defaults: { desktop: "mod+4", web: "alt+shift+4" } },
   { id: "nav.skills", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/skills", defaults: { desktop: "mod+5", web: "alt+shift+5" } },
   { id: "nav.stats", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/stats", defaults: { desktop: "mod+6", web: "alt+shift+6" } },
-  { id: "nav.audit", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/audit", defaults: { desktop: "mod+7", web: "alt+shift+7" } },
+  { id: "nav.audit", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/settings/audit", defaults: { desktop: "mod+7", web: "alt+shift+7" } },
   { id: "nav.settings", group: "navigation", titleKey: "shortcuts_action_go_to", page: "/settings", defaults: { desktop: "mod+,", web: "alt+shift+," } },
   { id: "frame.toggleSidebar", group: "navigation", titleKey: "shortcuts_action_toggle_sidebar", defaults: { desktop: "mod+\\", web: "mod+\\" } },
   { id: "help.shortcuts", group: "help", titleKey: "shortcuts_action_show_shortcuts", defaults: { desktop: "shift+/", web: "shift+/" } },
