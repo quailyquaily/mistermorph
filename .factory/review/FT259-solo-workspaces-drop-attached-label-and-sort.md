@@ -1,3 +1,7 @@
+---
+branch: factory/FT259-solo-workspaces-drop-attached-label-and-sort
+round: 1
+---
 # Solo › Manage Workspaces: drop the "attached" source label, list alphabetically
 
 ## lyric · 2026-12-04 07:29
@@ -165,3 +169,34 @@ Numbered FT259: a concurrent run had already taken FT258 for this same feature
 pushed 07:30). Kept both; this one carries the deeper verification (exact line numbers,
 the i18n keys in all seven languages, the `attached`-only edge case) and the FT258 sibling
 covers the same request more briefly. The owner may drop this one if FT258 suffices.
+
+## factory · plan · 2026-12-04 09:20
+**Behaviour.** Fix 1: in `sourcesOf` (`web/console-nsh/pages/solo/SoloWorkspacesPage.tsx`) drop only the
+`attached` push, keeping `default` and `recent` in priority order; a kinds-`["attached"]`-only workspace
+then yields an empty list and the `If when={sources().length > 0}` guard hides the whole source view —
+chosen behaviour is **no label at all**, no `recent` fallback, no new i18n key. Fix 2: sort in
+`normalizeKnownWorkspaces` (`web/console-nsh/pages/solo/knownWorkspaces.ts`) by the displayed name
+(`workspaceName(item.display)`), tie-breaking by the full `path`, with one `Intl.Collator` built from
+`currentLocale()` and `sensitivity: "base"`.
+
+**Scope.** Those two files and the Console tests that assert the old behaviour. Not changed:
+`internal/ownertools/workspaces.go`, `workspace_list`, `/workspace/known`, the Forget button, the
+`KnownWorkspace` fields, the i18n strings (the now-dead `solo_workspaces_source_attached` key stays in all
+seven languages).
+
+**Decisions.** The `attached`-only row shows nothing, not `recent`. The sort is in the frontend by the
+shown name, not by raw path and not in Go. No new key; the dead key stays.
+
+**Checking.** `test` gate; `nsh check` and `web/console-nsh/scripts/test.sh` in the Console; updated the
+`list` and `forgetting` tests plus one alphabetical-order assertion and one attached-only assertion.
+
+## factory · 2026-12-04 09:42
+Built on `factory/FT259-solo-workspaces-drop-attached-label-and-sort` (`f5f396887e3a`), one commit.
+- Fix 1: the `attached` push is gone from `sourcesOf`; a kinds-`["attached"]`-only row shows no source view, and no string says "Attached" anywhere.
+- Fix 2: `normalizeKnownWorkspaces` sorts by the shown name (case-insensitive `Intl.Collator` from `currentLocale()`, one built), ties by path; the Go order, the API and the Forget button are untouched.
+- Decisions: attached-only → no label (not `recent`); sort in the frontend by the shown name; the dead `solo_workspaces_source_attached` key left in all seven languages.
+- Installs: none.
+- test result: the repo gate (`gofmt` clean, `go vet ./...`, `go test ./...`) passes; `web/console-nsh/scripts/test.sh` passes, `solo-workspaces.test.tsx` green (4 flaky neighbours — android-notifications, action-popups, keyboard-shortcuts-model, todo-calendar — all passed on the script's own retry).
+- `nsh check` fails, but on `pages/chat/chatController.ts:889` (`attentionWorks`/`topicAttention` not imported), a pre-existing break on `origin/master` from the FT254/FT255 merge; verified identical on a clean `origin/master` worktree. Not this item's, not fixed here. A coder commit that fixed it was reverted (out of plan).
+- Not checked by hand: the rendered page (no browser looked at it).
+- Written outside the worktree: /tmp/factory_dir_path.txt (named "factory" but not after the item; possibly another program's).
