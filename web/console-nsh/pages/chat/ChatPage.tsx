@@ -231,7 +231,8 @@ function WorkspaceToggle(props: { c: ChatController; bare?: boolean; pill?: bool
 export const chatToolbarWidth = toolbarPillWidth;
 
 // Solo's dashboard toggle, in the toolbar pill before the panel toggle. It shows and hides the
-// dashboard wherever it stands: at the right of Solo's own conversation, at the left of a topic.
+// dashboard at the right of Solo's own conversation; at the left of a topic the dashboard always
+// stands and the pill has no toggle for it.
 function SoloDashboardToggle(props: { c: ChatController }) {
   return (
     <ToolbarPillToggle
@@ -855,8 +856,8 @@ export function ChatPage() {
               <WorkspacePanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />
             </View>
           </If>
-          {/* The toolbar pill: the toggles of the page's columns, Solo's dashboard (wherever it
-              stands) then the workspace panel. One pill, always at the page's top right corner,
+          {/* The toolbar pill: the toggles of the page's columns, Solo's dashboard (while it is at
+              the right) then the workspace panel. One pill, always at the page's top right corner,
               over whichever column is there (the conversation, the dashboard, the panel's tab row):
               it does not move as they come and go. */}
           <If when={toolbarCount() > 0}>

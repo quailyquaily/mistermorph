@@ -55,13 +55,13 @@ test("a thread opened from the dashboard has that dashboard at its left: the gro
   expect(side(app)).toBe("right");
   expect(app.count("id:chat-topic-sidebar")).toBe(0);
   const unscrolled = y(app, row("idle"));
-  const head = y(app, HOME);
+  const head = y(app, "id:chat-solo-dashboard-head");
   await app.scroll("id:chat-solo-dashboard-scroll", 140);
   await settle(app);
   const scrolled = y(app, row("idle"));
   expect(unscrolled - scrolled).toBeGreaterThan(100);
-  // Solo's row is the head: it stays while the rows scroll, so the way back is always there.
-  expect([y(app, HOME), app.layout(HOME)!.clipped]).toEqual([head, false]);
+  // The head (Solo's row, once a thread is open) stays while the rows scroll, so the way back is always there.
+  expect([y(app, "id:chat-solo-dashboard-head"), app.layout("id:chat-solo-dashboard-head")!.clipped]).toEqual([head, false]);
   const before = { width: app.layout(DASHBOARD)!.width, rest: y(app, row("rest")) };
   await app.press(row("idle"));
   await app.waitFor("text:Conversation of idle.");
@@ -96,16 +96,17 @@ test("the open topic's row is the selected one, in each section that lists it, a
   await app.waitFor(DASHBOARD);
   await openGroups(app);
   const rows = [HOME, pin("plain"), row("ask"), row("run"), row("idle"), row("rest"), job("backup")];
-  expect(selectedOf(app, rows)).toEqual([HOME]);
+  // At Solo nothing is selected, and Solo's own row is not there.
+  expect(app.count(HOME)).toBe(0);
+  expect(selectedOf(app, rows.slice(1))).toEqual([]);
   const quiet = fill(app, row("run"));
-  const mark = fill(app, HOME);
-  expect(mark).not.toBe(quiet);
   await app.press(row("run"));
   await app.waitFor("text:Conversation of run.");
   await settle(app, 1500);
   expect(selectedOf(app, rows)).toEqual([row("run")]);
-  // The topic list's selection: a soft fill, the same as Solo's row had, and nothing on the others.
-  expect([fill(app, row("run")), fill(app, HOME), fill(app, row("ask"))]).toEqual([mark, quiet, quiet]);
+  // The topic list's selection: a soft fill, and nothing on the others, Solo's row included.
+  expect(fill(app, row("run"))).not.toBe(quiet);
+  expect([fill(app, HOME), fill(app, row("ask"))]).toEqual([quiet, quiet]);
   // A pinned topic and a job's are topics opened from it too.
   await app.press(pin("plain"));
   await app.waitFor("text:Conversation of plain.");
@@ -149,35 +150,32 @@ test("the open thread's row moves with its work from group to group, and stays t
   expect(app.shows("text:Conversation of run.")).toBe(true);
 });
 
-test("Solo's row is the dashboard's first, the selected one at Solo, and the way back from a thread", async () => {
+test("Solo's row is the way back from a thread, at the dashboard's head; at Solo itself it is not there", async () => {
   const { app } = await openSoloWork(work());
   await app.waitFor(DASHBOARD);
-  expect(app.count(`${DASHBOARD} >> ${HOME}`)).toBe(1);
-  expect(app.accessibility(HOME)).toMatchObject({ role: "button", label: "Solo", selected: true });
-  // Over the sections.
-  expect(y(app, HOME)).toBeLessThan(y(app, "id:solo-pinned-section"));
-  // At Solo a press on it goes nowhere.
-  const entries = () => app.host.calls().filter((call) => call.name === "morph.history").length;
-  const atSolo = entries();
-  await app.press(HOME);
-  await settle(app);
-  expect([entries(), app.shows("text:Solo answers here.")]).toEqual([atSolo, true]);
+  // At Solo there is nowhere to go back to: no row, and the head keeps its place over the sections.
+  expect(app.count(HOME)).toBe(0);
+  const head = y(app, "id:solo-pinned-section");
   await app.press(row("ask"));
   await app.waitFor("text:Conversation of ask.");
   await settle(app, 1500);
-  expect(selected(app, HOME)).toBe(false);
+  expect(app.count(`${DASHBOARD} >> ${HOME}`)).toBe(1);
+  expect(app.accessibility(HOME)).toMatchObject({ role: "button", label: "Back to Solo" });
+  // Over the sections, which stand where they stood.
+  expect(y(app, HOME)).toBeLessThan(y(app, "id:solo-pinned-section"));
+  expect(y(app, "id:solo-pinned-section")).toBe(head);
   // No other way back takes room there: the row is it.
   expect(app.count("id:chat-solo-back")).toBe(0);
   await app.press(HOME);
   await app.waitFor("text:Solo answers here.");
   await settle(app, 1500);
   expect(lastURL(app)).toBe("/e/default/chat/_solo");
-  expect(selected(app, HOME)).toBe(true);
+  expect(app.count(HOME)).toBe(0);
   expect(side(app)).toBe("right");
-  // With no thread at all it is there too, over what the sections say.
+  // With no thread at all there is none either.
   const none = await openSoloWork(world());
   await none.app.waitFor(DASHBOARD);
-  expect(selected(none.app, HOME)).toBe(true);
+  expect(none.app.count(HOME)).toBe(0);
   expect(none.app.count("id:solo-pinned-empty")).toBe(1);
   // A phone's sheet lies over Solo's conversation: it has no row for it.
   const phone = await openSoloWork(work(), { width: 390, height: 844 });
@@ -205,46 +203,31 @@ test("a topic opened from an overview has the way back there over the dashboard,
   expect(app.count("id:chat-solo-back")).toBe(0);
 });
 
-test("the toolbar pill's toggle hides and shows the dashboard where it stands, beside Solo and beside a thread, one choice for both", async () => {
+test("the toolbar pill's toggle hides and shows the dashboard beside Solo; beside a thread the dashboard always stands and has no toggle", async () => {
   const { app } = await openSoloWork(work());
   await app.waitFor(DASHBOARD);
   await openGroups(app, ["other"]);
   const toggle = () => [app.count(`id:chat-toolbar >> ${TOGGLE}`), app.accessibility(TOGGLE)?.label];
   expect(toggle()).toEqual([1, "Hide Solo dashboard"]);
-  // Beside a thread: the same toggle, and it hides the dashboard at the left.
+  // Beside a thread the dashboard is the page's list, with the way back: no toggle for it.
   await app.press(row("idle"));
   await app.waitFor("text:Conversation of idle.");
   await settle(app, 1500);
-  expect([side(app), ...toggle()]).toEqual(["left", 1, "Hide Solo dashboard"]);
-  const wide = app.layout("id:chat-composer")!.width;
+  expect([side(app), app.count(DASHBOARD), app.count(TOGGLE)]).toEqual(["left", 1, 0]);
+  // Back at Solo the toggle is there again, and hides the dashboard at the right.
+  await app.press(HOME);
+  await app.waitFor("text:Solo answers here.");
+  await settle(app, 1500);
+  expect(toggle()).toEqual([1, "Hide Solo dashboard"]);
   await app.press(TOGGLE);
   await app.waitFor(DASHBOARD, { state: "gone" });
   await settle(app, 1500);
   expect(dashboardKept(app)).toEqual(["false"]);
   expect(toggle()).toEqual([1, "Show Solo dashboard"]);
-  // The thread takes the room, and no other list comes in its place.
   expect(app.count("id:chat-topic-sidebar")).toBe(0);
-  expect(app.shows("text:Conversation of idle.")).toBe(true);
-  expect(app.layout("id:chat-composer")!.width).toBeGreaterThan(wide);
-  // Shut there, it is shut at Solo too (the browser's Back is the way there now).
-  await app.host.send("morph.pop", { location: "/e/default/chat/_solo" });
-  await app.waitFor("text:Solo answers here.");
-  await settle(app, 1500);
-  expect([app.count(DASHBOARD), ...toggle()]).toEqual([0, 1, "Show Solo dashboard"]);
-  // Shown again at Solo, at the right, and still shown beside the thread, at the left.
+  // Shown again at Solo, at the right.
   await app.press(TOGGLE);
   await app.waitFor(DASHBOARD);
   await settle(app, 1500);
   expect([side(app), dashboardKept(app)]).toEqual(["right", ["false", "true"]]);
-  await app.press(row("idle"));
-  await app.waitFor("text:Conversation of idle.");
-  await settle(app, 1500);
-  expect([app.count(DASHBOARD), side(app)]).toEqual([1, "left"]);
-  // And shown again beside a thread it was hidden beside.
-  await app.press(TOGGLE);
-  await app.waitFor(DASHBOARD, { state: "gone" });
-  await app.press(TOGGLE);
-  await app.waitFor(DASHBOARD);
-  await settle(app, 1500);
-  expect([side(app), selected(app, row("idle")), dashboardKept(app)]).toEqual(["left", true, ["false", "true", "false", "true"]]);
 });

@@ -2,6 +2,7 @@
 // name, its line and its picture) that opens the Themes dialog as a whole, and the dialog, with
 // every theme's picture, grouped by light and dark, the current one outlined and ticked, in a grid
 // of two columns on phones and three on desktops (lib/layout.ts `isMobile`).
+// Setup's appearance step shows the same row as a field under its label (`field`).
 // Choosing a theme shows it at once and keeps it on this device (lib/stores/themeStore.js).
 import { signal, Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -104,7 +105,7 @@ function gridColumns() {
 }
 
 /**
- * Every theme (the Themes dialog's, and Setup's appearance step's): light ones first, then dark
+ * Every theme (the Themes dialog's): light ones first, then dark
  * ones, each group a grid of two equal columns on phones and three on desktops; a short last row
  * starts at the left, its cards as wide as the others. `themes` and `onPartLayout` are for tests
  * (another list of themes; where the
@@ -155,7 +156,12 @@ function ThemesDialog(props: {
  * one button as a whole that opens the Themes dialog. The dialog sits beside the button, not in it,
  * so its cards are no controls inside another; closing it gives the focus back to the row.
  */
-export function ThemeSetting(props: { themes?: readonly Theme[]; onPartLayout?: PartLayoutListener }) {
+export function ThemeSetting(props: {
+  themes?: readonly Theme[];
+  onPartLayout?: PartLayoutListener;
+  /** Setup's appearance step: a field under its own label, so a bordered box with no Theme label in it. */
+  field?: boolean;
+}) {
   const open = signal(false);
   const theme = () => themeOf(themeState.theme);
   // Found by the settings search under "Theme", and ringed when it leads here.
@@ -164,20 +170,26 @@ export function ThemeSetting(props: { themes?: readonly Theme[]; onPartLayout?: 
     <View
       ref={reveal.ref}
       style={reveal.style()}
-      class={`rounded-(--radius) border-t border-line-soft ${reveal.ringed() ? "ring-2 ring-blue" : ""}`}
+      class={`rounded-(--radius) ${props.field ? "" : "border-t border-line-soft"} ${reveal.ringed() ? "ring-2 ring-blue" : ""}`}
       testID="settings-theme"
     >
       <BaseButton
         onPress={() => open.set(true)}
         accessibilityLabel={`${t("settings_theme_title")}, ${theme().name}`}
         testID="settings-theme-row"
-        class="-mx-2 flex-row items-center gap-4 rounded-(--radius) px-2 py-3 transition-colors duration-120 hover:bg-hover focus-visible:bg-hover active:bg-selection"
+        class={`flex-row items-center gap-4 transition-colors duration-120 active:bg-selection ${
+          props.field
+            ? `${CARD_CORNERS} border border-line-faint bg-card py-3 pl-4 pr-3 hover:bg-hover-soft focus-visible:bg-hover-soft`
+            : "-mx-2 rounded-(--radius) px-2 py-3 hover:bg-hover focus-visible:bg-hover"
+        }`}
       >
         <View class="min-w-0 flex-1 gap-1">
-          <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground" testID="settings-theme-label">
-            {t("settings_theme_title")}
-          </Text>
-          <Text class="text-(--text-13) leading-(--leading-17) text-foreground" testID="settings-theme-name">
+          <If when={!props.field}>
+            <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground" testID="settings-theme-label">
+              {t("settings_theme_title")}
+            </Text>
+          </If>
+          <Text class={props.field ? "text-sm text-(--text-sm) font-semibold text-foreground" : "text-(--text-13) leading-(--leading-17) text-foreground"} testID="settings-theme-name">
             {theme().name}
           </Text>
           <Text class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground">{t(theme().summaryKey)}</Text>

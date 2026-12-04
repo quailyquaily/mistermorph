@@ -199,30 +199,6 @@ test("the list of a closed app opens again without a row for Solo, and with the 
 
 for (const { name, width, height } of SCREENS) {
   const phone = width < 500;
-  test(`${name}, Solo the only topic: the list is empty with the mode menu, which goes to Solo and back, again and again`, async () => {
-    const { app } = await openConsole({ width, height, location: "/e/default/chat", api: api([SOLO]) });
-    await app.waitFor("id:chat-topic-sidebar");
-    await app.waitFor("id:chat-mode-menu-trigger");
-    expectRows(app, []);
-    for (let round = 0; round < 2; round += 1) {
-      await chooseChatMode(app, "solo");
-      await app.waitFor("text:Solo answers here.");
-      await app.waitUntil(() => lastURL(app) === "/e/default/chat/_solo");
-      expectSoloMenu(app, phone);
-      await chooseChatMode(app, "topics");
-      // On a phone Solo's conversation stays open over the list; a desktop comes back from Settings.
-      if (phone) {
-        await app.press("id:chat-back");
-        await app.waitFor("id:chat-back", { state: "gone" });
-      }
-      await app.waitFor("id:chat-topics-title >> text:Topics");
-      expectRows(app, []);
-    }
-    // A new topic is made from the empty list as from any.
-    await app.press(phone ? "id:chat-topic-new-fab" : "id:chat-topic-new");
-    await app.waitFor("text:New Topic");
-  });
-
   test(`${name}: the mode menu goes between Solo and the topics, again and again, with the list as it was`, async () => {
     const { app } = await openConsole({ width, height, location: "/e/default/chat", api: api() });
     await app.waitFor("id:chat-topic-row-plain-1");

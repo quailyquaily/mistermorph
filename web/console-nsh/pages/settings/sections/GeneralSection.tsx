@@ -4,7 +4,8 @@
 // its steps are this device's appearance and the selected agent's own.
 import { Text, untracked, View } from "nsh";
 import { Button } from "../../../components/ui";
-import { chatModeState, localeState } from "../../../lib/stores/index.js";
+import { localeState } from "../../../lib/stores/index.js";
+import { ChatModeSetting } from "../../../components/settings/ChatModeSetting";
 import { SettingSelect } from "../../../components/settings/SettingFields";
 import { FontSizeSetting } from "../../../components/settings/FontSize";
 import { ThemeSetting } from "../../../components/settings/ThemePicker";
@@ -105,24 +106,10 @@ export function GeneralSection(props: { s: SettingsStore }) {
               />
             </View>
           </SettingRow>
+          <ChatModeSetting />
           <ThemeSetting />
           <FontSizeSetting />
           <RunSetupRow s={s} />
-          {/* The Language row's column (settingControlBox): the fields are one width, edge on edge. */}
-          <SettingRow title={t("settings_chat_mode_title")} note={t("settings_chat_mode_hint")}>
-            <View class={settingControlBox()}>
-              <SettingSelect
-                value={chatModeState.mode}
-                options={[
-                  { title: t("chat_topics_title"), value: "topics" },
-                  { title: t("chat_topic_solo"), value: "solo" },
-                ]}
-                onChange={(value) => chatModeState.setMode(value)}
-                label={t("settings_chat_mode_title")}
-                testID="settings-chat-mode"
-              />
-            </View>
-          </SettingRow>
           <View class="border-t border-line-soft">
             <TopicNotificationSetting />
           </View>

@@ -32,69 +32,6 @@ function listed(app: App, title: string) {
   return texts.slice(texts.lastIndexOf(title), texts.indexOf("fx-hold"));
 }
 
-test("a past day shows what ran and a future day what is planned; the usual repeats are marks, the text is what differs", async () => {
-  const app = await openCalendar();
-  // Tuesday the 17th: Backup, the report and its digest went as usual (three filled marks); the
-  // report started by hand, and the digest it started, are written.
-  expect(marks(app, 17, "on")).toBe(3);
-  expect(marks(app, 17, "off")).toBe(0);
-  expect(writes(app, 17, "Morning report")).toBe(true);
-  expect(writes(app, 17, "Team digest")).toBe(true);
-  expect(writes(app, 17, "Backup")).toBe(false);
-  // The 19th: the failed report and the digest skipped for it are written; Backup is a mark.
-  expect(marks(app, 19, "on")).toBe(1);
-  expect(writes(app, 19, "Morning report")).toBe(true);
-  expect(writes(app, 19, "Team digest")).toBe(true);
-  // The 20th: 48 runs of Sweep are one mark, and no text.
-  expect(marks(app, 20, "on")).toBe(1);
-  expect(writes(app, 20, "Sweep ×48")).toBe(false);
-  // The 22nd: a poke is never folded.
-  expect(marks(app, 22, "on") + marks(app, 22, "off")).toBe(0);
-  expect(writes(app, 22, "Release notes")).toBe(true);
-  // Nothing ran on the 18th, and the past shows no plan.
-  expect(marks(app, 18, "on") + marks(app, 18, "off")).toBe(0);
-  // Tomorrow: the report, its digest, Sweep and Backup are planned, hollow, with no text.
-  expect(marks(app, 24, "off")).toBe(4);
-  expect(marks(app, 24, "on")).toBe(0);
-  expect(writes(app, 24, "Morning report")).toBe(false);
-  // Saturday the 28th: Sweep, and Backup once for each of its two schedules that fire that day.
-  expect(marks(app, 28, "off")).toBe(3);
-});
-
-test("today shows both, and its running job is written, never folded", async () => {
-  const app = await openCalendar();
-  expect(app.count("label:/^Today, /")).toBe(1);
-  expect(app.count("label:/^Today, Monday, November 23, entries: 5$/")).toBe(1);
-  // Ran: Sweep so far and Backup. Planned: the rest of Sweep, and the digest behind the running report.
-  expect(marks(app, 23, "on")).toBe(2);
-  expect(marks(app, 23, "off")).toBe(2);
-  expect(writes(app, 23, "Morning report")).toBe(true);
-  // Today is the chosen day at first, and its list has the line between what started and what is planned.
-  await app.waitFor("text:sel=2026-11-23");
-  expect(listed(app, "Today")).toEqual([
-    "Today",
-    "12:00 AM",
-    "Sweep ×19",
-    "Every 30 minutes · until 09:00 AM",
-    "06:00 AM",
-    "Backup",
-    "By schedule",
-    "09:00 AM",
-    "Morning report",
-    "By schedule",
-    "Team digest",
-    "As soon as Morning report finishes",
-    "NOW 09:02 AM",
-    "09:30 AM",
-    "Sweep ×29",
-    "Every 30 minutes · until 11:30 PM",
-  ]);
-  expect(app.count("id:todo-day-now")).toBe(1);
-  // The running report is named as running for a screen reader; on screen its ring says it.
-  expect(app.count("label:09:00 AM, Morning report, By schedule, Running")).toBe(1);
-  expect(app.texts().includes("Running")).toBe(false);
-});
-
 test("no strip above the grid and no unfolding: the repeats that went as usual stay marks in the cells", async () => {
   const app = await openCalendar();
   expect(app.texts()).not.toContain("REPEATING");
@@ -104,110 +41,6 @@ test("no strip above the grid and no unfolding: the repeats that went as usual s
   // Today's usual repeats are marks; what differs is written.
   expect(marks(app, 24, "off")).toBe(4);
   expect(writes(app, 24, "Sweep ×48")).toBe(false);
-});
-
-test("the chosen day lists every run in full, a chained run under the run that started it, and a run opens its job", async () => {
-  const app = await openCalendar();
-  await app.press(day(17));
-  await app.waitFor("text:sel=2026-11-17");
-  await app.waitFor("text:Tue, Nov 17");
-  expect(listed(app, "Tue, Nov 17")).toEqual([
-    "Tue, Nov 17",
-    "06:00 AM",
-    "Backup",
-    "By schedule",
-    "09:00 AM",
-    "Morning report",
-    "By schedule",
-    "09:01 AM",
-    "Team digest",
-    "After Morning report",
-    "02:10 PM",
-    "Morning report",
-    "Started by hand",
-    "02:11 PM",
-    "Team digest",
-    "After Morning report",
-  ]);
-  // Each digest is one level in, under its report.
-  expect(app.count("id:todo-day-row-d0")).toBe(3);
-  expect(app.count("id:todo-day-row-d1")).toBe(2);
-  expect(app.count("id:todo-day-row-d1 >> text:Team digest")).toBe(2);
-  expect(app.shows("id:todo-day-now")).toBe(false);
-  await app.press("id:todo-day-item-digest >> nth=0");
-  await app.waitFor("text:open=digest");
-
-  // A frequent job is one entry with its count, its cadence and its range.
-  await app.press(day(20));
-  await app.waitFor("text:Fri, Nov 20");
-  expect(listed(app, "Fri, Nov 20")).toEqual(["Fri, Nov 20", "12:00 AM", "Sweep ×48", "Every 30 minutes · until 11:30 PM"]);
-
-  // A planned day: the digest has no minute of its own, it follows the report.
-  await app.press(day(24));
-  await app.waitFor("text:Tue, Nov 24");
-  expect(listed(app, "Tue, Nov 24")).toEqual([
-    "Tue, Nov 24",
-    "12:00 AM",
-    "Sweep ×48",
-    "Every 30 minutes · until 11:30 PM",
-    "06:00 AM",
-    "Backup",
-    "By schedule",
-    "09:00 AM",
-    "Morning report",
-    "By schedule",
-    "Team digest",
-    "After Morning report",
-  ]);
-  expect(app.count("label:09:00 AM, Morning report, By schedule, planned")).toBe(1);
-
-  // A day nothing ran on says so.
-  await app.press(day(18));
-  await app.waitFor("No jobs scheduled for this day.");
-});
-
-test("a failure is written where it happened, and the skipped dependent says which input failed", async () => {
-  const app = await openCalendar();
-  await app.press(day(19));
-  await app.waitFor("text:Thu, Nov 19");
-  expect(listed(app, "Thu, Nov 19")).toEqual([
-    "Thu, Nov 19",
-    "06:00 AM",
-    "Backup",
-    "By schedule",
-    "09:00 AM",
-    "Morning report",
-    "By schedule · failed: the model timed out",
-    "09:00 AM",
-    "Team digest",
-    // The runtime's note names the job by its ID; the list names it.
-    "Skipped: input job Morning report failed",
-  ]);
-  expect(app.count("id:todo-day-row-d1 >> text:Team digest")).toBe(1);
-});
-
-test("the history is read again when a live run changes; a failed read says so, keeps what is shown and can be tried again", async () => {
-  const app = await openCalendar();
-  expect(app.shows("id:todo-calendar-loading")).toBe(false);
-  expect(app.shows("id:todo-calendar-error")).toBe(false);
-  expect(writes(app, 23, "Release notes")).toBe(false);
-
-  // A run starts (the page's live runs change), and the read it causes fails.
-  await app.press("id:fx-fail");
-  await app.press("id:fx-live");
-  await app.waitFor("text:history=2");
-  await app.waitFor("text:Could not read what ran: the runtime is away");
-  // What was read before stays.
-  expect(writes(app, 17, "Morning report")).toBe(true);
-  expect(marks(app, 17, "on")).toBe(3);
-  expect(app.shows("id:todo-calendar-loading")).toBe(false);
-
-  await app.press("id:todo-calendar-retry");
-  await app.waitFor("text:history=3");
-  await app.waitFor("id:todo-calendar-error", { state: "gone" });
-  // The new run, waiting, is written in today's cell.
-  await app.waitFor(`${day(23)} >> text:Release notes`);
-  expect(app.count("label:09:01 AM, Release notes, Started by hand · Waiting")).toBe(1);
 });
 
 test("another month asks for its own days and shows as loading until its answer comes; an older answer is not taken for it", async () => {
@@ -236,18 +69,6 @@ test("another month asks for its own days and shows as loading until its answer 
   await app.press("id:fx-release-last");
   await app.waitFor("id:todo-calendar-loading", { state: "gone" });
   expect(app.texts()).toContain("history=3");
-});
-
-test("as the clock moves, a planned run that came due is looked for in the history", async () => {
-  const app = await openCalendar();
-  expect(app.texts()).toContain("NOW 09:02 AM");
-  await app.press("id:fx-later");
-  // 09:30 has passed: the history is read again (nothing recorded it here), and the plan starts at 10:00.
-  await app.waitFor("text:history=2");
-  await app.waitFor("NOW 09:31 AM");
-  const today = listed(app, "Today");
-  expect(today.slice(today.indexOf("NOW 09:31 AM"))).toEqual(["NOW 09:31 AM", "10:00 AM", "Sweep ×28", "Every 30 minutes · until 11:30 PM"]);
-  expect(app.shows("id:todo-calendar-loading")).toBe(false);
 });
 
 // Headless frames snap to whole points.

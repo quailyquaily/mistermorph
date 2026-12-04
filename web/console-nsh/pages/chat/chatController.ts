@@ -799,14 +799,15 @@ export function createChatController() {
   // threads and the jobs at work, pages/solo/SoloDashboard.tsx). It stands at the right of Solo's
   // own conversation, and crosses to the left of a topic opened from it, where it is the page's
   // list as the topics are in Topics mode: the same column, as the reader left it (FT255). There
-  // with or without any thread. Open unless the reader shut it, in either place; the choice is
-  // kept on this device. One column stands at the conversation's right at a time: the workspace
+  // with or without any thread. At the right it is open unless the reader shut it, and the choice
+  // is kept on this device. One column stands at the conversation's right at a time: the workspace
   // panel, while it is open, takes the dashboard's place there, and opening either closes the
-  // other (the two toggles of the chat page's toolbar pill). At a topic's left it stands whatever
-  // the panel does.
+  // other (the two toggles of the chat page's toolbar pill). At a topic's left it always stands,
+  // whatever the reader chose at the right and whatever the panel does: it is the page's list and
+  // holds the way back to Solo, so its toggle is not in the pill there.
   const soloDashboardWanted = signal(localStore.getItem(SOLO_DASHBOARD_STORAGE_KEY) !== "false");
-  const soloDashboardAvailable = () => soloMode() && !mobileTopicSplitEnabled();
-  const soloDashboardOpen = () => soloDashboardWanted() && !(soloThreadsAtRight() && workspaceSidebarAvailable() && workspaceSidebarOpen());
+  const soloDashboardAvailable = () => soloMode() && !mobileTopicSplitEnabled() && soloThreadsAtRight();
+  const soloDashboardOpen = () => !soloThreadsAtRight() || (soloDashboardWanted() && !(workspaceSidebarAvailable() && workspaceSidebarOpen()));
   const soloDashboardToggleLabel = () => (soloDashboardOpen() ? t("chat_solo_dashboard_close") : t("chat_solo_dashboard_open"));
   function setSoloDashboardWanted(open: boolean) {
     soloDashboardWanted.set(open);

@@ -91,7 +91,16 @@ test("a changed name is saved and shown on the last page", async () => {
 
 test("the appearance applies as it is chosen; Save only goes back", async () => {
   const { app, world } = await edit("appearance");
+  // The theme is one row, as in Settings: its dialog has the themes.
+  expect(app.count("id:settings-theme-midnight")).toBe(0);
+  await app.press("id:settings-theme-row");
+  await app.waitFor("id:settings-theme-midnight");
   await app.press("id:settings-theme-midnight");
+  await app.press("id:settings-themes >> label:Close");
+  await app.waitFor("id:settings-themes", { state: "gone" });
+  // The chat's mode: the mode menu's cards.
+  await app.press("id:setup-chat-mode-option-solo >> text:Solo");
+  expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.value === "solo")).toBe(true);
   expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.value === "midnight")).toBe(true);
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-done-value-appearance >> text:/Midnight/");

@@ -21,9 +21,9 @@ import { computed, Scroll, Text, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { Accordion, ACCORDION_TITLE_INSET, type AccordionFocus } from "../../components/shared/Accordion";
-import { TipButton, Tip } from "../../components/ui";
+import { BackButton, TipButton, Tip } from "../../components/ui";
 import { SOLO_PREVIEW_ROWS } from "../../lib/core/solo-overview.js";
-import { SoloGroupState, SoloHomeRow, SoloJobRowView, SoloListState, SoloLoadError, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
+import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
 import { soloJobs, soloJobsError, soloJobsStatus, soloThreadsError, soloThreadsStatus, useSoloPinnedOrder, useSoloWork, type SoloThreadGroup } from "./soloWork";
 
 function SectionHead(props: { title: string; seeAll: string; mobile: boolean; onSeeAll: () => void; testID: string }) {
@@ -142,9 +142,10 @@ export function SoloDashboard(props: {
       <If when={props.home}>
         <View class="h-[57px] flex-row items-center gap-1 px-3" style={{ paddingRight: props.headEnd ? props.headEnd + 20 : 12 }} testID="chat-solo-dashboard-head">
           {props.top}
-          <View class="min-w-0 flex-1">
-            <SoloHomeRow selected={Boolean(props.home?.selected)} onPress={() => props.home?.onPress()} />
-          </View>
+          {/* The way back from a thread: the regular back button. On Solo itself there is none, and the head keeps its height. */}
+          <If when={!props.home?.selected}>
+            <BackButton title={t("chat_back_to_solo")} onPress={() => props.home?.onPress()} testID="solo-home" />
+          </If>
         </View>
       </If>
       <Scroll

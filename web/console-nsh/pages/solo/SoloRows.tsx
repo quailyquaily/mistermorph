@@ -241,31 +241,6 @@ export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; select
   );
 }
 
-/**
- * Solo's own row, the dashboard's head: the way to Solo's conversation from a topic opened beside
- * the dashboard, and the selected row while that conversation is the one shown.
- */
-export function SoloHomeRow(props: { selected: boolean; onPress: () => void }) {
-  return (
-    <View
-      role="button"
-      onPress={() => props.onPress()}
-      accessibilityLabel={t("chat_topic_solo")}
-      accessibilityState={{ selected: props.selected }}
-      tooltip={props.selected ? undefined : <Tip text={t("chat_back_to_solo")} />}
-      testID="solo-home"
-      class={`min-h-10 flex-row items-center gap-2.5 rounded-(--radius) border border-transparent px-3 py-2 transition-colors duration-[180ms] ${
-        props.selected ? SELECTED_ROW : "hover:bg-hover-soft focus-visible:bg-hover"
-      }`}
-    >
-      <View class="size-5 items-center justify-center overflow-hidden" accessibilityElementsHidden>
-        <Icon name="PhUserCircle" size={20} color="subtle" />
-      </View>
-      <Text class={`min-w-0 flex-1 ${topicTitleClass(false)} ${props.selected ? "font-medium" : ""} line-clamp-1`}>{t("chat_topic_solo")}</Text>
-    </View>
-  );
-}
-
 /** How many placeholder rows a group shows while nothing of it is known. */
 const SKELETON_ROWS = 5;
 

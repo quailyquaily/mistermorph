@@ -477,19 +477,20 @@ export async function chooseChatMode(app: App, mode: "solo" | "topics", words = 
     await app.press("id:nav-settings");
     await app.waitFor("id:settings-section-general");
     await app.press("id:settings-section-general");
-    await app.waitFor("id:settings-chat-mode");
-    await app.press("id:settings-chat-mode");
-    const option = `role:option[${words}]`;
-    await app.waitFor(option);
-    await app.press(option);
-    await app.waitFor(`id:settings-chat-mode >> text:${words}`);
+    await app.waitFor("id:settings-chat-mode-row");
+    await app.press("id:settings-chat-mode-row");
+    await app.waitFor(`id:settings-chat-mode-option-${mode}`);
+    await app.press(`id:settings-chat-mode-option-${mode} >> text:${words}`);
+    await app.press("id:settings-chat-modes >> label:Close");
+    await app.waitFor("id:settings-chat-modes", { state: "gone" });
+    await app.waitUntil(() => app.count("id:nav-chat >> text:Solo") === 0);
     await app.press("id:nav-chat");
     await app.waitFor("id:chat-topic-sidebar");
     return;
   }
   await app.waitFor("id:chat-mode-menu-trigger");
   await app.press("id:chat-mode-menu-trigger");
-  const item = `role:menuitemcheckbox[${words}]`;
+  const item = `role:menuitemradio[${words}]`;
   const row = `id:chat-mode-menu-popup-option-${mode}`;
   await app.waitUntil(() => app.count(item) + app.count(row) > 0);
   const choice = app.count(row) > 0 ? row : item;

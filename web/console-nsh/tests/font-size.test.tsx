@@ -423,15 +423,21 @@ test("Setup's appearance step has the theme and the font size, kept as they are 
   await app.waitFor("id:setup-stage-appearance");
   await app.waitFor("text:/setup // step 2/i");
   await at(app, 2);
-  for (const id of ["aojashin", "spqr", "midnight", "bunko"]) expect(app.shows(`id:settings-theme-${id}`)).toBe(true);
+  // The theme is one row, folded as in Settings: the themes are in its dialog.
+  expect(app.shows("id:settings-theme-row")).toBe(true);
+  expect(app.count("id:settings-theme-midnight")).toBe(0);
   expect(size(app, "text:Choose a look")).toBe(30);
 
   await app.drag("id:font-size-slider", { x: 2000 });
   await at(app, 5);
   expect(saved(app, FONT_KEY)).toBe("5");
   expect(size(app, "text:Choose a look")).toBe(45);
+  await app.press("id:settings-theme-row");
+  for (const id of ["aojashin", "spqr", "midnight", "bunko"]) await app.waitFor(`id:settings-theme-${id}`);
   await app.press("id:settings-theme-midnight");
   expect(saved(app, THEME_KEY)).toBe("midnight");
+  await app.press("id:settings-themes >> label:Close");
+  await app.waitFor("id:settings-themes", { state: "gone" });
   await at(app, 5);
   await focusSlider(app);
   await app.keyboard.press("left");
@@ -459,7 +465,7 @@ test("left midway, the choices stay and the step comes again; once continued fro
   const left = await openConsole({ location: "/", api, kv: { [FONT_KEY]: "4", [THEME_KEY]: "bunko" } });
   await left.app.waitFor("id:setup-stage-appearance");
   await at(left.app, 4);
-  expect(left.app.shows("id:settings-theme-bunko >> id:settings-theme-current")).toBe(true);
+  expect(left.app.shows("id:settings-theme >> text:Bunkō")).toBe(true);
   const done = await openConsole({ location: "/", api, kv: { [FONT_KEY]: "4", [DONE_KEY]: "1" } });
   await done.app.waitFor("id:setup-stage-llm");
   await done.app.waitFor("text:/setup // step 3/i");
