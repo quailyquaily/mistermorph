@@ -85,3 +85,14 @@ Built on `factory/FT257-console-avatar-zh-term-fenshen` from `origin/master` (`1
 
 **What was not checked**
 - No browser/device render: the change is a two-string text swap in the i18n table, not verified visually.
+
+## factory · review · 2026-12-04 09:13
+head: 00903ed03b11d82317064c82e1295976028e2ad8
+verdict: pass
+notes:
+- [P3] web/console-nsh/pages/chat/chatController.ts:889: `attentionWorks` and `topicAttention` are used but never defined or imported; `nsh check` fails with two TS2304 errors and 3 of 9 tests in tests/phone-page-bar.test.tsx fail. Identical on untouched origin/master (1219f9bc); this branch does not touch the file — needs its own item on master.
+- [P3] web/console-nsh/tests/todo-calendar.test.tsx: 6 of 10 tests fail on base and head alike (expected UTC times, machine is on JST). Pre-existing, not from this change.
+
+Checks: `test` (gofmt + go vet + go test ./...) passes (173 packages ok). `nsh check` exit 1 on head and on an origin/master copy with the same two chatController.ts errors — pre-existing. `web/console-nsh/scripts/test.sh`: 225 files, 2 failed (phone-page-bar.test.tsx 3/9, todo-calendar.test.tsx 6/10), the same counts and tests on an origin/master copy; tests/settings-agent-name-set.test.tsx passes 12/12.
+
+Acceptance criteria met: zh `settings_name_set_avatars` is 「分身」 (index.js:4402) and `settings_agent_name_set_note` starts 「分身与子 Agent…」 (index.js:4397); no simplified-Chinese avatar use of 「化身」 remains (only the two allowed homoglyph hits and the deliberately retained zh-tw lines 9530/9535); key names, English and all other languages byte-identical; 「头像」 untouched.
