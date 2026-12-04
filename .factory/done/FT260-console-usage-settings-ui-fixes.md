@@ -76,3 +76,7 @@ notes:
 - Reviewed `origin/master...HEAD` (32 files, `web/console-nsh`) with the review-code skill. All six requests met; the round-2 P1 (Audit's ledger squeezed beside Settings' section list) is fixed — a probe across 981–1700pt windows showed the ledger never falls under 360pt with an event open (index folds to a select below ~1572, event pane a drawer below ~1280), and the changed tests pass.
 - One suite test fails, `scripts/color-steps.test.mjs` on `components/chat/ChatModeMenu.tsx:124 bg-background`; it fails identically on `origin/master` and is not caused by this change (came in with cbcca276). Not a finding here.
 - Not checked: no real browser / desktop app; the folded index select's look and the sign-in row inside the Web Console card are unverified visually. Installs: none.
+
+## factory · 2026-12-05 07:05
+Shipped. Merged into `master` at `a63ed508`, tagged `v0.3.169`. Moved to `done/`.
+- No linked issue or PR; nothing closed.
