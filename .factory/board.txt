@@ -1,35 +1,34 @@
 mistermorph - factory board
 ===========================
-1 at your gates | 0 with the agent | 243 done | 31 sent back
-Drawn Dec 3, 20:51 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 1 with the agent | 254 done | 32 sent back
+Drawn Dec 6, 00:40 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (4)                                 never built
-    FT9     28d  Guard: redact streamed tool output instead of dropping it
+BACKLOG (3)                                 never built
+    FT9     30d  Guard: redact streamed tool output instead of dropping it
                  (round 4)
-    FT246    1d  Per-skill persistable canvas: Option C (interactive canvas)
-    FT247    1d  Desktop updater: use nsh's native updater (download,
+    FT247    3d  Desktop updater: use nsh's native updater (download,
                  auto-install, restart)
-    FT252   30m  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
+    FT252    2d  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
 
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (0)                                  avg stay 36m
-    Nothing here
+REVIEW (1)                                  avg stay 35m
+    FT264    1m  Coding agents page: quiet reasons, no card for a missing CLI,
+                 and rows on a phone
 
 READY (1) [!]                               avg stay 5h
-  * FT251    1m  Coding agents: read Grok Build's plan usage via `grok usage
-                 --json`
+  * FT263    1h  Desktop: install a downloaded update and restart (our own
+                 updater), Linux AppImage and macOS
                  > Check, then ship
 
-DONE (243)
-    FT250   47m  App JS VM usage card on non-desktop, moved to Settings › Status
-    FT249   10h  Settings › Runtime shows the app's own JS VM: its limits and
-                 live usage
-    FT234   22h  Models page: the list scrolls with the page, not in its own
-                 area
-    FT242   22h  coder finds CLIs installed with npm under nvm
-    ... 239 more in .factory/done/
+DONE (254)
+    FT261    6h  Android: the app crashes when a web artifact goes full screen
+    FT246    8h  Per-skill persistable canvas: Option C (interactive canvas)
+    FT260   17h  Console UI fixes: Usage page toolbar, Audit and Usage under
+                 Settings, unfolded Web console and Logging panels (round 2)
+    FT256    1d  Settings › Channels on mobile: at least three columns, not two
+    ... 250 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
