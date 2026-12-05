@@ -331,7 +331,8 @@ What was built (`internal/coderusage/grok_read.go`, `ReadGrokQuota`):
   `payAsYouGo` and `partialFailure` are dropped: a `Quota` has no place for them.
 - Anything else stores nothing, so the last quota stays. Three answers are states, not failures,
   and the routes give them under `notes` (`coderusage.IsQuotaNote`), which the Console shows as a
-  plain note under the panel, not as a red error: no sign-in (`ErrGrokSignIn`), a grok that cannot
+  plain note under the panel, not as a red error (since 2026-12-06 a failed read's reason is the
+  same grey line, and a CLI that is not installed has no panel): no sign-in (`ErrGrokSignIn`), a grok that cannot
   print the plan's usage from the shell (`ErrGrokNoUsageHere`), and a team's limits
   (`ErrGrokTeamManaged`). Another `status`, an answer that is not JSON, a failed run and a timeout
   are errors, under `errors`.

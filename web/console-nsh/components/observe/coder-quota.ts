@@ -94,17 +94,58 @@ export function normalizeCoderQuota(data: any): CoderQuotaPayload {
   return { quotas, available, errors: texts(data?.errors), notes: texts(data?.notes) };
 }
 
-/** The coders the block shows: those installed here and those that reported a quota. */
+/** The coders the page shows, in the fixed order: those whose CLI is installed here. */
 export function shownCoders(payload: CoderQuotaPayload) {
-  return CODERS.filter(
-    (coder) => payload.available[coder.backend] || payload.quotas.some((q) => q.backend === coder.backend),
-  ).map((coder) => ({
+  return CODERS.filter((coder) => payload.available[coder.backend] === true).map((coder) => ({
     ...coder,
     quota: payload.quotas.find((q) => q.backend === coder.backend) ?? null,
-    available: payload.available[coder.backend] === true,
+    available: true,
     error: payload.errors[coder.backend] ?? "",
     note: payload.notes[coder.backend] ?? "",
   }));
+}
+
+/** A tank's least width, its gap to the next, and a panel's padding and gap to the next (points). */
+export const TANK_MIN = 112;
+export const TANK_GAP = 12;
+export const PANEL_PAD = 16;
+export const PANEL_GAP = 14;
+
+/** The width a panel of `tanks` tanks needs; a panel without tanks counts as one. */
+export const panelNeeds = (tanks: number) => Math.max(1, tanks) * TANK_MIN + Math.max(0, tanks - 1) * TANK_GAP + PANEL_PAD * 2 + 2;
+
+/** The least width of a coder's panel: its windows' tanks. */
+export const coderNeeds = (coder: { quota: { windows: unknown[] } | null }) => panelNeeds(coder.quota?.windows.length ?? 0);
+
+/** Whether the panels fit in one row, each at its least width. */
+export function codersFitOneRow(coders: { quota: { windows: unknown[] } | null }[], width: number): boolean {
+  return coders.length > 0 && width >= coders.reduce((sum, coder) => sum + coderNeeds(coder), 0) + PANEL_GAP * (coders.length - 1);
+}
+
+/**
+ * The panels in rows, for a width they do not fit in side by side: ordered by their number of
+ * tanks, most first (the order given among equals, so a panel without tanks is last), each row
+ * filled with as many as fit at their least widths and the gaps between them. A panel always gets
+ * a row, however narrow the width.
+ */
+export function packCoderRows<T extends { quota: { windows: unknown[] } | null }>(coders: readonly T[], width: number): T[][] {
+  const tanks = (coder: T) => coder.quota?.windows.length ?? 0;
+  // Array.prototype.sort is stable: equals keep the order given.
+  const ordered = [...coders].sort((a, b) => tanks(b) - tanks(a));
+  const rows: T[][] = [];
+  let used = 0;
+  for (const coder of ordered) {
+    const needs = coderNeeds(coder);
+    const row = rows[rows.length - 1];
+    if (row && used + PANEL_GAP + needs <= width) {
+      row.push(coder);
+      used += PANEL_GAP + needs;
+    } else {
+      rows.push([coder]);
+      used = needs;
+    }
+  }
+  return rows;
 }
 
 /**
