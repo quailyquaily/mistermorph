@@ -27,7 +27,7 @@ import { t } from "./i18n";
 import { keyedState } from "./rowState";
 import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import { saveEndpointFile } from "./files";
-import { CARD_CORNERS } from "../corners";
+import { CARD_CORNERS, WEB_SAFE_CARD_CORNERS } from "../corners";
 
 const PREVIEW_RENEW_MARGIN_MS = 60 * 1000;
 const PREVIEW_RENEW_FALLBACK_MS = 4 * 60 * 1000;
@@ -473,7 +473,7 @@ export function ArtifactPreviewCard(props: {
         else={
           <>
             <If when={((state().expanded && state().entryURL) || state().loading) && !state().fullscreen}>
-              <View class={`overflow-hidden ${CARD_CORNERS} border border-line-faint`}>{frame(() => false)}</View>
+              <View class={`overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-faint`}>{frame(() => false)}</View>
             </If>
             {/* Full screen: the page fills the dialog below its title bar, edge to edge (`flush`, no body
                 padding); the panel keeps its place inside the system's insets, and its close button. */}
@@ -497,7 +497,7 @@ export function ArtifactPreviewCard(props: {
             cover is the view inside it, which nsh mounts in the window's root view while it is
             `fixed`: a bar with the artifact's name and the way back, and the page in the rest. */}
         <If when={(state().expanded && state().entryURL) || state().loading || state().fullscreen}>
-          <View class={`overflow-hidden ${CARD_CORNERS} border border-line-faint`}>
+          <View class={`overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-faint`}>
             <View
               class={covers() ? "fixed inset-0 bg-card" : "w-full"}
               style={coverStyle()}

@@ -9,7 +9,7 @@
 import { Image, List, Scroll, Text, token, View } from "nsh";
 import { Sheet } from "nsh/base";
 import { Button, holdEscape, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
-import { CARD_CORNERS } from "../../components/corners";
+import { CARD_CORNERS, WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 import { SkillCanvasView } from "../../components/skills/SkillCanvasView";
 import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";
@@ -529,7 +529,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         skillId={c.canvas.skillID()}
         topicId={c.workspaceTopicID()}
         onTaskStarted={() => c.showCanvasTask()}
-        class={`m-3 flex-1 overflow-hidden ${CARD_CORNERS} border border-line-soft`}
+        class={`m-3 flex-1 overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-soft`}
       />
     </View>
   );

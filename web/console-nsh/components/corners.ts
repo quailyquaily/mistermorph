@@ -21,6 +21,8 @@
 // browsers draw circular corners of the same radius), shaping the border, shadow, clip and fills
 // together; GPUI (the desktop app) draws circular corners. See docs/console/corners.md.
 
+import { platform } from "nsh";
+
 /** The continuous corner curve, for a class list that sets its own radius. */
 export const CONTINUOUS = "corner-squircle";
 
@@ -43,6 +45,19 @@ export const POPOVER_CORNERS = "rounded-(--radius-popover) corner-squircle";
 export const DIALOG_CORNERS = "rounded-(--radius-dialog) corner-squircle";
 /** Switch tracks: 6pt, continuous. */
 export const TRACK_CORNERS = "rounded-(--radius-track) corner-squircle";
+
+/**
+ * Clips that hold a web view. On Android nsh clips a box with continuous corners by a path, or
+ * draws its corners through layers, and the system WebView's Vulkan drawing aborts under either
+ * (SIGTRAP in `WebViewFunctor::drawVk`: nsh 0.8.0, WebView 157, Android 17; FT261). So a box that
+ * clips (`overflow-hidden`) with a web view anywhere inside it takes these there: circular corners
+ * of the same radius, which Android clips by outline.
+ */
+const WEB_VIEW_ABORTS_IN_CONTINUOUS_CLIP = platform.os === "android";
+/** `CONTINUOUS` for a clipping box that may hold a web view. */
+export const WEB_SAFE_CONTINUOUS = WEB_VIEW_ABORTS_IN_CONTINUOUS_CLIP ? "" : "corner-squircle";
+/** `CARD_CORNERS` for a clipping box that holds a web view. */
+export const WEB_SAFE_CARD_CORNERS = `rounded-(--radius-card) ${WEB_SAFE_CONTINUOUS}`.trim();
 
 /**
  * The radius of a box nested `inset` points inside a box with corners of `outer` (the inset counts

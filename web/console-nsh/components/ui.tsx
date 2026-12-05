@@ -23,7 +23,7 @@ import {
   Tooltip,
 } from "nsh/base";
 import { dismissNotice, noticeState, pushNotice } from "../lib/core/notices.js";
-import { CARD_CORNERS, CONTINUOUS, CONTROL_CORNERS, cornersClass, fittingRadius, nestedRadius, POPOVER_CORNERS, RADIUS, TRACK_CORNERS } from "./corners";
+import { CARD_CORNERS, CONTINUOUS, CONTROL_CORNERS, cornersClass, fittingRadius, nestedRadius, POPOVER_CORNERS, RADIUS, TRACK_CORNERS, WEB_SAFE_CONTINUOUS } from "./corners";
 import { drawFabMark, FAB_MARK, FAB_MARK_SIZE, type FabMarkCorner } from "./fabMark";
 import { FILLED_ICONS, ICONS, type IconName } from "./icons";
 import { PickerList, type PickerItem, type PickerProbe } from "./shared/PickerList";
@@ -2501,7 +2501,7 @@ export function DialogLayer(props: {
       }}
       // On phones the paper of More and the agent switcher: their hairline and shadow, as tall as
       // the window leaves it (lib/mobilePopup.ts); what does not fit scrolls inside it.
-      class={`overflow-hidden ${CONTINUOUS} border bg-dialog ${narrow() ? "w-full border-line-faint" : "max-h-[90%] border-line"} ${props.panelClass}`}
+      class={`overflow-hidden ${WEB_SAFE_CONTINUOUS} border bg-dialog ${narrow() ? "w-full border-line-faint" : "max-h-[90%] border-line"} ${props.panelClass}`}
       style={{
         ...(props.panelStyle ?? {}),
         ...(narrow() ? { maxHeight: popupFrame().maxHeight } : {}),

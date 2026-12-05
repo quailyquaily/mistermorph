@@ -687,6 +687,19 @@ Headless tests prove behaviour, not the look.
   Not checkable without a phone: `tests/artifact-preview.test.tsx` checks that one web view is
   made and no dialog opens. The other web views in dialogs (the PDF preview, the QR scanner) and
   in the workspace panel's sheet on phones (a skill's canvas) are as they were.
+- **Android: no continuous corners on a box that clips a web view.** The cause FT261 did not find,
+  found with a debug build on the phone (Pixel 8a, Android 17, WebView 157, Vulkan): a `WebView`
+  anywhere inside a box with `overflow-hidden` and `corner-squircle` kills the app as it draws
+  (`SIGTRAP` in `WebViewFunctor::drawVk`), in a dialog, a sheet or the window alike. nsh 0.8.0
+  does not clip such a box by outline: `Box.drawChildren` clips its children by path or draws the
+  corners through layers (`drawInCorners`), and the system WebView's Vulkan draw aborts under it.
+  One web view in `overflow-hidden rounded-lg corner-squircle` reproduces it in an app of twenty
+  lines; the same box with circular corners is fine. The skill canvas's frame and the dialog
+  panel (`DialogLayer`, which every `Modal` has: the PDF preview, the QR scanner) were such
+  boxes. They take `WEB_SAFE_CARD_CORNERS` / `WEB_SAFE_CONTINUOUS` (components/corners.ts):
+  circular corners on Android, continuous elsewhere. Use them for any clipping box a web view may
+  be inside. FT261's in-window full screen worked because a `fixed` view is mounted in the root
+  view, outside the dialog panel's clip; it stays.
 
 ## The QR scanner (the phone app's server address)
 
