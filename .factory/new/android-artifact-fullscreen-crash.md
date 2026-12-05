@@ -38,3 +38,13 @@ A test that would tell the two apart, not yet run: with the phone's "Remove anim
 ### Cannot be checked by the factory
 
 The crash needs a real Android device; the factory has none. The owner will test the build on the phone. Say in the report exactly what to try.
+
+## lyric · 2026-12-05 16:42
+
+Ran the test: with "Remove animations" on (`animator_duration_scale` 0.0 on the phone), full screen still crashes, the same way: same signal, same fault address in `libwebviewchromium.so`, same `RenderThread`, about 1.5 s after the dialog's window comes up (16:41:41.703 → 16:41:43.174).
+
+So the opening animation is not the cause, and "mount the page once the dialog has finished opening" above is not the fix. This replaces "What to build":
+
+- Find the cause first. What is left: a `WebView` drawn in the dialog's own window at all (a `Dialog` with a transparent background, see nsh's `ModalHost.present`); the inline `WebView` destroyed as the second one is made; or a blurred or filtered element over the page, which makes nsh's `Backdrop` put the `WebView` in a hardware layer (`WebBox.retainCaptureLayer`).
+- The factory cannot run it on a phone, so do not guess a fix and call it done. Prefer a change that takes away every suspect at once and is right on its own: on Android, keep one `WebView` and do not put it in a second window. For example, full screen as a page or an in-window overlay that the same card grows into, not a `Modal`. If that is not possible with nsh 0.8.0, say why and give the owner a build per suspect to try.
+- The rest stands: the tests, the other `WebView`s in dialogs and sheets, web and desktop unchanged, `docs/trace-upstream.md` if it is nsh's or the system WebView's fault.
