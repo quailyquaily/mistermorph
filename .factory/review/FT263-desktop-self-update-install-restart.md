@@ -1,3 +1,7 @@
+---
+branch: factory/FT263-desktop-self-update-install-restart
+round: 1
+---
 # Desktop: install a downloaded update and restart (our own updater), Linux AppImage and macOS
 
 ## lyric · 2026-12-05 22:29
@@ -49,3 +53,82 @@ The key exists already, so its formats are fixed. Build to these, and make the k
 - The public key file, `desktop/nsh/update-signing.pub`: the 32-byte public key, standard base64, one line (trim a trailing newline). I commit it on master myself; if it is there when you build, use it and do not replace it, and if it is not, build with the file absent (no self-install) as the item says.
 - Both were made with `openssl genpkey -algorithm ed25519` and the last 32 bytes of the DER private and public keys, so a signature made from the seed by Go's `ed25519.NewKeyFromSeed` must verify against the public key file. Add a test with a fixed seed and its public key that checks exactly this pairing, in Go (sign) and in Rust (verify).
 - The release workflow (`.github/workflows/release.yml`, and `windows-signing.yml` where it runs the metadata step again) must pass the secret to the step that runs `scripts/release-publish-metadata.sh`. Say in the report which steps got it.
+
+## factory · plan · 2026-12-05 22:40
+
+**Behaviour.** A desktop release publishes a signed `update.json`; the shell verifies the detached
+Ed25519 signature against `desktop/nsh/update-signing.pub` (base64, 32-byte key). A check reports
+whether the update can be installed here and, if not, why (`no_key`, `unsigned`, `bad_signature`,
+`not_writable`, `package_format`, `translocated`, `not_downloaded`, `not_newer`, `unsupported_os`).
+When installable the Console's Updates card offers "Restart to update" (a confirm first; it closes
+the app) in place of the download link. On the press the shell stops the bundled backend and, per
+platform: Linux AppImage writes the new file beside `$APPIMAGE`, chmod +x, rename over the old,
+start it, quit; macOS unpacks the tarball beside the `.app`, checks exactly one `.app` with our
+bundle id, `codesign --verify --deep --strict`, requires the same Team ID, swaps by two renames,
+`open -n`, quit. A failed install leaves the running app as it is; leftovers of an earlier install
+are removed at start.
+
+**Scope.** In: `scripts/release-publish-metadata.sh` signing and `scripts/release-update-manifest`
+signature output; a small Go key/verify command (`scripts/release-update-sign`, `internal/updatesign`);
+`desktop/nsh/src/update.rs` signature verification and the installable decision; a new Rust
+install/relaunch module (`desktop/nsh/src/update_install.rs`); `host.rs`
+(`morph.desktop.installUpdate`, feature `installUpdate`); `web/console-nsh` card and
+`lib/platform.ts`; the two workflows pass `UPDATE_SIGNING_KEY`; docs; tests. Out (on purpose):
+Windows install, the deb, mobile, the Go `DownloadTarget` logic, deltas, install without the user's
+press.
+
+**Decisions.** The signature is over the manifest bytes with a fixed context prefix (so the key
+signs nothing else). The public key is compiled in by `build.rs` from `desktop/nsh/update-signing.pub`;
+absent or empty means no self-install (`no_key`) and must work. The manifest's preferred Linux asset
+becomes the AppImage (the AppDir tarball stays for other uses), so the Console's Linux download card
+keeps working; macOS keeps the `.tar.gz` (the updater tarball). Installability is decided in
+`update.rs` so the check carries it; the Console only reads the flag. `morph.desktop.installUpdate`
+is behind an `installUpdate` feature so an older shell with a newer Console keeps the link.
+
+**Checking.** Rust unit tests: signature good / wrong key / altered manifest / missing `.sig`; a
+fixed seed and its public key checking the pairing; the installable/not decision; AppImage replace
+and macOS unpack-and-swap on a temporary folder with the `codesign` step behind a seam. Go tests for
+signing. Console tests for the card's states, the feature flag, and the auto-update switch shown on
+desktop and absent on web and phone. `test` run in the worktree.
+
+## factory · 2026-12-05 23:25
+
+Built. Branch `factory/FT263-desktop-self-update-install-restart` pushed; four commits:
+`feat(release): sign update.json; the manifest's Linux file is the AppImage`,
+`feat(desktop): install a downloaded update and restart, from a signed manifest`,
+`docs: the desktop app's own updater, the signing key, what each package can do`,
+`feat(console): "Restart to update" in the desktop app; the auto-update switch only there`.
+
+**What was built.** `internal/updatesign` (Go: Ed25519 over a fixed context prefix + the manifest
+bytes, base64 seed/public key); `scripts/release-update-sign` (makes a key pair, prints the public
+key, writes the secret 0600; verifies a file); `scripts/release-update-manifest` writes
+`<output>.sig` beside the manifest when `UPDATE_SIGNING_KEY` is set (and removes a stale one when it
+is not); `scripts/release-publish-metadata.sh` uploads the `.sig` beside both `update.json`s and
+says in its output when the manifest is unsigned; the Linux preferred asset is now the AppImage.
+`desktop/nsh/build.rs` compiles the base64 public key from `desktop/nsh/update-signing.pub` into
+`MISTERMORPH_UPDATE_SIGNING_PUB` (absent/empty means no key; anything else fails the build);
+`update.rs` fetches `<manifest>.sig`, verifies it and sets `installable` + `install_reason` on the
+check result; `update_install.rs` does the AppImage replace and the macOS unpack/codesign/swap/relaunch
+behind a `SystemCodeSign` seam, stops the backend before the swap, and cleans an earlier install's
+leftovers at start; `host.rs` adds the `installUpdate` feature and `morph.desktop.installUpdate`;
+`shell.rs` starts the new app and quits; the Console's card shows "Restart to update" with a confirm
+and the auto-update switch only in the desktop app, in all seven languages.
+
+**Decisions.** The signature context is `mistermorph update manifest v1\n` (Go `updatesign.Context`
+and Rust `SIGNATURE_CONTEXT` are the same bytes). `installable`/`install_reason` are desktop-only
+fields: they are added to the Rust `CheckResult` (serde) but not to the Go `updatecheck.Result`, so
+the parity test still holds — the server installs nothing. The macOS tarball keeps the `.app`; the
+AppImage is one file replaced in place.
+
+**Installs.** None (the repository pins what was needed; `ed25519-dalek` was already in the lock).
+
+**Tests.** `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` — pass. Rust `cargo test` in
+`desktop/nsh` — 141 + 1 + 5 pass, 5 ignored (incl. the new signature/install unit tests). Console
+`nsh check` — pass; Console tests, 229 files: 228 pass, 1 fails — `scripts/color-steps.test.mjs`
+(`components/chat/ChatModeMenu.tsx:124 bg-background`), a pre-existing failure on `master`, not
+touched by this item.
+
+**Not checked.** A real install on macOS, and a signed release end to end: the owner must try an
+AppImage update on Linux, a `.app` update on macOS (from /Applications and from Downloads where it
+is translocated), and a wrong signature refused. The `codesign` step is behind a seam and is not run
+on Linux.
