@@ -151,3 +151,10 @@ Installs: none.
 Test: `nsh check` passes; `tests/skill-canvas.test.tsx` 17 tests pass (13 existing, 4 new); factory `test` (`gofmt`/`go vet`/`go test ./...`) passes.
 
 Not checked: the cover's look on a real screen (and with the keyboard up); that nothing blurred is drawn over the page while the canvas's confirm dialog is open; the crash itself (needs a phone).
+
+## factory · review · 2026-12-05 20:40
+head: ba7f73de0a1b0abdbb4a0ef7fc49ffeaa36352ec
+verdict: pass
+notes:
+- Headless review (review-code method) of `origin/master...HEAD` (497e2c04..ba7f73de): no P0/P1/P2/P3 findings. The cover on Android mounts no sheet or dialog, `onSystemBack(() => props.open, ...)` registers once and is removed with the component, the desktop and iPhone call sites are unchanged, and the tests fail if the canvas were still in a sheet (the cover is asserted at 0,0 390x844 with a full-width panel inside the insets, against the iPhone's 88% sheet).
+- Not checkable without a phone: the crash itself, that nsh mounts a `fixed` view in the window's root view rather than a dialog, rests on FT261's precedent. The PDF preview and QR scanner keep a `WebView` under a dialog on Android, unchanged, listed for a follow-up; PORTING.md's line that neither was seen to crash is the builder's observation.
