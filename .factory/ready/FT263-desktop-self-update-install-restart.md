@@ -132,3 +132,9 @@ touched by this item.
 AppImage update on Linux, a `.app` update on macOS (from /Applications and from Downloads where it
 is translocated), and a wrong signature refused. The `codesign` step is behind a seam and is not run
 on Linux.
+
+## factory · review · 2026-12-05 23:35
+head: f71aae9df2a5c912280268fc82170452920b2e12
+verdict: pass
+notes:
+- [P2] web/console-nsh/lib/core/settings-search.js:60: the search index lists `settings_update_auto_title` for every runtime, so a browser and the phone app offer "Automatic updates" and land on a System page without the switch. Skip the key unless the runtime is the desktop app, as `NETWORK_PROXY_FIELD` is skipped, pass `isDesktop()` from `pages/settings/SettingsPage.tsx:297`, and cover it in the switch tests.
