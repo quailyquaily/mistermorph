@@ -6,9 +6,9 @@
 // start on; properties as rows of a 12pt label in an 88pt column beside a value on one 20pt line;
 // names at 15pt, values at 14pt, figures (dates, sizes, the window share) in mono at 12pt; icon
 // actions as 32pt squares.
-import { Image, List, Scroll, Text, token, View } from "nsh";
+import { Image, keyboardFrame, List, platform, safeArea, Scroll, Text, token, View } from "nsh";
 import { Sheet } from "nsh/base";
-import { Button, holdEscape, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
+import { Button, CircleButton, holdEscape, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
 import { CARD_CORNERS } from "../../components/corners";
 import { SkillCanvasView } from "../../components/skills/SkillCanvasView";
 import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
@@ -20,6 +20,8 @@ import { t } from "../../components/chat/i18n";
 import { formatBytes } from "../../lib/core/context.js";
 import { workspaceTreeIcon } from "../../lib/core/workspace-icons.js";
 import { rightSheetPopupStyle } from "../../lib/shell";
+import { dialogLayerInsets } from "../../lib/systemInsets";
+import { onSystemBack } from "../../lib/systemBack";
 import type { ChatController } from "./chatController";
 import { TOPIC_TAB_ID, WORKSPACE_TAB_ID } from "./chatController";
 
@@ -532,5 +534,51 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         class={`m-3 flex-1 overflow-hidden ${CARD_CORNERS} border border-line-soft`}
       />
     </View>
+  );
+}
+
+/**
+ * Whether a phone's canvas is shown in the window itself. On Android the system WebView dies in
+ * its Vulkan draw when it is drawn in nsh's dialog window (FT261), and a sheet is one.
+ */
+export const CANVAS_IN_WINDOW = platform.os === "android";
+
+/**
+ * Android, on a phone: the canvas covers the window in place of the sheet, so its web view stays
+ * in the window's own view tree (`fixed`: nsh mounts the cover in the window's root view). Like
+ * the sheet, its paper reaches the edges, under the system bars, and its padding takes their
+ * insets and the keyboard's. It comes and goes at once: the sheet's slide is the dialog's. The
+ * close button at the end of its tab row and Back leave it.
+ */
+export function CanvasCover(props: { c: ChatController; open: boolean; onClose: () => void }) {
+  onSystemBack(
+    () => props.open,
+    () => props.onClose(),
+  );
+  const style = () => {
+    const { top, right, bottom, left } = dialogLayerInsets(safeArea(), keyboardFrame().height, 0);
+    return { paddingTop: top, paddingRight: right, paddingBottom: bottom, paddingLeft: left };
+  };
+  return (
+    <If when={props.open}>
+      <View class="fixed inset-0 bg-card" style={style()} testID="chat-canvas-cover">
+        <CanvasPanel
+          c={props.c}
+          class="flex-1"
+          phone
+          trailing={
+            <CircleButton
+              title={t("chat_canvas_close", { name: props.c.canvas.skillName() })}
+              icon="PhX"
+              iconColor="danger"
+              size="sm"
+              variant="close"
+              onPress={() => props.onClose()}
+              testID="chat-canvas-cover-close"
+            />
+          }
+        />
+      </View>
+    </If>
   );
 }

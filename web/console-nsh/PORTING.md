@@ -685,8 +685,19 @@ Headless tests prove behaviour, not the look.
   (`dialogLayerInsets`), with Back registered through `onSystemBack`. A plain view on top takes
   the presses of what it covers. Do not put a blurred or filtered view over the page there.
   Not checkable without a phone: `tests/artifact-preview.test.tsx` checks that one web view is
-  made and no dialog opens. The other web views in dialogs (the PDF preview, the QR scanner) and
-  in the workspace panel's sheet on phones (a skill's canvas) are as they were.
+  made and no dialog opens.
+- **Android: a skill's canvas on a phone covers the window, in no sheet** (FT262). The same case
+  as above: the phone's canvas was in `WorkspaceSheet`, an nsh `Sheet`, which Android shows in a
+  dialog's window, with the canvas's `WebView` in it. On Android (`CANVAS_IN_WINDOW`,
+  pages/chat/WorkspacePanel.tsx) it is `CanvasCover` instead: a `fixed inset-0` view over the
+  chat, in the window's root view, its paper under the system bars and its content inside
+  `dialogLayerInsets`, with a close button at the end of the tab row and Back through
+  `onSystemBack`. It does not slide in: the sheet's motion is the `Sheet`'s. Other platforms keep
+  the sheet. The canvas's confirm question stays a dialog (no web view in it). Not checkable
+  without a phone: `tests/skill-canvas.test.tsx` checks the cover, its insets and its ways out.
+  Still in a dialog on Android, not changed and not seen to crash: the PDF preview
+  (pages/chat/FilePreviewDialog.tsx) and the QR scanner (pages/login/QrScanner.tsx in
+  ServerDialog's `Modal`). A new `WebView` under `Modal` or `Sheet` is this case again.
 
 ## The QR scanner (the phone app's server address)
 

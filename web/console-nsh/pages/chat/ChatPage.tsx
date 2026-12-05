@@ -40,7 +40,7 @@ import { TopicSidebar } from "./TopicSidebar";
 import { SoloDashboard } from "../solo/SoloDashboard";
 import { createPaneStack, type PaneStack } from "../../components/motion/PaneStack";
 import { ActivityDetailPanel } from "./ActivityDetailPanel";
-import { CanvasPanel, WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
+import { CANVAS_IN_WINDOW, CanvasCover, CanvasPanel, WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
 import { useWorkbench } from "../../components/frame/Workbench";
 import { CARD_CORNERS } from "../../components/corners";
 
@@ -919,9 +919,18 @@ export function ChatPage() {
         <WorkspaceSheet open={c.mobileWorkspaceSidebarVisible()} onClose={() => c.closeMobileWorkspaceSidebar()}>
           <WorkspacePanel c={c} class="flex-1" phone />
         </WorkspaceSheet>
-        <WorkspaceSheet open={c.mobileCanvasSidebarVisible()} onClose={() => c.shutCanvasSidebar()}>
-          <CanvasPanel c={c} class="flex-1" phone />
-        </WorkspaceSheet>
+        {/* A skill's canvas on a phone: in the sheet, but on Android over the window itself, where
+            its web view cannot be in a dialog's window (CanvasCover). */}
+        <If
+          when={CANVAS_IN_WINDOW}
+          else={
+            <WorkspaceSheet open={c.mobileCanvasSidebarVisible()} onClose={() => c.shutCanvasSidebar()}>
+              <CanvasPanel c={c} class="flex-1" phone />
+            </WorkspaceSheet>
+          }
+        >
+          <CanvasCover c={c} open={c.mobileCanvasSidebarVisible()} onClose={() => c.shutCanvasSidebar()} />
+        </If>
         <WorkspaceDirPickerDialog
           open={c.workspaceBrowserOpen()}
           endpointRef={c.submitEndpointRef()}

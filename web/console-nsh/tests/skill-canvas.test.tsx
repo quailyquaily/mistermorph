@@ -348,3 +348,107 @@ test("a message's $name references are read as the agent reads them", () => {
   expect(skillReferences("Canvas action `add_todo` of $todo-list\n\n{}")).toEqual(["todo-list"]);
   expect(skillReferences("use $Board. and $notes-, not a$b or $1x")).toEqual(["board", "notes"]);
 });
+
+// On a phone the canvas is a sheet from the right, which Android shows in a dialog's window: the
+// system WebView dies there in its draw (FT261, FT262). So on Android the canvas covers the window
+// itself instead, with a close button in its tab row, and Back leaves it. The crash needs a phone;
+// what is checked here is that no sheet holds the canvas there, and that the cover can be left.
+const PHONE_AREA = { top: 24, right: 0, bottom: 48, left: 0 };
+function openPhoneCanvas(platform: "android" | "ios", replies: unknown[] = [reply("t1", "Show my board", "Here it is.\n\n```canvas\nskill=board\n```")]) {
+  return openConsole({
+    location: "/e/default/chat/topic-1",
+    platform,
+    safeArea: PHONE_AREA,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(...replies),
+      "GET /settings/agent/skills": { body: catalog([skill({ canvas: true }), skill({ id: "notes", name: "Notes", canvas: true })]) },
+      "GET /settings/agent/skills/canvas": { body: CANVAS },
+    },
+  });
+}
+function box(app: any, selector: string): { x: number; y: number; w: number; h: number } {
+  const { x, y, width, height } = app.layout(selector);
+  return { x, y, w: width, h: height };
+}
+
+test("on an Android phone the canvas covers the window itself, in no sheet, and its close button leaves it", async () => {
+  const { app } = await openPhoneCanvas("android");
+  await app.waitFor("id:chat-canvas-open");
+  expect(app.count("id:chat-canvas-cover")).toBe(0);
+  await app.press("id:chat-canvas-open >> nth=0");
+  await app.waitFor("id:chat-canvas-cover >> id:skill-canvas-web");
+
+  // The cover is the window, its paper under the system bars; the panel is inside their insets,
+  // from side to side (a sheet's is 88% of the width, at the right).
+  expect(box(app, "id:chat-canvas-cover")).toEqual({ x: 0, y: 0, w: 390, h: 844 });
+  expect(box(app, "id:chat-canvas-panel")).toEqual({ x: 0, y: PHONE_AREA.top, w: 390, h: 844 - PHONE_AREA.top - PHONE_AREA.bottom });
+  expect(app.count("id:skill-canvas-web")).toBe(1);
+  const web = box(app, "id:skill-canvas-web");
+  expect(app.layout("id:skill-canvas-web")).toMatchObject({ hidden: false, clipped: false });
+  expect(web.y + web.h).toBeLessThanOrEqual(844 - PHONE_AREA.bottom);
+
+  // The close button: at the end of the tab row, inside it, a 32pt circle 16pt from the edge.
+  const row = box(app, "id:chat-canvas-panel >> id:chat-workspace-tabs");
+  const close = box(app, "id:chat-canvas-cover-close");
+  expect(close.w).toBe(32);
+  expect(close.x + close.w).toBe(390 - 16);
+  // In the row's middle (a 57pt row: within half a point).
+  expect(Math.abs(close.y + close.h / 2 - (row.y + row.h / 2))).toBeLessThanOrEqual(0.5);
+  // One canvas: its tab, then its name, which ends before the button.
+  const title = box(app, "id:chat-canvas-title");
+  expect(title.x + title.w).toBeLessThanOrEqual(close.x);
+
+  await app.press("id:chat-canvas-cover-close");
+  await app.waitUntil(() => app.count("id:chat-canvas-cover") === 0);
+  expect(app.count("id:skill-canvas-web")).toBe(0);
+  // And it opens again.
+  await app.press("id:chat-canvas-open >> nth=0");
+  await app.waitFor("id:chat-canvas-cover >> id:skill-canvas-web");
+});
+
+test("on an Android phone the close button keeps its place beside several canvases' tabs", async () => {
+  const { app } = await openPhoneCanvas("android", [
+    reply("t1", "Show my board", "Here it is.\n\n```canvas\nskill=board\n```"),
+    reply("t2", "And my $Notes", "Here.\n\n```canvas\nskill=notes\n```"),
+  ]);
+  await app.waitFor("id:chat-canvas-open");
+  await app.press("id:chat-canvas-open >> nth=0");
+  await app.waitFor("id:chat-canvas-cover >> id:skill-canvas-web");
+  const close = box(app, "id:chat-canvas-cover-close");
+  expect(close.x + close.w).toBe(390 - 16);
+  const last = box(app, "id:chat-canvas-tab-notes");
+  const title = box(app, "id:chat-canvas-title");
+  expect(last.x + last.w).toBeLessThanOrEqual(title.x);
+  expect(title.x + title.w).toBeLessThanOrEqual(close.x);
+  // The tabs work in the cover, and it stays.
+  await app.press("id:chat-canvas-tab-notes");
+  await app.waitFor("id:chat-canvas-panel >> text:Notes");
+  expect(box(app, "id:chat-canvas-cover-close")).toEqual(close);
+  expect(app.count("id:chat-canvas-cover")).toBe(1);
+});
+
+test("on an Android phone Back leaves the canvas, and then is no longer the canvas's", async () => {
+  const { app } = await openPhoneCanvas("android");
+  await app.waitFor("id:chat-canvas-open");
+  await app.press("id:chat-canvas-open >> nth=0");
+  await app.waitFor("id:chat-canvas-cover >> id:skill-canvas-web");
+  await app.back();
+  await app.waitUntil(() => app.count("id:chat-canvas-cover") === 0);
+  // The conversation is still the one shown: Back closed the cover only.
+  expect(app.shows("id:chat-canvas-open")).toBe(true);
+  expect(app.count("id:skill-canvas-web")).toBe(0);
+});
+
+test("on an iPhone the canvas is in the sheet as before, with no cover", async () => {
+  const { app } = await openPhoneCanvas("ios");
+  await app.waitFor("id:chat-canvas-open");
+  await app.press("id:chat-canvas-open >> nth=0");
+  await app.waitFor("id:chat-canvas-panel >> id:skill-canvas-web");
+  expect(app.count("id:chat-canvas-cover")).toBe(0);
+  expect(app.count("id:chat-canvas-cover-close")).toBe(0);
+  // The sheet: 88% of the width, at the right edge.
+  const panel = box(app, "id:chat-canvas-panel");
+  expect(panel.w).toBeLessThan(390);
+  expect(panel.x + panel.w).toBe(390);
+});
