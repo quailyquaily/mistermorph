@@ -17,7 +17,7 @@ import (
 func consoleSkillCanvasPromptBlocks(roots []string, trigger daemonruntime.TaskTrigger, task string) []agent.PromptBlock {
 	var blocks []agent.PromptBlock
 	canvases := agentsettings.ListSkillCanvases(roots)
-	asked := strings.Contains(strings.ToLower(task), "canvas")
+	asked := speaksOfCanvas(task)
 	fromCanvas := strings.TrimSpace(trigger.Source) == agentsettings.SkillCanvasTriggerSource
 	if fromCanvas {
 		if content := agentsettings.SkillCanvasTaskPrompt(roots, trigger.Ref); content != "" {
@@ -48,6 +48,20 @@ func consoleSkillCanvasPromptBlocks(roots []string, trigger daemonruntime.TaskTr
 	return blocks
 }
 
+// canvasWords are "canvas" in the Console's languages: the Skills page's "Add a canvas" writes
+// its request in the person's own.
+var canvasWords = []string{"canvas", "画布", "畫布", "キャンバス", "캔버스", "lienzo", "canevas"}
+
+func speaksOfCanvas(task string) bool {
+	task = strings.ToLower(task)
+	for _, word := range canvasWords {
+		if strings.Contains(task, word) {
+			return true
+		}
+	}
+	return false
+}
+
 func skillCanvasDataRoot(roots []string) string {
 	for _, root := range roots {
 		if root = strings.TrimSpace(root); root != "" {
@@ -73,6 +87,13 @@ func skillCanvasAuthoringGuide(roots []string) string {
 		"- `" + filepath.Join(dir, skills.CanvasOverlayDirName, skills.CanvasOverlayFile) + "`: the declaration.",
 		"- `" + filepath.Join(dir, skills.CanvasOverlayDirName, "index.html") + "`: the page.",
 		"- `" + filepath.Join(dir, agentsettings.SkillCanvasStateFile) + "`: the data the page shows, as JSON (at most 256 KB). Start it with real data if you have some.",
+		"",
+		"The person usually says no more than \"make a canvas for $skill\". Do not ask what it should show: design it from the skill, and build it in this one run. They can ask for changes once they see it.",
+		"",
+		"- What it shows: the things the skill works on (its items, records, runs), as the person would want to see them at a glance. One screen, no settings page.",
+		"- Its actions: the two to five requests the person would most often make of this skill, each small and exact. Leave out the rare and the dangerous; those stay in the chat.",
+		"- Its data: when what the skill works on lives outside the state file (a repository, a service, other files), the state file is a copy. Add a `refresh` action that reads it again, have every other action leave the copy up to date, and fill the copy now by doing that reading once with the skill, so the canvas opens with real data.",
+		"- What the skill needs to be told (which repository, which account): take it from this conversation or what you already know of the person. Only when it cannot be known, keep it in the state and give the page a field for it, with an action that sets it.",
 		"",
 		"The declaration:",
 		"",

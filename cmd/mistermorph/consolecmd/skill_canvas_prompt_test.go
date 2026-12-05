@@ -38,7 +38,7 @@ func TestConsoleSkillCanvasPromptBlocks(t *testing.T) {
 	}
 	// Asked for one: how to make it, beside the skills folder.
 	guide := joined(ui, "Make a Canvas for $plain")
-	for _, want := range []string{"## Making a Skill Canvas", filepath.Join(state, "skill_data", "<skill id>", "canvas", "canvas.yaml"), "window.nsh.postMessage", "Never write into the skill's own folder"} {
+	for _, want := range []string{"## Making a Skill Canvas", filepath.Join(state, "skill_data", "<skill id>", "canvas", "canvas.yaml"), "window.nsh.postMessage", "Never write into the skill's own folder", "Do not ask what it should show", "`refresh` action"} {
 		if !strings.Contains(guide, want) {
 			t.Fatalf("guide lacks %q:\n%s", want, guide)
 		}
@@ -59,5 +59,22 @@ func TestConsoleSkillCanvasPromptBlocks(t *testing.T) {
 	// A canvas trigger that names no declared action adds nothing of its own.
 	if got := joined(daemonruntime.TaskTrigger{Source: "canvas", Ref: "board#delete_all"}, "x"); got != "" {
 		t.Fatalf("undeclared = %q", got)
+	}
+}
+
+func TestSpeaksOfCanvas(t *testing.T) {
+	for task, want := range map[string]bool{
+		"Make a canvas for $factory.":    true,
+		"为 $factory 制作一个画布。":             true,
+		"為 $factory 製作一個畫布。":             true,
+		"$factory のキャンバスを作ってください。":       true,
+		"$factory용 캔버스를 만들어 주세요.":        true,
+		"Crea un lienzo para $factory.":  true,
+		"Crée un canevas pour $factory.": true,
+		"Summarize this repo":            false,
+	} {
+		if got := speaksOfCanvas(task); got != want {
+			t.Errorf("speaksOfCanvas(%q) = %v, want %v", task, got, want)
+		}
 	}
 }

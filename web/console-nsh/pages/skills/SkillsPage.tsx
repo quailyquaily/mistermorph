@@ -208,7 +208,7 @@ export function SkillsPage() {
     void navigate(endpointRoutePath(endpointState.selectedRef, "/chat"));
   }
   function addCanvasInChat(skill: Skill) {
-    canvasIntent.set({ endpointRef: endpointState.selectedRef, draft: t("skills_canvas_add_draft", { name: skill.name || skill.id }) });
+    canvasIntent.set({ endpointRef: endpointState.selectedRef, draft: t("skills_canvas_add_draft", { id: skill.id }) });
     void navigate(endpointRoutePath(endpointState.selectedRef, "/chat"));
   }
   const selectedKey = computed(() => selected()?.id || "");

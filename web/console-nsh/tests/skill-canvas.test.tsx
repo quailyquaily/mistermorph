@@ -323,7 +323,7 @@ test("the Skills page leads to the chat: to a skill's canvas, or to asking for o
   await app.waitFor("id:skill-canvas-add");
   await app.press("id:skill-canvas-add");
   await app.waitFor("id:chat-page");
-  await app.waitUntil(() => String(app.value("id:chat-composer-input") || "").startsWith("Make a canvas for $Notes:"));
+  await app.waitUntil(() => String(app.value("id:chat-composer-input") || "").trim() === "Make a canvas for $notes.");
 });
 
 test("a reply's canvas block names the skill whose canvas it opens", () => {
