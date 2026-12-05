@@ -113,7 +113,7 @@ Settings, General, "Network proxy" sets a proxy for the desktop app's own reques
 
 The full contract is in `desktop/nsh/README.md`.
 
-With this enabled, desktop startup checks the latest update manifest of the release channel, `https://downloads.mistermorph.com/<channel>/latest/update.json`, and downloads a verified update package into the user cache. `--check-update` also uses this setting to decide whether to download. It does not replace the running app yet: applying the update still needs a platform-specific install/relaunch step.
+With `auto_update.enabled`, desktop startup checks the latest update manifest of the release channel, `https://downloads.mistermorph.com/<channel>/latest/update.json`, and downloads the update package into the user cache, checked against the manifest's SHA-256. `--check-update` also uses this setting to decide whether to download. Downloading is all the setting does: nothing is installed at start or on quit. Installing is a press of "Restart to update" in Settings (see [Installing an Update](#installing-an-update)).
 
 ## Local Build and Run
 
@@ -249,6 +249,12 @@ below both rows; components that found the same release with the same notes shar
 for both. A download stays its component's own, under that component's row, and is only ever opened
 by pressing it: checking installs and restarts nothing.
 
+**Automatic updates** (the switch, "Download new versions in the background when the app starts.")
+is the desktop app's: only it downloads in the background, so the switch is shown only in the
+desktop app. A browser and the phone apps show no switch at all, and keep the rest of the card: the
+versions, the release notes and the download for their system. The `auto_update` setting and its
+routes stay on the server, where the desktop app reads them.
+
 - **Shell version**: the installed app the Console runs in (its shell), as that app was built. The
   host reports it in its boot data (`lib/platform.ts` `shellInfo()`): the desktop app as
   `desktopVersion` (`MISTERMORPH_DESKTOP_VERSION` at build time, `dev` otherwise), the Android app
@@ -273,7 +279,98 @@ row says its updates cannot be checked rather than borrowing the server's result
 without the `checkUpdate` feature says checking is unavailable. The Android app is updated by
 installing the newer APK by hand; nothing installs it in the background.
 
+## Installing an Update
+
+The desktop app installs a downloaded update itself, on Linux from the AppImage and on macOS from
+`MrMorph.app`, when the person presses **Restart to update** in Settings → System → Updates. The
+button takes the download link's place in the Shell version row when the app's check
+(`morph.desktop.checkUpdate`) says the update is downloaded and can be installed here. A confirm
+comes first, as the press closes the app. While it installs the button is busy and the card says
+so; a failure is told in the card, the running app stays as it was, and the download link comes
+back.
+
+### Only what is signed
+
+`update.json` is the one manifest for the CLI, the phone apps and the desktop app. A release
+publishes a detached signature beside each one it uploads: `<channel>/releases/<tag>/update.json.sig`
+and `<channel>/latest/update.json.sig`. The signature is Ed25519 over the fixed prefix
+`mistermorph update manifest v1\n` followed by the manifest's exact bytes, in standard base64.
+
+The app offers to install only when all of these hold:
+
+- a public key is compiled into the app (`desktop/nsh/update-signing.pub`);
+- the manifest's signature verifies against it;
+- the downloaded package's SHA-256 is the signed manifest's (checked at download, and again over
+  the bytes that are installed);
+- the release is strictly newer than the app, or is another channel's;
+- the app runs from a package it can replace (below).
+
+Otherwise the card is as before: the download link. The check's answer says which (`installable`,
+and `install_reason` when it is not):
+
+| `install_reason` | Meaning |
+| --- | --- |
+| `unsupported_os` | Not Linux or macOS (Windows keeps the link) |
+| `no_key` | No public key is compiled into this build |
+| `unsigned` | The release has no `update.json.sig`, or it could not be fetched |
+| `bad_signature` | The signature is not the key's over this manifest |
+| `not_newer` | Up to date, or a development build |
+| `package_format` | The app does not run from an AppImage (Linux) or a `.app` (macOS), or the manifest's file is not that package |
+| `translocated` | macOS runs the app from a read-only copy (it was opened in the folder it was downloaded to); move it to Applications first |
+| `not_writable` | The folder the app is in cannot be written by this user |
+| `not_downloaded` | Automatic updates are off, so the package was not downloaded |
+
+### What each package can do
+
+| Package | Self-install |
+| --- | --- |
+| Linux AppImage | Yes. The new file is written beside the running one, marked executable and renamed over it; the new file is started and the app quits. The folder must be writable. |
+| Linux deb (`/opt/mistermorph`, owned by root) | No: the download link. Install the new deb. |
+| Linux tarball | No: the download link. |
+| macOS `MrMorph.app` | Yes. The release's `.tar.gz` is unpacked into a new folder beside the app; it must hold exactly one `.app` with the running app's bundle id, pass `codesign --verify --deep --strict` and be signed by the same Team ID as the running app. The old app is moved aside and the new one moved into its place (the old one is put back if that fails), `open -n` starts it and the app quits. Not when the app is translocated or its folder is not writable. An ad hoc signed build has no Team ID and is never replaced. |
+| Windows zip | No (a later item): the download link. |
+
+The manifest names one file per platform, the one the app can install: the AppImage on Linux
+(`linux-amd64`), the `.app` tarball on macOS. The Console's download card offers the same files.
+
+The bundled backend is stopped before the swap, as quitting does, and only after everything that
+can be refused has been checked. What an install leaves beside the app (names starting with
+`.mrmorph-update-`: the old `.app`, a half-written file) is removed at the app's next start.
+
+### The signing key
+
+The release workflow signs with the Actions secret `UPDATE_SIGNING_KEY`: the Ed25519 32-byte seed
+in standard base64, one line. `scripts/release-publish-metadata.sh` passes it to
+`scripts/release-update-manifest`, which writes `update.json.sig`; the script uploads the signature
+before the manifest. Without the secret the manifests are published unsigned, the script's output
+says so, and no app installs that release by itself.
+
+The public key is `desktop/nsh/update-signing.pub`: the 32-byte public key in standard base64, one
+line. `desktop/nsh/build.rs` compiles it into the shell. With the file absent or empty the app is
+built without a key and installs nothing by itself (`no_key`); a file that is not a key stops the
+build.
+
+To make a key pair, and to check a published release:
+
+```bash
+# Prints the public key (the line for desktop/nsh/update-signing.pub) and writes the secret
+# (the UPDATE_SIGNING_KEY secret's value) to a new file with mode 0600.
+go run ./scripts/release-update-sign keygen -secret-out update-signing.key
+
+# Checks update.json against update.json.sig and desktop/nsh/update-signing.pub.
+curl -fsSLO https://downloads.mistermorph.com/community/latest/update.json
+curl -fsSLO https://downloads.mistermorph.com/community/latest/update.json.sig
+go run ./scripts/release-update-sign verify -file update.json
+```
+
+To add or replace the key: put the public key's line in `desktop/nsh/update-signing.pub`, commit
+it, and set the secret to the seed. Apps built with the old public key refuse releases signed with
+a new one (`bad_signature`) and keep the download link, so a key is replaced only when it must be.
+
 ## Known Gaps
+
+- The app's own updater has not installed a real release yet: the AppImage replace and the macOS
+  swap are tested on temporary folders, with `codesign` behind a seam.
 
 - Local macOS test packages can still use ad hoc signing; those builds may require testers to manually bypass Gatekeeper on first launch.
 - Windows ships as a zip bundle, not an installer.

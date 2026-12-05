@@ -27,6 +27,8 @@ user_agent: "mistermorph/1.0 (+https://github.com/quailyquaily)"
 auto_update:
   # Shared update policy. Desktop startup checks use this setting, and
   # --check-update uses it to decide whether to download verified packages.
+  # It only downloads: the desktop app installs a downloaded update when
+  # "Restart to update" is pressed in Settings, never at start or on quit.
   enabled: false
   # Release channel to follow: community or pro. Defaults to the channel this
   # build came from. Choosing the other channel offers its latest release as an

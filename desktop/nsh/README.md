@@ -12,7 +12,9 @@ stops it on quit.
 | `src/shell.rs` | The window: "Starting", the console (`AppView`), the startup error view; dialogs, window state |
 | `src/host.rs` | The `morph.*` host contract of `web/console-nsh/lib/platform.ts` (the browser's is `host.js`) |
 | `src/backend.rs` | Finding, downloading, starting, health-checking and stopping `morph console serve` |
-| `src/update.rs` | The update check (`internal/updatecheck` in Rust) |
+| `src/update.rs` | The update check (`internal/updatecheck` in Rust), the manifest's signature, and whether the app can install the update itself |
+| `src/update_install.rs` | "Restart to update": replaces the AppImage or the `.app` with the downloaded package and starts it |
+| `update-signing.pub` | The public key update manifests are signed with, compiled in by `build.rs` |
 | `src/paste.rs` | The local files a paste names |
 | `src/files.rs` | Picked files, uploads (multipart or raw, with progress; profile image re-encoding), saves |
 | `src/config.rs`, `store.rs`, `window_state.rs`, `paths.rs`, `desktop_log.rs`, `notify.rs`, `startup_error.rs` | The small parts |
@@ -94,13 +96,13 @@ folders, `~/.config` and `~/.cache` on Linux):
 | `<config>/mistermorph/desktop/app-state.json` | The location the console was at, reopened on the next launch |
 | `<config>/mistermorph/desktop/network-proxy.json` | The network proxy setting: mode, type, host, port, user name and whether a password is stored. The password itself is in the system's credential store, never in a file (see "Network proxy") |
 | `<cache>/mistermorph/desktop/nsh-assets/<hash>/` | The console's fonts and icons, written once per build |
-| `<cache>/mistermorph/desktop/updates/` | Update packages the check downloaded (`auto_update.enabled`) |
+| `<cache>/mistermorph/desktop/updates/` | Update packages the check downloaded (`auto_update.enabled`); "Restart to update" installs from here |
 
 ## The host contract
 
 | Call | Desktop behaviour |
 | --- | --- |
-| `morph.boot` | `runtime: "desktop"`, `origin: http://127.0.0.1:<port>`, `basePath: "/"`, the last location, `kv.json`, the system's languages, the version, all eleven features |
+| `morph.boot` | `runtime: "desktop"`, `origin: http://127.0.0.1:<port>`, `basePath: "/"`, the last location, `kv.json`, the system's languages, the version, the features (`FEATURES` in `src/host.rs`) |
 | `morph.kv.set` | `local` is written to `kv.json`; `session` lives as long as the process |
 | `morph.history` | Remembers the location for the next launch (no back/forward: `morph.pop` is never sent) |
 | `morph.title` | The window title |
@@ -113,7 +115,8 @@ folders, `~/.config` and `~/.cache` on Linux):
 | `morph.file.upload` | Multipart (`field`, `fields`) or the raw file, chunked, with `morph.file.progress` events. With `image`, the picture is cropped, scaled (Lanczos3) and re-encoded first: **WebP is lossless** (the `image` crate has no lossy WebP encoder; `quality` applies to JPEG only) |
 | `morph.file.save` | Fetches (`url` + `headers`) or decodes (`text`, `base64`) first, then GPUI's save dialog in the Downloads folder |
 | `morph.desktop.pickDirectory` | GPUI's folder dialog (`title` and `current` are not passed: GPUI's dialog takes neither) |
-| `morph.desktop.checkUpdate` | The Go check, ported; re-reads `auto_update` from the config every time; `channel` overrides it |
+| `morph.desktop.checkUpdate` | The Go check, ported; re-reads `auto_update` from the config every time; `channel` overrides it. Its answer also has `installable` and, when false, `install_reason` |
+| `morph.desktop.installUpdate` | Installs the package the last check found installable, then starts the new app and quits. Takes no file from the Console. Rejects with what failed; feature `installUpdate` |
 | `morph.desktop.restart` | Stops the backend, starts it again (new port), reloads the console |
 | `morph.desktop.quit` / `openLog` / `ready` | Quit (stops the backend); the log in the system's viewer; logs `desktop_startup_frontend_ready` |
 | `morph.desktop.networkProxy.get` | Feature `networkProxy`. `{ saved, running, pending, credentialStore }`: the saved setting without its password (`hasPassword` says one is stored), what the app runs with since it was opened (`mode`, and `type`, `host`, `port`, `username` for an explicit proxy), whether the two differ, and whether the system has a credential store |
@@ -285,6 +288,54 @@ text it offers, and asks as text does. To hold a path's text meanwhile, the comp
 its pastes (`pasteBehavior="report"`); `src/paste.rs` `goes_in_at_once` lets every other text in at
 once, in the window (`nsh-paste-intent.patch`). See `docs/feat/feat_20261130_composer_paste_intent.md`.
 
+## Installing an update
+
+`docs/app.md` ("Installing an Update") has what the person sees and what the owner does with the
+key. Here: how the shell does it.
+
+**The check** (`src/update.rs`). `check` fetches the channel's `update.json` and, when a key is
+compiled in, `update.json.sig` beside it, and verifies the signature over
+`SIGNATURE_CONTEXT` + the manifest's exact bytes (`verify_manifest`, ed25519-dalek's
+`verify_strict`). `install_block` then gives the first reason the app does not install the update
+itself, in this order: `unsupported_os`, `no_key`, `unsigned`, `bad_signature`, `not_newer`,
+`package_format`, `translocated`, `not_writable`, `not_downloaded`; none means `installable`. Both
+are in the check's JSON after the fields of the Go result (`updatecheck.Result`), which does not
+have them: the server installs nothing.
+
+**The key** (`update-signing.pub`, `build.rs`). The file's one line (the 32-byte public key in
+standard base64) reaches `src/update.rs` as the compile-time variable
+`MISTERMORPH_UPDATE_SIGNING_PUB`. Absent or empty: no key, and every check answers `no_key`. A
+file that is not a key stops the build. An absent file is not watched (Cargo takes a missing
+watched path for a change and would run `nsh build` on every build), so after adding the file to
+a tree that was built without it, touch `build.rs` or build clean.
+
+**The install** (`src/update_install.rs`, `morph.desktop.installUpdate`). The handler installs
+what this process's last check found installable (`Desktop::update`, a `Verified`: the cached
+file and the signed manifest's checksum); the Console passes no path.
+
+- `Package::running()` says what the app runs from: an AppImage (`$APPIMAGE`, and the executable
+  inside `$APPDIR`, so an app merely started from an AppImage is not taken for one), a `.app`
+  (`<X>.app/Contents/MacOS/<exe>`), or neither.
+- `prepare` checks and stages beside the app. AppImage: the cached file is copied to
+  `.mrmorph-update-<pid>-<time>.AppImage`, hashed as it is written, required to be an ELF file
+  and to match the checksum, and made executable. macOS: the tarball is hashed, unpacked through
+  the same open file into `.mrmorph-update-<pid>-<time>/new/` (an entry outside the folder stops
+  it; AppleDouble `._*` files are left out), then: exactly one `.app`, the running app's
+  `CFBundleIdentifier`, `codesign --verify --deep --strict`, the running app's Team ID
+  (`codesign -d --verbose=4`; an ad hoc signature has none and is refused). `codesign` is behind
+  the `CodeSign` trait for the tests.
+- The backend is stopped, then `swap`: the AppImage is renamed over the old one; the old `.app`
+  is renamed to `.mrmorph-update-<pid>-<time>.old`, the new one renamed into its place, and the
+  old one renamed back if that fails.
+- `Ui::Relaunch` on the main thread saves the window state, starts the new app (the AppImage
+  without the AppImage runtime's variables, in its own process group; `/usr/bin/open -n` on
+  macOS) and quits.
+
+A failure before the swap leaves nothing beside the app and the backend running. A failed swap
+(the backend is stopped by then) restarts the backend as `morph.desktop.restart` does. The log has
+`desktop_update install…` lines for each. `clean_leftovers` removes `.mrmorph-update-*` beside
+the app at start (`main.rs`), which is when the old `.app` goes.
+
 ## Patches to nsh-platform-gpui
 
 `vendor/nsh-platform-gpui` is nsh-platform-gpui 0.8.0 with the patches in `patches/` applied, wired
@@ -356,8 +407,8 @@ the release workflows run:
 
 | Script | Makes |
 | --- | --- |
-| `package-darwin.sh` | `MrMorph.app` (bundle id `com.mistermorph`, which notifications are shown under), signed and notarized when the Apple settings are given, in a DMG; the updater tarball holds the `.app` |
-| `package-linux-appimage.sh` | An AppImage (linuxdeploy bundles the shell's few libraries; the Vulkan loader and driver come from the host, which the shell opens at run time); the updater tarball holds the AppDir |
+| `package-darwin.sh` | `MrMorph.app` (bundle id `com.mistermorph`, which notifications are shown under), signed and notarized when the Apple settings are given, in a DMG; the tarball holds the `.app`, and is what the app installs an update from |
+| `package-linux-appimage.sh` | An AppImage (linuxdeploy bundles the shell's few libraries; the Vulkan loader and driver come from the host, which the shell opens at run time); the tarball holds the AppDir. The AppImage is what the app installs an update from |
 | `package-linux-deb.sh` | A `.deb` installing both into `/opt/mistermorph`, the icon theme and a desktop entry |
 
 Linux runtime libraries: fontconfig, freetype, libxkbcommon(-x11), libwayland-client, libxcb,
