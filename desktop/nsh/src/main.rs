@@ -18,6 +18,7 @@ mod shell;
 mod startup_error;
 mod store;
 mod update;
+mod update_install;
 mod voice;
 mod window_state;
 
@@ -87,6 +88,16 @@ fn main() -> ExitCode {
 
     let log = Arc::new(desktop_log::DesktopLog::open(launch.redactor()));
     log.line(&launch.log_line());
+    // What an earlier "Restart to update" left beside the app: the old app, a half-written file.
+    {
+        let log = log.clone();
+        std::thread::spawn(move || {
+            let removed = update_install::clean_leftovers(&update_install::Package::running());
+            if removed > 0 {
+                log.line(&format!("desktop_update removed {removed} leftover(s) of an earlier install"));
+            }
+        });
+    }
     // Only a config named with --config is passed on: without it the backend keeps the config in
     // agent.db.
     let backend_config = if explicit { config_path.clone() } else { None };

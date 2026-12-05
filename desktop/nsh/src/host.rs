@@ -33,8 +33,9 @@ use crate::{
 /// names (`morph.file.paste`, src/paste.rs). `pasteIntent`: a directory among them is told when it is
 /// asked for, and the window can hold a paste's text and put it in later (nsh-platform-gpui's
 /// `insertText` and `set_paste_gate`). `vmStats`: Settings › Status shows the app's JS VM, its limits
-/// and what it holds (`morph.vm`).
-pub const FEATURES: [&str; 14] = [
+/// and what it holds (`morph.vm`). `installUpdate`: the app installs a downloaded update itself and
+/// starts it (`morph.desktop.installUpdate`, src/update_install.rs), when a check said it can.
+pub const FEATURES: [&str; 15] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -49,12 +50,15 @@ pub const FEATURES: [&str; 14] = [
     "filePaste",
     "pasteIntent",
     "vmStats",
+    "installUpdate",
 ];
 
 /// Work for the main thread, where the window and GPUI's dialogs are.
 pub enum Ui {
     Title(String),
     Quit,
+    /// An update is in the app's place: start it and quit.
+    Relaunch(crate::update_install::Relaunch),
     Restart,
     OpenLog,
     Activate,
@@ -89,6 +93,11 @@ pub struct Desktop {
     ready: AtomicBool,
     /// The monitor installed in the app's engine while Settings › Status watches it.
     vm: Mutex<Option<Arc<PerfMonitor>>>,
+    /// The package the last update check found installable: what `morph.desktop.installUpdate`
+    /// installs. It is this process's own finding; nothing the Console sends names a file.
+    update: Mutex<Option<crate::update::Verified>>,
+    /// An install is running: a second press does not start another.
+    installing: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -122,6 +131,8 @@ impl Desktop {
             voice: crate::voice::Recorder::new(crate::voice::Recorder::default_parent()),
             ready: AtomicBool::new(false),
             vm: Mutex::new(None),
+            update: Mutex::new(None),
+            installing: AtomicBool::new(false),
         }
     }
 
@@ -233,6 +244,47 @@ impl Desktop {
         state.location = location;
         if let Err(err) = state.save(crate::paths::app_state_file().as_deref()) {
             self.log.line(&format!("desktop_window save location failed: {err}"));
+        }
+    }
+
+    /// `morph.desktop.installUpdate`: installs the package the last check found installable.
+    /// On success the main thread starts the new app and quits.
+    fn install_update(&self) -> Result<Value, String> {
+        if self.installing.swap(true, Ordering::SeqCst) {
+            return Err("an update is already being installed".to_owned());
+        }
+        let result = self.run_install();
+        self.installing.store(false, Ordering::SeqCst);
+        result
+    }
+
+    fn run_install(&self) -> Result<Value, String> {
+        use crate::update_install::{Package, SystemCodeSign, install};
+        let Some(update) = lock(&self.update).clone() else {
+            return Err("no downloaded update to install: check for updates first".to_owned());
+        };
+        let package = Package::running();
+        self.log.line(&format!("desktop_update install version={:?} file={:?}", update.version, update.path.display().to_string()));
+        match install(&package, &update, &SystemCodeSign, || self.supervisor.stop()) {
+            Ok(relaunch) => {
+                self.log.line(&format!("desktop_update installed version={:?}; starting it", update.version));
+                // Once is enough: the file is in place.
+                *lock(&self.update) = None;
+                self.ui(Ui::Relaunch(relaunch));
+                Ok(json!({ "ok": true, "version": update.version }))
+            }
+            Err(err) => {
+                self.log.line(&format!(
+                    "desktop_update install_failed backend_stopped={} error={:?}",
+                    err.backend_stopped,
+                    crate::desktop_log::compact(&err.message, 1000)
+                ));
+                // Nothing was replaced; the backend, when it was stopped for the swap, comes back.
+                if err.backend_stopped {
+                    self.ui(Ui::Restart);
+                }
+                Err(err.message)
+            }
         }
     }
 
@@ -547,8 +599,17 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
                 Some(saved) => crate::update::desktop_check(None, &saved, channel, &d.log)?,
                 None => crate::update::desktop_check(d.config_path.as_deref(), &d.auto_update, channel, &d.log)?,
             };
+            *lock(&d.update) = result.verified_download();
             serde_json::to_value(result).map_err(|e| e.to_string())
         });
+    });
+
+    // "Restart to update": installs what the last check found installable, then starts the new
+    // app and quits. A refusal answers with what failed and leaves this app running as it was.
+    let d = desktop.clone();
+    host.handle("morph.desktop.installUpdate", move |call| {
+        let d = d.clone();
+        on_thread(call, move |_| d.install_update());
     });
 
     let d = desktop.clone();
@@ -729,6 +790,7 @@ mod tests {
             "filePaste",
             "pasteIntent",
             "vmStats",
+            "installUpdate",
         ] {
             assert!(FEATURES.contains(&feature));
         }

@@ -274,10 +274,12 @@ test("Updates: a failed check says why; up to date says so", async () => {
   expect(app.shows("id:settings-update-notes")).toBe(false);
 });
 
+// The switch is the desktop app's (tests/desktop-update-install.test.tsx: absent elsewhere).
 test("Updates: automatic updates save with the page's revision; a failed save reloads", async () => {
   let puts = 0;
   const { app, calls, eventsNamed } = await openFixture({
     view: "app",
+    runtime: "desktop",
     api: {
       "GET /settings/auto-update": { body: AUTO_UPDATE },
       "PUT /settings/auto-update": (request) => {

@@ -16,6 +16,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=NODE");
     println!("cargo:rerun-if-env-changed=MISTERMORPH_DESKTOP_VERSION");
     println!("cargo:rerun-if-env-changed=MISTERMORPH_DESKTOP_APP_DIR");
+    update_signing_key(&manifest);
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("app");
     let _ = fs::remove_dir_all(&out);
     match env::var("MISTERMORPH_DESKTOP_APP_DIR") {
@@ -60,6 +61,32 @@ fn windows_icon(manifest: &Path) {
 
 #[cfg(not(windows))]
 fn windows_icon(_manifest: &Path) {}
+
+/// Compiles in the public key that update manifests are signed with (`update-signing.pub`: the
+/// 32-byte Ed25519 key in standard base64, one line), as `MISTERMORPH_UPDATE_SIGNING_PUB` for
+/// src/update.rs. Without the file, or with an empty one, the variable is empty and the app
+/// installs no update by itself. Anything else in the file stops the build: a key that cannot be
+/// read must not pass for no key.
+fn update_signing_key(manifest: &Path) {
+    let path = manifest.join("update-signing.pub");
+    let key = match fs::read_to_string(&path) {
+        Ok(text) => {
+            // An absent file is not watched: Cargo takes a missing watched path for a change and
+            // would run this script (and `nsh build`) every time. README.md, Updates.
+            println!("cargo:rerun-if-changed={}", path.display());
+            text.trim().to_owned()
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => panic!("read {}: {err}", path.display()),
+    };
+    let base64 = |c: char| c.is_ascii_alphanumeric() || c == '+' || c == '/';
+    assert!(
+        key.is_empty() || (key.len() == 44 && key.ends_with('=') && key[..43].chars().all(base64)),
+        "{} is not a 32-byte key in standard base64 (44 characters, one line)",
+        path.display()
+    );
+    println!("cargo:rustc-env=MISTERMORPH_UPDATE_SIGNING_PUB={key}");
+}
 
 fn build_app(app: &Path, out: &Path) {
     // lib/generated/* (config templates, icon maps) comes from scripts/generate.mjs, which
