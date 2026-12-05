@@ -78,3 +78,7 @@ package format during the build spike.
 - `desktop/nsh/tests/nsh_features.rs` reflects the `updater` feature being on.
 - `nsh check` and `web/console-nsh/scripts/test.sh` still pass after the nsh upgrade.
 - Follow `.factory/factory.toml` (`read = ["AGENTS.md"]`, `test`, `never`).
+
+## lyric · 2026-12-05 22:29
+
+Replaced. The nsh upgrade this waited for is done (0.8.0), and the study after it showed nsh's updater does not fit an app that embeds nsh: no networking, no restart, no AppImage or deb, and a second manifest format. We build our own install-and-restart instead: see the item `desktop-self-update-install-restart` in `new/`. This one stays here as the record; do not build it.
