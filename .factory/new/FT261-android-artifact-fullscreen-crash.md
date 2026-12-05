@@ -48,3 +48,17 @@ So the opening animation is not the cause, and "mount the page once the dialog h
 - Find the cause first. What is left: a `WebView` drawn in the dialog's own window at all (a `Dialog` with a transparent background, see nsh's `ModalHost.present`); the inline `WebView` destroyed as the second one is made; or a blurred or filtered element over the page, which makes nsh's `Backdrop` put the `WebView` in a hardware layer (`WebBox.retainCaptureLayer`).
 - The factory cannot run it on a phone, so do not guess a fix and call it done. Prefer a change that takes away every suspect at once and is right on its own: on Android, keep one `WebView` and do not put it in a second window. For example, full screen as a page or an in-window overlay that the same card grows into, not a `Modal`. If that is not possible with nsh 0.8.0, say why and give the owner a build per suspect to try.
 - The rest stands: the tests, the other `WebView`s in dialogs and sheets, web and desktop unchanged, `docs/trace-upstream.md` if it is nsh's or the system WebView's fault.
+
+## lyric · 2026-12-05 17:21
+
+More from the phone (same Pixel 8a, system WebView 157.0.8103.50):
+
+- With the renderer switched to OpenGL (`adb shell setprop debug.hwui.renderer skiagl`, app restarted, `dumpsys gfxinfo` says `Pipeline=Skia (OpenGL)`), full screen does not crash. So the abort is in the Vulkan path only.
+- But the page is still drawn wrong in the dialog under OpenGL: the dialog's frame is almost all the page's background, with one piece of the page in the bottom right corner, and it blinks. It stays that way (still so 20 s later), so it is not the opening animation.
+- As the dialog opens, the WebView's renderer logs, repeatedly: `chromium: [ERROR:cc/tiles/tile_manager.cc:1046] WARNING: tile memory limits exceeded, some content may not draw`.
+- Android's own bounds for the dialog's WebView are right: `[34,271][1046,2303]` (uiautomator). Inline, the same page draws correctly in a WebView of 896×1008.
+- No nsh `Backdrop` view is in the app's view tree, so the blur suspect is unlikely.
+
+Reading: in the dialog the WebView is laid out right but is told something wrong about what to draw (its visible area or its budget). OpenGL then draws only some tiles; Vulkan aborts. That points at how the page is drawn inside nsh's dialog window (`ModalHost`: a transparent `Dialog`, with the Console's panel in it, which has rounded corners and a scale), not at the two WebViews swapping. Still not proven.
+
+For the build: the instruction above stands (on Android, full screen without a second window; one WebView). The phone's app is the released APK, so a debug-signed build cannot be installed over it: the owner has to uninstall first or sign with the release key.
