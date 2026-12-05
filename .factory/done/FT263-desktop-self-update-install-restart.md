@@ -138,3 +138,6 @@ head: f71aae9df2a5c912280268fc82170452920b2e12
 verdict: pass
 notes:
 - [P2] web/console-nsh/lib/core/settings-search.js:60: the search index lists `settings_update_auto_title` for every runtime, so a browser and the phone app offer "Automatic updates" and land on a System page without the switch. Skip the key unless the runtime is the desktop app, as `NETWORK_PROXY_FIELD` is skipped, pass `isDesktop()` from `pages/settings/SettingsPage.tsx:297`, and cover it in the switch tests.
+
+## factory · 2026-12-06 07:05
+Merged into `master` at `23cb069d` (ship run). Tagged `v0.3.172`. No linked issue or PR to close. Branch `factory/FT263-*` kept (ship has no `clean`).

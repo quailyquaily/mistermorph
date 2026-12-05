@@ -120,3 +120,6 @@ notes:
 - [P3] components/observe/CoderQuotaButton.tsx:3: header comment still says the button shows for coders "installed where the agent runs or that reported a quota"; drop the "or that reported a quota" clause.
 - [P3] pages/coders/CodersPage.tsx:117: with a saved quota and no CLI installed, the page now says "Nothing reported yet.", which is no longer what happened (reachable only by direct URL, since the button is hidden). Consider a "no coding CLI installed" line.
 - Not a finding: `scripts/test.sh` exits 1 on `scripts/color-steps.test.mjs` (`components/chat/ChatModeMenu.tsx:124 bg-background`); both files are byte-identical on `origin/master` and untouched here, so the required Console run already fails on base. `nsh check`, the repo `test`, this change's own tests and the Web-in-Chrome tests all pass; the only Console-file failure is that pre-existing one.
+
+## factory · 2026-12-06 07:05
+Merged into `master` at `23cb069d` (ship run). Tagged `v0.3.172`. No linked issue or PR to close. Branch `factory/FT264-*` kept (ship has no `clean`).
