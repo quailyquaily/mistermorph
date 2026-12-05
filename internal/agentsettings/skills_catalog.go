@@ -56,6 +56,11 @@ type SkillCatalogEntry struct {
 	Source *SkillCatalogSource `json:"source,omitempty"`
 	// Modified lists files changed since install.
 	Modified []string `json:"modified,omitempty"`
+	// Canvas is set when the skill declares a page the Console can show; CanvasProblem says why
+	// a declared one does not read.
+	Canvas        bool   `json:"canvas,omitempty"`
+	CanvasSource  string `json:"canvas_source,omitempty"`
+	CanvasProblem string `json:"canvas_problem,omitempty"`
 }
 
 type SkillCatalogSource struct {
@@ -227,17 +232,20 @@ func catalogEntry(skill skills.Skill) SkillCatalogEntry {
 		sort.Strings(modified)
 	}
 	return SkillCatalogEntry{
-		Source:       source,
-		Modified:     modified,
-		ID:           strings.TrimSpace(skill.ID),
-		Name:         name,
-		Description:  strings.TrimSpace(skill.Description),
-		Dir:          skill.Dir,
-		SkillMD:      skill.SkillMD,
-		Requirements: append([]string(nil), skill.Requirements...),
-		AuthProfiles: append([]string(nil), skill.AuthProfiles...),
-		Files:        files,
-		FilesCapped:  capped,
+		Source:        source,
+		Modified:      modified,
+		ID:            strings.TrimSpace(skill.ID),
+		Name:          name,
+		Description:   strings.TrimSpace(skill.Description),
+		Dir:           skill.Dir,
+		SkillMD:       skill.SkillMD,
+		Requirements:  append([]string(nil), skill.Requirements...),
+		AuthProfiles:  append([]string(nil), skill.AuthProfiles...),
+		Files:         files,
+		FilesCapped:   capped,
+		Canvas:        skill.Canvas != nil,
+		CanvasSource:  canvasSourceOf(skill),
+		CanvasProblem: skill.CanvasProblem,
 	}
 }
 
@@ -624,4 +632,11 @@ func firstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func canvasSourceOf(skill skills.Skill) string {
+	if skill.Canvas == nil {
+		return ""
+	}
+	return skill.Canvas.Source
 }

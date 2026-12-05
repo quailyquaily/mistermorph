@@ -9,6 +9,8 @@
 import { Image, List, Scroll, Text, token, View } from "nsh";
 import { Sheet } from "nsh/base";
 import { Button, holdEscape, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
+import { CARD_CORNERS } from "../../components/corners";
+import { SkillCanvasView } from "../../components/skills/SkillCanvasView";
 import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
@@ -406,6 +408,10 @@ export function WorkspacePanelTabs(props: {
   onChange: (id: string) => void;
   phone?: boolean;
   trailing?: any;
+  /** What the current tab is called, written after the tabs when their icons do not tell them apart. */
+  title?: string;
+  /** The tabs' test name (`chat-workspace-tab` unless given). */
+  name?: string;
   /** Hears where the tabs lie (tests): `tab-<id>` (its press target), `tab-<id>-box` (its circle), `tab-<id>-icon`. */
   onPartLayout?: PartLayoutListener;
 }) {
@@ -428,10 +434,16 @@ export function WorkspacePanelTabs(props: {
         value={props.value}
         onChange={(id) => props.onChange(id)}
         mobile={props.phone}
-        name="chat-workspace-tab"
+        name={props.name ?? "chat-workspace-tab"}
         onPartLayout={props.onPartLayout}
       />
-      <View class="flex-1" />
+      <If when={props.title} else={<View class="flex-1" />}>
+        <View class="min-w-0 flex-1 justify-center pl-1.5" style={{ height: HEAD_TAB_SIZE }}>
+          <Text class="text-sm text-(--text-sm) font-medium text-foreground line-clamp-1" testID="chat-canvas-title">
+            {props.title}
+          </Text>
+        </View>
+      </If>
       {props.trailing}
       <HeadTabsRule center={sagCenter} color={String(token("line-soft"))} testID="chat-workspace-tabs-rule" />
     </View>
@@ -490,6 +502,35 @@ export function WorkspacePanel(props: { c: ChatController; trailing?: any; phone
           </If>}>
         <WorkspaceTab c={c} />
       </If>
+    </View>
+  );
+}
+
+/**
+ * The canvas sidebar's body: a tab for each skill whose canvas the conversation used, then the
+ * page of the current one, whose actions run as tasks in the conversation.
+ */
+export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: boolean; class?: string }) {
+  const c = props.c;
+  return (
+    <View class={props.class ?? ""} accessibilityLabel={t("chat_canvas_label")} testID="chat-canvas-panel">
+      <WorkspacePanelTabs
+        tabs={c.canvas.skills().map((skill) => ({ id: skill.id, label: skill.name, icon: "PhAppWindow" as const }))}
+        value={c.canvas.skillID()}
+        onChange={(id) => c.canvas.choose(id)}
+        phone={props.phone}
+        trailing={props.trailing}
+        title={c.canvas.skillName()}
+        name="chat-canvas-tab"
+      />
+      {/* The page is another's: a hairline frame sets it apart from the Console around it. */}
+      <SkillCanvasView
+        endpointRef={c.submitEndpointRef()}
+        skillId={c.canvas.skillID()}
+        topicId={c.workspaceTopicID()}
+        onTaskStarted={() => c.showCanvasTask()}
+        class={`m-3 flex-1 overflow-hidden ${CARD_CORNERS} border border-line-soft`}
+      />
     </View>
   );
 }

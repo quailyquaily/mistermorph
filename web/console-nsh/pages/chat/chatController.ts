@@ -146,6 +146,8 @@ import { soloThreadRoster } from "../../components/chat/ChatSoloThread";
 import type { ElevationAnswer, ElevationState } from "../../components/chat/ChatElevationCard";
 import type { QuestionAnswer, QuestionState } from "../../components/chat/ChatQuestionCard";
 import { hasArtifactBlock } from "../../components/chat/ChatRichContent";
+import { createTopicCanvas } from "./topicCanvas";
+import { parseCanvasActionMessage } from "../../lib/skillCanvas";
 import { createReceivedFiles, receivedFileKey } from "../../components/chat/ReceivedFile";
 import { receivedFileTooLarge, receivedFileURL } from "../../lib/core/received-files.js";
 import { keyedState } from "../../components/chat/rowState";
@@ -215,9 +217,10 @@ const SOLO_DASHBOARD_STORAGE_KEY = "mistermorph.chat.soloDashboard";
 export const WORKSPACE_TAB_ID = "workspace";
 
 /** The panel at the right of the conversation: none, or the topic and workspace panel. */
-export type RightPanel = { kind: "none" } | { kind: "workspace" };
+export type RightPanel = { kind: "none" } | { kind: "workspace" } | { kind: "canvas" };
 const RIGHT_PANEL_NONE: RightPanel = { kind: "none" };
 const RIGHT_PANEL_WORKSPACE: RightPanel = { kind: "workspace" };
+const RIGHT_PANEL_CANVAS: RightPanel = { kind: "canvas" };
 export const TOPIC_TAB_ID = "topic";
 export type SidebarView = "date" | "tags" | "agents" | "cron";
 
@@ -560,6 +563,8 @@ export function createChatController() {
   // change what is remembered, and a phone coming to Solo shuts it); the detail panel is never restored.
   const rightPanel = signal<RightPanel>(localStore.getItem(WORKSPACE_SIDEBAR_OPEN_STORAGE_KEY) === "true" ? RIGHT_PANEL_WORKSPACE : RIGHT_PANEL_NONE);
   const workspaceSidebarOpen = () => rightPanel().kind === "workspace";
+  // The canvas sidebar takes the same place: one of the two stands there at a time.
+  const canvasSidebarWanted = () => rightPanel().kind === "canvas";
   // The temporary detail panel: in the frame's workbench, docked under the window and sliding up
   // from its foot, on every screen; the workspace panel stays as it is beside it (the phone's right
   // sheet).
@@ -807,7 +812,7 @@ export function createChatController() {
   // holds the way back to Solo, so its toggle is not in the pill there.
   const soloDashboardWanted = signal(localStore.getItem(SOLO_DASHBOARD_STORAGE_KEY) !== "false");
   const soloDashboardAvailable = () => soloMode() && !mobileTopicSplitEnabled() && soloThreadsAtRight();
-  const soloDashboardOpen = () => !soloThreadsAtRight() || (soloDashboardWanted() && !(workspaceSidebarAvailable() && workspaceSidebarOpen()));
+  const soloDashboardOpen = () => !soloThreadsAtRight() || (soloDashboardWanted() && !(workspaceSidebarAvailable() && (workspaceSidebarOpen() || canvasSidebarOpen())));
   const soloDashboardToggleLabel = () => (soloDashboardOpen() ? t("chat_solo_dashboard_close") : t("chat_solo_dashboard_open"));
   function setSoloDashboardWanted(open: boolean) {
     soloDashboardWanted.set(open);
@@ -821,6 +826,8 @@ export function createChatController() {
       if (open && untracked(soloThreadsAtRight) && untracked(workspaceSidebarOpen)) {
         rightPanel.set(RIGHT_PANEL_NONE);
         rememberWorkspaceSidebarOpen(false);
+      } else if (open && untracked(soloThreadsAtRight) && untracked(canvasSidebarWanted)) {
+        rightPanel.set(RIGHT_PANEL_NONE);
       }
       setSoloDashboardWanted(open);
     });
@@ -958,7 +965,9 @@ export function createChatController() {
   /** Whether the details show (in the frame's workbench, on every screen). */
   const activityDetailVisible = () => activityDetail() !== null && showChatPane();
   /** Whether a column stands at the right of the conversation (wide windows). */
-  const desktopRightPanelVisible = () => desktopWorkspaceSidebarVisible();
+  const desktopCanvasSidebarVisible = () => !mobileMode() && showChatPane() && canvasSidebarOpen();
+  const mobileCanvasSidebarVisible = () => mobileMode() && showChatPane() && canvasSidebarOpen();
+  const desktopRightPanelVisible = () => desktopWorkspaceSidebarVisible() || desktopCanvasSidebarVisible();
   /** What the workbench shows of the details, as a key that changes when it shows something else. */
   const detailSheetKey = () => activityDetailKey(activityDetail());
   /** Whether one of the page's dialogs is open (Escape is theirs then, not the detail panel's). */
@@ -1370,6 +1379,47 @@ export function createChatController() {
   const workspaceDirDisplay = () => workspacePathDisplay(workspaceDir(), workspaceHomeDir());
   // A TODO item's topic shows the workspace its runs use, read-only, and only when there is one.
   const workspaceTabAvailable = () => !selectedTopicIsCron() || Boolean(String(workspaceDir() || "").trim());
+  // The conversation's canvas (topicCanvas.ts): the page of a skill it used, in a tab of the panel.
+  const canvas = createTopicCanvas({
+    endpointRef: () => submitEndpointRef(),
+    topicID: () => workspaceTopicID(),
+    items: () => chatHistoryItems(),
+    replyDone: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && normalizeTaskStatus(item?.status) === "done",
+    replyRunning: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && !isTerminalStatus(normalizeTaskStatus(item?.status)),
+    show: () => showCanvasSidebar(),
+    draft: (text) => setTaskInput(text),
+    draftScope: () => composerFileDraftKey(composerDraftScope()),
+  });
+  /** The canvas sidebar is there: asked for, beside a conversation that has a canvas. */
+  function canvasSidebarOpen() {
+    return canvasSidebarWanted() && workspaceSidebarAvailable() && canvas.available();
+  }
+  const canvasToggleLabel = () => t(canvasSidebarOpen() ? "chat_canvas_close" : "chat_canvas_open", { name: canvas.skillName() });
+  function showCanvasSidebar() {
+    if (!untracked(workspaceSidebarAvailable)) return;
+    batch(() => {
+      if (!untracked(canvasSidebarWanted)) setRightPanel(RIGHT_PANEL_CANVAS);
+      // Opened over Solo's dashboard, it takes its place, as the workspace panel does.
+      if (untracked(soloThreadsAtRight) && untracked(soloDashboardWanted)) setSoloDashboardWanted(false);
+    });
+  }
+  function shutCanvasSidebar() {
+    if (untracked(canvasSidebarWanted)) setRightPanel(RIGHT_PANEL_NONE);
+  }
+  /**
+   * A canvas action started a task in this conversation, from the agent's side: the history is
+   * read again, which brings the action's message and follows its reply as it is written.
+   */
+  function showCanvasTask() {
+    void refreshHistory().then(() => {
+      if (viewActive) scrollHistoryToBottom({ smooth: true });
+    });
+  }
+  /** The toolbar's canvas toggle. */
+  function toggleCanvas() {
+    if (untracked(canvasSidebarOpen)) shutCanvasSidebar();
+    else showCanvasSidebar();
+  }
   const workspacePanelTabs = () => [
     { id: TOPIC_TAB_ID, label: t("chat_topic_kicker"), icon: "PhChats" as const },
     ...(workspaceTabAvailable() ? [{ id: WORKSPACE_TAB_ID, label: t("chat_workspace_label"), icon: "PhCube" as const }] : []),
@@ -2289,7 +2339,10 @@ export function createChatController() {
    */
   function setRightPanel(next: RightPanel) {
     const visible = (panel: RightPanel) =>
-      !untracked(mobileMode) && untracked(showChatPane) && panel.kind === "workspace" && untracked(workspaceSidebarAvailable);
+      !untracked(mobileMode) &&
+      untracked(showChatPane) &&
+      untracked(workspaceSidebarAvailable) &&
+      (panel.kind === "workspace" || (panel.kind === "canvas" && untracked(() => canvas.available())));
     if (visible(untracked(rightPanel)) !== visible(next)) easeRightColumns();
     rightPanel.set(next);
   }
@@ -4167,6 +4220,8 @@ export function createChatController() {
     selectedTopicIsAgent();
   const canEditMessage = (item: HistoryItem) => {
     if (messageEditBlocked() || !editableMessage(item)) return false;
+    // A canvas's action was not typed: there is nothing of the person's to edit in it.
+    if (parseCanvasActionMessage(item?.text)) return false;
     const topicID = normalizeTopicID(item?.topicID);
     return !topicID || topicID === normalizeTopicID(selectedTopicID());
   };
@@ -4345,6 +4400,7 @@ export function createChatController() {
     detail: () => activityDetail(),
     focusReturn: () => detailFocusReturn.key(),
     autoPreviewItemID: () => autoPreviewHistoryID(),
+    onOpenCanvas: (skillId) => canvas.open(skillId),
     previews,
     receivedFiles,
     questions: keyedState<QuestionState>(),
@@ -4757,6 +4813,14 @@ export function createChatController() {
     mobileWorkspaceSidebarVisible,
     workspaceSidebarToggleLabel,
     workspacePanelTabs,
+    canvas,
+    canvasSidebarOpen,
+    desktopCanvasSidebarVisible,
+    mobileCanvasSidebarVisible,
+    canvasToggleLabel,
+    toggleCanvas,
+    shutCanvasSidebar,
+    showCanvasTask,
     workspaceReady,
     workspaceHintText,
     workspaceAttachDisabled,

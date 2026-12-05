@@ -8,6 +8,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/spf13/viper"
@@ -52,7 +53,49 @@ func (s *server) agentSkillsHandler() (*agentsettings.Handler, error) {
 		Reader:     s.currentRuntimeConfigReader(),
 		OSStore:    s.secretStore,
 	})
-	return agentsettings.NewHandler(agentsettings.HandlerOptions{Owner: owner}), nil
+	return agentsettings.NewHandler(agentsettings.HandlerOptions{Owner: owner, SkillCanvasRun: s.startSkillCanvasTask}), nil
+}
+
+// startSkillCanvasTask starts the task of a checked canvas action on the Console's own agent.
+func (s *server) startSkillCanvasTask(ctx context.Context, run agentsettings.SkillCanvasRun) (agentsettings.SkillCanvasRunResult, error) {
+	var submit daemonruntime.SubmitFunc
+	if s != nil && s.localRuntime != nil {
+		if generation := s.localRuntime.currentGeneration(); generation != nil {
+			submit = func(ctx context.Context, req daemonruntime.SubmitTaskRequest) (daemonruntime.SubmitTaskResponse, error) {
+				generation.acquire()
+				return s.localRuntime.submitTaskWithGeneration(ctx, generation, req)
+			}
+		}
+	}
+	return daemonruntime.StartSkillCanvasTask(ctx, submit, run)
+}
+
+// A skill's canvas: its page and state are read, and its one writing route starts a task.
+func (s *server) handleAgentSkillCanvas(w http.ResponseWriter, r *http.Request) {
+	handler, err := s.agentSkillsHandler()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handler.SkillCanvas(w, r)
+}
+
+func (s *server) handleAgentSkillCanvasState(w http.ResponseWriter, r *http.Request) {
+	handler, err := s.agentSkillsHandler()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handler.SkillCanvasState(w, r)
+}
+
+func (s *server) handleAgentSkillCanvasAction(w http.ResponseWriter, r *http.Request) {
+	handler, err := s.agentSkillsHandler()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handler.SkillCanvasAction(w, r)
 }
 
 func (s *server) handleAgentSkills(w http.ResponseWriter, r *http.Request) {

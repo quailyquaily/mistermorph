@@ -40,7 +40,7 @@ import { TopicSidebar } from "./TopicSidebar";
 import { SoloDashboard } from "../solo/SoloDashboard";
 import { createPaneStack, type PaneStack } from "../../components/motion/PaneStack";
 import { ActivityDetailPanel } from "./ActivityDetailPanel";
-import { WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
+import { CanvasPanel, WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
 import { useWorkbench } from "../../components/frame/Workbench";
 import { CARD_CORNERS } from "../../components/corners";
 
@@ -611,9 +611,11 @@ export function ChatPage() {
   // The panel toggle shows on a wide window beside an open conversation, and while the panel is open.
   const workspaceToggleShown = () =>
     !c.mobileMode() &&
-    (c.desktopWorkspaceSidebarVisible() ||
+    (c.desktopRightPanelVisible() ||
       (c.consoleTopicsEnabled() && c.workspaceSidebarAvailable() && c.showChatPane() && !(c.showChatPlaceholder() && !c.chatLoadErrorFull())));
-  const toolbarCount = () => (c.soloDashboardAvailable() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
+  // The canvas toggle stands beside the panel toggle once the conversation has a canvas.
+  const canvasToggleShown = () => workspaceToggleShown() && c.canvas.available();
+  const toolbarCount = () => (c.soloDashboardAvailable() ? 1 : 0) + (canvasToggleShown() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
   // On a phone the dashboard is a sheet over Solo's conversation, opened from its bar.
   const threadsOpen = signal(false);
   const hasThreadsButton = (from: ChatController) => from.soloConversationShown() && from.mobileTopicSplitEnabled();
@@ -691,6 +693,16 @@ export function ChatPage() {
             selected={threadsOpen()}
             onPress={() => threadsOpen.set(true)}
             testID="chat-solo-threads-button"
+          />
+        </If>
+        <If when={bar.workspace() && view.canvas.available()}>
+          <ToolbarPillToggle
+            icon="PhAppWindow"
+            plain
+            label={view.canvasToggleLabel()}
+            selected={view.canvasSidebarOpen()}
+            onPress={() => view.toggleCanvas()}
+            testID="chat-canvas-toggle"
           />
         </If>
         <If when={bar.workspace()}>
@@ -851,9 +863,15 @@ export function ChatPage() {
             </If>
           </View>
           <If when={c.desktopRightPanelVisible()}>
-            <View class="w-[314px] pl-1" testID="chat-right-panel">
+            {/* A canvas is a page of its own: the panel is wider while it shows one. */}
+            <View class={`${c.desktopCanvasSidebarVisible() ? "w-[440px]" : "w-[314px]"} pl-1`} testID="chat-right-panel">
               {/* The toolbar pill lies over the tab row's end: its room is kept there. */}
-              <WorkspacePanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />
+              <If
+                when={c.desktopCanvasSidebarVisible()}
+                else={<WorkspacePanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />}
+              >
+                <CanvasPanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />
+              </If>
             </View>
           </If>
           {/* The toolbar pill: the toggles of the page's columns, Solo's dashboard (while it is at
@@ -864,6 +882,15 @@ export function ChatPage() {
             <ToolbarPill class="absolute right-3 top-[6px]" testID="chat-toolbar">
               <If when={c.soloDashboardAvailable()}>
                 <SoloDashboardToggle c={c} />
+              </If>
+              <If when={canvasToggleShown()}>
+                <ToolbarPillToggle
+                  icon="PhAppWindow"
+                  label={c.canvasToggleLabel()}
+                  selected={c.canvasSidebarOpen()}
+                  onPress={() => c.toggleCanvas()}
+                  testID="chat-canvas-toggle"
+                />
               </If>
               <If when={workspaceToggleShown()}>
                 <WorkspaceToggle c={c} pill />
@@ -891,6 +918,9 @@ export function ChatPage() {
         </WorkspaceSheet>
         <WorkspaceSheet open={c.mobileWorkspaceSidebarVisible()} onClose={() => c.closeMobileWorkspaceSidebar()}>
           <WorkspacePanel c={c} class="flex-1" phone />
+        </WorkspaceSheet>
+        <WorkspaceSheet open={c.mobileCanvasSidebarVisible()} onClose={() => c.shutCanvasSidebar()}>
+          <CanvasPanel c={c} class="flex-1" phone />
         </WorkspaceSheet>
         <WorkspaceDirPickerDialog
           open={c.workspaceBrowserOpen()}

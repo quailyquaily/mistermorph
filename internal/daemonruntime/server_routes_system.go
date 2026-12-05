@@ -68,7 +68,7 @@ func (routes *routeRegistration) registerSystemRoutes() {
 				"runtime settings are read-only: settings writer is unavailable",
 			)
 		}
-		registerRuntimeAgentSettingsRoutes(mux, authToken, settingsOwner, settingsReader)
+		registerRuntimeAgentSettingsRoutes(mux, authToken, settingsOwner, settingsReader, submit)
 		registerRuntimeCodexAuthRoutes(mux, authToken, capturedPaths.StateDir, settingsOwner)
 	}
 

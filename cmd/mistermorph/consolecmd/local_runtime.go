@@ -20,6 +20,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
+	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	awarenessdomain "github.com/quailyquaily/mistermorph/internal/awareness"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
@@ -1711,7 +1712,10 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	if hasJobReferences && r.runControl != nil && r.runControl.Steerable("console", buildConsoleConversationKey(strings.TrimSpace(req.TopicID))) {
 		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest(consoleSteerJobReferenceRefusal)
 	}
-	if !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
+	// A canvas action is a task of its own, with its own prompt: it is never added to a run in
+	// progress, where it would arrive as the person's words.
+	canvasAction := trigger.Source == agentsettings.SkillCanvasTriggerSource
+	if !canvasAction && !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
 		if result := r.trySteerConsoleRun(task, strings.TrimSpace(req.TopicID)); result.Found {
 			resp, err := r.submitSteerTask(
 				generation,
@@ -2990,7 +2994,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 			SpeakerUsername: consoleParticipantKey,
 			UserInputRaw:    job.Task,
 		})
-		prefixBlocks := make([]agent.PromptBlock, 0, 3)
+		prefixBlocks := make([]agent.PromptBlock, 0, 5)
 		if block := workspace.PromptBlock(job.WorkspaceDir); strings.TrimSpace(block.Content) != "" {
 			prefixBlocks = append(prefixBlocks, block)
 		}
@@ -3000,6 +3004,9 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 			generation.logger.Warn("console_artifact_preview_prompt_render_failed", "error", err.Error())
 		}
 		if block := consoleFileReferencesPromptBlock(job.FileReferences); strings.TrimSpace(block.Content) != "" {
+			prefixBlocks = append(prefixBlocks, block)
+		}
+		for _, block := range consoleSkillCanvasPromptBlocks(skillsutil.SkillsConfigFromReader(generation.reader).Roots, job.Trigger, job.Task) {
 			prefixBlocks = append(prefixBlocks, block)
 		}
 		if len(prefixBlocks) > 0 {

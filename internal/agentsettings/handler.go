@@ -222,6 +222,8 @@ type HandlerOptions struct {
 	FetchCodexModels      func(context.Context, Reader) ([]ModelInfo, error)
 	ConnectionTest        func(context.Context, LLMSettingsPayload, Reader, ConnectionTestOptions) (ConnectionTestResult, error)
 	ConnectionTestOptions ConnectionTestOptions
+	// SkillCanvasRun starts the task of a checked canvas action; nil where no task can be started.
+	SkillCanvasRun SkillCanvasRunFunc
 }
 
 type Handler struct {
@@ -230,6 +232,7 @@ type Handler struct {
 	fetchCodexModels      func(context.Context, Reader) ([]ModelInfo, error)
 	connectionTest        func(context.Context, LLMSettingsPayload, Reader, ConnectionTestOptions) (ConnectionTestResult, error)
 	connectionTestOptions ConnectionTestOptions
+	canvasRun             SkillCanvasRunFunc
 }
 
 func NewHandler(opts HandlerOptions) *Handler {
@@ -251,6 +254,7 @@ func NewHandler(opts HandlerOptions) *Handler {
 		fetchCodexModels:      fetchCodexModels,
 		connectionTest:        connectionTest,
 		connectionTestOptions: opts.ConnectionTestOptions,
+		canvasRun:             opts.SkillCanvasRun,
 	}
 }
 

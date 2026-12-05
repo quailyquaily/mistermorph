@@ -175,6 +175,13 @@ func ReadSkillFile(roots []string, id, relPath string) (SkillFilePreview, error)
 	if err != nil {
 		return SkillFilePreview{}, err
 	}
+	return readSkillDirFile(skill.Dir, skill.ID, relPath)
+}
+
+// readSkillDirFile reads one file of a folder that belongs to a skill (its own folder, or the
+// folder of a canvas made for it), with ReadSkillFile's checks: no way out of dir, no links.
+func readSkillDirFile(dir, id, relPath string) (SkillFilePreview, error) {
+	skill := skills.Skill{ID: id, Dir: dir}
 	parts, err := splitSkillRelPath(relPath)
 	if err != nil {
 		return SkillFilePreview{}, err

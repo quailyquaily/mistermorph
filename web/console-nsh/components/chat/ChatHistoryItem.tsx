@@ -34,6 +34,7 @@ import { activityDetailKey, activityDetailWorkerID, type ActivityDetailRef } fro
 import type { ArtifactPreviews } from "./ArtifactPreviewCard";
 import { ChatAgentLinkExchange } from "./ChatAgentLinkExchange";
 import { ChatNoticeLine } from "./ChatNoticeLine";
+import { canvasActionArgs, parseCanvasActionMessage } from "../../lib/skillCanvas";
 import { ChatQuietRuns } from "./ChatQuietRuns";
 import { ChatElevationCard, type ElevationAnswer, type ElevationState } from "./ChatElevationCard";
 import { ChatQuestionCard, type QuestionAnswer, type QuestionState } from "./ChatQuestionCard";
@@ -81,6 +82,8 @@ export interface ChatRowContext {
   /** The entry point (`activityDetailKey`) that takes the keyboard focus back now, "" otherwise. */
   focusReturn: () => string;
   autoPreviewItemID: () => string;
+  /** Shows a skill's canvas beside the conversation (a reply's `canvas` block). */
+  onOpenCanvas?: (skillId: string) => void;
   previews: ArtifactPreviews;
   receivedFiles: ReceivedFiles;
   questions: KeyedState<QuestionState>;
@@ -349,6 +352,8 @@ export function ChatHistoryItem(props: {
   };
   const userFiles = (): any[] => (role() === "user" && Array.isArray(item()?.files) ? item().files : []);
   // The bubble's text block: always, but for a message of files alone.
+  // A canvas action's task (lib/skillCanvas.ts): its message is drawn as the action it is.
+  const canvasAction = () => (role() === "user" ? parseCanvasActionMessage(item()?.text) : null);
   const textBlockVisible = () => String(item()?.text ?? "") !== "" || userFiles().length === 0;
 
   const approvalStatus = () => {
@@ -557,6 +562,7 @@ export function ChatHistoryItem(props: {
           autoPreview={autoPreview()}
           streaming={streaming()}
           previews={ctx.previews}
+          onOpenCanvas={ctx.onOpenCanvas}
           class={status() === "failed" ? "opacity-90" : ""}
         />
       </If>
@@ -656,9 +662,41 @@ export function ChatHistoryItem(props: {
         <Bubble system={role() === "system"} editing={editingThis()} probe={parts.probe(() => "bubble")}>
           {/* A message of files alone has no text block: no blank slab above them. */}
           <If when={textBlockVisible()}>
-            <View selectable class={role() === "system" ? "" : "px-3.5 pb-[11px] pt-2.5"} testID="chat-message-text" {...parts.probe(() => "text")}>
-              <Text class="text-base text-(--text-base) leading-(--leading-28-5) text-foreground">{String(item()?.text ?? "")}</Text>
-            </View>
+            <If
+              when={canvasAction()}
+              else={
+                <View selectable class={role() === "system" ? "" : "px-3.5 pb-[11px] pt-2.5"} testID="chat-message-text" {...parts.probe(() => "text")}>
+                  <Text class="text-base text-(--text-base) leading-(--leading-28-5) text-foreground">{String(item()?.text ?? "")}</Text>
+                </View>
+              }
+            >
+              {/* A canvas's action, not typed by the person: laid out as a call is in the
+                  workbench (its name, then a row per parameter, the keys in a column), in the
+                  bubble's own light colours and small type. */}
+              {(sent) => (
+                <View selectable class="gap-1 px-3.5 py-2.5" testID="chat-canvas-action" {...parts.probe(() => "text")}>
+                  <View class="flex-row items-center gap-1.5">
+                    <Icon name="PhAppWindow" size={13} color="muted-foreground" />
+                    <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) font-medium leading-(--leading-18) text-foreground">
+                      {`${sent().skill} · ${sent().action}`}
+                    </Text>
+                  </View>
+                  <If when={canvasActionArgs(sent().args).length}>
+                    {/* Under the title's text: past the 13pt icon and its 6pt gap. */}
+                    <View class="gap-0.5 pl-[19px]">
+                      <Each of={canvasActionArgs(sent().args)} key={(arg) => arg.name}>
+                        {(arg) => (
+                          <View class="flex-row items-start gap-2" testID="chat-canvas-action-arg">
+                            <Text class="w-(--col-64) shrink-0 font-mono text-(--text-11) leading-(--leading-18) text-muted-foreground line-clamp-1">{arg().name}</Text>
+                            <Text class="min-w-0 flex-1 font-mono text-(--text-11) leading-(--leading-18) text-subtle line-clamp-6">{arg().value}</Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              )}
+            </If>
           </If>
           <If when={userFiles().length}>
             <View

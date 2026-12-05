@@ -1,8 +1,10 @@
 package daemonruntime
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 )
@@ -12,11 +14,17 @@ func registerRuntimeAgentSettingsRoutes(
 	authToken string,
 	owner agentsettings.Owner,
 	reader agentsettings.Reader,
+	submit SubmitFunc,
 ) {
 	if owner == nil {
 		owner = agentsettings.NewReadOnlyOwner(reader, "runtime settings are read-only: settings writer is unavailable")
 	}
-	handler := agentsettings.NewHandler(agentsettings.HandlerOptions{Owner: owner})
+	handler := agentsettings.NewHandler(agentsettings.HandlerOptions{
+		Owner: owner,
+		SkillCanvasRun: func(ctx context.Context, run agentsettings.SkillCanvasRun) (agentsettings.SkillCanvasRunResult, error) {
+			return StartSkillCanvasTask(ctx, submit, run)
+		},
+	})
 	register := func(path string, serve func(http.ResponseWriter, *http.Request)) {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			if !checkAuth(r, authToken) {
@@ -36,6 +44,35 @@ func registerRuntimeAgentSettingsRoutes(
 	register("/settings/agent/skills/store", handler.SkillStore)
 	register("/settings/agent/skills/remove", handler.RemoveSkillRoute)
 	register("/settings/agent/skills/update", handler.UpdateSkillRoute)
+	register("/settings/agent/skills/canvas", handler.SkillCanvas)
+	register("/settings/agent/skills/canvas/state", handler.SkillCanvasState)
+	register("/settings/agent/skills/canvas/action", handler.SkillCanvasAction)
+}
+
+// StartSkillCanvasTask starts the task of a checked canvas action in the chat the canvas is open
+// in. The task's trigger says a canvas sent it: the runtime then gives the run the canvas's
+// instructions and treats the arguments as data (agentsettings.SkillCanvasTaskPrompt), and adds
+// it to no run in progress.
+func StartSkillCanvasTask(ctx context.Context, submit SubmitFunc, run agentsettings.SkillCanvasRun) (agentsettings.SkillCanvasRunResult, error) {
+	if submit == nil {
+		return agentsettings.SkillCanvasRunResult{}, &agentsettings.SkillCanvasError{Status: http.StatusServiceUnavailable, Code: "no_runner", Message: "this runtime cannot start tasks"}
+	}
+	resp, err := submit(ctx, SubmitTaskRequest{
+		Task:    run.Task,
+		TopicID: run.TopicID,
+		Trigger: &TaskTrigger{Source: agentsettings.SkillCanvasTriggerSource, Event: agentsettings.SkillCanvasTriggerEvent, Ref: run.TriggerRef},
+	})
+	if err != nil {
+		if message, ok := badRequestMessage(err); ok {
+			return agentsettings.SkillCanvasRunResult{}, &agentsettings.SkillCanvasError{Status: http.StatusBadRequest, Code: "task_refused", Message: message}
+		}
+		return agentsettings.SkillCanvasRunResult{}, &agentsettings.SkillCanvasError{Status: http.StatusServiceUnavailable, Code: "task_start", Message: strings.TrimSpace(err.Error())}
+	}
+	topicID := strings.TrimSpace(resp.TopicID)
+	if topicID == "" {
+		topicID = run.TopicID
+	}
+	return agentsettings.SkillCanvasRunResult{TaskID: strings.TrimSpace(resp.ID), TopicID: topicID}, nil
 }
 
 func writeRuntimeAuthError(w http.ResponseWriter) {

@@ -1,15 +1,21 @@
 // A message's text: Markdown, with each ```artifact block (path= and dir_name= lines) shown as an
-// artifact preview card. Ported from web/console/src/components/ChatRichContent.js.
+// artifact preview card, and each ```canvas block (a skill= line) as the way to that skill's
+// canvas beside the conversation. Ported from web/console/src/components/ChatRichContent.js.
 import type { JSX } from "nsh";
 import { platform, View } from "nsh";
 import { ArtifactPreviewCard, type ArtifactFields, type ArtifactPreviews } from "./ArtifactPreviewCard";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { Button } from "../ui";
+import { t } from "../knowledge/parts";
+import { canvasBlockSkill } from "../../lib/skillCanvas";
 
 export interface RichSegment {
   key: string;
-  kind: "markdown" | "artifact";
+  kind: "markdown" | "artifact" | "canvas";
   source?: string;
   artifact?: ArtifactFields;
+  /** The skill a canvas block names. */
+  skill?: string;
 }
 
 function parseArtifactFields(raw: string): ArtifactFields | null {
@@ -29,12 +35,12 @@ function parseArtifactFields(raw: string): ArtifactFields | null {
   return fields.path && fields.dir_name ? fields : null;
 }
 
-/** The Markdown and artifact parts of a text, in order. */
+/** The Markdown, artifact and canvas parts of a text, in order. */
 export function splitArtifactSegments(source: string): RichSegment[] {
   const text = String(source || "");
   if (!text) return [];
   const segments: RichSegment[] = [];
-  const re = /(^|\n)(`{3,}|~{3,})[ \t]*artifact[^\n]*\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/gu;
+  const re = /(^|\n)(`{3,}|~{3,})[ \t]*(artifact|canvas)[^\n]*\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/gu;
   let lastIndex = 0;
   let index = 0;
   for (const match of text.matchAll(re)) {
@@ -46,8 +52,11 @@ export function splitArtifactSegments(source: string): RichSegment[] {
       segments.push({ key: `markdown:${index}`, kind: "markdown", source: before });
       index += 1;
     }
-    const artifact = parseArtifactFields(match[3]);
-    if (artifact) {
+    const skill = match[3] === "canvas" ? canvasBlockSkill(match[4]) : "";
+    const artifact = match[3] === "artifact" ? parseArtifactFields(match[4]) : null;
+    if (skill) {
+      segments.push({ key: `canvas:${index}:${skill}`, kind: "canvas", skill });
+    } else if (artifact) {
       segments.push({ key: `artifact:${index}:${artifact.path}`, kind: "artifact", artifact });
     } else {
       segments.push({ key: `markdown:${index}`, kind: "markdown", source: text.slice(blockStart, blockEnd) });
@@ -92,6 +101,8 @@ export function ChatRichContent(props: {
   streaming?: boolean;
   previews: ArtifactPreviews;
   class?: string;
+  /** Shows a skill's canvas beside the conversation; without it a canvas block stays as written. */
+  onOpenCanvas?: (skillId: string) => void;
   /**
    * It is in a view that opens something when pressed (a work thread's card): presses on its text
    * are that view's, those on its links and buttons, and anywhere on an artifact card, its own.
@@ -108,14 +119,41 @@ export function ChatRichContent(props: {
       previews={props.previews}
     />
   );
-  const segments = () => splitArtifactSegments(props.source);
+  const canvasButton = (segment: () => RichSegment) => (
+    <View class="flex-row">
+      <Button
+        variant="outlined"
+        size="sm"
+        icon="PhAppWindow"
+        label={t("chat_canvas_card", { name: segment().skill ?? "" })}
+        onPress={() => props.onOpenCanvas?.(segment().skill ?? "")}
+        testID="chat-canvas-open"
+      />
+    </View>
+  );
+  // A canvas block nothing here can open (another agent's words) is shown as it was written.
+  const segments = () =>
+    splitArtifactSegments(props.source).map((segment) =>
+      segment.kind === "canvas" && !props.onOpenCanvas
+        ? { key: segment.key, kind: "markdown" as const, source: "```\nskill=" + segment.skill + "\n```" }
+        : segment,
+    );
   return (
     <View class={`gap-3 ${props.class ?? ""}`}>
       <Each of={segments()} key={(segment) => segment.key}>
         {(segment) => (
           <If
             when={segment().kind === "artifact"}
-            else={<ChatMarkdown source={segment().source ?? ""} streaming={props.streaming} selectable={!(props.inPressable && TAPS_STAY_IN_TEXT)} />}
+            else={
+              <If
+                when={segment().kind === "canvas"}
+                else={<ChatMarkdown source={segment().source ?? ""} streaming={props.streaming} selectable={!(props.inPressable && TAPS_STAY_IN_TEXT)} />}
+              >
+                <If when={props.inPressable} else={canvasButton(segment)}>
+                  {ownPresses(() => canvasButton(segment))}
+                </If>
+              </If>
+            }
           >
             <If when={props.inPressable} else={artifactCard(segment)}>
               {ownPresses(() => artifactCard(segment))}

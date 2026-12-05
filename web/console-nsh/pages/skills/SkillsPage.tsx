@@ -59,6 +59,7 @@ import { scrollIntoViewNearest } from "./scroll";
 import { PageBarRoom, pageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { CARD_CORNERS } from "../../components/corners";
+import { canvasIntent } from "../../lib/skillCanvas";
 
 // Search appears once the list is long enough to need it.
 const SEARCH_THRESHOLD = 8;
@@ -76,6 +77,9 @@ export interface Skill {
   filesCapped: boolean;
   source: SkillSource;
   modified: string[];
+  /** The skill declares a page the Console can show; `canvasProblem` says why a declared one does not read. */
+  canvas: boolean;
+  canvasProblem: string;
 }
 type StoreSkill = ReturnType<typeof normalizeStoreSkill>;
 interface Catalog {
@@ -112,6 +116,8 @@ function normalizeSkill(item: any): Skill {
     filesCapped: item?.files_capped === true,
     source: skillSourceInfo(item?.source),
     modified: Array.isArray(item?.modified) ? item.modified : [],
+    canvas: item?.canvas === true,
+    canvasProblem: String(item?.canvas_problem || "").trim(),
   };
 }
 
@@ -195,6 +201,16 @@ export function SkillsPage() {
   // page: the bottom navigation steps aside. A name the list does not have shows the list.
   markMobileDetail(() => isMobile() && Boolean(selectedID()) && (Boolean(routeSelected()) || !listed()));
   const selected = panes.held(1, routeSelected);
+  // A skill's canvas stands beside a chat: both ways there leave for the chat page, which opens
+  // the canvas, or takes the request to make one in its composer.
+  function openCanvasInChat(skill: Skill) {
+    canvasIntent.set({ endpointRef: endpointState.selectedRef, skillId: skill.id });
+    void navigate(endpointRoutePath(endpointState.selectedRef, "/chat"));
+  }
+  function addCanvasInChat(skill: Skill) {
+    canvasIntent.set({ endpointRef: endpointState.selectedRef, draft: t("skills_canvas_add_draft", { name: skill.name || skill.id }) });
+    void navigate(endpointRoutePath(endpointState.selectedRef, "/chat"));
+  }
   const selectedKey = computed(() => selected()?.id || "");
 
   // The newer store version of an installed skill, when it came from the store and has one.
@@ -806,6 +822,21 @@ export function SkillsPage() {
                           <PropertyText text={skill().authProfiles.join(", ")} />
                         </PropertyRow>
                       </If>
+                      <PropertyRow label={t("skills_fact_canvas")}>
+                        <If
+                          when={skill().canvas}
+                          else={
+                            <If
+                              when={skill().canvasProblem}
+                              else={<LinkText text={t("skills_canvas_add")} onPress={() => addCanvasInChat(skill())} testID="skill-canvas-add" />}
+                            >
+                              <PropertyText text={skill().canvasProblem} class="text-danger" />
+                            </If>
+                          }
+                        >
+                          <LinkText text={t("skills_canvas_open")} onPress={() => openCanvasInChat(skill())} testID="skill-canvas-open" />
+                        </If>
+                      </PropertyRow>
                       <PropertyRow label={t("skills_fact_files")}>
                         <View class="gap-0">
                           <BaseButton
