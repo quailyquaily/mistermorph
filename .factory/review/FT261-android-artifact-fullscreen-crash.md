@@ -62,3 +62,63 @@ More from the phone (same Pixel 8a, system WebView 157.0.8103.50):
 Reading: in the dialog the WebView is laid out right but is told something wrong about what to draw (its visible area or its budget). OpenGL then draws only some tiles; Vulkan aborts. That points at how the page is drawn inside nsh's dialog window (`ModalHost`: a transparent `Dialog`, with the Console's panel in it, which has rounded corners and a scale), not at the two WebViews swapping. Still not proven.
 
 For the build: the instruction above stands (on Android, full screen without a second window; one WebView). The phone's app is the released APK, so a debug-signed build cannot be installed over it: the owner has to uninstall first or sign with the release key.
+
+## factory · plan · 2026-12-05 17:30
+
+Behaviour: on Android, full screen of a web artifact is an in-window overlay the card itself draws (`position: fixed` over its
+own window root), not a nsh `Modal`/`Dialog` and not a second native window. One `WebView` at a time on Android; entering or
+leaving full screen does not unmount and remount it (no reload, no second web view). Web, desktop and iOS keep the `Modal` path.
+
+Scope: `components/chat/ArtifactPreviewCard.tsx` (Android path) and tests. Left out on purpose: the PDF preview, the QR
+scanner and the skill canvas (other `WebView`s in dialogs and sheets) — the owner's note leaves the cause unproven, so only
+the reported place is changed. The non-Android `Modal` behaviour is untouched.
+
+Decisions: the cover lifts the card's one preview into a fixed layer with its own 44pt bar (name, close) and the page filling
+the rest, inside the system insets; `setFullscreen` gains an optional `samePage` argument so the Android path keeps the page
+instead of reloading; the full-screen test ids keep their `chat-artifact-fullscreen-*` names so the geometry tests still read
+the frame. If nsh 0.8.0 could not do the in-window overlay, the fallback was one WebView and no second window with a build per
+suspect; nsh 0.8.0 allows it, so there is no fallback.
+
+Checking: `nsh check`; `scripts/test.sh` with new Android tests (one web view across full screen, `page` not reset, no second
+ticket) and a Chrome test for the dialog path; the repo test (`gofmt`, `go vet ./...`, `go test ./...`).
+
+## factory · 2026-12-05 17:31
+
+Built on `factory/FT261-android-artifact-fullscreen-crash` (`aac32bc0`), from `origin/master` at `3139e237`.
+
+What changed: on Android, full screen of a web artifact's preview is no longer a `Modal`. The card's one preview becomes a
+fixed in-window cover — an opaque card ground, a 44pt bar with the file name and a close button, the page filling the rest
+inside the system insets and above the keyboard — so there is no dialog window, no second `WebView`, and the first is never
+unmounted. `page` is not reset to `loading` and no new ticket is asked; Back leaves full screen. Web, desktop and iOS keep the
+`Modal` path. This is what the note's "on Android, keep one `WebView` and do not put it in a second window" asks for, and it
+takes away two of the three suspects at once (a `WebView` in a dialog window; the inline one destroyed as the second is made).
+Files: `web/console-nsh/components/chat/ArtifactPreviewCard.tsx`, `tests/artifact-preview.test.tsx`,
+`tests/fixtures/artifact-preview-app.tsx`, new `tests/web/artifact-preview.test.tsx`, `web/console-nsh/PORTING.md`.
+
+Decisions: the Android cover's test ids are `chat-artifact-fullscreen-cover`/`-bar`/`-close`; the frame, web, failed, retry
+and loading ids keep their `chat-artifact-fullscreen-*` names. `setFullscreen` takes an optional third `samePage` argument. A
+recycled row takes the cover with it, as the dialog did. The other `WebView`s (PDF preview, QR scanner, skill canvas) are
+unchanged: the cause is not proven, so only the reported place is changed.
+
+Installs: none; no manifest or lockfile changed.
+
+Test result: repo test passes (`gofmt` clean, `go vet ./...` exit 0, `go test ./...` exit 0, 173 packages ok). `nsh check`
+exit 0. `scripts/test.sh`: 228 files, 1 failed — `scripts/color-steps.test.mjs`
+(`components/chat/ChatModeMenu.tsx:124 bg-background`), which the branch does not touch (last changed in `cbcca276`) and
+which fails the same way on `master`; the branch's own `tests/artifact-preview.test.tsx` (20 tests) and
+`tests/web/artifact-preview.test.tsx` (Chrome) pass; `tests/chat-escape-stop.test.tsx` failed under the parallel run and
+passed on the script's own retry. Reverting the Android path to a remounting one makes six of the new tests fail
+(`expected "webs=2" to be "webs=1"`), so they do catch a second web view.
+
+Not checked: the crash itself — it needs a real Android device, which the factory has none of. The owner tests on the phone:
+1. open a chat with a web artifact, wait for the inline preview, press full screen — expect no crash, the page covering the
+screen under the bar, not loading again (scroll and page state kept); 2. stay 10 s, scroll, tap, rotate; 3. close, then repeat
+and leave with Back — expect the inline preview back, still loaded, chat unmoved; 4. repeat 1–3 several times, once with
+"Remove animations" on; 5. an image artifact and a page with a text field (the keyboard should push the page up); 6. check
+that dragging the cover's bar does not scroll the chat underneath. If it still crashes with the same backtrace, a second
+window and a destroyed first `WebView` are both ruled out; what remains is the hardware layer (`WebBox.retainCaptureLayer`) or
+the system WebView, and the `adb logcat` backtrace is the next thing to send.
+
+Written outside dir: `/tmp/ft103-gotest.out`, `/tmp/ft103-item.md`, `/tmp/ft84-chrome`,
+`/tmp/ft261-android-artifact-fullscreen.md` (the last named after this item; the others may belong to another program running
+at the same time).
