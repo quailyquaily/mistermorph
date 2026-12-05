@@ -432,6 +432,8 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs update.json (update.json.sig); the desktop app installs only a signed update.
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         shell: bash
         run: ./scripts/release-publish-metadata.sh
 

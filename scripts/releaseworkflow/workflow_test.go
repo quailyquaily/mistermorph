@@ -153,6 +153,15 @@ func TestReleaseWorkflowsPublishToChannel(t *testing.T) {
 				t.Errorf("%s missing %q", name, token)
 			}
 		}
+		// The step that publishes the manifests has the key that signs them.
+		assertOrdered(t, workflow,
+			"- name: Publish update manifest and release index to R2",
+			"UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}",
+			"run: ./scripts/release-publish-metadata.sh",
+		)
+		if count := strings.Count(workflow, "secrets.UPDATE_SIGNING_KEY"); count != 1 {
+			t.Errorf("%s names the update signing key in %d places, want only the publishing step", name, count)
+		}
 		// Every channel writes under its own prefix; nothing may write the
 		// shared, unprefixed paths used before channels existed.
 		for _, token := range []string{"/latest/update.json", "R2_PREFIX: releases/"} {

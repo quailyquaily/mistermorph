@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/updatesign"
 )
 
 var desktopAssetNamePattern = regexp.MustCompile(`^MrMorph-(linux|darwin|windows)-([a-z0-9]+)\.(tar\.gz|AppImage|dmg|zip)$`)
@@ -86,13 +89,16 @@ func (p orderedPlatforms) MarshalJSON() ([]byte, error) {
 }
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:], os.Stdout, os.Getenv); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "generate update manifest: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string) error {
+// run writes the manifest and, with the signing key in the environment
+// (UPDATE_SIGNING_KEY), its detached signature beside it (<output>.sig).
+// Without the key the manifest is written unsigned, and out says so.
+func run(args []string, out io.Writer, getenv func(string) string) error {
 	var releaseJSONPath string
 	var artifactsDir string
 	var outputPath string
@@ -140,6 +146,29 @@ func run(args []string) error {
 	if err := os.WriteFile(outputPath, payload, 0o644); err != nil {
 		return fmt.Errorf("write manifest: %w", err)
 	}
+	return signManifest(outputPath, payload, getenv(updatesign.KeyEnv), out)
+}
+
+// signManifest writes the signature of the manifest just written at path.
+// Without a key it removes a signature left there by an earlier run, which
+// would no longer be this manifest's.
+func signManifest(path string, payload []byte, secret string, out io.Writer) error {
+	sigPath := path + updatesign.SignatureSuffix
+	if strings.TrimSpace(secret) == "" {
+		if err := os.Remove(sigPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove old signature: %w", err)
+		}
+		_, _ = fmt.Fprintf(out, "%s is not set: %s is not signed, and the desktop app will not install this release by itself.\n", updatesign.KeyEnv, filepath.Base(path))
+		return nil
+	}
+	key, err := updatesign.ParseSeed(secret)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(sigPath, updatesign.Sign(key, payload), 0o644); err != nil {
+		return fmt.Errorf("write signature: %w", err)
+	}
+	_, _ = fmt.Fprintf(out, "Signed %s: %s\n", filepath.Base(path), filepath.Base(sigPath))
 	return nil
 }
 
@@ -281,13 +310,23 @@ func matchReleaseAsset(name string) (matchedReleaseAsset, bool) {
 	}, true
 }
 
+// assetPriority picks a platform's one file in the manifest: the package the
+// desktop app can install by itself where there is one. On Linux that is the
+// AppImage (one file, replaced in place), on macOS the tarball of MrMorph.app.
 func assetPriority(goos, format string) int {
 	switch goos {
-	case "darwin", "linux":
+	case "linux":
+		switch format {
+		case "AppImage":
+			return 100
+		case "tar.gz":
+			return 50
+		}
+	case "darwin":
 		switch format {
 		case "tar.gz":
 			return 100
-		case "dmg", "AppImage":
+		case "dmg":
 			return 50
 		}
 	case "windows":

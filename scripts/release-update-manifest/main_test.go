@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/quailyquaily/mistermorph/internal/updatesign"
 )
 
 func TestNormalizeVersion(t *testing.T) {
@@ -154,7 +158,8 @@ func TestBuildUpdateManifest(t *testing.T) {
 	if platform := got.Platforms["macos-arm64"]; platform.URL != "https://github.com/quailyquaily/mistermorph/releases/download/v0.2.41/MrMorph-darwin-arm64.tar.gz" || platform.Checksum != "sha256:aaat" || platform.Size != 124 {
 		t.Fatalf("macos-arm64 platform = %#v", platform)
 	}
-	if platform := got.Platforms["linux-amd64"]; platform.URL != "https://github.com/quailyquaily/mistermorph/releases/download/v0.2.41/MrMorph-linux-amd64.tar.gz" || platform.Checksum != "sha256:bbbt" || platform.Size != 457 {
+	// The AppImage is the package the Linux app replaces itself with.
+	if platform := got.Platforms["linux-amd64"]; platform.URL != "https://github.com/quailyquaily/mistermorph/releases/download/v0.2.41/MrMorph-linux-amd64.AppImage" || platform.Checksum != "sha256:bbb" || platform.Size != 456 {
 		t.Fatalf("linux-amd64 platform = %#v", platform)
 	}
 	if platform := got.Platforms["windows-amd64"]; platform.URL == "" || platform.Checksum != "sha256:ccc" || platform.Size != 789 {
@@ -204,16 +209,62 @@ func TestRunWritesManifest(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	err = run([]string{
+	args := []string{
 		"-release-json", releaseJSONPath,
 		"-artifacts-dir", artifactsDir,
 		"-output", outputPath,
+	}
+	// The key as the Actions secret holds it; its public key is the fixed one
+	// of internal/updatesign's test.
+	const seed = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\n"
+	const publicKey = "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="
+	var log bytes.Buffer
+	err = run(args, &log, func(name string) string {
+		if name == "UPDATE_SIGNING_KEY" {
+			return seed
+		}
+		return ""
 	})
 	if err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 
 	out, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	signature, err := os.ReadFile(outputPath + ".sig")
+	if err != nil {
+		t.Fatalf("ReadFile(signature) error = %v", err)
+	}
+	public, err := updatesign.ParsePublicKey(publicKey)
+	if err != nil {
+		t.Fatalf("ParsePublicKey() error = %v", err)
+	}
+	if err := updatesign.Verify(public, out, signature); err != nil {
+		t.Fatalf("the signature beside the manifest does not verify: %v", err)
+	}
+	if !strings.Contains(log.String(), "Signed update.json: update.json.sig") {
+		t.Fatalf("output = %q, want the signed line", log.String())
+	}
+
+	// Without the key: the same manifest, no signature (the earlier one is
+	// taken away), and the output says so.
+	log.Reset()
+	if err := run(args, &log, func(string) string { return "" }); err != nil {
+		t.Fatalf("run() without the key error = %v", err)
+	}
+	if _, err := os.Stat(outputPath + ".sig"); !os.IsNotExist(err) {
+		t.Fatalf("Stat(signature) error = %v, want not exist", err)
+	}
+	if !strings.Contains(log.String(), "UPDATE_SIGNING_KEY is not set") {
+		t.Fatalf("output = %q, want the unsigned line", log.String())
+	}
+	if err := run(args, &log, func(string) string { return "not a key" }); err == nil {
+		t.Fatal("run() with a bad key = nil error")
+	}
+
+	out, err = os.ReadFile(outputPath)
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
