@@ -90,6 +90,35 @@ test("an item opens in the list's place, and the back arrow returns to the list"
   expect(app.shows("id:todo-task-editor")).toBe(false);
 });
 
+test("an explicit coder missing from the launcher PATH warns without blocking autosave", async () => {
+  const { app, calls } = await openTodo({
+    "GET /proxy:/stats/coder/quota": { body: { available: { codex: false } } },
+  });
+  await app.press("id:todo-item-task-1");
+  await app.waitFor("id:todo-content-source");
+  await app.clear("id:todo-content-source");
+  await app.type("id:todo-content-source", "Run a check\nCODER: Codex");
+  await app.waitFor("id:todo-coder-path-warning");
+  expect(app.texts().join(" ")).toContain("The coder launcher cannot find Codex");
+  expect(app.texts().join(" ")).toContain("tools.coder.path_extra");
+  expect((await saved(app, calls)).tasks[0].content).toBe("Run a check\nCODER: Codex");
+  expect(agentWrites(calls).every((call) => call.uri === "/todo/tasks")).toBe(true);
+  await app.clear("id:todo-content-source");
+  await app.type("id:todo-content-source", "Summarize what Codex did.");
+  await saved(app, calls, 2);
+  expect(app.shows("id:todo-coder-path-warning")).toBe(false);
+});
+
+test("an available coder does not show a PATH warning", async () => {
+  const { app, calls } = await openTodo({
+    "GET /proxy:/todo/tasks": { body: tasksBody({ tasks: [{ id: "task-1", title: "Review", content: "CODER: Codex" }] }) },
+    "GET /proxy:/stats/coder/quota": { body: { available: { codex: true } } },
+  });
+  await app.press("id:todo-item-task-1");
+  await app.waitUntil(() => proxied(calls, "GET", "/stats/coder/quota").length > 0);
+  expect(app.shows("id:todo-coder-path-warning")).toBe(false);
+});
+
 test("items that are switched off sit under their own heading, after the others", async () => {
   const { app } = await openTodo({
     "GET /proxy:/todo/tasks": {
