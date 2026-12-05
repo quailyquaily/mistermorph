@@ -8,7 +8,9 @@
 //
 // Vue to nsh: `save` is `onSave(update)`, `update:dirty` is `onDirtyChange(dirty)`. The Vue
 // `provide("settingsSaveRegistry", ...)` is the SettingsSaveRegistry context.
+import type { JSX } from "nsh";
 import { batch, cleanup, computed, context, effect, signal, Text, untracked, View } from "nsh";
+import { isMobile } from "../../lib/shell";
 import { buildConfigUpdate, createConfigDraft } from "../../lib/core/config-fields.js";
 import { Button, TextField } from "../ui";
 import { useRevealRow } from "../settings-page/reveal";
@@ -111,6 +113,8 @@ export interface ConfigSettingsPanelProps {
   saveScope?: string;
   /** Field paths not shown right now; their drafts are kept. */
   hiddenPaths?: string[];
+  /** A row of the caller's own above the first group's fields, a rule between them (a `SettingRow first`: a page it opens, a dialog's button). */
+  lead?: JSX.Element;
   onSave?: (update: ConfigUpdate) => void;
   onDirtyChange?: (dirty: boolean) => void;
   class?: string;
@@ -568,6 +572,10 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
           >
             <If when={groupInactiveNote(group())}>
               <Text class="text-xs text-(--text-xs) italic text-muted-foreground">{groupInactiveNote(group())}</Text>
+            </If>
+            <If when={index() === 0 && props.lead}>
+              {/* The card's padding is the row's room at the top; the row's own is the rule's at its foot. */}
+              <View class={`border-b border-line-soft ${isMobile() ? "-mt-3" : "-mt-4"}`}>{props.lead}</View>
             </If>
             <View class={groupInactiveNote(group()) ? "opacity-60" : ""}>
               <SettingFieldGrid>

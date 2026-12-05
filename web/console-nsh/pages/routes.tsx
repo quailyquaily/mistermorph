@@ -7,7 +7,6 @@ import { currentRoute, pageInstanceKey } from "../lib/router";
 import { notePresentedPage } from "../lib/pagePresented";
 import { isMobile } from "../lib/shell";
 import { PageStack } from "../components/frame/PageStack";
-import { AuditPage } from "./audit/AuditPage";
 import { ChatPage } from "./chat/ChatPage";
 import { ContactsPage } from "./contacts/ContactsPage";
 import { ContextPage } from "./context/ContextPage";
@@ -52,7 +51,6 @@ const PAGES: Record<PageKey, () => JSX.Element> = {
   stats: () => <StatsPage />,
   models: () => <ModelsPage />,
   coders: () => <CodersPage />,
-  audit: () => <AuditPage />,
   logs: () => <LogsPage />,
   todo: () => <TodoPage />,
   memories: () => <MemoriesPage />,

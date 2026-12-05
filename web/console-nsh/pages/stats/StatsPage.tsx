@@ -6,12 +6,13 @@ import { endpointState, formatShortTime, runtimeApiFetch } from "../../lib/core/
 import { textPoints } from "../../lib/stores/index.js";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { RollingNumber } from "../../components/shared/RollingNumber";
+import { ToolbarPill, ToolbarPillButton } from "../../components/shared/ToolbarPill";
 import { CoderQuotaButton } from "../../components/observe/CoderQuotaButton";
 import { DailyUsagePanel } from "../../components/observe/DailyUsagePanel";
 import { ModelLedger } from "../../components/observe/ModelLedger";
 import { FigureSkeleton, hint, ObserveSection, t, wholeNumber } from "../../components/observe/parts";
 import { costMetrics, summaryHeroMetrics, tokenMetrics, type Metric, type Totals } from "../../components/observe/usage-metrics";
-import { Button, Icon, type IconName, Page, ProgressBar, Tabs } from "../../components/ui";
+import { Icon, type IconName, Page, ProgressBar, Tabs } from "../../components/ui";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { navigate } from "../../lib/router";
 
@@ -113,11 +114,12 @@ export function StatsPage() {
     <Page
       title={t("stats_title")}
       actions={
-        <>
+        // One toolbar pill, as the chat page has at its top right.
+        <ToolbarPill testID="stats-toolbar">
           {/* What the models cost: the Models page. */}
-          <Button variant="outlined" icon="PhCube" label={t("models_open")} onPress={() => void navigate(endpointRoutePath(endpointState.selectedRef, "/models"))} testID="stats-open-models" />
+          <ToolbarPillButton icon="PhCube" label={t("models_open")} onPress={() => void navigate(endpointRoutePath(endpointState.selectedRef, "/models"))} testID="stats-open-models" />
           <CoderQuotaButton />
-        </>
+        </ToolbarPill>
       } error={err()} memory={memory} testID="stats-page">
       <View style={{ rowGap: pageGap() }} class="pb-6">
         <If when={loading()}>

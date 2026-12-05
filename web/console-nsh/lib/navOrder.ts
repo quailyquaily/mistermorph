@@ -10,8 +10,7 @@ export const NAV_ITEMS_META = [
   { id: "/skills", titleKey: "nav_skills", icon: "PhMagicWand" },
   { id: "__sep_primary", separator: true },
   { id: "/stats", titleKey: "nav_stats", icon: "PhChartBar" },
-  { id: "/audit", titleKey: "nav_audit", icon: "PhFingerprint" },
-  { id: "__sep_secondary", separator: true },
+  // Usage and Settings are one group. Audit is a section of Settings (pages/settings).
   { id: "/settings", titleKey: "nav_settings", icon: "PhGearSix" },
 ] as const;
 

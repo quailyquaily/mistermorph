@@ -57,7 +57,10 @@ export function startShortcutDispatch() {
       action.id,
       () => {
         const item = untracked(navItems).find((entry) => entry.pagePath === page);
-        if (item) goTo(item);
+        if (item) return goTo(item);
+        // A page that is not the navigation's own (Audit, a section of Settings): its address.
+        const path = endpointRoutePath(endpointState.selectedRef, page);
+        if (path && untracked(() => route()?.path) !== path) void navigate(path);
       },
       inWorkspace,
     );

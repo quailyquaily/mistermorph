@@ -1,5 +1,5 @@
 // The phone's bottom navigation shows on the navigation's own pages only (lib/shell.ts
-// `mobileBottomNavVisible`): a page's list (Contacts, TODO, Memories, Skills, Audit, Settings'
+// `mobileBottomNavVisible`): a page's list (Contacts, TODO, Memories, Skills, Settings'
 // sections, Chat's topics) has it; an item opened in place of the list (a contact, a subject, a
 // task, a skill, a log, a settings section) and a page below the navigation (an open topic, Logs,
 // the skill store, an address that matches no page) do not, whether opened by a press, by an
@@ -106,10 +106,11 @@ function route(path: string, meta: Route["meta"] = {}, page: Route["page"] = "co
 }
 
 test("the navigation's own pages are roots; pages below them and unknown addresses are not", () => {
-  for (const path of ["/e/default/chat", "/e/default/contacts", "/e/default/todo", "/e/default/memories", "/e/default/skills", "/e/default/stats", "/e/default/audit", "/e/default/settings", "/e/ep_remote/contacts", "/e/default/todo/"]) {
+  for (const path of ["/e/default/chat", "/e/default/contacts", "/e/default/todo", "/e/default/memories", "/e/default/skills", "/e/default/stats", "/e/default/settings", "/e/ep_remote/contacts", "/e/default/todo/"]) {
     expect(isMobileNavRoot(route(path))).toBe(true);
   }
-  for (const path of ["/e/default/chat/topic-1", "/e/default/chat/topic-1/context", "/e/default/skills/store", "/e/default/logs", "/e/default/contacts/x", "/overview", "/login", "/"]) {
+  // (Audit is a section of Settings: its old address is no page of the navigation.)
+  for (const path of ["/e/default/chat/topic-1", "/e/default/chat/topic-1/context", "/e/default/skills/store", "/e/default/logs", "/e/default/audit", "/e/default/contacts/x", "/overview", "/login", "/"]) {
     expect(isMobileNavRoot(route(path))).toBe(false);
   }
   // Meta overrides the address: an open topic never is; Settings' section address is the
@@ -242,14 +243,22 @@ test("an open task hides the bottom navigation; back on the list it shows", asyn
   await expectNav(app);
 });
 
-test("an open audit log hides the bottom navigation; Android's Back to the files shows it", async () => {
-  const app = await openPhone("/e/default/audit", AUDIT, true);
-  await app.waitFor("id:audit-file-guard_audit.deny.jsonl");
+test("Audit is a section of Settings: its files and an open log hide the bottom navigation; Android's Back to the sections shows it", async () => {
+  const app = await openPhone("/e/default/settings", AUDIT, true);
+  await app.waitFor("id:settings-section-audit");
   await expectNav(app, true);
-  await app.press("id:audit-file-guard_audit.deny.jsonl");
+  await app.press("id:settings-section-audit");
+  await app.waitFor("id:audit-file-guard_audit.deny.jsonl");
   await expectNoNav(app, true);
+  await app.press("id:audit-file-guard_audit.deny.jsonl");
+  await app.waitFor("id:audit-ledger-back");
+  await expectNoNav(app, true);
+  // Back to the files, still inside the section; then to the sections.
   await app.back();
   await app.waitFor("id:audit-file-guard_audit.deny.jsonl");
+  await expectNoNav(app, true);
+  await app.back();
+  await app.waitFor("id:settings-index");
   await expectNav(app, true);
 });
 

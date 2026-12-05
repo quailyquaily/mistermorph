@@ -109,7 +109,6 @@ const ROOT_PAGES: [page: string, shows: string][] = [
   ["memories", "id:memories-index"],
   ["skills", "id:skills-index"],
   ["stats", "id:stats-page"],
-  ["audit", "id:audit-index"],
   ["settings", "id:settings-index"],
   ["chat", "id:chat-topic-sidebar"],
   ["todo", "id:todo-page"],
