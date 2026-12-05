@@ -673,6 +673,20 @@ Headless tests prove behaviour, not the look.
 - The desktop app's `build.rs` runs `nsh build`, which builds nsh-extra's declarations with Cargo:
   a `CARGO_TARGET_DIR` set for the outer build would make that Cargo wait for the outer build's
   lock, so `build.rs` removes it (desktop/nsh/README.md).
+- **Android: a web view that goes full screen stays where it is, in the window** (FT261). The
+  artifact card's full screen was a dialog with a second `WebView` (the card's own unmounted at
+  the same moment), and the phone app died each time: `SIGTRAP` on the `RenderThread` inside the
+  system WebView's Vulkan draw (`WebViewFunctor::drawVk`), also with animations off. The cause was
+  not found (a web view in nsh's `Dialog` window, the first one destroyed as the second is made, or
+  a `Backdrop` that puts it in a hardware layer), so the card avoids all three on Android: the
+  view around its one web view becomes `position: fixed`, which nsh lays out and mounts in the
+  window's root view (core `fix_view`: the native view is moved there, in the same window, and a
+  moved `WebBox` is neither destroyed nor loaded again), and takes the system bars' insets itself
+  (`dialogLayerInsets`), with Back registered through `onSystemBack`. A plain view on top takes
+  the presses of what it covers. Do not put a blurred or filtered view over the page there.
+  Not checkable without a phone: `tests/artifact-preview.test.tsx` checks that one web view is
+  made and no dialog opens. The other web views in dialogs (the PDF preview, the QR scanner) and
+  in the workspace panel's sheet on phones (a skill's canvas) are as they were.
 
 ## The QR scanner (the phone app's server address)
 

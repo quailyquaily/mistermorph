@@ -10,8 +10,18 @@
 // web view's or an image's URL that names no host, and the preview stayed blank. The page's own
 // load reports (onLoadStart, onLoad, onError) drive what the card says meanwhile: loading, or why
 // nothing shows, with a retry.
-import { effect, Image, Text, untracked, View, WebView } from "nsh";
-import { Button, Modal, Spinner, Tip } from "../ui";
+//
+// Full screen is a dialog (ui.tsx Modal) whose own web view loads the page again, except on
+// Android: there the app died each time (FT261: SIGTRAP on the RenderThread, in the system
+// WebView's Vulkan draw, soon after the dialog's window came up). The cause was not found, so on
+// Android nothing of what the dialog did is left: the card's one web view stays mounted and is
+// never in a second window. The view around the preview becomes `position: fixed`, which nsh lays
+// out and mounts in the window's root view, above the page (the native view is moved there, in the
+// same window, and neither destroyed nor loaded again); out of full screen it is the card's again.
+import { effect, Image, keyboardFrame, platform, safeArea, Text, untracked, View, WebView } from "nsh";
+import { Button, CircleButton, Modal, Spinner, Tip } from "../ui";
+import { dialogLayerInsets } from "../../lib/systemInsets";
+import { onSystemBack } from "../../lib/systemBack";
 import { consoleURL, createArtifactPreviewTicket, renewArtifactPreviewTicket } from "../../lib/core/context.js";
 import { t } from "./i18n";
 import { keyedState } from "./rowState";
@@ -21,6 +31,8 @@ import { CARD_CORNERS } from "../corners";
 
 const PREVIEW_RENEW_MARGIN_MS = 60 * 1000;
 const PREVIEW_RENEW_FALLBACK_MS = 4 * 60 * 1000;
+/** Android: full screen is the card's own preview laid over the window, not a dialog with a second web view. */
+const IN_WINDOW = platform.os === "android";
 const IMAGE_PREVIEW_EXTENSIONS = new Set([".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico"]);
 
 export interface ArtifactFields {
@@ -248,12 +260,16 @@ export function createArtifactPreviews(deps: ArtifactPreviewDeps = {}) {
       patch(key, { autoStarted: true });
       void load(key, target);
     },
-    setFullscreen(key: string, fullscreen: boolean) {
+    /**
+     * In or out of full screen. `samePage`: the web view that shows the page stays (Android, where
+     * the card's own preview covers the window), so the page is as loaded as it was.
+     */
+    setFullscreen(key: string, fullscreen: boolean, samePage = false) {
       const current = peek(key);
       if (fullscreen && (!current.expanded || !current.entryURL || current.loading)) return;
       if (current.fullscreen === fullscreen) return;
-      // The page loads again in the web view that takes over (the dialog's, or the card's).
-      patch(key, current.page === "failed" ? { fullscreen } : { fullscreen, page: "loading", pageError: "" });
+      // Otherwise the page loads again in the web view that takes over (the dialog's, or the card's).
+      patch(key, samePage || current.page === "failed" ? { fullscreen } : { fullscreen, page: "loading", pageError: "" });
     },
     async download(key: string, target: PreviewTarget) {
       if (!canPreview(target) || peek(key).downloading) return;
@@ -288,6 +304,8 @@ export function ArtifactPreviewCard(props: {
   previews: ArtifactPreviews;
   /** For tests: where the preview's frame lies (`chat-artifact-frame`, `chat-artifact-fullscreen-frame`). */
   onPartLayout?: PartLayoutListener;
+  /** For tests: a web view was made (one that stays through full screen is made once). */
+  onWebView?: () => void;
 }) {
   const parts = createPartProbe(() => props.onPartLayout);
   const target = (): PreviewTarget => ({
@@ -320,11 +338,25 @@ export function ArtifactPreviewCard(props: {
   // The ticket is on its way (first opening, a retry), or the page has not loaded yet.
   const pending = () => state().loading || state().page === "loading";
   const part = (tall: boolean, name: string) => `chat-artifact-${tall ? "fullscreen-" : ""}${name}`;
+  const setFullscreen = (fullscreen: boolean) => props.previews.setFullscreen(key(), fullscreen, IN_WINDOW);
+  /** Android: the card's preview covers the window. */
+  const covers = () => IN_WINDOW && state().fullscreen;
+  // Android's Back leaves full screen, as it closes the dialog elsewhere.
+  if (IN_WINDOW) onSystemBack(covers, () => setFullscreen(false));
+  // The window's room inside the system bars, and above the keyboard while it is up (the page's
+  // own fields): the cover's paper runs under the bars, its bar and the page stay clear of them.
+  const coverStyle = () => {
+    const none = { paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 };
+    if (!covers()) return none;
+    const { top, right, bottom, left } = dialogLayerInsets(safeArea(), keyboardFrame().height, 0);
+    return { paddingTop: top, paddingRight: right, paddingBottom: bottom, paddingLeft: left };
+  };
 
   // The page, or what shows in its place: the loading note while there is none yet, and the reason
   // when it failed. The note over a page that loads lets touches through to it.
-  const frame = (tall: boolean) => (
-    <View class={`relative w-full ${tall ? "flex-1" : "h-96"}`} testID={part(tall, "frame")} {...parts.probe(() => part(tall, "frame"))}>
+  // `tall` may change under a mounted frame (Android): the views stay, their names and sizes follow.
+  const frame = (tall: () => boolean) => (
+    <View class={`relative w-full ${tall() ? "flex-1" : "h-96"}`} testID={part(tall(), "frame")} {...parts.probe(() => part(tall(), "frame"))}>
       <If
         when={state().page === "failed"}
         else={
@@ -336,10 +368,11 @@ export function ArtifactPreviewCard(props: {
               when={isImage()}
               else={
                 <WebView
+                  ref={() => props.onWebView?.()}
                   src={state().entryURL}
                   accessibilityLabel={displayPath()}
                   class="h-full w-full bg-card"
-                  testID={part(tall, "web")}
+                  testID={part(tall(), "web")}
                   onLoadStart={started}
                   onLoad={loaded}
                   onError={failed}
@@ -351,7 +384,7 @@ export function ArtifactPreviewCard(props: {
                 accessibilityLabel={displayPath()}
                 class="overflow-hidden h-full w-full"
                 style={{ objectFit: "contain" }}
-                testID={part(tall, "image")}
+                testID={part(tall(), "image")}
                 onLoad={loaded}
                 onError={failed}
               />
@@ -359,7 +392,7 @@ export function ArtifactPreviewCard(props: {
           </If>
         }
       >
-        <View class="absolute inset-0 items-center justify-center gap-3 bg-card p-4" testID={part(tall, "failed")}>
+        <View class="absolute inset-0 items-center justify-center gap-3 bg-card p-4" testID={part(tall(), "failed")}>
           <Text role="alert" class="text-center text-sm text-(--text-sm) text-danger">
             {state().pageError || t("artifact_preview_load_failed")}
           </Text>
@@ -371,12 +404,12 @@ export function ArtifactPreviewCard(props: {
             disabled={!available()}
             loading={state().loading}
             onPress={() => void props.previews.retry(key(), target())}
-            testID={part(tall, "retry")}
+            testID={part(tall(), "retry")}
           />
         </View>
       </If>
       <If when={pending() && state().page !== "failed"}>
-        <View class="absolute inset-x-0 top-0 items-center p-3" style={{ pointerEvents: "none" }} testID={part(tall, "loading")}>
+        <View class="absolute inset-x-0 top-0 items-center p-3" style={{ pointerEvents: "none" }} testID={part(tall(), "loading")}>
           <View class="flex-row items-center gap-2 rounded-full border border-line-faint bg-card px-3 py-1.5">
             <Spinner size={16} />
             <Text class="text-xs text-(--text-xs) text-muted-foreground">
@@ -427,7 +460,7 @@ export function ArtifactPreviewCard(props: {
           icon="PhCornersOut"
           title={fullscreenLabel()}
           disabled={!available() || !state().expanded || !state().entryURL}
-          onPress={() => props.previews.setFullscreen(props.stateKey, true)}
+          onPress={() => setFullscreen(true)}
         />
       </View>
       <If when={state().error}>
@@ -435,23 +468,69 @@ export function ArtifactPreviewCard(props: {
           {state().error}
         </Text>
       </If>
-      <If when={((state().expanded && state().entryURL) || state().loading) && !state().fullscreen}>
-        <View class={`overflow-hidden ${CARD_CORNERS} border border-line-faint`}>{frame(false)}</View>
-      </If>
-      {/* Full screen: the page fills the dialog below its title bar, edge to edge (`flush`, no body
-          padding); the panel keeps its place inside the system's insets, and its close button. */}
-      <Modal
-        open={state().fullscreen}
-        onClose={() => props.previews.setFullscreen(props.stateKey, false)}
-        title={name() || label()}
-        size="full"
-        scroll={false}
-        flush
-        closeLabel={fullscreenLabel()}
-        testID="chat-artifact-fullscreen-dialog"
+      <If
+        when={IN_WINDOW}
+        else={
+          <>
+            <If when={((state().expanded && state().entryURL) || state().loading) && !state().fullscreen}>
+              <View class={`overflow-hidden ${CARD_CORNERS} border border-line-faint`}>{frame(() => false)}</View>
+            </If>
+            {/* Full screen: the page fills the dialog below its title bar, edge to edge (`flush`, no body
+                padding); the panel keeps its place inside the system's insets, and its close button. */}
+            <Modal
+              open={state().fullscreen}
+              onClose={() => setFullscreen(false)}
+              title={name() || label()}
+              size="full"
+              scroll={false}
+              flush
+              closeLabel={fullscreenLabel()}
+              testID="chat-artifact-fullscreen-dialog"
+            >
+              {frame(() => true)}
+            </Modal>
+          </>
+        }
       >
-        {frame(true)}
-      </Modal>
+        {/* Android: one preview, in the card or over the window. Its slot in the card stays (and
+            keeps its height while the preview is away, so the conversation does not move); the
+            cover is the view inside it, which nsh mounts in the window's root view while it is
+            `fixed`: a bar with the artifact's name and the way back, and the page in the rest. */}
+        <If when={(state().expanded && state().entryURL) || state().loading || state().fullscreen}>
+          <View class={`overflow-hidden ${CARD_CORNERS} border border-line-faint`}>
+            <View
+              class={covers() ? "fixed inset-0 bg-card" : "w-full"}
+              style={coverStyle()}
+              testID={covers() ? "chat-artifact-fullscreen-cover" : "chat-artifact-inline"}
+            >
+              <If when={covers()}>
+                <View class="min-h-11 flex-row items-stretch border-b border-line" testID="chat-artifact-fullscreen-bar">
+                  <View class="flex-1 justify-center py-2 pl-3 pr-2">
+                    <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground line-clamp-1" role="header">
+                      {name() || label()}
+                    </Text>
+                  </View>
+                  <View class="flex-row items-center pr-1.5">
+                    <CircleButton
+                      title={fullscreenLabel()}
+                      icon="PhX"
+                      iconColor="danger"
+                      size="sm"
+                      variant="close"
+                      onPress={() => setFullscreen(false)}
+                      testID="chat-artifact-fullscreen-close"
+                    />
+                  </View>
+                </View>
+              </If>
+              {frame(covers)}
+            </View>
+            <If when={covers()}>
+              <View class="h-96 w-full" />
+            </If>
+          </View>
+        </If>
+      </If>
     </View>
   );
 }

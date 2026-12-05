@@ -3,12 +3,15 @@
 // in the shape the console server gives them (`entry_url` a path on the console). Headless runs
 // load no pages, so the web view's own load reports are played by buttons (`id:page-*`). The
 // card's state, the URL its web view got and the frames of the preview are read out below it, with
-// the full-screen dialog's panel (`fullscreen-panel`, from its layout in the dialog's layer).
+// the full-screen dialog's panel (`fullscreen-panel`, from its layout in the dialog's layer) and how
+// many web views the card has made (`webs=`). On Android full screen is no dialog: the card's own
+// preview covers the window, and Back leaves it (the app's listener is started here, as App.tsx does).
 import { mount, signal, Text, View } from "nsh";
 import { Button, watchDialogs } from "../../components/ui";
 import { ArtifactPreviewCard, createArtifactPreviews } from "../../components/chat/ArtifactPreviewCard";
 import { resolveConsoleURL } from "../../lib/core/context.js";
 import type { PartFrame } from "../../components/shared/partProbe";
+import { startSystemBack } from "../../lib/systemBack";
 
 const KEY = "item-1:artifact:0";
 const ORIGIN = "http://console.test";
@@ -16,6 +19,7 @@ const ARTIFACT = { dir_name: "file_cache_dir", path: "hello-world-20261117-18543
 
 const tickets = signal(0);
 const frames = signal<Record<string, PartFrame>>({});
+const webs = signal(0);
 // The panel is made with the card (the dialog is mounted shut), so the watcher comes first.
 watchDialogs((name) =>
   name === "chat-artifact-fullscreen-dialog"
@@ -60,6 +64,7 @@ function Control(props: { id: string; onPress: () => void }) {
 }
 
 function Page() {
+  startSystemBack();
   const state = () => previews.state(KEY);
   return (
     <View class="flex-1 gap-2 bg-paper p-3">
@@ -78,9 +83,11 @@ function Page() {
         stateKey={KEY}
         previews={previews}
         onPartLayout={(name, frame) => frames.update((all) => ({ ...all, [name]: frame }))}
+        onWebView={() => webs.update((n) => n + 1)}
       />
       <Text testID="out-page" class="text-[6px]">page={state().page}</Text>
       <Text testID="out-tickets" class="text-[6px]">tickets={tickets()}</Text>
+      <Text testID="out-webs" class="text-[6px]">webs={webs()}</Text>
       <Text testID="out-entry" class="text-[6px]">entry={state().entryURL}</Text>
       <Text testID="out-frames" class="text-[6px]">frames={JSON.stringify(frames())}</Text>
     </View>
