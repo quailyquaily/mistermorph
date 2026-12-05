@@ -787,10 +787,12 @@ models:
     model: deepseek-flash
     aliases:
       - deepseek/deepseek-flash
+      - deepseek-v4.1-flash
+      - deepseek-v4.1-flash-1017
     context_window_tokens: 1000000
     sources:
       - url: https://api-docs.deepseek.com/quick_start/pricing
-        checked_at: "2026-10-02"
+        checked_at: "2026-12-05"
   - provider: deepseek
     model: deepseek-v4-pro
     context_window_tokens: 1000000
