@@ -158,3 +158,11 @@ verdict: pass
 notes:
 - Headless review (review-code method) of `origin/master...HEAD` (497e2c04..ba7f73de): no P0/P1/P2/P3 findings. The cover on Android mounts no sheet or dialog, `onSystemBack(() => props.open, ...)` registers once and is removed with the component, the desktop and iPhone call sites are unchanged, and the tests fail if the canvas were still in a sheet (the cover is asserted at 0,0 390x844 with a full-width panel inside the insets, against the iPhone's 88% sheet).
 - Not checkable without a phone: the crash itself, that nsh mounts a `fixed` view in the window's root view rather than a dialog, rests on FT261's precedent. The PDF preview and QR scanner keep a `WebView` under a dialog on Android, unchanged, listed for a follow-up; PORTING.md's line that neither was seen to crash is the builder's observation.
+
+## lyric · 2026-12-05 20:45
+
+Stopped: the cause in my first section is wrong, so this fix is not the one to ship. Do not merge the branch.
+
+Found with a debug build on the phone and a twenty-line nsh app: the crash is not the dialog window. A `WebView` anywhere inside a box with `overflow-hidden` and `corner-squircle` kills the app as it draws (`SIGTRAP` in `WebViewFunctor::drawVk`), in the main window too. nsh 0.8.0 clips such a box by path or through corner layers (`Box.drawChildren`, `drawInCorners`), and the system WebView's Vulkan draw aborts under it. The canvas's frame (`CARD_CORNERS`) was such a box; with circular corners on it the canvas opens in the sheet as before, checked on the Pixel.
+
+The fix is being made by hand on master: circular corners on Android for every clipping box that holds a web view (the canvas frame, the artifact frame, the QR scanner's frame, the dialog panel). The sheet stays. The bug goes to nsh.
