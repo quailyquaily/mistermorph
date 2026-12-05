@@ -1,3 +1,7 @@
+---
+branch: factory/FT261-android-artifact-fullscreen-crash
+round: 1
+---
 # Android: the app crashes when a web artifact goes full screen
 
 ## lyric · 2026-12-05 16:40
@@ -122,3 +126,7 @@ the system WebView, and the `adb logcat` backtrace is the next thing to send.
 Written outside dir: `/tmp/ft103-gotest.out`, `/tmp/ft103-item.md`, `/tmp/ft84-chrome`,
 `/tmp/ft261-android-artifact-fullscreen.md` (the last named after this item; the others may belong to another program running
 at the same time).
+
+## factory · review · 2026-12-05 17:44
+head: aac32bc08516756a806d702776d3bf9864141cf1
+verdict: pass
