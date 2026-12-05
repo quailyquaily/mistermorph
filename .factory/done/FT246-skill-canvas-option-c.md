@@ -99,3 +99,10 @@ must stay as the report describes.
   (`internal/daemonruntime/server_routes_system.go:318-330`).
 - Web: `nsh check` in `web/console-nsh`, then `web/console-nsh/scripts/test.sh`.
 - Follow the repository rules in `.factory/factory.toml` (`read = ["AGENTS.md"]`, `test`, `never`).
+
+## factory · 2026-12-05 16:23
+Moved backlog/ → done/ on the owner's word. Built with the owner in a working session on master, not by a factory build; no factory branch or review.
+- Commit: 989166f1 on master ("feat: skill canvas, a skill's page beside the chat"). Local only when this was written: master is not pushed.
+- What was built differs from the Option C text above, by the owner's decisions in the session: an action runs as a task in the chat the canvas is open in (no job, `run` may only be `task`); the canvas is a sidebar of its own beside a chat (Solo or a topic), with a tab per skill; state is kept in `skill_data/<id>/state.json`, outside the skill's folder, one per skill; a skill that ships no canvas takes an overlay the agent writes in `skill_data/<id>/canvas/`. See `docs/skills.md`, "Canvas".
+- Checks: go build, go vet and go test ./... passed, and the full Console suite (228 files; its one failure, `scripts/color-steps.test.mjs` on `components/chat/ChatModeMenu.tsx:124`, is in a file this work did not touch) before the last UI changes; after them, nsh check and the canvas tests (13).
+- Not verified: the desktop, Android and iOS web views; an agent-written overlay end to end.
