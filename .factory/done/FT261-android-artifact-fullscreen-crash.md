@@ -130,3 +130,10 @@ at the same time).
 ## factory · review · 2026-12-05 17:44
 head: aac32bc08516756a806d702776d3bf9864141cf1
 verdict: pass
+
+## factory · 2026-12-05 18:04
+Shipped ready/ → done/ on the owner's word ("ok ship it").
+- Merge commit: 497e2c04e119 on master, tagged v0.3.170; master and the tag pushed together.
+- Checks on the merged master: `nsh check` passed; `tests/artifact-preview.test.tsx` (20), `tests/skill-canvas.test.tsx` (13) and `tests/web/artifact-preview.test.tsx` (1, Chrome) passed; `test` (gofmt, go vet, go test ./...) passed on its second run. Its first run failed in `internal/channelruntime/awareness`, a package this item does not touch; that package then passed three times alone, so it is taken as a flake under the full run.
+- No conflicts, no installs. No linked issue or PR. Branch kept (`clean` is not in `ship`).
+- Still not verified: the fix on a real Android device. The owner tests v0.3.170 on the phone with the steps in the build report above. The other web views in dialogs and sheets (PDF preview, QR scanner, the skill canvas on a phone) are unchanged.
