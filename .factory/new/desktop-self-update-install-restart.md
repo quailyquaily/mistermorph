@@ -31,3 +31,12 @@ A real install on macOS, and a signed release end to end. Build them, test what 
 ### Out of scope
 
 Windows install, the deb, mobile, the Go `DownloadTarget` logic, deltas, and installing without the person's press.
+
+## lyric · 2026-12-05 22:29
+
+Added to the scope: the auto-update option is for the desktop app only. Updating by itself exists nowhere else, so the web Console, the Android app and the iOS app do not offer it.
+
+- In Settings → System → Updates, the auto-update switch (and its hint, "Download new versions in the background when the app starts.") shows only in the desktop app. In a browser and on the phone apps it is not shown at all, not shown disabled.
+- What those keep is what they have today without the switch: the installed and available versions, the release notes and the download link for their platform (the APK on Android, the store or TestFlight link on iOS, the package for the browser's machine on the web).
+- The `auto_update` setting and its routes stay on the server for the desktop app, which reads them; do not remove them. Only the Console stops offering the switch outside the desktop app.
+- Add a Console test for each: the switch is there on desktop, absent on web and on a phone.
