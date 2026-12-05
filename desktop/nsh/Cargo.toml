@@ -21,6 +21,8 @@ pro = []
 anyhow = "1"
 base64 = "0.22"
 dirs = "5"
+# The signature of a release's update manifest (src/update.rs); already in the lock via nsh.
+ed25519-dalek = { version = "3", default-features = false }
 env_logger = "0.11"
 flate2 = "1"
 futures = "0.3"

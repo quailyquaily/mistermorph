@@ -1,6 +1,8 @@
 //! The update check of the desktop app: internal/updatecheck (and the Wails app's check) in Rust.
 //! It reads a release channel's `update.json`, compares versions and, with auto update on,
-//! downloads and verifies the package into the user cache. It does not install it.
+//! downloads and verifies the package into the user cache. It also says whether that package can be
+//! installed here by the app itself (src/update_install.rs does that, on the person's press): only
+//! from a manifest whose detached signature verifies against the public key compiled in.
 use std::{
     collections::HashMap,
     io::Read,
@@ -10,7 +12,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::AutoUpdate;
+use crate::{config::AutoUpdate, update_install::Package};
 
 pub const CHANNEL_COMMUNITY: &str = "community";
 pub const CHANNEL_PRO: &str = "pro";
@@ -24,6 +26,64 @@ pub const DESKTOP_VERSION: &str = match option_env!("MISTERMORPH_DESKTOP_VERSION
     Some(v) => v,
     None => "dev",
 };
+
+/// What a manifest's signature is made over, in front of the file's exact bytes, so the key signs
+/// nothing else by accident. internal/updatesign (Go) signs with the same bytes.
+pub const SIGNATURE_CONTEXT: &[u8] = b"mistermorph update manifest v1\n";
+
+/// The public key update manifests are signed with: `update-signing.pub`, compiled in by build.rs
+/// (the 32-byte Ed25519 key in standard base64). Empty when the file is absent or empty: then no
+/// update is installed by the app.
+const SIGNING_PUBLIC_KEY: &str = env!("MISTERMORPH_UPDATE_SIGNING_PUB");
+
+/// The compiled-in public key, if there is one.
+pub fn signing_key() -> Option<[u8; 32]> {
+    parse_public_key(SIGNING_PUBLIC_KEY)
+}
+
+/// A public key file's content: 32 bytes in standard base64, space around it trimmed.
+pub fn parse_public_key(text: &str) -> Option<[u8; 32]> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(text.trim()).ok()?.try_into().ok()
+}
+
+/// What a manifest's signature says of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signature {
+    /// No public key is compiled in: nothing can be verified.
+    NoKey,
+    /// The release published no signature beside the manifest (or it could not be fetched).
+    Unsigned,
+    /// There is a signature and it is not the key's over this manifest.
+    Bad,
+    Good,
+}
+
+/// Verifies `signature` (the `.sig` file's content: the signature in standard base64) over the
+/// manifest's exact bytes with `key`.
+pub fn verify_manifest(key: Option<&[u8; 32]>, manifest: &[u8], signature: Option<&str>) -> Signature {
+    use base64::Engine;
+    let Some(key) = key else {
+        return Signature::NoKey;
+    };
+    let Some(signature) = signature else {
+        return Signature::Unsigned;
+    };
+    let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(key) else {
+        return Signature::Bad;
+    };
+    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(signature.trim()) else {
+        return Signature::Bad;
+    };
+    let Ok(raw) = <[u8; 64]>::try_from(raw) else {
+        return Signature::Bad;
+    };
+    let message = [SIGNATURE_CONTEXT, manifest].concat();
+    match key.verify_strict(&message, &ed25519_dalek::Signature::from_bytes(&raw)) {
+        Ok(()) => Signature::Good,
+        Err(_) => Signature::Bad,
+    }
+}
 
 pub fn channels() -> [&'static str; 2] {
     [CHANNEL_COMMUNITY, CHANNEL_PRO]
@@ -56,6 +116,8 @@ pub struct Options {
     pub manifest_url: String,
     pub goos: String,
     pub goarch: String,
+    /// What the running app is installed as, for whether an update can be installed here.
+    pub package: Package,
 }
 
 impl Options {
@@ -66,6 +128,7 @@ impl Options {
             cache_dir: if cfg.enabled { crate::paths::update_cache_dir() } else { None },
             current_version: DESKTOP_VERSION.to_owned(),
             channel: cfg.channel.clone(),
+            package: Package::running(),
             ..Default::default()
         }
     }
@@ -102,7 +165,9 @@ pub struct Platform {
     pub checksum: String,
 }
 
-/// The JSON the Go check returned (`updatecheck.Result`), field for field.
+/// The JSON the Go check returned (`updatecheck.Result`), field for field, and after those what
+/// only this app tells: whether it can install the update itself (`installable`,
+/// `install_reason`). The Go result does not carry these: the server installs nothing.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct CheckResult {
     pub status: String,
@@ -129,26 +194,113 @@ pub struct CheckResult {
     pub download_status: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub download_path: String,
+    /// The downloaded package can be installed here by the app (`morph.desktop.installUpdate`).
+    pub installable: bool,
+    /// Why not, when `installable` is false: one of the `REASON_*` words.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub install_reason: String,
+}
+
+/// Why the app does not install an update itself (`CheckResult::install_reason`), in the order
+/// they are looked at.
+pub const REASON_UNSUPPORTED_OS: &str = "unsupported_os";
+pub const REASON_NO_KEY: &str = "no_key";
+pub const REASON_UNSIGNED: &str = "unsigned";
+pub const REASON_BAD_SIGNATURE: &str = "bad_signature";
+pub const REASON_NOT_NEWER: &str = "not_newer";
+pub const REASON_PACKAGE_FORMAT: &str = "package_format";
+pub const REASON_TRANSLOCATED: &str = "translocated";
+pub const REASON_NOT_WRITABLE: &str = "not_writable";
+pub const REASON_NOT_DOWNLOADED: &str = "not_downloaded";
+
+/// A downloaded package of a signed manifest: what `morph.desktop.installUpdate` installs. The
+/// checksum is the signed manifest's, and the file is checked against it again when installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verified {
+    pub version: String,
+    pub path: PathBuf,
+    pub checksum: String,
+}
+
+impl CheckResult {
+    /// The package to install, when the check found it installable.
+    pub fn verified_download(&self) -> Option<Verified> {
+        (self.installable && !self.download_path.is_empty()).then(|| Verified {
+            version: self.latest_version.clone(),
+            path: PathBuf::from(&self.download_path),
+            checksum: self.checksum.clone(),
+        })
+    }
+}
+
+/// Why the update `result` found is not installed by the app itself, or `None` when it can be.
+/// Only a manifest signed by the compiled-in key counts; then a version to move to (newer, or
+/// another channel's), a package this install can be replaced with, and the file downloaded and
+/// checked against the manifest's SHA-256.
+pub fn install_block(goos: &str, signature: Signature, result: &CheckResult, package: &Package) -> Option<&'static str> {
+    if goos != "linux" && goos != "darwin" {
+        return Some(REASON_UNSUPPORTED_OS);
+    }
+    match signature {
+        Signature::NoKey => return Some(REASON_NO_KEY),
+        Signature::Unsigned => return Some(REASON_UNSIGNED),
+        Signature::Bad => return Some(REASON_BAD_SIGNATURE),
+        Signature::Good => {}
+    }
+    if !result.update_available {
+        return Some(REASON_NOT_NEWER);
+    }
+    if let Some(reason) = package.block(goos, &asset_name(&result.asset_url, &result.latest_version, &result.platform)) {
+        return Some(reason);
+    }
+    if !result.downloaded {
+        return Some(REASON_NOT_DOWNLOADED);
+    }
+    None
 }
 
 fn is_zero(v: &i64) -> bool {
     *v == 0
 }
 
-/// Checks for an update.
+/// Checks for an update, and whether this app can install it: against the compiled-in key.
 pub fn check(opts: &Options) -> Result<CheckResult, String> {
+    check_with_key(opts, signing_key())
+}
+
+fn check_with_key(opts: &Options, key: Option<[u8; 32]>) -> Result<CheckResult, String> {
     let channel = normalize_channel(&opts.channel)?;
     let url = resolve_manifest_url(&Options { channel: channel.clone(), ..opts.clone() })?;
-    let manifest = match fetch_manifest(&url) {
+    let (manifest, raw) = match fetch_manifest(&url) {
         Ok(m) => m,
         Err(FetchError::NotFound) => return Err(format!("no {channel} release has been published yet")),
         Err(FetchError::Other(e)) => return Err(e),
     };
-    evaluate(opts, &channel, manifest)
+    // The signature is beside the manifest; without a key there is nothing to check it with.
+    let signature = match &key {
+        Some(key) => verify_manifest(Some(key), &raw, fetch_signature(&signature_url(&url)).as_deref()),
+        None => Signature::NoKey,
+    };
+    evaluate(opts, &channel, manifest, signature)
 }
 
-/// The check after the manifest is fetched.
-fn evaluate(opts: &Options, channel: &str, manifest: Manifest) -> Result<CheckResult, String> {
+/// Where a manifest's detached signature is: `…/latest/update.json.sig`.
+pub fn signature_url(manifest_url: &str) -> String {
+    format!("{}.sig", manifest_url.trim())
+}
+
+/// The check after the manifest is fetched and its signature looked at.
+fn evaluate(opts: &Options, channel: &str, manifest: Manifest, signature: Signature) -> Result<CheckResult, String> {
+    let goos = if opts.goos.trim().is_empty() { go_os() } else { opts.goos.trim().to_owned() };
+    let mut result = evaluate_release(opts, channel, manifest)?;
+    let block = install_block(&goos, signature, &result, &opts.package);
+    result.installable = block.is_none();
+    result.install_reason = block.unwrap_or_default().to_owned();
+    Ok(result)
+}
+
+/// The release against this app: what the Go check answers.
+fn evaluate_release(opts: &Options, channel: &str, manifest: Manifest) -> Result<CheckResult, String> {
     let goos = if opts.goos.trim().is_empty() { go_os() } else { opts.goos.trim().to_owned() };
     let goarch = if opts.goarch.trim().is_empty() { go_arch() } else { opts.goarch.trim().to_owned() };
     let key = platform_key(&goos, &goarch);
@@ -210,7 +362,8 @@ enum FetchError {
     Other(String),
 }
 
-fn fetch_manifest(url: &str) -> Result<Manifest, FetchError> {
+/// The manifest and the exact bytes it was read from, which are what its signature is over.
+fn fetch_manifest(url: &str) -> Result<(Manifest, Vec<u8>), FetchError> {
     let agent = crate::http::agent_for(url, Some(std::time::Duration::from_secs(60)));
     let mut response = agent
         .get(url)
@@ -230,7 +383,20 @@ fn fetch_manifest(url: &str) -> Result<Manifest, FetchError> {
         .limit(4 << 20)
         .read_to_vec()
         .map_err(|e| FetchError::Other(format!("decode update manifest: {e}")))?;
-    serde_json::from_slice(&body).map_err(|e| FetchError::Other(format!("decode update manifest: {e}")))
+    let manifest = serde_json::from_slice(&body).map_err(|e| FetchError::Other(format!("decode update manifest: {e}")))?;
+    Ok((manifest, body))
+}
+
+/// The signature file's content, or `None` when there is none to read: the release is unsigned
+/// (404), or the file could not be fetched, which installs nothing either.
+fn fetch_signature(url: &str) -> Option<String> {
+    let agent = crate::http::agent_for(url, Some(std::time::Duration::from_secs(60)));
+    let mut response = agent.get(url).call().ok()?;
+    if !(200..300).contains(&response.status().as_u16()) {
+        return None;
+    }
+    let body = response.body_mut().with_config().limit(4096).read_to_vec().ok()?;
+    String::from_utf8(body).ok()
 }
 
 fn download_asset(
@@ -451,8 +617,8 @@ pub fn start_auto_check(cfg: AutoUpdate, log: std::sync::Arc<crate::desktop_log:
         log.line(&format!("desktop_update auto_update_check channel={channel:?} manifest_url={url:?}"));
         match check(&opts) {
             Ok(r) => log.line(&format!(
-                "desktop_update auto_update_checked status={:?} channel={:?} current={:?} latest={:?} platform={:?} downloaded={}",
-                r.status, r.channel, r.current_version, r.latest_version, r.platform, r.downloaded
+                "desktop_update auto_update_checked status={:?} channel={:?} current={:?} latest={:?} platform={:?} downloaded={} installable={} install_reason={:?}",
+                r.status, r.channel, r.current_version, r.latest_version, r.platform, r.downloaded, r.installable, r.install_reason
             )),
             Err(err) => log.line(&format!(
                 "desktop_update auto_update_failed manifest_url={url:?} error={:?}",
@@ -532,31 +698,275 @@ mod tests {
 
     #[test]
     fn evaluates_manifests() {
-        let r = evaluate(&opts("0.2.41", ""), BUILD_CHANNEL, manifest("v0.2.42")).unwrap();
+        let r = evaluate(&opts("0.2.41", ""), BUILD_CHANNEL, manifest("v0.2.42"), Signature::NoKey).unwrap();
         assert_eq!((r.status.as_str(), r.update_available, r.latest_version.as_str()), ("update_available", true, "0.2.42"));
-        let r = evaluate(&opts("0.2.42", ""), BUILD_CHANNEL, manifest("0.2.42")).unwrap();
+        let r = evaluate(&opts("0.2.42", ""), BUILD_CHANNEL, manifest("0.2.42"), Signature::NoKey).unwrap();
         assert_eq!((r.status.as_str(), r.update_available), ("up_to_date", false));
-        let r = evaluate(&opts("dev", ""), BUILD_CHANNEL, manifest("0.2.42")).unwrap();
+        let r = evaluate(&opts("dev", ""), BUILD_CHANNEL, manifest("0.2.42"), Signature::NoKey).unwrap();
         assert_eq!(r.status, "current_version_unknown");
         // Another channel offers its latest release whatever the version.
         let other = if BUILD_CHANNEL == CHANNEL_PRO { CHANNEL_COMMUNITY } else { CHANNEL_PRO };
-        let r = evaluate(&opts("9.9.9", other), other, manifest("0.2.42")).unwrap();
+        let r = evaluate(&opts("9.9.9", other), other, manifest("0.2.42"), Signature::NoKey).unwrap();
         assert!(r.channel_switch && r.update_available);
         let mut m = manifest("1.0");
         m.platforms.clear();
-        assert!(evaluate(&opts("0.1", ""), BUILD_CHANNEL, m).unwrap_err().contains("no platform \"linux-amd64\""));
-        assert!(evaluate(&opts("0.1", ""), BUILD_CHANNEL, manifest(" ")).unwrap_err().contains("empty version"));
+        assert!(evaluate(&opts("0.1", ""), BUILD_CHANNEL, m, Signature::NoKey).unwrap_err().contains("no platform \"linux-amd64\""));
+        assert!(evaluate(&opts("0.1", ""), BUILD_CHANNEL, manifest(" "), Signature::NoKey).unwrap_err().contains("empty version"));
     }
 
     #[test]
     fn result_json_matches_go() {
-        let r = evaluate(&opts("0.2.42", ""), BUILD_CHANNEL, manifest("0.2.42")).unwrap();
+        let r = evaluate(&opts("0.2.42", ""), BUILD_CHANNEL, manifest("0.2.42"), Signature::NoKey).unwrap();
         let json = serde_json::to_value(&r).unwrap();
         assert_eq!(json["status"], "up_to_date");
         assert_eq!(json["asset_size"], 7);
         assert!(json.get("download_path").is_none());
         assert!(json.get("release_notes").is_none());
         assert_eq!(json["downloaded"], false);
+    }
+
+    #[test]
+    fn the_result_tells_the_console_whether_the_app_installs_it() {
+        let r = evaluate(&opts("0.2.41", ""), BUILD_CHANNEL, manifest("0.2.42"), Signature::Unsigned).unwrap();
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!((json["installable"].clone(), json["install_reason"].clone()), (false.into(), "unsigned".into()));
+        // Installable: the flag alone, no reason.
+        let r = CheckResult { installable: true, ..r };
+        let r = CheckResult { install_reason: String::new(), ..r };
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["installable"], true);
+        assert!(json.get("install_reason").is_none());
+    }
+
+    // The key pair of internal/updatesign's Go test, made as the release's key was: `openssl
+    // genpkey -algorithm ed25519`, the last 32 bytes of the DER private key (the seed, which Go's
+    // ed25519.NewKeyFromSeed signs with) and of the DER public key. The signature is openssl's
+    // over SIGNATURE_CONTEXT and the manifest, and the one the Go test requires Sign to return.
+    const FIXED_PUBLIC_KEY: &str = "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=";
+    const FIXED_MANIFEST: &[u8] = b"{\"version\":\"1.2.3\"}\n";
+    const FIXED_SIGNATURE: &str = "FeXV7Kj0NBD18hRSm347IVYIoci4eQcYF6mtq58yweh+0byYHFvEegajelMNShDDaxN23f07dtJSC/umD00ZCg==";
+    // Another key: the public key of the seed of 32 bytes of 0x01, from openssl too.
+    const OTHER_PUBLIC_KEY: &str = "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=";
+
+    #[test]
+    fn verifies_a_signature_made_from_the_seed_in_go() {
+        let key = parse_public_key(&format!("{FIXED_PUBLIC_KEY}\n")).unwrap();
+        // The file as it is published: the base64 and a newline.
+        let file = format!("{FIXED_SIGNATURE}\n");
+        assert_eq!(verify_manifest(Some(&key), FIXED_MANIFEST, Some(&file)), Signature::Good);
+    }
+
+    #[test]
+    fn refuses_what_the_key_did_not_sign() {
+        let key = parse_public_key(FIXED_PUBLIC_KEY).unwrap();
+        let other = parse_public_key(OTHER_PUBLIC_KEY).unwrap();
+        // The wrong key.
+        assert_eq!(verify_manifest(Some(&other), FIXED_MANIFEST, Some(FIXED_SIGNATURE)), Signature::Bad);
+        // An altered manifest: one byte, or only the space the file ends with.
+        assert_eq!(verify_manifest(Some(&key), b"{\"version\":\"1.2.4\"}\n", Some(FIXED_SIGNATURE)), Signature::Bad);
+        assert_eq!(verify_manifest(Some(&key), b"{\"version\":\"1.2.3\"}", Some(FIXED_SIGNATURE)), Signature::Bad);
+        // No signature file.
+        assert_eq!(verify_manifest(Some(&key), FIXED_MANIFEST, None), Signature::Unsigned);
+        // No key in the build: nothing verifies, whatever is published.
+        assert_eq!(verify_manifest(None, FIXED_MANIFEST, Some(FIXED_SIGNATURE)), Signature::NoKey);
+        assert_eq!(verify_manifest(None, FIXED_MANIFEST, None), Signature::NoKey);
+        // What is no signature at all.
+        for text in ["", "not base64!", "AAAA", FIXED_PUBLIC_KEY] {
+            assert_eq!(verify_manifest(Some(&key), FIXED_MANIFEST, Some(text)), Signature::Bad, "{text:?}");
+        }
+        // An altered signature.
+        let mut altered = FIXED_SIGNATURE.to_owned();
+        altered.replace_range(0..1, "G");
+        assert_eq!(verify_manifest(Some(&key), FIXED_MANIFEST, Some(&altered)), Signature::Bad);
+        // The key's signature over the manifest alone, without the context, is not a manifest's.
+        use base64::Engine;
+        use ed25519_dalek::Signer;
+        let seed: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
+        assert_eq!(signing.verifying_key().to_bytes(), key, "the fixed seed is the fixed public key's");
+        let encode = |message: &[u8]| base64::engine::general_purpose::STANDARD.encode(signing.sign(message).to_bytes());
+        assert_eq!(verify_manifest(Some(&key), FIXED_MANIFEST, Some(&encode(FIXED_MANIFEST))), Signature::Bad);
+        assert_eq!(encode(&[SIGNATURE_CONTEXT, FIXED_MANIFEST].concat()), FIXED_SIGNATURE);
+    }
+
+    #[test]
+    fn reads_public_keys() {
+        assert!(parse_public_key(FIXED_PUBLIC_KEY).is_some());
+        assert!(parse_public_key("").is_none());
+        assert!(parse_public_key("AAAA").is_none());
+        assert!(parse_public_key("not a key").is_none());
+        // The key of this build: none, or one that reads (build.rs refuses anything else).
+        assert_eq!(signing_key().is_some(), !SIGNING_PUBLIC_KEY.is_empty());
+        assert_eq!(signature_url(" https://d.test/community/latest/update.json "), "https://d.test/community/latest/update.json.sig");
+    }
+
+    fn found(update_available: bool, downloaded: bool, asset: &str) -> CheckResult {
+        CheckResult {
+            update_available,
+            downloaded,
+            latest_version: "1.2.3".into(),
+            platform: "linux-amd64".into(),
+            asset_url: format!("https://d.test/v1.2.3/{asset}"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn decides_whether_the_app_installs_an_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = Package::AppImage(dir.path().join("MrMorph.AppImage"));
+        let app = Package::MacApp(dir.path().join("MrMorph.app"));
+        let ready = found(true, true, "MrMorph-linux-amd64.AppImage");
+        let mac_ready = found(true, true, "MrMorph-darwin-arm64.tar.gz");
+
+        assert_eq!(install_block("linux", Signature::Good, &ready, &image), None);
+        assert_eq!(install_block("darwin", Signature::Good, &mac_ready, &app), None);
+
+        // Only what is signed, by the key in the build.
+        assert_eq!(install_block("linux", Signature::NoKey, &ready, &image), Some("no_key"));
+        assert_eq!(install_block("linux", Signature::Unsigned, &ready, &image), Some("unsigned"));
+        assert_eq!(install_block("linux", Signature::Bad, &ready, &image), Some("bad_signature"));
+        assert_eq!(install_block("darwin", Signature::Bad, &mac_ready, &app), Some("bad_signature"));
+        // Windows is not installed by the app, signed or not.
+        assert_eq!(install_block("windows", Signature::Good, &found(true, true, "MrMorph-windows-amd64.zip"), &Package::Other), Some("unsupported_os"));
+        // Nothing to move to.
+        assert_eq!(install_block("linux", Signature::Good, &found(false, false, "MrMorph-linux-amd64.AppImage"), &image), Some("not_newer"));
+        // The deb and the tarball's folder; a release whose Linux file is not the AppImage.
+        assert_eq!(install_block("linux", Signature::Good, &ready, &Package::Other), Some("package_format"));
+        assert_eq!(install_block("linux", Signature::Good, &found(true, true, "MrMorph-linux-amd64.tar.gz"), &image), Some("package_format"));
+        assert_eq!(install_block("darwin", Signature::Good, &mac_ready, &Package::Other), Some("package_format"));
+        let translocated = Package::MacApp(PathBuf::from("/private/var/folders/x/T/AppTranslocation/ABCD/d/MrMorph.app"));
+        assert_eq!(install_block("darwin", Signature::Good, &mac_ready, &translocated), Some("translocated"));
+        let nowhere = Package::AppImage(dir.path().join("gone/MrMorph.AppImage"));
+        assert_eq!(install_block("linux", Signature::Good, &ready, &nowhere), Some("not_writable"));
+        // Automatic updates off: found, not downloaded.
+        assert_eq!(install_block("linux", Signature::Good, &found(true, false, "MrMorph-linux-amd64.AppImage"), &image), Some("not_downloaded"));
+
+        // The first reason that holds is the one told.
+        assert_eq!(install_block("linux", Signature::Unsigned, &found(false, false, "x.tar.gz"), &Package::Other), Some("unsigned"));
+        assert_eq!(install_block("linux", Signature::Good, &found(false, false, "x.tar.gz"), &Package::Other), Some("not_newer"));
+    }
+
+    #[test]
+    fn evaluating_sets_the_install_answer_on_every_result() {
+        // Up to date, a development build, an update: each says why it is not installed here.
+        let r = evaluate(&opts("0.2.42", ""), BUILD_CHANNEL, manifest("0.2.42"), Signature::Good).unwrap();
+        assert_eq!((r.installable, r.install_reason.as_str()), (false, "not_newer"));
+        let r = evaluate(&opts("dev", ""), BUILD_CHANNEL, manifest("0.2.42"), Signature::Good).unwrap();
+        assert_eq!((r.installable, r.install_reason.as_str()), (false, "not_newer"));
+        let r = evaluate(&opts("0.2.41", ""), BUILD_CHANNEL, manifest("0.2.42"), Signature::Good).unwrap();
+        assert_eq!((r.installable, r.install_reason.as_str()), (false, "package_format"));
+        assert_eq!(r.verified_download(), None);
+        let r = evaluate(&opts("0.2.41", ""), BUILD_CHANNEL, manifest("0.2.42"), Signature::NoKey).unwrap();
+        assert_eq!((r.installable, r.install_reason.as_str(), r.update_available), (false, "no_key", true));
+        let mut windows = opts("0.2.41", "");
+        windows.goos = "windows".into();
+        let mut m = manifest("0.2.42");
+        m.platforms.insert(platform_key("windows", "amd64"), Platform { url: "https://d.test/a.zip".into(), size: 7, checksum: "a".repeat(64) });
+        let r = evaluate(&windows, BUILD_CHANNEL, m, Signature::Good).unwrap();
+        assert_eq!((r.installable, r.install_reason.as_str()), (false, "unsupported_os"));
+    }
+
+    /// A release server on a loopback port: `files` by path, 404 for anything else.
+    fn serve(files: Vec<(&'static str, Vec<u8>)>) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let path = request.split_whitespace().nth(1).unwrap_or("");
+                let (status, body) = match files.iter().find(|(name, _)| *name == path) {
+                    Some((_, body)) => ("200 OK", body.clone()),
+                    None => ("404 Not Found", Vec::new()),
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(&body);
+            }
+        });
+        base
+    }
+
+    /// The whole check against a release server, as an AppImage in a writable folder with
+    /// automatic updates on, with `key` in the build.
+    fn check_release(dir: &Path, base: &str, key: Option<&str>) -> CheckResult {
+        let opts = Options {
+            auto_download: true,
+            cache_dir: Some(dir.join("cache")),
+            current_version: "1.2.2".into(),
+            manifest_url: format!("{base}/community/latest/update.json"),
+            goos: "linux".into(),
+            goarch: "amd64".into(),
+            package: Package::AppImage(dir.join("MrMorph.AppImage")),
+            ..Default::default()
+        };
+        check_with_key(&opts, key.map(|key| parse_public_key(key).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn a_check_installs_only_from_a_signed_manifest() {
+        use base64::Engine;
+        use sha2::Digest;
+        let dir = tempfile::tempdir().unwrap();
+        let package = b"\x7fELF the new app".to_vec();
+        let manifest_for = |base: &str| {
+            format!(
+                "{{\"version\":\"1.2.3\",\"platforms\":{{\"linux-amd64\":{{\"url\":\"{base}/v1.2.3/MrMorph-linux-amd64.AppImage\",\"size\":{},\"checksum\":\"sha256:{}\"}}}}}}\n",
+                package.len(),
+                hex::encode(Sha256::digest(&package))
+            )
+            .into_bytes()
+        };
+        let asset = ("/v1.2.3/MrMorph-linux-amd64.AppImage", package.clone());
+
+        // The package's server, whose address the manifest names; each case below has its own
+        // server for the manifest. First: no `.sig` beside the manifest.
+        let base = serve(vec![asset]);
+        let manifest = manifest_for(&base);
+        let front = serve(vec![("/community/latest/update.json", manifest.clone())]);
+        let r = check_release(dir.path(), &front, Some(FIXED_PUBLIC_KEY));
+        assert_eq!((r.status.as_str(), r.downloaded, r.installable, r.install_reason.as_str()), ("downloaded", true, false, "unsigned"));
+        assert_eq!(r.verified_download(), None);
+
+        // A signature that is not this manifest's (the fixed manifest's).
+        let front = serve(vec![
+            ("/community/latest/update.json", manifest.clone()),
+            ("/community/latest/update.json.sig", format!("{FIXED_SIGNATURE}\n").into_bytes()),
+        ]);
+        let r = check_release(dir.path(), &front, Some(FIXED_PUBLIC_KEY));
+        assert_eq!((r.downloaded, r.installable, r.install_reason.as_str()), (true, false, "bad_signature"));
+
+        // Signed by the key in the build: a key made here, as the test cannot sign with the fixed one.
+        let seed = [7u8; 32];
+        let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let public = base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().to_bytes());
+        let signature = {
+            use ed25519_dalek::Signer;
+            base64::engine::general_purpose::STANDARD.encode(signing.sign(&[SIGNATURE_CONTEXT, &manifest].concat()).to_bytes())
+        };
+        let front = serve(vec![
+            ("/community/latest/update.json", manifest.clone()),
+            ("/community/latest/update.json.sig", format!("{signature}\n").into_bytes()),
+        ]);
+        let r = check_release(dir.path(), &front, Some(&public));
+        assert_eq!((r.downloaded, r.installable, r.install_reason.as_str()), (true, true, ""));
+        let verified = r.verified_download().unwrap();
+        assert_eq!(verified.version, "1.2.3");
+        assert_eq!(std::fs::read(&verified.path).unwrap(), package);
+        assert_eq!(verified.checksum, format!("sha256:{}", hex::encode(Sha256::digest(&package))));
+
+        // The same release with another key in the build, and with none.
+        let r = check_release(dir.path(), &front, Some(FIXED_PUBLIC_KEY));
+        assert_eq!((r.installable, r.install_reason.as_str()), (false, "bad_signature"));
+        let r = check_release(dir.path(), &front, None);
+        assert_eq!((r.downloaded, r.installable, r.install_reason.as_str()), (true, false, "no_key"));
     }
 
     #[test]

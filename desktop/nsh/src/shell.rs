@@ -239,6 +239,15 @@ impl Shell {
                 save_window_state(window);
                 cx.quit();
             }
+            Ui::Relaunch(relaunch) => {
+                save_window_state(window);
+                match relaunch.spawn() {
+                    Ok(()) => self.desktop.log.line("desktop_update started the new app; quitting"),
+                    // The new app is in place all the same: it opens the next time.
+                    Err(err) => self.desktop.log.line(&format!("desktop_update could not start the new app: {err}; quitting")),
+                }
+                cx.quit();
+            }
             Ui::Restart => self.restart(cx),
             Ui::OpenLog => {
                 if let Some(path) = self.desktop.log.path() {

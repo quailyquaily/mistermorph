@@ -4464,6 +4464,7 @@ dependencies = [
  "apple-native-keyring-store",
  "base64 0.22.1",
  "dirs",
+ "ed25519-dalek",
  "env_logger",
  "flate2",
  "futures",
