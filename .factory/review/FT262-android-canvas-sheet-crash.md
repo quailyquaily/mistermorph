@@ -1,3 +1,7 @@
+---
+branch: factory/FT262-android-canvas-sheet-crash
+round: 1
+---
 # Android: the app crashes when a skill canvas opens on a phone
 
 ## lyric · 2026-12-05 20:10
@@ -111,3 +115,39 @@ index b1090d7d..81911b13 100644
 +  );
 +}
 ```
+
+## factory · plan · 2026-12-05 20:20
+**Behaviour**
+1. On Android (`platform.os === "android"`) on a phone, opening a skill's canvas (`c.mobileCanvasSidebarVisible()`) shows it as a cover over the chat in the window itself, not in the `WorkspaceSheet`, so its one `WebView` stays in the window's own view tree.
+2. The cover fills the window (`fixed inset-0`), its paper under the system bars, its content inside `dialogLayerInsets(safeArea(), keyboardFrame().height, 0)` — the insets FT261's artifact cover uses.
+3. A close button (`CircleButton`, `PhX`, `variant="close"`, titled `chat_canvas_close`) sits at the end of the canvas tab row; it and Android's Back (`onSystemBack`) close the canvas.
+4. Every other platform keeps the `WorkspaceSheet` unchanged.
+5. First-run/empty: the cover shows only while `mobileCanvasSidebarVisible()` gates it, as the sheet's `open` did; no new error path (`SkillCanvasView` keeps its own).
+
+**Scope**
+- Change `web/console-nsh/pages/chat/WorkspacePanel.tsx` (`CANVAS_IN_WINDOW`, `CanvasCover`) and `web/console-nsh/pages/chat/ChatPage.tsx` (cover on Android, sheet elsewhere); tests in `tests/skill-canvas.test.tsx`; a `PORTING.md` line beside FT261's.
+- Report on the other Android web views under `Modal`/`Sheet` (PDF preview, QR scanner); fix only the same case.
+
+**Decisions**
+- Detection is `platform.os === "android"`, matching FT261's `IN_WINDOW` in `ArtifactPreviewCard.tsx`.
+- The cover is a plain `fixed inset-0` `View` holding `CanvasPanel` (phone); it does not slide in (a `fixed` cover cannot take the `Sheet`'s motion).
+- Back is `onSystemBack(() => props.open, () => props.onClose())`, as the artifact cover does.
+
+**Checking**
+- `nsh check`; `scripts/test.sh tests/skill-canvas.test.tsx`; new tests: Android shows the cover (not a sheet), the close button and Back close it, the iPhone keeps the sheet.
+- `test` from `factory.toml`: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`.
+
+## factory · 2026-12-05 20:27
+Built on `factory/FT262-android-canvas-sheet-crash`, commit `ba7f73de` from master `497e2c04`.
+
+Changed: `WorkspacePanel.tsx` (`CANVAS_IN_WINDOW`, `CanvasCover`), `ChatPage.tsx` (cover on Android, sheet elsewhere), `tests/skill-canvas.test.tsx` (4 new tests), `PORTING.md` (an FT262 line beside FT261's).
+
+Decisions: Android is detected by `platform.os === "android"`; the cover comes and goes at once (no slide, which belongs to nsh's `Sheet`); the close button is a 32pt circle at the end of the tab row, and Back is registered like the artifact cover's. The web check became an iPhone one, since a sheet only appears on a phone layout.
+
+Other Android web views under a dialog: two remain, neither changed nor reported to crash — the PDF preview (`FilePreviewDialog.tsx`, a `WebView` in a `Modal`) and the QR scanner (`QrScanner.tsx`, in `ServerDialog`'s `Modal`). Structurally the same case; left for a follow-up (FT261 never isolated the cause, and there is no device to confirm a redesign). The workspace panel's sheet and the Solo dashboard sheet hold no web view.
+
+Installs: none.
+
+Test: `nsh check` passes; `tests/skill-canvas.test.tsx` 17 tests pass (13 existing, 4 new); factory `test` (`gofmt`/`go vet`/`go test ./...`) passes.
+
+Not checked: the cover's look on a real screen (and with the keyboard up); that nothing blurred is drawn over the page while the canvas's confirm dialog is open; the crash itself (needs a phone).
