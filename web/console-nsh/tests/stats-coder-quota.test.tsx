@@ -1,10 +1,11 @@
 // The Usage page's Coding agents button and the page it opens (pages/coders/CodersPage.tsx): each
 // local coding CLI's subscription quota, a tank of water per window with the share left and when it
 // resets. Opening the page shows the saved quotas and reads the installed coders' now, the panels
-// saying "Reading…" meanwhile. No button for agents without the CLIs, nor for agents built before
-// the route.
+// saying "Reading…" meanwhile. A panel only for a CLI installed here; why one has nothing to show is
+// a grey line; on a phone the panels go in rows. No button for agents without the CLIs, nor for
+// agents built before the route.
 import { expect, test } from "nsh/test";
-import { normalizeCoderQuota, runsOutAt, shownCoders, untilText, windowExpired, windowGroups, windowLabel, windowTone } from "../components/observe/coder-quota";
+import { normalizeCoderQuota, packCoderRows, panelNeeds, PANEL_GAP, runsOutAt, shownCoders, untilText, windowExpired, windowGroups, windowLabel, windowTone } from "../components/observe/coder-quota";
 import { CIRCLE_BUTTON_SIZES } from "../components/ui";
 import { TOOLBAR_PILL_HEIGHT, toolbarPillWidth } from "../components/shared/ToolbarPill";
 import { openConsole } from "./harness";
@@ -99,23 +100,25 @@ test("windows are named by their length, and the bars warn near the limit", () =
   expect(runsOutAt({ ...five, used_percent: 92, resets_at: "2026-11-13T09:00:00Z" }, now)).toBe("");
 });
 
-test("the coders shown: installed here or with a quota, in a fixed order", () => {
-  const payload = normalizeCoderQuota({ quotas: [CLAUDE, { backend: "" }, null], available: { codex: true, claude: false }, errors: { codex: "not logged in" } });
+test("the coders shown: those installed here, in a fixed order", () => {
+  const payload = normalizeCoderQuota({ quotas: [CLAUDE, { backend: "" }, null], available: { codex: true, claude: true }, errors: { codex: "not logged in" } });
   const shown = shownCoders(payload);
   expect(shown.map((c) => c.backend)).toEqual(["codex", "claude"]);
   expect(shown[0].quota).toBe(null);
   expect(shown[0].error).toBe("not logged in");
   expect(shown[1].quota?.windows.length).toBe(2);
+  // A quota saved for a CLI that is gone has no panel.
+  expect(shownCoders(normalizeCoderQuota({ quotas: [CLAUDE], available: { codex: true, claude: false } })).map((c) => c.backend)).toEqual(["codex"]);
   expect(shownCoders(normalizeCoderQuota({ quotas: [], available: {} }))).toEqual([]);
   expect(shownCoders(normalizeCoderQuota(null))).toEqual([]);
-  // Grok Build is the fourth, when installed or with a quota; why it has none to read is a note.
+  // Grok Build is the fourth, when installed; why it has none to read is a note.
   const four = shownCoders(
     normalizeCoderQuota({ quotas: [], available: { codex: true, claude: true, agy: true, grok: true }, notes: { grok: "grok is not signed in", agy: 3, codex: "" } }),
   );
   expect(four.map((c) => [c.backend, c.title])).toEqual([["codex", "Codex"], ["claude", "Claude Code"], ["agy", "Antigravity CLI"], ["grok", "Grok Build"]]);
   expect(four.map((c) => c.note)).toEqual(["", "", "", "grok is not signed in"]);
   expect(four[3].error).toBe("");
-  expect(shownCoders(normalizeCoderQuota({ quotas: [GROK], available: {} })).map((c) => c.backend)).toEqual(["grok"]);
+  expect(shownCoders(normalizeCoderQuota({ quotas: [GROK], available: {} }))).toEqual([]);
   expect(shownCoders(normalizeCoderQuota({ quotas: [], available: { grok: false } }))).toEqual([]);
 });
 
@@ -204,28 +207,181 @@ test("a failed read says why under the coder, and one with nothing reported says
   });
   await app.waitFor("id:stats-coder-codex-error");
   expect(app.texts()).toContain("codex app-server: not logged in");
+  // The reason is all its panel says: plain text, no alert, no "Nothing reported yet." beside it.
+  expect(app.shows("id:stats-coder-codex-empty")).toBe(false);
+  expect(app.count("id:stats-coder-codex >> role:alert")).toBe(0);
+  // With no reason and no quota, a panel says that nothing was reported.
   expect(app.shows("id:stats-coder-claude-empty")).toBe(true);
-  expect(app.texts()).toContain("Nothing reported yet.");
+  expect(app.shows("id:stats-coder-claude-error")).toBe(false);
+  expect(app.texts().filter((text) => text === "Nothing reported yet.").length).toBe(1);
 });
 
-test("an agent with a saved quota and neither CLI here shows it without a read", async () => {
-  let reads = 0;
+test("a failed read keeps the tanks of an earlier one, its reason under them", async () => {
+  const reason = "claude /usage reported no subscription limits: Total cost: $0.0000";
   const { app } = await openConsole({
-    location: "/e/default/stats",
+    location: "/e/default/coders",
     api: {
       ...USAGE,
-      "GET /proxy:/stats/coder/quota": { body: { quotas: [CODEX], available: {} } },
-      "POST /proxy:/stats/coder/quota/refresh": () => {
-        reads++;
-        return { body: { quotas: [CODEX], available: {} } };
-      },
+      "GET /proxy:/stats/coder/quota": { body: { quotas: [CLAUDE], available: { claude: true } } },
+      "POST /proxy:/stats/coder/quota/refresh": { body: { quotas: [CLAUDE], available: { claude: true }, errors: { claude: reason } } },
     },
   });
-  await app.press("id:stats-coders-open");
-  await app.waitFor("id:stats-coder-codex-primary");
+  await app.waitFor("id:stats-coder-claude-error");
+  expect(app.texts()).toContain(reason);
+  const tank = app.layout("id:stats-coder-claude-five_hour-tank")!;
+  const line = app.layout("id:stats-coder-claude-error")!;
+  expect(line.y).toBeGreaterThan(tank.y + tank.height);
+  expect(app.shows("id:stats-coder-claude-empty")).toBe(false);
+  expect(app.count("id:stats-coder-claude >> role:alert")).toBe(0);
+});
+
+test("an agent with a saved quota and no CLI here has no button, and its page no panel and no read", async () => {
+  let reads = 0;
+  const api = {
+    ...USAGE,
+    "GET /proxy:/stats/coder/quota": { body: { quotas: [CODEX], available: { codex: false } } },
+    "POST /proxy:/stats/coder/quota/refresh": () => {
+      reads++;
+      return { body: { quotas: [CODEX], available: { codex: false } } };
+    },
+  };
+  const usage = await openConsole({ location: "/e/default/stats", api });
+  await usage.app.waitFor("id:stats-toolbar >> id:stats-open-models");
+  await usage.app.wait(100);
+  expect(usage.app.count("id:stats-coders-open")).toBe(0);
+  await usage.app.dispose();
+
+  const { app } = await openConsole({ location: "/e/default/coders", api });
+  await app.waitFor("id:coders-none");
   await app.wait(100);
+  expect(app.count("id:stats-coder-codex")).toBe(0);
   expect(reads).toBe(0);
   expect(app.shows("text:Reading…")).toBe(false);
+});
+
+test("the button still shows when the request itself failed", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: { ...USAGE, "GET /proxy:/stats/coder/quota": { body: { quotas: [], available: {}, errors: { "": "usage.db is locked" } } } },
+  });
+  await app.waitFor("id:stats-toolbar >> id:stats-coders-open");
+});
+
+test("the rows of a narrow page: most tanks first, as many panels a row as fit", () => {
+  const panel = (backend: string, tanks: number | null) => ({ backend, quota: tanks === null ? null : { windows: Array.from({ length: tanks }, (_, i) => i) } });
+  const names = (rows: { backend: string }[][]) => rows.map((row) => row.map((c) => c.backend));
+  const four = [panel("codex", 1), panel("claude", 3), panel("agy", null), panel("grok", 1)];
+  // A phone: Claude Code's three tanks take a row, the two of one tank share the next, and the
+  // panel without tanks is last (two of one tank need 146 + 14 + 146).
+  expect(panelNeeds(1)).toBe(146);
+  expect(panelNeeds(0)).toBe(146);
+  expect(names(packCoderRows(four, 358))).toEqual([["claude"], ["codex", "grok"], ["agy"]]);
+  expect(names(packCoderRows(four, 2 * panelNeeds(1) + PANEL_GAP))).toEqual([["claude"], ["codex", "grok"], ["agy"]]);
+  expect(names(packCoderRows(four, 2 * panelNeeds(1) + PANEL_GAP - 1))).toEqual([["claude"], ["codex"], ["grok"], ["agy"]]);
+  // Wider: the three small ones fit in a row, and Claude Code's still has its own.
+  expect(names(packCoderRows(four, 3 * panelNeeds(1) + 2 * PANEL_GAP))).toEqual([["claude"], ["codex", "grok", "agy"]]);
+  // A row is filled in order: nothing is pulled forward past a panel that did not fit.
+  expect(names(packCoderRows([panel("codex", 1), panel("claude", 2), panel("agy", 3), panel("grok", 1)], panelNeeds(3) + PANEL_GAP + panelNeeds(1)))).toEqual([
+    ["agy"],
+    ["claude", "codex"],
+    ["grok"],
+  ]);
+  // Equals keep the fixed order; a quota without windows is a panel without tanks, like no quota.
+  expect(names(packCoderRows([panel("codex", 0), panel("claude", null), panel("agy", 2), panel("grok", 2)], 400))).toEqual([["agy"], ["grok"], ["codex", "claude"]]);
+  // However narrow, a panel gets a row; and none, no rows.
+  expect(names(packCoderRows(four, 0))).toEqual([["claude"], ["codex"], ["grok"], ["agy"]]);
+  expect(packCoderRows([], 390)).toEqual([]);
+  // The list given is not reordered.
+  expect(four.map((c) => c.backend)).toEqual(["codex", "claude", "agy", "grok"]);
+});
+
+const FOUR = { codex: true, claude: true, agy: true, grok: true };
+const AGY_REASON = "agy is not signed in: run `agy` once in a terminal and sign in with a Google account, then try again";
+const FOUR_API = {
+  ...USAGE,
+  "GET /proxy:/stats/coder/quota": { body: { quotas: [CLAUDE, CODEX, GROK], available: FOUR } },
+  "POST /proxy:/stats/coder/quota/refresh": { body: { quotas: [CLAUDE, CODEX, GROK], available: FOUR, errors: { agy: AGY_REASON } } },
+};
+
+test("on a phone the panels are in rows: Claude Code's, then Codex and Grok Build side by side, then the one with only a reason", async () => {
+  const { app } = await openConsole({ platform: "android", location: "/e/default/coders", api: FOUR_API });
+  await app.waitFor("id:stats-coder-agy-error");
+  const claude = app.layout("id:stats-coder-claude")!;
+  const codex = app.layout("id:stats-coder-codex")!;
+  const grok = app.layout("id:stats-coder-grok")!;
+  const agy = app.layout("id:stats-coder-agy")!;
+  // Claude Code's two tanks first, the page's width.
+  expect(claude.width).toBeGreaterThan(300);
+  expect(claude.width).toBeLessThanOrEqual(390);
+  // Under it Codex and Grok Build: on one line, equally wide and tall, 8pt apart, together as
+  // wide as Claude Code's panel.
+  expect(codex.y).toBe(claude.y + claude.height + 8);
+  expect(grok.y).toBe(codex.y);
+  expect(grok.height).toBe(codex.height);
+  expect(codex.x).toBe(claude.x);
+  expect(Math.abs(codex.width - grok.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(grok.x - (codex.x + codex.width + 8))).toBeLessThanOrEqual(1);
+  expect(Math.abs(grok.x + grok.width - (claude.x + claude.width))).toBeLessThanOrEqual(1);
+  // Their tanks line up, and each is inside its panel.
+  const codexTank = app.layout("id:stats-coder-codex-primary-tank")!;
+  const grokTank = app.layout("id:stats-coder-grok-usage-tank")!;
+  expect(grokTank.y).toBe(codexTank.y);
+  expect(grokTank.height).toBe(codexTank.height);
+  expect(Math.abs(codexTank.width - grokTank.width)).toBeLessThanOrEqual(1);
+  expect(codexTank.x).toBeGreaterThan(codex.x);
+  expect(codexTank.x + codexTank.width).toBeLessThan(codex.x + codex.width);
+  // Last the Antigravity CLI, whose read failed: a row of its own, with its reason and no alert.
+  expect(agy.y).toBe(codex.y + codex.height + 8);
+  expect(agy.x).toBe(claude.x);
+  expect(Math.abs(agy.width - (claude.width))).toBeLessThanOrEqual(1);
+  const reason = app.layout("id:stats-coder-agy-error")!;
+  expect(reason.x).toBeGreaterThan(agy.x);
+  expect(reason.x + reason.width).toBeLessThan(agy.x + agy.width);
+  expect(app.shows("id:stats-coder-agy-empty")).toBe(false);
+  expect(app.count("id:stats-coder-agy >> role:alert")).toBe(0);
+});
+
+test("while it reads, a panel half a phone's row wide has a spinner where a full row says Reading…", async () => {
+  let answer: (() => void) | null = null;
+  const { app } = await openConsole({
+    platform: "android",
+    location: "/e/default/stats",
+    api: {
+      ...FOUR_API,
+      "POST /proxy:/stats/coder/quota/refresh": () => new Promise((resolve) => (answer = () => resolve(FOUR_API["POST /proxy:/stats/coder/quota/refresh"]))),
+    },
+  });
+  // The held read keeps the app busy: the press is awaited once the read answers, and the screen
+  // meanwhile is watched with plain timers.
+  await app.waitFor("id:stats-coders-open");
+  const pressed = app.press("id:stats-coders-open");
+  await until(() => answer !== null && app.shows("id:stats-coder-codex-reading"));
+  expect(app.shows("id:stats-coder-grok-reading")).toBe(true);
+  expect(app.shows("id:stats-coder-codex >> text:Reading…")).toBe(false);
+  expect(app.shows("label:Reading…")).toBe(true);
+  expect(app.shows("id:stats-coder-claude >> text:Reading…")).toBe(true);
+  expect(app.count("id:stats-coder-claude-reading")).toBe(0);
+  // The name beside the spinner has its whole width: the spinner ends at the panel's padding.
+  const codex = app.layout("id:stats-coder-codex")!;
+  const spinner = app.layout("id:stats-coder-codex-reading")!;
+  expect(spinner.x + spinner.width).toBeLessThanOrEqual(codex.x + codex.width - 12);
+  answer!();
+  await pressed;
+  await app.waitFor("id:stats-coder-codex-reading", { state: "gone" });
+  expect(app.shows("id:stats-coder-codex >> text:Pro")).toBe(true);
+});
+
+test("on a wide page the four panels are one row in the fixed order, wider by their tanks", async () => {
+  const { app } = await openConsole({ location: "/e/default/coders", api: FOUR_API });
+  await app.waitFor("id:stats-coder-agy-error");
+  const [codex, claude, agy, grok] = ["codex", "claude", "agy", "grok"].map((backend) => app.layout(`id:stats-coder-${backend}`)!);
+  for (const panel of [claude, agy, grok]) expect([panel.y, panel.height]).toEqual([codex.y, codex.height]);
+  expect(codex.x).toBeLessThan(claude.x);
+  expect(claude.x).toBeLessThan(agy.x);
+  expect(agy.x).toBeLessThan(grok.x);
+  expect(claude.width).toBeGreaterThan(codex.width);
+  expect(Math.abs(codex.width - grok.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(codex.width - agy.width)).toBeLessThanOrEqual(1);
 });
 
 test("Usage's two actions are one toolbar pill at the bar's right: round icon buttons named by what they open", async () => {
@@ -285,7 +441,7 @@ test("no button where neither CLI is installed, nor for an agent without the rou
 
 test("a coder's windows by model group: one unnamed group without groups, one per group with them", () => {
   const payload = normalizeCoderQuota({ quotas: [CODEX, AGY, { backend: "claude", windows: [], groups: [null, { name: "" }, { name: "G", models: [1, "m"] }] }], available: { agy: true } });
-  expect(shownCoders(payload).map((c) => c.backend)).toEqual(["codex", "claude", "agy"]);
+  expect(shownCoders(payload).map((c) => c.backend)).toEqual(["agy"]);
   const [codex, agy, claude] = payload.quotas;
   expect(windowGroups(codex).map((g) => [g.name, g.models, g.windows.map((w) => w.kind)])).toEqual([["", [], ["primary"]]]);
   expect(windowGroups(agy).map((g) => [g.name, g.models, g.windows.map((w) => w.kind)])).toEqual([
@@ -316,8 +472,8 @@ test("the Antigravity CLI is a third coder: a tank per window, each named with i
   await app.press("id:stats-coders-open");
   await app.waitFor("id:stats-coder-agy-gemini-weekly");
   expect(reads).toBe(1);
-  // Codex first, agy after it, under its own name.
-  expect(app.shows("id:stats-coder-codex-primary")).toBe(true);
+  // Its panel alone, under its own name: Codex's saved quota has no panel without its CLI.
+  expect(app.shows("id:stats-coder-codex")).toBe(false);
   expect(app.shows("id:stats-coder-claude")).toBe(false);
   expect(app.shows("id:stats-coder-agy >> text:Antigravity CLI")).toBe(true);
   // Each window: its length and its group over its tank, the share left under it.
@@ -346,7 +502,8 @@ test("the Antigravity CLI not signed in: the read's reason shows under it", asyn
   });
   await app.waitFor("id:stats-coder-agy-error");
   expect(app.texts().some((text) => text.startsWith("agy is not signed in"))).toBe(true);
-  expect(app.shows("id:stats-coder-agy-empty")).toBe(true);
+  expect(app.shows("id:stats-coder-agy-empty")).toBe(false);
+  expect(app.count("id:stats-coder-agy >> role:alert")).toBe(0);
 });
 
 test("Grok Build is a fourth coder: its plan and its one window, read with the others", async () => {
@@ -389,7 +546,8 @@ test("Grok Build with nothing to read says why in a note, not as an error, and k
   });
   await app.waitFor("id:stats-coder-grok-note");
   expect(app.texts()).toContain(note);
-  // The note is all its panel says: no red error, and no "Nothing reported yet." beside it.
+  // The note is all its panel says: no error, no alert, and no "Nothing reported yet." beside it.
+  expect(app.count("id:stats-coder-grok >> role:alert")).toBe(0);
   expect(app.shows("id:stats-coder-grok-error")).toBe(false);
   expect(app.shows("id:stats-coder-grok-empty")).toBe(false);
   expect(app.shows("id:stats-coder-codex-primary")).toBe(true);
