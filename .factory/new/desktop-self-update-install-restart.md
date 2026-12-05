@@ -40,3 +40,12 @@ Added to the scope: the auto-update option is for the desktop app only. Updating
 - What those keep is what they have today without the switch: the installed and available versions, the release notes and the download link for their platform (the APK on Android, the store or TestFlight link on iOS, the package for the browser's machine on the web).
 - The `auto_update` setting and its routes stay on the server for the desktop app, which reads them; do not remove them. Only the Console stops offering the switch outside the desktop app.
 - Add a Console test for each: the switch is there on desktop, absent on web and on a phone.
+
+## lyric · 2026-12-05 22:32
+
+The key exists already, so its formats are fixed. Build to these, and make the key command write the same:
+
+- The secret, in the repository's Actions secret `UPDATE_SIGNING_KEY` (set 2026-12-05): the Ed25519 32-byte seed, standard base64, one line (a trailing newline may follow; trim it).
+- The public key file, `desktop/nsh/update-signing.pub`: the 32-byte public key, standard base64, one line (trim a trailing newline). I commit it on master myself; if it is there when you build, use it and do not replace it, and if it is not, build with the file absent (no self-install) as the item says.
+- Both were made with `openssl genpkey -algorithm ed25519` and the last 32 bytes of the DER private and public keys, so a signature made from the seed by Go's `ed25519.NewKeyFromSeed` must verify against the public key file. Add a test with a fixed seed and its public key that checks exactly this pairing, in Go (sign) and in Rust (verify).
+- The release workflow (`.github/workflows/release.yml`, and `windows-signing.yml` where it runs the metadata step again) must pass the secret to the step that runs `scripts/release-publish-metadata.sh`. Say in the report which steps got it.
