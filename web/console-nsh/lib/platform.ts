@@ -641,6 +641,19 @@ export async function checkDesktopUpdate(channel: string | null = null): Promise
   return await hostChannel.call("morph.desktop.checkUpdate", { channel }, { timeout: 0 });
 }
 /**
+ * Whether this desktop app installs a downloaded update itself and starts it
+ * (`morph.desktop.installUpdate`). An older app does not: the Updates card keeps its download link.
+ */
+export const canInstallDesktopUpdate = () => isDesktop() && hasFeature("installUpdate");
+/**
+ * Installs the update the app's last check found installable (`installable` in
+ * `checkDesktopUpdate`'s answer) and restarts into it: the app closes once this resolves. It
+ * rejects with what failed, and the running app is then as it was.
+ */
+export async function installDesktopUpdate(): Promise<void> {
+  await hostChannel.call("morph.desktop.installUpdate", {}, { timeout: 0 });
+}
+/**
  * The system this app runs on, for the Updates card's download (lib/downloadTarget.ts): the phone
  * and desktop apps know their OS (not the architecture); a browser tells what it can through the
  * web host (`morph.client.platform`). Unknown parts stay "".

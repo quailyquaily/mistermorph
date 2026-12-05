@@ -1,7 +1,8 @@
 // Settings' App section (the Vue console's SettingsAppPanel: install this agent as an app) and the
 // Updates card of the System section: the shell's and the server's versions side by side, one
 // button that checks both, each one's own download, one list of release notes for what the checks
-// found, and automatic updates.
+// found, and automatic updates (the desktop app's own: only it downloads in the background). The
+// desktop app also installs a downloaded update itself, on a press of "Restart to update".
 import type { JSX, ViewRef } from "nsh";
 import { cleanup, computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import appLogo from "../../assets/images/app_logo_current.svg";
@@ -9,10 +10,20 @@ import { endpointApiFetch, endpointState, localeState, runtimeEndpointByRef } fr
 import { canCheckDesktopUpdate } from "../../lib/core/desktop-runtime.js";
 import { endpointDisplayItem } from "../../lib/core/endpoints.js";
 import { pushNotice } from "../../lib/core/notices.js";
-import { checkDesktopUpdate, copyText, downloadTarget, openExternal, origin, shellInfo } from "../../lib/platform";
+import {
+  canInstallDesktopUpdate,
+  checkDesktopUpdate,
+  copyText,
+  downloadTarget,
+  installDesktopUpdate,
+  isDesktop,
+  openExternal,
+  origin,
+  shellInfo,
+} from "../../lib/platform";
 import { shellCheck, shellReleaseAnswer } from "../../lib/updateTargets";
 import { type DownloadFile, type DownloadTarget, downloadChoice, downloadQuery, systemName, UNKNOWN_TARGET } from "../../lib/downloadTarget";
-import { Button, Markdown } from "../ui";
+import { Button, confirm, Markdown } from "../ui";
 import { isMobile } from "../../lib/shell";
 import { SettingRow, SettingsCard, SettingSwitch } from "../settings-page/parts";
 import { createImageUse, ImageOf } from "../shared/usableImage";
@@ -121,6 +132,14 @@ interface UpdateResult {
   platform?: string;
   /** The file for the machine the Console runs on (`download_os` in the check). */
   download?: unknown;
+  /**
+   * The desktop app's own check only: the update is downloaded and the app can install it itself
+   * (`morph.desktop.installUpdate`). Otherwise `install_reason` says why not (`no_key`,
+   * `unsigned`, `bad_signature`, `not_newer`, `package_format`, `translocated`, `not_writable`,
+   * `not_downloaded`, `unsupported_os`), and the card offers the download as before.
+   */
+  installable?: boolean;
+  install_reason?: string;
 }
 
 const trim = (value: unknown) => String(value ?? "").trim();
@@ -205,7 +224,13 @@ function createUpdateCheck() {
   // points at the releases page for the server's builds.
   const serverOnly = signal(false);
   const copied = signal(false);
+  // "Restart to update": the install is running (the app closes when it is done), or what it
+  // failed with. A new check starts over.
+  const installing = signal(false);
+  const installError = signal("");
   return {
+    installing,
+    installError,
     checking,
     result,
     error,
@@ -218,6 +243,8 @@ function createUpdateCheck() {
       result.set(null);
       error.set("");
       copied.set(false);
+      installing.set(false);
+      installError.set("");
     },
     // idle: not checked yet; current, available, unknown (a dev build), or error after a check.
     state: computed(() => {
@@ -246,6 +273,8 @@ type UpdateCheck = ReturnType<typeof createUpdateCheck>;
  * A failed or missing lookup of one is "Unknown" there, never the other's version.
  * What the checks found is told once, below both: the release notes, shared by the components
  * that found the same release. A download stays its component's own, under its row.
+ * Automatic updates are the desktop app's: it alone downloads a new version in the background, so
+ * the switch is there only in it. A browser and the phone apps show no switch at all.
  */
 export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
   const loading = signal(false);
@@ -357,6 +386,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
     check.checking.set(true);
     check.error.set("");
     check.copied.set(false);
+    check.installError.set("");
     const requestSeq = seq;
     const target = endpointRef();
     try {
@@ -551,15 +581,17 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
             </Each>
           </View>
         </If>
-        <Row inline title={t("settings_update_auto_title")} note={t("settings_update_auto_hint")}>
-          <SettingSwitch
-            checked={enabled()}
-            disabled={loading() || saving()}
-            onChange={setEnabled}
-            accessibilityLabel={t("settings_update_auto_title")}
-            testID="settings-update-auto"
-          />
-        </Row>
+        <If when={isDesktop()}>
+          <Row inline title={t("settings_update_auto_title")} note={t("settings_update_auto_hint")}>
+            <SettingSwitch
+              checked={enabled()}
+              disabled={loading() || saving()}
+              onChange={setEnabled}
+              accessibilityLabel={t("settings_update_auto_title")}
+              testID="settings-update-auto"
+            />
+          </Row>
+        </If>
       </View>
     </SettingsCard>
   );
@@ -568,7 +600,13 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
 /**
  * The download of the release a target's check found, under that target's row: the file for it (or
  * why there is none), with the file's checksum. Only this component's: the other's is under its own
- * row, and nothing here installs or restarts anything. The release's notes are the card's shared list.
+ * row. The release's notes are the card's shared list.
+ *
+ * The desktop app's own row has "Restart to update" in the download's place when its check says the
+ * update is downloaded and the app can install it (`installable`), and the app has the host method
+ * (`canInstallDesktopUpdate`: an older app with a newer Console keeps the download). The press asks
+ * first, as it closes the app; while it installs the button is busy and a line says so; a failure is
+ * told here and the download comes back. Nothing installs without that press.
  */
 function ReleaseBox(props: {
   target: UpdateTarget;
@@ -640,6 +678,30 @@ function ReleaseBox(props: {
       }, 1200);
     } catch (e) {
       pushNotice({ type: "error", text: (e as Error)?.message || t("msg_save_failed") });
+    }
+  }
+
+  // The desktop app installs this one itself. After a failed try the download is offered again.
+  const installable = () =>
+    props.target === "shell" && check.native() && canInstallDesktopUpdate() && result()?.installable === true && !check.installError();
+
+  async function install() {
+    if (untracked(check.installing)) return;
+    const ok = await confirm({
+      title: t("settings_update_install_confirm_title"),
+      text: t("settings_update_install_confirm_text", { version: displayVersion(untracked(result)?.latest_version) }),
+      confirmLabel: t("settings_update_install_action"),
+      cancelLabel: t("action_cancel"),
+    });
+    if (!ok || untracked(check.installing)) return;
+    check.installing.set(true);
+    check.installError.set("");
+    try {
+      // Resolved: the new app is in place and this one is closing. It stays busy until then.
+      await installDesktopUpdate();
+    } catch (e) {
+      check.installing.set(false);
+      check.installError.set((e as Error)?.message || String(e));
     }
   }
 
@@ -724,22 +786,51 @@ function ReleaseBox(props: {
           onLayout={() => props.parts.report(`${props.target}.downloads`, downloadsNode)}
           testID={id("downloads")}
         >
-          <If when={downloadNote()}>
-            <Text class={`text-xs text-(--text-xs) text-muted-foreground ${isMobile() ? "" : "max-w-60"}`} testID={id("download-note")}>
-              {downloadNote()}
+          <If when={check.installError()}>
+            <Text class={`text-xs text-(--text-xs) text-danger ${isMobile() ? "" : "max-w-60"}`} testID={id("install-error")}>
+              {t("settings_update_install_failed", { error: check.installError() })}
             </Text>
           </If>
           <If
-            when={choice().kind === "file"}
+            when={installable()}
             else={
-              <If when={choice().kind === "choose"} else={downloadButton(null)}>
-                <Each of={choiceFiles()} key={(file) => file.url}>
-                  {(file) => downloadButton(file())}
-                </Each>
-              </If>
+              <>
+                <If when={downloadNote()}>
+                  <Text class={`text-xs text-(--text-xs) text-muted-foreground ${isMobile() ? "" : "max-w-60"}`} testID={id("download-note")}>
+                    {downloadNote()}
+                  </Text>
+                </If>
+                <If
+                  when={choice().kind === "file"}
+                  else={
+                    <If when={choice().kind === "choose"} else={downloadButton(null)}>
+                      <Each of={choiceFiles()} key={(file) => file.url}>
+                        {(file) => downloadButton(file())}
+                      </Each>
+                    </If>
+                  }
+                >
+                  {downloadButton(singleFile())}
+                </If>
+              </>
             }
           >
-            {downloadButton(singleFile())}
+            <>
+              <If when={check.installing()}>
+                <Text class={`text-xs text-(--text-xs) text-muted-foreground ${isMobile() ? "" : "max-w-60"}`} testID={id("install-progress")}>
+                  {t("settings_update_installing")}
+                </Text>
+              </If>
+              <Button
+                variant="primary"
+                label={t("settings_update_install_action")}
+                loading={check.installing()}
+                disabled={check.installing()}
+                onPress={() => void install()}
+                onLayout={probeButton(id("install"))}
+                testID={id("install")}
+              />
+            </>
           </If>
         </View>
       </View>
