@@ -93,3 +93,12 @@ Not checked: the real Console in a browser with a real skill page, and the Andro
 desktop/phone, one/several/none by the coder and compared with the spec (differences reported:
 phone-width rows stay side by side with normal text; enlarged text shows ~3 rows before the inset
 scrolls; dark not drawn in the spec).
+
+## factory · review · 2026-12-07 00:01
+head: 617c73f21b2a7c273dac361db9068a19981e2294
+verdict: pass
+notes:
+- Reviewed `origin/master...HEAD` (30f844fd → 617c73f2). `confirm()` takes optional `rows` and `ConfirmHost` draws them only when there is at least one; `canvasArgRows` formats each value by its kind, cuts each at 600 chars after formatting (never inside an emoji), keeps the page's order, and passes the sentence alone. Rows are selectable text with no Markdown, links or press handlers; stacking follows `PropertyRow` (`textEnlarged() && isMobile()`). No P0/P1/P2/P3 findings.
+- Validation: `nsh check` pass; `nsh test tests/confirm-rows.test.tsx` 5 pass; `scripts/test.sh tests/confirm-rows.test.tsx tests/skill-canvas.test.tsx` 2 files 0 failed; probe runs in a `git archive` scratch copy (a 32-char name in the 88px column, 6,000 args opening in ~0.6s, leading spaces and breaks kept); Chrome screenshots light/dark, desktop/phone, one/several/long/nested/none/300-char word/16 rows matched the spec's drawings.
+- The same branch carries one base fix outside the item: `ChatModeMenu`'s art plate `bg-background` → `bg-paper` (same value in `theme.json`, so nothing on screen changes; fixes a `scripts/color-steps.test.mjs` failure on master).
+- Residual (not the review's own): a stacked row with enlarged text was not screenshotted in Chrome; the desktop and Android apps were not checked; no cap on name length or row count (spec asks for none).
