@@ -83,3 +83,6 @@ head: 91d01b5cc8a9ec128c8e2a3c1ee30faf73bcffe4
 verdict: pass
 notes:
 - [P2] cmd/mistermorph/consolecmd/local_runtime.go:3033: with `avatars.role_set` set, Solo's own topic is skipped by nothing: `EnsureSoloTopic` -> `newTopicAvatarLocked` -> `newTopicAvatarWithRoleLocked("")` -> `AvatarRoleSet.Role("")` returns the set's first role (taskdomain/topic_avatar.go:49), so Solo's avatar takes that role, and `topicRolePromptBlock` appends its prompt to every Solo task. This breaks the spec's "Not in scope: roles for the main agent itself" and docs/agents.md:126 ("The main agent itself has no role"). Fix: give Solo no role (skip the role for the Solo topic's avatar, or skip `topicRolePromptBlock` for ConsoleSoloTopicID). The test comment at cmd/mistermorph/consolecmd/roles_test.go:57 ("Solo itself never reads a prompt") only checks that the chosen role's prompt is absent, so it does not catch the first role's prompt.
+
+## factory · 2026-12-06 17:22
+Shipped in v0.3.173. Merged into master as b954147c (merge commit), from factory/FT265-role-sets (head 91d01b5c). Tests on merged base: gofmt clean, go vet clean, go test ./... all 176 packages pass; nsh check passes; the Console's own folder tests pass. No linked issue or PR (source: none). Branch not deleted (clean is off).

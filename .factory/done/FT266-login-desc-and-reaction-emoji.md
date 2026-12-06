@@ -60,3 +60,6 @@ notes:
 - The badge is a 20pt box 8pt left of the bubble and 6pt below its bottom edge, 12x14pt of it over the corner; measured 1280 and 390 wide: it overlaps the corner, clears the actions row by 1pt and the text (15pt in) and file pill content.
 - Nothing regresses: the bubble, the 7pt gap and the actions row are identical with and without a reaction, arrival and removal included (the new test and Chrome agree); a sent row keeps at least 48pt of left room, and nsh Android's Box sets setClipChildren(false), so the overhang is not clipped.
 - Only non-defect residual: at the largest font setting the fixed 20pt box reaches ~4pt into the actions row without ink overlap; the new test covers default size only.
+
+## factory · 2026-12-06 17:22
+Shipped in v0.3.173. Merged into master as 881f1407 (merge commit), from factory/FT266-login-desc-and-reaction-emoji (head 66a331ad). Tests on merged base: gofmt clean, go vet clean, go test ./... all 176 packages pass; nsh check passes; the Console's scripts/test.sh: 232 files, 1 failed — scripts/color-steps.test.mjs on components/chat/ChatModeMenu.tsx:124 bg-background, a pre-existing base failure on origin/master, in a file this item does not touch. No linked issue or PR (source: none). Branch not deleted (clean is off).
