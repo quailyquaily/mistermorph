@@ -412,6 +412,14 @@ tools:
   # avatars.name_set. Changing it affects only workers started by later tasks; workers already
   # named keep their names.
   agent_name_set: "scientists"
+  # The role set new spawn subagents and coder workers take roles from, in place of
+  # agent_name_set (which keeps its value): the id of a role set from the Console's Persona page
+  # ("engineering", "research", "writing", or one of the owner's own). While it is set, spawn and
+  # coder need a `role`: the worker goes by the role's name and reads the role's prompt, and a
+  # subagent runs on the role's model profile unless the call names one. Empty means the name
+  # set. An id that names no set, or a set without roles, reads as empty. May be the same set as
+  # avatars.role_set. See docs/agents.md (Roles).
+  agent_role_set: ""
   contacts_send:
     # Enable contacts_send tool. Awareness runs (heartbeat, cron) see it; ordinary runs
     # (Console, Telegram, Slack, ...) find it with tool_search when tools.tool_search is on.
@@ -673,8 +681,14 @@ memories:
 # when the topic comes into being, from name_set: one of the sets tools.agent_name_set takes
 # ("scientists", "musicians", "artists", "rare"), and not the one it takes. A missing or unknown
 # value means "rare". Changing it names later topics' avatars; those already named keep their names.
+# role_set, when not empty, is used in place of name_set (which keeps its value): the id of a role
+# set from the Console's Persona page. A new topic's avatar then takes a role: the one Solo's
+# work_thread gives a thread, or the set's first for any other topic. It goes by the role's name and
+# reads the role's prompt in every task of its topic; a work thread also runs on the role's model
+# profile. An id that names no set, or a set without roles, reads as empty.
 avatars:
   name_set: "rare"
+  role_set: ""
 
 # Usage statistics.
 stats:

@@ -116,88 +116,75 @@ The Console can also connect to several runtimes as endpoints. From the Console,
 
 ## Roles
 
-> **Planned.** This section is the design. None of it is built yet.
+A helper goes by a name. The name comes from one of two kinds of set, and the owner picks which, once for the avatars and once for the sub-agents (`spawn` and `coder` together):
 
-A helper has a **name**, which says who it is, and may have a **role**, which says what it is for. The name comes from a name set, as today. The role is new: the owner defines it, and the agent picks it when it hands out work.
+- A **name set** gives a name and nothing else: "Curie", "Frost Fox". The runtime draws it.
+- A **role set** gives a **role**: the helper's name, instructions of its own and, if set, a model. The agent picks the role each time it starts a helper.
 
-A role is not a kind of agent. It is an attribute a helper of any kind can carry, as a trigger or an engine is.
+A kind is on a name set or on a role set, never both. Both kinds may be on the same role set; a name set is still never shared, so that a name says which kind of helper it is.
+
+A role is not a kind of agent. It is an attribute a helper of any kind can carry, as a trigger or an engine is. The main agent itself has no role: its persona stays as it is.
 
 ### What a role is
 
 | Field | For | What it holds |
 | --- | --- | --- |
-| `id` | The agent | The value it passes to assign the role |
-| `title` | People | What the Console shows beside the helper's name: "Curie · Lead Engineer" |
+| `id` | The agent | The value it passes to assign the role. Made from the name when the role is created, and fixed after |
+| `name` | People | What the helper is called: "Builder" |
 | `use_when` | The agent | One line on what work suits this role. The agent chooses by it |
 | `prompt` | The helper | Instructions added to the helper's own, for as long as it works |
-| `model_profile` | The runtime | Optional. The model profile the helper runs on |
+| `model_profile` | The runtime | Optional. One of `llm.profiles` that can do text |
 
 A role carries no tool list and no choice of coder. Those stay with the call that starts the helper.
 
-A title is only a title. "Orchestrator" is a role like any other if the owner adds it; the runtime gives no title a special meaning.
+A name is only a name. "Orchestrator" is a role like any other if the owner adds it; the runtime gives no name a special meaning.
 
-A helper without a role is the plain case: a name from the name set, no added instructions and no model preference. That is every helper today, and it stays valid.
+Two helpers with one role at work at the same time are told apart: "Builder" and "Builder-2". The number goes back into use when its helper is done.
 
-### Teams
+### Role sets and templates
 
-A **team** is a named list of roles. The agent has one team at a time, for all its topics. A team can hold roles for different sorts of work (a Builder and a Writer side by side), so one list is enough.
+A **role set** is a named list of roles. It can hold roles for different sorts of work (a Builder and a Writer side by side).
 
-```yaml
-id: engineering
-name: Engineering Team
+- **Templates** ship with the runtime, embedded in the binary: Engineering Team (Lead, Architect, Builder, Runner, Ops, Reviewer), Research Team and Writing Team. They are in English, and name no model profile, because profiles are the owner's own.
+- **The owner's sets** are made from nothing, or by changing a template. A changed template is saved as the owner's own set under the same name and id; a later runtime's templates never overwrite it. A deleted template stays deleted.
 
-roles:
-  - id: architect
-    title: Chief Architect
-    use_when: System design, technical trade-offs, specs and architecture reviews.
-    prompt: >-
-      Own system design, technical trade-offs, specs, and code architecture
-      reviews. Favor simple, durable designs.
-    model_profile: reasoning
+The owner's sets are kept in the agent database (`agent.db`, tables `role_sets` and `roles`). They are listed and edited on the Console's Persona page, in the "Names and roles" panel ([Console](console.md)).
 
-  - id: runner
-    title: Fast Executor
-    use_when: Targeted fixes, quick scripts, diagnostics and parallel chores.
-    prompt: >-
-      Handle targeted fixes, quick scripts, diagnostics, and parallel chores
-      with speed and precision.
+Two config keys say which set a kind is on ([Configuration](configuration.md)):
 
-  - id: reviewer
-    title: Quality Auditor
-    use_when: Checking finished work. Read-only.
-    prompt: >-
-      Perform read-only audits, verify test coverage and edge cases,
-      and grade execution quality honestly.
-```
+| Key | Kind | When empty |
+| --- | --- | --- |
+| `avatars.role_set` | Avatars | The avatars' name set, `avatars.name_set` |
+| `tools.agent_role_set` | `spawn` and `coder` sub-agents | Their name set, `tools.agent_name_set` |
 
-Teams come from two places:
-
-- **Templates** ship with the runtime, one per common scenario (engineering first). A template is read-only and can be used as it is. It names no model profile, because profiles are the owner's own (`llm.profiles`).
-- **The owner's own teams** are written from nothing or copied from a template. Changing a template means copying it first, so an update to the templates never overwrites the owner's edits.
-
-A team is a YAML file in the state directory (`roles/<id>.yaml`), beside the persona files. `roles.team` names the team in use; empty means no roles, which is today's behaviour. The team is chosen and edited on the Console's Persona page, with the name sets.
+A key that is not empty is used in place of that kind's name set, whose key keeps its value for the day the owner goes back. An id that names no set, or a set with no roles, is refused when the settings are saved, and reads as empty in the runtime. With both keys empty, everything is as it was before roles.
 
 ### Assigning a role
 
-Whoever starts a helper may give it a role. Any role can go to any helper.
+Once a kind is on a role set, whoever starts a helper of that kind must give it a role.
 
 | Helper | Assigned with | Where `prompt` goes | `model_profile` |
 | --- | --- | --- | --- |
-| A Solo work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | The thread's model |
+| A Solo work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | The thread's model, for every task in it that names no profile of its own |
 | A `spawn` sub-agent | `spawn`'s `role` | The sub-agent's system prompt | The sub-agent's model, unless the call gives its own `model_profile` |
 | A `coder` sub-agent | `coder`'s `role` | Ahead of the task text; the CLI's system prompt is its own | Ignored: the CLI runs its own model |
 
-- The agent sees each role's `id`, `title` and `use_when`, never the `prompt`. That keeps the list short in its context.
-- `role` is optional. With no role the helper is the plain case above.
-- An `id` the team does not have fails the call, and the error lists the ones it has.
-- A role whose `model_profile` the config does not have runs on the model the helper would have had without it.
-- An avatar a trigger starts (a schedule, a heartbeat, a webhook, a neighbor) takes no role: nobody is there to choose one.
+- `role` is on a tool only while that kind is on a role set, and is then required. A call with no role, or an `id` the set does not have, fails, and the error lists the roles.
+- The agent sees each role's `id`, `name` and `use_when`, never the `prompt`. That keeps the list short in its context.
+- A role whose `model_profile` the config no longer has, or one that cannot do text, runs on the model the helper would have had without it.
+- An avatar nobody chose a role for takes the set's first role: one a trigger starts (a schedule, a heartbeat, a webhook, a neighbor), and a topic a person opens. Its tasks read that role's prompt, and keep the model their trigger gives them: a role's model profile is for work threads and sub-agents.
+- More work for an existing thread (`work_thread` with `topic_id`) takes no role: the thread keeps who it is.
+- A task takes the sub-agents' role set as it is when the task starts, and keeps it to its end.
 
 A role's `prompt` is written by the owner, so the helper reads it as instructions ([Trust](#trust)). It adds to the helper's instructions and never to its tools.
 
 ### What is recorded
 
-A helper's record keeps its role beside its name: the team, the role's `id` and its `title`. Editing a team later, or switching teams, changes nothing a past helper shows. A task paused for approval keeps the role's `prompt` and `model_profile` too, so it resumes as it started.
+A helper's record keeps its role where it keeps a name set and a name: the role set's id (`role_set`), the role's `id` (`role`) and the name it went by (`name`, "Builder-2"). A worker has them in its record, and a topic has them in its `avatar`. Records from before roles have none of these and read as before.
+
+Editing or deleting a set changes nothing a past helper shows: the name is in the record. An avatar reads its role's prompt and model profile from the set as it is now, so an edit reaches the topics already on that role; when the set or the role is gone, the avatar keeps its name and nothing more.
+
+A task paused for approval keeps its role set, with each role's `prompt` and `model_profile`, in its resume state, so it resumes as it started.
 
 ## Context
 

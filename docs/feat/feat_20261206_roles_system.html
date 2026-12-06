@@ -7,7 +7,7 @@
 <!--
 date: 2026-12-06
 title: Role sets: helpers that take a role in place of a name
-status: draft
+status: implemented
 -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
@@ -109,7 +109,7 @@ status: draft
 <body>
 <main>
 
-<p class="meta">2026-12-06 · status: draft</p>
+<p class="meta">2026-12-06 · status: implemented</p>
 <h1>Role sets: helpers that take a role in place of a name</h1>
 <p class="note">The agent's helpers (the avatars in its topics, its subagents and its coders) are named from name sets today. This note adds role sets beside them. A role is a name with instructions of its own, so the agent can choose who does a piece of work by what the work needs.</p>
 
@@ -283,12 +283,18 @@ roles:
   <li>A task paused for approval keeps the role's prompt and model profile in its resume state, so it resumes as it started.</li>
 </ul>
 
-<h2>Open choices</h2>
+<h2>Choices taken</h2>
+<p>The open choices of the draft, as built.</p>
 <ul>
-  <li><strong>A thread's model.</strong> This note says a role's model profile sets a Solo thread's model. Whether a thread can run on its own profile today has not been checked.</li>
-  <li><strong>The config keys.</strong> Two new keys beside the name set keys, as above, or one key per kind that takes either sort of set.</li>
-  <li><strong>The first role as the default</strong> for avatars a trigger starts. The other way is to let only Solo threads take roles, and name the rest from a name set.</li>
-  <li><strong>Templates in other languages.</strong> A template's role names and "use when" lines could follow the Console's language; its prompts would stay in English.</li>
+  <li><strong>A thread's model.</strong> A Console task can run on a model profile of its own, so a role's model profile sets a Solo work thread's model: every task in the thread that names no profile runs on it. A profile the config no longer has, or one without the text ability, leaves the thread on the model it would have had.</li>
+  <li><strong>The config keys.</strong> Two new keys, <code>avatars.role_set</code> and <code>tools.agent_role_set</code>. An id that names no set, or a set with no roles, is refused by the settings call and reads as empty in the runtime.</li>
+  <li><strong>The first role as the default.</strong> An avatar nobody chose a role for takes the set's first role: one a trigger starts, and a topic a person opens. It reads the role's prompt and keeps its trigger's model.</li>
+  <li><strong>Templates</strong> are in English only: Engineering Team, Research Team and Writing Team.</li>
+  <li><strong>Ids.</strong> A set's and a role's id is made from its name (ASCII letters and digits, joined by "-"; "-2" for one taken). A set's id is never a name set's.</li>
+  <li><strong>A deleted template</strong> stays deleted: its row in <code>role_sets</code> is kept and marked, with no roles.</li>
+  <li><strong>"Builder-2".</strong> The number is the smallest free among the helpers with that role at work at the time: the workers of one task still running, and the topics with a task under way.</li>
+  <li><strong>What follows an edit.</strong> A past helper's name is in its record and never changes. A topic's avatar reads its role's prompt and model profile from the set as it is now; when the set or the role is gone, it keeps its name and nothing more. A running task keeps the subagents' role set it started with, also across an approval pause.</li>
+  <li><strong>The Console's parts.</strong> A role is the settings fold with no side padding, and a role's fields and the prompt's row take a 12pt label: two options on existing parts, no new kind of element. A role set's count in an open select is in the selects' own mono hint.</li>
 </ul>
 
 <h2>Not in scope</h2>

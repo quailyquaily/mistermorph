@@ -230,7 +230,11 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   colourways (the topic's `avatar`). The sets are the subagents' (Great scientists,
   musicians, artists) and the rare names, built from two parts, a prefix and a core, as a
   rare item's in Diablo II is; the avatars take the rare names unless the Persona page's
-  Agent names panel gives them another, and never the subagents' set. The runtime draws the
+  Names and roles panel gives them another, and never the subagents' set. With the avatars
+  on a role set (`avatars.role_set`), a new topic's avatar takes a role in place of a name
+  ([Agents](agents.md#roles)): the topic's `avatar` then holds `role_set`, `role` and
+  `name` (the role's name, "Builder-2" for a second one at work at the same time), shown
+  as recorded in every language. The runtime draws the
   name when the topic comes into being, with one no other topic's avatar has while one is
   left; a topic from before avatars gets a rare name its id gives. The name is recorded as
   its set and index (and a rare name's parts), put into words in the Console's language and
@@ -245,7 +249,8 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   changes, not for what a worker prints) and keeps what it had across a pause, the
   task's end and a restart; a worker still marked running when its task ended shows the
   task's ending, one that failed stays failed. `result.solo_thread` keeps them as `participants` (`id`, `name`,
-  `name_set`, `name_index`, `profile_image_index`, `kind`, `status`; the newest 32) and
+  `name_set`, `name_index`, or `role_set` and `role` for a worker that took a role,
+  `profile_image_index`, `kind`, `status`; the newest 32) and
   `participants_omitted`, and nothing else of a worker: not what it was asked, its
   output, its result or its processes. Nested workers are listed like the others. A
   task without workers, and a card from before participants were kept, shows no row.
@@ -559,6 +564,20 @@ The Console has one human user, and Setup's first page asks how to address them 
 - History is not rewritten. A task keeps the name it recorded when it was sent, so a topic can show earlier messages under an earlier name; tasks recorded before a name could be saved stay "Console User".
 - `GET /auth/me` returns the saved name (`user_name`, `""` when none) and the name to show (`display_name`). It reads the same config value new tasks read, so a saved change applies to the next message without a restart or a new login. `MISTER_MORPH_CONSOLE_USER_NAME` sets the name from the environment; the page then cannot change it.
 - Every way of saving goes by the same rule. `morph config set console.user_name <name>` saves the trimmed name or refuses the value and leaves the saved one; `--unset` removes it. `morph config import` and `morph config edit` refuse a config whose name is not valid (an empty one means no name). The agent's `config_set` tool cannot change it at all (`console.*` is the user's). A file edited by hand is not checked when written: a value that is not a valid name is ignored ("Console User" is used) until a valid one is saved.
+
+## Names and roles
+
+The Persona page's second panel says what the agent's helpers go by ([Agents](agents.md#roles)). It is saved by the page's save bar, with the persona.
+
+- Two selects, **Avatars** and **Subagents and coders**. Each lists the name sets (Great scientists, musicians, artists, Rare names) and then the role sets, each with how many roles it has. A name set the other select has is greyed; a role set never is, and both may take the same one. A role set without roles is not offered.
+- Under them, **Role sets**: one row per set (its name, how many roles, and which kind is on it), and a dashed button that adds a set. A row opens the set in the side pane (a sheet on phones).
+- The pane has the set's **Name**, then **Roles**, with a plus on the heading's row that adds one. Each role is a fold; one is open at a time. An open role has its **Name**, **Use when** (the line the agent chooses by), **Prompt** (a pencil opens it in a dialog; its first lines show under the label), **Model profile** (Default, or one of the Models page's profiles) and **Remove role**. **Delete role set** is in the pane's foot. Closing the pane keeps the edits.
+- Nothing is written until the save bar's Save. A set a kind is on keeps its last role. Deleting a set a kind is on puts that kind back on its name set (on the first free one, when the other kind has that name set).
+- The templates (Engineering Team, Research Team, Writing Team) are listed like the owner's own sets and can be edited or deleted; a changed one is saved as the owner's set under the same name. Their texts are in English in every Console language.
+
+`GET /settings/agent` returns the picks as `tools.agent_role_set` and `avatars.role_set` (empty when the kind is on its name set, or when the stored id names no set), and every set under `role_sets`: `id`, `name`, `template` (the template it came from), `builtin` (a template not changed) and `roles` (`id`, `name`, `use_when`, `prompt`, `model_profile`). `PUT /settings/agent` takes the two picks and, under `role_sets`, the whole list as it should be; a set or a role without an `id` gets one made from its name. A pick that names no set, or a set with no roles, is refused, as is a list that leaves a kind on a set that is gone or empty. A runtime that reports no `role_sets` gets the panel with the name sets alone.
+
+A helper that took a role shows its role's name wherever a worker's or an avatar's name shows (the worker panels, a Solo thread's card and its participants, the reply's head), as recorded and the same in every language.
 
 ## Setup Wizard
 

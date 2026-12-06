@@ -87,6 +87,7 @@ Flow notes:
 - If `$name` does not match any skill or tool, it remains ordinary user text. The runtime does not report a missing capability.
 - Explicit opt-in does not bypass guard rules, sandbox limits, credentials, runtime prerequisites, or host tool allowlists.
 - `coder` follows the same explicit opt-in path: `tools.coder.enabled=true` exposes it by default, and `$coder` exposes it for the current task. Each CLI runs one way in every runtime, as a session over stdio: Codex on `codex app-server`, Claude Code on `claude -p` with JSON streams (`--input-format stream-json --output-format stream-json`), Antigravity on `agy acp`, Grok Build on `grok agent stdio`. A session is one CLI process that takes one task after another; it lasts for a Console conversation or, elsewhere, for one run. Nothing reads a CLI's interactive screen. Only Console tasks can ask approvals and questions; other runs bypass approvals and fail with the question text if the CLI needs an answer. `tools.coder.bypass_approvals.codex`, `.claude`, `.agy` and `.grok` turn approvals off in the Console too (the CLI's own questions are still shown there). All default to false. The supported coders are these four.
+- While `tools.agent_role_set` names a role set, `coder` has a required `role` parameter, as `spawn` has: the worker goes by the role's name, and the role's prompt goes ahead of the task text. See [Roles](#roles).
 - Grok Build's session is `grok --no-auto-update agent --no-leader stdio` (ACP), with `--always-approve` before `stdio` when approvals are bypassed. Built and checked against grok 1.0.92 on Linux; see [`feat/feat_20261126_coder_grok_build_acp.md`](feat/feat_20261126_coder_grok_build_acp.md) for what was seen and what was not checked.
   - Sign-in: `grok login` in a terminal (kept under `~/.grok`, found with `HOME` alone), or `XAI_API_KEY` listed in `tools.bash.injected_env_vars`. Without either, the task fails at once with `grok is not signed in: run grok login in a terminal, then try again`; no browser is opened.
   - In the Console, an approval (`session/request_permission`) is a question card with grok's own options; a rejected approval ends the task as failed, because grok ends the turn. Grok's own question (`ask_user_question`) is a card, one per question. The plan it puts up when it leaves plan mode (`exit_plan_mode`) is a card with the plan: Approve, Reject, or a typed answer that rejects it with what to change. With `bypass_approvals.grok`, and in every run outside the Console, the plan is approved without asking and written down as a note.
@@ -467,8 +468,9 @@ Purpose: from Solo, the owner's one conversation, start work in a topic and work
 | `workspace` | `string` | Yes | None | The thread's workspace: a workspace from `workspace_list` or a folder inside one, or a folder the user named in this message (absolute or `~/`). |
 | `title` | `string` | For a new thread | None | The thread's title (at most 80 characters). |
 | `topic_id` | `string` | No | None | An existing topic to give more work, in its own workspace. Solo, Awareness, TODO and Agent Link topics are refused. |
+| `role` | `string` | For a new thread, while the avatars are on a role set | None | The id of the role the thread's avatar takes ([Agents](agents.md#roles)). Offered only while `avatars.role_set` names a role set; the description lists each role's `id`, `name` and `use_when`. |
 
-Creates the topic (marked `started_from: "_solo"`) with the workspace attached, or continues `topic_id`, records the thread's card in Solo and submits the task to the Console's queue; returns at once with `topic_id`, `task_id`, `title`, `workspace`, `state` (`running`), `continued` and a `note`. A missing, unknown or denied folder fails and starts nothing: the model asks the user which workspace. A topic still running a task is refused. The thread works in its workspace as its own: no approval is asked for the workspace itself, whether or not it is Solo's, nor after a later `workspace_use` in the thread. Guard approvals and a coding agent's own permissions ask as in any topic. When the thread's task ends, Solo gets its summary. Codemode scripts cannot call it.
+Creates the topic (marked `started_from: "_solo"`) with the workspace attached, or continues `topic_id`, records the thread's card in Solo and submits the task to the Console's queue; returns at once with `topic_id`, `task_id`, `title`, `workspace`, `state` (`running`), `continued`, a `note` and, when the thread's avatar took a role, `works_as` (the name it goes by: "Builder", or "Builder-2" while another Builder is at work). With the avatars on a role set a new thread needs a `role`: a call without one, or with an id the set does not have, starts nothing, and the error lists the roles. The role's prompt becomes part of the thread topic's instructions for every task in it, and the role's model profile is the model those tasks run on unless a task names a profile. A call with `topic_id` takes no role: the thread keeps who it is. A missing, unknown or denied folder fails and starts nothing: the model asks the user which workspace. A topic still running a task is refused. The thread works in its workspace as its own: no approval is asked for the workspace itself, whether or not it is Solo's, nor after a later `workspace_use` in the thread. Guard approvals and a coding agent's own permissions ask as in any topic. When the thread's task ends, Solo gets its summary. Codemode scripts cannot call it.
 
 ## `todo_list`
 
@@ -674,6 +676,7 @@ Parameters:
 | `task` | `string` | Yes | Task prompt. The sub-agent does not see the conversation, so it carries the background, goal and what to return. |
 | `tools` | `array<string>` | Yes | Tool whitelist, taken from the parent's registry. Include `spawn` to let the sub-agent start its own sub-agents (see [Nesting](#nesting)). |
 | `model_profile` | `string` | No | Model profile the sub-agent runs on. Omit it to keep the parent's configuration (including a manually selected profile or the weighted candidate picked for the run). |
+| `role` | `string` | While the sub-agents are on a role set | The id of the role the sub-agent takes. Offered only while `tools.agent_role_set` names a role set. See [Roles](#roles). |
 | `output_schema` | `string` | No | Schema identifier; the sub-agent's `output` must then be JSON. |
 | `observe_profile` | `string` | No | Local observer profile: `default`, `long_shell` or `web_extract`. |
 
@@ -687,6 +690,17 @@ The `model` parameter was replaced by `model_profile`; passing `model` returns a
 - Selecting a profile affects only that subtask, not the session's main profile.
 
 Result: a JSON envelope with `task_id`, `status` (`done` or `failed`), `summary`, `output_kind` (`text` or `json`), `output_schema`, `output` and `error`.
+
+### Roles
+
+While `tools.agent_role_set` names a role set ([Agents](agents.md#roles)), `spawn` and `coder` each have a required `role` parameter, and its description lists the set's roles: each one's `id`, `name` and `use_when`. The model never sees a role's prompt. With no role set the parameter is not offered, and a `role` passed anyway is ignored.
+
+- A call with no `role`, or with an id the set does not have, fails without starting anything; the error lists the roles.
+- The helper goes by its role's name. Two with one role at work at the same time are "Builder" and "Builder-2".
+- `spawn`: the role's prompt is added to the sub-agent's system prompt. The role's `model_profile` is the sub-agent's model unless the call gives its own `model_profile`. A role's profile the config no longer has, or one that cannot run a subtask, leaves the sub-agent on the model it would have had; it does not fail the call.
+- `coder`: the role's name and prompt go ahead of the task text (the CLI's system prompt is its own). The role's `model_profile` is ignored: the CLI runs its own model.
+- A role adds instructions and never tools: a sub-agent has the tools its call lists.
+- A task takes the role set as it is when the task starts and keeps it, also across an approval pause; a sub-agent that may `spawn` assigns from the same set.
 
 ### Nesting
 
