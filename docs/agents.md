@@ -114,6 +114,91 @@ The neighbor is the other agent. The work that answers it here is one of our own
 
 The Console can also connect to several runtimes as endpoints. From the Console, each is an agent you can open. From each runtime's point of view, the others are its neighbors.
 
+## Roles
+
+> **Planned.** This section is the design. None of it is built yet.
+
+A helper has a **name**, which says who it is, and may have a **role**, which says what it is for. The name comes from a name set, as today. The role is new: the owner defines it, and the agent picks it when it hands out work.
+
+A role is not a kind of agent. It is an attribute a helper of any kind can carry, as a trigger or an engine is.
+
+### What a role is
+
+| Field | For | What it holds |
+| --- | --- | --- |
+| `id` | The agent | The value it passes to assign the role |
+| `title` | People | What the Console shows beside the helper's name: "Curie · Lead Engineer" |
+| `use_when` | The agent | One line on what work suits this role. The agent chooses by it |
+| `prompt` | The helper | Instructions added to the helper's own, for as long as it works |
+| `model_profile` | The runtime | Optional. The model profile the helper runs on |
+
+A role carries no tool list and no choice of coder. Those stay with the call that starts the helper.
+
+A title is only a title. "Orchestrator" is a role like any other if the owner adds it; the runtime gives no title a special meaning.
+
+A helper without a role is the plain case: a name from the name set, no added instructions and no model preference. That is every helper today, and it stays valid.
+
+### Teams
+
+A **team** is a named list of roles. The agent has one team at a time, for all its topics. A team can hold roles for different sorts of work (a Builder and a Writer side by side), so one list is enough.
+
+```yaml
+id: engineering
+name: Engineering Team
+
+roles:
+  - id: architect
+    title: Chief Architect
+    use_when: System design, technical trade-offs, specs and architecture reviews.
+    prompt: >-
+      Own system design, technical trade-offs, specs, and code architecture
+      reviews. Favor simple, durable designs.
+    model_profile: reasoning
+
+  - id: runner
+    title: Fast Executor
+    use_when: Targeted fixes, quick scripts, diagnostics and parallel chores.
+    prompt: >-
+      Handle targeted fixes, quick scripts, diagnostics, and parallel chores
+      with speed and precision.
+
+  - id: reviewer
+    title: Quality Auditor
+    use_when: Checking finished work. Read-only.
+    prompt: >-
+      Perform read-only audits, verify test coverage and edge cases,
+      and grade execution quality honestly.
+```
+
+Teams come from two places:
+
+- **Templates** ship with the runtime, one per common scenario (engineering first). A template is read-only and can be used as it is. It names no model profile, because profiles are the owner's own (`llm.profiles`).
+- **The owner's own teams** are written from nothing or copied from a template. Changing a template means copying it first, so an update to the templates never overwrites the owner's edits.
+
+A team is a YAML file in the state directory (`roles/<id>.yaml`), beside the persona files. `roles.team` names the team in use; empty means no roles, which is today's behaviour. The team is chosen and edited on the Console's Persona page, with the name sets.
+
+### Assigning a role
+
+Whoever starts a helper may give it a role. Any role can go to any helper.
+
+| Helper | Assigned with | Where `prompt` goes | `model_profile` |
+| --- | --- | --- | --- |
+| A Solo work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | The thread's model |
+| A `spawn` sub-agent | `spawn`'s `role` | The sub-agent's system prompt | The sub-agent's model, unless the call gives its own `model_profile` |
+| A `coder` sub-agent | `coder`'s `role` | Ahead of the task text; the CLI's system prompt is its own | Ignored: the CLI runs its own model |
+
+- The agent sees each role's `id`, `title` and `use_when`, never the `prompt`. That keeps the list short in its context.
+- `role` is optional. With no role the helper is the plain case above.
+- An `id` the team does not have fails the call, and the error lists the ones it has.
+- A role whose `model_profile` the config does not have runs on the model the helper would have had without it.
+- An avatar a trigger starts (a schedule, a heartbeat, a webhook, a neighbor) takes no role: nobody is there to choose one.
+
+A role's `prompt` is written by the owner, so the helper reads it as instructions ([Trust](#trust)). It adds to the helper's instructions and never to its tools.
+
+### What is recorded
+
+A helper's record keeps its role beside its name: the team, the role's `id` and its `title`. Editing a team later, or switching teams, changes nothing a past helper shows. A task paused for approval keeps the role's `prompt` and `model_profile` too, so it resumes as it started.
+
 ## Context
 
 Context comes in three layers. Every kind of agent sees a different slice of them.
