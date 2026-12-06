@@ -61,6 +61,7 @@ import { createProviderModelFill } from "../../components/settings/providerModel
 import { reactiveRecord } from "../../lib/stores/reactive-record.js";
 import { DEFAULT_WORKER_NAME_SET, normalizeWorkerNameSet, WORKER_NAME_SETS } from "../../lib/core/worker-identity.js";
 import { DEFAULT_AVATAR_NAME_SET } from "../../lib/core/avatar-identity.js";
+import { createRoleSets, ROLE_SET_OPTION_PREFIX } from "./roleSets";
 
 /** The set value names, or the avatars' default for a missing or unknown one (avatars.name_set). */
 function normalizeAvatarNameSet(value: unknown) {
@@ -473,6 +474,13 @@ export function createSettingsStore() {
   const agentSaving = signal(false);
   const agentSavingTarget = signal("");
   const agentSettingsReadOnly = signal(false);
+  // The Persona page's role sets and which of them the avatars and the subagents are on
+  // (avatars.role_set, tools.agent_role_set): saved with the name sets.
+  const roleSets = createRoleSets({
+    readOnly: agentSettingsReadOnly,
+    newSetName: () => t("settings_role_set_new"),
+    newRoleName: () => t("settings_role_new"),
+  });
   // Set when a remote endpoint has no /settings/agent routes (HTTP 404): the agent, routes, tools
   // and MCP sections then show a hint instead of an editable form.
   const agentSettingsUnsupported = signal(false);
@@ -723,7 +731,11 @@ export function createSettingsStore() {
   }
 
   function buildNameSetSnapshot() {
-    return JSON.stringify({ agent_name_set: agentNameSet(), avatar_name_set: avatarNameSet() });
+    return JSON.stringify({
+      agent_name_set: agentNameSet(),
+      avatar_name_set: avatarNameSet(),
+      roles: roleSets.supported() ? roleSets.snapshot() : "",
+    });
   }
 
   function buildSkillsSnapshot() {
@@ -1606,6 +1618,7 @@ export function createSettingsStore() {
       agentNameSetSupported.set(true);
       avatarNameSet.set(DEFAULT_AVATAR_NAME_SET);
       avatarNameSetSupported.set(true);
+      roleSets.reset();
       skillsEnabled.set(true);
       skillsEnabledSupported.set(false);
       state.mcp.servers = [];
@@ -1715,6 +1728,7 @@ export function createSettingsStore() {
       agentNameSetSupported.set(typeof tools.agent_name_set === "string");
       avatarNameSet.set(normalizeAvatarNameSet(data?.avatars?.name_set));
       avatarNameSetSupported.set(typeof data?.avatars?.name_set === "string");
+      roleSets.apply(data);
       skillsEnabledSupported.set(typeof data?.skills?.enabled === "boolean");
       skillsEnabled.set(data?.skills?.enabled !== false);
       applyMCPPayload(data?.mcp);
@@ -2152,19 +2166,28 @@ export function createSettingsStore() {
       for (const legacy of legacyIDs) tools[legacy] = { enabled: !!state.tools[id] };
     }
     // The name sets are the Persona page's: saved on their own, and with everything.
-    const nameSet = agentNameSetSupported() ? { agent_name_set: agentNameSet() } : {};
-    const avatars = avatarNameSetSupported() ? { avatars: { name_set: avatarNameSet() } } : {};
+    // A kind on a role set keeps its name set's value beside it. The list of role sets goes only
+    // when it has changed.
+    const roles = roleSets.supported() ? roleSets.payload(roleSets.setsDirty()) : null;
+    const nameSet = agentNameSetSupported() ? { agent_name_set: agentNameSet(), ...(roles ? { agent_role_set: roles.agent_role_set } : {}) } : {};
+    const avatars = avatarNameSetSupported()
+      ? { avatars: { name_set: avatarNameSet(), ...(roles ? { role_set: roles.avatar_role_set } : {}) } }
+      : {};
+    const sets = roles?.role_sets ? { role_sets: roles.role_sets } : {};
+    savedRoleSetKeys = roles ? roles.keys : new Map();
     // Only `enabled`: the skills to load are the Skills page's, and stay as they are.
     const skills = skillsEnabledSupported() ? { skills: { enabled: skillsEnabled() } } : {};
     if (target === "llm") return { llm: buildLLMSettingsPayload() };
     if (target === "tools") return { tools };
-    if (target === "name_set") return { tools: nameSet, ...avatars };
+    if (target === "name_set") return { tools: nameSet, ...avatars, ...sets };
     Object.assign(tools, nameSet);
     if (target === "skills") return skills;
     const mcp = { servers: state.mcp.servers.map(serializeMCPServer) };
     if (target === "mcp") return { mcp };
-    return { llm: buildLLMSettingsPayload(), tools, ...avatars, ...skills, mcp };
+    return { llm: buildLLMSettingsPayload(), tools, ...avatars, ...sets, ...skills, mcp };
   }
+  // Each role set draft's key and the id the save now on its way gives it.
+  let savedRoleSetKeys = new Map<string, string>();
 
   function buildProfileTestPayload(profile: any) {
     return { profiles: [{ ...buildProfilePayload(profile), name: trimText(profile._savedName) || trimText(profile.name) }] };
@@ -2565,6 +2588,52 @@ export function createSettingsStore() {
   function setAvatarNameSet(value: string) {
     if (untracked(agentSettingsReadOnly)) return;
     avatarNameSet.set(normalizeAvatarNameSet(value));
+  }
+  // What each of the two selects shows and takes: a name set, or a role set as "role:<key>".
+  const helperSetValue = (pick: string, nameSet: string) => (pick ? ROLE_SET_OPTION_PREFIX + pick : nameSet);
+  const agentHelperSet = computed(() => helperSetValue(roleSets.agentPick(), agentNameSet()));
+  const avatarHelperSet = computed(() => helperSetValue(roleSets.avatarPick(), avatarNameSet()));
+  function setAgentHelperSet(value: string) {
+    if (untracked(agentSettingsReadOnly)) return;
+    batch(() => {
+      if (value.startsWith(ROLE_SET_OPTION_PREFIX)) {
+        roleSets.agentPick.set(value.slice(ROLE_SET_OPTION_PREFIX.length));
+      } else {
+        roleSets.agentPick.set("");
+        setAgentNameSet(value);
+      }
+    });
+  }
+  function setAvatarHelperSet(value: string) {
+    if (untracked(agentSettingsReadOnly)) return;
+    batch(() => {
+      if (value.startsWith(ROLE_SET_OPTION_PREFIX)) {
+        roleSets.avatarPick.set(value.slice(ROLE_SET_OPTION_PREFIX.length));
+      } else {
+        roleSets.avatarPick.set("");
+        setAvatarNameSet(value);
+      }
+    });
+  }
+  /**
+   * Deletes a role set. A kind that was on it goes back to its name set; when that is the one
+   * the other kind is on, it takes the first set that is free (the two never share a name set).
+   */
+  function removeRoleSet(key: string) {
+    if (untracked(agentSettingsReadOnly)) return;
+    untracked(() =>
+      batch(() => {
+        const freeOf = (taken: string) => (WORKER_NAME_SETS as readonly string[]).find((set) => set !== taken) || taken;
+        const agentWasOn = roleSets.agentPick() === key;
+        const avatarWasOn = roleSets.avatarPick() === key;
+        roleSets.removeSet(key);
+        const bothOnNames = !roleSets.agentPick() && !roleSets.avatarPick() && agentNameSetSupported() && avatarNameSetSupported();
+        if (bothOnNames && agentNameSet() === avatarNameSet()) {
+          if (avatarWasOn && !agentWasOn) avatarNameSet.set(freeOf(agentNameSet()));
+          else agentNameSet.set(freeOf(avatarNameSet()));
+        }
+      }),
+    );
   }
 
   /* --- MCP --- */
@@ -3205,6 +3274,7 @@ export function createSettingsStore() {
           const preservedTools = { ...state.tools };
           const preservedNameSet = agentNameSet();
           const preservedAvatarNameSet = avatarNameSet();
+          const restoreRoleSets = roleSets.capture();
           const preservedSkillsEnabled = skillsEnabled();
           const previousToolsSnapshot = loadedToolsSnapshot();
           const previousNameSetSnapshot = loadedNameSetSnapshot();
@@ -3216,6 +3286,7 @@ export function createSettingsStore() {
               Object.assign(state.tools, preservedTools);
               agentNameSet.set(preservedNameSet);
               avatarNameSet.set(preservedAvatarNameSet);
+              restoreRoleSets();
               skillsEnabled.set(preservedSkillsEnabled);
               loadedToolsSnapshot.set(previousToolsSnapshot);
               loadedNameSetSnapshot.set(previousNameSetSnapshot);
@@ -3227,7 +3298,11 @@ export function createSettingsStore() {
       } else if (normalizedTarget === "tools") {
         loadedToolsSnapshot.set(untracked(buildToolsSnapshot));
       } else if (normalizedTarget === "name_set") {
-        loadedNameSetSnapshot.set(untracked(buildNameSetSnapshot));
+        batch(() => {
+          // The runtime's own list: a new set and its roles now have their ids.
+          roleSets.applySaved(payload, savedRoleSetKeys);
+          loadedNameSetSnapshot.set(untracked(buildNameSetSnapshot));
+        });
       } else if (normalizedTarget === "skills") {
         loadedSkillsSnapshot.set(untracked(buildSkillsSnapshot));
       } else if (normalizedTarget === "mcp") {
@@ -3616,6 +3691,12 @@ export function createSettingsStore() {
     avatarNameSet,
     avatarNameSetSupported,
     setAvatarNameSet,
+    roleSets,
+    agentHelperSet,
+    avatarHelperSet,
+    setAgentHelperSet,
+    setAvatarHelperSet,
+    removeRoleSet,
     skillsEnabled,
     skillsEnabledSupported,
     setSkillsEnabled,

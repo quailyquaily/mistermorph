@@ -172,6 +172,11 @@ function recordedNameSet(worker) {
   return text(worker?.nameSet ?? worker?.name_set).toLowerCase();
 }
 
+// recordedRole is the id of the role a record's worker took, or "" for one named from a name set.
+function recordedRole(worker) {
+  return text(worker?.role);
+}
+
 // resolveWorkerName decides which pools and index name a worker, or null to show the recorded name
 // as it is. A record with a name set is read in that set only: its index is trusted when the
 // recorded name is the one the runtime gives there, or when there is no name; without an index it
@@ -180,8 +185,11 @@ function recordedNameSet(worker) {
 // and, should a set have been lost on the way, any other set whose name at that index is the
 // recorded one. A record without a name and set takes its index as a scientist, as it was then.
 // Anything else (a name from no pool, or one that does not match its index) is not relabelled; and
-// a record is never read in the set the user prefers now.
+// a record is never read in the set the user prefers now. A worker that took a role (role_set and
+// role, from a role set) goes by its role's name as recorded ("Builder", "Builder-2"), in every
+// language: the owner wrote it, and it is no name of any pool even when it reads like one.
 function resolveWorkerName(worker) {
+  if (recordedRole(worker)) return null;
   const name = text(worker?.name);
   const recorded = index(worker?.nameIndex ?? worker?.name_index);
   const set = recordedNameSet(worker);
@@ -244,13 +252,20 @@ export function workerProfileImageStyle(worker) {
   return WORKER_PROFILE_IMAGE_STYLES[workerProfileImageIndex(worker)];
 }
 
-// readWorkerIndices keeps the recorded name set and indices of a raw or already normalized worker
-// record. A set is kept as recorded, even one this Console does not know, so the record keeps
+// readWorkerIndices keeps the recorded name set, role and indices of a raw or already normalized
+// worker record. A set is kept as recorded, even one this Console does not know, so the record keeps
 // naming the pool it came from.
 export function readWorkerIndices(raw) {
   const out = {};
   const nameSet = recordedNameSet(raw);
   if (nameSet) out.nameSet = nameSet;
+  // A role and its set, for a worker that took one (its name is then the role's).
+  const role = recordedRole(raw);
+  if (role) {
+    out.role = role;
+    const roleSet = text(raw?.roleSet ?? raw?.role_set);
+    if (roleSet) out.roleSet = roleSet;
+  }
   const nameIndex = index(raw?.nameIndex ?? raw?.name_index);
   const profileImageIndex = index(raw?.profileImageIndex ?? raw?.profile_image_index);
   if (nameIndex !== null) out.nameIndex = nameIndex;

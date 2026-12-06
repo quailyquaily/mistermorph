@@ -26,6 +26,14 @@ function count(value) {
 export function topicAvatar(topic) {
   const raw = topic?.avatar;
   if (!raw || typeof raw !== "object") return null;
+  // An avatar that took a role (the avatars are on a role set) goes by its role's name as the
+  // runtime recorded it: "Builder", or "Builder-2" for a second one at work at the same time.
+  const role = text(raw.role);
+  const name = text(raw.name);
+  if (role && name) {
+    const image = count(raw.profile_image_index ?? raw.profileImageIndex) ?? 0;
+    return { role, roleSet: text(raw.role_set ?? raw.roleSet), name, profileImageIndex: image % WORKER_PROFILE_IMAGE_STYLES.length };
+  }
   let nameSet = text(raw.name_set ?? raw.nameSet).toLowerCase();
   let nameIndex = count(raw.name_index ?? raw.nameIndex);
   if (nameSet === "" || nameSet === "rare") {
@@ -46,6 +54,7 @@ export function topicAvatar(topic) {
 // avatarDisplayName is the avatar's name in lang.
 export function avatarDisplayName(avatar, lang) {
   if (!avatar) return "";
+  if (avatar.role) return avatar.name ?? "";
   return workerNamePool(lang, avatar.nameSet)[avatar.nameIndex] ?? "";
 }
 

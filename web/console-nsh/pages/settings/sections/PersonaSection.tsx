@@ -1,8 +1,9 @@
 // Persona: the profile image, the identity (identity.yaml: name, emoji, creature, vibe) and the soul
-// (soul.md; the vibe and the soul are each edited in a dialog), and below them the name sets its
-// avatars and its subagents and coders are named from. Edits go to the section save bar; the profile
-// image saves at once, as on the Vue page.
-import { Text, View } from "nsh";
+// (soul.md; the vibe and the soul are each edited in a dialog), and below them "Names and roles":
+// the name set or role set its avatars and its subagents and coders go by, and the role sets
+// themselves. Edits go to the section save bar; the profile image saves at once, as on the Vue page.
+import { Text, untracked, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { API_BASE, authState } from "../../../lib/core/context.js";
 import {
   PERSONA_PROFILE_IMAGE_ENDPOINT,
@@ -11,14 +12,16 @@ import {
   PERSONA_PROFILE_IMAGE_SOURCE_TYPES,
 } from "../../../lib/core/persona-profile.js";
 import { safeJSON } from "../../../lib/core/context.js";
-import { TextField } from "../../../components/ui";
+import { Button, Icon, TextField } from "../../../components/ui";
 import { ImageUploadField, type AdjustedImage, uploadAdjustedImage } from "../../../components/settings/ImageUploadField";
-import { LoadingLine, SettingField, SettingsCard } from "../../../components/settings-page/parts";
+import { Fold, LoadingLine, PlaceholderButton, SettingField, SettingsCard } from "../../../components/settings-page/parts";
+import { SettingsPane } from "../../../components/settings/PaneTarget";
 import { SettingSelect } from "../../../components/settings/SettingFields";
 import { SettingText } from "../../../components/settings/SettingText";
 import { WORKER_NAME_SETS } from "../../../lib/core/worker-identity.js";
 import defaultProfileImage from "../../../assets/images/app_logo_current.svg";
 import { isMobile } from "../../../lib/shell";
+import { ROLE_SET_OPTION_PREFIX, type RoleSetDraft } from "../roleSets";
 import type { SettingsStore } from "../store";
 import { t } from "../i18n";
 
@@ -45,47 +48,268 @@ async function uploadProfileImage(image: AdjustedImage, endpointRef: string) {
   }
 }
 
+/** "6 roles", "1 role". */
+const roleCount = (count: number) => (count === 1 ? t("settings_role_set_count_one") : t("settings_role_set_count", { count }));
+
+/** Which kinds of helper are on a role set, as its row and its pane say it; "" for none. */
+function roleSetUse(s: SettingsStore, key: string) {
+  const kinds: string[] = [];
+  if (s.avatarNameSetSupported() && s.roleSets.avatarPick() === key) kinds.push(t("settings_name_set_avatars"));
+  if (s.agentNameSetSupported() && s.roleSets.agentPick() === key) kinds.push(t("settings_name_set_subagents"));
+  return kinds.join(" · ");
+}
+
+function RoleSetRow(props: { s: SettingsStore; set: RoleSetDraft }) {
+  const s = props.s;
+  const active = () => s.roleSets.openKey() === props.set.key;
+  const name = () => props.set.name || t("settings_role_set_new");
+  const summary = () => [roleCount(props.set.roles.length), roleSetUse(s, props.set.key)].filter(Boolean).join(" · ");
+  return (
+    <BaseButton
+      onPress={() => s.roleSets.open(props.set.key)}
+      selected={active()}
+      accessibilityLabel={name()}
+      testID={`settings-role-set-${props.set.id || props.set.key}`}
+      class={`flex-row items-center gap-3 border-b border-line-soft px-2 py-3 transition-colors duration-120 ${
+        active() ? "bg-blue/10" : "hover:bg-blue/6"
+      }`}
+    >
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-sm text-(--text-sm) font-medium text-foreground line-clamp-1">{name()}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{summary()}</Text>
+      </View>
+      <Icon name="PhCaretRight" size={12} color="muted-foreground" />
+    </BaseButton>
+  );
+}
+
 /**
- * The names the agent's helpers get: the avatars at work in its topics and its spawn subagents and
- * coders, each from a set of its own (the people's sets, or the rare names: "Frost Fox"). A panel of
- * its own under the persona, quiet: the two sets side by side and what a change does. Neither offers
- * the set the other has. Agent settings (avatars.name_set, tools.agent_name_set), saved by the page's
- * save bar with the persona.
+ * Names and roles: what the agent's helpers go by. The avatars at work in its topics take one set,
+ * its spawn subagents and coders another; a set is a name set (the people's, or the rare names:
+ * "Frost Fox") or a role set, whose roles the agent assigns one by one. Each select lists the name
+ * sets, then the role sets with how many roles each has. Neither offers the name set the other
+ * has; a role set both may take. Under them, the role sets themselves: a row opens one in the side
+ * pane. Agent settings (avatars.name_set and role_set, tools.agent_name_set and agent_role_set, and
+ * the sets), saved by the page's save bar with the persona.
  */
 function NameSetsPanel(props: { s: SettingsStore; disabled: boolean }) {
   const s = props.s;
-  const options = (taken: string) =>
-    WORKER_NAME_SETS.map((set) => ({ title: t(`settings_agent_name_set_${set}`), value: set, disabled: set === taken }));
+  // The name set the other select shows; none while it is on a role set.
+  const options = (taken: string) => [
+    ...WORKER_NAME_SETS.map((set: string) => ({ title: t(`settings_agent_name_set_${set}`), value: set, disabled: set === taken })),
+    ...(s.roleSets.supported()
+      ? s.roleSets.pickable().map((set) => ({
+          title: set.name || t("settings_role_set_new"),
+          value: ROLE_SET_OPTION_PREFIX + set.key,
+          hint: roleCount(set.roles.length),
+        }))
+      : []),
+  ];
+  const takenByAvatars = () => (s.avatarNameSetSupported() && !s.roleSets.avatarPick() ? s.avatarNameSet() : "");
+  const takenBySubagents = () => (s.agentNameSetSupported() && !s.roleSets.agentPick() ? s.agentNameSet() : "");
   return (
-    <SettingsCard title={t("settings_agent_name_set_group")} bodyClass="gap-[5px]" testID="settings-agent-name-set">
-      <View class={isMobile() ? "gap-2" : "flex-row gap-3"}>
-        <If when={s.avatarNameSetSupported()}>
-          <SettingField label={t("settings_name_set_avatars")} class="min-w-0 flex-1">
-            <SettingSelect
-              value={s.avatarNameSet()}
-              options={options(s.agentNameSet())}
-              onChange={(value) => s.setAvatarNameSet(value)}
-              label={t("settings_name_set_avatars")}
-              disabled={props.disabled}
-              testID="settings-avatar-name-set-select"
-            />
-          </SettingField>
-        </If>
-        <If when={s.agentNameSetSupported()}>
-          <SettingField label={t("settings_name_set_subagents")} class="min-w-0 flex-1">
-            <SettingSelect
-              value={s.agentNameSet()}
-              options={options(s.avatarNameSetSupported() ? s.avatarNameSet() : "")}
-              onChange={(value) => s.setAgentNameSet(value)}
-              label={t("settings_name_set_subagents")}
-              disabled={props.disabled}
-              testID="settings-agent-name-set-select"
-            />
-          </SettingField>
-        </If>
+    <SettingsCard title={t("settings_agent_name_set_group")} testID="settings-agent-name-set">
+      <View class="gap-[5px]">
+        <View class={isMobile() ? "gap-2" : "flex-row gap-3"}>
+          <If when={s.avatarNameSetSupported()}>
+            <SettingField label={t("settings_name_set_avatars")} class="min-w-0 flex-1">
+              <SettingSelect
+                value={s.avatarHelperSet()}
+                options={options(takenBySubagents())}
+                onChange={(value) => s.setAvatarHelperSet(value)}
+                label={t("settings_name_set_avatars")}
+                disabled={props.disabled}
+                testID="settings-avatar-name-set-select"
+              />
+            </SettingField>
+          </If>
+          <If when={s.agentNameSetSupported()}>
+            <SettingField label={t("settings_name_set_subagents")} class="min-w-0 flex-1">
+              <SettingSelect
+                value={s.agentHelperSet()}
+                options={options(takenByAvatars())}
+                onChange={(value) => s.setAgentHelperSet(value)}
+                label={t("settings_name_set_subagents")}
+                disabled={props.disabled}
+                testID="settings-agent-name-set-select"
+              />
+            </SettingField>
+          </If>
+        </View>
+        <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("settings_agent_name_set_note")}</Text>
       </View>
-      <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("settings_agent_name_set_note")}</Text>
+      <If when={s.roleSets.supported()}>
+        <View class="gap-3 border-t border-line-soft pt-3" testID="settings-role-sets">
+          <View class="gap-1">
+            <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{t("settings_role_sets_title")}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-20-3) text-muted-foreground">{t("settings_role_sets_note")}</Text>
+          </View>
+          <View testID="settings-role-set-list">
+            <If when={s.roleSets.sets().length}>
+              <View class="mb-3 border-t border-line-soft">
+                <Each of={s.roleSets.sets()} key={(set) => set.key}>
+                  {(set) => <RoleSetRow s={s} set={set()} />}
+                </Each>
+              </View>
+            </If>
+            <PlaceholderButton
+              label={t("settings_role_set_add")}
+              disabled={props.disabled}
+              onPress={() => s.roleSets.addSet()}
+              testID="settings-role-set-add"
+            />
+          </View>
+        </View>
+      </If>
     </SettingsCard>
+  );
+}
+
+/**
+ * A role set, in the pane at the right (a sheet on phones): its name, then its roles, each a fold
+ * with its name, the line the agent chooses it by, its prompt (a longer text, edited in a dialog)
+ * and the model profile its subagents and threads run on. Edits are drafts the page's save bar
+ * saves; closing the pane keeps them.
+ */
+export function RoleSetPane(props: { s: SettingsStore; sheet?: boolean }) {
+  const s = props.s;
+  const locked = () => s.agentLoading() || s.agentSaving() || s.agentSettingsReadOnly();
+  const profiles = () => [
+    { title: t("settings_role_model_default"), value: "" },
+    ...s.profileOptions().map((item) => ({ title: item.title, value: item.value })),
+  ];
+  return (
+    <SettingsPane
+      literal
+      open={!!s.roleSets.opened()}
+      sheet={props.sheet}
+      title={s.roleSets.opened()?.name || t("settings_role_set_new")}
+      meta={s.roleSets.opened() ? roleSetUse(s, s.roleSets.opened()!.key) : ""}
+      closeLabel={t("settings_channel_close")}
+      onClose={() => s.roleSets.close()}
+      testID="settings-role-set-pane"
+      foot={
+        <Button
+          variant="ghost-danger"
+          label={t("settings_role_set_delete")}
+          disabled={locked()}
+          onPress={() => s.removeRoleSet(untracked(s.roleSets.openKey))}
+          testID="settings-role-set-delete"
+        />
+      }
+    >
+      <Each of={s.roleSets.opened() ? [s.roleSets.opened()!.key] : []} key={(key) => key}>
+        {(key) => {
+          const set = () => s.roleSets.find(key());
+          return (
+            <View class="gap-5">
+              <SettingField label={t("settings_role_set_name")}>
+                <TextField
+                  value={set()?.name ?? ""}
+                  onChange={(value) => s.roleSets.renameSet(untracked(key), value)}
+                  placeholder={t("settings_role_set_new")}
+                  accessibilityLabel={t("settings_role_set_name")}
+                  disabled={locked()}
+                  testID="settings-role-set-name"
+                />
+              </SettingField>
+              <View>
+                <View class="mb-1.5 h-7 flex-row items-center justify-between">
+                  <Text class="text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{t("settings_role_set_roles")}</Text>
+                  <Button
+                    variant="plain"
+                    size="xs"
+                    iconOnly
+                    icon="PhPlus"
+                    title={t("settings_role_add")}
+                    disabled={locked()}
+                    onPress={() => s.roleSets.addRole(untracked(key))}
+                    class="-mr-1.5"
+                    testID="settings-role-add"
+                  />
+                </View>
+                <If
+                  when={set()?.roles.length}
+                  else={<Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("settings_role_set_empty")}</Text>}
+                >
+                  <View class="border-b border-line-soft" testID="settings-role-list">
+                    <Each of={set()?.roles ?? []} key={(role) => role.key}>
+                      {(role, index) => {
+                        const id = (part: string) => `settings-role-${index()}-${part}`;
+                        const update = (field: "name" | "use_when" | "prompt" | "model_profile", value: string) =>
+                          s.roleSets.updateRole(untracked(key), untracked(role).key, field, value);
+                        return (
+                          <Fold
+                            flush
+                            open={s.roleSets.openRoleKey() === role().key}
+                            onToggle={() => s.roleSets.toggleRole(untracked(role).key)}
+                            title={role().name || t("settings_role_new")}
+                            note={role().use_when}
+                            testID={`settings-role-${index()}`}
+                          >
+                            <SettingField small label={t("settings_role_name")}>
+                              <TextField
+                                value={role().name}
+                                onChange={(value) => update("name", value)}
+                                placeholder={t("settings_role_new")}
+                                accessibilityLabel={t("settings_role_name")}
+                                disabled={locked()}
+                                testID={id("name")}
+                              />
+                            </SettingField>
+                            <SettingField small label={t("settings_role_use_when")}>
+                              <TextField
+                                value={role().use_when}
+                                onChange={(value) => update("use_when", value)}
+                                placeholder={t("settings_role_use_when_placeholder")}
+                                accessibilityLabel={t("settings_role_use_when")}
+                                disabled={locked()}
+                                testID={id("use-when")}
+                              />
+                            </SettingField>
+                            <SettingText
+                              small
+                              preview
+                              value={role().prompt}
+                              onChange={(value) => update("prompt", value)}
+                              label={t("settings_role_prompt")}
+                              placeholder={t("settings_role_prompt_placeholder")}
+                              rows={12}
+                              disabled={locked()}
+                              testID={id("prompt")}
+                            />
+                            <SettingField small label={t("settings_role_model_profile")}>
+                              <SettingSelect
+                                value={role().model_profile}
+                                options={profiles()}
+                                onChange={(value) => update("model_profile", value)}
+                                label={t("settings_role_model_profile")}
+                                placeholder={t("settings_role_model_default")}
+                                disabled={locked()}
+                                testID={id("model-profile")}
+                              />
+                            </SettingField>
+                            <Button
+                              variant="ghost-danger"
+                              size="xs"
+                              label={t("settings_role_remove")}
+                              disabled={locked() || !s.roleSets.canRemoveRole(key())}
+                              onPress={() => s.roleSets.removeRole(untracked(key), untracked(role).key)}
+                              class="-ml-3 self-start"
+                              testID={id("remove")}
+                            />
+                          </Fold>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+            </View>
+          );
+        }}
+      </Each>
+    </SettingsPane>
   );
 }
 
