@@ -102,3 +102,8 @@ notes:
 - Validation: `nsh check` pass; `nsh test tests/confirm-rows.test.tsx` 5 pass; `scripts/test.sh tests/confirm-rows.test.tsx tests/skill-canvas.test.tsx` 2 files 0 failed; probe runs in a `git archive` scratch copy (a 32-char name in the 88px column, 6,000 args opening in ~0.6s, leading spaces and breaks kept); Chrome screenshots light/dark, desktop/phone, one/several/long/nested/none/300-char word/16 rows matched the spec's drawings.
 - The same branch carries one base fix outside the item: `ChatModeMenu`'s art plate `bg-background` → `bg-paper` (same value in `theme.json`, so nothing on screen changes; fixes a `scripts/color-steps.test.mjs` failure on master).
 - Residual (not the review's own): a stacked row with enlarged text was not screenshotted in Chrome; the desktop and Android apps were not checked; no cap on name length or row count (spec asks for none).
+
+## factory · 2026-12-07 07:04
+Shipped: merged into `master` at e064101b, tagged `v0.3.174`.
+No linked issue or PR.
+Branch `factory/FT267-skill-run-dialog-input` left in place (ship has no clean action).
