@@ -48,7 +48,7 @@ export function SettingSwitch(props: {
 }
 
 /** The label of a field nested in a list's item: 12pt, medium, in the quieter ink. */
-export const SMALL_LABEL_CLASS = "text-xs text-(--text-xs) leading-4 text-subtle";
+export const SMALL_LABEL_CLASS = "text-xs text-(--text-xs) leading-(--leading-16) text-subtle";
 
 /**
  * A labelled field: label above, the control, a note below (`.settings-field`). `small` is a field
