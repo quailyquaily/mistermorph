@@ -8,3 +8,5 @@ dist/
 /tests/fixtures/paste/large/
 # Made by scripts/make-paste-fixtures.mjs from host.js (FT205).
 /tests/fixtures/paste-page/host.js
+# The nsh-extra crate as `nsh check` and `nsh test` build it (nsh 0.8).
+/target/
