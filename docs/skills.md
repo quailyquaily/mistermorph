@@ -185,6 +185,12 @@ sequenceDiagram
 The page never talks to the agent, and the task never talks to the page: the Console stands
 between the page and the agent, and the state file is the only thing the task and the page share.
 
+Before it sends an action (unless the action has `confirm: false`), the Console asks "Run
+“`name`”?" and shows the arguments the page passes, one row each in the page's order: the name as
+the page wrote it, and the value (text as it is, a list of text or numbers as its items, anything
+nested as indented JSON), each cut at 600 characters. They are shown as text only: no Markdown, no
+links. With no arguments there are no rows.
+
 The task is an ordinary one in that chat, so the person sees it and its answer there. The
 Console draws its message as the action (the skill, the action's name, its arguments), not as
 the raw text. Its text

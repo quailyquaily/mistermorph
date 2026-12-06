@@ -7,7 +7,7 @@
 <!--
 date: 2026-12-06
 title: Skill run dialog: the input as rows
-status: draft
+status: implemented
 -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
@@ -59,13 +59,12 @@ status: draft
   .actions button { flex: 1; height: 44px; border-radius: 8px; font: inherit; font-weight: 500; cursor: pointer; border: 1px solid var(--line); background: #ffffffa3; color: var(--foreground); }
   .actions button.primary { border-color: var(--primary-line); background: var(--primary); color: #ffffff; }
   .actions button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-  @media (max-width: 420px) { .arg { flex-direction: column; gap: 2px; } .arg dt { width: auto; } }
 </style>
 </head>
 <body>
 <main>
 
-<p class="meta">2026-12-06 · status: draft</p>
+<p class="meta">2026-12-06 · status: implemented</p>
 <h1>Skill run dialog: the input as rows</h1>
 <p class="note">A skill's page can ask to start a task in the chat. The Console asks first, and shows the input the page wants to pass. That input is the one thing to check before pressing Run, and today it is the hardest part of the dialog to read.</p>
 
@@ -144,19 +143,21 @@ status: draft
   <tr><td>Text</td><td>As it is, without quotes. A long one wraps, and breaks inside a word where it must.</td></tr>
   <tr><td>Number, true or false, null</td><td>As JSON writes it.</td></tr>
   <tr><td>A list of text or numbers</td><td>The items, with a comma and a space between them.</td></tr>
-  <tr><td>Anything nested</td><td>JSON with two spaces of indent, in the row, aligned left.</td></tr>
+  <tr><td>Anything nested</td><td>JSON with two spaces of indent, in the row, aligned left. An empty list or object is <code>[]</code> or <code>{}</code>.</td></tr>
+  <tr><td>Longer than 600 characters</td><td>Cut at 600 characters (after it is written as above), with "…"; never between the two halves of an emoji.</td></tr>
   <tr><td>No arguments</td><td>No inset. The dialog is as it is today.</td></tr>
 </table>
 </div>
-<p>Rows keep the order the page gave. A name is shown as the page wrote it, in mono and not in capitals: it is a key such as <code>base_branch</code>, not a label of the Console's.</p>
+<p>Rows keep the order the page gave (as JavaScript keeps an object's keys: a key that is a whole number, such as <code>"2"</code>, comes first). A name is shown as the page wrote it, in mono and not in capitals: it is a key such as <code>base_branch</code>, not a label of the Console's.</p>
 
 <h2>Sizes</h2>
 <ul>
-  <li>The inset: the paper colour (<code>background</code>) on the dialog's white, 8px corners, 12px of room left and right, 24px above the buttons.</li>
+  <li>The inset: the paper colour (<code>background</code>, written <code>bg-paper</code> in the Console) on the dialog's white, 8px corners, 12px of room left and right, 24px above the buttons.</li>
   <li>A row: 11px above and below, a soft hairline between rows, none above the first or under the last.</li>
   <li>The name: 88px wide, mono 12px, <code>muted-foreground</code>. The value: mono 12px, <code>foreground</code>, 16px from the name.</li>
   <li>The sentence keeps its style and sits 16px above the inset (24px above the buttons when there is no inset).</li>
-  <li>On a narrow phone, or with enlarged text, a row stacks: the name above its value, as <code>PropertyRow</code> does.</li>
+  <li>On a phone with enlarged text a row stacks: the name above its value, as <code>PropertyRow</code> does (<code>textEnlarged() &amp;&amp; isMobile()</code>). At the standard size a phone keeps the name beside its value, as above.</li>
+  <li>Taller than 240pt, the inset scrolls inside that height with the Console's fading scroll edges (<code>EdgeScroll</code>), and in a short window it gives up room before the buttons do.</li>
 </ul>
 
 <h2>Build notes</h2>
@@ -168,10 +169,20 @@ status: draft
   <li>The dialog's label for a screen reader stays the title; each row reads as its name, then its value.</li>
 </ul>
 
-<h2>Open choices</h2>
+<h2>As built</h2>
 <ul>
-  <li><strong>A very long input.</strong> Today the JSON is cut at 600 characters with "…". Proposed: keep that limit for each value, and let the inset scroll (with the Console's fading scroll edges) once it is taller than about 240px, so the buttons stay on screen.</li>
-  <li><strong>Other confirms.</strong> The rows are a general part of <code>confirm()</code>, but only the skill run dialog uses them in this change.</li>
+  <li><code>confirm({ rows })</code> takes <code>ConfirmRow[]</code>: <code>{ name, value, json? }</code>. <code>ConfirmHost</code> draws them (<code>ConfirmRows</code> in <code>components/ui.tsx</code>) as <code>MessageDialog</code>'s children; with no rows, or an empty list, nothing is drawn. <code>json</code> marks a nested value; nsh keeps a text's line breaks and spaces, so it is drawn as any other value.</li>
+  <li><code>canvasArgRows(args)</code> in <code>components/skills/SkillCanvasView.tsx</code> (it replaces <code>canvasArgsText</code>) makes the rows by the table above; the sentence is passed alone.</li>
+  <li>The sentence keeps <code>MessageDialog</code>'s 24pt under it; the inset is pulled 8pt up, so it sits 16pt under the sentence and 24pt above the buttons.</li>
+  <li>The sentence and title keep the Console's own sizes (the drawings use a 14px body).</li>
+  <li>In the dark theme the inset is the dark <code>background</code>, a shade darker than the dialog.</li>
+  <li>Checked in <code>tests/confirm-rows.test.tsx</code> (fixture <code>tests/fixtures/confirm-rows-app.tsx</code>) and <code>tests/skill-canvas.test.tsx</code>.</li>
+</ul>
+
+<h2>Choices settled</h2>
+<ul>
+  <li><strong>A very long input.</strong> The old JSON was cut at 600 characters with "…". That limit now holds for each value, and the inset scrolls (with the Console's fading scroll edges) once it is taller than 240pt, so the buttons stay on screen.</li>
+  <li><strong>Other confirms.</strong> The rows are a general, optional part of <code>confirm()</code>; only the skill run dialog uses them.</li>
 </ul>
 
 <h2>Not in scope</h2>
