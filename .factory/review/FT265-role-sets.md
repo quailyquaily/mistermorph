@@ -1,3 +1,7 @@
+---
+branch: factory/FT265-role-sets
+round: 1
+---
 # Role sets: helpers that take a role in place of a name
 
 ## lyric · 2026-12-06 14:04
