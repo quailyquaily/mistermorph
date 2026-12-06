@@ -52,7 +52,7 @@ import { BlinkCursor } from "../motion/BlinkCursor";
 import { ReceivedFile, type ReceivedFiles } from "./ReceivedFile";
 import { canOpenReceivedFile } from "../../lib/core/received-files.js";
 import type { KeyedState } from "./rowState";
-import { BUBBLE_CLASS, BUBBLE_EDITING_CLASS, FILES_CLASS } from "./userBubble";
+import { BUBBLE_CLASS, BUBBLE_EDITING_CLASS, FILES_CLASS, REACTION_CLASS } from "./userBubble";
 import { fileIcon, SENT_FILE_PILL_CLASS } from "./filePill";
 import { boundsFrame, createPartProbe, type LayoutBounds, type PartFrame, type PartLayoutListener } from "../shared/partProbe";
 import { CHECK_CORNER_AT, CHECK_DRAW_MS, CHECK_SIZE, checkAction, checkDash, checkDashOffset, checkStroke } from "./copyCheck";
@@ -658,7 +658,7 @@ export function ChatHistoryItem(props: {
   // right, the bubble with its tail around its text and the files it carried, and copy.
   const messageBody = () => (
     <View class={`gap-[7px] ${role() === "system" ? "items-center" : "items-end"}`}>
-      <View class={role() === "system" ? "w-full" : "mr-2"}>
+      <View class={role() === "system" ? "w-full" : "relative mr-2"}>
         <Bubble system={role() === "system"} editing={editingThis()} probe={parts.probe(() => "bubble")}>
           {/* A message of files alone has no text block: no blank slab above them. */}
           <If when={textBlockVisible()}>
@@ -736,12 +736,18 @@ export function ChatHistoryItem(props: {
             </View>
           </If>
         </Bubble>
+        {/* The agent's reaction to the message: a plain emoji hung on the bubble's bottom left
+            corner, half over it. It is out of the flow (absolute on the bubble's own box), so
+            neither the bubble nor the row under it moves when one comes, and it hangs 6pt below
+            the bubble, short of that row 7pt down. */}
+        <If when={role() === "user" && item()?.reaction}>
+          <View class={REACTION_CLASS} style={{ pointerEvents: "none" }} testID="chat-message-reaction" {...parts.probe(() => "reaction")}>
+            <Text class="text-base text-(--text-base) leading-(--leading-20)" accessibilityLabel="Agent reaction">
+              {String(item()?.reaction ?? "")}
+            </Text>
+          </View>
+        </If>
       </View>
-      <If when={role() === "user" && item()?.reaction}>
-        <Text class="mr-2 text-base text-(--text-base)" accessibilityLabel="Agent reaction">
-          {String(item()?.reaction ?? "")}
-        </Text>
-      </If>
       {/* Its time, then Edit and Copy, at the bubble's right edge (FT140). */}
       <If when={statusText() || copyAvailable() || editAvailable()}>
         <View class="mr-2 flex-row items-center gap-1" testID="chat-message-actions" {...parts.probe(() => "actions")}>

@@ -213,9 +213,6 @@ export function LoginPage() {
                   />
                 </If>
               </View>
-              <If when={isMobile()}>
-                <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{t("login_server_note")}</Text>
-              </If>
             </View>
             <View>
               <Text class={`mb-2 ${FIELD_LABEL}`}>{t("login_password_label")}</Text>
