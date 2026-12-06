@@ -71,6 +71,20 @@ type Deps struct {
 	HomeDir string
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// ThreadRoles gives the role set the avatars are on (avatars.role_set), nil without one. With
+	// one, work_thread offers `role` and a new thread needs it.
+	ThreadRoles func() *agent.WorkerRoleSet
+}
+
+// threadRoles is the roles a new work thread picks from, nil while the avatars are on a name set.
+func (d *Deps) threadRoles() []agent.WorkerRole {
+	if d == nil || d.ThreadRoles == nil {
+		return nil
+	}
+	if set := d.ThreadRoles(); set != nil {
+		return set.Roles
+	}
+	return nil
 }
 
 // New returns the tools for one owner Console chat run. They are deferred: found with tool_search

@@ -59,6 +59,7 @@ type registrySnapshot struct {
 	ToolsCoderEnabled         bool
 	ToolsCoderEnv             shellenv.CoderEnv
 	ToolsAgentNameSet         string
+	ToolsAgentRoles           func() *agent.WorkerRoleSet
 	ToolsPlanCreateEnabled    bool
 	ToolsPlanCreateMaxSteps   int
 	ToolsJobManageEnabled     bool

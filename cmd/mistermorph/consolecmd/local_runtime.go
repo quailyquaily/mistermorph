@@ -238,6 +238,12 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 			}
 			return ""
 		},
+		AvatarRoles: func() *taskdomain.AvatarRoleSet {
+			if reader := out.currentConfigReader(); reader != nil {
+				return avatarRoleSet(reader)
+			}
+			return nil
+		},
 	})
 	if err != nil {
 		_ = inspectors.Close()
@@ -3021,6 +3027,11 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		}
 		if soloRun {
 			spec.Blocks = append(spec.Blocks, r.soloPromptBlock())
+		}
+		// The role of the topic's avatar: its prompt is the topic's instructions, for every task
+		// in it. It adds no tool.
+		if block := r.topicRolePromptBlock(generation, job.TopicID); block.Content != "" {
+			spec.Blocks = append(spec.Blocks, block)
 		}
 	}
 	reactTool := newConsoleMessageReactTool(r.store, r.streamHub, job)

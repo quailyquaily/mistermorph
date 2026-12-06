@@ -62,11 +62,15 @@ type ConsoleFileStoreOptions struct {
 	// AvatarNameSet is the name set new topics' avatars are named from (avatars.name_set), read as
 	// each topic comes into being; nil, or a set it does not know, is the rare names.
 	AvatarNameSet func() string
+	// AvatarRoles is the role set the avatars are on (avatars.role_set), read as each new topic's
+	// avatar is drawn; nil, or a nil result, means they are named from AvatarNameSet.
+	AvatarRoles func() *taskdomain.AvatarRoleSet
 }
 
 type ConsoleFileStore struct {
 	onTaskUpdate  func(previous, next TaskInfo, trigger TaskTrigger)
 	avatarNameSet func() string
+	avatarRoles   func() *taskdomain.AvatarRoleSet
 	mu            sync.RWMutex
 
 	rootDir              string
@@ -110,6 +114,7 @@ func NewConsoleFileStore(opts ConsoleFileStoreOptions) (*ConsoleFileStore, error
 		rootDir:              filepath.Clean(rootDir),
 		onTaskUpdate:         opts.OnTaskUpdate,
 		avatarNameSet:        opts.AvatarNameSet,
+		avatarRoles:          opts.AvatarRoles,
 		target:               consoleStoreTarget(opts.Target),
 		topicsProjectionPath: cleanOptionalPath(opts.TopicsProjectionPath),
 		persist:              opts.Persist,
@@ -215,11 +220,18 @@ func (s *ConsoleFileStore) CreateNamedTopic(title string) (TopicInfo, error) {
 // CreateThreadTopic creates an empty work thread: a topic of the person's, named title (kept
 // like a name the person gave), that the run of startedFrom (the Solo topic) started.
 func (s *ConsoleFileStore) CreateThreadTopic(title, startedFrom string) (TopicInfo, error) {
-	return s.createTopicInfo(TopicInfo{
+	return s.CreateThreadTopicWithRole(title, startedFrom, "")
+}
+
+// CreateThreadTopicWithRole is CreateThreadTopic for a thread whose avatar takes the role with
+// roleID, when the avatars are on a role set (ConsoleFileStoreOptions.AvatarRoles). Without a role
+// set the ID is not used; an ID the set does not have gives its first role.
+func (s *ConsoleFileStore) CreateThreadTopicWithRole(title, startedFrom, roleID string) (TopicInfo, error) {
+	return s.createTopicInfoWithRole(TopicInfo{
 		Title:           strings.TrimSpace(title),
 		TitleCustomized: strings.TrimSpace(title) != "",
 		StartedFrom:     strings.TrimSpace(startedFrom),
-	})
+	}, roleID)
 }
 
 // EnsureSoloTopic returns the Solo conversation, creating it on first use: one per agent, kept in
@@ -260,6 +272,10 @@ func (s *ConsoleFileStore) createTopic(title string, customized bool) (TopicInfo
 }
 
 func (s *ConsoleFileStore) createTopicInfo(topic TopicInfo) (TopicInfo, error) {
+	return s.createTopicInfoWithRole(topic, "")
+}
+
+func (s *ConsoleFileStore) createTopicInfoWithRole(topic TopicInfo, roleID string) (TopicInfo, error) {
 	if s == nil {
 		return TopicInfo{}, fmt.Errorf("console task store is nil")
 	}
@@ -273,7 +289,7 @@ func (s *ConsoleFileStore) createTopicInfo(topic TopicInfo) (TopicInfo, error) {
 		return TopicInfo{}, err
 	}
 	defer unlock()
-	topic.Avatar = s.newTopicAvatarLocked()
+	topic.Avatar = s.newTopicAvatarWithRoleLocked(roleID)
 	cursor, err := s.appendTopicEventLocked(taskdomain.JournalTypeTopicUpsert, topic, now, TaskTrigger{})
 	if err != nil {
 		return TopicInfo{}, err
@@ -1511,6 +1527,33 @@ func (s *ConsoleFileStore) seedJournalLocked(journal *domainjournal.Journal, now
 // newTopicAvatarLocked draws the avatar of a topic being created, with a name the other topics'
 // avatars do not have while one is left.
 func (s *ConsoleFileStore) newTopicAvatarLocked() *TopicAvatar {
+	return s.newTopicAvatarWithRoleLocked("")
+}
+
+// newTopicAvatarWithRoleLocked is newTopicAvatarLocked with the role the avatar was given. With the
+// avatars on a role set the avatar takes that role, or the set's first when nobody chose one, and
+// goes by the role's name: "Builder", or "Builder-2" while another topic's Builder is at work.
+func (s *ConsoleFileStore) newTopicAvatarWithRoleLocked(roleID string) *TopicAvatar {
+	if s.avatarRoles != nil {
+		if set := s.avatarRoles(); set != nil {
+			if role, ok := set.Role(roleID); ok {
+				busy := map[string]bool{}
+				for _, item := range s.items {
+					if activeConsoleTask(item) {
+						busy[item.TopicID] = true
+					}
+				}
+				working := make([]TopicAvatar, 0, len(busy))
+				for id := range busy {
+					if topic, ok := s.topics[id]; ok && topic.Avatar != nil && !topicDeleted(topic) {
+						working = append(working, *topic.Avatar)
+					}
+				}
+				avatar := taskdomain.NewRoleTopicAvatar(working, set.ID, role)
+				return &avatar
+			}
+		}
+	}
 	taken := make([]TopicAvatar, 0, len(s.topics))
 	for _, topic := range s.topics {
 		if topic.Avatar != nil && !topicDeleted(topic) {

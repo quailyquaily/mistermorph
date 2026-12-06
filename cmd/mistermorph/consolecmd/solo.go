@@ -143,7 +143,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		}
 		avatar = topic.Avatar
 	} else {
-		topic, err := r.store.CreateThreadTopic(title, daemonruntime.ConsoleSoloTopicID)
+		topic, err := r.store.CreateThreadTopicWithRole(title, daemonruntime.ConsoleSoloTopicID, req.Role)
 		if err != nil {
 			return ownertools.ThreadStarted{}, err
 		}
@@ -166,6 +166,9 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 	}
 	display := ownertools.DisplayPath(job.WorkspaceDir, workspace.HostHomeDir())
 	started := ownertools.ThreadStarted{TopicID: topicID, TaskID: job.TaskID, Title: title, Workspace: display, Continued: continued}
+	if avatar != nil && avatar.HasRole() {
+		started.Helper = avatar.Name
+	}
 	if err := r.writeSoloThreadCard(daemonruntime.SoloThread{
 		Kind:         daemonruntime.SoloRecordCard,
 		TopicID:      topicID,
@@ -334,6 +337,8 @@ func soloParticipantsOfActivity(progress *consoleActivityProgress) ([]daemonrunt
 			Name:              worker.Name,
 			NameSet:           worker.NameSet,
 			NameIndex:         worker.NameIndex,
+			RoleSet:           worker.RoleSet,
+			Role:              worker.Role,
 			ProfileImageIndex: worker.ProfileImageIndex,
 			Kind:              worker.Kind,
 			Status:            worker.Status,

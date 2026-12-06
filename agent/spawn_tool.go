@@ -56,6 +56,12 @@ func (t *spawnTool) ParameterSchema() string {
 		},
 		"required": []string{"task", "tools"},
 	}
+	if t.deps.Roles != nil {
+		if roles := t.deps.Roles(); roles != nil {
+			s["properties"].(map[string]any)["role"] = RoleParamSchema("the sub-agent", roles.Roles)
+			s["required"] = []string{"task", "tools", "role"}
+		}
+	}
 	b, _ := json.MarshalIndent(s, "", "  ")
 	return string(b)
 }
@@ -68,6 +74,11 @@ func (t *spawnTool) Execute(ctx context.Context, params map[string]any) (string,
 	}
 	if _, ok := params["model"]; ok {
 		return "", fmt.Errorf("param model is not supported; use model_profile with a profile name, or omit it to use the current model")
+	}
+
+	role, err := workerRoleForCall(ctx, params)
+	if err != nil {
+		return "", err
 	}
 
 	rawTools, _ := params["tools"].([]any)
@@ -112,6 +123,7 @@ func (t *spawnTool) Execute(ctx context.Context, params map[string]any) (string,
 	req := SubtaskRequest{
 		Task:           task,
 		ModelProfile:   strings.TrimSpace(modelProfile),
+		Role:           role,
 		AllowSpawn:     allowSpawn,
 		OutputSchema:   outputSchema,
 		ObserveProfile: NormalizeObserveProfile(observeProfile),

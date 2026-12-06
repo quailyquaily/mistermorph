@@ -105,3 +105,102 @@ func TestConsoleFileStoreDrawsAvatarsFromTheConfiguredSet(t *testing.T) {
 		t.Fatalf("first avatar renamed: %+v", got.Avatar)
 	}
 }
+
+// With the avatars on a role set, a topic's avatar takes a role in place of a name: the one it is
+// given, or the set's first when nobody chose (a topic a schedule, a webhook, a neighbor or a
+// person starts). Two with one role at work at one time are told apart.
+func TestConsoleFileStoreAvatarsTakeRoles(t *testing.T) {
+	root := t.TempDir()
+	roles := &taskdomain.AvatarRoleSet{ID: "engineering", Roles: []taskdomain.AvatarRole{{ID: "lead", Name: "Lead"}, {ID: "builder", Name: "Builder"}}}
+	open := func() *ConsoleFileStore {
+		t.Helper()
+		store, err := NewConsoleFileStore(ConsoleFileStoreOptions{
+			RootDir: root, Persist: true, JournalDir: filepath.Join(root, "journal"),
+			AvatarNameSet: func() string { return "scientists" },
+			AvatarRoles:   func() *taskdomain.AvatarRoleSet { return roles },
+		})
+		if err != nil {
+			t.Fatalf("NewConsoleFileStore() error = %v", err)
+		}
+		return store
+	}
+	store := open()
+	work := func(topicID, taskID string) {
+		t.Helper()
+		if err := store.UpsertWithTrigger(TaskInfo{ID: taskID, Status: TaskRunning, Task: "work", CreatedAt: time.Now().UTC(), TopicID: topicID},
+			TaskTrigger{Source: "ui", Event: SoloThreadTriggerEvent}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	thread := func(role string) TopicInfo {
+		t.Helper()
+		topic, err := store.CreateThreadTopicWithRole("Thread", ConsoleSoloTopicID, role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return topic
+	}
+
+	first := thread("builder")
+	if a := first.Avatar; a == nil || a.RoleSet != "engineering" || a.Role != "builder" || a.Name != "Builder" || a.NameSet != "" || a.NameIndex != nil || a.Prefix != "" ||
+		!taskdomain.ValidTopicAvatar(a) || a.ProfileImageIndex < 0 || a.ProfileImageIndex >= taskdomain.AvatarProfileImageCount {
+		t.Fatalf("first avatar = %+v", first.Avatar)
+	}
+	// Nobody else is at work as Builder yet: an idle topic's name is not held.
+	if second := thread("builder"); second.Avatar.Name != "Builder" {
+		t.Fatalf("second avatar while the first is idle = %+v", second.Avatar)
+	}
+	work(first.ID, "task_1")
+	second := thread("builder")
+	if second.Avatar.Name != "Builder-2" || second.Avatar.Role != "builder" {
+		t.Fatalf("second avatar = %+v", second.Avatar)
+	}
+	work(second.ID, "task_2")
+	if third := thread("builder"); third.Avatar.Name != "Builder-3" {
+		t.Fatalf("third avatar = %+v", third.Avatar)
+	}
+	if lead := thread("lead"); lead.Avatar.Name != "Lead" || lead.Avatar.Role != "lead" {
+		t.Fatalf("lead avatar = %+v", lead.Avatar)
+	}
+
+	// Nobody chose: a named topic, and a topic a job's run brings into being, take the first role.
+	named, err := store.CreateNamedTopic("Trip plans")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named.Avatar.Role != "lead" || named.Avatar.Name != "Lead" {
+		t.Fatalf("named topic avatar = %+v", named.Avatar)
+	}
+	if err := store.UpsertWithTrigger(TaskInfo{ID: "run_1", Status: TaskQueued, Task: "backup", CreatedAt: time.Now().UTC(), TopicID: CronTopicID("job_1")},
+		TaskTrigger{Source: "cron", Event: "cron_fire"}, "Nightly backup"); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := store.GetTopic(CronTopicID("job_1"))
+	if !ok || job.Avatar == nil || job.Avatar.Role != "lead" || job.Avatar.RoleSet != "engineering" {
+		t.Fatalf("job topic avatar = %+v", job)
+	}
+	// An ID the set does not have gives the first role too.
+	if odd := thread("painter"); odd.Avatar.Role != "lead" {
+		t.Fatalf("avatar for an unknown role = %+v", odd.Avatar)
+	}
+
+	// Editing or deleting the set changes nothing a past avatar shows, and the record survives a
+	// reload; with no role set, new avatars are named from the name set again.
+	roles = nil
+	store = open()
+	if got, ok := store.GetTopic(second.ID); !ok || got.Avatar == nil || got.Avatar.Name != "Builder-2" || got.Avatar.Role != "builder" || got.Avatar.RoleSet != "engineering" {
+		t.Fatalf("reloaded avatar = %+v", got)
+	}
+	plain, err := store.CreateThreadTopicWithRole("Plain", ConsoleSoloTopicID, "builder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Avatar.Role != "" || plain.Avatar.Name != "" || plain.Avatar.NameSet != "scientists" || plain.Avatar.NameIndex == nil {
+		t.Fatalf("avatar without a role set = %+v", plain.Avatar)
+	}
+	// A set without roles is no role set.
+	roles = &taskdomain.AvatarRoleSet{ID: "empty"}
+	if topic, err := store.CreateNamedTopic("Empty"); err != nil || topic.Avatar.Role != "" || topic.Avatar.NameSet != "scientists" {
+		t.Fatalf("avatar on an empty set = %+v, %v", topic.Avatar, err)
+	}
+}

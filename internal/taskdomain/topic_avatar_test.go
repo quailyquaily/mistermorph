@@ -1,6 +1,7 @@
 package taskdomain
 
 import (
+	"encoding/json"
 	"github.com/quailyquaily/mistermorph/internal/namesets"
 	"os"
 	"path/filepath"
@@ -139,5 +140,70 @@ func TestAvatarNamePartsMatchConsole(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(parts, ",") {
 			t.Fatalf("%s in the Console = %v, want %v (the same slugs, in the same order)", name, got, parts)
 		}
+	}
+}
+
+// An avatar that took a role is valid by its role and name, keeps them through normalizing, and
+// equals only itself; avatars recorded before roles read as they did.
+func TestRoleTopicAvatars(t *testing.T) {
+	builder := NewRoleTopicAvatar(nil, "engineering", AvatarRole{ID: "builder", Name: "Builder"})
+	if !builder.HasRole() || builder.Name != "Builder" || builder.RoleSet != "engineering" || builder.Role != "builder" || !ValidTopicAvatar(&builder) {
+		t.Fatalf("builder = %+v", builder)
+	}
+	second := NewRoleTopicAvatar([]TopicAvatar{builder, DerivedTopicAvatar("t1")}, "engineering", AvatarRole{ID: "builder", Name: "Builder"})
+	third := NewRoleTopicAvatar([]TopicAvatar{builder, second}, "engineering", AvatarRole{ID: "builder", Name: "Builder"})
+	gap := NewRoleTopicAvatar([]TopicAvatar{third, builder}, "engineering", AvatarRole{ID: "builder", Name: "Builder"})
+	other := NewRoleTopicAvatar([]TopicAvatar{builder, second}, "engineering", AvatarRole{ID: "reviewer", Name: "Reviewer"})
+	if second.Name != "Builder-2" || third.Name != "Builder-3" || gap.Name != "Builder-2" || other.Name != "Reviewer" {
+		t.Fatalf("names = %q %q %q %q", second.Name, third.Name, gap.Name, other.Name)
+	}
+
+	raw, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"role_set":"engineering"`, `"role":"builder"`, `"name":"Builder-2"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("record %s lacks %s", raw, want)
+		}
+	}
+	if strings.Contains(string(raw), "name_set") || strings.Contains(string(raw), "prefix") {
+		t.Fatalf("record %s carries a name set's fields", raw)
+	}
+	var back TopicAvatar
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	normalized := NormalizeTopicAvatar("topic", &back)
+	if normalized == nil || *normalized != second || !SameTopicAvatar(*normalized, second) || SameTopicAvatar(second, builder) {
+		t.Fatalf("normalized = %+v, want %+v", normalized, second)
+	}
+	// A role avatar is not a name avatar, and the other way round.
+	rare := DerivedTopicAvatar("topic")
+	if SameTopicAvatar(rare, second) || SameTopicAvatar(second, rare) || rare.HasRole() {
+		t.Fatal("a role avatar equals a named one")
+	}
+
+	// A record from before roles has none of the new fields and reads as before.
+	var old TopicAvatar
+	if err := json.Unmarshal([]byte(`{"prefix":"frost","core":"fox","profile_image_index":3}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	got := NormalizeTopicAvatar("topic", &old)
+	if got == nil || got.HasRole() || got.NameSet != "rare" || got.Prefix != "frost" || got.Core != "fox" || got.ProfileImageIndex != 3 {
+		t.Fatalf("old avatar = %+v", got)
+	}
+	oldRaw, _ := json.Marshal(got)
+	if strings.Contains(string(oldRaw), "role") || strings.Contains(string(oldRaw), `"name":`) {
+		t.Fatalf("a named avatar writes %s", oldRaw)
+	}
+	// A role with no name is no avatar at all: the topic gets the one its ID gives.
+	broken := TopicAvatar{RoleSet: "engineering", Role: "builder", ProfileImageIndex: 1}
+	if ValidTopicAvatar(&broken) || NormalizeTopicAvatar("topic", &broken).HasRole() {
+		t.Fatal("an avatar with a role and no name was kept")
+	}
+	// A new name avatar is not kept from a name by avatars that took roles.
+	if named := NewTopicAvatar([]TopicAvatar{builder, second}, "scientists"); named.HasRole() || named.NameSet != "scientists" {
+		t.Fatalf("named = %+v", named)
 	}
 }

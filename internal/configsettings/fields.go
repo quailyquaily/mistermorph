@@ -67,6 +67,10 @@ func AgentFields() []Field {
 		// avatars: never the same one (agentsettings refuses it).
 		{Path: "tools.agent_name_set", Kind: KindString, ApplyMode: ApplyNextGeneration, Enum: []string{"scientists", "musicians", "artists", "rare"}},
 		{Path: "avatars.name_set", Kind: KindString, ApplyMode: ApplyNextGeneration, Enum: []string{"scientists", "musicians", "artists", "rare"}},
+		// A role set (internal/rolesets) used in place of the kind's name set; empty means names.
+		// agentsettings checks that the ID names a set.
+		{Path: "tools.agent_role_set", Kind: KindString, ApplyMode: ApplyNextGeneration},
+		{Path: "avatars.role_set", Kind: KindString, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.contacts_send.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.job_manage.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		// The earlier switch of job_manage; it applies while tools.job_manage.enabled is not set.

@@ -49,6 +49,10 @@ type consoleActivityWorker struct {
 	NameSet           string `json:"name_set,omitempty"`
 	NameIndex         *int   `json:"name_index,omitempty"`
 	ProfileImageIndex *int   `json:"profile_image_index,omitempty"`
+	// RoleSet and Role are the role set and the role's ID of a worker that took a role
+	// (agent.WorkerMetadata): Name is then the role's name.
+	RoleSet string `json:"role_set,omitempty"`
+	Role    string `json:"role,omitempty"`
 	// Kind is "coder" for a coder call, else "subagent".
 	Kind   string `json:"kind"`
 	Status string `json:"status,omitempty"`
@@ -722,6 +726,9 @@ func syncConsoleActivityWorkers(progress *consoleActivityProgress, eventWorker *
 			}
 			if entry.Worker.NameIndex != nil {
 				worker.NameIndex = cloneConsoleIndex(entry.Worker.NameIndex)
+			}
+			if role := strings.TrimSpace(entry.Worker.Role); role != "" {
+				worker.RoleSet, worker.Role = strings.TrimSpace(entry.Worker.RoleSet), role
 			}
 			if entry.Worker.ProfileImageIndex != nil {
 				worker.ProfileImageIndex = cloneConsoleIndex(entry.Worker.ProfileImageIndex)

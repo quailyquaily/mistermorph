@@ -29,6 +29,10 @@ type SubtaskRequest struct {
 	// ModelProfile names the model profile the subtask runs on. Empty keeps the configuration the
 	// parent task already selected.
 	ModelProfile string
+	// Role is the role the subtask's worker took (worker_roles.go), nil without one. Its prompt
+	// joins the subtask's system prompt, and its model profile is used when ModelProfile is
+	// empty; a role profile that cannot be resolved leaves the subtask on the parent's model.
+	Role *WorkerRole
 	// AllowSpawn gives the subtask its own spawn tool, so it can start subtasks with tools from
 	// its registry. The runner drops it when the subtask would run at SubtaskMaxDepth.
 	AllowSpawn     bool

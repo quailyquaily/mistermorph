@@ -15,12 +15,72 @@ import (
 // A rare name ("Frost Fox", built from two parts as a rare item's in Diablo II is) records its two
 // parts too, prefix and core; an avatar recorded before name sets has those alone. ProfileImageIndex
 // picks one of the Morph logo's colourways, as a worker's does (agent/worker.go).
+//
+// An avatar on a role set (internal/rolesets, avatars.role_set) took a role in place of a name: it
+// records the role set, the role's ID and the name it goes by (the role's, with "-<n>" for the n-th
+// avatar with the role at work at one time), and none of the name set's fields. The record is what
+// the avatar shows from then on: editing or deleting the set changes nothing of it.
 type TopicAvatar struct {
 	NameSet           string `json:"name_set,omitempty"`
 	NameIndex         *int   `json:"name_index,omitempty"`
 	Prefix            string `json:"prefix,omitempty"`
 	Core              string `json:"core,omitempty"`
+	RoleSet           string `json:"role_set,omitempty"`
+	Role              string `json:"role,omitempty"`
+	Name              string `json:"name,omitempty"`
 	ProfileImageIndex int    `json:"profile_image_index"`
+}
+
+// AvatarRole is a role an avatar can take: its ID and the name the avatar goes by.
+type AvatarRole struct {
+	ID   string
+	Name string
+}
+
+// AvatarRoleSet is the role set the avatars are on.
+type AvatarRoleSet struct {
+	ID    string
+	Roles []AvatarRole
+}
+
+// Role is the set's role with id, or its first role for an ID it does not have: an avatar nobody
+// chose a role for (one a schedule, a heartbeat, a webhook, a neighbor or a person starts) takes the
+// first.
+func (s *AvatarRoleSet) Role(id string) (AvatarRole, bool) {
+	if s == nil || len(s.Roles) == 0 {
+		return AvatarRole{}, false
+	}
+	id = strings.TrimSpace(id)
+	for _, role := range s.Roles {
+		if role.ID == id {
+			return role, true
+		}
+	}
+	return s.Roles[0], true
+}
+
+// HasRole reports whether avatar took a role.
+func (a TopicAvatar) HasRole() bool {
+	return strings.TrimSpace(a.Role) != "" && strings.TrimSpace(a.Name) != ""
+}
+
+// NewRoleTopicAvatar is the avatar of a new topic that takes role from the set with setID. working
+// lists the avatars at work now: while one of them goes by the role's name, the new one is told
+// apart from it with "-2", then "-3".
+func NewRoleTopicAvatar(working []TopicAvatar, setID string, role AvatarRole) TopicAvatar {
+	names := make([]string, 0, len(working))
+	for _, avatar := range working {
+		if avatar.HasRole() {
+			names = append(names, avatar.Name)
+		}
+	}
+	name := namesets.RoleHelperName(role.Name, namesets.FreeRoleOrdinal(role.Name, names))
+	return TopicAvatar{
+		RoleSet:           strings.TrimSpace(setID),
+		Role:              strings.TrimSpace(role.ID),
+		Name:              name,
+		ProfileImageIndex: rand.IntN(AvatarProfileImageCount),
+	}
 }
 
 // DefaultAvatarNameSet is the set avatars take unless the owner picks another: the rare names, which
@@ -71,8 +131,14 @@ func ValidTopicAvatar(avatar *TopicAvatar) bool {
 	if avatar == nil {
 		return false
 	}
+	if avatar.ProfileImageIndex < 0 || avatar.ProfileImageIndex >= AvatarProfileImageCount {
+		return false
+	}
+	if avatar.HasRole() {
+		return true
+	}
 	_, _, ok := avatarName(*avatar)
-	return ok && avatar.ProfileImageIndex >= 0 && avatar.ProfileImageIndex < AvatarProfileImageCount
+	return ok
 }
 
 // avatarOf is the avatar of the name at index in set, recorded in full: the set, the index, and a
@@ -125,6 +191,14 @@ func NewTopicAvatar(taken []TopicAvatar, set string) TopicAvatar {
 // recorded before sets gets its set and index), else the one its ID gives.
 func NormalizeTopicAvatar(topicID string, avatar *TopicAvatar) *TopicAvatar {
 	if ValidTopicAvatar(avatar) {
+		if avatar.HasRole() {
+			return &TopicAvatar{
+				RoleSet:           strings.TrimSpace(avatar.RoleSet),
+				Role:              strings.TrimSpace(avatar.Role),
+				Name:              strings.TrimSpace(avatar.Name),
+				ProfileImageIndex: avatar.ProfileImageIndex,
+			}
+		}
 		set, index, _ := avatarName(*avatar)
 		out := avatarOf(set, index, avatar.ProfileImageIndex)
 		return &out
@@ -142,6 +216,11 @@ func avatarNameKey(set string, index int) string {
 
 // SameTopicAvatar reports whether a and b name the same name, with the same colourway.
 func SameTopicAvatar(a, b TopicAvatar) bool {
+	if a.HasRole() || b.HasRole() {
+		return a.HasRole() && b.HasRole() && strings.TrimSpace(a.RoleSet) == strings.TrimSpace(b.RoleSet) &&
+			strings.TrimSpace(a.Role) == strings.TrimSpace(b.Role) && strings.TrimSpace(a.Name) == strings.TrimSpace(b.Name) &&
+			a.ProfileImageIndex == b.ProfileImageIndex
+	}
 	setA, indexA, okA := avatarName(a)
 	setB, indexB, okB := avatarName(b)
 	return okA && okB && setA == setB && indexA == indexB && a.ProfileImageIndex == b.ProfileImageIndex

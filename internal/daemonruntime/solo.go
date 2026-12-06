@@ -84,6 +84,10 @@ type SoloParticipant struct {
 	NameSet           string `json:"name_set,omitempty"`
 	NameIndex         *int   `json:"name_index,omitempty"`
 	ProfileImageIndex *int   `json:"profile_image_index,omitempty"`
+	// RoleSet and Role are the role set and the role's ID of a worker that took a role in place
+	// of a name set's name: Name is then the role's name, shown as it is.
+	RoleSet string `json:"role_set,omitempty"`
+	Role    string `json:"role,omitempty"`
 	// Kind is SoloParticipantCoder for a coder call, else SoloParticipantSubagent.
 	Kind string `json:"kind"`
 	// Status is the worker's own last status ("running", "done", "failed", "canceled", ...).
@@ -162,6 +166,7 @@ func SoloParticipantsEqual(a, b []SoloParticipant) bool {
 	for i := range a {
 		x, y := a[i], b[i]
 		if x.ID != y.ID || x.Name != y.Name || x.NameSet != y.NameSet || x.Kind != y.Kind || x.Status != y.Status ||
+			x.RoleSet != y.RoleSet || x.Role != y.Role ||
 			index(x.NameIndex) != index(y.NameIndex) || index(x.ProfileImageIndex) != index(y.ProfileImageIndex) {
 			return false
 		}
@@ -174,6 +179,8 @@ func cleanSoloParticipant(item SoloParticipant) SoloParticipant {
 		ID:      strings.TrimSpace(item.ID),
 		Name:    strings.TrimSpace(item.Name),
 		NameSet: strings.TrimSpace(item.NameSet),
+		RoleSet: strings.TrimSpace(item.RoleSet),
+		Role:    strings.TrimSpace(item.Role),
 		Kind:    SoloParticipantSubagent,
 		Status:  strings.ToLower(strings.TrimSpace(item.Status)),
 	}
@@ -202,6 +209,9 @@ func updateSoloParticipant(have, next SoloParticipant) SoloParticipant {
 	}
 	if next.NameIndex != nil {
 		have.NameIndex = next.NameIndex
+	}
+	if next.Role != "" {
+		have.RoleSet, have.Role = next.RoleSet, next.Role
 	}
 	if next.ProfileImageIndex != nil {
 		have.ProfileImageIndex = next.ProfileImageIndex

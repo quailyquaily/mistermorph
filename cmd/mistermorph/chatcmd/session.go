@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"io"
 	"log/slog"
 	"os"
@@ -521,6 +522,7 @@ func buildChatSession(cmd *cobra.Command, deps Dependencies) (*chatSession, erro
 		PathRoots:     pathroots.New("", fileCacheDir, fileStateDir),
 		CoderEnv:      shellenv.CoderEnvFromConfig(viper.GetViper()),
 		WorkerNameSet: agent.NormalizeWorkerNameSet(viper.GetString("tools.agent_name_set")),
+		WorkerRoles:   rolesets.WorkerRoles(viper.GetViper()),
 	}
 	taskRuntime, err := taskruntime.NewRunPreparer(common, taskruntime.BootstrapOptions{
 		AgentConfig: agent.Config{

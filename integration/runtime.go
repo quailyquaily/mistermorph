@@ -291,6 +291,7 @@ func (rt *Runtime) newRunEngineWithRegistry(ctx context.Context, task string, ba
 		PathRoots:     runStaticRegistry.Common.PathRoots,
 		CoderEnv:      snap.Registry.ToolsCoderEnv,
 		WorkerNameSet: snap.Registry.ToolsAgentNameSet,
+		WorkerRoles:   snap.Registry.ToolsAgentRoles,
 	}
 	var clientDecorator taskruntime.ClientDecorator
 	if clientWrap != nil {

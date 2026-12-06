@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"log/slog"
 	"net/http"
@@ -189,7 +190,7 @@ func (o *FileOwner) ReplaceReader(reader Reader) {
 	o.mu.Unlock()
 }
 
-func (o *FileOwner) View(_ context.Context) (AgentSettingsView, error) {
+func (o *FileOwner) View(ctx context.Context) (AgentSettingsView, error) {
 	if o == nil {
 		return AgentSettingsView{}, fmt.Errorf("agent settings owner is nil")
 	}
@@ -240,7 +241,7 @@ func (o *FileOwner) View(_ context.Context) (AgentSettingsView, error) {
 	if err != nil {
 		return AgentSettingsView{}, err
 	}
-	return AgentSettingsView{
+	view := AgentSettingsView{
 		LLM:            settings.LLM,
 		EnvManaged:     envManaged,
 		SecretFields:   secretFields,
@@ -256,7 +257,11 @@ func (o *FileOwner) View(_ context.Context) (AgentSettingsView, error) {
 		ConfigRevision: snapshot.Revision,
 		ConfigValues:   configView.Values,
 		FieldStates:    configView.FieldStates,
-	}, nil
+	}
+	if err := viewRoleSets(ctx, roleSetStore(o.CurrentReader()), &view); err != nil {
+		return AgentSettingsView{}, err
+	}
+	return view, nil
 }
 
 func (o *FileOwner) Update(ctx context.Context, update AgentSettingsUpdate) (AgentSettingsView, error) {
@@ -307,6 +312,23 @@ func (o *FileOwner) Update(ctx context.Context, update AgentSettingsUpdate) (Age
 			return AgentSettingsView{}, &StatusError{Status: http.StatusBadRequest, Message: err.Error()}
 		}
 	}
+	// The role sets as this save leaves them, and the sets the two kinds are put on: a kind is
+	// never put on a set that is not there.
+	roleStore := roleSetStore(o.CurrentReader())
+	roleSets, err := roleStore.List(ctx)
+	if err != nil {
+		return AgentSettingsView{}, err
+	}
+	previousRoleSets := roleSets
+	if update.RoleSets != nil {
+		roleSets, err = rolesets.Normalize(*update.RoleSets)
+		if err != nil {
+			return AgentSettingsView{}, &StatusError{Status: http.StatusBadRequest, Message: err.Error()}
+		}
+	}
+	if err := checkRoleSetPicks(serialized, snapshot.Data, roleSets, previousRoleSets); err != nil {
+		return AgentSettingsView{}, &StatusError{Status: http.StatusBadRequest, Message: err.Error()}
+	}
 	effectiveLLM, err := resolveAgentSettingsLLMFromReader(o.CurrentReader(), update.LLM)
 	if err != nil {
 		return AgentSettingsView{}, err
@@ -317,12 +339,22 @@ func (o *FileOwner) Update(ctx context.Context, update AgentSettingsUpdate) (Age
 	if err := os.MkdirAll(filepath.Dir(o.configPath), 0o755); err != nil {
 		return AgentSettingsView{}, err
 	}
+	// The sets first: a pick that names a set the config write then misses reads as no pick, and
+	// the other way round would leave the config naming a set that is not there.
+	if update.RoleSets != nil {
+		if _, err := roleStore.Replace(ctx, roleSets); err != nil {
+			return AgentSettingsView{}, err
+		}
+	}
 	if err := configstore.WriteFileBy(o.configPath, serialized, configstore.ByConsole); err != nil {
 		return AgentSettingsView{}, err
 	}
 	committed = true
 	view, err := o.persistedView(serialized)
 	if err != nil {
+		return AgentSettingsView{}, err
+	}
+	if err := viewRoleSets(ctx, roleStore, &view); err != nil {
 		return AgentSettingsView{}, err
 	}
 	additionalModes := []configsettings.ApplyMode(nil)
@@ -371,7 +403,7 @@ func hasStructuredAgentSettingsUpdate(update AgentSettingsUpdate) bool {
 		fields.BedrockRegion != nil || fields.BedrockModelARN != nil || fields.CloudflareAPIToken != nil ||
 		fields.CloudflareAccountID != nil || fields.ReasoningEffort != nil || fields.ToolsEmulationMode != nil ||
 		llm.Profiles != nil || llm.FallbackProfiles != nil || llm.Profile != nil || llm.DeleteProfile != nil ||
-		update.Skills != nil || update.Tools != nil || update.Avatars != nil || update.MCP != nil
+		update.Skills != nil || update.Tools != nil || update.Avatars != nil || update.MCP != nil || update.RoleSets != nil
 }
 
 func (o *FileOwner) prepareLLMSecretUpdates(ctx context.Context, update *AgentSettingsUpdate) ([]string, error) {
@@ -1015,6 +1047,9 @@ func applyAgentSettingsUpdateDocument(doc *yaml.Node, current FileSettings, valu
 			}
 			configbootstrap.SetOrDeleteMappingScalar(toolsNode, "agent_name_set", set)
 		}
+		if values.Tools.AgentRoleSet != nil {
+			configbootstrap.SetOrDeleteMappingScalar(toolsNode, "agent_role_set", strings.TrimSpace(*values.Tools.AgentRoleSet))
+		}
 	}
 	if values.Avatars != nil && values.Avatars.NameSet != nil {
 		set, err := normalizeAvatarNameSetUpdate(*values.Avatars.NameSet)
@@ -1024,17 +1059,32 @@ func applyAgentSettingsUpdateDocument(doc *yaml.Node, current FileSettings, valu
 		avatarsNode := configbootstrap.EnsureMappingValue(root, "avatars")
 		configbootstrap.SetOrDeleteMappingScalar(avatarsNode, "name_set", set)
 	}
-	// The avatars and the subagents never share a set: what is saved now, or else what is stored.
-	if (values.Tools != nil && values.Tools.AgentNameSet != nil) || (values.Avatars != nil && values.Avatars.NameSet != nil) {
+	if values.Avatars != nil && values.Avatars.RoleSet != nil {
+		avatarsNode := configbootstrap.EnsureMappingValue(root, "avatars")
+		configbootstrap.SetOrDeleteMappingScalar(avatarsNode, "role_set", strings.TrimSpace(*values.Avatars.RoleSet))
+	}
+	// The avatars and the subagents never share a name set: what is saved now, or else what is
+	// stored. A kind on a role set uses no name set, so the name set its key keeps may be the
+	// other kind's; and both kinds may be on one role set.
+	if (values.Tools != nil && (values.Tools.AgentNameSet != nil || values.Tools.AgentRoleSet != nil)) ||
+		(values.Avatars != nil && (values.Avatars.NameSet != nil || values.Avatars.RoleSet != nil)) {
 		workers := agent.NormalizeWorkerNameSet(current.Tools.AgentNameSet)
+		workersRoles := strings.TrimSpace(current.Tools.AgentRoleSet)
 		if values.Tools != nil && values.Tools.AgentNameSet != nil {
 			workers = agent.NormalizeWorkerNameSet(*values.Tools.AgentNameSet)
 		}
+		if values.Tools != nil && values.Tools.AgentRoleSet != nil {
+			workersRoles = strings.TrimSpace(*values.Tools.AgentRoleSet)
+		}
 		avatars := taskdomain.NormalizeAvatarNameSet(current.Avatars.NameSet)
+		avatarsRoles := strings.TrimSpace(current.Avatars.RoleSet)
 		if values.Avatars != nil && values.Avatars.NameSet != nil {
 			avatars = taskdomain.NormalizeAvatarNameSet(*values.Avatars.NameSet)
 		}
-		if workers == avatars {
+		if values.Avatars != nil && values.Avatars.RoleSet != nil {
+			avatarsRoles = strings.TrimSpace(*values.Avatars.RoleSet)
+		}
+		if workers == avatars && workersRoles == "" && avatarsRoles == "" {
 			return fmt.Errorf("avatars.name_set and tools.agent_name_set must be different sets")
 		}
 	}
@@ -1484,7 +1534,10 @@ func avatarsSettingsFromReader(reader interface{ GetString(string) string }) Ava
 	if reader == nil {
 		return AvatarsSettingsPayload{NameSet: taskdomain.DefaultAvatarNameSet}
 	}
-	return AvatarsSettingsPayload{NameSet: taskdomain.NormalizeAvatarNameSet(reader.GetString(avatarNameSetConfigPath))}
+	return AvatarsSettingsPayload{
+		NameSet: taskdomain.NormalizeAvatarNameSet(reader.GetString(avatarNameSetConfigPath)),
+		RoleSet: strings.TrimSpace(reader.GetString(rolesets.AvatarConfigKey)),
+	}
 }
 
 // normalizeAvatarNameSetUpdate checks a saved avatar name set: one of the sets, any case.
@@ -2626,6 +2679,7 @@ func readAgentSettingsFromReader(r interface {
 			ImageGenerate:    ToolEnabledPayload{Enabled: r.GetBool("tools.image_generate.enabled")},
 			ImageEdit:        ToolEnabledPayload{Enabled: r.GetBool("tools.image_edit.enabled")},
 			AgentNameSet:     agent.NormalizeWorkerNameSet(r.GetString(agentNameSetConfigPath)),
+			AgentRoleSet:     strings.TrimSpace(r.GetString(rolesets.WorkerConfigKey)),
 		},
 		Avatars: avatarsSettingsFromReader(r),
 	}, nil

@@ -51,6 +51,7 @@ func (r *consoleLocalRuntime) ownerToolDeps(generation *consoleLocalRuntimeGener
 	}
 	deps.Switch = sw
 	deps.UserText = job.Task
+	deps.ThreadRoles = func() *agent.WorkerRoleSet { return threadRoles(generation) }
 	return deps
 }
 

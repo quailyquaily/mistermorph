@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"sync"
 
 	"github.com/quailyquaily/mistermorph/agent"
@@ -63,5 +64,6 @@ func engineToolsConfigFromReader(reader agentsettings.Reader, fallback *agent.En
 	config.CoderEnabled = reader.GetBool("tools.coder.enabled")
 	config.CoderEnv = shellenv.CoderEnvFromConfig(reader)
 	config.WorkerNameSet = agent.NormalizeWorkerNameSet(reader.GetString("tools.agent_name_set"))
+	config.WorkerRoles = rolesets.WorkerRoles(reader)
 	return config
 }

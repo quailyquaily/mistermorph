@@ -75,6 +75,8 @@ func (e *Engine) resumeRun(ctx context.Context, approvalRequestID string, opts R
 	// One worker scope for the resumed run, as Run has, continuing the names and profile images given
 	// out before the pause, from the name set the task started with.
 	ctx = withResumedWorkerScope(ctx, rs.WorkersAllocated, rs.WorkerSeed, rs.WorkerNameSet, e.engineToolsConfig.WorkerNameSet)
+	// The roles too: each role's prompt and model profile as they were when the task began.
+	ctx = withResumedWorkerRoles(ctx, rs.WorkerRoleSet)
 
 	// Verify action hash binding.
 	h, err := guard.ActionHash(guard.Action{

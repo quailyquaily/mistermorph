@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"net/http"
 	"strings"
 
@@ -110,6 +111,10 @@ type ToolsSettingsPayload struct {
 	// AgentNameSet is tools.agent_name_set: the set new spawn and coder workers are named
 	// from, shared by both tools. A missing or unknown stored value reads as the default.
 	AgentNameSet string `json:"agent_name_set"`
+	// AgentRoleSet is tools.agent_role_set: the role set (AgentSettingsView.RoleSets) the spawn
+	// and coder workers take roles from, in place of AgentNameSet. Empty means the name set; a
+	// stored ID that names no set reads as empty.
+	AgentRoleSet string `json:"agent_role_set"`
 }
 
 type ToolsSettingsUpdate struct {
@@ -130,6 +135,8 @@ type ToolsSettingsUpdate struct {
 	ImageGenerate    *ToolEnabledUpdate `json:"image_generate,omitempty"`
 	ImageEdit        *ToolEnabledUpdate `json:"image_edit,omitempty"`
 	AgentNameSet     *string            `json:"agent_name_set,omitempty"`
+	// AgentRoleSet names a role set, or "" to go back to the name set (whose key keeps its value).
+	AgentRoleSet *string `json:"agent_role_set,omitempty"`
 }
 
 type SkillsSettingsPayload struct {
@@ -159,10 +166,14 @@ type MCPSettingsUpdate struct {
 // the rare names.
 type AvatarsSettingsPayload struct {
 	NameSet string `json:"name_set"`
+	// RoleSet is avatars.role_set: the role set the avatars take roles from, in place of NameSet.
+	// Empty means the name set; a stored ID that names no set reads as empty.
+	RoleSet string `json:"role_set"`
 }
 
 type AvatarsSettingsUpdate struct {
 	NameSet *string `json:"name_set,omitempty"`
+	RoleSet *string `json:"role_set,omitempty"`
 }
 
 type AgentSettingsUpdate struct {
@@ -174,6 +185,10 @@ type AgentSettingsUpdate struct {
 	Tools          *ToolsSettingsUpdate       `json:"tools,omitempty"`
 	Avatars        *AvatarsSettingsUpdate     `json:"avatars,omitempty"`
 	MCP            *MCPSettingsUpdate         `json:"mcp,omitempty"`
+	// RoleSets, when set, is the whole list of role sets (internal/rolesets) as it should be:
+	// the templates the owner keeps, changed or not, and the owner's own. A set or a role
+	// without an ID gets one made from its name.
+	RoleSets *[]rolesets.Set `json:"role_sets,omitempty"`
 }
 
 type AgentSettingsView struct {
@@ -181,13 +196,16 @@ type AgentSettingsView struct {
 	LLM LLMSettingsPayload `json:"llm"`
 	// LLMLastModels is the model last set for each inference provider (configstore.LastModels):
 	// what the Console fills in when a provider is chosen again.
-	LLMLastModels  map[string]string                    `json:"llm_last_models,omitempty"`
-	EnvManaged     EnvManagedPayload                    `json:"env_managed,omitempty"`
-	SecretFields   SecretFieldsPayload                  `json:"secret_fields,omitempty"`
-	Skills         SkillsSettingsPayload                `json:"skills"`
-	Tools          ToolsSettingsPayload                 `json:"tools"`
-	Avatars        AvatarsSettingsPayload               `json:"avatars"`
-	MCP            MCPSettingsPayload                   `json:"mcp"`
+	LLMLastModels map[string]string      `json:"llm_last_models,omitempty"`
+	EnvManaged    EnvManagedPayload      `json:"env_managed,omitempty"`
+	SecretFields  SecretFieldsPayload    `json:"secret_fields,omitempty"`
+	Skills        SkillsSettingsPayload  `json:"skills"`
+	Tools         ToolsSettingsPayload   `json:"tools"`
+	Avatars       AvatarsSettingsPayload `json:"avatars"`
+	MCP           MCPSettingsPayload     `json:"mcp"`
+	// RoleSets is every role set a helper can be put on: the templates (builtin while the
+	// owner has not changed them) and the owner's own.
+	RoleSets       []rolesets.Set                       `json:"role_sets"`
 	ConfigPath     string                               `json:"config_path"`
 	ConfigExists   bool                                 `json:"config_exists"`
 	ConfigValid    bool                                 `json:"config_valid"`
