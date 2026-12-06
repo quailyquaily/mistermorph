@@ -121,7 +121,7 @@ function drawTopics(cx: CanvasRenderingContext2D) {
 /** A mode's drawing on its plate (the cards', and Settings' row's). */
 export function ChatModeArt(props: { mode: ChatMode }) {
   return (
-    <View class={`shrink-0 ${cornersClass(8)} border border-line-faint bg-background`} style={{ width: ART_WIDTH, height: ART_HEIGHT }}>
+    <View class={`shrink-0 ${cornersClass(8)} border border-line-faint bg-paper`} style={{ width: ART_WIDTH, height: ART_HEIGHT }}>
       <Canvas
         accessibilityElementsHidden
         style={{ position: "absolute", left: -1, top: -1, width: ART_WIDTH, height: ART_HEIGHT, pointerEvents: "none" }}
