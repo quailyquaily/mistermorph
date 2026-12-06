@@ -44,15 +44,15 @@ test("the name set sits below the persona, saves on its own and survives a reloa
   // title.
   const texts = app.texts();
   const at = (text: string) => texts.indexOf(text);
-  expect(at("AGENT NAMES")).toBeGreaterThan(at("Soul"));
+  expect(at("NAMES AND ROLES")).toBeGreaterThan(at("Soul"));
   expect(app.shows("id:settings-persona >> id:settings-agent-name-set")).toBe(true);
   expect(app.shows("text:Agent name set")).toBe(false);
   expect(app.shows("text:Great scientists")).toBe(true);
-  expect(app.shows("text:/each take a set of their own/i")).toBe(true);
+  expect(app.shows("text:/takes a name set or a role set/i")).toBe(true);
   expect(app.shows("id:settings-save-bar")).toBe(false);
 
   // All four sets are offered.
-  await app.press("label:Subagents");
+  await app.press("label:Subagents and coders");
   for (const title of ["Great scientists", "Great musicians", "Great artists", "Rare names"]) {
     expect(app.shows(`text:${title}`)).toBe(true);
   }
@@ -77,10 +77,10 @@ test("the name set sits below the persona, saves on its own and survives a reloa
 test("picking the saved set again leaves nothing to save", async () => {
   const { app } = await open({ "GET /settings/agent": { body: agentSettings({ agent_name_set: "artists" }) } });
   await app.waitFor("id:settings-agent-name-set");
-  await app.press("label:Subagents");
+  await app.press("label:Subagents and coders");
   await app.press("text:Great scientists");
   await app.waitFor("id:settings-save-bar");
-  await app.press("label:Subagents");
+  await app.press("label:Subagents and coders");
   await app.press("text:Great artists");
   await app.waitFor("id:settings-save-bar", { state: "gone" });
 });
@@ -98,7 +98,7 @@ test("a failed save shows the error and keeps the picked set", async () => {
     "PUT /settings/agent": { status: 500, body: { error: "disk full" } },
   });
   await app.waitFor("id:settings-agent-name-set");
-  await app.press("label:Subagents");
+  await app.press("label:Subagents and coders");
   await app.press("text:Great artists");
   await app.waitFor("id:settings-save-bar");
   await app.press("id:settings-save-bar-save");
@@ -174,7 +174,7 @@ test("a persona edit and a new name set save together from the one save bar", as
   await app.waitFor("id:settings-agent-name-set");
   await app.waitFor("id:settings-persona-name");
   await app.type("id:settings-persona-name", "Nova");
-  await app.press("label:Subagents");
+  await app.press("label:Subagents and coders");
   await app.press("text:Great artists");
   await app.waitFor("id:settings-save-bar");
   await app.press("id:settings-save-bar-save");
@@ -188,9 +188,9 @@ test("a persona edit and a new name set save together from the one save bar", as
 test("search finds the name set and opens the Persona page", async () => {
   const { app } = await openTools({ "GET /settings/agent": { body: agentSettings({ agent_name_set: "scientists" }) } });
   await app.waitFor("id:settings-tool-web_search");
-  await app.type("id:settings-search", "agent names");
+  await app.type("id:settings-search", "names and roles");
   await app.waitFor("id:settings-search-results");
-  await app.press("role:option[Agent names]");
+  await app.press("role:option[Names and roles]");
   await app.waitFor("id:settings-persona");
   await app.waitFor("id:settings-agent-name-set");
 });
@@ -214,7 +214,7 @@ test("the avatars and the subagents each pick a set, never the same one, and sav
   await app.waitFor("id:settings-avatar-name-set-select");
   // Side by side: the avatars' rare names, the subagents' scientists.
   expect(app.shows("id:settings-agent-name-set >> text:Avatars")).toBe(true);
-  expect(app.shows("id:settings-agent-name-set >> text:Subagents")).toBe(true);
+  expect(app.shows("id:settings-agent-name-set >> text:Subagents and coders")).toBe(true);
   expect(app.shows("text:Rare names")).toBe(true);
   expect(app.shows("text:Great scientists")).toBe(true);
 
@@ -224,7 +224,7 @@ test("the avatars and the subagents each pick a set, never the same one, and sav
   expect(app.enabled("role:option[Great musicians]")).toBe(true);
   await app.press("role:option[Great musicians]");
   await app.waitFor("id:settings-save-bar");
-  await app.press("label:Subagents");
+  await app.press("label:Subagents and coders");
   expect(app.enabled("role:option[Great musicians]")).toBe(false);
   expect(app.enabled("role:option[Rare names]")).toBe(true);
   await app.press("role:option[Rare names]");
@@ -252,7 +252,7 @@ test("a runtime that reports no avatars' set shows the subagents' alone and send
   });
   await app.waitFor("id:settings-agent-name-set-select");
   expect(app.shows("id:settings-avatar-name-set-select")).toBe(false);
-  await app.press("label:Subagents");
+  await app.press("label:Subagents and coders");
   // With no avatars' set to keep clear of, every set is open.
   expect(app.enabled("role:option[Rare names]")).toBe(true);
   await app.press("role:option[Great artists]");

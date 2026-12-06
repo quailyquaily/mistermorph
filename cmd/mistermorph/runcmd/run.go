@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"io"
 	"log/slog"
 	"os"
@@ -400,6 +401,7 @@ func New(deps Dependencies) *cobra.Command {
 					),
 					CoderEnv:      shellenv.CoderEnvFromConfig(viper.GetViper()),
 					WorkerNameSet: agent.NormalizeWorkerNameSet(viper.GetString("tools.agent_name_set")),
+					WorkerRoles:   rolesets.WorkerRoles(viper.GetViper()),
 				},
 				clientDecorator:   clientDecorator,
 				createLLMClient:   createLLMClient,

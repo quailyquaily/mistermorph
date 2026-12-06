@@ -1,6 +1,6 @@
 // A setting that is a longer text: a compact row (what it is at the left, an edit button at the
 // right) and a dialog that edits the text in a plain field, as SettingJson does for raw JSON. The
-// row never shows the value.
+// row never shows the value, unless asked to show how it begins (`preview`).
 //
 // The dialog works on a draft of its own, copied from the setting each time it opens. Cancel, the
 // backdrop and Escape drop it; Apply hands it to `onChange`, which is the form's draft, not a save:
@@ -8,6 +8,7 @@
 import { batch, signal, Text, untracked, View } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import { Button, TextField } from "../ui";
+import { SMALL_LABEL_CLASS } from "../settings-page/parts";
 import { useRevealRow } from "../settings-page/reveal";
 import { SettingDialog } from "./SettingDialog";
 
@@ -24,6 +25,10 @@ export interface SettingTextProps {
   note?: string;
   /** At the right of the row, before the edit button (how long the text is). */
   meta?: string;
+  /** Under the row, the start of the text itself (a few lines), in the note's quiet type. */
+  preview?: boolean;
+  /** A field nested in an item of a list: the 12pt label, the pencil at the row's far edge. */
+  small?: boolean;
   /** Read-only: the dialog cannot be opened, and one that is open cannot apply. */
   disabled?: boolean;
   placeholder?: string;
@@ -66,12 +71,13 @@ export function SettingText(props: SettingTextProps) {
       ref={reveal.ref}
       style={reveal.style()}
       testID={props.testID}
-      class={`min-w-0 flex-row items-center justify-between gap-4 rounded-(--radius) py-1 ${
-        reveal.ringed() ? "ring-2 ring-blue" : ""
-      } ${props.class ?? ""}`}
+      class={`min-w-0 gap-1 rounded-(--radius) ${props.small ? "" : "py-1"} ${reveal.ringed() ? "ring-2 ring-blue" : ""} ${props.class ?? ""}`}
     >
+     <View class={`min-w-0 flex-row items-center justify-between gap-4 ${props.small ? "h-4" : ""}`}>
       <View class="min-w-0 flex-1 gap-1">
-        <Text class="min-w-0 text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{props.label}</Text>
+        <Text class={`min-w-0 font-medium ${props.small ? SMALL_LABEL_CLASS : "text-sm text-(--text-sm) leading-(--leading-18-9) text-foreground"}`}>
+          {props.label}
+        </Text>
         <If when={props.note}>
           <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{props.note}</Text>
         </If>
@@ -89,9 +95,15 @@ export function SettingText(props: SettingTextProps) {
         title={t("settings_json_edit", { name: props.label })}
         disabled={props.disabled}
         onPress={show}
-        class="shrink-0"
+        class={`shrink-0 ${props.small ? "-my-2 -mr-1.5" : ""}`}
         testID={id("edit")}
       />
+     </View>
+      <If when={props.preview && String(props.value ?? "").trim()}>
+        <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground line-clamp-4" testID={id("preview")}>
+          {String(props.value ?? "").trim()}
+        </Text>
+      </If>
       <SettingDialog
         open={open()}
         onOpenChange={(value) => open.set(value)}

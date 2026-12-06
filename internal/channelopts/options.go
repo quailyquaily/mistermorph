@@ -2,6 +2,7 @@ package channelopts
 
 import (
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,7 @@ func engineToolsConfigFromReader(r ConfigReader) agent.EngineToolsConfig {
 		CoderEnabled:  r.GetBool("tools.coder.enabled"),
 		CoderEnv:      shellenv.CoderEnvFromConfig(r),
 		WorkerNameSet: agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
+		WorkerRoles:   rolesets.WorkerRoles(r),
 	}
 }
 

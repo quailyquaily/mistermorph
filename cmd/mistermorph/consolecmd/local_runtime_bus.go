@@ -83,6 +83,10 @@ func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntim
 	now := time.Now().UTC()
 	seq := r.seq.Add(1)
 	taskID := daemonruntime.BuildTaskID("console", now.UnixNano(), seq, rand.Uint64())
+	// A work thread's task that names no model profile runs on its avatar's role's.
+	if strings.TrimSpace(llmProfile) == "" {
+		llmProfile = r.threadRoleModelProfile(generation, topicID)
+	}
 	resolvedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, model, llmProfile, taskID)
 	if err != nil {
 		if strings.TrimSpace(llmProfile) != "" {

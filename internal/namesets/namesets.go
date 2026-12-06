@@ -10,6 +10,8 @@
 package namesets
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -134,4 +136,39 @@ func titleWord(slug string) string {
 		return ""
 	}
 	return strings.ToUpper(slug[:1]) + slug[1:]
+}
+
+// RoleHelperName is what the ordinal-th helper with one role at one time is called, for helpers on
+// a role set (internal/rolesets) in place of a name set: the role's name, with "-<n>" from the
+// second on ("Builder", "Builder-2"), as a pool's names repeat once the pool has run out.
+func RoleHelperName(name string, ordinal int) string {
+	name = strings.TrimSpace(name)
+	if ordinal <= 1 {
+		return name
+	}
+	return fmt.Sprintf("%s-%d", name, ordinal)
+}
+
+// FreeRoleOrdinal is the first ordinal no name in taken has for a role's name: 1 when nobody goes
+// by the name, 2 when only "Builder" is taken, and so on.
+func FreeRoleOrdinal(name string, taken []string) int {
+	name = strings.TrimSpace(name)
+	used := map[int]bool{}
+	for _, other := range taken {
+		other = strings.TrimSpace(other)
+		if other == name {
+			used[1] = true
+			continue
+		}
+		if rest, ok := strings.CutPrefix(other, name+"-"); ok {
+			if n, err := strconv.Atoi(rest); err == nil && n > 1 && strconv.Itoa(n) == rest {
+				used[n] = true
+			}
+		}
+	}
+	ordinal := 1
+	for used[ordinal] {
+		ordinal++
+	}
+	return ordinal
 }

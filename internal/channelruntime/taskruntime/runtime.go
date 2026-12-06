@@ -1104,19 +1104,29 @@ func (rt *Runtime) runSubtask(ctx context.Context, req agent.SubtaskRequest, rou
 	if task == "" && req.RunFunc == nil {
 		return nil, fmt.Errorf("empty subtask")
 	}
+	logger := rt.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	if profile := strings.TrimSpace(req.ModelProfile); profile != "" && req.RunFunc == nil {
 		selected, err := resolveSubtaskProfileRoute(rt.commonDeps, profile)
 		if err != nil {
 			return agent.FailedSubtaskResult("", agent.SubtaskProfileError(profile, err)), nil
 		}
 		route = &selected
+	} else if req.Role != nil && strings.TrimSpace(req.Role.ModelProfile) != "" && req.RunFunc == nil {
+		// The role's model profile, when the call names none. One the config no longer has leaves
+		// the subagent on the model it would have had anyway.
+		profile := strings.TrimSpace(req.Role.ModelProfile)
+		if selected, err := resolveSubtaskProfileRoute(rt.commonDeps, profile); err == nil {
+			route = &selected
+			req.ModelProfile = profile
+		} else {
+			logger.Warn("subtask_role_model_profile_unavailable", "role", req.Role.ID, "model_profile", profile, "error", err.Error())
+		}
 	}
 
 	taskID, runCtx, meta := agent.PrepareSubtaskContext(ctx, req.Meta)
-	logger := rt.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
 	mode := "agent"
 	if req.RunFunc != nil {
 		mode = "direct"
@@ -1160,8 +1170,10 @@ func (rt *Runtime) runSubtask(ctx context.Context, req agent.SubtaskRequest, rou
 				CoderEnabled:  false,
 				CoderEnv:      rt.EngineToolsConfig.CoderEnv,
 				WorkerNameSet: rt.EngineToolsConfig.WorkerNameSet,
+				WorkerRoles:   rt.EngineToolsConfig.WorkerRoles,
 			},
-			Meta: meta,
+			PromptAugment: rolePromptAugment(req.Role),
+			Meta:          meta,
 			// Messages the person sends this subtask directly reach it at its next step.
 			SteerSource: steerSource,
 		})
@@ -1290,4 +1302,19 @@ func imageToolRegistrationTask(task string, current *llm.Message) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// rolePromptAugment adds a role's prompt to its subagent's system prompt; nil without one. It adds
+// to the instructions and never to the tools.
+func rolePromptAugment(role *agent.WorkerRole) PromptAugmentFunc {
+	if role == nil {
+		return nil
+	}
+	block := agent.RolePromptBlock(role.Name, role.Prompt)
+	if block.Content == "" {
+		return nil
+	}
+	return func(spec *agent.PromptSpec, _ *tools.Registry) {
+		spec.Blocks = append(spec.Blocks, block)
+	}
 }

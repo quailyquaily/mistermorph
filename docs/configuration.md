@@ -465,12 +465,25 @@ Tools:
   have in Diablo II: "Frost Fox"). A missing or unknown value means `scientists`. It must not be
   `avatars.name_set`: a settings save that would make them the same is refused. It applies to tasks
   started after the change; workers already named, and a task resumed after an approval pause, keep
-  the set they were named from. The Console sets it on the Persona page (Agent names: Subagents).
+  the set they were named from. The Console sets it on the Persona page (Names and roles:
+  Subagents and coders).
+- `tools.agent_role_set` puts new `spawn` subagents and `coder` workers on a role set
+  ([Agents](agents.md#roles)) in place of the name set, whose key keeps its value. It is the id of
+  a role set: a template (`engineering`, `research`, `writing`) or one of the owner's own, kept in
+  `agent.db`. While it is set, `spawn` and `coder` need a `role`
+  ([Tools](tools.md#roles)). Empty (the default) means the name set. A settings save that names
+  no set, or a set without roles, is refused; such a value already in the config reads as empty.
+  It may be the same set as `avatars.role_set`.
 - `avatars.name_set` picks the names the avatars at work in topics get ([Agents](agents.md)), from
   the same sets: `rare` (default), `scientists`, `musicians` or `artists`, never the subagents' set.
   A missing or unknown value means `rare`. A topic's avatar is named when the topic comes into being,
   so a change names later topics' avatars and leaves the others as they are. The Console sets it on
-  the Persona page (Agent names: Avatars).
+  the Persona page (Names and roles: Avatars).
+- `avatars.role_set` puts the avatars on a role set in place of the name set, whose key keeps its
+  value. A new topic's avatar then takes a role: the one Solo's `work_thread` gives a thread, or
+  the set's first role for a topic anything else starts. Empty (the default) means the name set;
+  a value that names no set, or a set without roles, is refused by a settings save and reads as
+  empty in the runtime.
 
 Console:
 

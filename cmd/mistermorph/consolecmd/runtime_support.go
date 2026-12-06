@@ -3,6 +3,7 @@ package consolecmd
 import (
 	"context"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"log/slog"
 	"strings"
 	"time"
@@ -66,6 +67,7 @@ func consoleEngineToolsConfigFromReader(r interface {
 			"grok":   r.GetBool("tools.coder.bypass_approvals.grok"),
 		},
 		WorkerNameSet: agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
+		WorkerRoles:   rolesets.WorkerRoles(r),
 	}
 }
 

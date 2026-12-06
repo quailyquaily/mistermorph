@@ -1,0 +1,97 @@
+package consolecmd
+
+import (
+	"context"
+	"strings"
+
+	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
+	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+)
+
+// Roles in the Console runtime (internal/rolesets). With the avatars on a role set
+// (avatars.role_set), each new topic's avatar takes a role: the one Solo's work_thread gives a
+// thread, or the set's first for a topic anything else starts. The avatar goes by the role's name,
+// every task in its topic reads the role's prompt, and a work thread's tasks run on the role's
+// model profile unless the task names one.
+
+// avatarRoleSet is the role set the avatars are on in reader's config, as the topic store takes
+// it; nil while they are on a name set.
+func avatarRoleSet(reader rolesets.Reader) *taskdomain.AvatarRoleSet {
+	set := rolesets.PickFrom(reader, rolesets.AvatarConfigKey).Set()
+	if set == nil {
+		return nil
+	}
+	out := &taskdomain.AvatarRoleSet{ID: set.ID, Roles: make([]taskdomain.AvatarRole, 0, len(set.Roles))}
+	for _, role := range set.Roles {
+		out.Roles = append(out.Roles, taskdomain.AvatarRole{ID: role.ID, Name: role.Name})
+	}
+	return out
+}
+
+// threadRoles is the roles work_thread offers a Solo run: the avatars' role set, nil without one.
+func threadRoles(generation *consoleLocalRuntimeGeneration) *agent.WorkerRoleSet {
+	if generation == nil || generation.reader == nil {
+		return nil
+	}
+	return rolesets.ToWorkerRoles(rolesets.PickFrom(generation.reader, rolesets.AvatarConfigKey).Set())
+}
+
+// topicRole is the role of the avatar at work in a topic, as its set has it now, and the name the
+// avatar goes by. ok is false for an avatar with a name from a name set, and for a role whose set
+// or whose own entry the owner has since deleted: the avatar keeps its name, and nothing more.
+func (r *consoleLocalRuntime) topicRole(generation *consoleLocalRuntimeGeneration, topicID string) (role rolesets.Role, name string, ok bool) {
+	if r == nil || r.store == nil || generation == nil || strings.TrimSpace(topicID) == "" {
+		return rolesets.Role{}, "", false
+	}
+	topic, found := r.store.GetTopic(topicID)
+	if !found || topic == nil || topic.Avatar == nil || !topic.Avatar.HasRole() {
+		return rolesets.Role{}, "", false
+	}
+	set, found, err := rolesets.ForStateDir(generation.paths.StateDir).Get(context.Background(), topic.Avatar.RoleSet)
+	if err != nil || !found {
+		return rolesets.Role{}, "", false
+	}
+	role, found = set.Role(topic.Avatar.Role)
+	if !found {
+		return rolesets.Role{}, "", false
+	}
+	return role, strings.TrimSpace(topic.Avatar.Name), true
+}
+
+// topicRolePromptBlock is the prompt of the role of the topic's avatar, for every task in the
+// topic; empty without a role or a prompt.
+func (r *consoleLocalRuntime) topicRolePromptBlock(generation *consoleLocalRuntimeGeneration, topicID string) agent.PromptBlock {
+	role, name, ok := r.topicRole(generation, topicID)
+	if !ok {
+		return agent.PromptBlock{}
+	}
+	return agent.RolePromptBlock(name, role.Prompt)
+}
+
+// threadRoleModelProfile is the model profile a work thread's task runs on when it names none: its
+// avatar's role's, when the config still has that profile and it can do text. Topics that are not
+// work threads keep the model their own trigger gives them (the composer's choice, a job's
+// profile, the heartbeat's route).
+func (r *consoleLocalRuntime) threadRoleModelProfile(generation *consoleLocalRuntimeGeneration, topicID string) string {
+	if r == nil || r.store == nil || !r.store.TopicStartedFromSolo(topicID) {
+		return ""
+	}
+	role, _, ok := r.topicRole(generation, topicID)
+	if !ok {
+		return ""
+	}
+	profile := strings.TrimSpace(role.ModelProfile)
+	if profile == "" || generation.commonDeps.ResolveLLMRouteWithProfile == nil {
+		return ""
+	}
+	route, err := generation.commonDeps.ResolveLLMRouteWithProfile(llmutil.RoutePurposeMainLoop, profile)
+	if err != nil || !llmutil.HasAbility(route.Values.Abilities, llmutil.AbilityText) {
+		if logger := generation.logger; logger != nil {
+			logger.Warn("console_thread_role_model_profile_unavailable", "topic_id", topicID, "role", role.ID, "model_profile", profile)
+		}
+		return ""
+	}
+	return profile
+}

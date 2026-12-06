@@ -334,7 +334,8 @@ function SettingTextSelect(props: SettingSelectProps) {
   const items = (): SettingOption[] => {
     const list = presets().map((item) => ({
       ...item,
-      hint: props.allowCustom && item.value !== "" && item.value !== item.title ? item.value : "",
+      // A typed value's presets show what they stand for; any other list shows its own hints.
+      hint: props.allowCustom ? (item.value !== "" && item.value !== item.title ? item.value : "") : item.hint ?? "",
     }));
     // A stored value that is not a preset still shows, so it is never silently replaced.
     if (!props.allowCustom && !list.some((item) => item.value === props.value)) {

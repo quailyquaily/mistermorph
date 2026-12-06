@@ -326,7 +326,7 @@ func (e *Engine) Run(ctx context.Context, task string, opts RunOptions) (*Final,
 }
 
 func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final, *Context, error) {
-	ctx = withWorkerScope(ctx, e.engineToolsConfig.WorkerNameSet)
+	ctx = withWorkerScopeRoles(ctx, e.engineToolsConfig.WorkerNameSet, e.engineToolsConfig.workerRoles())
 	agentCtx := NewContext(task, e.config.MaxSteps)
 	if err := e.config.ContextCompaction.Validate(); err != nil {
 		return nil, agentCtx, err

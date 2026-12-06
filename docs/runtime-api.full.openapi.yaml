@@ -5110,6 +5110,15 @@ components:
             core:
               type: string
               description: A rare name's second part.
+            role_set:
+              type: string
+              description: The role set the avatar took its role from (avatars.role_set at the time), for an avatar with a role in place of a name. Then name_set, name_index, prefix and core are absent.
+            role:
+              type: string
+              description: The id of the avatar's role in that set.
+            name:
+              type: string
+              description: The name an avatar with a role goes by, as recorded and shown in every language; the role's name, or "Builder-2" for a second one at work at the same time.
             profile_image_index:
               type: integer
               minimum: 0
@@ -6537,6 +6546,14 @@ components:
             name_set:
               type: string
               enum: [scientists, musicians, artists, rare]
+            role_set:
+              type: string
+              description: avatars.role_set, the id of the role set (role_sets) new topics' avatars take roles from, in place of name_set. Empty for the name set, and for a stored id that names no set.
+        role_sets:
+          type: array
+          description: Every role set a kind of helper can be put on (docs/agents.md, Roles); the templates, builtin while the owner has not changed them, and the owner's own.
+          items:
+            $ref: '#/components/schemas/RolesetsSet'
         mcp:
           $ref: '#/components/schemas/AgentsettingsMCPSettingsPayload'
         config_path:
@@ -6904,6 +6921,9 @@ components:
           - artists
           - rare
           description: tools.agent_name_set, the name set of new spawn and coder workers (rare is two-part names, "Frost Fox"). Never avatars.name_set. A missing or unknown stored value reads as scientists.
+        agent_role_set:
+          type: string
+          description: tools.agent_role_set, the id of the role set (role_sets) new spawn and coder workers take roles from, in place of agent_name_set. Empty for the name set, and for a stored id that names no set.
       x-source: internal/agentsettings/handler.go:ToolsSettingsPayload
       required:
       - write_file
@@ -6922,6 +6942,44 @@ components:
       - skill_install_preview
       - skill_install
       - agent_name_set
+    RolesetsSet:
+      type: object
+      description: A role set, a named list of roles (internal/rolesets).
+      required: [id, name, roles]
+      properties:
+        id:
+          type: string
+          description: Made from the name when the set is created, and fixed. Never a name set's id.
+        name:
+          type: string
+        template:
+          type: string
+          description: The template the set came from; absent for one made from nothing.
+        builtin:
+          type: boolean
+          description: A template the owner has not changed; nothing of it is stored.
+        roles:
+          type: array
+          items:
+            type: object
+            required: [id, name, use_when, prompt]
+            properties:
+              id:
+                type: string
+                description: What the agent passes as role to spawn, coder and work_thread. Made from the name when the role is created, and fixed.
+              name:
+                type: string
+                description: What a helper with the role is called.
+              use_when:
+                type: string
+                description: One line on the work the role suits; the agent chooses by it.
+              prompt:
+                type: string
+                description: Added to the helper's instructions. The agent never sees it.
+              model_profile:
+                type: string
+                description: One of llm.profiles, or absent.
+      x-source: internal/rolesets/rolesets.go:Set
     AgentsettingsToolEnabledPayload:
       type: object
       properties:
@@ -7030,7 +7088,17 @@ components:
             name_set:
               type: string
               nullable: true
-              description: One of scientists, musicians, artists or rare (any case); anything else, or the subagents' set (as saved with it, or else as stored), is rejected with 400.
+              description: One of scientists, musicians, artists or rare (any case); anything else, or the subagents' set (as saved with it, or else as stored) while both kinds are on name sets, is rejected with 400.
+            role_set:
+              type: string
+              nullable: true
+              description: The id of a role set with at least one role, or "" to go back to the name set (whose key keeps its value). An id that names no set, or a set with no roles, is rejected with 400.
+        role_sets:
+          type: array
+          nullable: true
+          description: The whole list of role sets as it should be; a set or a role without an id gets one made from its name. A list that leaves a kind on a set that is gone or has no roles is rejected with 400.
+          items:
+            $ref: '#/components/schemas/RolesetsSet'
         mcp:
           $ref: '#/components/schemas/AgentsettingsMCPSettingsUpdate'
       x-source: internal/agentsettings/handler.go:AgentSettingsUpdate
@@ -7241,7 +7309,11 @@ components:
         agent_name_set:
           type: string
           nullable: true
-          description: One of scientists, musicians, artists or rare (any case); anything else, or the avatars' set (as saved with it, or else as stored), is rejected with 400.
+          description: One of scientists, musicians, artists or rare (any case); anything else, or the avatars' set (as saved with it, or else as stored) while both kinds are on name sets, is rejected with 400.
+        agent_role_set:
+          type: string
+          nullable: true
+          description: The id of a role set with at least one role, or "" to go back to the name set (whose key keeps its value). An id that names no set, or a set with no roles, is rejected with 400.
       x-source: internal/agentsettings/handler.go:ToolsSettingsUpdate
     AgentsettingsToolEnabledUpdate:
       type: object

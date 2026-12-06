@@ -90,6 +90,12 @@ func (t *coderTool) ParameterSchema() string {
 		},
 		"required": []string{"coder", "task"},
 	}
+	if t.deps.Roles != nil {
+		if roles := t.deps.Roles(); roles != nil {
+			s["properties"].(map[string]any)["role"] = RoleParamSchema("the coder", roles.Roles)
+			s["required"] = []string{"coder", "task", "role"}
+		}
+	}
 	b, _ := json.MarshalIndent(s, "", "  ")
 	return string(b)
 }
@@ -110,10 +116,17 @@ func (t *coderTool) coderEnv() shellenv.CoderEnv {
 }
 
 func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string, error) {
+	role, err := workerRoleForCall(ctx, params)
+	if err != nil {
+		return "", err
+	}
 	req, err := coderRequestFromParams(ctx, params, t.deps.Roots)
 	if err != nil {
 		return "", err
 	}
+	// The role's prompt goes ahead of the task; its model profile is not used, the CLI runs its
+	// own model.
+	req.Task = roleTaskText(role, req.Task)
 	req.CoderEnv = t.coderEnv()
 	req.BypassApprovals = t.deps.BypassApprovals[req.Backend]
 

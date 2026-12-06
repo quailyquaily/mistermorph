@@ -20,10 +20,11 @@ func (r *localSubtaskRunner) RunSubtask(ctx context.Context, req SubtaskRequest)
 	if err := ValidateSubtaskStart(ctx); err != nil {
 		return FailedSubtaskResult("", err), nil
 	}
-	target, err := r.subtaskTarget(ctx, req)
+	target, profile, err := r.subtaskTarget(ctx, req)
 	if err != nil {
 		return FailedSubtaskResult("", err), nil
 	}
+	req.ModelProfile = profile
 	if target.Close != nil {
 		defer target.Close()
 	}
@@ -82,30 +83,47 @@ func (r *localSubtaskRunner) RunSubtask(ctx context.Context, req SubtaskRequest)
 }
 
 // subtaskTarget picks the client a subtask runs on: the parent's, or the selected profile's.
-func (r *localSubtaskRunner) subtaskTarget(ctx context.Context, req SubtaskRequest) (SubtaskProfile, error) {
+// The second result is the profile it runs on, "" for the parent's. The call's own model_profile
+// comes first, then its role's; a role's profile that cannot be used (the config no longer has it)
+// leaves the subtask on the parent's client, where the call's own fails the call.
+func (r *localSubtaskRunner) subtaskTarget(ctx context.Context, req SubtaskRequest) (SubtaskProfile, string, error) {
+	parent := SubtaskProfile{
+		Client:                   r.engine.client,
+		Model:                    strings.TrimSpace(r.engine.config.DefaultModel),
+		SystemPromptCacheControl: r.engine.systemPromptCacheControl,
+	}
 	profile := strings.TrimSpace(req.ModelProfile)
+	fromRole := false
+	if profile == "" && req.Role != nil && req.RunFunc == nil {
+		profile, fromRole = strings.TrimSpace(req.Role.ModelProfile), true
+	}
 	if profile == "" {
-		return SubtaskProfile{
-			Client:                   r.engine.client,
-			Model:                    strings.TrimSpace(r.engine.config.DefaultModel),
-			SystemPromptCacheControl: r.engine.systemPromptCacheControl,
-		}, nil
+		return parent, "", nil
+	}
+	fail := func(err error) (SubtaskProfile, string, error) {
+		if fromRole {
+			if r.engine.log != nil {
+				r.engine.log.Warn("subtask_role_model_profile_unavailable", "role", req.Role.ID, "model_profile", profile, "error", err.Error())
+			}
+			return parent, "", nil
+		}
+		return SubtaskProfile{}, "", SubtaskProfileError(profile, err)
 	}
 	if r.engine.subtaskProfileResolver == nil {
-		return SubtaskProfile{}, SubtaskProfileError(profile, fmt.Errorf("model profiles are not supported by this runtime"))
+		return fail(fmt.Errorf("model profiles are not supported by this runtime"))
 	}
 	target, err := r.engine.subtaskProfileResolver(ctx, profile)
 	if err != nil {
-		return SubtaskProfile{}, SubtaskProfileError(profile, err)
+		return fail(err)
 	}
 	if target.Client == nil {
 		if target.Close != nil {
 			target.Close()
 		}
-		return SubtaskProfile{}, SubtaskProfileError(profile, fmt.Errorf("no client for this profile"))
+		return fail(fmt.Errorf("no client for this profile"))
 	}
 	target.Model = strings.TrimSpace(target.Model)
-	return target, nil
+	return target, profile, nil
 }
 
 func (r *localSubtaskRunner) runAgentSubtask(ctx context.Context, meta map[string]any, taskID string, req SubtaskRequest, target SubtaskProfile, steerSource SteerSource) *SubtaskResult {
@@ -127,6 +145,13 @@ func (r *localSubtaskRunner) runAgentSubtask(ctx context.Context, meta map[strin
 		}
 	}
 
+	// The role's prompt joins the subagent's system prompt; it adds no tool.
+	spec := r.engine.spec
+	if req.Role != nil {
+		if block := RolePromptBlock(req.Role.Name, req.Role.Prompt); block.Content != "" {
+			spec.Blocks = append(append([]PromptBlock(nil), spec.Blocks...), block)
+		}
+	}
 	subEngine := New(target.Client, req.Registry, Config{
 		MaxSteps:          r.engine.config.MaxSteps,
 		MaxTokenBudget:    r.engine.config.MaxTokenBudget,
@@ -135,11 +160,12 @@ func (r *localSubtaskRunner) runAgentSubtask(ctx context.Context, meta map[strin
 		DefaultModel:      target.Model,
 		ToolCallTimeout:   r.engine.config.ToolCallTimeout,
 		ContextCompaction: r.engine.config.ContextCompaction,
-	}, r.engine.spec, append(subOpts, WithEngineToolsConfig(EngineToolsConfig{
+	}, spec, append(subOpts, WithEngineToolsConfig(EngineToolsConfig{
 		SpawnEnabled:  canSpawn,
 		CoderEnabled:  false,
 		CoderEnv:      r.engine.engineToolsConfig.CoderEnv,
 		WorkerNameSet: r.engine.engineToolsConfig.WorkerNameSet,
+		WorkerRoles:   r.engine.engineToolsConfig.WorkerRoles,
 	}))...)
 
 	final, _, err := subEngine.Run(ctx, BuildSubtaskTask(req.Task, req.OutputSchema), RunOptions{

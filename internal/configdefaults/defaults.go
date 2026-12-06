@@ -286,6 +286,9 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.coder.bypass_approvals.grok", false)
 	v.SetDefault("tools.agent_name_set", "scientists")
 	v.SetDefault("avatars.name_set", "rare")
+	// A role set (internal/rolesets) in place of the name set, per kind; empty means names.
+	v.SetDefault("tools.agent_role_set", "")
+	v.SetDefault("avatars.role_set", "")
 
 	// Platform-specific shell tool defaults:
 	// - Windows: PowerShell enabled, Bash disabled

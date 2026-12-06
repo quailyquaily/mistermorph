@@ -25,6 +25,19 @@ type EngineToolsConfig struct {
 	// its spawn and coder workers from; empty or unknown means the scientists. Nested runs and
 	// resumed tasks keep the set of their task.
 	WorkerNameSet string
+	// WorkerRoles gives the role set (worker_roles.go) a task started by this engine takes its
+	// spawn and coder workers' roles from, in place of the name set; nil, or a nil result, means
+	// the workers are named from WorkerNameSet. It is read when a task starts and when a tool's
+	// parameters are listed.
+	WorkerRoles func() *WorkerRoleSet
+}
+
+// workerRoles is the role set new tasks' workers take, nil without one.
+func (c EngineToolsConfig) workerRoles() *WorkerRoleSet {
+	if c.WorkerRoles == nil {
+		return nil
+	}
+	return c.WorkerRoles().clone()
 }
 
 func DefaultEngineToolsConfig() EngineToolsConfig {
@@ -36,6 +49,8 @@ func DefaultEngineToolsConfig() EngineToolsConfig {
 type spawnToolDeps struct {
 	LookupTool func(name string) (tools.Tool, bool)
 	Runner     SubtaskRunner
+	// Roles is EngineToolsConfig.workerRoles: with a role set the tool offers and requires `role`.
+	Roles func() *WorkerRoleSet
 }
 
 type coderToolDeps struct {
@@ -53,6 +68,8 @@ type coderToolDeps struct {
 	Usage func() *coderusage.Recorder
 	// ReadAgyQuota reads the Antigravity CLI's quota after an agy run; nil reads none.
 	ReadAgyQuota func(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error)
+	// Roles is EngineToolsConfig.workerRoles: with a role set the tool offers and requires `role`.
+	Roles func() *WorkerRoleSet
 }
 
 // registerEngineTools registers the enabled engine tools and returns the prompt blocks that go
@@ -62,6 +79,7 @@ func registerEngineTools(reg *tools.Registry, cfg EngineToolsConfig, spawnDeps s
 		return nil
 	}
 	var blocks []PromptBlock
+	spawnDeps.Roles, coderDeps.Roles = cfg.workerRoles, cfg.workerRoles
 	if cfg.SpawnEnabled || cfg.ToolTriggers[spawnToolName] {
 		if err := reg.Replace(newSpawnTool(spawnDeps)); err != nil {
 			panic(err)

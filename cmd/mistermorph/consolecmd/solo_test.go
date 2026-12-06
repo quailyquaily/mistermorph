@@ -40,8 +40,12 @@ type soloProvider struct {
 	requests []string
 	// threadTask is the task "solo-dispatch" gives its thread ("thread-block …" when empty).
 	threadTask string
-	entered    chan struct{}
-	release    chan struct{}
+	// threadRole is the role "solo-dispatch" gives its thread; none when empty.
+	threadRole string
+	// models is the model each recorded request asked for, in the order of requests.
+	models  []string
+	entered chan struct{}
+	release chan struct{}
 }
 
 func newSoloProvider() *soloProvider {
@@ -79,6 +83,7 @@ func (p *soloProvider) snapshot() []string {
 
 func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Model    string        `json:"model"`
 		Messages []llm.Message `json:"messages"`
 		Stream   bool          `json:"stream"`
 	}
@@ -91,6 +96,8 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(string(raw), "console_task_id") && len(req.Messages) > 0 {
 		p.mu.Lock()
 		p.requests = append(p.requests, string(raw))
+		p.models = append(p.models, req.Model)
+		role := p.threadRole
 		p.mu.Unlock()
 		last := req.Messages[len(req.Messages)-1]
 		userText := ""
@@ -113,7 +120,11 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if cut := strings.IndexAny(dir, " \n\"\\"); cut >= 0 {
 				dir = dir[:cut]
 			}
-			args, _ := json.Marshal(map[string]any{"title": "Build report", "task": p.dispatchedTask(), "workspace": dir})
+			call := map[string]any{"title": "Build report", "task": p.dispatchedTask(), "workspace": dir}
+			if role != "" {
+				call["role"] = role
+			}
+			args, _ := json.Marshal(call)
 			writeSoloToolCall(w, "work_thread", string(args))
 			return
 		case strings.Contains(userText, "solo-recall") && toolResults == 0:

@@ -3,6 +3,7 @@ package agentsettings
 import (
 	"context"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"net/http"
 	"strings"
 
@@ -30,7 +31,7 @@ func (o *readOnlyOwner) CurrentReader() Reader {
 	return o.reader
 }
 
-func (o *readOnlyOwner) View(context.Context) (AgentSettingsView, error) {
+func (o *readOnlyOwner) View(ctx context.Context) (AgentSettingsView, error) {
 	if o == nil || o.reader == nil {
 		return AgentSettingsView{}, fmt.Errorf("agent settings reader is unavailable")
 	}
@@ -59,7 +60,7 @@ func (o *readOnlyOwner) View(context.Context) (AgentSettingsView, error) {
 	if reason == "" {
 		reason = "settings writer is unavailable"
 	}
-	return AgentSettingsView{
+	view := AgentSettingsView{
 		LLM:            llmSettings,
 		EnvManaged:     envManaged,
 		Skills:         skills,
@@ -72,7 +73,11 @@ func (o *readOnlyOwner) View(context.Context) (AgentSettingsView, error) {
 		ConfigSource:   "runtime",
 		ReadOnly:       true,
 		ReadOnlyReason: reason,
-	}, nil
+	}
+	if err := viewRoleSets(ctx, roleSetStore(o.reader), &view); err != nil {
+		return AgentSettingsView{}, err
+	}
+	return view, nil
 }
 
 func (o *readOnlyOwner) Update(context.Context, AgentSettingsUpdate) (AgentSettingsView, error) {
@@ -102,5 +107,6 @@ func toolsSettingsFromReader(reader Reader) ToolsSettingsPayload {
 		Bash:             ToolEnabledPayload{Enabled: reader.GetBool("tools.bash.enabled")},
 		PowerShell:       ToolEnabledPayload{Enabled: reader.GetBool("tools.powershell.enabled")},
 		AgentNameSet:     agent.NormalizeWorkerNameSet(reader.GetString(agentNameSetConfigPath)),
+		AgentRoleSet:     strings.TrimSpace(reader.GetString(rolesets.WorkerConfigKey)),
 	}
 }

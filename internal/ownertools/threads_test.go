@@ -152,3 +152,100 @@ func TestWorkThreadDescriptionSaysItIsAnAvatar(t *testing.T) {
 		}
 	}
 }
+
+func threadRoles() *agent.WorkerRoleSet {
+	return &agent.WorkerRoleSet{ID: "engineering", Roles: []agent.WorkerRole{
+		{ID: "lead", Name: "Lead", UseWhen: "Coordinating work.", Prompt: "LEAD-PROMPT"},
+		{ID: "builder", Name: "Builder", UseWhen: "Structured changes.", Prompt: "BUILDER-PROMPT", ModelProfile: "fast"},
+	}}
+}
+
+// With the avatars on a role set a new thread needs a role: one is offered, a call without one or
+// with one the set does not have fails and is told the roles, and never a prompt. A thread
+// continued keeps who it is.
+func TestWorkThreadTakesARole(t *testing.T) {
+	f := newFixture(t)
+	dir := mustMkdir(t, filepath.Join(f.root, "proj"))
+	if err := f.ws.RecordUse(dir, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	var roles *agent.WorkerRoleSet
+	f.deps.ThreadRoles = func() *agent.WorkerRoleSet { return roles }
+	tool, started := f.workThread("go")
+
+	// On a name set: no role is offered, none is needed, and one given is not used.
+	if strings.Contains(tool.ParameterSchema(), `"role"`) {
+		t.Fatalf("role is offered without a role set: %s", tool.ParameterSchema())
+	}
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "x", "task": "y", "workspace": dir, "role": "builder"}); err != nil {
+		t.Fatalf("on a name set: %v", err)
+	}
+	if got := started.reqs[len(started.reqs)-1].Role; got != "" {
+		t.Fatalf("role on a name set = %q", got)
+	}
+
+	roles = threadRoles()
+	schema := tool.ParameterSchema()
+	for _, want := range []string{`"role"`, "lead (Lead): Coordinating work.", "builder (Builder): Structured changes.", `"enum":["lead","builder"]`} {
+		if !strings.Contains(schema, want) {
+			t.Fatalf("schema lacks %q: %s", want, schema)
+		}
+	}
+	if strings.Contains(schema, "PROMPT") {
+		t.Fatalf("schema shows a prompt: %s", schema)
+	}
+	before := len(started.reqs)
+	for name, params := range map[string]map[string]any{
+		"no role":      {"title": "x", "task": "y", "workspace": dir},
+		"unknown role": {"title": "x", "task": "y", "workspace": dir, "role": "painter"},
+	} {
+		_, err := callThread(t, tool, ownerCtx(), params)
+		if err == nil || !strings.Contains(err.Error(), "lead (Lead): Coordinating work.") || !strings.Contains(err.Error(), "builder (Builder)") || strings.Contains(err.Error(), "PROMPT") {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	if len(started.reqs) != before {
+		t.Fatal("a thread started without a role")
+	}
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "x", "task": "y", "workspace": dir, "role": "builder"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := started.reqs[len(started.reqs)-1]; got.Role != "builder" || got.TopicID != "" {
+		t.Fatalf("request = %+v", got)
+	}
+
+	// More work for an existing thread: it keeps who it is, so no role is needed or passed on.
+	topicID := f.topic("Migration")
+	if _, _, err := f.ws.Set(ConsoleScopePrefix+topicID, workspace.Attachment{WorkspaceDir: f.topicWS}); err != nil {
+		t.Fatal(err)
+	}
+	for _, params := range []map[string]any{
+		{"task": "next step", "workspace": f.topicWS, "topic_id": topicID},
+		{"task": "next step", "workspace": f.topicWS, "topic_id": topicID, "role": "lead"},
+	} {
+		if _, err := callThread(t, tool, ownerCtx(), params); err != nil {
+			t.Fatalf("continue %v: %v", params, err)
+		}
+		if got := started.reqs[len(started.reqs)-1]; got.Role != "" || got.TopicID != topicID {
+			t.Fatalf("request = %+v", got)
+		}
+	}
+}
+
+// The thread's result says who works in it when its avatar took a role.
+func TestWorkThreadReportsItsHelper(t *testing.T) {
+	f := newFixture(t)
+	dir := mustMkdir(t, filepath.Join(f.root, "proj"))
+	if err := f.ws.RecordUse(dir, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	f.deps.ThreadRoles = threadRoles
+	deps := f.deps
+	tool := NewWorkThread(deps, func(_ context.Context, req ThreadRequest) (ThreadStarted, error) {
+		return ThreadStarted{TopicID: "t", TaskID: "task", Title: req.Title, Workspace: req.WorkspaceDir, Helper: "Builder-2"}, nil
+	})
+	out, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "x", "task": "y", "workspace": dir, "role": "builder"})
+	if err != nil || !strings.Contains(out, `"works_as":"Builder-2"`) {
+		t.Fatalf("result = %s, %v", out, err)
+	}
+}

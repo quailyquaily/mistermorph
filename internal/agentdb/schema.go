@@ -19,6 +19,7 @@ func migrations() []sqlitedb.Migration {
 		{Name: "give job runs their task record", SQL: jobRunTaskSQL},
 		{Name: "create workspace uses", SQL: workspaceUsesSQL},
 		{Name: "create the models last set per inference provider", SQL: providerModelsSQL},
+		{Name: "create role sets and roles", SQL: roleSetsSQL},
 	}
 }
 
@@ -397,5 +398,31 @@ CREATE TABLE llm_provider_models (
 	updated_at         TEXT NOT NULL,
 	CHECK (inference_provider <> ''),
 	CHECK (model <> '')
+);
+`
+
+// roleSetsSQL: the owner's role sets (internal/rolesets): the sets made from nothing and the
+// templates the owner changed, each with its roles in order. A row with deleted = 1 is a template
+// the owner deleted, kept so that the template stays gone; it has no roles.
+const roleSetsSQL = `
+CREATE TABLE role_sets (
+	id         TEXT PRIMARY KEY CHECK (id <> ''),
+	position   INTEGER NOT NULL,
+	name       TEXT NOT NULL DEFAULT '',
+	template   TEXT NOT NULL DEFAULT '',
+	deleted    INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE roles (
+	set_id        TEXT NOT NULL REFERENCES role_sets (id) ON DELETE CASCADE,
+	id            TEXT NOT NULL CHECK (id <> ''),
+	position      INTEGER NOT NULL,
+	name          TEXT NOT NULL,
+	use_when      TEXT NOT NULL DEFAULT '',
+	prompt        TEXT NOT NULL DEFAULT '',
+	model_profile TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (set_id, id)
 );
 `

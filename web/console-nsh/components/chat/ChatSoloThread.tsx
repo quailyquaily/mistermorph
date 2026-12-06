@@ -30,6 +30,9 @@ export interface SoloParticipant {
   name: string;
   nameSet?: string;
   nameIndex?: number;
+  /** The role the worker took and its set, when the subagents and coders are on a role set. */
+  role?: string;
+  roleSet?: string;
   profileImageIndex?: number;
   kind: "subagent" | "coder";
   status: string;
@@ -91,10 +94,14 @@ function SoloParticipants(props: { roster: SoloRoster }) {
 }
 
 /** A topic's avatar as the runtime records it, read (lib/core/avatar-identity.js `topicAvatar`): its
- *  name set, the name's index there, and its logo's colourway. */
+ *  name set and the name's index there, or the role it took, its set and the name it goes by; and
+ *  its logo's colourway. */
 export interface TopicAvatar {
-  nameSet: string;
-  nameIndex: number;
+  nameSet?: string;
+  nameIndex?: number;
+  role?: string;
+  roleSet?: string;
+  name?: string;
   profileImageIndex: number;
 }
 

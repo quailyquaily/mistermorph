@@ -25,6 +25,12 @@ type WorkerMetadata struct {
 	// NameIndex picks from the set's name pools: entry NameIndex % pool size, with the suffix
 	// "-<n+1>" for the n = NameIndex / pool size round, once a task has used every name.
 	NameIndex *int `json:"name_index,omitempty"`
+	// RoleSet and Role are the role set and the role's ID of a worker that took a role
+	// (worker_roles.go) in place of a name from a name set: Name is then the role's name, with
+	// "-<n>" for the n-th worker with the role at one time, and NameSet and NameIndex are absent.
+	// They are a record: editing or deleting the set later changes nothing here.
+	RoleSet string `json:"role_set,omitempty"`
+	Role    string `json:"role,omitempty"`
 	// ProfileImageIndex picks one of the logo styles.
 	ProfileImageIndex *int            `json:"profile_image_index,omitempty"`
 	Processes         []WorkerProcess `json:"processes,omitempty"`
@@ -44,7 +50,11 @@ type workerScope struct {
 	// seed decides the task's name and profile image orders; 0 keeps the legacy sequential order.
 	seed uint64
 	// nameSet is the pool the task's workers are named from, fixed when the task starts.
-	nameSet       string
+	nameSet string
+	// roleSet, when set, is the role set the task's workers take roles from in place of names;
+	// roleBusy holds, per role, the ordinals of the workers with it that are still at work.
+	roleSet       *WorkerRoleSet
+	roleBusy      map[string]map[int]bool
 	names         []int
 	profileImages []int
 	calls         map[string]*workerState
@@ -115,13 +125,7 @@ func workerName(nameSet string, nameIndex int) string {
 // withWorkerScope shares one allocator across a task and all its nested runs. A new scope names
 // its workers from nameSet; a nested run keeps the scope, and so the set, of its task.
 func withWorkerScope(ctx context.Context, nameSet string) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if _, ok := ctx.Value(workerScopeKey{}).(*workerScope); ok {
-		return ctx
-	}
-	return context.WithValue(ctx, workerScopeKey{}, newWorkerScope(newWorkerSeed(), nameSet))
+	return withWorkerScopeRoles(ctx, nameSet, nil)
 }
 
 // withResumedWorkerScope is withWorkerScope for a run resumed after an approval pause: it

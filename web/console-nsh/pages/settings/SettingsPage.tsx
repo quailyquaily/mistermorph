@@ -36,7 +36,7 @@ import {
 import { t } from "./i18n";
 import { createSettingsStore, type SettingsStore } from "./store";
 import { SettingsDialogs } from "./SettingsDialogs";
-import { PersonaSection } from "./sections/PersonaSection";
+import { PersonaSection, RoleSetPane } from "./sections/PersonaSection";
 import { AgentSection, ProfilePane } from "./sections/AgentSection";
 import { ToolsSection } from "./sections/ToolsSection";
 import { McpSection } from "./sections/McpSection";
@@ -600,6 +600,9 @@ export function SettingsPage() {
                   <If when={showPanelPane() && sectionID() === "agent"}>
                     <ProfilePane s={s} sheet={mobile()} />
                   </If>
+                  <If when={showPanelPane() && sectionID() === "persona"}>
+                    <RoleSetPane s={s} sheet={mobile()} />
+                  </If>
                   <If when={showPanelPane() && sectionID() === "channels"}>
                     <ChannelPane s={s} sheet={mobile()} />
                   </If>
@@ -611,7 +614,7 @@ export function SettingsPage() {
                   saving={s.sectionSaving()}
                   busy={s.sectionSaveBusy()}
                   onSave={() => void s.saveSection()}
-                  overSheet={mobile() && Boolean(s.openChannel() || s.openedProfile())}
+                  overSheet={mobile() && Boolean(s.openChannel() || s.openedProfile() || s.roleSets.opened())}
                 />
               </View>
               <SettingsDialogs s={s} />

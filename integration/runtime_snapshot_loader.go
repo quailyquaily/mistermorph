@@ -2,6 +2,7 @@ package integration
 
 import (
 	"errors"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"log/slog"
 	"strings"
 
@@ -77,6 +78,7 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 			ToolsCoderEnabled:         v.GetBool("tools.coder.enabled"),
 			ToolsCoderEnv:             shellenv.CoderEnvFromConfig(v),
 			ToolsAgentNameSet:         agent.NormalizeWorkerNameSet(v.GetString("tools.agent_name_set")),
+			ToolsAgentRoles:           rolesets.WorkerRoles(v),
 			ToolsPlanCreateEnabled:    v.GetBool("tools.plan_create.enabled"),
 			ToolsPlanCreateMaxSteps:   v.GetInt("tools.plan_create.max_steps"),
 			ToolsJobManageEnabled:     jobconfig.ToolEnabled(v),

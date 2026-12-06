@@ -1043,6 +1043,7 @@ func (e *Engine) requestToolApproval(ctx context.Context, st *engineLoopState, s
 		WorkersAllocated:        workers,
 		WorkerSeed:              workerSeed,
 		WorkerNameSet:           workerNameSet,
+		WorkerRoleSet:           workerRolesFromContext(ctx).clone(),
 		SessionID:               st.sessionID,
 		RunID:                   st.runID,
 		Model:                   st.model,
@@ -1107,9 +1108,14 @@ func (e *Engine) executeTool(ctx context.Context, st *engineLoopState, step int,
 // executeFoundTool runs a tool already found for the call, with the run's context values.
 func (e *Engine) executeFoundTool(ctx context.Context, st *engineLoopState, step int, tc *ToolCall, tool tools.Tool) (string, error) {
 	activityID := toolActivityID(step, tc)
-	toolCtx := withToolActivity(withWorkerScope(ctx, e.engineToolsConfig.WorkerNameSet), activityID, tc.ParentID)
+	toolCtx := withToolActivity(withWorkerScopeRoles(ctx, e.engineToolsConfig.WorkerNameSet, e.engineToolsConfig.workerRoles()), activityID, tc.ParentID)
 	if tc.Name == "spawn" || tc.Name == "coder" {
-		toolCtx = context.WithValue(toolCtx, workerContextKey{}, allocateWorker(toolCtx, workerCallKey(toolCtx, activityID)))
+		// A call that names no role its task's role set has gets no worker: the tool refuses it.
+		worker, release := allocateToolWorker(toolCtx, workerCallKey(toolCtx, activityID), tc.Params)
+		defer release()
+		if worker != nil {
+			toolCtx = context.WithValue(toolCtx, workerContextKey{}, worker)
+		}
 	}
 	EmitEvent(toolCtx, nil, Event{
 		Kind:             EventKindToolStart,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
@@ -28,6 +29,9 @@ type ThreadRequest struct {
 	WorkspaceDir string
 	// OriginTaskID is the Solo task whose run starts the thread.
 	OriginTaskID string
+	// Role is the ID of the role a new thread's avatar takes, with the avatars on a role set; ""
+	// otherwise, and for an existing thread, which keeps who it is.
+	Role string
 }
 
 // ThreadStarted is the thread's task as it was submitted.
@@ -37,6 +41,8 @@ type ThreadStarted struct {
 	Title     string
 	Workspace string
 	Continued bool
+	// Helper is the name the thread's avatar goes by when it took a role ("Builder"), else "".
+	Helper string
 }
 
 // ThreadStarter submits a work thread's task to the runtime's own task queue, records the thread's
@@ -76,19 +82,26 @@ func (t *WorkThreadTool) Description() string {
 }
 
 func (t *WorkThreadTool) ParameterSchema() string {
-	return schema(map[string]any{
+	properties := map[string]any{
 		"title":     prop("string", "The thread's title, a few words naming the work. Required for a new thread."),
 		"task":      prop("string", "What the thread should do, complete and self-contained: the goal, what to look at, what to report back."),
 		"workspace": prop("string", "The thread's workspace folder: an absolute path or one starting with ~/."),
 		"topic_id":  prop("string", "An existing thread's topic ID, to give it more work instead of starting a new one."),
-	}, "task", "workspace")
+	}
+	// With the avatars on a role set, a new thread takes a role. It is offered only then.
+	if roles := t.deps.threadRoles(); len(roles) > 0 {
+		role := agent.RoleParamSchema("a new thread", roles)
+		role["description"] = role["description"].(string) + " Required for a new thread; a thread continued with topic_id keeps the role it has."
+		properties["role"] = role
+	}
+	return schema(properties, "task", "workspace")
 }
 
 func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (string, error) {
 	if err := checkCall(ctx, t.Name(), t.deps); err != nil {
 		return "", err
 	}
-	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id"); err != nil {
+	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id", "role"); err != nil {
 		return "", err
 	}
 	if t.start == nil {
@@ -109,6 +122,17 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	if topicID == "" && title == "" {
 		return "", fmt.Errorf("title is required for a new thread")
 	}
+	// A new thread's avatar takes a role while the avatars are on a role set: a call without one,
+	// or with one the set does not have, fails and is told the roles. An existing thread keeps
+	// who it is, and with the avatars on a name set a role is not used.
+	roleID := ""
+	if roles := t.deps.threadRoles(); len(roles) > 0 && topicID == "" {
+		role, err := agent.PickRole(params, roles)
+		if err != nil {
+			return "", err
+		}
+		roleID = role.ID
+	}
 	dir, err := t.deps.threadWorkspace(stringParam(params, "workspace"))
 	if err != nil {
 		return "", err
@@ -124,6 +148,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		Task:         task,
 		WorkspaceDir: dir,
 		OriginTaskID: strings.TrimSpace(t.deps.RunID),
+		Role:         roleID,
 	})
 	if err != nil {
 		return "", err
@@ -136,6 +161,9 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		"state":     daemonruntime.SoloThreadRunning,
 		"continued": started.Continued,
 		"note":      "The thread runs in the background. Tell the user briefly what it does; its card in Solo shows its state, and its summary comes to Solo when it ends. Do not wait for it or check on it now.",
+	}
+	if started.Helper != "" {
+		out["works_as"] = started.Helper
 	}
 	return result(out)
 }

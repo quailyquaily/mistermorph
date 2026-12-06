@@ -56,6 +56,11 @@ type resumeState struct {
 	// WorkerNameSet is the name set the task's workers come from, so workers started after
 	// the pause keep it even if the preference changed meanwhile. Absent in older states.
 	WorkerNameSet string `json:"worker_name_set,omitempty"`
+	// WorkerRoleSet is the role set the task's workers take their roles from, whole: each role's
+	// prompt and model profile as they were when the task began, so workers started after the
+	// pause get them even if the owner changed or deleted the set meanwhile. Absent for a task
+	// on a name set, and in older states.
+	WorkerRoleSet *WorkerRoleSet `json:"worker_role_set,omitempty"`
 	// Workspace keeps the workspace the run switched to (workspace_use), so the resumed run goes
 	// on there. Absent when the run never switched. Older states may also list "approved"
 	// workspaces; that list is ignored.

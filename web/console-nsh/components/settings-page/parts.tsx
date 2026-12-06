@@ -47,18 +47,34 @@ export function SettingSwitch(props: {
   );
 }
 
-/** A labelled field: label above, the control, a note below (`.settings-field`). */
-export function SettingField(props: { label: string; note?: string; children?: JSX.Element; right?: JSX.Element; testID?: string; class?: string }) {
+/** The label of a field nested in a list's item: 12pt, medium, in the quieter ink. */
+export const SMALL_LABEL_CLASS = "text-xs text-(--text-xs) leading-(--leading-16) text-subtle";
+
+/**
+ * A labelled field: label above, the control, a note below (`.settings-field`). `small` is a field
+ * nested in an item of a list (a role of a role set): the 12pt label, closer to its control.
+ */
+export function SettingField(props: {
+  label: string;
+  note?: string;
+  children?: JSX.Element;
+  right?: JSX.Element;
+  small?: boolean;
+  testID?: string;
+  class?: string;
+}) {
   const reveal = useRevealRow(() => props.label);
   return (
     <View
       ref={reveal.ref}
       style={reveal.style()}
-      class={`gap-[5px] rounded-(--radius) ${reveal.ringed() ? "ring-2 ring-blue" : ""} ${props.class ?? ""}`}
+      class={`${props.small ? "gap-1" : "gap-[5px]"} rounded-(--radius) ${reveal.ringed() ? "ring-2 ring-blue" : ""} ${props.class ?? ""}`}
       testID={props.testID}
     >
       <View class="flex-row items-center justify-between gap-3">
-        <Text class="min-w-0 shrink text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">{props.label}</Text>
+        <Text class={`min-w-0 shrink font-medium ${props.small ? SMALL_LABEL_CLASS : "text-sm text-(--text-sm) leading-(--leading-18-9) text-foreground"}`}>
+          {props.label}
+        </Text>
         <If when={props.right}>
           <View class="shrink-0">{props.right}</View>
         </If>
@@ -169,36 +185,46 @@ export function SettingRow(props: {
  * Content folded under a summary line (the Vue page's <details>): a caret that turns a quarter
  * when open (`.settings-remote-advanced`), a 14pt title over a 12pt note. Folded content keeps
  * its drafts.
+ *
+ * `flush` is a fold that is an item of a list in a pane (a role of a role set): no side padding, so
+ * the rows share the pane's left edge with its fields; the content starts under the title, past the
+ * caret, and that indent alone shows the nesting; the note is one line and steps aside while the
+ * fold is open (the content says it then).
  */
 export function Fold(props: {
   open: boolean;
   onToggle: () => void;
   title: string;
   note?: string;
+  flush?: boolean;
   children?: JSX.Element;
   testID?: string;
   class?: string;
 }) {
   return (
-    <Collapsible open={props.open} content={<View class="gap-4 pt-4">{props.children}</View>} class={props.class}>
+    <Collapsible
+      open={props.open}
+      content={<View class={props.flush ? "gap-3 pb-4 pl-6" : "gap-4 pt-4"}>{props.children}</View>}
+      class={props.class}
+    >
       <View
         role="button"
         accessibilityLabel={props.title}
         accessibilityState={{ expanded: props.open }}
         onPress={() => props.onToggle()}
         testID={props.testID}
-        class="flex-row items-center gap-3 border-t border-line-soft p-4"
+        class={`flex-row items-center gap-3 border-t border-line-soft ${props.flush ? "min-h-11 py-3" : "p-4"}`}
       >
         <View
           class="transition-transform duration-160"
           style={{ transform: [{ rotate: props.open ? "90deg" : "0deg" }] }}
         >
-          <Icon name="PhCaretRight" size={16} color="muted-foreground" />
+          <Icon name="PhCaretRight" size={props.flush ? 12 : 16} color="muted-foreground" />
         </View>
-        <View class="flex-1 gap-1">
-          <Text class="text-sm text-(--text-sm) font-medium text-foreground">{props.title}</Text>
-          <If when={props.note}>
-            <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.note}</Text>
+        <View class={`min-w-0 flex-1 ${props.flush ? "gap-0.5" : "gap-1"}`}>
+          <Text class={`text-sm text-(--text-sm) font-medium text-foreground ${props.flush ? "line-clamp-1" : ""}`}>{props.title}</Text>
+          <If when={props.note && !(props.flush && props.open)}>
+            <Text class={`text-xs text-(--text-xs) text-muted-foreground ${props.flush ? "line-clamp-1" : ""}`}>{props.note}</Text>
           </If>
         </View>
       </View>

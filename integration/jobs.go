@@ -255,6 +255,7 @@ func (rt *Runtime) jobRunOptions(snap runtimeSnapshot) awarenessruntime.RunOptio
 		CoderEnabled:  snap.Registry.ToolsCoderEnabled,
 		CoderEnv:      snap.Registry.ToolsCoderEnv,
 		WorkerNameSet: snap.Registry.ToolsAgentNameSet,
+		WorkerRoles:   snap.Registry.ToolsAgentRoles,
 	}
 	rt.gateEngineTools(&engineTools)
 	return awarenessruntime.RunOptions{
