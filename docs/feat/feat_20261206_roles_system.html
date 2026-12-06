@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Role sets: helpers that take a role in place of a name</title>
+<!--
+date: 2026-12-06
+title: Role sets: helpers that take a role in place of a name
+status: draft
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  /* The Console's own tokens (web/console-nsh/theme.json, Aojashin). */
+  :root {
+    --background: #f3f7fb;
+    --card: #fcfcff;
+    --foreground: #17182b;
+    --subtle: #2c435c;
+    --muted-foreground: #4d6683;
+    --placeholder: #778da6;
+    --line: #39587b3d;
+    --line-soft: #39587b24;
+    --field: #ffffffeb;
+    --hover: #39587b12;
+    --selection: #39587b1f;
+    --blue: #3f6793;
+    --danger: #b23b24;
+    --sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #ffffff; color: var(--foreground); font-family: var(--sans); font-size: 15px; line-height: 1.6; }
+  main { max-width: 960px; margin: 0 auto; padding: 40px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 40px 0 8px; }
+  h3 { font-size: 15px; margin: 24px 0 4px; }
+  p, ul { margin: 8px 0; }
+  ul { padding-left: 20px; }
+  code { font-family: var(--mono); font-size: 0.9em; background: #edf3f8; border-radius: 2px; padding: 0 4px; }
+  pre { margin: 12px 0; padding: 12px 14px; background: #edf3f8; border-radius: 6px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+  .meta { font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); }
+  .note { color: var(--subtle); }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); }
+  th { font-weight: 500; color: var(--subtle); }
+  .scroll { overflow-x: auto; }
+
+  /* A piece of the Settings page, as the Console draws it. */
+  .board-title { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted-foreground); margin: 24px 0 8px; }
+  .board { background: var(--background); border: 1px solid var(--line-soft); border-radius: 6px; padding: 16px; font-size: 14px; line-height: 1.35; }
+  :where(.board button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+  .board button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  .card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
+  .card-head, .pane-head { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line-soft); padding: 0 16px; }
+  .card-head { height: 48px; }
+  .caps { font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--subtle); }
+  .card-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .fields { display: flex; flex-wrap: wrap; gap: 12px; }
+  .field { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 5px; position: relative; }
+  .label { font-weight: 500; line-height: 18.9px; }
+  .small-label { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--subtle); }
+  .box { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
+  .box span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hint { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+  .sub { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+  .rows { border-top: 1px solid var(--line-soft); }
+  .row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 8px; border-bottom: 1px solid var(--line-soft); }
+  .row:hover { background: #3f67930f; }
+  .row.on { background: #3f67931a; }
+  .row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .row-text b { font-weight: 500; }
+  .row-text span { font-size: 12px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .add { width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; border: 1px dashed #3f679359; border-radius: 8px; background: #ffffffa3; }
+  .menu { margin-top: 6px; padding: 4px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: #ffffff; box-shadow: 0 8px 24px #182e4826; }
+  .menu div { height: 36px; padding: 0 10px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .menu .picked { background: var(--selection); }
+  .menu .taken { color: var(--placeholder); }
+  .menu small { font-size: 12px; color: var(--muted-foreground); }
+
+  /* The side pane. */
+  .pane { max-width: 448px; border: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; }
+  .pane-head { height: 50px; background: var(--background); padding-right: 10px; }
+  .pane-head .caps { letter-spacing: 0.02em; text-transform: none; }
+  .pane-head .hint { flex: 1; }
+  .icon { width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .icon:hover, .text-danger:hover { background: var(--hover); }
+  .pane-body { padding: 16px 16px 24px; display: flex; flex-direction: column; gap: 20px; }
+  .list-head { height: 28px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .list-head .icon { margin-right: -6px; }
+  .roles { border-bottom: 1px solid var(--line-soft); }
+  .role { border-top: 1px solid var(--line-soft); }
+  .role-head { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+  .role-head svg { flex: none; transition: transform 160ms; }
+  .role.open .role-head svg { transform: rotate(90deg); }
+  .role.open .row-text span { display: none; }
+  .role-body { display: none; flex-direction: column; gap: 12px; padding: 0 0 16px 24px; }
+  .role.open .role-body { display: flex; }
+  .role-body .field { flex: none; gap: 4px; }
+  .prompt-head { height: 16px; display: flex; align-items: center; justify-content: space-between; }
+  .prompt-head .icon { margin-right: -6px; }
+  .text-danger { color: var(--danger); font-weight: 500; border-radius: 8px; }
+  .remove { align-self: flex-start; height: 28px; margin-left: -8px; padding: 0 8px; font-size: 12px; }
+  .pane-foot { display: flex; justify-content: flex-end; padding: 12px 16px 16px; border-top: 1px solid var(--line-soft); }
+  .pane-foot .text-danger { height: 36px; padding: 0 12px; }
+  @media (prefers-reduced-motion: reduce) { .role-head svg { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+
+<p class="meta">2026-12-06 · status: draft</p>
+<h1>Role sets: helpers that take a role in place of a name</h1>
+<p class="note">The agent's helpers (the avatars in its topics, its subagents and its coders) are named from name sets today. This note adds role sets beside them. A role is a name with instructions of its own, so the agent can choose who does a piece of work by what the work needs.</p>
+
+<h2>Goal</h2>
+<ul>
+  <li>Let the owner define roles: a name, when to use it, a prompt of its own and, if wanted, a model.</li>
+  <li>Let the agent pick a role each time it starts a thread, a subagent or a coder.</li>
+  <li>Ship role sets for common scenarios that work as they are, and let the owner make their own.</li>
+  <li>Keep name sets working exactly as now for anyone who wants no roles.</li>
+</ul>
+
+<h2>A name set or a role set</h2>
+<p>Each kind of helper takes one set, as today: avatars take one, and subagents and coders take one. A set is now one of two things, and a kind never has both at once.</p>
+<div class="scroll">
+<table>
+  <tr><th></th><th>Name set</th><th>Role set</th></tr>
+  <tr><td>What it holds</td><td>A pool of names (Great scientists, Rare names, …)</td><td>A list of roles the owner can edit</td></tr>
+  <tr><td>Who picks for a helper</td><td>The runtime, in the task's random order</td><td>The agent, by what the work needs</td></tr>
+  <tr><td>What the helper gets</td><td>A name</td><td>The role's name, its prompt and its model profile</td></tr>
+  <tr><td>Limits or advice to the agent</td><td>None</td><td>Each role's "use when" line</td></tr>
+  <tr><td>Shared by avatars and subagents</td><td>Never (as today)</td><td>Allowed</td></tr>
+</table>
+</div>
+<p>A name set is the plain case of the same idea: helpers with a name and nothing else.</p>
+
+<h2>A role</h2>
+<div class="scroll">
+<table>
+  <tr><th>Field</th><th>Read by</th><th>What it holds</th></tr>
+  <tr><td><code>id</code></td><td>The agent</td><td>The value it passes to assign the role. Made from the name when the role is created, then fixed; the owner never types it.</td></tr>
+  <tr><td><code>name</code></td><td>People</td><td>What the helper is called: "Builder", "Reviewer". Any words the owner likes; "Orchestrator" has no special meaning.</td></tr>
+  <tr><td><code>use_when</code></td><td>The agent</td><td>One line on what work suits the role. The agent chooses by it.</td></tr>
+  <tr><td><code>prompt</code></td><td>The helper</td><td>Instructions added to the helper's own, for as long as it works.</td></tr>
+  <tr><td><code>model_profile</code></td><td>The runtime</td><td>Optional. One of the owner's <code>llm.profiles</code> with the text ability.</td></tr>
+</table>
+</div>
+<p>A role carries no tool list and no choice of coder. Those stay with the call that starts the helper.</p>
+<p>Two helpers with one role at the same time are told apart as name sets do it once a pool runs out: "Builder" and "Builder-2".</p>
+
+<h2>Role sets and templates</h2>
+<ul>
+  <li><strong>Templates</strong> ship with the runtime, one per common scenario (engineering first). They can be picked as they are. A template names no model profile, because profiles are the owner's own.</li>
+  <li><strong>The owner's sets</strong> are made from nothing or by changing a template. A changed template is saved as the owner's set under the same name, so a later update to the templates never overwrites it.</li>
+</ul>
+<pre>id: engineering
+name: Engineering Team
+roles:
+  - id: architect
+    name: Architect
+    use_when: System design, specs and architecture reviews.
+    prompt: >-
+      Own system design, technical trade-offs, specs, and code architecture
+      reviews. Favor simple, durable designs.
+  - id: builder
+    name: Builder
+    use_when: Structured changes across many files.
+    prompt: >-
+      Execute structured multi-file implementations with clean git/worktree
+      discipline and full test verification.
+  - id: reviewer
+    name: Reviewer
+    use_when: Checking finished work. Read-only.
+    prompt: >-
+      Perform read-only audits, verify test coverage and edge cases,
+      and grade execution quality honestly.</pre>
+
+<h2>Assigning a role</h2>
+<p>Once a kind of helper is on a role set, a role is required each time the agent starts one. A call with no role, or with an <code>id</code> the set does not have, fails, and the error lists the roles.</p>
+<div class="scroll">
+<table>
+  <tr><th>Helper</th><th>Assigned with</th><th>Where the prompt goes</th><th>Model profile</th></tr>
+  <tr><td>A Solo work thread (avatar)</td><td><code>work_thread</code>'s <code>role</code></td><td>The thread topic's instructions, for every task in it</td><td>The thread's model</td></tr>
+  <tr><td>A <code>spawn</code> subagent</td><td><code>spawn</code>'s <code>role</code></td><td>The subagent's system prompt</td><td>The subagent's model, unless the call gives its own <code>model_profile</code></td></tr>
+  <tr><td>A <code>coder</code> subagent</td><td><code>coder</code>'s <code>role</code></td><td>Ahead of the task text; the CLI's system prompt is its own</td><td>Ignored: the CLI runs its own model</td></tr>
+</table>
+</div>
+<ul>
+  <li>The agent sees each role's <code>id</code>, <code>name</code> and <code>use_when</code>, never the prompt. The list stays short in its context.</li>
+  <li>The <code>role</code> parameter is offered only while that kind is on a role set.</li>
+  <li>An avatar that a schedule, a heartbeat, a webhook or a neighbor starts has nobody to choose for it. With avatars on a role set it takes the set's first role.</li>
+  <li>A role whose model profile the config no longer has runs on the model the helper would have had without it.</li>
+  <li>The prompt is the owner's writing, so the helper reads it as instructions. It adds to the helper's instructions and never to its tools.</li>
+</ul>
+
+<h2>The Persona page</h2>
+<p>Names and roles are one panel, where the name sets are today. The drawings use the Console's existing parts only: the settings card and its selects, the Models page's rows and add button, the side pane, and the pencil that opens a long text in a dialog.</p>
+
+<h3>The panel</h3>
+<p>The two selects stay. Each now lists the name sets and then the role sets. Under them is the list of role sets, which the owner can edit whether or not a select has picked them.</p>
+<p class="board-title">Names and roles: avatars on a name set, subagents and coders on a role set</p>
+<div class="board">
+  <div class="card">
+    <div class="card-head"><span class="caps">Names and roles</span></div>
+    <div class="card-body">
+      <div style="display:flex;flex-direction:column;gap:5px">
+        <div class="fields">
+          <div class="field"><span class="label">Avatars</span><div class="box"><span>Rare names</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M208 96l-80 80-80-80"/></svg></div></div>
+          <div class="field"><span class="label">Subagents and coders</span><div class="box"><span>Engineering Team</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M208 96l-80 80-80-80"/></svg></div></div>
+        </div>
+        <span class="hint">Each takes a name set or a role set. With a role set, the agent picks a role for each helper it starts, and the helper goes by that role.</span>
+      </div>
+      <div class="sub">
+        <div><div class="label">Role sets</div><div class="hint">A role gives a helper its name, a prompt of its own and, if set, a model.</div></div>
+        <div>
+          <div class="rows">
+            <button class="row on"><span class="row-text"><b>Engineering Team</b><span>6 roles · Subagents and coders</span></span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M96 48l80 80-80 80"/></svg></button>
+            <button class="row"><span class="row-text"><b>Research Team</b><span>4 roles</span></span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M96 48l80 80-80 80"/></svg></button>
+            <button class="row"><span class="row-text"><b>Writing Team</b><span>3 roles</span></span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M96 48l80 80-80 80"/></svg></button>
+          </div>
+          <button class="add" aria-label="Add role set" style="margin-top:12px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="18" stroke-linecap="round"><path d="M40 128h176M128 40v176"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h3>A select, open</h3>
+<p>One list: the name sets, then the role sets with how many roles each has. A name set the other select has is greyed, as today. A role set is never greyed.</p>
+<p class="board-title">Subagents and coders, open</p>
+<div class="board">
+  <div class="field" style="max-width:420px">
+    <span class="label">Subagents and coders</span>
+    <div class="box"><span>Engineering Team</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M208 96l-80 80-80-80"/></svg></div>
+    <div class="menu">
+      <div>Great scientists</div>
+      <div>Great musicians</div>
+      <div>Great artists</div>
+      <div class="taken">Rare names</div>
+      <div class="picked">Engineering Team<small>6 roles</small></div>
+      <div>Research Team<small>4 roles</small></div>
+      <div>Writing Team<small>3 roles</small></div>
+    </div>
+  </div>
+</div>
+
+<h3>A role set, in the side pane</h3>
+<p>Pressing a role set opens it in the side pane (a sheet on phones). Its roles are a list of folds. Press a role below to open or close it.</p>
+<ul>
+  <li>Role rows have no side padding of their own, so they share the pane's left edge with the Name field.</li>
+  <li>An open role's fields start under the role's name, past the caret. The indent alone shows the nesting.</li>
+  <li>Fields inside a role use the small label; the set's own Name keeps the usual one.</li>
+  <li>An open role shows its "use when" line once, in its field.</li>
+  <li>"Remove role" is small and sits under the role's fields. "Delete role set" is in the foot.</li>
+</ul>
+<p class="board-title">Engineering Team, with one role open</p>
+<div class="board">
+  <div class="pane">
+    <div class="pane-head"><span class="caps">Engineering Team</span><span class="hint">Subagents and coders</span><button class="icon" aria-label="Close"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round"><path d="M200 56L56 200M56 56l144 144"/></svg></button></div>
+    <div class="pane-body">
+      <div class="field" style="flex:none"><span class="label">Name</span><div class="box"><span>Engineering Team</span></div></div>
+      <div>
+        <div class="list-head"><span class="label">Roles</span><button class="icon" aria-label="Add role"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="20" stroke-linecap="round"><path d="M40 128h176M128 40v176"/></svg></button></div>
+        <div class="roles" id="roles"></div>
+      </div>
+    </div>
+    <div class="pane-foot"><button class="text-danger">Delete role set</button></div>
+  </div>
+</div>
+
+<h2>Storage</h2>
+<ul>
+  <li><strong>Templates</strong> are YAML embedded in the binary. Nothing is written until the owner changes one.</li>
+  <li><strong>The owner's sets</strong> are in <code>agent.db</code>, in two tables: <code>role_sets</code> (id, name, the template it came from) and <code>roles</code> (set, id, position, name, use-when line, prompt as one Markdown column, model profile).</li>
+  <li><strong>Which set a kind uses</strong> is config: <code>avatars.role_set</code> and <code>tools.agent_role_set</code>, beside <code>avatars.name_set</code> and <code>tools.agent_name_set</code>. A role set key that is not empty is used in place of the name set, whose key keeps its value for when the owner goes back to names. They are saved through the agent settings call that saves the name sets.</li>
+</ul>
+
+<h2>What is recorded</h2>
+<ul>
+  <li>A worker's record keeps the role set, the role's <code>id</code> and its name, where it keeps <code>name_set</code> and <code>name</code> today. A thread's topic keeps the same beside its avatar.</li>
+  <li>Editing or deleting a set later changes nothing a past helper shows.</li>
+  <li>A task paused for approval keeps the role's prompt and model profile in its resume state, so it resumes as it started.</li>
+</ul>
+
+<h2>Open choices</h2>
+<ul>
+  <li><strong>A thread's model.</strong> This note says a role's model profile sets a Solo thread's model. Whether a thread can run on its own profile today has not been checked.</li>
+  <li><strong>The config keys.</strong> Two new keys beside the name set keys, as above, or one key per kind that takes either sort of set.</li>
+  <li><strong>The first role as the default</strong> for avatars a trigger starts. The other way is to let only Solo threads take roles, and name the rest from a name set.</li>
+  <li><strong>Templates in other languages.</strong> A template's role names and "use when" lines could follow the Console's language; its prompts would stay in English.</li>
+</ul>
+
+<h2>Not in scope</h2>
+<ul>
+  <li>A tool list or a coder choice per role.</li>
+  <li>A different role set per topic or per thread.</li>
+  <li>Roles for the main agent itself: its persona stays as it is.</li>
+</ul>
+
+</main>
+<script>
+  // The drawing's sample roles.
+  var ROLES = [
+    ["Lead", "Coordinating work across several helpers.", "Coordinate work cleanly, keep the main thread concise, delegate deep tasks to specialists, and report verified outcomes.", ""],
+    ["Architect", "System design, specs and architecture reviews.", "Own system design, technical trade-offs, specs, and code architecture reviews. Favor simple, durable designs.", "reasoning"],
+    ["Builder", "Structured changes across many files.", "Execute structured multi-file implementations with clean git/worktree discipline and full test verification.", ""],
+    ["Runner", "Targeted fixes, quick scripts, diagnostics and chores.", "Handle targeted fixes, quick scripts, diagnostics, and parallel chores with speed and precision.", "cheap"],
+    ["Ops", "Toolchain, workspace setup and build environments.", "Maintain local toolchain health, workspace setup, build environments, and project registry hygiene.", ""],
+    ["Reviewer", "Checking finished work. Read-only.", "Perform read-only audits, verify test coverage and edge cases, and grade execution quality honestly.", "reasoning"]
+  ];
+  var CARET = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M96 48l80 80-80 80"/></svg>';
+  var DOWN = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 256 256" fill="none" stroke="#4d6683" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M208 96l-80 80-80-80"/></svg>';
+  var PENCIL = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="#2c435c" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"><path d="M92 216H48a8 8 0 0 1-8-8v-44.7a8 8 0 0 1 2.3-5.6L165.7 34.3a8 8 0 0 1 11.3 0L221.7 79a8 8 0 0 1 0 11.3z"/><path d="M136 64l56 56"/></svg>';
+
+  var list = document.getElementById("roles");
+  ROLES.forEach(function (role, index) {
+    var profile = role[3] ? "<span>" + role[3] + "</span>" : '<span style="color:var(--placeholder)">Default</span>';
+    list.insertAdjacentHTML(
+      "beforeend",
+      '<div class="role' + (index === 1 ? " open" : "") + '">' +
+        '<button class="role-head" aria-expanded="' + (index === 1) + '">' + CARET +
+        '<span class="row-text"><b>' + role[0] + "</b><span>" + role[1] + "</span></span></button>" +
+        '<div class="role-body">' +
+        '<div class="field"><span class="small-label">Name</span><div class="box"><span>' + role[0] + "</span></div></div>" +
+        '<div class="field"><span class="small-label">Use when</span><div class="box"><span>' + role[1] + "</span></div></div>" +
+        '<div class="field"><div class="prompt-head"><span class="small-label">Prompt</span><button class="icon" aria-label="Edit Prompt">' + PENCIL + "</button></div>" +
+        '<span class="hint">' + role[2] + "</span></div>" +
+        '<div class="field"><span class="small-label">Model profile</span><div class="box">' + profile + DOWN + "</div></div>" +
+        '<button class="text-danger remove">Remove role</button>' +
+        "</div></div>"
+    );
+  });
+  list.addEventListener("click", function (event) {
+    var head = event.target.closest(".role-head");
+    if (!head) return;
+    var role = head.parentNode;
+    var open = !role.classList.contains("open");
+    list.querySelectorAll(".role.open").forEach(function (other) {
+      other.classList.remove("open");
+      other.querySelector(".role-head").setAttribute("aria-expanded", "false");
+    });
+    role.classList.toggle("open", open);
+    head.setAttribute("aria-expanded", String(open));
+  });
+</script>
+</body>
+</html>
