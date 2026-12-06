@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skill run dialog: the input as rows</title>
+<!--
+date: 2026-12-06
+title: Skill run dialog: the input as rows
+status: draft
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  /* The Console's own tokens (web/console-nsh/theme.json, Aojashin). */
+  :root {
+    --background: #f3f7fb;
+    --foreground: #17182b;
+    --subtle: #2c435c;
+    --muted-foreground: #4d6683;
+    --line: #39587b3d;
+    --line-soft: #39587b24;
+    --primary: #39587b;
+    --primary-line: #2d4866b3;
+    --blue: #3f6793;
+    --sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #ffffff; color: var(--foreground); font-family: var(--sans); font-size: 15px; line-height: 1.6; }
+  main { max-width: 960px; margin: 0 auto; padding: 40px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 40px 0 8px; }
+  p, ul { margin: 8px 0; }
+  ul { padding-left: 20px; }
+  code { font-family: var(--mono); font-size: 0.9em; background: #edf3f8; border-radius: 2px; padding: 0 4px; }
+  .meta { font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); }
+  .note { color: var(--subtle); }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); }
+  th { font-weight: 500; color: var(--subtle); }
+  .scroll { overflow-x: auto; }
+
+  /* The dialog over the page's scrim, as the Console draws it (MessageDialog). */
+  .board-title { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted-foreground); margin: 24px 0 8px; }
+  .board { background: #a6a9b2; border-radius: 6px; padding: 32px 16px; display: flex; justify-content: center; font-size: 14px; }
+  .dialog { width: 100%; max-width: 500px; padding: 24px 16px 16px; border-radius: 18px; background: #ffffff; box-shadow: 0 24px 60px #17182b33; display: flex; flex-direction: column; }
+  .dialog svg { align-self: center; margin-bottom: 16px; }
+  .dialog h3 { margin: 0 0 8px; text-align: center; font-size: 16px; line-height: 24px; font-weight: 600; }
+  .dialog .text { margin: 0 0 16px; text-align: center; line-height: 21px; color: var(--subtle); }
+  .dialog .text.last { margin-bottom: 24px; }
+  .args { margin: 0 0 24px; padding: 0 12px; border-radius: 8px; background: var(--background); }
+  .arg { display: flex; align-items: flex-start; gap: 16px; padding: 11px 0; border-top: 1px solid var(--line-soft); font-family: var(--mono); font-size: 12px; line-height: 18px; }
+  .arg:first-child { border-top: 0; }
+  .arg dt { width: 88px; flex: none; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  .arg dd { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+  .arg dd.json { white-space: pre-wrap; }
+  .old { margin: 5px 0 24px; text-align: center; font-family: inherit; font-size: 14px; line-height: 21px; color: var(--subtle); white-space: pre; }
+  .actions { display: flex; gap: 16px; }
+  .actions button { flex: 1; height: 44px; border-radius: 8px; font: inherit; font-weight: 500; cursor: pointer; border: 1px solid var(--line); background: #ffffffa3; color: var(--foreground); }
+  .actions button.primary { border-color: var(--primary-line); background: var(--primary); color: #ffffff; }
+  .actions button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  @media (max-width: 420px) { .arg { flex-direction: column; gap: 2px; } .arg dt { width: auto; } }
+</style>
+</head>
+<body>
+<main>
+
+<p class="meta">2026-12-06 · status: draft</p>
+<h1>Skill run dialog: the input as rows</h1>
+<p class="note">A skill's page can ask to start a task in the chat. The Console asks first, and shows the input the page wants to pass. That input is the one thing to check before pressing Run, and today it is the hardest part of the dialog to read.</p>
+
+<h2>Today</h2>
+<p>The input is the arguments as JSON, appended to the dialog's sentence. So it is centred, in the body font, with the braces on lines of their own.</p>
+
+<p class="board-title">Today</p>
+<div class="board">
+  <div class="dialog" role="group" aria-label="The dialog today">
+    <svg aria-hidden="true" width="32" height="32" viewBox="0 0 256 256" fill="none" stroke="#3f6793" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><circle cx="128" cy="128" r="96"/><path d="M128 144v-8c17.67 0 32-12.54 32-28s-14.33-28-32-28-32 12.54-32 28v4"/><circle cx="128" cy="180" r="6" fill="#3f6793"/></svg>
+    <h3>Run “build”?</h3>
+    <p class="text">This skill's page asks to start a task in this chat.</p>
+    <pre class="old">{
+"repo": "legiod/legiod"
+}</pre>
+    <div class="actions"><button type="button">Cancel</button><button type="button" class="primary">Run</button></div>
+  </div>
+</div>
+
+<h2>Goal</h2>
+<ul>
+  <li>Show each input as a name and a value that can be checked at a glance.</li>
+  <li>Set the input apart from the dialog's own sentence, so the page's words are not read as the Console's.</li>
+  <li>Change nothing else in the dialog, and add no new control.</li>
+</ul>
+
+<h2>The dialog</h2>
+<p>Under the sentence sits an inset as wide as the buttons, with one row for each argument. The name is on the left in the muted colour and the value on the right, both in mono and aligned left.</p>
+
+<p class="board-title">One input</p>
+<div class="board">
+  <div class="dialog" role="group" aria-label="The dialog with one input">
+    <svg aria-hidden="true" width="32" height="32" viewBox="0 0 256 256" fill="none" stroke="#3f6793" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><circle cx="128" cy="128" r="96"/><path d="M128 144v-8c17.67 0 32-12.54 32-28s-14.33-28-32-28-32 12.54-32 28v4"/><circle cx="128" cy="180" r="6" fill="#3f6793"/></svg>
+    <h3>Run “build”?</h3>
+    <p class="text">This skill's page asks to start a task in this chat.</p>
+    <dl class="args">
+      <div class="arg"><dt>repo</dt><dd>legiod/legiod</dd></div>
+    </dl>
+    <div class="actions"><button type="button">Cancel</button><button type="button" class="primary">Run</button></div>
+  </div>
+</div>
+
+<p class="board-title">Several inputs, a long one and a nested one</p>
+<div class="board">
+  <div class="dialog" role="group" aria-label="The dialog with several inputs">
+    <svg aria-hidden="true" width="32" height="32" viewBox="0 0 256 256" fill="none" stroke="#3f6793" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><circle cx="128" cy="128" r="96"/><path d="M128 144v-8c17.67 0 32-12.54 32-28s-14.33-28-32-28-32 12.54-32 28v4"/><circle cx="128" cy="180" r="6" fill="#3f6793"/></svg>
+    <h3>Run “ship”?</h3>
+    <p class="text">This skill's page asks to start a task in this chat.</p>
+    <dl class="args">
+      <div class="arg"><dt>repo</dt><dd>legiod/legiod</dd></div>
+      <div class="arg"><dt>items</dt><dd>FT265, FT266</dd></div>
+      <div class="arg"><dt>note</dt><dd>Ship only what the review still holds for, and leave the Android build for the next run.</dd></div>
+      <div class="arg"><dt>options</dt><dd class="json">{
+  "tag": true,
+  "push": false
+}</dd></div>
+    </dl>
+    <div class="actions"><button type="button">Cancel</button><button type="button" class="primary">Run</button></div>
+  </div>
+</div>
+
+<p class="board-title">No input</p>
+<div class="board">
+  <div class="dialog" role="group" aria-label="The dialog with no input">
+    <svg aria-hidden="true" width="32" height="32" viewBox="0 0 256 256" fill="none" stroke="#3f6793" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><circle cx="128" cy="128" r="96"/><path d="M128 144v-8c17.67 0 32-12.54 32-28s-14.33-28-32-28-32 12.54-32 28v4"/><circle cx="128" cy="180" r="6" fill="#3f6793"/></svg>
+    <h3>Run “review”?</h3>
+    <p class="text last">This skill's page asks to start a task in this chat.</p>
+    <div class="actions"><button type="button">Cancel</button><button type="button" class="primary">Run</button></div>
+  </div>
+</div>
+
+<h2>How a value is shown</h2>
+<div class="scroll">
+<table>
+  <tr><th>Value</th><th>Shown as</th></tr>
+  <tr><td>Text</td><td>As it is, without quotes. A long one wraps, and breaks inside a word where it must.</td></tr>
+  <tr><td>Number, true or false, null</td><td>As JSON writes it.</td></tr>
+  <tr><td>A list of text or numbers</td><td>The items, with a comma and a space between them.</td></tr>
+  <tr><td>Anything nested</td><td>JSON with two spaces of indent, in the row, aligned left.</td></tr>
+  <tr><td>No arguments</td><td>No inset. The dialog is as it is today.</td></tr>
+</table>
+</div>
+<p>Rows keep the order the page gave. A name is shown as the page wrote it, in mono and not in capitals: it is a key such as <code>base_branch</code>, not a label of the Console's.</p>
+
+<h2>Sizes</h2>
+<ul>
+  <li>The inset: the paper colour (<code>background</code>) on the dialog's white, 8px corners, 12px of room left and right, 24px above the buttons.</li>
+  <li>A row: 11px above and below, a soft hairline between rows, none above the first or under the last.</li>
+  <li>The name: 88px wide, mono 12px, <code>muted-foreground</code>. The value: mono 12px, <code>foreground</code>, 16px from the name.</li>
+  <li>The sentence keeps its style and sits 16px above the inset (24px above the buttons when there is no inset).</li>
+  <li>On a narrow phone, or with enlarged text, a row stacks: the name above its value, as <code>PropertyRow</code> does.</li>
+</ul>
+
+<h2>Build notes</h2>
+<ul>
+  <li>The dialog is <code>MessageDialog</code> in <code>web/console-nsh/components/ui.tsx</code>, opened through <code>confirm()</code>. <code>MessageDialog</code> already takes children between the sentence and the buttons; <code>confirm()</code> passes only text. Give <code>confirm()</code> an optional list of rows (a name and a value's text, and whether the value is JSON), which <code>ConfirmHost</code> draws as the inset.</li>
+  <li><code>canvasArgsText</code> in <code>components/skills/SkillCanvasView.tsx</code> becomes a function that returns those rows, by the table above. The sentence is then passed alone.</li>
+  <li>The rows follow the Skills page's <code>PropertyRow</code> and <code>PropertyText</code>, with two differences: the name is mono and not in capitals, and a mono value wraps instead of fading on one line, since the whole value has to be read here.</li>
+  <li>The arguments come from the skill's page, so they are only shown as text: never as Markdown, links or anything that can be pressed. The value can be selected.</li>
+  <li>The dialog's label for a screen reader stays the title; each row reads as its name, then its value.</li>
+</ul>
+
+<h2>Open choices</h2>
+<ul>
+  <li><strong>A very long input.</strong> Today the JSON is cut at 600 characters with "…". Proposed: keep that limit for each value, and let the inset scroll (with the Console's fading scroll edges) once it is taller than about 240px, so the buttons stay on screen.</li>
+  <li><strong>Other confirms.</strong> The rows are a general part of <code>confirm()</code>, but only the skill run dialog uses them in this change.</li>
+</ul>
+
+<h2>Not in scope</h2>
+<ul>
+  <li>The dialog's icon, title, sentence and buttons.</li>
+  <li>Editing an argument in the dialog.</li>
+  <li>What a skill's page may ask for, and how the task is started.</li>
+</ul>
+
+</main>
+</body>
+</html>
