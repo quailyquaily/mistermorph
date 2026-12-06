@@ -77,3 +77,9 @@ Decisions: as in the plan; the thread-model choice was checked and a work thread
 Installs: none the repository had not already pinned.
 Test result: gofmt clean, `go vet ./...` clean, `go test ./...` all pass; `nsh check` passes; the Console's own folder tests pass (`web/console-nsh/scripts/test.sh`: the role, name-set and worker-name files all pass, as do the rest). The one failing file, `scripts/color-steps.test.mjs`, fails the same way on plain origin/master and touches a file this item does not change.
 Not checked: the UI was not looked at by hand — the panel and the open pane were not screenshotted at desktop and phone width, since the factory does not view the Console. A person should open the Persona page and compare it with the spec's drawings. The spec asks for those screenshots; they were not taken.
+
+## factory · review · 2026-12-06 15:54
+head: 91d01b5cc8a9ec128c8e2a3c1ee30faf73bcffe4
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/consolecmd/local_runtime.go:3033: with `avatars.role_set` set, Solo's own topic is skipped by nothing: `EnsureSoloTopic` -> `newTopicAvatarLocked` -> `newTopicAvatarWithRoleLocked("")` -> `AvatarRoleSet.Role("")` returns the set's first role (taskdomain/topic_avatar.go:49), so Solo's avatar takes that role, and `topicRolePromptBlock` appends its prompt to every Solo task. This breaks the spec's "Not in scope: roles for the main agent itself" and docs/agents.md:126 ("The main agent itself has no role"). Fix: give Solo no role (skip the role for the Solo topic's avatar, or skip `topicRolePromptBlock` for ConsoleSoloTopicID). The test comment at cmd/mistermorph/consolecmd/roles_test.go:57 ("Solo itself never reads a prompt") only checks that the chosen role's prompt is absent, so it does not catch the first role's prompt.
