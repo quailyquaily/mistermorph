@@ -2770,9 +2770,22 @@ export function MessageDialog(props: {
 
 /* ---------- confirm, as a promise ---------- */
 
+/**
+ * One row of a confirm's inset: a name and its value's text, both shown as they are, as text only.
+ * `json` marks a nested value written as indented JSON (nsh keeps any text's line breaks and
+ * spaces, so it is drawn as the others are).
+ */
+export interface ConfirmRow {
+  name: string;
+  value: string;
+  json?: boolean;
+}
+
 interface ConfirmRequest {
   title: string;
   text?: string;
+  /** Name-and-value rows in an inset under the text (a skill page's arguments); none, no inset. */
+  rows?: ConfirmRow[];
   confirmLabel: string;
   cancelLabel: string;
   danger?: boolean;
@@ -2811,7 +2824,51 @@ export function ConfirmHost() {
           onPress: () => answer(true),
         },
       ]}
-    />
+    >
+      <If when={confirmRequest()?.rows?.length}>
+        <ConfirmRows rows={confirmRequest()?.rows ?? []} />
+      </If>
+    </MessageDialog>
+  );
+}
+
+/** The inset's height before it scrolls, so the buttons under it stay on screen. */
+const CONFIRM_ROWS_MAX_HEIGHT = 240;
+
+/**
+ * A confirm's rows (the look of the Skills page's `PropertyRow` and `PropertyText`, with a mono
+ * name as it was written, not in capitals, and a value that wraps rather than fading on one line):
+ * a paper inset as wide as the buttons, a soft hairline between rows. The text is only ever text:
+ * it can be selected, never pressed. On a phone with enlarged text a row stacks, its name on top.
+ */
+function ConfirmRows(props: { rows: ConfirmRow[] }) {
+  const stacked = () => textEnlarged() && isMobile();
+  return (
+    // The sentence's 24pt under it is 16pt here: the inset is pulled 8pt up.
+    <View class={`-mt-2 mb-6 shrink overflow-hidden ${CONTROL_CORNERS} bg-paper`} style={{ minHeight: 0 }} testID="confirm-rows">
+      <EdgeScroll class="shrink" contentClass="px-3" style={{ maxHeight: CONFIRM_ROWS_MAX_HEIGHT, minHeight: 0 }}>
+        <Each of={props.rows} key={(row, index) => `${index}:${row.name}`}>
+          {(row, index) => (
+            <View
+              selectable
+              testID={`confirm-row-${index()}`}
+              class={`py-[11px] ${index() > 0 ? "border-t border-line-soft" : ""} ${stacked() ? "gap-1.5" : "flex-row items-start gap-4"}`}
+            >
+              <View class={stacked() ? "" : "w-(--col-88)"}>
+                <Text testID={`confirm-row-${index()}-name`} class="font-mono text-xs text-(--text-xs) leading-normal text-muted-foreground">
+                  {row().name}
+                </Text>
+              </View>
+              <View class={stacked() ? "" : "flex-1"} style={{ minWidth: 0 }}>
+                <Text testID={`confirm-row-${index()}-value`} class="font-mono text-xs text-(--text-xs) leading-normal text-foreground">
+                  {row().value}
+                </Text>
+              </View>
+            </View>
+          )}
+        </Each>
+      </EdgeScroll>
+    </View>
   );
 }
 
