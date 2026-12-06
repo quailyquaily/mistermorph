@@ -15,3 +15,12 @@ export const BUBBLE_EDITING_CLASS = "max-w-[557px] rounded-[14px] rounded-tr-[2p
  * bubble's curve at every corner, the 2pt tail included.
  */
 export const FILES_CLASS = "gap-1 px-1 py-[3px]";
+
+/**
+ * The agent's reaction emoji on a sent bubble: hung on the bubble's bottom left corner, 8pt out to
+ * the left and 6pt below, the rest of it over the corner (inside the text block's padding, so it
+ * covers no words). A 20pt box at least, the emoji centred in it, so it overlaps the corner however
+ * wide the glyph is drawn. Absolute on the bubble's own box: it takes no part in the row's layout,
+ * and its 6pt below the bubble stop short of the time and buttons 7pt down.
+ */
+export const REACTION_CLASS = "absolute -bottom-[6px] -left-2 h-5 min-w-5 items-center justify-center";
