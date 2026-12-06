@@ -9,7 +9,7 @@ the Console's own.
 
 | Role | Radius | Class (`components/corners.ts`) | Where |
 | --- | --- | --- | --- |
-| Controls | 8pt | `CONTROL_CORNERS` | buttons (not round ones), text fields, textareas, select triggers, icon squares, the Fab, field-like triggers (`EnvManagedField`, the `InferenceProviderPicker` trigger), calendar days in date popovers (`CALENDAR_DAY_CLASS`), question options (`QUESTION_OPTION_CLASS`), the Markdown editor's picker rows (`PICKER_ROW_CLASS`) |
+| Controls | 8pt | `CONTROL_CORNERS` | buttons (not round ones), text fields, textareas, select triggers, icon squares, the Fab, field-like triggers (`EnvManagedField`, the `InferenceProviderPicker` trigger), calendar days in date popovers (`CALENDAR_DAY_CLASS`), question options (`QUESTION_OPTION_CLASS`), the Markdown editor's picker rows (`PICKER_ROW_CLASS`), the inset of a confirm's rows (`ConfirmHost`) |
 | Cards | 12pt | `CARD_CORNERS` | `Card`, `Section` card and boxed, settings and knowledge boxes, question and elevation cards, the secret picker's and the provider picker's cards |
 | Popovers | 12pt | `POPOVER_CORNERS` | menus (`MENU_POPUP`), select lists, `PopoverPicker`, the calendar and date popovers, tag suggestions |
 | Dialogs | 18pt | `DIALOG_CORNERS`, `POPUP_RADIUS` | `DialogLayer` panels (`Modal`, `MessageDialog`), the phone's floating paper (`PopupSheet`, More, the agent sheet), the Contacts panel |

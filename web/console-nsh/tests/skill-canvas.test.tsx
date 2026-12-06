@@ -13,7 +13,7 @@ import {
   readCanvasMessage,
   type CanvasAction,
 } from "../lib/skillCanvas";
-import { canvasArgsText } from "../components/skills/SkillCanvasView";
+import { canvasArgRows } from "../components/skills/SkillCanvasView";
 import { splitArtifactSegments } from "../components/chat/ChatRichContent";
 import { canvasActionArgs, canvasBlockSkill, canvasBlockSkills, parseCanvasActionMessage, skillReferences } from "../lib/skillCanvas";
 
@@ -158,10 +158,54 @@ test("each skill's page has an address of its own, on a host that names nothing"
   expect(new Set([board, canvasBase("default", "notes"), canvasBase("other", "board"), canvasBase("defaul", "tboard")]).size).toBe(4);
 });
 
-test("the question shows the action's arguments as quoted text, cut when long", () => {
-  expect(canvasArgsText({})).toBe("");
-  expect(canvasArgsText({ id: "FT1", to: "stop" })).toBe('{\n  "id": "FT1",\n  "to": "stop"\n}');
-  expect(canvasArgsText({ note: "x".repeat(2000) }).length).toBe(601);
+test("the question shows each argument as a row, in the page's order, its value by its kind", () => {
+  expect(canvasArgRows({})).toEqual([]);
+  expect(
+    canvasArgRows({
+      repo: "legiod/legiod",
+      base_branch: "\"master\"",
+      count: 3,
+      ratio: 0.5,
+      tag: true,
+      push: false,
+      none: null,
+      items: ["FT265", "FT266"],
+      sizes: [1, 2.5, "x"],
+      empty: [],
+      options: { tag: true, depth: [1, { at: "a" }] },
+      pairs: [["a", 1]],
+      nothing: {},
+    }),
+  ).toEqual([
+    { name: "repo", value: "legiod/legiod" },
+    { name: "base_branch", value: '"master"' },
+    { name: "count", value: "3" },
+    { name: "ratio", value: "0.5" },
+    { name: "tag", value: "true" },
+    { name: "push", value: "false" },
+    { name: "none", value: "null" },
+    { name: "items", value: "FT265, FT266" },
+    { name: "sizes", value: "1, 2.5, x" },
+    { name: "empty", value: "[]" },
+    { name: "options", value: '{\n  "tag": true,\n  "depth": [\n    1,\n    {\n      "at": "a"\n    }\n  ]\n}', json: true },
+    { name: "pairs", value: '[\n  [\n    "a",\n    1\n  ]\n]', json: true },
+    { name: "nothing", value: "{}" },
+  ]);
+  // The order the page wrote, names as written.
+  expect(canvasArgRows({ zeta: "1", Alpha: "2", "with space": "3" }).map((row) => row.name)).toEqual(["zeta", "Alpha", "with space"]);
+});
+
+test("the question cuts each value at 600 characters, with an ellipsis", () => {
+  const [long, short] = canvasArgRows({ note: "x".repeat(2000), id: "FT1" });
+  expect(long.value).toBe(`${"x".repeat(600)}…`);
+  expect(short.value).toBe("FT1");
+  expect(canvasArgRows({ note: "y".repeat(600) })[0].value).toBe("y".repeat(600));
+  const nested = canvasArgRows({ deep: { text: "z".repeat(1000) } })[0];
+  expect(nested.value.length).toBe(601);
+  expect(nested.value.endsWith("z…")).toBe(true);
+  expect(nested.json).toBe(true);
+  // Not between the halves of an emoji.
+  expect(canvasArgRows({ face: `${"a".repeat(599)}😀😀` })[0].value).toBe(`${"a".repeat(599)}…`);
 });
 
 const SKILL_MD = "---\nname: Board\ndescription: A board\n---\n# Board skill\n";

@@ -5,7 +5,7 @@
 // lib/skillCanvas.ts hears and a person confirms; each one starts a task in the chat (`topicId`).
 import type { WebViewRef } from "nsh";
 import { cleanup, effect, signal, untracked, View, WebView, Text } from "nsh";
-import { Button, confirm, Spinner } from "../ui";
+import { Button, confirm, Spinner, type ConfirmRow } from "../ui";
 import { t } from "../knowledge/parts";
 import { endpointApiFetch } from "../../lib/core/context.js";
 import { localStore } from "../../lib/platform";
@@ -21,13 +21,39 @@ import {
   type CanvasSession,
 } from "../../lib/skillCanvas";
 
+/** The most of one value the question shows; past it, the value is cut with "…". */
 const ARGS_SHOWN_MAX = 600;
 
-/** The arguments as the confirm question shows them: the page wrote them, so they are only quoted. */
-export function canvasArgsText(args: Record<string, unknown>) {
-  if (!Object.keys(args).length) return "";
-  const raw = JSON.stringify(args, null, 2);
-  return raw.length > ARGS_SHOWN_MAX ? `${raw.slice(0, ARGS_SHOWN_MAX)}…` : raw;
+/** A value's text in the question: text as it is, a scalar as JSON writes it, a list of text or
+ * numbers as its items, anything nested as JSON with two spaces of indent (`json`, its lines kept). */
+function argValue(value: unknown): { value: string; json?: boolean } {
+  if (typeof value === "string") return { value };
+  if (Array.isArray(value) && value.length && value.every((item) => typeof item === "string" || typeof item === "number")) {
+    return { value: value.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join(", ") };
+  }
+  if (value !== null && typeof value === "object") {
+    const nested = JSON.stringify(value, null, 2);
+    // An empty list or object is one short line.
+    return nested.includes("\n") ? { value: nested, json: true } : { value: nested };
+  }
+  return { value: JSON.stringify(value) ?? String(value) };
+}
+
+function cut(text: string) {
+  if (text.length <= ARGS_SHOWN_MAX) return text;
+  // Not between the two halves of a character outside the BMP (an emoji).
+  const code = text.charCodeAt(ARGS_SHOWN_MAX - 1);
+  const end = code >= 0xd800 && code <= 0xdbff ? ARGS_SHOWN_MAX - 1 : ARGS_SHOWN_MAX;
+  return `${text.slice(0, end)}…`;
+}
+
+/** The arguments as the confirm question shows them, one row each in the page's order: the page
+ * wrote them, so they are only ever shown as text. */
+export function canvasArgRows(args: Record<string, unknown>): ConfirmRow[] {
+  return Object.entries(args).map(([name, raw]) => {
+    const { value, json } = argValue(raw);
+    return json ? { name, value: cut(value), json } : { name, value: cut(value) };
+  });
 }
 
 export function SkillCanvasView(props: {
@@ -52,11 +78,10 @@ export function SkillCanvasView(props: {
   }
 
   function ask(action: CanvasAction, args: Record<string, unknown>) {
-    const shown = canvasArgsText(args);
-    const about = t("skills_canvas_confirm_text");
     return confirm({
       title: t("skills_canvas_confirm_title", { action: action.name }),
-      text: shown ? `${about}\n\n${shown}` : about,
+      text: t("skills_canvas_confirm_text"),
+      rows: canvasArgRows(args),
       confirmLabel: t("skills_canvas_confirm_run"),
       cancelLabel: t("action_cancel"),
     });
