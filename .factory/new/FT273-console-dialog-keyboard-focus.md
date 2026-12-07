@@ -66,3 +66,12 @@ Not checked
 - The Android/iOS native shells were not rebuilt.
 
 Now in `review/`.
+## factory · review · 2026-12-08 03:21
+head: ad19e4307fee52438a0ed8308b93a3fa8ecad98e
+verdict: fix
+fix:
+- [P1] web/console-nsh/lib/softKeyboard.ts:105: on the web `keyboardCover()` always reports no keyboard. nsh's web runtime runs the app's code inside a hidden iframe (`nsh-platform-web-0.8.0/web/browser/runtime.js:111-120`: `frame = document.createElement("iframe"); frame.hidden = true; realm = frame.contentWindow`), so `globalThis` here is that iframe's window; its `innerHeight` and `visualViewport.height` are 0, and its viewport never resizes. `browserKeyboardCover` then returns `{keyboard:0,pan:0}` (line 96/135), so the width case of the phone paper no longer stands above the keyboard on the mobile web, the centered layer never lifts, and `revealWhileKeyboardMoves` never runs there — the item's bug is not fixed on the very platform it names. Read the page's window instead, e.g. `const browser = ((globalThis as any).frameElement?.ownerDocument?.defaultView ?? globalThis)`, and use it for `visualViewport`, `innerHeight` and the listeners (falling back to `globalThis` when nsh runs the app in the page itself, an opaque origin). `keyboardFrame()` (nsh's own, which runs in the page realm) still measures the page, so it can serve as the corrected source.
+notes:
+- [P2] web/console-nsh/components/ui.tsx:2591-2602 (`centeredLayerFrame`): above the keyboard the wide layer's safe area is zeroed on every platform but Android, so its top inset is just `16` (+pan). On an iOS app layer that covers the status bar, a capped panel could sit a few points under the status bar in landscape. Only reachable on iOS; the phone-paper path is unaffected.
+- [P3] web/console-nsh/components/ui.tsx:857-895 (`revealWhileKeyboardMoves`): the reveal now runs for every `TextField`, in dialogs or not; only checked through the headless stand-in keyboard.
+- Not verified on a real device: the pan arithmetic and both platforms rely on `visualViewport` values the headless fixtures stand in; no iOS Safari, iPad or Android keyboard was exercised.
