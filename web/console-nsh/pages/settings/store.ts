@@ -18,7 +18,13 @@ import {
 import { useNotice } from "../../lib/core/notices.js";
 import { captureUnsavedScopes, mergeConfigUpdates, restoreUnsavedScopes } from "../../lib/core/settings-save.js";
 import { inferenceProviderLogo } from "../../lib/core/inference-provider-logos.js";
-import { hasLLMFieldValue, isLLMFieldEnvManaged, llmFieldEnvRawValue, llmFieldValue } from "../../lib/core/llm-env-managed.js";
+import {
+  clearUnmanagedLLMFields,
+  hasLLMFieldValue,
+  isLLMFieldEnvManaged,
+  llmFieldEnvRawValue,
+  llmFieldValue,
+} from "../../lib/core/llm-env-managed.js";
 import { isSecretReference, pickedReference } from "../../lib/core/secret-keys.js";
 import {
   OPENAI_COMPATIBLE_API_BASE_OPTIONS,
@@ -1992,9 +1998,8 @@ export function createSettingsStore() {
     const secret = (field: string) =>
       pickedReference(llmFieldEnvRawValue(envManaged, field), profile[field]) ||
       includeSecretValue(profile[field], secretFields, secretDirty, field);
-    const clear = (...fields: string[]) => {
-      for (const field of fields) payload[field] = "";
-    };
+    // A managed field is not cleared: an unused ${...} placeholder stays as it is.
+    const clear = (...fields: string[]) => clearUnmanagedLLMFields(payload, envManaged, fields);
     if (provider === SETUP_PROVIDER_CLOUDFLARE) {
       payload.cloudflare_api_token = secret("cloudflare_api_token");
       payload.cloudflare_account_id = llmFieldEnvRawValue(envManaged, "cloudflare_account_id") || trimText(profile.cloudflare_account_id);
@@ -2088,9 +2093,8 @@ export function createSettingsStore() {
     plain("context_window_tokens");
     plain("reasoning_effort");
     plain("tools_emulation_mode");
-    const clear = (...fields: string[]) => {
-      for (const field of fields) payload[field] = "";
-    };
+    // A managed field is not cleared: an unused ${...} placeholder stays as it is.
+    const clear = (...fields: string[]) => clearUnmanagedLLMFields(payload, env, fields);
     if (provider === SETUP_PROVIDER_BEDROCK) {
       secret("bedrock_aws_key");
       secret("bedrock_aws_secret");
@@ -2137,9 +2141,8 @@ export function createSettingsStore() {
     const plain = (field: string) => {
       if (!isLLMFieldEnvManaged(env, field)) payload[field] = trimText(llm[field]);
     };
-    const clear = (...fields: string[]) => {
-      for (const field of fields) payload[field] = "";
-    };
+    // A managed field is not cleared: an unused ${...} placeholder stays as it is.
+    const clear = (...fields: string[]) => clearUnmanagedLLMFields(payload, env, fields);
     if (provider === SETUP_PROVIDER_BEDROCK) {
       secret("bedrock_aws_key");
       secret("bedrock_aws_secret");

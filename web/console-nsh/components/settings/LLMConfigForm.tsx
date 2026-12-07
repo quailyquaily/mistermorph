@@ -16,6 +16,7 @@ import { translate } from "../../lib/core/context.js";
 import {
   hasLLMFieldValue,
   isLLMFieldEnvManaged,
+  isLLMFieldManaged,
   llmFieldManagedHeadline,
   llmFieldValue,
 } from "../../lib/core/llm-env-managed.js";
@@ -270,7 +271,8 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
     }
     updateField("endpoint", "");
     const normalized = normalizeSetupProviderChoice(nextProvider, { allowEmpty: true });
-    // The providers that sign in with an account take no API base or key of their own.
+    // The providers that sign in with an account take no API base or key of their own. A field
+    // config.yaml takes from the environment or a reference is not the form's to blank.
     if (normalized === SETUP_PROVIDER_XAI_OAUTH || normalized === SETUP_PROVIDER_OPENAI_CODEX) {
       for (const field of [
         "api_key",
@@ -283,7 +285,7 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
         "bedrock_region",
         "bedrock_model_arn",
       ]) {
-        updateField(field, "");
+        if (!isLLMFieldManaged(props.envManaged, field)) updateField(field, "");
       }
     }
     providerChanged(nextProvider, currentProvider);
