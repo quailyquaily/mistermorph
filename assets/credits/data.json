@@ -137,6 +137,23 @@
           "merge_sha": "e987b3b3a036416f1921f1a21c7090d03d676cac"
         }
       ]
+    },
+    {
+      "id": "xiaolai",
+      "name": "xiaolai",
+      "link": "https://github.com/xiaolai",
+      "consent": true,
+      "requests": [
+        {
+          "id": "role-sets",
+          "summary": "Give the agent's helpers — its avatars, its subagents and its coders — role sets: named roles with a use_when line, a prompt and an optional model profile, chosen where a name set is chosen today.",
+          "scope": "Console",
+          "accepted_at": "2026-12-06",
+          "attribution": { "status": "maintainer_verified" },
+          "first_implementation": { "status": "verified", "sha": "590b42c011b11859be944c183615231ba3705a1b" },
+          "merge_sha": "b954147c3218e3d432b510c6915370121c9f7673"
+        }
+      ]
     }
   ]
 }
