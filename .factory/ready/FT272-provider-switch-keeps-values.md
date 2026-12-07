@@ -66,3 +66,9 @@ Test result: `gofmt -l .` clean, `go vet ./...` passes, `go test ./...` passes (
 Not checked: no live server or Chrome run; no Go handler test of the `llm_last_api_bases` JSON field (no existing handler test is database-backed).
 
 Installs: none. `/tmp/ft272-home/` written outside the worktree (a throwaway HOME for the Console tests).
+
+## factory · review · 2026-12-08 02:04
+head: 33409c4f942603b7136ff5ea67b9fa71c4b1f125
+verdict: pass
+notes:
+- [P3] internal/configstore/last_models.go:113: model and API base are recorded by two independent loops (model keyed on its (provider,model) pair, API base on its (provider,endpoint) pair), so when two forms share a provider with different API bases, a save that changes only one form's model can leave the record holding that model beside the other form's API base. Both then fill together on a later provider switch for a form not seen this visit. Concrete: save1 default=openai_compatible https://a/v1 m1, profile side=openai_compatible https://b/v1 m2 -> record m2+https://b/v1; save2 only default's model becomes m3 -> record m3+https://b/v1, a pair no form ever had. Low impact (only reaches a profile that has not been visited, and the user can correct it), and it matches the request's "record wins over default". Fix if wanted: record each place's (provider, model, endpoint) as one unit, and add a two-forms-one-provider case to TestLastAPIBasesFollowWhatASaveSets.
