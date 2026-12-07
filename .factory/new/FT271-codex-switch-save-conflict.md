@@ -68,3 +68,12 @@ What was not checked: the Console UI by hand (no browser run); the change is exe
 Installs: none (module downloads only, into the shared caches).
 
 Written outside the worktree and `$TMPDIR`: `/tmp/ft271-serverdiff.txt` (the manager's own review scratch file); the Console suite's own throwaway dirs.
+
+## factory · review · 2026-12-08 01:19
+head: 0b8cfdf9dbac31fdc7213825178c8e28e4f6fee3
+verdict: fix
+fix:
+- [P1] internal/agentsettings/file_owner.go:770 (also :1970-1976 the openai_codex case of applyLLMConfigFieldsUpdate, and :803 for profiles): Codex does use api_key. CurrentLLMEnvManagedFields("openai_codex") lists it; EndpointForProviderWithValues always returns the Codex default base, so codexauth.UsesAPIKey is true whenever the key is non-empty and providers/codex/client.go:91 skips the OAuth token. Keeping a set ${OPENAI_API_KEY} turns the switch into a Codex setup sending the platform key to the ChatGPT endpoint. Test with OPENAI_API_KEY set: head saves and resolves UsesAPIKey=true; base returned 409. Treat api_key as used by Codex: when switching to Codex with no custom base, apply the "" clear of an unset ${ENV} placeholder and keep refusing only when MISTER_MORPH_LLM_API_KEY sets it; let the Console's Codex branch send api_key: "" for a placeholder. Add a Go test with OPENAI_API_KEY set that checks the resolved Codex route carries no API key. (xai_oauth: keeping the key is harmless, APIKeyForProviderWithValues returns "".)
+- [P2] internal/agentsettings/file_owner.go:656-663 (same pattern for profiles at :687): managed fields computed for the target provider make a Bedrock→OpenAI switch impossible from the Console. env_managed and secret_fields in the view are for the current provider, so the Console shows an ordinary key field and, with the template's api_key: ${OPENAI_API_KEY} (variable unset), a typed key is refused before it becomes a keyring reference. Test: config provider: bedrock, api_key: ${OPENAI_API_KEY} unset, bedrock.region: us-east-1; PUT {"inference_provider":"openai","endpoint":"","api_key":"sk-typed"}. Head 409 "llm.api_key is managed by environment"; base saved. Count a target-provider YAML placeholder as a conflict only when its variable exists, keep the environment-set fields, or return the target provider's managed fields to the Console. Add a test for the switch with an unset placeholder.
+notes:
+- [P3] The new tests unset every variable involved; none covers a placeholder whose variable is set, which is how the P1 got through.
