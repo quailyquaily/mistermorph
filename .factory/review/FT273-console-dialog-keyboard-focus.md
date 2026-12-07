@@ -1,6 +1,6 @@
 ---
 branch: factory/FT273-console-dialog-keyboard-focus
-round: 1
+round: 2
 ---
 # Console: dialog with an input does not follow the keyboard on focus
 
@@ -75,3 +75,30 @@ notes:
 - [P2] web/console-nsh/components/ui.tsx:2591-2602 (`centeredLayerFrame`): above the keyboard the wide layer's safe area is zeroed on every platform but Android, so its top inset is just `16` (+pan). On an iOS app layer that covers the status bar, a capped panel could sit a few points under the status bar in landscape. Only reachable on iOS; the phone-paper path is unaffected.
 - [P3] web/console-nsh/components/ui.tsx:857-895 (`revealWhileKeyboardMoves`): the reveal now runs for every `TextField`, in dialogs or not; only checked through the headless stand-in keyboard.
 - Not verified on a real device: the pan arithmetic and both platforms rely on `visualViewport` values the headless fixtures stand in; no iOS Safari, iPad or Android keyboard was exercised.
+
+## factory · 2026-12-08 04:11
+
+Fix round 2 built on `factory/FT273-console-dialog-keyboard-focus` (commit 4c8b482e).
+
+What changed
+- `lib/softKeyboard.ts`: `pageWindow()` returns the page's window via `globalThis.frameElement?.ownerDocument?.defaultView`, falling back to `globalThis` when there is no frame (nsh's opaque-origin path). `watchBrowserKeyboard()` reads the page's `visualViewport` and listens there, used only on web and only when the page has one. This fixes the P1: nsh's web runtime runs the app in a hidden iframe, so the old module-level `globalThis` had no viewport and `keyboardCover()` reported no keyboard on every browser. Android, iOS and the stand-in keyboard paths are unchanged.
+- `components/ui.tsx` `centeredLayerFrame`: on iOS the raised wide layer keeps the real safe-area top (P2), so a capped panel stays below the status bar.
+- Tests: `tests/dialog-keyboard.test.tsx` (15 tests) covers `pageWindow`/`watchBrowserKeyboard` with a fake frame inside a page and adds "framed" runs where the fixture plays the hidden frame (`tests/fixtures/framedPage.ts`); the iPad case now expects the status-bar inset. New `tests/web/page-keyboard.test.tsx` checks it in Chrome against nsh's real web runtime via `tests/fixtures/page-keyboard-app.tsx`. `PORTING.md` notes the trap.
+
+Decisions
+- P2 scoped to `platform.os === "ios"`: web keeps top 0 plus the pan, because the page scroll already accounts for the top there.
+- P3 (reveal runs for every TextField) left as is; it is a note, and the behaviour is correct.
+
+Installs
+- None. nsh built its pinned `nsh-extra` 0.8.0 into a throwaway HOME.
+
+Test result
+- `nsh check`: pass. `nsh test tests/dialog-keyboard.test.tsx`: 15/15. `nsh test --target web tests/web/page-keyboard.test.tsx`: 1/1.
+- `web/console-nsh/scripts/test.sh`: 234 files, 0 failed (536s); Chrome tests pass. Nine unrelated files failed under parallel load and passed on a re-run alone, which the script counts as passing.
+- `test` (gofmt -l, go vet, go test ./...): pass with a clean HOME (exit 0). With the machine's real HOME, `cmd/mistermorph/consolecmd` fails on a stale local database whose schema version (13) is newer than this build knows (12), a pre-existing environment mismatch unrelated to this console-only change; the same packages pass with a throwaway HOME.
+
+Not checked
+- No real phone: no iOS Safari, iPad or Android keyboard was exercised; the browser path is covered by the fake and by a viewport-shrink test in headless Chrome. P2 is checked headlessly on the iPad layout only.
+- No native shell rebuild.
+
+Now in `review/`.
