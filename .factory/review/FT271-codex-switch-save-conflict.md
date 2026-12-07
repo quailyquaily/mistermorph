@@ -1,0 +1,70 @@
+---
+branch: factory/FT271-codex-switch-save-conflict
+round: 1
+---
+# Model settings: switching to Codex cannot be saved ("llm.cloudflare_api_token is managed by environment")
+
+## lyric · 2026-12-08 00:29
+
+In Settings > Model, change the provider from OpenAI Responses-compatible (`openai_response_compatible`) to Codex (`openai_codex`) and save. The save fails with "llm.cloudflare_api_token is managed by environment". I never use Cloudflare, and Codex should save.
+
+### Cause (found while inspecting)
+
+- The config still has the template's line under `llm` (`assets/config/config.example.yaml`):
+  `cloudflare: { api_token: "${CLOUDFLARE_API_TOKEN}" }`. The server counts a `${ENV}` placeholder as a field managed by the environment, even though the variable is not set.
+- The Console's save, for Codex and xAI OAuth, sends every other credential field as `""` to clear it, `cloudflare_api_token` included, without checking whether the field is managed. The other providers' branches skip managed fields. See `buildLLMSettingsPayload` (`web/console-nsh/pages/settings/store.ts`, the `SETUP_PROVIDER_OPENAI_CODEX` / `SETUP_PROVIDER_XAI_OAUTH` branches), `buildProfilePayload` (same branches, for profiles) and `buildDefaultLLMTestPayload`.
+- The server, `protectManagedLLMConfigUpdate` (`internal/agentsettings/file_owner.go`), sees `""` against the raw `${CLOUDFLARE_API_TOKEN}` and answers 409. It also takes the managed fields from the provider saved before (`protectManagedFields` → `CurrentEnvManaged(current.LLM.Provider)`), not the provider the save switches to.
+- The same bug hits `llm.api_key` when it is the template's `${OPENAI_API_KEY}`: switching to Codex then fails on `api_key` first. It also hits profiles.
+
+### What I want
+
+- Switching the default model, or a profile, to Codex or xAI OAuth saves, whatever `${...}` placeholders the config holds for the credentials those providers do not use (`api_key`, `cloudflare.*`, `bedrock.*`).
+- Fix both sides:
+  - Console: Codex / xAI OAuth branches do not send a clear for a field that is managed (environment or placeholder), as the other branches already do. The same goes for `onProviderChange` in `LLMConfigForm.tsx`, which blanks those fields in the draft.
+  - Server: a `""` for a credential field that the provider being saved does not use is not a conflict, even when the field is managed. Leave the placeholder in the config as it is: an unset `${CLOUDFLARE_API_TOKEN}` does no harm under Codex. A real change to a field that is truly set by the environment (the variable exists), for the provider in use, is still refused as today.
+- Check the managed fields against the provider the save switches to, not only the one saved before.
+- Tests: Go tests in `internal/agentsettings` (switch to Codex with `cloudflare.api_token: ${CLOUDFLARE_API_TOKEN}` and with `api_key: ${OPENAI_API_KEY}` in the config; the same for a profile), and a Console test for the payload.
+
+## factory · plan · 2026-12-08 00:35
+
+### Behaviour
+Saving the default model (or a profile) after switching the provider to `openai_codex` or `xai_oauth` succeeds, whatever `${...}` placeholder the config holds for credentials those providers do not use (`api_key`, `cloudflare.*`, `bedrock.*`). A real change to a field the environment truly sets, for the provider in use, is still refused.
+
+### Scope
+- `web/console-nsh/pages/settings/store.ts` — `buildLLMSettingsPayload`, `buildProfilePayload`, `buildDefaultLLMTestPayload` Codex / xAI OAuth branches.
+- `web/console-nsh/components/settings/LLMConfigForm.tsx` — `onProviderChange`.
+- `internal/agentsettings/file_owner.go` — `protectManagedFields`, `protectManagedLLMConfigUpdate`.
+- Tests: Go tests in `internal/agentsettings`; a Console test for the payload.
+
+Out of scope on purpose: the model / API-base restore work (FT272).
+
+### Decisions
+- "Provider does not use a field": for `openai_codex` / `xai_oauth` the unused credential fields are `api_key`, `cloudflare_api_token`, `cloudflare_account_id`, `bedrock_*`.
+- Server: a `""` for a field the target provider does not use is dropped (set to nil) rather than a conflict; the config keeps the placeholder. Managed fields for the provider in use keep today's 409. Managed fields are computed for the provider the save switches to as well as the one saved before.
+- Console: a clear does not emit a field the env-managed map marks managed; the three builders share one guarded clear helper.
+
+### Checking
+- Go tests: switch provider to `openai_codex` / `xai_oauth` with `cloudflare.api_token: ${CLOUDFLARE_API_TOKEN}` and `api_key: ${OPENAI_API_KEY}` (vars unset) — the default model and a profile — Update succeeds and the placeholder stays. A literal clear of a field the environment sets, for the provider in use, still 409.
+- Console test: build the save payload with a managed `cloudflare_api_token` — it is left out.
+- `test` (gofmt, go vet, go test ./...), `nsh check`, and the Console suite.
+
+## factory · 2026-12-08 01:02
+
+Built `factory/FT271-codex-switch-save-conflict` and pushed it.
+
+What was built:
+- **Server** (`internal/agentsettings/file_owner.go`): `protectManagedFields` now computes the managed fields for the target provider (the one the save switches to) as well as the one saved before, merged; when the environment sets `provider`, the save cannot switch it. `protectManagedLLMConfigUpdate` takes the target provider and drops a `""` for a credential field the target provider does not use (`llmProviderUsesCredentialField`: Codex / xAI OAuth use none; unknown providers use all). A profile saved whole (`protectManagedLLMProfileUpdate`) writes the raw reference back for a dropped clear, so the field stays as config.yaml has it. `applyLLMConfigFieldsUpdate` under Codex / xAI OAuth keeps `${ENV}` and AWS references in the `cloudflare` / `bedrock` blocks (and xAI's `api_key`) instead of deleting them; literals and keyring references still go. A managed field the environment truly sets for the provider in use is still refused (409).
+- **Console**: a shared `clearUnmanagedLLMFields` (`lib/core/llm-env-managed.js`) backs the `clear` of `buildLLMSettingsPayload`, `buildProfilePayload` and `buildDefaultLLMTestPayload`, leaving a managed field out; `isLLMFieldManaged` backs `onProviderChange` in `LLMConfigForm.tsx`, which no longer blanks a managed credential in the draft.
+- **Tests**: `internal/agentsettings/file_owner_provider_switch_test.go` (default model and profile, single and bulk, Codex and xAI OAuth, `cloudflare` token and `api_key` placeholders kept; target-provider managed fields; the environment-set field still refused) and `web/console-nsh/tests/settings-codex-managed-clear.test.tsx` (default model and profile payloads leave managed placeholders out).
+
+Decisions:
+- For a field the target provider does not use, a `""` is dropped server-side (the config keeps the placeholder) rather than accepted as a change; for the provider in use, the environment's field keeps today's 409.
+- "Provider does not use a field" is decided by the provider the save switches to, falling back to the current one.
+
+Test result: `test` (`gofmt` clean, `go vet ./...`, `go test ./...`) passes. `nsh check` passes. `web/console-nsh/tests/settings-codex-managed-clear.test.tsx` and the other settings tests pass; the full Console suite (234 files) is 0 failed.
+
+What was not checked: the Console UI by hand (no browser run); the change is exercised by the automated tests above.
+
+Installs: none (module downloads only, into the shared caches).
+
+Written outside the worktree and `$TMPDIR`: `/tmp/ft271-serverdiff.txt` (the manager's own review scratch file); the Console suite's own throwaway dirs.
