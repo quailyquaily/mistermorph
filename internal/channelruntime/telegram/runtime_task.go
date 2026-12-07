@@ -1,19 +1,13 @@
 package telegram
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"log/slog"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/nickalie/go-webpbin"
 	"github.com/quailyquaily/mistermorph/agent"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/imageinput"
@@ -351,7 +345,11 @@ func buildTelegramCurrentMessage(content string, model string, supportsImagePart
 			if shouldTelegramTranscodeToWebP(mimeType) {
 				webpRaw, err := encodeImageToWebP(raw)
 				if err != nil {
-					return nil, "", err
+					// WebP only makes the upload smaller: these models read the original too.
+					if logger != nil {
+						logger.Warn("telegram_image_webp_fallback_original", "mime_type", mimeType, "error", err.Error())
+					}
+					return raw, mimeType, nil
 				}
 				return webpRaw, "image/webp", nil
 			}
@@ -376,16 +374,4 @@ func shouldTelegramTranscodeToWebP(mimeType string) bool {
 	default:
 		return false
 	}
-}
-
-func defaultEncodeImageToWebP(raw []byte) ([]byte, error) {
-	img, _, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	if err := webpbin.Encode(&buf, img); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
