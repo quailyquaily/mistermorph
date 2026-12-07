@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// GrokReadTimeout bounds a quota read: `grok usage --json` raising its short-lived background
-// service and answering. It took about 3 s on grok 2.0.7; the other coders' reads get 30 s too.
+// GrokReadTimeout bounds both `grok usage --json` and the older CLI's dashboard fallback.
+// The other coders' reads get 30 s too.
 const GrokReadTimeout = 30 * time.Second
 
 // What `grok usage --json` says in place of a usage limit. Each is a state of the CLI or of the
@@ -152,17 +152,23 @@ func isGrokNoUsageHere(text string) bool {
 }
 
 // ReadGrokQuota asks Grok Build for its plan's usage limit: `grok usage --json`, which the CLI
-// answers through a background service of its own that ends with the command (no model, no
-// session, no leader left running). command is the grok executable; env, when not nil, its
-// environment. Grok's credentials are never read here and xAI's API is never called: what is
-// known is what the CLI prints. No sign-in is ErrGrokSignIn, a CLI that cannot say
-// ErrGrokNoUsageHere, a team's limits ErrGrokTeamManaged.
+// answers without a model or session. Only if the CLI says the shell route cannot report usage,
+// try the account-only /usage panel on its dashboard. We never read Grok's credentials or call
+// xAI's API ourselves; both reads use the same executable and coder environment.
 func ReadGrokQuota(ctx context.Context, command string, env []string) (Quota, error) {
 	if strings.TrimSpace(command) == "" {
 		return Quota{}, fmt.Errorf("grok executable not found")
 	}
 	ctx, cancel := context.WithTimeout(ctx, GrokReadTimeout)
 	defer cancel()
+	quota, err := readGrokUsageJSON(ctx, command, env)
+	if errors.Is(err, ErrGrokNoUsageHere) && ctx.Err() == nil {
+		return readGrokDashboardUsage(ctx, command, env)
+	}
+	return quota, err
+}
+
+func readGrokUsageJSON(ctx context.Context, command string, env []string) (Quota, error) {
 	cmd := exec.CommandContext(ctx, command, "usage", "--json")
 	if env != nil {
 		cmd.Env = env

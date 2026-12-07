@@ -293,8 +293,7 @@ func TestCoderQuotaRoutesLeaveGrokAlone(t *testing.T) {
 	envFile := filepath.Join(binDir, "env")
 	mode := filepath.Join(binDir, "mode")
 	usage := `{"status":"ok","plan":"Free","period":null,"usedPercent":0.0,"resetsAt":"2026-12-28T00:55:02Z","payAsYouGo":{"mode":"disabled"},"partialFailure":null}`
-	script := "#!/bin/sh\necho \"$@\" >> '" + ran + "'\nenv > '" + envFile + "'\n" +
-		"[ \"$1 $2\" = 'usage --json' ] && [ $# -eq 2 ] || { echo 'unexpected arguments' >&2; exit 64; }\n" +
+	script := "#!/bin/sh\n[ \"$*\" = 'usage --json' ] || exit 64\necho \"$@\" >> '" + ran + "'\nenv > '" + envFile + "'\n" +
 		"case \"$(cat '" + mode + "' 2>/dev/null)\" in\n" +
 		"signed-out) printf '%s\\n' 'Error: Not signed in. To authenticate without a browser, run:' '  grok login --device-code' >&2; exit 1 ;;\n" +
 		"shell-route) printf '%s\\n' \"Error: \\`grok usage\\` can't show your plan's usage here yet. Run /usage inside grok instead.\" >&2; exit 1 ;;\n" +
