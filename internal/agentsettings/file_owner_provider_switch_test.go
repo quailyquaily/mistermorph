@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/quailyquaily/mistermorph/internal/codexauth"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
 )
 
 // unsetEnvForTest removes name for the test and puts back what it held after.
@@ -53,30 +56,71 @@ func readProviderSwitchConfig(t *testing.T, configPath string) string {
 	return string(raw)
 }
 
+// providerSwitchPlaceholders are config.yaml credentials a switch to Codex or xAI OAuth meets.
+// keeps names what the switch leaves; gone, what it removes, by provider. Codex sends a key it
+// holds in place of the sign-in, so a switch to it removes an api_key placeholder; xAI OAuth
+// never sends one, so the placeholder stays.
 var providerSwitchPlaceholders = []struct {
-	name   string
-	llm    string
-	keeps  string
-	envVar string
+	name  string
+	llm   string
+	keeps map[string][]string
+	gone  map[string][]string
 }{
 	{
-		name:   "cloudflare token placeholder",
-		llm:    "  api_key: sk-literal\n  cloudflare:\n    api_token: ${CLOUDFLARE_API_TOKEN}\n",
-		keeps:  "api_token: ${CLOUDFLARE_API_TOKEN}",
-		envVar: "CLOUDFLARE_API_TOKEN",
+		name:  "cloudflare token placeholder",
+		llm:   "  api_key: sk-literal\n  cloudflare:\n    api_token: ${CLOUDFLARE_API_TOKEN}\n",
+		keeps: map[string][]string{"openai_codex": {"api_token: ${CLOUDFLARE_API_TOKEN}"}, "xai_oauth": {"api_token: ${CLOUDFLARE_API_TOKEN}"}},
+		gone:  map[string][]string{"openai_codex": {"sk-literal"}, "xai_oauth": {"sk-literal"}},
 	},
 	{
-		name:   "api key placeholder",
-		llm:    "  api_key: ${OPENAI_API_KEY}\n",
-		keeps:  "api_key: ${OPENAI_API_KEY}",
-		envVar: "OPENAI_API_KEY",
+		name:  "api key placeholder",
+		llm:   "  api_key: ${OPENAI_API_KEY}\n",
+		keeps: map[string][]string{"xai_oauth": {"api_key: ${OPENAI_API_KEY}"}},
+		gone:  map[string][]string{"openai_codex": {"api_key:"}},
 	},
 	{
-		name:   "both placeholders",
-		llm:    "  api_key: ${OPENAI_API_KEY}\n  cloudflare:\n    api_token: ${CLOUDFLARE_API_TOKEN}\n    account_id: ${CLOUDFLARE_ACCOUNT_ID}\n",
-		keeps:  "api_token: ${CLOUDFLARE_API_TOKEN}",
-		envVar: "CLOUDFLARE_API_TOKEN",
+		name: "both placeholders",
+		llm:  "  api_key: ${OPENAI_API_KEY}\n  cloudflare:\n    api_token: ${CLOUDFLARE_API_TOKEN}\n    account_id: ${CLOUDFLARE_ACCOUNT_ID}\n",
+		keeps: map[string][]string{
+			"openai_codex": {"api_token: ${CLOUDFLARE_API_TOKEN}", "account_id: ${CLOUDFLARE_ACCOUNT_ID}"},
+			"xai_oauth":    {"api_key: ${OPENAI_API_KEY}", "api_token: ${CLOUDFLARE_API_TOKEN}", "account_id: ${CLOUDFLARE_ACCOUNT_ID}"},
+		},
+		gone: map[string][]string{"openai_codex": {"api_key:"}},
 	},
+}
+
+// checkProviderSwitchConfig checks raw against what keeps and gone list for target.
+func checkProviderSwitchConfig(t *testing.T, raw string, keeps, gone []string) {
+	t.Helper()
+	for _, want := range keeps {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("%q was not kept:\n%s", want, raw)
+		}
+	}
+	for _, unwanted := range gone {
+		if strings.Contains(raw, unwanted) {
+			t.Fatalf("%q was kept:\n%s", unwanted, raw)
+		}
+	}
+}
+
+// resolvedRoute resolves the route config.yaml now gives purpose, or profile when not empty.
+func resolvedRoute(t *testing.T, configPath, profile string) llmutil.ResolvedRoute {
+	t.Helper()
+	values, err := llmutil.RuntimeValuesFromReader(readFileOwnerTestConfig(t, configPath))
+	if err != nil {
+		t.Fatalf("RuntimeValuesFromReader() error = %v", err)
+	}
+	var route llmutil.ResolvedRoute
+	if profile == "" {
+		route, err = llmutil.ResolveRoute(values, llmutil.RoutePurposeMainLoop)
+	} else {
+		route, err = llmutil.ResolveRouteWithProfileOverride(values, llmutil.RoutePurposeMainLoop, profile)
+	}
+	if err != nil {
+		t.Fatalf("resolve route: %v", err)
+	}
+	return route
 }
 
 func TestFileOwnerSwitchingToAccountProviderKeepsUnusedPlaceholders(t *testing.T) {
@@ -105,12 +149,7 @@ func TestFileOwnerSwitchingToAccountProviderKeepsUnusedPlaceholders(t *testing.T
 				if !strings.Contains(raw, "inference_provider: "+target) {
 					t.Fatalf("provider was not switched to %s:\n%s", target, raw)
 				}
-				if !strings.Contains(raw, tc.keeps) {
-					t.Fatalf("placeholder %q was not kept:\n%s", tc.keeps, raw)
-				}
-				if strings.Contains(raw, "sk-literal") {
-					t.Fatalf("a literal key the provider does not use was kept:\n%s", raw)
-				}
+				checkProviderSwitchConfig(t, raw, tc.keeps[target], tc.gone[target])
 			})
 		}
 	}
@@ -168,9 +207,7 @@ func TestFileOwnerSwitchingProfileToAccountProviderKeepsUnusedPlaceholders(t *te
 					if !strings.Contains(raw, "inference_provider: "+target) || !strings.Contains(raw, "model: gpt-next") {
 						t.Fatalf("profile was not switched to %s:\n%s", target, raw)
 					}
-					if !strings.Contains(raw, tc.keeps) {
-						t.Fatalf("placeholder %q was not kept:\n%s", tc.keeps, raw)
-					}
+					checkProviderSwitchConfig(t, raw, tc.keeps[target], tc.gone[target])
 				})
 			}
 		}
@@ -223,7 +260,7 @@ func TestLLMProviderUsesCredentialField(t *testing.T) {
 		field    string
 		want     bool
 	}{
-		{"openai_codex", "api_key", false},
+		{"openai_codex", "api_key", true},
 		{"openai_codex", "cloudflare_api_token", false},
 		{"openai_codex", "bedrock_region", false},
 		{"xai_oauth", "api_key", false},
@@ -240,6 +277,188 @@ func TestLLMProviderUsesCredentialField(t *testing.T) {
 	for _, tc := range tests {
 		if got := llmProviderUsesCredentialField(tc.provider, tc.field); got != tc.want {
 			t.Errorf("llmProviderUsesCredentialField(%q, %q) = %v, want %v", tc.provider, tc.field, got, tc.want)
+		}
+	}
+}
+
+// A placeholder whose variable is set: the switch to Codex still saves, and the Codex route it
+// leaves signs in with the account instead of sending that key to ChatGPT.
+func TestFileOwnerSwitchingToCodexDropsASetAPIKeyPlaceholder(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-platform")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "cf-token")
+	unsetEnvForTest(t, "MISTER_MORPH_LLM_API_KEY")
+	placeholders := "api_key: ${OPENAI_API_KEY}\n  cloudflare:\n    api_token: ${CLOUDFLARE_API_TOKEN}\n"
+
+	checkRoute := func(t *testing.T, configPath, profile string) {
+		t.Helper()
+		route := resolvedRoute(t, configPath, profile)
+		if route.ClientConfig.Provider != "openai_codex" {
+			t.Fatalf("route provider = %q, want openai_codex", route.ClientConfig.Provider)
+		}
+		if route.ClientConfig.APIKey != "" || codexauth.UsesAPIKey(route.ClientConfig.Endpoint, route.ClientConfig.APIKey) {
+			t.Fatalf("Codex route carries API key %q, want the account's sign-in", route.ClientConfig.APIKey)
+		}
+	}
+
+	t.Run("default", func(t *testing.T) {
+		configPath, owner := writeProviderSwitchConfig(t, "llm:\n"+
+			"  inference_provider: openai_response_compatible\n"+
+			"  provider: openai_resp\n"+
+			"  endpoint: https://compatible.example.test/v1\n"+
+			"  model: gpt-5.5\n"+
+			"  "+placeholders)
+		update := accountProviderClears()
+		target := "openai_codex"
+		update.InferenceProvider = &target
+		if _, err := owner.Update(context.Background(), AgentSettingsUpdate{
+			LLM: LLMSettingsUpdate{LLMConfigFieldsUpdate: update},
+		}); err != nil {
+			t.Fatalf("Update() error = %v", err)
+		}
+		raw := readProviderSwitchConfig(t, configPath)
+		checkProviderSwitchConfig(t, raw, []string{"inference_provider: openai_codex", "api_token: ${CLOUDFLARE_API_TOKEN}"}, []string{"api_key:"})
+		checkRoute(t, configPath, "")
+	})
+
+	for _, bulk := range []bool{false, true} {
+		mode := "profile/single"
+		if bulk {
+			mode = "profile/bulk"
+		}
+		t.Run(mode, func(t *testing.T) {
+			configPath, owner := writeProviderSwitchConfig(t, "llm:\n"+
+				"  provider: openai\n"+
+				"  model: gpt-main\n"+
+				"  profiles:\n"+
+				"    backup:\n"+
+				"      inference_provider: openai_response_compatible\n"+
+				"      provider: openai_resp\n"+
+				"      endpoint: https://compatible.example.test/v1\n"+
+				"      model: gpt-backup\n"+
+				"      "+strings.ReplaceAll(placeholders, "\n  ", "\n      "))
+			update := AgentSettingsUpdate{}
+			if bulk {
+				update.LLM.Profiles = &[]LLMProfileSettingsPayload{{
+					Name:                   "backup",
+					LLMConfigFieldsPayload: LLMConfigFieldsPayload{InferenceProvider: "openai_codex", Model: "gpt-next"},
+				}}
+			} else {
+				var single LLMProfileUpdate
+				if err := single.UnmarshalJSON([]byte(`{"original_name":"backup","name":"backup","inference_provider":"openai_codex","model":"gpt-next",` +
+					`"endpoint":"","api_key":"","cloudflare_api_token":"","cloudflare_account_id":""}`)); err != nil {
+					t.Fatal(err)
+				}
+				update.LLM.Profile = &single
+			}
+			if _, err := owner.Update(context.Background(), update); err != nil {
+				t.Fatalf("Update() error = %v", err)
+			}
+			raw := readProviderSwitchConfig(t, configPath)
+			checkProviderSwitchConfig(t, raw, []string{"inference_provider: openai_codex", "api_token: ${CLOUDFLARE_API_TOKEN}"}, []string{"api_key:"})
+			checkRoute(t, configPath, "backup")
+		})
+	}
+}
+
+// The environment itself setting the key: a clear of it for Codex is still refused.
+func TestFileOwnerSwitchingToCodexRefusesClearingAnEnvironmentKey(t *testing.T) {
+	t.Setenv("MISTER_MORPH_LLM_API_KEY", "sk-environment")
+	unsetEnvForTest(t, "OPENAI_API_KEY")
+	_, owner := writeProviderSwitchConfig(t, `
+llm:
+  provider: openai_resp
+  model: gpt-5.5
+  api_key: ${OPENAI_API_KEY}
+`)
+	update := accountProviderClears()
+	target := "openai_codex"
+	update.InferenceProvider = &target
+	_, err := owner.Update(context.Background(), AgentSettingsUpdate{LLM: LLMSettingsUpdate{LLMConfigFieldsUpdate: update}})
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.Status != http.StatusConflict || !strings.Contains(err.Error(), "llm.api_key") {
+		t.Fatalf("Update() error = %v, want 409 on llm.api_key", err)
+	}
+}
+
+// Codex on an API base of its own uses its key on purpose: the placeholder stays managed.
+func TestFileOwnerCodexOnItsOwnAPIBaseKeepsItsKeyManaged(t *testing.T) {
+	t.Setenv("CODEX_TEST_KEY", "sk-codex")
+	_, owner := writeProviderSwitchConfig(t, `
+llm:
+  provider: openai_codex
+  endpoint: https://codex-proxy.example.test/v1
+  model: gpt-5.5
+  api_key: ${CODEX_TEST_KEY}
+`)
+	empty := ""
+	_, err := owner.Update(context.Background(), AgentSettingsUpdate{
+		LLM: LLMSettingsUpdate{LLMConfigFieldsUpdate: LLMConfigFieldsUpdate{APIKey: &empty}},
+	})
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.Status != http.StatusConflict || !strings.Contains(err.Error(), "llm.api_key") {
+		t.Fatalf("Update() error = %v, want 409 on llm.api_key", err)
+	}
+}
+
+// A placeholder only the provider switched to reads, with its variable unset, is the ordinary
+// field the Console shows: a key typed in it saves.
+func TestFileOwnerSwitchingFromBedrockTakesATypedKeyOverAnUnsetPlaceholder(t *testing.T) {
+	unsetEnvForTest(t, "OPENAI_API_KEY")
+	unsetEnvForTest(t, "MISTER_MORPH_LLM_API_KEY")
+	config := `
+llm:
+  provider: bedrock
+  model: anthropic.claude
+  api_key: ${OPENAI_API_KEY}
+  bedrock:
+    region: us-east-1
+`
+	update := func() AgentSettingsUpdate {
+		provider := "openai"
+		endpoint := ""
+		key := "sk-typed"
+		return AgentSettingsUpdate{LLM: LLMSettingsUpdate{LLMConfigFieldsUpdate: LLMConfigFieldsUpdate{
+			InferenceProvider: &provider, Endpoint: &endpoint, APIKey: &key,
+		}}}
+	}
+
+	t.Run("unset", func(t *testing.T) {
+		configPath, owner := writeProviderSwitchConfig(t, config)
+		if _, err := owner.Update(context.Background(), update()); err != nil {
+			t.Fatalf("Update() error = %v", err)
+		}
+		raw := readProviderSwitchConfig(t, configPath)
+		checkProviderSwitchConfig(t, raw, []string{"inference_provider: openai"}, []string{"${OPENAI_API_KEY}"})
+	})
+
+	t.Run("set", func(t *testing.T) {
+		// Once the variable is set, the placeholder does set the key the switch puts in use.
+		t.Setenv("OPENAI_API_KEY", "sk-platform")
+		_, owner := writeProviderSwitchConfig(t, config)
+		_, err := owner.Update(context.Background(), update())
+		var statusErr *StatusError
+		if !errors.As(err, &statusErr) || statusErr.Status != http.StatusConflict || !strings.Contains(err.Error(), "llm.api_key") {
+			t.Fatalf("Update() error = %v, want 409 on llm.api_key", err)
+		}
+	})
+}
+
+func TestLLMCredentialClearApplies(t *testing.T) {
+	tests := []struct {
+		target llmSaveTarget
+		field  string
+		want   bool
+	}{
+		{llmSaveTarget{Provider: "openai_codex"}, "api_key", true},
+		{llmSaveTarget{Provider: "openai_codex", Endpoint: codexauth.DefaultAPIBase + "/"}, "api_key", true},
+		{llmSaveTarget{Provider: "openai_codex", Endpoint: "https://codex-proxy.example.test/v1"}, "api_key", false},
+		{llmSaveTarget{Provider: "openai_codex"}, "cloudflare_api_token", false},
+		{llmSaveTarget{Provider: "xai_oauth"}, "api_key", false},
+		{llmSaveTarget{Provider: "openai_resp"}, "api_key", false},
+	}
+	for _, tc := range tests {
+		if got := llmCredentialClearApplies(tc.target, tc.field); got != tc.want {
+			t.Errorf("llmCredentialClearApplies(%+v, %q) = %v, want %v", tc.target, tc.field, got, tc.want)
 		}
 	}
 }

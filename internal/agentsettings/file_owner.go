@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/codexauth"
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 
 	"github.com/quailyquaily/mistermorph/internal/configbootstrap"
@@ -649,20 +650,34 @@ func protectManagedFields(configPath string, reader Reader, source secref.Source
 		currentProvider = strings.TrimSpace(field.Value)
 		targetProvider = currentProvider
 	}
-	managed := map[string]EnvManagedField{}
 	// A field set by the environment itself stays as it is; one that config.yaml points at a
 	// variable or AWS secret may be pointed at another key instead.
 	fromEnvironment := map[string]bool{}
-	for _, provider := range []string{targetProvider, currentProvider} {
+	managedFor := func(provider string) map[string]EnvManagedField {
 		envFields := CurrentEnvManaged(provider).LLM
 		for name := range envFields {
 			fromEnvironment[name] = true
 		}
 		fields := current.LLM.LLMConfigFieldsPayload
 		fields.Provider = provider
-		managed = mergeManagedFieldSets(managed, applyAgentSettingsYAMLEnvManaged(&fields, envFields, llmNode, provider))
+		return applyAgentSettingsYAMLEnvManaged(&fields, envFields, llmNode, provider)
 	}
-	if err := protectManagedLLMConfigUpdate(&update.LLM.LLMConfigFieldsUpdate, managed, "llm", targetProvider, fromEnvironment); err != nil {
+	// The managed fields of the provider saved before are those the Console shows as managed. A
+	// field only the provider switched to takes from outside is one the Console showed as an
+	// ordinary field: it counts only when something does set it.
+	managed := managedFor(currentProvider)
+	if targetProvider != currentProvider {
+		managed = mergeManagedFieldSets(mergeManagedFieldSets(nil, managed), managedFieldsInEffect(managedFor(targetProvider)))
+	}
+	endpoint := current.LLM.Endpoint
+	if update.LLM.Endpoint != nil {
+		endpoint = *update.LLM.Endpoint
+	}
+	if field, ok := CurrentEnvManaged(targetProvider).LLM["endpoint"]; ok {
+		endpoint = field.Value
+	}
+	target := llmSaveTarget{Provider: targetProvider, Endpoint: endpoint}
+	if err := protectManagedLLMConfigUpdate(&update.LLM.LLMConfigFieldsUpdate, managed, "llm", target, fromEnvironment); err != nil {
 		return err
 	}
 	profiles, managedProfiles := buildAgentSettingsProfileResponseView(current.LLM.Profiles, llmNode)
@@ -684,12 +699,14 @@ func protectManagedFields(configPath string, reader Reader, source secref.Source
 		if profileNode := configbootstrap.FindMappingValue(profilesNode, currentProfile.Name); profileNode != nil && provider != currentProfileProvider {
 			fields := currentProfile.LLMConfigFieldsPayload
 			fields.Provider = provider
-			managedFields = mergeManagedFieldSets(applyAgentSettingsYAMLEnvManaged(&fields, nil, profileNode, provider), managedFields)
+			targetFields := managedFieldsInEffect(applyAgentSettingsYAMLEnvManaged(&fields, nil, profileNode, provider))
+			managedFields = mergeManagedFieldSets(mergeManagedFieldSets(nil, managedFields), targetFields)
 		}
 		if len(managedFields) == 0 {
 			return nil
 		}
-		return protectManagedLLMProfileUpdate(next, managedFields, "llm.profiles."+currentProfile.Name, provider)
+		target := llmSaveTarget{Provider: provider, Endpoint: next.Endpoint}
+		return protectManagedLLMProfileUpdate(next, managedFields, "llm.profiles."+currentProfile.Name, target)
 	}
 	if update.LLM.Profile != nil {
 		name := firstNonEmpty(update.LLM.Profile.OriginalName, update.LLM.Profile.Name)
@@ -756,9 +773,36 @@ func mergeManagedFieldSets(first, second map[string]EnvManagedField) map[string]
 	return first
 }
 
+// managedFieldsInEffect keeps of fields those something sets now: the environment, or a ${ENV}
+// placeholder whose variable exists. An unset placeholder, or an AWS Secrets Manager reference the
+// check cannot look up, is left out.
+func managedFieldsInEffect(fields map[string]EnvManagedField) map[string]EnvManagedField {
+	var out map[string]EnvManagedField
+	for name, field := range fields {
+		envName := strings.TrimSpace(field.EnvName)
+		if envName == "" || strings.TrimSpace(field.Source) != "" {
+			continue
+		}
+		if _, ok := os.LookupEnv(envName); !ok {
+			continue
+		}
+		if out == nil {
+			out = map[string]EnvManagedField{}
+		}
+		out[name] = field
+	}
+	return out
+}
+
+// llmSaveTarget is the provider a save leaves in place and the API base it gives it.
+type llmSaveTarget struct {
+	Provider string
+	Endpoint string
+}
+
 // llmProviderUsesCredentialField reports whether provider takes its credentials from field. A
-// provider signing in with an account (Codex, xAI OAuth) takes none of them; an unknown provider is
-// taken to use them all.
+// provider signing in with an account takes none of them, but Codex sends a key it is given in
+// place of the sign-in; an unknown provider is taken to use them all.
 func llmProviderUsesCredentialField(provider, field string) bool {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if provider == "" {
@@ -767,7 +811,7 @@ func llmProviderUsesCredentialField(provider, field string) bool {
 	switch field {
 	case "api_key":
 		switch provider {
-		case "cloudflare", "bedrock", "openai_codex", "xai_oauth":
+		case "cloudflare", "bedrock", "xai_oauth":
 			return false
 		}
 		return true
@@ -779,11 +823,24 @@ func llmProviderUsesCredentialField(provider, field string) bool {
 	return true
 }
 
+// llmCredentialClearApplies reports whether a clear of field, which config.yaml takes from a
+// placeholder, is written for target. Codex on its own API base sends any key it holds there in
+// place of the account's sign-in, so a placeholder kept would send, once its variable is set, a
+// platform key to ChatGPT: the clear removes it. With an API base of its own, the key is Codex's
+// on purpose, and stays managed.
+func llmCredentialClearApplies(target llmSaveTarget, field string) bool {
+	if field != "api_key" || !strings.EqualFold(strings.TrimSpace(target.Provider), "openai_codex") {
+		return false
+	}
+	endpoint := strings.TrimRight(strings.TrimSpace(target.Endpoint), "/")
+	return endpoint == "" || strings.EqualFold(endpoint, codexauth.DefaultAPIBase)
+}
+
 // protectManagedLLMProfileUpdate checks a profile saved whole. A clear the check drops keeps the
 // field as config.yaml has it, since a profile writes every field it carries.
-func protectManagedLLMProfileUpdate(profile *LLMProfileSettingsPayload, managed map[string]EnvManagedField, prefix, provider string) error {
+func protectManagedLLMProfileUpdate(profile *LLMProfileSettingsPayload, managed map[string]EnvManagedField, prefix string, target llmSaveTarget) error {
 	update := llmProfileSettingsAsUpdate(*profile)
-	if err := protectManagedLLMConfigUpdate(&update, managed, prefix, provider, nil); err != nil {
+	if err := protectManagedLLMConfigUpdate(&update, managed, prefix, target, nil); err != nil {
 		return err
 	}
 	for _, item := range []struct {
@@ -832,9 +889,10 @@ func managedFieldDeletionError(prefix string, managed map[string]EnvManagedField
 // protectManagedLLMConfigUpdate rejects changing a field config.yaml takes from the environment or
 // AWS Secrets Manager. A secret field may still be pointed at another key's reference (the secret
 // picker), unless fromEnvironment names it: the environment then sets it whatever config.yaml says.
-// A clear of a credential field provider does not use is dropped: the field stays as it is, which
-// does no harm under that provider.
-func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[string]EnvManagedField, prefix, provider string, fromEnvironment map[string]bool) error {
+// A clear of a credential field target's provider does not use is dropped: the field stays as it
+// is, which does no harm under that provider. A clear llmCredentialClearApplies names is written,
+// unless the environment sets the field.
+func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[string]EnvManagedField, prefix string, target llmSaveTarget, fromEnvironment map[string]bool) error {
 	if update == nil || len(managed) == 0 {
 		return nil
 	}
@@ -869,7 +927,10 @@ func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[st
 			*item.value = nil
 			continue
 		}
-		if strings.TrimSpace(**item.value) == "" && !llmProviderUsesCredentialField(provider, item.name) {
+		if strings.TrimSpace(**item.value) == "" && !fromEnvironment[item.name] && llmCredentialClearApplies(target, item.name) {
+			continue
+		}
+		if strings.TrimSpace(**item.value) == "" && !llmProviderUsesCredentialField(target.Provider, item.name) {
 			*item.value = nil
 			continue
 		}
