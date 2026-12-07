@@ -19,6 +19,7 @@ import { useNotice } from "../../lib/core/notices.js";
 import { captureUnsavedScopes, mergeConfigUpdates, restoreUnsavedScopes } from "../../lib/core/settings-save.js";
 import { inferenceProviderLogo } from "../../lib/core/inference-provider-logos.js";
 import {
+  clearCodexLLMFields,
   clearUnmanagedLLMFields,
   hasLLMFieldValue,
   isLLMFieldEnvManaged,
@@ -2013,8 +2014,8 @@ export function createSettingsStore() {
       payload.bedrock_model_arn = llmFieldEnvRawValue(envManaged, "bedrock_model_arn") || trimText(profile.bedrock_model_arn);
       clear("api_key", "cloudflare_api_token", "cloudflare_account_id");
     } else if (provider === SETUP_PROVIDER_OPENAI_CODEX) {
-      // Codex signs in with the account: a key saved for it before goes.
-      clear(
+      // Codex signs in with the account: a key saved for it before goes, a ${...} placeholder too.
+      clearCodexLLMFields(payload, envManaged, [
         "api_key",
         "cloudflare_api_token",
         "cloudflare_account_id",
@@ -2024,7 +2025,7 @@ export function createSettingsStore() {
         "bedrock_aws_profile",
         "bedrock_region",
         "bedrock_model_arn",
-      );
+      ]);
     } else if (provider === SETUP_PROVIDER_XAI_OAUTH) {
       clear(
         "api_key",
@@ -2104,7 +2105,16 @@ export function createSettingsStore() {
       secret("cloudflare_api_token");
       plain("cloudflare_account_id");
     } else if (provider === SETUP_PROVIDER_OPENAI_CODEX) {
-      clear("api_key", "cloudflare_api_token", "cloudflare_account_id", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_region", "bedrock_model_arn");
+      // A ${...} placeholder for the key is cleared too: Codex would send the key it holds.
+      clearCodexLLMFields(payload, env, [
+        "api_key",
+        "cloudflare_api_token",
+        "cloudflare_account_id",
+        "bedrock_aws_key",
+        "bedrock_aws_secret",
+        "bedrock_region",
+        "bedrock_model_arn",
+      ]);
     } else if (provider === SETUP_PROVIDER_XAI_OAUTH) {
       clear("api_key", "cloudflare_api_token", "cloudflare_account_id", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_region", "bedrock_model_arn");
     } else {
@@ -2152,7 +2162,16 @@ export function createSettingsStore() {
       secret("cloudflare_api_token");
       plain("cloudflare_account_id");
     } else if (provider === SETUP_PROVIDER_OPENAI_CODEX) {
-      clear("api_key", "cloudflare_api_token", "cloudflare_account_id", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_region", "bedrock_model_arn");
+      // A ${...} placeholder for the key is cleared too: Codex would send the key it holds.
+      clearCodexLLMFields(payload, env, [
+        "api_key",
+        "cloudflare_api_token",
+        "cloudflare_account_id",
+        "bedrock_aws_key",
+        "bedrock_aws_secret",
+        "bedrock_region",
+        "bedrock_model_arn",
+      ]);
     } else if (provider === SETUP_PROVIDER_XAI_OAUTH) {
       clear("api_key", "cloudflare_api_token", "cloudflare_account_id", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_region", "bedrock_model_arn");
     } else {

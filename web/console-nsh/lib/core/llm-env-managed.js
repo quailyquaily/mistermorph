@@ -54,6 +54,24 @@ function clearUnmanagedLLMFields(payload, envManaged, fields) {
   return payload;
 }
 
+// A field the process environment sets whatever config.yaml says, apart from one config.yaml points
+// at a ${ENV} placeholder. A server of an earlier version does not tell them apart: none counts.
+function isLLMFieldSetByEnvironment(envManaged, field) {
+  return llmEnvEntry(envManaged, field)?.from_environment === true;
+}
+
+// Codex sends a key it holds in place of the account's sign-in, so a save switching to it clears
+// the key, a ${...} placeholder included; only a key the environment sets is not the Console's to
+// clear. The other fields go as clearUnmanagedLLMFields has them.
+function clearCodexLLMFields(payload, envManaged, fields) {
+  for (const field of fields) {
+    if (field === "api_key" ? !isLLMFieldSetByEnvironment(envManaged, field) : !isLLMFieldManaged(envManaged, field)) {
+      payload[field] = "";
+    }
+  }
+  return payload;
+}
+
 function llmFieldValue(form, envManaged, field) {
   const key = String(field || "").trim();
   if (!key) {
@@ -92,10 +110,12 @@ function llmFieldManagedHeadline(form, envManaged, field) {
 }
 
 export {
+  clearCodexLLMFields,
   clearUnmanagedLLMFields,
   hasLLMFieldValue,
   isLLMFieldEnvManaged,
   isLLMFieldManaged,
+  isLLMFieldSetByEnvironment,
   llmFieldEnvName,
   llmFieldEnvRawValue,
   llmFieldEnvValue,
