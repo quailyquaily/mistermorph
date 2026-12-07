@@ -266,12 +266,16 @@ func TestMigrationAddsTheTables(t *testing.T) {
 	}
 	_ = db.Close()
 
-	// What the version before left: no role tables, one step fewer.
+	// What the version before left: no role tables, and none of the steps after them (the API base
+	// beside the models last set per provider).
 	raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range []string{`DROP TABLE roles`, `DROP TABLE role_sets`, `PRAGMA user_version = ` + strconv.Itoa(version-1)} {
+	for _, stmt := range []string{
+		`DROP TABLE roles`, `DROP TABLE role_sets`, `ALTER TABLE llm_provider_models DROP COLUMN api_base`,
+		`PRAGMA user_version = ` + strconv.Itoa(version-2),
+	} {
 		if _, err := raw.Exec(stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}

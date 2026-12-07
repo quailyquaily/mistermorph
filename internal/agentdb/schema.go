@@ -20,6 +20,7 @@ func migrations() []sqlitedb.Migration {
 		{Name: "create workspace uses", SQL: workspaceUsesSQL},
 		{Name: "create the models last set per inference provider", SQL: providerModelsSQL},
 		{Name: "create role sets and roles", SQL: roleSetsSQL},
+		{Name: "give the models last set per inference provider their API base", SQL: providerAPIBasesSQL},
 	}
 }
 
@@ -399,6 +400,12 @@ CREATE TABLE llm_provider_models (
 	CHECK (inference_provider <> ''),
 	CHECK (model <> '')
 );
+`
+
+// providerAPIBasesSQL: beside the model last set for each inference provider, the API base last set
+// for it (NULL when none was), filled in like the model when the provider is chosen again.
+const providerAPIBasesSQL = `
+ALTER TABLE llm_provider_models ADD COLUMN api_base TEXT;
 `
 
 // roleSetsSQL: the owner's role sets (internal/rolesets): the sets made from nothing and the
