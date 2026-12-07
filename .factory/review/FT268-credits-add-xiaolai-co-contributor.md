@@ -1,3 +1,7 @@
+---
+branch: factory/FT268-credits-add-xiaolai-co-contributor
+round: 1
+---
 # Credits: add xiaolai as a co-contributor for role sets
 
 ## lyric · 2026-12-07 19:35
@@ -43,3 +47,32 @@ Also:
 - Run the credits tests (`internal/credits`, `cmd/mistermorph/credits*`) and the Console wall test
   (`web/console-nsh/tests/settings-credits-wall.test.tsx`); a duplicate `id` is refused.
 - Say in the report whether the wall row now shows and how many requests it reads.
+
+## factory · plan · 2026-12-07 19:38
+Behaviour: add one co-contributor entry, `xiaolai`, with one request `role-sets`, to
+`assets/credits/data.json`, so Credits' "Co-contributors" wall names a second person and
+`mistermorph credits` prints their request. The row and the empty cases are already handled.
+Scope: only `assets/credits/data.json`; no Go or TSX change, no docs. No path in `never`.
+Decisions: use exactly the fields the owner gave — the decoder rejects unknown fields, `consent`
+must be `true` and `link` must be `https`. Keep `first_implementation` at `590b42c0` (the first
+commit that completes the Console scope of FT265); `91d01b5c` is a later fix. Verify every SHA is
+an ancestor of `origin/master` before writing it.
+Checking: `test` (gofmt, `go vet`, `go test ./...`), the credits tests (`internal/credits`,
+`cmd/mistermorph`), and the Console wall test once.
+
+## factory · 2026-12-07 19:40
+Built on `factory/FT268-credits-add-xiaolai-co-contributor` at `bc9a42ea`: `assets/credits/data.json`
+gains the `xiaolai` entry (`id`/`name` `xiaolai`, `link` `https://github.com/xiaolai`, `consent`
+true) with request `role-sets` (scope `Console`, `accepted_at` `2026-12-06`, attribution
+`maintainer_verified`, `first_implementation` `590b42c0…` verified, `merge_sha` `b954147c…`).
+Decisions: the four evidence SHAs (`b954147c`, `3191977d`, `590b42c0`, `91d01b5c`) were checked as
+ancestors of `origin/master`; `590b42c0` is kept as `first_implementation` because it is the first
+commit that fully builds FT265's Console scope (`3191977d` is the runtime only, `91d01b5c` a later
+fix). No field beyond the decoder's known set; no note about anyone else.
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes; `internal/credits` and
+`cmd/mistermorph` credits tests pass; a scratch load of the file with a duplicate `xiaolai` was
+refused; the Console wall test `tests/settings-credits-wall.test.tsx` passed 11/11 under a
+throwaway HOME. The wall row shows and reads 1 request for `xiaolai` (2 people, 4 requests total).
+Not checked: the Console wall renders from the embedded JSON and its test uses its own fixtures, so
+the two tiles rest on the loader check and the CLI output, not a rendered page.
+Installs: none.
