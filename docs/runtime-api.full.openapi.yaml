@@ -6805,6 +6805,8 @@ components:
           type: string
         raw_value:
           type: string
+        from_environment:
+          type: boolean
       x-source: internal/agentsettings/runtime.go:EnvManagedField
       required:
       - env_name

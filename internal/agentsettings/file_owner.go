@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/codexauth"
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 
 	"github.com/quailyquaily/mistermorph/internal/configbootstrap"
@@ -640,35 +641,77 @@ func protectManagedFields(configPath string, reader Reader, source secref.Source
 			return err
 		}
 	}
-	managed := CurrentEnvManaged(current.LLM.Provider).LLM
+	llmNode := agentSettingsYAMLLLMNode(doc)
+	// The managed fields are those of the provider saved before and of the one the save switches to.
+	currentProvider := strings.TrimSpace(current.LLM.Provider)
+	targetProvider := llmUpdateTargetProvider(currentProvider, &update.LLM.LLMConfigFieldsUpdate)
+	if field, ok := CurrentEnvManaged(currentProvider).LLM["provider"]; ok && strings.TrimSpace(field.Value) != "" {
+		// The environment sets the provider: a save cannot switch it.
+		currentProvider = strings.TrimSpace(field.Value)
+		targetProvider = currentProvider
+	}
 	// A field set by the environment itself stays as it is; one that config.yaml points at a
 	// variable or AWS secret may be pointed at another key instead.
-	fromEnvironment := make(map[string]bool, len(managed))
-	for name := range managed {
-		fromEnvironment[name] = true
+	fromEnvironment := map[string]bool{}
+	managedFor := func(provider string) map[string]EnvManagedField {
+		envFields := CurrentEnvManaged(provider).LLM
+		for name := range envFields {
+			fromEnvironment[name] = true
+		}
+		fields := current.LLM.LLMConfigFieldsPayload
+		fields.Provider = provider
+		return applyAgentSettingsYAMLEnvManaged(&fields, envFields, llmNode, provider)
 	}
-	fields := current.LLM.LLMConfigFieldsPayload
-	llmNode := agentSettingsYAMLLLMNode(doc)
-	managed = applyAgentSettingsYAMLEnvManaged(&fields, managed, llmNode, current.LLM.Provider)
-	if err := protectManagedLLMConfigUpdate(&update.LLM.LLMConfigFieldsUpdate, managed, "llm", fromEnvironment); err != nil {
+	// The managed fields of the provider saved before are those the Console shows as managed. A
+	// field only the provider switched to takes from outside is one the Console showed as an
+	// ordinary field: it counts only when something does set it.
+	managed := managedFor(currentProvider)
+	if targetProvider != currentProvider {
+		managed = mergeManagedFieldSets(mergeManagedFieldSets(nil, managed), managedFieldsInEffect(managedFor(targetProvider)))
+	}
+	endpoint := current.LLM.Endpoint
+	if update.LLM.Endpoint != nil {
+		endpoint = *update.LLM.Endpoint
+	}
+	if field, ok := CurrentEnvManaged(targetProvider).LLM["endpoint"]; ok {
+		endpoint = field.Value
+	}
+	target := llmSaveTarget{Provider: targetProvider, Endpoint: endpoint}
+	if err := protectManagedLLMConfigUpdate(&update.LLM.LLMConfigFieldsUpdate, managed, "llm", target, fromEnvironment); err != nil {
 		return err
 	}
 	profiles, managedProfiles := buildAgentSettingsProfileResponseView(current.LLM.Profiles, llmNode)
-	if len(managedProfiles) == 0 {
-		return nil
-	}
+	profilesNode := configbootstrap.FindMappingValue(llmNode, "profiles")
 	profileByName := make(map[string]LLMProfileSettingsPayload, len(profiles))
 	for _, profile := range profiles {
 		profileByName[strings.ToLower(strings.TrimSpace(profile.Name))] = profile
 	}
+	// protectProfile checks a profile saved over the current one called name, with the managed
+	// fields of its provider now and of the one it switches to.
+	protectProfile := func(name string, next *LLMProfileSettingsPayload) error {
+		currentProfile, exists := profileByName[strings.ToLower(strings.TrimSpace(name))]
+		if !exists {
+			return nil
+		}
+		managedFields := managedProfileFields(managedProfiles, currentProfile.Name)
+		currentProfileProvider := strings.TrimSpace(ResolveInferenceProviderSettingsFields(currentProfile.LLMConfigFieldsPayload).Provider)
+		provider := firstNonEmpty(strings.TrimSpace(ResolveInferenceProviderSettingsFields(next.LLMConfigFieldsPayload).Provider), currentProfileProvider)
+		if profileNode := configbootstrap.FindMappingValue(profilesNode, currentProfile.Name); profileNode != nil && provider != currentProfileProvider {
+			fields := currentProfile.LLMConfigFieldsPayload
+			fields.Provider = provider
+			targetFields := managedFieldsInEffect(applyAgentSettingsYAMLEnvManaged(&fields, nil, profileNode, provider))
+			managedFields = mergeManagedFieldSets(mergeManagedFieldSets(nil, managedFields), targetFields)
+		}
+		if len(managedFields) == 0 {
+			return nil
+		}
+		target := llmSaveTarget{Provider: provider, Endpoint: next.Endpoint}
+		return protectManagedLLMProfileUpdate(next, managedFields, "llm.profiles."+currentProfile.Name, target)
+	}
 	if update.LLM.Profile != nil {
 		name := firstNonEmpty(update.LLM.Profile.OriginalName, update.LLM.Profile.Name)
-		managedFields := managedProfileFields(managedProfiles, name)
-		if len(managedFields) > 0 {
-			profileUpdate := llmProfileSettingsAsUpdate(update.LLM.Profile.LLMProfileSettingsPayload)
-			if err := protectManagedLLMConfigUpdate(&profileUpdate, managedFields, "llm.profiles."+strings.TrimSpace(name), nil); err != nil {
-				return err
-			}
+		if err := protectProfile(name, &update.LLM.Profile.LLMProfileSettingsPayload); err != nil {
+			return err
 		}
 	}
 	if update.LLM.DeleteProfile != nil {
@@ -678,23 +721,143 @@ func protectManagedFields(configPath string, reader Reader, source secref.Source
 		}
 	}
 	if update.LLM.Profiles != nil {
-		incoming := make(map[string]LLMProfileSettingsPayload, len(*update.LLM.Profiles))
-		for _, profile := range *update.LLM.Profiles {
-			incoming[strings.ToLower(strings.TrimSpace(profile.Name))] = profile
+		incoming := make(map[string]int, len(*update.LLM.Profiles))
+		for i, profile := range *update.LLM.Profiles {
+			incoming[strings.ToLower(strings.TrimSpace(profile.Name))] = i
 		}
-		for name, managedFields := range managedProfiles {
-			currentProfile, exists := profileByName[strings.ToLower(strings.TrimSpace(name))]
+		for _, currentProfile := range profiles {
+			index, exists := incoming[strings.ToLower(strings.TrimSpace(currentProfile.Name))]
 			if !exists {
+				if managedFields := managedProfileFields(managedProfiles, currentProfile.Name); len(managedFields) > 0 {
+					return managedFieldDeletionError("llm.profiles."+currentProfile.Name, managedFields)
+				}
 				continue
 			}
-			next, exists := incoming[strings.ToLower(strings.TrimSpace(currentProfile.Name))]
-			if !exists {
-				return managedFieldDeletionError("llm.profiles."+currentProfile.Name, managedFields)
-			}
-			profileUpdate := llmProfileSettingsAsUpdate(next)
-			if err := protectManagedLLMConfigUpdate(&profileUpdate, managedFields, "llm.profiles."+currentProfile.Name, nil); err != nil {
+			if err := protectProfile(currentProfile.Name, &(*update.LLM.Profiles)[index]); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// llmUpdateTargetProvider is the provider a save leaves in place: the one it switches to, or
+// current when it names none.
+func llmUpdateTargetProvider(current string, update *LLMConfigFieldsUpdate) string {
+	if update == nil {
+		return current
+	}
+	fields := LLMConfigFieldsPayload{Provider: current}
+	if update.Provider != nil && strings.TrimSpace(*update.Provider) != "" {
+		fields.Provider = strings.TrimSpace(*update.Provider)
+	}
+	if update.InferenceProvider != nil && strings.TrimSpace(*update.InferenceProvider) != "" {
+		fields.InferenceProvider = strings.TrimSpace(*update.InferenceProvider)
+	}
+	return firstNonEmpty(strings.TrimSpace(ResolveInferenceProviderSettingsFields(fields).Provider), current)
+}
+
+// mergeManagedFieldSets adds to first the fields of second it does not name.
+func mergeManagedFieldSets(first, second map[string]EnvManagedField) map[string]EnvManagedField {
+	if len(second) == 0 {
+		return first
+	}
+	if first == nil {
+		first = make(map[string]EnvManagedField, len(second))
+	}
+	for name, field := range second {
+		if _, ok := first[name]; !ok {
+			first[name] = field
+		}
+	}
+	return first
+}
+
+// managedFieldsInEffect keeps of fields those something sets now: the environment, or a ${ENV}
+// placeholder whose variable exists. An unset placeholder, or an AWS Secrets Manager reference the
+// check cannot look up, is left out.
+func managedFieldsInEffect(fields map[string]EnvManagedField) map[string]EnvManagedField {
+	var out map[string]EnvManagedField
+	for name, field := range fields {
+		envName := strings.TrimSpace(field.EnvName)
+		if envName == "" || strings.TrimSpace(field.Source) != "" {
+			continue
+		}
+		if _, ok := os.LookupEnv(envName); !ok {
+			continue
+		}
+		if out == nil {
+			out = map[string]EnvManagedField{}
+		}
+		out[name] = field
+	}
+	return out
+}
+
+// llmSaveTarget is the provider a save leaves in place and the API base it gives it.
+type llmSaveTarget struct {
+	Provider string
+	Endpoint string
+}
+
+// llmProviderUsesCredentialField reports whether provider takes its credentials from field. A
+// provider signing in with an account takes none of them, but Codex sends a key it is given in
+// place of the sign-in; an unknown provider is taken to use them all.
+func llmProviderUsesCredentialField(provider, field string) bool {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return true
+	}
+	switch field {
+	case "api_key":
+		switch provider {
+		case "cloudflare", "bedrock", "xai_oauth":
+			return false
+		}
+		return true
+	case "cloudflare_api_token", "cloudflare_account_id":
+		return provider == "cloudflare"
+	case "bedrock_aws_key", "bedrock_aws_secret", "bedrock_aws_session_token", "bedrock_aws_profile", "bedrock_region", "bedrock_model_arn":
+		return provider == "bedrock"
+	}
+	return true
+}
+
+// llmCredentialClearApplies reports whether a clear of field, which config.yaml takes from a
+// placeholder, is written for target. Codex on its own API base sends any key it holds there in
+// place of the account's sign-in, so a placeholder kept would send, once its variable is set, a
+// platform key to ChatGPT: the clear removes it. With an API base of its own, the key is Codex's
+// on purpose, and stays managed.
+func llmCredentialClearApplies(target llmSaveTarget, field string) bool {
+	if field != "api_key" || !strings.EqualFold(strings.TrimSpace(target.Provider), "openai_codex") {
+		return false
+	}
+	endpoint := strings.TrimRight(strings.TrimSpace(target.Endpoint), "/")
+	return endpoint == "" || strings.EqualFold(endpoint, codexauth.DefaultAPIBase)
+}
+
+// protectManagedLLMProfileUpdate checks a profile saved whole. A clear the check drops keeps the
+// field as config.yaml has it, since a profile writes every field it carries.
+func protectManagedLLMProfileUpdate(profile *LLMProfileSettingsPayload, managed map[string]EnvManagedField, prefix string, target llmSaveTarget) error {
+	update := llmProfileSettingsAsUpdate(*profile)
+	if err := protectManagedLLMConfigUpdate(&update, managed, prefix, target, nil); err != nil {
+		return err
+	}
+	for _, item := range []struct {
+		name    string
+		dropped bool
+		value   *string
+	}{
+		{name: "api_key", dropped: update.APIKey == nil, value: &profile.APIKey},
+		{name: "bedrock_aws_key", dropped: update.BedrockAWSKey == nil, value: &profile.BedrockAWSKey},
+		{name: "bedrock_aws_secret", dropped: update.BedrockAWSSecret == nil, value: &profile.BedrockAWSSecret},
+		{name: "bedrock_region", dropped: update.BedrockRegion == nil, value: &profile.BedrockRegion},
+		{name: "bedrock_model_arn", dropped: update.BedrockModelARN == nil, value: &profile.BedrockModelARN},
+		{name: "cloudflare_api_token", dropped: update.CloudflareAPIToken == nil, value: &profile.CloudflareAPIToken},
+		{name: "cloudflare_account_id", dropped: update.CloudflareAccountID == nil, value: &profile.CloudflareAccountID},
+	} {
+		if field, ok := managed[item.name]; ok && item.dropped && strings.TrimSpace(*item.value) == "" {
+			*item.value = field.RawValue
 		}
 	}
 	return nil
@@ -726,7 +889,10 @@ func managedFieldDeletionError(prefix string, managed map[string]EnvManagedField
 // protectManagedLLMConfigUpdate rejects changing a field config.yaml takes from the environment or
 // AWS Secrets Manager. A secret field may still be pointed at another key's reference (the secret
 // picker), unless fromEnvironment names it: the environment then sets it whatever config.yaml says.
-func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[string]EnvManagedField, prefix string, fromEnvironment map[string]bool) error {
+// A clear of a credential field target's provider does not use is dropped: the field stays as it
+// is, which does no harm under that provider. A clear llmCredentialClearApplies names is written,
+// unless the environment sets the field.
+func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[string]EnvManagedField, prefix string, target llmSaveTarget, fromEnvironment map[string]bool) error {
 	if update == nil || len(managed) == 0 {
 		return nil
 	}
@@ -758,6 +924,13 @@ func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[st
 			continue
 		}
 		if strings.TrimSpace(**item.value) == strings.TrimSpace(field.RawValue) {
+			*item.value = nil
+			continue
+		}
+		if strings.TrimSpace(**item.value) == "" && !fromEnvironment[item.name] && llmCredentialClearApplies(target, item.name) {
+			continue
+		}
+		if strings.TrimSpace(**item.value) == "" && !llmProviderUsesCredentialField(target.Provider, item.name) {
 			*item.value = nil
 			continue
 		}
@@ -1853,18 +2026,22 @@ func applyLLMConfigFieldsUpdate(node *yaml.Node, effective LLMConfigFieldsPayloa
 		}
 	}
 	switch strings.ToLower(strings.TrimSpace(effective.Provider)) {
+	// The providers signing in with an account use none of the other credentials. Those config.yaml
+	// takes from the environment or AWS stay: unset, they do no harm.
 	case "openai_codex":
 		if update.APIKey != nil {
 			configbootstrap.SetOrDeleteMappingScalar(node, "api_key", *update.APIKey)
 		}
-		configbootstrap.DeleteMappingKey(node, "cloudflare")
-		configbootstrap.DeleteMappingKey(node, "bedrock")
+		pruneLLMBlockToExternalReferences(node, "cloudflare")
+		pruneLLMBlockToExternalReferences(node, "bedrock")
 		return
 	case "xai_oauth":
 		configbootstrap.SetOrDeleteMappingScalar(node, "endpoint", "")
-		configbootstrap.SetOrDeleteMappingScalar(node, "api_key", "")
-		configbootstrap.DeleteMappingKey(node, "cloudflare")
-		configbootstrap.DeleteMappingKey(node, "bedrock")
+		if !isExternalReferenceNode(configbootstrap.FindMappingValue(node, "api_key")) {
+			configbootstrap.SetOrDeleteMappingScalar(node, "api_key", "")
+		}
+		pruneLLMBlockToExternalReferences(node, "cloudflare")
+		pruneLLMBlockToExternalReferences(node, "bedrock")
 		configbootstrap.DeleteMappingKey(node, "aws")
 		return
 	case "cloudflare":
@@ -1929,6 +2106,37 @@ func applyLLMConfigFieldsUpdate(node *yaml.Node, effective LLMConfigFieldsPayloa
 	}
 	configbootstrap.DeleteMappingKey(node, "cloudflare")
 	configbootstrap.DeleteMappingKey(node, "bedrock")
+}
+
+// pruneLLMBlockToExternalReferences keeps of node's key block only the values config.yaml takes
+// from the environment or AWS Secrets Manager, and removes the block when none is left.
+func pruneLLMBlockToExternalReferences(node *yaml.Node, key string) {
+	block := configbootstrap.FindMappingValue(node, key)
+	if block == nil || block.Kind != yaml.MappingNode {
+		configbootstrap.DeleteMappingKey(node, key)
+		return
+	}
+	kept := make([]*yaml.Node, 0, len(block.Content))
+	for i := 0; i+1 < len(block.Content); i += 2 {
+		if isExternalReferenceNode(block.Content[i+1]) {
+			kept = append(kept, block.Content[i], block.Content[i+1])
+		}
+	}
+	if len(kept) == 0 {
+		configbootstrap.DeleteMappingKey(node, key)
+		return
+	}
+	block.Content = kept
+}
+
+// isExternalReferenceNode reports whether node is a ${ENV} or AWS Secrets Manager reference. A
+// keyring reference is the Console's own, and is not one.
+func isExternalReferenceNode(node *yaml.Node) bool {
+	if node == nil || node.Kind != yaml.ScalarNode {
+		return false
+	}
+	ref, ok := secref.ParseSingleRef(strings.TrimSpace(node.Value))
+	return ok && (ref.Kind == secref.RefKindEnv || ref.Kind == secref.RefKindAWSSecretsManager)
 }
 
 func setLLMProfilesNode(llmNode *yaml.Node, profiles []LLMProfileSettingsPayload) error {
