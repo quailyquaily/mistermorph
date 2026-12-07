@@ -52,6 +52,26 @@ Edit the config in the Console's settings, or:
 - `morph config edit` (export, `$EDITOR`, import);
 - `morph config where`.
 
+## Shared network proxy on macOS
+
+Set the proxy once in macOS Network settings. A `morph` process with no proxy environment
+variables uses the local system's static HTTP, HTTPS (HTTP CONNECT), or SOCKS5 proxy for requests
+that use the default Go HTTP transport, including xAI sign-in and model requests. This covers the
+backend launched by the Morph desktop app in **System default** mode, channels managed in that
+backend, and independently launched `morph` processes on the same Mac. A Console endpoint may be
+on another machine: Agent Link does not pass any proxy settings or credentials to it.
+
+If the launcher sets `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY` (or a lowercase equivalent), even
+to an empty value, normal environment handling takes over and Morph does not fill in any missing
+proxy from macOS. The desktop app's **Explicit proxy** setting already supplies those variables to
+its own backend. The system fallback respects both the macOS bypass rules and Go's `NO_PROXY` /
+`no_proxy` matching. Loopback stays direct; `NO_PROXY=*` disables proxying by the default transport.
+
+The fallback does not evaluate PAC or auto-discovery scripts, retrieve proxy credentials, or set
+any environment variables. It does not change other platforms, shell tools, coder CLIs, WebSocket
+dialers, the desktop shell's own requests, or Go clients with a separate transport. It does not
+change the network guard or the `url_fetch` rules that disable proxy use.
+
 ## Request Retries and Fallback
 
 LLM request failures retry the same profile up to five times after the initial attempt. This includes request timeouts, all HTTP 5xx responses, HTTP 400, EOF, connection failures, and otherwise unclassified request errors. HTTP 401, 403, 404, 415, 422, and 429, plus recognized rate-limit errors, switch directly to fallback without same-profile retries.

@@ -15,6 +15,9 @@ type EnvManagedField struct {
 	EnvName  string `json:"env_name"`
 	Value    string `json:"value,omitempty"`
 	RawValue string `json:"raw_value,omitempty"`
+	// FromEnvironment marks a field the process environment sets whatever config.yaml says, apart
+	// from one config.yaml points at a ${ENV} placeholder.
+	FromEnvironment bool `json:"from_environment,omitempty"`
 }
 
 type EnvManagedPayload struct {
@@ -280,7 +283,7 @@ func ManagedEnvField(sensitive bool, names ...string) (EnvManagedField, bool) {
 	if !ok {
 		return EnvManagedField{}, false
 	}
-	field := EnvManagedField{EnvName: name, RawValue: "${" + name + "}"}
+	field := EnvManagedField{EnvName: name, RawValue: "${" + name + "}", FromEnvironment: true}
 	if !sensitive {
 		field.Value = strings.TrimSpace(value)
 	}

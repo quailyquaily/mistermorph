@@ -8,6 +8,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/processrestart"
 	"github.com/quailyquaily/mistermorph/internal/processsignal"
+	"github.com/quailyquaily/mistermorph/internal/systemproxy"
 )
 
 func main() {
@@ -15,6 +16,7 @@ func main() {
 	// print the password for sudo, nothing else. Otherwise this binary is marked as the helper
 	// elevated commands may use.
 	elevate.HandleAskpass()
+	systemproxy.Install()
 	ctx, stop := processsignal.NotifyContext(context.Background())
 	err := ExecuteContext(ctx)
 	stop()

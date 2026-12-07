@@ -18,7 +18,15 @@ import {
 import { useNotice } from "../../lib/core/notices.js";
 import { captureUnsavedScopes, mergeConfigUpdates, restoreUnsavedScopes } from "../../lib/core/settings-save.js";
 import { inferenceProviderLogo } from "../../lib/core/inference-provider-logos.js";
-import { hasLLMFieldValue, isLLMFieldEnvManaged, llmFieldEnvRawValue, llmFieldValue } from "../../lib/core/llm-env-managed.js";
+import {
+  clearCodexLLMFields,
+  clearUnmanagedLLMFields,
+  hasLLMFieldValue,
+  isLLMFieldEnvManaged,
+  isLLMFieldManaged,
+  llmFieldEnvRawValue,
+  llmFieldValue,
+} from "../../lib/core/llm-env-managed.js";
 import { isSecretReference, pickedReference } from "../../lib/core/secret-keys.js";
 import {
   OPENAI_COMPATIBLE_API_BASE_OPTIONS,
@@ -2042,9 +2050,8 @@ export function createSettingsStore() {
     const secret = (field: string) =>
       pickedReference(llmFieldEnvRawValue(envManaged, field), profile[field]) ||
       includeSecretValue(profile[field], secretFields, secretDirty, field);
-    const clear = (...fields: string[]) => {
-      for (const field of fields) payload[field] = "";
-    };
+    // A managed field is not cleared: an unused ${...} placeholder stays as it is.
+    const clear = (...fields: string[]) => clearUnmanagedLLMFields(payload, envManaged, fields);
     if (provider === SETUP_PROVIDER_CLOUDFLARE) {
       payload.cloudflare_api_token = secret("cloudflare_api_token");
       payload.cloudflare_account_id = llmFieldEnvRawValue(envManaged, "cloudflare_account_id") || trimText(profile.cloudflare_account_id);
@@ -2058,8 +2065,8 @@ export function createSettingsStore() {
       payload.bedrock_model_arn = llmFieldEnvRawValue(envManaged, "bedrock_model_arn") || trimText(profile.bedrock_model_arn);
       clear("api_key", "cloudflare_api_token", "cloudflare_account_id");
     } else if (provider === SETUP_PROVIDER_OPENAI_CODEX) {
-      // Codex signs in with the account: a key saved for it before goes.
-      clear(
+      // Codex signs in with the account: a key saved for it before goes, a ${...} placeholder too.
+      clearCodexLLMFields(payload, envManaged, [
         "api_key",
         "cloudflare_api_token",
         "cloudflare_account_id",
@@ -2069,7 +2076,7 @@ export function createSettingsStore() {
         "bedrock_aws_profile",
         "bedrock_region",
         "bedrock_model_arn",
-      );
+      ]);
     } else if (provider === SETUP_PROVIDER_XAI_OAUTH) {
       clear(
         "api_key",
@@ -2138,9 +2145,8 @@ export function createSettingsStore() {
     plain("context_window_tokens");
     plain("reasoning_effort");
     plain("tools_emulation_mode");
-    const clear = (...fields: string[]) => {
-      for (const field of fields) payload[field] = "";
-    };
+    // A managed field is not cleared: an unused ${...} placeholder stays as it is.
+    const clear = (...fields: string[]) => clearUnmanagedLLMFields(payload, env, fields);
     if (provider === SETUP_PROVIDER_BEDROCK) {
       secret("bedrock_aws_key");
       secret("bedrock_aws_secret");
@@ -2150,7 +2156,16 @@ export function createSettingsStore() {
       secret("cloudflare_api_token");
       plain("cloudflare_account_id");
     } else if (provider === SETUP_PROVIDER_OPENAI_CODEX) {
-      clear("api_key", "cloudflare_api_token", "cloudflare_account_id", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_region", "bedrock_model_arn");
+      // A ${...} placeholder for the key is cleared too: Codex would send the key it holds.
+      clearCodexLLMFields(payload, env, [
+        "api_key",
+        "cloudflare_api_token",
+        "cloudflare_account_id",
+        "bedrock_aws_key",
+        "bedrock_aws_secret",
+        "bedrock_region",
+        "bedrock_model_arn",
+      ]);
     } else if (provider === SETUP_PROVIDER_XAI_OAUTH) {
       clear("api_key", "cloudflare_api_token", "cloudflare_account_id", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_region", "bedrock_model_arn");
     } else {
@@ -2187,9 +2202,8 @@ export function createSettingsStore() {
     const plain = (field: string) => {
       if (!isLLMFieldEnvManaged(env, field)) payload[field] = trimText(llm[field]);
     };
-    const clear = (...fields: string[]) => {
-      for (const field of fields) payload[field] = "";
-    };
+    // A managed field is not cleared: an unused ${...} placeholder stays as it is.
+    const clear = (...fields: string[]) => clearUnmanagedLLMFields(payload, env, fields);
     if (provider === SETUP_PROVIDER_BEDROCK) {
       secret("bedrock_aws_key");
       secret("bedrock_aws_secret");
@@ -2199,7 +2213,16 @@ export function createSettingsStore() {
       secret("cloudflare_api_token");
       plain("cloudflare_account_id");
     } else if (provider === SETUP_PROVIDER_OPENAI_CODEX) {
-      clear("api_key", "cloudflare_api_token", "cloudflare_account_id", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_region", "bedrock_model_arn");
+      // A ${...} placeholder for the key is cleared too: Codex would send the key it holds.
+      clearCodexLLMFields(payload, env, [
+        "api_key",
+        "cloudflare_api_token",
+        "cloudflare_account_id",
+        "bedrock_aws_key",
+        "bedrock_aws_secret",
+        "bedrock_region",
+        "bedrock_model_arn",
+      ]);
     } else if (provider === SETUP_PROVIDER_XAI_OAUTH) {
       clear("api_key", "cloudflare_api_token", "cloudflare_account_id", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_region", "bedrock_model_arn");
     } else {
@@ -2625,8 +2648,12 @@ export function createSettingsStore() {
       if (!(setupProviderSupportsCustomAPIBase(next) && setupProviderSupportsCustomAPIBase(left) && endpoint !== "")) {
         setFormField(key, "endpoint", "");
       }
+      // A field config.yaml takes from the environment or a reference is not the form's to blank.
       if (next === SETUP_PROVIDER_XAI_OAUTH || next === SETUP_PROVIDER_OPENAI_CODEX) {
-        for (const field of ACCOUNT_PROVIDER_CLEARED_FIELDS) setFormField(key, field, "");
+        const env = key ? llmProfileEnvManaged(form) : llmEnvManaged();
+        for (const field of ACCOUNT_PROVIDER_CLEARED_FIELDS) {
+          if (!isLLMFieldManaged(env, field)) setFormField(key, field, "");
+        }
       }
       modelFill.providerChanged(key, next);
     });

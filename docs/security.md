@@ -76,7 +76,7 @@ Behavior:
 Hardening toggles:
 
 - `deny_private_ips`: blocks literal `localhost` / `127.0.0.1` / RFC1918 private IP targets to reduce SSRF risk. M1 does not resolve hostnames to IPs; enforce egress at the network/OS layer if you need stronger guarantees.
-- `allow_proxy` (default true): `url_fetch` uses `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` when they are set. When false, the HTTP client ignores them, to avoid unexpected routing/MITM.
+- `allow_proxy` (default true): `url_fetch` can use the default transport’s proxy, including the [macOS system fallback](configuration.md#shared-network-proxy-on-macos), when private IP enforcement is off and the auth profile permits it. When false, the HTTP client does not use a proxy.
 
 #### `url_fetch` when the desktop app requires a network proxy
 

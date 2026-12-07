@@ -700,6 +700,12 @@ Headless tests prove behaviour, not the look.
   circular corners on Android, continuous elsewhere. Use them for any clipping box a web view may
   be inside. FT261's in-window full screen worked because a `fixed` view is mounted in the root
   view, outside the dialog panel's clip; it stays.
+- **Web: the app's `globalThis` is a hidden frame's window, not the page's** (FT273). nsh's web
+  runtime runs the app in a hidden `iframe` of the page (nsh-platform-web, browser/runtime.js),
+  whose `innerHeight` and `visualViewport.height` are 0 and which no keyboard or window resize
+  moves. Read the page through `frameElement.ownerDocument.defaultView` (lib/softKeyboard.ts
+  `pageWindow`), falling back to `globalThis` where nsh runs the app in the page itself (an opaque
+  origin). The software keyboard read from the frame was never there: tests/web/page-keyboard.test.tsx.
 
 ## The QR scanner (the phone app's server address)
 
