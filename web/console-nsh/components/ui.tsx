@@ -6,7 +6,7 @@
 // ./corners.ts (controls 8, cards and popovers 12, dialogs 18, switch tracks 6); circles stay round.
 import type { Bounds, InputRef, JSX, KeyBindingOptions, Motion, MouseEvent, ScrollRef, ViewRef, ViewStyle } from "nsh";
 import type { ButtonProps as BaseButtonProps, TextViewClasses, TextViewStyles } from "nsh/base";
-import { Canvas, cleanup, computed, context, createAnimatedValue, createMotion, Easing, effect, Image, keyboardFrame, keymap, platform, reduceMotion, safeArea, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
+import { Canvas, cleanup, computed, context, createAnimatedValue, createMotion, Easing, effect, Image, keymap, platform, reduceMotion, safeArea, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
 import {
   Button as BaseButton,
   Checkbox as BaseCheckbox,
@@ -43,8 +43,9 @@ import { markdownClasses } from "./shared/markdownSizes";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "./frame/glassBar";
 import { IslandGround, PageBarRoom, PhoneBar, underPageBar } from "./frame/phoneBar";
 import { CHROME_BAR_HEIGHT, gutterX, gutterY, pageGap, pageTop } from "./frame/metrics";
-import { dialogLayerInsets } from "../lib/systemInsets";
-import { mobilePopupEntrance, mobilePopupFrame } from "../lib/mobilePopup";
+import { dialogLayerInsets, type Edges } from "../lib/systemInsets";
+import { mobilePopupEntrance, mobilePopupFrame, POPUP_MIN_HEIGHT } from "../lib/mobilePopup";
+import { keyboardCover, standInKeyboard } from "../lib/softKeyboard";
 import {
   MOTION_EASE,
   MOTION_EASE_CSS,
@@ -856,12 +857,45 @@ const FIELD_FOCUS = {
   },
 };
 
+/**
+ * Keeps a focused field in view while the software keyboard comes up, moves or goes down
+ * (`keyboardCover()`): a dialog's panel then shrinks to the room above the keyboard
+ * (DialogLayer), and the field, put in view by its focus while the panel was still tall, would
+ * be left under the panel's footer or the keyboard. Its scroll views move it the least that
+ * shows it, label to hint. Only a change of the keyboard's does it, never the focus itself, so a
+ * desktop (no software keyboard) is left as it was. `ref` goes on the view to show.
+ */
+function revealWhileKeyboardMoves() {
+  const focused = signal(false);
+  let view: ViewRef | undefined;
+  let seen: string | null = null;
+  effect(() => {
+    if (!focused()) {
+      seen = null;
+      return;
+    }
+    const cover = keyboardCover();
+    const now = `${cover.keyboard}:${cover.pan}`;
+    untracked(() => {
+      if (seen !== null && seen !== now) view?.reveal({ vertical: "nearest", animated: !reduceMotion() });
+      seen = now;
+    });
+  });
+  return {
+    ref: (node: ViewRef) => {
+      view = node;
+    },
+    focused: (value: boolean) => focused.set(value),
+  };
+}
+
 /** A text field with its label, hint and error, as the Vue console's AppInput and AppTextarea. */
 export function TextField(props: TextFieldProps) {
   const lines = () => Math.max(1, props.rows ?? (props.multiline ? 3 : 1));
   const size = () => FIELD_SIZES[props.size ?? "md"];
+  const reveal = revealWhileKeyboardMoves();
   return (
-    <View class={`gap-1 ${props.class ?? ""}`}>
+    <View class={`gap-1 ${props.class ?? ""}`} ref={reveal.ref}>
       <If when={props.label}>
         <Text class="text-xs text-(--text-xs) font-medium text-subtle">{props.label}</Text>
       </If>
@@ -884,8 +918,14 @@ export function TextField(props: TextFieldProps) {
           submitBehavior={props.multiline ? undefined : props.submitBehavior}
           onKeyPress={props.onKeyPress ? ({ key }) => props.onKeyPress?.(key) : undefined}
           onCompositionChange={props.onCompositionChange ? ({ composing }) => props.onCompositionChange?.(composing) : undefined}
-          onFocus={props.onFocus}
-          onBlur={props.onBlur}
+          onFocus={() => {
+            reveal.focused(true);
+            props.onFocus?.();
+          }}
+          onBlur={() => {
+            reveal.focused(false);
+            props.onBlur?.();
+          }}
           placeholder={props.placeholder}
           masked={props.masked}
           multiline={props.multiline}
@@ -2264,31 +2304,47 @@ const dialogShadow = () => `0 12px 24px ${shadowColor(0.14)}`;
 // parts below this file (PickerList) can read them; handed on here for the pages.
 export { DIALOG_SHEET_WIDTH, dialogIsSheet, mobilePopups, popupSheets };
 
-// Headless tests draw no software keyboard: a fixture stands one in (its height over the foot of
-// the window), and every phone paper then stands on it as on a real one.
-const keyboardStandIn = signal<number | null>(null);
-
-/** For tests: a software keyboard `height` tall over the foot of the window (null: the real one). */
-export function standInKeyboard(height: number | null) {
-  keyboardStandIn.set(height);
-}
+// Headless tests draw no software keyboard: a fixture stands one in (lib/softKeyboard.ts
+// `standInKeyboard`), and every dialog layer, the phone paper and the centred panel, then stands
+// on it as on a real one.
+export { standInKeyboard };
 
 /**
  * The phone paper's place in its dialog layer: the layer's padding round it, and its tallest.
- * Reactive. On Android the layer is an nsh Dialog's window, which nsh lays out above the software
- * keyboard (ModalHost): the paper keeps only its gap from the keyboard's top. A stand-in keyboard
- * (headless tests) shrinks no window, and is counted as before.
+ * Reactive. The keyboard is `keyboardCover()`'s, the one every dialog layer stands on: on Android
+ * the layer is an nsh Dialog's window, which nsh lays out above the software keyboard (ModalHost),
+ * so the paper keeps only its gap from the keyboard's top; in a browser the part of the layer the
+ * page is scrolled up by (iOS Safari's pan to the focused field) is room taken at its top, as the
+ * status bar's is.
  */
 export function popupFrame() {
   const { width, height } = windowSize();
-  const standIn = keyboardStandIn();
+  const area = safeArea();
+  const cover = keyboardCover();
   return mobilePopupFrame({
     width,
     height,
-    area: safeArea(),
-    keyboard: standIn ?? keyboardFrame().height,
-    layerAboveKeyboard: platform.os === "android" && standIn === null,
+    area: cover.pan > 0 ? { ...area, top: (area.top ?? 0) + cover.pan } : area,
+    keyboard: cover.keyboard,
+    layerAboveKeyboard: cover.layerAboveKeyboard,
   });
+}
+
+/**
+ * The centred (wide) dialog layer's padding while the software keyboard is up, and the panel's
+ * tallest then: the layer's 16pt margin, with the keyboard's height in place of the bottom inset
+ * (never both) and a browser's pan at the top (`keyboardCover()`), so the panel, its footer
+ * included, stays above the keyboard and below the top of the screen. null while the keyboard is
+ * down, or where the layer already ends above it (Android): the layer is then as it always was.
+ * Reactive.
+ */
+function centeredLayerFrame(): (Edges & { maxHeight: number }) | null {
+  const cover = keyboardCover();
+  const keyboard = cover.layerAboveKeyboard ? 0 : cover.keyboard;
+  if (keyboard <= 0 && cover.pan <= 0) return null;
+  const area = ANDROID_LAYER ? safeArea() : { top: 0, right: 0, bottom: 0, left: 0 };
+  const insets = dialogLayerInsets({ ...area, top: (area.top ?? 0) + cover.pan }, keyboard, 16);
+  return { ...insets, maxHeight: Math.max(POPUP_MIN_HEIGHT, Math.floor(windowSize().height - insets.top - insets.bottom)) };
 }
 
 /** What a test reads of a dialog's panel: its frame in the layer, and its motion. */
@@ -2471,6 +2527,11 @@ export function DialogLayer(props: {
     });
   });
 
+  // A centred panel over a software keyboard is no taller than the room left above it.
+  const raisedPanel = () => {
+    const raised = centeredLayerFrame();
+    return raised ? { maxHeight: raised.maxHeight } : {};
+  };
   // The panel's frame in the layer, which the scrim covers from its origin.
   let panelBox: Bounds | null = null;
   // The scrim and the panel, in whichever layer holds them.
@@ -2504,7 +2565,7 @@ export function DialogLayer(props: {
       class={`overflow-hidden ${WEB_SAFE_CONTINUOUS} border bg-dialog ${narrow() ? "w-full border-line-faint" : "max-h-[90%] border-line"} ${props.panelClass}`}
       style={{
         ...(props.panelStyle ?? {}),
-        ...(narrow() ? { maxHeight: popupFrame().maxHeight } : {}),
+        ...(narrow() ? { maxHeight: popupFrame().maxHeight } : raisedPanel()),
         borderRadius: POPUP_RADIUS,
         // Not on Android, as the bottom bar: a shadow there would not follow the corners, and
         // a view that clips and casts one moves its children into a box of their own (PORTING.md).
@@ -2527,14 +2588,19 @@ export function DialogLayer(props: {
   // `env(keyboard-inset-height)`: the env value moves a view natively but not in nsh's layout,
   // where presses are matched. Wide windows: Android's layer covers the whole surface, status
   // and navigation bars included, so there the layer keeps the panel inside every inset
-  // (lib/systemInsets.ts), with a 16pt margin.
+  // (lib/systemInsets.ts), with a 16pt margin. While a software keyboard is up over a wide
+  // layer that does not end above it (a browser, iOS: a tablet), the layer's bottom margin
+  // stands on the keyboard instead and the panel is no taller than the room left
+  // (`centeredLayerFrame`): it used to stay centred in the whole window, its lower half, the
+  // focused field and the footer under the keyboard.
   const layerStyle = () => {
     if (narrow()) {
       const frame = popupFrame();
       return { paddingTop: frame.top, paddingRight: frame.right, paddingBottom: frame.bottom, paddingLeft: frame.left };
     }
-    if (!ANDROID_LAYER) return undefined;
-    const insets = dialogLayerInsets(safeArea(), 0, 16);
+    const raised = centeredLayerFrame();
+    if (!ANDROID_LAYER && !raised) return undefined;
+    const insets = raised ?? dialogLayerInsets(safeArea(), 0, 16);
     return { paddingTop: insets.top, paddingRight: insets.right, paddingBottom: insets.bottom, paddingLeft: insets.left };
   };
 
