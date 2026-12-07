@@ -110,3 +110,8 @@ notes:
 - [P3] web/console-nsh/components/ui.tsx:868: the field is scrolled back into view only for `TextField`; dialog fields built on a raw `Input` (e.g. `components/shared/MarkdownEditor.tsx:244`, `components/settings/SettingFields.tsx` in a dialog) get the raised, shorter panel but are not revealed if the shorter body leaves them under the footer. Move/re-export the helper next to `Input` if one of those dialogs shows the problem.
 - [P3] web/console-nsh/lib/softKeyboard.ts:144: the page `visualViewport`/window listeners are never removed; one app per page makes this dev/test-only. Keep the remove handles and call them on nsh dispose if it offers one.
 - [P3] web/console-nsh/components/ui.tsx:2341: the plan's premise is off — `keyboardCover()`'s browser formula is arithmetically the same as nsh's `keyboardFrame()`; the real gains are the pan at the layer's top and reading the page (not the hidden frame). Behaviour is right; the code comment and PORTING note overstate an "nsh under-measure" that is really the hidden-frame/pan issue.
+
+## factory · 2026-12-08 07:10
+Merged into `master` at `aa596001`. Tag `v0.3.175`.
+Closed: none (no linked issue or PR)
+Branch `factory/FT273-console-dialog-keyboard-focus` not deleted (ship has no `clean` action).

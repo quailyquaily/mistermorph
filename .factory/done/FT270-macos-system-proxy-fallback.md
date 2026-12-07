@@ -66,3 +66,8 @@ listed in the run's `outside` file.
 ## factory · review · 2026-12-07 22:39
 head: f0e244a50fbbd30e52b0a63cff717c3dcc9e417c
 verdict: pass
+
+## factory · 2026-12-08 07:10
+Merged into `master` at `779640dc`. Tag `v0.3.175`.
+Closed: pr #95 (already merged)
+Branch `factory/FT270-macos-system-proxy-fallback` not deleted (ship has no `clean` action).

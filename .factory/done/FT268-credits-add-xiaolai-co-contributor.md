@@ -82,3 +82,8 @@ head: bc9a42ea72f67160d8b425e29ebaddb25cc5ce43
 verdict: pass
 notes:
 - [P3] docs/console/credits-co-contributors.md is the decoder's contract; the shipped Console wall test uses its own fixtures, so only the embedded-data load test and the CLI guard `assets/credits/data.json`. A future edit to that file would not be caught by the wall test.
+
+## factory · 2026-12-08 07:10
+Merged into `master` at `6080add8`. Tag `v0.3.175`.
+Closed: none (no linked issue or PR)
+Branch `factory/FT268-credits-add-xiaolai-co-contributor` not deleted (ship has no `clean` action).

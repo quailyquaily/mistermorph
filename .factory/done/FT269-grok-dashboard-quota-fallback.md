@@ -35,3 +35,8 @@ notes:
 - [P3] internal/coderusage/grok_read.go: a plan whose panel is not labelled `Weekly limit (…)` (Free, perhaps) now gets an error after ~12 s instead of the earlier note.
 - [P3] internal/daemonruntime/server_coder_quota_test.go: the test no longer records unexpected grok invocations; small loss of coverage.
 - [P3] internal/coderusage/usage.go:20-23: comments still name only `grok usage --json`.
+
+## factory · 2026-12-08 07:10
+Merged into `master` at `1999b353`. Tag `v0.3.175`.
+Closed: pr #94 (already merged), issue #93 (already closed)
+Branch `factory/FT269-grok-dashboard-quota-fallback` not deleted (ship has no `clean` action).

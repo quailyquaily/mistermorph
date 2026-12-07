@@ -108,3 +108,8 @@ notes:
 - [P3] web/console-nsh/lib/core/llm-env-managed.js:66: `clearCodexLLMFields` ignores the API base, so a Codex setup on its own API base with `api_key: ${KEY}` has every Console save send `api_key: ""` and get a 409; `defaultCodexUsesAPIKey` is available to guard it.
 - [P3] With `MISTER_MORPH_LLM_ENDPOINT` set to a non-Codex base, the compatible→Codex switch still fails 409 on `llm.api_key`.
 - Not checked: no real Codex/xAI request, no browser/desktop/Android hand run, no AWS Secrets Manager references; the profile version of the P2 dead end read from code.
+
+## factory · 2026-12-08 07:10
+Merged into `master` at `0efa26a1`. Tag `v0.3.175`.
+Closed: none (no linked issue or PR)
+Branch `factory/FT271-codex-switch-save-conflict` not deleted (ship has no `clean` action).
