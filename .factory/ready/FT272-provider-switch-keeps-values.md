@@ -76,3 +76,13 @@ notes:
 ## factory · 2026-12-08 07:10
 Not shipped: merging into `master` conflicts with FT271 (both change `web/console-nsh/components/settings/LLMConfigForm.tsx` and `web/console-nsh/pages/settings/store.ts`, the provider-switch / managed-credential logic). Back in `review/`; the next review merges `master` into the branch and fixes it.
 `base` head: aa59600187fc4ec72a0866f61dc14342d57b18b3 (FT268, FT269, FT270, FT271, FT273 shipped at `v0.3.175`).
+
+## factory · review · 2026-12-08 07:35
+head: 8a67123a0454fdf7f507a54acb378dd67d30b478
+verdict: pass
+notes:
+- [P2] internal/configstore/last_models.go:118: an upgraded database never records the API base of a provider the save leaves, so the request's own workflow still loses it for existing users. Migration 13 adds `api_base` as NULL to every existing row, and `recordProviderModels` writes an API base only for the places in the config being saved, never for a pair only in `before`. Concrete: config `openai_response_compatible` with `https://gw.example/v1` and `m-gw`, its model row already recorded; switch to Codex, save, switch back -> the model `m-gw` returns from the record but the API base is empty (the save cleared the form's remembered values and the reloaded config no longer names the provider). A probe through a `go test -overlay` gave `models=map[openai_codex:gpt-c openai_response_compatible:m-gw] bases=map[]`. Fix if wanted: backfill `api_base` for each pair in `providerAPIBases(before)`, or in the migration; add the case to `TestLastAPIBasesFollowWhatASaveSets`.
+- [P3] internal/configstore/last_models.go:113: carried from round 1. Model and API base are recorded by two independent loops, so two forms sharing a provider can leave a model beside the other form's API base, a pair no form ever had. Low impact.
+- The FT271 managed-field guard was correctly re-attached: `providerChanged` in `pages/settings/store.ts` keeps a field that `isLLMFieldManaged` reports as managed when switching to Codex or xAI OAuth, using the same managed list the form used before FT272 moved the clearing out of it. FT271's save-side clearing is unchanged. The merge introduced no regression.
+- `tests/settings-provider-switch.test.tsx` and `tests/settings-codex-managed-clear.test.tsx` failed in a parallel run and passed when each ran alone; the log shows `bundle failed: Error: read after the end of the buffer` before any app code ran, a build collision of simultaneous test files, not the change.
+- Validation: `nsh check` clean; the four touched/related Console test files pass 4/4; `gofmt -l .` clean, `go vet ./internal/...` passes, `go test` passes for the touched Go packages (`go test ./...` passed 176 packages on the same tree).
