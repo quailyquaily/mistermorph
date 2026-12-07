@@ -128,10 +128,14 @@ func TestReadGrokQuota(t *testing.T) {
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args")
 	envFile := filepath.Join(dir, "env")
+	fallbackFile := filepath.Join(dir, "fallback")
 	grok := filepath.Join(dir, "grok")
 	write := func(t *testing.T, body string) {
 		t.Helper()
-		script := "#!/bin/sh\necho \"$@\" > '" + argsFile + "'\nenv > '" + envFile + "'\n" + body
+		script := "#!/bin/sh\n[ \"$*\" = 'usage --json' ] || { : > '" + fallbackFile + "'; exit 1; }\necho \"$@\" > '" + argsFile + "'\nenv > '" + envFile + "'\n" + body
+		if err := os.Remove(fallbackFile); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(grok, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -146,6 +150,9 @@ func TestReadGrokQuota(t *testing.T) {
 	}
 	if q.Backend != BackendGrok || q.Plan != "Free" || len(q.Windows) != 1 || *q.Windows[0].UsedPercent != 0 || q.Windows[0].ResetsAt != "2026-12-28T00:55:02Z" {
 		t.Fatalf("quota = %+v", q)
+	}
+	if _, err := os.Stat(fallbackFile); !os.IsNotExist(err) {
+		t.Fatalf("successful JSON read must not run the dashboard: %v", err)
 	}
 	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "usage --json" {
 		t.Fatalf("args = %q", args)
@@ -180,6 +187,11 @@ func TestReadGrokQuota(t *testing.T) {
 			if err == nil || len(q.Windows) != 0 {
 				t.Fatalf("quota = %+v, error = %v", q, err)
 			}
+			if c.is != ErrGrokNoUsageHere {
+				if _, err := os.Stat(fallbackFile); !os.IsNotExist(err) {
+					t.Fatalf("unexpected dashboard fallback: %v", err)
+				}
+			}
 			if c.is != nil {
 				if !errors.Is(err, c.is) || !IsQuotaNote(err) {
 					t.Fatalf("error = %v, want %v", err, c.is)
@@ -205,7 +217,7 @@ func TestReadGrokQuota(t *testing.T) {
 	}
 }
 
-// Opt in to read the installed, signed-in grok's usage limit (`grok usage --json`: no model call).
+// Opt in to read the installed, signed-in CLI's quota (JSON or dashboard; no model call).
 func TestInstalledGrokUsage(t *testing.T) {
 	if os.Getenv("MISTERMORPH_TEST_GROK") != "1" {
 		t.Skip("set MISTERMORPH_TEST_GROK=1 to read the installed CLI's usage")
