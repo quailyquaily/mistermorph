@@ -70,7 +70,9 @@ export function dismissSoftKeyboard(fieldFocused: boolean): boolean {
 //   layer is then the band from `offsetTop` to `offsetTop + height`: the keyboard covers the
 //   layer's foot below it (as nsh's `keyboardFrame()` measures it), and the pan hides as much of
 //   its top. Counting only the first, a panel laid out in the rest stood partly above the top of
-//   the screen. While the page is zoomed both are 0, as nsh's frame is.
+//   the screen. While the page is zoomed both are 0, as nsh's frame is. The viewport read is the
+//   page's (`pageWindow`), not the app's own window: nsh runs the app in a hidden frame, whose
+//   viewport is 0 tall and never moves.
 
 /** What a browser tells of its visual viewport (the parts of `window` read here). */
 export interface BrowserViewport {
@@ -102,20 +104,50 @@ export function browserKeyboardCover(view: BrowserViewport): { keyboard: number;
   return { keyboard: Math.max(0, Math.round(layer - (pan + height))), pan: Math.round(pan) };
 }
 
-const browser = globalThis as unknown as BrowserViewport & { addEventListener?: (type: string, listener: () => void) => void };
-const BROWSER_VIEWPORT = platform.os === "web" && typeof browser.visualViewport === "object" && browser.visualViewport !== null;
-const browserCover = signal(BROWSER_VIEWPORT ? browserKeyboardCover(browser) : { keyboard: 0, pan: 0 });
-if (BROWSER_VIEWPORT) {
+type Listens = { addEventListener?: (type: string, listener: () => void) => void };
+
+/** A window as read here: its viewport, its events, and the frame it is in. */
+export type BrowserWindow = BrowserViewport & Listens & { frameElement?: { ownerDocument?: { defaultView?: unknown } | null } | null };
+
+/**
+ * The page's window, whose viewport the keyboard shrinks. nsh's web runtime runs the app in a
+ * hidden frame of the page (nsh-platform-web, browser/runtime.js): the app's `globalThis` is that
+ * frame's window, 0 tall, its visual viewport too, and no keyboard ever resizes it. The page is
+ * the window of the frame's `ownerDocument`. A page with an opaque origin (a `sandbox` without
+ * `allow-same-origin`) runs the app in its own realm: no frame, and `realm` is the page.
+ */
+export function pageWindow(realm: BrowserWindow = globalThis as unknown as BrowserWindow): BrowserWindow {
+  let page: unknown;
+  try {
+    page = realm.frameElement?.ownerDocument?.defaultView;
+  } catch {
+    // A frame in a page of another origin: there is only its own window to read.
+  }
+  return typeof page === "object" && page !== null ? (page as BrowserWindow) : realm;
+}
+
+/**
+ * The keyboard's cover of a fixed layer as the visual viewport of `realm`'s page tells it, kept as
+ * that viewport moves (reactive); null where the page has no visual viewport (an old or headless
+ * engine).
+ */
+export function watchBrowserKeyboard(realm?: BrowserWindow): (() => { keyboard: number; pan: number }) | null {
+  const page = pageWindow(realm);
+  const vv = page.visualViewport as (BrowserViewport["visualViewport"] & Listens) | undefined;
+  if (typeof vv !== "object" || vv === null) return null;
+  const cover = signal(browserKeyboardCover(page));
   const read = () => {
-    const next = browserKeyboardCover(browser);
-    const now = untracked(browserCover);
-    if (next.keyboard !== now.keyboard || next.pan !== now.pan) browserCover.set(next);
+    const next = browserKeyboardCover(page);
+    const now = untracked(cover);
+    if (next.keyboard !== now.keyboard || next.pan !== now.pan) cover.set(next);
   };
-  const vv = browser.visualViewport as unknown as { addEventListener?: (type: string, listener: () => void) => void };
   vv.addEventListener?.("resize", read);
   vv.addEventListener?.("scroll", read);
-  browser.addEventListener?.("resize", read);
+  page.addEventListener?.("resize", read);
+  return cover;
 }
+
+const browserCover = platform.os === "web" ? watchBrowserKeyboard() : null;
 
 // Headless tests draw no software keyboard: a fixture stands one in (its height over the foot of
 // the window, and a browser's pan), and every dialog layer then stands on it as on a real one. A
@@ -131,6 +163,6 @@ export function standInKeyboard(height: number | null, pan = 0) {
 export function keyboardCover(): KeyboardCover {
   const standIn = keyboardStandIn();
   if (standIn) return { ...standIn, layerAboveKeyboard: false };
-  if (BROWSER_VIEWPORT) return { ...browserCover(), layerAboveKeyboard: false };
+  if (browserCover) return { ...browserCover(), layerAboveKeyboard: false };
   return { keyboard: keyboardFrame().height, pan: 0, layerAboveKeyboard: platform.os === "android" };
 }

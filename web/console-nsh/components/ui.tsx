@@ -2342,7 +2342,10 @@ function centeredLayerFrame(): (Edges & { maxHeight: number }) | null {
   const cover = keyboardCover();
   const keyboard = cover.layerAboveKeyboard ? 0 : cover.keyboard;
   if (keyboard <= 0 && cover.pan <= 0) return null;
-  const area = ANDROID_LAYER ? safeArea() : { top: 0, right: 0, bottom: 0, left: 0 };
+  // Android's layer keeps every inset (it covers the bars); iOS's only the top one, the status bar
+  // the panel, as tall as the room above the keyboard, would otherwise reach under; a browser's
+  // none (its pan is the top it loses).
+  const area = ANDROID_LAYER ? safeArea() : { top: platform.os === "ios" ? (safeArea().top ?? 0) : 0, right: 0, bottom: 0, left: 0 };
   const insets = dialogLayerInsets({ ...area, top: (area.top ?? 0) + cover.pan }, keyboard, 16);
   return { ...insets, maxHeight: Math.max(POPUP_MIN_HEIGHT, Math.floor(windowSize().height - insets.top - insets.bottom)) };
 }

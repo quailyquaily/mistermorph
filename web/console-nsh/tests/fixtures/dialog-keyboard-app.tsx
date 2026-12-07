@@ -8,7 +8,10 @@
 // the dialog's scrim on most platforms), and `morph.test.close` closes the dialog and takes it away.
 // What the test reads of the dialogs' panels (`<name>.panel`, their frames in the layer) and
 // whether the stand-in keyboard is up (`keyboard`) is put beside them as JSON; the field and the
-// footer are read with `app.layout`.
+// footer are read with `app.layout`. With `host.params.framed` (a browser: tests/fixtures/framedPage.ts)
+// nothing is stood in: the keyboard shrinks and pans the visual viewport of the page the app's
+// hidden frame is in, as a real one does, and the layers read it there.
+import { framedPage } from "./framedPage";
 import { host, mount, signal, Text, View } from "nsh";
 import { Button, MessageDialog, Modal, standInKeyboard, TextField, watchDialogs } from "../../components/ui";
 
@@ -28,7 +31,8 @@ watchDialogs((name) => ({
 const which = signal<"modal" | "message" | null>(null);
 const name = signal("");
 const standIn = (up: boolean) => {
-  standInKeyboard(up ? KEYBOARD : null, PAN);
+  if (framedPage) framedPage.move(up ? framedPage.innerHeight - KEYBOARD - PAN : framedPage.innerHeight, up ? PAN : 0);
+  else standInKeyboard(up ? KEYBOARD : null, PAN);
   put("keyboard", up);
 };
 const keyboardUp = () => setTimeout(() => standIn(true), 60);
