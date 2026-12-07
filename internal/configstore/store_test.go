@@ -744,7 +744,7 @@ func TestLastModelsFollowWhatASaveSets(t *testing.T) {
 	}
 	got := func() map[string]string {
 		t.Helper()
-		m, err := LastModels(ctx, path)
+		m, _, err := LastModels(ctx, path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -771,7 +771,63 @@ func TestLastModelsFollowWhatASaveSets(t *testing.T) {
 	}
 	// A config kept in a file has no record.
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	if m, err := LastModels(ctx, file); err != nil || len(m) != 0 {
-		t.Fatalf("file config: %v, %v", m, err)
+	if m, bases, err := LastModels(ctx, file); err != nil || len(m) != 0 || len(bases) != 0 {
+		t.Fatalf("file config: %v, %v, %v", m, bases, err)
+	}
+}
+
+// The API base last set per provider: recorded beside the model, one per provider, and read back
+// with it. A place without an API base keeps what was recorded.
+func TestLastAPIBasesFollowWhatASaveSets(t *testing.T) {
+	path := DBConfigPath(t.TempDir())
+	ctx := context.Background()
+	save := func(doc string) {
+		t.Helper()
+		if err := WriteFileBy(path, []byte(doc), ByConsole); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := func() (map[string]string, map[string]string) {
+		t.Helper()
+		models, bases, err := LastModels(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return models, bases
+	}
+	save("llm:\n  inference_provider: openai_response_compatible\n  endpoint: https://a.example/v1\n  model: m-a\n  api_key: sk-secret\n" +
+		"  profiles:\n    side:\n      inference_provider: openai_compatible\n      endpoint: https://b.example/v1\n      model: m-b\n")
+	models, bases := got()
+	if models["openai_response_compatible"] != "m-a" || bases["openai_response_compatible"] != "https://a.example/v1" ||
+		models["openai_compatible"] != "m-b" || bases["openai_compatible"] != "https://b.example/v1" || len(bases) != 2 {
+		t.Fatalf("first save: %v %v", models, bases)
+	}
+	// Leaving the provider for one that takes no API base keeps the record, and records none for it.
+	save("llm:\n  inference_provider: openai_codex\n  model: gpt-c\n" +
+		"  profiles:\n    side:\n      inference_provider: openai_compatible\n      endpoint: https://b.example/v1\n      model: m-b\n")
+	models, bases = got()
+	if bases["openai_response_compatible"] != "https://a.example/v1" || models["openai_codex"] != "gpt-c" || bases["openai_codex"] != "" {
+		t.Fatalf("after leaving: %v %v", models, bases)
+	}
+	// A new API base replaces the record; the profile's unchanged pair does not take it back.
+	save("llm:\n  inference_provider: openai_compatible\n  endpoint: https://c.example/v1\n  model: m-b\n" +
+		"  profiles:\n    side:\n      inference_provider: openai_compatible\n      endpoint: https://b.example/v1\n      model: m-b\n")
+	if _, bases = got(); bases["openai_compatible"] != "https://c.example/v1" {
+		t.Fatalf("new API base: %v", bases)
+	}
+	// Coming back with no API base of its own keeps what was recorded.
+	save("llm:\n  inference_provider: openai_response_compatible\n  model: m-a2\n")
+	models, bases = got()
+	if models["openai_response_compatible"] != "m-a2" || bases["openai_response_compatible"] != "https://a.example/v1" {
+		t.Fatalf("no API base: %v %v", models, bases)
+	}
+	// No secret is recorded.
+	db, err := dbFor(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var leaks int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM llm_provider_models WHERE model LIKE '%sk-secret%' OR api_base LIKE '%sk-secret%'`).Scan(&leaks); err != nil || leaks != 0 {
+		t.Fatalf("secret in the record: %d, %v", leaks, err)
 	}
 }

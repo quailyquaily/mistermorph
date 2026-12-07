@@ -109,7 +109,7 @@ export function AgentSection(props: { s: SettingsStore }) {
           xaiAuthState={s.xaiAuth.buttonState()}
           xaiAuthTitle={s.xaiAuth.buttonTitle()}
           onUpdateField={(change) => s.updateDefaultLLMField(change)}
-          onProviderChanged={(provider) => s.providerChanged("", provider)}
+          onProviderChanged={(provider, previous) => s.providerChanged("", provider, previous)}
           onOpenApiBasePicker={() => s.openAPIBasePicker()}
           onOpenModelPicker={() => void s.openModelPicker()}
           onOpenCodexAuth={() => void s.codexAuth.openDialog()}
@@ -312,7 +312,7 @@ export function ProfilePane(props: { s: SettingsStore; sheet?: boolean }) {
               xaiAuthState={s.xaiAuth.buttonState()}
               xaiAuthTitle={s.xaiAuth.buttonTitle()}
               onUpdateField={(change) => s.updateProfileField(untracked(profile)._key, change)}
-              onProviderChanged={(provider) => s.providerChanged(untracked(profile)._key, provider)}
+              onProviderChanged={(provider, previous) => s.providerChanged(untracked(profile)._key, provider, previous)}
               onOpenModelPicker={() => void s.openModelPicker(untracked(profile)._key)}
               onOpenCodexAuth={() => void s.codexAuth.openDialog()}
               onOpenXaiAuth={() => void s.xaiAuth.openDialog()}

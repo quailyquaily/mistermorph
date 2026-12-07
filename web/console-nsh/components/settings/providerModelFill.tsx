@@ -2,12 +2,14 @@
 // the model field takes the model last set for that provider on this agent, or the provider's
 // default; then, where the provider lists its models and the form can ask now, the list is read
 // once: a remembered model that is gone from it is reported in a dialog that offers the list's
-// suggestion, and a provider without a remembered model takes the suggestion.
+// suggestion, and a provider without a remembered model takes the suggestion. Where the form
+// gives the deps for it, the API base is filled beside the model: the one last set for the provider
+// on this agent, when the provider takes an API base of its own and there is one (no list checks it).
 //
 // `target` names the form: "" for the one model form of a page, a profile's key in Settings.
 import { signal, untracked } from "nsh";
 import { translate } from "../../lib/core/context.js";
-import { checkProviderModel, initialProviderModel } from "../../lib/core/provider-models.js";
+import { checkProviderModel, initialProviderModel, lastProviderAPIBase } from "../../lib/core/provider-models.js";
 import { MessageDialog } from "../ui";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
@@ -25,6 +27,11 @@ export interface MissingModel {
 export interface ProviderModelFillDeps {
   /** The agent's record: the model last set per provider. */
   lastModels: () => Record<string, string> | null | undefined;
+  /** The agent's record: the API base last set per provider. Without it no API base is filled. */
+  lastAPIBases?: () => Record<string, string> | null | undefined;
+  /** Whether the provider takes an API base of its own. */
+  takesAPIBase?: (provider: string) => boolean;
+  setAPIBase?: (target: string, apiBase: string) => void;
   /** The provider's name as the form shows it. */
   providerTitle: (provider: string) => string;
   /** Whether the provider lists its models and the form has what the list needs (a key, a sign-in). */
@@ -73,12 +80,20 @@ export function createProviderModelFill(deps: ProviderModelFillDeps) {
 
   return {
     missing,
-    /** The form's provider changed to `provider`: fill its model, then check it against the provider's list. */
+    /** The form's provider changed to `provider`: fill its model (and API base), then check the model against the provider's list. */
     providerChanged(target: string, provider: string) {
       const pick = initialProviderModel(provider, untracked(deps.lastModels) ?? null);
       deps.setModel(target, pick.model);
+      if (deps.lastAPIBases && deps.setAPIBase && deps.takesAPIBase?.(provider)) {
+        const apiBase = lastProviderAPIBase(untracked(deps.lastAPIBases) ?? null, provider);
+        if (apiBase) deps.setAPIBase(target, apiBase);
+      }
       owed.set(target, { provider, model: pick.model, remembered: pick.remembered });
       void check(target);
+    },
+    /** The form took its values from elsewhere (its own draft): it owes no check. */
+    forget(target: string) {
+      owed.delete(target);
     },
     /** The list may be readable now (a sign-in finished): run the check a form still owes. */
     settle(target: string) {

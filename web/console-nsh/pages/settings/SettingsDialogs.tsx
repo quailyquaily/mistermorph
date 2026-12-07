@@ -119,7 +119,7 @@ export function SettingsDialogs(props: { s: SettingsStore }) {
                 xaiAuthState={s.xaiAuth.buttonState()}
                 xaiAuthTitle={s.xaiAuth.buttonTitle()}
                 onUpdateField={(change) => s.updateProfileField(untracked(draft)._key, change)}
-                onProviderChanged={(provider) => s.providerChanged(untracked(draft)._key, provider)}
+                onProviderChanged={(provider, previous) => s.providerChanged(untracked(draft)._key, provider, previous)}
                 onOpenModelPicker={() => void s.openModelPicker(untracked(draft)._key)}
                 onOpenCodexAuth={() => void s.codexAuth.openDialog()}
                 onOpenXaiAuth={() => void s.xaiAuth.openDialog()}

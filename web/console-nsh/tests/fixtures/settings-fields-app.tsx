@@ -486,7 +486,7 @@ function LLM() {
             config.update((current) => ({ ...current, [field]: value }));
             log(`${field}=${value}`);
           }}
-          onProviderChanged={(provider) => log(`provider-changed=${provider}`)}
+          onProviderChanged={(provider, previous) => log(`provider-changed=${provider} from ${previous}`)}
           onOpenModelPicker={() => log("model-picker")}
           onOpenXaiAuth={() => log("xai-auth")}
         />

@@ -196,13 +196,16 @@ type AgentSettingsView struct {
 	LLM LLMSettingsPayload `json:"llm"`
 	// LLMLastModels is the model last set for each inference provider (configstore.LastModels):
 	// what the Console fills in when a provider is chosen again.
-	LLMLastModels map[string]string      `json:"llm_last_models,omitempty"`
-	EnvManaged    EnvManagedPayload      `json:"env_managed,omitempty"`
-	SecretFields  SecretFieldsPayload    `json:"secret_fields,omitempty"`
-	Skills        SkillsSettingsPayload  `json:"skills"`
-	Tools         ToolsSettingsPayload   `json:"tools"`
-	Avatars       AvatarsSettingsPayload `json:"avatars"`
-	MCP           MCPSettingsPayload     `json:"mcp"`
+	LLMLastModels map[string]string `json:"llm_last_models,omitempty"`
+	// LLMLastAPIBases is the API base last set for each inference provider that had one
+	// (configstore.LastModels), filled in like the model. Never a secret.
+	LLMLastAPIBases map[string]string      `json:"llm_last_api_bases,omitempty"`
+	EnvManaged      EnvManagedPayload      `json:"env_managed,omitempty"`
+	SecretFields    SecretFieldsPayload    `json:"secret_fields,omitempty"`
+	Skills          SkillsSettingsPayload  `json:"skills"`
+	Tools           ToolsSettingsPayload   `json:"tools"`
+	Avatars         AvatarsSettingsPayload `json:"avatars"`
+	MCP             MCPSettingsPayload     `json:"mcp"`
 	// RoleSets is every role set a helper can be put on: the templates (builtin while the
 	// owner has not changed them) and the owner's own.
 	RoleSets       []rolesets.Set                       `json:"role_sets"`
@@ -328,15 +331,22 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// withLastModels adds the models last set per provider to a view. They are a convenience of the
-// form: a read that fails leaves them out.
+// withLastModels adds the models and API bases last set per provider to a view. They are a
+// convenience of the form: a read that fails leaves them out.
 func withLastModels(ctx context.Context, view *AgentSettingsView) {
 	path := strings.TrimSpace(view.ConfigPath)
 	if path == "" {
 		return
 	}
-	if models, err := configstore.LastModels(ctx, path); err == nil && len(models) > 0 {
+	models, apiBases, err := configstore.LastModels(ctx, path)
+	if err != nil {
+		return
+	}
+	if len(models) > 0 {
 		view.LLMLastModels = models
+	}
+	if len(apiBases) > 0 {
+		view.LLMLastAPIBases = apiBases
 	}
 }
 

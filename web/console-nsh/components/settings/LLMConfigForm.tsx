@@ -16,7 +16,6 @@ import { translate } from "../../lib/core/context.js";
 import {
   hasLLMFieldValue,
   isLLMFieldEnvManaged,
-  isLLMFieldManaged,
   llmFieldManagedHeadline,
   llmFieldValue,
 } from "../../lib/core/llm-env-managed.js";
@@ -86,8 +85,12 @@ export interface LLMConfigFormProps {
   xaiAuthState?: LLMAuthState;
   xaiAuthTitle?: string;
   onUpdateField?: (change: { field: string; value: string }) => void;
-  /** The provider was changed to another one (its normalized id): the page gives the form that provider's model. */
-  onProviderChanged?: (provider: string) => void;
+  /**
+   * The provider was changed to another one (both normalized ids; `inference_provider` is already
+   * the new one, every other field still the one left's): the page keeps the fields the provider
+   * left had and gives the form the new provider's fields (API base, model, keys).
+   */
+  onProviderChanged?: (provider: string, previous: string) => void;
   onOpenApiBasePicker?: () => void;
   onOpenModelPicker?: () => void;
   onOpenCodexAuth?: () => void;
@@ -250,45 +253,17 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
     props.onUpdateField?.({ field, value: String(value || "") });
   };
 
-  // Another provider: the page fills in that provider's own model (`onProviderChanged`).
-  const providerChanged = (next: string, previous: string) => {
-    const provider = normalizeSetupProviderChoice(next, { allowEmpty: true }) as string;
-    if (provider !== normalizeSetupProviderChoice(previous, { allowEmpty: true })) props.onProviderChanged?.(provider);
-  };
+  // Another provider: the form sets it, and the page gives the form that provider's own fields
+  // (`onProviderChanged`, told the provider left too): what it had for it in this visit, else the
+  // model and API base last set for it, else what the provider starts with.
   const onProviderChange = (item: ProviderItem) => {
     if (!item || typeof item !== "object") return;
     const nextProvider = String(item.value || "").trim();
     const currentProvider = String(configValue("inference_provider") || configValue("provider") || "").trim();
-    const currentEndpoint = String(configValue("endpoint") || "").trim();
     updateField("inference_provider", nextProvider);
-    if (
-      setupProviderSupportsCustomAPIBase(nextProvider) &&
-      setupProviderSupportsCustomAPIBase(currentProvider) &&
-      currentEndpoint !== ""
-    ) {
-      providerChanged(nextProvider, currentProvider);
-      return;
-    }
-    updateField("endpoint", "");
-    const normalized = normalizeSetupProviderChoice(nextProvider, { allowEmpty: true });
-    // The providers that sign in with an account take no API base or key of their own. A field
-    // config.yaml takes from the environment or a reference is not the form's to blank.
-    if (normalized === SETUP_PROVIDER_XAI_OAUTH || normalized === SETUP_PROVIDER_OPENAI_CODEX) {
-      for (const field of [
-        "api_key",
-        "cloudflare_api_token",
-        "cloudflare_account_id",
-        "bedrock_aws_key",
-        "bedrock_aws_secret",
-        "bedrock_aws_session_token",
-        "bedrock_aws_profile",
-        "bedrock_region",
-        "bedrock_model_arn",
-      ]) {
-        if (!isLLMFieldManaged(props.envManaged, field)) updateField(field, "");
-      }
-    }
-    providerChanged(nextProvider, currentProvider);
+    const next = normalizeSetupProviderChoice(nextProvider, { allowEmpty: true }) as string;
+    const previous = normalizeSetupProviderChoice(currentProvider, { allowEmpty: true }) as string;
+    if (next !== previous) props.onProviderChanged?.(next, previous);
   };
 
   /** A text field, or the variable it comes from. */
