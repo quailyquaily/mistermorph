@@ -1,6 +1,6 @@
 ---
 branch: factory/FT271-codex-switch-save-conflict
-round: 1
+round: 2
 ---
 # Model settings: switching to Codex cannot be saved ("llm.cloudflare_api_token is managed by environment")
 
@@ -77,3 +77,25 @@ fix:
 - [P2] internal/agentsettings/file_owner.go:656-663 (same pattern for profiles at :687): managed fields computed for the target provider make a Bedrock→OpenAI switch impossible from the Console. env_managed and secret_fields in the view are for the current provider, so the Console shows an ordinary key field and, with the template's api_key: ${OPENAI_API_KEY} (variable unset), a typed key is refused before it becomes a keyring reference. Test: config provider: bedrock, api_key: ${OPENAI_API_KEY} unset, bedrock.region: us-east-1; PUT {"inference_provider":"openai","endpoint":"","api_key":"sk-typed"}. Head 409 "llm.api_key is managed by environment"; base saved. Count a target-provider YAML placeholder as a conflict only when its variable exists, keep the environment-set fields, or return the target provider's managed fields to the Console. Add a test for the switch with an unset placeholder.
 notes:
 - [P3] The new tests unset every variable involved; none covers a placeholder whose variable is set, which is how the P1 got through.
+
+## factory · 2026-12-08 03:25
+
+Fix round 2 built `factory/FT271-codex-switch-save-conflict` and pushed it.
+
+What was built (fixing the review's `fix:` list):
+- **P1 (Codex uses `api_key`)**: `llmCredentialClearApplies` (`internal/agentsettings/file_owner.go`) writes a `""` clear for `api_key` when the save leaves Codex on its own API base (empty or `codexauth.DefaultAPIBase`) and `MISTER_MORPH_LLM_API_KEY` does not set it; `llmProviderUsesCredentialField` no longer counts Codex as a provider that does not use `api_key`. A key the environment sets, and a Codex on an API base of its own, are still refused (409). xAI OAuth keeps its `api_key` placeholder (it never sends the key).
+- **P2 (Bedrock → OpenAI)**: a field only the *target* provider takes from a placeholder now counts as managed only when its variable is set (`managedFieldsInEffect`); the fields of the provider saved before are kept as before. The template's unset `${OPENAI_API_KEY}` no longer blocks a typed key on a Bedrock → OpenAI switch. `${AWS_SECRET...}` references the check cannot look up are left out (as before).
+- **Console**: `clearCodexLLMFields` (`web/console-nsh/lib/core/llm-env-managed.js`) clears the `api_key` placeholder in the Codex branches of `buildLLMSettingsPayload`, `buildProfilePayload` and `buildDefaultLLMTestPayload`, while leaving a key the environment sets, and still leaving the other managed fields out. `onProviderChange` in `LLMConfigForm.tsx` was left as it was: the field it would blank is already empty when managed.
+- **API**: `EnvManagedField` gains `from_environment` (`internal/agentsettings/runtime.go`), documented in `docs/runtime-api.full.openapi.yaml`, so the Console can tell a field the process environment sets apart from a `${ENV}` placeholder.
+
+Decisions:
+- A clear of the key applies only when Codex's API base is empty or the default one; any other base is a deliberate key setup and stays managed.
+- A `${AWS_SECRET...}` reference only the target provider reads does not count as managed, since it cannot be resolved.
+
+Test result: `test` (`gofmt` clean, `go vet ./...`, `go test ./...`, 176 packages) passes. `nsh check` passes. `web/console-nsh/tests/settings-codex-managed-clear.test.tsx` passes (4 tests); the codex/xai switch, environment-key and Bedrock→OpenAI cases are covered. New Go tests (`file_owner_provider_switch_test.go`) fail when each new server rule and the Console helper is turned off.
+
+Installs: none (module downloads only, into the shared caches; first `go test` under a throwaway HOME refilled the module cache).
+
+Written outside the worktree and `$TMPDIR`: `/tmp/ft271-wkqe0f` (the coder's throwaway HOME); two `mktemp` dirs (`/tmp/tmp.29RUDAGVHn`, `/tmp/tmp.Tr1J0D87jO`).
+
+What was not checked: the Console UI by hand (no browser run); the change is exercised by the automated tests above.
