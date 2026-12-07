@@ -181,7 +181,9 @@ Two modes:
 - **System default** (the default): the app follows the proxy variables it inherited. The
   backend gets the inherited environment exactly. The shell changes one thing for itself, and
   only when a proxy variable was inherited: its bypass list (`NO_PROXY` when set, else
-  `no_proxy`) gains `localhost,127.0.0.1,::1,[::1]`.
+  `no_proxy`) gains `localhost,127.0.0.1,::1,[::1]`. On macOS the backend can also use
+  [the local system proxy](../../docs/configuration.md#shared-network-proxy-on-macos) when there
+  is no explicit proxy environment; the shell itself still uses only its inherited variables.
 - **Explicit proxy**: HTTP or SOCKS5, host, port, optional user name and password. The eight
   standard names (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lower-case
   forms) are taken over: inherited values are dropped, the six proxy names all carry the proxy
@@ -225,8 +227,8 @@ Not through the proxy, and not claimed:
   backend use a client without a proxy, chosen by the target and not by `NO_PROXY`.
 - An HTTP proxy must allow `CONNECT` to the ports in use: the shell's client tunnels plain
   `http://` requests too.
-- No PAC files, no reading of the OS proxy settings, no HTTPS-scheme proxies, SOCKS4, NTLM or
-  Kerberos.
+- No PAC files, no HTTPS-scheme proxies, SOCKS4, NTLM or Kerberos. The shell does not read OS
+  proxy settings.
 
 Secrets:
 
