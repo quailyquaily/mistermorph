@@ -25,3 +25,13 @@ Check in particular:
 - Whether the two new dependencies are needed and acceptable.
 - That the fallback cannot start or resume a coding session, and that its runtime and output are
   bounded as described.
+
+## factory · review · 2026-12-07 20:48
+head: a61f540644c2f2be464bea9b8fb2a343df74b03b
+verdict: pass
+notes:
+- [P3] internal/coderusage/grok_dashboard_unix.go: the real 1.0.104 dashboard strings (`Context usage  Usage limit  Session info`, `Weekly limit (…)`, `/usage View usage`) and "bare percentage means used" rest on the author's word; the test fixture's bar (19/30 full next to "42%") matches neither reading, so a redacted real screen would settle the direction.
+- [P3] internal/coderusage/grok_dashboard_unix.go: when the dashboard opens with an existing session list focused, whether the typed `/` reaches the dispatch box is unknown; the guard holds Enter back, so the read just times out after 12 s with the old note.
+- [P3] internal/coderusage/grok_read.go: a plan whose panel is not labelled `Weekly limit (…)` (Free, perhaps) now gets an error after ~12 s instead of the earlier note.
+- [P3] internal/daemonruntime/server_coder_quota_test.go: the test no longer records unexpected grok invocations; small loss of coverage.
+- [P3] internal/coderusage/usage.go:20-23: comments still name only `grok usage --json`.
