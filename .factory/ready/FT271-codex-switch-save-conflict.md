@@ -99,3 +99,12 @@ Installs: none (module downloads only, into the shared caches; first `go test` u
 Written outside the worktree and `$TMPDIR`: `/tmp/ft271-wkqe0f` (the coder's throwaway HOME); two `mktemp` dirs (`/tmp/tmp.29RUDAGVHn`, `/tmp/tmp.Tr1J0D87jO`).
 
 What was not checked: the Console UI by hand (no browser run); the change is exercised by the automated tests above.
+
+## factory · review · 2026-12-08 04:26
+head: 2b37ffda8862c44a9a5ac60f7be48f30d086e83a
+verdict: pass
+notes:
+- [P2] internal/agentsettings/file_owner.go:670 (profiles :702): the fix for the prior P2 opens a new dead end — once a switch keeps a placeholder whose variable is set, you cannot switch back from the Console. Template config with `OPENAI_API_KEY` exported: switch to xAI OAuth (now saves, keeps `api_key: ${OPENAI_API_KEY}`), then switch back to OpenAI — the xAI view lists neither `api_key` in `env_managed` nor in `secret_fields`, so the Console shows an empty required key field; left blank it says "Not saved: Models", with a key typed the server answers 409 "llm.api_key is managed by environment". Codex/xAI → Cloudflare with `CLOUDFLARE_API_TOKEN` set behaves the same. Workarounds: pick a stored key, type the placeholder literally, or edit config.yaml. Fix: count only `FromEnvironment` fields for the target provider, or return the target provider's managed fields to the Console. New: on master this state is unreachable (the xAI switch 409'd, the Codex switch deleted the `cloudflare` block).
+- [P3] web/console-nsh/lib/core/llm-env-managed.js:66: `clearCodexLLMFields` ignores the API base, so a Codex setup on its own API base with `api_key: ${KEY}` has every Console save send `api_key: ""` and get a 409; `defaultCodexUsesAPIKey` is available to guard it.
+- [P3] With `MISTER_MORPH_LLM_ENDPOINT` set to a non-Codex base, the compatible→Codex switch still fails 409 on `llm.api_key`.
+- Not checked: no real Codex/xAI request, no browser/desktop/Android hand run, no AWS Secrets Manager references; the profile version of the P2 dead end read from code.
