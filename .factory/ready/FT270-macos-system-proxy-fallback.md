@@ -62,3 +62,7 @@ fallback`). No code changed: the PR passes here as it stands.
 
 Installs: none. Paths written outside the worktree: `/tmp/ft270.BSog` and other `/tmp` entries
 listed in the run's `outside` file.
+
+## factory · review · 2026-12-07 22:39
+head: f0e244a50fbbd30e52b0a63cff717c3dcc9e417c
+verdict: pass
