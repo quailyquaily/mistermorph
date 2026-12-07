@@ -56,7 +56,7 @@ import {
   savePersonaRecord,
 } from "../../lib/core/persona-profile.js";
 import { modelPickerItemsFromPayload } from "../../lib/core/setup-picker.js";
-import { modelIDsFromPayload } from "../../lib/core/provider-models.js";
+import { modelIDsFromPayload, withConfigRecords } from "../../lib/core/provider-models.js";
 import { createProviderModelFill } from "../../components/settings/providerModelFill";
 import { reactiveRecord } from "../../lib/stores/reactive-record.js";
 import { DEFAULT_WORKER_NAME_SET, normalizeWorkerNameSet, WORKER_NAME_SETS } from "../../lib/core/worker-identity.js";
@@ -278,6 +278,34 @@ export function serializeLLMProfile(profile: any) {
     tools_emulation_mode: trimText(profile?.tools_emulation_mode),
   };
 }
+
+/** The fields a model form keeps per provider within one visit (Settings > Model): those a provider shows. */
+const PROVIDER_DRAFT_FIELDS = [
+  "endpoint",
+  "model",
+  "api_key",
+  "cloudflare_api_token",
+  "cloudflare_account_id",
+  "bedrock_aws_key",
+  "bedrock_aws_secret",
+  "bedrock_aws_session_token",
+  "bedrock_aws_profile",
+  "bedrock_region",
+  "bedrock_model_arn",
+  "azure_deployment",
+];
+/** What a form arriving at a provider that signs in with an account (Codex, xAI) empties. */
+const ACCOUNT_PROVIDER_CLEARED_FIELDS = [
+  "api_key",
+  "cloudflare_api_token",
+  "cloudflare_account_id",
+  "bedrock_aws_key",
+  "bedrock_aws_secret",
+  "bedrock_aws_session_token",
+  "bedrock_aws_profile",
+  "bedrock_region",
+  "bedrock_model_arn",
+];
 
 /** A profile's draft: a reactive record, each field a signal. `_secretDirty` is replaced, not mutated. */
 export type LLMProfile = ReturnType<typeof buildEmptyLLMForm> & {
@@ -511,8 +539,19 @@ export function createSettingsStore() {
   const agentSettingsLoaded = signal(false);
   const llmEnvManaged = signal<Record<string, any>>({});
   const llmSecretFields = signal<Record<string, any>>({});
-  // The model last set for each provider on this agent (its settings' `llm_last_models`).
+  // The model last set for each provider on this agent (its settings' `llm_last_models`), and the
+  // API base (`llm_last_api_bases`).
   const llmLastModels = signal<Record<string, string>>({});
+  const llmLastAPIBases = signal<Record<string, string>>({});
+  // What the loaded config says for each place (the default model, then each profile): its
+  // provider, model and API base. They count as the last set for that provider where the agent's
+  // record has none (a config kept in a file has no record).
+  const loadedProviderPlaces = signal<{ provider: string; model: string; endpoint: string }[]>([]);
+  // What a form had for each provider in this visit, so that switching away and back gives it back.
+  // By form ("" the default model's, else a profile's key), then by provider. Keys stay here only
+  // (never sent, never recorded), each with whether it was edited: a key that was not keeps the
+  // saved one when its provider comes back.
+  const providerDrafts = new Map<string, Map<string, { values: Record<string, string>; edited: Set<string> }>>();
   const llmSecretDirty = signal<Set<string>>(new Set());
 
   /* --- console --- */
@@ -1735,6 +1774,17 @@ export function createSettingsStore() {
       llmEnvManaged.set(obj(envManagedPayload.llm));
       llmSecretFields.set(obj(secretFieldsPayload.llm));
       llmLastModels.set(obj(data?.llm_last_models) as Record<string, string>);
+      llmLastAPIBases.set(obj(data?.llm_last_api_bases) as Record<string, string>);
+      loadedProviderPlaces.set(
+        [state.llm, ...state.llm.profiles].map((place: any) => ({
+          provider: trimText(place.inference_provider),
+          model: trimText(place.model),
+          endpoint: setupProviderSupportsCustomAPIBase(place.inference_provider) ? trimText(place.endpoint) : "",
+        })),
+      );
+      // The default model's form was loaded again: what it kept per provider is gone with the
+      // draft it came from. (A profile's form is named by a key a load makes anew.)
+      providerDrafts.delete("");
       llmSecretDirty.set(new Set());
       agentValidationVisible.set(false);
       agentSettingsLoaded.set(true);
@@ -2474,8 +2524,27 @@ export function createSettingsStore() {
     if (!setupProviderRequiresAPIKey(provider)) return true;
     return hasLLMFieldOrSecretValue(state.llm, env, llmSecretFields(), "api_key");
   };
+  // The record names a provider as the config did (an alias such as openai_compatible included);
+  // the forms by its normalized id.
+  const byProviderChoice = (record: Record<string, string>) =>
+    Object.fromEntries(Object.entries(record || {}).map(([provider, value]) => [normalizeSetupProviderChoice(provider, { allowEmpty: true }), value]));
+  const lastModels = computed(() =>
+    withConfigRecords(
+      byProviderChoice(llmLastModels()),
+      loadedProviderPlaces().map((place) => ({ provider: place.provider, value: place.model })),
+    ),
+  );
+  const lastAPIBases = computed(() =>
+    withConfigRecords(
+      byProviderChoice(llmLastAPIBases()),
+      loadedProviderPlaces().map((place) => ({ provider: place.provider, value: place.endpoint })),
+    ),
+  );
   const modelFill = createProviderModelFill({
-    lastModels: llmLastModels,
+    lastModels,
+    lastAPIBases,
+    takesAPIBase: (provider) => Boolean(setupProviderSupportsCustomAPIBase(provider)),
+    setAPIBase: (key, apiBase) => setFormField(key, "endpoint", apiBase),
     providerTitle: (provider) => providerItems.find((item) => item.value === provider)?.title || provider,
     canList: (key, provider) => {
       if (agentSettingsReadOnly() || !setupProviderSupportsModelLookup(provider)) return false;
@@ -2493,10 +2562,74 @@ export function createSettingsStore() {
     setModel: (key, model) => (key ? updateProfileField(key, { field: "model", value: model }) : updateDefaultLLMField({ field: "model", value: model })),
     choose: (key) => void openModelPicker(key),
   });
-  /** LLMConfigForm's `onProviderChanged`, for the default model's form ("") or a profile's. */
-  function providerChanged(profileKey: string, provider: string) {
+  function setFormField(key: string, field: string, value: string) {
+    if (key) updateProfileField(key, { field, value });
+    else updateDefaultLLMField({ field, value });
+  }
+
+  function keepProviderDraft(key: string, provider: string) {
+    const form: any = key ? profileByKey(key) : state.llm;
+    if (!form || !provider) return;
+    const dirty: Set<string> = (key ? form._secretDirty : untracked(llmSecretDirty)) || new Set();
+    const values: Record<string, string> = {};
+    const edited = new Set<string>();
+    for (const field of PROVIDER_DRAFT_FIELDS) {
+      values[field] = String(form[field] ?? "");
+      if (dirty.has(field)) edited.add(field);
+    }
+    if (!providerDrafts.has(key)) providerDrafts.set(key, new Map());
+    providerDrafts.get(key)!.set(provider, { values, edited });
+  }
+  function restoreProviderDraft(key: string, provider: string) {
+    const draft = providerDrafts.get(key)?.get(provider);
+    const form: any = key ? profileByKey(key) : state.llm;
+    if (!draft || !form) return false;
+    batch(() => {
+      for (const field of PROVIDER_DRAFT_FIELDS) form[field] = draft.values[field] ?? "";
+      const keep = (set: Set<string>) => {
+        const next = new Set(set);
+        for (const field of PROVIDER_DRAFT_FIELDS) {
+          if (draft.edited.has(field)) next.add(field);
+          else next.delete(field);
+        }
+        return next;
+      };
+      if (key) form._secretDirty = keep(untracked(() => form._secretDirty) || new Set());
+      else llmSecretDirty.update(keep);
+    });
+    return true;
+  }
+
+  /**
+   * LLMConfigForm's `onProviderChanged`, for the default model's form ("") or a profile's: the
+   * form's fields are kept for the provider left, then the new provider's are given back from this
+   * visit, else filled from the agent's record (model and API base) or the provider's default.
+   */
+  function providerChanged(profileKey: string, provider: string, previous = "") {
     if (untracked(agentSettingsReadOnly)) return;
-    modelFill.providerChanged(String(profileKey || "").trim(), provider);
+    const key = String(profileKey || "").trim();
+    const form: any = key ? untracked(() => profileByKey(key)) : state.llm;
+    if (!form) return;
+    const next = normalizeSetupProviderChoice(provider, { allowEmpty: true }) as string;
+    const left = normalizeSetupProviderChoice(previous, { allowEmpty: true }) as string;
+    untracked(() => {
+      keepProviderDraft(key, left);
+      if (restoreProviderDraft(key, next)) {
+        modelFill.forget(key);
+        return;
+      }
+      // Not seen in this visit. An API base set for one provider that takes one stays for another
+      // that does (the same server, another protocol); the providers that sign in with an account
+      // take no API base or key of their own.
+      const endpoint = trimText(form.endpoint);
+      if (!(setupProviderSupportsCustomAPIBase(next) && setupProviderSupportsCustomAPIBase(left) && endpoint !== "")) {
+        setFormField(key, "endpoint", "");
+      }
+      if (next === SETUP_PROVIDER_XAI_OAUTH || next === SETUP_PROVIDER_OPENAI_CODEX) {
+        for (const field of ACCOUNT_PROVIDER_CLEARED_FIELDS) setFormField(key, field, "");
+      }
+      modelFill.providerChanged(key, next);
+    });
   }
   // Signed in to Codex: the forms that took a Codex model meanwhile can check it against its list.
   effect(() => {
@@ -3218,6 +3351,10 @@ export function createSettingsStore() {
         storedProfile.bedrock_aws_session_token = "";
         storedProfile.cloudflare_api_token = "";
         storedProfile._secretDirty = new Set();
+        // Saved: what the form kept per provider came from the draft before it.
+        providerDrafts.delete(profileKey);
+        if (payload?.llm_last_models && typeof payload.llm_last_models === "object") llmLastModels.set(obj(payload.llm_last_models));
+        if (payload?.llm_last_api_bases && typeof payload.llm_last_api_bases === "object") llmLastAPIBases.set(obj(payload.llm_last_api_bases));
         storedProfile._savedName = nextName;
         storedProfile._savedSnapshot = JSON.stringify(untracked(() => serializeLLMProfile(storedProfile)));
         if (originalName && originalName !== nextName) {

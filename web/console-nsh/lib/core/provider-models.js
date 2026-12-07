@@ -1,6 +1,8 @@
 // Which model a form shows when its provider changes: the model last set for that provider on
 // this agent (the agent's own record, `llm_last_models` of its settings), else the default this
 // console knows for the provider, checked against the provider's own list where it has one.
+// The API base is filled the same way, from `llm_last_api_bases`; this console knows no default
+// API base (a provider fills its own when there is none).
 
 /**
  * The default model of the popular providers, for a provider nobody has set a model for yet.
@@ -27,6 +29,32 @@ const key = (provider) => text(provider).toLowerCase();
 export function lastProviderModel(lastModels, provider) {
   const record = lastModels && typeof lastModels === "object" ? lastModels : {};
   return text(record[key(provider)]);
+}
+
+/** The API base last set for `provider`, from the agent's record; "" when none. */
+export function lastProviderAPIBase(lastAPIBases, provider) {
+  const record = lastAPIBases && typeof lastAPIBases === "object" ? lastAPIBases : {};
+  return text(record[key(provider)]);
+}
+
+/**
+ * The record with what a loaded config says added: each place's provider and its `value` (its
+ * model, or its API base) count as the last set for that provider where the record has none (a
+ * config kept in a file has no record; a config edited elsewhere may name a provider the record
+ * does not). The first place that names a provider wins: the default model, then the profiles.
+ */
+export function withConfigRecords(record, places) {
+  const out = {};
+  for (const place of Array.isArray(places) ? places : []) {
+    const provider = key(place?.provider);
+    const value = text(place?.value);
+    if (provider && value && !(provider in out)) out[provider] = value;
+  }
+  const saved = record && typeof record === "object" ? record : {};
+  for (const [provider, value] of Object.entries(saved)) {
+    if (text(value)) out[key(provider)] = text(value);
+  }
+  return out;
 }
 
 /**

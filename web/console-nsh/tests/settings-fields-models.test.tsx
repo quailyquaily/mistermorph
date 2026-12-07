@@ -90,7 +90,7 @@ test("auth profiles: bad bindings JSON is reported, and a profile can be removed
   await app.waitUntil(() => out(app, "saved") === "[]");
 });
 
-test("llm form: changing provider clears the endpoint and shows that provider's fields", async () => {
+test("llm form: changing provider reports the provider left and shows the new provider's fields", async () => {
   const { app } = await openFixture("/llm");
   await app.waitFor("id:llm-provider-trigger");
   expect(app.shows("text:OpenAI")).toBe(true);
@@ -100,11 +100,11 @@ test("llm form: changing provider clears the endpoint and shows that provider's 
   await app.waitFor("id:inference-provider-dialog");
   await app.type("id:inference-provider-filter", "grok");
   await app.press("text:xAI Grok OAuth");
-  // The form says the provider changed; the page gives it that provider's model (tests/provider-model-fill.test.tsx).
-  await app.waitUntil(() => out(app, "events").includes("provider-changed=xai_oauth"));
+  // The form sets the provider and says which one it left; the page keeps and gives back the
+  // provider's own fields (tests/settings-provider-switch.test.tsx). The form clears nothing itself.
+  await app.waitUntil(() => out(app, "events").includes("provider-changed=xai_oauth from openai"));
   const events = JSON.parse(out(app, "events"));
-  expect(events.slice(0, 3)).toEqual(["inference_provider=xai_oauth", "endpoint=", "api_key="]);
-  expect(events.some((event: string) => event.startsWith("model="))).toBe(false);
+  expect(events).toEqual(["inference_provider=xai_oauth", "provider-changed=xai_oauth from openai"]);
   // xAI OAuth signs in instead of taking a key.
   await app.waitFor("id:llm-xai-auth");
   expect(app.shows("id:llm-api_key")).toBe(false);
