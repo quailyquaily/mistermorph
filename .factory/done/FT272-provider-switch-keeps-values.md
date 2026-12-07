@@ -86,3 +86,7 @@ notes:
 - The FT271 managed-field guard was correctly re-attached: `providerChanged` in `pages/settings/store.ts` keeps a field that `isLLMFieldManaged` reports as managed when switching to Codex or xAI OAuth, using the same managed list the form used before FT272 moved the clearing out of it. FT271's save-side clearing is unchanged. The merge introduced no regression.
 - `tests/settings-provider-switch.test.tsx` and `tests/settings-codex-managed-clear.test.tsx` failed in a parallel run and passed when each ran alone; the log shows `bundle failed: Error: read after the end of the buffer` before any app code ran, a build collision of simultaneous test files, not the change.
 - Validation: `nsh check` clean; the four touched/related Console test files pass 4/4; `gofmt -l .` clean, `go vet ./internal/...` passes, `go test` passes for the touched Go packages (`go test ./...` passed 176 packages on the same tree).
+
+## factory · 2026-12-08 07:38
+Shipped. Merged into `master` at `d3508bd7` (no conflict: review had already merged `master` into the branch at `8a67123a`). Tagged `v0.3.176`.
+Closed: nothing (no linked issue or PR).
