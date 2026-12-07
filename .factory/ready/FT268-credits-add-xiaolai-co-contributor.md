@@ -76,3 +76,9 @@ throwaway HOME. The wall row shows and reads 1 request for `xiaolai` (2 people, 
 Not checked: the Console wall renders from the embedded JSON and its test uses its own fixtures, so
 the two tiles rest on the loader check and the CLI output, not a rendered page.
 Installs: none.
+
+## factory · review · 2026-12-07 19:48
+head: bc9a42ea72f67160d8b425e29ebaddb25cc5ce43
+verdict: pass
+notes:
+- [P3] docs/console/credits-co-contributors.md is the decoder's contract; the shipped Console wall test uses its own fixtures, so only the embedded-data load test and the CLI guard `assets/credits/data.json`. A future edit to that file would not be caught by the wall test.
