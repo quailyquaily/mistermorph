@@ -16,6 +16,8 @@ import (
 // providerPlace is what one place of a config (the default model or a profile) says: its inference
 // provider, its model and its API base (endpoint).
 type providerPlace struct {
+	// place names it: "" for the default model, "profile:" and its name for a profile.
+	place                     string
 	provider, model, endpoint string
 }
 
@@ -23,19 +25,19 @@ type providerPlace struct {
 // place without a provider is left out.
 func providerPlaces(r Rows) []providerPlace {
 	var out []providerPlace
-	add := func(provider, model, endpoint string) {
+	add := func(place, provider, model, endpoint string) {
 		provider = strings.ToLower(strings.TrimSpace(provider))
 		if provider != "" {
-			out = append(out, providerPlace{provider, strings.TrimSpace(model), strings.TrimSpace(endpoint)})
+			out = append(out, providerPlace{place, provider, strings.TrimSpace(model), strings.TrimSpace(endpoint)})
 		}
 	}
 	settings := map[string]string{}
 	for _, s := range r.Settings {
 		settings[s.Path] = settingText(s.Value)
 	}
-	add(firstText(settings["llm.inference_provider"], settings["llm.provider"]), settings["llm.model"], settings["llm.endpoint"])
+	add("", firstText(settings["llm.inference_provider"], settings["llm.provider"]), settings["llm.model"], settings["llm.endpoint"])
 	for _, p := range r.Profiles {
-		add(firstText(itemText(p, "inference_provider"), itemText(p, "provider")), itemText(p, "model"), itemText(p, "endpoint"))
+		add("profile:"+p.Name, firstText(itemText(p, "inference_provider"), itemText(p, "provider")), itemText(p, "model"), itemText(p, "endpoint"))
 	}
 	return out
 }
@@ -90,7 +92,8 @@ func itemText(item itemRow, col string) string {
 // and likewise its API base. A pair the config already had is not a new choice, so it does not
 // replace a later one made in another place for the same provider; a provider with no record yet
 // takes what the config has. A provider without a recorded model gets no API base: the record is
-// one row per provider, and its model is what makes the row.
+// one row per provider, and its model is what makes the row. An API base removed from a place that
+// keeps its provider is removed from the record.
 func recordProviderModels(ctx context.Context, q queryer, before, after Rows, now string) error {
 	had := map[[2]string]bool{}
 	for _, pair := range providerModels(before) {
@@ -114,7 +117,24 @@ func recordProviderModels(ctx context.Context, q queryer, before, after Rows, no
 	for _, pair := range providerAPIBases(before) {
 		hadBase[pair] = true
 	}
-	// A place without an API base keeps what was recorded: it sets nothing.
+	// A place that stays with its provider and gives up its API base takes the record with it,
+	// while the record is still that base: coming back to the provider later does not bring back a
+	// base someone removed.
+	basesBefore := map[string]providerPlace{}
+	for _, p := range providerPlaces(before) {
+		basesBefore[p.place] = p
+	}
+	for _, p := range providerPlaces(after) {
+		was, ok := basesBefore[p.place]
+		if !ok || was.provider != p.provider || was.endpoint == "" || p.endpoint != "" {
+			continue
+		}
+		if _, err := q.ExecContext(ctx, `UPDATE llm_provider_models SET api_base = NULL, updated_at = ? WHERE inference_provider = ? AND api_base = ?`,
+			now, p.provider, was.endpoint); err != nil {
+			return fmt.Errorf("drop the API base of %s: %w", p.provider, err)
+		}
+	}
+	// A place that left its provider, or never had an API base, keeps what was recorded: it sets nothing.
 	for _, pair := range providerAPIBases(after) {
 		var err error
 		if hadBase[pair] {
