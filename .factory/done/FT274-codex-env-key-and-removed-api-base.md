@@ -22,3 +22,7 @@ notes:
 - [P2] internal/configstore/last_models.go:132: when a profile of the same provider still has an API base of its own, the cleared record is filled again with that profile's base. Left as it is: that base is one the config still uses, and the Console offers it from the loaded config either way.
 
 Reviewed by Codex (`codex review`) on the same changes before they were committed; it could not run the FileOwner tests in its read-only sandbox, and they pass in the run above.
+
+## factory · 2026-12-08 11:28
+
+Shipped on the owner's word ("ship FT274"). Merged into master as 90ea7c9a5c3764b40b424953f8805fcb5177865b, tagged v0.3.177. `test` passes on the merged master. No linked issue or PR to close. The branch was not deleted.
