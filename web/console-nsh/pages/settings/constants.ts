@@ -88,6 +88,8 @@ export const TOOL_CHANNELS: ToolChannel[] = [
       "ask_user",
       "skill_install_preview",
       "skill_install",
+      "plugin_install_preview",
+      "plugin_install",
       "workspace_list",
       "workspace_use",
       "topic_search",
@@ -113,6 +115,8 @@ export const TOOL_CHANNEL_ROWS: { id: string; icon: IconName }[] = [
   { id: "ask_user", icon: "PhQuestion" },
   { id: "skill_install_preview", icon: "PhEye" },
   { id: "skill_install", icon: "PhDownloadSimple" },
+  { id: "plugin_install_preview", icon: "PhEye" },
+  { id: "plugin_install", icon: "PhCube" },
   // The owner's own chat runs: other workspaces and topics (internal/ownertools).
   { id: "workspace_list", icon: "PhFolder" },
   { id: "workspace_use", icon: "PhFolderOpen" },

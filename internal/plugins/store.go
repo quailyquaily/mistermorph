@@ -142,6 +142,12 @@ func (s *Store) Install(ctx context.Context, opts InstallOptions) (Record, error
 	if err := resolveEntry(checkout, strings.TrimSpace(opts.Entry), &record); err != nil {
 		return Record{}, err
 	}
+	return s.adopt(records, record, checkout)
+}
+
+// adopt makes a fetched plugin an installed one: a clone is moved into the store, and the record
+// is saved once the plugin loads.
+func (s *Store) adopt(records []Record, record Record, checkout string) (Record, error) {
 	for _, existing := range records {
 		if strings.EqualFold(existing.Name, record.Name) {
 			return Record{}, fmt.Errorf("plugin %q is already installed (update or remove it first)", existing.Name)

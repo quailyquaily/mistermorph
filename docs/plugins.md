@@ -48,6 +48,34 @@ error there.
 The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/install`, `/update`,
 `/remove` and `/enable`, on the Console's API and on each runtime's.
 
+### In a conversation
+
+In the Console's chat, the agent can install a plugin from a URL, with the person approving what
+it read first. It has two tools for this, in the Console only:
+
+- `plugin_install_preview` takes `source` (an `https` git URL, a github.com link or a GitHub
+  `owner/repo`; never a local folder) and, for a marketplace, `plugin`. It fetches the plugin
+  into `<state>/plugins/.staging`, pins the commit, and returns the name, version, skills, every
+  hook command, the environment it sets and the parts not used. Nothing is installed.
+- `plugin_install` takes the preview's `preview_id`, `name`, `source` and `commit`. It always asks
+  for approval, whatever the guard's settings. The approval card shows the preview; approving
+  installs those very files (no second fetch) and switches the plugin on. A call whose values
+  differ from the preview, a preview older than 30 minutes, and a name that is already installed
+  are refused, and the card says so and cannot be approved.
+
+A message that names the tools gets them, and that run has no other tools, so the plugin cannot
+be installed around the approval:
+
+```text
+Install the plugin at https://github.com/owner/repo with $plugin_install_preview and $plugin_install.
+```
+
+With `tools.tool_search.enabled`, other messages can find both tools by search. Previews live in
+the running process: after a restart, preview again.
+
+Unlike a skill's preview, a plugin's is not reviewed by a model: the card shows the hook commands
+as written, and the scripts they call are not shown. Approve a plugin only from a source you trust.
+
 ## What is read from a plugin
 
 | Part | Where | Here |

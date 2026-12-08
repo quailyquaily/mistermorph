@@ -24,6 +24,7 @@ function approvalDetailsByID(payload) {
         : [],
       toolParams: params && typeof params === "object" && !Array.isArray(params) ? params : null,
       skillPreview: isPlainObject(raw?.skill_preview) ? raw.skill_preview : null,
+      pluginPreview: isPlainObject(raw?.plugin_preview) ? raw.plugin_preview : null,
     });
   }
   return details;
@@ -196,4 +197,48 @@ function skillInstallApproval(approval) {
   };
 }
 
-export { approvalDetailsByID, approvalParameterEntries, skillInstallApproval, taskApprovalState };
+// What a plugin_install approval card shows: the preview the call would install, with every shell
+// command its hooks run. Approve is what installs the plugin. It returns null for other tools, and
+// { expired: true } when the preview is gone (approving would fail).
+function pluginInstallApproval(approval) {
+  if (String(approval?.toolName || "").trim().toLowerCase() !== "plugin_install") {
+    return null;
+  }
+  const preview = approval?.pluginPreview;
+  if (!isPlainObject(preview)) {
+    return { expired: true, canApprove: false };
+  }
+  const params = isPlainObject(approval?.toolParams) ? approval.toolParams : {};
+  const source = isPlainObject(preview.source) ? preview.source : {};
+  const commit = String(source.commit || "").trim();
+  // plugin_install refuses a call whose name, source or commit differ from its preview.
+  const mismatch =
+    String(params.name ?? "").trim() !== String(preview.name ?? "").trim() ||
+    String(params.source ?? "").trim() !== String(source.url ?? "").trim() ||
+    String(params.commit ?? "").trim() !== commit;
+  const installed = preview.installed === true;
+  return {
+    expired: false,
+    mismatch,
+    installed,
+    canApprove: !mismatch && !installed,
+    name: String(preview.name || "").trim(),
+    version: String(preview.version || "").trim(),
+    description: String(preview.description || "").trim(),
+    sourceURL: String(source.url || "").trim(),
+    commit: commit.slice(0, 12),
+    skills: (Array.isArray(preview.skills) ? preview.skills : []).filter(isPlainObject).map((skill) => ({
+      name: String(skill.name || "").trim(),
+      description: String(skill.description || "").trim(),
+    })),
+    hooks: (Array.isArray(preview.hooks) ? preview.hooks : []).filter(isPlainObject).map((hook) => ({
+      event: String(hook.event || "").trim(),
+      matcher: String(hook.matcher || "").trim(),
+      command: String(hook.command || "").trim(),
+    })),
+    env: Object.entries(isPlainObject(preview.env) ? preview.env : {}).map(([name, value]) => ({ name, value: String(value ?? "") })),
+    skipped: textList(preview.skipped),
+  };
+}
+
+export { approvalDetailsByID, approvalParameterEntries, pluginInstallApproval, skillInstallApproval, taskApprovalState };

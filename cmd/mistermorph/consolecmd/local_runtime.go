@@ -1863,7 +1863,7 @@ func (r *consoleLocalRuntime) listApprovals(ctx context.Context, req daemonrunti
 		if !ok || rec.Status != guard.ApprovalPending || (!rec.ExpiresAt.IsZero() && now.After(rec.ExpiresAt)) {
 			continue
 		}
-		items = append(items, withSkillInstallPreview(daemonruntime.ApprovalInfo{
+		items = append(items, withInstallPreview(daemonruntime.ApprovalInfo{
 			ApprovalRequestID:     approvalID,
 			TaskID:                strings.TrimSpace(task.ID),
 			RunID:                 strings.TrimSpace(rec.RunID),
@@ -1903,7 +1903,7 @@ func (r *consoleLocalRuntime) getApproval(ctx context.Context, approvalID string
 		if task, ok := r.store.Get(info.TaskID); ok {
 			info.TopicID = strings.TrimSpace(task.TopicID)
 		}
-		info = withSkillInstallPreview(info)
+		info = withInstallPreview(info)
 	}
 	return info, found, err
 }
@@ -3047,6 +3047,11 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 			return nil, nil, err
 		}
 	}
+	for _, tool := range r.pluginInstallTools(generation, task) {
+		if err := reg.Replace(tool); err != nil {
+			return nil, nil, err
+		}
+	}
 	if ownerRun {
 		for _, tool := range r.ownerTools(generation, job, workspaceSwitch) {
 			if err := reg.Replace(tool); err != nil {
@@ -3059,7 +3064,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 			return nil, nil, err
 		}
 	}
-	installOnly := skillInstallOnlyTask(generation, task)
+	installOnly := skillInstallOnlyTask(generation, task) || pluginInstallOnlyTask(generation, task)
 	if installOnly {
 		reg = restrictToSkillInstallTools(reg, reactTool.Name())
 	}

@@ -27,7 +27,7 @@ import { MOTION_EASE, MOTION_SLOW, motionMs } from "../motion/tokens";
 import { Button as BaseButton } from "nsh/base";
 import { ICONS } from "../icons";
 import { Button, Icon, StatusMark, Tip, TipButton } from "../ui";
-import { approvalParameterEntries, skillInstallApproval } from "../../lib/core/chat-approvals.js";
+import { approvalParameterEntries, pluginInstallApproval, skillInstallApproval } from "../../lib/core/chat-approvals.js";
 import { agentLinkMessages, insightMessages, planStepMessages, taskWaitingForAnswer } from "../../lib/core/chat-task-history.js";
 import { QUIET_RUNS_ROLE } from "../../lib/core/chat-quiet-runs.js";
 import { activityDetailKey, activityDetailWorkerID, type ActivityDetailRef } from "./activityDetail";
@@ -39,6 +39,7 @@ import { ChatQuietRuns } from "./ChatQuietRuns";
 import { ChatElevationCard, type ElevationAnswer, type ElevationState } from "./ChatElevationCard";
 import { ChatQuestionCard, type QuestionAnswer, type QuestionState } from "./ChatQuestionCard";
 import { ChatRichContent } from "./ChatRichContent";
+import { ChatPluginInstallPreview } from "./ChatPluginInstallPreview";
 import { ChatSkillInstallPreview } from "./ChatSkillInstallPreview";
 import { ChatSoloSources, type SoloSource } from "./ChatSoloSources";
 import { ChatSoloThread, type SoloRoster, type SoloThreadView, type TopicAvatar } from "./ChatSoloThread";
@@ -366,8 +367,11 @@ export function ChatHistoryItem(props: {
   const approvalToolName = () => String(item()?.approval?.toolName || "").trim();
   const approvalReasons = (): string[] => (Array.isArray(item()?.approval?.reasons) ? item().approval.reasons : []);
   const skillInstall = () => skillInstallApproval(item()?.approval);
-  const approvalParams = () => (skillInstall() ? [] : approvalParameterEntries(item()?.approval?.toolParams));
-  const approveDisabled = () => Boolean(item()?.approvalBusy) || Boolean(skillInstall() && !skillInstall()?.canApprove);
+  const pluginInstall = () => pluginInstallApproval(item()?.approval);
+  // An install's card shows its preview in place of the call's reasons and parameters.
+  const installPreview = () => skillInstall() || pluginInstall();
+  const approvalParams = () => (installPreview() ? [] : approvalParameterEntries(item()?.approval?.toolParams));
+  const approveDisabled = () => Boolean(item()?.approvalBusy) || Boolean(installPreview() && !installPreview()?.canApprove);
   const approvalMessageVisible = () =>
     approvalPending() && approvalMessage() !== "" && approvalReasons().length === 0 && approvalParams().length === 0;
   const approvalHeading = () => (approvalPending() ? t("chat_approval_title") : String(item()?.text || approvalMessage()).trim());
@@ -593,7 +597,8 @@ export function ChatHistoryItem(props: {
           <If when={skillInstall()}>
             {(preview) => <ChatSkillInstallPreview preview={preview()} foldKey={`${item()?.id}:skill`} folds={ctx.folds} />}
           </If>
-          <If when={approvalReasons().length && !skillInstall()}>
+          <If when={pluginInstall()}>{(preview) => <ChatPluginInstallPreview preview={preview()} />}</If>
+          <If when={approvalReasons().length && !installPreview()}>
             <View class="gap-1">
               <Each of={approvalReasons()} key={(reason, index) => `${reason}:${index}`}>
                 {(reason) => <Text class="text-sm text-(--text-sm) text-foreground">• {reason()}</Text>}

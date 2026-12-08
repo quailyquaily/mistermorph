@@ -1,0 +1,104 @@
+// The body of a plugin_install approval card: the plugin and where it comes from, then what
+// approving lets it do: the shell commands its hooks run, what it sets in the environment, and
+// its skills. Laid out as ChatSkillInstallPreview is; the hook commands are never folded, since
+// they are what the person approves.
+import type { JSX } from "nsh";
+import { Text, View } from "nsh";
+import { Icon } from "../ui";
+import { openChatLink } from "./ChatMarkdown";
+import { t } from "./i18n";
+import { CONTROL_CORNERS } from "../corners";
+
+function Param(props: { name: string; children?: JSX.Element }) {
+  return (
+    <View class="flex-row gap-2">
+      <Text class="w-(--col-112) font-mono text-xs text-(--text-xs) text-muted-foreground">{props.name}</Text>
+      <View class="min-w-0 flex-1 gap-1">{props.children}</View>
+    </View>
+  );
+}
+
+function ErrorLine(props: { text: string }) {
+  return (
+    <View role="alert" class="flex-row items-start gap-1.5">
+      <Icon name="PhInfo" size={14} color="danger" />
+      <Text class="min-w-0 flex-1 text-xs text-(--text-xs) text-danger">{props.text}</Text>
+    </View>
+  );
+}
+
+function Code(props: { text: string }) {
+  return (
+    <View selectable class={`${CONTROL_CORNERS} bg-paper p-2`}>
+      <Text class="font-mono text-xs text-(--text-xs) text-foreground">{props.text}</Text>
+    </View>
+  );
+}
+
+export function ChatPluginInstallPreview(props: { preview: any }) {
+  const p = () => props.preview;
+  return (
+    <View class="gap-3" testID="chat-plugin-preview">
+      <If when={!p().expired} else={<ErrorLine text={t("chat_plugin_preview_expired")} />}>
+        <If when={p().mismatch}>
+          <ErrorLine text={t("chat_plugin_preview_mismatch")} />
+        </If>
+        <If when={p().installed}>
+          <ErrorLine text={t("chat_plugin_preview_installed", { name: p().name })} />
+        </If>
+        <View class="gap-0.5">
+          <View class="flex-row flex-wrap items-baseline gap-1.5">
+            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{p().name}</Text>
+            <If when={p().version}>
+              <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{p().version}</Text>
+            </If>
+          </View>
+          <If when={p().description}>
+            <Text class="text-xs text-(--text-xs) text-subtle">{p().description}</Text>
+          </If>
+        </View>
+        <View class="gap-1.5">
+          <Param name={t("chat_skill_preview_source")}>
+            <View class="flex-row flex-wrap items-center gap-1">
+              <Text role="link" class="min-w-0 shrink text-xs text-(--text-xs) text-blue underline" onPress={() => openChatLink(p().sourceURL)}>
+                {p().sourceURL}
+              </Text>
+              <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground">@{p().commit}</Text>
+            </View>
+          </Param>
+          <If when={p().skills.length}>
+            <Param name={t("settings_plugins_skills")}>
+              <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().skills.map((skill: any) => skill.name).join("\n")}</Text>
+            </Param>
+          </If>
+          <If when={p().env.length}>
+            <Param name={t("chat_plugin_preview_env")}>
+              <Text class="font-mono text-xs text-(--text-xs) text-foreground">
+                {p().env.map((item: any) => `${item.name}=${item.value}`).join("\n")}
+              </Text>
+            </Param>
+          </If>
+          <If when={p().skipped.length}>
+            <Param name={t("settings_plugins_skipped")}>
+              <Text class="text-xs text-(--text-xs) text-subtle">{p().skipped.join(", ")}</Text>
+            </Param>
+          </If>
+        </View>
+        <View class="gap-1.5" testID="chat-plugin-preview-hooks">
+          <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{t("settings_plugins_hooks")}</Text>
+          <If when={p().hooks.length} else={<Text class="text-xs text-(--text-xs) text-subtle">{t("chat_plugin_preview_no_hooks")}</Text>}>
+            <Each of={p().hooks} key={(hook: any, index) => `${index}:${hook.event}`}>
+              {(hook: () => any) => (
+                <View class="gap-1">
+                  <Text class="font-mono text-xs text-(--text-xs) text-subtle">{hook().matcher ? `${hook().event} (${hook().matcher})` : hook().event}</Text>
+                  <Code text={hook().command} />
+                </View>
+              )}
+            </Each>
+          </If>
+        </View>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_plugin_preview_note")}</Text>
+      </If>
+    </View>
+  );
+}

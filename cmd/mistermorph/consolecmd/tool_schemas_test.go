@@ -33,7 +33,7 @@ func TestHandleToolSchemas(t *testing.T) {
 		for _, tool := range body.Channels["console"] {
 			console[tool.Name] = true
 		}
-		for _, name := range []string{"send_file", "message_react", "ask_user", "skill_install_preview", "skill_install"} {
+		for _, name := range []string{"send_file", "message_react", "ask_user", "skill_install_preview", "skill_install", "plugin_install_preview", "plugin_install"} {
 			if !console[name] {
 				t.Fatalf("console tools = %v, want %s", console, name)
 			}
