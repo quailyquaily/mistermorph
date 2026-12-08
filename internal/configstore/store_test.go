@@ -821,6 +821,12 @@ func TestLastAPIBasesFollowWhatASaveSets(t *testing.T) {
 	if models["openai_response_compatible"] != "m-a2" || bases["openai_response_compatible"] != "https://a.example/v1" {
 		t.Fatalf("no API base: %v %v", models, bases)
 	}
+	// Removing the API base while staying with the provider removes the record: it does not come back.
+	save("llm:\n  inference_provider: openai_compatible\n  endpoint: https://c.example/v1\n  model: m-b\n")
+	save("llm:\n  inference_provider: openai_compatible\n  model: m-b\n")
+	if _, bases = got(); bases["openai_compatible"] != "" || bases["openai_response_compatible"] != "https://a.example/v1" {
+		t.Fatalf("removed API base: %v", bases)
+	}
 	// No secret is recorded.
 	db, err := dbFor(ctx, path)
 	if err != nil {
