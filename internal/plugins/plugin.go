@@ -1,0 +1,411 @@
+// Package plugins loads Claude Code-format plugins and runs their hooks.
+//
+// A plugin is a folder: an optional .claude-plugin/plugin.json, skills (skills/<name>/SKILL.md)
+// and command hooks (hooks/hooks.json). The Store keeps installed plugins under
+// <file_state_dir>/plugins; the Runtime gives a run their skills, the context their SessionStart
+// and UserPromptSubmit hooks add, and their tool and stop hooks. Commands, agents, MCP servers
+// and monitors of a plugin are not read.
+package plugins
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/quailyquaily/mistermorph/skills"
+)
+
+// Hook events a plugin can listen to here.
+const (
+	EventSessionStart       = "SessionStart"
+	EventUserPromptSubmit   = "UserPromptSubmit"
+	EventPreToolUse         = "PreToolUse"
+	EventPostToolUse        = "PostToolUse"
+	EventPostToolUseFailure = "PostToolUseFailure"
+	EventStop               = "Stop"
+)
+
+var supportedEvents = map[string]bool{
+	EventSessionStart:       true,
+	EventUserPromptSubmit:   true,
+	EventPreToolUse:         true,
+	EventPostToolUse:        true,
+	EventPostToolUseFailure: true,
+	EventStop:               true,
+}
+
+var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+
+// ValidName reports whether name can name an installed plugin (and its folder).
+func ValidName(name string) bool {
+	return nameRE.MatchString(name) && !strings.Contains(name, "..")
+}
+
+// Skill is one skill of a plugin.
+type Skill struct {
+	// Name is "<plugin>:<skill>".
+	Name        string
+	Description string
+	// File is the absolute path of its SKILL.md.
+	File string
+}
+
+// Handler is one command of a hook.
+type Handler struct {
+	Command string
+	// TimeoutSeconds is 0 for the default.
+	TimeoutSeconds float64
+	// Async commands are started and not waited for; their output is not read.
+	Async bool
+}
+
+// HookGroup is a matcher and the commands it starts.
+type HookGroup struct {
+	Matcher  string
+	Handlers []Handler
+}
+
+// Plugin is a plugin as loaded from its folder.
+type Plugin struct {
+	Name        string
+	Version     string
+	Description string
+	// Root is the plugin's folder; DataDir is the folder it may keep data in.
+	Root    string
+	DataDir string
+	// StateDir is the state folder the plugin is installed in; empty for one loaded on its own.
+	StateDir string
+	Skills   []Skill
+	Hooks    map[string][]HookGroup
+	// Skipped names what the folder has that is not read (unsupported events, monitors, ...).
+	Skipped []string
+	// Native plugins have a manifest written for this runtime (.morph-plugin/plugin.json).
+	Native bool
+	// Env is what a native manifest adds to the environment of the plugin's hooks and of the
+	// shell tools' commands.
+	Env map[string]string
+}
+
+type manifest struct {
+	Name        string          `json:"name"`
+	Version     string          `json:"version"`
+	Description string          `json:"description"`
+	Skills      json.RawMessage `json:"skills"`
+	Hooks       json.RawMessage `json:"hooks"`
+	// Env is read from a native manifest only.
+	Env map[string]string `json:"env"`
+
+	// file is the manifest's path under the plugin's folder; "" when the plugin has none.
+	file   string
+	native bool
+}
+
+// NativeManifest is the manifest a plugin ships for this runtime. A folder that has it is read by
+// it, and its Claude Code manifest is not looked at.
+const NativeManifest = ".morph-plugin/plugin.json"
+
+const claudeManifest = ".claude-plugin/plugin.json"
+
+// readManifest reads the plugin's manifest: the native one, else Claude Code's; a plugin may have
+// neither.
+func readManifest(root string) (manifest, error) {
+	for _, rel := range []string{NativeManifest, claudeManifest} {
+		var m manifest
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return m, err
+		}
+		if err := json.Unmarshal(data, &m); err != nil {
+			return m, fmt.Errorf("%s: %w", rel, err)
+		}
+		m.file, m.native = rel, rel == NativeManifest
+		if !m.native {
+			m.Env = nil
+		}
+		return m, nil
+	}
+	return manifest{}, nil
+}
+
+var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// manifestEnv checks the variables a native manifest sets. A plugin names its own; it does not
+// replace the ones the runtime and the shell depend on.
+func manifestEnv(m manifest) (map[string]string, error) {
+	if len(m.Env) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(m.Env))
+	for name, value := range m.Env {
+		upper := strings.ToUpper(name)
+		switch {
+		case !envNameRE.MatchString(name):
+			return nil, fmt.Errorf("%s: env: invalid name %q", m.file, name)
+		case upper == "PATH", upper == "HOME", upper == "SHELL", upper == "IFS", upper == "BASH_ENV", upper == "ENV",
+			strings.HasPrefix(upper, "LD_"), strings.HasPrefix(upper, "DYLD_"),
+			strings.HasPrefix(upper, "MISTERMORPH_"), strings.HasPrefix(upper, "MISTER_MORPH_"),
+			strings.HasPrefix(upper, "MORPH_PLUGIN_"), strings.HasPrefix(upper, "MORPH_PROJECT_"),
+			strings.HasPrefix(upper, "CLAUDE_"):
+			return nil, fmt.Errorf("%s: env: %s cannot be set by a plugin", m.file, name)
+		}
+		out[name] = value
+	}
+	return out, nil
+}
+
+// LoadOptions change how a folder is read as a plugin.
+type LoadOptions struct {
+	// Name replaces the manifest's name (a marketplace entry installed under its own name).
+	Name string
+	// SkillDirs, when set, are the only skill folders taken (relative to the root).
+	SkillDirs []string
+	// DataDir and StateDir are Plugin's.
+	DataDir  string
+	StateDir string
+}
+
+// Load reads the plugin in root.
+func Load(root string, opts LoadOptions) (*Plugin, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("plugin folder %s does not exist", root)
+	}
+	m, err := readManifest(root)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(opts.Name)
+	if name == "" {
+		name = strings.TrimSpace(m.Name)
+	}
+	if name == "" {
+		name = filepath.Base(root)
+	}
+	if !ValidName(name) {
+		return nil, fmt.Errorf("invalid plugin name %q", name)
+	}
+	p := &Plugin{
+		Name:        name,
+		Version:     strings.TrimSpace(m.Version),
+		Description: strings.TrimSpace(m.Description),
+		Root:        root,
+		DataDir:     opts.DataDir,
+		StateDir:    opts.StateDir,
+		Hooks:       map[string][]HookGroup{},
+		Native:      m.native,
+	}
+	if p.Env, err = manifestEnv(m); err != nil {
+		return nil, err
+	}
+
+	skillDirs := opts.SkillDirs
+	if len(skillDirs) == 0 {
+		skillDirs = defaultSkillDirs(root)
+		skillDirs = append(skillDirs, manifestPaths(m.Skills)...)
+	}
+	seen := map[string]bool{}
+	for _, rel := range skillDirs {
+		dir, ok := insideRoot(root, rel)
+		if !ok {
+			continue
+		}
+		// An entry is a skill folder, or a folder of skill folders.
+		candidates := []string{dir}
+		if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil {
+			candidates = childDirs(dir)
+		}
+		for _, candidate := range candidates {
+			file := filepath.Join(candidate, "SKILL.md")
+			if seen[file] {
+				continue
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				continue
+			}
+			seen[file] = true
+			if len(data) > 64*1024 {
+				data = data[:64*1024]
+			}
+			skillName := filepath.Base(candidate)
+			description := ""
+			if fm, ok := skills.ParseFrontmatter(string(data)); ok {
+				if n := strings.TrimSpace(fm.Name); n != "" {
+					skillName = n
+				}
+				description = strings.TrimSpace(fm.Description)
+			}
+			p.Skills = append(p.Skills, Skill{Name: name + ":" + skillName, Description: description, File: file})
+		}
+	}
+	sort.Slice(p.Skills, func(i, j int) bool { return p.Skills[i].Name < p.Skills[j].Name })
+
+	hookFiles := []string{filepath.Join(root, "hooks", "hooks.json")}
+	// A native manifest that names its hooks replaces Claude Code's hooks file: a plugin for
+	// several agents keeps one file per agent, and running both would run each hook twice.
+	if m.native && len(m.Hooks) > 0 {
+		hookFiles = nil
+	}
+	var inline json.RawMessage
+	if len(m.Hooks) > 0 {
+		var path string
+		if json.Unmarshal(m.Hooks, &path) == nil {
+			if file, ok := insideRoot(root, path); ok {
+				hookFiles = append(hookFiles, file)
+			}
+		} else {
+			inline = m.Hooks
+		}
+	}
+	skipped := map[string]bool{}
+	for _, file := range hookFiles {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		if err := p.addHooks(data, skipped); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	if inline != nil {
+		if err := p.addHooks(inline, skipped); err != nil {
+			return nil, fmt.Errorf("%s hooks: %w", m.file, err)
+		}
+	}
+	for event := range skipped {
+		p.Skipped = append(p.Skipped, "hook event "+event)
+	}
+	for rel, what := range map[string]string{
+		"monitors/monitors.json": "monitors",
+		"commands":               "commands",
+		"agents":                 "agents",
+		".mcp.json":              "MCP servers",
+	} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			p.Skipped = append(p.Skipped, what)
+		}
+	}
+	sort.Strings(p.Skipped)
+	return p, nil
+}
+
+func defaultSkillDirs(root string) []string {
+	if _, err := os.Stat(filepath.Join(root, "skills")); err == nil {
+		return []string{"skills"}
+	}
+	// A root SKILL.md with no skills/ is the plugin's one skill.
+	if _, err := os.Stat(filepath.Join(root, "SKILL.md")); err == nil {
+		return []string{"."}
+	}
+	return nil
+}
+
+// manifestPaths reads a manifest field that is a path or a list of paths.
+func manifestPaths(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		return []string{one}
+	}
+	var many []string
+	if json.Unmarshal(raw, &many) == nil {
+		return many
+	}
+	return nil
+}
+
+func insideRoot(root, rel string) (string, bool) {
+	rel = strings.TrimSpace(rel)
+	if rel == "" || filepath.IsAbs(rel) {
+		return "", false
+	}
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if path != root && !strings.HasPrefix(path, root+string(filepath.Separator)) {
+		return "", false
+	}
+	return path, true
+}
+
+func childDirs(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// addHooks reads a hooks file: {"hooks": {"<Event>": [{"matcher", "hooks": [{"type": "command", ...}]}]}}.
+func (p *Plugin) addHooks(data []byte, skipped map[string]bool) error {
+	var file struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Type    string  `json:"type"`
+				Command string  `json:"command"`
+				Timeout float64 `json:"timeout"`
+				Async   bool    `json:"async"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return err
+	}
+	for event, groups := range file.Hooks {
+		if !supportedEvents[event] {
+			skipped[event] = true
+			continue
+		}
+		for _, group := range groups {
+			out := HookGroup{Matcher: strings.TrimSpace(group.Matcher)}
+			for _, h := range group.Hooks {
+				kind := strings.TrimSpace(h.Type)
+				if (kind != "" && kind != "command") || strings.TrimSpace(h.Command) == "" {
+					continue
+				}
+				out.Handlers = append(out.Handlers, Handler{Command: h.Command, TimeoutSeconds: h.Timeout, Async: h.Async})
+			}
+			if len(out.Handlers) > 0 {
+				p.Hooks[event] = append(p.Hooks[event], out)
+			}
+		}
+	}
+	return nil
+}
+
+// matches reports whether a group's matcher takes value (a tool name, a session source). An
+// empty matcher or "*" takes everything; anything else is a regular expression over the whole
+// value.
+func (g HookGroup) matches(values ...string) bool {
+	if g.Matcher == "" || g.Matcher == "*" {
+		return true
+	}
+	re, err := regexp.Compile("^(?:" + g.Matcher + ")$")
+	if err != nil {
+		return false
+	}
+	for _, value := range values {
+		if value != "" && re.MatchString(value) {
+			return true
+		}
+	}
+	return false
+}

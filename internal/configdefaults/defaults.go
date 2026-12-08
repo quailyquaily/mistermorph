@@ -92,6 +92,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("logging.file.max_age", 7*24*time.Hour)
 
 	v.SetDefault("skills.enabled", true)
+	v.SetDefault("plugins.enabled", true)
 	v.SetDefault("skills.dir_name", "skills")
 	v.SetDefault("skills.store.index_url", "https://raw.githubusercontent.com/quailyquaily/morph-skill-store/master/index.json")
 

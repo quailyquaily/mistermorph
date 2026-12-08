@@ -823,6 +823,18 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	promptprofile.AppendModelPromptPatches(&promptSpec, model)
 
+	pluginRun := rt.beginPlugins(ctx, logger, req)
+	if pluginRun != nil {
+		for _, skill := range pluginRun.Skills() {
+			desc := skill.Description
+			if desc == "" {
+				desc = "(not provided)"
+			}
+			promptSpec.Skills = append(promptSpec.Skills, agent.PromptSkill{Name: skill.Name, FilePath: skill.File, Description: desc})
+		}
+		promptSpec.Blocks = append(promptSpec.Blocks, agent.PromptBlock{Content: pluginRun.PromptBlock(ctx)})
+	}
+
 	agentCfg := rt.AgentConfig
 	agentCfg.DefaultModel = model
 	engineToolsConfig := rt.EngineToolsConfig
@@ -861,6 +873,9 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	if note := JobReferencesRunContext(jobReferences); note != nil {
 		engineOpts = append(engineOpts, agent.WithRunContext(note))
+	}
+	if pluginRun != nil {
+		engineOpts = append(engineOpts, pluginEngineOptions(pluginRun)...)
 	}
 	if req.PlanStepUpdate != nil {
 		engineOpts = append(engineOpts, agent.WithPlanStepUpdate(req.PlanStepUpdate))

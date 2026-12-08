@@ -167,6 +167,12 @@ func runShellCommand(ctx context.Context, common shellToolCommon, spec shellRunn
 	if spec.BuildEnv != nil {
 		cmd.Env = spec.BuildEnv(common.InjectedEnvVars)
 	}
+	if extra := shellenv.ExtraEnv(ctx); len(extra) > 0 {
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		cmd.Env = shellenv.AppendExtraEnv(ctx, cmd.Env)
+	}
 	// The run's tags let it find what the command leaves running (internal/proctrack).
 	if proctrack.RunID(ctx) != "" {
 		if cmd.Env == nil {

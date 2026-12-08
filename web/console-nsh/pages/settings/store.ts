@@ -1075,6 +1075,8 @@ export function createSettingsStore() {
       { id: "tools", group: "agent", icon: "PhToolbox", title: t("settings_tools_title"), meta: t("settings_section_tools_meta"), saveKind: "agent" },
       // The MCP section also holds Load skills: its id (and /settings/mcp) stay, its title is both.
       { id: "mcp", group: "agent", icon: "PhPlugsConnected", title: t("settings_skills_mcp_title"), meta: t("settings_section_skills_mcp_meta"), saveKind: "agent" },
+      // Each change there is its own request: no draft, no save bar.
+      { id: "plugins", group: "agent", icon: "PhCube", title: t("settings_plugins_title"), meta: t("settings_section_plugins_meta"), saveKind: "" },
     ];
     if (isConsole) {
       items.push({

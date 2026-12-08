@@ -85,6 +85,7 @@ Reference:
 - [Aqua Connection](docs/aqua.md)
 - [Tools](docs/tools.md)
 - [Skills](docs/skills.md)
+- [Plugins](docs/plugins.md)
 - [Security](docs/security.md)
 - [Integration](docs/integration.md)
 - [Architecture](docs/arch.md)

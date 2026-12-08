@@ -118,6 +118,7 @@ func AgentFields() []Field {
 		{Path: "skills.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "skills.load", Kind: KindStringList, ApplyMode: ApplyNextGeneration},
 		{Path: "skills.dir_name", Kind: KindString, ApplyMode: ApplyRuntimeRestart},
+		{Path: "plugins.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "mcp.servers", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: []any{}},
 	}
 }

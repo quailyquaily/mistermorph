@@ -18,6 +18,7 @@ import (
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/larkcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/linecmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/mixincmd"
+	"github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/runcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/skillscmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/slackcmd"
@@ -219,6 +220,7 @@ func newRootRuntime() *rootRuntime {
 	cmd.AddCommand(newDoctorCmd())
 	cmd.AddCommand(newCreditsCmd())
 	cmd.AddCommand(skillscmd.New())
+	cmd.AddCommand(pluginscmd.New())
 	cmd.AddCommand(consolecmd.New(version))
 	cmd.AddCommand(newInstallCmd())
 	cmd.AddCommand(statecmd.New())

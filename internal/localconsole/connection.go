@@ -103,3 +103,35 @@ func Stop(ctx context.Context, stateDir string) error {
 	}
 	return resp.Body.Close()
 }
+
+// Call sends a JSON request to the local Console's runtime API and returns the status and body
+// of its answer, whatever the status. in may be nil.
+func (c Connection) Call(ctx context.Context, method, route string, in any) (int, []byte, error) {
+	if err := c.validate(); err != nil {
+		return 0, nil, err
+	}
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return 0, nil, err
+		}
+		body = strings.NewReader(string(data))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.URL, "/")+route, body)
+	if err != nil {
+		return 0, nil, errors.New("invalid local Console request")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, errors.New("local Console is unavailable")
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, data, err
+}

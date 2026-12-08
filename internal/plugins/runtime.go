@@ -1,0 +1,291 @@
+package plugins
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+
+	"github.com/google/uuid"
+)
+
+// Runtime gives runs the plugins of one state folder. It reads them again when the index changes
+// and remembers, per conversation, what the SessionStart hooks added.
+type Runtime struct {
+	store *Store
+
+	mu       sync.Mutex
+	stamp    string
+	loaded   bool
+	plugins  []*Plugin
+	sessions map[string]*sessionState
+}
+
+type sessionState struct {
+	mu      sync.Mutex
+	started bool
+	context []string
+}
+
+var (
+	runtimesMu sync.Mutex
+	runtimes   = map[string]*Runtime{}
+)
+
+// For is the runtime of the plugins under stateDir, one per process.
+func For(stateDir string) *Runtime {
+	runtimesMu.Lock()
+	defer runtimesMu.Unlock()
+	rt := runtimes[stateDir]
+	if rt == nil {
+		rt = &Runtime{store: NewStore(stateDir), sessions: map[string]*sessionState{}}
+		runtimes[stateDir] = rt
+	}
+	return rt
+}
+
+// SessionID is the session_id hooks get for a conversation key: a UUID, as plugins expect.
+func SessionID(key string) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("mistermorph:"+key)).String()
+}
+
+// current returns the enabled plugins, read again after the index changed.
+func (rt *Runtime) current(log *slog.Logger) ([]*Plugin, string) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	stamp := rt.store.Stamp()
+	if rt.loaded && stamp == rt.stamp {
+		return rt.plugins, stamp
+	}
+	rt.stamp, rt.loaded, rt.plugins = stamp, true, nil
+	// A changed set of plugins starts every conversation's session again.
+	rt.sessions = map[string]*sessionState{}
+	records, err := rt.store.List()
+	if err != nil {
+		log.Warn("plugins_index_unreadable", "error", err.Error())
+		return nil, stamp
+	}
+	for _, record := range records {
+		if !record.Enabled {
+			continue
+		}
+		plugin, err := rt.store.Load(record)
+		if err != nil {
+			log.Warn("plugin_load_failed", "plugin", record.Name, "error", err.Error())
+			continue
+		}
+		rt.plugins = append(rt.plugins, plugin)
+	}
+	return rt.plugins, stamp
+}
+
+func (rt *Runtime) session(key string) *sessionState {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	state := rt.sessions[key]
+	if state == nil {
+		if len(rt.sessions) >= 1024 {
+			rt.sessions = map[string]*sessionState{}
+		}
+		state = &sessionState{}
+		rt.sessions[key] = state
+	}
+	return state
+}
+
+// Run is the plugins as one run of a conversation uses them.
+type Run struct {
+	rt      *Runtime
+	log     *slog.Logger
+	session Session
+	plugins []*Plugin
+}
+
+// Begin returns the plugins for a run of the conversation key (with its workspace, if any), or
+// nil when none is installed and enabled.
+func (rt *Runtime) Begin(log *slog.Logger, key, projectDir string) *Run {
+	if rt == nil {
+		return nil
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	plugins, _ := rt.current(log)
+	if len(plugins) == 0 {
+		return nil
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		key = "run:" + uuid.NewString()
+	}
+	return &Run{
+		rt:      rt,
+		log:     log,
+		plugins: plugins,
+		session: Session{ID: SessionID(key), Key: key, ProjectDir: strings.TrimSpace(projectDir)},
+	}
+}
+
+// Skills are the plugins' skills, for the prompt's skill list.
+func (r *Run) Skills() []Skill {
+	var out []Skill
+	for _, p := range r.plugins {
+		out = append(out, p.Skills...)
+	}
+	return out
+}
+
+// Env is what the shell tools add to a command's environment in this run.
+func (r *Run) Env() map[string]string {
+	env := map[string]string{}
+	for _, p := range r.plugins {
+		for name, value := range p.ownEnv() {
+			env[name] = value
+		}
+	}
+	env[EnvSession], env[EnvStateDir] = r.session.Key, r.rt.store.stateDir
+	if bin := selfPath(); bin != "" {
+		env[EnvBin] = bin
+	}
+	return env
+}
+
+// PromptBlock is the system prompt's part about plugins: how to read them here, and what their
+// SessionStart hooks added. The hooks run once per conversation in this process; later runs get
+// the same text.
+func (r *Run) PromptBlock(ctx context.Context) string {
+	state := r.rt.session(r.session.Key)
+	state.mu.Lock()
+	if !state.started {
+		var added []string
+		for _, p := range r.plugins {
+			out := p.run(ctx, r.log, EventSessionStart, r.session, []string{"startup"}, map[string]any{"source": "startup"})
+			added = append(added, out.Context...)
+		}
+		// A run canceled meanwhile leaves the session to be started by the next one.
+		if ctx.Err() == nil {
+			state.started, state.context = true, added
+		}
+	}
+	notes := append([]string(nil), state.context...)
+	state.mu.Unlock()
+	var b strings.Builder
+	b.WriteString("## Plugins\n")
+	b.WriteString("Installed plugins add the skills named `<plugin>:<skill>` under Available Skills, and the notes below.\n")
+	b.WriteString("- To load or invoke a plugin's skill, read that skill's `file_path` with `read_file` and follow it. Files a skill mentions are relative to its own folder.\n")
+	// A plugin with a manifest for this runtime brings its own tool names.
+	for _, p := range r.plugins {
+		if !p.Native {
+			b.WriteString("- Plugins written for Claude Code name its tools: `Skill` is the step above, `Bash` is `bash`, `Read` is `read_file`, `Write` and `Edit` are `write_file`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task`/`Agent` (a subagent) is `spawn`. A tool you do not have: do that step yourself, do not invent a call.\n")
+			break
+		}
+	}
+	b.WriteString("- A command whose program must stay up after your reply (a plugin's local server, a watcher, a page it opens) needs `keep_running: true` on the `bash` call; without it the program is stopped when the task ends.\n")
+	for _, p := range r.plugins {
+		fmt.Fprintf(&b, "- Plugin `%s`: its folder is `%s`.\n", p.Name, p.Root)
+	}
+	for _, text := range notes {
+		b.WriteString("\n")
+		b.WriteString(text)
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// PromptContext runs the UserPromptSubmit hooks for the task a run starts with and returns the
+// notes they add. A hook that blocks the prompt cannot stop the run here: its reason is a note.
+func (r *Run) PromptContext(ctx context.Context, prompt string) []string {
+	var notes []string
+	for _, p := range r.plugins {
+		out := p.run(ctx, r.log, EventUserPromptSubmit, r.session, nil, map[string]any{"prompt": prompt})
+		for _, text := range out.Context {
+			notes = append(notes, fmt.Sprintf("[[ Plugin %s ]]\n%s", p.Name, text))
+		}
+		if out.Block {
+			notes = append(notes, fmt.Sprintf("[[ Plugin %s ]]\nA hook objected to this message: %s", p.Name, out.Reason))
+		}
+	}
+	return notes
+}
+
+// claudeToolNames are the names plugins know the tools here by.
+var claudeToolNames = map[string]string{
+	"bash":       "Bash",
+	"powershell": "PowerShell",
+	"read_file":  "Read",
+	"write_file": "Write",
+	"url_fetch":  "WebFetch",
+	"web_search": "WebSearch",
+	"spawn":      "Task",
+}
+
+func toolPayload(name, id string, params map[string]any) (map[string]any, []string) {
+	claude := claudeToolNames[name]
+	if claude == "" {
+		claude = name
+	}
+	input := make(map[string]any, len(params)+1)
+	for k, v := range params {
+		input[k] = v
+	}
+	// Plugins look for the file a tool touches under file_path.
+	if path, ok := input["path"].(string); ok && input["file_path"] == nil {
+		input["file_path"] = path
+	}
+	payload := map[string]any{"tool_name": claude, "tool_input": input}
+	if id != "" {
+		payload["tool_use_id"] = id
+	}
+	return payload, []string{claude, name}
+}
+
+// BeforeTool runs the PreToolUse hooks. A non-empty result refuses the call: it is what the model
+// is told instead of the tool's output.
+func (r *Run) BeforeTool(ctx context.Context, name, id string, params map[string]any) string {
+	payload, match := toolPayload(name, id, params)
+	for _, p := range r.plugins {
+		if out := p.run(ctx, r.log, EventPreToolUse, r.session, match, payload); out.Block {
+			return fmt.Sprintf("The plugin %s refused this %s call: %s", p.Name, name, out.Reason)
+		}
+	}
+	return ""
+}
+
+// AfterTool runs the PostToolUse hooks (PostToolUseFailure for a failed call) and returns what
+// they add to the tool's output for the model; "" for nothing.
+func (r *Run) AfterTool(ctx context.Context, name, id string, params map[string]any, observation string, toolErr error) string {
+	payload, match := toolPayload(name, id, params)
+	event := EventPostToolUse
+	if toolErr != nil {
+		event = EventPostToolUseFailure
+		payload["error"] = toolErr.Error()
+	} else {
+		payload["tool_response"] = clip(observation, 20000)
+	}
+	var notes []string
+	for _, p := range r.plugins {
+		out := p.run(ctx, r.log, event, r.session, match, payload)
+		for _, text := range out.Context {
+			notes = append(notes, fmt.Sprintf("[[ Plugin %s ]]\n%s", p.Name, text))
+		}
+		if out.Block {
+			notes = append(notes, fmt.Sprintf("[[ Plugin %s ]]\n%s", p.Name, out.Reason))
+		}
+	}
+	return strings.Join(notes, "\n\n")
+}
+
+// Stop runs the Stop hooks as a run is about to end with lastMessage. A non-empty result asks
+// the run to go on: it is given to the model as the reason. active says a stop hook already kept
+// this run going.
+func (r *Run) Stop(ctx context.Context, lastMessage string, active bool) string {
+	payload := map[string]any{"stop_hook_active": active, "last_assistant_message": clip(lastMessage, 20000)}
+	var reasons []string
+	for _, p := range r.plugins {
+		if out := p.run(ctx, r.log, EventStop, r.session, nil, payload); out.Block {
+			reasons = append(reasons, fmt.Sprintf("[[ Plugin %s ]]\n%s", p.Name, out.Reason))
+		}
+	}
+	return strings.Join(reasons, "\n\n")
+}

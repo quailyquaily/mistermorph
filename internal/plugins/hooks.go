@@ -1,0 +1,341 @@
+package plugins
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/shellenv"
+)
+
+const (
+	// EnvSession names the conversation a command runs for, in hooks and in the shell tools.
+	EnvSession = "MISTERMORPH_SESSION_ID"
+	// EnvStateDir names the agent's state folder, so a `mistermorph` command started from a hook or
+	// a shell tool reaches the agent that started it.
+	EnvStateDir = "MISTERMORPH_STATE_DIR"
+	// EnvBin is this program's own path, for a plugin's program that calls `mistermorph` back
+	// (plugins notify) where it is not on PATH.
+	EnvBin = "MISTERMORPH_BIN"
+
+	defaultHookTimeout = 60 * time.Second
+	promptHookTimeout  = 30 * time.Second
+	asyncHookTimeout   = 60 * time.Second
+	maxHookOutput      = 256 * 1024
+	// maxHookContext is the most text one hook adds to the context.
+	maxHookContext = 32000
+)
+
+// Session is the conversation hooks run for.
+type Session struct {
+	// ID is the session_id hooks get: a UUID that stays the same for the conversation.
+	ID string
+	// Key is the conversation's own key here (EnvSession).
+	Key string
+	// ProjectDir is the conversation's workspace; empty without one.
+	ProjectDir string
+}
+
+// Outcome is what an event's hooks asked for.
+type Outcome struct {
+	// Context is text to add to the model's context.
+	Context []string
+	// Block: the hooks refuse the action (a tool call) or ask for more work (after a tool call, at
+	// the end of a turn); Reason says why, for the model.
+	Block  bool
+	Reason string
+}
+
+func (o *Outcome) merge(other Outcome) {
+	o.Context = append(o.Context, other.Context...)
+	if other.Block && !o.Block {
+		o.Block = true
+		o.Reason = other.Reason
+	}
+}
+
+// hookOutput is the JSON a hook may print.
+type hookOutput struct {
+	Decision      string `json:"decision"`
+	Reason        string `json:"reason"`
+	SystemMessage string `json:"systemMessage"`
+	// AdditionalContext is where hooks written for other hosts put their context.
+	AdditionalContext string `json:"additionalContext"`
+	AdditionalSnake   string `json:"additional_context"`
+	Specific          struct {
+		AdditionalContext        string `json:"additionalContext"`
+		PermissionDecision       string `json:"permissionDecision"`
+		PermissionDecisionReason string `json:"permissionDecisionReason"`
+	} `json:"hookSpecificOutput"`
+}
+
+// run starts the event's matching hooks one after another and gathers what they ask for. A hook
+// that fails or times out is logged and asks for nothing.
+func (p *Plugin) run(ctx context.Context, log *slog.Logger, event string, session Session, matchValues []string, payload map[string]any) Outcome {
+	var out Outcome
+	groups := p.Hooks[event]
+	if len(groups) == 0 {
+		return out
+	}
+	input := map[string]any{
+		"session_id":      session.ID,
+		"transcript_path": "",
+		"cwd":             p.workDir(session),
+		"permission_mode": "default",
+		"hook_event_name": event,
+	}
+	for k, v := range payload {
+		input[k] = v
+	}
+	stdin, err := json.Marshal(input)
+	if err != nil {
+		return out
+	}
+	for _, group := range groups {
+		if !group.matches(matchValues...) {
+			continue
+		}
+		for _, handler := range group.Handlers {
+			if ctx.Err() != nil {
+				return out
+			}
+			out.merge(p.runHandler(ctx, log, event, session, handler, stdin))
+		}
+	}
+	return out
+}
+
+func (p *Plugin) workDir(session Session) string {
+	if dir := strings.TrimSpace(session.ProjectDir); dir != "" {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home
+	}
+	return p.Root
+}
+
+// env is what a hook command runs with: the shell tool's environment (not the runtime's own
+// variables) and the plugin's.
+func (p *Plugin) env(session Session) []string {
+	env := shellenv.BashEnv(nil, nil)
+	for name, value := range p.ownEnv() {
+		env = append(env, name+"="+value)
+	}
+	// The plugin's folder under this runtime's names and under Claude Code's: a plugin written for
+	// Claude Code reads the second, and one that also knows this runtime tells them apart by the first.
+	env = append(env,
+		"MORPH_PLUGIN_ROOT="+p.Root,
+		"MORPH_PLUGIN_DATA="+p.DataDir,
+		"MORPH_PROJECT_DIR="+p.workDir(session),
+		"CLAUDE_PLUGIN_ROOT="+p.Root,
+		"CLAUDE_PLUGIN_DATA="+p.DataDir,
+		"CLAUDE_PROJECT_DIR="+p.workDir(session),
+		"MISTERMORPH_PLUGIN="+p.Name,
+	)
+	if bin := selfPath(); bin != "" {
+		env = append(env, EnvBin+"="+bin)
+	}
+	if p.StateDir != "" {
+		env = append(env, EnvStateDir+"="+p.StateDir)
+	}
+	if session.Key != "" {
+		env = append(env, EnvSession+"="+session.Key)
+	}
+	return env
+}
+
+// ownEnv is the manifest's env with the plugin's folders filled in.
+func (p *Plugin) ownEnv() map[string]string {
+	if len(p.Env) == 0 {
+		return nil
+	}
+	fill := strings.NewReplacer("${MORPH_PLUGIN_ROOT}", p.Root, "${MORPH_PLUGIN_DATA}", p.DataDir)
+	out := make(map[string]string, len(p.Env))
+	for name, value := range p.Env {
+		out[name] = fill.Replace(value)
+	}
+	return out
+}
+
+// selfPath is this program's own file, for a plugin's program that has to call it back.
+var selfPath = sync.OnceValue(func() string {
+	path, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return path
+})
+
+func (p *Plugin) command(session Session, handler Handler) *exec.Cmd {
+	command := strings.NewReplacer(
+		"${MORPH_PLUGIN_ROOT}", p.Root,
+		"${MORPH_PLUGIN_DATA}", p.DataDir,
+		"${MORPH_PROJECT_DIR}", p.workDir(session),
+		"${CLAUDE_PLUGIN_ROOT}", p.Root,
+		"${CLAUDE_PLUGIN_DATA}", p.DataDir,
+		"${CLAUDE_PROJECT_DIR}", p.workDir(session),
+	).Replace(handler.Command)
+	cmd := exec.Command("bash", "-c", command)
+	cmd.Dir = p.workDir(session)
+	cmd.Env = p.env(session)
+	return cmd
+}
+
+func (p *Plugin) runHandler(ctx context.Context, log *slog.Logger, event string, session Session, handler Handler, stdin []byte) Outcome {
+	if p.DataDir != "" {
+		_ = os.MkdirAll(p.DataDir, 0o700)
+	}
+	timeout := defaultHookTimeout
+	if event == EventUserPromptSubmit {
+		timeout = promptHookTimeout
+	}
+	if handler.TimeoutSeconds > 0 {
+		timeout = time.Duration(handler.TimeoutSeconds * float64(time.Second))
+	}
+	cmd := p.command(session, handler)
+	cmd.Stdin = bytes.NewReader(stdin)
+
+	if handler.Async {
+		if handler.TimeoutSeconds <= 0 {
+			timeout = asyncHookTimeout
+		}
+		if err := cmd.Start(); err != nil {
+			log.Warn("plugin_hook_start_failed", "plugin", p.Name, "event", event, "error", err.Error())
+			return Outcome{}
+		}
+		go func() {
+			timer := time.AfterFunc(timeout, func() { _ = cmd.Process.Kill() })
+			_ = cmd.Wait()
+			timer.Stop()
+		}()
+		return Outcome{}
+	}
+
+	var stdout, stderr limitedBuffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// A command that left a child holding its output does not hold the run.
+	cmd.WaitDelay = 2 * time.Second
+	started := time.Now()
+	if err := cmd.Start(); err != nil {
+		log.Warn("plugin_hook_start_failed", "plugin", p.Name, "event", event, "error", err.Error())
+		return Outcome{}
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(timeout):
+		_ = cmd.Process.Kill()
+		<-done
+		log.Warn("plugin_hook_timeout", "plugin", p.Name, "event", event, "timeout", timeout.String())
+		return Outcome{}
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		<-done
+		return Outcome{}
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
+	code := 0
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			log.Warn("plugin_hook_failed", "plugin", p.Name, "event", event, "error", err.Error())
+			return Outcome{}
+		}
+		code = exit.ExitCode()
+	}
+	log.Debug("plugin_hook_done", "plugin", p.Name, "event", event, "exit_code", code, "duration_ms", time.Since(started).Milliseconds())
+	return readOutcome(log, p.Name, event, code, stdout.String(), stderr.String())
+}
+
+// readOutcome reads a finished hook as Claude Code does: exit 2 blocks with stderr as the reason,
+// another failure asks for nothing, and exit 0 prints JSON or, for the events that add context,
+// plain text.
+func readOutcome(log *slog.Logger, plugin, event string, code int, stdout, stderr string) Outcome {
+	stdout, stderr = strings.TrimSpace(stdout), strings.TrimSpace(stderr)
+	switch {
+	case code == 2:
+		if event == EventSessionStart {
+			return Outcome{}
+		}
+		reason := stderr
+		if reason == "" {
+			reason = "a hook of the plugin " + plugin + " blocked this"
+		}
+		return Outcome{Block: true, Reason: reason}
+	case code != 0:
+		log.Warn("plugin_hook_failed", "plugin", plugin, "event", event, "exit_code", code, "stderr", clip(stderr, 500))
+		return Outcome{}
+	case stdout == "":
+		return Outcome{}
+	}
+	var parsed hookOutput
+	if !strings.HasPrefix(stdout, "{") || json.Unmarshal([]byte(stdout), &parsed) != nil {
+		if event == EventSessionStart || event == EventUserPromptSubmit {
+			return Outcome{Context: []string{clip(stdout, maxHookContext)}}
+		}
+		return Outcome{}
+	}
+	var out Outcome
+	for _, text := range []string{parsed.Specific.AdditionalContext, parsed.AdditionalContext, parsed.AdditionalSnake} {
+		if text = strings.TrimSpace(text); text != "" {
+			out.Context = append(out.Context, clip(text, maxHookContext))
+			break
+		}
+	}
+	if event != EventSessionStart {
+		if msg := strings.TrimSpace(parsed.SystemMessage); msg != "" && event == EventStop {
+			// A stop hook's note for the user has no place to show here; the log keeps it.
+			log.Info("plugin_hook_message", "plugin", plugin, "event", event, "message", clip(msg, 500))
+		}
+		if strings.EqualFold(parsed.Decision, "block") {
+			out.Block, out.Reason = true, strings.TrimSpace(parsed.Reason)
+		}
+		if event == EventPreToolUse && strings.EqualFold(parsed.Specific.PermissionDecision, "deny") {
+			out.Block, out.Reason = true, strings.TrimSpace(parsed.Specific.PermissionDecisionReason)
+		}
+		if out.Block && out.Reason == "" {
+			out.Reason = "a hook of the plugin " + plugin + " blocked this"
+		}
+	}
+	return out
+}
+
+func clip(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max]) + "…"
+}
+
+// limitedBuffer keeps the first maxHookOutput bytes written to it.
+type limitedBuffer struct {
+	buf bytes.Buffer
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := maxHookOutput - b.buf.Len(); room > 0 {
+		if len(p) > room {
+			b.buf.Write(p[:room])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string { return b.buf.String() }

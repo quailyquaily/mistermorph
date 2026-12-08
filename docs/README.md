@@ -17,6 +17,7 @@
 - [Tools](./tools.md)
 - [Memories](./memories.md)
 - [Skills](./skills.md)
+- [Plugins](./plugins.md)
 - [Security](./security.md)
 - [Integration](./integration.md)
 

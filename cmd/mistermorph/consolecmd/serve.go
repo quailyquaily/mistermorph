@@ -36,6 +36,8 @@ import (
 	serverpolicy "github.com/quailyquaily/mistermorph/internal/httpserver"
 	"github.com/quailyquaily/mistermorph/internal/localconsole"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/xaiauth"
 	"github.com/spf13/cobra"
@@ -552,6 +554,11 @@ func (s *server) handler() http.Handler {
 		StateDir:   s.cfg.stateDir,
 		SetDefault: s.setCodexAsDefaultLLM,
 	})
+	// The Console's own agent's plugins (the Plugins section of Settings).
+	pluginsHandler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
+		StateDir: s.cfg.stateDir,
+		Active:   func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
+	})
 	registerConsoleOwnedSettings := func(
 		target *http.ServeMux,
 		prefix string,
@@ -582,6 +589,9 @@ func (s *server) handler() http.Handler {
 		register("/settings/agent/skills/canvas", s.handleAgentSkillCanvas)
 		register("/settings/agent/skills/canvas/state", s.handleAgentSkillCanvasState)
 		register("/settings/agent/skills/canvas/action", s.handleAgentSkillCanvasAction)
+		for path, serve := range pluginsHandler.Routes() {
+			register(path, serve)
+		}
 		register("/settings/console", s.handleConsoleSettings)
 		register("/settings/wechat/login/start", s.handleWeChatLoginStart)
 		register("/settings/wechat/login/poll", s.handleWeChatLoginPoll)

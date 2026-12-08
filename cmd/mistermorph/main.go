@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 	"os"
 
 	"github.com/quailyquaily/mistermorph/internal/elevate"
@@ -29,6 +30,9 @@ func main() {
 		os.Exit(0)
 	}
 	if err != nil {
+		if code := pluginscmd.ExitCode(err); code != 0 {
+			os.Exit(code)
+		}
 		os.Exit(1)
 	}
 }
