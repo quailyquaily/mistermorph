@@ -44,11 +44,21 @@ func TestFromReaderResolvesRuntimeStatePathsOnce(t *testing.T) {
 		LLMUsageProjectionPath:   filepath.Join(stateDir, "stats", "llm_usage_projection.json"),
 		TopicContextPath:         filepath.Join(stateDir, "topic_context.json"),
 		TopicsProjectionPath:     filepath.Join(stateDir, "stats", "topics_projection.json"),
+		PluginsDir:               filepath.Join(stateDir, "plugins"),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("FromReader() = %#v, want %#v", got, want)
 	}
 	if got.TaskTargetDir("telegram") != filepath.Join(stateDir, "task-state", "telegram") {
 		t.Fatalf("TaskTargetDir(telegram) = %q", got.TaskTargetDir("telegram"))
+	}
+}
+
+func TestFromReaderLeavesPluginsDirEmptyWhenPluginsAreOff(t *testing.T) {
+	reader := viper.New()
+	reader.Set("file_state_dir", t.TempDir())
+	reader.Set("plugins.enabled", false)
+	if got := FromReader(reader).PluginsDir; got != "" {
+		t.Fatalf("PluginsDir = %q, want empty", got)
 	}
 }

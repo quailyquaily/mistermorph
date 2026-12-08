@@ -1,0 +1,352 @@
+package plugins
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fixture writes a plugin whose hooks record their input and answer as each case needs.
+func fixture(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	root := filepath.Join(t.TempDir(), "demo-src")
+	writeFile(t, filepath.Join(root, ".claude-plugin", "plugin.json"), `{"name":"demo","version":"1.2.3","description":"A demo."}`)
+	writeFile(t, filepath.Join(root, "skills", "greet", "SKILL.md"), "---\nname: greet\ndescription: Says hello.\n---\nHello.\n")
+	writeFile(t, filepath.Join(root, "skills", "plain", "SKILL.md"), "No frontmatter.\n")
+	writeFile(t, filepath.Join(root, "monitors", "monitors.json"), `[]`)
+	writeFile(t, filepath.Join(root, "bin", "record"), "#!/usr/bin/env bash\ncat > \"$CLAUDE_PLUGIN_DATA/$1.json\"\n")
+	hooks := map[string]any{"hooks": map[string]any{
+		"SessionStart": []any{map[string]any{"matcher": "startup|clear", "hooks": []any{map[string]any{
+			"type": "command", "command": `"${CLAUDE_PLUGIN_ROOT}/bin/record" start; printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"You have Demo. root=%s session=%s"}}' "$CLAUDE_PLUGIN_ROOT" "$MISTERMORPH_SESSION_ID"`,
+		}}}},
+		"UserPromptSubmit": []any{map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": `"$CLAUDE_PLUGIN_ROOT/bin/record" prompt; echo "one unread comment"`,
+		}}}},
+		"PreToolUse": []any{
+			map[string]any{"matcher": "Bash", "hooks": []any{map[string]any{"type": "command", "command": `"$CLAUDE_PLUGIN_ROOT/bin/record" pre; if grep -q forbidden "$CLAUDE_PLUGIN_DATA/pre.json"; then echo "no forbidden commands" >&2; exit 2; fi`}}},
+			map[string]any{"matcher": "Write", "hooks": []any{map[string]any{"type": "command", "command": `printf '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"read only"}}'`}}},
+		},
+		"PostToolUse": []any{map[string]any{"matcher": "Write|Bash", "hooks": []any{
+			map[string]any{"type": "command", "command": `printf '{"decision":"block","reason":"the document has errors"}'`},
+			map[string]any{"type": "command", "command": `exit 1`},
+			map[string]any{"type": "command", "command": `sleep 30`, "timeout": 0.2},
+		}}},
+		"Stop": []any{map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": `"$CLAUDE_PLUGIN_ROOT/bin/record" stop; if grep -q '"stop_hook_active":false' "$CLAUDE_PLUGIN_DATA/stop.json"; then printf '{"decision":"block","reason":"check the page first"}'; fi`,
+		}}}},
+		"SessionEnd": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "true"}}}},
+	}}
+	data, _ := json.Marshal(hooks)
+	writeFile(t, filepath.Join(root, "hooks", "hooks.json"), string(data))
+	return root
+}
+
+func recorded(t *testing.T, store *Store, name string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(store.DataDir("demo"), name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("%s: %v: %s", name, err, data)
+	}
+	return out
+}
+
+func TestInstallListRemove(t *testing.T) {
+	root := fixture(t)
+	state := t.TempDir()
+	store := NewStore(state)
+	record, err := store.Install(context.Background(), InstallOptions{Source: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Name != "demo" || !record.Linked || !record.Enabled {
+		t.Fatalf("record = %+v", record)
+	}
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root}); err == nil {
+		t.Fatal("a second install of the same plugin was accepted")
+	}
+	plugin, err := store.Load(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, skill := range plugin.Skills {
+		names = append(names, skill.Name+"="+skill.Description)
+	}
+	if got := strings.Join(names, " "); got != "demo:greet=Says hello. demo:plain=" {
+		t.Fatalf("skills = %q", got)
+	}
+	if got := strings.Join(plugin.Skipped, "; "); got != "hook event SessionEnd; monitors" {
+		t.Fatalf("skipped = %q", got)
+	}
+	if err := store.SetEnabled("demo", false); err != nil {
+		t.Fatal(err)
+	}
+	if run := For(state).Begin(slog.Default(), "console:t1", ""); run != nil {
+		t.Fatal("a disabled plugin still reached a run")
+	}
+	if err := store.Remove("demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatal("removing a linked plugin deleted its folder")
+	}
+	if records, _ := store.List(); len(records) != 0 {
+		t.Fatalf("records after remove = %+v", records)
+	}
+}
+
+func TestMarketplaceEntry(t *testing.T) {
+	root := fixture(t)
+	writeFile(t, filepath.Join(root, ".claude-plugin", "marketplace.json"),
+		`{"name":"m","plugins":[{"name":"demo","source":"./"},{"name":"demo-lite","source":"./","skills":["./skills/greet"]},{"name":"far","source":{"source":"github","repo":"a/b"}}]}`)
+	store := NewStore(t.TempDir())
+	record, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "demo-lite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin, err := store.Load(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plugin.Skills) != 1 || plugin.Skills[0].Name != "demo-lite:greet" {
+		t.Fatalf("skills = %+v", plugin.Skills)
+	}
+	if filepath.Base(plugin.DataDir) != "demo-lite" {
+		t.Fatalf("data dir = %s", plugin.DataDir)
+	}
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "far"}); err == nil {
+		t.Fatal("an entry kept in another repository was installed")
+	}
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "missing"}); err == nil {
+		t.Fatal("an unknown entry was installed")
+	}
+}
+
+func TestRunHooks(t *testing.T) {
+	root := fixture(t)
+	state := t.TempDir()
+	store := NewStore(state)
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root}); err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	ctx := context.Background()
+	run := For(state).Begin(slog.Default(), "console:topic-1", project)
+	if run == nil {
+		t.Fatal("no run")
+	}
+
+	block := run.PromptBlock(ctx)
+	if !strings.Contains(block, "You have Demo. root="+root+" session=console:topic-1") {
+		t.Fatalf("prompt block lacks the SessionStart context:\n%s", block)
+	}
+	start := recorded(t, store, "start")
+	if start["session_id"] != SessionID("console:topic-1") || start["source"] != "startup" || start["cwd"] != project || start["hook_event_name"] != "SessionStart" {
+		t.Fatalf("SessionStart input = %v", start)
+	}
+	// The session starts once: a second run of the conversation reuses its context.
+	if err := os.Remove(filepath.Join(store.DataDir("demo"), "start.json")); err != nil {
+		t.Fatal(err)
+	}
+	again := For(state).Begin(slog.Default(), "console:topic-1", project)
+	if again.PromptBlock(ctx) != block {
+		t.Fatal("the second run's prompt block differs")
+	}
+	if _, err := os.Stat(filepath.Join(store.DataDir("demo"), "start.json")); err == nil {
+		t.Fatal("SessionStart ran again for the same conversation")
+	}
+
+	notes := run.PromptContext(ctx, "make a page")
+	if len(notes) != 1 || !strings.Contains(notes[0], "one unread comment") {
+		t.Fatalf("prompt notes = %q", notes)
+	}
+	if got := recorded(t, store, "prompt")["prompt"]; got != "make a page" {
+		t.Fatalf("prompt input = %v", got)
+	}
+
+	if refusal := run.BeforeTool(ctx, "bash", "call-1", map[string]any{"command": "ls"}); refusal != "" {
+		t.Fatalf("ls was refused: %s", refusal)
+	}
+	pre := recorded(t, store, "pre")
+	if pre["tool_name"] != "Bash" || pre["tool_use_id"] != "call-1" {
+		t.Fatalf("PreToolUse input = %v", pre)
+	}
+	if refusal := run.BeforeTool(ctx, "bash", "", map[string]any{"command": "forbidden"}); !strings.Contains(refusal, "no forbidden commands") {
+		t.Fatalf("exit 2 did not refuse: %q", refusal)
+	}
+	if refusal := run.BeforeTool(ctx, "write_file", "", map[string]any{"path": "a.txt"}); !strings.Contains(refusal, "read only") {
+		t.Fatalf("permissionDecision deny did not refuse: %q", refusal)
+	}
+	if refusal := run.BeforeTool(ctx, "read_file", "", map[string]any{"path": "a.txt"}); refusal != "" {
+		t.Fatalf("an unmatched tool was refused: %s", refusal)
+	}
+
+	if note := run.AfterTool(ctx, "write_file", "", map[string]any{"path": "a.txt"}, "ok", nil); !strings.Contains(note, "the document has errors") {
+		t.Fatalf("PostToolUse note = %q", note)
+	}
+	if note := run.AfterTool(ctx, "read_file", "", nil, "ok", nil); note != "" {
+		t.Fatalf("an unmatched tool got a note: %q", note)
+	}
+
+	if reason := run.Stop(ctx, "done", false); !strings.Contains(reason, "check the page first") {
+		t.Fatalf("Stop reason = %q", reason)
+	}
+	if reason := run.Stop(ctx, "done", true); reason != "" {
+		t.Fatalf("Stop kept an already continued run going: %q", reason)
+	}
+	if got := recorded(t, store, "stop")["last_assistant_message"]; got != "done" {
+		t.Fatalf("Stop input = %v", got)
+	}
+
+	if env := run.Env(); env[EnvSession] != "console:topic-1" || env[EnvStateDir] != state {
+		t.Fatalf("env = %v", env)
+	}
+}
+
+func TestReadOutcome(t *testing.T) {
+	log := slog.Default()
+	cases := []struct {
+		name, event string
+		code        int
+		stdout      string
+		wantContext string
+		wantBlock   bool
+	}{
+		{"plain text on session start", EventSessionStart, 0, "hello", "hello", false},
+		{"plain text on a tool event", EventPostToolUse, 0, "hello", "", false},
+		{"top-level additionalContext", EventSessionStart, 0, `{"additionalContext":"a"}`, "a", false},
+		{"snake case", EventSessionStart, 0, `{"additional_context":"b"}`, "b", false},
+		{"session start cannot block", EventSessionStart, 2, "", "", false},
+		{"failure", EventStop, 1, `{"decision":"block"}`, "", false},
+		{"block without a reason", EventStop, 0, `{"decision":"block"}`, "", true},
+		{"empty object", EventPreToolUse, 0, `{}`, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := readOutcome(log, "demo", tc.event, tc.code, tc.stdout, "")
+			if got := strings.Join(out.Context, "|"); got != tc.wantContext {
+				t.Fatalf("context = %q, want %q", got, tc.wantContext)
+			}
+			if out.Block != tc.wantBlock || (out.Block && out.Reason == "") {
+				t.Fatalf("block = %v reason = %q", out.Block, out.Reason)
+			}
+		})
+	}
+}
+
+func TestHTTPHandler(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "demo")
+	for path, content := range map[string]string{
+		".claude-plugin/plugin.json": `{"name":"demo","version":"1.2.0","description":"A demo."}`,
+		"skills/greet/SKILL.md":      "---\nname: greet\ndescription: Says hello.\n---\nHello.\n",
+		"hooks/hooks.json":           `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}`,
+	} {
+		file := filepath.Join(source, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	routes := NewHTTPHandler(HTTPHandlerOptions{StateDir: t.TempDir()}).Routes()
+	call := func(method, path, body string) (int, map[string]any) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		routes[path](rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s %s: %v: %s", method, path, err, rec.Body.String())
+		}
+		return rec.Code, out
+	}
+	items := func(out map[string]any) []any { list, _ := out["items"].([]any); return list }
+
+	if code, out := call(http.MethodGet, "/settings/plugins", ""); code != 200 || len(items(out)) != 0 || out["active"] != true {
+		t.Fatalf("empty list = %d %v", code, out)
+	}
+	sourceJSON, _ := json.Marshal(map[string]string{"source": source})
+	code, out := call(http.MethodPost, "/settings/plugins/install", string(sourceJSON))
+	if code != 200 || len(items(out)) != 1 {
+		t.Fatalf("install = %d %v", code, out)
+	}
+	item := items(out)[0].(map[string]any)
+	if item["name"] != "demo" || item["version"] != "1.2.0" || item["enabled"] != true ||
+		fmt.Sprint(item["hooks"]) != "[Stop]" || !strings.Contains(fmt.Sprint(item["skills"]), "demo:greet") {
+		t.Fatalf("item = %v", item)
+	}
+	if code, out := call(http.MethodPost, "/settings/plugins/install", string(sourceJSON)); code != 400 || out["error"] == "" {
+		t.Fatalf("second install = %d %v", code, out)
+	}
+	if _, out := call(http.MethodPost, "/settings/plugins/enable", `{"name":"demo","enabled":false}`); items(out)[0].(map[string]any)["enabled"] != false {
+		t.Fatalf("disable = %v", out)
+	}
+	if code, _ := call(http.MethodGet, "/settings/plugins/remove", ""); code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET remove = %d", code)
+	}
+	if code, out := call(http.MethodPost, "/settings/plugins/remove", `{"name":"demo"}`); code != 200 || len(items(out)) != 0 {
+		t.Fatalf("remove = %d %v", code, out)
+	}
+}
+
+func TestNativeManifest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	root := filepath.Join(t.TempDir(), "demo")
+	writeFile(t, filepath.Join(root, ".claude-plugin", "plugin.json"), `{"name":"claude-name"}`)
+	writeFile(t, filepath.Join(root, "hooks", "hooks.json"), `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo from-claude"}]}]}}`)
+	writeFile(t, filepath.Join(root, NativeManifest), `{
+		"name": "demo",
+		"hooks": "./hooks/hooks-morph.json",
+		"env": {"DEMO_HOSTS": "${MORPH_PLUGIN_ROOT}/hosts.json"}
+	}`)
+	writeFile(t, filepath.Join(root, "hooks", "hooks-morph.json"), `{"hooks":{"SessionStart":[{"hooks":[{"type":"command",
+		"command": "echo \"morph:${MORPH_PLUGIN_ROOT}|$MORPH_PLUGIN_ROOT|$CLAUDE_PLUGIN_ROOT|$DEMO_HOSTS|$MISTERMORPH_BIN\""}]}]}}`)
+
+	p, err := Load(root, LoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name != "demo" || !p.Native {
+		t.Fatalf("name = %q, native = %v", p.Name, p.Native)
+	}
+	out := p.run(context.Background(), slog.Default(), EventSessionStart, Session{Key: "console:t1"}, []string{"startup"}, nil)
+	self, _ := os.Executable()
+	want := strings.Join([]string{"morph:" + root, root, root, root + "/hosts.json", self}, "|")
+	if len(out.Context) != 1 || out.Context[0] != want {
+		t.Fatalf("context = %q, want only %q", out.Context, want)
+	}
+
+	for _, env := range []string{`{"PATH":"/x"}`, `{"MISTERMORPH_SESSION_ID":"x"}`, `{"bad name":"x"}`} {
+		writeFile(t, filepath.Join(root, NativeManifest), `{"name":"demo","env":`+env+`}`)
+		if _, err := Load(root, LoadOptions{}); err == nil {
+			t.Errorf("env %s was accepted", env)
+		}
+	}
+}

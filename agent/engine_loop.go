@@ -15,6 +15,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/jsonutil"
+	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 )
@@ -35,8 +36,10 @@ type engineLoopState struct {
 	reasoningDetails bool
 	onStream         llm.StreamHandler
 	steerSource      SteerSource
-	parseFailures    int
-	requestedWrites  []string
+	// stopHookContinues counts the times stop hooks kept this run going.
+	stopHookContinues int
+	parseFailures     int
+	requestedWrites   []string
 	// fileWrite is the completion guard's count of reminders for requestedWrites.
 	fileWrite                  fileWriteGuardState
 	disableToolsForFormatRetry bool
@@ -382,6 +385,17 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 					st.messages = append(st.messages,
 						llm.Message{Role: "assistant", Content: result.Text},
 						llm.Message{Role: "user", Content: reminder},
+					)
+					st.protectLastMessage()
+					continue
+				}
+
+				if reason := e.runStopHooks(ctx, st, fp); reason != "" {
+					st.stopHookContinues++
+					log.Info("stop_hook_continue", "step", step, "count", st.stopHookContinues)
+					st.messages = append(st.messages,
+						llm.Message{Role: "assistant", Content: result.Text},
+						llm.Message{Role: "user", Content: reason},
 					)
 					st.protectLastMessage()
 					continue
@@ -1144,12 +1158,35 @@ func (e *Engine) executeFoundTool(ctx context.Context, st *engineLoopState, step
 		}
 	}
 
+	if len(e.toolEnv) > 0 {
+		toolCtx = shellenv.WithExtraEnv(toolCtx, e.toolEnv)
+	}
+	for _, hooks := range e.toolHooks {
+		if hooks.Before == nil {
+			continue
+		}
+		if refusal := strings.TrimSpace(hooks.Before(toolCtx, *tc)); refusal != "" {
+			return refusal, tools.PreserveObservationError(errToolRefusedByHook)
+		}
+	}
+
 	observation, toolErr := tool.Execute(toolCtx, tc.Params)
 	if toolErr != nil {
 		if strings.TrimSpace(observation) == "" {
 			observation = fmt.Sprintf("error: %s", toolErr.Error())
 		} else if !tools.ShouldPreserveObservationOnError(toolErr) {
 			observation = fmt.Sprintf("%s\n\nerror: %s", observation, toolErr.Error())
+		}
+	}
+	for _, hooks := range e.toolHooks {
+		if hooks.After == nil {
+			continue
+		}
+		if note := strings.TrimSpace(hooks.After(toolCtx, *tc, observation, toolErr)); note != "" {
+			observation = strings.TrimRight(observation, "\n") + "\n\n" + note
+			if toolErr != nil && !tools.ShouldPreserveObservationOnError(toolErr) {
+				toolErr = tools.PreserveObservationError(toolErr)
+			}
 		}
 	}
 	return observation, toolErr
@@ -1491,4 +1528,25 @@ func planStepInProgressHasWork(p *Plan) bool {
 		}
 	}
 	return false
+}
+
+// maxStopHookContinues is how often stop hooks may keep one run going.
+const maxStopHookContinues = 3
+
+var errToolRefusedByHook = errors.New("refused by a hook")
+
+// runStopHooks asks the stop hooks whether a run may end with fp; a non-empty result is the
+// message that keeps it going.
+func (e *Engine) runStopHooks(ctx context.Context, st *engineLoopState, fp *Final) string {
+	if len(e.stopHooks) == 0 || st.stopHookContinues >= maxStopHookContinues {
+		return ""
+	}
+	text, _ := fp.Output.(string)
+	var reasons []string
+	for _, hook := range e.stopHooks {
+		if reason := strings.TrimSpace(hook(ctx, text, st.stopHookContinues > 0)); reason != "" {
+			reasons = append(reasons, reason)
+		}
+	}
+	return strings.Join(reasons, "\n\n")
 }

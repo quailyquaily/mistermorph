@@ -156,6 +156,7 @@ export const SETTINGS_SECTION_IDS = new Set([
   "agent",
   "tools",
   "mcp",
+  "plugins",
   "automation",
   "usage",
   "channels",

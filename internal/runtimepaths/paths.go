@@ -29,6 +29,8 @@ type Paths struct {
 	LLMUsageProjectionPath   string
 	TopicContextPath         string
 	TopicsProjectionPath     string
+	// PluginsDir holds the installed plugins; empty when plugins are off (plugins.enabled: false).
+	PluginsDir string
 }
 
 type Reader interface {
@@ -58,6 +60,10 @@ func FromReader(reader Reader) Paths {
 		auditPath = filepath.Join(guardDir, "audit", "guard_audit.jsonl")
 	}
 	statsDir := filepath.Join(stateDir, "stats")
+	pluginsDir := filepath.Join(stateDir, "plugins")
+	if strings.EqualFold(get("plugins.enabled"), "false") {
+		pluginsDir = ""
+	}
 	return Paths{
 		StateDir:                 stateDir,
 		CacheDir:                 cacheDir,
@@ -78,6 +84,7 @@ func FromReader(reader Reader) Paths {
 		LLMUsageProjectionPath:   filepath.Join(statsDir, "llm_usage_projection.json"),
 		TopicContextPath:         filepath.Join(stateDir, "topic_context.json"),
 		TopicsProjectionPath:     filepath.Join(statsDir, "topics_projection.json"),
+		PluginsDir:               pluginsDir,
 	}
 }
 

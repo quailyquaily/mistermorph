@@ -723,6 +723,12 @@ skills:
     # Morph Skill Store index read by the console Skills page and skill_install_preview.
     index_url: "https://raw.githubusercontent.com/quailyquaily/morph-skill-store/master/index.json"
 
+# Plugins: Claude Code-format plugins installed with `mistermorph plugins install`
+# (kept under file_state_dir/plugins). See docs/plugins.md.
+plugins:
+  # If false, installed plugins add no skills and none of their hooks run.
+  enabled: true
+
 # Shared runtime server settings.
 server:
   # Bearer token required for submit/get endpoints.

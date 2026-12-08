@@ -122,6 +122,48 @@ func WithOnToolCallDone(fn func(*Context, ToolCall, string, error)) Option {
 	}
 }
 
+// ToolHooks run around every tool call of a run.
+type ToolHooks struct {
+	// Before runs before a call. A non-empty result refuses the call: the tool is not run and the
+	// model gets the text as the call's result.
+	Before func(ctx context.Context, tc ToolCall) string
+	// After runs after a call, also a failed one. A non-empty result is added to what the model
+	// reads as the call's result.
+	After func(ctx context.Context, tc ToolCall, observation string, err error) string
+}
+
+// WithToolHooks adds hooks around the run's tool calls.
+func WithToolHooks(h ToolHooks) Option {
+	return func(e *Engine) { e.toolHooks = append(e.toolHooks, h) }
+}
+
+// StopHook runs when a run is about to end with its final answer. A non-empty result keeps the
+// run going: the model gets it as a message and answers again. active is true once a stop hook
+// has kept this run going.
+type StopHook func(ctx context.Context, finalText string, active bool) string
+
+// WithStopHook adds a stop hook. A run is kept going by stop hooks at most maxStopHookContinues
+// times.
+func WithStopHook(h StopHook) Option {
+	return func(e *Engine) {
+		if h != nil {
+			e.stopHooks = append(e.stopHooks, h)
+		}
+	}
+}
+
+// WithToolEnv adds variables to the environment of the commands the run's shell tools start.
+func WithToolEnv(env map[string]string) Option {
+	return func(e *Engine) {
+		for k, v := range env {
+			if e.toolEnv == nil {
+				e.toolEnv = map[string]string{}
+			}
+			e.toolEnv[k] = v
+		}
+	}
+}
+
 func WithPlanStepUpdate(fn func(*Context, PlanStepUpdate)) Option {
 	return func(e *Engine) {
 		if fn != nil {
@@ -237,6 +279,9 @@ type Engine struct {
 	onPlanStepUpdate func(ctx *Context, update PlanStepUpdate)
 	fallbackFinal    func() *Final
 	insightMax       int
+	toolHooks        []ToolHooks
+	stopHooks        []StopHook
+	toolEnv          map[string]string
 
 	subtaskRunner          SubtaskRunner
 	subtaskProfileResolver SubtaskProfileResolver

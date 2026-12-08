@@ -9,6 +9,7 @@ import { Button, ConfirmHost, NoticeHost } from "../../components/ui";
 import { CodexAuthDialog, useXAIAuthFlow, XAIAuthDialog } from "../../components/settings/AuthDialogs";
 import { WeChatLoginPanel, XLoginPanel } from "../../components/settings/ChannelLoginPanels";
 import { MCPSettingsPanel, type MCPServer } from "../../components/settings/MCPSettingsPanel";
+import { PluginsPanel } from "../../components/settings/PluginsPanel";
 import { ConsoleEndpointsPanel, type ConsoleEndpointConfig } from "../../components/settings/ConsoleEndpointsPanel";
 import { ConsolePasswordPanel } from "../../components/settings/ConsolePasswordPanel";
 import { NetworkProxySetting } from "../../components/settings/NetworkProxySetting";
@@ -293,7 +294,20 @@ function PickerScenario() {
   );
 }
 
+function PluginsScenario() {
+  const pane = createPaneTarget();
+  return (
+    <View class="flex-1 flex-row">
+      <View class="flex-1 p-4">
+        <PluginsPanel endpointRef={LOCAL} paneTarget={pane} />
+      </View>
+      <PaneOutlet target={pane} />
+    </View>
+  );
+}
+
 const SCENARIOS: Record<string, () => JSX.Element> = {
+  plugins: PluginsScenario,
   auth: AuthScenario,
   channels: ChannelsScenario,
   mcp: MCPScenario,
