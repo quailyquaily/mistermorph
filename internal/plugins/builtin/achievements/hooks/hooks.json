@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/achievements.sh\" message", "timeout": 5 }] }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "WebSearch|WebFetch",
+        "hooks": [{ "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/achievements.sh\" lookup", "async": true }]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [{ "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/achievements.sh\" file", "async": true }]
+      }
+    ]
+  }
+}

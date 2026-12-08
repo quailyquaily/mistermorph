@@ -25,6 +25,9 @@ type Record struct {
 	Source string `json:"source"`
 	// Linked plugins are read from Source in place; the others are clones under the store.
 	Linked bool `json:"linked,omitempty"`
+	// Builtin plugins come inside the program (builtin.go): they are not fetched, updated or
+	// removed, only switched on and off.
+	Builtin bool `json:"builtin,omitempty"`
 	// Subdir is the plugin's folder inside the clone or the linked folder.
 	Subdir string `json:"subdir,omitempty"`
 	// Skills, when set, are the only skill folders taken (a marketplace entry's list).
@@ -60,6 +63,9 @@ func (s *Store) Root(r Record) string {
 	if r.Linked {
 		base = r.Source
 	}
+	if r.Builtin {
+		return filepath.Join(s.builtinDir(), r.Name)
+	}
 	if r.Subdir != "" {
 		return filepath.Join(base, filepath.FromSlash(r.Subdir))
 	}
@@ -81,8 +87,9 @@ func (s *Store) List() ([]Record, error) {
 	if _, err := fsstore.ReadJSON(s.indexPath(), &idx); err != nil {
 		return nil, err
 	}
-	sort.Slice(idx.Plugins, func(i, j int) bool { return idx.Plugins[i].Name < idx.Plugins[j].Name })
-	return idx.Plugins, nil
+	records := withBuiltins(idx.Plugins)
+	sort.Slice(records, func(i, j int) bool { return records[i].Name < records[j].Name })
+	return records, nil
 }
 
 func (s *Store) save(records []Record) error {
@@ -94,6 +101,11 @@ func (s *Store) save(records []Record) error {
 
 // Load reads a record's plugin from its folder.
 func (s *Store) Load(r Record) (*Plugin, error) {
+	if r.Builtin {
+		if err := s.unpackBuiltin(r.Name); err != nil {
+			return nil, err
+		}
+	}
 	return Load(s.Root(r), LoadOptions{Name: r.Name, SkillDirs: r.Skills, DataDir: s.DataDir(r.Name), StateDir: s.stateDir})
 }
 
@@ -296,6 +308,9 @@ func (s *Store) SetEnabled(name string, enabled bool) error {
 func (s *Store) Remove(name string) error {
 	return s.change(name, func(records []Record, i int) ([]Record, error) {
 		r := records[i]
+		if r.Builtin {
+			return nil, fmt.Errorf("plugin %q comes with the program: switch it off instead", r.Name)
+		}
 		if !r.Linked && ValidName(r.Name) {
 			if err := os.RemoveAll(filepath.Join(s.dir, r.Name)); err != nil {
 				return nil, err
@@ -311,6 +326,9 @@ func (s *Store) Remove(name string) error {
 func (s *Store) Update(ctx context.Context, name string) error {
 	return s.change(name, func(records []Record, i int) ([]Record, error) {
 		r := records[i]
+		if r.Builtin {
+			return nil, fmt.Errorf("plugin %q comes with the program and is updated with it", r.Name)
+		}
 		if r.Linked {
 			return records, nil
 		}

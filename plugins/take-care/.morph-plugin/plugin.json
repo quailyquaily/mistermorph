@@ -1,0 +1,6 @@
+{
+  "name": "take-care",
+  "version": "1.0.0",
+  "description": "Lets the agent know when it is very late where it runs, or when you have been at it for hours, so it can suggest a break when that fits.",
+  "hooks": "./hooks/hooks.json"
+}

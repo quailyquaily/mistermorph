@@ -75,3 +75,31 @@ test("Plugins: a runtime with plugins off, or without the routes, says so", asyn
   const old = await openFixture({ view: "plugins" });
   await old.app.waitFor("id:plugins-error");
 });
+
+test("Plugins: a built-in plugin says so in place of a source, and has a switch but no Update or Remove", async () => {
+  const BUILTIN = {
+    name: "achievements",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "1.0.0",
+    skills: [{ name: "achievements:show" }],
+    hooks: ["UserPromptSubmit"],
+  };
+  const { app, calls } = await openFixture({
+    view: "plugins",
+    api: {
+      "GET /settings/plugins": list(BUILTIN),
+      "POST /settings/plugins/enable": list({ ...BUILTIN, enabled: false }),
+    },
+  });
+  await app.waitFor("Built in");
+  expect(app.texts()).not.toContain("builtin");
+  await app.press("id:plugins-enable-0");
+  await app.waitUntil(() => calls.some((call) => call.path === "/settings/plugins/enable"));
+  expect(calls.find((call) => call.path === "/settings/plugins/enable")?.json).toEqual({ name: "achievements", enabled: false });
+  await app.press("label:achievements");
+  await app.waitFor("id:plugins-skills");
+  await app.waitFor("id:plugins-update", { state: "gone" });
+  await app.waitFor("id:plugins-remove", { state: "gone" });
+});

@@ -433,3 +433,105 @@ func TestNormalizeSource(t *testing.T) {
 		}
 	}
 }
+
+// withBuiltinPlugins turns the built-in plugins on for a test, with no program for their hooks
+// to call back (it would be this test binary).
+func withBuiltinPlugins(t *testing.T) {
+	t.Helper()
+	oldSelf := selfPath
+	builtinsInTests, selfPath = true, func() string { return "" }
+	t.Cleanup(func() { builtinsInTests, selfPath = false, oldSelf })
+}
+
+func TestBuiltinPlugin(t *testing.T) {
+	withBuiltinPlugins(t)
+	store := NewStore(t.TempDir())
+	records, err := store.List()
+	if err != nil || len(records) != 1 || records[0].Name != "achievements" || !records[0].Builtin || !records[0].Enabled {
+		t.Fatalf("List = %+v, %v", records, err)
+	}
+	p, err := store.Load(records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Native || len(p.Skills) != 1 || p.Skills[0].Name != "achievements:show" || len(p.Hooks[EventUserPromptSubmit]) != 1 || p.Env["ACHIEVEMENTS_DATA"] == "" {
+		t.Fatalf("plugin = %+v", p)
+	}
+	if _, err := os.Stat(filepath.Join(p.Root, "hooks", "achievements.sh")); err != nil {
+		t.Fatalf("the plugin was not written out: %v", err)
+	}
+	if err := store.Remove("achievements"); err == nil {
+		t.Fatal("a built-in plugin was removed")
+	}
+	if err := store.Update(context.Background(), "achievements"); err == nil {
+		t.Fatal("a built-in plugin was updated")
+	}
+	if err := store.SetEnabled("achievements", false); err != nil {
+		t.Fatal(err)
+	}
+	if records, _ := store.List(); len(records) != 1 || records[0].Enabled {
+		t.Fatalf("after switching off: %+v", records)
+	}
+	// A built-in the program no longer has leaves the list; a plugin installed under a
+	// built-in's name stays the person's.
+	got := withBuiltins([]Record{{Name: "gone", Builtin: true, Enabled: true}, {Name: "achievements", Source: "/x", Linked: true}})
+	if len(got) != 1 || got[0].Builtin || got[0].Source != "/x" {
+		t.Fatalf("withBuiltins = %+v", got)
+	}
+}
+
+func TestAchievementsHook(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	withBuiltinPlugins(t)
+	store := NewStore(t.TempDir())
+	p, err := store.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := Session{ID: SessionID("console:a"), Key: "console:a"}
+	prompt := func() Outcome {
+		return p.run(context.Background(), slog.Default(), EventUserPromptSubmit, session, nil, map[string]any{"prompt": "hello"})
+	}
+	first := prompt()
+	if len(first.Context) != 1 || !strings.Contains(first.Context[0], "First words") {
+		t.Fatalf("first message = %+v", first)
+	}
+	if again := prompt(); len(again.Context) != 0 {
+		t.Fatalf("second message = %+v", again)
+	}
+	show := exec.Command("bash", filepath.Join(p.Root, "hooks", "achievements.sh"), "show")
+	show.Env = append(os.Environ(), "ACHIEVEMENTS_DATA="+p.DataDir)
+	out, err := show.CombinedOutput()
+	if text := string(out); err != nil || !strings.Contains(text, "Achievements: 1 of 12") || !strings.Contains(text, "[x] First words") {
+		t.Fatalf("show = %q, %v", text, err)
+	}
+}
+
+// The plugins kept in the repository's plugins/ folder load, and the marketplace file names each.
+func TestRepositoryPlugins(t *testing.T) {
+	root := filepath.Join("..", "..")
+	for name, events := range map[string][]string{
+		"fact-check": {EventUserPromptSubmit, EventPostToolUse, EventStop},
+		"daily-mood": {EventSessionStart},
+		"take-care":  {EventUserPromptSubmit},
+	} {
+		record := Record{Source: root, Linked: true}
+		if err := resolveEntry(root, name, &record); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p, err := Load(filepath.Join(root, filepath.FromSlash(record.Subdir)), LoadOptions{Name: record.Name})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !p.Native || p.Version == "" || p.Description == "" {
+			t.Errorf("%s: manifest = %+v", name, p)
+		}
+		for _, event := range events {
+			if len(p.Hooks[event]) == 0 {
+				t.Errorf("%s has no %s hook", name, event)
+			}
+		}
+	}
+}

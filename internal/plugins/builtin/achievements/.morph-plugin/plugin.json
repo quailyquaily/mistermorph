@@ -1,0 +1,11 @@
+{
+  "name": "achievements",
+  "version": "1.0.0",
+  "description": "Badges for what you do with your agent: your first message, a late night, a week without a gap. The agent tells you when you earn one.",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "env": {
+    "ACHIEVEMENTS_ROOT": "${MORPH_PLUGIN_ROOT}",
+    "ACHIEVEMENTS_DATA": "${MORPH_PLUGIN_DATA}"
+  }
+}

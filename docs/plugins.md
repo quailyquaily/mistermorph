@@ -26,6 +26,9 @@ mistermorph plugins remove <name>
 
 - A git source is cloned into `file_state_dir/plugins/<name>` (usually `~/.morph/plugins`).
   `update` moves it to the source's latest commit.
+- A git source is always taken at the newest commit of its default branch: there is no option
+  for a tag, a branch or a commit. To stay on one version, check it out yourself and install
+  that folder; `update` leaves a linked folder alone.
 - A local folder is linked, not copied: it is read in place, changes to it apply at once, and
   `remove` leaves the folder alone.
 - A repository that is a marketplace of several plugins needs `--plugin <name>`; the entry's
@@ -36,6 +39,34 @@ mistermorph plugins remove <name>
 
 **A plugin's hooks are shell commands that run with your user's rights, outside the guard and
 outside the bash tool's deny lists.** Install only plugins you trust, as you would any program.
+
+### Built-in plugins
+
+One plugin comes inside the program and is on from the start:
+
+| Plugin | What it does |
+| --- | --- |
+| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one; ask it for your achievements to see them all. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
+
+A built-in plugin is listed with the others, with `built in` as its source. It can be switched
+off (`mistermorph plugins disable achievements`, or its switch in the Console) but not updated or
+removed: it changes with the program. Its files are written to `file_state_dir/plugins/.builtin`
+so its hooks can run. On a machine without `bash` there are no built-in plugins.
+
+### Plugins in this repository
+
+The repository's `plugins/` folder keeps a few more, small enough to read in a minute and meant
+to be copied from. They are not installed by default:
+
+```bash
+mistermorph plugins install quailyquaily/mistermorph --plugin fact-check
+```
+
+| Plugin | What it does |
+| --- | --- |
+| `fact-check` | When an answer states two or more figures (years, percentages, amounts) and the agent used no tool in that reply, the answer goes back once: check them or say which are unsure. Figures the person wrote themselves do not count. |
+| `daily-mood` | Gives the agent a mood for the day on top of its persona: the same in every conversation of a day, another one tomorrow. |
+| `take-care` | Tells the agent when it is between 1 and 5 at night on its machine, or when you have been talking for three hours without a pause, so it can suggest a break. Once a night, once a stretch. |
 
 ### In the Console
 
@@ -68,6 +99,30 @@ be installed around the approval:
 
 ```text
 Install the plugin at https://github.com/owner/repo with $plugin_install_preview and $plugin_install.
+```
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Person
+    participant C as Console
+    participant A as Agent
+    participant S as Plugin store<br/>(file_state_dir/plugins)
+    participant G as Git source<br/>(https)
+
+    U->>C: message naming $plugin_install_preview and $plugin_install
+    C->>A: task (only the install tools)
+    A->>S: plugin_install_preview {source}
+    S->>G: clone, pin the commit
+    S-->>A: preview: name, commit, skills, hook commands, env (kept in .staging)
+    A->>A: plugin_install {preview_id, name, source, commit}, approval forced
+    A-->>C: approval request with the preview
+    C-->>U: card: source, skills, every hook command
+    U->>C: Approve
+    C->>A: approved
+    A->>S: install the staged files (no second fetch)
+    S-->>A: installed, switched on
+    A-->>U: outcome
 ```
 
 With `tools.tool_search.enabled`, other messages can find both tools by search. Previews live in
@@ -111,6 +166,51 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
 Plugins apply to the run that answers the person. Subtasks (`spawn`) and awareness runs do not
 get them.
 
+## How a conversation uses a plugin
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Person<br/>(Console or a channel)
+    participant A as Agent
+    participant H as Plugin hooks<br/>(bash -c)
+    participant M as Model
+    participant T as Tools
+    participant B as Plugin's program<br/>(left running)
+
+    Note over U,H: A message starts a run
+    U->>A: message
+    A->>H: SessionStart (first message only)
+    H-->>A: context for the system prompt
+    A->>H: UserPromptSubmit
+    H-->>A: a note placed before the message
+    A->>M: system prompt (plugin section, skills list) + message
+
+    Note over A,T: Each tool call
+    M-->>A: tool call
+    A->>H: PreToolUse
+    H-->>A: allow, or block with a reason
+    A->>T: run the tool (unless blocked)
+    T-->>A: result
+    A->>H: PostToolUse / PostToolUseFailure
+    H-->>A: context added to the result
+    A->>M: result
+
+    Note over U,H: The end of the run
+    M-->>A: answer
+    A->>H: Stop
+    H-->>A: nothing, or a block that keeps the run going
+    A-->>U: answer
+
+    Note over U,B: Later, by itself (Console conversations)
+    B->>A: mistermorph plugins notify
+    A->>M: a new message in the same conversation
+    A-->>U: answer
+```
+
+A plugin's skills are files: the model reads one with `read_file` when it uses it, as any tool
+call above.
+
 ## Hooks
 
 Each hook is a command run with `bash -c` in the conversation's workspace (the home folder
@@ -128,6 +228,14 @@ without one). It gets a JSON object on standard input and these variables:
 
 The rest of the environment is the bash tool's (PATH, HOME and a short allowlist), not the
 agent's own.
+
+A shell has nothing to read a JSON object with. `mistermorph plugins field <name>` prints one
+field of the object on standard input (a string as it is, anything else as JSON, nothing when it
+is missing), so a hook script needs no `jq`:
+
+```bash
+prompt=$("$MISTERMORPH_BIN" plugins field prompt)
+```
 
 Every input has `session_id` (a UUID that stays the same for the conversation), `cwd`,
 `hook_event_name`, `permission_mode` and an empty `transcript_path`: there is no transcript file.
@@ -176,12 +284,22 @@ echo '{"wakeMessage":"...","session":"console:abc"}' | \
 ```
 
 The conversation is `--session`, else `$MISTERMORPH_SESSION_ID`, which every bash command and hook
-of the conversation has. The text arrives as a new message and the agent answers it. On success
+of the conversation has. The text arrives as a new message and the agent answers it. In the
+conversation it is shown as a message from the person, not marked as the plugin's. On success
 the command prints `{"status":"queued","id":"<task id>"}`.
 
 Only Console conversations (the web Console and the desktop app) can take such
 messages, and the Console has to be running on the same machine. A conversation that no longer
 exists ends the command with `--gone-exit-code` (default 1).
+
+## An agent on another machine
+
+A plugin's hooks and programs run on the machine the agent runs on, not on the one the Console
+is opened from. With the agent on a remote machine, skills, hooks and `plugins notify` work as
+they do locally. A page a plugin's program serves there is another matter: one that listens on
+`127.0.0.1` and prints `localhost` links cannot be opened from your own device. The program has
+to listen on an address your device reaches (a VPN address, for example) and print links with
+that name; how is up to the plugin.
 
 ## Artideck
 

@@ -15,6 +15,8 @@ export interface PluginItem {
   name: string;
   source: string;
   linked?: boolean;
+  // Comes inside the program: switched on and off, never updated or removed here.
+  builtin?: boolean;
   enabled: boolean;
   version?: string;
   description?: string;
@@ -34,6 +36,12 @@ export interface PluginsPanelProps {
 }
 
 const ADD = "+";
+
+/** Where a plugin comes from, as the list and its pane say it. */
+function sourceText(item: PluginItem | null | undefined): string {
+  if (!item) return "";
+  return item.builtin ? t("settings_plugins_builtin") : item.source;
+}
 
 function Label(props: { text: string }) {
   return <Text class="text-xs text-(--text-xs) font-medium text-subtle">{props.text}</Text>;
@@ -217,7 +225,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
         <View class="gap-1">
           <Label text={t("settings_plugins_source")} />
           <View selectable>
-            <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{opened()?.source ?? ""}</Text>
+            <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{sourceText(opened())}</Text>
           </View>
         </View>
         <If when={opened()?.skills.length}>
@@ -247,8 +255,9 @@ export function PluginsPanel(props: PluginsPanelProps) {
             <Text class="text-xs text-(--text-xs) text-muted-foreground">{(opened()?.skipped ?? []).join("\n")}</Text>
           </View>
         </If>
-        {/* A linked folder is read in place: there is nothing to fetch. */}
-        <If when={!opened()?.linked}>
+        {/* A linked folder is read in place and a built-in plugin comes with the program: there is
+            nothing to fetch. */}
+        <If when={!opened()?.linked && !opened()?.builtin}>
           <Button
             icon="PhArrowClockwise"
             label={t("settings_plugins_update")}
@@ -258,15 +267,17 @@ export function PluginsPanel(props: PluginsPanelProps) {
             testID="plugins-update"
           />
         </If>
-        <Button
-          variant="danger"
-          icon="PhTrash"
-          label={t("settings_plugins_remove")}
-          loading={working() === "remove"}
-          disabled={busy()}
-          onPress={() => void remove(untracked(paneFor))}
-          testID="plugins-remove"
-        />
+        <If when={!opened()?.builtin}>
+          <Button
+            variant="danger"
+            icon="PhTrash"
+            label={t("settings_plugins_remove")}
+            loading={working() === "remove"}
+            disabled={busy()}
+            onPress={() => void remove(untracked(paneFor))}
+            testID="plugins-remove"
+          />
+        </If>
       </If>
     </SettingsPane>
   );
@@ -337,7 +348,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                           {item().name}
                         </Text>
                         <Text class={`font-mono text-xs text-(--text-xs) line-clamp-1 ${item().error ? "text-danger" : "text-muted-foreground"}`}>
-                          {item().error || item().source}
+                          {item().error || sourceText(item())}
                         </Text>
                       </View>
                       <SettingSwitch

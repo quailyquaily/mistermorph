@@ -139,7 +139,7 @@ get four tools that reach past that topic:
   `image_edit`, including calls later in the same step and in codemode scripts) run
   in the new workspace as they would in the topic's, however often the task switches.
   What asks anywhere still asks there: Guard approvals, forced-approval tools
-  (`skill_install`, `config_set`), elevated commands and a coding agent's own
+  (`skill_install`, `plugin_install`, `config_set`), elevated commands and a coding agent's own
   permission settings. A run resumed after such an approval goes on in the workspace
   it had switched to. `tools.read_file.deny_paths`, the protected state files and the
   agent's state folder cannot be a workspace, by path or through a symlink.

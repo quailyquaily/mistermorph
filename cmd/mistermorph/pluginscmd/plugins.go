@@ -28,7 +28,7 @@ func New() *cobra.Command {
 		Short: "Install and manage plugins (Claude Code plugin format)",
 	}
 	cmd.AddCommand(newListCmd(), newInstallCmd(), newUpdateCmd(), newRemoveCmd(),
-		newEnableCmd(true), newEnableCmd(false), newNotifyCmd())
+		newEnableCmd(true), newEnableCmd(false), newNotifyCmd(), newFieldCmd())
 	// A failed command says why; the usage text would bury that for the programs that call notify.
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true
@@ -61,7 +61,11 @@ func describe(store *plugins.Store, record plugins.Record) string {
 			events = append(events, event)
 		}
 	}
-	detail := fmt.Sprintf("%s  version=%s  skills=%d  hooks=%s  source=%s", state, orDash(plugin.Version), len(plugin.Skills), orDash(strings.Join(events, ",")), record.Source)
+	source := record.Source
+	if record.Builtin {
+		source = "built in"
+	}
+	detail := fmt.Sprintf("%s  version=%s  skills=%d  hooks=%s  source=%s", state, orDash(plugin.Version), len(plugin.Skills), orDash(strings.Join(events, ",")), source)
 	if len(plugin.Skipped) > 0 {
 		detail += "  not used: " + strings.Join(plugin.Skipped, ", ")
 	}
@@ -196,6 +200,38 @@ func ExitCode(err error) int {
 		return exit.code
 	}
 	return 0
+}
+
+// newFieldCmd is for hook scripts: a hook gets a JSON object on standard input, and a shell has
+// nothing to read one with.
+func newFieldCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "field <name>",
+		Short: "Print one field of the JSON object on standard input, for a hook script",
+		Long: "Print one field of the JSON object on standard input: a string as it is, anything else as JSON.\n" +
+			"A field the object does not have prints nothing. A hook script reads its input with it:\n\n" +
+			"  prompt=$(\"$MISTERMORPH_BIN\" plugins field prompt)",
+		Args:          cobra.ExactArgs(1),
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var input map[string]json.RawMessage
+			if err := json.NewDecoder(io.LimitReader(cmd.InOrStdin(), 16<<20)).Decode(&input); err != nil {
+				return fmt.Errorf("standard input is not a JSON object: %w", err)
+			}
+			raw, ok := input[args[0]]
+			if !ok || string(raw) == "null" {
+				return nil
+			}
+			var text string
+			if json.Unmarshal(raw, &text) == nil {
+				fmt.Fprint(cmd.OutOrStdout(), text)
+				return nil
+			}
+			fmt.Fprint(cmd.OutOrStdout(), string(raw))
+			return nil
+		},
+	}
 }
 
 func newNotifyCmd() *cobra.Command {
