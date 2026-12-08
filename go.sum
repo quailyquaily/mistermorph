@@ -76,6 +76,8 @@ github.com/clipperhouse/displaywidth v0.11.0 h1:lBc6kY44VFw+TDx4I8opi/EtL9m20WSE
 github.com/clipperhouse/displaywidth v0.11.0/go.mod h1:bkrFNkf81G8HyVqmKGxsPufD3JhNl3dSqnGhOoSD/o0=
 github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJv2v7Vk=
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
+github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
+github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/cpuguy83/go-md2man/v2 v2.0.4/go.mod h1:tgQtvFlXSQOSOSIRvRPT7W67SCa46tRHOmNcaadrF8o=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
@@ -179,12 +181,8 @@ github.com/pierrec/lz4 v2.6.1+incompatible/go.mod h1:pdkljMzZIN41W+lC3N2tnIh5sFi
 github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c h1:+mdjkGKdHQG3305AYmdv1U2eRNDiU2ErMBj1gwrq8eQ=
 github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c/go.mod h1:7rwL4CYBLnjLxUqIJNnCWiEdr3bn6IUYi15bNlnbCCU=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/quailyquaily/uniai v0.1.77 h1:Gw3r77uBw/rnSi9o1v27213fovR9iQVFpxA6XtyTF/E=
-github.com/quailyquaily/uniai v0.1.77/go.mod h1:WOesLrhu74Iy+r1GB/ABU/5Dslk6RkM8bSYkt4cC8V4=
-github.com/quailyquaily/uniai v0.1.78 h1:rMeQjRRdIBtmUpHdIQkb0m/IWWnX56Hh7g/FvFeTHRs=
-github.com/quailyquaily/uniai v0.1.78/go.mod h1:WOesLrhu74Iy+r1GB/ABU/5Dslk6RkM8bSYkt4cC8V4=
-github.com/quailyquaily/uniai v0.1.79 h1:E50M5CIvLVDqqNqR/TXi1nnmZaMF+Lg13Wh/lakrLZ0=
-github.com/quailyquaily/uniai v0.1.79/go.mod h1:WOesLrhu74Iy+r1GB/ABU/5Dslk6RkM8bSYkt4cC8V4=
+github.com/quailyquaily/uniai v0.1.82 h1:K+MYx0NJ4aMEJuubeXOfb5pz8d7hhwLqp+V7y6KXEFA=
+github.com/quailyquaily/uniai v0.1.82/go.mod h1:aKnWI5o5yPsfigxPMGKFMKN6x47vXTkHuN9IbggJ3zg=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/rivo/uniseg v0.4.7 h1:WUdvkW8uEhrYfLC4ZzdpI2ztxP1I582+49Oc5Mq64VQ=
