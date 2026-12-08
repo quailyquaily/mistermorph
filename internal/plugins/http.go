@@ -136,7 +136,7 @@ func (h *HTTPHandler) Install(w http.ResponseWriter, r *http.Request) {
 		Plugin string `json:"plugin"`
 	}
 	h.change(w, r, &req, func(ctx context.Context) error {
-		_, err := h.store.Install(ctx, InstallOptions{Source: req.Source, Entry: req.Plugin})
+		_, err := h.store.Install(ctx, InstallOptions{Source: NormalizeSource(req.Source), Entry: req.Plugin})
 		return err
 	})
 }

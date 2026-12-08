@@ -175,6 +175,9 @@ type ApprovalInfo struct {
 	// SkillPreview is, for a skill_install call, the preview it would install (skillinstall.Preview):
 	// source, review, every risk and the files. Absent when that preview has expired.
 	SkillPreview json.RawMessage `json:"skill_preview,omitempty"`
+	// PluginPreview is, for a plugin_install call, the preview it would install (plugins.Preview):
+	// source, skills and every hook command. Absent when that preview has expired.
+	PluginPreview json.RawMessage `json:"plugin_preview,omitempty"`
 }
 
 type ApprovalListResponse struct {

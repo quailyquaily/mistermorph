@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/caprefs"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/skillinstall"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -78,9 +79,13 @@ func skillInstallOnlyTask(generation *consoleLocalRuntimeGeneration, task string
 	return len(skillInstallToolRefs(task, consumed)) > 0
 }
 
-// restrictToSkillInstallTools keeps only the install tools and the given harmless extras.
+// restrictToSkillInstallTools keeps only the install tools (a skill's and a plugin's) and the
+// given harmless extras.
 func restrictToSkillInstallTools(reg *tools.Registry, extras ...string) *tools.Registry {
-	keep := map[string]bool{skillinstall.PreviewToolName: true, skillinstall.InstallToolName: true}
+	keep := map[string]bool{
+		skillinstall.PreviewToolName: true, skillinstall.InstallToolName: true,
+		plugins.PreviewToolName: true, plugins.InstallToolName: true,
+	}
 	for _, name := range extras {
 		keep[name] = true
 	}

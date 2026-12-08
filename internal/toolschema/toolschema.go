@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/memorytools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/skillinstall"
 	"github.com/quailyquaily/mistermorph/tools"
 	dmtools "github.com/quailyquaily/mistermorph/tools/accountdm"
@@ -57,8 +58,9 @@ func Build() Catalog {
 	general = append(general, memorytools.Catalog()...)
 
 	preview, install := skillinstall.NewTools(skillinstall.ToolDeps{})
+	pluginPreview, pluginInstall := plugins.NewTools(plugins.ToolDeps{})
 	channels := map[string][]tools.Tool{
-		"console": {preview, install},
+		"console": {preview, install, pluginPreview, pluginInstall},
 		"telegram": {
 			telegramtools.NewSendFileTool(nil, 0, 0, "", 0),
 			telegramtools.NewSendPhotoTool(nil, 0, 0, "", 0),

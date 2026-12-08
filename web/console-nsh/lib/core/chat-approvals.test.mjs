@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { approvalDetailsByID, approvalParameterEntries, skillInstallApproval, taskApprovalState } from "./chat-approvals.js";
+import { approvalDetailsByID, approvalParameterEntries, pluginInstallApproval, skillInstallApproval, taskApprovalState } from "./chat-approvals.js";
 
 test("approvalDetailsByID preserves complete tool parameters", () => {
   const command = "printf 'approval details'; ".repeat(24);
@@ -32,6 +32,7 @@ test("approvalDetailsByID preserves complete tool parameters", () => {
       timeout_seconds: 180,
     },
     skillPreview: null,
+    pluginPreview: null,
   });
 });
 
@@ -138,4 +139,25 @@ test("approvalParameterEntries keeps command first and formats all values", () =
       { name: "run_in_subtask", value: "true", command: false, multiline: false },
     ]
   );
+});
+
+test("pluginInstallApproval reads the preview and refuses what the tool would refuse", () => {
+  const preview = {
+    name: "adeck",
+    source: { url: "https://github.com/a/b.git", commit: "0123456789abcdef0123" },
+    skills: [{ name: "adeck:route" }],
+    hooks: [{ event: "Stop", command: "run stop" }],
+    env: { A: "1" },
+  };
+  const toolParams = { preview_id: "pp_1", name: "adeck", source: preview.source.url, commit: preview.source.commit };
+  assert.equal(pluginInstallApproval({ toolName: "skill_install", toolParams }), null);
+  assert.deepEqual(pluginInstallApproval({ toolName: "plugin_install", toolParams, pluginPreview: null }), { expired: true, canApprove: false });
+  const [detail] = approvalDetailsByID({ items: [{ approval_request_id: "a", tool_name: "plugin_install", tool_params: toolParams, plugin_preview: preview }] }).values();
+  const card = pluginInstallApproval(detail);
+  assert.equal(card.canApprove, true);
+  assert.equal(card.commit, "0123456789ab");
+  assert.deepEqual(card.hooks, [{ event: "Stop", matcher: "", command: "run stop" }]);
+  assert.deepEqual(card.env, [{ name: "A", value: "1" }]);
+  assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams: { ...toolParams, commit: "other" }, pluginPreview: preview }).canApprove, false);
+  assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams, pluginPreview: { ...preview, installed: true } }).canApprove, false);
 });

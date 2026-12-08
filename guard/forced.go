@@ -11,7 +11,9 @@ import (
 // the agent's own config.
 var forcedApprovalTools = map[string]bool{
 	"skill_install": true,
-	"config_set":    true,
+	// A plugin's hooks are shell commands that run outside this guard from then on.
+	"plugin_install": true,
+	"config_set":     true,
 }
 
 // RequiresForcedApproval reports whether a tool always needs the user's approval.

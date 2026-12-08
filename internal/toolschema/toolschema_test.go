@@ -21,7 +21,7 @@ func TestBuildListsEveryToolOnTheToolsPage(t *testing.T) {
 		checkTool(t, tool)
 	}
 	channels := map[string][]string{
-		"console":  {"skill_install_preview", "skill_install"},
+		"console":  {"skill_install_preview", "skill_install", "plugin_install_preview", "plugin_install"},
 		"telegram": {"send_file", "send_photo", "send_voice", "message_react"},
 		"slack":    {"send_file", "message_react"},
 		"lark":     {"send_file", "send_photo", "send_voice", "message_react"},

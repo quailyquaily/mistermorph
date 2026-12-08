@@ -1,0 +1,266 @@
+package plugins
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// previewTTL is how long a previewed plugin waits to be installed.
+const previewTTL = 30 * time.Minute
+
+// HookView is one command a plugin would run, as a preview shows it.
+type HookView struct {
+	Event   string `json:"event"`
+	Matcher string `json:"matcher,omitempty"`
+	Command string `json:"command"`
+	Async   bool   `json:"async,omitempty"`
+}
+
+// PreviewSource is where a previewed plugin came from, pinned to the commit that was fetched.
+type PreviewSource struct {
+	URL    string `json:"url"`
+	Commit string `json:"commit"`
+}
+
+// Preview is a plugin fetched and read, not yet installed: what the person approves. Installing
+// it installs these very files.
+type Preview struct {
+	ID          string        `json:"preview_id"`
+	Name        string        `json:"name"`
+	Version     string        `json:"version,omitempty"`
+	Description string        `json:"description,omitempty"`
+	Source      PreviewSource `json:"source"`
+	Skills      []SkillView   `json:"skills"`
+	// Hooks are the shell commands the plugin runs by itself, outside the guard.
+	Hooks []HookView `json:"hooks"`
+	// Env is what the plugin adds to the environment of its hooks and of the shell tools.
+	Env     map[string]string `json:"env,omitempty"`
+	Skipped []string          `json:"skipped,omitempty"`
+	// Installed is set when a plugin of this name is installed already: this one cannot be.
+	Installed bool      `json:"installed,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type stagedPreview struct {
+	preview  Preview
+	storeDir string
+	staging  string
+	checkout string
+	record   Record
+}
+
+// previews are the fetched plugins of this process, by preview id.
+var previews = struct {
+	sync.Mutex
+	byID map[string]*stagedPreview
+}{byID: map[string]*stagedPreview{}}
+
+func (s *Store) stagingDir() string { return filepath.Join(s.dir, ".staging") }
+
+// sweepPreviews drops expired previews, and staging folders no preview of this process owns (an
+// earlier process's).
+func (s *Store) sweepPreviews(now time.Time) {
+	owned := map[string]bool{}
+	for id, staged := range previews.byID {
+		if now.After(staged.preview.ExpiresAt) {
+			_ = os.RemoveAll(staged.staging)
+			delete(previews.byID, id)
+			continue
+		}
+		owned[staged.staging] = true
+	}
+	entries, _ := os.ReadDir(s.stagingDir())
+	for _, entry := range entries {
+		if dir := filepath.Join(s.stagingDir(), entry.Name()); !owned[dir] {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}
+
+// IsLocalSource reports whether source names a folder on this machine. Such a plugin is linked,
+// so what is approved in a preview could change afterwards: previews take git sources only.
+func IsLocalSource(source string) bool {
+	source = strings.TrimSpace(source)
+	if strings.HasPrefix(source, "/") || strings.HasPrefix(source, ".") || strings.HasPrefix(source, "~") || strings.HasPrefix(source, "file:") {
+		return true
+	}
+	info, err := os.Stat(source)
+	return err == nil && info.IsDir()
+}
+
+// Preview fetches a plugin from a git source and reads it without installing it.
+func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, error) {
+	source := strings.TrimSpace(opts.Source)
+	if source == "" {
+		return Preview{}, errors.New("no plugin source given")
+	}
+	if IsLocalSource(source) {
+		return Preview{}, errors.New("a preview takes a git URL or a GitHub owner/repo, not a local folder")
+	}
+	records, err := s.List()
+	if err != nil {
+		return Preview{}, err
+	}
+	now := time.Now().UTC()
+	previews.Lock()
+	s.sweepPreviews(now)
+	previews.Unlock()
+
+	id, err := newPreviewID()
+	if err != nil {
+		return Preview{}, err
+	}
+	staging := filepath.Join(s.stagingDir(), id)
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		return Preview{}, err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(staging)
+		}
+	}()
+	record := Record{Source: gitURL(source), Enabled: true}
+	// The source comes from a conversation: https only, so no local path, ssh key or git helper
+	// transport is reached through it.
+	if !strings.HasPrefix(record.Source, "https://") {
+		return Preview{}, errors.New("a preview takes an https git URL or a GitHub owner/repo")
+	}
+	checkout := filepath.Join(staging, "repo")
+	if err := clonePreview(ctx, record.Source, checkout); err != nil {
+		return Preview{}, err
+	}
+	commit, err := gitOutput(ctx, checkout, "rev-parse", "HEAD")
+	if err != nil {
+		return Preview{}, err
+	}
+	if err := resolveEntry(checkout, strings.TrimSpace(opts.Entry), &record); err != nil {
+		return Preview{}, err
+	}
+	root := checkout
+	if record.Subdir != "" {
+		root = filepath.Join(checkout, filepath.FromSlash(record.Subdir))
+	}
+	p, err := Load(root, LoadOptions{Name: record.Name, SkillDirs: record.Skills})
+	if err != nil {
+		return Preview{}, err
+	}
+	preview := Preview{
+		ID:          id,
+		Name:        p.Name,
+		Version:     p.Version,
+		Description: p.Description,
+		Source:      PreviewSource{URL: record.Source, Commit: commit},
+		Skills:      []SkillView{},
+		Hooks:       []HookView{},
+		Env:         p.Env,
+		Skipped:     p.Skipped,
+		ExpiresAt:   now.Add(previewTTL),
+	}
+	for _, skill := range p.Skills {
+		preview.Skills = append(preview.Skills, SkillView{Name: skill.Name, Description: skill.Description})
+	}
+	events := make([]string, 0, len(p.Hooks))
+	for event := range p.Hooks {
+		events = append(events, event)
+	}
+	sort.Strings(events)
+	for _, event := range events {
+		for _, group := range p.Hooks[event] {
+			for _, handler := range group.Handlers {
+				preview.Hooks = append(preview.Hooks, HookView{Event: event, Matcher: group.Matcher, Command: handler.Command, Async: handler.Async})
+			}
+		}
+	}
+	for _, existing := range records {
+		if strings.EqualFold(existing.Name, record.Name) {
+			preview.Installed = true
+		}
+	}
+	previews.Lock()
+	previews.byID[id] = &stagedPreview{preview: preview, storeDir: s.dir, staging: staging, checkout: checkout, record: record}
+	previews.Unlock()
+	keep = true
+	return preview, nil
+}
+
+// LookupPreview returns a preview that can still be installed.
+func LookupPreview(id string) (Preview, bool) {
+	previews.Lock()
+	defer previews.Unlock()
+	staged, ok := previews.byID[strings.TrimSpace(id)]
+	if !ok || time.Now().After(staged.preview.ExpiresAt) {
+		return Preview{}, false
+	}
+	return staged.preview, true
+}
+
+// PreviewedInstall names the preview to install, with what the caller believes it holds.
+type PreviewedInstall struct {
+	PreviewID string
+	Name      string
+	Source    string
+	Commit    string
+}
+
+// InstallPreviewed installs the files of a preview. The name, source and commit must be the
+// preview's: what the person approved is what is installed.
+func (s *Store) InstallPreviewed(req PreviewedInstall) (Record, error) {
+	previews.Lock()
+	defer previews.Unlock()
+	id := strings.TrimSpace(req.PreviewID)
+	staged, ok := previews.byID[id]
+	if !ok || staged.storeDir != s.dir || time.Now().After(staged.preview.ExpiresAt) {
+		return Record{}, errors.New("the preview has expired; preview the plugin again")
+	}
+	p := staged.preview
+	if strings.TrimSpace(req.Name) != p.Name || strings.TrimSpace(req.Source) != p.Source.URL || strings.TrimSpace(req.Commit) != p.Source.Commit {
+		return Record{}, errors.New("name, source and commit must be the preview's own")
+	}
+	records, err := s.List()
+	if err != nil {
+		return Record{}, err
+	}
+	record := staged.record
+	record.InstalledAt = time.Now().UTC().Format(time.RFC3339)
+	installed, err := s.adopt(records, record, staged.checkout)
+	if err != nil {
+		return Record{}, err
+	}
+	_ = os.RemoveAll(staged.staging)
+	delete(previews.byID, id)
+	return installed, nil
+}
+
+func newPreviewID() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return "pp_" + hex.EncodeToString(b[:]), nil
+}
+
+func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// clonePreview fetches a preview's source over https and nothing else (tests replace it).
+var clonePreview = func(ctx context.Context, url, dir string) error {
+	return git(ctx, "", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "clone", "--depth", "1", "--", url, dir)
+}
