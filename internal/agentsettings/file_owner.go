@@ -666,8 +666,17 @@ func protectManagedFields(configPath string, reader Reader, source secref.Source
 	// field only the provider switched to takes from outside is one the Console showed as an
 	// ordinary field: it counts only when something does set it.
 	managed := managedFor(currentProvider)
+	// A field of the target's the environment sets, which the Console showed as an ordinary field:
+	// the Console cannot know to leave it out of the clears a switch sends.
+	shownOrdinary := map[string]bool{}
 	if targetProvider != currentProvider {
-		managed = mergeManagedFieldSets(mergeManagedFieldSets(nil, managed), managedFieldsInEffect(managedFor(targetProvider)))
+		targetFields := managedFieldsInEffect(managedFor(targetProvider))
+		for name, field := range targetFields {
+			if _, shown := managed[name]; !shown && field.FromEnvironment {
+				shownOrdinary[name] = true
+			}
+		}
+		managed = mergeManagedFieldSets(mergeManagedFieldSets(nil, managed), targetFields)
 	}
 	endpoint := current.LLM.Endpoint
 	if update.LLM.Endpoint != nil {
@@ -677,7 +686,7 @@ func protectManagedFields(configPath string, reader Reader, source secref.Source
 		endpoint = field.Value
 	}
 	target := llmSaveTarget{Provider: targetProvider, Endpoint: endpoint}
-	if err := protectManagedLLMConfigUpdate(&update.LLM.LLMConfigFieldsUpdate, managed, "llm", target, fromEnvironment); err != nil {
+	if err := protectManagedLLMConfigUpdate(&update.LLM.LLMConfigFieldsUpdate, managed, "llm", target, fromEnvironment, shownOrdinary); err != nil {
 		return err
 	}
 	profiles, managedProfiles := buildAgentSettingsProfileResponseView(current.LLM.Profiles, llmNode)
@@ -840,7 +849,7 @@ func llmCredentialClearApplies(target llmSaveTarget, field string) bool {
 // field as config.yaml has it, since a profile writes every field it carries.
 func protectManagedLLMProfileUpdate(profile *LLMProfileSettingsPayload, managed map[string]EnvManagedField, prefix string, target llmSaveTarget) error {
 	update := llmProfileSettingsAsUpdate(*profile)
-	if err := protectManagedLLMConfigUpdate(&update, managed, prefix, target, nil); err != nil {
+	if err := protectManagedLLMConfigUpdate(&update, managed, prefix, target, nil, nil); err != nil {
 		return err
 	}
 	for _, item := range []struct {
@@ -891,8 +900,10 @@ func managedFieldDeletionError(prefix string, managed map[string]EnvManagedField
 // picker), unless fromEnvironment names it: the environment then sets it whatever config.yaml says.
 // A clear of a credential field target's provider does not use is dropped: the field stays as it
 // is, which does no harm under that provider. A clear llmCredentialClearApplies names is written,
-// unless the environment sets the field.
-func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[string]EnvManagedField, prefix string, target llmSaveTarget, fromEnvironment map[string]bool) error {
+// unless the environment sets the field. A clear of a field shownOrdinary names is dropped too:
+// the environment sets it for the provider switched to only, so the Console, which showed it as an
+// ordinary field, sent the clear without knowing; the environment's value stays in effect.
+func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[string]EnvManagedField, prefix string, target llmSaveTarget, fromEnvironment, shownOrdinary map[string]bool) error {
 	if update == nil || len(managed) == 0 {
 		return nil
 	}
@@ -930,7 +941,7 @@ func protectManagedLLMConfigUpdate(update *LLMConfigFieldsUpdate, managed map[st
 		if strings.TrimSpace(**item.value) == "" && !fromEnvironment[item.name] && llmCredentialClearApplies(target, item.name) {
 			continue
 		}
-		if strings.TrimSpace(**item.value) == "" && !llmProviderUsesCredentialField(target.Provider, item.name) {
+		if strings.TrimSpace(**item.value) == "" && (shownOrdinary[item.name] || !llmProviderUsesCredentialField(target.Provider, item.name)) {
 			*item.value = nil
 			continue
 		}

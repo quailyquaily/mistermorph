@@ -380,6 +380,28 @@ llm:
 	}
 }
 
+// The environment sets the key for Codex only (Bedrock takes none), so the Console showed the key
+// as an ordinary field and sends its clear with the switch: the save goes through, the clear dropped.
+func TestFileOwnerSwitchingFromBedrockToCodexSavesPastAnEnvironmentKey(t *testing.T) {
+	t.Setenv("MISTER_MORPH_LLM_API_KEY", "sk-environment")
+	configPath, owner := writeProviderSwitchConfig(t, `
+llm:
+  provider: bedrock
+  model: some-model
+  bedrock:
+    region: us-east-1
+`)
+	update := accountProviderClears()
+	target := "openai_codex"
+	update.InferenceProvider = &target
+	if _, err := owner.Update(context.Background(), AgentSettingsUpdate{LLM: LLMSettingsUpdate{LLMConfigFieldsUpdate: update}}); err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	if got := readProviderSwitchConfig(t, configPath); !strings.Contains(got, "openai_codex") || strings.Contains(got, "sk-environment") {
+		t.Fatalf("config after the switch:\n%s", got)
+	}
+}
+
 // Codex on an API base of its own uses its key on purpose: the placeholder stays managed.
 func TestFileOwnerCodexOnItsOwnAPIBaseKeepsItsKeyManaged(t *testing.T) {
 	t.Setenv("CODEX_TEST_KEY", "sk-codex")
