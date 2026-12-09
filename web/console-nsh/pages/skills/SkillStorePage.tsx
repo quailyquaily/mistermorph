@@ -2,13 +2,13 @@
 // of the store's skills with search and tag filters. A card opens a side panel with the skill's
 // details and SKILL.md (read from GitHub at the commit the store pins), and Install or Update, which
 // start the same review in chat as Add skill. On a phone the panel slides in over the grid.
-import { batch, computed, effect, LayoutAnimation, reduceMotion, signal, Text, untracked, View } from "nsh";
+import { batch, computed, effect, signal, Text, untracked, View } from "nsh";
 import { shadowColor } from "../../components/solidLook";
 import { Button as BaseButton, Sheet } from "nsh/base";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
 import { Blocks, gutterX, gutterY, Note, ROW_TRANSITION, SearchField, t, WorkspaceTitle } from "../../components/knowledge/parts";
-import { EdgeScroll, MOTION_SLOW } from "../../components/motion";
-import { BackButton, bindPaneEscape, Button, circleButtonClass, Icon, Page } from "../../components/ui";
+import { EdgeScroll } from "../../components/motion";
+import { BackButton, Button, circleButtonClass, Icon, Page } from "../../components/ui";
 import { endpointApiFetch, endpointState, formatBytes, runtimeApiFetchForEndpoint } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import {
@@ -62,25 +62,11 @@ export function SkillStorePage() {
   const links = () => storeSkillLinks(selected()) as { folder: string; document: string };
   const documentSource = () => (doc().id === selected()?.id ? (stripFrontmatter(doc().content) as string) : "");
 
-  // Opening or closing the panel narrows or widens the grid's column over 260 ms (Vue: the
-  // grid-template-columns transition of .store-shell); switching skills changes nothing in size.
-  function glidePanel(opening: boolean) {
-    if (untracked(isMobile) || reduceMotion() || opening === Boolean(untracked(selected))) return;
-    LayoutAnimation.configureNext({
-      duration: MOTION_SLOW,
-      create: { type: "easeOut", property: "opacity" },
-      update: { type: "easeInEaseOut" },
-      delete: { type: "easeOut", property: "opacity" },
-    });
-  }
-
   function open(skill: StoreSkill) {
-    glidePanel(true);
     const route = untracked(() => currentRoute());
     void navigate(locationOf(route.path, { ...route.query, skill: skill.id }), { replace: true });
   }
   function close() {
-    glidePanel(false);
     const route = untracked(() => currentRoute());
     void navigate(locationOf(route.path, { ...route.query, skill: undefined }), { replace: true });
   }
@@ -208,12 +194,6 @@ export function SkillStorePage() {
   // Floored to a whole point: a share that rounds up by a hair wraps the last card of a row.
   const cardWidth = () => (gridWidth() > 0 ? Math.floor((gridWidth() - 12 * (columns() - 1)) / columns()) : undefined);
 
-  // The pane's Escape on wide windows; a dialog opened from it takes Escape first.
-  bindPaneEscape(
-    () => close(),
-    () => !isMobile() && Boolean(selected()),
-  );
-
   return (
     <Page
       scroll={false}
@@ -336,17 +316,9 @@ export function SkillStorePage() {
           <MobileBarSpacer />
         </EdgeScroll>
 
-        {/* The panel: a white sheet 440pt wide beside the grid, 4pt off it, fading in as the grid narrows. */}
-        <If when={!isMobile() && selected()}>
-          <View class="ml-1 w-[440px] pb-2 pl-2" accessibilityLabel={selected()?.name}>
-            <View class={`flex-1 overflow-hidden ${CARD_CORNERS} bg-card`} style={{ boxShadow: `0 1px 4px ${shadowColor(0.07)}` }}>
-              {detail()}
-            </View>
-          </View>
-        </If>
       </View>
 
-      <SkillStoreSheet open={isMobile() && Boolean(selected())} onClose={close}>
+      <SkillStoreSheet open={Boolean(selected())} onClose={close}>
         {detail()}
       </SkillStoreSheet>
     </Page>
@@ -357,7 +329,7 @@ export function SkillStorePage() {
 const SHEET_GAPS = { top: 6, right: 4, bottom: 4 };
 
 /**
- * Phones: the panel slides in from the right over a mask (Vue: .store-panel-mobile), a white card
+ * The panel slides in from the right over a mask, on wide windows as on phones (Vue: .store-panel-mobile), a white card
  * a small gap in from the sheet's edges. The sheet is a layer over the whole surface, outside the
  * app's frame: its padding takes the system bars' and cutouts' insets, once, on top of those gaps
  * (lib/shell.ts `rightSheetPopupStyle`), so the card, its close button and its install button

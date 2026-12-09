@@ -300,29 +300,21 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
 
   const pane = () => (
     <SettingsPane
-      literal
       open={paneOpen()}
-      sheet={props.mobile}
       title={paneTitle()}
-      meta={editor().type === "http" ? t("settings_mcp_http") : t("settings_mcp_stdio")}
       closeLabel={t("settings_channel_close")}
       onClose={closePane}
       testID="mcp-pane"
+      primary={
+        showFoot()
+          ? { label: t("action_save"), loading: props.saving, disabled: busy() || (!dirty() && editingIndex() >= 0), onPress: saveEditor, testID: "mcp-save" }
+          : undefined
+      }
       foot={
         showFoot() ? (
-          <>
-            <Text class={`flex-1 text-xs text-(--text-xs) ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
-              {dialogError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
-            </Text>
-            <Button
-              variant="primary"
-              label={t("action_save")}
-              loading={props.saving}
-              disabled={busy() || (!dirty() && editingIndex() >= 0)}
-              onPress={saveEditor}
-              testID="mcp-save"
-            />
-          </>
+          <Text class={`flex-1 text-xs text-(--text-xs) ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
+            {dialogError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
+          </Text>
         ) : undefined
       }
     >

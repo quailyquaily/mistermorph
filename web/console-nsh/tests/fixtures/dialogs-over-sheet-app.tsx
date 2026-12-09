@@ -49,7 +49,7 @@ function Page() {
       <WorkspaceSheet open={sheet() === "workspace"} onClose={() => closeSheet("workspace")}>
         <SheetBody />
       </WorkspaceSheet>
-      <SidePane open={sheet() === "side"} onClose={() => closeSheet("side")} sheet label="Side pane">
+      <SidePane open={sheet() === "side"} onClose={() => closeSheet("side")} label="Side pane">
         <SheetBody />
       </SidePane>
       {/* A wide window's sidebar: a column at the right of the content. */}

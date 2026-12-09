@@ -229,25 +229,15 @@ export function AgentSection(props: { s: SettingsStore }) {
 }
 
 /** A profile's settings, in the pane at the right (a sheet on phones). Closing keeps the draft. */
-export function ProfilePane(props: { s: SettingsStore; sheet?: boolean }) {
+export function ProfilePane(props: { s: SettingsStore }) {
   const s = props.s;
   const advancedOpen = signal(false);
   const busy = () => s.agentLoading() || s.agentSaving();
   const title = () => s.openedProfile()?.name || t("settings_agent_profile_placeholder");
-  const meta = () => {
-    const profile = s.openedProfile();
-    if (!profile) return "";
-    const status = t(s.profileIsInUse(profile) ? "settings_agent_profile_status_in_use" : "settings_agent_profile_status_available");
-    const summary = s.profileSummary(profile);
-    return summary ? `${status} · ${summary}` : status;
-  };
   return (
     <SettingsPane
-      literal
       open={!!s.openedProfile()}
-      sheet={props.sheet}
       title={title()}
-      meta={meta()}
       closeLabel={t("settings_channel_close")}
       onClose={() => s.closeProfilePane()}
       testID="settings-profile-pane"

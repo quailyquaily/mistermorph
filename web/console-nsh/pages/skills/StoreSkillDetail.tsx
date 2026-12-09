@@ -1,6 +1,6 @@
-// A store skill's details (SkillStoreView.js's StoreSkillDetail): its name and close in a fixed
-// header, then Install, its properties and SKILL.md in a body that scrolls. Shown in the side panel
-// (desktop) and the slide-in panel (phones).
+// A store skill's details (SkillStoreView.js's StoreSkillDetail): close alone in the head; its
+// name, properties and SKILL.md in a body that scrolls; Install (or Update, or Open) in the action
+// row at the bottom. Shown in the panel that slides in from the right, on wide windows as on phones.
 import { Text, View, token } from "nsh";
 import { Blocks, InlineNotice, LinkText, PropertyList, PropertyRow, PropertyText, t, WorkspaceTitle } from "../../components/knowledge/parts";
 import { SkillDocument } from "../../components/knowledge/SkillDocument";
@@ -31,49 +31,18 @@ export function StoreSkillDetail(props: {
 }) {
   return (
     <View class="flex-1" testID="store-detail" accessibilityLabel={props.skill.name}>
-      {/* The head: the name in the 20pt title face, the description under it, close at the end, on a soft hairline. */}
-      <View class="flex-row items-start justify-between gap-3 pb-3 pl-[18px] pr-3.5 pt-4" style={{ boxShadow: `inset 0 -1px 0 ${token("line-soft")}` }}>
-        <View class="flex-1 gap-1">
+      {/* The head is the close button alone, on the panel's own paper (as every side pane's). */}
+      <View class="flex-row items-center justify-end pr-3.5 pt-3">
+        <Button variant="plain" size="xs" iconOnly icon="PhX" title={t("action_close")} onPress={() => props.onClose()} testID="store-detail-close" />
+      </View>
+      <EdgeScroll class="flex-1" contentClass="gap-3.5 px-[18px] pb-6 pt-1">
+        {/* The body opens with the skill: its name in the 20pt title face, the description under it. */}
+        <View class="gap-1">
           <View selectable>
             <WorkspaceTitle text={props.skill.name} />
           </View>
           <If when={props.skill.description}>
             <Text class="text-xs text-(--text-xs) leading-normal text-subtle">{props.skill.description}</Text>
-          </If>
-        </View>
-        <Button variant="plain" size="xs" iconOnly icon="PhX" title={t("action_close")} onPress={() => props.onClose()} testID="store-detail-close" />
-      </View>
-      <EdgeScroll class="flex-1" contentClass="gap-3.5 px-[18px] pb-6 pt-3.5">
-        <View class="flex-row flex-wrap items-center gap-x-3 gap-y-2">
-          <If
-            when={props.skill.updateAvailable}
-            else={
-              <If
-                when={props.skill.installed}
-                else={
-                  <Button
-                    variant="primary"
-                    label={t("skills_store_install")}
-                    loading={props.installBusy}
-                    onPress={() => props.onInstall(false)}
-                    testID="store-install"
-                  />
-                }
-              >
-                <Button variant="outlined" label={t("skills_store_open")} onPress={() => props.onOpenInstalled()} testID="store-open-installed" />
-              </If>
-            }
-          >
-            <Button
-              variant="primary"
-              label={t("skills_update_to", { version: props.skill.version })}
-              loading={props.installBusy}
-              onPress={() => props.onInstall(true)}
-              testID="store-update"
-            />
-          </If>
-          <If when={!props.skill.installed || props.skill.updateAvailable}>
-            <Text class="min-w-50 flex-1 text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{t("skills_store_install_note")}</Text>
           </If>
         </View>
         <If when={props.installErr}>
@@ -156,6 +125,30 @@ export function StoreSkillDetail(props: {
           </If>
         </View>
       </EdgeScroll>
+      {/* The action row, as every side pane's: the primary action (its label alone) at the bottom
+          right, the rest from the left. An installed skill has no primary: Open is at the left. */}
+      <View class="flex-row items-center gap-3 px-[18px] pb-4 pt-3" style={{ boxShadow: `inset 0 1px 0 ${token("line-soft")}` }}>
+        <View class="min-w-0 flex-1 flex-row items-center justify-start gap-3">
+          <If
+            when={!props.skill.installed || props.skill.updateAvailable}
+            else={<Button variant="outlined" label={t("skills_store_open")} onPress={() => props.onOpenInstalled()} testID="store-open-installed" />}
+          >
+            <Text class="min-w-0 flex-1 text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{t("skills_store_install_note")}</Text>
+          </If>
+        </View>
+        <If when={props.skill.updateAvailable}>
+          <Button
+            variant="primary"
+            label={t("skills_update_to", { version: props.skill.version })}
+            loading={props.installBusy}
+            onPress={() => props.onInstall(true)}
+            testID="store-update"
+          />
+        </If>
+        <If when={!props.skill.updateAvailable && !props.skill.installed}>
+          <Button variant="primary" label={t("skills_store_install")} loading={props.installBusy} onPress={() => props.onInstall(false)} testID="store-install" />
+        </If>
+      </View>
     </View>
   );
 }

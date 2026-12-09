@@ -3,8 +3,8 @@
 // panes, the channels' settings, Audit's details, ...), the skill store's panel and the chat's
 // workspace sheet are layers over the whole surface, outside the app's frame. Each pads its popup
 // by the insets of the edges it touches, once: the paper runs under the bars, the head, the
-// scrolling body and the foot's actions stay clear of them. A wide window's pane is a column inside
-// the frame and pads nothing. Frames come from tests/fixtures/right-drawers-app.tsx, laid out by
+// scrolling body and the foot's actions stay clear of them. A wide window's pane is the same drawer.
+// Frames come from tests/fixtures/right-drawers-app.tsx, laid out by
 // the headless engine: no device, no software keyboard (its part is checked on the numbers).
 import type { Platform, SafeArea } from "nsh/test";
 import { expect, open, test } from "nsh/test";
@@ -25,7 +25,7 @@ async function openDrawers(options: { platform: Platform; width?: number; height
   const app = await open("./fixtures/right-drawers-app.tsx", { width, height, locale: "en-US", platform: options.platform, safeArea: options.safeArea });
   const frames = () => JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as Record<string, Frame>;
   const placed = (name: string) => frames()[name]?.py !== undefined;
-  await app.waitUntil(() => [...SHEETS, "column"].every((sheet) => PARTS.every((part) => placed(`${sheet}-${part}`))) && placed("page"));
+  await app.waitUntil(() => SHEETS.every((sheet) => PARTS.every((part) => placed(`${sheet}-${part}`))) && placed("page"));
   return { app, frames, width, height };
 }
 
@@ -108,21 +108,6 @@ for (const [name, options] of [
     expectInside(f, "store", { width, height }, NONE, STORE_GAPS);
   });
 }
-
-test("a pane beside the list is inside the frame, which has taken the insets: it pads nothing", async () => {
-  const area = { top: 24, right: 48, bottom: 0, left: 32 };
-  const { frames } = await openDrawers({ platform: "android", width: 844, height: 390, safeArea: area });
-  const f = frames();
-  // The frame moved the page inside the bars; the column starts where the page's row does.
-  near(f.page.py!, area.top);
-  near(f.page.px!, area.left);
-  near(f["column-body"].px! + f["column-body"].w, 844 - area.right);
-  // Its head is at the column's own top (under the page's two lines of text), with no inset inside.
-  near(f["column-head"].y, 0);
-  near(f["column-body"].w, 160 - 1);
-  near(f["column-foot"].py! + f["column-foot"].h, 390 - area.bottom);
-  near(f["column-body"].h, f["column-head"].h + f["column-scroll"].h + f["column-foot"].h);
-});
 
 test("the drawers' actions are pressed where they are drawn, and each closes its own drawer", async () => {
   const { app } = await openDrawers({ platform: "android", safeArea: { top: 24, right: 0, bottom: 48, left: 0 } });

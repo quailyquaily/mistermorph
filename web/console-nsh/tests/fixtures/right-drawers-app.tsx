@@ -1,6 +1,6 @@
-// A test entry for tests/right-drawer-insets.test.tsx: the phone's drawers from the right (a
-// `SidePane` sheet as Settings, the channels and Audit open it, the skill store's `SkillStoreSheet`,
-// the chat's `WorkspaceSheet`) and a wide window's `SidePane` column, inside a frame padded as the
+// A test entry for tests/right-drawer-insets.test.tsx: the drawers from the right (a
+// `SidePane` as Settings, the channels and Audit open it, the skill store's `SkillStoreSheet`,
+// the chat's `WorkspaceSheet`), inside a frame padded as the
 // app's is (App.tsx: `systemInsets()`), each with a head, a scrolling body and a foot as their
 // users lay them out. The frames they lay out at are read out as text; `px`/`py` is where a view
 // is on the surface. All three sheets are open at once (the newest on top): each foot's button
@@ -81,18 +81,11 @@ function Gallery() {
       <Measured name="page" class="flex-1">
         <Text testID="state">{`closed=${closed().join(",") || "none"}`}</Text>
         <Text>{JSON.stringify(frames())}</Text>
-        {/* A wide window's pane: a column at the right of the content, inside the frame. */}
-        <View class="flex-1 flex-row">
-          <View class="flex-1" />
-          <SidePane open onClose={() => {}} label="Column pane" class="w-40">
-            <Body name="column" />
-          </SidePane>
-        </View>
       </Measured>
       <WorkspaceSheet open={open().workspace} onClose={() => open.update((all) => ({ ...all, workspace: false }))}>
         <Body name="workspace" />
       </WorkspaceSheet>
-      <SidePane sheet open={open().side} onClose={() => open.update((all) => ({ ...all, side: false }))} label="Side pane">
+      <SidePane open={open().side} onClose={() => open.update((all) => ({ ...all, side: false }))} label="Side pane">
         <Body name="side" />
       </SidePane>
       <SkillStoreSheet open={open().store} onClose={() => open.update((all) => ({ ...all, store: false }))}>

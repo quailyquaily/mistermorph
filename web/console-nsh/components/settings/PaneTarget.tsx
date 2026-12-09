@@ -81,47 +81,67 @@ export function usePaneTarget(
   cleanup(remove);
 }
 
+export interface PanePrimary {
+  label: string;
+  onPress: () => void;
+  loading?: boolean;
+  disabled?: boolean;
+  testID?: string;
+}
+
 /**
- * A settings pane (the Vue AppSidePane with an AppSection inside): a header with the title, its
- * meta and a close button, a scrolling body, and a footer when `foot` is given.
+ * A settings pane (the Vue AppSidePane with an AppSection inside): a head with a close button, a
+ * scrolling body, and an action row at the bottom when `primary` or `foot` is given. `title` names
+ * it for assistive tech; it is not drawn.
+ *
+ * The action row has one layout in every pane: the primary action at the bottom right, a button of
+ * its label alone (so it takes a label, not a button, and cannot be given an icon); whatever else
+ * is in the row (`foot`: other buttons, a note, an error) starts at the left.
  */
 export function SettingsPane(props: {
   open: boolean;
-  /** A drawer from the right (phones). */
-  sheet?: boolean;
   title: string;
-  meta?: string;
   label?: string;
   closeLabel: string;
   onClose: () => void;
   children?: JSX.Element;
+  /** The pane's primary action, at the right of the action row. */
+  primary?: PanePrimary;
+  /** The rest of the action row, from the left. */
   foot?: JSX.Element;
   /** Plain icon buttons before the close button. */
   actions?: JSX.Element;
-  /** The title is a name the user gave: keep its case. */
-  literal?: boolean;
   testID?: string;
 }) {
   return (
-    <SidePane open={props.open} sheet={props.sheet} onClose={props.onClose} label={props.label || props.title}>
+    <SidePane open={props.open} onClose={props.onClose} label={props.label || props.title}>
       <InSidePane.Provider value={true}>
       <View class="flex-1" testID={props.testID}>
         <PaneHead
-          title={props.title}
-          meta={props.meta}
-          literal={props.literal}
           actions={
             <>
               {props.actions}
-              <Button variant="plain" size="xs" iconOnly icon="PhX" title={props.closeLabel} onPress={props.onClose} />
+              <Button variant="plain" size="xs" iconOnly icon="PhX" title={props.closeLabel} onPress={props.onClose} testID={props.testID ? `${props.testID}-close` : undefined} />
             </>
           }
         />
         <Scroll class="flex-1" contentClass="gap-4 px-4 pb-6 pt-4" scrollbar={SCROLLBAR}>
           {props.children}
         </Scroll>
-        <If when={props.foot}>
-          <View class="flex-row items-center justify-end gap-3 border-t border-line-soft px-4 pb-4 pt-3">{props.foot}</View>
+        <If when={props.foot || props.primary}>
+          <View class="flex-row items-center gap-3 border-t border-line-soft px-4 pb-4 pt-3">
+            <View class="min-w-0 flex-1 flex-row flex-wrap items-center justify-start gap-3">{props.foot}</View>
+            <If when={props.primary}>
+              <Button
+                variant="primary"
+                label={props.primary?.label ?? ""}
+                loading={props.primary?.loading}
+                disabled={props.primary?.disabled}
+                onPress={() => props.primary?.onPress()}
+                testID={props.primary?.testID}
+              />
+            </If>
+          </View>
         </If>
       </View>
       </InSidePane.Provider>

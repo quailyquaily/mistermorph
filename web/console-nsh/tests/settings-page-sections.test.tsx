@@ -363,15 +363,9 @@ for (const width of [1000, 1280]) {
     expect(ledger.x + ledger.width).toBeLessThanOrEqual(width);
     expect(Math.abs(pane.x + pane.width - width)).toBeLessThan(1);
     expect(app.count("id:audit-index")).toBe(0);
-    if (width >= 1280) {
-      // The event is a column beside the ledger, which gives it its 384: nothing of the ledger is under it.
-      expect(Math.abs(ledger.width - (before.width - 384))).toBeLessThan(1);
-      expect(pane.x).toBeGreaterThanOrEqual(ledger.x + ledger.width - 0.5);
-    } else {
-      // A column would leave the ledger too little: the event is a drawer over the page, the ledger as it was.
-      expect(Math.abs(ledger.width - before.width)).toBeLessThan(1);
-      expect(pane.x).toBeLessThan(ledger.x + ledger.width);
-    }
+    // The event is a drawer over the page at any width: the ledger is as it was, under it.
+    expect(Math.abs(ledger.width - before.width)).toBeLessThan(1);
+    expect(pane.x).toBeLessThan(ledger.x + ledger.width);
     await app.press("id:audit-pane-close");
     await app.waitUntil(() => !app.shows("id:audit-pane"));
     expect(Math.abs(app.layout("id:audit-ledger")!.width - before.width)).toBeLessThan(1);
@@ -387,7 +381,7 @@ for (const width of [1000, 1280]) {
   });
 }
 
-test("Settings > Audit: a window with room for it has the event beside the ledger", async () => {
+test("Settings > Audit: a wide window has the files beside the ledger; an open event is a drawer that moves neither", async () => {
   const { app } = await openConsole({
     width: 1800,
     location: "/e/default/settings/audit",
@@ -402,9 +396,9 @@ test("Settings > Audit: a window with room for it has the event beside the ledge
   const files = app.layout("id:audit-index")!;
   expect(app.count("id:audit-index-select")).toBe(0);
   expect(ledger.x).toBeGreaterThanOrEqual(files.x + files.width - 0.5);
-  expect(Math.abs(ledger.width - (before.width - 384))).toBeLessThan(1);
-  expect(ledger.width).toBeGreaterThanOrEqual(420);
-  expect(pane.x).toBeGreaterThanOrEqual(ledger.x + ledger.width - 0.5);
+  expect(Math.abs(ledger.width - before.width)).toBeLessThan(1);
+  // The drawer is over the page, at the window's right edge.
+  expect(Math.abs(pane.x + pane.width - 1800)).toBeLessThan(1);
 });
 
 test("a remote agent's Settings has Audit too, after Status", async () => {
@@ -653,6 +647,9 @@ test("a save that needs a restart shows the banner, and Restart now restarts", a
   await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-save-bar-save");
   await app.waitFor("id:settings-restart-banner");
+  // The banner is on the page, behind the channel's drawer.
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-channel-pane", { state: "gone" });
   await app.press("id:settings-restart-now");
   await app.waitUntil(() => restarted);
   // When the console answers again, the banner goes and the section loads again.
@@ -676,6 +673,9 @@ test("a restart refused while tasks run offers Restart anyway", async () => {
   await app.press("id:settings-channel-telegram");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-save-bar-save");
+  // The banner is on the page, behind the channel's drawer.
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-channel-pane", { state: "gone" });
   await app.press("id:settings-restart-now");
   await app.waitFor("id:settings-restart-anyway");
   await app.press("id:settings-restart-anyway");

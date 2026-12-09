@@ -43,8 +43,10 @@ test("Plugins: an empty list says so; installing needs a source, shows the agent
   for (const want of ["0.4.1", "adeck:deck", "Builds a deck.", "SessionStart\nStop", "monitors"]) {
     expect(texts).toContain(want);
   }
-  await app.waitFor("id:plugins-update");
-  await app.waitFor("id:plugins-remove");
+  // What is done to the plugin is in the head's menu.
+  await app.press("id:plugins-menu");
+  await app.waitFor("role:menuitem[Update]");
+  await app.waitFor("role:menuitem[Remove Plugin]");
 });
 
 test("Plugins: the switch sends at once; a linked folder has no Update; Remove closes the pane", async () => {
@@ -61,9 +63,10 @@ test("Plugins: the switch sends at once; a linked folder has no Update; Remove c
   await app.waitUntil(() => calls.some((call) => call.path === "/settings/plugins/enable"));
   expect(calls.find((call) => call.path === "/settings/plugins/enable")?.json).toEqual({ name: "notes", enabled: true });
   await app.press("label:notes");
-  await app.waitFor("id:plugins-remove");
-  await app.waitFor("id:plugins-update", { state: "gone" });
-  await app.press("id:plugins-remove");
+  await app.press("id:plugins-menu");
+  await app.waitFor("role:menuitem[Remove Plugin]");
+  expect(app.shows("role:menuitem[Update]")).toBe(false);
+  await app.press("role:menuitem[Remove Plugin]");
   await app.waitFor("id:plugins-pane", { state: "gone" });
   expect(calls.find((call) => call.path === "/settings/plugins/remove")?.json).toEqual({ name: "notes" });
   expect(app.texts()).not.toContain("~/plugins/notes");
@@ -100,8 +103,7 @@ test("Plugins: a built-in plugin says so in place of a source, and has a switch 
   expect(calls.find((call) => call.path === "/settings/plugins/enable")?.json).toEqual({ name: "achievements", enabled: false });
   await app.press("label:achievements");
   await app.waitFor("id:plugins-skills");
-  await app.waitFor("id:plugins-update", { state: "gone" });
-  await app.waitFor("id:plugins-remove", { state: "gone" });
+  expect(app.shows("id:plugins-menu")).toBe(false);
 });
 
 test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugin is on", async () => {
@@ -120,7 +122,7 @@ test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugi
     },
   });
   await app.press("label:adeck");
-  await app.waitFor("id:plugins-canvas");
+  await app.waitFor("id:plugins-canvas-open");
   await app.waitFor("id:plugins-canvas-open");
   await app.waitFor("id:plugins-canvas-open-chat");
   // Open shows the page here, in a dialog named as the page is.
@@ -131,13 +133,19 @@ test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugi
   expect(calls.some((call) => call.path === "/settings/plugins/canvas" && call.query.get("name") === "adeck")).toBe(true);
   await app.press("id:plugins-canvas-dialog-close");
   await app.waitFor("id:skill-canvas-web", { state: "gone" });
-  // A claim that does not read says why, and has nothing to open.
+  // A claim that does not read says why, and has nothing to open. (The pane is a drawer over the
+  // list: it is shut before another row is pressed.)
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
   await app.press("label:notes");
   await app.waitFor("canvas entry must be an HTML file");
-  await app.waitFor("id:plugins-canvas-open", { state: "gone" });
+  expect(app.shows("id:plugins-canvas-open")).toBe(false);
   // Switched off, the plugin's page is not served.
-  await app.press("label:adeck");
-  await app.waitFor("id:plugins-canvas-open");
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
   await app.press("id:plugins-enable-0");
-  await app.waitFor("id:plugins-canvas-open", { state: "gone" });
+  await app.waitUntil(() => calls.some((call) => call.path === "/settings/plugins/enable"));
+  await app.press("label:adeck");
+  await app.waitFor("id:plugins-skills");
+  expect(app.shows("id:plugins-canvas-open")).toBe(false);
 });

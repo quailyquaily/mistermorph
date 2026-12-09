@@ -154,8 +154,7 @@ test("a row opens the set in the side pane; a role's edits and a removed role jo
   await app.waitFor("id:settings-role-sets");
   await app.press("id:settings-role-set-engineering");
   await app.waitFor("id:settings-role-set-pane");
-  // The head says which kind is on it; then the name, and the roles as folds, all shut.
-  expect(app.shows("id:settings-role-set-pane >> text:Subagents and coders")).toBe(true);
+  // The pane has no title (its row says which kind is on the set): the name, and the roles as folds, all shut.
   expect(app.value("id:settings-role-set-name")).toBe("Engineering Team");
   expect(app.shows("id:settings-role-set-pane >> text:Roles")).toBe(true);
   for (const name of ["Lead", "Architect", "Builder"]) expect(app.shows(`id:settings-role-list >> text:${name}`)).toBe(true);
@@ -245,7 +244,10 @@ test("a set a kind is on keeps its last role; a new set saves under an id made f
   await app.clear("id:settings-role-0-name");
   await app.type("id:settings-role-0-name", "Pager");
   await app.waitFor("id:settings-save-bar");
-  // It is offered at once, and can be picked before it is saved.
+  // It is offered at once, and can be picked before it is saved. (The pane is a drawer over the
+  // page: it is shut to reach the page's selects.)
+  await app.press("id:settings-role-set-pane-close");
+  await app.waitFor("id:settings-role-set-pane", { state: "gone" });
   await app.press("label:Subagents and coders");
   await app.press("role:option[Ops Crew 2]");
   await app.press("id:settings-save-bar-save");
@@ -260,6 +262,8 @@ test("a set a kind is on keeps its last role; a new set saves under an id made f
   await app.waitFor("id:settings-save-bar", { state: "gone" });
   await app.waitFor("id:settings-role-set-ops-crew-2");
   expect(app.shows("id:settings-role-set-ops-crew-2 >> text:1 role · Subagents and coders")).toBe(true);
+  await app.press("id:settings-role-set-ops-crew-2");
+  await app.waitFor("id:settings-role-set-name");
   expect(app.value("id:settings-role-set-name")).toBe("Ops Crew 2");
 });
 

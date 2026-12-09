@@ -232,7 +232,7 @@ test("Models: a profile's request timeout is an amount and a unit, saved as a Go
   await app.waitFor("id:settings-save-bar", { state: "gone" });
   await retype(app, `${PANE}id:llm-request_timeout`, "2");
   await app.press("label:Request timeout: unit, seconds");
-  await choose(app, "minutes");
+  await app.press("role:option[minutes]");
   await app.waitFor("id:settings-save-bar");
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => puts.length > 0);

@@ -600,13 +600,13 @@ export function SettingsPage() {
                     <PaneOutlet target={pane} />
                   </If>
                   <If when={showPanelPane() && sectionID() === "agent"}>
-                    <ProfilePane s={s} sheet={mobile()} />
+                    <ProfilePane s={s} />
                   </If>
                   <If when={showPanelPane() && sectionID() === "persona"}>
-                    <RoleSetPane s={s} sheet={mobile()} />
+                    <RoleSetPane s={s} />
                   </If>
                   <If when={showPanelPane() && sectionID() === "channels"}>
-                    <ChannelPane s={s} sheet={mobile()} />
+                    <ChannelPane s={s} />
                   </If>
                 </View>
                 <SettingsSaveBar
@@ -616,7 +616,7 @@ export function SettingsPage() {
                   saving={s.sectionSaving()}
                   busy={s.sectionSaveBusy()}
                   onSave={() => void s.saveSection()}
-                  overSheet={mobile() && Boolean(s.openChannel() || s.openedProfile() || s.roleSets.opened())}
+                  overSheet={Boolean(s.openChannel() || s.openedProfile() || s.roleSets.opened())}
                 />
               </View>
               <SettingsDialogs s={s} />
