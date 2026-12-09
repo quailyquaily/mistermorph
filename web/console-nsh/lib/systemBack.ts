@@ -9,9 +9,9 @@
 //    system first.
 // 2. The newest action registered with `onSystemBack` whose `when` holds: what the screen's own
 //    back arrow does (the open topic back to the list, a settings section back to the sections,
-//    the skill store back to Skills, Logs back to Settings), or closing the phone's More and agent
+//    Logs back to Settings), or closing the phone's More and agent
 //    sheets.
-// 3. On a navigation page's own list other than the chat page's (Contacts, TODO, Memories, Skills,
+// 3. On a navigation page's own list other than the chat page's (Contacts, TODO, Memories,
 //    Stats, Audit, Settings' sections), the chat page opens: Topics, or Solo in Solo mode
 //    (`setRootBack`, lib/shell.ts). It is the last resort: anything above goes first.
 // With none of these, nothing listens, and Back leaves the app: that is the chat page's own list

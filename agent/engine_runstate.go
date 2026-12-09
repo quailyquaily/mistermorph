@@ -25,6 +25,15 @@ type resumeState struct {
 	// approval pause. Absent in older states, which resume with a fresh budget.
 	FileWriteGuard fileWriteGuardState `json:"file_write_guard,omitzero"`
 
+	// Reacted, StopHookContinues, InsightSilentSteps and InsightReminded keep the run's own
+	// progress flags across an approval pause: that it reacted (so it may end with an empty
+	// final), how often stop hooks kept it going, and its insight reminder. Absent in older
+	// states, which resume with them unset.
+	Reacted            bool `json:"reacted,omitempty"`
+	StopHookContinues  int  `json:"stop_hook_continues,omitempty"`
+	InsightSilentSteps int  `json:"insight_silent_steps,omitempty"`
+	InsightReminded    bool `json:"insight_reminded,omitempty"`
+
 	Messages    []llm.Message   `json:"messages"`
 	ExtraParams map[string]any  `json:"extra_params,omitempty"`
 	AgentCtx    contextSnapshot `json:"agent_ctx"`
@@ -154,6 +163,20 @@ func contextFromSnapshot(s contextSnapshot) *Context {
 		})
 	}
 	return c
+}
+
+// finishedResumeState is what stays of a resume state once its approval can no longer be resumed:
+// the invocation an approval card lists (PendingApprovalToolFromResumeState), without the paused
+// run. Parameters the tool described for the card (Display) stand in for the real ones.
+func finishedResumeState(rs resumeState) resumeState {
+	kept := pendingToolSnapshot{
+		ToolCall: ToolCall{Name: rs.PendingTool.ToolCall.Name},
+		Display:  rs.PendingTool.Display,
+	}
+	if kept.Display == nil {
+		kept.ToolCall.Params = rs.PendingTool.ToolCall.Params
+	}
+	return resumeState{RunID: rs.RunID, Model: rs.Model, PendingTool: kept}
 }
 
 func marshalResumeState(st resumeState) ([]byte, error) {

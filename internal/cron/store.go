@@ -714,7 +714,10 @@ func (s *Store) DueLenient(now time.Time) ([]DueTask, []error, error) {
 			continue
 		}
 		trigger, due, scheduledAt, err := dueTrigger(task, now, func(trigger Trigger, at time.Time) bool {
-			return stoppedOnceAfter(task, trigger, at) || s.onceHeldBack(task, trigger, at, now)
+			if strings.TrimSpace(trigger.At) == "" {
+				return s.occurrenceAlreadyRan(task, trigger, at)
+			}
+			return s.stoppedOnceAfter(task, trigger, at) || s.onceHeldBack(task, trigger, at, now)
 		})
 		if err != nil {
 			taskErrs = append(taskErrs, err)
@@ -731,12 +734,31 @@ func (s *Store) DueLenient(now time.Time) ([]DueTask, []error, error) {
 // stoppedOnceAfter reports whether the run of a one-time trigger at or after its time scheduledAt
 // was stopped by a person. That was its one execution, so the past time does not fire it again (a
 // failed one does); the task is kept as it is, and a new time or a manual run runs it again.
-func stoppedOnceAfter(task Task, trigger Trigger, scheduledAt time.Time) bool {
-	if strings.TrimSpace(trigger.At) == "" || strings.TrimSpace(task.LastRunStatus) != RunStatusCanceled {
+//
+// It is read from the trigger's own runs, not from the job's last run: a later run of the same job
+// (another trigger's, a manual one) overwrites last_run_status and would fire the stopped time
+// again.
+func (s *Store) stoppedOnceAfter(task Task, trigger Trigger, scheduledAt time.Time) bool {
+	if strings.TrimSpace(trigger.At) == "" || strings.TrimSpace(task.LastRunAt) == "" {
 		return false
 	}
+	if status, ok, err := s.lastScheduleRunStatus(context.Background(), task.ID, trigger.ID, scheduledAt); err == nil && ok {
+		return status == RunStatusCanceled
+	}
+	// No run of this trigger in the history (or none to read): what the job row says of its last
+	// run is the best there is.
 	last, err := time.Parse(time.RFC3339, strings.TrimSpace(task.LastRunAt))
-	return err == nil && !last.Before(scheduledAt)
+	return strings.TrimSpace(task.LastRunStatus) == RunStatusCanceled && err == nil && !last.Before(scheduledAt)
+}
+
+// occurrenceAlreadyRan reports whether the recurring trigger already started a run for the
+// occurrence at scheduledAt (the start of the matching minute). A loop ticks once a minute, but a
+// loop that starts ticks at once: after a restart, or when another runtime takes the scheduler
+// lock over, inside a minute that already ran. A run dropped for a full queue never ran and does
+// not count.
+func (s *Store) occurrenceAlreadyRan(task Task, trigger Trigger, scheduledAt time.Time) bool {
+	_, ok, err := s.lastScheduleRunStatus(context.Background(), task.ID, trigger.ID, scheduledAt)
+	return err == nil && ok
 }
 
 // SchedulerLockFilename is the lock one process holds while it schedules the TODO list, in the

@@ -8,6 +8,7 @@
 // Next, in the ordinary Setup, goes past the steps that are set up already (setup-configured.ts).
 // Opened again from Settings (`?reentry=`) it goes through them all, and a step opened from the last
 // page's list (`?edit=overview`) is saved and left for that page. A repair goes back where it came from.
+import { normalizeBenchmarkResults } from "../../lib/core/setup-benchmarks.js";
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import type { Signal } from "nsh";
 import { useXAIAuthFlow, type DeviceAuthStatus } from "../../components/settings/AuthDialogs";
@@ -83,7 +84,6 @@ import {
   SETUP_PROVIDER_XAI_OAUTH,
   setupOpenAICodexUsesAPIKey,
   setupProviderEvaluateOnly,
-  setupProviderRequiresAPIBase,
   setupProviderRequiresAPIKey,
   setupProviderSupportsAPIKey,
   setupProviderSupportsCustomAPIBase,
@@ -515,7 +515,7 @@ export function useSetup() {
   );
   const credentialHelp = (): { title: string; url?: string } | null => {
     const provider = providerChoice();
-    if (provider === "" || showBedrockFields() || setupProviderRequiresAPIBase(provider) || isLLMFieldEnvManaged(credentialFieldName())) {
+    if (provider === "" || showBedrockFields() || isLLMFieldEnvManaged(credentialFieldName())) {
       return null;
     }
     return resolveSetupAPIKeyHelp(provider, llmFieldValue("endpoint"));
@@ -1320,14 +1320,7 @@ export function useSetup() {
           model: String(payload?.model || "").trim(),
         }));
         testConnectionBenchmarks.set(
-          items.map((item: any) => ({
-            id: String(item?.id || "").trim(),
-            ok: item?.ok === true,
-            duration_ms: Number(item?.duration_ms || 0),
-            detail: String(item?.detail || "").trim(),
-            error: String(item?.error || "").trim(),
-            raw_response: String(item?.raw_response || ""),
-          })),
+          normalizeBenchmarkResults(items),
         );
       });
     } catch (error) {

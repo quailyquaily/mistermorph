@@ -3,27 +3,20 @@
 import { signal, View } from "nsh";
 import {
   Blocks,
-  DetailCard,
   HeadButton,
   IndexColumn,
   IndexDivider,
   IndexRow,
   IndexSearch,
   InlineNotice,
-  LinkText,
   MobileBar,
-  MoreTrigger,
   Note,
-  PropertyList,
-  PropertyRow,
-  PropertyText,
   RowCount,
   SearchField,
-  SwitchOnly,
   TurnCaret,
 } from "../../../components/knowledge/parts";
 import { ObserveSection } from "../../../components/observe/parts";
-import { Badge, Button, DropdownMenu, Muted } from "../../../components/ui";
+import { Badge, Button, Muted } from "../../../components/ui";
 import { act, Col, type DemoMap, LONG_TEXT, LONG_WORD, Row, t, useFlag, useText, V } from "../demo";
 
 const ROWS = [
@@ -81,41 +74,6 @@ function IndexColumnDemo() {
   );
 }
 
-function DetailDemo() {
-  return (
-    <Col>
-      <V s="default" l="actions: MoreTrigger">
-        <DetailCard
-          title={t("uig_fixture_title")}
-          meta={t("uig_fixture_count_many", { count: 3 })}
-          actions={
-            <DropdownMenu
-              align="end"
-              trigger={<MoreTrigger label={t("uig_fixture_menu")} />}
-              items={[
-                { id: "copy", label: t("action_copy"), icon: "PhCopy", onSelect: () => act("DetailCard menu", "copy") },
-                { id: "delete", label: t("action_delete"), icon: "PhTrash", danger: true, onSelect: () => act("DetailCard menu", "delete") },
-              ]}
-            />
-          }
-        >
-          <PropertyList>
-            <PropertyRow label={t("uig_fixture_name")}><PropertyText text="Morph" /></PropertyRow>
-            <PropertyRow label="ID"><PropertyText text="mem_2026_03_14_0001" mono /></PropertyRow>
-            <PropertyRow label={t("uig_fixture_notes")}><PropertyText text={LONG_TEXT} /></PropertyRow>
-            <PropertyRow label={t("uig_fixture_address")} center><LinkText text="https://example.com/a/synthetic/link" onPress={() => act("LinkText")} /></PropertyRow>
-          </PropertyList>
-        </DetailCard>
-      </V>
-      <V s="long" l="literal">
-        <DetailCard title={LONG_TEXT} literal meta={<Badge tone="info" label={t("uig_fixture_count_one")} />}>
-          <Muted>{LONG_WORD}</Muted>
-        </DetailCard>
-      </V>
-    </Col>
-  );
-}
-
 export const KNOWLEDGE_DEMOS: DemoMap = {
   "InlineNotice-knowledge-parts": {
     render: () => (
@@ -168,18 +126,6 @@ export const KNOWLEDGE_DEMOS: DemoMap = {
       </Col>
     ),
   },
-  IndexRow: {
-    render: () => {
-      const active = signal("b");
-      return (
-        <Col class="max-w-96">
-          <V s="default"><IndexRow title={t("uig_fixture_title")} meta={t("uig_fixture_hint")} onPress={() => active.set("a")} active={active() === "a"} /></V>
-          <V s="selected" l="icon · trailing"><IndexRow title={t("uig_fixture_title")} meta={t("uig_fixture_hint")} icon="PhFileText" trailing={<RowCount value={12} />} onPress={() => active.set("b")} active={active() === "b"} /></V>
-          <V s="long" l="metaLines 2 · metaFade"><IndexRow title={LONG_TEXT} meta={LONG_TEXT} metaLines={2} metaFade onPress={() => active.set("c")} active={active() === "c"} /></V>
-        </Col>
-      );
-    },
-  },
   Blocks: {
     render: () => (
       <Row>
@@ -188,7 +134,6 @@ export const KNOWLEDGE_DEMOS: DemoMap = {
       </Row>
     ),
   },
-  DetailCard: { render: () => <DetailDemo />, wide: true },
   MobileBar: {
     render: () => (
       <Col>
@@ -196,17 +141,6 @@ export const KNOWLEDGE_DEMOS: DemoMap = {
         <V s="long"><View class="border border-line-faint"><MobileBar title={LONG_TEXT} backLabel={t("uig_fixture_back")} onBack={() => act("MobileBar", "back")} /></View></V>
       </Col>
     ),
-  },
-  SwitchOnly: {
-    render: () => {
-      const on = useFlag(true);
-      return (
-        <Row>
-          <V s="default" row><SwitchOnly checked={on.on()} onChange={on.set} label={t("uig_fixture_toggle")} testID="uig-switchonly" /></V>
-          <V s="disabled" row><SwitchOnly checked label={t("uig_fixture_toggle")} disabled /><SwitchOnly checked={false} label={t("uig_fixture_toggle")} disabled /></V>
-        </Row>
-      );
-    },
   },
   TurnCaret: {
     render: () => {

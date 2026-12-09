@@ -1,0 +1,358 @@
+// The Console's side of a plugin's canvas (components/plugins/PluginCanvasView.tsx): the one page
+// the plugin's manifest claims (docs/plugins.md), shown in a sandboxed web view beside a chat or on
+// its own. The page is not trusted. It gets no session and reaches nothing but this module,
+// through the web view's messages:
+//
+//   page → Console, as JSON through `window.nsh.postMessage`:
+//     {"type":"ready"}                        the page is up; answered with "init"
+//     {"type":"refresh"}                      read the plugin's state again; answered with "state"
+//     {"type":"ui_state","value":…}           keep this for the page's next opening (this device)
+//     {"action":"<name>","args":{…}}          ask for one of the declared actions
+//   Console → page, as JSON in a `message` event on `window`:
+//     {"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}
+//                                             ("chat" is false for a page open on its own, where
+//                                             an action that runs as a task is refused)
+//     {"type":"state","state":…}
+//     {"type":"action","action":"<name>","ok":true,"task_id":…}
+//     {"type":"action","action":"<name>","ok":false,"code":…,"error":…}
+//
+// An action is taken only when the manifest declares it; the agent checks it again, and its
+// arguments against the action's schema. One that has a command is run by the agent at once and
+// answers with the state it left; one without starts a task in the chat. One action is in flight
+// at a time, and a person confirms it first unless the manifest says `confirm: false`.
+//
+// A reply opens a canvas with a block of its own, as it shows an artifact with one:
+//
+//   ```canvas
+//   plugin=<plugin name>
+//   ```
+
+import { signal } from "nsh";
+
+export const CANVAS_MESSAGE_MAX = 64 * 1024;
+export const CANVAS_UI_STATE_MAX = 16 * 1024;
+/** The host every canvas page's address is under: `.invalid` names no host, the page is the text it is given. */
+export const CANVAS_HOST = "plugin-canvas.invalid";
+
+function hash32(text: string, seed: number) {
+  let h = seed >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/**
+ * The address a plugin's page is given: a host of its own under CANVAS_HOST, so where web views
+ * share their storage (Android) one plugin's page is never of the same origin as another's.
+ */
+export function canvasBase(endpointRef: string, plugin: string) {
+  const name = `${endpointRef}\n${plugin}`;
+  return `https://c${hash32(name, 2166136261)}${hash32(name, 3339675911)}.${CANVAS_HOST}/`;
+}
+
+export interface CanvasAction {
+  name: string;
+  confirm: boolean;
+}
+
+export interface CanvasState {
+  state: unknown;
+  revision: string;
+  problem: string;
+}
+
+export interface Canvas extends CanvasState {
+  /** The plugin's name. */
+  id: string;
+  /** The page's title. */
+  name: string;
+  entry: string;
+  html: string;
+  actions: CanvasAction[];
+}
+
+export type CanvasMessage =
+  | { type: "ready" }
+  | { type: "refresh" }
+  | { type: "ui_state"; value: unknown }
+  | { type: "action"; action: string; args: Record<string, unknown> }
+  | { type: "refused"; action: string; code: "unknown_action" | "invalid_args" };
+
+function text(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function normalizeCanvasState(data: any): CanvasState {
+  return { state: data?.state ?? null, revision: text(data?.state_revision), problem: text(data?.state_problem) };
+}
+
+export function normalizeCanvas(data: any): Canvas {
+  const actions: CanvasAction[] = [];
+  for (const item of Array.isArray(data?.actions) ? data.actions : []) {
+    const name = text(item?.name);
+    if (name) actions.push({ name, confirm: item?.confirm !== false });
+  }
+  return {
+    id: text(data?.id),
+    name: text(data?.name) || text(data?.id),
+    entry: text(data?.entry),
+    html: typeof data?.html === "string" ? data.html : "",
+    actions,
+    ...normalizeCanvasState(data),
+  };
+}
+
+/** What the page said, or null for anything that is not one of its messages. */
+export function readCanvasMessage(data: unknown, actions: CanvasAction[]): CanvasMessage | null {
+  if (typeof data !== "string" || !data || data.length > CANVAS_MESSAGE_MAX) return null;
+  let message: unknown;
+  try {
+    message = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (!isObject(message)) return null;
+  if (typeof message.action === "string") {
+    const name = message.action;
+    // By its exact name: a declared action is never guessed from one that looks like it.
+    if (!actions.some((action) => action.name === name)) return { type: "refused", action: name.slice(0, 64), code: "unknown_action" };
+    const args = message.args ?? {};
+    if (!isObject(args)) return { type: "refused", action: name, code: "invalid_args" };
+    return { type: "action", action: name, args };
+  }
+  switch (message.type) {
+    case "ready":
+      return { type: "ready" };
+    case "refresh":
+      return { type: "refresh" };
+    case "ui_state":
+      return { type: "ui_state", value: message.value ?? null };
+    default:
+      return null;
+  }
+}
+
+export interface CanvasSessionOptions {
+  canvas: Canvas;
+  /**
+   * Asks the agent to carry the action out; rejects with an Error whose message says why not.
+   * `state` is there when the action ran at once (it has a command): the state it left.
+   */
+  sendAction: (action: string, args: Record<string, unknown>) => Promise<{ taskId: string; state?: CanvasState }>;
+  readState: () => Promise<CanvasState>;
+  /** Asks the person; false leaves the action unsent. */
+  confirm: (action: CanvasAction, args: Record<string, unknown>) => Promise<boolean>;
+  /** What the page kept for itself on this device (`ui_state`). */
+  uiState?: { read: () => unknown; write: (value: unknown) => void };
+  /** How often the state is read again while the page is open. */
+  pollMs?: number;
+  /** Whether the page is beside a chat (default true): its actions' tasks run there. */
+  chat?: boolean;
+}
+
+/** One opening of a canvas, from its page's first message to its closing. */
+export function openCanvasSession(options: CanvasSessionOptions) {
+  const { canvas } = options;
+  const pollMs = options.pollMs ?? 3000;
+  let post: ((message: string) => void) | null = null;
+  let closed = false;
+  let busy = false;
+  let revision = canvas.revision;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const send = (message: Record<string, unknown>) => {
+    if (!closed) post?.(JSON.stringify(message));
+  };
+
+  async function refresh(always: boolean) {
+    try {
+      const next = await options.readState();
+      if (closed || (!always && next.revision === revision)) return;
+      revision = next.revision;
+      send({ type: "state", state: next.state });
+    } catch {
+      // The state shown stays; the next read may reach the agent.
+    }
+  }
+
+  function poll() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (closed) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void refresh(false).then(poll);
+    }, pollMs);
+  }
+
+  async function act(name: string, args: Record<string, unknown>) {
+    const refuse = (code: string, error = "") => send({ type: "action", action: name, ok: false, code, ...(error ? { error } : {}) });
+    const action = canvas.actions.find((item) => item.name === name);
+    if (!action) return refuse("unknown_action");
+    if (busy) return refuse("busy");
+    busy = true;
+    try {
+      if (action.confirm && !(await options.confirm(action, args))) return refuse("cancelled");
+      if (closed) return;
+      const started = await options.sendAction(name, args);
+      send({ type: "action", action: name, ok: true, task_id: started.taskId });
+      if (started.state) {
+        // It ran already: this is what it left.
+        if (started.state.revision !== revision) {
+          revision = started.state.revision;
+          send({ type: "state", state: started.state.state });
+        }
+      }
+    } catch (error) {
+      refuse("failed", (error as Error)?.message || "");
+    } finally {
+      busy = false;
+    }
+  }
+
+  return {
+    /** The web view is there: `post` sends one message to its page. */
+    attach(next: (message: string) => void) {
+      post = next;
+    },
+    /** One message from the page (`onMessage`). */
+    receive(data: unknown) {
+      if (closed) return;
+      const message = readCanvasMessage(data, canvas.actions);
+      if (!message) return;
+      switch (message.type) {
+        case "ready":
+          send({
+            type: "init",
+            actions: canvas.actions.map((action) => action.name),
+            state: canvas.state,
+            ui_state: options.uiState?.read() ?? null,
+            chat: options.chat !== false,
+          });
+          // The plugin's hooks, and its actions' tasks, write the state when they get there: it
+          // is read again for as long as the page is open.
+          poll();
+          return;
+        case "refresh":
+          void refresh(true);
+          return;
+        case "ui_state":
+          options.uiState?.write(message.value);
+          return;
+        case "refused":
+          send({ type: "action", action: message.action, ok: false, code: message.code });
+          return;
+        case "action":
+          void act(message.action, message.args);
+      }
+    },
+    close() {
+      closed = true;
+      post = null;
+      if (timer) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
+export type CanvasSession = ReturnType<typeof openCanvasSession>;
+
+/** The page's own state on this device, kept as JSON under one key per agent and plugin. */
+export function canvasUIStateStore(store: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void; removeItem?: (key: string) => void }, endpointRef: string, plugin: string) {
+  const key = `pluginCanvasUI:${endpointRef}:${plugin}`;
+  return {
+    read(): unknown {
+      try {
+        const raw = store.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    },
+    write(value: unknown) {
+      let raw: string;
+      try {
+        raw = JSON.stringify(value ?? null);
+      } catch {
+        return;
+      }
+      // Too large to keep: what was kept before stays.
+      if (raw.length > CANVAS_UI_STATE_MAX) return;
+      store.setItem(key, raw);
+    },
+  };
+}
+
+/* ---------- the canvas block of a reply ---------- */
+
+const CANVAS_BLOCK = /(^|\n)(`{3,}|~{3,})[ \t]*canvas[^\n]*\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/gu;
+const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u;
+
+/** The plugin a block's body names (`plugin=<name>`), "" when it names none. */
+export function canvasBlockPlugin(body: string) {
+  for (const line of String(body || "").split(/\r?\n/u)) {
+    const match = /^\s*plugin\s*=\s*(.+?)\s*$/u.exec(line);
+    if (!match) continue;
+    const name = match[1].replace(/^["']|["']$/gu, "");
+    return PLUGIN_NAME.test(name) && !name.includes("..") ? name : "";
+  }
+  return "";
+}
+
+/** The plugins whose canvas a text's blocks open, in order. */
+export function canvasBlockPlugins(source: string) {
+  const out: string[] = [];
+  for (const match of String(source || "").matchAll(CANVAS_BLOCK)) {
+    const name = canvasBlockPlugin(match[3]);
+    if (name) out.push(name);
+  }
+  return out;
+}
+
+/** The plugins whose skills a text names (`$plugin:skill`, internal/caprefs), lower-cased. */
+export function pluginReferences(source: string) {
+  const out: string[] = [];
+  for (const match of String(source || "").matchAll(/(^|[^A-Za-z0-9_])\$([A-Za-z0-9][A-Za-z0-9_.-]*):[A-Za-z0-9_]/gu)) {
+    out.push(match[2].toLowerCase());
+  }
+  return out;
+}
+
+/* ---------- from another page to the chat ---------- */
+
+/**
+ * What the chat page does when it next shows a conversation of `endpointRef`: opens the canvas of
+ * `plugin` (the Plugins page's "Open in chat").
+ */
+export const canvasIntent = signal<{ endpointRef: string; plugin: string } | null>(null);
+
+/* ---------- the message of an action's task ---------- */
+
+/**
+ * What a canvas action's task says, as the agent writes it (plugins.CanvasAction): "Canvas action
+ * `name` of plugin `name`", a blank line, then the arguments as a fenced JSON object. null for any
+ * other text.
+ */
+export function parseCanvasActionMessage(source: unknown): { action: string; plugin: string; args: Record<string, unknown> } | null {
+  const match = /^Canvas action `([a-z][a-z0-9_]{0,63})` of plugin `([A-Za-z0-9][A-Za-z0-9_.-]{0,63})`\n\n(`{3,})json\n([\s\S]*)\n\3$/u.exec(String(source ?? "").trim());
+  if (!match) return null;
+  try {
+    const args = JSON.parse(match[4]);
+    return isObject(args) ? { action: match[1], plugin: match[2], args } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An action's arguments as parameter rows, by name: text as it is, anything else as JSON. */
+export function canvasActionArgs(args: Record<string, unknown>) {
+  return Object.keys(args)
+    .sort()
+    .map((key) => ({ name: key, value: typeof args[key] === "string" ? (args[key] as string) : JSON.stringify(args[key]) }));
+}

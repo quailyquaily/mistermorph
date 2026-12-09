@@ -91,6 +91,20 @@ func lookup(node *yaml.Node, parts []string) *yaml.Node {
 	return node
 }
 
+// child is the node under parent at part, for a path that is being set: a mapping's value (nil
+// when it has no such key) or the entry of a list at that index. An index the list does not have
+// is an error: a list is not made longer by a path.
+func child(parent *yaml.Node, part string) (*yaml.Node, error) {
+	if parent.Kind != yaml.SequenceNode {
+		return configbootstrap.FindMappingValue(parent, part), nil
+	}
+	i, err := strconv.Atoi(part)
+	if err != nil || i < 0 || i >= len(parent.Content) {
+		return nil, fmt.Errorf("%q is not the index of an entry (the list has %d)", part, len(parent.Content))
+	}
+	return parent.Content[i], nil
+}
+
 func newGetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <path>",
@@ -150,23 +164,55 @@ func newSetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The way to the value goes through mappings and lists, as get reads them. A section
+			// that is not set is made; a value on the way is never replaced.
 			parent := root
-			for _, part := range parts[:len(parts)-1] {
-				next := configbootstrap.FindMappingValue(parent, part)
-				if next == nil || next.Kind != yaml.MappingNode {
+			for i, part := range parts[:len(parts)-1] {
+				at := strings.Join(parts[:i+1], ".")
+				next, err := child(parent, part)
+				if err != nil {
+					if unset {
+						return nil
+					}
+					return fmt.Errorf("%s: %w", at, err)
+				}
+				switch {
+				case next == nil:
 					if unset {
 						return nil
 					}
 					next = configbootstrap.EnsureMappingValue(parent, part)
-					if next.Kind != yaml.MappingNode {
-						return fmt.Errorf("%s is not a mapping", part)
+				case next.Kind == yaml.ScalarNode && next.ShortTag() == "!!null":
+					if unset {
+						return nil
 					}
+					*next = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+				case next.Kind != yaml.MappingNode && next.Kind != yaml.SequenceNode:
+					if unset {
+						return nil
+					}
+					return fmt.Errorf("%s is a value, not a section: no key can be set under it", at)
 				}
 				parent = next
 			}
 			key := parts[len(parts)-1]
+			index := -1
+			if parent.Kind == yaml.SequenceNode {
+				// In a list the last part is the index of an entry it has.
+				if _, err := child(parent, key); err != nil {
+					if unset {
+						return nil
+					}
+					return fmt.Errorf("%s: %w", args[0], err)
+				}
+				index, _ = strconv.Atoi(key)
+			}
 			if unset {
-				configbootstrap.DeleteMappingKey(parent, key)
+				if index >= 0 {
+					parent.Content = append(parent.Content[:index], parent.Content[index+1:]...)
+				} else {
+					configbootstrap.DeleteMappingKey(parent, key)
+				}
 				pruneEmpty(root, parts[:len(parts)-1])
 			} else {
 				var value yaml.Node
@@ -183,8 +229,12 @@ func newSetCmd() *cobra.Command {
 						return err
 					}
 				}
-				configbootstrap.DeleteMappingKey(parent, key)
-				parent.Content = append(parent.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, node)
+				if index >= 0 {
+					parent.Content[index] = node
+				} else {
+					configbootstrap.DeleteMappingKey(parent, key)
+					parent.Content = append(parent.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, node)
+				}
 			}
 			// Also when the name came inside a larger value (config set console '{...}').
 			if _, err := checkConsoleUserName(doc, nil); err != nil {

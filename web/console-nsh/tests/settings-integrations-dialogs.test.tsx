@@ -80,6 +80,7 @@ test("Connection test: shows the running benchmarks, then the results with their
       benchmarks: [
         { id: "text_reply", ok: true, duration_ms: 1250, detail: "hello", raw_response: "Hello there" },
         { id: "tool_calling", ok: false, duration_ms: 12500, error: "no tool call", raw_response: "" },
+        { id: "speed", ok: true, duration_ms: 9400, detail: "42.5 tokens/s", raw_response: "1\n2", first_token_ms: 480, tokens_per_second: 42.5, output_tokens: 380 },
       ],
     },
   });
@@ -89,26 +90,33 @@ test("Connection test: shows the running benchmarks, then the results with their
   expect(app.texts()).toContain("gpt-5.2");
   expect(app.texts()).toContain("JSON Response");
   expect(app.texts()).toContain("Judgments (decision route)");
+  expect(app.texts()).toContain("Speed");
   expect(app.texts().filter((text) => text === "Running").length).toBe(5);
   await app.host.send("morph.fixture.finish");
   await app.waitFor("LLM returned text correctly");
   expect(app.texts()).toContain("1.25s");
   expect(app.texts()).toContain("12.5s");
   expect(app.texts()).toContain("LLM cannot call tools");
+  // Speed gives what it measured: the rate, then how long the first token took.
+  expect(app.texts()).toContain("42.5 tokens/s · first token in 0.48s");
   expect(app.shows("JSON Response")).toBe(false);
   await app.press("id:connection-test-toggle-text_reply");
   await app.waitFor("Hello there");
   await app.press("id:connection-test-toggle-tool_calling");
   await app.waitFor("No raw response was captured for this benchmark.");
   expect(app.shows("Hello there")).toBe(false);
-  await app.press("Run Again");
+  // The dialog has no buttons of its own: it closes from its title bar, and opening it again
+  // runs the benchmarks again.
+  expect(app.shows("Run Again")).toBe(false);
+  expect(app.shows("text:Close")).toBe(false);
+  await app.press("label:Close");
+  await app.waitFor("id:connection-test-dialog", { state: "gone" });
+  await app.press("Test connection");
   await app.waitUntil(() => eventsNamed("connection.retry").length === 2);
   await app.waitFor("Text Response");
   expect(app.shows("LLM returned text correctly")).toBe(false);
   await app.host.send("morph.fixture.finish");
   await app.waitFor("LLM returned text correctly");
-  await app.press("text:Close");
-  await app.waitFor("id:connection-test-dialog", { state: "gone" });
 });
 
 test("Connection test: an evaluate-only provider runs one benchmark; a failure shows the error", async () => {

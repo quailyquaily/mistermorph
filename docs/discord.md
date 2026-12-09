@@ -113,7 +113,7 @@ send_file   upload a file from file_cache_dir (up to 10 MB)
 
 ## Approvals
 
-When a tool needs approval, the bot posts what is asked and why, with **Approve** and **Deny** buttons. Anyone who may use the bot in that conversation can press them, and the decision is recorded as theirs. The message then shows the outcome in place of the buttons. The text commands `/approve <id>` and `/deny <id>` work too; in servers, mention the bot.
+When a tool needs approval, the bot posts what is asked and why, with **Approve** and **Deny** buttons. Anyone who may use the bot in that conversation can press them, and the decision is recorded as theirs. The message then shows the outcome in place of the buttons; so does a decision made in the Console, and an approval that expires or fails. The text commands `/approve <id>` and `/deny <id>` work too; in servers, mention the bot.
 
 ## Contacts and Agent pairing
 

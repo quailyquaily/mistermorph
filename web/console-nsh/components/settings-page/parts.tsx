@@ -387,31 +387,17 @@ export function PlaceholderButton(props: { label: string; icon?: IconName; disab
 }
 
 /**
- * The head of a side pane (AppSidePane's AppSection head): one 50pt row, the mono caps title (its
- * own case with `literal`), the meta beside it on one line, then the pane's plain icon buttons.
+ * A pane's head: its controls at the right, the close button last. It has no title: the pane was
+ * opened from the item it is about, which is still in the list behind it. `lead` goes at the left
+ * (a way back, in a pane with pages of its own).
  */
-export function PaneHead(props: { title: string; meta?: string; literal?: boolean; actions?: JSX.Element; lead?: JSX.Element }) {
+export function PaneHead(props: { actions?: JSX.Element; lead?: JSX.Element }) {
   return (
-    <View class={`flex-row items-center gap-2.5 ${headRowClass()} border-b border-line-soft bg-paper px-4`} style={headRowHeight(50)}>
+    <View class={`flex-row items-center gap-2.5 ${headRowClass()} px-4`} style={headRowHeight(50)}>
       <If when={props.lead}>
         <View class="-ml-2 -mr-1 h-8 flex-row items-center">{props.lead}</View>
       </If>
-      <Text
-        role="header"
-        class={`shrink font-mono text-(--text-11) font-semibold leading-(--leading-15-4) text-subtle ${
-          props.literal ? "tracking-[0.02em]" : "uppercase tracking-[0.1em]"
-        }`}
-        style={{ numberOfLines: textEnlarged() ? 0 : 1 }}
-      >
-        {props.title}
-      </Text>
-      <View class={`min-w-0 ${headMetaClass()}`}>
-        <If when={props.meta}>
-          <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" style={{ numberOfLines: 1 }}>
-            {props.meta}
-          </Text>
-        </If>
-      </View>
+      <View class="min-w-0 flex-1" />
       <If when={props.actions}>
         <View class="-mr-1.5 h-8 flex-row items-center gap-1">{props.actions}</View>
       </If>

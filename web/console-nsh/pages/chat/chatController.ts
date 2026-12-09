@@ -147,7 +147,7 @@ import type { ElevationAnswer, ElevationState } from "../../components/chat/Chat
 import type { QuestionAnswer, QuestionState } from "../../components/chat/ChatQuestionCard";
 import { hasArtifactBlock } from "../../components/chat/ChatRichContent";
 import { createTopicCanvas } from "./topicCanvas";
-import { parseCanvasActionMessage } from "../../lib/skillCanvas";
+import { parseCanvasActionMessage } from "../../lib/pluginCanvas";
 import { createReceivedFiles, receivedFileKey } from "../../components/chat/ReceivedFile";
 import { receivedFileTooLarge, receivedFileURL } from "../../lib/core/received-files.js";
 import { keyedState } from "../../components/chat/rowState";
@@ -430,7 +430,11 @@ export function createChatController() {
 
   const mobileMode = () => isMobile();
   const routeTopicID = () => normalizeTopicID(currentRoute().params.topic_id);
-  const selectedEndpoint = () => runtimeEndpointByRef(endpointState.selectedRef);
+  // The page's own agent, the one its address names (a page is made per agent, lib/router.ts
+  // `pageInstanceKey`). Not the agent selected now: on its way out to another agent's page, that
+  // is the next page's, and this one must not load it.
+  const pageEndpointRef = () => endpointRefFromRouteParam(currentRoute().params.endpoint_ref);
+  const selectedEndpoint = () => runtimeEndpointByRef(pageEndpointRef());
   const submitEndpointRef = computed(() => {
     const selected = selectedEndpoint();
     if (!selected) return "";
@@ -536,6 +540,9 @@ export function createChatController() {
   // that message, and is dropped (refreshHistory).
   let historySends = 0;
   const historyAskedAt = new Map<string, number>();
+  // The rows a send put on screen, and which send it was: a history answer asked for before that
+  // send does not have its task, and the rows stay after it (loadHistory).
+  const sentRows = new Map<string, number>();
   const err = signal("");
   const workspaceDir = signal("");
   // The home directory of the host the workspaces are on (`home_dir`, from that runtime), and the
@@ -593,6 +600,9 @@ export function createChatController() {
   let pollGeneration = 0;
   const streamSockets = new Map<string, { socket: WebSocket; historyID: string; endpointRef: string; closing: boolean }>();
   const approvalDetailAttempts = new Set<string>();
+  // The approvals whose decision is on its way (by request ID): their buttons wait for the answer,
+  // whatever the task's polls and reloads make of its row meanwhile.
+  const approvalDecisions = signal<ReadonlySet<string>>(new Set());
   let composer: ComposerHandle | null = null;
   // The focus a new topic's composer asks for as it opens (focusComposerOnEntry).
   const entryFocus = createEntryFocus(focusComposer);
@@ -1379,7 +1389,7 @@ export function createChatController() {
   const workspaceDirDisplay = () => workspacePathDisplay(workspaceDir(), workspaceHomeDir());
   // A TODO item's topic shows the workspace its runs use, read-only, and only when there is one.
   const workspaceTabAvailable = () => !selectedTopicIsCron() || Boolean(String(workspaceDir() || "").trim());
-  // The conversation's canvas (topicCanvas.ts): the page of a skill it used, in a tab of the panel.
+  // The conversation's canvas (topicCanvas.ts): the page of a plugin it used, in a tab of the panel.
   const canvas = createTopicCanvas({
     endpointRef: () => submitEndpointRef(),
     topicID: () => workspaceTopicID(),
@@ -1387,14 +1397,12 @@ export function createChatController() {
     replyDone: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && normalizeTaskStatus(item?.status) === "done",
     replyRunning: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && !isTerminalStatus(normalizeTaskStatus(item?.status)),
     show: () => showCanvasSidebar(),
-    draft: (text) => setTaskInput(text),
-    draftScope: () => composerFileDraftKey(composerDraftScope()),
   });
   /** The canvas sidebar is there: asked for, beside a conversation that has a canvas. */
   function canvasSidebarOpen() {
     return canvasSidebarWanted() && workspaceSidebarAvailable() && canvas.available();
   }
-  const canvasToggleLabel = () => t(canvasSidebarOpen() ? "chat_canvas_close" : "chat_canvas_open", { name: canvas.skillName() });
+  const canvasToggleLabel = () => t(canvasSidebarOpen() ? "chat_canvas_close" : "chat_canvas_open", { name: canvas.title() });
   function showCanvasSidebar() {
     if (!untracked(workspaceSidebarAvailable)) return;
     batch(() => {
@@ -2726,13 +2734,18 @@ export function createChatController() {
     // A socket dropped while the page was in the background is replaced.
     if (existing && existing.historyID === historyID && existing.endpointRef === endpointRef && existing.socket.readyState <= WebSocket.OPEN) return;
     closeTaskStream(key);
+    // Followed from here on, as a poll's task is (pollTask): until it ends or the conversation is left.
+    if (!trackedTasks.has(key)) trackedTasks.set(key, { historyID, endpointRef, failures: 0 });
+    const generation = pollGeneration;
     let ticket = "";
     try {
       ticket = String((await createConsoleStreamTicket())?.ticket || "").trim();
     } catch {
       return;
     }
-    if (!viewActive) return;
+    // While the ticket was on its way: the conversation was left, the task ended, or another
+    // request's socket came first.
+    if (!viewActive || generation !== pollGeneration || !trackedTasks.has(key) || streamSockets.has(key)) return;
     const url = buildConsoleStreamURL(ticket, key, endpointRef);
     if (!url) return;
     let socket: WebSocket;
@@ -2997,7 +3010,6 @@ export function createChatController() {
         topicID: normalizeTopicID(detail?.topic_id),
         steeredInto: String(detail?.steer_target_task_id || existing?.steeredInto || "").trim(),
         approval: nextApproval,
-        approvalBusy: false,
         approvalError: "",
         status,
         outcome: taskOutcome(detail),
@@ -3040,7 +3052,6 @@ export function createChatController() {
       releaseStop(taskStopKey(endpointRef, key));
       patchAgentHistoryItem(taskID, historyID, {
         status: "failed",
-        approvalBusy: false,
         approvalError: "",
         text: errorMessage(error, t("msg_load_failed")),
         rawJSON: "",
@@ -3284,20 +3295,27 @@ export function createChatController() {
       }
       const path = historyPath();
       const key = resourceKey("chat", "history", endpointRef, path);
-      const show = (data: any) => {
+      // `asked`: how many messages had been sent when `data` was asked for.
+      const show = (data: any, asked: number) => {
         const tasks = Array.isArray(data?.items) ? data.items : [];
         historyNextCursor.set(String(data?.next_cursor || "").trim());
         if (untracked(consoleTopicsEnabled)) applyComposerTopicLLMProfile(lastUsedChatLLMProfile(tasks));
         const current = untracked(chatHistoryItems);
-        const next = keepHistoryItemIDs(
+        const loaded = keepHistoryItemIDs(
           current,
           keepLiveTaskState(current, taskListHistoryItems(tasks, t, { agentName: untracked(activeAgentName), endpointRef, locale: currentLocale() })),
         );
+        // A message sent since: the answer does not have it, and it stays on screen after it.
+        const have = new Set(loaded.map((item) => item.id));
+        const next = [...loaded, ...current.filter((item) => (sentRows.get(item.id) ?? 0) > asked && !have.has(item.id))];
+        const shown = new Set(next.map((item) => item.id));
+        for (const id of [...sentRows.keys()]) if (!shown.has(id)) sentRows.delete(id);
         batch(() => {
           replaceHistoryItems(next.length > 0 ? next : [emptyHistoryItem()]);
           historyLoadError.set(null);
         });
       };
+      const sendsAtStart = historySends;
       // Another conversation is on screen (or none): this one as it was last time shows while the
       // runtime answers. Its finished runs only (keepHistoryAnswer), so no reply is shown stopped
       // half way; the answer brings the running ones.
@@ -3307,7 +3325,7 @@ export function createChatController() {
         if (!viewActive || version !== historyLoadVersion) return true;
         if (Array.isArray(cached?.items) && cached.items.length > 0) {
           batch(() => {
-            show(cached);
+            show(cached, sendsAtStart);
             historyItemsScope.set(scope);
           });
           scrollHistoryToBottom({ force: true });
@@ -3317,7 +3335,7 @@ export function createChatController() {
       const data = await requestHistory(key, endpointRef, path);
       keepHistoryAnswer(key, data);
       if (!viewActive || version !== historyLoadVersion) return true;
-      show(data);
+      show(data, historyAskedAt.get(key) ?? historySends);
       // The list follows its end while it is there: moved away from it meanwhile, the user stays.
       if (!shownFromLastTime) scrollHistoryToBottom({ force: true });
       void loadApprovalDetails(endpointRef, version);
@@ -3771,13 +3789,18 @@ export function createChatController() {
     }
   }
 
+  const approvalBusy = (item: HistoryItem) => approvalDecisions().has(String(item?.approval?.approvalRequestID || "").trim());
+
   async function decideHistoryApproval(item: HistoryItem, decision: "approve" | "deny") {
     const approvalRequestID = String(item?.approval?.approvalRequestID || "").trim();
     const taskID = String(item?.taskId || "").trim();
     const itemID = String(item?.id || "").trim();
     if (!approvalRequestID || !taskID || !itemID) return;
+    // One decision at a time: a second press while the first is on its way asks nothing.
+    if (untracked(approvalDecisions).has(approvalRequestID)) return;
     const endpointRef = untracked(submitEndpointRef);
-    patchHistoryItem(itemID, { approvalBusy: true, approvalError: "" });
+    approvalDecisions.update((set) => new Set([...set, approvalRequestID]));
+    patchHistoryItem(itemID, { approvalError: "" });
     try {
       const result = await runtimeApiFetchForEndpoint(endpointRef, `/approvals/${encodeURIComponent(approvalRequestID)}/${decision}`, {
         method: "POST",
@@ -3786,13 +3809,12 @@ export function createChatController() {
       const decisionError = String(result?.error || "").trim();
       if (decision === "approve") {
         if (result?.resumed === false && decisionError) {
-          patchHistoryItem(itemID, { approval: null, approvalBusy: false, approvalError: "", status: "failed", text: decisionError });
+          patchHistoryItem(itemID, { approval: null, approvalError: "", status: "failed", text: decisionError });
           await pollTask(taskID, itemID, endpointRef);
           return;
         }
         patchHistoryItem(itemID, {
           approval: null,
-          approvalBusy: false,
           approvalError: "",
           status: "queued",
           text: buildPollingHint(untracked(activeAgentName), t, historyPendingSeed(item, taskID)),
@@ -3801,7 +3823,6 @@ export function createChatController() {
       } else {
         patchHistoryItem(itemID, {
           approval: { ...item.approval, message: t("chat_approval_denied"), status: "denied" },
-          approvalBusy: false,
           approvalError: "",
           status: "canceled",
           text: t("chat_approval_denied"),
@@ -3809,7 +3830,9 @@ export function createChatController() {
       }
       await pollTask(taskID, itemID, endpointRef);
     } catch (error) {
-      patchHistoryItem(itemID, { approvalBusy: false, approvalError: errorMessage(error, t("msg_load_failed")) });
+      patchHistoryItem(itemID, { approvalError: errorMessage(error, t("msg_load_failed")) });
+    } finally {
+      approvalDecisions.update((set) => new Set([...set].filter((id) => id !== approvalRequestID)));
     }
   }
 
@@ -4009,6 +4032,8 @@ export function createChatController() {
       pendingSeed,
       presentation: isContextCompactCommand(task) ? "context-compact" : "",
     });
+    sentRows.set(userHistoryID, historySends);
+    sentRows.set(agentHistoryID, historySends);
     scrollHistoryToBottom({ smooth: true });
 
     try {
@@ -4400,7 +4425,7 @@ export function createChatController() {
     detail: () => activityDetail(),
     focusReturn: () => detailFocusReturn.key(),
     autoPreviewItemID: () => autoPreviewHistoryID(),
-    onOpenCanvas: (skillId) => canvas.open(skillId),
+    onOpenCanvas: (plugin) => canvas.open(plugin),
     previews,
     receivedFiles,
     questions: keyedState<QuestionState>(),
@@ -4414,6 +4439,7 @@ export function createChatController() {
     onPreviewFile: previewComposerFile,
     onOpenDetail: openActivityDetail,
     onTimeClick: clickHistoryTime,
+    approvalBusy,
     onApprove: (item) => void decideHistoryApproval(item, "approve"),
     onDeny: (item) => void decideHistoryApproval(item, "deny"),
     onQuestionAnswer: (item, answer) => void answerHistoryQuestion(item, answer),
@@ -4493,7 +4519,7 @@ export function createChatController() {
   // Loading starts once the agent is known, and starts again for another agent.
   let loadedEndpointKey: string | null = null;
   effect(() => {
-    const key = `${endpointState.selectedRef}\u0000${submitEndpointRef()}`;
+    const key = `${pageEndpointRef()}\u0000${submitEndpointRef()}`;
     untracked(() => {
       const first = loadedEndpointKey === null;
       if (key === loadedEndpointKey) return;

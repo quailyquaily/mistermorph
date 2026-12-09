@@ -104,6 +104,9 @@ type transport struct {
 
 	status   atomic.Value // string
 	onStatus func(string)
+	// statusMu orders the changes: the poll loop and the sends both set the status, and onStatus
+	// must hear them in the order they were stored.
+	statusMu sync.Mutex
 	agent    atomic.Value // string
 	names    sync.Map     // user id -> profile name, gathered across polls
 }
@@ -116,6 +119,8 @@ func newTransport(client *whatsappapi.Client, logger *slog.Logger, now func() ti
 }
 
 func (t *transport) setStatus(status string) {
+	t.statusMu.Lock()
+	defer t.statusMu.Unlock()
 	if previous, _ := t.status.Swap(status).(string); previous != status {
 		t.logger.Info("connection_status", "status", status)
 		if t.onStatus != nil {

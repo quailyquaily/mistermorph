@@ -17,8 +17,9 @@ export const DEFAULT_PROVIDER_MODELS = {
   xai_oauth: "grok-4.5",
   deepseek: "deepseek-v4-flash",
   kimi: "kimi-k3",
+  qwen: "qwen4-35b-a3b",
   groq: "openai/gpt-oss-120b",
-  meta: "muse-spark-1.1",
+  meta: "muse-spark-1.3",
   sakana: "fugu-ultra-20260615",
 };
 

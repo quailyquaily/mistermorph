@@ -61,6 +61,7 @@ import { MobileBarSpacer, mobileBarRoom } from "./frame/mobileBar";
 import { boundsFrame, createPartProbe, type PartFrame, type PartLayoutListener } from "./shared/partProbe";
 import type { ScrollMemory } from "../lib/scrollMemory";
 import { isMobile, rightSheetPopupStyle } from "../lib/shell";
+import { SidePaneResizer, sidePaneWidth } from "./shared/sidePaneWidth";
 import { DIALOG_SHEET_WIDTH, dialogIsSheet, mobilePopups, popupSheets } from "../lib/layout";
 import { shortcutsEligible } from "../lib/shortcutPolicy";
 
@@ -2371,7 +2372,7 @@ export function watchDialogs(watcher: ((name: string) => DialogProbe | undefined
 
 // Every dialog is one layer of nsh's, a `Dialog` (a modal root), on every platform: the newest
 // modal is above all the others and the app's own root, so a dialog opened from a sheet (the
-// chat's WorkspaceSheet, a SidePane, the skill store's panel: nsh 0.6's `Sheet` is a modal root
+// chat's WorkspaceSheet, a SidePane: nsh 0.6's `Sheet` is a modal root
 // too) is above it, scrim and paper, and takes the presses, Escape and Android's Back until it is
 // gone. Never an `Overlay`: an overlay is drawn in the root around its node (the app's, for a
 // dialog declared on a page), which is under every open sheet. On Android the layer reaches
@@ -3234,55 +3235,36 @@ export function BackButton(props: {
 /* ---------- side pane and floating action ---------- */
 
 /**
- * The panel at the right of a list that edits or inspects one of its items (the Vue console's
- * AppSidePane). On wide windows it is a column beside the list: put it last in a `flex-row`.
- * With `sheet` (phones) it is a drawer from the right over a scrim. Escape closes it.
+ * The panel that edits or inspects one item of a list (the Vue console's AppSidePane): a drawer
+ * from the right over a scrim, on wide windows as on phones, so the list keeps its width and the
+ * pane reads as a thing opened, not a column of the page. Escape, and a press on the scrim, close it.
+ * On a wide window its left edge is dragged to set its width, which every pane then has
+ * (components/shared/sidePaneWidth.tsx).
  * The drawer is a layer over the whole surface, outside the app's frame: its paper runs to the top,
  * right and bottom edges and its padding takes the system bars' and cutouts' insets, once
- * (lib/shell.ts `rightSheetPopupStyle`), so what is put in it needs none. The column is inside
- * the frame, which has taken them already.
+ * (lib/shell.ts `rightSheetPopupStyle`), so what is put in it needs none.
  */
 export function SidePane(props: {
   open: boolean;
   onClose: () => void;
-  sheet?: boolean;
   label?: string;
   class?: string;
   children?: JSX.Element;
 }) {
   return (
-    <If
-      when={props.sheet}
-      else={
-        <If when={props.open}>
-          <SidePaneColumn onClose={props.onClose} label={props.label} class={props.class}>
-            {props.children}
-          </SidePaneColumn>
-        </If>
-      }
+    <Sheet
+      open={props.open}
+      side="right"
+      onOpenChange={({ open }) => {
+        if (!open) props.onClose();
+      }}
+      backdropClass="bg-scrim"
+      popupClass={`relative h-full border-l border-line bg-card ${props.class ?? ""}`}
+      popupStyle={{ ...rightSheetPopupStyle(), width: sidePaneWidth() }}
     >
-      <Sheet
-        open={props.open}
-        side="right"
-        onOpenChange={({ open }) => {
-          if (!open) props.onClose();
-        }}
-        backdropClass="bg-scrim"
-        popupClass={`h-full w-[88%] max-w-md border-l border-line bg-card ${props.class ?? ""}`}
-        popupStyle={rightSheetPopupStyle()}
-      >
-        {props.children}
-      </Sheet>
-    </If>
-  );
-}
-
-function SidePaneColumn(props: { onClose: () => void; label?: string; class?: string; children?: JSX.Element }) {
-  bindPaneEscape(() => props.onClose());
-  return (
-    <View accessibilityLabel={props.label} class={`w-96 border-l border-line-faint bg-card ${props.class ?? ""}`}>
       {props.children}
-    </View>
+      <SidePaneResizer />
+    </Sheet>
   );
 }
 

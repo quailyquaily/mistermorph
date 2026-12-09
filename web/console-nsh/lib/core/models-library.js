@@ -22,6 +22,7 @@ export const PROVIDER_NAMES = {
   sakana: "Sakana",
   groq: "Groq",
   meta: "Meta",
+  qwen: "Qwen",
 };
 
 /** A request to price: its input and output tokens, and the share of the input read from cache (0 to 100). */

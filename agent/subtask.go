@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -154,7 +155,15 @@ func BuildSubtaskTask(task string, outputSchema string) string {
 	return b.String()
 }
 
+// ErrSubtaskNeedsApproval ends a subtask whose tool call needs the user's approval: a subtask
+// cannot pause for one.
+var ErrSubtaskNeedsApproval = errors.New("a subtask cannot ask for the user's approval: the tool call needs it and did not run; call that tool directly from the parent task")
+
 func SubtaskResultFromFinal(taskID string, outputSchema string, final *Final) *SubtaskResult {
+	// A paused run is not a finished one.
+	if isPending(final) {
+		return FailedSubtaskResult(taskID, ErrSubtaskNeedsApproval)
+	}
 	outputSchema = strings.TrimSpace(outputSchema)
 	if outputSchema != "" {
 		return structuredSubtaskResultFromFinal(taskID, outputSchema, final)

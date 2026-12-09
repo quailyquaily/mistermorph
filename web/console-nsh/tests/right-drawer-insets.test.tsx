@@ -1,10 +1,10 @@
 // The phone's drawers from the right and the system's bars and cutouts (lib/systemInsets.ts
 // `rightSheetInsets`, lib/shell.ts `rightSheetPopupStyle`): the shared `SidePane` sheet (Settings'
-// panes, the channels' settings, Audit's details, ...), the skill store's panel and the chat's
+// panes, the channels' settings, Audit's details, ...) and the chat's
 // workspace sheet are layers over the whole surface, outside the app's frame. Each pads its popup
 // by the insets of the edges it touches, once: the paper runs under the bars, the head, the
-// scrolling body and the foot's actions stay clear of them. A wide window's pane is a column inside
-// the frame and pads nothing. Frames come from tests/fixtures/right-drawers-app.tsx, laid out by
+// scrolling body and the foot's actions stay clear of them. A wide window's pane is the same drawer.
+// Frames come from tests/fixtures/right-drawers-app.tsx, laid out by
 // the headless engine: no device, no software keyboard (its part is checked on the numbers).
 import type { Platform, SafeArea } from "nsh/test";
 import { expect, open, test } from "nsh/test";
@@ -12,9 +12,9 @@ import { rightSheetInsets, rightSheetPadding } from "../lib/systemInsets";
 
 type Frame = { x: number; y: number; w: number; h: number; px?: number; py?: number };
 
-const SHEETS = ["side", "store", "workspace"] as const;
+const SHEETS = ["side", "workspace"] as const;
 const PARTS = ["body", "head", "scroll", "foot"] as const;
-/** The skill store's card stands this far in from its sheet's edges (SkillStorePage.tsx). */
+/** A sheet whose card stands in from its edges by gaps of its own. */
 const STORE_GAPS = { top: 6, right: 4, bottom: 4 };
 const NO_GAPS = { top: 0, right: 0, bottom: 0 };
 const NONE = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -25,7 +25,7 @@ async function openDrawers(options: { platform: Platform; width?: number; height
   const app = await open("./fixtures/right-drawers-app.tsx", { width, height, locale: "en-US", platform: options.platform, safeArea: options.safeArea });
   const frames = () => JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as Record<string, Frame>;
   const placed = (name: string) => frames()[name]?.py !== undefined;
-  await app.waitUntil(() => [...SHEETS, "column"].every((sheet) => PARTS.every((part) => placed(`${sheet}-${part}`))) && placed("page"));
+  await app.waitUntil(() => SHEETS.every((sheet) => PARTS.every((part) => placed(`${sheet}-${part}`))) && placed("page"));
   return { app, frames, width, height };
 }
 
@@ -88,8 +88,6 @@ for (const [name, options, area] of CASES) {
     const f = frames();
     expectInside(f, "side", { width, height }, area);
     expectInside(f, "workspace", { width, height }, area);
-    // The skill store's card keeps its own small gaps from the sheet's edges on top of the insets.
-    expectInside(f, "store", { width, height }, area, STORE_GAPS);
   });
 }
 
@@ -100,37 +98,21 @@ for (const [name, options] of [
   ["a desktop window", { platform: "linux", width: 1280, height: 800 }],
   ["a Mac window", { platform: "macos", width: 1280, height: 800 }],
 ] as Array<[string, { platform: Platform; width?: number; height?: number; safeArea?: SafeArea }]>) {
-  test(`in ${name} the drawers are as they were: no inset, the store's own gaps only`, async () => {
+  test(`in ${name} the drawers are as they were: no inset`, async () => {
     const { frames, width, height } = await openDrawers(options);
     const f = frames();
     expectInside(f, "side", { width, height }, NONE);
     expectInside(f, "workspace", { width, height }, NONE);
-    expectInside(f, "store", { width, height }, NONE, STORE_GAPS);
   });
 }
 
-test("a pane beside the list is inside the frame, which has taken the insets: it pads nothing", async () => {
-  const area = { top: 24, right: 48, bottom: 0, left: 32 };
-  const { frames } = await openDrawers({ platform: "android", width: 844, height: 390, safeArea: area });
-  const f = frames();
-  // The frame moved the page inside the bars; the column starts where the page's row does.
-  near(f.page.py!, area.top);
-  near(f.page.px!, area.left);
-  near(f["column-body"].px! + f["column-body"].w, 844 - area.right);
-  // Its head is at the column's own top (under the page's two lines of text), with no inset inside.
-  near(f["column-head"].y, 0);
-  near(f["column-body"].w, 160 - 1);
-  near(f["column-foot"].py! + f["column-foot"].h, 390 - area.bottom);
-  near(f["column-body"].h, f["column-head"].h + f["column-scroll"].h + f["column-foot"].h);
-});
-
 test("the drawers' actions are pressed where they are drawn, and each closes its own drawer", async () => {
   const { app } = await openDrawers({ platform: "android", safeArea: { top: 24, right: 0, bottom: 48, left: 0 } });
-  // The newest sheet is on top: the store's, then the side pane, then the workspace sheet.
-  for (const [index, sheet] of ["store", "side", "workspace"].entries()) {
+  // The newer sheet is on top: the side pane, then the workspace sheet.
+  for (const [index, sheet] of ["side", "workspace"].entries()) {
     await app.press(`id:${sheet}-close`);
     await app.waitFor(`id:${sheet}-close`, { state: "gone" });
-    expect(app.texts()).toContain(`closed=${["store", "side", "workspace"].slice(0, index + 1).join(",")}`);
+    expect(app.texts()).toContain(`closed=${["side", "workspace"].slice(0, index + 1).join(",")}`);
   }
 });
 
@@ -145,7 +127,6 @@ test("a turn of the phone lays the drawers out again inside the same insets", as
   const f = frames();
   expectInside(f, "side", { width: 844, height: 390 }, area);
   expectInside(f, "workspace", { width: 844, height: 390 }, area);
-  expectInside(f, "store", { width: 844, height: 390 }, area, STORE_GAPS);
 });
 
 test("the right sheet's insets: top, right and bottom from the system, nothing for the keyboard twice", () => {
@@ -166,7 +147,7 @@ test("the right sheet's insets: top, right and bottom from the system, nothing f
 test("the right sheet's padding: the insets once, on top of the sheet's own gaps; nothing where there are none", () => {
   // No insets on this platform, no padding of its own: no style at all (the classes stand).
   expect(rightSheetPadding(null)).toBe(undefined);
-  // No insets, own gaps: the gaps alone (the skill store in a browser).
+  // No insets, own gaps: the gaps alone.
   expect(rightSheetPadding(null, STORE_GAPS)).toEqual({ paddingTop: 6, paddingRight: 4, paddingBottom: 4 });
   // Zero insets: zero padding.
   expect(rightSheetPadding(NONE)).toEqual({ paddingTop: 0, paddingRight: 0, paddingBottom: 0 });

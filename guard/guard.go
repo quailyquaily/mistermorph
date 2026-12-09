@@ -106,7 +106,10 @@ func (g *Guard) Evaluate(ctx context.Context, meta Meta, a Action) (Result, erro
 	return res, nil
 }
 
-func (g *Guard) RequestApproval(ctx context.Context, meta Meta, a Action, pre Result, actionSummaryRedacted string, resumeState []byte) (string, error) {
+// RequestApproval stores a pending approval for a. resumeState is the paused run; finishedState is
+// what the record keeps in its place once it can no longer be resumed (see
+// ApprovalRecord.FinishedState), nil to keep resumeState.
+func (g *Guard) RequestApproval(ctx context.Context, meta Meta, a Action, pre Result, actionSummaryRedacted string, resumeState []byte, finishedState []byte) (string, error) {
 	// Forced-approval tools can always ask, including on an approvals-only guard.
 	forced := a.Type == ActionToolCallPre && RequiresForcedApproval(a.ToolName)
 	if g == nil || (!g.cfg.Enabled && !forced) {
@@ -140,6 +143,7 @@ func (g *Guard) RequestApproval(ctx context.Context, meta Meta, a Action, pre Re
 		Reasons:               append([]string{}, pre.Reasons...),
 		ActionSummaryRedacted: strings.TrimSpace(actionSummaryRedacted),
 		ResumeState:           resumeState,
+		FinishedState:         finishedState,
 	}
 	id, err := g.approvals.Create(ctx, rec)
 	if err != nil {
@@ -183,18 +187,20 @@ func (g *Guard) ResolveApproval(ctx context.Context, id string, status ApprovalS
 	if g == nil || g.approvals == nil {
 		return fmt.Errorf("approvals not configured")
 	}
-	if err := g.approvals.Resolve(ctx, id, status, actor, comment); err != nil {
-		return err
+	// A late approval is stored as expired: that resolution is audited too, and its error returned.
+	resolveErr := g.approvals.Resolve(ctx, id, status, actor, comment)
+	if resolveErr != nil && !errors.Is(resolveErr, ErrApprovalExpired) {
+		return resolveErr
 	}
 	// Emit a follow-up audit event for the resolution (safe/redacted by construction).
 	rec, ok, err := g.approvals.Get(ctx, id)
 	if err != nil {
-		return err
+		return errors.Join(resolveErr, err)
 	}
 	if ok {
-		return g.emitApprovalResolutionAudit(ctx, rec)
+		return errors.Join(resolveErr, g.emitApprovalResolutionAudit(ctx, rec))
 	}
-	return nil
+	return resolveErr
 }
 
 func (g *Guard) Close() error {

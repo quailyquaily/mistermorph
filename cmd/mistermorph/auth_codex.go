@@ -105,7 +105,7 @@ func runCodexLogin(ctx context.Context, opts codexLoginOptions) error {
 		if err != nil {
 			return err
 		}
-		if err := codexauth.WriteToken(stateDir, token); err != nil {
+		if err := codexauth.Login(stateDir, token); err != nil {
 			return err
 		}
 		configUpdated, configPath, autoUpdated, err := maybeSetCodexAsDefaultLLM(opts.SetDefault)
@@ -317,7 +317,7 @@ func runCodexStatus() error {
 }
 
 func runCodexLogout() error {
-	removed, err := codexauth.DeleteToken(viper.GetString("file_state_dir"))
+	removed, err := codexauth.Logout(viper.GetString("file_state_dir"))
 	if err != nil {
 		return err
 	}

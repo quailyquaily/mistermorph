@@ -6,9 +6,13 @@
 #   achievements.sh lookup    the agent searched or read the web (PostToolUse)
 #   achievements.sh file      the agent wrote a file (PostToolUse)
 #   achievements.sh show      print the badges, for the skill
+#   achievements.sh state     print the badges as JSON, as the plugin's page shows them
+#   achievements.sh goal      the page's set_goal action: mark the badge the person is going for
+#                             (its id is in the JSON on standard input), or unmark it
 #
 # Everything is kept in the plugin's data folder as plain text: one line per event, so two
-# conversations at once cannot lose a count.
+# conversations at once cannot lose a count. state.json there is what the plugin's page shows
+# (canvas/index.html); it is written again after each event.
 set -u
 
 data="${MORPH_PLUGIN_DATA:-${ACHIEVEMENTS_DATA:-}}"
@@ -56,9 +60,94 @@ earned() {
 
 unlocked() { [ -f "$data/unlocked.tsv" ] && grep -q "^$1	" "$data/unlocked.tsv"; }
 
+# The counts so far. `best` is the most messages one conversation had; `streak` the days running
+# up to today, 0 once a day was missed.
+tally() {
+  messages=$(count messages.log)
+  lookups=$(count lookups.log)
+  files=$(count files.log)
+  conversations=0 best=0
+  if [ -f "$data/messages.log" ]; then
+    conversations=$(cut -f2 "$data/messages.log" | sort -u | wc -l | tr -d ' ')
+    best=$(cut -f2 "$data/messages.log" | sort | uniq -c | sort -rn | head -1 | awk '{print $1 + 0}')
+  fi
+  last="" streak=0
+  [ -f "$data/streak" ] && read -r last streak < "$data/streak"
+  now=$(date +%s)
+  if [ "$last" != "$(day_of "$now")" ] && [ "$last" != "$(day_of $(( now - 86400 )))" ]; then
+    streak=0
+  fi
+}
+
+# `progress <id>` sets how far a badge is (`have` of `target`); a badge earned by one moment has
+# no target.
+progress() {
+  case "$1" in
+    first-words) have=$messages target=1 ;;
+    deep-dive) have=$best target=20 ;;
+    regular) have=$conversations target=10 ;;
+    three-in-a-row) have=$streak target=3 ;;
+    full-week) have=$streak target=7 ;;
+    century) have=$messages target=100 ;;
+    explorer) have=$lookups target=1 ;;
+    bookworm) have=$lookups target=50 ;;
+    maker) have=$files target=1 ;;
+    *) have=0 target=0 ;;
+  esac
+  [ "$have" -le "$target" ] || have=$target
+}
+
+# The badges as JSON. Names and descriptions are the list's own: they hold no quote or backslash.
+state() {
+  tally
+  printf '{"badges":['
+  sep=""
+  while IFS='|' read -r id name how; do
+    when=""
+    if unlocked "$id"; then
+      when=$(grep "^$id	" "$data/unlocked.tsv" | head -1 | cut -f2)
+    fi
+    progress "$id"
+    [ -z "$when" ] || have=$target
+    printf '%s\n{"id":"%s","name":"%s","how":"%s","earned":"%s","count":%s,"target":%s}' "$sep" "$id" "$name" "$how" "$when" "$have" "$target"
+    sep=","
+  done <<LIST
+$(badges)
+LIST
+  # The badge the person is going for, until it is earned.
+  goal=""
+  [ -f "$data/goal" ] && read -r goal < "$data/goal"
+  if [ -n "$goal" ] && unlocked "$goal"; then goal=""; fi
+  printf '\n],"goal":"%s","totals":{"messages":%s,"lookups":%s,"files":%s,"streak":%s}}\n' "$goal" "$messages" "$lookups" "$files" "$streak"
+}
+
+# Writes state.json whole: the page never reads half of one.
+write_state() {
+  state > "$data/.state.$$" 2>/dev/null && mv -f "$data/.state.$$" "$data/state.json" || rm -f "$data/.state.$$"
+}
+
 case "${1:-}" in
-  lookup) echo "$(date +%F)" >> "$data/lookups.log" ;;
-  file) echo "$(date +%F)" >> "$data/files.log" ;;
+  lookup) echo "$(date +%F)" >> "$data/lookups.log"; write_state ;;
+  file) echo "$(date +%F)" >> "$data/files.log"; write_state ;;
+  state) state ;;
+
+  goal)
+    # The id was checked against the action's schema: lower-case letters, digits and hyphens.
+    id=$(sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' | head -1)
+    if [ -n "$id" ] && ! badges | grep -q "^$id|"; then
+      echo "there is no badge \"$id\"" >&2
+      exit 1
+    fi
+    current=""
+    [ -f "$data/goal" ] && read -r current < "$data/goal"
+    # Choosing the same badge again, or none, unmarks it.
+    if [ -z "$id" ] || [ "$id" = "$current" ]; then
+      rm -f "$data/goal"
+    else
+      echo "$id" > "$data/goal"
+    fi
+    write_state
+    ;;
 
   message)
     today=$(date +%F)
@@ -82,12 +171,9 @@ case "${1:-}" in
       echo "$today $streak" > "$data/streak"
     fi
 
-    messages=$(count messages.log)
-    lookups=$(count lookups.log)
-    files=$(count files.log)
+    tally
     hour=$(( 10#$(date +%H) ))
     here=$(grep -c "	$session\$" "$data/messages.log")
-    conversations=$(cut -f2 "$data/messages.log" | sort -u | wc -l | tr -d ' ')
 
     new=""
     while IFS='|' read -r id name how; do
@@ -99,6 +185,7 @@ case "${1:-}" in
     done <<LIST
 $(badges)
 LIST
+    write_state
     if [ -n "$new" ]; then
       cat <<NOTE
 [Achievements plugin] The person has just earned:$new

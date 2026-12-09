@@ -184,29 +184,28 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
 
   const pane = () => (
     <SettingsPane
-      literal
       open={editorOpen()}
-      sheet={props.mobile}
       title={paneTitle()}
       label={t(editingName() === null ? "overview_add_console" : "remote_edit_agent")}
       closeLabel={t("settings_channel_close")}
       onClose={closePane}
       testID="console-endpoint-pane"
+      primary={
+        dirty() || editingName() === null || editorError()
+          ? {
+              label: t("action_save"),
+              loading: props.saving,
+              disabled: busy() || !valid() || (!dirty() && editingName() !== null),
+              onPress: save,
+              testID: "console-endpoint-save",
+            }
+          : undefined
+      }
       foot={
         dirty() || editingName() === null || editorError() ? (
-          <>
-            <Text class={`flex-1 text-xs text-(--text-xs) ${editorError() ? "text-danger" : "text-muted-foreground"}`} testID="console-endpoint-foot">
-              {editorError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
-            </Text>
-            <Button
-              variant="primary"
-              label={t("action_save")}
-              loading={props.saving}
-              disabled={busy() || !valid() || (!dirty() && editingName() !== null)}
-              onPress={save}
-              testID="console-endpoint-save"
-            />
-          </>
+          <Text class={`flex-1 text-xs text-(--text-xs) ${editorError() ? "text-danger" : "text-muted-foreground"}`} testID="console-endpoint-foot">
+            {editorError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
+          </Text>
         ) : undefined
       }
     >

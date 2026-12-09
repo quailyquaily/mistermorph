@@ -170,25 +170,12 @@ function DialogLayerDemo() {
 }
 
 function SidePaneDemo() {
-  const column = useFlag(true);
   const sheet = useFlag(false);
   return (
     <Col>
-      <V l="column" class="self-stretch">
-        <Button variant="outlined" size="xs" label={column.on() ? t("action_close") : t("uig_fixture_open")} onPress={column.toggle} testID="uig-sidepane-toggle" />
-        <View class="h-48 flex-row overflow-hidden rounded-(--radius) border border-line-faint">
-          <View class="min-w-0 flex-1 p-3"><Muted>{LONG_TEXT}</Muted></View>
-          <SidePane open={column.on()} onClose={() => column.set(false)} label={t("uig_fixture_title")} class="w-56">
-            <View class="gap-2 p-3" testID="uig-sidepane-body">
-              <Text class="text-sm text-(--text-sm) font-medium text-foreground">{t("uig_fixture_title")}</Text>
-              <Muted>{t("uig_fixture_hint")}</Muted>
-            </View>
-          </SidePane>
-        </View>
-      </V>
       <V l="sheet" row>
-        <Button variant="outlined" label={t("uig_fixture_open")} onPress={() => sheet.set(true)} />
-        <SidePane open={sheet.on()} onClose={() => sheet.set(false)} sheet label={t("uig_fixture_title")}>
+        <Button variant="outlined" label={t("uig_fixture_open")} onPress={() => sheet.set(true)} testID="uig-sidepane-toggle" />
+        <SidePane open={sheet.on()} onClose={() => sheet.set(false)} label={t("uig_fixture_title")}>
           <View class="gap-3 p-4">
             <Text class="text-base text-(--text-base) font-medium text-foreground">{t("uig_fixture_title")}</Text>
             <Muted>{t("uig_fixture_dialog_text")}</Muted>

@@ -3,10 +3,12 @@ package core
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/guard"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 )
 
 type approvalResolutionTestStore struct {
@@ -132,5 +134,47 @@ func TestResolveApprovalCommitClassifiesUnknownReadFailure(t *testing.T) {
 	}
 	if !errors.Is(err, ErrApprovalCommitIndeterminate) {
 		t.Fatalf("error = %v, want indeterminate commit marker", err)
+	}
+}
+
+// An approve that arrives after ExpiresAt is stored as expired by the guard. It is its own commit
+// state, not an unknown one, and its task ends the way an expiry ends it.
+func TestResolveApprovalCommitClassifiesLateApproveAsExpired(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	store, err := guard.NewFileApprovalStore(filepath.Join(dir, "approvals.json"), filepath.Join(dir, "locks"))
+	if err != nil {
+		t.Fatalf("NewFileApprovalStore() error = %v", err)
+	}
+	now := time.Now().UTC()
+	id, err := store.Create(context.Background(), guard.ApprovalRecord{
+		ID: "apr_late", RunID: "task_late", Status: guard.ApprovalPending, CreatedAt: now.Add(-time.Hour), ExpiresAt: now.Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	g := guard.New(guard.Config{Enabled: true, Approvals: guard.ApprovalsConfig{Enabled: true}}, nil, store)
+	tasks := daemonruntime.NewMemoryStore(4)
+	tasks.Upsert(daemonruntime.TaskInfo{ID: "task_late", Status: daemonruntime.TaskPending, ApprovalRequestID: id, CreatedAt: now})
+
+	state, rec, err := ResolveApprovalCommit(context.Background(), g, id, guard.ApprovalApproved, "tester", "")
+	if state != ApprovalCommitExpired || rec.Status != guard.ApprovalExpired {
+		t.Fatalf("state = %v, record status = %q; want expired", state, rec.Status)
+	}
+	if !errors.Is(err, guard.ErrApprovalExpired) || errors.Is(err, ErrApprovalCommitIndeterminate) {
+		t.Fatalf("error = %v, want guard.ErrApprovalExpired and not indeterminate", err)
+	}
+	applied, err := CancelExpiredApprovalTask(tasks, "task_late", id)
+	if err != nil || !applied {
+		t.Fatalf("CancelExpiredApprovalTask() = %v, %v", applied, err)
+	}
+	task, _ := tasks.Get("task_late")
+	if task.Status != daemonruntime.TaskCanceled || task.Error != ApprovalExpiredTaskError || task.FinishedAt == nil {
+		t.Fatalf("task = status %q, error %q; want canceled with %q", task.Status, task.Error, ApprovalExpiredTaskError)
+	}
+	// A task that already left pending is not touched.
+	if applied, err := CancelExpiredApprovalTask(tasks, "task_late", id); err != nil || applied {
+		t.Fatalf("second CancelExpiredApprovalTask() = %v, %v; want no change", applied, err)
 	}
 }

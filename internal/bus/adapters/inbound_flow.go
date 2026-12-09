@@ -11,6 +11,9 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channels"
 )
 
+// seenRecordWriteTimeout bounds the write of a seen record after the publisher's context ended.
+const seenRecordWriteTimeout = 5 * time.Second
+
 type InboundStore interface {
 	GetBusInboxRecord(ctx context.Context, channel string, platformMessageID string) (contacts.BusInboxRecord, bool, error)
 	PutBusInboxRecord(ctx context.Context, record contacts.BusInboxRecord) error
@@ -62,7 +65,8 @@ func (f *InboundFlow) PublishValidatedInbound(ctx context.Context, platformMessa
 }
 
 // PublishValidatedInboundAndWait persists the seen record only after the bus
-// subscriber has accepted the message.
+// subscriber has accepted the message. When ctx ends first it returns the
+// context's error, and the record is still written if the subscriber accepts.
 func (f *InboundFlow) PublishValidatedInboundAndWait(ctx context.Context, platformMessageID string, msg busruntime.BusMessage) (bool, error) {
 	return f.publishValidatedInbound(ctx, platformMessageID, msg, true)
 }
@@ -90,27 +94,49 @@ func (f *InboundFlow) publishValidatedInbound(ctx context.Context, platformMessa
 		return false, nil
 	}
 
-	var publishErr error
-	if wait {
-		publishErr = f.bus.PublishValidatedAndWait(ctx, msg)
-	} else {
-		publishErr = f.bus.PublishValidated(ctx, msg)
-	}
-	if publishErr != nil {
-		return false, publishErr
-	}
-
-	seenAt := f.nowFn().UTC()
 	record := contacts.BusInboxRecord{
 		Channel:           f.channel,
 		PlatformMessageID: platformMessageID,
 		ConversationKey:   msg.ConversationKey,
-		SeenAt:            seenAt,
 	}
-	if err := f.store.PutBusInboxRecord(ctx, record); err != nil {
+	if !wait {
+		if err := f.bus.PublishValidated(ctx, msg); err != nil {
+			return false, err
+		}
+		record.SeenAt = f.nowFn().UTC()
+		if err := f.store.PutBusInboxRecord(ctx, record); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	// The handler runs to its end whether or not the caller still waits, so the publish and the
+	// seen record do not stop with the caller's context: a message whose handler succeeded after
+	// the caller left is seen, and its replay is dropped.
+	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	return true, nil
+	done := make(chan error, 1)
+	go func() {
+		detached := context.WithoutCancel(ctx)
+		if err := f.bus.PublishValidatedAndWait(detached, msg); err != nil {
+			done <- err
+			return
+		}
+		record.SeenAt = f.nowFn().UTC()
+		writeCtx, cancel := context.WithTimeout(detached, seenRecordWriteTimeout)
+		defer cancel()
+		done <- f.store.PutBusInboxRecord(writeCtx, record)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			return false, err
+		}
+		return true, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
 }
 
 func NormalizeImageAttachments(items []busruntime.ImageAttachment) ([]busruntime.ImageAttachment, error) {

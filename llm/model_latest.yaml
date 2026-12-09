@@ -7,7 +7,7 @@
 # (uniai.DefaultPricingCatalog); llm/model_latest_catalog_test.go and
 # internal/modelslibrary check that each one is priced.
 version: 1
-checked_at: "2026-12-01"
+checked_at: "2026-12-09"
 providers:
   openai:
     - gpt-6.2-astra
@@ -54,4 +54,8 @@ providers:
   groq:
     - llama-3.3-70b-versatile
   meta:
-    - muse-spark-1.1
+    - muse-wonder-1.0
+    - muse-spark-1.3
+    - muse-ember-1.1
+  qwen:
+    - qwen4-35b-a3b

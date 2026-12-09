@@ -115,25 +115,30 @@ func (c *Client) Me(ctx context.Context) (User, error) {
 	return out.Data, err
 }
 
-// Mentions returns the posts that mention userID after sinceID (all recent ones when it is ""),
-// newest first.
-func (c *Client) Mentions(ctx context.Context, userID, sinceID string, maxResults int) ([]Post, Includes, string, error) {
+// Mentions returns one page of the posts that mention userID after sinceID (all recent ones when
+// it is ""), newest first, with the newest post's ID. pageToken is "" for the newest page; the
+// returned next token asks for the page of older posts, and is "" on the last page.
+func (c *Client) Mentions(ctx context.Context, userID, sinceID string, maxResults int, pageToken string) ([]Post, Includes, string, string, error) {
 	params := withPostFields(url.Values{"max_results": {strconv.Itoa(min(max(maxResults, 5), 100))}})
 	if sinceID != "" {
 		params.Set("since_id", sinceID)
+	}
+	if pageToken != "" {
+		params.Set("pagination_token", pageToken)
 	}
 	var out struct {
 		Data     []Post   `json:"data"`
 		Includes Includes `json:"includes"`
 		Meta     struct {
-			NewestID string `json:"newest_id"`
+			NewestID  string `json:"newest_id"`
+			NextToken string `json:"next_token"`
 		} `json:"meta"`
 	}
 	err := c.call(ctx, http.MethodGet, "/users/"+url.PathEscape(userID)+"/mentions", params, nil, &out)
 	if err == nil {
 		c.usage.add(UsageOwnedReads, len(out.Data))
 	}
-	return out.Data, out.Includes, out.Meta.NewestID, err
+	return out.Data, out.Includes, out.Meta.NewestID, out.Meta.NextToken, err
 }
 
 // Posts looks up posts by ID.
@@ -186,8 +191,10 @@ func (e DMEvent) Time() time.Time {
 	return at
 }
 
-// DMEvents returns the account's latest received and sent messages, newest first.
-func (c *Client) DMEvents(ctx context.Context, maxResults int) ([]DMEvent, Includes, error) {
+// DMEvents returns one page of the account's received and sent messages, newest first. pageToken
+// is "" for the newest page; the returned next token asks for the page of older messages, and is
+// "" on the last page.
+func (c *Client) DMEvents(ctx context.Context, maxResults int, pageToken string) ([]DMEvent, Includes, string, error) {
 	params := url.Values{
 		"event_types":     {"MessageCreate"},
 		"dm_event.fields": {"id,text,event_type,dm_conversation_id,created_at,sender_id"},
@@ -195,15 +202,21 @@ func (c *Client) DMEvents(ctx context.Context, maxResults int) ([]DMEvent, Inclu
 		"user.fields":     {"username,name"},
 		"max_results":     {strconv.Itoa(min(max(maxResults, 1), 100))},
 	}
+	if pageToken != "" {
+		params.Set("pagination_token", pageToken)
+	}
 	var out struct {
 		Data     []DMEvent `json:"data"`
 		Includes Includes  `json:"includes"`
+		Meta     struct {
+			NextToken string `json:"next_token"`
+		} `json:"meta"`
 	}
 	err := c.call(ctx, http.MethodGet, "/dm_events", params, nil, &out)
 	if err == nil {
 		c.usage.add(UsageDMReads, len(out.Data))
 	}
-	return out.Data, out.Includes, err
+	return out.Data, out.Includes, out.Meta.NextToken, err
 }
 
 // SendDM sends text to a user's one-to-one conversation.

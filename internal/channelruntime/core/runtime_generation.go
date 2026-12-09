@@ -15,6 +15,9 @@ import (
 
 const defaultRuntimeGenerationPollInterval = time.Second
 
+// maxRuntimeGenerationReloadBackoff caps the wait between tries of a config that fails to load.
+const maxRuntimeGenerationReloadBackoff = time.Minute
+
 type RuntimeGenerationManagerOptions struct {
 	Source       agentsettings.RuntimeConfigSource
 	Build        func(context.Context, agentsettings.Reader) (ChannelRuntimeBundle, error)
@@ -218,6 +221,10 @@ func (m *RuntimeGenerationManager) poll(ctx context.Context) {
 			m.logger.Warn("channel_runtime_config_poll_failed", "error", err.Error())
 		}
 	}
+	// A config that failed to load is tried again, after a wait that doubles each time, until it
+	// loads or is saved again; the current generation serves meanwhile.
+	var retryAt time.Time
+	var retryWait time.Duration
 	ticker := time.NewTicker(m.pollInterval)
 	defer ticker.Stop()
 	for {
@@ -230,17 +237,33 @@ func (m *RuntimeGenerationManager) poll(ctx context.Context) {
 				m.logger.Warn("channel_runtime_config_poll_failed", "error", err.Error())
 				continue
 			}
-			if next == last {
+			if next != last {
+				// A new save is tried at once.
+				retryWait = 0
+			} else if retryWait == 0 || time.Now().Before(retryAt) {
 				continue
 			}
 			last = next
 			if err := m.Reload(ctx); err != nil {
-				m.logger.Warn("channel_runtime_reload_failed", "error", err.Error())
+				retryWait = nextRuntimeGenerationReloadBackoff(retryWait, m.pollInterval)
+				retryAt = time.Now().Add(retryWait)
+				m.logger.Warn("channel_runtime_reload_failed", "error", err.Error(), "retry_in", retryWait.String())
 				continue
 			}
+			retryWait = 0
 			m.logger.Info("channel_runtime_reloaded")
 		}
 	}
+}
+
+func nextRuntimeGenerationReloadBackoff(current, first time.Duration) time.Duration {
+	if current <= 0 {
+		return first
+	}
+	if current >= maxRuntimeGenerationReloadBackoff/2 {
+		return maxRuntimeGenerationReloadBackoff
+	}
+	return current * 2
 }
 
 func (m *RuntimeGenerationManager) Close() {

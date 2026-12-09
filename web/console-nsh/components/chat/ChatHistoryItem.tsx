@@ -34,7 +34,7 @@ import { activityDetailKey, activityDetailWorkerID, type ActivityDetailRef } fro
 import type { ArtifactPreviews } from "./ArtifactPreviewCard";
 import { ChatAgentLinkExchange } from "./ChatAgentLinkExchange";
 import { ChatNoticeLine } from "./ChatNoticeLine";
-import { canvasActionArgs, parseCanvasActionMessage } from "../../lib/skillCanvas";
+import { canvasActionArgs, parseCanvasActionMessage } from "../../lib/pluginCanvas";
 import { ChatQuietRuns } from "./ChatQuietRuns";
 import { ChatElevationCard, type ElevationAnswer, type ElevationState } from "./ChatElevationCard";
 import { ChatQuestionCard, type QuestionAnswer, type QuestionState } from "./ChatQuestionCard";
@@ -83,8 +83,8 @@ export interface ChatRowContext {
   /** The entry point (`activityDetailKey`) that takes the keyboard focus back now, "" otherwise. */
   focusReturn: () => string;
   autoPreviewItemID: () => string;
-  /** Shows a skill's canvas beside the conversation (a reply's `canvas` block). */
-  onOpenCanvas?: (skillId: string) => void;
+  /** Shows a plugin's canvas beside the conversation (a reply's `canvas` block). */
+  onOpenCanvas?: (plugin: string) => void;
   previews: ArtifactPreviews;
   receivedFiles: ReceivedFiles;
   questions: KeyedState<QuestionState>;
@@ -102,6 +102,8 @@ export interface ChatRowContext {
   /** Opens an entry in the detail panel, or closes it when it already shows that entry. */
   onOpenDetail: (detail: ActivityDetailRef) => void;
   onTimeClick: (item: HistoryItem) => void;
+  /** Whether a decision on the row's approval is on its way: its buttons wait for the answer. */
+  approvalBusy?: (item: HistoryItem) => boolean;
   onApprove: (item: HistoryItem) => void;
   onDeny: (item: HistoryItem) => void;
   onQuestionAnswer: (item: HistoryItem, answer: QuestionAnswer) => void;
@@ -353,7 +355,7 @@ export function ChatHistoryItem(props: {
   };
   const userFiles = (): any[] => (role() === "user" && Array.isArray(item()?.files) ? item().files : []);
   // The bubble's text block: always, but for a message of files alone.
-  // A canvas action's task (lib/skillCanvas.ts): its message is drawn as the action it is.
+  // A canvas action's task (lib/pluginCanvas.ts): its message is drawn as the action it is.
   const canvasAction = () => (role() === "user" ? parseCanvasActionMessage(item()?.text) : null);
   const textBlockVisible = () => String(item()?.text ?? "") !== "" || userFiles().length === 0;
 
@@ -371,7 +373,8 @@ export function ChatHistoryItem(props: {
   // An install's card shows its preview in place of the call's reasons and parameters.
   const installPreview = () => skillInstall() || pluginInstall();
   const approvalParams = () => (installPreview() ? [] : approvalParameterEntries(item()?.approval?.toolParams));
-  const approveDisabled = () => Boolean(item()?.approvalBusy) || Boolean(installPreview() && !installPreview()?.canApprove);
+  const approvalBusy = () => ctx.approvalBusy?.(item()) ?? false;
+  const approveDisabled = () => approvalBusy() || Boolean(installPreview() && !installPreview()?.canApprove);
   const approvalMessageVisible = () =>
     approvalPending() && approvalMessage() !== "" && approvalReasons().length === 0 && approvalParams().length === 0;
   const approvalHeading = () => (approvalPending() ? t("chat_approval_title") : String(item()?.text || approvalMessage()).trim());
@@ -627,7 +630,7 @@ export function ChatHistoryItem(props: {
           </If>
           <If when={approvalPending()}>
             <View class="flex-row justify-end gap-2">
-              <Button variant="plain" size="xs" label={t("chat_approval_deny")} disabled={item()?.approvalBusy} onPress={() => ctx.onDeny(item())} />
+              <Button variant="plain" size="xs" label={t("chat_approval_deny")} disabled={approvalBusy()} onPress={() => ctx.onDeny(item())} />
               <Button variant="primary" size="xs" label={t("chat_approval_approve")} disabled={approveDisabled()} onPress={() => ctx.onApprove(item())} />
             </View>
           </If>
@@ -683,7 +686,7 @@ export function ChatHistoryItem(props: {
                   <View class="flex-row items-center gap-1.5">
                     <Icon name="PhAppWindow" size={13} color="muted-foreground" />
                     <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) font-medium leading-(--leading-18) text-foreground">
-                      {`${sent().skill} · ${sent().action}`}
+                      {`${sent().plugin} · ${sent().action}`}
                     </Text>
                   </View>
                   <If when={canvasActionArgs(sent().args).length}>

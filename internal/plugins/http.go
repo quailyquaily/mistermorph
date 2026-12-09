@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -18,29 +19,35 @@ type HTTPHandlerOptions struct {
 	StateDir string
 	// Active reports whether runs use plugins (the plugins.enabled setting); nil means they do.
 	Active func() bool
+	// StartTask starts the task of a canvas action that has no command; nil where no task can be started.
+	StartTask CanvasTaskFunc
 }
 
 // HTTPHandler serves the installed plugins of one state folder.
 type HTTPHandler struct {
 	store  *Store
 	active func() bool
+	start  CanvasTaskFunc
 	// One change at a time: each rewrites the index.
 	mu sync.Mutex
 }
 
 // NewHTTPHandler is the handler for opts.StateDir.
 func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
-	return &HTTPHandler{store: NewStore(strings.TrimSpace(opts.StateDir)), active: opts.Active}
+	return &HTTPHandler{store: NewStore(strings.TrimSpace(opts.StateDir)), active: opts.Active, start: opts.StartTask}
 }
 
 // Routes are the paths under a settings prefix, for the servers that register them.
 func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
-		"/settings/plugins":         h.List,
-		"/settings/plugins/install": h.Install,
-		"/settings/plugins/update":  h.Update,
-		"/settings/plugins/remove":  h.Remove,
-		"/settings/plugins/enable":  h.Enable,
+		"/settings/plugins":               h.List,
+		"/settings/plugins/install":       h.Install,
+		"/settings/plugins/update":        h.Update,
+		"/settings/plugins/remove":        h.Remove,
+		"/settings/plugins/enable":        h.Enable,
+		"/settings/plugins/canvas":        h.Canvas,
+		"/settings/plugins/canvas/state":  h.CanvasState,
+		"/settings/plugins/canvas/action": h.CanvasAction,
 	}
 }
 
@@ -60,6 +67,9 @@ type View struct {
 	Hooks []string `json:"hooks"`
 	// Skipped names what the plugin has that is not read.
 	Skipped []string `json:"skipped,omitempty"`
+	// Canvas is the page the plugin's manifest claims; CanvasProblem says why a claim does not read.
+	Canvas        *Canvas `json:"canvas,omitempty"`
+	CanvasProblem string  `json:"canvas_problem,omitempty"`
 	// Error says why the plugin's folder could not be read; such a plugin does nothing.
 	Error string `json:"error,omitempty"`
 }
@@ -74,6 +84,7 @@ func (h *HTTPHandler) view(r Record) View {
 		return v
 	}
 	v.Version, v.Description, v.Skipped = p.Version, p.Description, p.Skipped
+	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
 	for _, s := range p.Skills {
 		v.Skills = append(v.Skills, SkillView{Name: s.Name, Description: s.Description})
 	}
@@ -164,6 +175,80 @@ func (h *HTTPHandler) Enable(w http.ResponseWriter, r *http.Request) {
 		Enabled bool   `json:"enabled"`
 	}
 	h.change(w, r, &req, func(context.Context) error { return h.store.SetEnabled(req.Name, req.Enabled) })
+}
+
+// canvas runs one GET route of a plugin's canvas (?name=<plugin>).
+func (h *HTTPHandler) canvas(w http.ResponseWriter, r *http.Request, read func(name string) (any, error)) {
+	if r.Method != http.MethodGet {
+		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	body, err := read(r.URL.Query().Get("name"))
+	if err != nil {
+		writeCanvasError(w, err)
+		return
+	}
+	writeHTTPJSON(w, http.StatusOK, body)
+}
+
+func writeCanvasError(w http.ResponseWriter, err error) {
+	status, code := http.StatusInternalServerError, ""
+	var refusal *canvasError
+	var withStatus interface{ HTTPStatus() int }
+	switch {
+	case errors.As(err, &refusal):
+		status, code = refusal.status, refusal.code
+	case errors.As(err, &withStatus):
+		status = withStatus.HTTPStatus()
+	}
+	body := map[string]any{"ok": false, "error": strings.TrimSpace(err.Error())}
+	if code != "" {
+		body["code"] = code
+	}
+	writeHTTPJSON(w, status, body)
+}
+
+// CanvasAction serves POST /settings/plugins/canvas/action: the one way a plugin's page reaches
+// the plugin. The action is checked against the manifest's declared actions and their schemas;
+// then its command runs (200, with the state it left), or its task is started in the chat the
+// page is open beside (202).
+func (h *HTTPHandler) CanvasAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if h.active != nil && !h.active() {
+		writeHTTPError(w, http.StatusNotFound, "plugins are switched off")
+		return
+	}
+	var req CanvasActionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCanvasActionBytes)).Decode(&req); err != nil {
+		writeHTTPError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	result, err := h.store.CanvasAction(r.Context(), req, h.start)
+	if err != nil {
+		writeCanvasError(w, err)
+		return
+	}
+	status := http.StatusAccepted
+	if result.Ran {
+		status = http.StatusOK
+	}
+	writeHTTPJSON(w, status, struct {
+		OK bool `json:"ok"`
+		CanvasActionResult
+	}{true, result})
+}
+
+// Canvas serves GET /settings/plugins/canvas?name=<plugin>: the page and its state.
+func (h *HTTPHandler) Canvas(w http.ResponseWriter, r *http.Request) {
+	h.canvas(w, r, func(name string) (any, error) { return h.store.Canvas(name) })
+}
+
+// CanvasState serves GET /settings/plugins/canvas/state?name=<plugin>.
+func (h *HTTPHandler) CanvasState(w http.ResponseWriter, r *http.Request) {
+	h.canvas(w, r, func(name string) (any, error) { return h.store.CanvasState(name) })
 }
 
 func writeHTTPJSON(w http.ResponseWriter, status int, body any) {

@@ -38,6 +38,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/quailyquaily/mistermorph/internal/stateimport"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
@@ -274,11 +275,22 @@ func loadRootConfig(cmd *cobra.Command) error {
 			ctx = cmd.Context()
 		}
 		if defaultPath := pathutil.DefaultConfigPath(); defaultPath != "" {
+			agentDB := filepath.Join(stateDir, statepaths.AgentDBFilename)
 			if imported, err := configstore.ImportFile(ctx, stateDir, defaultPath); err != nil {
 				return &rootConfigError{Path: defaultPath, Err: err}
 			} else if imported {
 				_, _ = fmt.Fprintf(os.Stderr, "info: imported %s into %s; the file is kept as %s.imported\n",
-					defaultPath, filepath.Join(stateDir, statepaths.AgentDBFilename), defaultPath)
+					defaultPath, agentDB, defaultPath)
+			} else if filepath.Clean(defaultConfigStateDir()) == filepath.Clean(stateDir) {
+				// The file is this state folder's config, and a start on another state folder
+				// (--state-dir, the environment) may have imported and renamed it first. This
+				// folder's agent.db then takes it from the renamed file, once, like the file itself.
+				kept := defaultPath + stateimport.ImportedSuffix
+				if imported, err := configstore.ImportFileCopy(ctx, stateDir, kept); err != nil {
+					return &rootConfigError{Path: kept, Err: err}
+				} else if imported {
+					_, _ = fmt.Fprintf(os.Stderr, "info: imported %s into %s\n", kept, agentDB)
+				}
 			}
 		}
 		cfgFile = configstore.DBConfigPath(stateDir)
@@ -329,6 +341,12 @@ func bootstrapStateDir(cmd *cobra.Command) string {
 	if env := strings.TrimSpace(os.Getenv(envPrefix + "_FILE_STATE_DIR")); env != "" {
 		return pathutil.ResolveStateDir(env)
 	}
+	return defaultConfigStateDir()
+}
+
+// defaultConfigStateDir is the state folder the config.yaml at the default path belongs to: its
+// file_state_dir (the file's, or its imported copy's), else ~/.morph.
+func defaultConfigStateDir() string {
 	defaultPath := pathutil.DefaultConfigPath()
 	for _, path := range []string{defaultPath, defaultPath + ".imported"} {
 		raw, err := os.ReadFile(path)

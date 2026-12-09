@@ -6,7 +6,7 @@ import { Image, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { endpointApiFetch } from "../../../lib/core/context.js";
 import { CHANNEL_TRIGGER_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.js";
-import { bindPaneEscape, Button, DropdownMenu, Kicker, MenuIconTrigger, SelectField, SidePane, TextField } from "../../../components/ui";
+import { Button, DropdownMenu, Kicker, MenuIconTrigger, SelectField, SidePane, TextField } from "../../../components/ui";
 import { SCROLLBAR } from "../../../components/motion";
 import { ConfigSettingsPanel, type ConfigGroup } from "../../../components/settings/ConfigSettingsPanel";
 import { EnvManagedField } from "../../../components/settings/EnvManagedField";
@@ -407,8 +407,6 @@ function ChannelPaneHeader(props: { s: SettingsStore }) {
   const id = () => s.openChannel();
   return (
     <PaneHead
-      title={t(s.openChannelTitleKey())}
-      meta={CHANNEL_FIELDS[id()]?.metaKey ? t(CHANNEL_FIELDS[id()]?.metaKey || "") : undefined}
       actions={
         <>
           <DropdownMenu
@@ -424,11 +422,8 @@ function ChannelPaneHeader(props: { s: SettingsStore }) {
   );
 }
 
-/**
- * The open channel's pane. On wide windows it is a column that stays mounted while closed (hidden),
- * so the trigger settings keep their drafts; on phones it is a sheet.
- */
-export function ChannelPane(props: { s: SettingsStore; sheet?: boolean }) {
+/** The open channel's pane: a drawer from the right, on wide windows as on phones. */
+export function ChannelPane(props: { s: SettingsStore }) {
   const s = props.s;
   const open = () => Boolean(s.openChannel());
   const frame = (body: JSX.Element) => (
@@ -441,23 +436,9 @@ export function ChannelPane(props: { s: SettingsStore; sheet?: boolean }) {
     </View>
     </InSidePane.Provider>
   );
-  // The column's Escape; a dialog opened from it takes Escape first. The phone's sheet has its own.
-  bindPaneEscape(
-    () => s.closeChannelPane(),
-    () => open() && !props.sheet,
-  );
   return (
-    <If
-      when={props.sheet}
-      else={
-        <View class={`w-96 border-l border-line-soft bg-paper ${open() ? "" : "hidden"}`}>
-          {frame(<ChannelPaneBody s={s} />)}
-        </View>
-      }
-    >
-      <SidePane open={open()} sheet onClose={() => s.closeChannelPane()} label={t(s.openChannelTitleKey())}>
-        {frame(<ChannelPaneBody s={s} />)}
-      </SidePane>
-    </If>
+    <SidePane open={open()} onClose={() => s.closeChannelPane()} label={t(s.openChannelTitleKey())}>
+      {frame(<ChannelPaneBody s={s} />)}
+    </SidePane>
   );
 }

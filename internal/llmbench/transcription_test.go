@@ -24,7 +24,7 @@ func (s *transcriberStub) Transcribe(_ context.Context, req llm.TranscriptionReq
 }
 
 func TestBenchmarkIDsFollowAbilities(t *testing.T) {
-	chat := []string{BenchmarkTextReply, BenchmarkJSONResponse, BenchmarkToolCalling, BenchmarkEvaluate}
+	chat := []string{BenchmarkTextReply, BenchmarkJSONResponse, BenchmarkToolCalling, BenchmarkEvaluate, BenchmarkSpeed}
 	cases := []struct {
 		name string
 		meta ProfileMetadata

@@ -67,6 +67,8 @@ type Client struct {
 
 	mu      sync.Mutex
 	session Session
+	// refreshMu lets one call at a time renew the session; the others wait and reuse the result.
+	refreshMu sync.Mutex
 }
 
 func NewClient(opts Options) (*Client, error) {
@@ -199,11 +201,17 @@ func (c *Client) login(ctx context.Context) error {
 	return nil
 }
 
-// refresh renews the session with its refresh token.
-func (c *Client) refresh(ctx context.Context) error {
+// refresh renews the session after the access token failed was refused ("" when there is none).
+// One call renews at a time: a call that waited and finds another access token in place uses it.
+func (c *Client) refresh(ctx context.Context, failed string) error {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
 	c.mu.Lock()
-	refreshJWT := c.session.RefreshJWT
+	access, refreshJWT := c.session.AccessJWT, c.session.RefreshJWT
 	c.mu.Unlock()
+	if access != "" && access != failed {
+		return nil
+	}
 	if refreshJWT == "" {
 		return c.login(ctx)
 	}
@@ -214,8 +222,13 @@ func (c *Client) refresh(ctx context.Context) error {
 		RefreshJWT string `json:"refreshJwt"`
 	}{}
 	if err := c.call(ctx, http.MethodPost, "com.atproto.server.refreshSession", nil, nil, &raw, refreshJWT, ""); err != nil {
-		// A refresh token that expired or was revoked: log in again.
-		return c.login(ctx)
+		if isExpired(err) || IsUnauthorized(err) {
+			// A refresh token that expired or was revoked: log in again.
+			return c.login(ctx)
+		}
+		// Anything else (a server fault, a rate limit, the network) is retried as a refresh by the
+		// next call: logins are limited far more tightly.
+		return err
 	}
 	c.setSession(Session{DID: raw.DID, Handle: raw.Handle, AccessJWT: raw.AccessJWT, RefreshJWT: raw.RefreshJWT})
 	return nil
@@ -233,13 +246,10 @@ func (c *Client) setSession(s Session) {
 // Connect makes sure there is a session, logging in when there is none.
 func (c *Client) Connect(ctx context.Context) error {
 	c.mu.Lock()
-	access, refresh := c.session.AccessJWT, c.session.RefreshJWT
+	access := c.session.AccessJWT
 	c.mu.Unlock()
-	switch {
-	case access == "" && refresh == "":
-		return c.login(ctx)
-	case access == "":
-		return c.refresh(ctx)
+	if access == "" {
+		return c.refresh(ctx, "")
 	}
 	return nil
 }
@@ -258,7 +268,7 @@ func (c *Client) xrpc(ctx context.Context, method, nsid string, params url.Value
 			return nil
 		}
 		if attempt == 0 && (isExpired(err) || IsUnauthorized(err) && token != "") {
-			if refreshErr := c.refresh(ctx); refreshErr != nil {
+			if refreshErr := c.refresh(ctx, token); refreshErr != nil {
 				return refreshErr
 			}
 			continue

@@ -25,4 +25,9 @@ function lastTopicID(endpointRef) {
   return normalizeTopicID(lastTopicIDsByEndpoint.get(normalizedEndpointRef));
 }
 
-export { lastTopicID, rememberLastTopicID };
+/** Every agent's last topic goes: the session they were opened in is over. */
+function forgetLastTopicIDs() {
+  lastTopicIDsByEndpoint.clear();
+}
+
+export { forgetLastTopicIDs, lastTopicID, rememberLastTopicID };

@@ -67,7 +67,13 @@ func (h *consoleNotificationHub) Publish(notification awarenessloop.CronNotifica
 // PublishTaskCompletion tells of a task in a topic that finished; trigger is the one the task was
 // recorded with.
 func (h *consoleNotificationHub) PublishTaskCompletion(previous, next daemonruntime.TaskInfo, trigger daemonruntime.TaskTrigger) {
-	if h == nil || next.ID == "" || !notifiesTopicTask(next, trigger) {
+	if h == nil || next.ID == "" {
+		return
+	}
+	if !notifiesTopicTask(next, trigger) {
+		// A message is accepted as a task of its own and may then become a steer of the running
+		// one: from then on it is not a task the person waits for.
+		h.completions.untrack(next.ID)
 		return
 	}
 	h.completions.track(next)

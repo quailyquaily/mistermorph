@@ -37,7 +37,7 @@ auto_update:
 
 llm:
   # Human-facing inference provider. This derives the protocol provider and API Base.
-  # Supported: openai|magpie|cc_switch|openai_codex|gemini|anthropic|bedrock|cloudflare|xai|xai_oauth|meta|deepseek|kimi|openrouter|groq|sakana|openai_chat_compatible|openai_response_compatible|anthropic_compatible.
+  # Supported: openai|magpie|cc_switch|openai_codex|gemini|anthropic|bedrock|cloudflare|xai|xai_oauth|meta|deepseek|kimi|qwen|openrouter|groq|sakana|openai_chat_compatible|openai_response_compatible|anthropic_compatible.
   inference_provider: openai
   # Protocol provider. Usually derived from inference_provider; kept for older configs and advanced overrides.
   provider: openai_resp
@@ -374,6 +374,14 @@ tools:
     # NO_PROXY, ALL_PROXY), CODEX_HOME, CLAUDE_CONFIG_DIR, GROK_HOME and provider keys
     # (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, ...) reach the CLIs only when listed in tools.bash.injected_env_vars
     # (tools.powershell.injected_env_vars on Windows). The quota reads use the same environment.
+    #
+    # Optional Grok Build card sharing. Leave disabled unless you've independently verified
+    # that the runtimes' Grok CLI sign-ins draw from the same subscription quota. Set the same
+    # local, non-secret alias on every member, and source: true on exactly one. Never use an
+    # account ID, token, or provider name as the alias. Clear this before changing CLI sign-in.
+    grok_quota_share:
+      pool: ""
+      source: false
     #
     # Their PATH, in order: path_extra below, tools.bash.path_extra, the service's PATH, and, only
     # while path_extra is empty, the CLIs' default install locations that exist:

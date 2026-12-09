@@ -19,3 +19,12 @@ It prints every badge, earned (`[x]`, with the day) or still open (`[ ]`), and t
 
 Tell the person what they have and what is closest, in your own voice. Keep it short and light:
 it is a game, not a report. Do not read the list back as a table unless they ask for all of it.
+
+The plugin has a page that shows every badge and how far each one is. End your reply with this
+block, on lines of its own, so the person can open it beside the conversation:
+
+````
+```canvas
+plugin=achievements
+```
+````

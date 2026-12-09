@@ -82,7 +82,11 @@ function onAuthExpired(handler) {
   authExpiredHandler = typeof handler === "function" ? handler : null;
 }
 
-function handleUnauthorized(pathname) {
+// `sentToken`: the session token the rejected request carried.
+function handleUnauthorized(pathname, sentToken) {
+  // A request of a session before this one (the person has logged in again since): its rejection
+  // says nothing about the session there is now.
+  if (sentToken !== authState.token) return;
   authState.clear();
   // The console no longer takes this session: what it answered before goes with it.
   cacheClear();
@@ -94,8 +98,9 @@ function handleUnauthorized(pathname) {
 async function apiFetch(pathname, options = {}) {
   const method = options.method || "GET";
   const headers = { ...(options.headers || {}) };
-  if (!options.noAuth && authState.token) {
-    headers.Authorization = `Bearer ${authState.token}`;
+  const sentToken = authState.token;
+  if (!options.noAuth && sentToken) {
+    headers.Authorization = `Bearer ${sentToken}`;
   }
   let body = options.body;
   if (body !== undefined && body !== null && typeof body !== "string" && !isRawFetchBody(body)) {
@@ -121,7 +126,7 @@ async function apiFetch(pathname, options = {}) {
     const parsed = raw ? safeJSON(raw, { error: raw }) : {};
     if (!resp.ok) {
       if (resp.status === 401 && !options.noAuth && resp.headers.get("X-MisterMorph-Proxy-Upstream") !== "1") {
-        handleUnauthorized(pathname);
+        handleUnauthorized(pathname, sentToken);
       }
       const err = new Error(parsed.error || `HTTP ${resp.status}`);
       err.status = resp.status;
@@ -164,8 +169,9 @@ function isRawFetchBody(body) {
 async function apiFetchBlob(pathname, options = {}) {
   const method = options.method || "GET";
   const headers = { ...(options.headers || {}) };
-  if (!options.noAuth && authState.token) {
-    headers.Authorization = `Bearer ${authState.token}`;
+  const sentToken = authState.token;
+  if (!options.noAuth && sentToken) {
+    headers.Authorization = `Bearer ${sentToken}`;
   }
 
   const startedAt = RECORD_API_PERF ? performance.now() : 0;
@@ -185,7 +191,7 @@ async function apiFetchBlob(pathname, options = {}) {
       const raw = await resp.text();
       const parsed = raw ? safeJSON(raw, { error: raw }) : {};
       if (resp.status === 401 && !options.noAuth && resp.headers.get("X-MisterMorph-Proxy-Upstream") !== "1") {
-        handleUnauthorized(pathname);
+        handleUnauthorized(pathname, sentToken);
       }
       const err = new Error(parsed.error || `HTTP ${resp.status}`);
       err.status = resp.status;

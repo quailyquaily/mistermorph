@@ -164,6 +164,17 @@ func (m *Manager) Start(ctx context.Context, adminID string, target Peer, adminR
 		return "", err
 	}
 	if paired {
+		// The other side may hold only half of the pair (its request expired or it restarted before
+		// this side's offer arrived), so the admin's request still sends an offer. Nothing is kept
+		// for it here, and Handle never answers an offer, so two paired sides do not loop.
+		expires := now.Add(m.ttl)
+		pairID := uuid.NewString()
+		offer := encodeOffer(pairOffer{PairID: pairID, From: m.self.ID, To: target.ID, ExpiresAt: expires.Format(time.RFC3339Nano)})
+		if err := m.send(ctx, target, offer); err != nil {
+			m.logger.Warn("agent_pair_failed", "pair_id", pairID, "channel", channelForReference(m.self.ID), "peer_agent_id", target.ID, "reason", "offer_send_failed", "error", err.Error())
+			return "", fmt.Errorf("send Agent pair offer: %w", err)
+		}
+		m.logger.Info("agent_pair_offer_sent", "pair_id", pairID, "channel", channelForReference(m.self.ID), "peer_agent_id", target.ID, "already_paired", true)
 		return StatusAlreadyPaired, nil
 	}
 

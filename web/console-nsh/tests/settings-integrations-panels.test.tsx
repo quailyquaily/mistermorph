@@ -37,7 +37,7 @@ test("MCP: an empty list says so; adding a server validates it, then saves the l
     env_rows: [{ key: "TOKEN", value: "${GH_TOKEN}" }],
   });
   // The pane stays on the saved server, now with Delete.
-  await app.waitFor("Delete Server");
+  await app.waitFor("id:mcp-delete");
   await app.waitFor("id:mcp-save", { state: "gone" });
 });
 
@@ -60,7 +60,8 @@ test("MCP: the switch saves at once; editing switches the transport; delete remo
   await app.waitFor("id:mcp-url");
   // Back as it was: nothing to save.
   await app.waitFor("id:mcp-save", { state: "gone" });
-  await app.press("Delete Server");
+  await app.press("id:mcp-delete");
+  await app.press("id:dialog-action-remove");
   await app.waitUntil(() => eventsNamed("mcp.save").length === 2);
   expect(eventsNamed("mcp.save")[1].data.map((server: { name: string }) => server.name)).toEqual(["files"]);
   await app.waitFor("id:mcp-pane", { state: "gone" });

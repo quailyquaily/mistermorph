@@ -1,6 +1,7 @@
 // The Settings page's one save bar (the Vue page's `.settings-save-bar`): what has unsaved changes,
 // or what a save could not save, with Discard and Save. A section and its side pane both save here.
-import { createMotion, effect, signal, Text, untracked, View, token } from "nsh";
+import { createMotion, effect, signal, Text, untracked, View, token, windowSize } from "nsh";
+import { sidePaneWidth } from "../shared/sidePaneWidth";
 import { shadowColor } from "../solidLook";
 import { Button, Icon } from "../ui";
 import { MOTION_EASE, MOTION_NORMAL, motionMs } from "../motion";
@@ -23,9 +24,19 @@ export function SettingsSaveBar(props: {
   saving: boolean;
   busy: boolean;
   onSave: () => void;
-  /** Phones: the bar sits over a side sheet. */
+  /** The bar sits over an open side pane (a drawer), so what is edited there can be saved from it. */
   overSheet?: boolean;
 }) {
+  // Over an open pane the bar keeps to the page's side of the drawer where the window has the
+  // room, so it covers neither the pane's action row nor a popup opened in the pane (the bar is
+  // above both), at the width the drawer has (components/shared/sidePaneWidth.tsx). On
+  // a window too narrow for that (a phone) the bar is across the drawer's foot, as before.
+  const besidePane = () => {
+    if (!props.overSheet) return 0;
+    const width = windowSize().width;
+    const pane = sidePaneWidth();
+    return width - pane >= 360 ? pane : 0;
+  };
   const motion = createMotion({ initial: { opacity: 0, translateY: 12 } });
   const mounted = signal(false);
   let seq = 0;
@@ -52,8 +63,8 @@ export function SettingsSaveBar(props: {
   return (
     <If when={mounted()}>
       <View
-        class="fixed bottom-4 left-0 right-0 items-center px-4"
-        style={{ zIndex: props.overSheet ? 1001 : 90, pointerEvents: "box-none" }}
+        class="fixed bottom-4 left-0 items-center px-4"
+        style={{ right: besidePane(), zIndex: props.overSheet ? 1001 : 90, pointerEvents: "box-none" }}
       >
         <View
           role="region"

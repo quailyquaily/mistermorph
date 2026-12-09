@@ -159,6 +159,7 @@ export const SETTINGS_SECTION_IDS = new Set([
   "persona",
   "agent",
   "tools",
+  "skills",
   "mcp",
   "plugins",
   "automation",
@@ -185,11 +186,13 @@ export const SETTINGS_SECTION_ALIASES: Record<string, string> = {
 };
 export const UPDATE_RELEASES_URL = "https://mistermorph.com/releases/";
 
-// The section list's groups, in order: the selected agent's settings, the settings of the Morph
+// The section list's groups, in order: the selected agent's settings, what it can use and where it
+// can be reached (tools, skills, MCP servers, plugins, channels), the settings of the Morph
 // this Console runs (a console endpoint only), and this device's own.
-export type SettingsSectionGroup = "agent" | "server" | "device";
+export type SettingsSectionGroup = "agent" | "capabilities" | "server" | "device";
 export const SETTINGS_SECTION_GROUPS: { id: SettingsSectionGroup; titleKey: string }[] = [
   { id: "agent", titleKey: "settings_group_agent" },
+  { id: "capabilities", titleKey: "settings_group_capabilities" },
   { id: "server", titleKey: "settings_group_server" },
   { id: "device", titleKey: "settings_group_device" },
 ];

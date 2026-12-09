@@ -4,10 +4,9 @@
 //
 // Vue to nsh: `modelValue` is `servers`; `save` is `onSave(servers)`, `pane-change` is
 // `onPaneChange(open)`; `paneTarget` is a PaneTarget (see PaneTarget.tsx).
-import type { JSX } from "nsh";
 import { batch, cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
-import { Button, Icon, Skeleton, Tabs, TextField } from "../ui";
-import { GroupTitle, SettingSwitch, SettingsCard, SettingToggleRow } from "../settings-page/parts";
+import { Button, Icon, MessageDialog, Skeleton, Tabs, TextField } from "../ui";
+import { SettingSwitch, SettingsCard, SettingToggleRow } from "../settings-page/parts";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
 import { CARD_CORNERS } from "../corners";
@@ -49,14 +48,6 @@ export interface MCPSettingsPanelProps {
   /** The whole new list, to save. */
   onSave?: (servers: MCPServer[]) => void;
   onPaneChange?: (open: boolean) => void;
-  /** The card's head; "MCP" when unset. A title is shown as written (`literal`). */
-  title?: string;
-  /**
-   * Settings that share the card, above the servers (the Settings page's Load skills). With them,
-   * the servers get a group head of their own (`serversTitle`), which holds the add button.
-   */
-  before?: JSX.Element;
-  serversTitle?: string;
   /** Another save of the same settings is running: no edits that would save now. */
   blocked?: boolean;
 }
@@ -245,7 +236,10 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
     props.onSave?.(next);
   }
 
+  // Deleting asks first.
+  const removeOpen = signal(false);
   function deleteEditor() {
+    removeOpen.set(false);
     const index = untracked(editingIndex);
     if (index < 0) return;
     const next = untracked(servers).map(cloneServer);
@@ -300,28 +294,29 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
 
   const pane = () => (
     <SettingsPane
-      literal
       open={paneOpen()}
-      sheet={props.mobile}
       title={paneTitle()}
-      meta={editor().type === "http" ? t("settings_mcp_http") : t("settings_mcp_stdio")}
       closeLabel={t("settings_channel_close")}
       onClose={closePane}
       testID="mcp-pane"
+      primary={
+        showFoot()
+          ? { label: t("action_save"), loading: props.saving, disabled: busy() || (!dirty() && editingIndex() >= 0), onPress: saveEditor, testID: "mcp-save" }
+          : undefined
+      }
+      // Deleting starts the action row of a server that is saved, as removing does in the
+      // plugin's and the skill's pane.
       foot={
-        showFoot() ? (
+        showFoot() || editingIndex() >= 0 ? (
           <>
-            <Text class={`flex-1 text-xs text-(--text-xs) ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
-              {dialogError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
-            </Text>
-            <Button
-              variant="primary"
-              label={t("action_save")}
-              loading={props.saving}
-              disabled={busy() || (!dirty() && editingIndex() >= 0)}
-              onPress={saveEditor}
-              testID="mcp-save"
-            />
+            <If when={editingIndex() >= 0}>
+              <Button variant="outlined-danger" label={t("action_remove")} disabled={busy()} onPress={() => removeOpen.set(true)} testID="mcp-delete" />
+            </If>
+            <If when={showFoot()}>
+              <Text class={`flex-1 text-xs text-(--text-xs) ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
+                {dialogError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
+              </Text>
+            </If>
           </>
         ) : undefined
       }
@@ -439,16 +434,20 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
         onChange={(value) => updateEditor("allowed_tools_text", value)}
         testID="mcp-allowed-tools"
       />
-      <If when={editingIndex() >= 0}>
-        <Button
-          variant="danger"
-          icon="PhTrash"
-          label={t("settings_mcp_delete_server")}
-          disabled={busy()}
-          onPress={deleteEditor}
-          testID="mcp-delete"
-        />
-      </If>
+      {/* The pane's child, so it opens over its drawer, not under it. */}
+      <MessageDialog
+        open={removeOpen()}
+        onClose={() => removeOpen.set(false)}
+        icon="PhTrash"
+        tone="danger"
+        title={t("action_remove_title", { name: editingIndex() >= 0 ? (servers()[editingIndex()]?.name ?? "") : "" })}
+        text={t("settings_mcp_remove_body")}
+        testID="mcp-remove-dialog"
+        actions={[
+          { id: "cancel", label: t("action_cancel"), variant: "outlined", onPress: () => removeOpen.set(false) },
+          { id: "remove", label: t("action_remove"), variant: "danger", onPress: deleteEditor },
+        ]}
+      />
     </SettingsPane>
   );
 
@@ -471,26 +470,15 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
     <View class="flex-row" testID="mcp-settings">
       <View class="flex-1">
         <SettingsCard
-          title={props.title ?? t("settings_mcp_title")}
-
-          literal={props.title !== undefined}
-          actions={props.serversTitle ? undefined : addButton()}
+          title={t("settings_mcp_title")}
+          actions={addButton()}
         >
           <If when={props.readOnly}>
             <View class={`${CARD_CORNERS} border border-warn bg-card px-3 py-2.5`}>
               <Text class="text-xs text-(--text-xs) text-foreground">{props.readOnlyMessage ?? ""}</Text>
             </View>
           </If>
-          {props.before}
-          <View class={props.serversTitle ? "gap-2" : "gap-4"} testID="mcp-servers">
-            <If when={props.serversTitle}>
-              <View class="flex-row items-center gap-2" testID="mcp-servers-head">
-                <View class="flex-1">
-                  <GroupTitle text={props.serversTitle ?? ""} />
-                </View>
-                {addButton()}
-              </View>
-            </If>
+          <View class="gap-4" testID="mcp-servers">
             <If when={!props.readOnly && props.validationError}>
               <View class={`${CARD_CORNERS} border border-danger bg-card px-3 py-2.5`}>
                 <Text class="text-xs text-(--text-xs) text-danger" testID="mcp-validation-error">
@@ -498,7 +486,7 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
                 </Text>
               </View>
             </If>
-            <View class={props.serversTitle ? "border-t border-line-soft" : ""}>
+            <View>
               <If
                 when={!props.loading}
                 else={<Skeleton rows={4} />}

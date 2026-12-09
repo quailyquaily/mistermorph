@@ -19,6 +19,7 @@ const SETUP_PROVIDER_XAI = "xai";
 const SETUP_PROVIDER_META = "meta";
 const SETUP_PROVIDER_DEEPSEEK = "deepseek";
 const SETUP_PROVIDER_KIMI = "kimi";
+const SETUP_PROVIDER_QWEN = "qwen";
 const SETUP_PROVIDER_OPENROUTER = "openrouter";
 const SETUP_PROVIDER_GROQ = "groq";
 const SETUP_PROVIDER_SAKANA = "sakana";
@@ -38,6 +39,7 @@ const SETUP_PROVIDER_OPTIONS = [
   { title: "Meta", value: SETUP_PROVIDER_META, group: "api" },
   { title: "Deepseek", value: SETUP_PROVIDER_DEEPSEEK, group: "api" },
   { title: "Kimi", value: SETUP_PROVIDER_KIMI, group: "api" },
+  { title: "Qwen", value: SETUP_PROVIDER_QWEN, group: "api" },
   { title: "OpenRouter", value: SETUP_PROVIDER_OPENROUTER, group: "api" },
   { title: "Groq", value: SETUP_PROVIDER_GROQ, group: "api" },
   { title: "Sakana AI", value: SETUP_PROVIDER_SAKANA, group: "api" },
@@ -60,9 +62,12 @@ const SETUP_PROVIDER_UI_META = {
   [SETUP_PROVIDER_BEDROCK]: {},
   [SETUP_PROVIDER_CLOUDFLARE]: { supportsModelLookup: true },
   [SETUP_PROVIDER_XAI]: { supportsModelLookup: true },
-  [SETUP_PROVIDER_META]: {},
+  [SETUP_PROVIDER_META]: { supportsModelLookup: true },
   [SETUP_PROVIDER_DEEPSEEK]: { supportsModelLookup: true },
   [SETUP_PROVIDER_KIMI]: { supportsModelLookup: true },
+  // Alibaba Cloud Model Studio: each workspace has an address of its own, by region, so the API
+  // base is asked for. Its docs name no route that lists models.
+  [SETUP_PROVIDER_QWEN]: { requiresAPIBase: true, apiBasePlaceholder: "https://<workspace-id>.<region>.maas.aliyuncs.com/compatible-mode/v1" },
   [SETUP_PROVIDER_OPENROUTER]: { supportsModelLookup: true },
   [SETUP_PROVIDER_GROQ]: { supportsModelLookup: true },
   [SETUP_PROVIDER_SAKANA]: { supportsModelLookup: true },
@@ -89,8 +94,8 @@ const OPENAI_COMPATIBLE_API_BASE_OPTIONS = [
   {
     id: "meta",
     title: "Meta",
-    baseURL: "https://api.ai.meta.com/v1",
-    dashboardURL: "https://developer.meta.com/ai/",
+    baseURL: "https://api.meta.ai/v1",
+    dashboardURL: "https://dev.meta.ai/",
   },
   {
     id: "moonshot",
@@ -153,7 +158,7 @@ const DIRECT_PROVIDER_API_KEY_HELP = {
   },
   [SETUP_PROVIDER_META]: {
     title: "Meta Model API",
-    url: "https://developer.meta.com/ai/",
+    url: "https://dev.meta.ai/",
   },
   [SETUP_PROVIDER_DEEPSEEK]: {
     title: "DeepSeek",
@@ -162,6 +167,10 @@ const DIRECT_PROVIDER_API_KEY_HELP = {
   [SETUP_PROVIDER_KIMI]: {
     title: "Kimi / Moonshot",
     url: "https://platform.moonshot.cn/",
+  },
+  [SETUP_PROVIDER_QWEN]: {
+    title: "Alibaba Cloud Model Studio",
+    url: "https://modelstudio.console.alibabacloud.com/model/settings/api-key",
   },
   [SETUP_PROVIDER_OPENROUTER]: {
     title: "OpenRouter",
@@ -221,6 +230,8 @@ function normalizeSetupProviderChoice(provider, options = {}) {
       return SETUP_PROVIDER_DEEPSEEK;
     case SETUP_PROVIDER_KIMI:
       return SETUP_PROVIDER_KIMI;
+    case SETUP_PROVIDER_QWEN:
+      return SETUP_PROVIDER_QWEN;
     case SETUP_PROVIDER_OPENROUTER:
     case "open_router":
       return SETUP_PROVIDER_OPENROUTER;
@@ -242,6 +253,12 @@ function normalizeSetupProviderChoice(provider, options = {}) {
 function setupProviderRequiresAPIBase(choice) {
   const provider = normalizeSetupProviderChoice(choice, { allowEmpty: true });
   return SETUP_PROVIDER_UI_META[provider]?.requiresAPIBase === true;
+}
+
+/** The shape of the API base a provider asks for, "" when it has none of its own to show. */
+function setupProviderAPIBasePlaceholder(choice) {
+  const provider = normalizeSetupProviderChoice(choice, { allowEmpty: true });
+  return SETUP_PROVIDER_UI_META[provider]?.apiBasePlaceholder || "";
 }
 
 function setupProviderSupportsCustomAPIBase(choice) {
@@ -313,13 +330,10 @@ function setupProviderRequiresAPIKey(choice) {
 function resolveSetupAPIKeyHelp(choice, endpoint) {
   void endpoint;
   const normalizedChoice = normalizeSetupProviderChoice(choice, { allowEmpty: true });
-  if (
-    normalizedChoice === SETUP_PROVIDER_OPENAI_CODEX ||
-    normalizedChoice === SETUP_PROVIDER_XAI_OAUTH ||
-    setupProviderRequiresAPIBase(normalizedChoice)
-  ) {
+  if (normalizedChoice === SETUP_PROVIDER_OPENAI_CODEX || normalizedChoice === SETUP_PROVIDER_XAI_OAUTH) {
     return null;
   }
+  // A compatible provider's keys come from wherever its API base points: there is no page to name.
   return DIRECT_PROVIDER_API_KEY_HELP[normalizedChoice] || null;
 }
 
@@ -334,6 +348,7 @@ export {
   SETUP_PROVIDER_GEMINI,
   SETUP_PROVIDER_GROQ,
   SETUP_PROVIDER_KIMI,
+  SETUP_PROVIDER_QWEN,
   SETUP_PROVIDER_META,
   SETUP_PROVIDER_MAGPIE,
   SETUP_PROVIDER_CC_SWITCH,
@@ -356,6 +371,7 @@ export {
   setupProfileBenchmarkIds,
   setupProfileDecisionOnly,
   setupProviderRequiresAPIBase,
+  setupProviderAPIBasePlaceholder,
   setupProviderRequiresAPIKey,
   setupProviderSupportsCustomAPIBase,
   setupProviderSupportsAPIKey,

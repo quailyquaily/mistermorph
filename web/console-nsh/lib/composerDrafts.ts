@@ -7,6 +7,8 @@
 import { signal } from "nsh";
 import type { ComposerFileItem } from "../components/chat/ChatComposer";
 import { isPickedFile } from "../components/chat/filePreview";
+import { clearChatDrafts } from "./core/chat-draft-memory.js";
+import { forgetLastTopicIDs } from "./core/chat-topic-memory.js";
 import { releaseFile } from "./platform";
 
 export class ComposerDrafts {
@@ -67,8 +69,14 @@ export function dropComposerDrafts(drafts: ComposerDrafts) {
   drafts.release();
 }
 
-/** Logged out: nothing written in the session is kept for another. */
+/**
+ * Logged out, or pointed at another server: nothing written in the session is kept for another,
+ * the drafts' files, their text, and the topic each agent's chat was last on. A session the console
+ * rejected (a 401) is not that: the same person logs in again and finds the draft.
+ */
 export function forgetKeptComposerDrafts() {
   for (const drafts of kept.values()) drafts.release();
   kept.clear();
+  clearChatDrafts();
+  forgetLastTopicIDs();
 }

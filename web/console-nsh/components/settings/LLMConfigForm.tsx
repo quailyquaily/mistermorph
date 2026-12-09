@@ -31,7 +31,7 @@ import {
   setupProfileAbilities,
   setupProfileDecisionOnly,
   setupProviderEvaluateOnly,
-  setupProviderRequiresAPIBase,
+  setupProviderAPIBasePlaceholder,
   setupProviderSupportsAPIKey,
   setupProviderSupportsCustomAPIBase,
   setupProviderSupportsModelLookup,
@@ -222,12 +222,13 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
         !modelLookupCredentialsReady() ||
         (showCloudflareAccountField() && !hasLLMFieldValue(props.config, props.envManaged, "cloudflare_account_id")),
     );
+  // The provider's own shape of API base, where it has one (Qwen's is per workspace).
+  const endpointPlaceholder = () => setupProviderAPIBasePlaceholder(effectiveProvider()) || t("settings_agent_endpoint_placeholder");
   const credentialHelp = (): { title: string; url?: string } | null => {
     const provider = effectiveProvider();
     if (
       provider === "" ||
       showBedrockFields() ||
-      setupProviderRequiresAPIBase(provider) ||
       isFieldEnvManaged(showCloudflareAccountField() ? "cloudflare_api_token" : "api_key")
     ) {
       return null;
@@ -361,13 +362,13 @@ export function LLMConfigForm(props: LLMConfigFormProps) {
           <SettingField label={t("settings_agent_endpoint_label")} wide>
             <If
               when={props.enableAPIBasePicker && !isFieldEnvManaged("endpoint")}
-              else={plainField("endpoint", { placeholder: t("settings_agent_endpoint_placeholder"), label: t("settings_agent_endpoint_label") })}
+              else={plainField("endpoint", { placeholder: endpointPlaceholder(), label: t("settings_agent_endpoint_label") })}
             >
               {fieldWithAction(
                 <TextField
                   value={String(props.config?.endpoint ?? "")}
                   clearable={Boolean(String(props.config?.endpoint ?? ""))}
-                  placeholder={t("settings_agent_endpoint_placeholder")}
+                  placeholder={endpointPlaceholder()}
                   disabled={busy()}
                   accessibilityLabel={t("settings_agent_endpoint_label")}
                   testID="llm-endpoint"

@@ -74,9 +74,23 @@ type File struct {
 	Items   []Info `json:"items"`
 }
 
+// Store reads and writes one chat profile file. Several Stores of a process may share a file
+// (awareness, the channel runtimes and the daemon routes each make their own), so the file is
+// guarded by a lock per path, not per Store.
 type Store struct {
 	root string
-	mu   sync.Mutex
+}
+
+// fileLocks holds one mutex per chat profile file path.
+var fileLocks sync.Map
+
+func (s *Store) fileLock() *sync.Mutex {
+	path := s.Path()
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	lock, _ := fileLocks.LoadOrStore(filepath.Clean(path), &sync.Mutex{})
+	return lock.(*sync.Mutex)
 }
 
 type Refresher interface {
@@ -107,8 +121,9 @@ func (s *Store) Read(ctx context.Context) ([]Info, bool, error) {
 	if s == nil || s.root == "" {
 		return nil, false, fmt.Errorf("chat profile store root is required")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	lock := s.fileLock()
+	lock.Lock()
+	defer lock.Unlock()
 	return s.readLocked()
 }
 
@@ -119,8 +134,9 @@ func (s *Store) Write(ctx context.Context, items []Info) error {
 	if s == nil || s.root == "" {
 		return fmt.Errorf("chat profile store root is required")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	lock := s.fileLock()
+	lock.Lock()
+	defer lock.Unlock()
 	return s.writeLocked(items)
 }
 
@@ -140,8 +156,9 @@ func (s *Store) Put(ctx context.Context, info Info) error {
 		now = time.Now().UTC()
 	}
 	info = normalizeFetchedInfo(chatID, info, now)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	lock := s.fileLock()
+	lock.Lock()
+	defer lock.Unlock()
 	items, _, err := s.readLocked()
 	if err != nil {
 		return err
@@ -162,28 +179,39 @@ func (s *Store) Get(ctx context.Context, now time.Time, chatID string, refresher
 	}
 	now = normalizeNow(now)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	lock := s.fileLock()
+	lock.Lock()
 	items, _, err := s.readLocked()
+	lock.Unlock()
 	if err != nil {
 		return Info{}, false, err
 	}
-	for _, item := range items {
-		if strings.EqualFold(item.ChatID, chatID) && item.ExpiresAt.After(now) {
-			return item, true, nil
-		}
+	if item, ok := findInfo(items, chatID); ok && item.ExpiresAt.After(now) {
+		return item, true, nil
 	}
 	if refresher == nil {
 		return Info{}, false, nil
 	}
+	// The refresher calls the network, so it runs without the lock; the file is read again
+	// after it, and only this chat's item is merged into what the file holds by then.
 	next, err := refresher.RefreshChatInfo(ctx, chatID)
 	if err != nil {
 		return Info{}, false, err
 	}
-	next = normalizeFetchedInfo(chatID, next, now)
-	items = upsertInfo(items, next)
-	if err := s.writeLocked(items); err != nil {
+
+	lock.Lock()
+	defer lock.Unlock()
+	items, _, err = s.readLocked()
+	if err != nil {
+		return Info{}, false, err
+	}
+	stored, found := findInfo(items, chatID)
+	if found && stored.ExpiresAt.After(now) {
+		// Another writer renewed the item during the refresh.
+		return stored, true, nil
+	}
+	next = normalizeFetchedInfo(chatID, keepStoredFields(next, stored, found), now)
+	if err := s.writeLocked(upsertInfo(items, next)); err != nil {
 		return Info{}, false, err
 	}
 	return next, true, nil
@@ -201,28 +229,54 @@ func (s *Store) RefreshExpired(ctx context.Context, now time.Time, refresher Ref
 	}
 	now = normalizeNow(now)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	lock := s.fileLock()
+	lock.Lock()
 	items, exists, err := s.readLocked()
+	lock.Unlock()
+	if err != nil || !exists {
+		return err
+	}
+	// The refresher calls the network, so it runs without the lock; the file is read again
+	// after it, and only the items refreshed here are merged into what the file holds by then.
+	type refreshResult struct {
+		info Info
+		err  error
+	}
+	results := map[string]refreshResult{}
+	for i := range items {
+		item := normalizeInfoForStore(items[i], now)
+		if strings.TrimSpace(item.ChatID) == "" || item.ExpiresAt.After(now) {
+			continue
+		}
+		next, refreshErr := refresher.RefreshChatInfo(ctx, item.ChatID)
+		results[item.ChatID] = refreshResult{info: next, err: refreshErr}
+	}
+	if len(results) == 0 {
+		return nil
+	}
+
+	lock.Lock()
+	defer lock.Unlock()
+	items, exists, err = s.readLocked()
 	if err != nil || !exists {
 		return err
 	}
 	changed := false
 	for i := range items {
 		item := normalizeInfoForStore(items[i], now)
-		if strings.TrimSpace(item.ChatID) == "" || item.ExpiresAt.After(now) {
+		result, refreshed := results[item.ChatID]
+		if !refreshed || item.ExpiresAt.After(now) {
+			// Not refreshed here, or renewed by another writer during the refresh.
 			items[i] = item
 			continue
 		}
-		next, refreshErr := refresher.RefreshChatInfo(ctx, item.ChatID)
-		if refreshErr != nil {
+		if result.err != nil {
 			item.ExpiresAt = now.Add(failureRetry)
 			items[i] = item
 			changed = true
 			continue
 		}
-		items[i] = normalizeFetchedInfo(item.ChatID, next, now)
+		items[i] = normalizeFetchedInfo(item.ChatID, keepStoredFields(result.info, item, true), now)
 		changed = true
 	}
 	if !changed {
@@ -412,6 +466,30 @@ func normalizeFetchedInfo(chatID string, item Info, now time.Time) Info {
 	item.FetchedAt = now.UTC()
 	item.ExpiresAt = expiresAtFor(chatID, now)
 	return item
+}
+
+func findInfo(items []Info, chatID string) (Info, bool) {
+	for _, item := range items {
+		if strings.EqualFold(item.ChatID, chatID) {
+			return item, true
+		}
+	}
+	return Info{}, false
+}
+
+// keepStoredFields fills the type and name a refresh left empty from the stored item: some
+// platforms have nothing to fetch, and their stored profile must outlive its expiry.
+func keepStoredFields(next Info, stored Info, found bool) Info {
+	if !found {
+		return next
+	}
+	if strings.TrimSpace(next.Type) == "" {
+		next.Type = stored.Type
+	}
+	if strings.TrimSpace(next.Name) == "" {
+		next.Name = stored.Name
+	}
+	return next
 }
 
 func upsertInfo(items []Info, next Info) []Info {

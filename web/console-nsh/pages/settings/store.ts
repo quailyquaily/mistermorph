@@ -4,6 +4,7 @@
 //
 // Drafts are reactive records (lib/stores/reactive-record.js): `state.telegram.bot_token = "x"`
 // writes a signal, so the copied logic reads as it did. Arrays are replaced, never mutated.
+import { normalizeBenchmarkResults } from "../../lib/core/setup-benchmarks.js";
 import { batch, computed, effect, signal, untracked } from "nsh";
 import {
   apiFetch,
@@ -497,11 +498,6 @@ export function createSettingsStore() {
   // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
   const avatarNameSetSupported = signal(true);
-  // The SKILLs & MCP page's Load skills switch (skills.enabled): off, no skill loads unless a task
-  // names it. A draft of its own, saved through the page's save bar as `skills.enabled` alone (the MCP
-  // servers there save from their own pane); only sent to a runtime that reported it.
-  const skillsEnabled = signal(true);
-  const skillsEnabledSupported = signal(false);
   type ChannelKind = "telegram" | "slack" | "line" | "lark" | "mixin" | "discord" | "wechat" | "whatsapp" | "bluesky" | "x" | "guard";
   const channelState = (kind: string) => (state as any)[kind] as Record<string, any> | undefined;
 
@@ -543,7 +539,6 @@ export function createSettingsStore() {
   // The subagent name set: the Persona page's, saved on its own (tools.agent_name_set).
   const loadedNameSetSnapshot = signal("");
   const loadedMCPSnapshot = signal("");
-  const loadedSkillsSnapshot = signal("");
   const agentSettingsLoaded = signal(false);
   const llmEnvManaged = signal<Record<string, any>>({});
   const llmSecretFields = signal<Record<string, any>>({});
@@ -785,10 +780,6 @@ export function createSettingsStore() {
     });
   }
 
-  function buildSkillsSnapshot() {
-    return JSON.stringify({ enabled: skillsEnabled() });
-  }
-
   function buildMCPSnapshot() {
     return JSON.stringify({ servers: (Array.isArray(state.mcp.servers) ? state.mcp.servers : []).map(serializeMCPServer) });
   }
@@ -921,10 +912,6 @@ export function createSettingsStore() {
     const loaded = loadedMCPSnapshot();
     return !!loaded && buildMCPSnapshot() !== loaded;
   });
-  const skillsDirty = computed(() => {
-    const loaded = loadedSkillsSnapshot();
-    return !!loaded && skillsEnabledSupported() && buildSkillsSnapshot() !== loaded;
-  });
 
   function clearLoadedAgentSnapshots() {
     batch(() => {
@@ -932,7 +919,6 @@ export function createSettingsStore() {
       loadedToolsSnapshot.set("");
       loadedNameSetSnapshot.set("");
       loadedMCPSnapshot.set("");
-      loadedSkillsSnapshot.set("");
       agentSettingsLoaded.set(false);
     });
   }
@@ -968,10 +954,6 @@ export function createSettingsStore() {
         if (normalizedScope === "all" || normalizedScope === "mcp") {
           loadedMCPSnapshot.set(buildMCPSnapshot());
         }
-        // The Load skills switch is on the MCP section's page.
-        if (normalizedScope === "all" || normalizedScope === "mcp" || normalizedScope === "skills") {
-          loadedSkillsSnapshot.set(buildSkillsSnapshot());
-        }
       }),
     );
   }
@@ -985,10 +967,8 @@ export function createSettingsStore() {
       setLoadedAgentSnapshots("tools");
     } else if (scope === "name_set" && !untracked(loadedNameSetSnapshot)) {
       setLoadedAgentSnapshots("name_set");
-    } else if (scope === "mcp") {
-      // Each on its own: setting one must not drop the other's draft.
-      if (!untracked(loadedMCPSnapshot)) untracked(() => loadedMCPSnapshot.set(buildMCPSnapshot()));
-      if (!untracked(loadedSkillsSnapshot)) setLoadedAgentSnapshots("skills");
+    } else if (scope === "mcp" && !untracked(loadedMCPSnapshot)) {
+      setLoadedAgentSnapshots("mcp");
     }
   }
 
@@ -1072,12 +1052,16 @@ export function createSettingsStore() {
     const items: SettingsSection[] = [
       { id: "persona", group: "agent", icon: "PhUserCircle", title: t("settings_persona_title"), meta: t("settings_section_persona_meta"), saveKind: "persona" },
       { id: "agent", group: "agent", icon: "PhRobot", title: t("settings_agent_block_title"), meta: t("settings_section_agent_meta"), saveKind: "agent" },
-      { id: "tools", group: "agent", icon: "PhToolbox", title: t("settings_tools_title"), meta: t("settings_section_tools_meta"), saveKind: "agent" },
-      // The MCP section also holds Load skills: its id (and /settings/mcp) stay, its title is both.
-      { id: "mcp", group: "agent", icon: "PhPlugsConnected", title: t("settings_skills_mcp_title"), meta: t("settings_section_skills_mcp_meta"), saveKind: "agent" },
-      // Each change there is its own request: no draft, no save bar.
-      { id: "plugins", group: "agent", icon: "PhCube", title: t("settings_plugins_title"), meta: t("settings_section_plugins_meta"), saveKind: "" },
+      // What the agent can use, and where it can be reached.
+      { id: "tools", group: "capabilities", icon: "PhToolbox", title: t("settings_tools_title"), meta: t("settings_section_tools_meta"), saveKind: "agent" },
+      // In Skills and Plugins each change is its own request: no draft, no save bar.
+      { id: "skills", group: "capabilities", icon: "PhMagicWand", title: t("skills_title"), meta: t("settings_section_skills_meta"), saveKind: "" },
+      { id: "mcp", group: "capabilities", icon: "PhPlugsConnected", title: t("settings_mcp_title"), meta: t("settings_section_mcp_meta"), saveKind: "agent" },
+      { id: "plugins", group: "capabilities", icon: "PhCube", title: t("settings_plugins_title"), meta: t("settings_section_plugins_meta"), saveKind: "" },
     ];
+    if (isConsole) {
+      items.push({ id: "channels", group: "capabilities", icon: "PhChats", title: t("settings_console_channels_title"), saveKind: "console" });
+    }
     if (isConsole) {
       items.push({
         id: "automation",
@@ -1091,7 +1075,6 @@ export function createSettingsStore() {
     // The selected agent's health: shown for any agent, first among the server's sections.
     items.push({ id: "usage", group: "server", icon: "PhPulse", title: t("settings_status_title"), saveKind: "" });
     if (isConsole) {
-      items.push({ id: "channels", group: "server", icon: "PhChats", title: t("settings_console_channels_title"), saveKind: "console" });
       items.push({ id: "security", group: "server", icon: "PhShieldCheck", title: t("settings_console_guard_title"), meta: t("settings_section_guard_meta"), saveKind: "console" });
     }
     // The guard's audit files and the task feed (pages/audit), for any agent: after Security where there is one.
@@ -1514,7 +1497,6 @@ export function createSettingsStore() {
   const mcpSaveDisabled = computed(
     () => agentLoading() || agentSaving() || agentSettingsReadOnly() || !mcpDirty() || mcpValidationError() !== "",
   );
-  const skillsSaveDisabled = computed(() => agentLoading() || agentSaving() || agentSettingsReadOnly() || !skillsDirty());
   const consoleTargetSaveDisabled = (target: string) => consoleLoading() || consoleSaving() || !consoleDirtyOf[target]?.();
 
   /* --- the section save bar --- */
@@ -1545,9 +1527,6 @@ export function createSettingsStore() {
     }
     if (id === "tools" && toolsDirty()) {
       units.push({ key: "tools", label: title, save: () => saveAgentSettings("tools", { notify: false }) });
-    }
-    if (id === "mcp" && skillsDirty()) {
-      units.push({ key: "skills", label: t("skills_enabled"), save: () => saveAgentSettings("skills", { notify: false }) });
     }
     const dirtyTargets = (CONSOLE_SECTION_TARGETS[id] || []).filter(([target]) => consoleDirtyOf[target]());
     if (dirtyTargets.length) {
@@ -1668,8 +1647,6 @@ export function createSettingsStore() {
       avatarNameSet.set(DEFAULT_AVATAR_NAME_SET);
       avatarNameSetSupported.set(true);
       roleSets.reset();
-      skillsEnabled.set(true);
-      skillsEnabledSupported.set(false);
       state.mcp.servers = [];
       llmEnvManaged.set({});
       llmSecretFields.set({});
@@ -1778,8 +1755,6 @@ export function createSettingsStore() {
       avatarNameSet.set(normalizeAvatarNameSet(data?.avatars?.name_set));
       avatarNameSetSupported.set(typeof data?.avatars?.name_set === "string");
       roleSets.apply(data);
-      skillsEnabledSupported.set(typeof data?.skills?.enabled === "boolean");
-      skillsEnabled.set(data?.skills?.enabled !== false);
       applyMCPPayload(data?.mcp);
       llmEnvManaged.set(obj(envManagedPayload.llm));
       llmSecretFields.set(obj(secretFieldsPayload.llm));
@@ -2250,16 +2225,14 @@ export function createSettingsStore() {
       : {};
     const sets = roles?.role_sets ? { role_sets: roles.role_sets } : {};
     savedRoleSetKeys = roles ? roles.keys : new Map();
-    // Only `enabled`: the skills to load are the Skills page's, and stay as they are.
-    const skills = skillsEnabledSupported() ? { skills: { enabled: skillsEnabled() } } : {};
     if (target === "llm") return { llm: buildLLMSettingsPayload() };
     if (target === "tools") return { tools };
     if (target === "name_set") return { tools: nameSet, ...avatars, ...sets };
     Object.assign(tools, nameSet);
-    if (target === "skills") return skills;
     const mcp = { servers: state.mcp.servers.map(serializeMCPServer) };
     if (target === "mcp") return { mcp };
-    return { llm: buildLLMSettingsPayload(), tools, ...avatars, ...sets, ...skills, mcp };
+    // Skills are not here: the Skills section saves them itself (SkillsPanel).
+    return { llm: buildLLMSettingsPayload(), tools, ...avatars, ...sets, mcp };
   }
   // Each role set draft's key and the id the save now on its way gives it.
   let savedRoleSetKeys = new Map<string, string>();
@@ -2478,14 +2451,7 @@ export function createSettingsStore() {
         testConnectionMeta.model = String(payload?.model || "").trim();
         const items = Array.isArray(payload?.benchmarks) ? payload.benchmarks : [];
         testConnectionBenchmarks.set(
-          items.map((item: any) => ({
-            id: String(item?.id || "").trim(),
-            ok: item?.ok === true,
-            duration_ms: Number(item?.duration_ms || 0),
-            detail: String(item?.detail || "").trim(),
-            error: String(item?.error || "").trim(),
-            raw_response: String(item?.raw_response || ""),
-          })),
+          normalizeBenchmarkResults(items),
         );
       });
     } catch (e) {
@@ -2738,10 +2704,6 @@ export function createSettingsStore() {
     if (untracked(agentSettingsReadOnly)) return;
     if (!Object.prototype.hasOwnProperty.call(state.tools, id)) return;
     state.tools[id] = !!value;
-  }
-  function setSkillsEnabled(value: boolean) {
-    if (untracked(agentSettingsReadOnly)) return;
-    skillsEnabled.set(!!value);
   }
   function setAgentNameSet(value: string) {
     if (untracked(agentSettingsReadOnly)) return;
@@ -3410,7 +3372,7 @@ export function createSettingsStore() {
   }
 
   async function saveAgentSettings(target = "all", { notify = true } = {}) {
-    const normalizedTarget = ["all", "llm", "tools", "name_set", "mcp", "skills"].includes(String(target)) ? String(target) : "all";
+    const normalizedTarget = ["all", "llm", "tools", "name_set", "mcp"].includes(String(target)) ? String(target) : "all";
     if (untracked(agentSettingsReadOnly)) return false;
     if ((normalizedTarget === "llm" || normalizedTarget === "all") && untracked(agentValidationError) !== "") {
       agentValidationVisible.set(true);
@@ -3419,7 +3381,6 @@ export function createSettingsStore() {
     if (normalizedTarget === "llm" && untracked(llmSaveDisabled)) return false;
     if (normalizedTarget === "tools" && untracked(toolsSaveDisabled)) return false;
     if (normalizedTarget === "mcp" && untracked(mcpSaveDisabled)) return false;
-    if (normalizedTarget === "skills" && untracked(skillsSaveDisabled)) return false;
     if (normalizedTarget === "all" && untracked(agentLoading)) return false;
     batch(() => {
       agentSaving.set(true);
@@ -3441,10 +3402,8 @@ export function createSettingsStore() {
           const preservedNameSet = agentNameSet();
           const preservedAvatarNameSet = avatarNameSet();
           const restoreRoleSets = roleSets.capture();
-          const preservedSkillsEnabled = skillsEnabled();
           const previousToolsSnapshot = loadedToolsSnapshot();
           const previousNameSetSnapshot = loadedNameSetSnapshot();
-          const previousSkillsSnapshot = loadedSkillsSnapshot();
           batch(() => {
             applyPayload(payload, { snapshotScope: normalizedTarget === "llm" ? "llm" : "all" });
             state.llm.profiles = preservedProfiles;
@@ -3453,10 +3412,8 @@ export function createSettingsStore() {
               agentNameSet.set(preservedNameSet);
               avatarNameSet.set(preservedAvatarNameSet);
               restoreRoleSets();
-              skillsEnabled.set(preservedSkillsEnabled);
               loadedToolsSnapshot.set(previousToolsSnapshot);
               loadedNameSetSnapshot.set(previousNameSetSnapshot);
-              loadedSkillsSnapshot.set(previousSkillsSnapshot);
             }
           });
         });
@@ -3469,8 +3426,6 @@ export function createSettingsStore() {
           roleSets.applySaved(payload, savedRoleSetKeys);
           loadedNameSetSnapshot.set(untracked(buildNameSetSnapshot));
         });
-      } else if (normalizedTarget === "skills") {
-        loadedSkillsSnapshot.set(untracked(buildSkillsSnapshot));
       } else if (normalizedTarget === "mcp") {
         batch(() => {
           applyMCPPayload(payload?.mcp);
@@ -3745,7 +3700,6 @@ export function createSettingsStore() {
     llmDirty,
     toolsDirty,
     mcpDirty,
-    skillsDirty,
     loadAgentSettings,
     saveAgentSettings,
     saveConfigSettings,
@@ -3863,9 +3817,6 @@ export function createSettingsStore() {
     setAgentHelperSet,
     setAvatarHelperSet,
     removeRoleSet,
-    skillsEnabled,
-    skillsEnabledSupported,
-    setSkillsEnabled,
     // console
     consoleLoading,
     consoleSaving,

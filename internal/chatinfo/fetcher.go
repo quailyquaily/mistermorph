@@ -116,6 +116,10 @@ func (f *Fetcher) RefreshChatInfo(ctx context.Context, chatID string) (Info, err
 	case "wechat", "whatsapp", "bluesky", "x":
 		// These chats are private chats with one user, and there is no chat info to fetch.
 		return Info{ChatID: chatID, Platform: protocol, Type: "private"}, nil
+	case "mixin":
+		// The Mixin runtime writes a conversation's type and name when it sees a message; there is
+		// nothing to fetch here, and the store keeps the fields it has.
+		return Info{ChatID: chatID, Platform: protocol}, nil
 	default:
 		return Info{}, fmt.Errorf("unsupported chat_id: %s", chatID)
 	}

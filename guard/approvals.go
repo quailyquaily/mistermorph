@@ -20,6 +20,8 @@ var (
 	ErrApprovalNotPending      = errors.New("approval is not pending")
 	ErrApprovalNotApproved     = errors.New("approval is not approved")
 	ErrApprovalAlreadyConsumed = errors.New("approval is already consumed")
+	// ErrApprovalExpired is what approving, or consuming, an approval past its ExpiresAt returns.
+	ErrApprovalExpired = errors.New("approval is expired")
 )
 
 type ApprovalRecord struct {
@@ -44,7 +46,12 @@ type ApprovalRecord struct {
 
 	ActionSummaryRedacted string
 
+	// ResumeState is the paused run, kept while the approval can still be resumed.
 	ResumeState []byte
+	// FinishedState replaces ResumeState once the approval can never be resumed (denied, expired
+	// or consumed): what is still worth showing of it, without the paused run. A record created
+	// without one keeps its ResumeState until the record is dropped.
+	FinishedState []byte `json:",omitempty"`
 }
 
 type ApprovalStore interface {

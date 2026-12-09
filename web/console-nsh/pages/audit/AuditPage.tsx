@@ -73,11 +73,10 @@ const RISK_TEXT: Record<RiskType, string> = {
 const INDEX_WIDTH = 310;
 // The least the ledger keeps on a wide window. The page is a section of Settings, beside its list
 // of sections, so it has much less than the window (770 of a 1280 one, 490 of a 1000 one). The
-// index stays beside the ledger only where the event pane fits as a column too (components/ui.tsx
-// SidePane, `w-96`); otherwise it folds into the ledger's head (a select of the logs and Tasks).
-// Where even then a column would leave the ledger less, the pane is a drawer over the page.
-const LEDGER_MIN_WIDTH = 360;
-const PANE_WIDTH = 384;
+// index stays beside the ledger only where that leaves the ledger a comfortable width; otherwise
+// it folds into the ledger's head (a select of the logs and Tasks). An open event takes no room
+// from either: its pane is a drawer over the page (components/ui.tsx SidePane).
+const LEDGER_BESIDE_INDEX_MIN = 744;
 // The ledger's margin from the page's edges on a wide window (none at the index's side).
 const LEDGER_MARGIN = 8;
 const HEAD_HEIGHT = 57;
@@ -120,14 +119,9 @@ export function AuditPage() {
   const selectedFileTitle = () => String(selectedFileItem()?.title || "").trim() || t("audit_title");
   // The width the page has: all the window's on a phone, what Settings' section list leaves it otherwise.
   const pageWidth = signal(0);
-  // Wide windows only: the index is a select in the ledger's head, for want of room for the index,
-  // the ledger and an open event side by side. (Decided for the open event, so opening one moves nothing.)
-  const indexFolded = () =>
-    !isMobile() && pageWidth() > 0 && pageWidth() - INDEX_WIDTH - LEDGER_MARGIN < LEDGER_MIN_WIDTH + PANE_WIDTH;
-  // What the ledger has with no event open.
-  const ledgerRoom = () => pageWidth() - (indexFolded() ? 2 * LEDGER_MARGIN : INDEX_WIDTH + LEDGER_MARGIN);
-  // The event pane is a drawer where a column would leave the ledger too little (and on phones).
-  const paneIsSheet = () => isMobile() || (pageWidth() > 0 && ledgerRoom() - PANE_WIDTH < LEDGER_MIN_WIDTH);
+  // Wide windows only: the index is a select in the ledger's head, for want of room for the index
+  // and the ledger side by side.
+  const indexFolded = () => !isMobile() && pageWidth() > 0 && pageWidth() - INDEX_WIDTH - LEDGER_MARGIN < LEDGER_BESIDE_INDEX_MIN;
   const showIndexPane = () => (isMobile() ? !mobileLedgerVisible() : !indexFolded());
   const showLedgerPane = () => !isMobile() || mobileLedgerVisible();
   const mobileShowBack = () => isMobile() && mobileLedgerVisible();
@@ -861,17 +855,10 @@ export function AuditPage() {
     );
   }
 
-  function PaneHeader(props: { title: string; meta?: string }) {
+  // The pane's head: the close button, and no title (the row it was opened from is the event).
+  function PaneHeader() {
     return (
-      <View class="flex-row items-start gap-2 border-b border-line-faint px-4 py-3">
-        <View class="flex-1 gap-0.5">
-          <Text class="text-base text-(--text-base) font-semibold text-foreground line-clamp-2" role="header">
-            {props.title}
-          </Text>
-          <If when={props.meta}>
-            <Text class="text-xs text-(--text-xs) text-muted-foreground tabular-nums">{props.meta}</Text>
-          </If>
-        </View>
+      <View class="flex-row items-center justify-end px-4 py-3">
         <Button variant="plain" size="xs" iconOnly icon="PhX" title={t("action_close")} onPress={closePane} testID="audit-pane-close" />
       </View>
     );
@@ -880,10 +867,7 @@ export function AuditPage() {
   function AuditPane(props: { item: AuditEntry }) {
     return (
       <View class="flex-1" testID="audit-pane">
-        <PaneHeader
-          title={props.item.parsed ? props.item.primaryTitle : t("audit_raw")}
-          meta={props.item.parsed && props.item.tsText !== "-" ? props.item.tsFull || props.item.tsText : ""}
-        />
+        <PaneHeader />
         <Scroll class="flex-1" contentClass="gap-4 p-4">
           <If when={props.item.parsed}>
             <If when={props.item.approvalLabel !== "-" || props.item.decisionLabel !== "-" || props.item.riskLabel !== "-"}>
@@ -943,7 +927,7 @@ export function AuditPage() {
   function TaskPane(props: { item: any }) {
     return (
       <View class="flex-1" testID="audit-pane">
-        <PaneHeader title={taskTitle(props.item)} meta={formatTime(props.item.created_at)} />
+        <PaneHeader />
         <Scroll class="flex-1" contentClass="gap-4 p-4">
           <View class="flex-row flex-wrap items-center gap-2">
             <AuditBadge badge={taskStatusBadge(props.item)} label={taskStatusLabel(props.item)} />
@@ -1234,7 +1218,7 @@ export function AuditPage() {
           </View>
         </If>
 
-        <SidePane open={pane() !== null} onClose={closePane} sheet={paneIsSheet()} label={paneLabel()}>
+        <SidePane open={pane() !== null} onClose={closePane} label={paneLabel()}>
           <If when={pane()}>
             {(entry) => (
               <If when={entry().kind === "audit"} else={<TaskPane item={entry().item} />}>

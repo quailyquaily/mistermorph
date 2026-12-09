@@ -564,6 +564,18 @@ const pendingRenameKey = "config_import_pending_rename"
 // <name>.imported after the import commits; a rename a crash left undone is finished on the next
 // call, without reading the file again. It reports whether it imported.
 func ImportFile(ctx context.Context, stateDir, filePath string) (bool, error) {
+	return importFile(ctx, stateDir, filePath, false)
+}
+
+// ImportFileCopy is ImportFile without the rename: the file is read and left as it is. It is for
+// the config file a start on another state folder already imported and renamed
+// (~/.morph/config.yaml.imported): the state folder the file belongs to still takes its config
+// from it, once, on its own first start.
+func ImportFileCopy(ctx context.Context, stateDir, filePath string) (bool, error) {
+	return importFile(ctx, stateDir, filePath, true)
+}
+
+func importFile(ctx context.Context, stateDir, filePath string, keepFile bool) (bool, error) {
 	filePath = filepath.Clean(strings.TrimSpace(filePath))
 	if abs, err := filepath.Abs(filePath); err == nil {
 		filePath = abs
@@ -591,9 +603,11 @@ func ImportFile(ctx context.Context, stateDir, filePath string) (bool, error) {
 	}
 	ran, err := agentdb.RunImport(ctx, db, agentdb.Importer{Name: ImportName, Run: func(ctx context.Context, tx *sql.Tx, env agentdb.ImportEnv) (agentdb.ImportResult, error) {
 		var result agentdb.ImportResult
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
-			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, pendingRenameKey, filePath); err != nil {
-			return result, err
+		if !keepFile {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
+				ON CONFLICT (key) DO UPDATE SET value = excluded.value`, pendingRenameKey, filePath); err != nil {
+				return result, err
+			}
 		}
 		saved, err := hasConfig(ctx, tx)
 		if err != nil || saved {

@@ -14,15 +14,15 @@ test("pages sit in the navigation's order, deeper pages below their page", () =>
   expect(navPosition(`${E}/contacts`).tab).toBe(1);
   expect(navPosition(`${E}/todo`).tab).toBe(2);
   expect(navPosition(`${E}/memories`).tab).toBe(3);
-  expect(navPosition(`${E}/skills/store`)).toEqual({ tab: 4, depth: 1, frame: "shell" });
-  expect(navPosition(`${E}/stats`).tab).toBe(5);
-  // Settings is next to Usage; Audit is one of its sections, not a page of the navigation.
-  expect(NAV_TAB_PATHS).toEqual(["/chat", "/contacts", "/todo", "/memories", "/skills", "/stats", "/settings"]);
-  expect(navPosition(`${E}/settings`).tab).toBe(6);
-  expect(navPosition(`${E}/settings/agent`)).toEqual({ tab: 6, depth: 1, frame: "shell" });
-  expect(navPosition(`${E}/settings/audit`)).toEqual({ tab: 6, depth: 1, frame: "shell" });
+  expect(navPosition(`${E}/stats`).tab).toBe(4);
+  // Settings is next to Usage; Audit and Skills are sections of it, not pages of the navigation.
+  expect(NAV_TAB_PATHS).toEqual(["/chat", "/contacts", "/todo", "/memories", "/stats", "/settings"]);
+  expect(navPosition(`${E}/settings`).tab).toBe(5);
+  expect(navPosition(`${E}/settings/agent`)).toEqual({ tab: 5, depth: 1, frame: "shell" });
+  expect(navPosition(`${E}/settings/audit`)).toEqual({ tab: 5, depth: 1, frame: "shell" });
+  expect(navPosition(`${E}/settings/skills`)).toEqual({ tab: 5, depth: 1, frame: "shell" });
   // Logs opens from Settings → System.
-  expect(navPosition(`${E}/logs`)).toEqual({ tab: 6, depth: 2, frame: "shell" });
+  expect(navPosition(`${E}/logs`)).toEqual({ tab: 5, depth: 2, frame: "shell" });
   expect(navPosition("/login").frame).toBe("shellless");
   expect(navPosition("/overview").frame).toBe("standalone");
   expect(navPosition(`${E}/setup/llm`).frame).toBe("standalone");
@@ -35,7 +35,6 @@ test("the navigation's groups: the pages, a separator, then Usage and Settings t
     "/contacts",
     "/todo",
     "/memories",
-    "/skills",
     "-",
     "/stats",
     "/settings",
@@ -47,7 +46,6 @@ test("further in is forward, out again is back, whatever opened it", () => {
   expect(classifyPageMotion(`${E}/chat/topic-1/context`, `${E}/chat/topic-1`)).toBe("back");
   expect(classifyPageMotion(`${E}/settings/system`, `${E}/logs`)).toBe("forward");
   expect(classifyPageMotion(`${E}/logs`, `${E}/settings/system`)).toBe("back");
-  expect(classifyPageMotion(`${E}/skills`, `${E}/skills/store`)).toBe("forward");
   // A TODO's topic: a page further in, though another page of the navigation.
   expect(classifyPageMotion(`${E}/todo`, `${E}/chat/topic-1`)).toBe("forward");
   expect(classifyPageMotion(`${E}/chat/topic-1`, `${E}/todo`)).toBe("back");
@@ -60,7 +58,7 @@ test("the navigation's pages move in its order", () => {
   expect(classifyPageMotion(`${E}/chat`, `${E}/contacts`)).toBe("tab-forward");
   expect(classifyPageMotion(`${E}/contacts`, `${E}/chat`)).toBe("tab-back");
   expect(classifyPageMotion(`${E}/todo`, `${E}/memories`)).toBe("tab-forward");
-  expect(classifyPageMotion(`${E}/settings`, `${E}/skills`)).toBe("tab-back");
+  expect(classifyPageMotion(`${E}/settings`, `${E}/memories`)).toBe("tab-back");
   // Asked by the navigation from a page further in: still the strip's order.
   expect(classifyPageMotion(`${E}/settings/agent`, `${E}/stats`, { tab: true })).toBe("tab-back");
   expect(classifyPageMotion(`${E}/chat/topic-1`, `${E}/todo`, { tab: true })).toBe("tab-forward");

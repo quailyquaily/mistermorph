@@ -136,7 +136,7 @@ func TestConsoleApprovalAuditFailureTerminatesClaimedTask(t *testing.T) {
 					Actor:             "console:test",
 				})
 			}
-			if err != auditErr {
+			if !errors.Is(err, auditErr) {
 				t.Fatalf("decision error = %v, want original audit error", err)
 			}
 

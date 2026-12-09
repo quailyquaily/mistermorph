@@ -75,16 +75,11 @@ func (c *TenantTokenClient) Token(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("lark app secret is required")
 	}
 
-	now := c.nowTime()
-	if token := c.cachedToken(now); token != "" {
-		return token, nil
-	}
-
+	// The cache is read and written only under the mutex: callers overlap a refresh.
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now = c.nowTime()
-	if token := c.cachedToken(now); token != "" {
+	if token := c.cachedToken(c.nowTime()); token != "" {
 		return token, nil
 	}
 

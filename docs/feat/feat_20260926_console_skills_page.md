@@ -221,6 +221,8 @@ task (new topic)
 - The agent never sees the raw `SKILL.md` during a preview, only the reviewer's summary, the
   risk list and the file list, so a malicious skill cannot instruct the installing agent.
 - Previews are single use and expire after 30 minutes.
+  A preview the process never installed before it stopped leaves its folder in
+  `skill_install_staging`; a later preview removes such folders once they are older than that.
 - Approval is forced for `skill_install` (`guard/forced.go`): it asks even when the guard is
   disabled, and if approvals are unavailable the call is denied. The approvals store is now
   always created so this works with `guard.enabled: false`.

@@ -70,9 +70,9 @@
   - 来源：`https://console.sakana.ai/`
   - 实际下载：`https://console.sakana.ai/icon.svg`
 - `meta.svg`
-  - 来源：`https://about.meta.com/brand/resources/meta/company-brand/`
-  - 实际下载：`https://upload.wikimedia.org/wikipedia/commons/d/d0/Meta_Platforms_logo.svg`
-  - 说明：Meta 官方品牌资源中的 symbol，由 Wikimedia Commons 保存；文件移除了 viewBox 外的 wordmark 路径。
+  - Source: `https://lobehub.com/icons/metaai`
+  - Downloaded from: `https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/metaai-color.svg` (2026-12-09)
+  - The Meta AI mark (a ring of petals, in colour), which replaces the Meta company symbol here. `meta.ai` refuses automated requests, so the file was not compared with the site's own.
 - `typesafe.svg`
   - 来源：`https://typesafe.ai/`
   - 说明：提取官网内联 SVG 的独立标志路径，移除文字并调整 viewBox；使用透明背景，不使用粉底 Apple Touch 图标。

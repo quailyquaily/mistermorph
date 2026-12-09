@@ -207,6 +207,30 @@ test("the connection test sends the form and shows a failure", async () => {
   await app.waitFor("text:upstream refused");
 });
 
+test("the connection test shows what the speed benchmark measured", async () => {
+  const { api } = freshConsole({
+    "POST /settings/agent/test": {
+      body: {
+        provider: "meta",
+        api_base: "https://api.example.com/v1",
+        model: "gpt-test",
+        benchmarks: [
+          { id: "text_reply", ok: true, duration_ms: 1000, detail: "OK", raw_response: "OK" },
+          { id: "speed", ok: true, duration_ms: 2680, detail: "370.9 tokens/s", raw_response: "1", first_token_ms: 1900, tokens_per_second: 370.9, output_tokens: 994 },
+        ],
+      },
+    },
+  });
+  const { app } = await openConsole({ location: "/e/default/setup/llm", api });
+  await app.waitFor("id:setup-stage-llm");
+  await app.type("id:setup-endpoint", "https://api.example.com/v1");
+  await app.type("id:setup-api-key-input", "sk-test");
+  await app.type("id:setup-model", "gpt-test");
+  await app.waitUntil(() => app.enabled("id:setup-test-connection"));
+  await app.press("id:setup-test-connection");
+  await app.waitFor("text:371 tokens/s · first token in 1.9s");
+});
+
 test("a repair from troubleshooting saves one step and goes back to setup", async () => {
   const { state, api } = freshConsole();
   state.configured = true;

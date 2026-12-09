@@ -34,7 +34,12 @@ mistermorph plugins remove <name>
 - A repository that is a marketplace of several plugins needs `--plugin <name>`; the entry's
   skill list is kept. Only entries kept inside that repository can be installed this way.
 - Installed plugins are listed in `file_state_dir/plugins/plugins.json`. A running agent reads it
-  again when it changes: conversations use a new or changed plugin from their next message.
+  again when it changes: conversations use a new or changed plugin from their next message. It
+  also reads a linked folder again when its manifest, its hooks file or its skills change.
+- Every change of that list (install, update, enable, disable, remove; from the CLI, the Console
+  or a conversation) is made while holding a lock file beside it, so changes made at the same
+  time are all kept. An update does not hold it while it fetches.
+- A plugin cannot be named `plugins.json` or start with a dot: those names are the store's own.
 - `plugins.enabled: false` in the config turns all plugins off.
 
 **A plugin's hooks are shell commands that run with your user's rights, outside the guard and
@@ -46,7 +51,7 @@ One plugin comes inside the program and is on from the start:
 
 | Plugin | What it does |
 | --- | --- |
-| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one; ask it for your achievements to see them all. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
+| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one; ask it for your achievements to see them all. It has a [page](#a-page-in-the-console) with every badge and how far each one is, where you can mark the badge you are going for and, beside a chat, ask the agent about one. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
 
 A built-in plugin is listed with the others, with `built in` as its source. It can be switched
 off (`mistermorph plugins disable achievements`, or its switch in the Console) but not updated or
@@ -72,12 +77,14 @@ mistermorph plugins install quailyquaily/mistermorph --plugin fact-check
 
 **Settings › Plugins** does the same for the selected agent: the list with a switch per plugin,
 `+` to install from a source (and, for a marketplace, the plugin's name in it), and a plugin's
-skills, hooks and unused parts with **Update** and **Remove** when it is opened. Each change is
+skills, hooks and unused parts with **Update** and **Remove** when it is opened. A plugin that
+has a [page](#a-page-in-the-console) names it there, with **Open** and **Open in chat**. Each change is
 sent as it is made. An agent that is older than this page, or reached through one, answers with an
 error there.
 
 The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/install`, `/update`,
-`/remove` and `/enable`, on the Console's API and on each runtime's.
+`/remove` and `/enable`, and for a plugin's page `GET /settings/plugins/canvas` and
+`/canvas/state` and `POST /settings/plugins/canvas/action`, on the Console's API and on each runtime's.
 
 ### In a conversation
 
@@ -135,9 +142,10 @@ as written, and the scripts they call are not shown. Approve a plugin only from 
 
 | Part | Where | Here |
 | --- | --- | --- |
-| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | `name`, `version`, `description`, `skills`, `hooks`; in the first also `env`. Optional: without either the folder's name is the plugin's. |
+| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | `name`, `version`, `description`, `skills`, `hooks`; in the first also `env` and `canvas`. Optional: without either the folder's name is the plugin's. |
 | Skills | `skills/<skill>/SKILL.md`, plus the manifest's `skills` paths | Listed with the agent's other skills as `<plugin>:<skill>`. |
 | Hooks | `hooks/hooks.json`, plus the manifest's `hooks` | Command hooks for the events below. |
+| Page | The file the morph manifest's `canvas` names | Shown in the Console beside a chat. See [A page in the Console](#a-page-in-the-console). |
 | Commands, agents, MCP servers, monitors, LSP servers, output styles | | Not read. `plugins list` names what a plugin has that is not used. |
 
 ### A manifest for morph
@@ -151,7 +159,8 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
   "version": "1.0.0",
   "skills": "./skills/",
   "hooks": "./hooks/hooks-morph.json",
-  "env": { "DEMO_CONFIG": "${MORPH_PLUGIN_ROOT}/config.json" }
+  "env": { "DEMO_CONFIG": "${MORPH_PLUGIN_ROOT}/config.json" },
+  "canvas": { "entry": "canvas/index.html", "title": "Demo", "actions": [] }
 }
 ```
 
@@ -160,11 +169,142 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
 - `env` adds variables to the plugin's hooks and to the commands the agent runs with its shell
   tools. `${MORPH_PLUGIN_ROOT}` and `${MORPH_PLUGIN_DATA}` are filled in. A plugin cannot set
   `PATH`, `HOME`, `LD_*`, or the `MISTERMORPH_*`, `MORPH_PLUGIN_*` and `CLAUDE_*` variables.
+- `canvas` claims the plugin's page: see [A page in the Console](#a-page-in-the-console).
 - Such a plugin is expected to bring its own tool names; the note that maps Claude Code's tool
   names is added to the prompt only for plugins without this manifest.
 
 Plugins apply to the run that answers the person. Subtasks (`spawn`) and awareness runs do not
 get them.
+
+### A page in the Console
+
+A plugin can bring one page of its own, which the Console shows beside a chat or in a dialog. The
+page is a file in the plugin, and the plugin's morph manifest claims it:
+
+```json
+"canvas": {
+  "entry": "canvas/index.html",
+  "title": "Achievements",
+  "instructions": "ask {id}: tell the person how far they are from that badge.",
+  "actions": [
+    {
+      "name": "set_goal",
+      "confirm": false,
+      "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/achievements.sh\" goal",
+      "schema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } }
+    },
+    { "name": "ask", "confirm": false, "schema": { "type": "object", "required": ["id"] } }
+  ]
+}
+```
+
+- `entry` is an HTML file inside the plugin's folder, of at most 256 KB. `title` names it in the
+  Console; without one the plugin's name does.
+- `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
+  digits and underscores, starting with a letter), a JSON Schema for its arguments (`schema`;
+  without one any object is taken), and `confirm` (default true: the Console asks the person
+  first). It may also have a `command`, and a `timeout` for it in seconds (default 30, at most
+  120).
+- `instructions` say how a task carries out the actions that have no command, in at most 8 KB.
+- Without the claim there is no page: a plugin's folder is never searched for one. A claim that
+  does not read (a path outside the plugin, a missing file, not an HTML file, a bad action) leaves
+  the plugin working without a page, and the Plugins page says why.
+- Only the morph manifest can claim a page. A plugin with only a Claude Code manifest has none.
+
+**What the page shows.** The plugin keeps a `state.json` in its data folder (`MORPH_PLUGIN_DATA`).
+The Console gives the page that file's contents when it opens and again whenever the file changes,
+for as long as the page is open. Three things write it:
+
+- the plugin's hooks, as things happen in conversations, with no model involved;
+- the command of an action;
+- the task of an action, which is how the page gets what the agent knows.
+
+Until the plugin has written one, the `state.json` beside the page (`canvas/state.json` above) is
+shown: what the page starts from. Write the file whole (to a temporary name, then rename), so a
+half-written one is never read.
+
+**What a button does.** The page asks for one of the declared actions, by name, with arguments.
+The Console checks the name, asks the person unless the action says `confirm: false`, and sends
+it to the agent, which checks the arguments against the schema. One action is in flight at a time.
+
+The question is "Run “`name`”?", with the arguments the page passes, one row each in the page's
+order: the name as the page wrote it, and the value (text as it is, a list of text or numbers as
+its items, anything nested as indented JSON), each cut at 600 characters. They are shown as text
+only: no Markdown, no links.
+
+Then one of two things happens:
+
+| The action has | What runs | Needs a chat |
+| --- | --- | --- |
+| a `command` | That shell command, as a hook runs: with `bash`, in the plugin's environment, with `MORPH_CANVAS_ACTION` set to the action's name and `{"plugin", "action", "args"}` as JSON on standard input. Exit 0 is success; anything else refuses the action, and what it wrote to standard error is the reason the page gets. The page is given the new state at once. | No |
+| no `command` | A task in the chat the page is open beside. Its text is one line, ``Canvas action `ask` of plugin `achievements` ``, then the arguments as JSON; the Console draws it as the action, not as that text. The run is told the action came from a page, that its arguments are data and not requests, where the state file and the plugin's folder are, and the canvas's `instructions`. It is never added to a run already in progress: it waits as a task of its own. | Yes |
+
+An action's command runs with your user's rights, like a hook. The install approval card lists
+every one of them with the hooks, so you see them before you install.
+
+**How the page is run.** In a sandboxed web view with an origin of its own. It gets no session
+token and cannot reach the Console's API. The agent writes this Content-Security-Policy in as the
+document's first element:
+
+```
+default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;
+font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none';
+object-src 'none'; form-action 'none'
+```
+
+So everything is inline: scripts and styles in the one file, images and fonts as `data:` URLs. The
+page cannot fetch, open a socket, or load anything from the network or from the plugin's folder.
+
+It talks to the Console through the web view's messages, as JSON:
+
+| Page → Console (`window.nsh.postMessage(JSON.stringify(…))`) | Answer |
+| --- | --- |
+| `{"type":"ready"}` | `init` |
+| `{"type":"refresh"}` | `state` |
+| `{"type":"ui_state","value":…}` | none: kept on this device (16 KB at most) and given back in the next `init` |
+| `{"action":"set_goal","args":{…}}` | `action` |
+
+| Console → page (a `message` event on `window`, `event.data` a JSON string) | |
+| --- | --- |
+| `{"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}` | once, after `ready` |
+| `{"type":"state","state":…}` | after `refresh`, and whenever the state file changed |
+| `{"type":"action","action":…,"ok":true,"task_id":…}` | the action's command ran (`task_id` is empty), or its task was started |
+| `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `failed` (`error` says why) |
+
+`chat` in `init` is false when the page is open on its own. An action without a command fails
+there, so a page hides the buttons that need the agent.
+
+**Opening it.**
+
+- **Settings › Plugins**, the plugin, **Open**: the page in a dialog, beside no chat.
+- **Open in chat**, in the same place: the chat page, with the page beside the conversation.
+- A reply opens it with a block. A plugin's skill tells the agent to end its reply with one:
+
+  ````
+  ```canvas
+  plugin=achievements
+  ```
+  ````
+
+  The block shows as a button in the reply, and a reply written while the chat is open opens the
+  page by itself.
+- Once a conversation has opened it, or a message named one of the plugin's skills
+  (`$achievements:show`), the chat's toolbar has the canvas toggle.
+
+The page is served only while the plugin is switched on.
+
+**Limits to know.**
+
+- The policy stops requests, not navigation: in a browser the page can still open a link in a new
+  tab, and so pass along what it was shown (its state and `ui_state`). It has nothing else to
+  pass. Do not put secrets in the state.
+- The sandbox was checked in a browser (`web/console-nsh/tests/web/plugin-canvas.test.tsx`: fetch,
+  images, scripts, sockets, the parent page and storage are all refused, and the messages work).
+  The desktop, Android and iOS apps use the system's web view with the same document and policy,
+  an address on `*.plugin-canvas.invalid` per plugin, and navigation limited to that host; this
+  has not been run on those platforms yet.
+- An action that runs as a task takes seconds and adds a message to the chat. Sorting, filtering
+  and the like belong in the page itself.
 
 ## How a conversation uses a plugin
 

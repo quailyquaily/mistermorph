@@ -6,10 +6,10 @@
 // share of the window left (components/observe/QuotaTank.tsx). Under each tank that share, in
 // amber or red near the limit, and when the window starts again.
 //
-// Opening the page shows the saved quotas at once and reads every installed coder's now (Codex's
-// app server, Claude Code's and the Antigravity CLI's /usage, `grok usage --json`: no quota used);
-// the panels say "Reading…" meanwhile (a spinner in its place in a panel too narrow for the word,
-// as half a phone's row is), and the water moves to the new levels when the read answers. A coder
+// Opening the page shows any saved quotas and reads every installed coder's now (no quota used).
+// For a verified shared Grok pool, the Console can show the last reading with its timestamp
+// while it reads a new one. The panels say "Reading…" meanwhile (or show a spinner if too narrow),
+// and the water moves to the new levels when the read answers. A coder
 // run saves its coder's quota too. Only a coder whose CLI is installed here has a panel. One with
 // nothing to read (Grok Build without a sign-in), or whose read failed (no sign-in, an API key in
 // place of a subscription), says why in one line of grey text: no alarm, and all the panel says
@@ -20,8 +20,8 @@
 // as fit, sharing its width in proportion to their least widths (packCoderRows).
 //
 // It opens from Usage (its bar's Coding agents button) and goes back there.
-import { batch, effect, signal, Text, untracked, View } from "nsh";
-import { endpointState, runtimeApiFetch } from "../../lib/core/context.js";
+import { batch, cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { endpointState, formatTime, runtimeApiFetchForEndpoint } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { onSystemBack, openParentPage } from "../../lib/systemBack";
@@ -34,6 +34,7 @@ import {
   CODERS,
   coderNeeds,
   codersFitOneRow,
+  mergeCoderQuota,
   normalizeCoderQuota,
   packCoderRows,
   PANEL_GAP,
@@ -62,45 +63,89 @@ export function CodersPage() {
   const payload = signal<CoderQuotaPayload>(EMPTY);
   const loaded = signal(false);
   const reading = signal(false);
+  const grokReading = signal<boolean | undefined>(undefined);
   const err = signal("");
 
   const back = () => void openParentPage(endpointRoutePath(endpointState.selectedRef, "/stats"));
   onSystemBack(() => true, back);
 
-  const installed = () => CODERS.some((coder) => payload().available[coder.backend] === true);
-
-  /** The saved quotas (GET), or each installed coder's read now (POST …/refresh). */
-  async function load(read: boolean) {
-    batch(() => {
-      if (read) reading.set(true);
-      err.set("");
-    });
-    try {
-      const data = read ? await runtimeApiFetch("/stats/coder/quota/refresh", { method: "POST" }) : await runtimeApiFetch("/stats/coder/quota");
-      payload.set(normalizeCoderQuota(data));
-    } catch (e: any) {
-      err.set(e?.message || t("msg_load_failed"));
-    } finally {
-      batch(() => {
-        if (read) reading.set(false);
-        loaded.set(true);
-      });
-    }
-  }
-
+  let generation = 0;
   effect(() => {
     const ref = String(endpointState.selectedRef || "").trim();
+    const request = ++generation;
+    const active = () => request === generation && endpointState.selectedRef === ref;
     untracked(() => {
-      if (!ref) return;
-      payload.set(EMPTY);
-      loaded.set(false);
-      // The saved quotas at once, then the installed coders' read now.
-      void load(false).then(() => {
-        if (untracked(installed)) void load(true);
+      batch(() => {
+        payload.set(EMPTY);
+        loaded.set(false);
+        reading.set(false);
+        grokReading.set(undefined);
+        err.set("");
       });
+      if (ref) void load();
     });
+
+    async function load() {
+      try {
+        const saved = await runtimeApiFetchForEndpoint(ref, "/stats/coder/quota");
+        if (!active()) return;
+        const initial = normalizeCoderQuota(saved);
+        const installed = CODERS.some((coder) => initial.available[coder.backend] === true);
+        batch(() => {
+          payload.set(initial);
+          loaded.set(true);
+          reading.set(installed);
+        });
+        if (!installed) return;
+        const share = initial.available.grok && saved?.grok_share?.pool && saved?.grok_share?.instance_id;
+        if (share && saved?.split_grok_refresh === true) {
+          const otherInstalled = CODERS.some((coder) => coder.backend !== "grok" && initial.available[coder.backend] === true);
+          batch(() => {
+            grokReading.set(true);
+            reading.set(otherInstalled);
+          });
+          await Promise.all([
+            readPart("?share=grok&grok=only", true),
+            otherInstalled ? readPart("?grok=skip", false) : undefined,
+          ]);
+          return;
+        }
+        const path = `/stats/coder/quota/refresh${share ? "?share=grok" : ""}`;
+        const fresh = await runtimeApiFetchForEndpoint(ref, path, { method: "POST" });
+        if (active()) payload.set(normalizeCoderQuota(fresh));
+      } catch (e: any) {
+        if (active()) err.set(e?.message || t("msg_load_failed"));
+      } finally {
+        if (active()) batch(() => {
+          loaded.set(true);
+          reading.set(false);
+        });
+      }
+    }
+
+    async function readPart(query: string, grok: boolean) {
+      try {
+        const fresh = await runtimeApiFetchForEndpoint(ref, `/stats/coder/quota/refresh${query}`, { method: "POST" });
+        if (active()) payload.set(mergeCoderQuota(untracked(payload), normalizeCoderQuota(fresh), grok));
+      } catch (e: any) {
+        if (!active()) return;
+        const message = e?.message || t("msg_load_failed");
+        if (grok) {
+          // Clear an unconfirmed number rather than let it look current after a failed read.
+          payload.set(mergeCoderQuota(untracked(payload), { ...EMPTY, available: { grok: true }, errors: { grok: message } }, true));
+        } else {
+          err.set(message);
+        }
+      } finally {
+        if (active()) {
+          if (grok) grokReading.set(false);
+          else reading.set(false);
+        }
+      }
+    }
   });
 
+  cleanup(() => { generation += 1; });
 
   const memory = useScrollMemory({ column: 2, area: "body", ready: () => loaded() });
   return (
@@ -119,7 +164,7 @@ export function CodersPage() {
           {t("stats_coders_empty")}
         </Text>
       </If>
-      <CodersBoard payload={payload()} reading={reading()} />
+      <CodersBoard payload={payload()} reading={reading()} grokReading={grokReading()} />
     </Page>
   );
 }
@@ -128,9 +173,10 @@ export function CodersPage() {
  * The page's content: a panel per coder shown, a tank per window. It asks nothing of the console
  * (a fixture mounts it with quotas of its own).
  */
-export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolean }) {
+export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolean; grokReading?: boolean }) {
   const width = signal(0);
   const coders = () => shownCoders(props.payload);
+  const isReading = (backend: string) => backend === "grok" ? (props.grokReading ?? props.reading) : props.reading;
   // A phone's width (or a column as narrow): shorter tanks, smaller text, tighter gaps.
   const phone = () => !wide() && width() > 0 && width() < 560;
   // Side by side, in the fixed order, while every panel's tanks fit at their least width; in rows
@@ -171,10 +217,10 @@ export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolea
                       {coder().title}
                     </Text>
                     <If
-                      when={props.reading && tight(row(), coder())}
+                      when={isReading(coder().backend) && tight(row(), coder())}
                       else={
                         <Text class="shrink-0 font-mono text-xs text-(--text-xs) text-muted-foreground">
-                          {props.reading ? t("stats_coders_reading") : planName(coder().quota?.plan)}
+                          {isReading(coder().backend) ? t("stats_coders_reading") : planName(coder().quota?.plan)}
                         </Text>
                       }
                     >
@@ -189,7 +235,7 @@ export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolea
                       // Nothing saved yet: a scanning line while it is read; after, its reason
                       // (below) when it has one, and that nothing was reported when it has none.
                       <If
-                        when={props.reading}
+                        when={isReading(coder().backend)}
                         else={
                           <If when={!coder().note && !coder().error}>
                             <Text class="text-sm text-(--text-sm) text-muted-foreground" testID={`stats-coder-${coder().backend}-empty`}>
@@ -217,7 +263,17 @@ export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolea
                       </Each>
                     </View>
                   </If>
-                  <If when={coder().note && !props.reading}>
+                  <If when={coder().shared}>
+                    <Text class={reasonClass()} testID={`stats-coder-${coder().backend}-shared`}>
+                      {t("stats_coders_shared_quota")}
+                    </Text>
+                  </If>
+                  <If when={coder().shared && props.payload.grokPreview && coder().quota?.observed_at}>
+                    <Text class={reasonClass()} testID="stats-coder-grok-last-checked">
+                      {t("stats_coders_last_checked", { time: formatTime(coder().quota?.observed_at) })}
+                    </Text>
+                  </If>
+                  <If when={coder().note && !isReading(coder().backend)}>
                     <Text class={reasonClass()} testID={`stats-coder-${coder().backend}-note`}>
                       {coder().note}
                     </Text>

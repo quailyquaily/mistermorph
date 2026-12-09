@@ -37,7 +37,7 @@ This is the worker and lifecycle layer.
 
 It includes:
 
-- per-conversation queue
+- per-conversation queue (16 waiting jobs; a message that finds it full is refused at once with a short busy reply and a canceled task, on Telegram, Slack, Discord and the account DM channels)
 - per-conversation worker
 - task status transitions
 - writing queued/running/done/failed snapshots into the runtime task view

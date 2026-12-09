@@ -1,7 +1,9 @@
 package daemonruntime
 
 import (
+	"context"
 	"net/http"
+	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
@@ -9,10 +11,13 @@ import (
 
 // registerRuntimePluginRoutes serves the Console's Plugins page: the plugins installed in this
 // runtime's state folder.
-func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths runtimepaths.Paths) {
+func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths runtimepaths.Paths, submit SubmitFunc) {
 	handler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
 		StateDir: paths.StateDir,
 		Active:   func() bool { return paths.PluginsDir != "" },
+		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
+			return StartPluginCanvasTask(ctx, submit, task)
+		},
 	})
 	for path, serve := range handler.Routes() {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
@@ -23,4 +28,30 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 			serve(w, r)
 		})
 	}
+}
+
+// StartPluginCanvasTask starts the task of a checked action of a plugin's page in the chat the
+// page is open beside. The task's trigger says a canvas sent it: the runtime then gives the run
+// the canvas's instructions and treats the arguments as data (plugins.CanvasTaskPrompt), and adds
+// it to no run in progress.
+func StartPluginCanvasTask(ctx context.Context, submit SubmitFunc, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
+	if submit == nil {
+		return plugins.CanvasTaskResult{}, plugins.NewCanvasError(http.StatusServiceUnavailable, "no_runner", "this runtime cannot start tasks")
+	}
+	topicID := strings.TrimSpace(task.TopicID)
+	resp, err := submit(ctx, SubmitTaskRequest{
+		Task:    task.Task,
+		TopicID: topicID,
+		Trigger: &TaskTrigger{Source: plugins.CanvasTriggerSource, Event: plugins.CanvasTriggerEvent, Ref: task.TriggerRef},
+	})
+	if err != nil {
+		if message, ok := badRequestMessage(err); ok {
+			return plugins.CanvasTaskResult{}, plugins.NewCanvasError(http.StatusBadRequest, "task_refused", message)
+		}
+		return plugins.CanvasTaskResult{}, plugins.NewCanvasError(http.StatusServiceUnavailable, "task_start", strings.TrimSpace(err.Error()))
+	}
+	if started := strings.TrimSpace(resp.TopicID); started != "" {
+		topicID = started
+	}
+	return plugins.CanvasTaskResult{TaskID: strings.TrimSpace(resp.ID), TopicID: topicID}, nil
 }

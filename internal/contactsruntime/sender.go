@@ -214,6 +214,11 @@ func NewRoutingSender(ctx context.Context, opts SenderOptions) (*RoutingSender, 
 			}
 			return deliverErr
 		}
+		if !sender.hasPending(msg.ID) {
+			// The caller's context ended while the message waited on the bus. Send already told
+			// it the message was not sent, so it is not delivered now.
+			return nil
+		}
 		var (
 			accepted   bool
 			deduped    bool
@@ -716,8 +721,18 @@ func (s *RoutingSender) publishAndAwait(ctx context.Context, msg busruntime.BusM
 	case result := <-resultCh:
 		return result.accepted, result.deduped, result.err
 	case <-ctx.Done():
+		// The handler skips a message without a pending entry. A delivery it already began goes on,
+		// and its result is dropped.
+		s.dropPending(msgID)
 		return false, false, ctx.Err()
 	}
+}
+
+func (s *RoutingSender) hasPending(msgID string) bool {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	_, ok := s.pending[strings.TrimSpace(msgID)]
+	return ok
 }
 
 func (s *RoutingSender) registerPending(msgID string, resultCh chan deliveryResult) error {

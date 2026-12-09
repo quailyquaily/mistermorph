@@ -4,22 +4,28 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 
 	"github.com/google/uuid"
 )
 
-// Runtime gives runs the plugins of one state folder. It reads them again when the index changes
-// and remembers, per conversation, what the SessionStart hooks added.
+// Runtime gives runs the plugins of one state folder. It reads them again when the index changes,
+// or a linked plugin's folder does, and remembers, per conversation, what the SessionStart hooks
+// added.
 type Runtime struct {
 	store *Store
 
-	mu       sync.Mutex
-	stamp    string
-	loaded   bool
-	plugins  []*Plugin
-	sessions map[string]*sessionState
+	mu     sync.Mutex
+	stamp  string
+	loaded bool
+	// linked are the sources of the enabled linked plugins, which are read in place and can change
+	// without the index changing; linkedStamp is their state when they were read.
+	linked      []string
+	linkedStamp string
+	plugins     []*Plugin
+	sessions    map[string]*sessionState
 }
 
 type sessionState struct {
@@ -50,15 +56,31 @@ func SessionID(key string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("mistermorph:"+key)).String()
 }
 
-// current returns the enabled plugins, read again after the index changed.
+// sourcesStamp changes when one of paths is changed, made or removed.
+func sourcesStamp(paths []string) string {
+	var b strings.Builder
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			b.WriteString("-;")
+			continue
+		}
+		fmt.Fprintf(&b, "%d/%d;", info.ModTime().UnixNano(), info.Size())
+	}
+	return b.String()
+}
+
+// current returns the enabled plugins, read again after the index changed or a linked plugin's
+// folder did. Nothing is read again while both are as they were: the check is a stat per source.
 func (rt *Runtime) current(log *slog.Logger) ([]*Plugin, string) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	stamp := rt.store.Stamp()
-	if rt.loaded && stamp == rt.stamp {
+	if rt.loaded && stamp == rt.stamp && sourcesStamp(rt.linked) == rt.linkedStamp {
 		return rt.plugins, stamp
 	}
-	rt.stamp, rt.loaded, rt.plugins = stamp, true, nil
+	rt.stamp, rt.loaded, rt.plugins, rt.linked = stamp, true, nil, nil
+	defer func() { rt.linkedStamp = sourcesStamp(rt.linked) }()
 	// A changed set of plugins starts every conversation's session again.
 	rt.sessions = map[string]*sessionState{}
 	records, err := rt.store.List()
@@ -73,7 +95,14 @@ func (rt *Runtime) current(log *slog.Logger) ([]*Plugin, string) {
 		plugin, err := rt.store.Load(record)
 		if err != nil {
 			log.Warn("plugin_load_failed", "plugin", record.Name, "error", err.Error())
+			if record.Linked {
+				// Mending the folder is a change too.
+				rt.linked = append(rt.linked, baseSources(rt.store.Root(record))...)
+			}
 			continue
+		}
+		if record.Linked {
+			rt.linked = append(rt.linked, plugin.sources...)
 		}
 		rt.plugins = append(rt.plugins, plugin)
 	}

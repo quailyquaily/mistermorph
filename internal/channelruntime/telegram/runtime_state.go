@@ -640,6 +640,12 @@ func (s *telegramRuntimeState) applyApprovalDecision(ctx context.Context, approv
 			}
 			retainGeneration = true
 			return job.TaskID, false, telegramApprovalDecisionError(resolveErr)
+		case runtimecore.ApprovalCommitExpired:
+			// The approval ran out between the check above and the write: end it as an expiry.
+			if applied, cancelErr := runtimecore.CancelExpiredApprovalTask(s.taskStore, job.TaskID, approvalID); cancelErr != nil || !applied {
+				return failClaimed(errors.Join(resolveErr, cancelErr))
+			}
+			return job.TaskID, false, daemonruntime.BadRequest("approval is expired")
 		case runtimecore.ApprovalCommitCommitted:
 			if !approved {
 				return cancelClaimed(resolveErr)
@@ -667,7 +673,8 @@ func (s *telegramRuntimeState) applyApprovalDecision(ctx context.Context, approv
 			return failClaimed(err)
 		}
 	}
-	if err := s.runner.Enqueue(s.workersCtx, job.ConversationKey, func(version uint64) telegramJob {
+	// A decision arrives on the poll or socket loop or a request: it does not wait for room.
+	if err := s.runner.TryEnqueue(job.ConversationKey, func(version uint64) telegramJob {
 		job.Version = version
 		return job
 	}); err != nil {

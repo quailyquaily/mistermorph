@@ -27,7 +27,7 @@ This document describes the built-in and runtime-injected tool parameters curren
   - `memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`: registered for a top-level run that has an audience when `memories.enabled` (default on). `memory_save` is always visible; the others are deferred and found with `tool_search`. See [Memories](./memories.md#tools).
   - `workspace_list`, `workspace_use`, `topic_search`, `topic_read`: the Console owner's own chat runs only (not TODO runs, Agent Link messages, channel runtimes or subtasks). Deferred, found with `tool_search` when it is on. See [Other topics and workspaces](#other-topics-and-workspaces-console).
   - `work_thread`: the Console owner's runs in Solo only. Always listed there (not deferred). See [`work_thread`](#work_thread-console-solo).
-  - `skill_install_preview`, `skill_install`: Console only. A task that names one with `$` (the Skills page's Add skill does) gets it visible and runs with only the install tools. With `tools.tool_search.enabled` (default on), every other Console task gets both as deferred tools, found with `tool_search`. `skill_install` always asks for approval. See [Console skills page](./feat/feat_20260926_console_skills_page.md#41-installing-is-a-task).
+  - `skill_install_preview`, `skill_install`: Console only. A task that names one with `$` (Add skill in Settings › Skills does) gets it visible and runs with only the install tools. With `tools.tool_search.enabled` (default on), every other Console task gets both as deferred tools, found with `tool_search`. `skill_install` always asks for approval. See [Console skills page](./feat/feat_20260926_console_skills_page.md#41-installing-is-a-task).
 
 ### 2) ASCII architecture
 
@@ -701,6 +701,7 @@ While `tools.agent_role_set` names a role set ([Agents](agents.md#roles)), `spaw
 - `coder`: the role's name and prompt go ahead of the task text (the CLI's system prompt is its own). The role's `model_profile` is ignored: the CLI runs its own model.
 - A role adds instructions and never tools: a sub-agent has the tools its call lists.
 - A task takes the role set as it is when the task starts and keeps it, also across an approval pause; a sub-agent that may `spawn` assigns from the same set.
+- A sub-agent cannot ask for an approval. When one of its tool calls needs one (Guard approvals, forced-approval tools), the call does not run and the sub-agent's result is `failed`, with an error that names the tool and says to call it from the parent task, which can pause for the user.
 
 ### Nesting
 

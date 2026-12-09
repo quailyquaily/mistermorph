@@ -78,6 +78,11 @@ export function ChatPluginInstallPreview(props: { preview: any }) {
               </Text>
             </Param>
           </If>
+          <If when={p().canvas}>
+            <Param name={t("chat_canvas_label")}>
+              <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().canvas}</Text>
+            </Param>
+          </If>
           <If when={p().skipped.length}>
             <Param name={t("settings_plugins_skipped")}>
               <Text class="text-xs text-(--text-xs) text-subtle">{p().skipped.join(", ")}</Text>
@@ -96,6 +101,15 @@ export function ChatPluginInstallPreview(props: { preview: any }) {
               )}
             </Each>
           </If>
+          {/* A button of the plugin's page runs these: commands like the hooks', listed with them. */}
+          <Each of={p().canvasCommands} key={(action: any) => action.name}>
+            {(action: () => any) => (
+              <View class="gap-1">
+                <Text class="font-mono text-xs text-(--text-xs) text-subtle">{`${t("chat_canvas_label")} (${action().name})`}</Text>
+                <Code text={action().command} />
+              </View>
+            )}
+          </Each>
         </View>
         <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_plugin_preview_note")}</Text>
       </If>

@@ -51,4 +51,9 @@ function clearChatDraft(endpointRef, topicID) {
   draftsByScope.delete(key);
 }
 
-export { chatDraft, clearChatDraft, rememberChatDraft };
+/** Every draft goes: the session they were written in is over. */
+function clearChatDrafts() {
+  draftsByScope.clear();
+}
+
+export { chatDraft, clearChatDraft, clearChatDrafts, rememberChatDraft };

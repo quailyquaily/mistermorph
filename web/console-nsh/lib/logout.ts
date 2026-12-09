@@ -4,9 +4,23 @@
 // a page that offers it does not load another page's state to do so.
 import { signal } from "nsh";
 import { apiFetch, authState } from "./core/context.js";
-import { cacheClear } from "./core/resource-cache.js";
+import { invalidateResource } from "./core/resources.js";
 import { forgetKeptComposerDrafts } from "./composerDrafts";
+import { useContactsStore } from "./stores/contactsStore.js";
+import { usePersonaStore } from "./stores/personaStore.js";
 import { navigate } from "./router";
+
+/**
+ * The session is over (logged out, or the phone app pointed at another server): nothing it was
+ * shown or wrote stays on the device for the next one. The answers kept, the lists every page
+ * shares (the contacts, the persona) and the composer's drafts.
+ */
+export function forgetSession() {
+  invalidateResource();
+  useContactsStore().forget();
+  usePersonaStore().forget();
+  forgetKeptComposerDrafts();
+}
 
 /**
  * Logs out: `POST /auth/logout`, then, whether or not the console answered, forgets the session and
@@ -21,8 +35,7 @@ export async function logOut(): Promise<void> {
   } finally {
     authState.clear();
     // Logged out: nothing this account was shown stays on the device.
-    cacheClear();
-    forgetKeptComposerDrafts();
+    forgetSession();
     await navigate("/login", { replace: true, force: true });
   }
 }

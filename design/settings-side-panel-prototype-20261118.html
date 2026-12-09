@@ -1,0 +1,1358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Settings side pane — design prototype (2026-11-18)</title>
+<!--
+  Design prototype only. Not wired to the app.
+  Grounded in web/console-nsh: SettingsPage.tsx, SettingsDialogs.tsx, components/settings/PaneTarget.tsx
+  (SettingsPane / PaneOutlet), components/settings-page/parts.tsx (PaneHead, SettingField, SettingToggleRow,
+  Fold, DirtyDot), components/settings-page/SaveBar.tsx, components/ui.tsx (SidePane), theme.json,
+  lib/systemInsets.ts (rightSheetInsets) and design/mobile-popups.md.
+  Strings are the console's English strings (lib/i18n) where one exists.
+  Self-contained: no network, no external assets.
+-->
+<style>
+/* ---------- tokens: theme.json (light) ---------- */
+:root{
+  --radius:2px;
+  --font-sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI','PingFang SC','Noto Sans SC',sans-serif;
+  --font-mono:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+  --background:#f6faff; --foreground:#181832; --card:#fbfdff; --paper:#f6faff; --float:#f6f9fc;
+  --primary:#284e78; --primary-fg:#fff; --primary-line:#21446bb3; --primary-disabled:#879db6;
+  --muted:#e5edf5; --muted-fg:#5f7894; --subtle:#304c69; --ink:#21446b;
+  --blue:#426f9e; --blue-light:#5c86b5; --blue-lighter:#92b4d5;
+  --ok:#3f6d6e; --danger:#a84b5f; --warn:#dc8920; --warn-dark:#b46a11; --warn-light:#eea03e;
+  --field:#ffffffeb; --placeholder:#7189a2; --input:#284e7833;
+  --line:#a5bad0b8; --line-soft:#a5bad085; --line-faint:#284e7829;
+  --selection:#426f9e1a; --selection-strong:#426f9e21; --hover:#426f9e1a; --hover-soft:#426f9e0f;
+  --segment:#d9e4ef; --focus:#426f9e8c; --nav:#edf3f8;
+  --outline-bg:#ffffffa3; --outline-bg-hover:#ffffffc7; --outline-line:#284e7838; --outline-line-hover:#284e785c;
+  --close:#a84b5f1a; --close-hover:#a84b5f29;
+  --status-pending:#dc8920; --status-error:#a84b5f; --status-on:#426f9e; --status-off:#5f7894b3;
+  --scrim:#18183259; --paper-dense:#f6fafff2; --card-soft:#fbfdffb3;
+  /* motion tokens: 120 / 180 / 260 ms, eased out (DESIGN.md §6) */
+  --ease:cubic-bezier(.2,.7,.2,1);
+  --t-fast:120ms; --t-normal:180ms; --t-slow:260ms;
+}
+.reduce-motion, .reduce-motion *{ --t-fast:0ms; --t-normal:0ms; --t-slow:0ms; }
+@media (prefers-reduced-motion: reduce){ :root, *{ --t-fast:0ms; --t-normal:0ms; --t-slow:0ms; } }
+
+*{ box-sizing:border-box; }
+html,body{ margin:0; height:100%; }
+body{ font:14px/1.45 var(--font-sans); color:var(--foreground); background:#dfe7f0; -webkit-font-smoothing:antialiased; overflow:hidden; }
+button,input,select,textarea{ font:inherit; color:inherit; }
+button{ cursor:pointer; }
+svg.i{ width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+svg.i.s16{ width:16px; height:16px; }
+svg.i.s20{ width:20px; height:20px; }
+:focus{ outline:none; }
+:focus-visible{ outline:2px solid var(--blue); outline-offset:2px; }
+.sr{ position:absolute!important; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.mono{ font-family:var(--font-mono); }
+
+/* ---------- prototype toolbar (not product UI) ---------- */
+.proto{ position:fixed; top:0; left:0; right:0; height:44px; z-index:1000; display:flex; align-items:center; gap:14px;
+  padding:0 12px; background:#1d2433; color:#c9d4e3; font:12px/1 var(--font-sans); overflow-x:auto; gap:10px; scrollbar-width:none; }
+.proto::-webkit-scrollbar{ display:none; }
+.proto .tag{ font:600 10.5px/1 var(--font-mono); letter-spacing:.14em; text-transform:uppercase; color:#8ea3bf; white-space:nowrap; }
+.proto .grp{ display:flex; align-items:center; gap:6px; white-space:nowrap; }
+.proto .lbl{ color:#8ea3bf; }
+.seg{ display:inline-flex; border:1px solid #3a475c; border-radius:3px; overflow:hidden; }
+.seg button{ border:0; background:transparent; color:#c9d4e3; padding:0 9px; height:26px; font-size:12px; white-space:nowrap; }
+.seg button+button{ border-left:1px solid #3a475c; }
+.seg button[aria-pressed="true"]{ background:#c9d4e3; color:#1d2433; font-weight:600; }
+.seg button:disabled{ opacity:.4; cursor:default; }
+.proto .chk{ display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 8px; border:1px solid #3a475c; border-radius:3px; background:none; color:#c9d4e3; white-space:nowrap; }
+.proto .chk[aria-pressed="true"]{ border-color:#c9d4e3; color:#fff; }
+.proto .chk .box{ width:10px; height:10px; border:1px solid currentColor; border-radius:1px; }
+.proto .chk[aria-pressed="true"] .box{ background:currentColor; }
+.proto .spacer{ flex:1; }
+.proto :focus-visible{ outline-color:#9fc3ff; }
+.notes{ position:fixed; top:52px; right:12px; z-index:1001; width:min(420px, calc(100vw - 24px)); max-height:calc(100vh - 64px); overflow:auto;
+  background:#1d2433; color:#d7e0ec; border-radius:4px; padding:14px 16px 6px; font-size:12.5px; line-height:1.55; box-shadow:0 12px 32px rgba(0,0,0,.25); }
+.notes[hidden]{ display:none; }
+.notes h2{ font:600 10.5px/1 var(--font-mono); letter-spacing:.14em; text-transform:uppercase; color:#8ea3bf; margin:2px 0 10px; }
+.notes ul{ margin:0 0 10px; padding-left:16px; }
+.notes li{ margin:0 0 6px; }
+.notes code{ font-family:var(--font-mono); font-size:11.5px; color:#fff; }
+
+/* ---------- stage ---------- */
+.stage{ position:fixed; top:44px; left:0; right:0; bottom:0; display:flex; align-items:flex-start; justify-content:center; overflow:auto; }
+.stage.desktop{ padding:12px; align-items:stretch; }
+.stage.mobile{ padding:20px; }
+.device-wrap{ position:relative; flex:none; }
+.device{ position:relative; overflow:hidden; background:var(--background); transform-origin:top left; }
+.stage.desktop .device-wrap{ flex:1; min-width:1024px; }
+.stage.desktop .device{ width:100%; height:100%; border-radius:6px; box-shadow:0 1px 0 rgba(0,0,0,.04), 0 10px 30px rgba(24,24,50,.12); }
+.stage.mobile .device{ box-shadow:0 0 0 10px #10141c, 0 0 0 11px #2b3446, 0 24px 60px rgba(10,16,30,.35); }
+.device{
+  /* Simulated insets. On a real phone env() wins; in a desktop browser the toolbar sets --sim-*. */
+  --inset-top:max(env(safe-area-inset-top,0px), var(--sim-top,0px));
+  --inset-bottom:max(env(safe-area-inset-bottom,0px), var(--sim-bottom,0px));
+  --inset-left:max(env(safe-area-inset-left,0px), var(--sim-left,0px));
+  --inset-right:max(env(safe-area-inset-right,0px), var(--sim-right,0px));
+}
+.stage-caption{ position:absolute; left:0; right:0; text-align:center; font:11px/1.4 var(--font-mono); color:#5f7894; letter-spacing:.04em; }
+
+/* simulated system bars */
+.sys-status{ position:absolute; top:0; left:0; right:0; height:var(--inset-top); z-index:500; pointer-events:none; display:flex; align-items:center;
+  justify-content:space-between; padding:0 28px; font:600 15px/1 -apple-system,system-ui,sans-serif; color:#111; }
+.sys-status .time{ letter-spacing:-.01em; }
+.sys-status .icons{ display:flex; gap:6px; align-items:center; }
+.sys-status .island{ position:absolute; left:50%; top:11px; width:124px; height:36px; margin-left:-62px; border-radius:20px; background:#000; }
+.sys-status.android{ font:500 13px/1 system-ui,sans-serif; padding:0 22px; }
+.sys-status.android .island{ width:24px; height:24px; top:8px; margin-left:-12px; border-radius:50%; }
+.sys-status.plain .island{ display:none; }
+.sys-status.plain{ font-size:12px; padding:0 8px; }
+.sys-home{ position:absolute; bottom:0; left:0; right:0; height:var(--inset-bottom); z-index:500; pointer-events:none; display:flex; align-items:center; justify-content:center; }
+.sys-home::after{ content:""; width:134px; height:5px; border-radius:3px; background:#111; opacity:.85; }
+.sys-home.android::after{ width:108px; height:4px; opacity:.6; }
+.guide{ position:absolute; left:0; right:0; z-index:499; pointer-events:none; display:none;
+  background:repeating-linear-gradient(135deg, rgba(220,137,32,.20) 0 6px, rgba(220,137,32,.05) 6px 12px); }
+.guide.top{ top:0; height:var(--inset-top); }
+.guide.bottom{ bottom:0; height:var(--inset-bottom); }
+.anno{ position:absolute; left:calc(100% + 22px); display:none; align-items:center; gap:8px; white-space:nowrap; font:600 10.5px/1.3 var(--font-mono); color:#8a560f; transform:translateY(-50%); }
+.anno::before{ content:""; width:14px; height:1px; background:#dc8920; }
+.anno small{ display:block; font-weight:400; color:#5f7894; }
+.show-guides.mobile .anno{ display:flex; }
+.show-guides .guide{ display:block; }
+
+/* ---------- shared product pieces ---------- */
+.btn{ display:inline-flex; align-items:center; justify-content:center; gap:6px; height:34px; padding:0 14px; border-radius:var(--radius);
+  border:1px solid transparent; background:none; font-size:13.5px; font-weight:500; white-space:nowrap;
+  transition:background-color var(--t-normal) var(--ease), border-color var(--t-normal) var(--ease), color var(--t-normal) var(--ease), opacity var(--t-normal); }
+.btn.primary{ background:var(--primary); color:var(--primary-fg); border-color:var(--primary-line); }
+.btn.primary:hover{ background:#21446b; }
+.btn.primary:disabled{ background:var(--primary-disabled); border-color:transparent; cursor:default; }
+.btn.outlined{ background:var(--outline-bg); border-color:var(--outline-line); color:var(--ink); }
+.btn.outlined:hover{ background:var(--outline-bg-hover); border-color:var(--outline-line-hover); }
+.btn.plain{ color:var(--subtle); }
+.btn.plain:hover{ background:var(--hover); }
+.btn.ghost-danger{ color:var(--danger); }
+.btn.ghost-danger:hover{ background:var(--close); }
+.btn.sm{ height:28px; padding:0 10px; font-size:12.5px; }
+.icon-btn{ display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; border:0; border-radius:var(--radius); background:none; color:var(--subtle);
+  transition:background-color var(--t-fast) var(--ease); }
+.icon-btn:hover{ background:var(--hover); }
+.icon-btn.close:hover{ background:var(--close); color:var(--danger); }
+.spinner{ width:14px; height:14px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite; }
+@keyframes spin{ to{ transform:rotate(360deg); } }
+.reduce-motion .spinner{ animation-duration:2.4s; }
+@media (prefers-reduced-motion: reduce){ .spinner{ animation-duration:2.4s; } }
+.mark{ display:inline-block; width:7px; height:7px; border-radius:1px; flex:none; }
+.mark.on{ background:var(--status-on); }
+.mark.off{ border:1px solid var(--status-off); }
+.mark.pending{ background:var(--status-pending); }
+.mark.error{ background:var(--status-error); }
+.mark.ok{ background:var(--ok); }
+.mark.accent{ background:var(--blue); }
+.kicker{ font:600 11px/15px var(--font-mono); letter-spacing:.1em; text-transform:uppercase; color:var(--subtle); }
+
+/* cards (SettingsCard boxed) */
+.card{ border:1px solid var(--line-soft); border-radius:var(--radius); background:color-mix(in srgb, var(--paper) 70%, transparent); min-width:0; }
+.card-head{ height:48px; display:flex; align-items:center; gap:10px; padding:0 16px; border-bottom:1px solid var(--line-soft); min-width:0; }
+.card-head .meta{ flex:1; min-width:0; font-size:12px; color:var(--muted-fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.card-body{ padding:16px; display:grid; gap:16px; }
+.card-body.list{ padding:4px 16px; gap:0; }
+
+/* list rows that open the pane */
+.row{ display:flex; align-items:center; gap:12px; width:100%; min-height:56px; padding:10px 10px; margin:0 -10px; width:calc(100% + 20px);
+  border:1px solid transparent; border-radius:var(--radius); background:none; text-align:left;
+  transition:background-color var(--t-normal) var(--ease), border-color var(--t-normal) var(--ease); }
+.row + .row{ box-shadow:0 -1px 0 var(--line-soft); }
+.row:hover{ background:var(--hover-soft); }
+.row[aria-current="true"]{ background:var(--selection); border-color:rgba(66,111,158,.38); box-shadow:none; }
+.row[aria-current="true"] + .row{ box-shadow:none; }
+.row .copy{ flex:1; min-width:0; display:grid; gap:2px; }
+.row .t{ font-weight:500; font-size:14px; }
+.row .s{ font:12px/1.4 var(--font-mono); color:var(--muted-fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.row .state{ font-size:12px; color:var(--muted-fg); display:flex; align-items:center; gap:6px; white-space:nowrap; }
+.row .state.dirty{ color:var(--warn-dark); font-family:var(--font-mono); font-size:11px; letter-spacing:.04em; }
+.row .chev{ color:var(--muted-fg); }
+.placeholder-btn{ height:44px; width:100%; border:1px dashed rgba(66,111,158,.36); background:rgba(255,255,255,.46); border-radius:var(--radius); color:var(--subtle);
+  display:flex; align-items:center; justify-content:center; margin:8px 0 12px; }
+.placeholder-btn:hover{ border-color:rgba(66,111,158,.52); background:rgba(255,255,255,.68); }
+
+.tiles{ display:grid; grid-template-columns:repeat(auto-fill, minmax(200px,1fr)); gap:8px; }
+.tile{ display:flex; align-items:center; gap:12px; min-height:64px; padding:10px 12px; border:1px solid var(--line-soft); border-radius:var(--radius); background:var(--card); text-align:left;
+  transition:background-color var(--t-normal) var(--ease), border-color var(--t-normal) var(--ease); }
+.tile:hover{ border-color:var(--line); background:#fff; }
+.tile[aria-current="true"]{ background:var(--selection); border-color:rgba(66,111,158,.5); }
+.mono-logo{ width:32px; height:32px; flex:none; display:grid; place-items:center; border:1px solid var(--line-soft); border-radius:var(--radius); background:var(--paper);
+  font:600 11px/1 var(--font-mono); color:var(--subtle); letter-spacing:.04em; }
+.tile .copy{ flex:1; min-width:0; display:grid; gap:3px; }
+.tile .t{ font-weight:500; }
+.tile .s{ font-size:12px; color:var(--muted-fg); display:flex; align-items:center; gap:6px; }
+
+/* fields (SettingField) */
+.field{ display:grid; gap:6px; min-width:0; border-radius:var(--radius); }
+.field-label{ position:relative; display:flex; align-items:center; gap:8px; min-height:19px; font-size:13.5px; font-weight:500; color:var(--foreground); }
+.field-label .dirty-dot, .toggle-row .dirty-dot{ position:absolute; left:-12px; top:50%; margin-top:-3.5px; }
+.field-label .dirty-dot{ width:7px; height:7px; border-radius:1px; background:var(--status-pending); flex:none; transform:scale(0); transition:transform var(--t-normal) var(--ease); }
+.field.is-dirty > .field-label .dirty-dot, .toggle-row.is-dirty .dirty-dot{ transform:scale(1); }
+.field-label .tag{ margin-left:auto; font:500 10.5px/1 var(--font-mono); letter-spacing:.04em; color:var(--muted-fg); }
+.field-note{ font-size:12px; line-height:1.5; color:var(--muted-fg); }
+.field-error{ font-size:12px; line-height:1.5; color:var(--danger); display:none; }
+.field.has-error .field-error{ display:block; }
+.field.has-error .input, .field.has-error .input-wrap{ border-color:var(--danger); box-shadow:0 0 0 1px var(--danger) inset; }
+.input, .input-wrap, select.input, textarea.input{ width:100%; min-width:0; height:36px; padding:0 10px; border:1px solid var(--input); border-radius:var(--radius); background:var(--field);
+  transition:border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+.input::placeholder{ color:var(--placeholder); }
+.input:hover, .input-wrap:hover{ border-color:var(--outline-line-hover); }
+.input:focus-visible, .input-wrap:focus-within{ outline:none; border-color:var(--blue); box-shadow:0 0 0 3px rgba(66,111,158,.18); }
+textarea.input{ height:auto; min-height:92px; padding:8px 10px; resize:vertical; font-family:var(--font-mono); font-size:13px; line-height:1.5; }
+select.input{ appearance:none; padding-right:32px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23304c69' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 9px center; background-size:16px; }
+.input.mono, .input-wrap .mono{ font-family:var(--font-mono); font-size:13px; }
+.input-wrap{ display:flex; align-items:center; padding:0 2px 0 10px; gap:2px; }
+.input-wrap input{ flex:1; min-width:0; height:100%; border:0; background:none; padding:0; outline:none; }
+.input-wrap .icon-btn{ width:30px; height:30px; }
+.input-row{ display:flex; gap:8px; }
+.input-row > :first-child{ flex:1; min-width:0; }
+
+.segmented{ display:flex; padding:2px; gap:2px; border:1px solid var(--input); border-radius:var(--radius); background:var(--segment); }
+.segmented button{ flex:1; height:30px; border:0; border-radius:1px; background:none; color:var(--subtle); font-size:13px; white-space:nowrap; padding:0 6px;
+  transition:background-color var(--t-normal) var(--ease), color var(--t-normal) var(--ease), box-shadow var(--t-normal) var(--ease); }
+.segmented button:hover{ color:var(--foreground); }
+.segmented button[aria-checked="true"]{ background:var(--card); color:var(--foreground); font-weight:500; box-shadow:0 1px 2px rgba(24,24,50,.12), 0 0 0 1px var(--line-faint); }
+.segmented.mono button{ font-family:var(--font-mono); font-size:12.5px; }
+
+.checks{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.check{ display:flex; align-items:center; gap:8px; min-height:36px; padding:0 10px; border:1px solid var(--input); border-radius:var(--radius); background:var(--field); font-size:13px; text-align:left;
+  transition:background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.check .box{ width:14px; height:14px; border:1px solid var(--line); border-radius:1px; display:grid; place-items:center; flex:none; background:#fff; }
+.check[aria-checked="true"]{ border-color:rgba(66,111,158,.45); background:var(--selection); }
+.check[aria-checked="true"] .box{ background:var(--primary); border-color:var(--primary); color:#fff; }
+.check .box svg{ width:11px; height:11px; stroke-width:2.4; opacity:0; }
+.check[aria-checked="true"] .box svg{ opacity:1; }
+
+/* toggle row (SettingToggleRow + SettingSwitch) */
+.toggle-row{ display:flex; align-items:center; gap:16px; padding:2px 0; }
+.toggle-row .copy{ flex:1; min-width:0; display:grid; gap:3px; }
+.toggle-row .t{ position:relative; display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:500; }
+.toggle-row .dirty-dot{ width:7px; height:7px; border-radius:1px; background:var(--status-pending); transform:scale(0); transition:transform var(--t-normal) var(--ease); }
+.toggle-row .n{ font-size:12px; line-height:1.5; color:var(--muted-fg); }
+.toggle-row .restart{ font:11px/1.3 var(--font-mono); letter-spacing:.04em; color:var(--muted-fg); }
+.switch{ position:relative; width:36px; height:22px; flex:none; border:1px solid var(--line); border-radius:var(--radius); background:transparent; padding:0;
+  transition:background-color var(--t-normal) var(--ease), border-color var(--t-normal) var(--ease); }
+.switch::after{ content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:1px; background:var(--card); box-shadow:0 0 0 1px rgba(24,24,50,.2), 0 1px 2px rgba(0,0,0,.08);
+  transition:transform var(--t-slow) cubic-bezier(.3,1.35,.5,1); }
+.switch[aria-checked="true"]{ background:var(--primary); border-color:var(--primary); }
+.switch[aria-checked="true"]::after{ transform:translateX(14px); box-shadow:0 0 0 1px rgba(40,78,120,.6); }
+
+/* ---------- the pane (the redesign) ---------- */
+.pane{ display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr) auto; background:var(--card); min-width:0; min-height:0; position:relative; }
+.pane-head{ position:relative; z-index:3; background:var(--paper-dense); backdrop-filter:saturate(1.4) blur(10px); -webkit-backdrop-filter:saturate(1.4) blur(10px);
+  border-bottom:1px solid var(--line-soft); transition:box-shadow var(--t-normal) var(--ease); }
+.pane-head.scrolled{ box-shadow:0 1px 0 var(--line-soft), 0 6px 16px -10px rgba(24,24,50,.25); }
+.pane-head-row{ display:flex; align-items:center; gap:10px; height:48px; padding:0 8px 0 16px; min-width:0; }
+.pane-title-wrap{ flex:1; min-width:0; display:flex; align-items:baseline; gap:10px; }
+.pane-title{ font-size:14.5px; font-weight:600; letter-spacing:-.005em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; max-width:60%; }
+.pane-title:focus-visible{ outline-offset:3px; }
+.pane-meta{ flex:1; min-width:0; font-size:12px; color:var(--muted-fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pane-actions{ display:flex; align-items:center; gap:2px; flex:none; }
+.app-d .pane-back{ display:none; }
+.pane-head{ grid-row:1; } .pane-notice{ grid-row:2; } .pane-body{ grid-row:3; } .pane-foot{ grid-row:4; }
+
+.pane-notice{ display:flex; align-items:center; gap:10px; padding:8px 16px; border-bottom:1px solid rgba(220,137,32,.35); background:color-mix(in srgb, #eea03e 10%, #f6faff); font-size:12.5px; }
+.pane-notice[hidden]{ display:none; }
+.pane-notice .lbl{ font:600 10.5px/1 var(--font-mono); letter-spacing:.12em; color:var(--warn-dark); }
+.pane-notice .txt{ flex:1; min-width:0; }
+
+.pane-body{ overflow:auto; overscroll-behavior:contain; min-height:0; scrollbar-width:thin; scrollbar-color:rgba(95,120,148,.45) transparent; }
+.pane-body-inner{ padding:16px 16px 28px; display:grid; gap:28px; }
+.summary{ display:grid; gap:8px; }
+.summary .chips{ display:flex; flex-wrap:wrap; gap:6px; }
+.chip{ display:inline-flex; align-items:center; gap:6px; height:24px; padding:0 8px; border:1px solid var(--line-soft); border-radius:var(--radius); background:var(--paper); font:12px/1 var(--font-mono); color:var(--subtle); }
+.p-section{ display:grid; gap:16px; }
+.p-section-head{ display:flex; align-items:center; gap:10px; height:28px; border-bottom:1px solid var(--line-soft); padding-bottom:8px; box-sizing:content-box; }
+.p-section-head .note{ margin-left:auto; font-size:12px; color:var(--muted-fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.fold{ border-top:1px solid var(--line-soft); }
+.fold-btn{ display:flex; align-items:center; gap:12px; width:100%; min-height:52px; padding:10px 0; border:0; background:none; text-align:left; }
+.fold-btn .caret{ color:var(--muted-fg); transition:transform var(--t-normal) var(--ease); }
+.fold-btn[aria-expanded="true"] .caret{ transform:rotate(90deg); }
+.fold-btn .copy{ display:grid; gap:2px; }
+.fold-btn .t{ font-size:13.5px; font-weight:500; }
+.fold-btn .n{ font-size:12px; color:var(--muted-fg); }
+.fold-body{ display:grid; grid-template-rows:0fr; transition:grid-template-rows var(--t-slow) var(--ease); }
+.fold-body > div{ overflow:hidden; display:grid; gap:16px; }
+.fold-body.open{ grid-template-rows:1fr; }
+.fold-body.open > div{ padding:4px 0 2px; }
+.danger-zone{ display:flex; align-items:center; gap:12px; padding-top:14px; border-top:1px solid var(--line-soft); }
+.danger-zone .copy{ flex:1; font-size:12px; color:var(--muted-fg); }
+
+/* footer: one commit surface, four states */
+.pane-foot{ position:relative; z-index:3; border-top:1px solid var(--line-soft); background:var(--paper-dense); backdrop-filter:saturate(1.4) blur(10px); -webkit-backdrop-filter:saturate(1.4) blur(10px);
+  padding:10px 12px 10px 16px; min-height:57px; display:flex; align-items:center; }
+.foot-state{ display:flex; align-items:center; gap:10px; width:100%; min-width:0; animation:footIn var(--t-normal) var(--ease); }
+@keyframes footIn{ from{ opacity:0; transform:translateY(6px); } to{ opacity:1; transform:none; } }
+.foot-state .msg{ flex:1; min-width:0; display:flex; flex-wrap:wrap; align-items:baseline; column-gap:8px; row-gap:1px; }
+.foot-state .msg .a{ font-size:13px; font-weight:600; color:var(--subtle); white-space:nowrap; }
+.foot-state .msg .b{ font:11.5px/1.4 var(--font-mono); color:var(--muted-fg); min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+.foot-state .msg .b.wrap{ white-space:normal; font-family:var(--font-sans); font-size:12px; }
+.foot-state .btns{ display:flex; gap:6px; flex:none; }
+.foot-state.saved .msg .a{ color:var(--ok); }
+.foot-state.failed .msg .a{ color:var(--danger); }
+.foot-clean-hint{ font-size:12px; color:var(--muted-fg); display:flex; align-items:center; gap:8px; }
+
+/* page save bar (SettingsSaveBar) for drafts left behind when a pane closes */
+.page-save{ position:absolute; left:0; right:0; z-index:40; display:flex; justify-content:center; padding:0 16px; pointer-events:none;
+  opacity:0; transform:translateY(12px); transition:opacity var(--t-normal) var(--ease), transform var(--t-normal) var(--ease), visibility 0s linear var(--t-normal); visibility:hidden; }
+.page-save.show{ opacity:1; transform:none; visibility:visible; transition:opacity var(--t-normal) var(--ease), transform var(--t-normal) var(--ease); }
+.page-save .bar{ pointer-events:auto; width:100%; max-width:640px; display:flex; align-items:center; gap:12px; padding:10px 10px 10px 14px; border:1px solid var(--line); border-radius:var(--radius);
+  background:var(--card); box-shadow:0 6px 24px rgba(0,0,0,.1); }
+.page-save .msg{ flex:1; min-width:0; display:flex; flex-wrap:wrap; align-items:baseline; column-gap:12px; }
+.page-save .a{ font-size:13.5px; font-weight:600; color:var(--subtle); }
+.page-save .b{ font:12px/1.4 var(--font-mono); color:var(--muted-fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+
+/* confirm dialog */
+.scrim{ position:absolute; inset:0; z-index:800; background:var(--scrim); display:flex; align-items:center; justify-content:center; padding:24px;
+  animation:fade var(--t-normal) var(--ease); }
+@keyframes fade{ from{ opacity:0; } }
+.dialog{ width:100%; max-width:420px; background:#fff; border:1px solid rgba(0,0,0,.16); border-radius:var(--radius); box-shadow:0 18px 50px rgba(24,24,50,.25); padding:18px 18px 14px; display:grid; gap:10px; }
+.dialog h3{ margin:0; font-size:15px; }
+.dialog p{ margin:0; color:var(--subtle); font-size:13.5px; }
+.dialog .btns{ display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
+
+/* ---------- desktop frame ---------- */
+.app-d{ position:absolute; inset:0; display:grid; grid-template-columns:200px 248px minmax(0,1fr) auto; background:var(--background); container-type:inline-size; }
+.sidebar{ background:var(--nav); border-right:1px solid var(--line-faint); display:flex; flex-direction:column; padding:12px 8px; gap:2px; min-height:0; }
+.agent{ display:flex; align-items:center; gap:10px; padding:6px 8px 14px; }
+.avatar{ width:28px; height:28px; border-radius:var(--radius); background:var(--primary); display:grid; place-items:center; color:#fff; font:600 12px/1 var(--font-mono); }
+.agent .n{ font-weight:600; font-size:13.5px; } .agent .s{ font-size:11.5px; color:var(--muted-fg); display:flex; align-items:center; gap:6px; }
+.nav-item{ display:flex; align-items:center; gap:10px; height:34px; padding:0 10px; border:0; border-radius:var(--radius); background:none; color:var(--subtle); font-size:13.5px; text-align:left; position:relative; }
+.nav-item:hover{ background:var(--hover-soft); }
+.nav-item[aria-current="page"]{ background:var(--selection-strong); color:var(--foreground); }
+.nav-item[aria-current="page"]::before{ content:""; position:absolute; left:0; top:7px; bottom:7px; width:2px; background:var(--blue); }
+.nav-item[aria-current="page"] svg{ color:var(--blue); }
+.sidebar .foot{ margin-top:auto; display:flex; align-items:center; gap:8px; padding:8px; font:600 10px/1 var(--font-mono); letter-spacing:.18em; color:var(--muted-fg); }
+.index{ display:flex; flex-direction:column; min-height:0; padding:0 0 0 16px; }
+.index-head{ padding:18px 16px 10px 2px; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.search input{ width:100%; }
+.index-head h1{ margin:0; font-size:20px; font-weight:700; letter-spacing:-.01em; }
+.search{ display:flex; align-items:center; gap:8px; height:34px; padding:0 10px; border:1px solid var(--input); border-radius:var(--radius); background:var(--field); color:var(--muted-fg); }
+.search input{ border:0; background:none; flex:1; min-width:0; outline:none; color:var(--foreground); }
+.search input::placeholder{ color:var(--placeholder); }
+.search:focus-within{ border-color:var(--blue); box-shadow:0 0 0 3px rgba(66,111,158,.18); }
+.index-list{ overflow:auto; padding:0 16px 16px 0; display:grid; gap:2px; align-content:start; scrollbar-width:thin; }
+.divider{ display:flex; align-items:center; gap:8px; margin:12px 0 4px; font:600 10.5px/1 var(--font-mono); letter-spacing:.16em; text-transform:uppercase; color:var(--muted-fg); }
+.divider::after{ content:""; flex:1; height:1px; background:var(--line-soft); }
+.divider:first-child{ margin-top:2px; }
+.sec-item{ display:flex; align-items:center; gap:10px; min-height:40px; padding:8px 13px 8px 14px; border:1px solid transparent; border-radius:var(--radius); background:none; text-align:left; font-size:14px; color:var(--foreground); }
+.sec-item svg{ color:var(--muted-fg); }
+.sec-item:hover{ background:var(--hover-soft); }
+.sec-item[aria-current="page"]{ background:var(--selection); }
+.sec-item[aria-current="page"] svg{ color:var(--blue); }
+.sec-item .dot{ margin-left:auto; }
+.content{ position:relative; min-width:0; min-height:0; display:flex; flex-direction:column; }
+.content-scroll{ flex:1; overflow:auto; padding:8px 8px 96px 0; scrollbar-width:thin; }
+.content-inner{ display:grid; gap:16px; max-width:880px; }
+.section-intro{ display:flex; align-items:baseline; gap:12px; padding:10px 2px 2px; }
+.section-intro h2{ margin:0; font-size:16px; font-weight:600; }
+.section-intro p{ margin:0; font-size:12.5px; color:var(--muted-fg); }
+
+/* desktop pane column: 400px, own scroll, pinned head and foot; overlays the section below 1180px */
+.pane-col{ width:0; overflow:hidden; position:relative; transition:width var(--t-slow) var(--ease); }
+.pane-col.open{ width:400px; }
+.app-d .pane{ position:absolute; top:8px; right:8px; bottom:8px; width:392px; border:1px solid var(--line-soft); border-radius:var(--radius);
+  box-shadow:0 1px 2px rgba(24,24,50,.05); opacity:0; transform:translateX(12px); transition:opacity var(--t-normal) var(--ease), transform var(--t-slow) var(--ease); }
+.pane-col.open .pane{ opacity:1; transform:none; }
+.app-d .page-save{ bottom:16px; }
+@container (max-width: 1180px){
+  .app-d{ grid-template-columns:200px 248px minmax(0,1fr) 0; }
+  .pane-col{ position:absolute; top:0; right:0; bottom:0; z-index:60; width:416px!important; pointer-events:none; overflow:visible; }
+  .pane-col.open{ pointer-events:auto; }
+  .app-d .pane{ box-shadow:-12px 0 32px -12px rgba(24,24,50,.28); }
+}
+
+/* ---------- mobile frame ---------- */
+.app-m{ position:absolute; inset:0; overflow:hidden; background:var(--background); clip-path:inset(0 round var(--device-radius, 0px)); }
+.level{ position:absolute; inset:0; display:flex; flex-direction:column; background:var(--background);
+  transition:transform var(--t-slow) var(--ease), filter var(--t-slow) var(--ease); will-change:transform; }
+.level.under{ transform:translateX(-24%); filter:brightness(.97); }
+.level.right{ transform:translateX(100%); }
+.level.right.gone{ visibility:hidden; }
+.m-index-head{ padding:calc(var(--inset-top) + 10px) calc(16px + var(--inset-right)) 8px calc(16px + var(--inset-left)); display:grid; gap:12px; }
+.m-index-head h1{ margin:0; font-size:24px; font-weight:700; letter-spacing:-.01em; }
+.m-index-head .search{ height:44px; }
+.m-scroll{ flex:1; overflow:auto; overscroll-behavior:contain; min-height:0; }
+.m-list{ padding:0 calc(12px + var(--inset-right)) calc(var(--inset-bottom) + 96px) calc(12px + var(--inset-left)); display:grid; gap:2px; }
+.m-list .divider{ margin:16px 4px 6px; }
+.m-list .sec-item{ min-height:48px; padding:0 12px; font-size:15px; }
+.m-list .sec-item .chev{ margin-left:auto; color:var(--muted-fg); }
+.bottom-nav{ position:absolute; left:12px; right:12px; bottom:calc(var(--inset-bottom) + 12px); height:60px; z-index:30; display:flex; justify-content:space-around; align-items:center;
+  background:rgba(251,253,255,.86); backdrop-filter:blur(16px) saturate(1.4); -webkit-backdrop-filter:blur(16px) saturate(1.4); border:1px solid var(--line-faint); border-radius:16px; box-shadow:0 8px 28px rgba(24,24,50,.14); }
+.bottom-nav button{ display:grid; justify-items:center; gap:3px; min-width:56px; min-height:48px; padding:6px 0; border:0; background:none; color:var(--muted-fg); font-size:10.5px; }
+.bottom-nav button[aria-current="page"]{ color:var(--primary); }
+.m-bar{ position:absolute; top:0; left:0; right:0; z-index:20; padding-top:var(--inset-top); background:rgba(246,250,255,.82); backdrop-filter:blur(14px) saturate(1.4); -webkit-backdrop-filter:blur(14px) saturate(1.4);
+  border-bottom:1px solid var(--line-faint); }
+.m-bar-row{ height:52px; display:flex; align-items:center; gap:2px; padding:0 calc(8px + var(--inset-right)) 0 calc(4px + var(--inset-left)); }
+.back{ display:inline-flex; align-items:center; gap:2px; min-width:44px; height:44px; padding:0 8px 0 4px; border:0; border-radius:10px; background:none; color:var(--primary); font-size:15px; }
+.back:active{ background:var(--hover); }
+.m-bar-title{ font-size:16px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.m-section-scroll{ position:absolute; inset:0; overflow:auto; overscroll-behavior:contain; }
+.m-section-inner{ padding:calc(var(--inset-top) + 52px + 12px) calc(12px + var(--inset-right)) calc(var(--inset-bottom) + 96px) calc(12px + var(--inset-left)); display:grid; gap:12px; }
+.app-m .card-head{ padding:0 12px; }
+.app-m .card-body{ padding:12px; }
+.app-m .card-body.list{ padding:2px 12px; }
+.app-m .row{ min-height:60px; }
+.app-m .tiles{ grid-template-columns:1fr; }
+.app-m .tile{ min-height:60px; }
+.app-m .page-save{ bottom:calc(var(--inset-bottom) + 12px); padding:0 calc(12px + var(--inset-right)) 0 calc(12px + var(--inset-left)); }
+.app-m .page-save .bar{ flex-wrap:wrap; padding:12px; border-radius:14px; }
+.app-m .page-save .msg{ flex-basis:calc(100% - 24px); }
+.app-m .page-save .btns{ display:flex; gap:8px; width:100%; }
+.app-m .page-save .btns .btn{ flex:1; height:44px; }
+
+/* the pane on phones: a full-width level that owns its safe areas */
+.app-m .pane{ position:absolute; inset:0; z-index:50; transform:translateX(100%); transition:transform var(--t-slow) var(--ease), visibility 0s linear var(--t-slow); visibility:hidden;
+  box-shadow:-10px 0 30px -14px rgba(24,24,50,.35); }
+.app-m .pane.open{ transform:none; visibility:visible; transition:transform var(--t-slow) var(--ease); }
+.app-m .pane-head{ padding-top:var(--inset-top); }
+.app-m .pane-head-row{ height:56px; padding:0 calc(4px + var(--inset-right)) 0 calc(4px + var(--inset-left)); gap:4px; }
+.app-m .pane-back{ display:inline-flex; }
+.app-m .pane-title-wrap{ flex-direction:column; align-items:flex-start; gap:1px; padding-left:2px; }
+.app-m .pane-title{ font-size:16px; max-width:100%; }
+.app-m .pane-meta{ font-size:12px; width:100%; flex:none; }
+.app-m .pane-actions .icon-btn{ width:44px; height:44px; border-radius:10px; }
+.app-m .pane-actions .close{ display:none; }  /* Back closes on phones; one way out, at the thumb-reachable leading edge */
+.app-m .pane-body-inner{ padding:16px calc(16px + var(--inset-right)) 28px calc(16px + var(--inset-left)); gap:28px; }
+.app-m .input, .app-m .input-wrap, .app-m select.input{ height:44px; font-size:16px; } /* 16px stops iOS zoom-on-focus */
+.app-m textarea.input{ font-size:15px; }
+.app-m .input-wrap .icon-btn{ width:40px; height:40px; }
+.app-m .segmented button{ height:38px; font-size:14px; }
+.app-m .check{ min-height:44px; font-size:14px; }
+.app-m .switch{ width:48px; height:28px; }
+.app-m .switch::after{ width:20px; height:20px; top:3px; left:3px; }
+.app-m .switch[aria-checked="true"]::after{ transform:translateX(20px); }
+.app-m .toggle-row{ min-height:44px; }
+.app-m .btn{ height:44px; padding:0 16px; font-size:15px; }
+.app-m .btn.sm{ height:36px; font-size:13.5px; }
+.app-m .fold-btn{ min-height:56px; }
+.app-m .pane-foot{ padding:10px calc(16px + var(--inset-right)) calc(10px + var(--inset-bottom)) calc(16px + var(--inset-left)); min-height:calc(64px + var(--inset-bottom)); }
+.app-m .foot-state{ flex-wrap:wrap; row-gap:10px; }
+.app-m .foot-state .msg{ flex-basis:calc(100% - 17px); }
+.app-m .foot-state.clean .msg{ flex-basis:auto; }
+.app-m .foot-state .btns{ width:100%; }
+.app-m .foot-state.clean .btns{ width:auto; margin-left:auto; }
+.app-m .foot-state:not(.clean) .btns .btn{ flex:1; }
+.app-m .pane-notice{ padding:8px calc(16px + var(--inset-right)) 8px calc(16px + var(--inset-left)); flex-wrap:wrap; }
+.app-m .scrim{ padding:calc(var(--inset-top) + 12px) 12px calc(var(--inset-bottom) + 12px); align-items:flex-end; }
+.app-m .dialog{ border-radius:16px; padding:20px 18px 16px; }
+.app-m .dialog .btns .btn{ flex:1; }
+
+/* "Current" comparison: what ships today on phones (SidePane sheet, 88% wide, no insets taken) */
+.legacy .app-m .pane{ left:12%; }
+.legacy .app-m .pane-head{ padding-top:0; }
+.legacy .app-m .pane-head-row{ height:50px; padding:0 8px 0 16px; }
+.legacy .app-m .pane-back{ display:none; }
+.legacy .app-m .pane-actions .close{ display:inline-flex; width:32px; height:32px; }
+.legacy .app-m .pane-title-wrap{ flex-direction:row; align-items:baseline; }
+.legacy .app-m .pane-title{ font:600 11px/15px var(--font-mono); letter-spacing:.02em; color:var(--subtle); }
+.legacy .app-m .pane-foot{ padding-bottom:10px; min-height:57px; }
+.legacy .app-m .legacy-scrim{ display:block; }
+.legacy-scrim{ display:none; position:absolute; inset:0; z-index:49; background:var(--scrim); opacity:0; pointer-events:none; transition:opacity var(--t-normal); }
+.legacy-scrim.on{ opacity:1; pointer-events:auto; }
+.legacy-flag{ position:absolute; z-index:520; left:14%; top:calc(var(--inset-top) - 2px); display:none; font:600 10px/1 var(--font-mono); color:#fff; background:var(--danger); padding:3px 5px; pointer-events:none; }
+.legacy.show-guides .pane.open ~ .legacy-flag{ display:block; }
+
+[inert]{ pointer-events:none; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-caret-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-caret-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="18" cy="12" r="1.1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3.2"/><path d="M6.2 18.4c1.4-2.1 3.4-3.2 5.8-3.2s4.4 1.1 5.8 3.2"/></symbol>
+    <symbol id="i-robot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="2"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9 13h.01M15 13h.01" stroke-width="2.4"/><path d="M9.5 16h5"/></symbol>
+    <symbol id="i-toolbox" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="11" rx="1.5"/><path d="M8.5 8V6a2 2 0 012-2h3a2 2 0 012 2v2M3 13h18M9.5 13v2M14.5 13v2"/></symbol>
+    <symbol id="i-plugs" viewBox="0 0 24 24"><path d="M9 3v4M15 3v4M7 7h10v3a5 5 0 01-10 0zM12 15v6"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="1.5"/><path d="M4 9h16M8 3v4M16 3v4M9 14.5l2 2 4-4"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></symbol>
+    <symbol id="i-chats" viewBox="0 0 24 24"><path d="M4 5h11v8H8.5L4 16.5zM15 9h5v8.5L16.5 15H10v-2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+    <symbol id="i-network" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx=".5"/><rect x="3" y="16" width="6" height="5" rx=".5"/><rect x="15" y="16" width="6" height="5" rx=".5"/><path d="M12 8v4M6 16v-4h12v4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/><circle cx="12" cy="12" r="6.5"/></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 9h18"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="1.5"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1M7 14h10"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1116 0"/><path d="M12 17l4-5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24"><path d="M19 12a7 7 0 11-2.05-4.95"/><path d="M19 4v4h-4"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6l1 1 2-2M4.5 12l1 1 2-2M4.5 18l1 1 2-2"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4h10a3 3 0 013 3v13H8a3 3 0 01-3-3z"/><path d="M5 17a3 3 0 013-3h10"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></symbol>
+    <symbol id="i-contacts" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.5"/><path d="M3 19c.8-3 3.2-4.5 6-4.5s5.2 1.5 6 4.5M16 6.5a3 3 0 010 5.5M18 14.8c1.6.6 2.6 1.9 3 4.2"/></symbol>
+    <symbol id="i-dots-v" viewBox="0 0 24 24"><circle cx="12" cy="6" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="12" cy="18" r="1.1"/></symbol>
+    <symbol id="i-signal" viewBox="0 0 24 24"><path d="M3 18h2v-3H3zM8 18h2v-6H8zM13 18h2V9h-2zM18 18h2V6h-2z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-battery" viewBox="0 0 28 14"><rect x=".75" y=".75" width="23" height="12.5" rx="3.5" fill="none" stroke="currentColor" stroke-opacity=".4"/><rect x="3" y="3" width="17" height="8" rx="1.8" fill="currentColor" stroke="none"/><path d="M25.5 5v4" stroke="currentColor" stroke-opacity=".4" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  </defs>
+</svg>
+
+<!-- Prototype toolbar: reviewer controls, not product UI -->
+<div class="proto" role="toolbar" aria-label="Prototype controls">
+  <span class="tag">Prototype · Settings pane</span>
+  <div class="grp"><span class="lbl" id="lbl-view">View</span>
+    <div class="seg" role="group" aria-labelledby="lbl-view">
+      <button data-set="view" data-val="desktop">Desktop</button>
+      <button data-set="view" data-val="mobile">Mobile</button>
+    </div></div>
+  <div class="grp"><span class="lbl" id="lbl-dev">Insets</span>
+    <div class="seg" role="group" aria-labelledby="lbl-dev">
+      <button data-set="device" data-val="iphone" title="393×852 · top 59 · bottom 34">iPhone 15</button>
+      <button data-set="device" data-val="pixel" title="412×915 · top 36 · bottom 24 (gesture handle)">Pixel 8</button>
+      <button data-set="device" data-val="se" title="375×667 · top 20 · bottom 0">iPhone SE</button>
+      <button data-set="device" data-val="none" title="Narrow browser window · no insets">No insets</button>
+    </div></div>
+  <div class="grp"><span class="lbl" id="lbl-cmp">Compare</span>
+    <div class="seg" role="group" aria-labelledby="lbl-cmp">
+      <button data-set="legacy" data-val="0">Proposed</button>
+      <button data-set="legacy" data-val="1" title="Today's phone sheet: 88% wide, takes no insets">Current</button>
+    </div></div>
+  <button class="chk" data-toggle="guides"><span class="box"></span>Guides</button>
+  <button class="chk" data-toggle="reduce"><span class="box"></span>Reduce motion</button>
+  <button class="chk" data-toggle="fail" title="The next Save fails, to show the error state"><span class="box"></span>Next save fails</button>
+  <span class="spacer"></span>
+  <button class="chk" data-toggle="notes" aria-controls="notes"><span class="box"></span>Notes</button>
+</div>
+
+<aside class="notes" id="notes" hidden aria-label="Design notes">
+  <h2>What changes</h2>
+  <ul>
+    <li><b>Phone pane = a full-width level</b>, not an 88% <code>Sheet</code>. It slides in over the section like the section slid over the index, so there is one back stack: index → section → pane.</li>
+    <li><b>It takes its own insets</b> (<code>rightSheetInsets</code>): the head pads by the status-bar inset and its paper fills that strip, so the title and Back always sit below the status bar; the footer pads by the home-indicator inset; side insets in landscape. Nothing else pads for it, so nothing is taken twice.</li>
+    <li><b>Stable chrome, one scroll.</b> Head and footer are grid rows; only the body scrolls (<code>overscroll-behavior: contain</code>). The head gains a hairline shadow once the body scrolls.</li>
+    <li><b>Back is the only exit on phones</b> (44pt, leading edge, same place as the section's Back); desktop keeps the 32pt close in the head's action area plus Esc.</li>
+    <li><b>One commit surface at a time.</b> While a pane is open its footer is the save bar: Benchmark/Delete when clean; “Unsaved changes (n)” + Discard / Save when dirty; Saving; Saved (1.8 s); Not saved + highlighted field. Closing keeps the draft, as today; the row shows it and the page save bar takes over.</li>
+    <li><b>Hierarchy:</b> title in sans 14.5/16 (it is a name the user gave), meta one line; body groups use the plain section head (mark + mono label + hairline); 16pt between fields, 28pt between groups; rarely used fields stay folded.</li>
+    <li><b>Touch:</b> controls 44pt and 16px text on phones (no iOS focus zoom); 34–36pt on desktop. Focus ring 2px blue. Reduced motion: same final frames, no slides.</li>
+  </ul>
+  <h2>Try</h2>
+  <ul>
+    <li>Mobile → open a profile → switch Compare to <i>Current</i> with Inset guides on.</li>
+    <li>Edit a field, press Back, reopen: the draft is kept; Save from the page bar.</li>
+    <li>Turn on “Next save fails”, then Save.</li>
+  </ul>
+</aside>
+
+<main class="stage" id="stage" aria-label="Prototype stage">
+  <div class="device-wrap" id="device-wrap">
+    <div class="device" id="device"></div>
+  </div>
+</main>
+
+<script>
+(() => {
+"use strict";
+/* ================= data (shapes from the console's settings store) ================= */
+const PROVIDERS = [
+  ["openai","OpenAI"],["anthropic","Anthropic"],["gemini","Gemini"],["openrouter","OpenRouter"],
+  ["ollama","Ollama (compatible)"],["codex","Codex (account sign-in)"],["pro","MisterMorph Pro"]
+];
+const API_BASE = { openai:"https://api.openai.com/v1", anthropic:"https://api.anthropic.com", gemini:"https://generativelanguage.googleapis.com/v1beta",
+  openrouter:"https://openrouter.ai/api/v1", ollama:"http://127.0.0.1:11434/v1", codex:"", pro:"" };
+const saved = {
+  profiles: {
+    cheap: { name:"cheap", provider:"openai", apiBase:"https://api.openai.com/v1", apiKey:"sk-proj-7Hc2mQf9Vx41", model:"gpt-5-mini",
+      abilities:["text"], reasoning:"low", contextWindow:"", toolsEmulation:"off", inUse:true },
+    deep: { name:"deep", provider:"anthropic", apiBase:"https://api.anthropic.com", apiKey:"sk-ant-api03-Zk81pWq", model:"claude-opus-5-5",
+      abilities:["text","decision"], reasoning:"high", contextWindow:"", toolsEmulation:"off", inUse:true },
+    local: { name:"local", provider:"ollama", apiBase:"http://127.0.0.1:11434/v1", apiKey:"", model:"qwen3:14b",
+      abilities:["text"], reasoning:"none", contextWindow:"32768", toolsEmulation:"fallback", inUse:false },
+  },
+  channels: {
+    telegram:{ bot_token:"7741820193:AAH-dq0rZ1xk", allowed_chat_ids:"123456789\n-1001234567890", group_trigger:"smart", run_in_console:true },
+    slack:{ bot_token:"", app_token:"", group_trigger:"strict", run_in_console:false },
+    discord:{ bot_token:"", group_trigger:"strict", run_in_console:false },
+    lark:{ app_id:"", app_secret:"", group_trigger:"smart", run_in_console:false },
+    line:{ channel_access_token:"", channel_secret:"", group_trigger:"smart", run_in_console:false },
+    wechat:{ bot_token:"", run_in_console:false },
+    whatsapp:{ api_token:"", run_in_console:false },
+    bluesky:{ identifier:"", app_password:"", run_in_console:false },
+  }
+};
+const CHANNELS = [
+  ["telegram","Telegram","TG"],["slack","Slack","SL"],["discord","Discord","DC"],["lark","Lark","LK"],
+  ["line","LINE","LN"],["wechat","WeChat","WC"],["whatsapp","WhatsApp","WA"],["bluesky","Bluesky","BS"]
+];
+const CRED_LABEL = { bot_token:"Bot Token", app_token:"App Token", app_id:"App ID", app_secret:"App Secret", channel_access_token:"Channel Access Token",
+  channel_secret:"Channel Secret", api_token:"API Token", identifier:"Identifier", app_password:"App Password" };
+const TRIGGER_NOTE = {
+  smart:"Answers mentions and replies, and joins when the conversation is clearly addressed to it.",
+  strict:"Answers mentions and replies only.",
+  talkative:"Reads every message and answers when it has something useful."
+};
+const SECTIONS = [
+  { group:"Agent", items:[["persona","Persona","i-user"],["agent","Models","i-robot"],["tools","Tools","i-toolbox"],["mcp","SKILLs & MCP","i-plugs"],["automation","Automation","i-calendar"]] },
+  { group:"Server", items:[["runtime","Status","i-pulse"],["channels","Channels","i-chats"],["security","Security","i-shield"],["console","Remote Control","i-network"],["system","System","i-gear"]] },
+  { group:"This device", items:[["general","General","i-window"],["shortcuts","Keyboard shortcuts","i-keyboard"],["credits","Credits","i-info"]] },
+];
+const DEVICES = {
+  iphone:{ w:393, h:852, top:59, bottom:34, radius:52, kind:"ios" },
+  pixel:{ w:412, h:915, top:36, bottom:24, radius:34, kind:"android" },
+  se:{ w:375, h:667, top:20, bottom:0, radius:8, kind:"plain" },
+  none:{ w:390, h:780, top:0, bottom:0, radius:6, kind:"none" },
+};
+
+/* ================= state ================= */
+const q = new URLSearchParams(location.search);
+const S = {
+  view: q.get("view") === "mobile" ? "mobile" : "desktop",
+  device: DEVICES[q.get("device")] ? q.get("device") : "iphone",
+  legacy: q.get("legacy") === "1",
+  guides: q.get("guides") === "1",
+  reduce: q.get("reduce") === "1",
+  fail: false,
+  section: q.get("section") === "channels" ? "channels" : "agent",
+  pane: null,                 // "profile:cheap" | "channel:telegram"
+  level: 0,                   // mobile: 0 index, 1 section, 2 pane
+  drafts: {},                 // key -> object
+  foot: "clean",              // clean | saving | saved | failed (dirty is derived)
+  failField: null,
+  restart: false,
+  advancedOpen: false,
+  revealed: {},
+  opener: null,
+};
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const icon = (id, cls = "") => `<svg class="i ${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const reduced = () => S.reduce || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function savedOf(key) {
+  const [kind, id] = key.split(":");
+  return kind === "profile" ? saved.profiles[id] : saved.channels[id];
+}
+function draftOf(key) { return S.drafts[key] || savedOf(key); }
+function ensureDraft(key) { if (!S.drafts[key]) S.drafts[key] = clone(savedOf(key)); return S.drafts[key]; }
+
+/* ================= field definitions ================= */
+function profileGroups(p) {
+  const needsKey = !["codex","pro","ollama"].includes(p.provider);
+  return [
+    { id:"profile", title:"Profile", fields:[
+      { k:"name", type:"text", label:"Profile Name", placeholder:"cheap", note:"" },
+    ]},
+    { id:"connection", title:"Connection", fields:[
+      { k:"provider", type:"select", label:"Inference Provider", options:PROVIDERS },
+      { k:"apiBase", type:"text", label:"API Base", placeholder:"https://api.openai.com/v1", mono:true, hidden:["codex","pro"].includes(p.provider) },
+      { k:"apiKey", type:"secret", label:"API Key", placeholder:"Your API Key", hidden:!needsKey, error:"The provider rejected this key (401). Check the key and try again." },
+      { k:"model", type:"model", label:"Model", placeholder:"gpt-5.2", mono:true },
+    ]},
+    { id:"abilities", title:"Abilities", fields:[
+      { k:"abilities", type:"checks", label:"What this profile does", options:[["text","Chat & tasks"],["image","Images"],["decision","Decisions"],["transcription","Transcription"]], noteFn:abilitiesSummary },
+      { k:"reasoning", type:"segmented", label:"Reasoning Effort", options:[["none","Auto"],["low","Low"],["medium","Medium"],["high","High"]] },
+    ]},
+  ];
+}
+const profileAdvanced = [
+  { k:"contextWindow", type:"text", label:"Context Window", placeholder:"Auto from model catalog", mono:true, inputmode:"numeric" },
+  { k:"toolsEmulation", type:"segmented", label:"Tools Emulation", options:[["off","Off"],["fallback","Fallback"],["force","Force"]] },
+];
+function abilitiesSummary(v) {
+  const a = v || [];
+  if (!a.length) return "Pick at least one.";
+  if (!a.includes("text")) {
+    if (a.length === 1 && a[0] === "image") return "Only makes images. It cannot chat or run tasks.";
+    if (a.length === 1 && a[0] === "decision") return "Answers only decisions (yes/no, a choice, a score), on the decision route. It cannot chat or run tasks.";
+    if (a.length === 1 && a[0] === "transcription") return "Only transcribes voice input, on the transcription route. It cannot chat or run tasks.";
+  }
+  let s = "Chats and runs tasks, including subtasks.";
+  if (a.includes("image")) s += " Also makes images.";
+  if (a.includes("decision")) s += " Also answers decisions.";
+  if (a.includes("transcription")) s += " Also transcribes voice input.";
+  return s;
+}
+function channelGroups(id, c) {
+  const creds = Object.keys(c).filter((k) => CRED_LABEL[k]);
+  const g = [{ id:"credentials", title:"Credentials", fields: creds.map((k) => ({ k, type:"secret", label:CRED_LABEL[k], placeholder: id === "telegram" && k === "bot_token" ? "Telegram bot token from BotFather" : "", error:"Telegram rejected this token. Copy it again from BotFather." })) }];
+  if (id === "telegram") g[0].fields.push({ k:"allowed_chat_ids", type:"textarea", label:"Allowed Chat IDs", placeholder:"e.g. 123456789\n-1001234567890", note:"One chat ID per line. Leave empty to allow all chats." });
+  if ("group_trigger" in c) g.push({ id:"groups", title:"Group chats", fields:[
+    { k:"group_trigger", type:"segmented", mono:true, label:"Group Trigger Mode", options:[["smart","smart"],["strict","strict"],["talkative","talkative"]], noteFn:(v) => TRIGGER_NOTE[v] },
+  ]});
+  g.push({ id:"runtime", title:"Runtime", fields:[
+    { k:"run_in_console", type:"toggle", label:"Run in Console", note:`Mount ${channelName(id)} inbound handling inside this console process.`, restart:true },
+  ]});
+  return g;
+}
+const channelName = (id) => (CHANNELS.find((c) => c[0] === id) || [, id])[1];
+function allFields(key) {
+  const [kind, id] = key.split(":");
+  const d = draftOf(key);
+  const groups = kind === "profile" ? profileGroups(d) : channelGroups(id, d);
+  const f = groups.flatMap((g) => g.fields);
+  return kind === "profile" ? f.concat(profileAdvanced) : f;
+}
+function dirtyFields(key) {
+  if (!S.drafts[key]) return [];
+  const a = S.drafts[key], b = savedOf(key);
+  return allFields(key).filter((f) => JSON.stringify(a[f.k]) !== JSON.stringify(b[f.k]));
+}
+const dirtyKeys = () => Object.keys(S.drafts).filter((k) => dirtyFields(k).length);
+function keyLabel(key) {
+  const [kind, id] = key.split(":");
+  return kind === "profile" ? (saved.profiles[id].name) : channelName(id);
+}
+
+/* ================= field rendering ================= */
+function fieldHTML(f, v, key) {
+  const id = `f-${key.replace(":","-")}-${f.k}`;
+  const noteText = f.noteFn ? f.noteFn(v) : f.note;
+  const note = noteText ? `<div class="field-note" id="${id}-note" data-note="${f.k}">${esc(noteText)}</div>` : "";
+  const err = f.error ? `<div class="field-error" id="${id}-err" role="alert">${esc(f.error)}</div>` : "";
+  const desc = `aria-describedby="${noteText ? id + "-note" : ""} ${f.error ? id + "-err" : ""}"`;
+  const label = (forId) => `<div class="field-label"><span class="dirty-dot" aria-hidden="true"></span>${forId ? `<label for="${forId}">${esc(f.label)}</label>` : `<span id="${id}-lbl">${esc(f.label)}</span>`}${f.tag ? `<span class="tag">${esc(f.tag)}</span>` : ""}</div>`;
+  let control = "";
+  switch (f.type) {
+    case "text":
+      control = `<input class="input ${f.mono ? "mono" : ""}" id="${id}" data-f="${f.k}" value="${esc(v)}" placeholder="${esc(f.placeholder || "")}" ${f.inputmode ? `inputmode="${f.inputmode}"` : ""} autocomplete="off" spellcheck="false" ${desc}>`;
+      return `<div class="field" data-wrap="${f.k}">${label(id)}${control}${note}${err}</div>`;
+    case "textarea":
+      control = `<textarea class="input" id="${id}" data-f="${f.k}" rows="4" placeholder="${esc(f.placeholder || "")}" spellcheck="false" ${desc}>${esc(v)}</textarea>`;
+      return `<div class="field" data-wrap="${f.k}">${label(id)}${control}${note}${err}</div>`;
+    case "select":
+      control = `<select class="input" id="${id}" data-f="${f.k}" ${desc}>${f.options.map(([val, l]) => `<option value="${val}" ${val === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+      return `<div class="field" data-wrap="${f.k}">${label(id)}${control}${note}${err}</div>`;
+    case "secret": {
+      const shown = S.revealed[key + f.k];
+      control = `<div class="input-wrap"><input class="mono" id="${id}" data-f="${f.k}" type="${shown ? "text" : "password"}" value="${esc(v)}" placeholder="${esc(f.placeholder || "Not set")}" autocomplete="off" spellcheck="false" ${desc}>
+        <button type="button" class="icon-btn" data-reveal="${f.k}" aria-pressed="${shown ? "true" : "false"}" aria-label="${shown ? "Hide" : "Show"} ${esc(f.label)}" title="${shown ? "Hide" : "Show"}">${icon(shown ? "i-eye-off" : "i-eye", "s16")}</button></div>`;
+      return `<div class="field" data-wrap="${f.k}">${label(id)}${control}${note}${err}</div>`;
+    }
+    case "model":
+      control = `<div class="input-row"><input class="input mono" id="${id}" data-f="${f.k}" value="${esc(v)}" placeholder="${esc(f.placeholder)}" autocomplete="off" spellcheck="false" ${desc}>
+        <button type="button" class="btn outlined" data-action="pick-model">Choose</button></div>`;
+      return `<div class="field" data-wrap="${f.k}">${label(id)}${control}${note}${err}</div>`;
+    case "segmented":
+      control = `<div class="segmented ${f.mono ? "mono" : ""}" role="radiogroup" aria-labelledby="${id}-lbl" ${desc}>${f.options.map(([val, l]) =>
+        `<button type="button" role="radio" data-seg="${f.k}" data-val="${val}" aria-checked="${val === v}" tabindex="${val === v ? 0 : -1}">${esc(l)}</button>`).join("")}</div>`;
+      return `<div class="field" data-wrap="${f.k}">${label()}${control}${note}${err}</div>`;
+    case "checks":
+      control = `<div class="checks" role="group" aria-labelledby="${id}-lbl" ${desc}>${f.options.map(([val, l]) =>
+        `<button type="button" class="check" role="checkbox" data-chk="${f.k}" data-val="${val}" aria-checked="${(v || []).includes(val)}"><span class="box">${icon("i-check")}</span>${esc(l)}</button>`).join("")}</div>`;
+      return `<div class="field" data-wrap="${f.k}">${label()}${control}${note}${err}</div>`;
+    case "toggle":
+      return `<div class="toggle-row" data-wrap="${f.k}">
+        <div class="copy"><div class="t"><span class="dirty-dot" aria-hidden="true"></span><span id="${id}-lbl">${esc(f.label)}</span></div>
+          <div class="n" id="${id}-note">${esc(f.note)}</div>${f.restart ? `<div class="restart">Restart required</div>` : ""}</div>
+        <button type="button" class="switch" role="switch" id="${id}" data-sw="${f.k}" aria-checked="${!!v}" aria-labelledby="${id}-lbl" aria-describedby="${id}-note"></button></div>`;
+  }
+  return "";
+}
+function groupHTML(g, d, key) {
+  const shown = g.fields.filter((f) => !f.hidden);
+  if (!shown.length) return "";
+  return `<section class="p-section" aria-labelledby="g-${g.id}">
+    <div class="p-section-head"><span class="mark accent"></span><h3 class="kicker" id="g-${g.id}" style="margin:0">${esc(g.title)}</h3></div>
+    ${shown.map((f) => fieldHTML(f, d[f.k], key)).join("")}
+  </section>`;
+}
+
+/* ================= pane ================= */
+function paneHTML() {
+  return `<section class="pane" id="pane" aria-labelledby="pane-title" aria-hidden="true">
+    <header class="pane-head" id="pane-head">
+      <div class="pane-head-row">
+        <button type="button" class="back pane-back" data-action="close-pane" id="pane-back">${icon("i-caret-left", "s20")}<span class="sr">Back to </span><span id="pane-back-label">Models</span></button>
+        <div class="pane-title-wrap">
+          <h2 class="pane-title" id="pane-title" tabindex="-1" style="margin:0"></h2>
+          <div class="pane-meta" id="pane-meta"></div>
+        </div>
+        <div class="pane-actions">
+          <button type="button" class="icon-btn" aria-label="More" title="More" data-action="more">${icon("i-dots", "s20")}</button>
+          <button type="button" class="icon-btn close" aria-label="Close" title="Close (Esc)" data-action="close-pane">${icon("i-x")}</button>
+        </div>
+      </div>
+    </header>
+    <div class="pane-notice" id="pane-notice" hidden role="status">
+      <span class="mark pending"></span><span class="lbl">RESTART</span>
+      <span class="txt" id="pane-notice-txt">Some saved changes take effect after a restart.</span>
+      <button type="button" class="btn primary sm" data-action="restart" id="restart-btn">Restart now</button>
+    </div>
+    <div class="pane-body" id="pane-body" tabindex="-1"><div class="pane-body-inner" id="pane-inner"></div></div>
+    <footer class="pane-foot" id="pane-foot" aria-live="polite"></footer>
+  </section>`;
+}
+function renderPaneBody() {
+  const key = S.pane; if (!key) return;
+  const [kind, id] = key.split(":");
+  const d = draftOf(key);
+  let html = "";
+  if (kind === "profile") {
+    const prov = (PROVIDERS.find((p) => p[0] === d.provider) || [, d.provider])[1];
+    html += `<div class="summary"><div class="kicker" style="color:var(--muted-fg)">LLM profile</div>
+      <div class="chips"><span class="chip"><span class="mark ${savedOf(key).inUse ? "on" : "off"}"></span>${savedOf(key).inUse ? "In use" : "Available"}</span>
+      <span class="chip">${esc(prov)}</span><span class="chip">${esc(d.model || "no model")}</span></div></div>`;
+    html += profileGroups(d).map((g) => groupHTML(g, d, key)).join("");
+    html += `<div class="fold"><button type="button" class="fold-btn" data-action="fold" aria-expanded="${S.advancedOpen}" aria-controls="fold-body">
+        <span class="caret">${icon("i-caret-right", "s16")}</span><span class="copy"><span class="t">Advanced settings</span><span class="n">Context window, tools emulation</span></span></button>
+      <div class="fold-body ${S.advancedOpen ? "open" : ""}" id="fold-body"><div ${S.advancedOpen ? "" : "inert"}>${profileAdvanced.map((f) => fieldHTML(f, d[f.k], key)).join("")}</div></div></div>`;
+    html += `<div class="danger-zone"><span class="copy">Chats using this profile fall back to the default model.</span>
+      <button type="button" class="btn ghost-danger sm" data-action="delete">${icon("i-trash", "s16")}Delete profile</button></div>`;
+  } else {
+    const configured = Object.keys(d).filter((k) => CRED_LABEL[k]).every((k) => d[k]);
+    html += `<div class="summary"><div class="kicker" style="color:var(--muted-fg)">Channel</div>
+      <div class="chips"><span class="chip"><span class="mark ${configured ? "on" : "off"}"></span>${configured ? "Configured" : "Not set up"}</span>
+      ${d.run_in_console ? `<span class="chip">Running in Console</span>` : ""}</div></div>`;
+    html += channelGroups(id, d).map((g) => groupHTML(g, d, key)).join("");
+  }
+  $("#pane-inner").innerHTML = html;
+  refreshDirtyMarks();
+}
+function paneTitle() {
+  const key = S.pane; if (!key) return { t:"", m:"" };
+  const [kind, id] = key.split(":");
+  if (kind === "profile") {
+    const p = draftOf(key);
+    const s = savedOf(key);
+    return { t: p.name || "Unnamed profile", m: `${s.inUse ? "In use" : "Available"} · ${p.provider} · ${p.model || "—"}` };
+  }
+  return { t: channelName(id), m: id === "telegram" ? "Configure the bot token, allowlist, and group trigger behavior for the Telegram runtime." : `Credentials and runtime for ${channelName(id)}.` };
+}
+function renderPaneHead() {
+  const { t, m } = paneTitle();
+  $("#pane-title").textContent = t;
+  $("#pane-meta").textContent = m;
+  $("#pane-meta").title = m;
+  $("#pane-back-label").textContent = S.section === "agent" ? "Models" : "Channels";
+  $("#pane").setAttribute("aria-label", t);
+}
+function renderFoot() {
+  const foot = $("#pane-foot"); if (!foot || !S.pane) return;
+  const d = dirtyFields(S.pane);
+  let state = S.foot;
+  if (state === "clean" && d.length) state = "dirty";
+  if (state === "saved" && d.length) state = "dirty";
+  const kind = S.pane.split(":")[0];
+  const prev = foot.dataset.state;
+  let html = "";
+  if (state === "clean") {
+    html = `<div class="foot-state clean"><div class="msg"><span class="foot-clean-hint"><span class="mark off" aria-hidden="true"></span>No unsaved changes</span></div>
+      <div class="btns">${kind === "profile" ? `<button type="button" class="btn outlined" data-action="benchmark">${icon("i-gauge", "s16")}Benchmark</button>` : `<button type="button" class="btn outlined" data-action="benchmark">${icon("i-pulse", "s16")}Test connection</button>`}</div></div>`;
+  } else if (state === "dirty" || state === "saving") {
+    const saving = state === "saving";
+    html = `<div class="foot-state dirty"><span class="mark pending" aria-hidden="true"></span><div class="msg"><span class="a">Unsaved changes (${d.length})</span><span class="b">${esc(d.map((f) => f.label).join(" · "))}</span></div>
+      <div class="btns"><button type="button" class="btn plain" data-action="discard" ${saving ? "disabled" : ""}>Discard</button>
+      <button type="button" class="btn primary" data-action="save" ${saving ? "disabled aria-busy=\"true\"" : ""}>${saving ? `<span class="spinner" aria-hidden="true"></span>Saving` : "Save"}</button></div></div>`;
+  } else if (state === "saved") {
+    html = `<div class="foot-state saved"><span class="mark ok" aria-hidden="true"></span><div class="msg"><span class="a">${icon("i-check", "s16")} Saved</span><span class="b">${S.restart ? "takes effect after restart" : "applied"}</span></div><div class="btns"></div></div>`;
+  } else if (state === "failed") {
+    const f = allFields(S.pane).find((x) => x.k === S.failField);
+    html = `<div class="foot-state failed"><span class="mark error" aria-hidden="true"></span><div class="msg"><span class="a">Not saved: ${esc(f ? f.label : "")}</span><span class="b wrap">Check the highlighted field and try again.</span></div>
+      <div class="btns"><button type="button" class="btn plain" data-action="discard">Discard</button><button type="button" class="btn primary" data-action="save">Try again</button></div></div>`;
+  }
+  if (prev === state && state === "dirty") {
+    // keep buttons stable while typing: just update the text
+    $(".msg .a", foot).textContent = `Unsaved changes (${d.length})`;
+    $(".msg .b", foot).textContent = d.map((f) => f.label).join(" · ");
+    return;
+  }
+  const hadFocus = foot.contains(document.activeElement) ? document.activeElement.dataset.action : null;
+  foot.innerHTML = html;
+  foot.dataset.state = state;
+  if (hadFocus) { const el = $(`[data-action="${hadFocus}"]`, foot); (el || $("#pane-title")).focus({ preventScroll:true }); }
+}
+function refreshDirtyMarks() {
+  if (!S.pane) return;
+  const d = new Set(dirtyFields(S.pane).map((f) => f.k));
+  $$("[data-wrap]", $("#pane-inner")).forEach((w) => {
+    w.classList.toggle("is-dirty", d.has(w.dataset.wrap));
+    w.classList.toggle("has-error", S.foot === "failed" && S.failField === w.dataset.wrap);
+  });
+}
+function refreshOutside() {
+  // rows / tiles / section list dots, and the page save bar
+  const keys = new Set(dirtyKeys());
+  $$("[data-open]").forEach((el) => {
+    const k = el.dataset.open;
+    el.setAttribute("aria-current", S.pane === k && S.view === "desktop" ? "true" : "false");
+    const st = $(".state", el);
+    if (!st) return;
+    if (keys.has(k)) { st.className = "state dirty"; st.innerHTML = `<span class="mark pending"></span>UNSAVED`; }
+    else { st.className = "state"; st.innerHTML = st.dataset.clean; }
+  });
+  $$("[data-sec-dot]").forEach((el) => {
+    const sec = el.dataset.secDot;
+    const has = [...keys].some((k) => (sec === "agent" ? k.startsWith("profile:") : k.startsWith("channel:")));
+    el.innerHTML = has ? `<span class="mark pending" title="Unsaved changes"></span>` : "";
+  });
+  const bar = $("#page-save");
+  if (!bar) return;
+  const show = !S.pane && keys.size > 0;
+  bar.classList.toggle("show", show);
+  bar.toggleAttribute("inert", !show);
+  if (show) {
+    const n = [...keys].reduce((a, k) => a + dirtyFields(k).length, 0);
+    $(".a", bar).textContent = `Unsaved changes (${n})`;
+    $(".b", bar).textContent = [...keys].map(keyLabel).join(" · ");
+  }
+}
+function refreshAll() { refreshDirtyMarks(); renderFoot(); refreshOutside(); }
+
+/* ================= frames ================= */
+function sectionContentHTML() {
+  if (S.section === "agent") {
+    const rows = Object.entries(saved.profiles).map(([id, p]) => {
+      const clean = `<span class="mark ${p.inUse ? "on" : "off"}"></span>${p.inUse ? "In use" : "Available"}`;
+      return `<button type="button" class="row" data-open="profile:${id}" aria-haspopup="dialog">
+        <span class="copy"><span class="t">${esc(draftOf("profile:" + id).name)}</span><span class="s">${esc(p.provider)} · ${esc(p.model)}</span></span>
+        <span class="state" data-clean='${clean}'>${clean}</span>${icon("i-caret-right", "s16 chev")}</button>`;
+    }).join("");
+    return `
+      <div class="card"><div class="card-head"><h2 class="kicker" style="margin:0">Models</h2><span class="meta">Configure multiple models.</span></div>
+        <div class="card-body"><div class="field"><div class="field-label"><label for="default-model">Default model</label></div>
+          <select class="input" id="default-model"><option>cheap</option><option>deep</option><option>local</option></select>
+          <div class="field-note">Used by chats and tasks that do not name a profile.</div></div></div></div>
+      <div class="card"><div class="card-head"><h2 class="kicker" style="margin:0">Profiles</h2><span class="meta">Each profile is an independent LLM configuration. Blank fields do not use the default route.</span></div>
+        <div class="card-body list">${rows}<button type="button" class="placeholder-btn" aria-label="Add Profile" title="Add Profile">${icon("i-plus", "s16")}</button></div></div>
+      <div class="card"><div class="card-head"><h2 class="kicker" style="margin:0">Fallback Sequence</h2><span class="meta">Profiles are tried in this order when the default route hits a fallback condition.</span></div>
+        <div class="card-body list">
+          <div class="row" style="min-height:44px"><span class="mono" style="color:var(--muted-fg);width:16px">1</span><span class="copy"><span class="t">deep</span></span></div>
+          <div class="row" style="min-height:44px"><span class="mono" style="color:var(--muted-fg);width:16px">2</span><span class="copy"><span class="t">local</span></span></div>
+        </div></div>`;
+  }
+  const tiles = CHANNELS.map(([id, name, mono]) => {
+    const c = saved.channels[id];
+    const configured = Object.keys(c).filter((k) => CRED_LABEL[k]).every((k) => c[k]);
+    const clean = `<span class="mark ${configured ? "on" : "off"}"></span>${configured ? (c.run_in_console ? "Running in Console" : "Configured") : "Not set up"}`;
+    return `<button type="button" class="tile" data-open="channel:${id}" aria-haspopup="dialog"><span class="mono-logo" aria-hidden="true">${mono}</span>
+      <span class="copy"><span class="t">${esc(name)}</span><span class="s state" data-clean='${clean}'>${clean}</span></span></button>`;
+  }).join("");
+  return `<div class="card"><div class="card-head"><h2 class="kicker" style="margin:0">Channels</h2><span class="meta">Where this agent talks: bots and accounts on other platforms.</span></div>
+    <div class="card-body"><div class="tiles">${tiles}</div></div></div>`;
+}
+function pageSaveHTML() {
+  return `<div class="page-save" id="page-save" inert><div class="bar" role="region" aria-label="Unsaved changes">
+    <span class="mark pending" aria-hidden="true"></span><div class="msg"><span class="a"></span><span class="b"></span></div>
+    <div class="btns" style="display:flex;gap:6px"><button type="button" class="btn plain" data-action="discard-all">Discard</button><button type="button" class="btn primary" data-action="save-all">Save</button></div></div></div>`;
+}
+function sectionListHTML(mobile) {
+  return SECTIONS.map((g) => `<div class="divider" role="presentation">${esc(g.group)}</div>` + g.items.map(([id, title, ic]) => {
+    const live = id === "agent" || id === "channels";
+    const cur = !mobile && S.section === id;
+    return `<button type="button" class="sec-item" data-sec="${id}" ${cur ? 'aria-current="page"' : ""} ${live ? "" : 'aria-disabled="true" title="Not part of this prototype"'} ${live ? "" : 'style="opacity:.62"'}>
+      ${icon(ic)}<span>${esc(title)}</span><span class="dot" data-sec-dot="${id}"></span>${mobile ? icon("i-caret-right", "s16 chev") : ""}</button>`;
+  }).join("")).join("");
+}
+function renderDesktop() {
+  const dev = $("#device");
+  dev.innerHTML = `<div class="app-d" id="app">
+    <nav class="sidebar" aria-label="Pages">
+      <div class="agent"><span class="avatar">M</span><span><div class="n">Morph</div><div class="s"><span class="mark on"></span>Local console</div></span></div>
+      <button class="nav-item">${icon("i-chat")}Chat</button>
+      <button class="nav-item">${icon("i-list")}TODO</button>
+      <button class="nav-item">${icon("i-book")}Memories</button>
+      <button class="nav-item">${icon("i-sparkle")}Skills</button>
+      <button class="nav-item">${icon("i-contacts")}Contacts</button>
+      <button class="nav-item" aria-current="page">${icon("i-gear")}Settings</button>
+      <div class="foot"><svg width="18" height="12" viewBox="0 0 18 12" aria-hidden="true"><path d="M0 2h18M0 6h4c2 0 3-2 5-2s3 2 5 2h4M0 10h18" stroke="#5f7894" stroke-width="1.2" fill="none"/></svg>MISTER MORPH</div>
+    </nav>
+    <div class="index"><div class="index-head"><h1>Settings</h1><label class="search">${icon("i-search", "s16")}<span class="sr">Search settings</span><input placeholder="Search settings"></label></div>
+      <div class="index-list">${sectionListHTML(false)}</div></div>
+    <div class="content" id="content"><div class="content-scroll"><div class="content-inner">${sectionContentHTML()}</div></div>${pageSaveHTML()}</div>
+    <div class="pane-col" id="pane-col">${paneHTML()}</div>
+  </div>`;
+  if (S.pane) openPane(S.pane, { instant:true });
+}
+function renderMobile() {
+  const dev = $("#device");
+  const d = DEVICES[S.device];
+  const sb = d.kind === "android"
+    ? `<span class="time">9:41</span><span class="island"></span><span class="icons">${icon("i-signal", "s16")}<svg width="24" height="12" aria-hidden="true"><use href="#i-battery"/></svg></span>`
+    : `<span class="time">9:41</span><span class="island"></span><span class="icons">${icon("i-signal", "s16")}<svg width="27" height="13" aria-hidden="true"><use href="#i-battery"/></svg></span>`;
+  dev.innerHTML = `
+    <div class="sys-status ${d.kind === "android" ? "android" : d.kind === "plain" ? "plain" : ""}" aria-hidden="true" ${d.top ? "" : "hidden"}>${sb}</div>
+    <div class="sys-home ${d.kind === "android" ? "android" : ""}" aria-hidden="true" ${d.bottom ? "" : "hidden"}></div>
+    <div class="guide top" aria-hidden="true"></div>
+    <div class="guide bottom" aria-hidden="true"></div>
+    <div class="app-m" id="app">
+      <div class="level" id="lv0">
+        <div class="m-index-head"><h1>Settings</h1><label class="search">${icon("i-search", "s16")}<span class="sr">Search settings</span><input placeholder="Search settings"></label></div>
+        <div class="m-scroll"><div class="m-list">${sectionListHTML(true)}</div></div>
+        <nav class="bottom-nav" aria-label="Pages">
+          <button>${icon("i-chat", "s20")}Chat</button><button>${icon("i-list", "s20")}TODO</button>
+          <button aria-current="page">${icon("i-gear", "s20")}Settings</button><button>${icon("i-dots", "s20")}More</button></nav>
+      </div>
+      <div class="level right gone" id="lv1">
+        <div class="m-bar"><div class="m-bar-row"><button type="button" class="back" data-action="m-back">${icon("i-caret-left", "s20")}<span class="sr">Back to </span>Settings</button>
+          <h2 class="m-bar-title" id="m-sec-title" style="margin:0"></h2></div></div>
+        <div class="m-section-scroll"><div class="m-section-inner" id="m-sec"></div></div>
+        ${pageSaveHTML()}
+      </div>
+      <div class="legacy-scrim" id="legacy-scrim" data-action="close-pane"></div>
+      ${paneHTML()}
+      <div class="legacy-flag">TITLE UNDER STATUS BAR</div>
+    </div>`;
+  setLevel(S.level, { instant:true });
+  if (S.pane) openPane(S.pane, { instant:true });
+}
+function fillMobileSection() {
+  $("#m-sec-title").textContent = S.section === "agent" ? "Models" : "Channels";
+  $("#m-sec").innerHTML = sectionContentHTML();
+  refreshOutside();
+}
+function setLevel(n, opts = {}) {
+  S.level = n;
+  const lv0 = $("#lv0"), lv1 = $("#lv1");
+  if (!lv0) return;
+  if (n >= 1 && !$("#m-sec").innerHTML) fillMobileSection();
+  const instant = opts.instant || reduced();
+  [lv0, lv1].forEach((el) => { if (instant) el.style.transition = "none"; });
+  lv0.classList.toggle("under", n >= 1);
+  lv1.classList.toggle("right", n < 1);
+  lv1.classList.toggle("under", n >= 2 && !S.legacy);
+  if (n >= 1) lv1.classList.remove("gone");
+  else setTimeout(() => { if (S.level < 1) lv1.classList.add("gone"); }, instant ? 0 : 280);
+  lv0.toggleAttribute("inert", n >= 1);
+  lv1.toggleAttribute("inert", n !== 1);
+  if (instant) requestAnimationFrame(() => [lv0, lv1].forEach((el) => (el.style.transition = "")));
+}
+
+/* ================= open / close ================= */
+function openPane(key, opts = {}) {
+  const switching = S.pane && S.pane !== key;
+  S.pane = key;
+  if (switching || !opts.keepFoot) { S.foot = "clean"; S.failField = null; }
+  if (!opts.instant) S.advancedOpen = false;
+  const pane = $("#pane");
+  renderPaneHead(); renderPaneBody(); renderFoot();
+  $("#pane-notice").hidden = !S.restart;
+  $("#pane-body").scrollTop = 0;
+  $("#pane-head").classList.remove("scrolled");
+  pane.setAttribute("aria-hidden", "false");
+  pane.removeAttribute("inert");
+  if (S.view === "desktop") {
+    const col = $("#pane-col");
+    if (opts.instant || reduced()) { col.style.transition = "none"; pane.style.transition = "none"; }
+    col.classList.add("open");
+    requestAnimationFrame(() => { col.style.transition = ""; pane.style.transition = ""; });
+  } else {
+    if (opts.instant || reduced()) pane.style.transition = "none";
+    pane.classList.add("open");
+    $("#legacy-scrim").classList.toggle("on", S.legacy);
+    S.level = 2; setLevel(2, opts);
+    requestAnimationFrame(() => (pane.style.transition = ""));
+  }
+  refreshOutside();
+  if (!opts.instant) setTimeout(() => $("#pane-title").focus({ preventScroll:true }), reduced() ? 0 : 60);
+}
+function closePane() {
+  if (!S.pane) return;
+  const key = S.pane;
+  S.pane = null;
+  // Closing keeps the draft (as the console does today); a clean draft is dropped.
+  if (!dirtyFields(key).length) delete S.drafts[key];
+  S.foot = "clean"; S.failField = null;
+  const pane = $("#pane");
+  pane.setAttribute("aria-hidden", "true");
+  pane.setAttribute("inert", "");
+  if (S.view === "desktop") $("#pane-col").classList.remove("open");
+  else {
+    if (reduced()) pane.style.transition = "none";
+    pane.classList.remove("open");
+    $("#legacy-scrim").classList.remove("on");
+    setLevel(1);
+    requestAnimationFrame(() => (pane.style.transition = ""));
+  }
+  refreshOutside();
+  const opener = $(`[data-open="${key}"]`);
+  if (opener) opener.focus({ preventScroll:false });
+}
+
+/* ================= save / discard ================= */
+let saveTimer = 0, savedTimer = 0;
+function save(key) {
+  const d = dirtyFields(key);
+  if (!d.length) return;
+  S.foot = "saving"; renderFoot();
+  clearTimeout(saveTimer); clearTimeout(savedTimer);
+  saveTimer = setTimeout(() => {
+    if (S.fail) {
+      S.fail = false; syncToolbar();
+      const failF = d.find((f) => f.type === "secret") || allFields(key).find((f) => f.type === "secret" && !f.hidden) || d[0];
+      S.foot = "failed"; S.failField = failF.k;
+      refreshAll();
+      const el = $(`[data-f="${failF.k}"]`);
+      if (el) { el.scrollIntoView({ block:"center", behavior: reduced() ? "auto" : "smooth" }); }
+      return;
+    }
+    commit(key);
+    S.foot = "saved"; S.failField = null;
+    renderPaneHead(); renderPaneBody(); refreshAll();
+    $("#pane-notice").hidden = !S.restart;
+    if (S.view === "mobile") fillMobileSection(); else { const c = $(".content-inner"); if (c) { c.innerHTML = sectionContentHTML(); } refreshOutside(); }
+    savedTimer = setTimeout(() => { if (S.foot === "saved") { S.foot = "clean"; renderFoot(); } }, 1800);
+  }, 900);
+}
+function commit(key) {
+  const restartFields = dirtyFields(key).filter((f) => f.restart);
+  if (restartFields.length) S.restart = true;
+  const [kind, id] = key.split(":");
+  const d = clone(S.drafts[key]);
+  if (kind === "profile") saved.profiles[id] = d; else saved.channels[id] = d;
+  delete S.drafts[key];
+}
+function discard(key) {
+  delete S.drafts[key];
+  S.foot = "clean"; S.failField = null;
+  renderPaneHead(); renderPaneBody(); refreshAll();
+  $("#pane-title").focus({ preventScroll:true });
+}
+
+/* ================= confirm dialog ================= */
+function confirmDialog({ title, text, ok, cancel, danger }) {
+  return new Promise((resolve) => {
+    const app = $("#app");
+    const wrap = document.createElement("div");
+    wrap.className = "scrim";
+    wrap.innerHTML = `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-t" aria-describedby="dlg-d">
+      <h3 id="dlg-t">${esc(title)}</h3><p id="dlg-d">${esc(text)}</p>
+      <div class="btns"><button type="button" class="btn outlined" data-r="0">${esc(cancel)}</button><button type="button" class="btn ${danger ? "primary" : "primary"}" data-r="1" style="${danger ? "background:var(--danger);border-color:var(--danger)" : ""}">${esc(ok)}</button></div></div>`;
+    const prev = document.activeElement;
+    app.appendChild(wrap);
+    const btns = $$("button", wrap);
+    btns[0].focus();
+    const done = (v) => { wrap.remove(); if (prev) prev.focus({ preventScroll:true }); resolve(v); };
+    wrap.addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === wrap) done(false); });
+    wrap.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); done(false); }
+      if (e.key === "Tab") { const i = btns.indexOf(document.activeElement); e.preventDefault(); btns[(i + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus(); }
+    });
+  });
+}
+let toastTimer = 0;
+function toast(text) {
+  let t = $("#proto-toast");
+  if (!t) { t = document.createElement("div"); t.id = "proto-toast"; t.setAttribute("role", "status");
+    t.style.cssText = "position:absolute;left:50%;transform:translateX(-50%);top:calc(var(--inset-top) + 64px);z-index:600;background:#1d2433;color:#e6edf6;font:12.5px/1.4 var(--font-sans);padding:8px 12px;border-radius:3px;max-width:80%;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.2)";
+    $("#device").appendChild(t); }
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2000);
+}
+
+/* ================= events ================= */
+document.addEventListener("click", async (e) => {
+  const t = e.target;
+  const setBtn = t.closest("[data-set]");
+  if (setBtn) {
+    const k = setBtn.dataset.set, v = setBtn.dataset.val;
+    if (k === "view") { S.view = v; if (v === "mobile") S.level = S.pane ? 2 : 1; mount(); }
+    if (k === "device") { S.device = v; mount(); }
+    if (k === "legacy") { S.legacy = v === "1"; applyFlags(); if (S.pane && S.view === "mobile") { $("#legacy-scrim").classList.toggle("on", S.legacy); setLevel(2, { instant:true }); } }
+    syncToolbar(); return;
+  }
+  const tog = t.closest("[data-toggle]");
+  if (tog) {
+    const k = tog.dataset.toggle;
+    if (k === "notes") { const n = $("#notes"); n.hidden = !n.hidden; }
+    else S[k] = !S[k];
+    applyFlags(); syncToolbar(); return;
+  }
+  if (!t.closest("#device")) return;
+  const open = t.closest("[data-open]");
+  if (open) { S.opener = open.dataset.open; if (S.pane === open.dataset.open && S.view === "desktop") { closePane(); return; } openPane(open.dataset.open); return; }
+  const sec = t.closest("[data-sec]");
+  if (sec) {
+    const id = sec.dataset.sec;
+    if (id !== "agent" && id !== "channels") { toast("Only Models and Channels are part of this prototype."); return; }
+    if (S.view === "desktop") {
+      if (S.pane) closePane();
+      S.section = id; $$("[data-sec]").forEach((b) => b.toggleAttribute("aria-current", b.dataset.sec === id) || b.removeAttribute("aria-current"));
+      $$("[data-sec]").forEach((b) => (b.dataset.sec === id ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+      $(".content-inner").innerHTML = sectionContentHTML(); refreshOutside();
+    } else { S.section = id; fillMobileSection(); setLevel(1); setTimeout(() => $("#lv1 .back").focus({ preventScroll:true }), reduced() ? 0 : 280); }
+    return;
+  }
+  const act = t.closest("[data-action]");
+  if (!act) {
+    const reveal = t.closest("[data-reveal]");
+    if (reveal) { const k = S.pane + reveal.dataset.reveal; S.revealed[k] = !S.revealed[k]; const inp = $(`[data-f="${reveal.dataset.reveal}"]`);
+      inp.type = S.revealed[k] ? "text" : "password"; reveal.setAttribute("aria-pressed", String(!!S.revealed[k]));
+      reveal.setAttribute("aria-label", (S.revealed[k] ? "Hide " : "Show ") + reveal.getAttribute("aria-label").replace(/^(Show|Hide) /, ""));
+      reveal.innerHTML = icon(S.revealed[k] ? "i-eye-off" : "i-eye", "s16"); return; }
+    const seg = t.closest("[data-seg]");
+    if (seg) { setValue(seg.dataset.seg, seg.dataset.val); return; }
+    const chk = t.closest("[data-chk]");
+    if (chk) { const cur = new Set(draftOf(S.pane)[chk.dataset.chk] || []); cur.has(chk.dataset.val) ? cur.delete(chk.dataset.val) : cur.add(chk.dataset.val);
+      const order = ["text","image","decision","transcription"]; setValue(chk.dataset.chk, order.filter((x) => cur.has(x))); return; }
+    const sw = t.closest("[data-sw]");
+    if (sw) { setValue(sw.dataset.sw, !draftOf(S.pane)[sw.dataset.sw]); return; }
+    return;
+  }
+  switch (act.dataset.action) {
+    case "close-pane": closePane(); break;
+    case "m-back":
+      setLevel(0); setTimeout(() => { const b = $(`[data-sec="${S.section}"]`); if (b) b.focus({ preventScroll:true }); }, reduced() ? 0 : 280); break;
+    case "save": save(S.pane); break;
+    case "discard": discard(S.pane); break;
+    case "save-all": {
+      const keys = dirtyKeys();
+      keys.forEach(commit);
+      if (S.view === "mobile") fillMobileSection(); else { $(".content-inner").innerHTML = sectionContentHTML(); }
+      refreshOutside(); toast(`Saved ${keys.map((k) => (k.startsWith("profile:") ? saved.profiles[k.slice(8)].name : channelName(k.slice(8)))).join(", ")}.`); break;
+    }
+    case "discard-all": {
+      const keys = dirtyKeys();
+      const ok = await confirmDialog({ title:"Unsaved changes", text:`${keys.map(keyLabel).join(", ")} has unsaved changes. Discard them?`, ok:"Discard changes", cancel:"Keep editing", danger:true });
+      if (ok) { keys.forEach((k) => delete S.drafts[k]); if (S.view === "mobile") fillMobileSection(); else $(".content-inner").innerHTML = sectionContentHTML(); refreshOutside(); }
+      break;
+    }
+    case "fold": {
+      S.advancedOpen = !S.advancedOpen; act.setAttribute("aria-expanded", String(S.advancedOpen));
+      const body = $("#fold-body"); body.classList.toggle("open", S.advancedOpen); body.firstElementChild.toggleAttribute("inert", !S.advancedOpen);
+      if (S.advancedOpen) setTimeout(() => body.scrollIntoView({ block:"nearest", behavior: reduced() ? "auto" : "smooth" }), reduced() ? 0 : 200);
+      break;
+    }
+    case "restart":
+      act.disabled = true; act.innerHTML = `<span class="spinner" aria-hidden="true"></span>Restarting`;
+      $("#pane-notice-txt").textContent = "Restarting the console…";
+      setTimeout(() => { S.restart = false; $("#pane-notice").hidden = true; act.disabled = false; act.textContent = "Restart now"; $("#pane-notice-txt").textContent = "Some saved changes take effect after a restart."; renderFoot(); }, 1400);
+      break;
+    case "pick-model": toast("Opens the existing model picker dialog (SetupPickerDialog)."); break;
+    case "benchmark": toast("Opens the existing Benchmark dialog with the saved settings."); break;
+    case "more": toast("More: Duplicate · Copy as YAML · Delete (existing menu)."); break;
+    case "delete": toast("Opens the existing Delete confirmation."); break;
+  }
+});
+function setValue(k, v) {
+  const d = ensureDraft(S.pane);
+  d[k] = v;
+  if (k === "provider" && API_BASE[v] !== undefined) d.apiBase = API_BASE[v];
+  if (S.foot === "saved" || (S.foot === "failed" && k === S.failField)) { S.foot = "clean"; S.failField = null; }
+  if (S.foot === "failed") { /* keep failed until fixed */ }
+  // structural changes re-render the body; text edits only update marks
+  const f = allFields(S.pane).find((x) => x.k === k);
+  if (k === "provider" || (f && (f.type === "segmented" || f.type === "checks" || f.type === "toggle"))) {
+    const scroll = $("#pane-body").scrollTop;
+    const focusKey = document.activeElement && (document.activeElement.dataset.seg || document.activeElement.dataset.chk || document.activeElement.dataset.sw || document.activeElement.dataset.f);
+    const focusVal = document.activeElement && document.activeElement.dataset.val;
+    renderPaneBody();
+    $("#pane-body").scrollTop = scroll;
+    if (focusKey) {
+      const el = $(`[data-seg="${focusKey}"][data-val="${focusVal}"]`) || $(`[data-chk="${focusKey}"][data-val="${focusVal}"]`) || $(`[data-sw="${focusKey}"]`) || $(`[data-f="${focusKey}"]`);
+      if (el) el.focus({ preventScroll:true });
+    }
+  } else {
+    const note = $(`[data-note="${k}"]`);
+    if (note && f && f.noteFn) note.textContent = f.noteFn(v);
+  }
+  if (k === "name" || k === "model" || k === "provider") renderPaneHead();
+  refreshAll();
+}
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!el.dataset || !el.dataset.f || !S.pane) return;
+  setValue(el.dataset.f, el.value);
+});
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (el.tagName === "SELECT" && el.dataset.f && S.pane) setValue(el.dataset.f, el.value);
+});
+document.addEventListener("keydown", (e) => {
+  const seg = e.target.closest && e.target.closest("[data-seg]");
+  if (seg && ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)) {
+    e.preventDefault();
+    const all = $$(`[data-seg="${seg.dataset.seg}"]`);
+    const i = all.indexOf(seg) + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1);
+    const next = all[(i + all.length) % all.length];
+    next.focus(); setValue(seg.dataset.seg, next.dataset.val);
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && S.pane) { e.preventDefault(); save(S.pane); return; }
+  if (e.key === "Escape" && !$(".scrim")) {
+    if (S.pane) { e.preventDefault(); closePane(); }
+    else if (S.view === "mobile" && S.level === 1) { setLevel(0); }
+  }
+});
+document.addEventListener("scroll", (e) => {
+  if (e.target.id === "pane-body") $("#pane-head").classList.toggle("scrolled", e.target.scrollTop > 2);
+}, true);
+
+/* ================= mount / toolbar ================= */
+function applyFlags() {
+  document.documentElement.classList.toggle("reduce-motion", S.reduce);
+  const stage = $("#stage");
+  stage.classList.toggle("show-guides", S.guides);
+  stage.classList.toggle("legacy", S.legacy && S.view === "mobile");
+}
+function syncToolbar() {
+  $$("[data-set]").forEach((b) => {
+    const k = b.dataset.set;
+    const cur = k === "legacy" ? (S.legacy ? "1" : "0") : S[k];
+    b.setAttribute("aria-pressed", String(b.dataset.val === cur));
+    if (k === "device" || k === "legacy") b.disabled = S.view !== "mobile";
+  });
+  $$("[data-toggle]").forEach((b) => {
+    const k = b.dataset.toggle;
+    const on = k === "notes" ? !$("#notes").hidden : !!S[k];
+    b.setAttribute("aria-pressed", String(on));
+    if (k === "guides") b.disabled = S.view !== "mobile";
+  });
+}
+function fit() {
+  const stage = $("#stage"), wrap = $("#device-wrap"), dev = $("#device");
+  if (S.view !== "mobile") { wrap.style.width = wrap.style.height = ""; dev.style.transform = ""; dev.style.width = dev.style.height = ""; return; }
+  const d = DEVICES[S.device];
+  const availH = stage.clientHeight - 64, availW = stage.clientWidth - 40;
+  const s = Math.min(1, availH / d.h, availW / d.w);
+  dev.style.width = d.w + "px"; dev.style.height = d.h + "px";
+  dev.style.transform = `scale(${s})`;
+  wrap.style.width = d.w * s + "px"; wrap.style.height = d.h * s + "px";
+  let cap = $("#caption");
+  if (!cap) { cap = document.createElement("div"); cap.id = "caption"; cap.className = "stage-caption"; wrap.appendChild(cap); }
+  cap.style.top = d.h * s + 14 + "px";
+  cap.textContent = `${d.w}×${d.h} · inset top ${d.top} · bottom ${d.bottom}${s < 1 ? ` · shown at ${Math.round(s * 100)}%` : ""}`;
+  $$(".anno", wrap).forEach((a) => a.remove());
+  const annos = [[d.top / 2, `safe-area-inset-top · ${d.top}`, "status bar / cutout"], [d.h - d.bottom / 2, `safe-area-inset-bottom · ${d.bottom}`, "home indicator / gesture bar"]];
+  annos.forEach(([y, t, sub]) => { if (y <= 0 || y >= d.h) return; const a = document.createElement("div"); a.className = "anno"; a.setAttribute("aria-hidden", "true"); a.style.top = y * s + "px"; a.innerHTML = `<span>${t}<small>${sub}</small></span>`; wrap.appendChild(a); });
+}
+function mount() {
+  const stage = $("#stage"), dev = $("#device");
+  stage.className = "stage " + S.view;
+  const d = DEVICES[S.device];
+  if (S.view === "mobile") {
+    dev.style.setProperty("--sim-top", d.top + "px");
+    dev.style.setProperty("--sim-bottom", d.bottom + "px");
+    dev.style.borderRadius = d.radius + "px";
+    dev.style.setProperty("--device-radius", d.radius + "px");
+    if (S.level === 0 && !S.pane) S.level = 0;
+    renderMobile();
+  } else {
+    dev.style.removeProperty("--sim-top"); dev.style.removeProperty("--sim-bottom"); dev.style.borderRadius = "";
+    const cap = $("#caption"); if (cap) cap.remove();
+    renderDesktop();
+  }
+  applyFlags(); fit(); refreshOutside(); syncToolbar();
+}
+addEventListener("resize", fit);
+
+// deep links for review/screenshots: ?view=mobile&device=pixel&open=profile:cheap&edit=1&legacy=1&guides=1
+const openParam = q.get("open");
+if (openParam && savedOf(openParam)) { S.pane = openParam; if (openParam.startsWith("channel:")) S.section = "channels"; S.level = 2; }
+else if (S.view === "mobile" && q.get("level")) S.level = Number(q.get("level")) || 0;
+if (q.get("edit") === "1" && S.pane) {
+  const d = ensureDraft(S.pane);
+  if (S.pane.startsWith("profile:")) { d.model = "gpt-5.2"; d.reasoning = "medium"; } else { d.group_trigger = "strict"; d.run_in_console = !d.run_in_console; }
+}
+if (q.get("advanced") === "1") S.advancedOpen = true;
+mount();
+if (q.get("scroll") && S.pane) $("#pane-body").scrollTop = Number(q.get("scroll"));
+})();
+</script>
+</body>
+</html>

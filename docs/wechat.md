@@ -14,7 +14,7 @@ morph wechat login
 
 or in Console: Settings → Channels → WeChat → **Connect WeChat**.
 
-The login prints (or shows) a QR code link. Scan it with WeChat and confirm on the phone; if the phone shows a verification code, enter it when asked. On success Morph saves:
+The login prints (or shows) a QR code link. Scan it with WeChat and confirm on the phone; if the phone shows a verification code, enter it when asked (a terminal login whose input has ended, as under a service or with `</dev/null`, stops with an error instead of asking). On success Morph saves:
 
 - the bot token in the system keyring, referenced from config as `${secret:...}`;
 - `wechat.bot_id` and `wechat.base_url` in `config.yaml`.

@@ -48,6 +48,9 @@ func (e *Engine) resumeRun(ctx context.Context, approvalRequestID string, opts R
 	if !ok {
 		return nil, nil, fmt.Errorf("approval not found: %s", id)
 	}
+	if rec.ConsumedAt != nil {
+		return nil, nil, guard.ErrApprovalAlreadyConsumed
+	}
 	if time.Now().UTC().After(rec.ExpiresAt) {
 		return nil, nil, fmt.Errorf("approval is expired: %s", id)
 	}
@@ -175,6 +178,10 @@ func (e *Engine) resumeRun(ctx context.Context, approvalRequestID string, opts R
 		parseFailures:           rs.ParseFailures,
 		requestedWrites:         ExtractFileWritePaths(agentCtx.Task),
 		fileWrite:               cloneFileWriteGuardState(rs.FileWriteGuard),
+		reacted:                 rs.Reacted,
+		stopHookContinues:       rs.StopHookContinues,
+		insightSilentSteps:      rs.InsightSilentSteps,
+		insightReminded:         rs.InsightReminded,
 		pendingTool:             &rs.PendingTool,
 		approvedActionIdentity:  rs.PendingTool.ApprovalIdentity,
 		nextStep:                rs.Step,

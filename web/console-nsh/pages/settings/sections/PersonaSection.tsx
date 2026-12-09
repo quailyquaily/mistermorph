@@ -171,7 +171,7 @@ function NameSetsPanel(props: { s: SettingsStore; disabled: boolean }) {
  * and the model profile its subagents and threads run on. Edits are drafts the page's save bar
  * saves; closing the pane keeps them.
  */
-export function RoleSetPane(props: { s: SettingsStore; sheet?: boolean }) {
+export function RoleSetPane(props: { s: SettingsStore }) {
   const s = props.s;
   const locked = () => s.agentLoading() || s.agentSaving() || s.agentSettingsReadOnly();
   const profiles = () => [
@@ -180,11 +180,8 @@ export function RoleSetPane(props: { s: SettingsStore; sheet?: boolean }) {
   ];
   return (
     <SettingsPane
-      literal
       open={!!s.roleSets.opened()}
-      sheet={props.sheet}
       title={s.roleSets.opened()?.name || t("settings_role_set_new")}
-      meta={s.roleSets.opened() ? roleSetUse(s, s.roleSets.opened()!.key) : ""}
       closeLabel={t("settings_channel_close")}
       onClose={() => s.roleSets.close()}
       testID="settings-role-set-pane"

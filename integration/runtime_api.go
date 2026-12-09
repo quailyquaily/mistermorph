@@ -96,7 +96,7 @@ type runtimeAPI struct {
 
 	mu     sync.Mutex
 	tasks  map[string]*runtimeAPITask
-	topics map[string]*sync.Mutex
+	topics map[string]*runtimeAPITopic
 	wg     sync.WaitGroup
 }
 
@@ -131,7 +131,7 @@ func (rt *Runtime) newRuntimeAPI(ctx context.Context, opts RuntimeAPIOptions) (*
 		ctx:      apiCtx,
 		cancel:   cancel,
 		tasks:    map[string]*runtimeAPITask{},
-		topics:   map[string]*sync.Mutex{},
+		topics:   map[string]*runtimeAPITopic{},
 	}
 	if err := api.recoverStaleTasks(); err != nil {
 		cancel()
@@ -312,23 +312,53 @@ func (a *runtimeAPI) release(taskID string) {
 	}
 }
 
-// topicLock keeps the messages of one topic in order: each waits for the one before it.
-func (a *runtimeAPI) topicLock(topicID string) *sync.Mutex {
+// runtimeAPITopic is one topic's turn: the task that holds slot runs, the others wait for it.
+// users counts the tasks that hold or wait for it, so the entry goes when the last one leaves.
+type runtimeAPITopic struct {
+	slot  chan struct{}
+	users int
+}
+
+// acquireTopic keeps the messages of one topic in order: each waits for the one before it, or
+// until ctx ends. The returned function gives the turn back.
+func (a *runtimeAPI) acquireTopic(ctx context.Context, topicID string) (func(), error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	lock, ok := a.topics[topicID]
+	topic, ok := a.topics[topicID]
 	if !ok {
-		lock = &sync.Mutex{}
-		a.topics[topicID] = lock
+		topic = &runtimeAPITopic{slot: make(chan struct{}, 1)}
+		a.topics[topicID] = topic
 	}
-	return lock
+	topic.users++
+	a.mu.Unlock()
+	leave := func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		topic.users--
+		if topic.users == 0 && a.topics[topicID] == topic {
+			delete(a.topics, topicID)
+		}
+	}
+	select {
+	case topic.slot <- struct{}{}:
+		return func() {
+			<-topic.slot
+			leave()
+		}, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	}
 }
 
 func (a *runtimeAPI) run(ctx context.Context, job runtimeAPIJob) {
 	defer a.release(job.id)
-	lock := a.topicLock(job.topicID)
-	lock.Lock()
-	defer lock.Unlock()
+	releaseTopic, err := a.acquireTopic(ctx, job.topicID)
+	if err != nil {
+		// Stopped while it waited for its turn.
+		a.finish(job.id, nil, err, true)
+		return
+	}
+	defer releaseTopic()
 	if ctx.Err() != nil {
 		a.finish(job.id, nil, ctx.Err(), true)
 		return

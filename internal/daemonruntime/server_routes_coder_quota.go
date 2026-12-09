@@ -47,23 +47,13 @@ var (
 	}
 )
 
-// coderQuotaPayload is the coders' last quotas, which of the CLIs this runtime finds, and, after a
-// refresh, why a coder's quota could not be read (errors) or why it has none to read (notes: Grok
-// Build without a sign-in, on a CLI that cannot say, or with limits its team manages;
-// coderusage.IsQuotaNote).
-type coderQuotaPayload struct {
-	GeneratedAt string             `json:"generated_at"`
-	Quotas      []coderusage.Quota `json:"quotas"`
-	Available   map[string]bool    `json:"available"`
-	Errors      map[string]string  `json:"errors,omitempty"`
-	Notes       map[string]string  `json:"notes,omitempty"`
-}
+type coderQuotaPayload = coderusage.QuotaPayload
 
 // registerCoderQuotaRoutes serves the local coding CLIs' subscription quotas: GET
 // /stats/coder/quota gives the last ones saved; POST /stats/coder/quota/refresh reads each
 // installed coder's first, at once (Codex's app server, Claude Code's /usage, the Antigravity
 // CLI's /usage, Grok Build's `grok usage --json`).
-func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore func(context.Context) (*llmstats.UsageStore, error), settings agentsettings.Reader) {
+func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore func(context.Context) (*llmstats.UsageStore, error), settings agentsettings.Reader, instanceID string) {
 	serve := func(w http.ResponseWriter, r *http.Request, refresh bool) {
 		if !checkAuth(r, authToken) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -75,17 +65,40 @@ func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore fu
 			_, _, err := findCoderCommand(backend, coderEnv)
 			payload.Available[backend] = err == nil
 		}
-		store, err := openStore(r.Context())
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+		share := coderusage.GrokQuotaShare{
+			Pool: settings.GetString("tools.coder.grok_quota_share.pool"), InstanceID: instanceID,
+			Source: settings.GetBool("tools.coder.grok_quota_share.source"),
 		}
-		defer func() { _ = store.Close() }()
+		if share.Valid() && payload.Available[coderusage.BackendGrok] {
+			payload.GrokShare = &share
+		}
+		if refresh {
+			payload.GrokMode = r.URL.Query().Get("grok")
+			switch payload.GrokMode {
+			case "", coderusage.GrokOnly, coderusage.GrokSkip:
+			default:
+				http.Error(w, "invalid Grok refresh mode", http.StatusBadRequest)
+				return
+			}
+		}
+		var store *llmstats.UsageStore
+		var err error
+		if payload.GrokMode != coderusage.GrokOnly {
+			store, err = openStore(r.Context())
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			defer func() { _ = store.Close() }()
+		}
+		var filteredGrok *coderusage.Quota
 		if refresh {
 			var mu sync.Mutex
 			var wg sync.WaitGroup
 			for _, backend := range coderusage.Backends {
-				if !payload.Available[backend] {
+				if !payload.Available[backend] ||
+					(payload.GrokMode == coderusage.GrokOnly && backend != coderusage.BackendGrok) ||
+					(payload.GrokMode == coderusage.GrokSkip && backend == coderusage.BackendGrok) {
 					continue
 				}
 				wg.Add(1)
@@ -95,7 +108,11 @@ func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore fu
 					mu.Lock()
 					defer mu.Unlock()
 					if err == nil {
-						err = coderusage.StoreQuota(r.Context(), store, quota)
+						if backend == coderusage.BackendGrok && payload.GrokMode == coderusage.GrokOnly {
+							filteredGrok = &quota
+						} else {
+							err = coderusage.StoreQuota(r.Context(), store, quota)
+						}
 					}
 					switch {
 					case err == nil:
@@ -115,10 +132,28 @@ func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore fu
 			}
 			wg.Wait()
 		}
-		payload.Quotas, err = coderusage.LoadQuotas(r.Context(), store)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+		if payload.GrokMode != coderusage.GrokOnly {
+			payload.Quotas, err = coderusage.LoadQuotas(r.Context(), store)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		// Filtered requests never reuse a database row from a different Grok sign-in.
+		switch {
+		case payload.GrokMode == coderusage.GrokOnly:
+			payload.Quotas = nil
+			if filteredGrok != nil {
+				payload.Quotas = []coderusage.Quota{*filteredGrok}
+			}
+		case payload.GrokMode == coderusage.GrokSkip || (!refresh && payload.GrokShare != nil):
+			kept := payload.Quotas[:0]
+			for _, quota := range payload.Quotas {
+				if quota.Backend != coderusage.BackendGrok {
+					kept = append(kept, quota)
+				}
+			}
+			payload.Quotas = kept
 		}
 		if payload.Quotas == nil {
 			payload.Quotas = []coderusage.Quota{}
@@ -127,14 +162,14 @@ func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore fu
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(payload)
 	}
-	mux.HandleFunc("/stats/coder/quota", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(coderusage.QuotaPath, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		serve(w, r, false)
 	})
-	mux.HandleFunc("/stats/coder/quota/refresh", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(coderusage.QuotaRefreshPath, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return

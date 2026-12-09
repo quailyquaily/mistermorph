@@ -34,6 +34,9 @@ const (
 	ApprovalCommitUnknown ApprovalCommitState = iota
 	ApprovalCommitCommitted
 	ApprovalCommitPending
+	// ApprovalCommitExpired: the record was past its ExpiresAt when an approve arrived and is now
+	// stored as expired. The task ends through CancelExpiredApprovalTask.
+	ApprovalCommitExpired
 )
 
 type pendingApprovalEntry[J any] struct {
@@ -330,6 +333,9 @@ func ResolveApprovalCommit(ctx context.Context, g *guard.Guard, approvalID strin
 	if !ok {
 		return ApprovalCommitUnknown, guard.ApprovalRecord{}, errors.Join(resolveErr, guard.ErrApprovalNotFound)
 	}
+	if rec.Status == guard.ApprovalExpired && status != guard.ApprovalExpired && errors.Is(resolveErr, guard.ErrApprovalExpired) {
+		return ApprovalCommitExpired, rec, resolveErr
+	}
 	switch rec.Status {
 	case status:
 		return ApprovalCommitCommitted, rec, resolveErr
@@ -393,6 +399,30 @@ func ExpirePendingApproval(ctx context.Context, g *guard.Guard, store daemonrunt
 		return errors.Join(ErrApprovalTaskFinalizationFailed, resolveErr, updateErr, failErr)
 	}
 	return errors.Join(resolveErr, updateErr, failErr)
+}
+
+// CancelExpiredApprovalTask ends the pending task that still owns approvalID the way an expiry
+// does: canceled, with ApprovalExpiredTaskError. It reports whether it changed the task.
+func CancelExpiredApprovalTask(store daemonruntime.TaskUpdater, taskID, approvalID string) (bool, error) {
+	approvalID = strings.TrimSpace(approvalID)
+	taskID = strings.TrimSpace(taskID)
+	if store == nil || taskID == "" {
+		return false, nil
+	}
+	applied := false
+	finishedAt := time.Now().UTC()
+	err := store.Update(taskID, func(info *daemonruntime.TaskInfo) {
+		if info == nil || info.Status != daemonruntime.TaskPending || strings.TrimSpace(info.ApprovalRequestID) != approvalID {
+			return
+		}
+		applied = true
+		info.Status = daemonruntime.TaskCanceled
+		info.Error = ApprovalExpiredTaskError
+		info.FinishedAt = &finishedAt
+		ClearTaskPendingApprovalFields(info)
+		info.ApprovalRequestID = approvalID
+	})
+	return applied && err == nil, err
 }
 
 // FailPendingApprovalTask conditionally terminates only the pending task that

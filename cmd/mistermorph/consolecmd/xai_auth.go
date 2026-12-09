@@ -183,7 +183,7 @@ func (s *server) handleXAIAuthLoginPoll(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	if err := xaiauth.WriteToken(s.cfg.stateDir, token); err != nil {
+	if err := xaiauth.Login(s.cfg.stateDir, token); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save xAI token")
 		return
 	}
@@ -247,7 +247,7 @@ func (s *server) handleXAIAuthLogout(w http.ResponseWriter, r *http.Request) {
 	} else if present {
 		revokeErr = xaiauth.RevokeToken(r.Context(), s.xaiOAuth, token)
 	}
-	removed, err := xaiauth.DeleteToken(s.cfg.stateDir)
+	removed, err := xaiauth.Logout(s.cfg.stateDir)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

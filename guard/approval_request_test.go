@@ -61,7 +61,7 @@ func TestRequestApprovalExpiresRecordWhenAuditFails(t *testing.T) {
 		Identity:   "call-test",
 		ToolName:   "bash",
 		ToolParams: map[string]any{"cmd": "true"},
-	}, Result{RiskLevel: RiskHigh, Decision: DecisionRequireApproval}, "bash", nil)
+	}, Result{RiskLevel: RiskHigh, Decision: DecisionRequireApproval}, "bash", nil, nil)
 	if id != "" {
 		t.Fatalf("RequestApproval() id = %q, want empty id on audit failure", id)
 	}
@@ -96,7 +96,7 @@ func TestRequestApprovalJoinsAuditAndCompensationErrors(t *testing.T) {
 		Identity:   "call-test",
 		ToolName:   "bash",
 		ToolParams: map[string]any{"cmd": "true"},
-	}, Result{RiskLevel: RiskHigh, Decision: DecisionRequireApproval}, "bash", nil)
+	}, Result{RiskLevel: RiskHigh, Decision: DecisionRequireApproval}, "bash", nil, nil)
 	if !errors.Is(err, auditErr) || !errors.Is(err, compensationErr) {
 		t.Fatalf("RequestApproval() error = %v, want joined audit and compensation errors", err)
 	}

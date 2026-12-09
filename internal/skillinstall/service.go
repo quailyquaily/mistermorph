@@ -179,8 +179,29 @@ func (s *Service) Preview(ctx context.Context, opts Options, link string, expect
 	s.mu.Lock()
 	s.dropExpiredLocked()
 	s.previews[preview.ID] = &stagedPreview{preview: preview, dir: dir}
+	s.sweepStagingLocked(opts.StagingDir)
 	s.mu.Unlock()
 	return preview, nil
+}
+
+// sweepStagingLocked removes the staging folders no preview of this service owns once they are
+// older than a preview lives: an earlier process's previews that were never installed. A younger
+// one may be a preview another caller is staging right now.
+func (s *Service) sweepStagingLocked(stagingDir string) {
+	owned := map[string]bool{}
+	for _, staged := range s.previews {
+		owned[staged.dir] = true
+	}
+	entries, _ := os.ReadDir(stagingDir)
+	for _, entry := range entries {
+		dir := filepath.Join(stagingDir, entry.Name())
+		if owned[dir] {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && s.now().Sub(info.ModTime()) > s.ttl {
+			_ = os.RemoveAll(dir)
+		}
+	}
 }
 
 // Install moves a preview's files into the skills root after checking them again.

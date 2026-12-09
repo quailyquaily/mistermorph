@@ -107,7 +107,8 @@ func (l *RunLease) AwaitAnswer(ctx context.Context, id string, options []string)
 
 // Choose answers open question id, on an active run of runtime, with its choice at option: a
 // button press. It returns the choice's label, and false when the question is not open (answered,
-// expired, or another runtime's) or has no such choice, so a stale button does nothing.
+// expired, another runtime's, or its run was asked to stop) or has no such choice, so a stale
+// button does nothing.
 func (c *RunControl) Choose(runtime string, id string, option int) (string, bool) {
 	runtime = strings.TrimSpace(runtime)
 	id = strings.TrimSpace(id)
@@ -120,6 +121,9 @@ func (c *RunControl) Choose(runtime string, id string, option int) (string, bool
 		if key.runtime != runtime || entry == nil || entry.question == nil || entry.question.id != id {
 			continue
 		}
+		if entry.stopRequested {
+			return "", false
+		}
 		if option < 0 || option >= len(entry.question.options) {
 			return "", false
 		}
@@ -131,7 +135,7 @@ func (c *RunControl) Choose(runtime string, id string, option int) (string, bool
 }
 
 // AnswerText answers open question id, on an active run of runtime, with typed text. It reports
-// whether the question was open.
+// whether the question was open; a run that was asked to stop takes no answer.
 func (c *RunControl) AnswerText(runtime string, id string, text string) bool {
 	runtime = strings.TrimSpace(runtime)
 	id = strings.TrimSpace(id)
@@ -142,7 +146,7 @@ func (c *RunControl) AnswerText(runtime string, id string, text string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, entry := range c.active {
-		if key.runtime == runtime && entry != nil && entry.question != nil && entry.question.id == id && !entry.question.choicesOnly {
+		if key.runtime == runtime && entry != nil && entry.question != nil && entry.question.id == id && !entry.question.choicesOnly && !entry.stopRequested {
 			answerLocked(entry, Answer{Text: text, Option: -1})
 			return true
 		}

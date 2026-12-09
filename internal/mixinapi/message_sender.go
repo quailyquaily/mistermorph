@@ -27,11 +27,15 @@ type MessageSender struct {
 
 	mu         sync.RWMutex
 	recipients map[string][]string
+	// generations counts a conversation's invalidations, so a membership read that was in flight
+	// when one arrived is not cached.
+	generations map[string]uint64
 }
 
 func NewMessageSender(client MessageSenderClient, botUserID string, onSent func(string, string)) *MessageSender {
 	return &MessageSender{
-		client: client, botUserID: strings.TrimSpace(botUserID), onSent: onSent, recipients: make(map[string][]string),
+		client: client, botUserID: strings.TrimSpace(botUserID), onSent: onSent,
+		recipients: make(map[string][]string), generations: make(map[string]uint64),
 	}
 }
 
@@ -81,8 +85,10 @@ func (s *MessageSender) InvalidateConversation(conversationID string) {
 	if s == nil {
 		return
 	}
+	conversationID = strings.TrimSpace(conversationID)
 	s.mu.Lock()
-	delete(s.recipients, strings.TrimSpace(conversationID))
+	delete(s.recipients, conversationID)
+	s.generations[conversationID]++
 	s.mu.Unlock()
 }
 
@@ -90,6 +96,7 @@ func (s *MessageSender) conversationRecipients(ctx context.Context, conversation
 	conversationID = strings.TrimSpace(conversationID)
 	s.mu.RLock()
 	recipients, found := s.recipients[conversationID]
+	generation := s.generations[conversationID]
 	s.mu.RUnlock()
 	if found {
 		return append([]string(nil), recipients...), nil
@@ -117,7 +124,9 @@ func (s *MessageSender) conversationRecipients(ctx context.Context, conversation
 	}
 	sort.Strings(recipients)
 	s.mu.Lock()
-	s.recipients[conversationID] = append([]string(nil), recipients...)
+	if s.generations[conversationID] == generation {
+		s.recipients[conversationID] = append([]string(nil), recipients...)
+	}
 	s.mu.Unlock()
 	return recipients, nil
 }
