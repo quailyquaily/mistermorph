@@ -55,8 +55,8 @@ const done = (task = "a", at = "2026-11-05T09:00:00Z", id = "topic") => ({
   id, status: "", latest_done_task_id: task, latest_done_at: at,
 });
 const running = (id = "topic") => ({ id, status: "running", running: 1 });
-function tracker() {
-  const state = createTopicActivityTracker();
+function tracker(now) {
+  const state = createTopicActivityTracker(now);
   state.setEndpoint("endpoint-a");
   return state;
 }
@@ -65,13 +65,36 @@ function poll(state, rows, viewed = "") {
   return state.snapshot().get("topic")?.status || "";
 }
 
-test("first load and newly discovered topics establish historical baselines", () => {
+test("first load and newly discovered topics do not make old completions unread", () => {
   const state = tracker();
   assert.equal(poll(state, [done()]), "");
   assert.equal(poll(state, [done(), done("old", undefined, "other")]), "");
   assert.equal(state.snapshot().has("other"), false);
   assert.equal(poll(state, [done("b", "2026-11-05T10:00:00Z")]), "done");
   assert.equal(poll(state, []), "done");
+});
+
+test("a new thread that finished between polls is unread on its first appearance", () => {
+  const state = tracker(() => Date.parse("2026-11-05T09:00:00Z"));
+  poll(state, []);
+  const fast = done("fast", "2026-11-05T09:00:01Z");
+  assert.equal(poll(state, [fast]), "done");
+  state.acknowledge("topic");
+  assert.equal(poll(state, [fast]), "");
+});
+
+test("a reply finishing while the initial snapshot is in flight is only unread if not viewed", () => {
+  let now = Date.parse("2026-11-05T09:00:00Z");
+  const state = tracker(() => now);
+  const first = state.beginRequest();
+  const fast = done("fast", "2026-11-05T09:00:01Z");
+  const viewed = done("viewed", "2026-11-05T09:00:01Z", "open");
+  now += 5000;
+  assert.equal(state.apply(first, [fast, viewed], "open"), true);
+  assert.equal(state.snapshot().get("topic")?.status, "done");
+  assert.equal(state.snapshot().has("open"), false);
+  assert.equal(poll(state, [fast, viewed]), "done");
+  assert.equal(state.snapshot().has("open"), false);
 });
 
 test("successful running-to-done persists until entering the topic without altering history", () => {

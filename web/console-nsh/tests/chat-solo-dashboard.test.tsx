@@ -428,6 +428,29 @@ test("opening one completed unread thread clears only that marker, and an open t
   expect(app.count("id:solo-thread-a-done") + app.count("id:solo-thread-b-done")).toBe(0);
 });
 
+test("a fresh thread that only shows up after finishing goes straight to Wait for you", async () => {
+  const w = world({ topics: [thread("old", "Old notes", 50)], activity: [idle("old", "archive", 50)] });
+  const { app, calls } = await openSoloWork(w);
+  await app.waitFor(heading("waiting"));
+  await poll(app);
+  expect(calls.some((call) => call.uri === "/topics/activity")).toBe(true);
+  expect(inGroup(app, "waiting", ["old", "fast"])).toEqual([]);
+
+  // The agent's first report of this thread has a completion, not a running row.
+  w.byID = [thread("fast", "Quick reply", 0)];
+  w.activity.push({ ...idle("fast", "finished"), latest_done_at: new Date().toISOString() });
+  await poll(app);
+  await app.waitFor(row("fast"));
+  expect(inGroup(app, "waiting", ["old", "fast"])).toEqual(["fast"]);
+  noteIs(app, "fast", "Completed, not viewed yet");
+  await app.press(row("fast"));
+  await app.waitFor("text:Conversation of fast.");
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await poll(app);
+  expect(inGroup(app, "waiting", ["old", "fast"])).toEqual([]);
+});
+
 test("a new session starts from its own baseline: the archive is not unread", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [idle("a", "t9", 1), idle("b", "u9", 1)] });
   const { app } = await openSoloWork(w);

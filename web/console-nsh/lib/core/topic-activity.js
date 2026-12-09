@@ -53,9 +53,11 @@ export function activelyViewedTopic({ topicID, viewActive, visibilityState, focu
     ? topicID : "";
 }
 
-export function createTopicActivityTracker() {
+export function createTopicActivityTracker(now = Date.now) {
   let endpoint = "";
   let request = 0;
+  let requestedAt;
+  let baselineAt;
   let activity = new Map();
   const completions = new Map();
   const unread = new Set();
@@ -64,16 +66,22 @@ export function createTopicActivityTracker() {
       if (endpoint === next) return;
       endpoint = next;
       request++;
+      baselineAt = undefined;
       activity = new Map();
       completions.clear();
       unread.clear();
     },
     // Also invalidates outstanding requests when the view is unmounted.
-    beginRequest() { return ++request; },
+    beginRequest() {
+      requestedAt = now();
+      return ++request;
+    },
     isLatest(token) { return token === request; },
     // True when the answer was taken (false: an older request's, or not a list).
     apply(token, raw, viewedTopicID = "") {
       if (token !== request || !Array.isArray(raw)) return false;
+      // Use the time we asked for the first accepted snapshot, not when it arrived.
+      baselineAt ??= requestedAt;
       activity = normalizeTopicActivity(raw);
       for (const item of raw) {
         const id = typeof item?.id === "string" ? item.id.trim() : "";
@@ -81,16 +89,20 @@ export function createTopicActivityTracker() {
         const taskID = typeof item.latest_done_task_id === "string" ? item.latest_done_task_id.trim() : "";
         const at = Date.parse(item.latest_done_at);
         const previous = completions.get(id);
-        // Each topic's first observation is a baseline, including topics first seen later.
-        if (!previous) {
-          completions.set(id, { at: Number.isFinite(at) ? at : -Infinity, seen: new Set(taskID ? [taskID] : []) });
+        // A thread can start and finish between polls. The history before our first look
+        // is the baseline, not everything a previously unknown thread has done.
+        const completion = previous ?? { at: -Infinity, seen: new Set() };
+        if (!previous) completions.set(id, completion);
+        if (!taskID || !Number.isFinite(at) || completion.seen.has(taskID)) continue;
+        completion.seen.add(taskID);
+        // Retention or deletion may expose an older successful task again.
+        if (!previous && at <= baselineAt) {
+          // Record the historical completion for this topic as usual.
+          completion.at = at;
           continue;
         }
-        if (!taskID || !Number.isFinite(at) || previous.seen.has(taskID)) continue;
-        previous.seen.add(taskID);
-        // Retention or deletion may expose an older successful task again.
-        if (at < previous.at) continue;
-        previous.at = at;
+        if (at < completion.at) continue;
+        completion.at = at;
         unread.add(id);
       }
       if (viewedTopicID) unread.delete(viewedTopicID);
