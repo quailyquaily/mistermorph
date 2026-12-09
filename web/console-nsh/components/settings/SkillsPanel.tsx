@@ -23,7 +23,7 @@ import { SkillFileTree } from "../knowledge/SkillFileTree";
 import { FadeText, SCROLLBAR } from "../motion";
 import { SettingSwitch, SettingsCard, SettingToggleRow } from "../settings-page/parts";
 import { AppMarkdownEditor } from "../shared/MarkdownEditor";
-import { Button, DropdownMenu, Icon, type MenuEntry, MenuIconTrigger, MessageDialog, Skeleton, TextField } from "../ui";
+import { Button, Icon, MessageDialog, Skeleton, TextField } from "../ui";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
 
@@ -447,8 +447,8 @@ export function SkillsPanel(props: SkillsPanelProps) {
     }
   }
 
-  const menuItems = (): MenuEntry[] =>
-    opened() ? [{ id: "remove", label: t("skills_remove"), icon: "PhTrash", danger: true, disabled: catalog().readOnly, onSelect: () => removeOpen.set(true) }] : [];
+  // A skill that is open and not being edited can be removed (an edit's row is Cancel and Save).
+  const removable = () => paneFor() !== ADD && Boolean(opened()) && !editing();
 
   const inTarget = () => !!props.paneTarget && !props.mobile;
 
@@ -541,13 +541,8 @@ export function SkillsPanel(props: SkillsPanelProps) {
       closeLabel={t("settings_channel_close")}
       onClose={() => open(untracked(paneFor))}
       testID="skills-pane"
-      // What is done to the skill itself is in the head's menu, as a plugin's is.
-      actions={
-        menuItems().length ? (
-          <DropdownMenu disabled={busy()} trigger={<MenuIconTrigger label={t("skills_more")} testID="skill-actions" />} items={menuItems()} testID="skill-actions" />
-        ) : undefined
-      }
-      // The action row: starting the review, in the pane that adds one; saving, over an edit.
+      // The action row: starting the review, in the pane that adds one; saving, over an edit;
+      // removing the skill otherwise, at the row's start as in the plugin's and the MCP server's pane.
       primary={
         paneFor() === ADD
           ? { label: t("skills_add_start"), loading: working() === "add", disabled: busy(), onPress: () => void add(), testID: "skills-add-start" }
@@ -556,8 +551,17 @@ export function SkillsPanel(props: SkillsPanelProps) {
             : undefined
       }
       foot={
-        paneError() || editing() ? (
+        paneError() || editing() || removable() ? (
           <>
+            <If when={removable()}>
+              <Button
+                variant="outlined-danger"
+                label={t("action_remove")}
+                disabled={busy() || catalog().readOnly}
+                onPress={() => removeOpen.set(true)}
+                testID="skill-remove"
+              />
+            </If>
             <If when={editing()}>
               <Button variant="outlined" label={t("action_cancel")} disabled={working() === "edit"} onPress={cancelEdit} testID="skill-edit-cancel" />
             </If>

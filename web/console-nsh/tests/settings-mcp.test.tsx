@@ -86,6 +86,34 @@ test("a server's switch saves at once", async () => {
   expect(rt.puts[0].skills).toBeUndefined();
 });
 
+test("a saved server is deleted from its pane's action row; a new one has nothing to delete", async () => {
+  const rt = runtime({ servers: [GITHUB] });
+  const { app } = await open(rt.api);
+  await app.waitFor("text:https://mcp.github.example/mcp");
+  await app.press("id:mcp-add");
+  await app.waitFor("id:mcp-pane");
+  expect(app.shows("id:mcp-delete")).toBe(false);
+  await app.press("id:mcp-pane-close");
+  await app.waitFor("id:mcp-pane", { state: "gone" });
+
+  await app.press("text:github");
+  await app.waitFor("id:mcp-pane");
+  // Nothing is changed, so the row holds only Delete: no Save.
+  expect(app.shows("id:mcp-save")).toBe(false);
+  // Deleting asks first; Cancel leaves the server.
+  await app.press("id:mcp-delete");
+  await app.waitFor("text:Remove github?");
+  await app.press("id:dialog-action-cancel");
+  await app.waitFor("id:mcp-remove-dialog", { state: "gone" });
+  expect(rt.puts.length).toBe(0);
+  await app.press("id:mcp-delete");
+  await app.press("id:dialog-action-remove");
+  await app.waitUntil(() => rt.puts.length === 1);
+  expect(rt.puts[0].mcp.servers).toEqual([]);
+  await app.waitFor("id:mcp-pane", { state: "gone" });
+  await app.waitFor("No MCP servers");
+});
+
 test("read-only settings: the servers are shown but cannot change", async () => {
   const { app } = await open(runtime({ servers: [GITHUB], readOnly: true }).api);
   await app.waitFor("text:Managed by the host.");

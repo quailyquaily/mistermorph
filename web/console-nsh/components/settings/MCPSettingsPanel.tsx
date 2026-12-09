@@ -5,7 +5,7 @@
 // Vue to nsh: `modelValue` is `servers`; `save` is `onSave(servers)`, `pane-change` is
 // `onPaneChange(open)`; `paneTarget` is a PaneTarget (see PaneTarget.tsx).
 import { batch, cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
-import { Button, Icon, Skeleton, Tabs, TextField } from "../ui";
+import { Button, Icon, MessageDialog, Skeleton, Tabs, TextField } from "../ui";
 import { SettingSwitch, SettingsCard, SettingToggleRow } from "../settings-page/parts";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
@@ -236,7 +236,10 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
     props.onSave?.(next);
   }
 
+  // Deleting asks first.
+  const removeOpen = signal(false);
   function deleteEditor() {
+    removeOpen.set(false);
     const index = untracked(editingIndex);
     if (index < 0) return;
     const next = untracked(servers).map(cloneServer);
@@ -301,11 +304,20 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
           ? { label: t("action_save"), loading: props.saving, disabled: busy() || (!dirty() && editingIndex() >= 0), onPress: saveEditor, testID: "mcp-save" }
           : undefined
       }
+      // Deleting starts the action row of a server that is saved, as removing does in the
+      // plugin's and the skill's pane.
       foot={
-        showFoot() ? (
-          <Text class={`flex-1 text-xs text-(--text-xs) ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
-            {dialogError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
-          </Text>
+        showFoot() || editingIndex() >= 0 ? (
+          <>
+            <If when={editingIndex() >= 0}>
+              <Button variant="outlined-danger" label={t("action_remove")} disabled={busy()} onPress={() => removeOpen.set(true)} testID="mcp-delete" />
+            </If>
+            <If when={showFoot()}>
+              <Text class={`flex-1 text-xs text-(--text-xs) ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
+                {dialogError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
+              </Text>
+            </If>
+          </>
         ) : undefined
       }
     >
@@ -422,16 +434,20 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
         onChange={(value) => updateEditor("allowed_tools_text", value)}
         testID="mcp-allowed-tools"
       />
-      <If when={editingIndex() >= 0}>
-        <Button
-          variant="danger"
-          icon="PhTrash"
-          label={t("settings_mcp_delete_server")}
-          disabled={busy()}
-          onPress={deleteEditor}
-          testID="mcp-delete"
-        />
-      </If>
+      {/* The pane's child, so it opens over its drawer, not under it. */}
+      <MessageDialog
+        open={removeOpen()}
+        onClose={() => removeOpen.set(false)}
+        icon="PhTrash"
+        tone="danger"
+        title={t("action_remove_title", { name: editingIndex() >= 0 ? (servers()[editingIndex()]?.name ?? "") : "" })}
+        text={t("settings_mcp_remove_body")}
+        testID="mcp-remove-dialog"
+        actions={[
+          { id: "cancel", label: t("action_cancel"), variant: "outlined", onPress: () => removeOpen.set(false) },
+          { id: "remove", label: t("action_remove"), variant: "danger", onPress: deleteEditor },
+        ]}
+      />
     </SettingsPane>
   );
 

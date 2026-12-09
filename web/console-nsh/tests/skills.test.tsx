@@ -331,8 +331,8 @@ test("a skill is removed through the pane's menu and a confirmation", async () =
     },
   });
   await app.waitFor("text:a/b @ 0123456");
-  await app.press("id:skill-actions");
-  await app.press("role:menuitem[Remove]");
+  expect(app.shows("id:skill-actions")).toBe(false);
+  await app.press("id:skill-remove");
   await app.waitFor("text:Remove Weather?");
   await app.press("id:dialog-action-remove");
   await app.waitUntil(() => removed === "weather");

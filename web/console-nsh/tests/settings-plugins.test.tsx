@@ -43,10 +43,11 @@ test("Plugins: an empty list says so; installing needs a source, shows the agent
   for (const want of ["0.4.1", "adeck:deck", "Builds a deck.", "SessionStart\nStop", "monitors"]) {
     expect(texts).toContain(want);
   }
-  // What is done to the plugin is in the head's menu.
+  // Update is in the head's menu; Remove starts the pane's action row.
+  expect(app.shows("id:plugins-remove")).toBe(true);
   await app.press("id:plugins-menu");
   await app.waitFor("role:menuitem[Update]");
-  await app.waitFor("role:menuitem[Remove Plugin]");
+  expect(app.shows("role:menuitem[Remove]")).toBe(false);
 });
 
 test("Plugins: the switch sends at once; a linked folder has no Update; Remove closes the pane", async () => {
@@ -63,10 +64,17 @@ test("Plugins: the switch sends at once; a linked folder has no Update; Remove c
   await app.waitUntil(() => calls.some((call) => call.path === "/settings/plugins/enable"));
   expect(calls.find((call) => call.path === "/settings/plugins/enable")?.json).toEqual({ name: "notes", enabled: true });
   await app.press("label:notes");
-  await app.press("id:plugins-menu");
-  await app.waitFor("role:menuitem[Remove Plugin]");
-  expect(app.shows("role:menuitem[Update]")).toBe(false);
-  await app.press("role:menuitem[Remove Plugin]");
+  // A linked folder has nothing in a menu, so it has none.
+  expect(app.shows("id:plugins-menu")).toBe(false);
+  // Removing asks first; Cancel leaves the plugin.
+  await app.press("id:plugins-remove");
+  await app.waitFor("text:Remove notes?");
+  await app.waitFor("text:The agent stops using this folder. The folder itself is left alone.");
+  await app.press("id:dialog-action-cancel");
+  await app.waitFor("id:plugins-remove-dialog", { state: "gone" });
+  expect(calls.some((call) => call.path === "/settings/plugins/remove")).toBe(false);
+  await app.press("id:plugins-remove");
+  await app.press("id:dialog-action-remove");
   await app.waitFor("id:plugins-pane", { state: "gone" });
   expect(calls.find((call) => call.path === "/settings/plugins/remove")?.json).toEqual({ name: "notes" });
   expect(app.texts()).not.toContain("~/plugins/notes");
@@ -104,6 +112,8 @@ test("Plugins: a built-in plugin says so in place of a source, and has a switch 
   await app.press("label:achievements");
   await app.waitFor("id:plugins-skills");
   expect(app.shows("id:plugins-menu")).toBe(false);
+  // It comes inside the program: nothing removes it.
+  expect(app.shows("id:plugins-remove")).toBe(false);
 });
 
 test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugin is on", async () => {

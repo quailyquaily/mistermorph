@@ -7,7 +7,7 @@ import { endpointApiFetch } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { navigate } from "../../lib/router";
 import { canvasIntent } from "../../lib/pluginCanvas";
-import { Button, DropdownMenu, Icon, type MenuEntry, MenuIconTrigger, Modal, Skeleton, TextField } from "../ui";
+import { Button, DropdownMenu, Icon, type MenuEntry, MenuIconTrigger, MessageDialog, Modal, Skeleton, TextField } from "../ui";
 import { PluginCanvasView } from "../plugins/PluginCanvasView";
 import { SettingSwitch, SettingsCard } from "../settings-page/parts";
 import { t } from "./DialogShell";
@@ -150,8 +150,12 @@ export function PluginsPanel(props: PluginsPanelProps) {
     paneFor.set(untracked(items).find((item) => !before.has(item.name))?.name ?? "");
   }
 
+  // Removing asks first: an installed plugin's copy is deleted.
+  const removeOpen = signal(false);
   async function remove(name: string) {
-    if (await change("remove", "/settings/plugins/remove", { name })) paneFor.set("");
+    const done = await change("remove", "/settings/plugins/remove", { name });
+    removeOpen.set(false);
+    if (done) paneFor.set("");
   }
 
   // A plugin's page opens here, in a dialog, or beside a chat: the chat page opens it there
@@ -172,9 +176,10 @@ export function PluginsPanel(props: PluginsPanelProps) {
     if (!item.linked) {
       items.push({ id: "update", label: t("settings_plugins_update"), icon: "PhArrowClockwise", onSelect: () => void change("update", "/settings/plugins/update", { name }) });
     }
-    items.push({ id: "remove", label: t("settings_plugins_remove"), icon: "PhTrash", danger: true, onSelect: () => void remove(name) });
     return items;
   };
+  // A plugin that was installed can be removed; one that comes inside the program cannot.
+  const removable = () => paneFor() !== ADD && Boolean(opened()) && !opened()?.builtin;
 
   const inTarget = () => !!props.paneTarget && !props.mobile;
 
@@ -185,9 +190,8 @@ export function PluginsPanel(props: PluginsPanelProps) {
       closeLabel={t("settings_channel_close")}
       onClose={() => open(untracked(paneFor))}
       testID="plugins-pane"
-      // What is done to the plugin itself is in the head's menu, as a channel's is: the body is
-      // what the plugin is. A linked folder is read in place, so it has no Update; a built-in
-      // plugin comes with the program, so it has neither and no menu.
+      // Update is in the head's menu. A linked folder is read in place, so it has none, and so
+      // has a built-in plugin, which comes with the program: then there is no menu.
       actions={
         menuItems().length ? (
           <DropdownMenu
@@ -199,7 +203,8 @@ export function PluginsPanel(props: PluginsPanelProps) {
         ) : undefined
       }
       // The action row: installing, in the pane that adds one; for a plugin with a page, opening
-      // it, here in a dialog (the primary action) or beside a chat.
+      // it, here in a dialog (the primary action) or beside a chat. Removing starts the row, as
+      // it does in the MCP server's and the skill's pane.
       primary={
         paneFor() === ADD
           ? { label: t("settings_plugins_install"), loading: working() === "install", disabled: busy(), onPress: () => void install(), testID: "plugins-install" }
@@ -208,8 +213,17 @@ export function PluginsPanel(props: PluginsPanelProps) {
             : undefined
       }
       foot={
-        paneError() || hasPage() ? (
+        paneError() || hasPage() || removable() ? (
           <>
+            <If when={removable()}>
+              <Button
+                variant="outlined-danger"
+                label={t("action_remove")}
+                disabled={busy()}
+                onPress={() => removeOpen.set(true)}
+                testID="plugins-remove"
+              />
+            </If>
             <If when={hasPage()}>
               <Button
                 variant="outlined"
@@ -330,6 +344,21 @@ export function PluginsPanel(props: PluginsPanelProps) {
           </View>
         </If>
       </If>
+        <MessageDialog
+          open={removeOpen()}
+          onClose={() => {
+            if (working() !== "remove") removeOpen.set(false);
+          }}
+          icon="PhTrash"
+          tone="danger"
+          title={t("action_remove_title", { name: opened()?.name ?? "" })}
+          text={opened()?.linked ? t("settings_plugins_remove_body_linked") : t("settings_plugins_remove_body")}
+          testID="plugins-remove-dialog"
+          actions={[
+            { id: "cancel", label: t("action_cancel"), variant: "outlined", disabled: working() === "remove", onPress: () => removeOpen.set(false) },
+            { id: "remove", label: t("action_remove"), variant: "danger", loading: working() === "remove", onPress: () => void remove(untracked(paneFor)) },
+          ]}
+        />
         {/* The page in a dialog of its own: beside no chat, so only its actions that run a command
             work. It is the pane's child, so it opens over the pane's drawer, not under it. */}
         <Modal
