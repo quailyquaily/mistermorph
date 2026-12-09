@@ -35,3 +35,14 @@ Check in particular:
   takes uniai v0.1.84 in work that is not pushed yet.
 - The Console change against the Coding agents page as it is on master, in all seven languages.
 - That a runtime outside the pool can never be shown another runtime's reading.
+
+## factory · review · 2026-12-09 22:31
+head: 2ad770d53703c794ca4f1de789d764dd940778d8
+verdict: pass
+notes:
+- [P3] cmd/mistermorph/consolecmd/coder_quota_share_test.go:117: add regression coverage for preview TTL, reset and source failure, and for rechecking pool membership after a read.
+- [P3] web/console-nsh/tests/stats-coder-quota.test.tsx:600: cover removing the preview when the fresh Grok read fails or returns an unshared result.
+- [P3] internal/daemonruntime/server_routes_coder_quota.go:149: opted-in runtimes without a usable source fall back to their own card but lose their saved Grok reading there. Document the behavior or preserve the runtime's own saved reading for fallback.
+- [P3] web/vitepress/docs/guide/config-reference.md:124: list the new pool and source settings in the config reference.
+
+Validation: gofmt, go vet and the full Go suite passed on rerun (umask 022, four-minute per-package timeout). The initial Go failure was an unrelated skill-install permissions test under umask 077. Console nsh check passed; the Console suite passed all 247 files after its built-in retries. The seven Console translations are present. go.mod only promotes x/sync to a direct dependency without changing its version. No installs. Real runtimes and provider credentials were not used; cross-pool isolation was reviewed statically.
