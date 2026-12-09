@@ -1,4 +1,4 @@
-// The titles of the second column's list rows (Topics, Contacts, Memories, Skills, TODO) are 15pt
+// The titles of the second column's list rows (Topics, Contacts, Memories, TODO) are 15pt
 // on mobile and 14pt on a desktop; their meta lines and group labels keep their smaller sizes, and
 // a long title stays cut (one fading line for a topic, two lines for an index row) with no row
 // growing past its column or shrinking below its touch target.
@@ -19,13 +19,6 @@ const TOPICS = [
   { id: CRON_ID, title: "Daily digest", llm_model: "gpt-5.2", created_at: NOW, updated_at: NOW },
 ];
 const ALICE = { contact_id: "tg:1001", nickname: "Alice", kind: "human", channel: "telegram", tg_username: "alice", status: "active" };
-const SKILLS = {
-  enabled: true,
-  load: [],
-  roots: ["/skills"],
-  config_revision: "rev-1",
-  skills: [{ id: "weather", name: "Weather", description: "Forecasts", dir: "/skills/weather", loaded: true, files: [{ path: "SKILL.md", size: 10 }] }],
-};
 const TODO = {
   tasks: [{ id: "task-1", title: "Review", content: "Look", cron: "15 9 * * 1", tz: "UTC" }],
   system_tasks: [{ id: "__heartbeat__", cron: "*/30 * * * *" }],
@@ -70,24 +63,11 @@ for (const viewport of VIEWPORTS) {
     expect(app.spanStyle("id:contact-row:tg:1001 >> text:@alice").fontSize).toBe(card.handle);
   });
 
-  test(`Memories and Skills on a ${viewport.name}: ${viewport.title}pt titles over 12pt metas; TODO's lines are 16pt over 13pt`, async () => {
+  test(`Memories on a ${viewport.name}: ${viewport.title}pt titles over 12pt metas; TODO's lines are 16pt over 13pt`, async () => {
     const memories = await openConsole({ location: "/e/default/memories", ...size, api: { "GET /proxy:/memories": { body: { items: [] } } } });
     await memories.app.waitFor("id:memories-journal");
     expect(memories.app.spanStyle("id:memories-journal >> text:Journal").fontSize).toBe(viewport.title);
     expect(memories.app.spanStyle("id:memories-journal >> text:What the agent heard, day by day").fontSize).toBe(12);
-
-    const skills = await openConsole({
-      location: "/e/default/skills",
-      ...size,
-      api: {
-        "GET /settings/agent/skills/store": { status: 404, body: { error: "not found" } },
-        "GET /settings/agent/skills": { body: SKILLS },
-        "GET /settings/agent/skills/detail": { body: { content: "# Weather\n", revision: "doc-1" } },
-      },
-    });
-    await skills.app.waitFor("id:skill-row:weather");
-    expect(skills.app.spanStyle("id:skill-row:weather >> text:Weather").fontSize).toBe(viewport.title);
-    expect(skills.app.spanStyle("id:skill-row:weather >> text:Forecasts").fontSize).toBe(12);
 
     const todo = await openConsole({
       location: "/e/default/todo",

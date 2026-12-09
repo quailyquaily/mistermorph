@@ -1,6 +1,7 @@
 // The Settings page's one save bar (the Vue page's `.settings-save-bar`): what has unsaved changes,
 // or what a save could not save, with Discard and Save. A section and its side pane both save here.
 import { createMotion, effect, signal, Text, untracked, View, token, windowSize } from "nsh";
+import { sidePaneWidth } from "../shared/sidePaneWidth";
 import { shadowColor } from "../solidLook";
 import { Button, Icon } from "../ui";
 import { MOTION_EASE, MOTION_NORMAL, motionMs } from "../motion";
@@ -28,12 +29,12 @@ export function SettingsSaveBar(props: {
 }) {
   // Over an open pane the bar keeps to the page's side of the drawer where the window has the
   // room, so it covers neither the pane's action row nor a popup opened in the pane (the bar is
-  // above both). The drawer is 88% of the window, 448pt at most (components/ui.tsx SidePane). On
+  // above both), at the width the drawer has (components/shared/sidePaneWidth.tsx). On
   // a window too narrow for that (a phone) the bar is across the drawer's foot, as before.
   const besidePane = () => {
     if (!props.overSheet) return 0;
     const width = windowSize().width;
-    const pane = Math.min(width * 0.88, 448);
+    const pane = sidePaneWidth();
     return width - pane >= 360 ? pane : 0;
   };
   const motion = createMotion({ initial: { opacity: 0, translateY: 12 } });

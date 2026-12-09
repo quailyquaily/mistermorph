@@ -1,7 +1,12 @@
+// Skills (the `skills` section of Settings, /settings/skills; components/settings/SkillsPanel.tsx)
+// against the agent's /settings/agent/skills routes: the list with a switch each under Load skills,
+// one skill (or the link that adds one) in the page's pane, each change sent as it is made. The old
+// page's addresses (/skills, /skills/store) open the section.
 import { expect, test } from "nsh/test";
 import { openConsole } from "./harness";
 
 const SKILL_MD = "---\nname: Weather\ndescription: Forecasts\n---\n# Weather skill\n\nAsk for the weather.\n";
+const SECTION = "/e/default/settings/skills";
 
 function skill(overrides: Record<string, unknown> = {}) {
   return {
@@ -24,35 +29,58 @@ function catalog(skills: unknown[], overrides: Record<string, unknown> = {}) {
 }
 
 const BASE = {
-  "GET /settings/agent/skills/store": { status: 404, body: { error: "not found" } },
   "GET /settings/agent/skills/detail": { body: { content: SKILL_MD, revision: "doc-1" } },
 };
 
-test("the list opens its first skill, with its facts and SKILL.md without frontmatter", async () => {
+test("the list has a switch per skill under Load skills; a skill opens in the pane with its facts and SKILL.md", async () => {
   const { app, calls } = await openConsole({
-    location: "/e/default/skills",
+    location: SECTION,
     api: {
       ...BASE,
       "GET /settings/agent/skills": { body: catalog([skill(), skill({ id: "notes", name: "Notes", description: "Keeps notes", loaded: false })]) },
     },
   });
-  await app.waitFor("id:skill-detail");
+  await app.waitFor("id:skill-row:notes");
+  expect(app.shows("id:settings-skills-enabled")).toBe(true);
+  expect(app.shows("text:Keeps notes")).toBe(true);
+  // No skill is open until one is pressed, and the store is gone.
+  expect(app.shows("id:skills-pane")).toBe(false);
+  expect(app.shows("id:skills-store")).toBe(false);
+  expect(calls.some((call) => call.path === "/settings/agent/skills/store")).toBe(false);
+
+  await app.press("id:skill-row:weather");
+  await app.waitFor("id:skills-pane");
   await app.waitFor("text:Weather skill");
   expect(app.shows("text:name: Weather")).toBe(false);
   expect(app.texts()).toContain("/home/me/.morph/skills/weather");
   expect(app.shows("text:curl")).toBe(true);
-  expect(app.shows("text:Loaded into every task.")).toBe(true);
   expect(calls.some((call) => call.path === "/settings/agent/skills/detail" && call.query.get("id") === "weather")).toBe(true);
-
-  await app.press("id:skill-row:notes");
-  await app.waitFor("text:Loaded only when a task names it as $Notes.");
+  // Nothing here is a draft.
+  expect(app.shows("id:settings-save-bar")).toBe(false);
+  await app.press("id:skills-pane-close");
+  await app.waitFor("id:skills-pane", { state: "gone" });
 });
 
-test("a switch saves the load list and reads the catalog again; a failed save shows why", async () => {
+test("the section is in the Capabilities group with Tools, MCP, Plugins and Channels; Skills has left the navigation", async () => {
+  const { app } = await openConsole({
+    location: SECTION,
+    api: { ...BASE, "GET /settings/agent/skills": { body: catalog([skill()]) } },
+  });
+  await app.waitFor("id:skill-row:weather");
+  const texts = app.texts();
+  const order = ["CAPABILITIES", "Tools", "Skills", "MCP", "Plugins", "Channels", "SERVER"];
+  for (const text of order) expect(app.shows(`id:settings-index >> text:${text}`)).toBe(true);
+  const at = order.map((text) => texts.indexOf(text));
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+  expect(app.shows("text:SKILLs & MCP")).toBe(false);
+  expect(app.shows("id:nav-item:/skills")).toBe(false);
+});
+
+test("a skill's switch saves the load list at once and reads the list again; a failed save shows why", async () => {
   let saved: any = null;
   let fail = false;
-  const { app } = await openConsole({
-    location: "/e/default/skills?skill=weather",
+  const { app, calls } = await openConsole({
+    location: SECTION,
     api: {
       ...BASE,
       "GET /settings/agent/skills": () => ({
@@ -64,51 +92,111 @@ test("a switch saves the load list and reads the catalog again; a failed save sh
       "PUT /settings/agent": (request) => {
         if (fail) return { status: 500, body: { error: "disk full" } };
         saved = request.json;
-        return { body: {} };
+        return { body: { config_revision: "rev-2" } };
       },
     },
   });
-  await app.waitFor("text:Loaded into every task.");
-  await app.press("id:skill-loaded");
+  const reads = () => calls.filter((call) => call.path === "/settings/agent/skills").length;
+  await app.waitFor("id:skill-loaded:weather");
+  await app.press("id:skill-loaded:weather");
   await app.waitUntil(() => saved !== null);
   expect(saved).toEqual({ config_revision: "rev-1", skills: { enabled: true, load: ["notes"] } });
-  await app.waitFor("text:Loaded only when a task names it as $Weather.");
+  await app.waitUntil(() => reads() === 2 && app.enabled("id:skill-loaded:weather"));
 
-  // As on the Vue page, a failed save reads the catalog again, which shows the stored value (and
-  // clears the error once that read succeeds).
+  // A failed save says why and reads the list again, which shows the stored value: the switch is
+  // still off, so the next press turns the skill on (every skill loads: an empty list).
   fail = true;
   const before = saved;
-  await app.press("id:skill-loaded");
-  await app.wait(200);
+  await app.press("id:skill-loaded:weather");
+  await app.waitFor("text:disk full");
   expect(saved).toBe(before);
-  await app.waitFor("text:Loaded only when a task names it as $Weather.");
+  await app.waitUntil(() => reads() === 3 && app.enabled("id:skill-loaded:weather"));
+  fail = false;
+  await app.press("id:skill-loaded:weather");
+  await app.waitUntil(() => saved !== before);
+  expect(saved.skills).toEqual({ enabled: true, load: [] });
+});
+
+test("Load skills saves at once, with no save bar; off, every skill's switch is off", async () => {
+  let enabled = true;
+  const puts: any[] = [];
+  const { app } = await openConsole({
+    location: SECTION,
+    api: {
+      ...BASE,
+      "GET /settings/agent/skills": () => ({ body: catalog([skill()], { enabled, load: ["weather"] }) }),
+      "PUT /settings/agent": (request) => {
+        puts.push(request.json);
+        enabled = request.json.skills.enabled;
+        return { body: { config_revision: "rev-2" } };
+      },
+    },
+  });
+  await app.waitFor("id:skill-loaded:weather");
+  expect(app.count("label:Load skills")).toBe(1);
+  await app.press("label:Load skills");
+  await app.waitUntil(() => puts.length === 1);
+  expect(puts[0]).toEqual({ config_revision: "rev-1", skills: { enabled: false, load: ["weather"] } });
+  expect(app.shows("id:settings-save-bar")).toBe(false);
+  // Off, the skill's switch is off too: pressing it turns skills on with that one.
+  await app.waitUntil(() => app.enabled("id:skill-loaded:weather"));
+  await app.press("id:skill-loaded:weather");
+  await app.waitUntil(() => puts.length === 2);
+  expect(puts[1].skills).toEqual({ enabled: true, load: [] });
+});
+
+test("an agent that does not report skills.enabled has no Load skills; read-only skills cannot change", async () => {
+  const { enabled: _enabled, ...unreported } = catalog([skill()]);
+  const old = await openConsole({ location: SECTION, api: { ...BASE, "GET /settings/agent/skills": { body: unreported } } });
+  await old.app.waitFor("id:skill-row:weather");
+  expect(old.app.shows("id:settings-skills-enabled")).toBe(false);
+
+  const managed = await openConsole({
+    location: SECTION,
+    api: { ...BASE, "GET /settings/agent/skills": { body: catalog([skill()], { read_only: true, read_only_reason: "Managed by the host." }) } },
+  });
+  await managed.app.waitFor("text:Managed by the host.");
+  expect(managed.app.enabled("label:Load skills")).toBe(false);
+  expect(managed.app.enabled("id:skill-loaded:weather")).toBe(false);
 });
 
 test("an agent without skills routes says so; an empty list says where skills go; a 500 is shown", async () => {
   const unsupported = await openConsole({
-    location: "/e/default/skills",
+    location: SECTION,
     api: { ...BASE, "GET /settings/agent/skills": { status: 404, body: { error: "not found" } } },
   });
   await unsupported.app.waitFor("text:This agent does not report its skills yet. Update it to manage skills here.");
   expect(unsupported.app.enabled("id:skills-add")).toBe(false);
 
   const empty = await openConsole({
-    location: "/e/default/skills",
+    location: SECTION,
     api: { ...BASE, "GET /settings/agent/skills": { body: catalog([]) } },
   });
   await empty.app.waitFor("text:Add one from a link, or put a folder with a SKILL.md under /home/me/.morph/skills.");
   await empty.app.waitFor("text:No skills yet");
 
   const broken = await openConsole({
-    location: "/e/default/skills",
+    location: SECTION,
     api: { ...BASE, "GET /settings/agent/skills": { status: 500, body: { error: "agent exploded" } } },
   });
   await broken.app.waitFor("text:agent exploded");
 });
 
+test("the old addresses open the section: /skills with its skill in the pane, and the store's", async () => {
+  const api = { ...BASE, "GET /settings/agent/skills": { body: catalog([skill()]) } };
+  const named = await openConsole({ location: "/e/default/skills?skill=weather", api });
+  await named.app.waitFor("id:settings-skills");
+  await named.app.waitFor("id:skills-pane");
+  await named.app.waitFor("text:Weather skill");
+
+  const store = await openConsole({ location: "/e/default/skills/store", api });
+  await store.app.waitFor("id:skill-row:weather");
+  expect(store.app.shows("id:settings-skills")).toBe(true);
+});
+
 test("the file tree opens folders and shows a file as plain text, then goes back to SKILL.md", async () => {
   const { app } = await openConsole({
-    location: "/e/default/skills?skill=weather",
+    location: `${SECTION}?skill=weather`,
     api: {
       ...BASE,
       "GET /settings/agent/skills": { body: catalog([skill()]) },
@@ -151,7 +239,7 @@ test("the file tree opens folders and shows a file as plain text, then goes back
 
 test("an agent that cannot browse folders shows the catalog's flat list", async () => {
   const { app } = await openConsole({
-    location: "/e/default/skills?skill=weather",
+    location: `${SECTION}?skill=weather`,
     api: {
       ...BASE,
       "GET /settings/agent/skills": { body: catalog([skill()]) },
@@ -164,11 +252,11 @@ test("an agent that cannot browse folders shows the catalog's flat list", async 
   expect(app.shows("text:scripts/run.sh")).toBe(true);
 });
 
-test("SKILL.md is edited and saved with its revision; a refused save keeps the editor and says why", async () => {
+test("SKILL.md is edited and saved from the action row with its revision; a refused save keeps the editor and says why", async () => {
   let body: any = null;
   let refuse = true;
   const { app } = await openConsole({
-    location: "/e/default/skills?skill=weather",
+    location: `${SECTION}?skill=weather`,
     api: {
       ...BASE,
       "GET /settings/agent/skills": { body: catalog([skill()]) },
@@ -180,6 +268,8 @@ test("SKILL.md is edited and saved with its revision; a refused save keeps the e
     },
   });
   await app.waitFor("id:skill-edit");
+  // Reading a skill, the pane has no action row.
+  expect(app.shows("id:skill-edit-save")).toBe(false);
   await app.press("id:skill-edit");
   await app.waitFor("id:skill-editor");
   expect(app.enabled("id:skill-edit-save")).toBe(false);
@@ -198,10 +288,39 @@ test("SKILL.md is edited and saved with its revision; a refused save keeps the e
   await app.waitUntil(() => app.texts().some((text) => text.includes("More.")));
 });
 
-test("a skill is removed through its menu and a confirmation", async () => {
+test("closing the pane over an unsaved edit asks first; Cancel drops the edit", async () => {
+  const { app } = await openConsole({
+    location: `${SECTION}?skill=weather`,
+    api: { ...BASE, "GET /settings/agent/skills": { body: catalog([skill()]) } },
+  });
+  await app.waitFor("id:skill-edit");
+  await app.press("id:skill-edit");
+  await app.type("id:skill-editor", "More.");
+  await app.press("id:skills-pane-close");
+  await app.waitFor("id:skills-discard-dialog");
+  await app.press("id:dialog-action-stay");
+  await app.waitFor("id:skills-discard-dialog", { state: "gone" });
+  expect(app.shows("id:skill-editor")).toBe(true);
+
+  await app.press("id:skills-pane-close");
+  await app.press("id:dialog-action-discard");
+  await app.waitFor("id:skills-pane", { state: "gone" });
+
+  // An edit with nothing typed, or one cancelled, closes without asking.
+  await app.press("id:skill-row:weather");
+  await app.waitFor("id:skill-edit");
+  await app.press("id:skill-edit");
+  await app.type("id:skill-editor", "More.");
+  await app.press("id:skill-edit-cancel");
+  await app.waitFor("id:skill-edit");
+  await app.press("id:skills-pane-close");
+  await app.waitFor("id:skills-pane", { state: "gone" });
+});
+
+test("a skill is removed through the pane's menu and a confirmation", async () => {
   let removed = "";
   const { app } = await openConsole({
-    location: "/e/default/skills?skill=weather",
+    location: `${SECTION}?skill=weather`,
     api: {
       ...BASE,
       "GET /settings/agent/skills": () => ({ body: catalog(removed ? [] : [skill({ source: { kind: "github", url: "https://github.com/a/b", repo: "a/b", commit: "0123456789abcdef" } })]) }),
@@ -217,13 +336,14 @@ test("a skill is removed through its menu and a confirmation", async () => {
   await app.waitFor("text:Remove Weather?");
   await app.press("id:dialog-action-remove");
   await app.waitUntil(() => removed === "weather");
+  await app.waitFor("id:skills-pane", { state: "gone" });
   await app.waitFor("text:No skills yet");
 });
 
-test("Add skill checks the link, then starts a review task and opens its chat", async () => {
+test("Add skill checks the link in its pane, then starts a review task and opens its chat", async () => {
   let task = "";
   const { app } = await openConsole({
-    location: "/e/default/skills",
+    location: SECTION,
     api: {
       ...BASE,
       "GET /settings/agent/skills": { body: catalog([skill()]) },
@@ -238,20 +358,20 @@ test("Add skill checks the link, then starts a review task and opens its chat", 
   await app.press("id:skills-add");
   await app.waitFor("id:skills-add-link");
   await app.type("id:skills-add-link", "http://example.com/x");
-  expect(app.enabled("id:skills-add-start")).toBe(false);
-  await app.submit("id:skills-add-link");
+  await app.press("id:skills-add-start");
   await app.waitFor("text:Enter an https link.");
+  expect(task).toBe("");
   await app.clear("id:skills-add-link");
   await app.type("id:skills-add-link", "https://github.com/a/b/tree/main/skills/x");
   await app.press("id:skills-add-start");
   await app.waitUntil(() => task !== "");
   expect(task).toContain("https://github.com/a/b/tree/main/skills/x");
-  await app.waitFor("id:skills-add-dialog", { state: "gone" });
+  await app.waitFor("id:settings-skills", { state: "gone" });
 });
 
-test("a failed task start keeps the dialog open with the error", async () => {
+test("a failed task start keeps the pane open with the error", async () => {
   const { app } = await openConsole({
-    location: "/e/default/skills",
+    location: SECTION,
     api: {
       ...BASE,
       "GET /settings/agent/skills": { body: catalog([skill()]) },
@@ -263,13 +383,13 @@ test("a failed task start keeps the dialog open with the error", async () => {
   await app.type("id:skills-add-link", "https://github.com/a/b");
   await app.press("id:skills-add-start");
   await app.waitFor("text:agent busy");
-  expect(app.shows("id:skills-add-dialog")).toBe(true);
+  expect(app.shows("id:skills-add-link")).toBe(true);
 });
 
 test("search appears for long lists and filters by name and description", async () => {
   const many = Array.from({ length: 10 }, (_, index) => skill({ id: `s${index}`, name: `Skill ${index}`, description: index === 7 ? "Finds planets" : "Other" }));
   const { app } = await openConsole({
-    location: "/e/default/skills",
+    location: SECTION,
     api: { ...BASE, "GET /settings/agent/skills": { body: catalog(many) } },
   });
   await app.waitFor("id:skills-search");
@@ -280,50 +400,34 @@ test("search appears for long lists and filters by name and description", async 
   await app.waitFor("text:No skills match.");
 });
 
-test("an installed store skill with a newer version offers the update", async () => {
-  let task = "";
+test("the settings search finds Load skills and opens Skills", async () => {
   const { app } = await openConsole({
-    location: "/e/default/skills?skill=weather",
-    api: {
-      ...BASE,
-      "GET /settings/agent/skills": { body: catalog([skill({ source: { kind: "store", store_id: "weather", version: "1.0.0" } })]) },
-      "GET /settings/agent/skills/store": { body: { repo: "morph/skills", skills: [{ id: "weather", name: "Weather", version: "1.2.0", installed: true, update_available: true }] } },
-      "POST /proxy:/tasks": (request) => {
-        task = request.json.task;
-        return { body: { topic_id: "t-2" } };
-      },
-    },
-  });
-  await app.waitFor("text:Version 1.2.0 is in the store.");
-  await app.press("id:skill-update");
-  await app.waitUntil(() => task.includes("store_id: weather"));
-});
-
-test("with all skills off, a skill's note says where to turn them on, and the head has no ⋯ menu", async () => {
-  const { app } = await openConsole({
-    location: "/e/default/skills?skill=weather",
-    api: { ...BASE, "GET /settings/agent/skills": { body: catalog([skill()], { enabled: false }) } },
-  });
-  await app.waitFor("text:All skills are off. Turn them on in Settings, under SKILLs & MCP.");
-  // The head keeps the store and add buttons; Load skills is a setting now (Settings › SKILLs & MCP).
-  expect(app.shows("id:skills-store")).toBe(true);
-  expect(app.shows("id:skills-add")).toBe(true);
-  expect(app.shows("id:skills-more")).toBe(false);
-});
-
-test("on a phone the list and a skill take turns, with a back button", async () => {
-  const { app } = await openConsole({
-    location: "/e/default/skills",
-    width: 420,
+    location: "/e/default/settings/general",
     api: { ...BASE, "GET /settings/agent/skills": { body: catalog([skill()]) } },
   });
+  await app.waitFor("id:settings-search");
+  await app.type("id:settings-search", "load skills");
+  await app.waitFor("id:settings-search-results");
+  await app.press("role:option[Load skills]");
+  await app.waitFor("id:settings-skills");
+  await app.waitFor("id:settings-skills-enabled");
+});
+
+test("on a phone the section lists the skills and one opens in a drawer", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/settings",
+    width: 420,
+    height: 800,
+    api: { ...BASE, "GET /settings/agent/skills": { body: catalog([skill()]) } },
+  });
+  await app.waitFor("id:settings-index");
+  await app.press("id:settings-section-skills");
   await app.waitFor("id:skill-row:weather");
-  expect(app.shows("id:skill-detail")).toBe(false);
-  expect(app.shows("id:skills-fab")).toBe(true);
+  expect(app.shows("id:skills-pane")).toBe(false);
   await app.press("id:skill-row:weather");
-  await app.waitFor("id:skill-detail");
-  // The skill slides in over the list, which goes once the slide has ended.
-  await app.waitFor("id:skill-row:weather", { state: "gone" });
-  await app.press("label:Back");
-  await app.waitFor("id:skill-row:weather");
+  await app.waitFor("id:skills-pane");
+  await app.waitFor("text:Weather skill");
+  await app.press("id:skills-pane-close");
+  await app.waitFor("id:skills-pane", { state: "gone" });
+  expect(app.shows("id:skill-row:weather")).toBe(true);
 });

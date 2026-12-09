@@ -53,8 +53,6 @@ export type PageKey =
   | "logs"
   | "todo"
   | "memories"
-  | "skills"
-  | "skillStore"
   | "contacts"
   | "settings"
   | "root"
@@ -135,8 +133,10 @@ const ROUTES: RouteDef[] = [
   { pattern: `${ENDPOINT_SCOPE}/logs`, page: "logs", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/todo`, page: "todo", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/memories`, page: "memories", meta: { endpointScoped: true } },
-  { pattern: `${ENDPOINT_SCOPE}/skills`, page: "skills", meta: { endpointScoped: true } },
-  { pattern: `${ENDPOINT_SCOPE}/skills/store`, page: "skillStore", meta: { endpointScoped: true } },
+  // Skills is a section of Settings; its old address opens it there, for the same agent. The
+  // skill store is gone: its address opens Skills.
+  { pattern: `${ENDPOINT_SCOPE}/skills`, redirect: "/settings/skills" },
+  { pattern: `${ENDPOINT_SCOPE}/skills/store`, redirect: "/settings/skills" },
   { pattern: `${ENDPOINT_SCOPE}/contacts`, page: "contacts", meta: { endpointScoped: true } },
   // A section's address stays when Back shows the sections list again (SettingsPage), so the page
   // itself says whether a section is open (markMobileDetail).
@@ -169,7 +169,8 @@ const ROUTES: RouteDef[] = [
   { pattern: "/logs", redirect: "/logs" },
   { pattern: "/todo", redirect: "/todo" },
   { pattern: "/memories", redirect: "/memories" },
-  { pattern: "/skills", redirect: "/skills" },
+  { pattern: "/skills", redirect: "/settings/skills" },
+  { pattern: "/skills/store", redirect: "/settings/skills" },
   { pattern: "/files", redirect: "/todo" },
   { pattern: "/contacts", redirect: "/contacts" },
   { pattern: "/settings/:section/:view/:item", redirect: "/settings/:section/:view/:item" },

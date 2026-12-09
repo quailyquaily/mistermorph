@@ -27,7 +27,7 @@ This document describes the built-in and runtime-injected tool parameters curren
   - `memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`: registered for a top-level run that has an audience when `memories.enabled` (default on). `memory_save` is always visible; the others are deferred and found with `tool_search`. See [Memories](./memories.md#tools).
   - `workspace_list`, `workspace_use`, `topic_search`, `topic_read`: the Console owner's own chat runs only (not TODO runs, Agent Link messages, channel runtimes or subtasks). Deferred, found with `tool_search` when it is on. See [Other topics and workspaces](#other-topics-and-workspaces-console).
   - `work_thread`: the Console owner's runs in Solo only. Always listed there (not deferred). See [`work_thread`](#work_thread-console-solo).
-  - `skill_install_preview`, `skill_install`: Console only. A task that names one with `$` (the Skills page's Add skill does) gets it visible and runs with only the install tools. With `tools.tool_search.enabled` (default on), every other Console task gets both as deferred tools, found with `tool_search`. `skill_install` always asks for approval. See [Console skills page](./feat/feat_20260926_console_skills_page.md#41-installing-is-a-task).
+  - `skill_install_preview`, `skill_install`: Console only. A task that names one with `$` (Add skill in Settings › Skills does) gets it visible and runs with only the install tools. With `tools.tool_search.enabled` (default on), every other Console task gets both as deferred tools, found with `tool_search`. `skill_install` always asks for approval. See [Console skills page](./feat/feat_20260926_console_skills_page.md#41-installing-is-a-task).
 
 ### 2) ASCII architecture
 

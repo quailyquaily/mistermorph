@@ -40,6 +40,7 @@ import { PersonaSection, RoleSetPane } from "./sections/PersonaSection";
 import { AgentSection, ProfilePane } from "./sections/AgentSection";
 import { ToolsSection } from "./sections/ToolsSection";
 import { McpSection } from "./sections/McpSection";
+import { SkillsSection } from "./sections/SkillsSection";
 import { PluginsSection } from "./sections/PluginsSection";
 import { ChannelPane, ChannelsSection } from "./sections/ChannelsSection";
 import { SecuritySection } from "./sections/SecuritySection";
@@ -94,6 +95,7 @@ const SECTIONS: Record<string, (s: SettingsStore, pane: PaneTargetValue) => JSX.
   persona: (s) => <PersonaSection s={s} />,
   agent: (s) => <AgentSection s={s} />,
   tools: (s) => <ToolsSection s={s} />,
+  skills: (s, pane) => <SkillsSection s={s} pane={pane} />,
   mcp: (s, pane) => <McpSection s={s} pane={pane} />,
   plugins: (s, pane) => <PluginsSection s={s} pane={pane} />,
   channels: (s) => <ChannelsSection s={s} />,

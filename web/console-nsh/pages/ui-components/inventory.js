@@ -55,8 +55,7 @@ const FILES = {
   "components/chat/ChatTerminal.tsx": ["ChatTerminal"],
   "components/chat/TodoJobBar.tsx": ["TodoJobBar"],
   "components/knowledge/parts.tsx": [
-    "InlineNotice", "Note", "SearchField", "IndexSearch", "IndexColumn", "IndexDivider", "IndexRow", "Blocks", "DetailCard",
-    "MoreTrigger", "MobileBar", "SwitchOnly", "TurnCaret",
+    "InlineNotice", "Note", "SearchField", "IndexSearch", "IndexColumn", "IndexDivider", "Blocks", "MobileBar", "TurnCaret",
   ],
   "components/observe/parts.tsx": ["ObserveSection"],
   "components/settings/ConfigSettingsPanel.tsx": ["ConfigSettingsPanel"],
@@ -78,15 +77,12 @@ const FILES = {
  */
 const FAMILIES = {
   Page: { members: ["Page", "PageBar", "BackButton"] },
-  IndexColumn: { members: ["IndexColumn", "IndexRow"] },
-  DetailCard: { members: ["DetailCard", "MoreTrigger"], inside: ["MoreTrigger"] },
   Dialogs: { title: "Dialogs", members: ["DialogLayer", "Modal", "MessageDialog", "DialogShell", "RawJsonDialog"] },
   InlineNotice: {
     title: "InlineNotice",
     members: ["InlineNotice-knowledge-parts", "InlineNotice-settings-DialogShell", "InlineNotice-setup-InlineNotice"],
   },
   SearchFields: { title: "Search fields", members: ["SearchField", "IndexSearch"] },
-  Switches: { title: "Switches", members: ["Toggle", "SwitchOnly"] },
   Placeholders: { title: "Loading placeholders", members: ["Skeleton", "LoadingLine", "Blocks"] },
   Sections: { title: "Sections", members: ["Section", "ObserveSection"] },
   ProfileImages: { title: "Profile images", members: ["ContactProfileImage", "CutoutProfileImage", "KindProfileImage"] },
@@ -101,7 +97,7 @@ export const GALLERY_GROUPS = [
   {
     id: "fields",
     titleKey: "uig_group_fields",
-    cards: ["TextField", "SearchFields", "SelectField", "DateField", "Switches", "Fader", "EnvManagedField", "ImageUploadField", "MarkdownEditor"],
+    cards: ["TextField", "SearchFields", "SelectField", "DateField", "Toggle", "Fader", "EnvManagedField", "ImageUploadField", "MarkdownEditor"],
   },
   { id: "bars", titleKey: "uig_group_bars", cards: ["Tabs", "HeadTabs", "CapsuleNav", "CapsuleToolbar", "ToolbarPill", "PhoneBar", "MobileBar", "TodoJobBar", "AgentSwitcher"] },
   {
@@ -114,7 +110,7 @@ export const GALLERY_GROUPS = [
     titleKey: "uig_group_feedback",
     cards: ["StatusMark", "Spinner", "BusyBeam", "ProgressBar", "Placeholders", "NoticeHost", "InlineNotice", "Note"],
   },
-  { id: "layout", titleKey: "uig_group_layout", cards: ["Page", "Sections", "Accordion", "IndexDivider", "Kicker", "IndexColumn", "DetailCard"] },
+  { id: "layout", titleKey: "uig_group_layout", cards: ["Page", "Sections", "Accordion", "IndexDivider", "Kicker", "IndexColumn"] },
   { id: "marks", titleKey: "uig_group_marks", cards: ["Icon", "LogoMark", "TurnCaret", "ProfileImages"] },
   { id: "content", titleKey: "uig_group_content", cards: ["Markdown", "ChatTerminal", "ChatComposer", "ConfigSettingsPanel"] },
   { id: "motion", titleKey: "uig_group_motion", cards: ["BorderBeam", "Entrance", "PixelResolve", "FadeText", "SagRule", "EdgeScroll", "RollingNumber"] },

@@ -61,6 +61,7 @@ import { MobileBarSpacer, mobileBarRoom } from "./frame/mobileBar";
 import { boundsFrame, createPartProbe, type PartFrame, type PartLayoutListener } from "./shared/partProbe";
 import type { ScrollMemory } from "../lib/scrollMemory";
 import { isMobile, rightSheetPopupStyle } from "../lib/shell";
+import { SidePaneResizer, sidePaneWidth } from "./shared/sidePaneWidth";
 import { DIALOG_SHEET_WIDTH, dialogIsSheet, mobilePopups, popupSheets } from "../lib/layout";
 import { shortcutsEligible } from "../lib/shortcutPolicy";
 
@@ -2371,7 +2372,7 @@ export function watchDialogs(watcher: ((name: string) => DialogProbe | undefined
 
 // Every dialog is one layer of nsh's, a `Dialog` (a modal root), on every platform: the newest
 // modal is above all the others and the app's own root, so a dialog opened from a sheet (the
-// chat's WorkspaceSheet, a SidePane, the skill store's panel: nsh 0.6's `Sheet` is a modal root
+// chat's WorkspaceSheet, a SidePane: nsh 0.6's `Sheet` is a modal root
 // too) is above it, scrim and paper, and takes the presses, Escape and Android's Back until it is
 // gone. Never an `Overlay`: an overlay is drawn in the root around its node (the app's, for a
 // dialog declared on a page), which is under every open sheet. On Android the layer reaches
@@ -3237,6 +3238,8 @@ export function BackButton(props: {
  * The panel that edits or inspects one item of a list (the Vue console's AppSidePane): a drawer
  * from the right over a scrim, on wide windows as on phones, so the list keeps its width and the
  * pane reads as a thing opened, not a column of the page. Escape, and a press on the scrim, close it.
+ * On a wide window its left edge is dragged to set its width, which every pane then has
+ * (components/shared/sidePaneWidth.tsx).
  * The drawer is a layer over the whole surface, outside the app's frame: its paper runs to the top,
  * right and bottom edges and its padding takes the system bars' and cutouts' insets, once
  * (lib/shell.ts `rightSheetPopupStyle`), so what is put in it needs none.
@@ -3256,10 +3259,11 @@ export function SidePane(props: {
         if (!open) props.onClose();
       }}
       backdropClass="bg-scrim"
-      popupClass={`h-full w-[88%] max-w-md border-l border-line bg-card ${props.class ?? ""}`}
-      popupStyle={rightSheetPopupStyle()}
+      popupClass={`relative h-full border-l border-line bg-card ${props.class ?? ""}`}
+      popupStyle={{ ...rightSheetPopupStyle(), width: sidePaneWidth() }}
     >
       {props.children}
+      <SidePaneResizer />
     </Sheet>
   );
 }

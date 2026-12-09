@@ -155,7 +155,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
   }
 
   // A plugin's page opens here, in a dialog, or beside a chat: the chat page opens it there, as it
-  // does a skill's (SkillsPage.tsx). An action that runs as a task needs the chat.
+  // does a skill's (SkillsPanel.tsx). An action that runs as a task needs the chat.
   function openCanvasInChat(name: string) {
     canvasIntent.set({ endpointRef: props.endpointRef, skillId: PLUGIN_CANVAS + name });
     void navigate(endpointRoutePath(props.endpointRef, "/chat"));

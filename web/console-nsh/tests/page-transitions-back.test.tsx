@@ -13,20 +13,6 @@ import { MOBILE_LOCATION_KEY, openConsole } from "./harness";
 
 const EMPTY = { body: { items: [] } };
 const QUIET = { "GET /proxy:/todo/tasks": EMPTY, "GET /proxy:/tasks": EMPTY, "GET /proxy:/topics": EMPTY };
-const SKILLS = {
-  "GET /settings/agent/skills/store": { status: 404, body: { error: "not found" } },
-  "GET /settings/agent/skills/detail": { body: { content: "# Weather skill\n", revision: "doc-1" } },
-  "GET /settings/agent/skills": {
-    body: {
-      enabled: true,
-      load: [],
-      roots: ["/home/me/.morph/skills"],
-      config_revision: "rev-1",
-      skills: [{ id: "weather", name: "Weather", description: "Forecasts", dir: "/home/me/.morph/skills/weather", loaded: true, files: [] }],
-    },
-  },
-};
-
 const location = (app: App) => String(app.storage()[MOBILE_LOCATION_KEY] || "");
 
 /** Ends the running slides at once: a change of the window's size does (as a rotation would). */
@@ -102,31 +88,31 @@ test("Back while a settings section still slides in turns it round with that sec
 
 test("a page going out does not take Back: over a navigation page it is that page's, to the chat page, not the outgoing page's own back", async () => {
   // The shortcut below needs the hardware keyboard the native part tells of (lib/shortcutPolicy.ts).
-  const { app } = await openConsole({ platform: "android", location: "/e/default/skills?skill=weather", api: { ...QUIET, ...SKILLS }, slowSlides: true, keyboard: "connected" });
-  await app.waitFor("id:skill-detail");
-  await app.waitUntil(() => location(app) === "/e/default/skills?skill=weather");
+  const { app } = await openConsole({ platform: "android", location: "/e/default/settings/system", api: QUIET, slowSlides: true, keyboard: "connected" });
+  await app.waitFor("id:settings-open-logs");
+  await app.waitUntil(() => location(app) === "/e/default/settings/system");
 
-  // An open skill has no bottom navigation (lib/shell.ts markMobileDetail): leave through the
+  // An open section has no bottom navigation (lib/shell.ts markMobileDetail): leave through the
   // navigation's keyboard shortcut (a hardware keyboard), which opens TODO as its slot does.
   expect(app.count("id:mobile-bottom-nav")).toBe(0);
   await app.keyboard.press("ctrl+3");
   await app.waitUntil(() => location(app) === "/e/default/todo");
   await app.waitFor("id:todo-page");
-  // Skills, with its skill and the skill's back arrow, is still sliding out.
+  // Settings, with its section and the section's back arrow, is still sliding out.
   expect(app.count("id:page-layer-out")).toBe(1);
-  expect(app.count("id:skill-detail")).toBe(1);
+  expect(app.count("id:settings-open-logs")).toBe(1);
 
-  // The skill going out no longer takes Back: closing it would have shown Skills' list in the
-  // layer going out, and the history would have reopened Skills. Back is TODO's own, the page
+  // The section going out no longer takes Back: closing it would have shown the sections in the
+  // layer going out, and the history would have reopened Settings. Back is TODO's own, the page
   // shown, and from its list it opens the chat page (FT204).
   expect(location(app)).toBe("/e/default/todo");
   expect(app.count("id:todo-page")).toBe(1);
   await app.back();
   await app.waitUntil(() => location(app) === "/e/default/chat");
-  expect(app.count("id:skills-index")).toBe(0);
+  expect(app.count("id:settings-index")).toBe(0);
 
   await endSlides(app, 843);
-  await app.waitFor("id:skill-detail", { state: "gone" });
+  await app.waitFor("id:settings-open-logs", { state: "gone" });
   // On the chat page nothing of the app's takes Back.
   await expectSystemBack(app);
   expect(location(app)).toBe("/e/default/chat");

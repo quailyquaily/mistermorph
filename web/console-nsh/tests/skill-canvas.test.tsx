@@ -416,9 +416,9 @@ test("a canvas the agent cannot give says why, with a retry", async () => {
   await app.waitFor("id:skill-canvas-web");
 });
 
-test("the Skills page leads to the chat: to a skill's canvas, or to asking for one", async () => {
+test("a skill's pane in Settings leads to the chat: to its canvas, or to asking for one", async () => {
   const { app } = await openConsole({
-    location: "/e/default/skills?skill=board",
+    location: "/e/default/settings/skills?skill=board",
     api: {
       ...CHAT_API,
       "GET /proxy:/tasks": chatTasks(),
@@ -430,9 +430,12 @@ test("the Skills page leads to the chat: to a skill's canvas, or to asking for o
   });
   await app.waitFor("id:skill-canvas-open");
   expect(app.shows("id:skill-canvas-add")).toBe(false);
+  // The pane is a drawer over the list: it is shut before another row is pressed.
+  await app.press("id:skills-pane-close");
   await app.press("id:skill-row:bad");
   await app.waitFor("text:canvas.entry must be an .html file");
   expect(app.shows("id:skill-canvas-open") || app.shows("id:skill-canvas-add")).toBe(false);
+  await app.press("id:skills-pane-close");
   await app.press("id:skill-row:notes");
   await app.waitFor("id:skill-canvas-add");
   await app.press("id:skill-canvas-add");

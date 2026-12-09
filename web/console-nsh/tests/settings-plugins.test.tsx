@@ -149,3 +149,31 @@ test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugi
   await app.waitFor("id:plugins-skills");
   expect(app.shows("id:plugins-canvas-open")).toBe(false);
 });
+
+test("a pane's left edge is dragged to set its width, within what the window allows; the next pane has it", async () => {
+  const { app } = await openFixture({ view: "plugins", api: { "GET /settings/plugins": list(ADECK, LOCAL) } });
+  await app.waitFor("label:adeck");
+  await app.press("label:adeck");
+  await app.waitFor("id:plugins-pane");
+  const width = () => app.layout("id:plugins-pane")!.width;
+  const right = () => app.layout("id:plugins-pane")!.x + width();
+  const before = width();
+  expect(Math.abs(before - 447)).toBeLessThan(1.5);
+  // The pane is at the right: a drag to the left widens it, and its right edge stays at the window's.
+  await app.drag("id:side-pane-edge", { x: -120, y: 0 });
+  await app.waitUntil(() => Math.abs(width() - (before + 120)) < 1.5);
+  expect(Math.abs(right() - 1280)).toBeLessThan(1);
+  // Never narrower than its least, nor so wide that no page is left to press.
+  await app.drag("id:side-pane-edge", { x: 4000, y: 0 });
+  await app.waitUntil(() => Math.abs(width() - 359) < 1.5);
+  await app.drag("id:side-pane-edge", { x: -4000, y: 0 });
+  await app.waitUntil(() => Math.abs(width() - (1280 - 160 - 1)) < 1.5);
+  await app.drag("id:side-pane-edge", { x: 520, y: 0 });
+  await app.waitUntil(() => Math.abs(width() - 599) < 1.5);
+  // Another plugin's pane opens as wide.
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
+  await app.press("label:notes");
+  await app.waitFor("id:plugins-pane");
+  expect(Math.abs(width() - 599)).toBeLessThan(1.5);
+});

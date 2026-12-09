@@ -19,10 +19,6 @@ const NOW = new Date().toISOString();
 const EMPTY = { body: { items: [] } };
 const TOPICS = { body: { items: [{ id: "topic-1", title: "Ops", created_at: NOW, updated_at: NOW }] } };
 const ALICE = { contact_id: "tg:1001", nickname: "Alice", kind: "human", channel: "telegram", status: "active" };
-const STORE = {
-  repo: "morph/skills",
-  skills: [{ id: "weather", name: "Weather", description: "Forecasts", version: "1.0.0", tags: ["util"], files: [] }],
-};
 const API: Record<string, ApiHandler> = {
   "GET /proxy:/tasks": EMPTY,
   "GET /proxy:/topics": TOPICS,
@@ -31,21 +27,10 @@ const API: Record<string, ApiHandler> = {
   "GET /proxy:/audit/files": { body: { default_file: "guard_audit.jsonl", items: [{ name: "guard_audit.jsonl" }] } },
   "GET /proxy:/audit/logs": { body: { exists: true, items: [] } },
   "GET /proxy:/logs/latest": { body: { file: "/state/logs/morph.jsonl", has_next: false, items: [] } },
-  "GET /settings/agent/skills/store": { body: STORE },
-  "GET /settings/agent/skills/detail": { body: { content: "# Weather skill\n", revision: "doc-1" } },
-  "GET /settings/agent/skills": {
-    body: {
-      enabled: true,
-      load: [],
-      roots: ["/home/me/.morph/skills"],
-      config_revision: "rev-1",
-      skills: [{ id: "weather", name: "Weather", description: "Forecasts", dir: "/home/me/.morph/skills/weather", loaded: true, files: [] }],
-    },
-  },
 };
 
 /** Every page's back arrow (a page bar's; the context inspector's shows on wide windows too). */
-const BACK_ARROWS = ["chat-back", "mobile-back", "todo-back", "settings-back", "audit-ledger-back", "store-back", "logs-back", "context-back"];
+const BACK_ARROWS = ["chat-back", "mobile-back", "todo-back", "settings-back", "audit-ledger-back", "logs-back", "context-back"];
 const NAV = "id:mobile-bottom-nav";
 
 /** Where the phone app is: the location it saves for its next launch. */
@@ -107,7 +92,6 @@ async function openTab(app: App, page: string, android = true) {
 const ROOT_PAGES: [page: string, shows: string][] = [
   ["contacts", "id:contacts-index"],
   ["memories", "id:memories-index"],
-  ["skills", "id:skills-index"],
   ["stats", "id:stats-page"],
   ["settings", "id:settings-index"],
   ["chat", "id:chat-topic-sidebar"],
@@ -186,31 +170,6 @@ test("an item opened on a page reached from another has both; back on the list b
   await expectRoot(app);
 });
 
-test("the skill store is a page below Skills: Back and its arrow open Skills, also when the app opened on it", async () => {
-  // Opened on the store: nothing before it in this run.
-  const app = await openPhone("/e/default/skills/store");
-  await app.waitFor("id:store-page");
-  await app.waitFor("id:store-back");
-  expect(app.count(NAV)).toBe(0);
-  await app.back();
-  await app.waitFor("id:skills-index");
-  await app.waitUntil(() => location(app) === "/e/default/skills");
-  await app.waitFor("id:store-page", { state: "gone" });
-  await expectRoot(app);
-
-  // Opened from Skills: back to it by Back, then by the arrow; the store is left behind each time.
-  for (const leave of ["back", "arrow"]) {
-    await app.press("id:skills-store");
-    await app.waitUntil(() => location(app) === "/e/default/skills/store");
-    await app.waitFor("id:store-back");
-    if (leave === "back") await app.back();
-    else await app.press("id:store-back");
-    await app.waitUntil(() => location(app) === "/e/default/skills");
-    await app.waitFor("id:store-page", { state: "gone" });
-    await expectRoot(app);
-  }
-});
-
 test("Logs is a page below Settings: Back and its arrow open the System section, also when the app opened on it", async () => {
   const app = await openPhone("/e/default/logs");
   await app.waitFor("id:logs-page");
@@ -262,27 +221,4 @@ test("a wide Android window has no phone arrows: Logs shows none and takes no Ba
   await app.waitFor("id:logs-page");
   expect(app.count("id:logs-back")).toBe(0);
   await expectSystemBack(app);
-});
-
-test("a page on its way out no longer takes Back: the list it returned to does, and goes on to the chat page once", async () => {
-  const app = await openPhone("/e/default/skills/store", { slowSlides: true });
-  await app.waitFor("id:store-back");
-  await app.back();
-  await app.waitUntil(() => location(app) === "/e/default/skills");
-  await app.waitFor("id:skills-index");
-  // The store, with its arrow, is still on its way out: it no longer takes Back. Skills' own
-  // list is what Back sees, and from there it opens the chat page (FT204): once, not the store's
-  // back a second time, and not back to Skills.
-  expect(app.count("id:page-layer-out")).toBe(1);
-  expect(app.count("id:store-page")).toBe(1);
-  await app.back();
-  await app.waitUntil(() => location(app) === "/e/default/chat");
-  // On the chat page nothing of the app's takes Back, also while Skills still slides out.
-  await expectSystemBack(app);
-  expect(location(app)).toBe("/e/default/chat");
-
-  // A resize ends the slides (as a rotation would): the store and its arrow are gone.
-  await app.setViewport(390, 843);
-  await app.waitFor("id:store-page", { state: "gone" });
-  await expectRoot(app);
 });

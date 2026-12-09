@@ -35,19 +35,6 @@ const MEMORIES = {
     },
   },
 };
-const SKILLS = {
-  "GET /settings/agent/skills/store": { status: 404, body: { error: "not found" } },
-  "GET /settings/agent/skills/detail": { body: { content: "# Weather skill\n", revision: "doc-1" } },
-  "GET /settings/agent/skills": {
-    body: {
-      enabled: true,
-      load: [],
-      roots: ["/home/me/.morph/skills"],
-      config_revision: "rev-1",
-      skills: [{ id: "weather", name: "Weather", description: "Forecasts", dir: "/home/me/.morph/skills/weather", loaded: true, files: [] }],
-    },
-  },
-};
 const TODO = {
   "GET /proxy:/todo/tasks": {
     body: {
@@ -106,7 +93,7 @@ function route(path: string, meta: Route["meta"] = {}, page: Route["page"] = "co
 }
 
 test("the navigation's own pages are roots; pages below them and unknown addresses are not", () => {
-  for (const path of ["/e/default/chat", "/e/default/contacts", "/e/default/todo", "/e/default/memories", "/e/default/skills", "/e/default/stats", "/e/default/settings", "/e/ep_remote/contacts", "/e/default/todo/"]) {
+  for (const path of ["/e/default/chat", "/e/default/contacts", "/e/default/todo", "/e/default/memories", "/e/default/stats", "/e/default/settings", "/e/ep_remote/contacts", "/e/default/todo/"]) {
     expect(isMobileNavRoot(route(path))).toBe(true);
   }
   // (Audit is a section of Settings: its old address is no page of the navigation.)
@@ -191,30 +178,7 @@ test("a memories subject (opened by its address too) has no bottom navigation; t
   await expectNav(app);
 });
 
-test("a skill named by the address has no bottom navigation; a name the list lacks shows the list with it", async () => {
-  const app = await openPhone("/e/default/skills?skill=weather", SKILLS);
-  await app.waitFor("text:Weather skill");
-  await expectNoNav(app);
-  await app.press("id:mobile-back");
-  await app.waitFor("id:skills-index");
-  await expectNav(app);
-  await app.press("id:skill-row:weather");
-  await app.waitFor("text:Weather skill");
-  await expectNoNav(app);
-
-  const missing = await openPhone("/e/default/skills?skill=nope", SKILLS);
-  await missing.waitFor("id:skill-row:weather");
-  await expectNav(missing);
-});
-
-test("the skill store, an open topic, its context and an unknown address have no bottom navigation", async () => {
-  const store = await openPhone("/e/default/skills/store", SKILLS);
-  await store.waitFor("id:store-page");
-  await expectNoNav(store);
-  await store.press("id:store-back");
-  await store.waitFor("id:skills-index");
-  await expectNav(store);
-
+test("an open topic, its context and an unknown address have no bottom navigation", async () => {
   const topic = await openPhone("/e/default/chat/topic-1", {}, true);
   await topic.waitFor("id:chat-composer-input");
   await expectNoNav(topic, true);

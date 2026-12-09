@@ -27,7 +27,7 @@ async function expectSystemBack(app: App) {
   await expect(app.back()).rejects.toMatchObject({ code: "ERR_NSH_TEST_NO_BACK" });
 }
 
-const ROOTS = ["contacts", "todo", "memories", "skills", "stats", "settings"];
+const ROOTS = ["contacts", "todo", "memories", "stats", "settings"];
 
 for (const root of ROOTS) {
   test(`Android, opened on ${root}: Back opens the chat page's topic list, and the next Back is the system's`, async () => {
@@ -143,16 +143,6 @@ test("Back stays with the agent the page is of", async () => {
   await app.back();
   await app.waitUntil(() => location(app) === `/e/${REMOTE}/chat`);
   expect(LOCAL_REF).not.toBe(REMOTE);
-  await expectSystemBack(app);
-});
-
-test("a page's own Back goes first: the skill store to Skills, then Skills to the chat page", async () => {
-  const { app } = await openConsole({ platform: "android", location: "/e/default/skills/store", api: api() });
-  await app.waitFor("id:store-back");
-  await app.back();
-  await app.waitUntil(() => location(app) === "/e/default/skills");
-  await app.back();
-  await app.waitUntil(() => location(app) === "/e/default/chat");
   await expectSystemBack(app);
 });
 

@@ -17,8 +17,6 @@ import { OverviewPage } from "./overview/OverviewPage";
 import { RepairPage } from "./repair/RepairPage";
 import { SettingsPage } from "./settings/SettingsPage";
 import { SetupPage } from "./setup/SetupPage";
-import { SkillsPage } from "./skills/SkillsPage";
-import { SkillStorePage } from "./skills/SkillStorePage";
 import { SoloJobsPage, SoloThreadsPage } from "./solo/SoloOverviewPages";
 import { SoloWorkspacesPage } from "./solo/SoloWorkspacesPage";
 import { StatsPage } from "./stats/StatsPage";
@@ -54,8 +52,6 @@ const PAGES: Record<PageKey, () => JSX.Element> = {
   logs: () => <LogsPage />,
   todo: () => <TodoPage />,
   memories: () => <MemoriesPage />,
-  skills: () => <SkillsPage />,
-  skillStore: () => <SkillStorePage />,
   contacts: () => <ContactsPage />,
   settings: () => <SettingsPage />,
   root: () => <View class="flex-1" />,

@@ -22,7 +22,7 @@
 //   gap, as its padding, so the paper's own bottom edge shows above the inset (lib/mobilePopup.ts,
 //   on iOS and the web too);
 // - so are the sheets docked at a side (nsh/base's `Sheet`: the chat's topic and workspace panel, a
-//   `SidePane` and the skill store's panel on phones): the panel takes the insets of the edges it
+//   `SidePane` on phones): the panel takes the insets of the edges it
 //   touches, inside its own paper, and the frame's padding never reaches it, so nothing is taken
 //   twice (`rightSheetInsets`, on iOS too, where the sheet covers the whole screen as well);
 // - the dropdowns (nsh/base's Menu, Select, DatePicker) are that paper too on touch screens, where
@@ -124,7 +124,7 @@ export function dialogLayerInsets(area: Partial<Edges>, keyboard: number, gap: n
 
 /**
  * The padding of a sheet docked at the right edge, from the top of the surface to its bottom (the
- * chat's topic and workspace panel, a `SidePane`, the skill store's panel on phones): the status
+ * chat's topic and workspace panel, a `SidePane` on phones): the status
  * bar's inset (and a cutout's) at the top, the right inset (a cutout or the navigation bar in
  * landscape) at its edge, and the navigation bar's inset at the bottom. Its left edge is in the
  * middle of the surface: nothing there. The sheet is a layer of its own, outside the frame: this is
@@ -148,8 +148,8 @@ export function rightSheetInsets(area: Partial<Edges>, keyboard = 0): Edges {
 
 /**
  * A right sheet's padding as a style: its insets (`rightSheetInsets`, null where the platform gives
- * none) added to the padding the sheet has of its own (`own`, the skill store's gaps around its
- * card). undefined when there is nothing to pad, so a sheet without insets keeps its classes.
+ * none) added to the padding the sheet has of its own (`own`, the gaps around a card
+ * that stands in from the sheet's edges). undefined when there is nothing to pad, so a sheet without insets keeps its classes.
  */
 export function rightSheetPadding(insets: Edges | null, own?: { top?: number; right?: number; bottom?: number }) {
   if (!insets && !own) return undefined;

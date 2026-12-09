@@ -4,10 +4,9 @@
 //
 // Vue to nsh: `modelValue` is `servers`; `save` is `onSave(servers)`, `pane-change` is
 // `onPaneChange(open)`; `paneTarget` is a PaneTarget (see PaneTarget.tsx).
-import type { JSX } from "nsh";
 import { batch, cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { Button, Icon, Skeleton, Tabs, TextField } from "../ui";
-import { GroupTitle, SettingSwitch, SettingsCard, SettingToggleRow } from "../settings-page/parts";
+import { SettingSwitch, SettingsCard, SettingToggleRow } from "../settings-page/parts";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
 import { CARD_CORNERS } from "../corners";
@@ -49,14 +48,6 @@ export interface MCPSettingsPanelProps {
   /** The whole new list, to save. */
   onSave?: (servers: MCPServer[]) => void;
   onPaneChange?: (open: boolean) => void;
-  /** The card's head; "MCP" when unset. A title is shown as written (`literal`). */
-  title?: string;
-  /**
-   * Settings that share the card, above the servers (the Settings page's Load skills). With them,
-   * the servers get a group head of their own (`serversTitle`), which holds the add button.
-   */
-  before?: JSX.Element;
-  serversTitle?: string;
   /** Another save of the same settings is running: no edits that would save now. */
   blocked?: boolean;
 }
@@ -463,26 +454,15 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
     <View class="flex-row" testID="mcp-settings">
       <View class="flex-1">
         <SettingsCard
-          title={props.title ?? t("settings_mcp_title")}
-
-          literal={props.title !== undefined}
-          actions={props.serversTitle ? undefined : addButton()}
+          title={t("settings_mcp_title")}
+          actions={addButton()}
         >
           <If when={props.readOnly}>
             <View class={`${CARD_CORNERS} border border-warn bg-card px-3 py-2.5`}>
               <Text class="text-xs text-(--text-xs) text-foreground">{props.readOnlyMessage ?? ""}</Text>
             </View>
           </If>
-          {props.before}
-          <View class={props.serversTitle ? "gap-2" : "gap-4"} testID="mcp-servers">
-            <If when={props.serversTitle}>
-              <View class="flex-row items-center gap-2" testID="mcp-servers-head">
-                <View class="flex-1">
-                  <GroupTitle text={props.serversTitle ?? ""} />
-                </View>
-                {addButton()}
-              </View>
-            </If>
+          <View class="gap-4" testID="mcp-servers">
             <If when={!props.readOnly && props.validationError}>
               <View class={`${CARD_CORNERS} border border-danger bg-card px-3 py-2.5`}>
                 <Text class="text-xs text-(--text-xs) text-danger" testID="mcp-validation-error">
@@ -490,7 +470,7 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
                 </Text>
               </View>
             </If>
-            <View class={props.serversTitle ? "border-t border-line-soft" : ""}>
+            <View>
               <If
                 when={!props.loading}
                 else={<Skeleton rows={4} />}

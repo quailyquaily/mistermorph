@@ -113,9 +113,9 @@ canvas:
 The other frontmatter keys are unchanged, and a reader that does not know `canvas` ignores it:
 a skill with a canvas still works in agents that have none, and a skill without one works here
 as before. A `canvas` that does not read (a bad entry path, a bad action name) leaves the skill
-working and is reported on the Skills page.
+working and is reported in Settings › Skills.
 
-**One is made for it.** Most downloaded skills ship no canvas. On the Skills page, a skill
+**One is made for it.** Most downloaded skills ship no canvas. In Settings › Skills, a skill
 without one has **Add a canvas**, which goes to the chat with the request in the composer; or
 ask in any chat ("make a canvas for $some-skill"). The agent reads the skill and writes an
 overlay beside the skills folder, never into the skill's own folder:
@@ -146,7 +146,7 @@ frontmatter declares none.
 - Once a conversation used a skill that has a canvas (a reply opened it, or a message named the
   skill with `$name`), the toolbar has a canvas toggle. The sidebar has a tab for each skill
   whose canvas the conversation used.
-- The Skills page's **Open in chat** goes to the chat and opens it there.
+- In Settings › Skills, a skill's **Open in chat** goes to the chat and opens it there.
 
 A plugin can have a page too. It is shown the same way and opened with `plugin=<name>` in the
 block; see [Plugins](plugins.md#a-page-in-the-console).

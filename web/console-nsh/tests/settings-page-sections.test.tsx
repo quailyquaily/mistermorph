@@ -185,7 +185,7 @@ test("Models: a remote agent without the settings routes shows a hint", async ()
   expect(app.shows("id:settings-logout")).toBe(true);
 });
 
-test("the sections are grouped: the agent's, the server's, then this device's", async () => {
+test("the sections are grouped: the agent's, its capabilities, the server's, then this device's", async () => {
   const { app } = await openConsole({
     location: "/e/default/settings",
     api: { ...PERSONA, "GET /settings/console": { body: consoleSettings() } },
@@ -196,12 +196,15 @@ test("the sections are grouped: the agent's, the server's, then this device's", 
     "AGENT",
     "Persona",
     "Models",
-    "Tools",
-    "SKILLs & MCP",
     "Automation",
+    "CAPABILITIES",
+    "Tools",
+    "Skills",
+    "MCP",
+    "Plugins",
+    "Channels",
     "SERVER",
     "Status",
-    "Channels",
     "Security",
     "Audit",
     "Remote Control",

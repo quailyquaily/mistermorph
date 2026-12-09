@@ -100,7 +100,7 @@ export const inStandalone = () => inOverview() || inSetup();
 
 /**
  * Whether `route` is one of the navigation's own pages (lib/navOrder.ts), the pages the phone's
- * bottom navigation belongs to: `/e/<ref>/contacts` is, an open topic, the skill store or a page
+ * bottom navigation belongs to: `/e/<ref>/contacts` is, an open topic or a page
  * reached from Settings (logs) are not, and neither is an address that matches no page. A route's
  * `mobileBottomNav` meta overrides the address: `true` for an address below a navigation page that
  * still shows that page (Settings' section address, whose sections list shows after Back), `false`
@@ -241,7 +241,7 @@ effect(() => void mobileNavState());
 // resolves by the mode in use and whether the agent has Solo (never a remembered topic, which
 // `goTo` would reopen). On the chat page it does not apply, also while that page is still being
 // opened, so Back leaves the app from there as before. The page decides, not the history: an
-// open item of a page, Settings' section over its sections, the skill store and Logs have their
+// open item of a page, Settings' section over its sections and Logs have their
 // own Back, which goes first. Not in a browser or on a desktop, whatever the window's width.
 const rootBackTarget = computed(() => {
   if (platform.os !== "android" && platform.os !== "ios") return "";
