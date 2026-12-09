@@ -46,6 +46,10 @@ export interface CoderQuotaPayload {
    * sign-in, or with limits its team manages).
    */
   notes: Record<string, string>;
+  /** The Console used one reading for an explicitly opted-in Grok Build quota pool. */
+  sharedGrok?: boolean;
+  /** An older shared reading, provided while a fresh one is fetched. */
+  grokPreview?: boolean;
 }
 
 /** The coders, in the order shown, with their names. */
@@ -91,7 +95,28 @@ export function normalizeCoderQuota(data: any): CoderQuotaPayload {
     }
     return out;
   };
-  return { quotas, available, errors: texts(data?.errors), notes: texts(data?.notes) };
+  const sharedGrok = data?.shared_grok === true && quotas.some((q: CoderQuota) => q.backend === "grok" && q.windows.length > 0);
+  return {
+    quotas, available, errors: texts(data?.errors), notes: texts(data?.notes),
+    sharedGrok, grokPreview: sharedGrok && data?.grok_preview === true,
+  };
+}
+
+/** Apply just one half of a split refresh without replacing anything in the other half. */
+export function mergeCoderQuota(current: CoderQuotaPayload, next: CoderQuotaPayload, grok: boolean): CoderQuotaPayload {
+  const matches = (backend: string) => (backend === "grok") === grok;
+  const merge = <T,>(oldValues: Record<string, T>, newValues: Record<string, T>) => Object.fromEntries([
+    ...Object.entries(oldValues).filter(([backend]) => !matches(backend)),
+    ...Object.entries(newValues).filter(([backend]) => matches(backend)),
+  ]);
+  return {
+    quotas: [...current.quotas.filter((q) => !matches(q.backend)), ...next.quotas.filter((q) => matches(q.backend))],
+    available: merge(current.available, next.available),
+    errors: merge(current.errors, next.errors),
+    notes: merge(current.notes, next.notes),
+    sharedGrok: grok ? next.sharedGrok : current.sharedGrok,
+    grokPreview: grok ? next.grokPreview : current.grokPreview,
+  };
 }
 
 /** The coders the page shows, in the fixed order: those whose CLI is installed here. */
@@ -102,6 +127,7 @@ export function shownCoders(payload: CoderQuotaPayload) {
     available: true,
     error: payload.errors[coder.backend] ?? "",
     note: payload.notes[coder.backend] ?? "",
+    shared: coder.backend === "grok" && payload.sharedGrok === true,
   }));
 }
 

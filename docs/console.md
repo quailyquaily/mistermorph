@@ -35,6 +35,27 @@ data and management operations.
 - Additional remote runtime endpoints can be configured under `console.endpoints` in `config.yaml`. Each `url` is the complete runtime API base URL; new built-in runtime servers use `/runtime`.
 - Remote runtime endpoints still use the shared runtime API contract, but topic APIs are only available when that runtime injects `TopicReader` / `TopicDeleter`.
 - A remote endpoint whose health payload reports `mode: console` exposes the same target-owned settings as the built-in local Console. The SPA sends those requests through `/api/proxy` to the remote Console's `/runtime` API.
+- **Grok Build quota cards:** These show the signed-in Grok Build subscription allowance, not Morph's
+  per-agent usage or xAI API-key billing. `grok usage --json` and the `/usage` fallback do not expose
+  a stable entitlement/pool identity that Morph can verify. Equal plans, figures, reset times, or
+  provider names do not make a match. The default is separate readings.
+- If the operator has independently verified one shared Grok Build allowance, they can configure
+  `tools.coder.grok_quota_share.pool` with the same private-to-this-Console, non-secret alias on
+  each participating runtime, and set `tools.coder.grok_quota_share.source: true` on exactly one.
+  The alias is an operator attestation, not provider verification. Use a different alias for each
+  independently verified pool, and remove it before a sign-in, CLI home, or entitlement change.
+  The Console uses the source's normal runtime authorization. Overlapping refreshes join one Grok
+  read, and switching agents can reuse a successful reading for up to 15 seconds, never past its
+  reset. After one successful refresh, both cards can show that last reading and its timestamp
+  while a new read runs. The preview is held only in the Console's memory, for at most 30 minutes,
+  and not beyond a known quota reset. A failed source refresh clears it. Membership is checked
+  again before showing it or refreshing. Other coders still refresh on the selected runtime,
+  independently; a slow non-Grok check does not delay the Grok card.
+  A member without a reachable, authorized, unambiguous source falls back to its own card. The
+  Console shows **Shared subscription quota** only for a verified shared reading; it never writes
+  the source's quota to another runtime or combines limits. Only endpoints already configured in
+  that Console can participate. A separate Console accessed directly does not inherit the group.
+
 - Task WebSocket frames from a remote Console are relayed by the current Console. The browser never receives the remote runtime token, and task polling remains active as the fallback.
 
 ## Message reactions
