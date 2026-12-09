@@ -16,9 +16,9 @@ var grokNoProxyKeys = []string{"NO_PROXY", "no_proxy"}
 // an empty value. The child handles per-request routing, bypasses and redirects itself.
 //
 // A proxy and its bypass list come from the same source: a coder's own proxy is used with the
-// coder's bypass list only (never the runtime's, which was written for another proxy), and the
-// runtime's proxy brings the runtime's list unless the coder config sets one for this child.
-// Loopback hosts are bypassed either way.
+// coder's bypass list only (never the runtime's, which was written for another proxy), and an
+// inherited runtime proxy is used with the runtime's list only: the coder's bypass entries are
+// taken out of this child's environment. Loopback hosts are bypassed either way.
 func grokQuotaProxyEnv(env []string, lookup func(string) (string, bool)) []string {
 	if env == nil {
 		env = os.Environ()
@@ -38,9 +38,11 @@ func grokQuotaProxyEnv(env []string, lookup func(string) (string, bool)) []strin
 				out = append(out, key+"="+value)
 			}
 		}
-		if len(bypass) == 0 {
-			bypass = grokLookupVars(grokNoProxyKeys, lookup)
-		}
+		out = slices.DeleteFunc(out, func(entry string) bool {
+			name, _, ok := strings.Cut(entry, "=")
+			return ok && grokIsVar(name, grokNoProxyKeys)
+		})
+		bypass = grokLookupVars(grokNoProxyKeys, lookup)
 	}
 	if len(bypass) == 0 {
 		return append(out, "NO_PROXY="+grokAddLoopbackBypass(""))
@@ -74,13 +76,20 @@ func grokProxyVars(env, keys []string) map[string]string {
 		name, value, ok := strings.Cut(entry, "=")
 		if ok {
 			for _, key := range keys {
-				if name == key || (runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
+				if grokIsVar(name, []string{key}) {
 					values[key] = value
 				}
 			}
 		}
 	}
 	return values
+}
+
+// Windows environment names are case-insensitive.
+func grokIsVar(name string, keys []string) bool {
+	return slices.ContainsFunc(keys, func(key string) bool {
+		return name == key || (runtime.GOOS == "windows" && strings.EqualFold(name, key))
+	})
 }
 
 func grokAddLoopbackBypass(value string) string {

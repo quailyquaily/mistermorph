@@ -32,9 +32,18 @@ func TestGrokQuotaProxyPrecedence(t *testing.T) {
 		{"explicit empty coder proxy does not inherit runtime bypass", []string{"HTTPS_PROXY="},
 			map[string]string{"HTTPS_PROXY": "http://app.fixture.invalid", "NO_PROXY": "*"},
 			map[string]string{"HTTPS_PROXY": "", "NO_PROXY": loopback}},
-		{"runtime proxy keeps coder bypass", []string{"NO_PROXY=coder-private.fixture.invalid"},
+		{"runtime proxy uses runtime bypass, not coder bypass", []string{"NO_PROXY=coder-private.fixture.invalid", "no_proxy=*", "No_Proxy_Other=kept"},
 			map[string]string{"HTTPS_PROXY": "http://app.fixture.invalid", "no_proxy": "app.fixture.invalid"},
-			map[string]string{"HTTPS_PROXY": "http://app.fixture.invalid", "NO_PROXY": "coder-private.fixture.invalid," + loopback}},
+			map[string]string{"HTTPS_PROXY": "http://app.fixture.invalid", "no_proxy": "app.fixture.invalid," + loopback, "No_Proxy_Other": "kept"}},
+		{"runtime proxy without runtime bypass drops coder bypass", []string{"NO_PROXY=coder-private.fixture.invalid", "no_proxy=*"},
+			map[string]string{"HTTPS_PROXY": "http://app.fixture.invalid"},
+			map[string]string{"HTTPS_PROXY": "http://app.fixture.invalid", "NO_PROXY": loopback}},
+		{"coder bypass kept when no proxy is inherited", []string{"NO_PROXY=coder-private.fixture.invalid"},
+			map[string]string{"no_proxy": "app.fixture.invalid"},
+			map[string]string{"NO_PROXY": "coder-private.fixture.invalid"}},
+		{"coder bypass kept under CGI", []string{"no_proxy=coder-private.fixture.invalid"},
+			map[string]string{"REQUEST_METHOD": "GET", "HTTP_PROXY": "http://header.fixture.invalid", "NO_PROXY": "app.fixture.invalid"},
+			map[string]string{"no_proxy": "coder-private.fixture.invalid"}},
 		{"CGI keeps coder proxy without runtime bypass", []string{"HTTPS_PROXY=http://coder.fixture.invalid"},
 			map[string]string{"REQUEST_METHOD": "GET", "HTTP_PROXY": "http://header.fixture.invalid", "NO_PROXY": "app.fixture.invalid"},
 			map[string]string{"HTTPS_PROXY": "http://coder.fixture.invalid", "NO_PROXY": loopback}},
@@ -67,8 +76,8 @@ func TestGrokQuotaProxyPrecedence(t *testing.T) {
 			}
 			delete(got, "HOME")
 			want := tc.want
-			if runtime.GOOS == "windows" && len(grokProxyVars(tc.coder, grokNoProxyKeys)) != 0 {
-				// Windows treats both names as the same variable, so a coder's bypass is set under both.
+			if runtime.GOOS == "windows" && len(grokProxyVars(tc.coder, grokProxyKeys)) != 0 && len(grokProxyVars(tc.coder, grokNoProxyKeys)) != 0 {
+				// Windows treats both names as the same variable, so a coder's bypass, used with its proxy, is set under both.
 				want = maps.Clone(want)
 				bypass := want["NO_PROXY"]
 				if bypass == "" {
