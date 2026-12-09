@@ -207,7 +207,11 @@ impl Shell {
 
     fn send_visibility(&self, window: &Window) {
         if matches!(self.state, State::Running) {
-            let data = json!({ "visible": window.is_visible(), "focused": window.is_window_active() });
+            // Read on this send. The activation observer and the visibility-only observer both
+            // come here, as does the send when the backend becomes ready, so each of them reports
+            // the window as it is now rather than GPUI's cached activation.
+            let attention = crate::attention::for_window(window);
+            let data = json!({ "visible": attention.visible, "focused": attention.focused });
             let _ = self.host.send("morph.visibility", data);
         }
     }

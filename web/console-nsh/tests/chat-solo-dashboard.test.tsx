@@ -338,6 +338,96 @@ test("a topic open in a window nobody looks at is not viewed: its completion wai
   expect(inGroup(app, "waiting", ["a"])).toEqual([]);
 });
 
+test("opening one completed unread thread clears only that marker, and an open thread's completion follows focus", async () => {
+  const ids = ["a", "b"];
+  const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [idle("a", "t1", 30), idle("b", "u1", 30)] });
+  const { app } = await openSoloWork(w);
+  await app.waitFor(heading("waiting"));
+  w.activity = [idle("a", "t2", 1), idle("b", "u2", 1)];
+  await poll(app);
+  await openGroups(app);
+  expect(inGroup(app, "waiting", ids)).toEqual(ids);
+  noteIs(app, "a", "Completed, not viewed yet");
+  noteIs(app, "b", "Completed, not viewed yet");
+  expect(app.count("id:solo-thread-a-done") + app.count("id:solo-thread-b-done")).toBe(2);
+
+  // Opening one thread, with the window focused, clears only that marker.
+  await app.press(row("a"));
+  await app.waitFor("text:Conversation of a.");
+  await poll(app);
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await settle(app);
+  expect(inGroup(app, "waiting", ids)).toEqual(["b"]);
+  expect(app.count("id:solo-thread-a-done")).toBe(0);
+  expect(app.count("id:solo-thread-b-done")).toBe(1);
+  noteIs(app, "b", "Completed, not viewed yet");
+
+  // Leave, reopen, and a list refresh: it stays cleared, and the other thread stays unread.
+  await app.press(row("a"));
+  await app.waitFor("text:Conversation of a.");
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await poll(app);
+  await app.press("id:nav-todo");
+  await settle(app);
+  await app.press("id:nav-chat");
+  await settle(app, 2000);
+  await openGroups(app);
+  expect(inGroup(app, "waiting", ids)).toEqual(["b"]);
+  expect(app.count("id:solo-thread-a-done")).toBe(0);
+  noteIs(app, "b", "Completed, not viewed yet");
+
+  // Already open and focused: the completion is acknowledged now.
+  await app.press(row("a"));
+  await app.waitFor("text:Conversation of a.");
+  await app.host.send("morph.visibility", { visible: true, focused: true });
+  w.activity = [idle("a", "t3", 0), idle("b", "u2", 1)];
+  await poll(app);
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await settle(app);
+  expect(inGroup(app, "waiting", ids)).toEqual(["b"]);
+  expect(app.count("id:solo-thread-a-done")).toBe(0);
+
+  // Already open and unfocused: it stays unread. Focus on the dashboard does not view it.
+  // Opening it again while focused does.
+  await app.press(row("a"));
+  await app.waitFor("text:Conversation of a.");
+  await app.host.send("morph.visibility", { visible: true, focused: false });
+  w.activity = [idle("a", "t4", 0), idle("b", "u2", 1)];
+  await poll(app);
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await poll(app);
+  expect(inGroup(app, "waiting", ids)).toEqual(ids);
+  await app.host.send("morph.visibility", { visible: true, focused: true });
+  await poll(app);
+  expect(inGroup(app, "waiting", ids)).toEqual(ids);
+  noteIs(app, "a", "Completed, not viewed yet");
+  await app.press(row("a"));
+  await app.waitFor("text:Conversation of a.");
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await settle(app);
+  expect(inGroup(app, "waiting", ids)).toEqual(["b"]);
+  expect(app.count("id:solo-thread-a-done")).toBe(0);
+
+  // The other return: focus comes back while that thread is still open, so it is viewed then.
+  await app.press(row("b"));
+  await app.waitFor("text:Conversation of b.");
+  await app.host.send("morph.visibility", { visible: true, focused: false });
+  w.activity = [idle("a", "t4", 0), idle("b", "u3", 0)];
+  await poll(app);
+  await app.host.send("morph.visibility", { visible: true, focused: true });
+  await settle(app);
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await poll(app);
+  expect(inGroup(app, "waiting", ids)).toEqual([]);
+  expect(app.count("id:solo-thread-a-done") + app.count("id:solo-thread-b-done")).toBe(0);
+});
+
 test("a new session starts from its own baseline: the archive is not unread", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [idle("a", "t9", 1), idle("b", "u9", 1)] });
   const { app } = await openSoloWork(w);
