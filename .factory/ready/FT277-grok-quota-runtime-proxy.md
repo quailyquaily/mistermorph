@@ -29,3 +29,9 @@ verdict: pass
 notes:
 - [P2] internal/coderusage/grok_proxy.go:25: if the coder supplies its own proxy but no bypass list, the quota reader still inherits the runtime bypass list. A runtime-wide bypass can therefore take the read off the explicitly configured coder proxy. Inherit the runtime bypass only when inheriting the runtime proxy, and keep the coder's own bypass and loopback handling separate.
 - Claude Code reviewed the four changed Go files. The factory checks (gofmt, go vet ./..., and go test ./...) all passed. No Console source changed. No installs. Live Grok routing and Windows behavior were not verified.
+
+## factory · 2026-12-09 22:56
+Renumbered from FT274 to FT277: FT274 was already taken by `FT274-codex-env-key-and-removed-api-base`
+(in `done/`) when this item was added, so two items shared the number. Nothing else changes. The
+branch keeps its name, `factory/FT274-grok-quota-runtime-proxy`, as the header says; the review
+above stands for the same head.
