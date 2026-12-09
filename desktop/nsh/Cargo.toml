@@ -32,7 +32,9 @@ log = "0.4"
 mime_guess = "2"
 notify-rust = "4"
 nsh-base = "=0.8.0"
-nsh-engine = { version = "=0.8.0", default-features = false }
+# GPUI 0.8.0 enables WebSockets in nsh-core only. Solo's JavaScript WebSocket also
+# needs the engine feature, which turns on the native transport in nsh-js.
+nsh-engine = { version = "=0.8.0", default-features = false, features = ["websocket"] }
 # The Console imports Speech from the nsh-extra nshm (nsh 0.7 moved it out of nsh): its bundle
 # (`nsh build`, build.rs) imports the module, so the app registers it (main.rs). The Console only
 # records with this app's own recorder (src/voice.rs); the module is here for the import.
@@ -75,6 +77,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 # tests/nsh_features.rs reads the manifests; already in the lock via GPUI.
 toml = "0.8"
+# Run the desktop engine against a loopback WebSocket without starting the live app.
+nsh-core = { version = "=0.8.0", default-features = false }
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
