@@ -35,3 +35,6 @@ Renumbered from FT274 to FT277: FT274 was already taken by `FT274-codex-env-key-
 (in `done/`) when this item was added, so two items shared the number. Nothing else changes. The
 branch keeps its name, `factory/FT274-grok-quota-runtime-proxy`, as the header says; the review
 above stands for the same head.
+
+## factory · 2026-12-10 08:32
+Held out of `v0.3.179` and returned for review. The prior review identified a routing defect still present at `111fc548`: an explicit coder proxy without a coder bypass list can inherit the runtime bypass list. Keep the proxy and bypass settings from the same source, retain loopback handling, and verify proxy precedence before this item returns to ready. PR #96 left open.

@@ -46,3 +46,6 @@ notes:
 - [P3] web/vitepress/docs/guide/config-reference.md:124: list the new pool and source settings in the config reference.
 
 Validation: gofmt, go vet and the full Go suite passed on rerun (umask 022, four-minute per-package timeout). The initial Go failure was an unrelated skill-install permissions test under umask 077. Console nsh check passed; the Console suite passed all 247 files after its built-in retries. The seven Console translations are present. go.mod only promotes x/sync to a direct dependency without changing its version. No installs. Real runtimes and provider credentials were not used; cross-pool isolation was reviewed statically.
+
+## factory · 2026-12-10 08:32
+Merged into `master` at `2a3eadaad9c16f2be079c2faf6253640d55c044f`; released in `v0.3.179`. Linked PR #97: already merged. Factory branch retained.

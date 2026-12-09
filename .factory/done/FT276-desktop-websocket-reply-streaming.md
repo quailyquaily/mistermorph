@@ -38,3 +38,6 @@ verdict: pass
 notes:
 - No findings. The required Go formatting, vet, and test gate passed. The Linux desktop suite built the shell and passed, including the locked WebSocket test and GPUI feature check (5 existing tests ignored). Linux used local pkg-config metadata for system libraries. The lockfile adds only dependency edges for the feature and test; no nsh or gpui-fast versions changed. The README feature notes remain accurate.
 - The running desktop app with the real Console and Go backend was not tested end to end; macOS and Windows were not run in this review.
+
+## factory · 2026-12-10 08:32
+Merged into `master` at `846d7b3aa5f8b2bb74205f7700b2551b38a73834`; released in `v0.3.179`. Linked PR #98: already merged. Factory branch retained.
