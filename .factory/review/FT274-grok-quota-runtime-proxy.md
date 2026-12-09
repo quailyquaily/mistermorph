@@ -1,0 +1,24 @@
+---
+source: pr #96
+branch: factory/FT274-grok-quota-runtime-proxy
+round: 1
+---
+# Grok quota reads inherit the runtime's proxy
+
+## lyric · 2026-12-09 22:03
+Copied from GitHub PR #96 (`fix(coderusage): inherit runtime proxy for Grok quota reads`, by
+linhui0813-byte). Put straight into review: the branch is the PR's head as it stands (`111fc548`),
+with no build of ours on top. Review it against what the PR says it does.
+
+What the PR says it does: a follow-up to #94 and #95 (issue #93). The Grok quota child still starts
+in the filtered coder environment, so it cannot reach the provider when the runtime needs a proxy.
+The change uses the runtime's proxy environment for Grok's JSON and `/usage` reads when the coder
+environment has no explicit proxy. It keeps bypass settings, loopback included, and does not expose
+authenticated-proxy diagnostics. It does not change the environment of coding sessions, shell
+commands or other quota readers, and adds no settings or flags. Files: `internal/coderusage/`
+`grok_proxy.go`, `grok_read.go` and their tests.
+
+Check in particular:
+
+- That only the Grok quota reads get the proxy, and nothing else's environment changes.
+- That a proxy URL with credentials never reaches a log, an error or the Console.
