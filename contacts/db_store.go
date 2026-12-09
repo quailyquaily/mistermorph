@@ -443,9 +443,10 @@ func (s *DBStore) ContactStatus(ctx context.Context, contactID string) (Status, 
 }
 
 // PutContact records a contact seen in a chat. A paired contact stays paired, the owner flag and
-// the status stay as stored (an inactive contact becomes active again only when it is paired),
-// and a new contact is active. Going over the active limit moves the longest-quiet active
-// contacts to inactive, in the same transaction.
+// the status stay as stored, and a new contact is active. An inactive contact becomes active
+// again only when it is paired; one a person deactivated (deactivated_by empty) stays inactive
+// even then, until a put that newly pairs it. Going over the active limit moves the longest-quiet
+// active contacts to inactive, in the same transaction.
 func (s *DBStore) PutContact(ctx context.Context, contact Contact) error {
 	contact, err := canonicalContact(contact)
 	if err != nil {
@@ -462,12 +463,14 @@ func (s *DBStore) PutContact(ctx context.Context, contact Contact) error {
 		row := contactRow{contact: contact, status: StatusActive}
 		row.contact.Owner = false
 		if ok {
+			newPairing := row.contact.Paired && !stored.contact.Paired
 			if stored.contact.Paired {
 				row.contact.Paired = true
 			}
 			row.contact.Owner = stored.contact.Owner
 			row.createdAt = stored.createdAt
-			if stored.status == StatusInactive && !row.contact.Paired {
+			keptByPerson := stored.deactivatedBy == "" && !newPairing
+			if stored.status == StatusInactive && (!row.contact.Paired || keptByPerson) {
 				row.status = StatusInactive
 				row.deactivatedBy = stored.deactivatedBy
 			}
@@ -477,6 +480,33 @@ func (s *DBStore) PutContact(ctx context.Context, contact Contact) error {
 		}
 		return enforceActiveLimit(ctx, tx)
 	})
+}
+
+// UpdateContact changes a stored contact in one transaction: update gets the contact as it is
+// stored now, and what it does not change stays as stored. The contact's ID, paired and owner
+// flags and status are not changed. It reports whether the contact exists.
+func (s *DBStore) UpdateContact(ctx context.Context, contactID string, update func(*Contact)) (bool, error) {
+	if update == nil {
+		return false, fmt.Errorf("update is required")
+	}
+	found := false
+	err := s.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		row, ok, err := getContactRow(ctx, tx, contactID)
+		if err != nil || !ok {
+			return err
+		}
+		found = true
+		id, paired, owner := row.contact.ContactID, row.contact.Paired, row.contact.Owner
+		update(&row.contact)
+		canonical, err := canonicalContact(row.contact)
+		if err != nil {
+			return err
+		}
+		canonical.ContactID, canonical.Paired, canonical.Owner = id, paired, owner
+		row.contact = canonical
+		return writeContactRow(ctx, tx, row)
+	})
+	return found, err
 }
 
 // SetContactStatus moves a contact to the active or inactive list, as a person does. It reports

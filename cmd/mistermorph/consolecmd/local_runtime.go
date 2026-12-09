@@ -77,6 +77,7 @@ const (
 	consoleLocalEndpointURL        = "in-process://console-local"
 	consoleTopicTitleMaxChars      = 72
 	consoleRuntimeClosedTaskError  = "console runtime closed"
+	consoleTopicDeletedTaskError   = "topic deleted"
 	consoleWorkerPanicTaskError    = "conversation worker panicked"
 	consoleApprovalShutdownActor   = "system:console_shutdown"
 	consoleApprovalShutdownComment = "console runtime closed before approval decision"
@@ -2506,6 +2507,9 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 		traceID = job.TaskID
 	}
 	logger = logger.With("task_id", job.TaskID, "trace_id", traceID)
+	if r.cancelTaskOfDeletedTopic(job, logger) {
+		return
+	}
 	if err := runtimecore.MarkTaskRunning(r.store, job.TaskID); err != nil {
 		logger.Error("console_task_state_write_error", "status", daemonruntime.TaskRunning, "error", err.Error())
 		return
@@ -2619,6 +2623,14 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 			}
 			_ = replySink.Abort(context.Background(), errors.New(displayErr))
 			streamTracker.LogSummary("failed")
+			return
+		}
+		// A delete stops the run the topic has; one that came before this run had its lease is
+		// seen here instead.
+		if r.cancelTaskOfDeletedTopic(job, logger) {
+			lease.Finish()
+			previewSink.Close()
+			streamTracker.LogSummary("canceled")
 			return
 		}
 		runCtx = lease.Context
@@ -2773,6 +2785,23 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	}
 	_ = replySink.Finalize(context.Background(), output)
 	streamTracker.LogSummary("done")
+}
+
+// cancelTaskOfDeletedTopic ends a job whose topic was deleted while it waited (in the topic's
+// queue, on the bus, or for an approval) as canceled, and reports whether it did: the job must
+// not run.
+func (r *consoleLocalRuntime) cancelTaskOfDeletedTopic(job consoleLocalTaskJob, logger *slog.Logger) bool {
+	topic, ok := r.store.GetTopic(job.TopicID)
+	if !ok || topic.DeletedAt == nil {
+		return false
+	}
+	if err := runtimecore.MarkTaskFailed(r.store, job.TaskID, consoleTopicDeletedTaskError, true); err != nil {
+		logger.Error("console_task_state_write_error", "status", daemonruntime.TaskCanceled, "error", err.Error())
+	}
+	if r.streamHub != nil {
+		r.streamHub.PublishStatus(job.TaskID, string(daemonruntime.TaskCanceled))
+	}
+	return true
 }
 
 func (r *consoleLocalRuntime) handleDroppedTaskJob(_ string, job consoleLocalTaskJob) {

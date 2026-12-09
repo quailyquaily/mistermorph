@@ -1,12 +1,14 @@
 package codexauth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/fsstore"
@@ -42,6 +44,8 @@ func ReadToken(stateDir string) (Token, bool, error) {
 	return normalizeToken(token), true, nil
 }
 
+// WriteToken writes the token file as it is given. A sign-in goes through Login, which keeps it
+// apart from a refresh's write.
 func WriteToken(stateDir string, token Token) error {
 	now := time.Now().UTC()
 	token = normalizeToken(token)
@@ -52,6 +56,8 @@ func WriteToken(stateDir string, token Token) error {
 	return fsstore.WriteJSONAtomic(TokenPath(stateDir), token, fsstore.FileOptions{DirPerm: 0o700, FilePerm: 0o600})
 }
 
+// DeleteToken removes the token file. A sign-out goes through Logout, which keeps it apart from a
+// refresh's write.
 func DeleteToken(stateDir string) (bool, error) {
 	path := TokenPath(stateDir)
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
@@ -64,6 +70,39 @@ func DeleteToken(stateDir string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// storeMu and the lock file beside the token file keep the token's writers apart: a sign-in, a
+// sign-out and the end of a refresh, in this process and in the others that share the state folder.
+var storeMu sync.Mutex
+
+// tokenLockWait is how long a writer waits for another one's hold on the token file.
+const tokenLockWait = 10 * time.Second
+
+func withTokenLock(stateDir string, fn func() error) error {
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), tokenLockWait)
+	defer cancel()
+	return fsstore.WithLock(ctx, TokenPath(stateDir)+".lck", fn)
+}
+
+// Login stores the token of a finished sign-in. A refresh of the token it replaces that is still
+// on its way does not undo it.
+func Login(stateDir string, token Token) error {
+	return withTokenLock(stateDir, func() error { return WriteToken(stateDir, token) })
+}
+
+// Logout deletes the stored token and reports whether there was one. A refresh that is still on
+// its way does not bring the token back.
+func Logout(stateDir string) (bool, error) {
+	removed := false
+	err := withTokenLock(stateDir, func() error {
+		var err error
+		removed, err = DeleteToken(stateDir)
+		return err
+	})
+	return removed, err
 }
 
 func ReadStatus(stateDir string, now time.Time) Status {

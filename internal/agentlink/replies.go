@@ -32,7 +32,9 @@ type replyWaiter struct {
 
 // ExpectReply is called before sending messageID to the agent to: while the returned channel is
 // open, that agent's reply to the message goes to it instead of the handler. stop closes it. A reply
-// that comes later goes to the handler, and AskOrigin tells it which conversation asked.
+// that comes later goes to the handler, and AskOrigin tells it which conversation asked. A reply
+// taken just before stop is still in the closed channel: the caller reads it once more after stop,
+// since the node has accepted that reply and will not hand it over again.
 func (n *Node) ExpectReply(messageID, to string, origin Origin) (replies <-chan Message, stop func()) {
 	messageID = strings.TrimSpace(messageID)
 	to = strings.TrimSpace(to)
@@ -46,6 +48,8 @@ func (n *Node) ExpectReply(messageID, to string, origin Origin) (replies <-chan 
 		n.mu.Lock()
 		if n.replies[messageID] == w {
 			delete(n.replies, messageID)
+			// Replies are sent to w.ch only under n.mu and while w is in n.replies.
+			close(w.ch)
 		}
 		n.mu.Unlock()
 	}

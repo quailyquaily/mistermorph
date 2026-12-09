@@ -189,7 +189,9 @@ list's tag view is arranged: `tag_order` lists the tag groups in order, and
 Groups are named `tag:<tag>` (lower case) and `pinned`.
 
 Deleting a topic uses `DELETE /topics/{topic_id}` and returns 204 with no body.
-Console also stops topic work and removes its context. This is distinct from
+Console also stops topic work and removes its context: the running task is
+stopped, and a task still waiting in the topic ends `canceled` with the error
+`topic deleted`, without running. This is distinct from
 stopping an execution or resetting its model context.
 
 ## Workspaces and files

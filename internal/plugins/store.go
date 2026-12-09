@@ -52,7 +52,25 @@ func NewStore(stateDir string) *Store {
 	return &Store{stateDir: stateDir, dir: filepath.Join(stateDir, DirName)}
 }
 
-func (s *Store) indexPath() string { return filepath.Join(s.dir, "plugins.json") }
+// indexName is the index of installed plugins, a file beside their folders: no plugin is named so.
+const indexName = "plugins.json"
+
+// indexLockWait is how long a change waits for another one's hold on the index.
+const indexLockWait = 30 * time.Second
+
+func (s *Store) indexPath() string { return filepath.Join(s.dir, indexName) }
+
+// locked runs fn while holding the index: every change reads it, changes it and writes it back, in
+// this process (the Console's routes, the chat tools) and in others (the CLI, another runtime on
+// the same state folder), and none may write over another's.
+func (s *Store) locked(fn func() error) error {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), indexLockWait)
+	defer cancel()
+	return fsstore.WithLock(ctx, filepath.Join(s.dir, ".index.lck"), fn)
+}
 
 // DataDir is the folder a plugin keeps its own data in.
 func (s *Store) DataDir(name string) string { return filepath.Join(s.dir, ".data", name) }
@@ -124,12 +142,13 @@ func (s *Store) Install(ctx context.Context, opts InstallOptions) (Record, error
 	if source == "" {
 		return Record{}, errors.New("no plugin source given")
 	}
-	records, err := s.List()
-	if err != nil {
+	// An index that cannot be read fails the install before anything is fetched.
+	if _, err := s.List(); err != nil {
 		return Record{}, err
 	}
 	record := Record{Enabled: true, InstalledAt: time.Now().UTC().Format(time.RFC3339)}
 	var checkout, staging string
+	var err error
 	if info, statErr := os.Stat(source); statErr == nil && info.IsDir() {
 		abs, err := filepath.Abs(source)
 		if err != nil {
@@ -154,35 +173,54 @@ func (s *Store) Install(ctx context.Context, opts InstallOptions) (Record, error
 	if err := resolveEntry(checkout, strings.TrimSpace(opts.Entry), &record); err != nil {
 		return Record{}, err
 	}
-	return s.adopt(records, record, checkout)
+	return s.adopt(record, checkout)
 }
 
 // adopt makes a fetched plugin an installed one: a clone is moved into the store, and the record
-// is saved once the plugin loads.
-func (s *Store) adopt(records []Record, record Record, checkout string) (Record, error) {
-	for _, existing := range records {
-		if strings.EqualFold(existing.Name, record.Name) {
-			return Record{}, fmt.Errorf("plugin %q is already installed (update or remove it first)", existing.Name)
-		}
+// is saved once the plugin loads. The index is held from reading it to saving it.
+func (s *Store) adopt(record Record, checkout string) (Record, error) {
+	// The name is also the clone's folder beside the index: checked here too, whoever made the record.
+	if !ValidName(record.Name) {
+		return Record{}, fmt.Errorf("invalid plugin name %q", record.Name)
 	}
-	if !record.Linked {
-		target := filepath.Join(s.dir, record.Name)
-		if _, err := os.Lstat(target); err == nil {
-			if err := os.RemoveAll(target); err != nil {
-				return Record{}, err
+	err := s.locked(func() error {
+		records, err := s.List()
+		if err != nil {
+			return err
+		}
+		for _, existing := range records {
+			if strings.EqualFold(existing.Name, record.Name) {
+				return fmt.Errorf("plugin %q is already installed (update or remove it first)", existing.Name)
 			}
 		}
-		if err := os.Rename(checkout, target); err != nil {
-			return Record{}, err
-		}
-	}
-	if _, err := s.Load(record); err != nil {
 		if !record.Linked {
-			_ = os.RemoveAll(filepath.Join(s.dir, record.Name))
+			target := filepath.Join(s.dir, record.Name)
+			// What an install that did not finish left is replaced; anything else there is not a
+			// plugin's folder and is not this install's to delete.
+			if info, err := os.Lstat(target); err == nil {
+				if !info.IsDir() {
+					return fmt.Errorf("cannot install plugin %q: %s is in the way and is not a plugin folder", record.Name, target)
+				}
+				if err := os.RemoveAll(target); err != nil {
+					return err
+				}
+			}
+			if err := os.Rename(checkout, target); err != nil {
+				return err
+			}
 		}
+		if _, err := s.Load(record); err != nil {
+			if !record.Linked {
+				_ = os.RemoveAll(filepath.Join(s.dir, record.Name))
+			}
+			return err
+		}
+		return s.save(append(records, record))
+	})
+	if err != nil {
 		return Record{}, err
 	}
-	return record, s.save(append(records, record))
+	return record, nil
 }
 
 // resolveEntry names the plugin in checkout: its own plugin.json, or the marketplace entry asked for.
@@ -278,21 +316,33 @@ func git(ctx context.Context, dir string, args ...string) error {
 	return nil
 }
 
-func (s *Store) change(name string, fn func(records []Record, i int) ([]Record, error)) error {
-	records, err := s.List()
-	if err != nil {
-		return err
-	}
+// find returns the record named name in records and its place there.
+func find(records []Record, name string) (int, error) {
 	for i := range records {
 		if strings.EqualFold(records[i].Name, name) {
-			records, err = fn(records, i)
-			if err != nil {
-				return err
-			}
-			return s.save(records)
+			return i, nil
 		}
 	}
-	return fmt.Errorf("plugin %q is not installed", name)
+	return -1, fmt.Errorf("plugin %q is not installed", name)
+}
+
+// change applies fn to the index as it is now, holding it from the read to the save.
+func (s *Store) change(name string, fn func(records []Record, i int) ([]Record, error)) error {
+	return s.locked(func() error {
+		records, err := s.List()
+		if err != nil {
+			return err
+		}
+		i, err := find(records, name)
+		if err != nil {
+			return err
+		}
+		records, err = fn(records, i)
+		if err != nil {
+			return err
+		}
+		return s.save(records)
+	})
 }
 
 // SetEnabled switches a plugin on or off.
@@ -324,21 +374,31 @@ func (s *Store) Remove(name string) error {
 // Update brings a cloned plugin to its source's latest commit. A linked plugin has nothing to
 // update: it is read in place.
 func (s *Store) Update(ctx context.Context, name string) error {
-	return s.change(name, func(records []Record, i int) ([]Record, error) {
-		r := records[i]
-		if r.Builtin {
-			return nil, fmt.Errorf("plugin %q comes with the program and is updated with it", r.Name)
-		}
-		if r.Linked {
-			return records, nil
-		}
-		dir := filepath.Join(s.dir, r.Name)
-		if err := git(ctx, dir, "fetch", "--depth", "1", "origin"); err != nil {
-			return nil, err
-		}
-		if err := git(ctx, dir, "reset", "--hard", "FETCH_HEAD"); err != nil {
-			return nil, err
-		}
+	records, err := s.List()
+	if err != nil {
+		return err
+	}
+	i, err := find(records, name)
+	if err != nil {
+		return err
+	}
+	r := records[i]
+	if r.Builtin {
+		return fmt.Errorf("plugin %q comes with the program and is updated with it", r.Name)
+	}
+	if r.Linked {
+		return nil
+	}
+	// The fetch can take minutes: the index is not held meanwhile, and is read again for the save,
+	// so what others changed in that time stays.
+	dir := filepath.Join(s.dir, r.Name)
+	if err := git(ctx, dir, "fetch", "--depth", "1", "origin"); err != nil {
+		return err
+	}
+	if err := git(ctx, dir, "reset", "--hard", "FETCH_HEAD"); err != nil {
+		return err
+	}
+	return s.change(r.Name, func(records []Record, i int) ([]Record, error) {
 		records[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		return records, nil
 	})

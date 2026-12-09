@@ -326,8 +326,16 @@ func (s *ConsoleFileStore) UpsertWithTrigger(info TaskInfo, trigger TaskTrigger,
 	defer unlock()
 
 	info.TopicID = s.normalizeTopicIDLocked(info.TopicID)
-	if topic, ok := s.topics[info.TopicID]; ok && topicDeleted(topic) {
-		if _, exists := s.items[info.ID]; !exists {
+	currentTopic, topicExists := s.topics[info.TopicID]
+	revived := false
+	if topicExists && topicDeleted(currentTopic) {
+		if info.TopicID == ConsoleAwarenessTopicID {
+			// The Awareness topic is the runtime's own: every heartbeat and poke records its task
+			// there. A store that holds a deleted one (DeleteTopic used to accept it) gets it back
+			// with the next run, in the same journal event as the task.
+			currentTopic.DeletedAt = nil
+			revived = true
+		} else if _, exists := s.items[info.ID]; !exists {
 			return fmt.Errorf("topic %q was deleted", info.TopicID)
 		}
 	}
@@ -339,7 +347,6 @@ func (s *ConsoleFileStore) UpsertWithTrigger(info TaskInfo, trigger TaskTrigger,
 			}
 		}
 	}
-	currentTopic, topicExists := s.topics[info.TopicID]
 	effectiveTrigger := s.triggerForTaskLocked(info.ID, trigger)
 	// A run a TODO item's schedule fired moves its topic up when it ends, and only when it came
 	// to something (see UpdateWithTrigger); any other task moves its topic up as it is recorded.
@@ -359,7 +366,7 @@ func (s *ConsoleFileStore) UpsertWithTrigger(info TaskInfo, trigger TaskTrigger,
 	s.items[info.ID] = info
 	s.updateTaskOrderLocked(previous, existed, info)
 	s.topics[topic.ID] = topic
-	if !topicExists || topicOrderChanged(previousTopic, topic) {
+	if !topicExists || revived || topicOrderChanged(previousTopic, topic) {
 		s.orderedTopicIDs = upsertOrderedTopicID(s.orderedTopicIDs, s.topics, topic.ID)
 	}
 	if taskdomain.HasTaskTrigger(trigger) {
@@ -781,8 +788,9 @@ func (s *ConsoleFileStore) DeleteTopic(id string) (bool, error) {
 	}
 	id = strings.TrimSpace(id)
 	// An Agent Link agent's topic stays: its next message would land in a deleted topic. So does a
-	// TODO item's topic, for its next run, and Solo, the owner's one conversation.
-	if id == "" || id == ConsoleDefaultTopicID || id == ConsoleSoloTopicID || IsAgentLinkTopicID(id) || IsCronTopicID(id) {
+	// TODO item's topic, for its next run, Solo, the owner's one conversation, and Awareness, where
+	// every heartbeat and poke records its run.
+	if id == "" || IsReservedTopicID(id) {
 		return false, nil
 	}
 	now := time.Now().UTC()

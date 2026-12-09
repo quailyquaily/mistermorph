@@ -102,6 +102,8 @@ export interface ChatRowContext {
   /** Opens an entry in the detail panel, or closes it when it already shows that entry. */
   onOpenDetail: (detail: ActivityDetailRef) => void;
   onTimeClick: (item: HistoryItem) => void;
+  /** Whether a decision on the row's approval is on its way: its buttons wait for the answer. */
+  approvalBusy?: (item: HistoryItem) => boolean;
   onApprove: (item: HistoryItem) => void;
   onDeny: (item: HistoryItem) => void;
   onQuestionAnswer: (item: HistoryItem, answer: QuestionAnswer) => void;
@@ -371,7 +373,8 @@ export function ChatHistoryItem(props: {
   // An install's card shows its preview in place of the call's reasons and parameters.
   const installPreview = () => skillInstall() || pluginInstall();
   const approvalParams = () => (installPreview() ? [] : approvalParameterEntries(item()?.approval?.toolParams));
-  const approveDisabled = () => Boolean(item()?.approvalBusy) || Boolean(installPreview() && !installPreview()?.canApprove);
+  const approvalBusy = () => ctx.approvalBusy?.(item()) ?? false;
+  const approveDisabled = () => approvalBusy() || Boolean(installPreview() && !installPreview()?.canApprove);
   const approvalMessageVisible = () =>
     approvalPending() && approvalMessage() !== "" && approvalReasons().length === 0 && approvalParams().length === 0;
   const approvalHeading = () => (approvalPending() ? t("chat_approval_title") : String(item()?.text || approvalMessage()).trim());
@@ -627,7 +630,7 @@ export function ChatHistoryItem(props: {
           </If>
           <If when={approvalPending()}>
             <View class="flex-row justify-end gap-2">
-              <Button variant="plain" size="xs" label={t("chat_approval_deny")} disabled={item()?.approvalBusy} onPress={() => ctx.onDeny(item())} />
+              <Button variant="plain" size="xs" label={t("chat_approval_deny")} disabled={approvalBusy()} onPress={() => ctx.onDeny(item())} />
               <Button variant="primary" size="xs" label={t("chat_approval_approve")} disabled={approveDisabled()} onPress={() => ctx.onApprove(item())} />
             </View>
           </If>

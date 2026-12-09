@@ -279,7 +279,12 @@ func (s *slackRuntimeState) enqueueInbound(ctx context.Context, msg busruntime.B
 			return err
 		}
 	}
-	if err := s.runner.Enqueue(ctx, msg.ConversationKey, buildJob); err != nil {
+	// This runs on the bus shard that also delivers this conversation's replies, with the socket
+	// loop waiting on it: it must not wait for room in the conversation's queue.
+	if err := s.runner.TryEnqueue(msg.ConversationKey, buildJob); err != nil {
+		if errors.Is(err, runtimecore.ErrConversationQueueFull) {
+			return s.refuseQueueFull(ctx, msg.ConversationKey, inbound, jobTaskID)
+		}
 		if stateErr := runtimecore.MarkTaskFailed(s.taskStore, jobTaskID, strings.TrimSpace(err.Error()), taskdomain.EndedByCancellation(ctx, err)); stateErr != nil {
 			return fmt.Errorf("enqueue slack task: %v; persist failed state: %w", err, stateErr)
 		}
@@ -299,6 +304,20 @@ func (s *slackRuntimeState) enqueueInbound(ctx context.Context, msg busruntime.B
 		Text:            text,
 		MentionUsers:    append([]string(nil), inbound.MentionUsers...),
 	})
+	return nil
+}
+
+// refuseQueueFull ends a message's task when its conversation already has a full queue waiting, and
+// tells the sender, so the bus handler never waits for room.
+func (s *slackRuntimeState) refuseQueueFull(ctx context.Context, conversationKey string, inbound slackbus.InboundMessage, taskID string) error {
+	s.logger.Warn("slack_conversation_queue_full", "conversation_key", conversationKey, "channel_id", inbound.ChannelID, "message_ts", inbound.MessageTS)
+	if err := runtimecore.MarkTaskFailed(s.taskStore, taskID, runtimecore.ConversationQueueFullTaskError, true); err != nil {
+		s.logger.Error("slack_task_state_write_error", "task_id", taskID, "status", daemonruntime.TaskCanceled, "error", err.Error())
+	}
+	correlationID := fmt.Sprintf("slack:busy:%s:%s", inbound.ChannelID, inbound.MessageTS)
+	if _, err := publishSlackBusOutbound(ctx, s.inprocBus, inbound.TeamID, inbound.ChannelID, runtimecore.ConversationQueueFullReply, inbound.ThreadTS, correlationID); err != nil {
+		s.logger.Warn("slack_bus_publish_error", "channel_id", inbound.ChannelID, "message_ts", inbound.MessageTS, "bus_error_code", string(busruntime.ErrorCodeOf(err)), "error", err.Error())
+	}
 	return nil
 }
 

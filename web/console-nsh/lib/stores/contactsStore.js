@@ -29,6 +29,15 @@ const useContactsStore = defineStore("contacts", {
     requestSeq: 0,
   }),
   actions: {
+    /** The session is over: the list goes, and an answer still on its way is not taken. */
+    forget() {
+      this.endpointRef = "";
+      this.items = [];
+      this.loaded = false;
+      this.loading = false;
+      this.error = "";
+      this.requestSeq += 1;
+    },
     async load(options = {}) {
       const endpointRef = normalizeEndpointRef(options.endpointRef);
       if (!endpointRef) {

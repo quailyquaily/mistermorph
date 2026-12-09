@@ -2,6 +2,7 @@ package topiccontext
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"sort"
@@ -26,7 +27,7 @@ var ErrNoStoredRequest = errors.New("the request was not kept for counting")
 // A provider that cannot count marks the snapshot so it is not asked again; other errors leave the
 // snapshot as it was.
 func (s *Store) CountSnapshot(ctx context.Context, conversationKey string, count CountFunc) (Snapshot, error) {
-	snapshot, ok, err := s.Snapshot(conversationKey)
+	snapshot, counted, ok, err := s.snapshotRow(conversationKey)
 	if err != nil || !ok {
 		return snapshot, err
 	}
@@ -41,10 +42,13 @@ func (s *Store) CountSnapshot(ctx context.Context, conversationKey string, count
 	if !found || stored.CapturedAt != snapshot.CapturedAt {
 		return snapshot, ErrNoStoredRequest
 	}
+	// The counting below takes several provider calls. A request the run makes meanwhile replaces
+	// the row (ObserveRequest); the result is then of a request that is no longer the newest, and
+	// is not saved over it.
 	groups, err := countGroups(ctx, stored, count)
 	if errors.Is(err, llm.ErrTokenCountUnsupported) {
 		snapshot.CountUnsupported = true
-		_ = s.saveSnapshot(snapshot)
+		_, _ = s.saveCountedSnapshot(snapshot, counted)
 		return snapshot, err
 	}
 	if err != nil {
@@ -53,11 +57,39 @@ func (s *Store) CountSnapshot(ctx context.Context, conversationKey string, count
 	applyCounts(&snapshot, groups)
 	snapshot.Method = MethodProvider
 	snapshot.CountedAt = time.Now().UTC().Format(time.RFC3339)
-	return snapshot, s.saveSnapshot(snapshot)
+	saved, err := s.saveCountedSnapshot(snapshot, counted)
+	if err != nil || saved {
+		return snapshot, err
+	}
+	// A newer request took the row while this one was counted: that one is the conversation's
+	// snapshot now.
+	if current, ok, err := s.Snapshot(conversationKey); err != nil || ok {
+		return current, err
+	}
+	return snapshot, nil
 }
 
-func (s *Store) saveSnapshot(snapshot Snapshot) error {
-	return s.writeSnapshot(snapshot, nil, false)
+// saveCountedSnapshot saves snapshot over the row it was counted from, whose stored text was was;
+// the stored request is kept. It reports false, and saves nothing, when the row is no longer that
+// one: another request was observed since (ObserveRequest), or the row is gone.
+func (s *Store) saveCountedSnapshot(snapshot Snapshot, was string) (bool, error) {
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		return false, err
+	}
+	db, err := s.handle()
+	if err != nil {
+		return false, err
+	}
+	// Compared on the whole stored snapshot: captured_at has one-second resolution and a run makes
+	// several requests, so no column of the row tells two of its requests apart.
+	res, err := db.ExecContext(context.Background(), `UPDATE topic_context_snapshots SET snapshot = ?
+		WHERE conversation_key = ? AND snapshot = ?`, string(data), snapshot.ConversationKey, was)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // countGroups returns each top-level part's provider-counted size, and the whole request's under

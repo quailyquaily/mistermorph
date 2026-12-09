@@ -43,6 +43,11 @@ type consoleEventPreviewSink struct {
 	observeCtx      context.Context
 	observeCancel   context.CancelFunc
 	observeWake     chan struct{}
+	// Closed when the observer worker has returned; Close waits for it.
+	observeDone chan struct{}
+	// publishMu orders the sink's frames against Close: none follows it.
+	publishMu sync.Mutex
+	closed    bool
 
 	mu              sync.Mutex
 	activity        *consoleActivityProgress
@@ -74,16 +79,39 @@ func newConsoleEventPreviewSink(hub *consoleStreamHub, taskID string, logger *sl
 		observeCtx:     observeCtx,
 		observeCancel:  observeCancel,
 		observeWake:    make(chan struct{}, 1),
+		observeDone:    make(chan struct{}),
 		observeCalls:   map[agent.ObserveProfile]int{},
 		outputGuard:    outputGuard,
 	}
 }
 
+// Close ends the sink: it returns when the observer worker has stopped, and nothing is published
+// for the task through the sink afterwards. The task's final frame comes after it.
 func (s *consoleEventPreviewSink) Close() {
 	if s == nil || s.observeCancel == nil {
 		return
 	}
 	s.observeCancel()
+	// Taken with the lock a publish holds: one that is under way is out before Close returns.
+	s.publishMu.Lock()
+	s.closed = true
+	s.publishMu.Unlock()
+	s.mu.Lock()
+	started := s.observeStarted
+	s.mu.Unlock()
+	if started {
+		<-s.observeDone
+	}
+}
+
+// publish sends through the hub unless the sink is closed.
+func (s *consoleEventPreviewSink) publish(send func()) {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	if s.closed {
+		return
+	}
+	send()
 }
 
 func (s *consoleEventPreviewSink) HandleRetry(ctx context.Context, event llmutil.RetryEvent) {
@@ -142,12 +170,12 @@ func (s *consoleEventPreviewSink) HandleEvent(_ context.Context, event agent.Eve
 		}
 	}
 	if status := formatConsoleRuntimeStatus(event); status != "" {
-		s.hub.PublishPreview(s.taskID, status)
+		s.publish(func() { s.hub.PublishPreview(s.taskID, status) })
 	}
 
 	activity, activityChanged := s.consumeActivity(event)
 	if activityChanged && activity != nil {
-		s.hub.PublishActivity(s.taskID, activity)
+		s.publish(func() { s.hub.PublishActivity(s.taskID, activity) })
 		if s.activityUpdated != nil {
 			s.activityUpdated(activity)
 		}
@@ -160,7 +188,7 @@ func (s *consoleEventPreviewSink) HandleEvent(_ context.Context, event agent.Eve
 	if !shouldPublish || strings.TrimSpace(text) == "" {
 		return
 	}
-	s.hub.PublishPreview(s.taskID, text)
+	s.publish(func() { s.hub.PublishPreview(s.taskID, text) })
 }
 
 func formatConsoleRuntimeStatus(event agent.Event) string {
@@ -451,6 +479,7 @@ func (s *consoleEventPreviewSink) enqueueObserve(req consoleObserveRequest) {
 }
 
 func (s *consoleEventPreviewSink) observeLoop() {
+	defer close(s.observeDone)
 	for {
 		select {
 		case <-s.observeCtx.Done():
@@ -479,7 +508,7 @@ func (s *consoleEventPreviewSink) observeLoop() {
 			if strings.TrimSpace(text) == "" {
 				continue
 			}
-			s.hub.PublishPreview(s.taskID, text)
+			s.publish(func() { s.hub.PublishPreview(s.taskID, text) })
 		}
 	}
 }

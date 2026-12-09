@@ -681,7 +681,12 @@ func (s *telegramRuntimeState) enqueueInbound(ctx context.Context, message busru
 			return err
 		}
 	}
-	if err := s.runner.Enqueue(ctx, message.ConversationKey, buildJob); err != nil {
+	// This runs on the bus shard that also delivers this conversation's replies, with the poll
+	// loop waiting on it: it must not wait for room in the conversation's queue.
+	if err := s.runner.TryEnqueue(message.ConversationKey, buildJob); err != nil {
+		if errors.Is(err, runtimecore.ErrConversationQueueFull) {
+			return s.refuseQueueFull(ctx, message.ConversationKey, inbound, jobTaskID)
+		}
 		if stateErr := runtimecore.MarkTaskFailed(s.taskStore, jobTaskID, strings.TrimSpace(err.Error()), taskdomain.EndedByCancellation(ctx, err)); stateErr != nil {
 			return fmt.Errorf("enqueue telegram task: %v; persist failed state: %w", err, stateErr)
 		}
@@ -697,6 +702,20 @@ func (s *telegramRuntimeState) enqueueInbound(ctx context.Context, message busru
 		Text:            text,
 		MentionUsers:    append([]string(nil), inbound.MentionUsers...),
 	})
+	return nil
+}
+
+// refuseQueueFull ends a message's task when its conversation already has a full queue waiting, and
+// tells the sender, so the bus handler never waits for room.
+func (s *telegramRuntimeState) refuseQueueFull(ctx context.Context, conversationKey string, inbound telegrambus.InboundMessage, taskID string) error {
+	s.logger.Warn("telegram_conversation_queue_full", "conversation_key", conversationKey, "chat_id", inbound.ChatID, "message_id", inbound.MessageID)
+	if err := runtimecore.MarkTaskFailed(s.taskStore, taskID, runtimecore.ConversationQueueFullTaskError, true); err != nil {
+		s.logger.Error("telegram_task_state_write_error", "task_id", taskID, "status", daemonruntime.TaskCanceled, "error", err.Error())
+	}
+	correlationID := fmt.Sprintf("telegram:busy:%d:%d", inbound.ChatID, inbound.MessageID)
+	if _, err := publishTelegramBusOutbound(ctx, s.inprocBus, inbound.ChatID, inbound.MessageThreadID, runtimecore.ConversationQueueFullReply, "", correlationID); err != nil {
+		s.logger.Warn("telegram_bus_publish_error", "channel", busruntime.ChannelTelegram, "chat_id", inbound.ChatID, "bus_error_code", string(busruntime.ErrorCodeOf(err)), "error", err.Error())
+	}
 	return nil
 }
 
@@ -904,7 +923,8 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 	var mentionCandidates []string
 	if isGroup {
 		mentionCandidates = collectMentionCandidates(message, s.botUser)
-		if len(mentionCandidates) > 0 {
+		// Nothing from a chat that is not allowed is kept: no known mentions, history or journal.
+		if chatAuthorized && len(mentionCandidates) > 0 {
 			s.stateMu.Lock()
 			addKnownUsernames(s.knownMentions, chatID, mentionCandidates)
 			s.stateMu.Unlock()
@@ -971,6 +991,9 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 			"from_is_agent", fromIsAgent,
 			"first_mention_found", firstMentionFound,
 		)
+		if !chatAuthorized {
+			return
+		}
 		if strings.EqualFold(s.groupTriggerMode, "talkative") {
 			appendIgnoredInboundHistory(rawText)
 		}

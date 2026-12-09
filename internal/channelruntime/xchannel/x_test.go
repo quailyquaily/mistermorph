@@ -86,7 +86,7 @@ func TestDMTransport(t *testing.T) {
 	logger := discardLogger()
 	transport := &dmTransport{
 		client: client, me: me, logger: logger, now: time.Now, status: &statusTracker{logger: logger},
-		state: newState(filepath.Join(t.TempDir(), "state.json")), poll: time.Second, allowed: toSet([]string{"2000"}),
+		state: mustState(t, filepath.Join(t.TempDir(), "state.json")), poll: time.Second, allowed: toSet([]string{"2000"}),
 	}
 	var got []accountdm.Inbound
 	deliver := func(_ context.Context, in accountdm.Inbound) error {
@@ -128,7 +128,7 @@ func TestPostSource(t *testing.T) {
 	logger := discardLogger()
 	source := &postSource{
 		client: client, me: me, logger: logger, now: time.Now, status: &statusTracker{logger: logger},
-		state: newState(filepath.Join(t.TempDir(), "state.json")), poll: time.Second,
+		state: mustState(t, filepath.Join(t.TempDir(), "state.json")), poll: time.Second,
 	}
 	mentions := `{"data":[
 		{"id":"5002","text":"@agent and this?","author_id":"2000","conversation_id":"5000","referenced_tweets":[{"type":"replied_to","id":"5001"}]},

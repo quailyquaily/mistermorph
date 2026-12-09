@@ -58,9 +58,12 @@ type mixinIngress struct {
 	// transcriber turns audio messages into text; nil leaves them as files.
 	transcriber llm.TranscriptionClient
 
-	mu                        sync.Mutex
-	users                     map[string]mixinUserCacheEntry
-	conversations             map[string]mixinapi.Conversation
+	mu            sync.Mutex
+	users         map[string]mixinUserCacheEntry
+	conversations map[string]mixinapi.Conversation
+	// conversationGenerations counts a conversation's system events, so a read that was in flight
+	// when one arrived is not cached.
+	conversationGenerations   map[string]uint64
 	onConversationInvalidated func(string)
 }
 
@@ -75,6 +78,7 @@ func newMixinIngress(api mixinAPI, bot mixinapi.User, cacheDir string, logger *s
 		logger: logger,
 		now:    time.Now,
 		users:  make(map[string]mixinUserCacheEntry), conversations: make(map[string]mixinapi.Conversation),
+		conversationGenerations: make(map[string]uint64),
 	}
 }
 
@@ -90,6 +94,7 @@ func (i *mixinIngress) Normalize(ctx context.Context, message mixinapi.MessageVi
 	if strings.EqualFold(strings.TrimSpace(message.Category), mixinapi.MessageCategorySystem) {
 		i.mu.Lock()
 		delete(i.conversations, conversationID)
+		i.conversationGenerations[conversationID]++
 		i.mu.Unlock()
 		if i.onConversationInvalidated != nil {
 			i.onConversationInvalidated(conversationID)
@@ -298,23 +303,31 @@ func (i *mixinIngress) user(ctx context.Context, userID string) mixinapi.User {
 func (i *mixinIngress) conversation(ctx context.Context, conversationID, fromUserID string) mixinapi.Conversation {
 	i.mu.Lock()
 	conversation, found := i.conversations[conversationID]
+	generation := i.conversationGenerations[conversationID]
 	i.mu.Unlock()
 	if found {
 		return conversation
 	}
+	// Without an answer from the API the conversation is guessed for this message only: a guess
+	// is not cached, so the next message asks again.
 	conversation = mixinapi.Conversation{ConversationID: conversationID, Category: mixinapi.ConversationCategoryGroup}
 	if expected, err := mixinapi.UniqueConversationID(i.bot.UserID, fromUserID); err == nil && expected == conversationID {
 		conversation.Category = mixinapi.ConversationCategoryContact
 	}
-	if i.api != nil {
-		if fetched, err := i.api.ReadConversation(ctx, conversationID); err == nil {
-			conversation = fetched
-		} else if i.logger != nil {
+	if i.api == nil {
+		return conversation
+	}
+	fetched, err := i.api.ReadConversation(ctx, conversationID)
+	if err != nil {
+		if i.logger != nil {
 			i.logger.Warn("mixin_profile_fetch_failed", "conversation_id", conversationID, "error", err.Error())
 		}
+		return conversation
 	}
 	i.mu.Lock()
-	i.conversations[conversationID] = conversation
+	if i.conversationGenerations[conversationID] == generation {
+		i.conversations[conversationID] = fetched
+	}
 	i.mu.Unlock()
-	return conversation
+	return fetched
 }

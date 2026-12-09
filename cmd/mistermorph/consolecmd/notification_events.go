@@ -70,6 +70,15 @@ func (l *taskCompletionLog) track(task daemonruntime.TaskInfo) {
 	}
 }
 
+func (l *taskCompletionLog) untrack(taskID string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.active, taskID)
+}
+
 func (l *taskCompletionLog) add(notification consoleNotification) {
 	if l == nil || notification.ID == "" {
 		return

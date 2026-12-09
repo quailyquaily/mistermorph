@@ -39,7 +39,7 @@ YAML expansion is done on parsed config values before they are passed to Viper. 
 
 ## Where the Config Is
 
-Without `--config`, the config is in `<file_state_dir>/agent.db` (tables for LLM profiles, routes, MCP servers, Console endpoints and auth profiles, and a `settings` row for every other value). The state folder is settled before any config is read: `--state-dir`, else `MISTER_MORPH_FILE_STATE_DIR`, else `file_state_dir` in a `~/.morph/config.yaml` an older version wrote, else `~/.morph`; `file_state_dir` is not a setting of the config agent.db holds. Setting it to another folder with `morph config set` or `morph config edit`, or in the Console's settings (which show it read-only), is refused with that reason; a whole document written into agent.db (`morph config import`, install, the first-start import) drops it. The first start without `--config` imports `~/.morph/config.yaml` into agent.db and renames it `config.yaml.imported`.
+Without `--config`, the config is in `<file_state_dir>/agent.db` (tables for LLM profiles, routes, MCP servers, Console endpoints and auth profiles, and a `settings` row for every other value). The state folder is settled before any config is read: `--state-dir`, else `MISTER_MORPH_FILE_STATE_DIR`, else `file_state_dir` in a `~/.morph/config.yaml` an older version wrote, else `~/.morph`; `file_state_dir` is not a setting of the config agent.db holds. Setting it to another folder with `morph config set` or `morph config edit`, or in the Console's settings (which show it read-only), is refused with that reason; a whole document written into agent.db (`morph config import`, install, the first-start import) drops it. The first start without `--config` imports `~/.morph/config.yaml` into agent.db and renames it `config.yaml.imported`. The file goes to the agent.db of the state folder that start was given; when that was another folder than the file's own (`--state-dir` or `MISTER_MORPH_FILE_STATE_DIR`, the file's own being its `file_state_dir`, else `~/.morph`), the first start on the file's own state folder imports `config.yaml.imported`, once, and leaves it as it is.
 
 With `--config <path>`, that file is the config, read and saved as before; agent.db holds no config. systemd units and the Cloudflare deploy pass a path.
 
@@ -47,7 +47,7 @@ Loading keeps its order either way: defaults, then the config, then `${VAR}` and
 
 Edit the config in the Console's settings, or:
 
-- `morph config get <path>` and `morph config set <path> <value>` (the value is read as YAML; `--unset` removes it);
+- `morph config get <path>` and `morph config set <path> <value>` (the value is read as YAML; `--unset` removes it). A path goes through sections by key and through lists by index (`mcp.servers.0.enable`). `set` makes the sections that are not there; it refuses an index the list does not have and a key under a value that is not a section (`llm.model.name`), and leaves the config as it was;
 - `morph config export <file>` (the whole config as YAML, in the order of `config.example.yaml`) and `morph config import <file>` (replace it in one transaction; comments are not kept);
 - `morph config edit` (export, `$EDITOR`, import);
 - `morph config where`.

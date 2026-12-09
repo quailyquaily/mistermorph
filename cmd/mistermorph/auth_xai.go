@@ -128,7 +128,7 @@ func runXAILogin(
 		case err != nil:
 			return err
 		}
-		if err := xaiauth.WriteToken(stateDir, token); err != nil {
+		if err := xaiauth.Login(stateDir, token); err != nil {
 			return err
 		}
 		if opts.SetDefault {
@@ -188,7 +188,7 @@ func runXAILogout(
 		revokeErr = xaiauth.RevokeToken(ctx, cfg, token)
 	}
 
-	removed, err := xaiauth.DeleteToken(stateDir)
+	removed, err := xaiauth.Logout(stateDir)
 	if err != nil {
 		return err
 	}

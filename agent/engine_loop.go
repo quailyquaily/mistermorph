@@ -368,15 +368,6 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 				if st.agentCtx.Plan != nil && fp.Plan == nil {
 					fp.Plan = st.agentCtx.Plan
 				}
-				if st.agentCtx.Plan != nil {
-					for i := range st.agentCtx.Plan.Steps {
-						if st.agentCtx.Plan.Steps[i].Status != PlanStatusCompleted {
-							log.Info("plan_step_completed", "step", step, "plan_step_index", i, "plan_step", st.agentCtx.Plan.Steps[i].Step, "reason", "final")
-						}
-					}
-					CompleteAllPlanSteps(st.agentCtx.Plan)
-				}
-
 				reminder, writeErr := e.checkRequestedWrites(ctx, st, step)
 				if writeErr != nil {
 					return nil, st.agentCtx, writeErr
@@ -399,6 +390,17 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 					)
 					st.protectLastMessage()
 					continue
+				}
+
+				// The final is accepted: only now does it complete the plan. A final sent back by the
+				// file-write check or a stop hook leaves the plan's steps as they were.
+				if st.agentCtx.Plan != nil {
+					for i := range st.agentCtx.Plan.Steps {
+						if st.agentCtx.Plan.Steps[i].Status != PlanStatusCompleted {
+							log.Info("plan_step_completed", "step", step, "plan_step_index", i, "plan_step", st.agentCtx.Plan.Steps[i].Step, "reason", "final")
+						}
+					}
+					CompleteAllPlanSteps(st.agentCtx.Plan)
 				}
 
 				fp, err = e.finalEgress(ctx, st, step, fp, resp.RawFinalAnswer)
@@ -817,6 +819,15 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 							return nil, st.agentCtx, err
 						}
 					case <-execCtx.Done():
+						// A code script's host works on this run's state for as long as the script's
+						// own calls are finishing, so the loop waits for the script to return: it
+						// ends on the cancellation, within the finish grace of its calls.
+						if items[i].toolNameKey == codeModeToolName {
+							if err := acceptItem(<-completed); err != nil {
+								return nil, st.agentCtx, err
+							}
+							break
+						}
 						select {
 						case item := <-completed:
 							if err := acceptItem(item); err != nil {
@@ -1043,6 +1054,11 @@ func (e *Engine) guardDecide(ctx context.Context, st *engineLoopState, step int,
 }
 
 func (e *Engine) requestToolApproval(ctx context.Context, st *engineLoopState, step int, pending pendingToolSnapshot, pre guard.Result) (*Final, error) {
+	// Nobody resumes a paused subtask, so a subtask asks for no approval: it fails, and its
+	// parent, which can pause for the user, is told to make the call.
+	if SubtaskDepthFromContext(ctx) > 0 {
+		return nil, fmt.Errorf("%w: tool %q", ErrSubtaskNeedsApproval, pending.ToolCall.Name)
+	}
 	pending.ApprovalIdentity = "tool_" + newRunID()
 	summary := fmt.Sprintf("ToolCallPre tool=%s", pending.ToolCall.Name)
 	if preview := st.approvalPreview; preview != nil && preview.signature == toolCallSignature(pending.ToolCall) {
@@ -1066,6 +1082,10 @@ func (e *Engine) requestToolApproval(ctx context.Context, st *engineLoopState, s
 		PlanRequired:            st.planRequired,
 		ParseFailures:           st.parseFailures,
 		FileWriteGuard:          cloneFileWriteGuardState(st.fileWrite),
+		Reacted:                 st.reacted,
+		StopHookContinues:       st.stopHookContinues,
+		InsightSilentSteps:      st.insightSilentSteps,
+		InsightReminded:         st.insightReminded,
 		Messages:                st.messages,
 		ExtraParams:             st.extraParams,
 		AgentCtx:                snapshotFromContext(st.agentCtx),
@@ -1091,12 +1111,16 @@ func (e *Engine) requestToolApproval(ctx context.Context, st *engineLoopState, s
 	if err != nil {
 		return nil, fmt.Errorf("marshal approval resume state: %w", err)
 	}
+	finishedState, err := marshalResumeState(finishedResumeState(rs))
+	if err != nil {
+		return nil, fmt.Errorf("marshal approval resume state: %w", err)
+	}
 	id, err := e.guard.RequestApproval(ctx, guard.Meta{RunID: st.runID, Step: step, Time: time.Now().UTC()}, guard.Action{
 		Type:       guard.ActionToolCallPre,
 		Identity:   pending.ApprovalIdentity,
 		ToolName:   pending.ToolCall.Name,
 		ToolParams: pending.ToolCall.Params,
-	}, pre, summary, resumeState)
+	}, pre, summary, resumeState, finishedState)
 	if err != nil {
 		return nil, fmt.Errorf("request tool approval: %w", err)
 	}

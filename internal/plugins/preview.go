@@ -59,11 +59,13 @@ type stagedPreview struct {
 	record   Record
 }
 
-// previews are the fetched plugins of this process, by preview id.
+// previews are the fetched plugins of this process, by preview id, and the staging folders of the
+// previews still being fetched: a folder is this process's from before it is made.
 var previews = struct {
 	sync.Mutex
-	byID map[string]*stagedPreview
-}{byID: map[string]*stagedPreview{}}
+	byID     map[string]*stagedPreview
+	fetching map[string]bool
+}{byID: map[string]*stagedPreview{}, fetching: map[string]bool{}}
 
 func (s *Store) stagingDir() string { return filepath.Join(s.dir, ".staging") }
 
@@ -78,6 +80,9 @@ func (s *Store) sweepPreviews(now time.Time) {
 			continue
 		}
 		owned[staged.staging] = true
+	}
+	for staging := range previews.fetching {
+		owned[staging] = true
 	}
 	entries, _ := os.ReadDir(s.stagingDir())
 	for _, entry := range entries {
@@ -112,24 +117,29 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 		return Preview{}, err
 	}
 	now := time.Now().UTC()
-	previews.Lock()
-	s.sweepPreviews(now)
-	previews.Unlock()
-
 	id, err := newPreviewID()
 	if err != nil {
 		return Preview{}, err
 	}
 	staging := filepath.Join(s.stagingDir(), id)
-	if err := os.MkdirAll(staging, 0o700); err != nil {
-		return Preview{}, err
-	}
+	// The folder is owned before it exists, so another preview's sweep leaves it alone while this
+	// one is fetched and read.
+	previews.Lock()
+	s.sweepPreviews(now)
+	previews.fetching[staging] = true
+	previews.Unlock()
 	keep := false
 	defer func() {
 		if !keep {
 			_ = os.RemoveAll(staging)
 		}
+		previews.Lock()
+		delete(previews.fetching, staging)
+		previews.Unlock()
 	}()
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		return Preview{}, err
+	}
 	record := Record{Source: gitURL(source), Enabled: true}
 	// The source comes from a conversation: https only, so no local path, ssh key or git helper
 	// transport is reached through it.
@@ -227,13 +237,9 @@ func (s *Store) InstallPreviewed(req PreviewedInstall) (Record, error) {
 	if strings.TrimSpace(req.Name) != p.Name || strings.TrimSpace(req.Source) != p.Source.URL || strings.TrimSpace(req.Commit) != p.Source.Commit {
 		return Record{}, errors.New("name, source and commit must be the preview's own")
 	}
-	records, err := s.List()
-	if err != nil {
-		return Record{}, err
-	}
 	record := staged.record
 	record.InstalledAt = time.Now().UTC().Format(time.RFC3339)
-	installed, err := s.adopt(records, record, staged.checkout)
+	installed, err := s.adopt(record, staged.checkout)
 	if err != nil {
 		return Record{}, err
 	}

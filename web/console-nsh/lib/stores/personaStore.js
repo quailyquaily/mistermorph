@@ -74,6 +74,18 @@ const usePersonaStore = defineStore("persona", {
     profileImageSeq: 0,
   }),
   actions: {
+    /** The session is over: the persona goes, and an answer still on its way is not taken. */
+    forget() {
+      this.endpointRef = "";
+      this.name = "";
+      this.identityLoaded = false;
+      this.profileImageLoaded = false;
+      this.identityError = "";
+      this.profileImageError = "";
+      this.identitySeq += 1;
+      this.profileImageSeq += 1;
+      this.setProfileImageURL("");
+    },
     setEndpoint(endpointRef) {
       const ref = normalizeEndpointRef(endpointRef);
       if (this.endpointRef === ref) {

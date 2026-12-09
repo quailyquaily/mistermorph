@@ -3,6 +3,7 @@ package cron
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -348,6 +349,31 @@ func (s *Store) OnceRetryState(ctx context.Context, jobID, triggerID string, sch
 		retry.LastFailedAt, _ = time.Parse(time.RFC3339, last.String)
 	}
 	return retry, nil
+}
+
+// lastScheduleRunStatus is the status of the newest run the schedule trigger triggerID of job jobID
+// started at or after since; ok is false when there is none. A run dropped for a full queue is not
+// one, as in OnceRetryState.
+func (s *Store) lastScheduleRunStatus(ctx context.Context, jobID, triggerID string, since time.Time) (string, bool, error) {
+	db, err := s.handle(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var status string
+	err = db.QueryRowContext(ctx, `SELECT status FROM job_runs
+		WHERE job_id = ? AND trigger_id = ? AND cause_kind = ? AND note <> ? AND queued_at >= ?
+		ORDER BY queued_at DESC, rowid DESC LIMIT 1`,
+		strings.TrimSpace(jobID), strings.TrimSpace(triggerID), CauseSchedule, QueueFullNote, formatTime(since)).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return strings.TrimSpace(status), true, nil
 }
 
 // onceHeldBack reports whether the one-time trigger, due since scheduledAt, must not fire at now:

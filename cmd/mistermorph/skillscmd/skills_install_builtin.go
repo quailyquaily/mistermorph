@@ -285,7 +285,7 @@ func selectBuiltInSkillsInteractive(tty *os.File, skillInfos []builtInSkillInfo)
 					render()
 					continue
 				}
-			} else if n >= 2 && b[1] == 'O' {
+			} else if n >= 3 && b[1] == 'O' {
 				switch b[2] {
 				case 'A':
 					if cursor > 0 {
@@ -708,12 +708,8 @@ func installSkillFromURL(ctx context.Context, log *slog.Logger, client llm.Clien
 		}
 	}
 
-	if clean {
-		if dryRun {
-			fmt.Printf("rm -rf %s\n", dstDir)
-		} else {
-			_ = os.RemoveAll(dstDir)
-		}
+	if clean && dryRun {
+		fmt.Printf("rm -rf %s\n", dstDir)
 	}
 
 	fmt.Println(clifmt.Headerf("==> Installing remote skill %s (%d files)", skillName, len(files)))
@@ -729,14 +725,28 @@ func installSkillFromURL(ctx context.Context, log *slog.Logger, client llm.Clien
 		return nil
 	}
 
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+	if err := os.MkdirAll(destRoot, 0o755); err != nil {
 		return err
 	}
+	// Every file is fetched into a folder beside the skill and moved in at the end: an install
+	// that fails leaves the installed skill as it was.
+	stageDir, err := os.MkdirTemp(destRoot, "."+skillDir+".install-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(stageDir) }()
 
+	skillPath := filepath.Join(dstDir, "SKILL.md")
 	skipped := 0
 	fileInfos := make([]InstalledFileInfo, 0, len(files))
+	type stagedFile struct {
+		from, to string
+		bytes    int
+	}
+	staged := make([]stagedFile, 0, len(files))
 	for _, f := range files {
-		if skipExisting {
+		// With --clean nothing of the old skill is kept, so no file is there to skip.
+		if skipExisting && !clean {
 			if _, err := os.Stat(f.DestPath); err == nil {
 				skipped++
 				fileInfos = append(fileInfos, InstalledFileInfo{Path: f.DestPath, Skipped: true})
@@ -744,27 +754,55 @@ func installSkillFromURL(ctx context.Context, log *slog.Logger, client llm.Clien
 			}
 		}
 
-		data, err := downloadURL(ctx, f.URL, timeout, maxBytes)
-		if err != nil {
-			return err
+		// SKILL.md is written as it was shown and reviewed; it is not fetched a second time.
+		data := body
+		if f.DestPath != skillPath {
+			if data, err = downloadURL(ctx, f.URL, timeout, maxBytes); err != nil {
+				return err
+			}
 		}
-		if err := os.MkdirAll(filepath.Dir(f.DestPath), 0o755); err != nil {
-			return err
+		rel, relErr := filepath.Rel(dstDir, f.DestPath)
+		if relErr != nil {
+			return relErr
 		}
-		tmp := f.DestPath + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o644); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, f.DestPath); err != nil {
-			_ = os.Remove(tmp)
+		stagePath := filepath.Join(stageDir, rel)
+		if err := os.MkdirAll(filepath.Dir(stagePath), 0o755); err != nil {
 			return err
 		}
 		// Never mark downloaded files executable.
-		_ = os.Chmod(f.DestPath, 0o644)
-		if log != nil {
-			log.Info("skill_file_installed", "path", f.DestPath, "bytes", len(data))
+		if err := os.WriteFile(stagePath, data, 0o644); err != nil {
+			return err
 		}
+		staged = append(staged, stagedFile{from: stagePath, to: f.DestPath, bytes: len(data)})
 		fileInfos = append(fileInfos, InstalledFileInfo{Path: f.DestPath})
+	}
+
+	if clean {
+		// The staged folder takes the place of the old one, which is removed after it.
+		oldDir := stageDir + ".old"
+		if err := os.Rename(dstDir, oldDir); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.Rename(stageDir, dstDir); err != nil {
+			_ = os.Rename(oldDir, dstDir)
+			return err
+		}
+		_ = os.Chmod(dstDir, 0o755)
+		_ = os.RemoveAll(oldDir)
+	} else {
+		for _, f := range staged {
+			if err := os.MkdirAll(filepath.Dir(f.to), 0o755); err != nil {
+				return err
+			}
+			if err := os.Rename(f.from, f.to); err != nil {
+				return err
+			}
+		}
+	}
+	if log != nil {
+		for _, f := range staged {
+			log.Info("skill_file_installed", "path", f.to, "bytes", f.bytes)
+		}
 	}
 
 	PrintInstalledFileInfos(fileInfos)
@@ -951,6 +989,11 @@ func buildRemoteFilePlan(dstDir string, skillURL string, review remoteSkillRevie
 		p, err := safeJoin(dstDir, rel)
 		if err != nil {
 			return nil, err
+		}
+
+		// SKILL.md is the file that was shown and reviewed: no other download takes its place.
+		if strings.EqualFold(p, files[0].DestPath) {
+			continue
 		}
 
 		key := strings.ToLower(u.String() + " -> " + p)

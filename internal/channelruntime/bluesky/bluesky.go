@@ -239,13 +239,50 @@ func resolveUsers(ctx context.Context, client *blueskyapi.Client, ids []string, 
 	return out
 }
 
+// Poll modes. Each reports its own status, and the worst of them is the account's.
+const (
+	modeDM       = "dm"
+	modeMentions = "mentions"
+)
+
 type statusTracker struct {
 	value    atomic.Value
 	onChange func(string)
 	logger   *slog.Logger
+
+	// mu orders the changes: the stored value, the log line and onChange follow one another in
+	// the same order for every change.
+	mu    sync.Mutex
+	modes map[string]string
 }
 
+// set records the status of the whole account (the login), replacing what the poll modes saw.
 func (s *statusTracker) set(status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.modes = nil
+	s.publishLocked(status)
+}
+
+// setMode records what one poll mode last saw. The account's status is the worst of its modes, so
+// a mode that works does not hide one that fails.
+func (s *statusTracker) setMode(mode, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.modes == nil {
+		s.modes = map[string]string{}
+	}
+	s.modes[mode] = status
+	worst := status
+	for _, other := range s.modes {
+		if statusRank(other) > statusRank(worst) {
+			worst = other
+		}
+	}
+	s.publishLocked(worst)
+}
+
+func (s *statusTracker) publishLocked(status string) {
 	if previous, _ := s.value.Swap(status).(string); previous != status {
 		s.logger.Info("connection_status", "status", status)
 		if s.onChange != nil {
@@ -254,20 +291,33 @@ func (s *statusTracker) set(status string) {
 	}
 }
 
+// statusRank orders the statuses from fine to worst.
+func statusRank(status string) int {
+	switch status {
+	case StatusReauth:
+		return 3
+	case StatusDisconnected:
+		return 2
+	case StatusConnecting:
+		return 1
+	}
+	return 0
+}
+
 func (s *statusTracker) get() string {
 	status, _ := s.value.Load().(string)
 	return status
 }
 
-// noteError records what an API error says about the connection.
-func (s *statusTracker) noteError(err error) {
+// noteError records what an API error says about a poll mode's connection.
+func (s *statusTracker) noteError(mode string, err error) {
 	switch {
 	case err == nil:
-		s.set(StatusOnline)
+		s.setMode(mode, StatusOnline)
 	case blueskyapi.IsUnauthorized(err):
-		s.set(StatusReauth)
+		s.setMode(mode, StatusReauth)
 	default:
-		s.set(StatusDisconnected)
+		s.setMode(mode, StatusDisconnected)
 	}
 }
 
@@ -331,7 +381,7 @@ func (t *dmTransport) Run(ctx context.Context, deliver func(context.Context, acc
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		t.status.noteError(err)
+		t.status.noteError(modeDM, err)
 		wait := t.poll
 		if err != nil {
 			if blueskyapi.IsMissingScope(err) {
@@ -455,7 +505,7 @@ func (t *dmTransport) SendText(ctx context.Context, _ string, peerID, text, repl
 		_, err = t.client.SendMessage(ctx, convoID, text, t.client.Facets(ctx, text), "")
 	}
 	if blueskyapi.IsUnauthorized(err) {
-		t.status.set(StatusReauth)
+		t.status.setMode(modeDM, StatusReauth)
 	}
 	return err
 }
@@ -502,7 +552,7 @@ func (s *postSource) Run(ctx context.Context, deliver func(context.Context, soci
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		s.status.noteError(err)
+		s.status.noteError(modeMentions, err)
 		wait := s.poll
 		if err != nil {
 			s.logger.Warn("poll_failed", "retry_in", backoff.String(), "error", err.Error())
@@ -624,7 +674,7 @@ func (s *postSource) Reply(ctx context.Context, post socialpost.Post, parts []st
 	for _, part := range parts {
 		created, err := s.client.CreatePost(ctx, part, s.client.Facets(ctx, part), &blueskyapi.ReplyRef{Root: ref.Root, Parent: parent})
 		if err != nil {
-			s.status.noteError(err)
+			s.status.noteError(modeMentions, err)
 			return err
 		}
 		parent = created

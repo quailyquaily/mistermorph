@@ -54,18 +54,24 @@ func newDiscordApprovalManager(api discordAPI, bus *busruntime.Inproc, store dae
 		}()
 		err := runtimecore.ExpirePendingApproval(context.Background(), job.approvalGuard(), store, claim.ID, job.TaskID, "discord:expiry")
 		if errors.Is(err, runtimecore.ErrApprovalCommitIndeterminate) || errors.Is(err, runtimecore.ErrApprovalTaskFinalizationFailed) {
-			if restoreErr := m.pending.RestoreClaim(claim, time.Now().Add(runtimecore.PendingApprovalRetryDelay)); restoreErr == nil {
+			restoreErr := m.pending.RestoreClaim(claim, time.Now().Add(runtimecore.PendingApprovalRetryDelay))
+			if restoreErr == nil {
 				retainGeneration = true
 				logger.Warn("discord_approval_expiry_retry", "approval_request_id", claim.ID, "task_id", job.TaskID, "error", err.Error())
 				return
 			}
+			_, finalizeErr := runtimecore.FailPendingApprovalTask(store, job.TaskID, claim.ID, runtimecore.ApprovalExpiryResolutionFailedTaskError)
+			err = errors.Join(err, restoreErr, finalizeErr)
 		}
 		if err != nil && !errors.Is(err, guard.ErrApprovalNotPending) {
 			logger.Error("discord_approval_expiry_error", "approval_request_id", claim.ID, "task_id", job.TaskID, "error", err.Error())
 		}
-		if err == nil {
-			m.settleMessage(context.Background(), claim.ID, false, "", errors.New("Approval expired"))
+		// The handle is gone whatever the outcome: the buttons can decide nothing any more.
+		outcome := errors.New("Approval expired")
+		if errors.Is(err, guard.ErrApprovalNotPending) {
+			outcome = errors.New("Approval is no longer pending")
 		}
+		m.settleMessage(context.Background(), claim.ID, false, "", outcome)
 	})
 	return m
 }
@@ -335,23 +341,47 @@ func (m *discordApprovalManager) settleMessage(ctx context.Context, approvalID s
 	}
 }
 
+// apply decides an approval for whichever surface asked: a button, a command or the Console. Once
+// nothing is left to decide (approved, denied, expired or failed), it replaces the approval
+// message's buttons with the outcome.
 func (m *discordApprovalManager) apply(ctx context.Context, approvalID string, approved bool, actor string, authorize func(discordJob) bool) (string, bool, error) {
+	taskID, resumed, settled, err := m.decide(ctx, approvalID, approved, actor, authorize)
+	if settled {
+		m.settleMessage(ctx, strings.TrimSpace(approvalID), approved, discordApprovalActorUserID(actor), err)
+	}
+	return taskID, resumed, err
+}
+
+// discordApprovalActorUserID is the Discord user behind an actor ("discord:<user id>"), or "" for
+// any other actor, such as the Console.
+func discordApprovalActorUserID(actor string) string {
+	id, found := strings.CutPrefix(strings.TrimSpace(actor), "discord:")
+	if !found || id == "" || strings.Trim(id, "0123456789") != "" {
+		return ""
+	}
+	return id
+}
+
+// decide applies a decision. settled is true when the approval can no longer be decided: the
+// handle is gone and the task has left pending. It is false when the handle stays (another decision
+// is in progress, the sender may not decide, or the decision could not be stored and can be retried).
+func (m *discordApprovalManager) decide(ctx context.Context, approvalID string, approved bool, actor string, authorize func(discordJob) bool) (taskID string, resumed bool, settled bool, err error) {
 	if m == nil || m.pending == nil {
-		return "", false, fmt.Errorf("approvals are unavailable")
+		return "", false, false, fmt.Errorf("approvals are unavailable")
 	}
 	approvalID = strings.TrimSpace(approvalID)
 	if approvalID == "" {
-		return "", false, daemonruntime.BadRequest("approval_request_id is required")
+		return "", false, false, daemonruntime.BadRequest("approval_request_id is required")
 	}
 	claim, state, err := m.pending.Claim(approvalID)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	if state == runtimecore.PendingApprovalClaimInFlight {
-		return claim.Job.TaskID, false, runtimecore.ErrPendingApprovalClaimInFlight
+		return claim.Job.TaskID, false, false, runtimecore.ErrPendingApprovalClaimInFlight
 	}
 	if state == runtimecore.PendingApprovalClaimMissing {
-		return "", false, daemonruntime.BadRequest("approval is not pending")
+		return "", false, false, daemonruntime.BadRequest("approval is not pending")
 	}
 	job := claim.Job
 	retainGeneration := false
@@ -361,31 +391,66 @@ func (m *discordApprovalManager) apply(ctx context.Context, approvalID string, a
 		}
 	}()
 	defer m.pending.CompleteClaim(claim)
+	// A claim that is not restored must end its task: nothing else holds the handle afterwards.
+	failClaimed := func(cause error) (string, bool, bool, error) {
+		applied, updateErr := runtimecore.FailPendingApprovalTask(m.store, job.TaskID, approvalID, "approval resume failed: "+strings.TrimSpace(cause.Error()))
+		if updateErr != nil {
+			return job.TaskID, false, true, errors.Join(cause, updateErr)
+		}
+		if !applied {
+			return job.TaskID, false, true, errors.Join(cause, runtimecore.ErrApprovalTaskStateUnchanged)
+		}
+		return job.TaskID, false, true, cause
+	}
+	cancelClaimed := func(cause error) (string, bool, bool, error) {
+		finishedAt := time.Now().UTC()
+		updateErr := m.store.Update(job.TaskID, func(info *daemonruntime.TaskInfo) {
+			info.Status = daemonruntime.TaskCanceled
+			info.Error = discordApprovalResultText(false)
+			info.FinishedAt = &finishedAt
+			runtimecore.ClearTaskPendingApprovalFields(info)
+			info.ApprovalRequestID = approvalID
+		})
+		if updateErr != nil {
+			return job.TaskID, false, true, errors.Join(cause, updateErr)
+		}
+		return job.TaskID, false, true, cause
+	}
 
 	g := job.approvalGuard()
 	if g == nil {
-		return job.TaskID, false, fmt.Errorf("approvals are unavailable")
+		return failClaimed(fmt.Errorf("approvals are unavailable"))
 	}
 	rec, found, err := g.GetApproval(ctx, approvalID)
-	if err != nil || !found {
-		if err == nil {
-			err = guard.ErrApprovalNotFound
-		}
-		return job.TaskID, false, err
+	if err != nil {
+		return failClaimed(err)
+	}
+	if !found {
+		return failClaimed(guard.ErrApprovalNotFound)
 	}
 	if authorize != nil && !authorize(job) {
+		unauthorized := daemonruntime.BadRequest("approval sender is not authorized")
 		if restoreErr := m.pending.RestoreClaim(claim, rec.ExpiresAt); restoreErr != nil {
-			return job.TaskID, false, errors.Join(daemonruntime.BadRequest("approval sender is not authorized"), restoreErr)
+			return failClaimed(errors.Join(unauthorized, restoreErr))
 		}
 		retainGeneration = true
-		return job.TaskID, false, daemonruntime.BadRequest("approval sender is not authorized")
+		return job.TaskID, false, false, unauthorized
 	}
 	if rec.Status != guard.ApprovalPending {
-		return job.TaskID, false, daemonruntime.BadRequest("approval is not pending")
+		if !approved && rec.Status == guard.ApprovalDenied {
+			return cancelClaimed(daemonruntime.BadRequest("approval is not pending"))
+		}
+		return failClaimed(daemonruntime.BadRequest("approval is not pending"))
 	}
 	if !rec.ExpiresAt.IsZero() && time.Now().UTC().After(rec.ExpiresAt) {
-		_ = runtimecore.ExpirePendingApproval(ctx, g, m.store, approvalID, job.TaskID, "discord:expiry")
-		return job.TaskID, false, daemonruntime.BadRequest("approval is expired")
+		if err := runtimecore.ExpirePendingApproval(ctx, g, m.store, approvalID, job.TaskID, "discord:expiry"); err != nil && !errors.Is(err, guard.ErrApprovalNotPending) {
+			task, taskExists := m.store.Get(job.TaskID)
+			if taskExists && task.Status == daemonruntime.TaskPending && strings.TrimSpace(task.ApprovalRequestID) == approvalID {
+				return failClaimed(err)
+			}
+			return job.TaskID, false, true, err
+		}
+		return job.TaskID, false, true, daemonruntime.BadRequest("approval is expired")
 	}
 	status := guard.ApprovalDenied
 	if approved {
@@ -393,29 +458,33 @@ func (m *discordApprovalManager) apply(ctx context.Context, approvalID string, a
 	}
 	commit, pendingRec, resolveErr := runtimecore.ResolveApprovalCommit(ctx, g, approvalID, status, strings.TrimSpace(actor), "")
 	if resolveErr != nil {
-		if commit == runtimecore.ApprovalCommitPending {
-			if restoreErr := m.pending.RestoreClaim(claim, pendingRec.ExpiresAt); restoreErr == nil {
-				retainGeneration = true
-				return job.TaskID, false, resolveErr
+		switch commit {
+		case runtimecore.ApprovalCommitPending:
+			if restoreErr := m.pending.RestoreClaim(claim, pendingRec.ExpiresAt); restoreErr != nil {
+				return failClaimed(errors.Join(resolveErr, restoreErr))
 			}
+			retainGeneration = true
+			return job.TaskID, false, false, resolveErr
+		case runtimecore.ApprovalCommitExpired:
+			// The approval ran out between the check above and the write: end it as an expiry.
+			if applied, cancelErr := runtimecore.CancelExpiredApprovalTask(m.store, job.TaskID, approvalID); cancelErr != nil || !applied {
+				return failClaimed(errors.Join(resolveErr, cancelErr))
+			}
+			return job.TaskID, false, true, daemonruntime.BadRequest("approval is expired")
+		case runtimecore.ApprovalCommitCommitted:
+			if !approved {
+				return cancelClaimed(resolveErr)
+			}
+			return failClaimed(resolveErr)
+		default:
+			return failClaimed(resolveErr)
 		}
-		_, _ = runtimecore.FailPendingApprovalTask(m.store, job.TaskID, approvalID, "approval resume failed: "+resolveErr.Error())
-		return job.TaskID, false, resolveErr
 	}
 	if !approved {
-		finishedAt := time.Now().UTC()
-		err := m.store.Update(job.TaskID, func(info *daemonruntime.TaskInfo) {
-			info.Status = daemonruntime.TaskCanceled
-			info.Error = discordApprovalResultText(false)
-			info.FinishedAt = &finishedAt
-			runtimecore.ClearTaskPendingApprovalFields(info)
-			info.ApprovalRequestID = approvalID
-		})
-		return job.TaskID, false, err
+		return cancelClaimed(nil)
 	}
 	if m.runner == nil {
-		_, _ = runtimecore.FailPendingApprovalTask(m.store, job.TaskID, approvalID, "approval resume failed: runner unavailable")
-		return job.TaskID, false, fmt.Errorf("approval runner is unavailable")
+		return job.TaskID, false, true, markDiscordApprovalResumeFailed(m.store, job.TaskID, "runner unavailable")
 	}
 	job.ResumeApprovalID = approvalID
 	resumedAt := time.Now().UTC()
@@ -425,17 +494,35 @@ func (m *discordApprovalManager) apply(ctx context.Context, approvalID string, a
 		info.ResumedAt = &resumedAt
 		runtimecore.ClearTaskPendingApprovalFields(info)
 	}); err != nil {
-		return job.TaskID, false, err
+		return failClaimed(err)
 	}
-	if err := m.runner.Enqueue(m.workersCtx, job.ConversationKey, func(version uint64) discordJob {
+	// A decision may arrive on the bus handler (a typed /approve): it does not wait for room.
+	if err := m.runner.TryEnqueue(job.ConversationKey, func(version uint64) discordJob {
 		job.Version = version
 		return job
 	}); err != nil {
-		_, _ = runtimecore.FailPendingApprovalTask(m.store, job.TaskID, approvalID, "approval resume failed: "+err.Error())
-		return job.TaskID, false, err
+		return job.TaskID, false, true, markDiscordApprovalResumeFailed(m.store, job.TaskID, strings.TrimSpace(err.Error()))
 	}
 	retainGeneration = true
-	return job.TaskID, true, nil
+	return job.TaskID, true, true, nil
+}
+
+// markDiscordApprovalResumeFailed fails an approved task that could not be put back on the runner.
+// The task is no longer pending by then, so the update is unconditional.
+func markDiscordApprovalResumeFailed(store daemonruntime.TaskUpdater, taskID, msg string) error {
+	displayErr := "approval resume failed: " + strings.TrimSpace(msg)
+	if store != nil && strings.TrimSpace(taskID) != "" {
+		finishedAt := time.Now().UTC()
+		if err := store.Update(taskID, func(info *daemonruntime.TaskInfo) {
+			info.Status = daemonruntime.TaskFailed
+			info.Error = displayErr
+			info.FinishedAt = &finishedAt
+			runtimecore.ClearTaskPendingApprovalFields(info)
+		}); err != nil {
+			return fmt.Errorf("%s: persist task state: %w", displayErr, err)
+		}
+	}
+	return fmt.Errorf("%s", displayErr)
 }
 
 func (m *discordApprovalManager) close() {

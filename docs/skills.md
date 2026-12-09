@@ -63,6 +63,8 @@ Notes:
 - Then it uses the configured LLM to review the file (treating it as untrusted) and extract any explicitly required additional downloads (e.g. `scripts/...`).
 - Before writing anything, it prints a file plan + potential risks and asks for confirmation again.
 - Safety: downloaded files are only written to disk; they are **not executed** during install.
+- The `SKILL.md` written is the one that was printed and reviewed; it is not downloaded a second time, and no other download can take its place.
+- The files are downloaded into a temporary folder beside the skill and moved in when all of them are there. If a download fails, the installed skill is left as it was, with `--clean` too (which then replaces the whole folder instead of adding to it).
 - The destination folder name is exactly the `name:` in the YAML frontmatter (must match `[A-Za-z0-9_.-]+`).
 - All downloaded files are written under `~/.morph/skills/<name>/` (no paths outside the skills directory).
 

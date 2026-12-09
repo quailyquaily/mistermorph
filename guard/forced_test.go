@@ -48,10 +48,10 @@ func TestNewCheckedBuildsApprovalsOnlyGuardWhenDisabled(t *testing.T) {
 	if err != nil || res.Decision != DecisionRequireApproval {
 		t.Fatalf("EvaluateForced() = %+v, %v, want require approval", res, err)
 	}
-	if _, err := g.RequestApproval(context.Background(), Meta{RunID: "r"}, Action{Type: ActionToolCallPre, ToolName: "skill_install"}, res, "install", nil); err != nil {
+	if _, err := g.RequestApproval(context.Background(), Meta{RunID: "r"}, Action{Type: ActionToolCallPre, ToolName: "skill_install"}, res, "install", nil, nil); err != nil {
 		t.Fatalf("RequestApproval(skill_install) on approvals-only guard: %v", err)
 	}
-	if _, err := g.RequestApproval(context.Background(), Meta{RunID: "r"}, Action{Type: ActionToolCallPre, ToolName: "bash"}, res, "bash", nil); err == nil {
+	if _, err := g.RequestApproval(context.Background(), Meta{RunID: "r"}, Action{Type: ActionToolCallPre, ToolName: "bash"}, res, "bash", nil, nil); err == nil {
 		t.Fatal("RequestApproval(bash) succeeded on a disabled guard")
 	}
 }

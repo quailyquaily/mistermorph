@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeFile(t *testing.T, path, content string) {
@@ -485,6 +486,9 @@ func TestAchievementsHook(t *testing.T) {
 		t.Skip("bash is not installed")
 	}
 	withBuiltinPlugins(t)
+	// Some badges go by the hour of the message (at night, early in the morning): the hooks run
+	// at noon here, whenever the test runs.
+	t.Setenv("TZ", fmt.Sprintf("NOON%+d", time.Now().UTC().Hour()-12))
 	store := NewStore(t.TempDir())
 	p, err := store.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
 	if err != nil {

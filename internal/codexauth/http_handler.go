@@ -136,7 +136,7 @@ func (h *HTTPHandler) LoginPoll(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	if err := WriteToken(h.stateDir, token); err != nil {
+	if err := Login(h.stateDir, token); err != nil {
 		writeHTTPError(w, http.StatusInternalServerError, "failed to save codex token")
 		return
 	}
@@ -166,7 +166,7 @@ func (h *HTTPHandler) Logout(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	removed, err := DeleteToken(h.stateDir)
+	removed, err := Logout(h.stateDir)
 	if err != nil {
 		writeHTTPError(w, http.StatusInternalServerError, err.Error())
 		return

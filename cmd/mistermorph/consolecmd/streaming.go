@@ -208,7 +208,7 @@ func (h *consoleStreamHub) Subscribe(taskID string) (<-chan consoleStreamFrame, 
 			delete(subs, ch)
 			if len(subs) == 0 {
 				delete(h.subs, taskID)
-				if latest, ok := h.latest[taskID]; ok && latest.Done {
+				if latest, ok := h.latest[taskID]; ok && latest.terminal() {
 					delete(h.latest, taskID)
 				}
 			}
@@ -229,6 +229,19 @@ func (h *consoleStreamHub) Latest(taskID string) (consoleStreamFrame, bool) {
 	return frame, ok
 }
 
+// terminal reports whether the frame tells of a task that ended: the final or abort frame (Done),
+// or a status-only frame of a task that was stopped, denied, expired or dropped.
+func (f consoleStreamFrame) terminal() bool {
+	if f.Done {
+		return true
+	}
+	switch taskdomain.TaskStatus(f.Status) {
+	case taskdomain.TaskDone, taskdomain.TaskFailed, taskdomain.TaskCanceled:
+		return true
+	}
+	return false
+}
+
 func (h *consoleStreamHub) publish(frame consoleStreamFrame) {
 	if h == nil || strings.TrimSpace(frame.TaskID) == "" {
 		return
@@ -236,9 +249,14 @@ func (h *consoleStreamHub) publish(frame consoleStreamFrame) {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	previous := h.latest[frame.TaskID]
+	// A task's terminal frame is the last word on its stream: what a slower writer sends after it
+	// does not bring the task back to running.
+	if previous.terminal() && !frame.terminal() {
+		return
+	}
 	h.nextSeq++
 	frame.Seq = h.nextSeq
-	previous := h.latest[frame.TaskID]
 	if frame.UserReaction == "" {
 		frame.UserReaction = previous.UserReaction
 	}
@@ -272,7 +290,9 @@ func (h *consoleStreamHub) publish(frame consoleStreamFrame) {
 	}
 
 	subs := h.subs[frame.TaskID]
-	if frame.Done && len(subs) == 0 {
+	// The frame of a task that ended is kept only for those watching it: the task's state is in
+	// the store.
+	if frame.terminal() && len(subs) == 0 {
 		delete(h.latest, frame.TaskID)
 	} else {
 		h.latest[frame.TaskID] = frame

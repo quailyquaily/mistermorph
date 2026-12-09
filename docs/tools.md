@@ -701,6 +701,7 @@ While `tools.agent_role_set` names a role set ([Agents](agents.md#roles)), `spaw
 - `coder`: the role's name and prompt go ahead of the task text (the CLI's system prompt is its own). The role's `model_profile` is ignored: the CLI runs its own model.
 - A role adds instructions and never tools: a sub-agent has the tools its call lists.
 - A task takes the role set as it is when the task starts and keeps it, also across an approval pause; a sub-agent that may `spawn` assigns from the same set.
+- A sub-agent cannot ask for an approval. When one of its tool calls needs one (Guard approvals, forced-approval tools), the call does not run and the sub-agent's result is `failed`, with an error that names the tool and says to call it from the parent task, which can pause for the user.
 
 ### Nesting
 

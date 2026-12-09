@@ -10,6 +10,7 @@
 import { effect, signal, Text, untracked, View } from "nsh";
 import { Button, Modal, TextField } from "../../components/ui";
 import { authState, configureApiBase, translate as t } from "../../lib/core/context.js";
+import { forgetSession } from "../../lib/logout";
 import { parseServer } from "../../lib/mobileHost";
 import { serverAddress, setServer } from "../../lib/platform";
 import { type ScanEvent, type ScanFailure, scannedServer } from "../../lib/qrScan";
@@ -135,6 +136,8 @@ export function ServerDialog(props: { open: boolean; onClose: () => void; onSave
       // Another server: the old one's session means nothing there.
       authState.clear();
       configureApiBase();
+      // Nor does what it showed, or the drafts written for its agents.
+      forgetSession();
     }
     props.onSaved(saved);
   }

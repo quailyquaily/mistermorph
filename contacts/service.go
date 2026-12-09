@@ -17,6 +17,8 @@ import (
 
 const (
 	defaultFailureCooldown = 72 * time.Hour
+	// outboxFinalWriteTimeout bounds the write that ends a send attempt after its caller has gone.
+	outboxFinalWriteTimeout = 5 * time.Second
 )
 
 type Sender interface {
@@ -149,7 +151,23 @@ func (s *Service) PairAgent(ctx context.Context, contact Contact, now time.Time)
 			contact.ContactNickname = existing.ContactNickname
 		}
 	}
-	return s.upsertContact(ctx, contact, now, true)
+	paired, err := s.upsertContact(ctx, contact, now, true)
+	if err != nil {
+		return Contact{}, err
+	}
+	// For the store a put is a new pairing only when the contact was not paired before. Pairing a
+	// contact again is a person's request too, so it also makes a deactivated contact active.
+	if activator, ok := s.contactStore.(contactActivator); ok {
+		if _, err := activator.SetContactStatus(ctx, paired.ContactID, StatusActive); err != nil {
+			return Contact{}, err
+		}
+	}
+	return paired, nil
+}
+
+// contactActivator is a contact store that moves a contact between the active and inactive lists.
+type contactActivator interface {
+	SetContactStatus(ctx context.Context, contactID string, status Status) (bool, error)
 }
 
 func shouldReplaceTelegramNickname(currentNickname, existingUsername, observedUsername string) bool {
@@ -547,17 +565,22 @@ func (s *Service) resolveDecisionRecipientContacts(ctx context.Context, primary 
 	return out, nil
 }
 
+// ContactUpdater is a contact store that changes a stored contact in one transaction.
+type ContactUpdater interface {
+	UpdateContact(ctx context.Context, contactID string, update func(*Contact)) (bool, error)
+}
+
+// applySendOutcomeToContacts records the send on its recipients: the last interaction and the
+// cooldown. recipientContacts were read before the send, and the send can take seconds, so the
+// outcome is applied to each contact as stored now, and nothing else of it changes.
 func (s *Service) applySendOutcomeToContacts(ctx context.Context, now time.Time, recipientContacts []Contact, outcome ShareOutcome) error {
-	for _, contact := range recipientContacts {
-		if contact.Synthetic {
-			continue
-		}
-		failed := outcome.Error != "" && !outcome.Partial
+	failed := outcome.Error != "" && !outcome.Partial
+	apply := func(contact *Contact) {
 		if contact.Kind == KindAgent {
 			// An Agent contact cools down after each send it received, so two agents cannot keep
 			// messaging each other. A failed send does not cool it down.
 			if failed {
-				continue
+				return
 			}
 			ts := now
 			contact.LastInteractionAt = &ts
@@ -574,6 +597,23 @@ func (s *Service) applySendOutcomeToContacts(ctx context.Context, now time.Time,
 			contact.LastInteractionAt = &ts
 			contact.CooldownUntil = nil
 		}
+	}
+	updater, transactional := s.contactStore.(ContactUpdater)
+	for _, contact := range recipientContacts {
+		if contact.Synthetic {
+			continue
+		}
+		if transactional {
+			// A contact deleted during the send is not created again.
+			if _, err := updater.UpdateContact(ctx, contact.ContactID, apply); err != nil {
+				return err
+			}
+			continue
+		}
+		if contact.Kind == KindAgent && failed {
+			continue
+		}
+		apply(&contact)
 		if err := s.contactStore.PutContact(ctx, contact); err != nil {
 			return err
 		}
@@ -964,7 +1004,7 @@ func (s *Service) sendWithBusOutbox(ctx context.Context, now time.Time, contact 
 		if err != nil {
 			return ShareOutcome{}, false, err
 		}
-		if err := s.outboxStore.PutBusOutboxRecord(ctx, failedRecord); err != nil {
+		if err := s.putFinalOutboxRecord(ctx, failedRecord); err != nil {
 			return ShareOutcome{}, false, err
 		}
 		return outcome, true, nil
@@ -980,10 +1020,19 @@ func (s *Service) sendWithBusOutbox(ctx context.Context, now time.Time, contact 
 	if err != nil {
 		return ShareOutcome{}, false, err
 	}
-	if err := s.outboxStore.PutBusOutboxRecord(ctx, sentRecord); err != nil {
+	if err := s.putFinalOutboxRecord(ctx, sentRecord); err != nil {
 		return ShareOutcome{}, false, err
 	}
 	return outcome, true, nil
+}
+
+// putFinalOutboxRecord writes the sent or failed record that ends an attempt. The attempt is over
+// whether or not its caller still waits, so the write does not stop with the caller's context:
+// a record must not stay pending after its send returned.
+func (s *Service) putFinalOutboxRecord(ctx context.Context, record BusOutboxRecord) error {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outboxFinalWriteTimeout)
+	defer cancel()
+	return s.outboxStore.PutBusOutboxRecord(writeCtx, record)
 }
 
 func hasTelegramTarget(contact Contact) bool {

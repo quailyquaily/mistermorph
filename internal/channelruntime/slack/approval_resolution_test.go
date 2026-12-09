@@ -102,7 +102,7 @@ func TestSlackApprovalAuditFailureTerminatesClaimedTask(t *testing.T) {
 			if gotTaskID != taskID || resumed {
 				t.Fatalf("decision result = task %q resumed %v, want %q false", gotTaskID, resumed, taskID)
 			}
-			if err != auditErr {
+			if !errors.Is(err, auditErr) {
 				t.Fatalf("decision error = %v, want original audit error", err)
 			}
 			task, ok := state.taskStore.Get(taskID)

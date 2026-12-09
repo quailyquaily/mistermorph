@@ -34,7 +34,12 @@ mistermorph plugins remove <name>
 - A repository that is a marketplace of several plugins needs `--plugin <name>`; the entry's
   skill list is kept. Only entries kept inside that repository can be installed this way.
 - Installed plugins are listed in `file_state_dir/plugins/plugins.json`. A running agent reads it
-  again when it changes: conversations use a new or changed plugin from their next message.
+  again when it changes: conversations use a new or changed plugin from their next message. It
+  also reads a linked folder again when its manifest, its hooks file or its skills change.
+- Every change of that list (install, update, enable, disable, remove; from the CLI, the Console
+  or a conversation) is made while holding a lock file beside it, so changes made at the same
+  time are all kept. An update does not hold it while it fetches.
+- A plugin cannot be named `plugins.json` or start with a dot: those names are the store's own.
 - `plugins.enabled: false` in the config turns all plugins off.
 
 **A plugin's hooks are shell commands that run with your user's rights, outside the guard and

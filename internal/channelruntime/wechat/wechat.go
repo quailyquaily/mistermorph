@@ -109,6 +109,9 @@ type transport struct {
 
 	status   atomic.Value // string
 	onStatus func(string)
+	// statusMu orders the changes: the poll loop and the sends both set the status, and onStatus
+	// must hear them in the order they were stored.
+	statusMu sync.Mutex
 	// contexts holds each user's latest context_token, which a reply must carry. It lives only in
 	// memory: after a restart, the user's next message brings a new one.
 	contexts sync.Map
@@ -122,6 +125,8 @@ func newTransport(client *wechatapi.Client, account string, logger *slog.Logger)
 }
 
 func (t *transport) setStatus(status string) {
+	t.statusMu.Lock()
+	defer t.statusMu.Unlock()
 	if previous, _ := t.status.Swap(status).(string); previous != status {
 		t.logger.Info("connection_status", "status", status)
 		if t.onStatus != nil {

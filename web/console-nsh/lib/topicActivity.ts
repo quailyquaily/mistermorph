@@ -126,7 +126,11 @@ effect(() => {
     void refreshTopicActivity();
   });
   if (!ref) return;
-  const timer = setInterval(() => void refreshTopicActivity(), REFRESH_INTERVAL_MS);
+  // Not while an answer is on its way: only the latest request's answer is taken, so on a
+  // connection slower than the interval a new request each tick would leave none to take.
+  const timer = setInterval(() => {
+    if (asking === 0) void refreshTopicActivity();
+  }, REFRESH_INTERVAL_MS);
   cleanup(() => clearInterval(timer));
 });
 

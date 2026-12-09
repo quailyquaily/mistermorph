@@ -301,8 +301,13 @@ function pagePath(path: string) {
   return endpointPagePath(path) || String(path || "").trim();
 }
 
-/** What the Vue router's beforeEach decided: `true` to go on, or a location to go to instead. */
-async function guard(to: Route): Promise<true | string> {
+/**
+ * What the Vue router's beforeEach decided: `true` to go on, or a location to go to instead.
+ * `settled`: what the navigation sets in the state every page shares (the account, the selected
+ * agent). The guard does not set that itself: `run` does, once it knows the navigation is still the
+ * latest one, so a navigation that another one overtook changes nothing.
+ */
+async function guard(to: Route, settled: Array<() => void>): Promise<true | string> {
   if (to.meta.public === true) {
     return true;
   }
@@ -329,10 +334,14 @@ async function guard(to: Route): Promise<true | string> {
   }
   const readMe = async () => {
     const me = await apiFetch("/auth/me");
-    authState.account = me.account || "console";
-    authState.expiresAt = me.expires_at || authState.expiresAt;
-    authState.save();
-    // The name the Console's user is addressed by comes with the session, from the server.
+    settled.push(() => {
+      authState.account = me.account || "console";
+      authState.expiresAt = me.expires_at || authState.expiresAt;
+      authState.save();
+    });
+    // The name the Console's user is addressed by comes with the session, from the server. Set
+    // here: where Setup starts is decided on it below, and it is the session's, the same for
+    // whichever navigation asks.
     applyConsoleUserFromMe(me);
   };
   try {
@@ -367,7 +376,7 @@ async function guard(to: Route): Promise<true | string> {
     if (!isEndpointSelectable(endpoint)) {
       return "/overview";
     }
-    endpointState.setSelectedEndpointRef(requestedEndpointRef);
+    settled.push(() => endpointState.setSelectedEndpointRef(requestedEndpointRef));
   }
   const setupState = await resolveConsoleSetupStage(endpointState.items);
   if (setupState.stage !== "ready") {
@@ -495,13 +504,15 @@ async function run(location: string, mode: "push" | "replace" | "none", hops = 0
   const to = resolved.route!;
   pending.set(to.path);
   let decision: true | string;
+  const settled: Array<() => void> = [];
   try {
-    decision = await guard(to);
+    decision = await guard(to, settled);
   } catch (error) {
     console.warn("navigation failed", to.fullPath, (error as Error)?.message || error);
     decision = true;
   }
   if (seq !== navigationSeq) return; // A newer navigation took over.
+  for (const apply of settled) apply();
   if (decision !== true) {
     if (hops > 8) {
       console.warn("too many redirects from", to.fullPath);

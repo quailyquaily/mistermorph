@@ -230,13 +230,35 @@ func RefreshRejectedToken(ctx context.Context, stateDir string, cfg OAuthConfig,
 	return refreshStoredToken(ctx, stateDir, cfg, token)
 }
 
+// refreshStoredToken refreshes token, the stored one, and applies the outcome to the token file
+// only while the file still holds that token: the request takes a while, and a sign-in, a sign-out
+// or another process's refresh may have changed the file meanwhile. What they stored stands.
 func refreshStoredToken(ctx context.Context, stateDir string, cfg OAuthConfig, token Token) (Token, error) {
 	refreshed, err := RefreshToken(ctx, cfg, token.RefreshToken)
 	if err != nil {
-		if errors.Is(err, ErrNotLoggedIn) {
-			if _, deleteErr := DeleteToken(stateDir); deleteErr != nil {
-				return Token{}, fmt.Errorf("%w; delete unusable stored token: %v", err, deleteErr)
+		if !errors.Is(err, ErrNotLoggedIn) {
+			return Token{}, err
+		}
+		// The refresh token is of no use any more: the stored token goes, unless it is another one
+		// by now.
+		var replacement *Token
+		lockErr := withTokenLock(stateDir, func() error {
+			stored, ok, readErr := ReadToken(stateDir)
+			if readErr != nil || !ok {
+				return readErr
 			}
+			if stored.RefreshToken != token.RefreshToken {
+				replacement = &stored
+				return nil
+			}
+			_, deleteErr := DeleteToken(stateDir)
+			return deleteErr
+		})
+		if lockErr != nil {
+			return Token{}, fmt.Errorf("%w; delete unusable stored token: %v", err, lockErr)
+		}
+		if replacement != nil && replacement.IsAccessTokenUsable(cfg.now()) {
+			return *replacement, nil
 		}
 		return Token{}, err
 	}
@@ -252,8 +274,30 @@ func refreshStoredToken(ctx context.Context, stateDir string, cfg OAuthConfig, t
 	if refreshed.CreatedAt.IsZero() {
 		refreshed.CreatedAt = token.CreatedAt
 	}
-	if err := WriteToken(stateDir, refreshed); err != nil {
+	var replacement *Token
+	err = withTokenLock(stateDir, func() error {
+		stored, ok, readErr := ReadToken(stateDir)
+		if readErr != nil {
+			return readErr
+		}
+		if !ok {
+			// Signed out meanwhile: the refreshed token is dropped.
+			return ErrNotLoggedIn
+		}
+		if stored.RefreshToken != token.RefreshToken || stored.AccessToken != token.AccessToken {
+			replacement = &stored
+			return nil
+		}
+		return WriteToken(stateDir, refreshed)
+	})
+	if err != nil {
 		return Token{}, err
+	}
+	if replacement != nil {
+		if replacement.IsAccessTokenUsable(cfg.now()) {
+			return *replacement, nil
+		}
+		return Token{}, errors.New("the stored codex token changed while it was being refreshed; try again")
 	}
 	return refreshed, nil
 }

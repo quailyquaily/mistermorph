@@ -60,6 +60,10 @@ The main CLI overrides are `--x-refresh-token` (instead of the saved login), `--
 
 When X refuses the login the status becomes `reauth_needed` (log in again); when the credits run out it becomes `out_of_credits`. Either way polling slows to every 15 minutes until it works again.
 
+Direct messages and mentions are polled separately, and the status shown is the worse of the two: one that works does not hide one that fails.
+
+Each poll reads back to the last message it delivered, at most 10 pages of 20; what is older than that after a long outage is skipped, with a warning in the log. A message moves the saved position only once it was handed over; one that fails three polls in a row is skipped, with a warning. If `file_state_dir/x/state.json` cannot be read, the channel does not start, so that the file is not replaced by an empty one: fix or remove it.
+
 ## Direct messages
 
 - The latest direct messages are polled every `dm.poll_interval`; each new one from someone allowed starts a task, with the same commands, approvals and history as the other private-chat channels.

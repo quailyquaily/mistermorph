@@ -181,7 +181,9 @@ Guard approvals are asynchronous by design:
 - When an action requires approval (M1 default: `bash` tool when enabled), the run pauses and returns a `final.output` object like:
   - `{ "status": "pending", "approval_request_id": "apr_...", "message": "..." }`
 - Approval state is stored in file state (`<file_state_dir>/<guard.dir_name>/approvals/guard_approvals.json` by default).
-- Approval expiry is **hard-coded to 5 minutes** in M1.
+- Approval expiry is **hard-coded to 5 minutes** in M1. Approving an approval after its expiry stores it as `expired` and returns an error (`approval is expired`); it can still be denied.
+- The record holds the paused run only while the approval can be resumed. Once it is denied, expired or consumed by a resume, the record keeps its status, metadata and the tool invocation an approval card lists. Records are removed from the file 30 days after their expiry.
+- A sub-agent (`spawn`) does not pause for an approval: a tool call of its that needs one does not run, no approval is created, and the sub-agent ends as failed with an error that tells the parent to call the tool itself.
 
 Long-running modes that start the embedded admin server expose management endpoints under the standard `/runtime` API base, authenticated with `server.auth_token`. The paths below are relative to that base:
 

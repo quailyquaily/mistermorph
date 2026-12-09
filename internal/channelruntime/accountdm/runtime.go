@@ -473,8 +473,15 @@ func runLoop(ctx context.Context, d Dependencies, opts Options) error {
 			generation.Release()
 			return err
 		}
-		if err := runner.Enqueue(handlerCtx, conversationKey, buildJob); err != nil {
+		// This runs on the bus shard that also delivers this conversation's replies, and its runs
+		// wait for those deliveries: it must not wait for room in the conversation's queue.
+		if err := runner.TryEnqueue(conversationKey, buildJob); err != nil {
 			generation.Release()
+			if errors.Is(err, runtimecore.ErrConversationQueueFull) {
+				logger.Warn("conversation_queue_full", "message_id", in.MessageID, "conversation_key", conversationKey)
+				markTaskFailed(logger, daemonStore, taskID, runtimecore.ConversationQueueFullTaskError, true)
+				return publish(handlerCtx, bus, channel, in.AccountID, in.PeerID, runtimecore.ConversationQueueFullReply, in.MessageID, name+":busy:"+in.MessageID)
+			}
 			markTaskFailed(logger, daemonStore, taskID, err.Error(), taskdomain.EndedByCancellation(handlerCtx, err))
 			return err
 		}

@@ -170,6 +170,8 @@ func TestRunCronLoopKeepsSchedulerLockUntilScheduledWorkerExits(t *testing.T) {
 	}
 	cancelOwner()
 
+	// The second scheduler's clock is a minute on: the occurrence the owner started is not run a
+	// second time by whoever takes the lock over (cron.Store.DueLenient), the next one is.
 	secondCtx, cancelSecond := context.WithCancel(context.Background())
 	defer cancelSecond()
 	secondRun := make(chan struct{}, 1)
@@ -178,7 +180,7 @@ func TestRunCronLoopKeepsSchedulerLockUntilScheduledWorkerExits(t *testing.T) {
 		defer close(secondDone)
 		RunCronLoop(secondCtx, CronLoopOptions{
 			Path: cronPath,
-			Now:  now,
+			Now:  func() time.Time { return now().Add(time.Minute) },
 			Run: func(_ context.Context, task cronstore.DueTask) error {
 				if !task.Manual {
 					secondRun <- struct{}{}

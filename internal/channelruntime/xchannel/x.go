@@ -46,6 +46,18 @@ const (
 	defaultPostPoll = 120 * time.Second
 	dmPageSize      = 20
 	mentionPageSize = 20
+	// maxPollPages bounds how far back one poll reads to reach its cursor (10 pages of 20). After
+	// an outage that left more than that unread, the older ones are skipped, with a warning.
+	maxPollPages = 10
+	// maxDeliveryAttempts is how many polls try to deliver one message or mention before it is
+	// skipped, so one that can never be delivered does not hold the cursor forever.
+	maxDeliveryAttempts = 3
+)
+
+// Poll modes. Each reports its own status, and the worst of them is the account's.
+const (
+	modeDM       = "dm"
+	modeMentions = "mentions"
 )
 
 // RunOptions configure the X runtime.
@@ -123,7 +135,10 @@ func Run(ctx context.Context, d accountdm.Dependencies, opts RunOptions) error {
 		return err
 	}
 	defer lock.Release()
-	state := newState(filepath.Join(d.RuntimePaths.StateDir, "x", "state.json"))
+	state, err := newState(filepath.Join(d.RuntimePaths.StateDir, "x", "state.json"), logger)
+	if err != nil {
+		return fmt.Errorf("x: the state file cannot be read; fix or remove it (removing it forgets where the polls stopped and who wrote first): %w", err)
+	}
 	resolve := func(ids []string) []string { return resolveUsers(ctx, client, ids, logger) }
 
 	if opts.TaskStore == nil {
@@ -261,9 +276,40 @@ type statusTracker struct {
 	value    atomic.Value
 	onChange func(string)
 	logger   *slog.Logger
+
+	// mu orders the changes: the stored value, the log line and onChange follow one another in
+	// the same order for every change.
+	mu    sync.Mutex
+	modes map[string]string
 }
 
+// set records the status of the whole account (the login), replacing what the poll modes saw.
 func (s *statusTracker) set(status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.modes = nil
+	s.publishLocked(status)
+}
+
+// setMode records what one poll mode last saw. The account's status is the worst of its modes, so
+// a mode that works does not hide one that fails.
+func (s *statusTracker) setMode(mode, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.modes == nil {
+		s.modes = map[string]string{}
+	}
+	s.modes[mode] = status
+	worst := status
+	for _, other := range s.modes {
+		if statusRank(other) > statusRank(worst) {
+			worst = other
+		}
+	}
+	s.publishLocked(worst)
+}
+
+func (s *statusTracker) publishLocked(status string) {
 	if previous, _ := s.value.Swap(status).(string); previous != status {
 		s.logger.Info("connection_status", "status", status)
 		if s.onChange != nil {
@@ -272,38 +318,69 @@ func (s *statusTracker) set(status string) {
 	}
 }
 
+// statusRank orders the statuses from fine to worst.
+func statusRank(status string) int {
+	switch status {
+	case StatusReauth:
+		return 4
+	case StatusNoCredits:
+		return 3
+	case StatusDisconnected:
+		return 2
+	case StatusConnecting:
+		return 1
+	}
+	return 0
+}
+
 func (s *statusTracker) get() string {
 	status, _ := s.value.Load().(string)
 	return status
 }
 
-// noteError records what an API error says about the connection, and returns how long to wait
-// before trying again: a refused token or spent credits wait the longest.
-func (s *statusTracker) noteError(err error, base time.Duration, backoff *time.Duration) time.Duration {
+// noteError records what an API error says about a poll mode's connection, and returns how long
+// to wait before trying again: a refused token or spent credits wait the longest.
+func (s *statusTracker) noteError(mode string, err error, base time.Duration, backoff *time.Duration) time.Duration {
 	switch {
 	case err == nil:
-		s.set(StatusOnline)
+		s.setMode(mode, StatusOnline)
 		*backoff = base
 		return base
 	case xapi.IsUnauthorized(err):
-		s.set(StatusReauth)
+		s.setMode(mode, StatusReauth)
 		return maxBackoff
 	case xapi.IsOutOfCredits(err):
-		s.set(StatusNoCredits)
+		s.setMode(mode, StatusNoCredits)
 		return maxBackoff
 	}
-	s.set(StatusDisconnected)
+	s.setMode(mode, StatusDisconnected)
 	wait := *backoff
 	*backoff = min(*backoff*2, maxBackoff)
 	return wait
 }
 
+// deliveryAttempts counts the failed deliveries of the one message a cursor is waiting on.
+type deliveryAttempts struct {
+	id    string
+	count int
+}
+
+// failed records a failed delivery of id and reports whether to give up on it.
+func (a *deliveryAttempts) failed(id string) bool {
+	if a.id != id {
+		a.id, a.count = id, 0
+	}
+	a.count++
+	return a.count >= maxDeliveryAttempts
+}
+
 // state is what the runtime keeps in file_state_dir/x/state.json: where the mention and message
 // polls stopped, and who wrote first (X lets an automated account message only those).
 type state struct {
-	mu   sync.Mutex
-	path string
-	data stateFile
+	mu     sync.Mutex
+	path   string
+	logger *slog.Logger
+	data   stateFile
 }
 
 type stateFile struct {
@@ -312,20 +389,28 @@ type stateFile struct {
 	DMPeers         map[string]bool `json:"dm_peers,omitempty"`
 }
 
-func newState(path string) *state {
-	s := &state{path: path}
-	_, _ = fsstore.ReadJSON(path, &s.data)
+// newState loads the state file. A file that exists but cannot be read is an error: starting
+// from nothing would overwrite it at the next change.
+func newState(path string, logger *slog.Logger) (*state, error) {
+	s := &state{path: path, logger: logger}
+	if _, err := fsstore.ReadJSON(path, &s.data); err != nil {
+		return nil, err
+	}
 	if s.data.DMPeers == nil {
 		s.data.DMPeers = map[string]bool{}
 	}
-	return s
+	return s, nil
 }
 
+// update changes the state and saves it. A failed save is logged and the change stays in memory;
+// the next change saves it again.
 func (s *state) update(fn func(*stateFile)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fn(&s.data)
-	_ = fsstore.WriteJSONAtomic(s.path, s.data, fsstore.FileOptions{DirPerm: 0o700, FilePerm: 0o600})
+	if err := fsstore.WriteJSONAtomic(s.path, s.data, fsstore.FileOptions{DirPerm: 0o700, FilePerm: 0o600}); err != nil {
+		s.logger.Warn("state_write_failed", "path", s.path, "error", err.Error())
+	}
 }
 
 func (s *state) read() stateFile {
@@ -350,6 +435,8 @@ type dmTransport struct {
 	poll    time.Duration
 	allowed map[string]bool
 	owners  []string
+	// attempts is used by the poll loop only.
+	attempts deliveryAttempts
 }
 
 func (t *dmTransport) AccountID() string { return t.me.ID }
@@ -376,7 +463,7 @@ func (t *dmTransport) Overview() map[string]any {
 	}
 }
 
-// Run polls the latest messages, delivering those from others that are newer than the last poll
+// Run polls the messages, delivering those from others that are newer than the last one handled
 // (or, on the first poll, at most a day old).
 func (t *dmTransport) Run(ctx context.Context, deliver func(context.Context, accountdm.Inbound) error) error {
 	startedAt := t.now()
@@ -386,7 +473,7 @@ func (t *dmTransport) Run(ctx context.Context, deliver func(context.Context, acc
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		wait := t.status.noteError(err, t.poll, &backoff)
+		wait := t.status.noteError(modeDM, err, t.poll, &backoff)
 		if err != nil {
 			t.logger.Warn("poll_failed", "retry_in", wait.String(), "error", err.Error())
 		}
@@ -396,56 +483,110 @@ func (t *dmTransport) Run(ctx context.Context, deliver func(context.Context, acc
 	}
 }
 
+// pollOnce reads the events after the saved cursor and handles them oldest first. The cursor
+// moves past an event only once it is handled: one whose delivery failed is read again by the
+// next poll, up to maxDeliveryAttempts times.
 func (t *dmTransport) pollOnce(ctx context.Context, startedAt time.Time, deliver func(context.Context, accountdm.Inbound) error) error {
-	events, includes, err := t.client.DMEvents(ctx, dmPageSize)
+	saved := t.state.read().LastDMEventID
+	fresh, includes, err := t.eventsAfter(ctx, saved, startedAt)
 	if err != nil {
 		return err
 	}
-	last := t.state.read().LastDMEventID
-	var fresh []xapi.DMEvent
-	for _, event := range events {
-		if last != "" && compareIDs(event.ID, last) <= 0 {
-			break
+	sort.SliceStable(fresh, func(i, j int) bool { return compareIDs(fresh[i].ID, fresh[j].ID) < 0 })
+	cursor := saved
+	save := func() {
+		if cursor == saved {
+			return
 		}
-		fresh = append(fresh, event)
-	}
-	if len(events) > 0 {
-		newest := events[0].ID
+		saved = cursor
 		t.state.update(func(s *stateFile) {
-			if compareIDs(newest, s.LastDMEventID) > 0 {
-				s.LastDMEventID = newest
+			if compareIDs(cursor, s.LastDMEventID) > 0 {
+				s.LastDMEventID = cursor
 			}
 		})
 	}
-	sort.SliceStable(fresh, func(i, j int) bool { return compareIDs(fresh[i].ID, fresh[j].ID) < 0 })
+	// Events that are only skipped are saved with the next delivered one, or here.
+	defer save()
 	for _, event := range fresh {
-		if event.EventType != "MessageCreate" || event.SenderID == "" || event.SenderID == t.me.ID {
-			continue
+		delivered, err := t.handle(ctx, event, includes, startedAt, deliver)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !t.attempts.failed(event.ID) {
+				t.logger.Warn("deliver_failed", "event_id", event.ID, "error", err.Error())
+				return nil
+			}
+			t.logger.Error("deliver_gave_up", "event_id", event.ID, "attempts", maxDeliveryAttempts, "error", err.Error())
 		}
-		if sentAt := event.Time(); !sentAt.IsZero() && startedAt.Sub(sentAt) > replayWindow {
-			continue
-		}
-		t.state.update(func(s *stateFile) { s.DMPeers[event.SenderID] = true })
-		if len(t.allowed) > 0 && !t.allowed[event.SenderID] {
-			t.logger.Debug("dm_not_allowed", "sender_id", event.SenderID)
-			continue
-		}
-		name := ""
-		if user, ok := includes.User(event.SenderID); ok {
-			name = firstNonEmpty(user.Name, user.Username)
-		}
-		in := accountdm.Inbound{
-			AccountID: t.me.ID, PeerID: event.SenderID, MessageID: event.ID, SentAt: event.Time(),
-			DisplayName: name, Text: event.Text,
-		}
-		if strings.TrimSpace(in.Text) == "" {
-			in.Unsupported = true
-		}
-		if err := deliver(ctx, in); err != nil {
-			t.logger.Warn("deliver_failed", "event_id", event.ID, "error", err.Error())
+		cursor = event.ID
+		if delivered {
+			save()
 		}
 	}
 	return nil
+}
+
+// eventsAfter reads the events newer than cursor: newest first, a page at a time, until it
+// reaches the cursor. It stops early at events too old to be answered and after maxPollPages
+// pages; without a cursor (the first poll) it reads the newest page only.
+func (t *dmTransport) eventsAfter(ctx context.Context, cursor string, startedAt time.Time) ([]xapi.DMEvent, xapi.Includes, error) {
+	var fresh []xapi.DMEvent
+	var includes xapi.Includes
+	pageToken := ""
+	for page := 1; ; page++ {
+		events, pageIncludes, next, err := t.client.DMEvents(ctx, dmPageSize, pageToken)
+		if err != nil {
+			return nil, xapi.Includes{}, err
+		}
+		includes.Users = append(includes.Users, pageIncludes.Users...)
+		for _, event := range events {
+			if cursor != "" && compareIDs(event.ID, cursor) <= 0 {
+				return fresh, includes, nil
+			}
+			fresh = append(fresh, event)
+		}
+		if cursor == "" || next == "" || len(events) == 0 {
+			return fresh, includes, nil
+		}
+		if sentAt := events[len(events)-1].Time(); !sentAt.IsZero() && startedAt.Sub(sentAt) > replayWindow {
+			return fresh, includes, nil
+		}
+		if page == maxPollPages {
+			t.logger.Warn("dm_backlog_truncated", "pages", page, "events", len(fresh), "cursor", cursor,
+				"hint", "more messages arrived since the last poll than one poll reads; the older ones are skipped")
+			return fresh, includes, nil
+		}
+		pageToken = next
+	}
+}
+
+// handle delivers one event when it is a message from someone else that may be answered, and
+// reports whether it called deliver. An event that is skipped is handled too (nil).
+func (t *dmTransport) handle(ctx context.Context, event xapi.DMEvent, includes xapi.Includes, startedAt time.Time, deliver func(context.Context, accountdm.Inbound) error) (bool, error) {
+	if event.EventType != "MessageCreate" || event.SenderID == "" || event.SenderID == t.me.ID {
+		return false, nil
+	}
+	if sentAt := event.Time(); !sentAt.IsZero() && startedAt.Sub(sentAt) > replayWindow {
+		return false, nil
+	}
+	t.state.update(func(s *stateFile) { s.DMPeers[event.SenderID] = true })
+	if len(t.allowed) > 0 && !t.allowed[event.SenderID] {
+		t.logger.Debug("dm_not_allowed", "sender_id", event.SenderID)
+		return false, nil
+	}
+	name := ""
+	if user, ok := includes.User(event.SenderID); ok {
+		name = firstNonEmpty(user.Name, user.Username)
+	}
+	in := accountdm.Inbound{
+		AccountID: t.me.ID, PeerID: event.SenderID, MessageID: event.ID, SentAt: event.Time(),
+		DisplayName: name, Text: event.Text,
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		in.Unsupported = true
+	}
+	return true, deliver(ctx, in)
 }
 
 // SendText sends a direct message. X lets an automated account message only people who wrote to
@@ -456,9 +597,9 @@ func (t *dmTransport) SendText(ctx context.Context, _ string, peerID, text, _ st
 	}
 	err := t.client.SendDM(ctx, peerID, text)
 	if xapi.IsUnauthorized(err) {
-		t.status.set(StatusReauth)
+		t.status.setMode(modeDM, StatusReauth)
 	} else if xapi.IsOutOfCredits(err) {
-		t.status.set(StatusNoCredits)
+		t.status.setMode(modeDM, StatusNoCredits)
 	}
 	return err
 }
@@ -473,6 +614,8 @@ type postSource struct {
 	state      *state
 	poll       time.Duration
 	allowLinks bool
+	// attempts is used by the poll loop only.
+	attempts deliveryAttempts
 }
 
 func (s *postSource) SelfID() string { return s.me.ID }
@@ -484,7 +627,7 @@ func (s *postSource) Run(ctx context.Context, deliver func(context.Context, soci
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		wait := s.status.noteError(err, s.poll, &backoff)
+		wait := s.status.noteError(modeMentions, err, s.poll, &backoff)
 		if err != nil {
 			s.logger.Warn("poll_failed", "retry_in", wait.String(), "error", err.Error())
 		}
@@ -494,32 +637,77 @@ func (s *postSource) Run(ctx context.Context, deliver func(context.Context, soci
 	}
 }
 
-// pollOnce reads mentions since the last poll. The first poll ever only records where to start:
+// pollOnce reads the mentions after the saved cursor and delivers them oldest first. The cursor
+// moves past a mention only once it is delivered: one whose delivery failed is read again by the
+// next poll, up to maxDeliveryAttempts times. The first poll ever only records where to start:
 // mentions made before the channel ran are not answered.
 func (s *postSource) pollOnce(ctx context.Context, deliver func(context.Context, socialpost.Post) error) error {
 	since := s.state.read().MentionsSinceID
-	posts, includes, newest, err := s.client.Mentions(ctx, s.me.ID, since, mentionPageSize)
-	if err != nil {
-		return err
-	}
-	if newest != "" {
-		s.state.update(func(f *stateFile) {
-			if compareIDs(newest, f.MentionsSinceID) > 0 {
-				f.MentionsSinceID = newest
-			}
-		})
-	}
 	if since == "" {
+		_, _, newest, _, err := s.client.Mentions(ctx, s.me.ID, "", mentionPageSize, "")
+		if err != nil {
+			return err
+		}
+		if newest != "" {
+			s.state.update(func(f *stateFile) {
+				if compareIDs(newest, f.MentionsSinceID) > 0 {
+					f.MentionsSinceID = newest
+				}
+			})
+		}
 		s.logger.Info("mentions_baseline", "since_id", newest)
 		return nil
+	}
+	posts, includes, err := s.mentionsAfter(ctx, since)
+	if err != nil {
+		return err
 	}
 	sort.SliceStable(posts, func(i, j int) bool { return compareIDs(posts[i].ID, posts[j].ID) < 0 })
 	for _, post := range posts {
 		if err := deliver(ctx, s.toPost(post, includes)); err != nil {
-			s.logger.Warn("deliver_failed", "post_id", post.ID, "error", err.Error())
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !s.attempts.failed(post.ID) {
+				s.logger.Warn("deliver_failed", "post_id", post.ID, "error", err.Error())
+				return nil
+			}
+			s.logger.Error("deliver_gave_up", "post_id", post.ID, "attempts", maxDeliveryAttempts, "error", err.Error())
 		}
+		delivered := post.ID
+		s.state.update(func(f *stateFile) {
+			if compareIDs(delivered, f.MentionsSinceID) > 0 {
+				f.MentionsSinceID = delivered
+			}
+		})
 	}
 	return nil
+}
+
+// mentionsAfter reads the mentions newer than since: newest first, a page at a time, to the last
+// page or maxPollPages pages.
+func (s *postSource) mentionsAfter(ctx context.Context, since string) ([]xapi.Post, xapi.Includes, error) {
+	var posts []xapi.Post
+	var includes xapi.Includes
+	pageToken := ""
+	for page := 1; ; page++ {
+		pagePosts, pageIncludes, _, next, err := s.client.Mentions(ctx, s.me.ID, since, mentionPageSize, pageToken)
+		if err != nil {
+			return nil, xapi.Includes{}, err
+		}
+		posts = append(posts, pagePosts...)
+		includes.Users = append(includes.Users, pageIncludes.Users...)
+		includes.Media = append(includes.Media, pageIncludes.Media...)
+		if next == "" || len(pagePosts) == 0 {
+			return posts, includes, nil
+		}
+		if page == maxPollPages {
+			s.logger.Warn("mentions_backlog_truncated", "pages", page, "posts", len(posts), "since_id", since,
+				"hint", "more mentions arrived since the last poll than one poll reads; the older ones are skipped")
+			return posts, includes, nil
+		}
+		pageToken = next
+	}
 }
 
 func (s *postSource) toPost(post xapi.Post, includes xapi.Includes) socialpost.Post {
@@ -576,7 +764,7 @@ func (s *postSource) Reply(ctx context.Context, post socialpost.Post, parts []st
 		id, err := s.client.Reply(ctx, parent, part)
 		if err != nil {
 			if xapi.IsOutOfCredits(err) {
-				s.status.set(StatusNoCredits)
+				s.status.setMode(modeMentions, StatusNoCredits)
 			}
 			return err
 		}

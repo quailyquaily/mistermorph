@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -11,6 +12,17 @@ import (
 
 const defaultQueueSize = 16
 const defaultConversationWorkerIdleTimeout = 5 * time.Minute
+
+// ErrConversationQueueFull is what TryEnqueue returns when the conversation already has a full
+// queue of jobs waiting.
+var ErrConversationQueueFull = errors.New("conversation queue is full")
+
+const (
+	// ConversationQueueFullTaskError is the error recorded on a task refused for a full queue.
+	ConversationQueueFullTaskError = "conversation queue is full"
+	// ConversationQueueFullReply tells the sender their message was refused for a full queue.
+	ConversationQueueFullReply = "Too many messages are waiting in this conversation, so I skipped this one. Send it again once I have caught up."
+)
 
 type conversationWorker[J any] struct {
 	jobs           chan J
@@ -127,6 +139,42 @@ func (r *ConversationRunner[K, J]) Enqueue(ctx context.Context, key K, buildJob 
 		return r.workersCtx.Err()
 	case w.jobs <- job:
 		return nil
+	}
+}
+
+// TryEnqueue queues a job like Enqueue but never waits: when the conversation's queue is full it
+// returns ErrConversationQueueFull. Callers that must not block (a bus handler, a poll or socket
+// loop) use it and refuse the message instead.
+func (r *ConversationRunner[K, J]) TryEnqueue(key K, buildJob func(version uint64) J) error {
+	if buildJob == nil {
+		return fmt.Errorf("build job callback is required")
+	}
+	if err := r.workersCtx.Err(); err != nil {
+		return err
+	}
+	w, version, err := r.reserveWorkerWithVersion(key)
+	if err != nil {
+		return err
+	}
+	defer r.releaseWorkerSender(w)
+	job := buildJob(version)
+
+	r.enqueueGate.RLock()
+	defer r.enqueueGate.RUnlock()
+	if err := r.workersCtx.Err(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
+		return r.workersCtx.Err()
+	}
+	select {
+	case w.jobs <- job:
+		return nil
+	default:
+		return ErrConversationQueueFull
 	}
 }
 

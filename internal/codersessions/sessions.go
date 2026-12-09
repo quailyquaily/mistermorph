@@ -58,10 +58,12 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		m.mu.Unlock()
 		return "", fmt.Errorf("coder is already handling a task in this scope")
 	}
+	// A server this task does not go on with is closed once the lock is released: closing waits
+	// for the process, and the other scopes' sessions must not wait with it. The session is busy
+	// by then, so nothing else starts in it meanwhile.
+	var old *rpc
 	if s != nil && s.cwd != req.CWD {
-		if s.rpc != nil {
-			s.rpc.close()
-		}
+		old = s.rpc
 		delete(m.items, k)
 		s = nil
 	}
@@ -70,7 +72,7 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		m.items[k] = s
 	}
 	if s.rpc != nil && (s.rpc.ended() || s.bypass != req.BypassApprovals) {
-		s.rpc.close()
+		old = s.rpc
 		s.rpc = nil
 	}
 	s.bypass = req.BypassApprovals
@@ -79,6 +81,9 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	s.finished = make(chan struct{})
 	s.busy = true
 	m.mu.Unlock()
+	if old != nil {
+		old.close()
+	}
 	started := time.Now()
 	run := coderusage.Run{Backend: req.Backend}
 	var quota *coderusage.Quota
@@ -126,18 +131,30 @@ func (m *Sessions) stop(scope string, all bool) {
 		m.closed = true
 	}
 	var wait []chan struct{}
+	// The idle servers are closed once the lock is released (see Run), all at once: each close
+	// waits for its process.
+	var idle []*rpc
 	for k, s := range m.items {
 		if all || k.scope == scope {
 			if s.busy {
 				s.cancel()
 				wait = append(wait, s.finished)
 			} else if s.rpc != nil {
-				s.rpc.close()
+				idle = append(idle, s.rpc)
 			}
 			delete(m.items, k)
 		}
 	}
 	m.mu.Unlock()
+	var closing sync.WaitGroup
+	for _, r := range idle {
+		closing.Add(1)
+		go func(r *rpc) {
+			defer closing.Done()
+			r.close()
+		}(r)
+	}
+	closing.Wait()
 	for _, done := range wait {
 		<-done
 	}

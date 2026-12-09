@@ -419,10 +419,55 @@ func compareParsedVersions(a parsedVersion, b parsedVersion) int {
 	if b.pre == "" {
 		return -1
 	}
-	if a.pre < b.pre {
-		return -1
+	return comparePrereleases(a.pre, b.pre)
+}
+
+// comparePrereleases orders two different prereleases as semver does (section 11): identifier by
+// identifier, numbers by value and before words, words as text, and the one with more identifiers
+// after an equal start is the later one.
+func comparePrereleases(a string, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		if as[i] == bs[i] {
+			continue
+		}
+		an, aNumeric := prereleaseNumber(as[i])
+		bn, bNumeric := prereleaseNumber(bs[i])
+		switch {
+		case aNumeric && bNumeric:
+			if an != bn {
+				return strings.Compare(an, bn)
+			}
+		case aNumeric:
+			return -1
+		case bNumeric:
+			return 1
+		default:
+			return strings.Compare(as[i], bs[i])
+		}
 	}
-	return 1
+	switch {
+	case len(as) < len(bs):
+		return -1
+	case len(as) > len(bs):
+		return 1
+	}
+	return 0
+}
+
+// prereleaseNumber reports whether id is a number, and gives it in a form that compares as text:
+// without leading zeros and, for numbers of different lengths, the longer one later.
+func prereleaseNumber(id string) (string, bool) {
+	if id == "" {
+		return "", false
+	}
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return "", false
+		}
+	}
+	id = strings.TrimLeft(id, "0")
+	return fmt.Sprintf("%020d", len(id)) + id, true
 }
 
 func downloadFile(ctx context.Context, dstPath string, rawURL string, userAgent string) error {

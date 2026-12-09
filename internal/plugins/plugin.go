@@ -40,8 +40,13 @@ var supportedEvents = map[string]bool{
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
-// ValidName reports whether name can name an installed plugin (and its folder).
+// ValidName reports whether name can name an installed plugin (and its folder). The folder is
+// beside the store's own files, so their names are taken: the index (and the temporary files it is
+// written through), and everything that starts with a dot (.staging, .data, .builtin).
 func ValidName(name string) bool {
+	if lower := strings.ToLower(name); lower == indexName || strings.HasPrefix(lower, indexName+".") {
+		return false
+	}
 	return nameRE.MatchString(name) && !strings.Contains(name, "..")
 }
 
@@ -88,6 +93,24 @@ type Plugin struct {
 	// Env is what a native manifest adds to the environment of the plugin's hooks and of the
 	// shell tools' commands.
 	Env map[string]string
+
+	// sources are the files and folders the plugin was read from, and the ones it would have been
+	// read from had they been there: a change of one of them is a change of the plugin.
+	sources []string
+}
+
+// baseSources are the sources every plugin in root has: its folder, its manifests, its hooks file
+// and its skills.
+func baseSources(root string) []string {
+	return []string{
+		root,
+		filepath.Join(root, filepath.FromSlash(NativeManifest)),
+		filepath.Join(root, filepath.FromSlash(claudeManifest)),
+		filepath.Join(root, "hooks"),
+		filepath.Join(root, "hooks", "hooks.json"),
+		filepath.Join(root, "skills"),
+		filepath.Join(root, "SKILL.md"),
+	}
 }
 
 type manifest struct {
@@ -203,6 +226,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		StateDir:    opts.StateDir,
 		Hooks:       map[string][]HookGroup{},
 		Native:      m.native,
+		sources:     baseSources(root),
 	}
 	if p.Env, err = manifestEnv(m); err != nil {
 		return nil, err
@@ -224,11 +248,13 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil {
 			candidates = childDirs(dir)
 		}
+		p.sources = append(p.sources, dir)
 		for _, candidate := range candidates {
 			file := filepath.Join(candidate, "SKILL.md")
 			if seen[file] {
 				continue
 			}
+			p.sources = append(p.sources, candidate, file)
 			data, err := os.ReadFile(file)
 			if err != nil {
 				continue
@@ -268,6 +294,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		}
 	}
 	skipped := map[string]bool{}
+	p.sources = append(p.sources, hookFiles...)
 	for _, file := range hookFiles {
 		data, err := os.ReadFile(file)
 		if err != nil {

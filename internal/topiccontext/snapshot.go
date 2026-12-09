@@ -111,12 +111,12 @@ func (s *Store) ObserveRequest(ctx context.Context, request llm.Request, sample 
 	if raw, err := json.Marshal(stored); err == nil && len(raw) <= storedRequestLimit {
 		compressed, _ = topicstate.Gzip(raw)
 	}
-	_ = s.writeSnapshot(snapshot, compressed, true)
+	_ = s.writeSnapshot(snapshot, compressed)
 }
 
-// writeSnapshot saves the snapshot row. With withRequest the stored request is replaced by
-// request (NULL when nil); without it the stored request is kept.
-func (s *Store) writeSnapshot(snapshot Snapshot, request []byte, withRequest bool) error {
+// writeSnapshot saves the snapshot row of a newly observed request, with the request (NULL when
+// nil). A count of the request it replaces is not saved over it afterwards (saveCountedSnapshot).
+func (s *Store) writeSnapshot(snapshot Snapshot, request []byte) error {
 	data, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
@@ -128,12 +128,6 @@ func (s *Store) writeSnapshot(snapshot Snapshot, request []byte, withRequest boo
 	var requestArg any
 	if request != nil {
 		requestArg = request
-	}
-	if !withRequest {
-		_, err = db.ExecContext(context.Background(), `UPDATE topic_context_snapshots SET snapshot = ?, topic_id = ?, run_id = ?,
-			model = ?, captured_at = ? WHERE conversation_key = ?`, string(data), snapshot.TopicID, snapshot.RunID,
-			snapshot.Model, snapshot.CapturedAt, snapshot.ConversationKey)
-		return err
 	}
 	_, err = db.ExecContext(context.Background(), `INSERT INTO topic_context_snapshots (conversation_key, topic_id, run_id,
 		model, captured_at, snapshot, request) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -156,27 +150,34 @@ const storedRequestLimit = topicstate.StoredRequestLimit
 
 // Snapshot returns the conversation's latest request snapshot.
 func (s *Store) Snapshot(conversationKey string) (Snapshot, bool, error) {
+	snapshot, _, ok, err := s.snapshotRow(conversationKey)
+	return snapshot, ok, err
+}
+
+// snapshotRow is Snapshot with the row's stored text, which tells one stored snapshot from the
+// next (saveCountedSnapshot).
+func (s *Store) snapshotRow(conversationKey string) (Snapshot, string, bool, error) {
 	conversationKey = normalizeConversationKey(conversationKey)
 	if s == nil || s.stateDir == "" || conversationKey == "" {
-		return Snapshot{}, false, nil
+		return Snapshot{}, "", false, nil
 	}
 	db, err := s.handle()
 	if err != nil {
-		return Snapshot{}, false, err
+		return Snapshot{}, "", false, err
 	}
 	var raw string
 	err = db.QueryRowContext(context.Background(), `SELECT snapshot FROM topic_context_snapshots WHERE conversation_key = ?`, conversationKey).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Snapshot{}, false, nil
+		return Snapshot{}, "", false, nil
 	}
 	if err != nil {
-		return Snapshot{}, false, err
+		return Snapshot{}, "", false, err
 	}
 	var snapshot Snapshot
 	if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
-		return Snapshot{}, false, fmt.Errorf("decode context snapshot: %w", err)
+		return Snapshot{}, "", false, fmt.Errorf("decode context snapshot: %w", err)
 	}
-	return snapshot, true, nil
+	return snapshot, raw, true, nil
 }
 
 // readStoredRequest reads the request kept with the conversation's snapshot.

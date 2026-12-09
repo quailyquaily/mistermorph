@@ -136,6 +136,10 @@ func login(ctx context.Context, out io.Writer, in *bufio.Reader, configPath stri
 				return readErr
 			}
 			verifyCode = strings.TrimSpace(line)
+			if readErr != nil && verifyCode == "" {
+				// The input ended: no code will come, and asking again would not end.
+				return errors.New("wechat login needs a verification code, and none could be read from standard input")
+			}
 			continue
 		}
 		if !step.Done {

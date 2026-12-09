@@ -390,8 +390,9 @@ func runDiscordLoop(ctx context.Context, d Dependencies, opts RunOptions) error 
 		if stopDaemon != nil {
 			stopDaemon()
 		}
-		ingressQueue.wait()
+		// Stop the workers first: a message still being handled may be waiting on a run.
 		stopWorkers()
+		ingressQueue.wait()
 		_ = bus.Close()
 		runner.WaitClosed()
 		approvals.close()
@@ -490,8 +491,6 @@ func runDiscordLoop(ctx context.Context, d Dependencies, opts RunOptions) error 
 				if decisionErr != nil {
 					response = "Approval failed: " + strings.TrimSpace(decisionErr.Error())
 					logger.Warn("discord_approval_decision_error", "approval_request_id", approvalID, "channel_id", inbound.ChannelID, "user_id", inbound.UserID, "error", decisionErr.Error())
-				} else {
-					approvals.settleMessage(handlerCtx, approvalID, approved, inbound.UserID, nil)
 				}
 				answered = true
 				return publishDiscordBusOutbound(handlerCtx, bus, inbound.ChannelID, response, replyTo, "discord:approval-result:"+approvalID)
@@ -678,8 +677,16 @@ func runDiscordLoop(ctx context.Context, d Dependencies, opts RunOptions) error 
 			generation.Release()
 			return err
 		}
-		if err := runner.Enqueue(handlerCtx, conversationKey, buildJob); err != nil {
+		// This runs on the bus shard that also delivers this conversation's replies, and its runs
+		// wait for those deliveries: it must not wait for room in the conversation's queue.
+		if err := runner.TryEnqueue(conversationKey, buildJob); err != nil {
 			generation.Release()
+			if errors.Is(err, runtimecore.ErrConversationQueueFull) {
+				logger.Warn("discord_conversation_queue_full", "channel_id", inbound.ChannelID, "message_id", inbound.MessageID, "conversation_key", conversationKey)
+				markDiscordTaskFailed(logger, daemonStore, taskID, runtimecore.ConversationQueueFullTaskError, true)
+				answered = true
+				return publishDiscordBusOutbound(handlerCtx, bus, inbound.ChannelID, runtimecore.ConversationQueueFullReply, replyTo, "discord:busy:"+inbound.MessageID)
+			}
 			markDiscordTaskFailed(logger, daemonStore, taskID, err.Error(), taskdomain.EndedByCancellation(handlerCtx, err))
 			return err
 		}
@@ -861,13 +868,9 @@ func runDiscordLoop(ctx context.Context, d Dependencies, opts RunOptions) error 
 		_, _, decisionErr := approvals.apply(interactionCtx, approvalID, approved, "discord:"+actor.ID, func(job discordJob) bool {
 			return job.ChannelID == interaction.ChannelID
 		})
-		if errors.Is(decisionErr, runtimecore.ErrPendingApprovalClaimInFlight) {
-			return
-		}
-		if decisionErr != nil {
+		if decisionErr != nil && !errors.Is(decisionErr, runtimecore.ErrPendingApprovalClaimInFlight) {
 			logger.Warn("discord_approval_decision_error", "approval_request_id", approvalID, "channel_id", interaction.ChannelID, "user_id", actor.ID, "error", decisionErr.Error())
 		}
-		approvals.settleMessage(interactionCtx, approvalID, approved, actor.ID, decisionErr)
 	}
 
 	var registerCommands sync.Once
