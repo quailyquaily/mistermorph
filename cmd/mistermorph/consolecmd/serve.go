@@ -28,6 +28,7 @@ import (
 	"unicode"
 
 	"github.com/quailyquaily/mistermorph/internal/agentlink"
+	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/codexauth"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
 	"github.com/quailyquaily/mistermorph/internal/consoleuser"
@@ -42,6 +43,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/xaiauth"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"golang.org/x/sync/singleflight"
 )
 
 type serveConfig struct {
@@ -131,6 +133,9 @@ type server struct {
 	endpointStateMu             sync.RWMutex
 	endpointStates              []endpointCachedState
 	endpointGeneration          uint64
+	grokQuotaFlights            singleflight.Group
+	grokQuotaMu                 sync.Mutex
+	recentGrokQuotas            map[string]recentGrokQuota
 	endpointRefresh             chan struct{}
 	endpointWorkersWG           sync.WaitGroup
 	localRuntime                *consoleLocalRuntime
@@ -1292,7 +1297,16 @@ func (s *server) handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	// The runtime sees this hop; tell it the browser's own address.
 	proxyCtx := daemonruntime.WithClientRemote(r.Context(), daemonruntime.DirectRemote(r))
-	status, raw, err := endpoint.Client.Proxy(proxyCtx, r.Method, parsedURI.RequestURI(), body, r.Header.Get("Content-Type"))
+	var status int
+	var raw []byte
+	switch {
+	case r.Method == http.MethodGet && parsedURI.Path == coderusage.QuotaPath && parsedURI.RawQuery == "":
+		status, raw, err = s.savedSharedGrok(proxyCtx, endpoint)
+	case r.Method == http.MethodPost && parsedURI.Path == coderusage.QuotaRefreshPath && (parsedURI.RawQuery == grokShareQuery || parsedURI.RawQuery == grokShareOnlyQuery) && len(body) == 0:
+		status, raw, err = s.refreshSharedGrok(proxyCtx, endpoint, parsedURI.RawQuery == grokShareOnlyQuery)
+	default:
+		status, raw, err = endpoint.Client.Proxy(proxyCtx, r.Method, parsedURI.RequestURI(), body, r.Header.Get("Content-Type"))
+	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return

@@ -332,7 +332,7 @@ func (routes *routeRegistration) registerSystemRoutes() {
 
 	registerCoderQuotaRoutes(mux, authToken, func(ctx context.Context) (*llmstats.UsageStore, error) {
 		return openUsageStats(ctx, capturedPaths.UsageDBPath, settingsReader, pricingConfigPath)
-	}, settingsReader)
+	}, settingsReader, instanceID)
 
 	// The priced models, for the Console's Models page: each one's prices per 1M tokens (the
 	// catalog the usage totals are priced with), its context window and whether it is of its

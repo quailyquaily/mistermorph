@@ -569,3 +569,72 @@ test("Grok Build with nothing to read says why in a note, not as an error, and k
   expect(kept.app.shows("id:stats-coder-grok-usage-tank")).toBe(true);
   expect(kept.app.texts()).toContain("grok usage limits are managed by your team");
 });
+
+test("Grok opts into one Console refresh and only labels a fresh result the Console says is shared", async () => {
+  for (const shared of [true, false]) {
+    let reads = 0;
+    const { app, calls } = await openConsole({
+      location: "/e/default/coders",
+      api: {
+        ...USAGE,
+        "GET /proxy:/stats/coder/quota": {
+          body: { quotas: [], available: { grok: true }, grok_share: { pool: "verified-pool", instance_id: "installation-a" } },
+        },
+        "POST /proxy:/stats/coder/quota/refresh?share=grok": () => {
+          reads += 1;
+          return { body: { quotas: [GROK], available: { grok: true }, shared_grok: shared } };
+        },
+      },
+    });
+    await app.waitFor("id:stats-coder-grok-usage-tank");
+    expect(app.shows("id:stats-coder-grok-shared")).toBe(shared);
+    expect(app.shows("text:Shared subscription quota")).toBe(shared);
+    expect(reads).toBe(1);
+    expect(calls.filter((c) => c.method === "POST" && c.uri?.startsWith("/stats/coder/quota/refresh")).length).toBe(1);
+    await app.dispose();
+  }
+  const bad = normalizeCoderQuota({ available: { grok: true }, quotas: [], shared_grok: true });
+  expect(shownCoders(bad)[0].shared).toBe(false);
+});
+
+test("a shared Grok preview shows immediately and updates without waiting for other coders", async () => {
+  const pending: { answer?: () => void } = {};
+  const preview = { ...GROK, observed_at: new Date().toISOString() };
+  const fresh = { ...preview, windows: [{ ...GROK.windows[0], used_percent: 26 }] };
+  const { app, calls } = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      ...USAGE,
+      "GET /proxy:/stats/coder/quota": { body: {
+        quotas: [preview], available: { grok: true, codex: true }, shared_grok: true, grok_preview: true, split_grok_refresh: true,
+        grok_share: { pool: "verified-pool", instance_id: "installation-a" },
+      } },
+      "POST /proxy:/stats/coder/quota/refresh?share=grok&grok=only": () => new Promise((resolve) => {
+        pending.answer = () => resolve({ body: { quotas: [fresh], available: { grok: true }, shared_grok: true } });
+      }),
+      "POST /proxy:/stats/coder/quota/refresh?grok=skip": async () => {
+        await new Promise((resolve) => setTimeout(resolve, 3500));
+        return { body: { quotas: [CODEX], available: { grok: true, codex: true } } };
+      },
+    },
+  });
+  await app.waitFor("id:stats-coders-open");
+  const pressed = app.press("id:stats-coders-open");
+  try {
+    await until(() => !!pending.answer && app.shows("id:stats-coder-grok-last-checked"));
+    expect(app.shows("id:stats-coder-grok-usage >> text:100%")).toBe(true);
+    expect(app.shows("id:stats-coder-grok-loading")).toBe(false);
+    pending.answer!();
+    await until(() => app.texts().includes("74%"));
+
+    expect(app.shows("id:stats-coder-grok-last-checked")).toBe(false);
+    expect(app.shows("id:stats-coder-codex-loading")).toBe(true);
+  } finally {
+    pending.answer?.();
+  }
+  await pressed;
+  await app.waitFor("id:stats-coder-codex-primary");
+  expect(calls.some((c) => c.uri === "/stats/coder/quota/refresh?grok=skip")).toBe(true);
+  expect(app.shows("id:stats-coder-grok-usage >> text:74%")).toBe(true);
+  app.dispose();
+});

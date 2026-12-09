@@ -281,6 +281,8 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.spawn.enabled", true)
 	v.SetDefault("tools.coder.enabled", false)
 	v.SetDefault("tools.coder.path_extra", []string{})
+	v.SetDefault("tools.coder.grok_quota_share.pool", "")
+	v.SetDefault("tools.coder.grok_quota_share.source", false)
 	v.SetDefault("tools.coder.bypass_approvals.codex", false)
 	v.SetDefault("tools.coder.bypass_approvals.claude", false)
 	v.SetDefault("tools.coder.bypass_approvals.agy", false)

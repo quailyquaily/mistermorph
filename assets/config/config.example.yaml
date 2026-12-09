@@ -375,6 +375,14 @@ tools:
     # (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, ...) reach the CLIs only when listed in tools.bash.injected_env_vars
     # (tools.powershell.injected_env_vars on Windows). The quota reads use the same environment.
     #
+    # Optional Grok Build card sharing. Leave disabled unless you've independently verified
+    # that the runtimes' Grok CLI sign-ins draw from the same subscription quota. Set the same
+    # local, non-secret alias on every member, and source: true on exactly one. Never use an
+    # account ID, token, or provider name as the alias. Clear this before changing CLI sign-in.
+    grok_quota_share:
+      pool: ""
+      source: false
+    #
     # Their PATH, in order: path_extra below, tools.bash.path_extra, the service's PATH, and, only
     # while path_extra is empty, the CLIs' default install locations that exist:
     #   ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /home/linuxbrew/.linuxbrew/bin,
