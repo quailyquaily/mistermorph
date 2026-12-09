@@ -38,3 +38,11 @@ above stands for the same head.
 
 ## factory · 2026-12-10 08:32
 Held out of `v0.3.179` and returned for review. The prior review identified a routing defect still present at `111fc548`: an explicit coder proxy without a coder bypass list can inherit the runtime bypass list. Keep the proxy and bypass settings from the same source, retain loopback handling, and verify proxy precedence before this item returns to ready. PR #96 left open.
+
+## factory · review · 2026-12-10 08:49
+head: a3da5229f22306bc9b8033e6ad8ab65a6a63d75f
+verdict: pass
+notes:
+- Merged current master and fixed proxy precedence: the Grok quota child uses bypass settings from the same source as its proxy, plus loopback. Regression tests cover both directions.
+- Claude Code found no issues in the four changed Go files. The same Claude session authored the two fix commits. Formatting, full Go vet and tests (umask 022), and coderusage race tests passed. No installs.
+- Live Grok/proxy routing and Windows execution were not tested. Runtime inheritance covers environment proxies, not a macOS system-only proxy.
