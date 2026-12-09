@@ -16,7 +16,6 @@ import { skillToggleSettings } from "../../lib/core/skills-load.js";
 import { SKILL_DOC_PATH, skillFileURL, useSkillFilePreview } from "../../lib/core/skill-files.js";
 import { openExternal } from "../../lib/platform";
 import { currentRoute, navigate } from "../../lib/router";
-import { canvasIntent } from "../../lib/skillCanvas";
 import { CARD_CORNERS } from "../corners";
 import { Blocks, InlineNotice, LinkText, MonoLabel, Note, ROW_TRANSITION, SearchField, TurnCaret } from "../knowledge/parts";
 import { SkillDocument } from "../knowledge/SkillDocument";
@@ -44,9 +43,6 @@ export interface Skill {
   files: { path: string; size?: number }[];
   source: SkillSource;
   modified: string[];
-  /** The skill declares a page the Console can show; `canvasProblem` says why a declared one does not read. */
-  canvas: boolean;
-  canvasProblem: string;
 }
 interface Catalog {
   enabled: boolean;
@@ -100,8 +96,6 @@ function normalizeSkill(item: any): Skill {
     files: Array.isArray(item?.files) ? item.files : [],
     source: skillSourceInfo(item?.source),
     modified: Array.isArray(item?.modified) ? item.modified : [],
-    canvas: item?.canvas === true,
-    canvasProblem: String(item?.canvas_problem || "").trim(),
   };
 }
 
@@ -453,17 +447,6 @@ export function SkillsPanel(props: SkillsPanelProps) {
     }
   }
 
-  // A skill's page stands beside a chat: both ways there leave for the chat page, which opens the
-  // page, or takes the request to make one in its composer.
-  function openCanvasInChat(skill: Skill) {
-    canvasIntent.set({ endpointRef: props.endpointRef, skillId: skill.id });
-    void navigate(endpointRoutePath(props.endpointRef, "/chat"));
-  }
-  function addCanvasInChat(skill: Skill) {
-    canvasIntent.set({ endpointRef: props.endpointRef, draft: t("skills_canvas_add_draft", { id: skill.id }) });
-    void navigate(endpointRoutePath(props.endpointRef, "/chat"));
-  }
-
   const menuItems = (): MenuEntry[] =>
     opened() ? [{ id: "remove", label: t("skills_remove"), icon: "PhTrash", danger: true, disabled: catalog().readOnly, onSelect: () => removeOpen.set(true) }] : [];
 
@@ -573,13 +556,10 @@ export function SkillsPanel(props: SkillsPanelProps) {
             : undefined
       }
       foot={
-        paneError() || editing() || (paneFor() !== ADD && opened()?.canvas) ? (
+        paneError() || editing() ? (
           <>
             <If when={editing()}>
               <Button variant="outlined" label={t("action_cancel")} disabled={working() === "edit"} onPress={cancelEdit} testID="skill-edit-cancel" />
-            </If>
-            <If when={!editing() && paneFor() !== ADD && opened()?.canvas}>
-              <Button variant="outlined" label={t("skills_canvas_open")} disabled={busy()} onPress={() => openCanvasInChat(untracked(opened)!)} testID="skill-canvas-open" />
             </If>
             <If when={paneError()}>
               <Text class="flex-1 text-xs text-(--text-xs) text-danger" testID="skills-pane-error">
@@ -657,18 +637,6 @@ export function SkillsPanel(props: SkillsPanelProps) {
           <View class="gap-1">
             <Label text={t("skills_fact_auth")} />
             <Text class="text-xs text-(--text-xs) text-foreground">{(opened()?.authProfiles ?? []).join(", ")}</Text>
-          </View>
-        </If>
-        {/* A page it has opens from the action row; here, only the lack of one, or why it does not read. */}
-        <If when={opened() && !opened()!.canvas}>
-          <View class="gap-1">
-            <Label text={t("skills_fact_canvas")} />
-            <If
-              when={opened()?.canvasProblem}
-              else={<LinkText text={t("skills_canvas_add")} onPress={() => addCanvasInChat(untracked(opened)!)} testID="skill-canvas-add" />}
-            >
-              <Text class="text-xs text-(--text-xs) text-danger">{opened()?.canvasProblem ?? ""}</Text>
-            </If>
           </View>
         </If>
         <View class="gap-1">

@@ -17,8 +17,6 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
-
-	"github.com/quailyquaily/mistermorph/skills"
 )
 
 // A plugin's canvas is one page the plugin ships and its native manifest claims:
@@ -30,8 +28,8 @@ import (
 //	  "actions": [{"name": "set_goal", "command": "bash \"${MORPH_PLUGIN_ROOT}/goal.sh\"", "schema": {...}}]
 //	}
 //
-// The Console shows it as it shows a skill's canvas (docs/skills.md): in a sandboxed frame, under
-// the same policy, with no session and no network. The page shows what the plugin keeps in
+// The Console shows it in a sandboxed frame, under a policy that lets it load nothing and call
+// nothing (CanvasContentSecurityPolicy), with no session (docs/plugins.md). The page shows what the plugin keeps in
 // state.json of its data folder (MORPH_PLUGIN_DATA), which the plugin's hooks, its actions'
 // commands and its actions' tasks write; until there is one, the state.json beside the page is
 // what it starts from.
@@ -44,10 +42,13 @@ const (
 	CanvasStateFile = "state.json"
 	// One page, and one state, at most.
 	maxCanvasBytes = 256 * 1024
-	// CanvasSource is the "source" of a plugin's canvas, where a skill's says "skill" or "overlay".
-	CanvasSource = skills.CanvasSourcePlugin
-	// CanvasRefPrefix starts the trigger ref of an action's task: "plugin:<name>#<action>".
-	CanvasRefPrefix = "plugin:"
+	// CanvasSource is the "source" a plugin's canvas is served with.
+	CanvasSource = "plugin"
+	// CanvasTriggerSource and CanvasTriggerEvent mark a task an action started; CanvasRefPrefix
+	// starts its trigger ref: "plugin:<name>#<action>".
+	CanvasTriggerSource = "canvas"
+	CanvasTriggerEvent  = "canvas_action"
+	CanvasRefPrefix     = "plugin:"
 	// One action's request body.
 	maxCanvasActionBytes = 64 * 1024
 	// How long an action's command may run when it names no timeout.
@@ -96,15 +97,9 @@ func (p *Plugin) readCanvas(m manifest) {
 		p.CanvasProblem = "canvas does not read: " + err.Error()
 		return
 	}
-	// "./canvas/index.html" is the same path as "canvas/index.html".
-	if fields, ok := raw.(map[string]any); ok {
-		if entry, ok := fields["entry"].(string); ok {
-			fields["entry"] = strings.TrimPrefix(strings.TrimSpace(entry), "./")
-		}
-	}
-	claim, err := skills.ParsePluginCanvas(raw)
+	claim, err := parseCanvasClaim(raw)
 	if err != nil {
-		p.CanvasProblem = strings.ReplaceAll(err.Error(), "the skill folder", "the plugin's folder")
+		p.CanvasProblem = err.Error()
 		return
 	}
 	file, ok := insideRoot(p.Root, claim.Entry)
@@ -125,13 +120,7 @@ func (p *Plugin) readCanvas(m manifest) {
 	if title == "" || len(title) > 64 || strings.ContainsAny(title, "\r\n") {
 		title = p.Name
 	}
-	canvas := &Canvas{Entry: claim.Entry, Title: title, Instructions: claim.Instructions}
-	for _, action := range claim.Actions {
-		canvas.Actions = append(canvas.Actions, CanvasAction{
-			Name: action.Name, Schema: action.Schema, Confirm: action.Confirm, Command: action.Command, TimeoutSeconds: action.TimeoutSeconds,
-		})
-	}
-	p.Canvas = canvas
+	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Instructions: claim.Instructions, Actions: claim.Actions}
 }
 
 var errCanvasFileMissing = errors.New("is not there")
@@ -178,8 +167,7 @@ type CanvasState struct {
 	Problem  string          `json:"state_problem,omitempty"`
 }
 
-// CanvasView is what the Console needs to show a plugin's canvas. Its fields are those of a
-// skill's canvas (agentsettings.SkillCanvasView), so one view shows both.
+// CanvasView is what the Console needs to show a plugin's canvas.
 type CanvasView struct {
 	// ID is the plugin's name.
 	ID     string `json:"id"`
@@ -206,7 +194,14 @@ type canvasError struct {
 	code    string
 }
 
-func (e *canvasError) Error() string { return e.message }
+func (e *canvasError) Error() string   { return e.message }
+func (e *canvasError) HTTPStatus() int { return e.status }
+
+// NewCanvasError is a refusal of an action's task, for the function that starts it: the page gets
+// the status, the code and the message.
+func NewCanvasError(status int, code, message string) error {
+	return &canvasError{status: status, message: message, code: code}
+}
 
 // canvasPlugin finds an installed, switched-on plugin that has a canvas.
 func (s *Store) canvasPlugin(name string) (*Plugin, error) {
@@ -252,8 +247,8 @@ func (s *Store) Canvas(name string) (CanvasView, error) {
 		Name:        p.Canvas.Title,
 		Entry:       p.Canvas.Entry,
 		Source:      CanvasSource,
-		HTML:        skills.CanvasDocument(string(page)),
-		CSP:         skills.CanvasContentSecurityPolicy(),
+		HTML:        canvasDocument(string(page)),
+		CSP:         CanvasContentSecurityPolicy(),
 		Revision:    canvasRevision(page),
 		Actions:     append([]CanvasAction{}, p.Canvas.Actions...),
 		CanvasState: p.canvasState(),
@@ -387,8 +382,8 @@ func (s *Store) checkCanvasAction(req CanvasActionRequest) (*Plugin, CanvasActio
 		return nil, CanvasAction{}, nil, &canvasError{http.StatusBadRequest, "args must be a JSON object", "invalid_args"}
 	}
 	if action.Schema != nil {
-		if err := skills.ValidateCanvasArgs(action.Schema, args); err != nil {
-			var refused *skills.CanvasArgsError
+		if err := validateCanvasArgs(action.Schema, args); err != nil {
+			var refused *canvasArgsError
 			if errors.As(err, &refused) && !refused.Schema {
 				return nil, CanvasAction{}, nil, &canvasError{http.StatusBadRequest, err.Error(), "invalid_args"}
 			}

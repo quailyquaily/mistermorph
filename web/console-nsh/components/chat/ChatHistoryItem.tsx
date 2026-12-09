@@ -34,7 +34,7 @@ import { activityDetailKey, activityDetailWorkerID, type ActivityDetailRef } fro
 import type { ArtifactPreviews } from "./ArtifactPreviewCard";
 import { ChatAgentLinkExchange } from "./ChatAgentLinkExchange";
 import { ChatNoticeLine } from "./ChatNoticeLine";
-import { canvasActionArgs, parseCanvasActionMessage } from "../../lib/skillCanvas";
+import { canvasActionArgs, parseCanvasActionMessage } from "../../lib/pluginCanvas";
 import { ChatQuietRuns } from "./ChatQuietRuns";
 import { ChatElevationCard, type ElevationAnswer, type ElevationState } from "./ChatElevationCard";
 import { ChatQuestionCard, type QuestionAnswer, type QuestionState } from "./ChatQuestionCard";
@@ -83,8 +83,8 @@ export interface ChatRowContext {
   /** The entry point (`activityDetailKey`) that takes the keyboard focus back now, "" otherwise. */
   focusReturn: () => string;
   autoPreviewItemID: () => string;
-  /** Shows a skill's canvas beside the conversation (a reply's `canvas` block). */
-  onOpenCanvas?: (skillId: string) => void;
+  /** Shows a plugin's canvas beside the conversation (a reply's `canvas` block). */
+  onOpenCanvas?: (plugin: string) => void;
   previews: ArtifactPreviews;
   receivedFiles: ReceivedFiles;
   questions: KeyedState<QuestionState>;
@@ -355,7 +355,7 @@ export function ChatHistoryItem(props: {
   };
   const userFiles = (): any[] => (role() === "user" && Array.isArray(item()?.files) ? item().files : []);
   // The bubble's text block: always, but for a message of files alone.
-  // A canvas action's task (lib/skillCanvas.ts): its message is drawn as the action it is.
+  // A canvas action's task (lib/pluginCanvas.ts): its message is drawn as the action it is.
   const canvasAction = () => (role() === "user" ? parseCanvasActionMessage(item()?.text) : null);
   const textBlockVisible = () => String(item()?.text ?? "") !== "" || userFiles().length === 0;
 
@@ -686,7 +686,7 @@ export function ChatHistoryItem(props: {
                   <View class="flex-row items-center gap-1.5">
                     <Icon name="PhAppWindow" size={13} color="muted-foreground" />
                     <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) font-medium leading-(--leading-18) text-foreground">
-                      {`${sent().skill} · ${sent().action}`}
+                      {`${sent().plugin} · ${sent().action}`}
                     </Text>
                   </View>
                   <If when={canvasActionArgs(sent().args).length}>

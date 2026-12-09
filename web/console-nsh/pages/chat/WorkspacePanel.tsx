@@ -10,7 +10,7 @@ import { Image, List, Scroll, Text, token, View } from "nsh";
 import { Sheet } from "nsh/base";
 import { Button, holdEscape, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
 import { CARD_CORNERS, WEB_SAFE_CARD_CORNERS } from "../../components/corners";
-import { SkillCanvasView } from "../../components/skills/SkillCanvasView";
+import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
@@ -507,26 +507,26 @@ export function WorkspacePanel(props: { c: ChatController; trailing?: any; phone
 }
 
 /**
- * The canvas sidebar's body: a tab for each skill whose canvas the conversation used, then the
- * page of the current one, whose actions run as tasks in the conversation.
+ * The canvas sidebar's body: a tab for each plugin whose canvas the conversation used, then the
+ * page of the current one, whose actions' tasks run in the conversation.
  */
 export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: boolean; class?: string }) {
   const c = props.c;
   return (
     <View class={props.class ?? ""} accessibilityLabel={t("chat_canvas_label")} testID="chat-canvas-panel">
       <WorkspacePanelTabs
-        tabs={c.canvas.skills().map((skill) => ({ id: skill.id, label: skill.name, icon: "PhAppWindow" as const }))}
-        value={c.canvas.skillID()}
+        tabs={c.canvas.plugins().map((plugin) => ({ id: plugin.name, label: plugin.title, icon: "PhAppWindow" as const }))}
+        value={c.canvas.plugin()}
         onChange={(id) => c.canvas.choose(id)}
         phone={props.phone}
         trailing={props.trailing}
-        title={c.canvas.skillName()}
+        title={c.canvas.title()}
         name="chat-canvas-tab"
       />
       {/* The page is another's: a hairline frame sets it apart from the Console around it. */}
-      <SkillCanvasView
+      <PluginCanvasView
         endpointRef={c.submitEndpointRef()}
-        skillId={c.canvas.skillID()}
+        plugin={c.canvas.plugin()}
         topicId={c.workspaceTopicID()}
         onTaskStarted={() => c.showCanvasTask()}
         class={`m-3 flex-1 overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-soft`}

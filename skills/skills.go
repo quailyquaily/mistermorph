@@ -22,10 +22,6 @@ type Skill struct {
 	Contents     string
 	Requirements []string
 	AuthProfiles []string
-	// Canvas is the skill's Console page, when its frontmatter declares one; CanvasProblem says
-	// why a declared one was not taken.
-	Canvas        *Canvas
-	CanvasProblem string
 }
 
 func applyFrontmatter(skill Skill, fm Frontmatter) Skill {
@@ -35,8 +31,6 @@ func applyFrontmatter(skill Skill, fm Frontmatter) Skill {
 	skill.Description = strings.TrimSpace(fm.Description)
 	skill.Requirements = append([]string{}, fm.Requirements...)
 	skill.AuthProfiles = append([]string{}, fm.AuthProfiles...)
-	skill.Canvas = fm.Canvas
-	skill.CanvasProblem = fm.CanvasProblem
 	return skill
 }
 
@@ -181,7 +175,7 @@ func LoadFrontmatter(skill Skill, maxBytes int64) (Skill, error) {
 	if fm, ok := ParseFrontmatter(string(data)); ok {
 		skill = applyFrontmatter(skill, fm)
 	}
-	return withCanvas(skill), nil
+	return skill, nil
 }
 
 func Resolve(skills []Skill, query string) (Skill, error) {

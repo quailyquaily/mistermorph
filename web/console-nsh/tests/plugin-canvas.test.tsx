@@ -1,21 +1,24 @@
-// A skill's canvas: what of its page's messages is heard (lib/skillCanvas.ts), one opening of it
-// from the page's first message to an action's task, the chat's panel that shows it and the
-// Skills page's ways there.
+// A plugin's canvas: what of its page's messages is heard (lib/pluginCanvas.ts), one opening of
+// it from the page's first message to an action, and the chat's panel that shows it.
 import { expect, test } from "nsh/test";
 import { openConsole } from "./harness";
 import {
   CANVAS_MESSAGE_MAX,
   CANVAS_UI_STATE_MAX,
+  canvasActionArgs,
   canvasBase,
+  canvasBlockPlugin,
+  canvasBlockPlugins,
   canvasUIStateStore,
   normalizeCanvas,
   openCanvasSession,
+  parseCanvasActionMessage,
+  pluginReferences,
   readCanvasMessage,
   type CanvasAction,
-} from "../lib/skillCanvas";
-import { canvasArgRows } from "../components/skills/SkillCanvasView";
+} from "../lib/pluginCanvas";
+import { canvasArgRows } from "../components/plugins/PluginCanvasView";
 import { splitArtifactSegments } from "../components/chat/ChatRichContent";
-import { canvasActionArgs, canvasBlockLine, canvasBlockSkill, canvasBlockSkills, canvasLabel, canvasPlugin, parseCanvasActionMessage, skillReferences } from "../lib/skillCanvas";
 
 const CANVAS = {
   id: "board",
@@ -73,7 +76,6 @@ function session(overrides: Record<string, unknown> = {}) {
       return { taskId: "task_1" };
     },
     pollMs: 10,
-    pollForMs: 200,
     ...overrides,
   });
   live.attach((message) => posted.push(JSON.parse(message)));
@@ -81,10 +83,10 @@ function session(overrides: Record<string, unknown> = {}) {
 }
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("a canvas is given its state, and a confirmed action starts its job and brings the new state", async () => {
+test("a canvas is given its state, and a confirmed action starts its task and brings the new state", async () => {
   const s = session();
   s.live.receive('{"type":"ready"}');
-  expect(s.posted).toEqual([{ type: "init", skill: { id: "board", name: "Board" }, actions: ["move_item", "refresh"], state: { items: ["FT1"] }, ui_state: null, chat: true }]);
+  expect(s.posted).toEqual([{ type: "init", actions: ["move_item", "refresh"], state: { items: ["FT1"] }, ui_state: null, chat: true }]);
 
   s.live.receive('{"type":"ui_state","value":{"open":"FT1"}}');
   s.live.receive(JSON.stringify({ type: "ui_state", value: "x".repeat(CANVAS_UI_STATE_MAX) }));
@@ -96,7 +98,7 @@ test("a canvas is given its state, and a confirmed action starts its job and bri
   expect(s.sent).toEqual([{ action: "move_item", args: { id: "FT1", to: "stop" } }]);
   expect(s.posted[1]).toEqual({ type: "action", action: "move_item", ok: true, task_id: "task_1" });
 
-  // The job's run writes the state later; the page is told once it changed, and only then.
+  // The task's run writes the state later; the page is told once it changed, and only then.
   await tick(40);
   expect(s.posted).toHaveLength(2);
   s.setState({ state: { items: [] }, revision: "s2", problem: "" });
@@ -115,8 +117,8 @@ test("a canvas is given its state, and a confirmed action starts its job and bri
   expect(s.posted).toHaveLength(4);
 });
 
-test("a plugin's canvas has no actions: its state is read again for as long as the page is open", async () => {
-  const s = session({ canvas: normalizeCanvas({ ...CANVAS, id: "achievements", actions: [] }), watch: true });
+test("a page without actions still follows its state: it is read again for as long as the page is open", async () => {
+  const s = session({ canvas: normalizeCanvas({ ...CANVAS, id: "achievements", actions: [] }) });
   // Nothing is read before the page is up.
   s.setState({ state: { badges: 1 }, revision: "s2", problem: "" });
   await tick(40);
@@ -124,7 +126,7 @@ test("a plugin's canvas has no actions: its state is read again for as long as t
   s.live.receive('{"type":"ready"}');
   await tick(40);
   expect(s.posted.slice(1)).toEqual([{ type: "state", state: { badges: 1 } }]);
-  // Long past the time an action's watch lasts (200 ms here), a change still reaches the page.
+  // Much later, a change still reaches the page.
   await tick(300);
   s.setState({ state: { badges: 2 }, revision: "s3", problem: "" });
   await tick(60);
@@ -138,7 +140,7 @@ test("a plugin's canvas has no actions: its state is read again for as long as t
   expect(s.posted.filter((message) => message.type === "state")).toHaveLength(2);
 });
 
-test("an action a plugin ran at once brings the state it left, and starts no watch of its own", async () => {
+test("an action that ran at once brings the state it left", async () => {
   const s = session({
     canvas: normalizeCanvas({ ...CANVAS, actions: [{ name: "set_goal", confirm: false }] }),
     chat: false,
@@ -153,8 +155,8 @@ test("an action a plugin ran at once brings the state it left, and starts no wat
     { type: "action", action: "set_goal", ok: true, task_id: "" },
     { type: "state", state: { goal: "century" } },
   ]);
-  // Nothing is read again: the answer was the state.
-  s.setState({ state: { goal: "" }, revision: "s3", problem: "" });
+  // What it left is not sent twice: the next read finds the same revision.
+  s.setState({ state: { goal: "century" }, revision: "s2", problem: "" });
   await tick(60);
   expect(s.posted).toHaveLength(3);
   s.live.close();
@@ -174,7 +176,7 @@ test("an action that is undeclared, declined, refused by the agent or sent durin
   expect(declined.sent).toEqual([]);
   expect(declined.posted).toEqual([{ type: "action", action: "move_item", ok: false, code: "cancelled" }]);
 
-  // `confirm: false` in the frontmatter: sent without the question.
+  // `confirm: false` in the manifest: sent without the question.
   const quiet = session({
     sendAction: async () => {
       throw new Error("job board-refresh is already queued or running");
@@ -196,9 +198,9 @@ test("an action that is undeclared, declined, refused by the agent or sent durin
   expect(busy.sent).toEqual([{ action: "move_item", args: { id: "FT1", to: "stop" } }]);
 });
 
-test("each skill's page has an address of its own, on a host that names nothing", () => {
+test("each plugin's page has an address of its own, on a host that names nothing", () => {
   const board = canvasBase("default", "board");
-  expect(board).toMatch(/^https:\/\/c[0-9a-f]{16}\.skill-canvas\.invalid\/$/);
+  expect(board).toMatch(/^https:\/\/c[0-9a-f]{16}\.plugin-canvas\.invalid\/$/);
   expect(canvasBase("default", "board")).toBe(board);
   expect(new Set([board, canvasBase("default", "notes"), canvasBase("other", "board"), canvasBase("defaul", "tboard")]).size).toBe(4);
 });
@@ -253,21 +255,13 @@ test("the question cuts each value at 600 characters, with an ellipsis", () => {
   expect(canvasArgRows({ face: `${"a".repeat(599)}😀😀` })[0].value).toBe(`${"a".repeat(599)}…`);
 });
 
-const SKILL_MD = "---\nname: Board\ndescription: A board\n---\n# Board skill\n";
-function skill(overrides: Record<string, unknown> = {}) {
-  return { id: "board", name: "Board", description: "A board", dir: "/home/me/.morph/skills/board", loaded: true, files: [{ path: "SKILL.md", size: 80 }], ...overrides };
-}
-const API = {
-  "GET /settings/agent/skills/store": { status: 404, body: { error: "not found" } },
-  "GET /settings/agent/skills/detail": { body: { content: SKILL_MD, revision: "doc-1" } },
-};
-const catalog = (skills: unknown[]) => ({ enabled: true, load: [], roots: ["/home/me/.morph/skills"], config_revision: "rev-1", skills });
-
 const NOW = new Date().toISOString();
+const plugin = (name: string, title: string, overrides: Record<string, unknown> = {}) => ({ name, enabled: true, canvas: { entry: "canvas/index.html", title }, ...overrides });
+const plugins = (...items: unknown[]) => ({ body: { ok: true, active: true, items } });
 const CHAT_API = {
-  ...API,
   "GET /proxy:/topics": { body: { items: [{ id: "topic-1", title: "Ops", created_at: NOW, updated_at: NOW }] } },
   "GET /proxy:/topic/topic-1/metadata": { body: { workspace: { workspace_dir: "", source: "none" } } },
+  "GET /settings/plugins/canvas/state": { body: { state: CANVAS.state, state_revision: CANVAS.state_revision } },
 };
 function chatTasks(...items: unknown[]) {
   return (request: any) => (request.uri?.includes("topic_id=topic-1") ? { body: { items } } : { body: { items: [] } });
@@ -275,34 +269,38 @@ function chatTasks(...items: unknown[]) {
 function reply(id: string, task: string, output: string) {
   return { id, task, topic_id: "topic-1", created_at: NOW, started_at: NOW, finished_at: NOW, status: "done", result: { final: { output } } };
 }
+const page = (calls: { path: string; query: URLSearchParams }[], name: string) => calls.some((call) => call.path === "/settings/plugins/canvas" && call.query.get("name") === name);
 
-test("a conversation that used a skill with a canvas shows it in a sidebar of its own, by the reply's block or the toolbar", async () => {
+test("a conversation that used a plugin with a page shows it in a sidebar of its own, by the reply's block or the toolbar", async () => {
   const { app, calls } = await openConsole({
     location: "/e/default/chat/topic-1",
     api: {
       ...CHAT_API,
       "GET /proxy:/tasks": chatTasks(
-        reply("t1", "Show my board", "Here it is.\n\n```canvas\nskill=board\n```"),
-        reply("t2", "And my $Notes", "Here.\n\n```canvas\nskill=notes\n```"),
+        reply("t1", "Show my board", "Here it is.\n\n```canvas\nplugin=board\n```"),
+        reply("t2", "And my notes", "Here.\n\n```canvas\nplugin=notes\n```"),
       ),
-      "GET /settings/agent/skills": { body: catalog([skill({ canvas: true }), skill({ id: "notes", name: "Notes", canvas: true })]) },
-      "GET /settings/agent/skills/canvas": { body: CANVAS },
+      "GET /settings/plugins": plugins(plugin("board", "Board"), plugin("notes", "Notes")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
     },
   });
   // The reply's block is a way to the canvas; a reply read from the history opens nothing itself.
   await app.waitFor("id:chat-canvas-toggle");
   expect(app.shows("id:chat-canvas-panel")).toBe(false);
-  expect(calls.some((call) => call.path === "/settings/agent/skills/canvas")).toBe(false);
+  expect(calls.some((call) => call.path === "/settings/plugins/canvas")).toBe(false);
+  // The button names the plugin.
+  expect(app.shows("Open the board canvas")).toBe(true);
 
   await app.press("id:chat-canvas-open >> nth=0");
-  await app.waitFor("id:skill-canvas-web");
-  expect(calls.some((call) => call.path === "/settings/agent/skills/canvas" && call.query.get("id") === "board")).toBe(true);
-  // A sidebar of its own, not a tab of the workspace panel; its tabs are the conversation's canvases.
+  await app.waitFor("id:plugin-canvas-web");
+  expect(page(calls, "board")).toBe(true);
+  // A sidebar of its own, not a tab of the workspace panel; its tabs are the conversation's
+  // canvases, each under the title the plugin gave its page.
   expect(app.shows("id:chat-canvas-panel") && !app.shows("id:chat-workspace-panel")).toBe(true);
   expect(app.shows("id:chat-canvas-panel >> text:Board")).toBe(true);
   await app.press("id:chat-canvas-tab-notes");
   await app.waitFor("id:chat-canvas-panel >> text:Notes");
-  await app.waitUntil(() => calls.some((call) => call.path === "/settings/agent/skills/canvas" && call.query.get("id") === "notes"));
+  await app.waitUntil(() => page(calls, "notes"));
 
   // The toolbar's toggle shuts the sidebar and brings it back; the panel toggle takes its place.
   await app.press("id:chat-canvas-toggle");
@@ -314,38 +312,13 @@ test("a conversation that used a skill with a canvas shows it in a sidebar of it
   expect(app.shows("id:chat-canvas-panel")).toBe(false);
 });
 
-test("a plugin's page is a canvas of the conversation: opened by the reply's block, read from the plugin's routes", async () => {
-  const { app, calls } = await openConsole({
-    location: "/e/default/chat/topic-1",
-    api: {
-      ...CHAT_API,
-      "GET /proxy:/tasks": chatTasks(reply("t1", "Show my achievements", "Two so far.\n\n```canvas\nplugin=achievements\n```")),
-      "GET /settings/agent/skills": { body: catalog([]) },
-      "GET /settings/plugins": {
-        body: { ok: true, active: true, items: [{ name: "achievements", enabled: true, canvas: { entry: "canvas/index.html", title: "Achievements" } }] },
-      },
-      "GET /settings/plugins/canvas": { body: { ...CANVAS, id: "achievements", name: "Achievements", source: "plugin", actions: [] } },
-      "GET /settings/plugins/canvas/state": { body: { state: CANVAS.state, state_revision: CANVAS.state_revision } },
-    },
-  });
-  await app.waitFor("id:chat-canvas-open");
-  // The button names the plugin, not the id it goes by here.
-  expect(app.shows("Open the achievements canvas")).toBe(true);
-  await app.press("id:chat-canvas-open");
-  await app.waitFor("id:skill-canvas-web");
-  expect(calls.some((call) => call.path === "/settings/plugins/canvas" && call.query.get("name") === "achievements")).toBe(true);
-  expect(calls.some((call) => call.path === "/settings/agent/skills/canvas")).toBe(false);
-  // Its tab has the title the plugin gave its page.
-  expect(app.shows("id:chat-canvas-panel >> text:Achievements")).toBe(true);
-});
-
 test("a canvas action's message is drawn as the action, not as its raw text", async () => {
   const { app } = await openConsole({
     location: "/e/default/chat/topic-1",
     api: {
       ...CHAT_API,
-      "GET /proxy:/tasks": chatTasks(reply("t1", 'Canvas action `set_done` of $todo-list\n\n```json\n{\n  "done": true,\n  "id": "t6"\n}\n```', "Ticked t6.")),
-      "GET /settings/agent/skills": { body: catalog([]) },
+      "GET /proxy:/tasks": chatTasks(reply("t1", 'Canvas action `set_done` of plugin `todo-list`\n\n```json\n{\n  "done": true,\n  "id": "t6"\n}\n```', "Ticked t6.")),
+      "GET /settings/plugins": plugins(),
     },
   });
   await app.waitFor("id:chat-canvas-action");
@@ -354,14 +327,21 @@ test("a canvas action's message is drawn as the action, not as its raw text", as
 });
 
 test("an action's message is read only in the agent's own form", () => {
-  expect(parseCanvasActionMessage('Canvas action `add_todo` of $todo-list\n\n````json\n{\n  "text": "Buy ``` milk"\n}\n````')).toEqual({
+  expect(parseCanvasActionMessage('Canvas action `add_todo` of plugin `todo-list`\n\n````json\n{\n  "text": "Buy ``` milk"\n}\n````')).toEqual({
     action: "add_todo",
-    skill: "todo-list",
+    plugin: "todo-list",
     args: { text: "Buy ``` milk" },
   });
-  expect(parseCanvasActionMessage("Canvas action `add_todo` of $todo-list")).toBe(null);
-  expect(parseCanvasActionMessage('Please run Canvas action `x` of $y\n\n```json\n{}\n```')).toBe(null);
-  expect(parseCanvasActionMessage('Canvas action `x` of $y\n\n```json\n[1]\n```')).toBe(null);
+  for (const text of [
+    "Canvas action `add_todo` of plugin `todo-list`",
+    'Please run Canvas action `x` of plugin `y`\n\n```json\n{}\n```',
+    'Canvas action `x` of plugin `y`\n\n```json\n[1]\n```',
+    'Canvas action `x` of plugin y\n\n```json\n{}\n```',
+    // A skill's canvas, which is no more: its message is plain text.
+    'Canvas action `x` of $y\n\n```json\n{}\n```',
+  ]) {
+    expect({ text, read: parseCanvasActionMessage(text) }).toEqual({ text, read: null });
+  }
   expect(canvasActionArgs({ id: "t6", done: true, tags: ["a"] })).toEqual([
     { name: "done", value: "true" },
     { name: "id", value: "t6" },
@@ -369,26 +349,27 @@ test("an action's message is read only in the agent's own form", () => {
   ]);
 });
 
-test("a conversation that names a canvas skill has its canvas; one that used none has no way in", async () => {
+test("a conversation that names a plugin's skill has its canvas; one that used none has no way in", async () => {
   const named = await openConsole({
     location: "/e/default/chat/topic-1",
     api: {
       ...CHAT_API,
-      "GET /proxy:/tasks": chatTasks(reply("t1", "Add milk to $Board", "Added.")),
-      "GET /settings/agent/skills": { body: catalog([skill({ canvas: true })]) },
-      "GET /settings/agent/skills/canvas": { body: CANVAS },
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Add milk with $Board:add", "Added.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
     },
   });
   await named.app.waitFor("id:chat-canvas-toggle");
   await named.app.press("id:chat-canvas-toggle");
-  await named.app.waitFor("id:skill-canvas-web");
+  await named.app.waitFor("id:plugin-canvas-web");
 
+  // A plugin without a page, one that is switched off, and a skill that only shares a plugin's name.
   const plain = await openConsole({
     location: "/e/default/chat/topic-1",
     api: {
       ...CHAT_API,
-      "GET /proxy:/tasks": chatTasks(reply("t1", "Add milk to $Notes", "Added.")),
-      "GET /settings/agent/skills": { body: catalog([skill({ canvas: true }), skill({ id: "notes", name: "Notes" })]) },
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Use $notes:add, $off:add and $board", "Added.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board"), { name: "notes", enabled: true }, plugin("off", "Off", { enabled: false })),
     },
   });
   await plain.app.waitFor("id:chat-workspace-toggle");
@@ -402,83 +383,65 @@ test("a canvas the agent cannot give says why, with a retry", async () => {
     location: "/e/default/chat/topic-1",
     api: {
       ...CHAT_API,
-      "GET /proxy:/tasks": chatTasks(reply("t1", "Show $Board", "Here.")),
-      "GET /settings/agent/skills": { body: catalog([skill({ canvas: true })]) },
-      "GET /settings/agent/skills/canvas": () => (fail ? { status: 409, body: { error: "this skill's canvas does not read" } } : { body: CANVAS }),
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Show $board:show", "Here.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": () => (fail ? { status: 422, body: { error: "this plugin's canvas does not read" } } : { body: CANVAS }),
     },
   });
   await app.waitFor("id:chat-canvas-toggle");
   await app.press("id:chat-canvas-toggle");
-  await app.waitFor("id:skill-canvas-error");
-  expect(app.shows("id:skill-canvas-web")).toBe(false);
+  await app.waitFor("id:plugin-canvas-error");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
   fail = false;
-  await app.press("id:skill-canvas-retry");
-  await app.waitFor("id:skill-canvas-web");
+  await app.press("id:plugin-canvas-retry");
+  await app.waitFor("id:plugin-canvas-web");
 });
 
-test("a skill's pane in Settings leads to the chat: to its canvas, or to asking for one", async () => {
-  const { app } = await openConsole({
-    location: "/e/default/settings/skills?skill=board",
+test("a plugin's pane in Settings leads to the chat, with its page beside the conversation", async () => {
+  const { app, calls } = await openConsole({
+    location: "/e/default/settings/plugins",
     api: {
       ...CHAT_API,
-      "GET /proxy:/tasks": chatTasks(),
-      "GET /settings/agent/skills": {
-        body: catalog([skill({ canvas: true }), skill({ id: "notes", name: "Notes" }), skill({ id: "bad", name: "Bad", canvas_problem: "canvas.entry must be an .html file" })]),
-      },
-      "GET /settings/agent/skills/canvas": { body: CANVAS },
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Hello", "Hi.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board", { version: "1.0.0", description: "A board", source: "github:me/board", skills: [], hooks: [] })),
+      "GET /settings/plugins/canvas": { body: CANVAS },
     },
   });
-  await app.waitFor("id:skill-canvas-open");
-  expect(app.shows("id:skill-canvas-add")).toBe(false);
-  // The pane is a drawer over the list: it is shut before another row is pressed.
-  await app.press("id:skills-pane-close");
-  await app.press("id:skill-row:bad");
-  await app.waitFor("text:canvas.entry must be an .html file");
-  expect(app.shows("id:skill-canvas-open") || app.shows("id:skill-canvas-add")).toBe(false);
-  await app.press("id:skills-pane-close");
-  await app.press("id:skill-row:notes");
-  await app.waitFor("id:skill-canvas-add");
-  await app.press("id:skill-canvas-add");
+  await app.waitFor("label:board");
+  await app.press("label:board");
+  await app.waitFor("id:plugins-canvas-open-chat");
+  await app.press("id:plugins-canvas-open-chat");
   await app.waitFor("id:chat-page");
-  await app.waitUntil(() => String(app.value("id:chat-composer-input") || "").trim() === "Make a canvas for $notes.");
+  // The page stands beside a conversation: it opens once the chat page shows one.
+  expect(app.shows("id:chat-canvas-panel")).toBe(false);
+  await app.press("text:Ops");
+  await app.waitFor("id:chat-canvas-panel >> id:plugin-canvas-web");
+  expect(page(calls, "board")).toBe(true);
 });
 
-test("a reply's canvas block names the skill whose canvas it opens", () => {
-  expect(canvasBlockSkills("Done.\n\n```canvas\nskill=todo-list\n```\n")).toEqual(["todo-list"]);
-  expect(canvasBlockSkills("~~~canvas\nskill = \"team/board\"\n~~~\nand\n```canvas\nskill=notes\n```")).toEqual(["team/board", "notes"]);
-  // Not a canvas block, no skill, or a name that is no skill's.
-  expect(canvasBlockSkills("```js\nskill=todo-list\n```")).toEqual([]);
-  expect(canvasBlockSkills("```canvas\npath=x.html\n```")).toEqual([]);
-  expect(canvasBlockSkills("```canvas\nskill=../../etc\n```")).toEqual([]);
-  expect(canvasBlockSkill("skill=a b")).toBe("");
-  // A plugin's page: an id no skill has.
-  expect(canvasBlockSkills("```canvas\nplugin=achievements\n```")).toEqual(["plugin:achievements"]);
-  expect(canvasBlockSkill("plugin=a/b")).toBe("");
-  expect(canvasBlockSkill("plugin=..")).toBe("");
-  expect(canvasBlockSkill("skill=plugin:achievements")).toBe("");
-  expect([canvasPlugin("plugin:achievements"), canvasPlugin("todo-list")]).toEqual(["achievements", ""]);
-  expect([canvasLabel("plugin:achievements"), canvasLabel("team/board")]).toEqual(["achievements", "team/board"]);
-  expect([canvasBlockLine("plugin:achievements"), canvasBlockLine("team/board")]).toEqual(["plugin=achievements", "skill=team/board"]);
+test("a reply's canvas block names the plugin whose canvas it opens", () => {
+  expect(canvasBlockPlugins("Done.\n\n```canvas\nplugin=todo-list\n```\n")).toEqual(["todo-list"]);
+  expect(canvasBlockPlugins('~~~canvas\nplugin = "board"\n~~~\nand\n```canvas\nplugin=notes\n```')).toEqual(["board", "notes"]);
+  // Not a canvas block, no plugin, or a name that is no plugin's.
+  for (const text of ["```js\nplugin=todo-list\n```", "```canvas\npath=x.html\n```", "```canvas\nplugin=../../etc\n```", "```canvas\nskill=todo-list\n```"]) {
+    expect({ text, plugins: canvasBlockPlugins(text) }).toEqual({ text, plugins: [] });
+  }
+  for (const body of ["plugin=a b", "plugin=a/b", "plugin=..", "plugin=a..b", "skill=board"]) {
+    expect({ body, plugin: canvasBlockPlugin(body) }).toEqual({ body, plugin: "" });
+  }
 
-  expect(splitArtifactSegments("Here.\n\n```canvas\nskill=todo-list\n```\n\nBye.").map((segment) => [segment.kind, segment.skill ?? segment.source?.trim()])).toEqual([
+  expect(splitArtifactSegments("Here.\n\n```canvas\nplugin=todo-list\n```\n\nBye.").map((segment) => [segment.kind, segment.plugin ?? segment.source?.trim()])).toEqual([
     ["markdown", "Here."],
     ["canvas", "todo-list"],
     ["markdown", "Bye."],
   ]);
-  // A canvas block without a skill stays as it was written.
+  // A canvas block without a plugin, or one written for a skill's canvas, stays as it was written.
   expect(splitArtifactSegments("```canvas\nnope\n```")[0].kind).toBe("markdown");
+  expect(splitArtifactSegments("```canvas\nskill=board\n```")[0].kind).toBe("markdown");
 });
 
-test("the message of a plugin page's action is read as a skill's is", () => {
-  expect(parseCanvasActionMessage('Canvas action `ask` of plugin `achievements`\n\n```json\n{\n  "id": "century"\n}\n```')).toEqual({
-    action: "ask",
-    skill: "achievements",
-    args: { id: "century" },
-  });
-  expect(parseCanvasActionMessage('Canvas action `ask` of plugin achievements\n\n```json\n{}\n```')).toBe(null);
-});
-
-test("a message's $name references are read as the agent reads them", () => {
-  expect(skillReferences("Canvas action `add_todo` of $todo-list\n\n{}")).toEqual(["todo-list"]);
-  expect(skillReferences("use $Board. and $notes-, not a$b or $1x")).toEqual(["board", "notes"]);
+test("a message names a plugin by one of its skills", () => {
+  expect(pluginReferences("show $achievements:show and $Daily-Mood:log.")).toEqual(["achievements", "daily-mood"]);
+  // A name alone is a skill's, not a plugin's.
+  expect(pluginReferences("use $board. and $notes-, not a$b:c or $x: y")).toEqual([]);
 });

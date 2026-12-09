@@ -20,7 +20,6 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
-	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	awarenessdomain "github.com/quailyquaily/mistermorph/internal/awareness"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
@@ -51,6 +50,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/personautil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
@@ -1721,7 +1721,7 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	}
 	// A canvas action is a task of its own, with its own prompt: it is never added to a run in
 	// progress, where it would arrive as the person's words.
-	canvasAction := trigger.Source == agentsettings.SkillCanvasTriggerSource
+	canvasAction := trigger.Source == plugins.CanvasTriggerSource
 	if !canvasAction && !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
 		if result := r.trySteerConsoleRun(task, strings.TrimSpace(req.TopicID)); result.Found {
 			resp, err := r.submitSteerTask(
@@ -3041,8 +3041,12 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		if block := consoleFileReferencesPromptBlock(job.FileReferences); strings.TrimSpace(block.Content) != "" {
 			prefixBlocks = append(prefixBlocks, block)
 		}
-		for _, block := range consoleSkillCanvasPromptBlocks(skillsutil.SkillsConfigFromReader(generation.reader).Roots, runtimepaths.FromReader(generation.reader).StateDir, job.Trigger, job.Task) {
-			prefixBlocks = append(prefixBlocks, block)
+		// The task of an action of a plugin's page is told what the action is and where the page's
+		// state is kept.
+		if job.Trigger.Source == plugins.CanvasTriggerSource {
+			if content := plugins.CanvasTaskPrompt(runtimepaths.FromReader(generation.reader).StateDir, job.Trigger.Ref); content != "" {
+				prefixBlocks = append(prefixBlocks, agent.PromptBlock{Content: content})
+			}
 		}
 		if len(prefixBlocks) > 0 {
 			spec.Blocks = append(prefixBlocks, spec.Blocks...)

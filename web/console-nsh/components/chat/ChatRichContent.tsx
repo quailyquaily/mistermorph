@@ -1,5 +1,5 @@
 // A message's text: Markdown, with each ```artifact block (path= and dir_name= lines) shown as an
-// artifact preview card, and each ```canvas block (a skill= line) as the way to that skill's
+// artifact preview card, and each ```canvas block (a plugin= line) as the way to that plugin's
 // canvas beside the conversation. Ported from web/console/src/components/ChatRichContent.js.
 import type { JSX } from "nsh";
 import { platform, View } from "nsh";
@@ -7,15 +7,15 @@ import { ArtifactPreviewCard, type ArtifactFields, type ArtifactPreviews } from 
 import { ChatMarkdown } from "./ChatMarkdown";
 import { Button } from "../ui";
 import { t } from "../knowledge/parts";
-import { canvasBlockLine, canvasBlockSkill, canvasLabel } from "../../lib/skillCanvas";
+import { canvasBlockPlugin } from "../../lib/pluginCanvas";
 
 export interface RichSegment {
   key: string;
   kind: "markdown" | "artifact" | "canvas";
   source?: string;
   artifact?: ArtifactFields;
-  /** The skill a canvas block names. */
-  skill?: string;
+  /** The plugin a canvas block names. */
+  plugin?: string;
 }
 
 function parseArtifactFields(raw: string): ArtifactFields | null {
@@ -52,10 +52,10 @@ export function splitArtifactSegments(source: string): RichSegment[] {
       segments.push({ key: `markdown:${index}`, kind: "markdown", source: before });
       index += 1;
     }
-    const skill = match[3] === "canvas" ? canvasBlockSkill(match[4]) : "";
+    const plugin = match[3] === "canvas" ? canvasBlockPlugin(match[4]) : "";
     const artifact = match[3] === "artifact" ? parseArtifactFields(match[4]) : null;
-    if (skill) {
-      segments.push({ key: `canvas:${index}:${skill}`, kind: "canvas", skill });
+    if (plugin) {
+      segments.push({ key: `canvas:${index}:${plugin}`, kind: "canvas", plugin });
     } else if (artifact) {
       segments.push({ key: `artifact:${index}:${artifact.path}`, kind: "artifact", artifact });
     } else {
@@ -101,8 +101,8 @@ export function ChatRichContent(props: {
   streaming?: boolean;
   previews: ArtifactPreviews;
   class?: string;
-  /** Shows a skill's canvas beside the conversation; without it a canvas block stays as written. */
-  onOpenCanvas?: (skillId: string) => void;
+  /** Shows a plugin's canvas beside the conversation; without it a canvas block stays as written. */
+  onOpenCanvas?: (plugin: string) => void;
   /**
    * It is in a view that opens something when pressed (a work thread's card): presses on its text
    * are that view's, those on its links and buttons, and anywhere on an artifact card, its own.
@@ -125,8 +125,8 @@ export function ChatRichContent(props: {
         variant="outlined"
         size="sm"
         icon="PhAppWindow"
-        label={t("chat_canvas_card", { name: canvasLabel(segment().skill ?? "") })}
-        onPress={() => props.onOpenCanvas?.(segment().skill ?? "")}
+        label={t("chat_canvas_card", { name: segment().plugin ?? "" })}
+        onPress={() => props.onOpenCanvas?.(segment().plugin ?? "")}
         testID="chat-canvas-open"
       />
     </View>
@@ -135,7 +135,7 @@ export function ChatRichContent(props: {
   const segments = () =>
     splitArtifactSegments(props.source).map((segment) =>
       segment.kind === "canvas" && !props.onOpenCanvas
-        ? { key: segment.key, kind: "markdown" as const, source: "```\n" + canvasBlockLine(segment.skill ?? "") + "\n```" }
+        ? { key: segment.key, kind: "markdown" as const, source: "```\nplugin=" + (segment.plugin ?? "") + "\n```" }
         : segment,
     );
   return (

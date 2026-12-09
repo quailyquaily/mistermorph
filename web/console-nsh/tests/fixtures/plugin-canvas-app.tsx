@@ -1,10 +1,10 @@
-// A test entry for tests/web/skill-canvas.test.tsx: a skill's canvas page in a real web view, as
-// SkillCanvasView shows one, with the document the agent gives it (its policy first, the same
-// text as agentsettings.CanvasContentSecurityPolicy). The page tries what a canvas must not be
+// A test entry for tests/web/plugin-canvas.test.tsx: a plugin's canvas page in a real web view, as
+// PluginCanvasView shows one, with the document the agent gives it (its policy first, the same
+// text as plugins.CanvasContentSecurityPolicy). The page tries what a canvas must not be
 // able to do and reports what happened through its one declared action, read out below it.
 import type { WebViewRef } from "nsh";
 import { mount, signal, Text, View, WebView } from "nsh";
-import { CANVAS_HOST, canvasBase, normalizeCanvas, openCanvasSession } from "../../lib/skillCanvas";
+import { CANVAS_HOST, canvasBase, normalizeCanvas, openCanvasSession } from "../../lib/pluginCanvas";
 
 const CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'";

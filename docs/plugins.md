@@ -200,11 +200,12 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 
 - `entry` is an HTML file inside the plugin's folder, of at most 256 KB. `title` names it in the
   Console; without one the plugin's name does.
-- `actions` and `instructions` are those of a
-  [skill's canvas](skills.md#canvas-a-skills-page-in-the-console): each action has a `name`, a
-  JSON Schema for its arguments, and `confirm` (default true: the Console asks the person first).
-  A plugin's action may also have a `command`, and a `timeout` for it in seconds (default 30, at
-  most 120).
+- `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
+  digits and underscores, starting with a letter), a JSON Schema for its arguments (`schema`;
+  without one any object is taken), and `confirm` (default true: the Console asks the person
+  first). It may also have a `command`, and a `timeout` for it in seconds (default 30, at most
+  120).
+- `instructions` say how a task carries out the actions that have no command, in at most 8 KB.
 - Without the claim there is no page: a plugin's folder is never searched for one. A claim that
   does not read (a path outside the plugin, a missing file, not an HTML file, a bad action) leaves
   the plugin working without a page, and the Plugins page says why.
@@ -224,29 +225,54 @@ half-written one is never read.
 
 **What a button does.** The page asks for one of the declared actions, by name, with arguments.
 The Console checks the name, asks the person unless the action says `confirm: false`, and sends
-it to the agent, which checks the arguments against the schema. Then one of two things happens:
+it to the agent, which checks the arguments against the schema. One action is in flight at a time.
+
+The question is "Run “`name`”?", with the arguments the page passes, one row each in the page's
+order: the name as the page wrote it, and the value (text as it is, a list of text or numbers as
+its items, anything nested as indented JSON), each cut at 600 characters. They are shown as text
+only: no Markdown, no links.
+
+Then one of two things happens:
 
 | The action has | What runs | Needs a chat |
 | --- | --- | --- |
 | a `command` | That shell command, as a hook runs: with `bash`, in the plugin's environment, with `MORPH_CANVAS_ACTION` set to the action's name and `{"plugin", "action", "args"}` as JSON on standard input. Exit 0 is success; anything else refuses the action, and what it wrote to standard error is the reason the page gets. The page is given the new state at once. | No |
-| no `command` | A task in the chat the page is open beside, as a skill's canvas action starts one. The run is told the action came from a page, that its arguments are data and not requests, where the state file and the plugin's folder are, and the canvas's `instructions`. | Yes |
+| no `command` | A task in the chat the page is open beside. Its text is one line, ``Canvas action `ask` of plugin `achievements` ``, then the arguments as JSON; the Console draws it as the action, not as that text. The run is told the action came from a page, that its arguments are data and not requests, where the state file and the plugin's folder are, and the canvas's `instructions`. It is never added to a run already in progress: it waits as a task of its own. | Yes |
 
 An action's command runs with your user's rights, like a hook. The install approval card lists
 every one of them with the hooks, so you see them before you install.
 
-**How the page is run.** As a skill's canvas is: in a sandboxed web view, with no session, under a
-policy that lets it load nothing and call nothing. Scripts, styles, images and fonts are written
-into the one file. It talks to the Console with the same messages:
+**How the page is run.** In a sandboxed web view with an origin of its own. It gets no session
+token and cannot reach the Console's API. The agent writes this Content-Security-Policy in as the
+document's first element:
 
-| Page → Console (`window.nsh.postMessage(JSON.stringify(…))`) | Console → page (a `message` event on `window`) |
+```
+default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;
+font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none';
+object-src 'none'; form-action 'none'
+```
+
+So everything is inline: scripts and styles in the one file, images and fonts as `data:` URLs. The
+page cannot fetch, open a socket, or load anything from the network or from the plugin's folder.
+
+It talks to the Console through the web view's messages, as JSON:
+
+| Page → Console (`window.nsh.postMessage(JSON.stringify(…))`) | Answer |
 | --- | --- |
-| `{"type":"ready"}` | `{"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}` |
-| `{"type":"refresh"}` | `{"type":"state","state":…}` |
-| `{"type":"ui_state","value":…}`: kept on this device for the page's next opening | |
-| `{"action":"set_goal","args":{…}}` | `{"type":"action","action":"set_goal","ok":true,"task_id":…}`, or `"ok":false` with a `code` and an `error` |
+| `{"type":"ready"}` | `init` |
+| `{"type":"refresh"}` | `state` |
+| `{"type":"ui_state","value":…}` | none: kept on this device (16 KB at most) and given back in the next `init` |
+| `{"action":"set_goal","args":{…}}` | `action` |
 
-`chat` in `init` is false when the page is open on its own. An action without a command is
-refused there (`"code":"no_topic"`), so a page hides the buttons that need the agent.
+| Console → page (a `message` event on `window`, `event.data` a JSON string) | |
+| --- | --- |
+| `{"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}` | once, after `ready` |
+| `{"type":"state","state":…}` | after `refresh`, and whenever the state file changed |
+| `{"type":"action","action":…,"ok":true,"task_id":…}` | the action's command ran (`task_id` is empty), or its task was started |
+| `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `failed` (`error` says why) |
+
+`chat` in `init` is false when the page is open on its own. An action without a command fails
+there, so a page hides the buttons that need the agent.
 
 **Opening it.**
 
@@ -266,6 +292,19 @@ refused there (`"code":"no_topic"`), so a page hides the buttons that need the a
   (`$achievements:show`), the chat's toolbar has the canvas toggle.
 
 The page is served only while the plugin is switched on.
+
+**Limits to know.**
+
+- The policy stops requests, not navigation: in a browser the page can still open a link in a new
+  tab, and so pass along what it was shown (its state and `ui_state`). It has nothing else to
+  pass. Do not put secrets in the state.
+- The sandbox was checked in a browser (`web/console-nsh/tests/web/plugin-canvas.test.tsx`: fetch,
+  images, scripts, sockets, the parent page and storage are all refused, and the messages work).
+  The desktop, Android and iOS apps use the system's web view with the same document and policy,
+  an address on `*.plugin-canvas.invalid` per plugin, and navigation limited to that host; this
+  has not been run on those platforms yet.
+- An action that runs as a task takes seconds and adds a message to the chat. Sorting, filtering
+  and the like belong in the page itself.
 
 ## How a conversation uses a plugin
 

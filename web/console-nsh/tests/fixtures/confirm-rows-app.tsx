@@ -1,5 +1,5 @@
 // A test entry for tests/confirm-rows.test.tsx: `confirm()` with rows under its sentence (a skill
-// page's arguments, as SkillCanvasView passes them), opened by a button each, with `ConfirmHost`
+// page's arguments, as PluginCanvasView passes them), opened by a button each, with `ConfirmHost`
 // drawing it; `id:enlarge` turns the text up to the largest size, `id:dark` shows the dark theme,
 // and the last answer is read out.
 import { mount, signal, Text, View } from "nsh";
@@ -11,9 +11,9 @@ import "../../assets/fonts/ibm-plex-mono-latin-400-normal.woff2";
 import { Button, confirm, ConfirmHost, type ConfirmRow } from "../../components/ui";
 import { THEMES } from "../../lib/core/themes.js";
 import { fontSizeState, themeState } from "../../lib/stores/index.js";
-import { canvasArgRows } from "../../components/skills/SkillCanvasView";
+import { canvasArgRows } from "../../components/plugins/PluginCanvasView";
 
-const SENTENCE = "This skill's page asks to start a task in this chat.";
+const SENTENCE = "This plugin's page asks to run one of its actions.";
 const NOTE = "Ship only what the review still holds for, and leave the Android build for the next run.";
 
 const CASES: Record<string, { title: string; rows?: ConfirmRow[] }> = {

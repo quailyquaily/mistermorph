@@ -1,61 +1,38 @@
-// The Console's side of a skill's canvas (components/skills/SkillCanvasView.tsx): a page of the
-// skill, shown in a sandboxed web view beside the chat it works in. The page is not trusted. It gets no session and reaches
-// nothing but this module, through the web view's messages:
+// The Console's side of a plugin's canvas (components/plugins/PluginCanvasView.tsx): the one page
+// the plugin's manifest claims (docs/plugins.md), shown in a sandboxed web view beside a chat or on
+// its own. The page is not trusted. It gets no session and reaches nothing but this module,
+// through the web view's messages:
 //
 //   page → Console, as JSON through `window.nsh.postMessage`:
 //     {"type":"ready"}                        the page is up; answered with "init"
-//     {"type":"refresh"}                      read the skill's state again; answered with "state"
+//     {"type":"refresh"}                      read the plugin's state again; answered with "state"
 //     {"type":"ui_state","value":…}           keep this for the page's next opening (this device)
-//     {"action":"<name>","args":{…}}          ask for one of the skill's declared actions
+//     {"action":"<name>","args":{…}}          ask for one of the declared actions
 //   Console → page, as JSON in a `message` event on `window`:
-//     {"type":"init","skill":{id,name},"actions":[names],"state":…,"ui_state":…,"chat":true}
+//     {"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}
 //                                             ("chat" is false for a page open on its own, where
 //                                             an action that runs as a task is refused)
 //     {"type":"state","state":…}
 //     {"type":"action","action":"<name>","ok":true,"task_id":…}
 //     {"type":"action","action":"<name>","ok":false,"code":…,"error":…}
 //
-// An action is taken only when the skill's canvas declares it; the agent checks it again, and its
-// arguments against the action's schema, before it starts the action's task in the chat. One
-// action is in flight at a time, and a person confirms it first unless the canvas says
-// `confirm: false`.
+// An action is taken only when the manifest declares it; the agent checks it again, and its
+// arguments against the action's schema. One that has a command is run by the agent at once and
+// answers with the state it left; one without starts a task in the chat. One action is in flight
+// at a time, and a person confirms it first unless the manifest says `confirm: false`.
 //
 // A reply opens a canvas with a block of its own, as it shows an artifact with one:
 //
 //   ```canvas
-//   skill=<skill id>
+//   plugin=<plugin name>
 //   ```
-//
-// A plugin can have a canvas too (docs/plugins.md): one page its manifest claims, which shows what
-// the plugin keeps. Here it goes by the id `plugin:<name>`, which no skill has, and a reply opens
-// it with `plugin=<name>` in the block. Its actions are declared in the manifest; one that has a
-// command of its own is run by the agent at once and answers with the state it left, with no task.
 
 import { signal } from "nsh";
 
 export const CANVAS_MESSAGE_MAX = 64 * 1024;
 export const CANVAS_UI_STATE_MAX = 16 * 1024;
 /** The host every canvas page's address is under: `.invalid` names no host, the page is the text it is given. */
-export const CANVAS_HOST = "skill-canvas.invalid";
-
-/** What the id of a plugin's canvas starts with; a skill's id never has a colon. */
-export const PLUGIN_CANVAS = "plugin:";
-
-/** The plugin a canvas id names, "" for a skill's. */
-export function canvasPlugin(id: string) {
-  return id.startsWith(PLUGIN_CANVAS) ? id.slice(PLUGIN_CANVAS.length) : "";
-}
-
-/** A canvas's id as a person reads it: the skill's id, or the plugin's name. */
-export function canvasLabel(id: string) {
-  return canvasPlugin(id) || id;
-}
-
-/** The line of a canvas block that names this canvas. */
-export function canvasBlockLine(id: string) {
-  const plugin = canvasPlugin(id);
-  return plugin ? `plugin=${plugin}` : `skill=${id}`;
-}
+export const CANVAS_HOST = "plugin-canvas.invalid";
 
 function hash32(text: string, seed: number) {
   let h = seed >>> 0;
@@ -67,11 +44,11 @@ function hash32(text: string, seed: number) {
 }
 
 /**
- * The address a skill's page is given: a host of its own under CANVAS_HOST, so where web views
- * share their storage (Android) one skill's page is never of the same origin as another's.
+ * The address a plugin's page is given: a host of its own under CANVAS_HOST, so where web views
+ * share their storage (Android) one plugin's page is never of the same origin as another's.
  */
-export function canvasBase(endpointRef: string, skillId: string) {
-  const name = `${endpointRef}\n${skillId}`;
+export function canvasBase(endpointRef: string, plugin: string) {
+  const name = `${endpointRef}\n${plugin}`;
   return `https://c${hash32(name, 2166136261)}${hash32(name, 3339675911)}.${CANVAS_HOST}/`;
 }
 
@@ -87,11 +64,11 @@ export interface CanvasState {
 }
 
 export interface Canvas extends CanvasState {
+  /** The plugin's name. */
   id: string;
+  /** The page's title. */
   name: string;
   entry: string;
-  /** "skill" for a canvas the skill ships, "overlay" for one made for it. */
-  source: string;
   html: string;
   actions: CanvasAction[];
 }
@@ -125,7 +102,6 @@ export function normalizeCanvas(data: any): Canvas {
     id: text(data?.id),
     name: text(data?.name) || text(data?.id),
     entry: text(data?.entry),
-    source: text(data?.source) || "skill",
     html: typeof data?.html === "string" ? data.html : "",
     actions,
     ...normalizeCanvasState(data),
@@ -165,8 +141,8 @@ export function readCanvasMessage(data: unknown, actions: CanvasAction[]): Canva
 export interface CanvasSessionOptions {
   canvas: Canvas;
   /**
-   * Asks the agent to start the action's task; rejects with an Error whose message says why not.
-   * `state` is there when the action ran at once instead (a plugin's command): the state it left.
+   * Asks the agent to carry the action out; rejects with an Error whose message says why not.
+   * `state` is there when the action ran at once (it has a command): the state it left.
    */
   sendAction: (action: string, args: Record<string, unknown>) => Promise<{ taskId: string; state?: CanvasState }>;
   readState: () => Promise<CanvasState>;
@@ -174,26 +150,21 @@ export interface CanvasSessionOptions {
   confirm: (action: CanvasAction, args: Record<string, unknown>) => Promise<boolean>;
   /** What the page kept for itself on this device (`ui_state`). */
   uiState?: { read: () => unknown; write: (value: unknown) => void };
-  /** After an action: how often the state is read again, and for how long. */
+  /** How often the state is read again while the page is open. */
   pollMs?: number;
-  pollForMs?: number;
   /** Whether the page is beside a chat (default true): its actions' tasks run there. */
   chat?: boolean;
-  /** The state changes without an action (a plugin's hooks write it): it is read again for as long as the page is open. */
-  watch?: boolean;
 }
 
 /** One opening of a canvas, from its page's first message to its closing. */
 export function openCanvasSession(options: CanvasSessionOptions) {
   const { canvas } = options;
   const pollMs = options.pollMs ?? 3000;
-  const pollForMs = options.pollForMs ?? 5 * 60 * 1000;
   let post: ((message: string) => void) | null = null;
   let closed = false;
   let busy = false;
   let revision = canvas.revision;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let pollUntil = 0;
 
   const send = (message: Record<string, unknown>) => {
     if (!closed) post?.(JSON.stringify(message));
@@ -213,7 +184,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   function poll() {
     if (timer) clearTimeout(timer);
     timer = null;
-    if (closed || Date.now() >= pollUntil) return;
+    if (closed) return;
     timer = setTimeout(() => {
       timer = null;
       void refresh(false).then(poll);
@@ -237,11 +208,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
           revision = started.state.revision;
           send({ type: "state", state: started.state.state });
         }
-        return;
       }
-      // The task writes the state when it gets there: watch for it for a while.
-      pollUntil = Math.max(pollUntil, Date.now() + pollForMs);
-      poll();
     } catch (error) {
       refuse("failed", (error as Error)?.message || "");
     } finally {
@@ -263,16 +230,14 @@ export function openCanvasSession(options: CanvasSessionOptions) {
         case "ready":
           send({
             type: "init",
-            skill: { id: canvas.id, name: canvas.name },
             actions: canvas.actions.map((action) => action.name),
             state: canvas.state,
             ui_state: options.uiState?.read() ?? null,
             chat: options.chat !== false,
           });
-          if (options.watch) {
-            pollUntil = Infinity;
-            poll();
-          }
+          // The plugin's hooks, and its actions' tasks, write the state when they get there: it
+          // is read again for as long as the page is open.
+          poll();
           return;
         case "refresh":
           void refresh(true);
@@ -298,9 +263,9 @@ export function openCanvasSession(options: CanvasSessionOptions) {
 
 export type CanvasSession = ReturnType<typeof openCanvasSession>;
 
-/** The page's own state on this device, kept as JSON under one key per agent and skill. */
-export function canvasUIStateStore(store: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void; removeItem?: (key: string) => void }, endpointRef: string, skillId: string) {
-  const key = `skillCanvasUI:${endpointRef}:${skillId}`;
+/** The page's own state on this device, kept as JSON under one key per agent and plugin. */
+export function canvasUIStateStore(store: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void; removeItem?: (key: string) => void }, endpointRef: string, plugin: string) {
+  const key = `pluginCanvasUI:${endpointRef}:${plugin}`;
   return {
     read(): unknown {
       try {
@@ -327,40 +292,34 @@ export function canvasUIStateStore(store: { getItem: (key: string) => string | n
 /* ---------- the canvas block of a reply ---------- */
 
 const CANVAS_BLOCK = /(^|\n)(`{3,}|~{3,})[ \t]*canvas[^\n]*\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/gu;
-const SKILL_ID = /^[A-Za-z0-9_][A-Za-z0-9_.\/-]{0,127}$/u;
 const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u;
 
-/**
- * The canvas a block's body names: a skill's id (`skill=<id>`) or a plugin's canvas id
- * (`plugin=<name>`, as `plugin:<name>`), "" when it names none.
- */
-export function canvasBlockSkill(body: string) {
+/** The plugin a block's body names (`plugin=<name>`), "" when it names none. */
+export function canvasBlockPlugin(body: string) {
   for (const line of String(body || "").split(/\r?\n/u)) {
-    const match = /^\s*(skill|plugin)\s*=\s*(.+?)\s*$/u.exec(line);
+    const match = /^\s*plugin\s*=\s*(.+?)\s*$/u.exec(line);
     if (!match) continue;
-    const id = match[2].replace(/^["']|["']$/gu, "");
-    if (id.includes("..")) return "";
-    if (match[1] === "plugin") return PLUGIN_NAME.test(id) ? PLUGIN_CANVAS + id : "";
-    return SKILL_ID.test(id) ? id : "";
+    const name = match[1].replace(/^["']|["']$/gu, "");
+    return PLUGIN_NAME.test(name) && !name.includes("..") ? name : "";
   }
   return "";
 }
 
-/** The skills whose canvas a text's blocks open, in order. */
-export function canvasBlockSkills(source: string) {
+/** The plugins whose canvas a text's blocks open, in order. */
+export function canvasBlockPlugins(source: string) {
   const out: string[] = [];
   for (const match of String(source || "").matchAll(CANVAS_BLOCK)) {
-    const id = canvasBlockSkill(match[3]);
-    if (id) out.push(id);
+    const name = canvasBlockPlugin(match[3]);
+    if (name) out.push(name);
   }
   return out;
 }
 
-/** The `$name` references of a text (internal/caprefs), lower-cased. */
-export function skillReferences(source: string) {
+/** The plugins whose skills a text names (`$plugin:skill`, internal/caprefs), lower-cased. */
+export function pluginReferences(source: string) {
   const out: string[] = [];
-  for (const match of String(source || "").matchAll(/(^|[^A-Za-z0-9_])\$([A-Za-z_][A-Za-z0-9_.-]*)/gu)) {
-    out.push(match[2].replace(/[.-]+$/u, "").toLowerCase());
+  for (const match of String(source || "").matchAll(/(^|[^A-Za-z0-9_])\$([A-Za-z0-9][A-Za-z0-9_.-]*):[A-Za-z0-9_]/gu)) {
+    out.push(match[2].toLowerCase());
   }
   return out;
 }
@@ -369,23 +328,23 @@ export function skillReferences(source: string) {
 
 /**
  * What the chat page does when it next shows a conversation of `endpointRef`: opens the canvas of
- * `skillId`, or puts `draft` in the composer (the Skills page's "Open in chat" and "Add a canvas").
+ * `plugin` (the Plugins page's "Open in chat").
  */
-export const canvasIntent = signal<{ endpointRef: string; skillId?: string; draft?: string } | null>(null);
+export const canvasIntent = signal<{ endpointRef: string; plugin: string } | null>(null);
 
 /* ---------- the message of an action's task ---------- */
 
 /**
- * What a canvas action's task says, as the agent writes it (agentsettings.CheckSkillCanvasAction):
- * "Canvas action `name` of $skill", a blank line, then the arguments as a fenced JSON object. An
- * action of a plugin's page says "of plugin `name`" (plugins.CanvasAction). null for any other text.
+ * What a canvas action's task says, as the agent writes it (plugins.CanvasAction): "Canvas action
+ * `name` of plugin `name`", a blank line, then the arguments as a fenced JSON object. null for any
+ * other text.
  */
-export function parseCanvasActionMessage(source: unknown): { action: string; skill: string; args: Record<string, unknown> } | null {
-  const match = /^Canvas action `([a-z][a-z0-9_]{0,63})` of (?:\$(\S+)|plugin `([A-Za-z0-9][A-Za-z0-9_.-]{0,63})`)\n\n(`{3,})json\n([\s\S]*)\n\4$/u.exec(String(source ?? "").trim());
+export function parseCanvasActionMessage(source: unknown): { action: string; plugin: string; args: Record<string, unknown> } | null {
+  const match = /^Canvas action `([a-z][a-z0-9_]{0,63})` of plugin `([A-Za-z0-9][A-Za-z0-9_.-]{0,63})`\n\n(`{3,})json\n([\s\S]*)\n\3$/u.exec(String(source ?? "").trim());
   if (!match) return null;
   try {
-    const args = JSON.parse(match[5]);
-    return isObject(args) ? { action: match[1], skill: match[2] || match[3], args } : null;
+    const args = JSON.parse(match[4]);
+    return isObject(args) ? { action: match[1], plugin: match[2], args } : null;
   } catch {
     return null;
   }

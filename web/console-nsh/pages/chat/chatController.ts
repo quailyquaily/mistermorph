@@ -147,7 +147,7 @@ import type { ElevationAnswer, ElevationState } from "../../components/chat/Chat
 import type { QuestionAnswer, QuestionState } from "../../components/chat/ChatQuestionCard";
 import { hasArtifactBlock } from "../../components/chat/ChatRichContent";
 import { createTopicCanvas } from "./topicCanvas";
-import { parseCanvasActionMessage } from "../../lib/skillCanvas";
+import { parseCanvasActionMessage } from "../../lib/pluginCanvas";
 import { createReceivedFiles, receivedFileKey } from "../../components/chat/ReceivedFile";
 import { receivedFileTooLarge, receivedFileURL } from "../../lib/core/received-files.js";
 import { keyedState } from "../../components/chat/rowState";
@@ -1389,7 +1389,7 @@ export function createChatController() {
   const workspaceDirDisplay = () => workspacePathDisplay(workspaceDir(), workspaceHomeDir());
   // A TODO item's topic shows the workspace its runs use, read-only, and only when there is one.
   const workspaceTabAvailable = () => !selectedTopicIsCron() || Boolean(String(workspaceDir() || "").trim());
-  // The conversation's canvas (topicCanvas.ts): the page of a skill it used, in a tab of the panel.
+  // The conversation's canvas (topicCanvas.ts): the page of a plugin it used, in a tab of the panel.
   const canvas = createTopicCanvas({
     endpointRef: () => submitEndpointRef(),
     topicID: () => workspaceTopicID(),
@@ -1397,14 +1397,12 @@ export function createChatController() {
     replyDone: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && normalizeTaskStatus(item?.status) === "done",
     replyRunning: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && !isTerminalStatus(normalizeTaskStatus(item?.status)),
     show: () => showCanvasSidebar(),
-    draft: (text) => setTaskInput(text),
-    draftScope: () => composerFileDraftKey(composerDraftScope()),
   });
   /** The canvas sidebar is there: asked for, beside a conversation that has a canvas. */
   function canvasSidebarOpen() {
     return canvasSidebarWanted() && workspaceSidebarAvailable() && canvas.available();
   }
-  const canvasToggleLabel = () => t(canvasSidebarOpen() ? "chat_canvas_close" : "chat_canvas_open", { name: canvas.skillName() });
+  const canvasToggleLabel = () => t(canvasSidebarOpen() ? "chat_canvas_close" : "chat_canvas_open", { name: canvas.title() });
   function showCanvasSidebar() {
     if (!untracked(workspaceSidebarAvailable)) return;
     batch(() => {
@@ -4427,7 +4425,7 @@ export function createChatController() {
     detail: () => activityDetail(),
     focusReturn: () => detailFocusReturn.key(),
     autoPreviewItemID: () => autoPreviewHistoryID(),
-    onOpenCanvas: (skillId) => canvas.open(skillId),
+    onOpenCanvas: (plugin) => canvas.open(plugin),
     previews,
     receivedFiles,
     questions: keyedState<QuestionState>(),

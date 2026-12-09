@@ -54,7 +54,7 @@ func (s *server) agentSkillsHandler() (*agentsettings.Handler, error) {
 		Reader:     s.currentRuntimeConfigReader(),
 		OSStore:    s.secretStore,
 	})
-	return agentsettings.NewHandler(agentsettings.HandlerOptions{Owner: owner, SkillCanvasRun: s.startSkillCanvasTask}), nil
+	return agentsettings.NewHandler(agentsettings.HandlerOptions{Owner: owner}), nil
 }
 
 // canvasSubmit submits a canvas action's task to the Console's own agent; nil when it runs none.
@@ -70,42 +70,10 @@ func (s *server) canvasSubmit() daemonruntime.SubmitFunc {
 	return nil
 }
 
-// startSkillCanvasTask starts the task of a checked canvas action on the Console's own agent.
-func (s *server) startSkillCanvasTask(ctx context.Context, run agentsettings.SkillCanvasRun) (agentsettings.SkillCanvasRunResult, error) {
-	return daemonruntime.StartSkillCanvasTask(ctx, s.canvasSubmit(), run)
-}
-
-// startPluginCanvasTask does the same for an action of a plugin's page.
+// startPluginCanvasTask starts the task of a checked action of a plugin's page on the Console's
+// own agent.
 func (s *server) startPluginCanvasTask(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 	return daemonruntime.StartPluginCanvasTask(ctx, s.canvasSubmit(), task)
-}
-
-// A skill's canvas: its page and state are read, and its one writing route starts a task.
-func (s *server) handleAgentSkillCanvas(w http.ResponseWriter, r *http.Request) {
-	handler, err := s.agentSkillsHandler()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handler.SkillCanvas(w, r)
-}
-
-func (s *server) handleAgentSkillCanvasState(w http.ResponseWriter, r *http.Request) {
-	handler, err := s.agentSkillsHandler()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handler.SkillCanvasState(w, r)
-}
-
-func (s *server) handleAgentSkillCanvasAction(w http.ResponseWriter, r *http.Request) {
-	handler, err := s.agentSkillsHandler()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handler.SkillCanvasAction(w, r)
 }
 
 func (s *server) handleAgentSkills(w http.ResponseWriter, r *http.Request) {

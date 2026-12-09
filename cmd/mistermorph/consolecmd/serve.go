@@ -587,9 +587,6 @@ func (s *server) handler() http.Handler {
 		register("/settings/agent/skills/store", s.handleAgentSkillStore)
 		register("/settings/agent/skills/remove", s.handleAgentSkillRemove)
 		register("/settings/agent/skills/update", s.handleAgentSkillUpdate)
-		register("/settings/agent/skills/canvas", s.handleAgentSkillCanvas)
-		register("/settings/agent/skills/canvas/state", s.handleAgentSkillCanvasState)
-		register("/settings/agent/skills/canvas/action", s.handleAgentSkillCanvasAction)
 		for path, serve := range pluginsHandler.Routes() {
 			register(path, serve)
 		}

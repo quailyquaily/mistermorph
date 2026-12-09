@@ -6,9 +6,9 @@ import { batch, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import { endpointApiFetch } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { navigate } from "../../lib/router";
-import { canvasIntent, PLUGIN_CANVAS } from "../../lib/skillCanvas";
+import { canvasIntent } from "../../lib/pluginCanvas";
 import { Button, DropdownMenu, Icon, type MenuEntry, MenuIconTrigger, Modal, Skeleton, TextField } from "../ui";
-import { SkillCanvasView } from "../skills/SkillCanvasView";
+import { PluginCanvasView } from "../plugins/PluginCanvasView";
 import { SettingSwitch, SettingsCard } from "../settings-page/parts";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
@@ -154,10 +154,10 @@ export function PluginsPanel(props: PluginsPanelProps) {
     if (await change("remove", "/settings/plugins/remove", { name })) paneFor.set("");
   }
 
-  // A plugin's page opens here, in a dialog, or beside a chat: the chat page opens it there, as it
-  // does a skill's (SkillsPanel.tsx). An action that runs as a task needs the chat.
+  // A plugin's page opens here, in a dialog, or beside a chat: the chat page opens it there
+  // (pages/chat/topicCanvas.ts). An action that runs as a task needs the chat.
   function openCanvasInChat(name: string) {
-    canvasIntent.set({ endpointRef: props.endpointRef, skillId: PLUGIN_CANVAS + name });
+    canvasIntent.set({ endpointRef: props.endpointRef, plugin: name });
     void navigate(endpointRoutePath(props.endpointRef, "/chat"));
   }
 
@@ -213,7 +213,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
             <If when={hasPage()}>
               <Button
                 variant="outlined"
-                label={t("skills_canvas_open")}
+                label={t("chat_canvas_open_in_chat")}
                 disabled={busy()}
                 onPress={() => openCanvasInChat(untracked(paneFor))}
                 testID="plugins-canvas-open-chat"
@@ -342,9 +342,9 @@ export function PluginsPanel(props: PluginsPanelProps) {
           closeLabel={t("settings_channel_close")}
           testID="plugins-canvas-dialog"
         >
-          <SkillCanvasView
+          <PluginCanvasView
             endpointRef={props.endpointRef}
-            skillId={pageOf() ? PLUGIN_CANVAS + pageOf() : ""}
+            plugin={pageOf()}
             topicId=""
             class="w-full"
             style={{ height: Math.min(windowSize().height * 0.72, 680) }}

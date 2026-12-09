@@ -1,8 +1,9 @@
-// A canvas, a skill's or a plugin's, beside a chat or in a dialog of its own (no `topicId`): the page the skill's canvas declares, in a sandboxed web view.
-// The page is the skill's own text, given to the web view as `html`: it has an origin of its own,
-// no session, and a Content-Security-Policy (written in by the agent) that lets it load and call
-// nothing. It reaches the agent only through the actions the canvas declares, which
-// lib/skillCanvas.ts hears and a person confirms; each one starts a task in the chat (`topicId`).
+// A plugin's canvas, beside a chat or in a dialog of its own (no `topicId`): the page the plugin's
+// manifest claims, in a sandboxed web view. The page is the plugin's own text, given to the web
+// view as `html`: it has an origin of its own, no session, and a Content-Security-Policy (written
+// in by the agent) that lets it load and call nothing. It reaches the plugin only through the
+// actions the manifest declares, which lib/pluginCanvas.ts hears and a person confirms; one with
+// a command runs at once, one without starts a task in the chat (`topicId`).
 import type { WebViewRef } from "nsh";
 import { cleanup, effect, signal, untracked, View, WebView, Text } from "nsh";
 import { Button, confirm, Spinner, type ConfirmRow } from "../ui";
@@ -12,7 +13,6 @@ import { localStore } from "../../lib/platform";
 import {
   CANVAS_HOST,
   canvasBase,
-  canvasPlugin,
   canvasUIStateStore,
   normalizeCanvas,
   normalizeCanvasState,
@@ -20,7 +20,7 @@ import {
   type Canvas,
   type CanvasAction,
   type CanvasSession,
-} from "../../lib/skillCanvas";
+} from "../../lib/pluginCanvas";
 
 /** The most of one value the question shows; past it, the value is cut with "…". */
 const ARGS_SHOWN_MAX = 600;
@@ -57,9 +57,10 @@ export function canvasArgRows(args: Record<string, unknown>): ConfirmRow[] {
   });
 }
 
-export function SkillCanvasView(props: {
+export function PluginCanvasView(props: {
   endpointRef: string;
-  skillId: string;
+  /** The plugin's name. */
+  plugin: string;
   topicId: string;
   /** An action's task was started in the chat: the conversation has a new message to show. */
   onTaskStarted?: (taskId: string) => void;
@@ -72,13 +73,7 @@ export function SkillCanvasView(props: {
   let session: CanvasSession | null = null;
   let loadSeq = 0;
 
-  // A plugin's canvas (`plugin:<name>`) is read from the plugin routes; it has no actions.
-  const path = (suffix: string, id: string) => {
-    const plugin = canvasPlugin(id);
-    return plugin
-      ? `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`
-      : `/settings/agent/skills/canvas${suffix}?id=${encodeURIComponent(id)}`;
-  };
+  const path = (suffix: string, plugin: string) => `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`;
 
   function end() {
     session?.close();
@@ -87,40 +82,38 @@ export function SkillCanvasView(props: {
 
   function ask(action: CanvasAction, args: Record<string, unknown>) {
     return confirm({
-      title: t("skills_canvas_confirm_title", { action: action.name }),
-      text: t("skills_canvas_confirm_text"),
+      title: t("chat_canvas_confirm_title", { action: action.name }),
+      text: t("chat_canvas_confirm_text"),
       rows: canvasArgRows(args),
-      confirmLabel: t("skills_canvas_confirm_run"),
+      confirmLabel: t("chat_canvas_confirm_run"),
       cancelLabel: t("action_cancel"),
     });
   }
 
-  async function load(endpointRef: string, skillId: string) {
+  async function load(endpointRef: string, plugin: string) {
     const seq = ++loadSeq;
     end();
     canvas.set(null);
     err.set("");
     loading.set(true);
     try {
-      const next = normalizeCanvas(await endpointApiFetch(endpointRef, path("", skillId)));
+      const next = normalizeCanvas(await endpointApiFetch(endpointRef, path("", plugin)));
       if (seq !== loadSeq) return;
-      if (!next.html) throw new Error(t("skills_canvas_load_failed"));
+      if (!next.html) throw new Error(t("chat_canvas_load_failed"));
       session = openCanvasSession({
         canvas: next,
-        uiState: canvasUIStateStore(localStore, endpointRef, skillId),
+        uiState: canvasUIStateStore(localStore, endpointRef, plugin),
         confirm: ask,
-        watch: Boolean(canvasPlugin(skillId)),
         chat: Boolean(untracked(() => props.topicId)),
-        readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", skillId))),
+        readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", plugin))),
         sendAction: async (action, args) => {
-          const plugin = canvasPlugin(skillId);
-          // The chat it is beside now: the task runs there.
+          // The chat it is beside now: a task runs there.
           const topic_id = untracked(() => props.topicId);
-          const started = await endpointApiFetch(endpointRef, plugin ? "/settings/plugins/canvas/action" : "/settings/agent/skills/canvas/action", {
+          const started = await endpointApiFetch(endpointRef, "/settings/plugins/canvas/action", {
             method: "POST",
-            body: plugin ? { name: plugin, action, args, topic_id } : { id: skillId, action, args, topic_id },
+            body: { name: plugin, action, args, topic_id },
           });
-          // A plugin's command ran at once and left this state; anything else started a task.
+          // A command ran at once and left this state; anything else started a task.
           if (started?.ran === true) return { taskId: "", state: normalizeCanvasState(started.canvas_state) };
           const taskId = String(started?.task_id || "");
           props.onTaskStarted?.(taskId);
@@ -129,7 +122,7 @@ export function SkillCanvasView(props: {
       });
       canvas.set(next);
     } catch (error) {
-      if (seq === loadSeq) err.set((error as Error)?.message || t("skills_canvas_load_failed"));
+      if (seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
     } finally {
       if (seq === loadSeq) loading.set(false);
     }
@@ -137,10 +130,10 @@ export function SkillCanvasView(props: {
 
   effect(() => {
     const endpointRef = props.endpointRef;
-    const skillId = props.skillId;
+    const plugin = props.plugin;
     untracked(() => {
-      if (endpointRef && skillId) {
-        void load(endpointRef, skillId);
+      if (endpointRef && plugin) {
+        void load(endpointRef, plugin);
         return;
       }
       loadSeq += 1;
@@ -153,7 +146,7 @@ export function SkillCanvasView(props: {
   cleanup(end);
 
   return (
-    <View class={`relative ${props.class ?? ""}`} style={props.style} testID="skill-canvas-frame">
+    <View class={`relative ${props.class ?? ""}`} style={props.style} testID="plugin-canvas-frame">
       <If
         when={canvas()}
         else={
@@ -162,7 +155,7 @@ export function SkillCanvasView(props: {
               <Spinner size={20} />
             </If>
             <If when={err()}>
-              <Text role="alert" class="text-center text-sm text-(--text-sm) text-danger" testID="skill-canvas-error">
+              <Text role="alert" class="text-center text-sm text-(--text-sm) text-danger" testID="plugin-canvas-error">
                 {err()}
               </Text>
               <Button
@@ -170,8 +163,8 @@ export function SkillCanvasView(props: {
                 size="sm"
                 align="center"
                 label={t("artifact_preview_action_retry")}
-                onPress={() => void load(props.endpointRef, props.skillId)}
-                testID="skill-canvas-retry"
+                onPress={() => void load(props.endpointRef, props.plugin)}
+                testID="plugin-canvas-retry"
               />
             </If>
           </View>
@@ -181,15 +174,15 @@ export function SkillCanvasView(props: {
           <WebView
             ref={(node: WebViewRef) => session?.attach((message) => node.postMessage(message))}
             html={shown().html}
-            baseUrl={canvasBase(props.endpointRef, props.skillId)}
+            baseUrl={canvasBase(props.endpointRef, props.plugin)}
             // The page's own address and nothing else: it cannot take the web view anywhere.
             allowNavigation={[`*.${CANVAS_HOST}`]}
             incognito
             onMessage={(event) => session?.receive(event.data)}
-            onError={(event) => err.set(event.message || t("skills_canvas_load_failed"))}
+            onError={(event) => err.set(event.message || t("chat_canvas_load_failed"))}
             accessibilityLabel={shown().name}
             class="h-full w-full bg-card"
-            testID="skill-canvas-web"
+            testID="plugin-canvas-web"
           />
         )}
       </If>

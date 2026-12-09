@@ -128,11 +128,11 @@ test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugi
   // Open shows the page here, in a dialog named as the page is.
   expect(calls.some((call) => call.path === "/settings/plugins/canvas")).toBe(false);
   await app.press("id:plugins-canvas-open");
-  await app.waitFor("id:plugins-canvas-dialog >> id:skill-canvas-web");
+  await app.waitFor("id:plugins-canvas-dialog >> id:plugin-canvas-web");
   expect(app.shows("id:plugins-canvas-dialog >> text:Deck")).toBe(true);
   expect(calls.some((call) => call.path === "/settings/plugins/canvas" && call.query.get("name") === "adeck")).toBe(true);
   await app.press("id:plugins-canvas-dialog-close");
-  await app.waitFor("id:skill-canvas-web", { state: "gone" });
+  await app.waitFor("id:plugin-canvas-web", { state: "gone" });
   // A claim that does not read says why, and has nothing to open. (The pane is a drawer over the
   // list: it is shut before another row is pressed.)
   await app.press("id:plugins-pane-close");

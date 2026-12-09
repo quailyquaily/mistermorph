@@ -13,10 +13,6 @@ type Frontmatter struct {
 	Description  string   `yaml:"description"`
 	AuthProfiles []string `yaml:"auth_profiles"`
 	Requirements []string `yaml:"-"`
-	// Canvas is the skill's Console page, when the frontmatter declares one that reads.
-	Canvas *Canvas `yaml:"-"`
-	// CanvasProblem says why a declared canvas was not taken.
-	CanvasProblem string `yaml:"-"`
 }
 
 func ParseFrontmatter(contents string) (Frontmatter, bool) {
@@ -25,7 +21,6 @@ func ParseFrontmatter(contents string) (Frontmatter, bool) {
 		Description  string   `yaml:"description"`
 		AuthProfiles []string `yaml:"auth_profiles"`
 		Requirements any      `yaml:"requirements"`
-		Canvas       any      `yaml:"canvas"`
 	}
 	parsed, _, ok := markdown.ParseFrontmatter[rawFrontmatter](contents)
 	if !ok {
@@ -39,11 +34,6 @@ func ParseFrontmatter(contents string) (Frontmatter, bool) {
 		AuthProfiles: normalizeAuthProfiles(raw.AuthProfiles),
 		Requirements: normalizeRequirements(raw.Requirements),
 	}
-	canvas, err := ParseCanvas(raw.Canvas)
-	if err != nil {
-		fm.CanvasProblem = err.Error()
-	}
-	fm.Canvas = canvas
 	return fm, true
 }
 

@@ -4,7 +4,7 @@
 // On a phone with enlarged text a row stacks, its name above its value.
 import { expect, open, test } from "nsh/test";
 
-const SENTENCE = "This skill's page asks to start a task in this chat.";
+const SENTENCE = "This plugin's page asks to run one of its actions.";
 const NOTE = "Ship only what the review still holds for, and leave the Android build for the next run.";
 
 async function openFixture(options: { width?: number; height?: number } = {}) {
