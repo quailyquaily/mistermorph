@@ -31,3 +31,10 @@ Check in particular:
 - That the lock's changes are only what the feature pulls in, and no nsh or gpui-fast crate moves.
 - That `desktop/nsh/tests/nsh_features.rs` and the README's notes on features still say what the
   manifest does.
+
+## factory · review · 2026-12-09 23:06
+head: 30da090764fb7cb92126bdfab5ebbd4a9a577a87
+verdict: pass
+notes:
+- No findings. The required Go formatting, vet, and test gate passed. The Linux desktop suite built the shell and passed, including the locked WebSocket test and GPUI feature check (5 existing tests ignored). Linux used local pkg-config metadata for system libraries. The lockfile adds only dependency edges for the feature and test; no nsh or gpui-fast versions changed. The README feature notes remain accurate.
+- The running desktop app with the real Console and Go backend was not tested end to end; macOS and Windows were not run in this review.
