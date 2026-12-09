@@ -14,50 +14,58 @@ var grokNoProxyKeys = []string{"NO_PROXY", "no_proxy"}
 // grokQuotaProxyEnv gives only the account-usage subprocess the runtime's proxy environment.
 // As with Morph's HTTP client, an explicit proxy source wins as a whole, even if it contains
 // an empty value. The child handles per-request routing, bypasses and redirects itself.
+//
+// A proxy and its bypass list come from the same source: a coder's own proxy is used with the
+// coder's bypass list only (never the runtime's, which was written for another proxy), and the
+// runtime's proxy brings the runtime's list unless the coder config sets one for this child.
+// Loopback hosts are bypassed either way.
 func grokQuotaProxyEnv(env []string, lookup func(string) (string, bool)) []string {
 	if env == nil {
 		env = os.Environ()
 	}
+	bypass := grokProxyVars(env, grokNoProxyKeys)
 	out := slices.Clone(env)
-	if !grokKeepProxyVars(&out, grokProxyKeys, lookup, false) {
-		return env
+	if len(grokProxyVars(env, grokProxyKeys)) == 0 {
+		if method, _ := lookup("REQUEST_METHOD"); method != "" {
+			return env // Don't pass a potentially request-supplied HTTP_PROXY to a non-CGI child.
+		}
+		proxy := grokLookupVars(grokProxyKeys, lookup)
+		if len(proxy) == 0 {
+			return env
+		}
+		for _, key := range grokProxyKeys {
+			if value, ok := proxy[key]; ok {
+				out = append(out, key+"="+value)
+			}
+		}
+		if len(bypass) == 0 {
+			bypass = grokLookupVars(grokNoProxyKeys, lookup)
+		}
 	}
-	if !grokKeepProxyVars(&out, grokNoProxyKeys, lookup, true) {
-		out = append(out, "NO_PROXY="+grokAddLoopbackBypass(""))
+	if len(bypass) == 0 {
+		return append(out, "NO_PROXY="+grokAddLoopbackBypass(""))
+	}
+	for _, key := range grokNoProxyKeys {
+		if value, ok := bypass[key]; ok {
+			// Don't mask the lowercase bypass by making an empty uppercase one nonempty.
+			if key == "NO_PROXY" && value == "" {
+				value = bypass["no_proxy"]
+			}
+			// exec.Cmd uses the last entry of a name.
+			out = append(out, key+"="+grokAddLoopbackBypass(value))
+		}
 	}
 	return out
 }
 
-// Copy a set of variables from the backend only if none were already supplied by the coder
-// config. In particular, don't let a parent variable in another case override a coder entry.
-func grokKeepProxyVars(env *[]string, keys []string, lookup func(string) (string, bool), bypass bool) bool {
-	values := grokProxyVars(*env, keys)
-	if len(values) == 0 {
-		if method, _ := lookup("REQUEST_METHOD"); !bypass && method != "" {
-			return false // Don't pass a potentially request-supplied HTTP_PROXY to a non-CGI child.
-		}
-		for _, key := range keys {
-			if value, ok := lookup(key); ok {
-				values[key] = value
-			}
-		}
-	} else if !bypass {
-		return true // The coder's proxy variables are already in the child's environment.
-	}
+func grokLookupVars(keys []string, lookup func(string) (string, bool)) map[string]string {
+	values := make(map[string]string, len(keys))
 	for _, key := range keys {
-		if value, ok := values[key]; ok {
-			if bypass {
-				// Don't mask the lowercase bypass by making an empty uppercase one nonempty.
-				if key == "NO_PROXY" && value == "" {
-					value = values["no_proxy"]
-				}
-				value = grokAddLoopbackBypass(value)
-			}
-			// exec.Cmd uses the last entry of a name.
-			*env = append(*env, key+"="+value)
+		if value, ok := lookup(key); ok {
+			values[key] = value
 		}
 	}
-	return len(values) != 0
+	return values
 }
 
 func grokProxyVars(env, keys []string) map[string]string {
