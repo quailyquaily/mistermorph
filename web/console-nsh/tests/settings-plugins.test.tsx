@@ -103,3 +103,41 @@ test("Plugins: a built-in plugin says so in place of a source, and has a switch 
   await app.waitFor("id:plugins-update", { state: "gone" });
   await app.waitFor("id:plugins-remove", { state: "gone" });
 });
+
+test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugin is on", async () => {
+  const PAGE = { ...ADECK, canvas: { entry: "canvas/index.html", title: "Deck" } };
+  const BROKEN = { ...LOCAL, enabled: true, canvas_problem: "canvas entry must be an HTML file" };
+  const { app, calls } = await openFixture({
+    view: "plugins",
+    api: {
+      "GET /settings/plugins": list(PAGE, BROKEN),
+      "POST /settings/plugins/enable": list({ ...PAGE, enabled: false }, BROKEN),
+      "GET /settings/plugins/canvas": {
+        status: 200,
+        body: { id: "adeck", name: "Deck", entry: "canvas/index.html", source: "plugin", html: "<!doctype html><p>Deck</p>", actions: [], state: null, state_revision: "" },
+      },
+      "GET /settings/plugins/canvas/state": { status: 200, body: { state: null, state_revision: "" } },
+    },
+  });
+  await app.press("label:adeck");
+  await app.waitFor("id:plugins-canvas");
+  await app.waitFor("id:plugins-canvas-open");
+  await app.waitFor("id:plugins-canvas-open-chat");
+  // Open shows the page here, in a dialog named as the page is.
+  expect(calls.some((call) => call.path === "/settings/plugins/canvas")).toBe(false);
+  await app.press("id:plugins-canvas-open");
+  await app.waitFor("id:plugins-canvas-dialog >> id:skill-canvas-web");
+  expect(app.shows("id:plugins-canvas-dialog >> text:Deck")).toBe(true);
+  expect(calls.some((call) => call.path === "/settings/plugins/canvas" && call.query.get("name") === "adeck")).toBe(true);
+  await app.press("id:plugins-canvas-dialog-close");
+  await app.waitFor("id:skill-canvas-web", { state: "gone" });
+  // A claim that does not read says why, and has nothing to open.
+  await app.press("label:notes");
+  await app.waitFor("canvas entry must be an HTML file");
+  await app.waitFor("id:plugins-canvas-open", { state: "gone" });
+  // Switched off, the plugin's page is not served.
+  await app.press("label:adeck");
+  await app.waitFor("id:plugins-canvas-open");
+  await app.press("id:plugins-enable-0");
+  await app.waitFor("id:plugins-canvas-open", { state: "gone" });
+});

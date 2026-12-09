@@ -44,8 +44,10 @@ type Preview struct {
 	// Hooks are the shell commands the plugin runs by itself, outside the guard.
 	Hooks []HookView `json:"hooks"`
 	// Env is what the plugin adds to the environment of its hooks and of the shell tools.
-	Env     map[string]string `json:"env,omitempty"`
-	Skipped []string          `json:"skipped,omitempty"`
+	Env map[string]string `json:"env,omitempty"`
+	// Canvas is the page the plugin brings to the Console.
+	Canvas  *Canvas  `json:"canvas,omitempty"`
+	Skipped []string `json:"skipped,omitempty"`
 	// Installed is set when a plugin of this name is installed already: this one cannot be.
 	Installed bool      `json:"installed,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -174,6 +176,7 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 		Skills:      []SkillView{},
 		Hooks:       []HookView{},
 		Env:         p.Env,
+		Canvas:      p.Canvas,
 		Skipped:     p.Skipped,
 		ExpiresAt:   now.Add(previewTTL),
 	}

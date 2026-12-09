@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/spf13/viper"
 )
 
@@ -56,18 +57,27 @@ func (s *server) agentSkillsHandler() (*agentsettings.Handler, error) {
 	return agentsettings.NewHandler(agentsettings.HandlerOptions{Owner: owner, SkillCanvasRun: s.startSkillCanvasTask}), nil
 }
 
-// startSkillCanvasTask starts the task of a checked canvas action on the Console's own agent.
-func (s *server) startSkillCanvasTask(ctx context.Context, run agentsettings.SkillCanvasRun) (agentsettings.SkillCanvasRunResult, error) {
-	var submit daemonruntime.SubmitFunc
+// canvasSubmit submits a canvas action's task to the Console's own agent; nil when it runs none.
+func (s *server) canvasSubmit() daemonruntime.SubmitFunc {
 	if s != nil && s.localRuntime != nil {
 		if generation := s.localRuntime.currentGeneration(); generation != nil {
-			submit = func(ctx context.Context, req daemonruntime.SubmitTaskRequest) (daemonruntime.SubmitTaskResponse, error) {
+			return func(ctx context.Context, req daemonruntime.SubmitTaskRequest) (daemonruntime.SubmitTaskResponse, error) {
 				generation.acquire()
 				return s.localRuntime.submitTaskWithGeneration(ctx, generation, req)
 			}
 		}
 	}
-	return daemonruntime.StartSkillCanvasTask(ctx, submit, run)
+	return nil
+}
+
+// startSkillCanvasTask starts the task of a checked canvas action on the Console's own agent.
+func (s *server) startSkillCanvasTask(ctx context.Context, run agentsettings.SkillCanvasRun) (agentsettings.SkillCanvasRunResult, error) {
+	return daemonruntime.StartSkillCanvasTask(ctx, s.canvasSubmit(), run)
+}
+
+// startPluginCanvasTask does the same for an action of a plugin's page.
+func (s *server) startPluginCanvasTask(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
+	return daemonruntime.StartPluginCanvasTask(ctx, s.canvasSubmit(), task)
 }
 
 // A skill's canvas: its page and state are read, and its one writing route starts a task.

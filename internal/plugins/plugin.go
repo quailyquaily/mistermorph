@@ -93,6 +93,10 @@ type Plugin struct {
 	// Env is what a native manifest adds to the environment of the plugin's hooks and of the
 	// shell tools' commands.
 	Env map[string]string
+	// Canvas is the page a native manifest claims (canvas.go); nil when it claims none, or when
+	// the claim does not read (CanvasProblem then says why, and the rest of the plugin works).
+	Canvas        *Canvas
+	CanvasProblem string
 
 	// sources are the files and folders the plugin was read from, and the ones it would have been
 	// read from had they been there: a change of one of them is a change of the plugin.
@@ -121,6 +125,8 @@ type manifest struct {
 	Hooks       json.RawMessage `json:"hooks"`
 	// Env is read from a native manifest only.
 	Env map[string]string `json:"env"`
+	// Canvas is read from a native manifest only.
+	Canvas json.RawMessage `json:"canvas"`
 
 	// file is the manifest's path under the plugin's folder; "" when the plugin has none.
 	file   string
@@ -150,7 +156,7 @@ func readManifest(root string) (manifest, error) {
 		}
 		m.file, m.native = rel, rel == NativeManifest
 		if !m.native {
-			m.Env = nil
+			m.Env, m.Canvas = nil, nil
 		}
 		return m, nil
 	}
@@ -231,6 +237,8 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	if p.Env, err = manifestEnv(m); err != nil {
 		return nil, err
 	}
+
+	p.readCanvas(m)
 
 	skillDirs := opts.SkillDirs
 	if len(skillDirs) == 0 {

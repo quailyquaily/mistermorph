@@ -1,4 +1,4 @@
-// A skill's canvas beside a chat: the page the skill's canvas declares, in a sandboxed web view.
+// A canvas, a skill's or a plugin's, beside a chat or in a dialog of its own (no `topicId`): the page the skill's canvas declares, in a sandboxed web view.
 // The page is the skill's own text, given to the web view as `html`: it has an origin of its own,
 // no session, and a Content-Security-Policy (written in by the agent) that lets it load and call
 // nothing. It reaches the agent only through the actions the canvas declares, which
@@ -12,6 +12,7 @@ import { localStore } from "../../lib/platform";
 import {
   CANVAS_HOST,
   canvasBase,
+  canvasPlugin,
   canvasUIStateStore,
   normalizeCanvas,
   normalizeCanvasState,
@@ -63,6 +64,7 @@ export function SkillCanvasView(props: {
   /** An action's task was started in the chat: the conversation has a new message to show. */
   onTaskStarted?: (taskId: string) => void;
   class?: string;
+  style?: { height?: number };
 }) {
   const canvas = signal<Canvas | null>(null);
   const loading = signal(false);
@@ -70,7 +72,13 @@ export function SkillCanvasView(props: {
   let session: CanvasSession | null = null;
   let loadSeq = 0;
 
-  const path = (suffix: string, id: string) => `/settings/agent/skills/canvas${suffix}?id=${encodeURIComponent(id)}`;
+  // A plugin's canvas (`plugin:<name>`) is read from the plugin routes; it has no actions.
+  const path = (suffix: string, id: string) => {
+    const plugin = canvasPlugin(id);
+    return plugin
+      ? `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`
+      : `/settings/agent/skills/canvas${suffix}?id=${encodeURIComponent(id)}`;
+  };
 
   function end() {
     session?.close();
@@ -101,13 +109,19 @@ export function SkillCanvasView(props: {
         canvas: next,
         uiState: canvasUIStateStore(localStore, endpointRef, skillId),
         confirm: ask,
+        watch: Boolean(canvasPlugin(skillId)),
+        chat: Boolean(untracked(() => props.topicId)),
         readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", skillId))),
         sendAction: async (action, args) => {
-          const started = await endpointApiFetch(endpointRef, "/settings/agent/skills/canvas/action", {
+          const plugin = canvasPlugin(skillId);
+          // The chat it is beside now: the task runs there.
+          const topic_id = untracked(() => props.topicId);
+          const started = await endpointApiFetch(endpointRef, plugin ? "/settings/plugins/canvas/action" : "/settings/agent/skills/canvas/action", {
             method: "POST",
-            // The chat it is beside now: the task runs there.
-            body: { id: skillId, action, args, topic_id: untracked(() => props.topicId) },
+            body: plugin ? { name: plugin, action, args, topic_id } : { id: skillId, action, args, topic_id },
           });
+          // A plugin's command ran at once and left this state; anything else started a task.
+          if (started?.ran === true) return { taskId: "", state: normalizeCanvasState(started.canvas_state) };
           const taskId = String(started?.task_id || "");
           props.onTaskStarted?.(taskId);
           return { taskId };
@@ -139,7 +153,7 @@ export function SkillCanvasView(props: {
   cleanup(end);
 
   return (
-    <View class={`relative ${props.class ?? ""}`} testID="skill-canvas-frame">
+    <View class={`relative ${props.class ?? ""}`} style={props.style} testID="skill-canvas-frame">
       <If
         when={canvas()}
         else={

@@ -1,0 +1,14 @@
+{"badges":[
+{"id":"first-words","name":"First words","how":"your first message","earned":"","count":0,"target":1},
+{"id":"night-owl","name":"Night owl","how":"a message between 2 and 5 in the morning","earned":"","count":0,"target":0},
+{"id":"early-bird","name":"Early bird","how":"a message between 5 and 7 in the morning","earned":"","count":0,"target":0},
+{"id":"storyteller","name":"Storyteller","how":"a message of more than 1,000 characters","earned":"","count":0,"target":0},
+{"id":"deep-dive","name":"Deep dive","how":"20 messages in one conversation","earned":"","count":0,"target":20},
+{"id":"regular","name":"Regular","how":"10 conversations","earned":"","count":0,"target":10},
+{"id":"three-in-a-row","name":"Three in a row","how":"a message on three days running","earned":"","count":0,"target":3},
+{"id":"full-week","name":"A full week","how":"a message on seven days running","earned":"","count":0,"target":7},
+{"id":"century","name":"Century","how":"100 messages","earned":"","count":0,"target":100},
+{"id":"explorer","name":"Explorer","how":"the first time your agent looked something up on the web","earned":"","count":0,"target":1},
+{"id":"bookworm","name":"Bookworm","how":"50 lookups on the web","earned":"","count":0,"target":50},
+{"id":"maker","name":"Maker","how":"the first file your agent wrote for you","earned":"","count":0,"target":1}
+],"goal":"","totals":{"messages":0,"lookups":0,"files":0,"streak":0}}

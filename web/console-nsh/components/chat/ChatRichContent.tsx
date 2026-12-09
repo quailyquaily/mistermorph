@@ -7,7 +7,7 @@ import { ArtifactPreviewCard, type ArtifactFields, type ArtifactPreviews } from 
 import { ChatMarkdown } from "./ChatMarkdown";
 import { Button } from "../ui";
 import { t } from "../knowledge/parts";
-import { canvasBlockSkill } from "../../lib/skillCanvas";
+import { canvasBlockLine, canvasBlockSkill, canvasLabel } from "../../lib/skillCanvas";
 
 export interface RichSegment {
   key: string;
@@ -125,7 +125,7 @@ export function ChatRichContent(props: {
         variant="outlined"
         size="sm"
         icon="PhAppWindow"
-        label={t("chat_canvas_card", { name: segment().skill ?? "" })}
+        label={t("chat_canvas_card", { name: canvasLabel(segment().skill ?? "") })}
         onPress={() => props.onOpenCanvas?.(segment().skill ?? "")}
         testID="chat-canvas-open"
       />
@@ -135,7 +135,7 @@ export function ChatRichContent(props: {
   const segments = () =>
     splitArtifactSegments(props.source).map((segment) =>
       segment.kind === "canvas" && !props.onOpenCanvas
-        ? { key: segment.key, kind: "markdown" as const, source: "```\nskill=" + segment.skill + "\n```" }
+        ? { key: segment.key, kind: "markdown" as const, source: "```\n" + canvasBlockLine(segment.skill ?? "") + "\n```" }
         : segment,
     );
   return (

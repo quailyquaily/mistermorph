@@ -2,9 +2,13 @@
 // with an on/off switch each, and a side pane that installs one or shows one's skills and hooks with
 // Update and Remove. Built as the MCP servers list is (MCPSettingsPanel.tsx); unlike it, each change
 // is its own request to the agent (/settings/plugins…), which answers with the new list.
-import { batch, effect, signal, Text, untracked, View } from "nsh";
+import { batch, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import { endpointApiFetch } from "../../lib/core/context.js";
-import { Button, Icon, Skeleton, TextField } from "../ui";
+import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
+import { navigate } from "../../lib/router";
+import { canvasIntent, PLUGIN_CANVAS } from "../../lib/skillCanvas";
+import { Button, Icon, Modal, Skeleton, TextField } from "../ui";
+import { SkillCanvasView } from "../skills/SkillCanvasView";
 import { SettingSwitch, SettingsCard } from "../settings-page/parts";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
@@ -23,6 +27,9 @@ export interface PluginItem {
   skills: { name: string; description?: string }[];
   hooks: string[];
   skipped?: string[];
+  /** The page the plugin's manifest claims; `canvas_problem` says why a claim does not read. */
+  canvas?: { entry: string; title: string; actions?: { name: string; command?: string }[] };
+  canvas_problem?: string;
   error?: string;
 }
 
@@ -59,6 +66,8 @@ export function PluginsPanel(props: PluginsPanelProps) {
   const source = signal("");
   const entry = signal("");
   const paneError = signal("");
+  // The plugin whose page is open in the dialog, "" when it is shut.
+  const pageOf = signal("");
 
   const busy = () => loading() || working() !== "";
   const opened = () => items().find((item) => item.name === paneFor());
@@ -145,6 +154,13 @@ export function PluginsPanel(props: PluginsPanelProps) {
     if (await change("remove", "/settings/plugins/remove", { name })) paneFor.set("");
   }
 
+  // A plugin's page opens here, in a dialog, or beside a chat: the chat page opens it there, as it
+  // does a skill's (SkillsPage.tsx). An action that runs as a task needs the chat.
+  function openCanvasInChat(name: string) {
+    canvasIntent.set({ endpointRef: props.endpointRef, skillId: PLUGIN_CANVAS + name });
+    void navigate(endpointRoutePath(props.endpointRef, "/chat"));
+  }
+
   const inTarget = () => !!props.paneTarget && !props.mobile;
 
   const pane = () => (
@@ -157,6 +173,24 @@ export function PluginsPanel(props: PluginsPanelProps) {
       closeLabel={t("settings_channel_close")}
       onClose={() => open(untracked(paneFor))}
       testID="plugins-pane"
+      // Update sits with the pane's own controls, so the body ends in one action, Remove (as the
+      // MCP pane ends in Delete). A linked folder is read in place and a built-in plugin comes
+      // with the program: there is nothing to fetch.
+      actions={
+        opened() && !opened()?.linked && !opened()?.builtin ? (
+          <Button
+            variant="plain"
+            size="xs"
+            iconOnly
+            icon="PhArrowClockwise"
+            title={t("settings_plugins_update")}
+            loading={working() === "update"}
+            disabled={busy()}
+            onPress={() => void change("update", "/settings/plugins/update", { name: untracked(paneFor) })}
+            testID="plugins-update"
+          />
+        ) : undefined
+      }
       foot={
         paneFor() === ADD || paneError() ? (
           <>
@@ -222,25 +256,49 @@ export function PluginsPanel(props: PluginsPanelProps) {
         <If when={opened()?.description}>
           <Text class="text-sm text-(--text-sm) text-foreground">{opened()?.description ?? ""}</Text>
         </If>
-        <View class="gap-1">
-          <Label text={t("settings_plugins_source")} />
-          <View selectable>
-            <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{sourceText(opened())}</Text>
+        {/* The plugin's page comes first: it is what a person opens the plugin for. Its two places
+            are named, here in a dialog or beside a chat; the file's path would say nothing more. */}
+        <If when={opened()?.canvas && opened()?.enabled && active()}>
+          <View class="flex-row flex-wrap gap-2" testID="plugins-canvas">
+            <Button
+              size="sm"
+              label={t("chat_workspace_action_open")}
+              disabled={busy()}
+              onPress={() => pageOf.set(untracked(paneFor))}
+              testID="plugins-canvas-open"
+            />
+            <Button
+              variant="outlined"
+              size="sm"
+              label={t("skills_canvas_open")}
+              disabled={busy()}
+              onPress={() => openCanvasInChat(untracked(paneFor))}
+              testID="plugins-canvas-open-chat"
+            />
           </View>
-        </View>
+        </If>
+        <If when={opened()?.canvas_problem}>
+          <View class="gap-1" testID="plugins-canvas-problem">
+            <Label text={t("chat_canvas_label")} />
+            <Text class="text-xs text-(--text-xs) text-danger">{opened()?.canvas_problem ?? ""}</Text>
+          </View>
+        </If>
         <If when={opened()?.skills.length}>
-          <View class="gap-2" testID="plugins-skills">
+          <View class="gap-1" testID="plugins-skills">
             <Label text={t("settings_plugins_skills")} />
-            <Each of={opened()?.skills ?? []} key={(skill) => skill.name}>
-              {(skill) => (
-                <View class="gap-0.5">
-                  <Text class="font-mono text-xs text-(--text-xs) text-foreground">{skill().name}</Text>
-                  <If when={skill().description}>
-                    <Text class="text-xs text-(--text-xs) text-muted-foreground line-clamp-2">{skill().description ?? ""}</Text>
-                  </If>
-                </View>
-              )}
-            </Each>
+            {/* The label is as near its first skill as every other label is to its value. */}
+            <View class="gap-2">
+              <Each of={opened()?.skills ?? []} key={(skill) => skill.name}>
+                {(skill) => (
+                  <View class="gap-0.5">
+                    <Text class="font-mono text-xs text-(--text-xs) text-foreground">{skill().name}</Text>
+                    <If when={skill().description}>
+                      <Text class="text-xs text-(--text-xs) text-muted-foreground line-clamp-2">{skill().description ?? ""}</Text>
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
           </View>
         </If>
         <If when={opened()?.hooks.length}>
@@ -255,22 +313,20 @@ export function PluginsPanel(props: PluginsPanelProps) {
             <Text class="text-xs text-(--text-xs) text-muted-foreground">{(opened()?.skipped ?? []).join("\n")}</Text>
           </View>
         </If>
-        {/* A linked folder is read in place and a built-in plugin comes with the program: there is
-            nothing to fetch. */}
-        <If when={!opened()?.linked && !opened()?.builtin}>
-          <Button
-            icon="PhArrowClockwise"
-            label={t("settings_plugins_update")}
-            loading={working() === "update"}
-            disabled={busy()}
-            onPress={() => void change("update", "/settings/plugins/update", { name: untracked(paneFor) })}
-            testID="plugins-update"
-          />
+        {/* Where it came from, to read whole and copy: the list cuts a long address. A built-in
+            plugin's row has already said all there is. */}
+        <If when={!opened()?.builtin}>
+          <View class="gap-1">
+            <Label text={t("settings_plugins_source")} />
+            <View selectable>
+              <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{sourceText(opened())}</Text>
+            </View>
+          </View>
         </If>
         <If when={!opened()?.builtin}>
           <Button
             variant="danger"
-            icon="PhTrash"
+            size="sm"
             label={t("settings_plugins_remove")}
             loading={working() === "remove"}
             disabled={busy()}
@@ -366,6 +422,25 @@ export function PluginsPanel(props: PluginsPanelProps) {
         </SettingsCard>
       </View>
       <If when={!inTarget()}>{pane()}</If>
+      {/* The page in a dialog of its own: beside no chat, so only its actions that run a command work. */}
+      <Modal
+        open={Boolean(pageOf())}
+        onClose={() => pageOf.set("")}
+        title={items().find((item) => item.name === pageOf())?.canvas?.title || pageOf()}
+        size="lg"
+        scroll={false}
+        flush
+        closeLabel={t("settings_channel_close")}
+        testID="plugins-canvas-dialog"
+      >
+        <SkillCanvasView
+          endpointRef={props.endpointRef}
+          skillId={pageOf() ? PLUGIN_CANVAS + pageOf() : ""}
+          topicId=""
+          class="w-full"
+          style={{ height: Math.min(windowSize().height * 0.72, 680) }}
+        />
+      </Modal>
     </View>
   );
 }

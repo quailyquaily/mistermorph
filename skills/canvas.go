@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,6 +36,8 @@ type Canvas struct {
 const (
 	CanvasSourceSkill   = "skill"
 	CanvasSourceOverlay = "overlay"
+	// CanvasSourcePlugin is a page a plugin's manifest claims (internal/plugins).
+	CanvasSourcePlugin = "plugin"
 )
 
 const (
@@ -56,6 +60,10 @@ type CanvasAction struct {
 	// Confirm is false only when the frontmatter says `confirm: false`: the Console then sends
 	// the action without asking first.
 	Confirm bool
+	// Command is set only for an action of a plugin's canvas: the shell command that carries the
+	// action out, in place of a task. TimeoutSeconds is 0 for the default.
+	Command        string
+	TimeoutSeconds float64
 }
 
 // CanvasRunTask is the one way an action runs: as a task in the chat the canvas is open in.
@@ -82,7 +90,19 @@ func (c *Canvas) Action(name string) (CanvasAction, bool) {
 
 // ParseCanvas reads the frontmatter's `canvas` value. A missing value is no canvas and no error;
 // a value that does not read is an error that says what is wrong, and no canvas.
-func ParseCanvas(raw any) (*Canvas, error) {
+func ParseCanvas(raw any) (*Canvas, error) { return parseCanvas(raw, false) }
+
+// ParsePluginCanvas reads the `canvas` value of a plugin's manifest: the same keys, and an action
+// may name the `command` that carries it out (a plugin's commands run as its hooks do).
+func ParsePluginCanvas(raw any) (*Canvas, error) {
+	canvas, err := parseCanvas(raw, true)
+	if canvas != nil {
+		canvas.Source = CanvasSourcePlugin
+	}
+	return canvas, err
+}
+
+func parseCanvas(raw any, plugin bool) (*Canvas, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -111,7 +131,7 @@ func ParseCanvas(raw any) (*Canvas, error) {
 	}
 	seen := make(map[string]bool, len(rawActions))
 	for i, item := range rawActions {
-		action, err := parseCanvasAction(item)
+		action, err := parseCanvasAction(item, plugin)
 		if err != nil {
 			return nil, fmt.Errorf("canvas.actions[%d]: %w", i, err)
 		}
@@ -141,7 +161,7 @@ func cleanCanvasEntry(raw any) (string, error) {
 	return entry, nil
 }
 
-func parseCanvasAction(raw any) (CanvasAction, error) {
+func parseCanvasAction(raw any, plugin bool) (CanvasAction, error) {
 	fields, ok := stringKeyed(raw)
 	if !ok {
 		return CanvasAction{}, fmt.Errorf("an action must be a mapping with a `name`")
@@ -164,8 +184,29 @@ func parseCanvasAction(raw any) (CanvasAction, error) {
 		}
 	}
 	for _, key := range []string{"exec", "command", "script"} {
-		if fields[key] != nil {
-			return CanvasAction{}, fmt.Errorf("%s is not supported: an action runs no code, it starts a task", key)
+		if fields[key] == nil || (plugin && key == "command") {
+			continue
+		}
+		if plugin {
+			return CanvasAction{}, fmt.Errorf("%s is not supported: name the action's `command`", key)
+		}
+		return CanvasAction{}, fmt.Errorf("%s is not supported: an action runs no code, it starts a task", key)
+	}
+	if plugin && fields["command"] != nil {
+		command, _ := fields["command"].(string)
+		if strings.TrimSpace(command) == "" || len(command) > maxCanvasCommandBytes {
+			return CanvasAction{}, fmt.Errorf("command must be a shell command of at most %d KB", maxCanvasCommandBytes/1024)
+		}
+		if fields["run"] != nil {
+			return CanvasAction{}, fmt.Errorf("an action has a `command` or runs as a task, not both")
+		}
+		action.Command = command
+		if fields["timeout"] != nil {
+			seconds, ok := canvasNumber(fields["timeout"])
+			if !ok || seconds <= 0 || seconds > maxCanvasCommandSeconds {
+				return CanvasAction{}, fmt.Errorf("timeout must be seconds, at most %d", maxCanvasCommandSeconds)
+			}
+			action.TimeoutSeconds = seconds
 		}
 	}
 	if fields["schema"] != nil {
@@ -176,6 +217,58 @@ func parseCanvasAction(raw any) (CanvasAction, error) {
 		action.Schema = schema
 	}
 	return action, nil
+}
+
+const (
+	maxCanvasCommandBytes   = 4 * 1024
+	maxCanvasCommandSeconds = 120
+)
+
+func canvasNumber(raw any) (float64, bool) {
+	switch value := raw.(type) {
+	case float64:
+		return value, true
+	case int:
+		return float64(value), true
+	case int64:
+		return float64(value), true
+	}
+	return 0, false
+}
+
+// CanvasArgsError says why an action's arguments were not taken. Schema is set when the fault is
+// the declared schema's (it does not read), not the arguments'.
+type CanvasArgsError struct {
+	Schema bool
+	Err    error
+}
+
+func (e *CanvasArgsError) Error() string {
+	if e.Schema {
+		return "the action's schema does not read: " + e.Err.Error()
+	}
+	return "args do not match the action's schema: " + e.Err.Error()
+}
+
+// ValidateCanvasArgs checks an action's arguments against the JSON Schema declared for it.
+func ValidateCanvasArgs(schema map[string]any, args any) error {
+	data, err := json.Marshal(schema)
+	if err != nil {
+		return &CanvasArgsError{Schema: true, Err: err}
+	}
+	var parsed jsonschema.Schema
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return &CanvasArgsError{Schema: true, Err: err}
+	}
+	// No loader: a schema that refers outside itself does not resolve, and is refused.
+	resolved, err := parsed.Resolve(nil)
+	if err != nil {
+		return &CanvasArgsError{Schema: true, Err: err}
+	}
+	if err := resolved.Validate(args); err != nil {
+		return &CanvasArgsError{Err: err}
+	}
+	return nil
 }
 
 // stringKeyed reads a YAML mapping, whose keys the decoder may hand over as any.
@@ -280,4 +373,31 @@ func withCanvas(skill Skill) Skill {
 	canvas.Dir = dir
 	skill.Canvas = canvas
 	return skill
+}
+
+// CanvasContentSecurityPolicy is the policy of a canvas page, a skill's or a plugin's. The page may
+// load nothing from the network and call out to nothing: scripts, styles, images and fonts are
+// the page's own, written inline or as data: URLs. What it shows comes from the Console, over the
+// frame's message bridge.
+func CanvasContentSecurityPolicy() string {
+	return strings.Join([]string{
+		"default-src 'none'",
+		"script-src 'unsafe-inline'",
+		"style-src 'unsafe-inline'",
+		"img-src data: blob:",
+		"font-src data:",
+		"media-src data: blob:",
+		"connect-src 'none'",
+		"frame-src 'none'",
+		"worker-src 'none'",
+		"object-src 'none'",
+		"form-action 'none'",
+	}, "; ")
+}
+
+// CanvasDocument puts the policy before everything the page's author wrote, so nothing in the page
+// (a comment, an early script) can come ahead of it. The page's own doctype, now second, is
+// ignored by the parser.
+func CanvasDocument(html string) string {
+	return `<!doctype html><meta http-equiv="Content-Security-Policy" content="` + CanvasContentSecurityPolicy() + `">` + "\n" + html
 }

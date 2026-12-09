@@ -70,7 +70,7 @@ func (routes *routeRegistration) registerSystemRoutes() {
 		}
 		registerRuntimeAgentSettingsRoutes(mux, authToken, settingsOwner, settingsReader, submit)
 		registerRuntimeCodexAuthRoutes(mux, authToken, capturedPaths.StateDir, settingsOwner)
-		registerRuntimePluginRoutes(mux, authToken, capturedPaths)
+		registerRuntimePluginRoutes(mux, authToken, capturedPaths, submit)
 	}
 
 	if opts.HealthEnabled {

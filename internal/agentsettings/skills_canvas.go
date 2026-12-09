@@ -12,8 +12,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/jsonschema-go/jsonschema"
-
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/skills"
 )
@@ -120,28 +118,10 @@ func (e *SkillCanvasError) HTTPStatus() int { return e.Status }
 // (daemonruntime.PreviewContentSecurityPolicy) the page may load nothing from the network and
 // call out to nothing: scripts, styles, images and fonts are the page's own, written inline or
 // as data: URLs. What it shows comes from the Console, over the frame's message bridge.
-func CanvasContentSecurityPolicy() string {
-	return strings.Join([]string{
-		"default-src 'none'",
-		"script-src 'unsafe-inline'",
-		"style-src 'unsafe-inline'",
-		"img-src data: blob:",
-		"font-src data:",
-		"media-src data: blob:",
-		"connect-src 'none'",
-		"frame-src 'none'",
-		"worker-src 'none'",
-		"object-src 'none'",
-		"form-action 'none'",
-	}, "; ")
-}
+func CanvasContentSecurityPolicy() string { return skills.CanvasContentSecurityPolicy() }
 
-// canvasDocument puts the policy before everything the skill wrote, so nothing in the page (a
-// comment, an early script) can come ahead of it. The page's own doctype, now second, is ignored
-// by the parser.
-func canvasDocument(html string) string {
-	return `<!doctype html><meta http-equiv="Content-Security-Policy" content="` + CanvasContentSecurityPolicy() + `">` + "\n" + html
-}
+// canvasDocument is the page with the policy written in ahead of it (skills.CanvasDocument).
+func canvasDocument(html string) string { return skills.CanvasDocument(html) }
 
 func findSkillCanvas(roots []string, id string) (skills.Skill, error) {
 	skill, err := findSkill(roots, id)
@@ -439,26 +419,16 @@ func SkillCanvasOverlayDir(roots []string, id string) (string, error) {
 }
 
 func validateCanvasArgs(schema map[string]any, args any) error {
-	problem := func(err error) error {
-		return &SkillCanvasError{http.StatusConflict, "invalid_schema", "the action's schema does not read: " + err.Error()}
+	err := skills.ValidateCanvasArgs(schema, args)
+	var refused *skills.CanvasArgsError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &refused) && !refused.Schema:
+		return &SkillCanvasError{http.StatusBadRequest, "invalid_args", err.Error()}
+	default:
+		return &SkillCanvasError{http.StatusConflict, "invalid_schema", err.Error()}
 	}
-	data, err := json.Marshal(schema)
-	if err != nil {
-		return problem(err)
-	}
-	var parsed jsonschema.Schema
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return problem(err)
-	}
-	// No loader: a schema that refers outside itself does not resolve, and is refused.
-	resolved, err := parsed.Resolve(nil)
-	if err != nil {
-		return problem(err)
-	}
-	if err := resolved.Validate(args); err != nil {
-		return &SkillCanvasError{http.StatusBadRequest, "invalid_args", "args do not match the action's schema: " + err.Error()}
-	}
-	return nil
 }
 
 func writeSkillCanvasError(w http.ResponseWriter, err error) {

@@ -148,6 +148,9 @@ frontmatter declares none.
   whose canvas the conversation used.
 - The Skills page's **Open in chat** goes to the chat and opens it there.
 
+A plugin can have a page too. It is shown the same way and opened with `plugin=<name>` in the
+block; see [Plugins](plugins.md#a-page-in-the-console).
+
 ### How one action travels
 
 ```mermaid
@@ -230,7 +233,7 @@ The page talks to the Console through the web view's messages, as JSON:
 
 | Console → page (a `message` event on `window`, `event.data` a JSON string) | |
 | --- | --- |
-| `{"type":"init","skill":{"id","name"},"actions":[…],"state":…,"ui_state":…}` | once, after `ready` |
+| `{"type":"init","skill":{"id","name"},"actions":[…],"state":…,"ui_state":…,"chat":true}` | once, after `ready`; `chat` is false only for a plugin's page open in a dialog |
 | `{"type":"state","state":…}` | after `refresh`, and when the state changed after an action |
 | `{"type":"action","action":…,"ok":true,"task_id":…}` | the action's task was started |
 | `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `failed` (`error` says why) |

@@ -15,7 +15,7 @@ import {
 } from "../lib/skillCanvas";
 import { canvasArgRows } from "../components/skills/SkillCanvasView";
 import { splitArtifactSegments } from "../components/chat/ChatRichContent";
-import { canvasActionArgs, canvasBlockSkill, canvasBlockSkills, parseCanvasActionMessage, skillReferences } from "../lib/skillCanvas";
+import { canvasActionArgs, canvasBlockLine, canvasBlockSkill, canvasBlockSkills, canvasLabel, canvasPlugin, parseCanvasActionMessage, skillReferences } from "../lib/skillCanvas";
 
 const CANVAS = {
   id: "board",
@@ -84,7 +84,7 @@ const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 test("a canvas is given its state, and a confirmed action starts its job and brings the new state", async () => {
   const s = session();
   s.live.receive('{"type":"ready"}');
-  expect(s.posted).toEqual([{ type: "init", skill: { id: "board", name: "Board" }, actions: ["move_item", "refresh"], state: { items: ["FT1"] }, ui_state: null }]);
+  expect(s.posted).toEqual([{ type: "init", skill: { id: "board", name: "Board" }, actions: ["move_item", "refresh"], state: { items: ["FT1"] }, ui_state: null, chat: true }]);
 
   s.live.receive('{"type":"ui_state","value":{"open":"FT1"}}');
   s.live.receive(JSON.stringify({ type: "ui_state", value: "x".repeat(CANVAS_UI_STATE_MAX) }));
@@ -113,6 +113,51 @@ test("a canvas is given its state, and a confirmed action starts its job and bri
   await tick(30);
   expect(s.sent).toHaveLength(1);
   expect(s.posted).toHaveLength(4);
+});
+
+test("a plugin's canvas has no actions: its state is read again for as long as the page is open", async () => {
+  const s = session({ canvas: normalizeCanvas({ ...CANVAS, id: "achievements", actions: [] }), watch: true });
+  // Nothing is read before the page is up.
+  s.setState({ state: { badges: 1 }, revision: "s2", problem: "" });
+  await tick(40);
+  expect(s.posted).toHaveLength(0);
+  s.live.receive('{"type":"ready"}');
+  await tick(40);
+  expect(s.posted.slice(1)).toEqual([{ type: "state", state: { badges: 1 } }]);
+  // Long past the time an action's watch lasts (200 ms here), a change still reaches the page.
+  await tick(300);
+  s.setState({ state: { badges: 2 }, revision: "s3", problem: "" });
+  await tick(60);
+  expect(s.posted.slice(2)).toEqual([{ type: "state", state: { badges: 2 } }]);
+  s.live.receive('{"action":"refresh"}');
+  await tick();
+  expect(s.sent).toHaveLength(0);
+  s.live.close();
+  s.setState({ state: { badges: 3 }, revision: "s4", problem: "" });
+  await tick(40);
+  expect(s.posted.filter((message) => message.type === "state")).toHaveLength(2);
+});
+
+test("an action a plugin ran at once brings the state it left, and starts no watch of its own", async () => {
+  const s = session({
+    canvas: normalizeCanvas({ ...CANVAS, actions: [{ name: "set_goal", confirm: false }] }),
+    chat: false,
+    sendAction: async () => ({ taskId: "", state: { state: { goal: "century" }, revision: "s2", problem: "" } }),
+  });
+  s.live.receive('{"type":"ready"}');
+  expect(s.posted[0].chat).toBe(false);
+  s.live.receive('{"action":"set_goal","args":{"id":"century"}}');
+  await tick();
+  expect(s.asked).toEqual([]);
+  expect(s.posted.slice(1)).toEqual([
+    { type: "action", action: "set_goal", ok: true, task_id: "" },
+    { type: "state", state: { goal: "century" } },
+  ]);
+  // Nothing is read again: the answer was the state.
+  s.setState({ state: { goal: "" }, revision: "s3", problem: "" });
+  await tick(60);
+  expect(s.posted).toHaveLength(3);
+  s.live.close();
 });
 
 test("an action that is undeclared, declined, refused by the agent or sent during another starts nothing more", async () => {
@@ -269,6 +314,31 @@ test("a conversation that used a skill with a canvas shows it in a sidebar of it
   expect(app.shows("id:chat-canvas-panel")).toBe(false);
 });
 
+test("a plugin's page is a canvas of the conversation: opened by the reply's block, read from the plugin's routes", async () => {
+  const { app, calls } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Show my achievements", "Two so far.\n\n```canvas\nplugin=achievements\n```")),
+      "GET /settings/agent/skills": { body: catalog([]) },
+      "GET /settings/plugins": {
+        body: { ok: true, active: true, items: [{ name: "achievements", enabled: true, canvas: { entry: "canvas/index.html", title: "Achievements" } }] },
+      },
+      "GET /settings/plugins/canvas": { body: { ...CANVAS, id: "achievements", name: "Achievements", source: "plugin", actions: [] } },
+      "GET /settings/plugins/canvas/state": { body: { state: CANVAS.state, state_revision: CANVAS.state_revision } },
+    },
+  });
+  await app.waitFor("id:chat-canvas-open");
+  // The button names the plugin, not the id it goes by here.
+  expect(app.shows("Open the achievements canvas")).toBe(true);
+  await app.press("id:chat-canvas-open");
+  await app.waitFor("id:skill-canvas-web");
+  expect(calls.some((call) => call.path === "/settings/plugins/canvas" && call.query.get("name") === "achievements")).toBe(true);
+  expect(calls.some((call) => call.path === "/settings/agent/skills/canvas")).toBe(false);
+  // Its tab has the title the plugin gave its page.
+  expect(app.shows("id:chat-canvas-panel >> text:Achievements")).toBe(true);
+});
+
 test("a canvas action's message is drawn as the action, not as its raw text", async () => {
   const { app } = await openConsole({
     location: "/e/default/chat/topic-1",
@@ -378,6 +448,14 @@ test("a reply's canvas block names the skill whose canvas it opens", () => {
   expect(canvasBlockSkills("```canvas\npath=x.html\n```")).toEqual([]);
   expect(canvasBlockSkills("```canvas\nskill=../../etc\n```")).toEqual([]);
   expect(canvasBlockSkill("skill=a b")).toBe("");
+  // A plugin's page: an id no skill has.
+  expect(canvasBlockSkills("```canvas\nplugin=achievements\n```")).toEqual(["plugin:achievements"]);
+  expect(canvasBlockSkill("plugin=a/b")).toBe("");
+  expect(canvasBlockSkill("plugin=..")).toBe("");
+  expect(canvasBlockSkill("skill=plugin:achievements")).toBe("");
+  expect([canvasPlugin("plugin:achievements"), canvasPlugin("todo-list")]).toEqual(["achievements", ""]);
+  expect([canvasLabel("plugin:achievements"), canvasLabel("team/board")]).toEqual(["achievements", "team/board"]);
+  expect([canvasBlockLine("plugin:achievements"), canvasBlockLine("team/board")]).toEqual(["plugin=achievements", "skill=team/board"]);
 
   expect(splitArtifactSegments("Here.\n\n```canvas\nskill=todo-list\n```\n\nBye.").map((segment) => [segment.kind, segment.skill ?? segment.source?.trim()])).toEqual([
     ["markdown", "Here."],
@@ -386,6 +464,15 @@ test("a reply's canvas block names the skill whose canvas it opens", () => {
   ]);
   // A canvas block without a skill stays as it was written.
   expect(splitArtifactSegments("```canvas\nnope\n```")[0].kind).toBe("markdown");
+});
+
+test("the message of a plugin page's action is read as a skill's is", () => {
+  expect(parseCanvasActionMessage('Canvas action `ask` of plugin `achievements`\n\n```json\n{\n  "id": "century"\n}\n```')).toEqual({
+    action: "ask",
+    skill: "achievements",
+    args: { id: "century" },
+  });
+  expect(parseCanvasActionMessage('Canvas action `ask` of plugin achievements\n\n```json\n{}\n```')).toBe(null);
 });
 
 test("a message's $name references are read as the agent reads them", () => {

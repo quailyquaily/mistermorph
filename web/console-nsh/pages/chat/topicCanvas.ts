@@ -4,11 +4,13 @@
 // latest one used is shown, until the person or a reply chooses another.
 import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { endpointApiFetch } from "../../lib/core/context.js";
-import { canvasBlockSkills, canvasIntent, skillReferences } from "../../lib/skillCanvas";
+import { canvasBlockSkills, canvasIntent, canvasLabel, PLUGIN_CANVAS, skillReferences } from "../../lib/skillCanvas";
 
 export interface CanvasSkill {
   id: string;
   name: string;
+  /** A plugin's canvas: the plugin's name, which a message names it by (`$name:skill`). */
+  plugin?: string;
 }
 
 export function createTopicCanvas(options: {
@@ -30,19 +32,26 @@ export function createTopicCanvas(options: {
   let catalogSeq = 0;
   async function loadCatalog(endpointRef: string) {
     const seq = ++catalogSeq;
-    try {
-      const data = await endpointApiFetch(endpointRef, "/settings/agent/skills");
-      if (seq !== catalogSeq) return;
-      const skills: CanvasSkill[] = [];
-      for (const item of Array.isArray(data?.skills) ? data.skills : []) {
-        const id = String(item?.id || "").trim();
-        if (id && item?.canvas === true) skills.push({ id, name: String(item?.name || "").trim() || id });
-      }
-      catalog.set({ endpointRef, skills });
-    } catch {
-      // An agent that lists no skills has no canvases to offer; a reply's block still opens one.
-      if (seq === catalogSeq) catalog.set({ endpointRef, skills: [] });
+    // An agent that lists no skills, or no plugins, has none of those canvases to offer; a
+    // reply's block still opens one.
+    const [own, plugins] = await Promise.all([
+      endpointApiFetch(endpointRef, "/settings/agent/skills").catch(() => null),
+      endpointApiFetch(endpointRef, "/settings/plugins").catch(() => null),
+    ]);
+    if (seq !== catalogSeq) return;
+    const skills: CanvasSkill[] = [];
+    for (const item of Array.isArray(own?.skills) ? own.skills : []) {
+      const id = String(item?.id || "").trim();
+      if (id && item?.canvas === true) skills.push({ id, name: String(item?.name || "").trim() || id });
     }
+    // The pages of the plugins that are switched on (lib/skillCanvas.ts, `plugin:<name>`).
+    for (const item of plugins?.active !== false && Array.isArray(plugins?.items) ? plugins.items : []) {
+      const plugin = String(item?.name || "").trim();
+      if (plugin && item?.enabled === true && item?.canvas) {
+        skills.push({ id: PLUGIN_CANVAS + plugin, name: String(item.canvas.title || "").trim() || plugin, plugin });
+      }
+    }
+    catalog.set({ endpointRef, skills });
   }
   effect(() => {
     const endpointRef = String(options.endpointRef() || "").trim();
@@ -57,7 +66,11 @@ export function createTopicCanvas(options: {
   const used = computed(() => {
     const skills = known();
     const byName = new Map<string, string>();
+    // A plugin's skills are named `<plugin>:<skill>`, so a reference to one reads as the plugin's
+    // name. A skill of that very name is the one meant.
+    for (const skill of skills) if (skill.plugin) byName.set(skill.plugin.toLowerCase(), skill.id);
     for (const skill of skills) {
+      if (skill.plugin) continue;
       byName.set(skill.id.toLowerCase(), skill.id);
       byName.set(skill.name.toLowerCase(), skill.id);
     }
@@ -90,7 +103,7 @@ export function createTopicCanvas(options: {
     const list = used();
     return chosen()[key()] || list[list.length - 1] || "";
   });
-  const nameOf = (id: string) => known().find((skill) => skill.id === id)?.name || id;
+  const nameOf = (id: string) => known().find((skill) => skill.id === id)?.name || canvasLabel(id);
   const skillName = () => nameOf(skillID());
   /** The conversation's canvases, by name. */
   const skills = computed(() => {

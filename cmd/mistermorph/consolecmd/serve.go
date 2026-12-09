@@ -556,8 +556,9 @@ func (s *server) handler() http.Handler {
 	})
 	// The Console's own agent's plugins (the Plugins section of Settings).
 	pluginsHandler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
-		StateDir: s.cfg.stateDir,
-		Active:   func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
+		StateDir:  s.cfg.stateDir,
+		Active:    func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
+		StartTask: s.startPluginCanvasTask,
 	})
 	registerConsoleOwnedSettings := func(
 		target *http.ServeMux,

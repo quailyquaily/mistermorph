@@ -26,7 +26,7 @@ func TestConsoleSkillCanvasPromptBlocks(t *testing.T) {
 	ui := daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit"}
 	joined := func(trigger daemonruntime.TaskTrigger, task string) string {
 		var parts []string
-		for _, block := range consoleSkillCanvasPromptBlocks(roots, trigger, task) {
+		for _, block := range consoleSkillCanvasPromptBlocks(roots, "", trigger, task) {
 			parts = append(parts, block.Content)
 		}
 		return strings.Join(parts, "\n\n")

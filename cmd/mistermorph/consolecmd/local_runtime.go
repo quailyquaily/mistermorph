@@ -3041,7 +3041,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		if block := consoleFileReferencesPromptBlock(job.FileReferences); strings.TrimSpace(block.Content) != "" {
 			prefixBlocks = append(prefixBlocks, block)
 		}
-		for _, block := range consoleSkillCanvasPromptBlocks(skillsutil.SkillsConfigFromReader(generation.reader).Roots, job.Trigger, job.Task) {
+		for _, block := range consoleSkillCanvasPromptBlocks(skillsutil.SkillsConfigFromReader(generation.reader).Roots, runtimepaths.FromReader(generation.reader).StateDir, job.Trigger, job.Task) {
 			prefixBlocks = append(prefixBlocks, block)
 		}
 		if len(prefixBlocks) > 0 {

@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Achievements</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --text: #1c1c1e;
+    --muted: #6e6e73;
+    --track: #e5e5ea;
+    --disc: #f2f2f7;
+    --locked: #aeaeb2;
+    --line: #e5e5ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000000;
+      --text: #f5f5f7;
+      --muted: #98989d;
+      --track: #2c2c2e;
+      --disc: #1c1c1e;
+      --locked: #636366;
+      --line: #2c2c2e;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    padding: 20px 16px 28px;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 20px; min-height: 22px; }
+  #have { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 700; }
+  #totals { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 22px 8px; }
+  button.badge {
+    appearance: none; border: 0; background: none; color: inherit; font: inherit; padding: 0;
+    display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button.badge:focus-visible .medal { outline: 2px solid var(--hue); outline-offset: 3px; border-radius: 50%; }
+  .medal { width: 84px; height: 84px; transition: transform 140ms ease-out; }
+  button.badge:active .medal { transform: scale(0.94); }
+  .medal .track { stroke: var(--track); }
+  .medal .arc { stroke: var(--hue); transition: stroke-dashoffset 600ms ease-out; }
+  .medal .disc { fill: var(--disc); }
+  .medal .glyph { stroke: var(--locked); fill: none; }
+  .medal text { fill: var(--locked); font: 700 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .earned .medal .disc { fill: var(--hue); }
+  .earned .medal .glyph { stroke: #fff; }
+  .earned .medal text { fill: #fff; }
+  .name { font-size: 13px; font-weight: 600; line-height: 1.25; }
+  .locked .name { color: var(--muted); }
+  .sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 15px; margin-top: -5px; }
+  #detail {
+    margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
+    font-size: 13px; color: var(--muted); min-height: 52px;
+  }
+  #detail b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+  #detail .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  #detail button {
+    appearance: none; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--line);
+    background: var(--disc); color: var(--text); -webkit-tap-highlight-color: transparent;
+    transition: transform 140ms ease-out, opacity 140ms ease-out;
+  }
+  #detail button:active { transform: scale(0.96); }
+  #detail button:disabled { opacity: 0.5; cursor: default; }
+  #detail button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  #detail .note { margin-top: 8px; font-size: 12px; }
+  .goal .name::after { content: " \2691"; color: var(--hue); }
+  @media (prefers-reduced-motion: reduce) {
+    .medal, .medal .arc { transition: none; }
+  }
+</style>
+</head>
+<body>
+<!-- The Console names the page above it (the dialog's title, the sidebar's tab): no heading here. -->
+<header>
+  <span id="have"></span>
+  <span id="totals"></span>
+</header>
+<div id="grid"></div>
+<div id="detail" aria-live="polite"></div>
+<script>
+(function () {
+  "use strict";
+  // One hue and one glyph per badge; a badge the page does not know gets a star.
+  var LOOK = {
+    "first-words": ["#ff9f0a", "M5 5h14v10H10l-5 4z"],
+    "night-owl": ["#5e5ce6", "M19 14.5A7.5 7.5 0 0 1 9.5 5 7.5 7.5 0 1 0 19 14.5z"],
+    "early-bird": ["#ff6b35", "M3 18h18M6.5 18a5.5 5.5 0 0 1 11 0M12 6v3M5 10.5l2 2M19 10.5l-2 2"],
+    "storyteller": ["#bf5af2", "M5 7h14M5 11h14M5 15h14M5 19h8"],
+    "deep-dive": ["#0a84ff", "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"],
+    "regular": ["#ff375f", "M12 19.5s-7-4.3-7-9.6a3.9 3.9 0 0 1 7-2.4 3.9 3.9 0 0 1 7 2.4c0 5.3-7 9.6-7 9.6z"],
+    "three-in-a-row": ["#ff453a", "M12 3.5c.8 3 4.8 4.8 4.8 9.5a4.8 4.8 0 0 1-9.6 0c0-1.9.9-3.1 2-4.1 0 1.8.9 2.9 1.9 2.9 0-2.9-1-4.8.9-8.3z"],
+    "full-week": ["#30d158", "M5 6.5h14V20H5zM5 10.5h14M9 4v4M15 4v4"],
+    "century": ["#ffd60a", ""],
+    "explorer": ["#64d2ff", "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM15.5 8.5l-2 5-5 2 2-5z"],
+    "bookworm": ["#ac8e68", "M4 5.5h5.5a2.5 2.5 0 0 1 2.5 2.5v11a2 2 0 0 0-2-2H4zM20 5.5h-5.5a2.5 2.5 0 0 0-2.5 2.5v11a2 2 0 0 1 2-2h6z"],
+    "maker": ["#32ade6", "M5 19l1-4L16.5 4.5l3 3L9 18zM14.5 6.5l3 3"]
+  };
+  var STAR = ["#8e8e93", "M12 4l2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.6-4.8 2.6 1-5.4-4-3.8 5.4-.7z"];
+  var R = 38, C = 2 * Math.PI * R;
+  var SVG = "http://www.w3.org/2000/svg";
+  var grid = document.getElementById("grid");
+  var detail = document.getElementById("detail");
+  var chosen = "";
+  var shown = null;
+  var goal = "";
+  var actions = [];
+  var chat = false;
+  var waiting = "";
+  var note = "";
+
+  function svg(name, attrs) {
+    var node = document.createElementNS(SVG, name);
+    for (var key in attrs) node.setAttribute(key, attrs[key]);
+    return node;
+  }
+
+  function text(value) { return typeof value === "string" ? value : ""; }
+  function number(value) { return typeof value === "number" && isFinite(value) && value > 0 ? Math.floor(value) : 0; }
+
+  function day(value) {
+    var at = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!at) return value;
+    return new Date(+at[1], +at[2] - 1, +at[3]).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  }
+
+  function medal(badge, look) {
+    var earned = Boolean(badge.earned);
+    var part = earned ? 1 : badge.target ? Math.min(1, badge.count / badge.target) : 0;
+    var root = svg("svg", { "class": "medal", viewBox: "0 0 84 84", "aria-hidden": "true" });
+    root.appendChild(svg("circle", { "class": "track", cx: 42, cy: 42, r: R, fill: "none", "stroke-width": 5 }));
+    var arc = svg("circle", {
+      "class": "arc", cx: 42, cy: 42, r: R, fill: "none", "stroke-width": 5, "stroke-linecap": "round",
+      "stroke-dasharray": C, "stroke-dashoffset": C * (1 - part), transform: "rotate(-90 42 42)"
+    });
+    if (part <= 0) arc.setAttribute("visibility", "hidden");
+    root.appendChild(arc);
+    root.appendChild(svg("circle", { "class": "disc", cx: 42, cy: 42, r: 30 }));
+    if (look[1]) {
+      var glyph = svg("path", {
+        "class": "glyph", d: look[1], "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round",
+        transform: "translate(24 24) scale(1.5)"
+      });
+      root.appendChild(glyph);
+    } else {
+      var label = svg("text", { x: 42, y: 47.5, "text-anchor": "middle", "font-size": 16 });
+      label.setAttribute("style", "font-size:16px");
+      label.textContent = "100";
+      root.appendChild(label);
+    }
+    return root;
+  }
+
+  function describe(badge) {
+    detail.textContent = "";
+    if (!badge) return;
+    var name = document.createElement("b");
+    name.textContent = badge.name;
+    detail.appendChild(name);
+    var how = badge.how ? badge.how.charAt(0).toUpperCase() + badge.how.slice(1) + "." : "";
+    var state = badge.earned
+      ? " Earned " + day(badge.earned) + "."
+      : badge.target > 1 ? " " + badge.count + " of " + badge.target + " so far." : " Not yet.";
+    detail.appendChild(document.createTextNode(how + state));
+    if (badge.earned) return;
+    // What the plugin lets the page ask for: marking the badge to go for (the plugin's own
+    // command), and asking the agent about it (a task in the chat, when the page is beside one).
+    var acts = document.createElement("div");
+    acts.className = "acts";
+    if (actions.indexOf("set_goal") >= 0) {
+      var mark = document.createElement("button");
+      mark.type = "button";
+      mark.className = goal === badge.id ? "on" : "";
+      mark.textContent = goal === badge.id ? "Going for it" : "Go for it";
+      mark.setAttribute("aria-pressed", goal === badge.id ? "true" : "false");
+      mark.disabled = Boolean(waiting);
+      mark.addEventListener("click", function () { act("set_goal", badge.id); });
+      acts.appendChild(mark);
+    }
+    if (chat && actions.indexOf("ask") >= 0) {
+      var ask = document.createElement("button");
+      ask.type = "button";
+      ask.textContent = "Ask my agent";
+      ask.disabled = Boolean(waiting);
+      ask.addEventListener("click", function () { act("ask", badge.id); });
+      acts.appendChild(ask);
+    }
+    if (acts.childNodes.length) detail.appendChild(acts);
+    if (note) {
+      var line = document.createElement("div");
+      line.className = "note";
+      line.textContent = note;
+      detail.appendChild(line);
+    }
+  }
+
+  function current() {
+    return (shown || []).filter(function (badge) { return badge.id === chosen; })[0] || null;
+  }
+
+  function act(name, id) {
+    if (waiting) return;
+    waiting = name;
+    note = "";
+    describe(current());
+    post({ action: name, args: { id: id } });
+  }
+
+  function draw(state) {
+    var list = state && Array.isArray(state.badges) ? state.badges : [];
+    var badges = [];
+    for (var i = 0; i < list.length && badges.length < 64; i++) {
+      var item = list[i];
+      if (!item || !text(item.id) || !text(item.name)) continue;
+      badges.push({ id: text(item.id), name: text(item.name), how: text(item.how), earned: text(item.earned), count: number(item.count), target: number(item.target) });
+    }
+    shown = badges;
+    goal = state && typeof state.goal === "string" ? state.goal : "";
+    var have = badges.filter(function (badge) { return badge.earned; }).length;
+    document.getElementById("have").textContent = badges.length ? have + " of " + badges.length : "";
+    var totals = (state && state.totals) || {};
+    var parts = [];
+    if (number(totals.streak) > 1) parts.push(number(totals.streak) + " days running");
+    if (number(totals.messages)) parts.push(number(totals.messages) + (number(totals.messages) === 1 ? " message" : " messages"));
+    if (number(totals.lookups)) parts.push(number(totals.lookups) + (number(totals.lookups) === 1 ? " lookup" : " lookups"));
+    if (number(totals.files)) parts.push(number(totals.files) + (number(totals.files) === 1 ? " file" : " files"));
+    document.getElementById("totals").textContent = parts.join(" · ");
+
+    grid.textContent = "";
+    // Earned first, the latest first; then the open ones, the closest first.
+    var order = badges.slice().sort(function (a, b) {
+      if (Boolean(a.earned) !== Boolean(b.earned)) return a.earned ? -1 : 1;
+      if (a.earned) return a.earned < b.earned ? 1 : a.earned > b.earned ? -1 : 0;
+      if ((a.id === goal) !== (b.id === goal)) return a.id === goal ? -1 : 1;
+      var pa = a.target ? a.count / a.target : 0, pb = b.target ? b.count / b.target : 0;
+      return pb - pa;
+    });
+    order.forEach(function (badge) {
+      var look = LOOK[badge.id] || STAR;
+      var tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "badge " + (badge.earned ? "earned" : "locked") + (badge.id === goal ? " goal" : "");
+      tile.style.setProperty("--hue", look[0]);
+      tile.setAttribute("aria-pressed", badge.id === chosen ? "true" : "false");
+      tile.appendChild(medal(badge, look));
+      var name = document.createElement("span");
+      name.className = "name";
+      name.textContent = badge.name;
+      tile.appendChild(name);
+      var sub = document.createElement("span");
+      sub.className = "sub";
+      sub.textContent = badge.earned ? day(badge.earned) : badge.target > 1 ? badge.count + " / " + badge.target : "";
+      tile.appendChild(sub);
+      tile.addEventListener("click", function () {
+        chosen = badge.id;
+        note = "";
+        describe(badge);
+        post({ type: "ui_state", value: { chosen: chosen } });
+      });
+      grid.appendChild(tile);
+    });
+    describe(current());
+  }
+
+  function post(message) {
+    if (window.nsh && typeof window.nsh.postMessage === "function") window.nsh.postMessage(JSON.stringify(message));
+  }
+
+  window.addEventListener("message", function (event) {
+    var message = event.data;
+    if (typeof message === "string") {
+      try { message = JSON.parse(message); } catch (error) { return; }
+    }
+    if (!message || typeof message !== "object") return;
+    if (message.type === "init") {
+      if (message.ui_state && typeof message.ui_state.chosen === "string") chosen = message.ui_state.chosen;
+      actions = Array.isArray(message.actions) ? message.actions : [];
+      chat = message.chat === true;
+      draw(message.state);
+    } else if (message.type === "state") {
+      draw(message.state);
+    } else if (message.type === "action") {
+      // The answer to what a button asked for. A new state follows by itself when there is one.
+      note = message.ok ? (message.action === "ask" ? "Asked. The answer comes in the chat." : "") : message.code === "cancelled" ? "" : (message.error || "That did not work.");
+      waiting = "";
+      describe(current());
+    }
+  });
+  post({ type: "ready" });
+})();
+</script>
+</body>
+</html>

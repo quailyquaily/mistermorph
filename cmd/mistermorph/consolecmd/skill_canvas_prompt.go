@@ -7,6 +7,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/skills"
 )
 
@@ -14,13 +15,18 @@ import (
 // docs/skills.md): which skills have one and how to open it beside the chat; for the task of a
 // canvas action, what the action is and where the canvas's state is kept; and, when the task
 // speaks of a canvas, how to make one for a skill that ships none.
-func consoleSkillCanvasPromptBlocks(roots []string, trigger daemonruntime.TaskTrigger, task string) []agent.PromptBlock {
+func consoleSkillCanvasPromptBlocks(roots []string, stateDir string, trigger daemonruntime.TaskTrigger, task string) []agent.PromptBlock {
 	var blocks []agent.PromptBlock
 	canvases := agentsettings.ListSkillCanvases(roots)
 	asked := speaksOfCanvas(task)
 	fromCanvas := strings.TrimSpace(trigger.Source) == agentsettings.SkillCanvasTriggerSource
 	if fromCanvas {
-		if content := agentsettings.SkillCanvasTaskPrompt(roots, trigger.Ref); content != "" {
+		content := agentsettings.SkillCanvasTaskPrompt(roots, trigger.Ref)
+		if content == "" {
+			// An action of a plugin's page ("plugin:<name>#<action>").
+			content = plugins.CanvasTaskPrompt(stateDir, trigger.Ref)
+		}
+		if content != "" {
 			blocks = append(blocks, agent.PromptBlock{Content: content})
 		}
 	}

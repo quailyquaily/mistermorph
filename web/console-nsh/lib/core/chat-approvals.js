@@ -238,6 +238,12 @@ function pluginInstallApproval(approval) {
     })),
     env: Object.entries(isPlainObject(preview.env) ? preview.env : {}).map(([name, value]) => ({ name, value: String(value ?? "") })),
     skipped: textList(preview.skipped),
+    // The page the plugin brings to the Console, by its path in the plugin.
+    canvas: isPlainObject(preview.canvas) ? String(preview.canvas.entry || "").trim() : "",
+    // The shell commands its page's actions run, as the hooks' are listed.
+    canvasCommands: (isPlainObject(preview.canvas) && Array.isArray(preview.canvas.actions) ? preview.canvas.actions : [])
+      .filter((action) => isPlainObject(action) && String(action.command || "").trim())
+      .map((action) => ({ name: String(action.name || "").trim(), command: String(action.command).trim() })),
   };
 }
 
