@@ -22,3 +22,10 @@ Check in particular:
 
 - That only the Grok quota reads get the proxy, and nothing else's environment changes.
 - That a proxy URL with credentials never reaches a log, an error or the Console.
+
+## factory · review · 2026-12-09 22:41
+head: 111fc5482e3eecb0a9f3ca46783e0d6af448c521
+verdict: pass
+notes:
+- [P2] internal/coderusage/grok_proxy.go:25: if the coder supplies its own proxy but no bypass list, the quota reader still inherits the runtime bypass list. A runtime-wide bypass can therefore take the read off the explicitly configured coder proxy. Inherit the runtime bypass only when inheriting the runtime proxy, and keep the coder's own bypass and loopback handling separate.
+- Claude Code reviewed the four changed Go files. The factory checks (gofmt, go vet ./..., and go test ./...) all passed. No Console source changed. No installs. Live Grok routing and Windows behavior were not verified.
