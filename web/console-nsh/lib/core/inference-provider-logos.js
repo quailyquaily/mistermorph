@@ -8,6 +8,7 @@ import kimiLogo from "../../assets/model-vendors/kimi.svg";
 import magpieLogo from "../../assets/model-vendors/magpie.svg";
 import ccSwitchLogo from "../../assets/model-vendors/cc-switch.svg";
 import metaLogo from "../../assets/model-vendors/meta.svg";
+import qwenLogo from "../../assets/model-vendors/qwen.svg";
 import openAILogo from "../../assets/model-vendors/openai.svg";
 import openRouterLogo from "../../assets/model-vendors/openrouter.svg";
 import sakanaLogo from "../../assets/model-vendors/sakana.svg";
@@ -27,6 +28,7 @@ const INFERENCE_PROVIDER_LOGOS = {
   xai: { src: xAILogo, className: "is-xai" },
   deepseek: { src: deepseekLogo, className: "is-deepseek" },
   kimi: { src: kimiLogo, className: "is-kimi" },
+  qwen: { src: qwenLogo, className: "is-qwen" },
   meta: { src: metaLogo, className: "is-meta" },
   openrouter: { src: openRouterLogo, className: "is-openrouter" },
   groq: { src: groqLogo, className: "is-groq" },

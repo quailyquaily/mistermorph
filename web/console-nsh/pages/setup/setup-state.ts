@@ -83,7 +83,6 @@ import {
   SETUP_PROVIDER_XAI_OAUTH,
   setupOpenAICodexUsesAPIKey,
   setupProviderEvaluateOnly,
-  setupProviderRequiresAPIBase,
   setupProviderRequiresAPIKey,
   setupProviderSupportsAPIKey,
   setupProviderSupportsCustomAPIBase,
@@ -515,7 +514,7 @@ export function useSetup() {
   );
   const credentialHelp = (): { title: string; url?: string } | null => {
     const provider = providerChoice();
-    if (provider === "" || showBedrockFields() || setupProviderRequiresAPIBase(provider) || isLLMFieldEnvManaged(credentialFieldName())) {
+    if (provider === "" || showBedrockFields() || isLLMFieldEnvManaged(credentialFieldName())) {
       return null;
     }
     return resolveSetupAPIKeyHelp(provider, llmFieldValue("endpoint"));

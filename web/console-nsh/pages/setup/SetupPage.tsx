@@ -4,6 +4,7 @@
 // soul (a preset, or a document of one's own). Troubleshooting sends single steps here with
 // ?repair=<key>; those go back to it when saved. The last page opens single steps with
 // ?edit=overview; those go back to that page. setup-state.ts holds the logic.
+import { setupProviderAPIBasePlaceholder } from "../../lib/core/setup-contract.js";
 import type { ImageAsset, InputRef, JSX } from "nsh";
 import { Image, Scroll, Text, token, View, windowSize } from "nsh";
 import { shadowColor } from "../../components/solidLook";
@@ -120,12 +121,13 @@ function LLMStage(props: { s: SetupState }) {
   const busy = () => s.locked();
   const managed = (field: string) => s.isLLMFieldEnvManaged(field);
   const credentialField = (): LLMFormField => (s.showCloudflareAccountField() ? "cloudflare_api_token" : "api_key");
-  const textField = (field: LLMFormField, placeholderKey: string, testID: string) => (
+  // `placeholder` is the provider's own shape of API base, where it has one (Qwen's is per workspace).
+  const textField = (field: LLMFormField, placeholderKey: string, testID: string, placeholder = "") => (
     <TextField
       value={s.llmForm()[field]}
       onChange={(value) => s.setLLMField(field, value)}
       onSubmit={() => void s.saveLLM()}
-      placeholder={t(placeholderKey)}
+      placeholder={placeholder || t(placeholderKey)}
       disabled={busy()}
       testID={testID}
     />
@@ -207,7 +209,7 @@ function LLMStage(props: { s: SetupState }) {
                 />
               }
             >
-              {textField("endpoint", "settings_agent_endpoint_placeholder", "setup-endpoint")}
+              {textField("endpoint", "settings_agent_endpoint_placeholder", "setup-endpoint", setupProviderAPIBasePlaceholder(s.providerChoice()))}
             </FieldControl>
           </If>
         </Field>

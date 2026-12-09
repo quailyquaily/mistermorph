@@ -626,10 +626,10 @@ func TestResolveRoute_MetaInferenceProvider(t *testing.T) {
 	if route.Values.Provider != "meta" {
 		t.Fatalf("provider = %q, want meta", route.Values.Provider)
 	}
-	if route.Values.Endpoint != "https://api.ai.meta.com/v1" {
+	if route.Values.Endpoint != DefaultMetaEndpoint {
 		t.Fatalf("endpoint = %q, want Meta Model API", route.Values.Endpoint)
 	}
-	if route.ClientConfig.Provider != "meta" || route.ClientConfig.Endpoint != "https://api.ai.meta.com/v1" {
+	if route.ClientConfig.Provider != "meta" || route.ClientConfig.Endpoint != DefaultMetaEndpoint {
 		t.Fatalf("client config = %#v", route.ClientConfig)
 	}
 }
@@ -638,8 +638,53 @@ func TestInferInferenceProvider_MetaEndpoint(t *testing.T) {
 	if got := InferInferenceProvider("meta", ""); got != "meta" {
 		t.Fatalf("InferInferenceProvider(meta, empty) = %q, want meta", got)
 	}
-	if got := InferInferenceProvider("openai", "https://api.ai.meta.com/v1"); got != "meta" {
+	if got := InferInferenceProvider("openai", DefaultMetaEndpoint); got != "meta" {
 		t.Fatalf("InferInferenceProvider(openai, Meta) = %q, want meta", got)
+	}
+	// The address Meta's API had first, which older configs still name.
+	if got := InferInferenceProvider("openai", "https://api.ai.meta.com/v1"); got != "meta" {
+		t.Fatalf("InferInferenceProvider(openai, Meta's first address) = %q, want meta", got)
+	}
+}
+
+// Qwen (Alibaba Cloud Model Studio) speaks the OpenAI Chat protocol at an address of the
+// workspace's own, so the API base given is the one used.
+func TestResolveRoute_QwenInferenceProvider(t *testing.T) {
+	const base = "https://ws-1.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+	route, err := ResolveRoute(RuntimeValues{InferenceProvider: InferenceProviderQwen, Endpoint: base, Model: "qwen4-35b-a3b"}, RoutePurposeMainLoop)
+	if err != nil {
+		t.Fatalf("ResolveRoute() error = %v", err)
+	}
+	if route.Values.InferenceProvider != InferenceProviderQwen || route.Values.Provider != "openai" || route.Values.Endpoint != base {
+		t.Fatalf("values = %#v", route.Values)
+	}
+	if route.ClientConfig.Provider != "openai" || route.ClientConfig.Endpoint != base {
+		t.Fatalf("client config = %#v", route.ClientConfig)
+	}
+}
+
+func TestInferInferenceProvider_QwenEndpoint(t *testing.T) {
+	cases := []struct {
+		name     string
+		provider string
+		endpoint string
+		want     string
+	}{
+		{"by name", "qwen", "", InferenceProviderQwen},
+		{"a workspace's host", "openai", "https://ws-1.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", InferenceProviderQwen},
+		{"another region, trailing slash", "openai", "https://WS-2.us-east-1.maas.aliyuncs.com/compatible-mode/v1/", InferenceProviderQwen},
+		{"the shared DashScope host", "openai", "https://dashscope.aliyuncs.com/compatible-mode/v1", InferenceProviderQwen},
+		{"the international DashScope host", "openai", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", InferenceProviderQwen},
+		{"another path on the host", "openai", "https://ws-1.ap-southeast-1.maas.aliyuncs.com/api/v1", InferenceProviderOpenAIChatCompatible},
+		{"a host that only ends alike", "openai", "https://maas.aliyuncs.com.example.test/compatible-mode/v1", InferenceProviderOpenAIChatCompatible},
+		{"plain http", "openai", "http://ws-1.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", InferenceProviderOpenAIChatCompatible},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := InferInferenceProvider(tc.provider, tc.endpoint); got != tc.want {
+				t.Fatalf("InferInferenceProvider(%q, %q) = %q, want %q", tc.provider, tc.endpoint, got, tc.want)
+			}
+		})
 	}
 }
 

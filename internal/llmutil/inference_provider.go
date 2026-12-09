@@ -21,6 +21,7 @@ const (
 	InferenceProviderMeta                     = "meta"
 	InferenceProviderDeepseek                 = "deepseek"
 	InferenceProviderKimi                     = "kimi"
+	InferenceProviderQwen                     = "qwen"
 	InferenceProviderOpenRouter               = "openrouter"
 	InferenceProviderGroq                     = "groq"
 	InferenceProviderSakana                   = "sakana"
@@ -38,7 +39,9 @@ const (
 	DefaultCloudflareEndpoint = "https://api.cloudflare.com/client/v4"
 	DefaultXAIEndpoint        = "https://api.x.ai"
 	DefaultXAIOAuthEndpoint   = xaiauth.DefaultAPIBase
-	DefaultMetaEndpoint       = "https://api.ai.meta.com/v1"
+	DefaultMetaEndpoint       = "https://api.meta.ai/v1"
+	// legacyMetaEndpoint is the Meta Model API's first address, which older configs still name.
+	legacyMetaEndpoint        = "https://api.ai.meta.com/v1"
 	DefaultDeepseekEndpoint   = "https://api.deepseek.com"
 	DefaultKimiEndpoint       = "https://api.moonshot.cn"
 	DefaultOpenRouterEndpoint = "https://openrouter.ai/api/v1"
@@ -75,6 +78,9 @@ var inferenceProviderRegistry = []InferenceProviderInfo{
 	{Label: "Meta", Value: InferenceProviderMeta, Provider: "meta", Endpoint: DefaultMetaEndpoint},
 	{Label: "Deepseek", Value: InferenceProviderDeepseek, Provider: "deepseek", Endpoint: DefaultDeepseekEndpoint},
 	{Label: "Kimi", Value: InferenceProviderKimi, Provider: "openai", Endpoint: DefaultKimiEndpoint},
+	// Alibaba Cloud Model Studio has no one address: each workspace has its own host, by region
+	// (https://<workspace id>.<region>.maas.aliyuncs.com/compatible-mode/v1), so the API base is asked for.
+	{Label: "Qwen", Value: InferenceProviderQwen, Provider: "openai", SupportsCustomAPIBase: true, RequiresAPIBase: true},
 	{Label: "OpenRouter", Value: InferenceProviderOpenRouter, Provider: "openai", Endpoint: DefaultOpenRouterEndpoint},
 	{Label: "Groq", Value: InferenceProviderGroq, Provider: "openai", Endpoint: DefaultGroqEndpoint},
 	{Label: "Sakana AI", Value: InferenceProviderSakana, Provider: "sakana", Endpoint: DefaultSakanaEndpoint},
@@ -170,6 +176,8 @@ func InferInferenceProvider(provider string, endpoint string) string {
 		return InferenceProviderMeta
 	case "deepseek":
 		return InferenceProviderDeepseek
+	case "qwen":
+		return InferenceProviderQwen
 	case "openrouter":
 		return InferenceProviderOpenRouter
 	case "groq":
@@ -191,7 +199,7 @@ func InferInferenceProvider(provider string, endpoint string) string {
 			return InferenceProviderOpenAI
 		case normalizeEndpoint(DefaultXAIEndpoint), normalizeEndpoint(DefaultXAIEndpoint + "/v1"):
 			return InferenceProviderXAI
-		case normalizeEndpoint(DefaultMetaEndpoint):
+		case normalizeEndpoint(DefaultMetaEndpoint), normalizeEndpoint(legacyMetaEndpoint):
 			return InferenceProviderMeta
 		case normalizeEndpoint(DefaultDeepseekEndpoint), normalizeEndpoint(DefaultDeepseekEndpoint + "/v1"):
 			return InferenceProviderDeepseek
@@ -204,11 +212,28 @@ func InferInferenceProvider(provider string, endpoint string) string {
 		case normalizeEndpoint(DefaultSakanaEndpoint):
 			return InferenceProviderSakana
 		default:
+			if isQwenEndpoint(endpoint) {
+				return InferenceProviderQwen
+			}
 			return InferenceProviderOpenAIChatCompatible
 		}
 	default:
 		return ""
 	}
+}
+
+// isQwenEndpoint reports whether a normalized endpoint is one of Alibaba Cloud Model Studio's
+// OpenAI-compatible addresses: a workspace's own host, or the older shared DashScope ones.
+func isQwenEndpoint(endpoint string) bool {
+	rest, ok := strings.CutPrefix(endpoint, "https://")
+	if !ok {
+		return false
+	}
+	host, path, _ := strings.Cut(rest, "/")
+	if !strings.HasPrefix(path, "compatible-mode") {
+		return false
+	}
+	return strings.HasSuffix(host, ".maas.aliyuncs.com") || host == "dashscope.aliyuncs.com" || strings.HasPrefix(host, "dashscope-") && strings.HasSuffix(host, ".aliyuncs.com")
 }
 
 func normalizeInferenceProvider(value string) string {

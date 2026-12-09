@@ -70,9 +70,8 @@
   - 来源：`https://console.sakana.ai/`
   - 实际下载：`https://console.sakana.ai/icon.svg`
 - `meta.svg`
-  - 来源：`https://about.meta.com/brand/resources/meta/company-brand/`
-  - 实际下载：`https://upload.wikimedia.org/wikipedia/commons/d/d0/Meta_Platforms_logo.svg`
-  - 说明：Meta 官方品牌资源中的 symbol，由 Wikimedia Commons 保存；文件移除了 viewBox 外的 wordmark 路径。
+  - Source: `https://dev.meta.ai/` (the Meta Model API developer site), checked 2026-12-09.
+  - The symbol of the site header's inline "Meta logo" SVG, without the wordmark; the viewBox is cut to the symbol. One colour (`currentColor`), as the site draws it.
 - `typesafe.svg`
   - 来源：`https://typesafe.ai/`
   - 说明：提取官网内联 SVG 的独立标志路径，移除文字并调整 viewBox；使用透明背景，不使用粉底 Apple Touch 图标。
