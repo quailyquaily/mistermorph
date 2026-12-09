@@ -71,6 +71,7 @@ const BENCHMARKS = [
   { id: "text_reply", ok: true, duration_ms: 420, detail: "pong" },
   { id: "json_response", ok: true, duration_ms: 615, detail: '{"ok":true}' },
   { id: "tool_calling", ok: false, duration_ms: 1300, error: "The model did not call the tool.", raw_response: '{"choices":[{"message":{"content":"I cannot call tools."}}]}' },
+  { id: "speed", ok: true, duration_ms: 9400, detail: "42.5 tokens/s", first_token_ms: 480, tokens_per_second: 42.5 },
 ];
 
 function DialogsDemo() {
@@ -178,7 +179,6 @@ function DialogsDemo() {
         provider="openai"
         apiBase="https://api.example.com/v1"
         model="example-large-1"
-        onRetry={() => act("SetupConnectionTestDialog", "retry")}
       />
       <CodexAuthDialog
         open={open() === "CodexAuthDialog"}

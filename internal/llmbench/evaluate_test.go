@@ -78,7 +78,7 @@ func TestRunWithProgressEvaluateOnlyProvider(t *testing.T) {
 		t.Fatal("benchmark counts do not match what Run runs")
 	}
 	chat := Run(context.Background(), Clients{Chat: &evaluateStub{result: judgment(true, true, "text")}}, ProfileMetadata{Provider: "openai"})
-	if len(chat.Benchmarks) != BenchmarksPerRun || chat.Benchmarks[BenchmarksPerRun-1].ID != "evaluate" {
-		t.Fatalf("chat profile benchmarks = %d, want %d ending with evaluate", len(chat.Benchmarks), BenchmarksPerRun)
+	if len(chat.Benchmarks) != BenchmarksPerRun || chat.Benchmarks[BenchmarksPerRun-1].ID != "speed" {
+		t.Fatalf("chat profile benchmarks = %d, want %d ending with speed", len(chat.Benchmarks), BenchmarksPerRun)
 	}
 }

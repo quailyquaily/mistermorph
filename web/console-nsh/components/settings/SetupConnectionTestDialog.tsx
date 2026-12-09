@@ -1,15 +1,14 @@
 // The LLM connection test (the Vue console's SetupConnectionTestDialog and
 // SetupConnectionTestDialogContent): the target, each benchmark's result (its raw response opens
-// below it), Retry and Close.
+// below it). It closes from its title bar; opening it again runs the benchmarks again.
 //
-// Vue to nsh: `modelValue` is `open`, `update:modelValue` is `onOpenChange(open)`; `retry` and
-// `close` are `onRetry()` and `onClose()`.
+// Vue to nsh: `modelValue` is `open`, `update:modelValue` is `onOpenChange(open)`.
 import { computed, effect, signal, Text, untracked, View } from "nsh";
-import { Button, Icon, Spinner } from "../ui";
+import { Icon, Spinner } from "../ui";
 import { DialogShell, InlineNotice, t } from "./DialogShell";
 import { CARD_CORNERS } from "../corners";
 
-const TEST_CONNECTION_BENCHMARK_IDS = ["text_reply", "json_response", "tool_calling", "evaluate"];
+const TEST_CONNECTION_BENCHMARK_IDS = ["text_reply", "json_response", "tool_calling", "evaluate", "speed"];
 // Evaluate-only providers run just the judgment benchmark.
 const EVALUATE_ONLY_PROVIDERS = new Set(["typesafe"]);
 
@@ -21,6 +20,9 @@ export interface ConnectionBenchmark {
   detail?: string;
   error?: string;
   raw_response?: string;
+  /** The speed benchmark's measurements; each is absent when it could not be taken. */
+  first_token_ms?: number;
+  tokens_per_second?: number;
   [key: string]: unknown;
 }
 
@@ -37,8 +39,6 @@ export interface SetupConnectionTestDialogContentProps {
   model?: string;
   /** Default true. */
   showIntro?: boolean;
-  onRetry?: () => void;
-  onClose?: () => void;
 }
 
 type VisibleBenchmark = ConnectionBenchmark & { running: boolean };
@@ -55,8 +55,28 @@ export function formatBenchmarkSeconds(durationMS: unknown) {
     .replace(/(\.\d*[1-9])0+$/, "$1")}s`;
 }
 
+/** "42.5", "128": tokens a second, whole above a hundred. */
+export function formatBenchmarkRate(tokensPerSecond: unknown) {
+  const rate = Number(tokensPerSecond || 0);
+  if (!Number.isFinite(rate) || rate <= 0) return "";
+  return rate >= 100 ? String(Math.round(rate)) : rate.toFixed(1).replace(/\.0$/, "");
+}
+
+/** The speed benchmark's measurements, as its summary: "42.5 tokens/s · first token in 0.48s". */
+function speedSummaryText(item: ConnectionBenchmark) {
+  const parts: string[] = [];
+  const rate = formatBenchmarkRate(item?.tokens_per_second);
+  if (rate) parts.push(t("setup_llm_test_speed_rate", { rate }));
+  if (Number(item?.first_token_ms || 0) > 0) parts.push(t("setup_llm_test_speed_first_token", { time: formatBenchmarkSeconds(item.first_token_ms) }));
+  return parts.join(" · ");
+}
+
 function benchmarkSummaryText(item: ConnectionBenchmark) {
   const id = String(item?.id || "").trim();
+  if (id === "speed" && item?.ok) {
+    const measured = speedSummaryText(item);
+    if (measured) return measured;
+  }
   const fallback = item?.ok ? String(item?.detail || "").trim() : String(item?.error || "").trim();
   if (!id) return fallback;
   const key = `setup_llm_test_benchmark_${id}_${item?.ok ? "ok" : "failed"}`;
@@ -117,15 +137,6 @@ export function SetupConnectionTestDialogContent(props: SetupConnectionTestDialo
   const rawResponseText = (item: ConnectionBenchmark) => {
     const raw = String(item?.raw_response || "").trim();
     return raw === "" ? t("setup_llm_test_raw_empty") : raw;
-  };
-
-  const close = () => {
-    expandedRawBenchmarkId.set("");
-    props.onClose?.();
-  };
-  const retry = () => {
-    expandedRawBenchmarkId.set("");
-    props.onRetry?.();
   };
 
   return (
@@ -209,21 +220,11 @@ export function SetupConnectionTestDialogContent(props: SetupConnectionTestDialo
         </View>
       </If>
 
-      <View class="flex-row flex-wrap items-center justify-end gap-2">
-        <Button
-          variant="primary"
-          loading={props.loading}
-          label={props.loading ? t("setup_llm_test_running") : t("setup_llm_test_retry")}
-          onPress={retry}
-          testID="connection-test-retry"
-        />
-        <Button variant="outlined" label={t("action_close")} onPress={close} />
-      </View>
     </View>
   );
 }
 
-export interface SetupConnectionTestDialogProps extends Omit<SetupConnectionTestDialogContentProps, "onClose"> {
+export interface SetupConnectionTestDialogProps extends SetupConnectionTestDialogContentProps {
   open: boolean;
   onOpenChange?: (open: boolean) => void;
 }
@@ -242,8 +243,6 @@ export function SetupConnectionTestDialog(props: SetupConnectionTestDialogProps)
         apiBase={props.apiBase}
         model={props.model}
         showIntro={props.showIntro}
-        onRetry={() => props.onRetry?.()}
-        onClose={close}
       />
     </DialogShell>
   );

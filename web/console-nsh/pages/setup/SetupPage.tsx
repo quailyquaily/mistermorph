@@ -918,7 +918,6 @@ export function SetupPage() {
         apiBase={s.testConnectionMeta().apiBase}
         model={s.testConnectionMeta().model}
         showIntro={false}
-        onRetry={() => void s.runConnectionTest()}
       />
       <CodexAuthDialog
         open={s.codexAuthDialogOpen()}

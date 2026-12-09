@@ -4,6 +4,7 @@
 //
 // Drafts are reactive records (lib/stores/reactive-record.js): `state.telegram.bot_token = "x"`
 // writes a signal, so the copied logic reads as it did. Arrays are replaced, never mutated.
+import { normalizeBenchmarkResults } from "../../lib/core/setup-benchmarks.js";
 import { batch, computed, effect, signal, untracked } from "nsh";
 import {
   apiFetch,
@@ -2450,14 +2451,7 @@ export function createSettingsStore() {
         testConnectionMeta.model = String(payload?.model || "").trim();
         const items = Array.isArray(payload?.benchmarks) ? payload.benchmarks : [];
         testConnectionBenchmarks.set(
-          items.map((item: any) => ({
-            id: String(item?.id || "").trim(),
-            ok: item?.ok === true,
-            duration_ms: Number(item?.duration_ms || 0),
-            detail: String(item?.detail || "").trim(),
-            error: String(item?.error || "").trim(),
-            raw_response: String(item?.raw_response || ""),
-          })),
+          normalizeBenchmarkResults(items),
         );
       });
     } catch (e) {

@@ -199,7 +199,6 @@ export function SettingsDialogs(props: { s: SettingsStore }) {
         apiBase={s.testConnectionMeta.apiBase}
         model={s.testConnectionMeta.model}
         showIntro={false}
-        onRetry={() => void s.runConnectionTest()}
       />
 
       <CodexAuthDialog

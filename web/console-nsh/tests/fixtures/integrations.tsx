@@ -259,7 +259,6 @@ function ConnectionScenario() {
         provider={option("provider", "openai")}
         apiBase="https://api.openai.com/v1"
         model="gpt-5.2"
-        onRetry={run}
       />
     </View>
   );

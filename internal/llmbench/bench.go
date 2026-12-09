@@ -20,11 +20,18 @@ type BenchmarkResult struct {
 	Detail      string `json:"detail,omitempty"`
 	Error       string `json:"error,omitempty"`
 	RawResponse string `json:"raw_response,omitempty"`
+	// The speed benchmark's measurements; each is left out when it could not be taken.
+	// FirstTokenMS is the time from the request to the first streamed piece of the reply.
+	FirstTokenMS int64 `json:"first_token_ms,omitempty"`
+	// OutputTokens is the provider's count of the reply's tokens.
+	OutputTokens int `json:"output_tokens,omitempty"`
+	// TokensPerSecond is OutputTokens over the time the reply took to arrive.
+	TokensPerSecond float64 `json:"tokens_per_second,omitempty"`
 }
 
-// BenchmarksPerRun is how many benchmarks a Chat profile runs: text, JSON, tool calling and
-// Evaluate. See BenchmarkIDs for the other kinds of profile.
-const BenchmarksPerRun = 4
+// BenchmarksPerRun is how many benchmarks a Chat profile runs: text, JSON, tool calling,
+// Evaluate and speed. See BenchmarkIDs for the other kinds of profile.
+const BenchmarksPerRun = 5
 
 // Benchmark IDs, as results and the Console name them.
 const (
@@ -32,6 +39,7 @@ const (
 	BenchmarkJSONResponse  = "json_response"
 	BenchmarkToolCalling   = "tool_calling"
 	BenchmarkEvaluate      = "evaluate"
+	BenchmarkSpeed         = "speed"
 	BenchmarkTranscription = "transcription"
 )
 
@@ -57,7 +65,7 @@ type Clients struct {
 }
 
 // BenchmarkIDs lists the benchmarks a profile runs, in order. A profile that chats runs text,
-// JSON, tool calling and Evaluate; an Evaluate-only one runs Evaluate; one with transcription
+// JSON, tool calling, Evaluate and speed; an Evaluate-only one runs Evaluate; one with transcription
 // adds the transcription benchmark, and a transcription-only one runs just that.
 func BenchmarkIDs(meta ProfileMetadata) []string {
 	var ids []string
@@ -65,16 +73,20 @@ func BenchmarkIDs(meta ProfileMetadata) []string {
 	case meta.EvaluateOnly:
 		ids = []string{BenchmarkEvaluate}
 	case hasAbility(meta.Abilities, "text"):
-		ids = []string{BenchmarkTextReply, BenchmarkJSONResponse, BenchmarkToolCalling, BenchmarkEvaluate}
+		ids = chatBenchmarkIDs()
 	}
 	if hasAbility(meta.Abilities, "transcription") {
 		ids = append(ids, BenchmarkTranscription)
 	}
 	if len(ids) == 0 {
 		// An image-only profile still answers chat requests; it has nothing better to test.
-		ids = []string{BenchmarkTextReply, BenchmarkJSONResponse, BenchmarkToolCalling, BenchmarkEvaluate}
+		ids = chatBenchmarkIDs()
 	}
 	return ids
+}
+
+func chatBenchmarkIDs() []string {
+	return []string{BenchmarkTextReply, BenchmarkJSONResponse, BenchmarkToolCalling, BenchmarkEvaluate, BenchmarkSpeed}
 }
 
 // NeedsChat reports whether any of the profile's benchmarks go through a chat client.
@@ -151,6 +163,8 @@ func RunWithProgress(
 			result = RunToolCallingBenchmark(ctx, clients.Chat, model)
 		case BenchmarkEvaluate:
 			result = RunEvaluateBenchmark(ctx, clients.Chat, model)
+		case BenchmarkSpeed:
+			result = RunSpeedBenchmark(ctx, clients.Chat, model)
 		case BenchmarkTranscription:
 			result = RunTranscriptionBenchmark(ctx, clients.Transcription, clients.TranscriptionErr, model)
 		}
