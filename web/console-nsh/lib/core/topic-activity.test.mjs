@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  activelyViewedTopic,
+  shownConversationTopic,
   createTopicActivityTracker,
   cronRunningCount,
   normalizeTopicActivity,
@@ -118,19 +118,19 @@ test("completion while actively viewed is acknowledged and cannot reappear", () 
   assert.equal(poll(state, [done()]), "");
 });
 
-test("visibility requires focus and the actual chat pane, including mobile navigation", () => {
-  const visible = { topicID: "topic", viewActive: true, visibilityState: "visible", focused: true, showChatPane: true, creatingTopic: false };
-  assert.equal(activelyViewedTopic(visible), "topic");
+test("a selected topic is only shown on the actual chat pane, including mobile navigation", () => {
+  const visible = { topicID: "topic", viewActive: true, showChatPane: true, creatingTopic: false };
+  assert.equal(shownConversationTopic(visible), "topic");
   for (const hidden of [
-    { visibilityState: "hidden" }, { focused: false }, { showChatPane: false },
+    { showChatPane: false },
     { creatingTopic: true }, { viewActive: false },
   ]) {
     const state = tracker();
     poll(state, [running()]);
-    const viewed = activelyViewedTopic({ ...visible, ...hidden });
+    const viewed = shownConversationTopic({ ...visible, ...hidden });
     assert.equal(viewed, "");
     assert.equal(poll(state, [done()], viewed), "done");
-    state.acknowledge(activelyViewedTopic(visible));
+    state.acknowledge(shownConversationTopic(visible));
     assert.equal(state.snapshot().size, 0);
     assert.equal(poll(state, [done()]), "");
   }

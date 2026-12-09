@@ -47,10 +47,9 @@ export function cronRunningCount(activity) {
   return count;
 }
 
-// A selected topic in the mobile sidebar or a background/unfocused window is not viewed.
-export function activelyViewedTopic({ topicID, viewActive, visibilityState, focused, showChatPane, creatingTopic }) {
-  return viewActive && visibilityState === "visible" && focused && showChatPane && !creatingTopic
-    ? topicID : "";
+// Selecting a topic is not showing it, for example while the mobile sidebar is open.
+export function shownConversationTopic({ topicID, viewActive, showChatPane, creatingTopic }) {
+  return viewActive && showChatPane && !creatingTopic ? topicID : "";
 }
 
 export function createTopicActivityTracker(now = Date.now) {

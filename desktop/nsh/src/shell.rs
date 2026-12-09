@@ -205,14 +205,17 @@ impl Shell {
         Shell { desktop, app, host, bundle, state, switch: SwitchPrompt::Idle, save_pending: None, _subscriptions: subscriptions }
     }
 
+    fn window_attention(window: &Window) -> serde_json::Value {
+        let attention = crate::attention::for_window(window);
+        json!({ "visible": attention.visible, "focused": attention.focused })
+    }
+
     fn send_visibility(&self, window: &Window) {
         if matches!(self.state, State::Running) {
             // Read on this send. The activation observer and the visibility-only observer both
             // come here, as does the send when the backend becomes ready, so each of them reports
             // the window as it is now rather than GPUI's cached activation.
-            let attention = crate::attention::for_window(window);
-            let data = json!({ "visible": attention.visible, "focused": attention.focused });
-            let _ = self.host.send("morph.visibility", data);
+            let _ = self.host.send("morph.visibility", Self::window_attention(window));
         }
     }
 
@@ -262,6 +265,7 @@ impl Shell {
                 window.activate_window();
                 cx.activate(true);
             }
+            Ui::WindowAttention(reply) => reply.resolve(Self::window_attention(window)),
             Ui::PickFiles { multiple, accept, reply } => self.pick_files(multiple, accept, reply, cx),
             Ui::PickDirectory { reply } => {
                 let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });

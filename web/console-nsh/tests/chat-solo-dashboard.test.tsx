@@ -338,6 +338,47 @@ test("a topic open in a window nobody looks at is not viewed: its completion wai
   expect(inGroup(app, "waiting", ["a"])).toEqual([]);
 });
 
+test("desktop opening an unread reply uses live window attention even if the last event said unfocused", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [running("a"), running("b")] });
+  const { app } = await openSoloWork(w, {
+    runtime: "desktop",
+    platform: "macos",
+    features: ["windowAttention"],
+    host: { "morph.visibility.get": { visible: true, focused: true } },
+  });
+  await app.host.send("morph.visibility", { visible: true, focused: false });
+  w.activity = [idle("a", "t1", 0), idle("b", "u1", 0)];
+  await poll(app);
+  expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["a", "b"]);
+
+  await app.press(row("a"));
+  await app.waitFor("text:Conversation of a.");
+  await settle(app);
+  expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["b"]);
+  expect(app.count("id:solo-thread-a-done")).toBe(0);
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await poll(app);
+  expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["b"]);
+});
+
+test("desktop a stale focused event cannot mark a background reply as viewed", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 1)], activity: [running("a")] });
+  const { app } = await openSoloWork(w, {
+    location: "/e/default/chat/a",
+    runtime: "desktop",
+    platform: "macos",
+    features: ["windowAttention"],
+    host: { "morph.visibility.get": { visible: true, focused: false } },
+  });
+  await app.waitFor("text:Conversation of a.");
+  await poll(app);
+  await app.host.send("morph.visibility", { visible: true, focused: true });
+  w.activity = [idle("a", "t1", 0)];
+  await poll(app);
+  expect(inGroup(app, "waiting", ["a"])).toEqual(["a"]);
+});
+
 test("opening one completed unread thread clears only that marker, and an open thread's completion follows focus", async () => {
   const ids = ["a", "b"];
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [idle("a", "t1", 30), idle("b", "u1", 30)] });

@@ -71,7 +71,7 @@ import { chatModeState } from "../../lib/stores/index.js";
 import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
-  activelyViewedTopic,
+  shownConversationTopic,
   cronRunningCount,
   TOPIC_ACTIVITY_DONE,
   TOPIC_ACTIVITY_PENDING,
@@ -108,7 +108,6 @@ import { pushNotice } from "../../lib/core/notices.js";
 import { createTopicRename, type TopicRenameSession } from "./topicRename";
 import {
   copyText,
-  hasFocus,
   isVisible,
   localStore,
   onPasteMade,
@@ -2824,13 +2823,11 @@ export function createChatController() {
     return status === TOPIC_ACTIVITY_PENDING ? t("chat_topic_status_pending") : t("chat_topic_status_running");
   }
 
-  function viewedTopicID() {
+  function shownTopicID() {
     return untracked(() =>
-      activelyViewedTopic({
+      shownConversationTopic({
         topicID: normalizeTopicID(selectedTopicID()),
         viewActive: viewActive && (pageShown ? pageShown() : true),
-        visibilityState: isVisible() ? "visible" : "hidden",
-        focused: hasFocus(),
         showChatPane: showChatPane(),
         creatingTopic: creatingTopic(),
       }),
@@ -4506,7 +4503,7 @@ export function createChatController() {
 
   // The topic list's activity marks follow tasks in every topic, not only the open one; the one shown is
   // what is viewed. One poll and one tracker with Solo's overview pages (lib/topicActivity.ts).
-  useTopicActivity(viewedTopicID);
+  useTopicActivity(shownTopicID);
 
   effect(() => {
     void selectedTopicID();
