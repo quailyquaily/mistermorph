@@ -70,8 +70,9 @@
   - 来源：`https://console.sakana.ai/`
   - 实际下载：`https://console.sakana.ai/icon.svg`
 - `meta.svg`
-  - Source: `https://dev.meta.ai/` (the Meta Model API developer site), checked 2026-12-09.
-  - The symbol of the site header's inline "Meta logo" SVG, without the wordmark; the viewBox is cut to the symbol. One colour (`currentColor`), as the site draws it.
+  - Source: `https://lobehub.com/icons/metaai`
+  - Downloaded from: `https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/metaai-color.svg` (2026-12-09)
+  - The Meta AI mark (a ring of petals, in colour), which replaces the Meta company symbol here. `meta.ai` refuses automated requests, so the file was not compared with the site's own.
 - `typesafe.svg`
   - 来源：`https://typesafe.ai/`
   - 说明：提取官网内联 SVG 的独立标志路径，移除文字并调整 viewBox；使用透明背景，不使用粉底 Apple Touch 图标。

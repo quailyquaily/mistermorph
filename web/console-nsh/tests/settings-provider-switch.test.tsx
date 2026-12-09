@@ -146,3 +146,29 @@ test("Models: Qwen asks for the workspace's API base, starts from its default mo
   expect(llm.endpoint).toBe("https://ws-1.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1");
   expect(llm.model).toBe("qwen4-35b-a3b");
 });
+
+test("Models: Meta's models are listed from its API once it has a key", async () => {
+  const lookups: any[] = [];
+  const settings = agentSettings({ inference_provider: "openai", model: "gpt-6.2-sol" });
+  const { app } = await openConsole({
+    location: "/e/default/settings/agent",
+    api: {
+      "GET /settings/agent": { body: settings },
+      "GET /auth/codex/status": { body: { status: { logged_in: false, access_token_present: false } } },
+      "POST /settings/agent/models": (request) => {
+        lookups.push(request.json);
+        return { body: { items: ["muse-spark-1.3", "muse-ember-1.1"] } };
+      },
+    },
+  });
+  await app.waitFor("id:settings-llm-form");
+  await pickProvider(app, DEFAULT, "Meta", "Meta");
+  await app.waitUntil(() => app.value(`${DEFAULT}id:llm-model`) === "muse-spark-1.3");
+  // Meta has an address of its own: no API base is asked for.
+  expect(app.shows(`${DEFAULT}id:llm-endpoint`)).toBe(false);
+  await app.type(`${DEFAULT}id:llm-api_key-input`, "sk-meta");
+  await app.waitUntil(() => app.enabled(`${DEFAULT}id:llm-model-picker`));
+  await app.press(`${DEFAULT}id:llm-model-picker`);
+  await app.waitUntil(() => lookups.some((body) => JSON.stringify(body).includes('"meta"')));
+  await app.waitFor("text:muse-ember-1.1");
+});

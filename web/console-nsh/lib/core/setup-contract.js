@@ -62,7 +62,7 @@ const SETUP_PROVIDER_UI_META = {
   [SETUP_PROVIDER_BEDROCK]: {},
   [SETUP_PROVIDER_CLOUDFLARE]: { supportsModelLookup: true },
   [SETUP_PROVIDER_XAI]: { supportsModelLookup: true },
-  [SETUP_PROVIDER_META]: {},
+  [SETUP_PROVIDER_META]: { supportsModelLookup: true },
   [SETUP_PROVIDER_DEEPSEEK]: { supportsModelLookup: true },
   [SETUP_PROVIDER_KIMI]: { supportsModelLookup: true },
   // Alibaba Cloud Model Studio: each workspace has an address of its own, by region, so the API
