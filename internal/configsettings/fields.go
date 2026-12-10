@@ -42,6 +42,7 @@ func AgentFields() []Field {
 		{Path: "llm.routes.awareness", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: map[string]any{}},
 		{Path: "llm.routes.think", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: map[string]any{}},
 		{Path: "llm.routes.plan_create", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: map[string]any{}},
+		{Path: "llm.routes.privacy", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: map[string]any{}},
 		{Path: "llm.routes.image", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: map[string]any{}},
 		{Path: "llm.routes.transcription", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: map[string]any{}},
 

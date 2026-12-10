@@ -43,6 +43,8 @@ type consoleSoloTopics struct {
 }
 
 func (t consoleSoloTopics) ListTopicsPage(opts daemonruntime.TopicListOptions) []daemonruntime.TopicInfo {
+	// The Console's own list shows the incognito topics, which no tool of the agent's sees.
+	opts.IncludeIncognito = true
 	first := strings.TrimSpace(opts.Cursor) == ""
 	if first {
 		t.r.ensureSoloTopic()
@@ -73,7 +75,7 @@ func (t consoleSoloTopics) ListTopicsPage(opts daemonruntime.TopicListOptions) [
 	}
 	if len(out) < opts.Limit && len(items) == opts.Limit {
 		last := items[len(items)-1]
-		next := t.r.store.ListTopicsPage(daemonruntime.TopicListOptions{Limit: 1, Cursor: pagination.EncodeKeysetCursor(last.UpdatedAt, last.ID)})
+		next := t.r.store.ListTopicsPage(daemonruntime.TopicListOptions{Limit: 1, IncludeIncognito: true, Cursor: pagination.EncodeKeysetCursor(last.UpdatedAt, last.ID)})
 		out = append(out, next...)
 	}
 	return out

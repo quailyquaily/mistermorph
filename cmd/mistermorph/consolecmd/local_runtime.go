@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
@@ -310,6 +311,10 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 	}
 	// Work threads that ended while the runtime was down bring their summaries to Solo now.
 	out.reconcileSoloThreads()
+	// Incognito topics a stopped process left are gone from the store; so is the rest of them now.
+	for _, id := range store.LeftIncognitoTopicIDs() {
+		out.forgetTopicState(id)
+	}
 	return out, nil
 }
 
@@ -802,7 +807,13 @@ func defaultLLMConfigForGeneration(generation *consoleLocalRuntimeGeneration) (s
 	return strings.TrimSpace(bundle.defaultProvider), strings.TrimSpace(bundle.defaultModel)
 }
 
-func resolveConsoleAdmittedRoute(generation *consoleLocalRuntimeGeneration, task string, requestedModel string, requestedProfile string, selectionKey string) (llmutil.ResolvedRoute, string, error) {
+// consoleIncognitoTopicTitle names an incognito topic: no model is asked for a title.
+const consoleIncognitoTopicTitle = "Incognito"
+
+// resolveConsoleAdmittedRoute picks the model a task runs on as it is accepted. An incognito
+// topic's task (privacy) runs on the `privacy` route, which is the default profile while unset;
+// a profile the person picked still wins, and `/think` keeps its reasoning effort.
+func resolveConsoleAdmittedRoute(generation *consoleLocalRuntimeGeneration, task string, requestedModel string, requestedProfile string, selectionKey string, privacy bool) (llmutil.ResolvedRoute, string, error) {
 	requestedModel = strings.TrimSpace(requestedModel)
 	requestedProfile = strings.TrimSpace(requestedProfile)
 	_, thinkTask := chatcommands.ExtractThinkTask(task)
@@ -812,6 +823,9 @@ func resolveConsoleAdmittedRoute(generation *consoleLocalRuntimeGeneration, task
 	purpose := llmutil.RoutePurposeMainLoop
 	if thinkTask {
 		purpose = llmutil.RoutePurposeThink
+	}
+	if privacy {
+		purpose = llmutil.RoutePurposePrivacy
 	}
 	var (
 		route llmutil.ResolvedRoute
@@ -842,7 +856,7 @@ func resolveConsoleAdmittedRoute(generation *consoleLocalRuntimeGeneration, task
 		route = llmutil.ResolvedRouteWithReasoningEffort(route, llmutil.ReasoningEffortXHigh)
 	}
 	model := strings.TrimSpace(route.ClientConfig.Model)
-	if !thinkTask && requestedProfile == "" && requestedModel != "" {
+	if !thinkTask && !privacy && requestedProfile == "" && requestedModel != "" {
 		model = requestedModel
 	}
 	return route, model, nil
@@ -1359,6 +1373,14 @@ func (r *consoleLocalRuntime) deleteTopic(id string) (bool, error) {
 	if err != nil || !deleted {
 		return deleted, err
 	}
+	r.forgetTopicState(id)
+	return true, nil
+}
+
+// forgetTopicState removes what is kept of a topic outside the task store: a run still going,
+// its context checkpoint and coder sessions, its workspace attachment and its folder. For a
+// deleted topic, and for an incognito topic that a stopped process left.
+func (r *consoleLocalRuntime) forgetTopicState(id string) {
 	conversationKey := buildConsoleConversationKey(id)
 	if r.runControl != nil {
 		r.runControl.Stop("console", conversationKey, "topic_deleted")
@@ -1397,7 +1419,6 @@ func (r *consoleLocalRuntime) deleteTopic(id string) (bool, error) {
 			logger.Warn("console_topic_layout_update_failed", "topic_id", id, "error", err.Error())
 		}
 	}
-	return true, nil
 }
 
 func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.RoutesOptions {
@@ -1710,6 +1731,22 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	if len(req.FileReferences) == 0 {
 		if resp, handled, err := r.handleConsoleRuntimeCommand(generation, req, timeout, trigger); handled {
 			return resp, err
+		}
+	}
+	// A new topic asked for as incognito: its ID is made here and set aside in the store, so the
+	// task that brings the topic into being makes it one. It is named as what it is: a title
+	// written by a model would send the first message to the usual one.
+	if req.Incognito && strings.TrimSpace(req.TopicID) == "" && strings.TrimSpace(req.SteerTargetChildID) == "" {
+		id, err := uuid.NewV7()
+		if err != nil {
+			id = uuid.New()
+		}
+		if _, err := r.store.ReserveIncognitoTopic(id.String()); err != nil {
+			return daemonruntime.SubmitTaskResponse{}, err
+		}
+		req.TopicID = id.String()
+		if strings.TrimSpace(req.TopicTitle) == "" {
+			req.TopicTitle = consoleIncognitoTopicTitle
 		}
 	}
 	// A message added to a run in progress is handed to that run as text: nothing reads the jobs
@@ -2877,6 +2914,11 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	})
 	// The owner's own chat runs may switch workspace for the rest of the run (workspace_use);
 	// every other run works in its topic's workspace.
+	// An incognito topic's run reads the memories and writes none; nothing of it is in the journal.
+	incognito := r.store.TopicIncognito(job.TopicID)
+	if incognito {
+		ctx = taskruntime.WithMemoriesReadOnly(ctx)
+	}
 	ownerRun := consoleOwnerChatRun(job)
 	soloRun := ownerRun && daemonruntime.IsSoloTopicID(job.TopicID)
 	var workspaceSwitch *pathroots.WorkspaceSwitch
@@ -2914,6 +2956,11 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 			return nil, nil, err
 		}
 		generation.bundle.taskRuntime.CoderSessions.Reset(conversationKey)
+		// The conversation goes too, not only what the model remembers of it: every finished
+		// message of the topic but this command. The topic stays, with its name and workspace.
+		if _, err := r.store.ClearTopicTasks(job.TaskID); err != nil {
+			return nil, nil, err
+		}
 		return &agent.Final{Output: "Session reset."}, nil, nil
 	}
 	projectGuide := command == "/init" || command == "/update"
@@ -2971,7 +3018,8 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		}
 	}
 	lightweightDecided := false
-	if !projectGuide && routePurpose == "" && consoleLightweightPrecheckApplies(job, task) {
+	// The precheck asks the decision route's model: an incognito message goes to its own model only.
+	if !projectGuide && !incognito && routePurpose == "" && consoleLightweightPrecheckApplies(job, task) {
 		switch result, emoji := r.runConsoleLightweightPrecheck(ctx, generation, job, selectedRoute); result {
 		case runtimecore.PrecheckHandled:
 			return &agent.Final{Output: emoji}, nil, nil
@@ -2980,7 +3028,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		}
 	}
 	model := strings.TrimSpace(job.Model)
-	if model == "" || routePurpose == llmutil.RoutePurposeThink {
+	if model == "" || routePurpose == llmutil.RoutePurposeThink || incognito {
 		model = strings.TrimSpace(selectedRoute.ClientConfig.Model)
 	}
 	imagePaths, err := resolveConsoleImageReferencePaths(job.FileReferences, job.WorkspaceDir, fileCacheDir)

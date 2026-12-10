@@ -105,6 +105,10 @@ type TopicInfo struct {
 	// StartedFrom is the topic whose run started this one as a work thread (the Solo topic,
 	// "_solo"), and "" for a topic a person started.
 	StartedFrom string `json:"started_from,omitempty"`
+	// Incognito marks a Console topic that leaves nothing behind: it is kept in memory only, out
+	// of the journal, and goes with its history when it is left (daemonruntime's
+	// console_store_incognito.go).
+	Incognito bool `json:"incognito,omitempty"`
 	// Avatar is who works in the topic: the agent's avatar there, with its name and profile image
 	// (topic_avatar.go). A topic recorded before avatars gets the one its ID gives.
 	Avatar              *TopicAvatar `json:"avatar,omitempty"`

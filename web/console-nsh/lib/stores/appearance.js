@@ -7,8 +7,12 @@ import { DEFAULT_FONT_LEVEL } from "../core/typography.js";
 let shownTheme = DEFAULT_THEME;
 let shownLevel = DEFAULT_FONT_LEVEL;
 
+// A theme shown in place of the chosen one while something asks for it (an incognito
+// conversation on screen): the choice is kept, and comes back when the override ends.
+let override = "";
+
 function show() {
-  const theme = themeOf(shownTheme);
+  const theme = themeOf(override || shownTheme);
   setTheme(nshTheme(theme, shownLevel));
   setColorScheme(theme.scheme);
 }
@@ -22,5 +26,16 @@ export function showTheme(id) {
 /** Shows the interface's text at `level` at once. */
 export function showFontLevel(level) {
   shownLevel = level;
+  show();
+}
+
+/**
+ * While an incognito conversation is on screen the Console is dark, as a private window is: the
+ * dark theme, or the other dark one for a device that is on it already. `on` false ends it.
+ */
+export function showIncognitoTheme(on) {
+  const next = on ? (themeOf(shownTheme).id === "midnight" ? "bunko" : "midnight") : "";
+  if (next === override) return;
+  override = next;
   show();
 }

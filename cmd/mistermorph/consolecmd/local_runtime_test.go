@@ -1852,7 +1852,7 @@ func TestResolveConsoleAdmittedRouteFallsBackWhenRouteResolverIsMissing(t *testi
 		reader: viper.New(),
 		bundle: &consoleLocalRuntimeBundle{defaultModel: "fallback-model"},
 	}
-	route, model, err := resolveConsoleAdmittedRoute(generation, "hello", "", "", "task_test")
+	route, model, err := resolveConsoleAdmittedRoute(generation, "hello", "", "", "task_test", false)
 	if err != nil {
 		t.Fatalf("resolveConsoleAdmittedRoute() error = %v", err)
 	}

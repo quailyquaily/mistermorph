@@ -1489,6 +1489,9 @@ type runtimeLLMProfileOption struct {
 type runtimeLLMProfileCatalog struct {
 	Default runtimeLLMProfileOption   `json:"default"`
 	Items   []runtimeLLMProfileOption `json:"items"`
+	// Privacy is the model of the `privacy` route, which an incognito topic runs on unless a
+	// profile is picked there; absent while the route is not set (then it is Default's).
+	Privacy *runtimeLLMProfileOption `json:"privacy,omitempty"`
 }
 
 func runtimeLLMProfiles(reader agentsettings.Reader) (runtimeLLMProfileCatalog, error) {
@@ -1511,6 +1514,16 @@ func runtimeLLMProfiles(reader agentsettings.Reader) (runtimeLLMProfileCatalog, 
 			catalog.Default.InferenceProvider = strings.TrimSpace(route.ClientConfig.Provider)
 		}
 		catalog.Default.Model = strings.TrimSpace(route.ClientConfig.Model)
+	}
+	if llmutil.RouteConfigured(values, llmutil.RoutePurposePrivacy) {
+		if route, resolveErr := llmutil.ResolveRoute(values, llmutil.RoutePurposePrivacy); resolveErr == nil {
+			option := runtimeLLMProfileOption{Name: strings.TrimSpace(route.Profile), Model: strings.TrimSpace(route.ClientConfig.Model)}
+			option.InferenceProvider = strings.TrimSpace(route.Values.InferenceProvider)
+			if option.InferenceProvider == "" {
+				option.InferenceProvider = strings.TrimSpace(route.ClientConfig.Provider)
+			}
+			catalog.Privacy = &option
+		}
 	}
 	names := make([]string, 0, len(values.Profiles))
 	profileConfigs := make(map[string]llmutil.ProfileConfig, len(values.Profiles))

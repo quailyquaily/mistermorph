@@ -195,7 +195,7 @@ llm:
   #     model: "gpt-4o-mini-transcribe"
   #     api_key: "${OPENAI_API_KEY}"
   # Optional route map. Supported purposes:
-  #   main_loop | decision | awareness | heartbeat | think | plan_create | image | transcription
+  #   main_loop | decision | awareness | heartbeat | think | plan_create | privacy | image | transcription
   # `decision` selects the group-response evaluator. Unset uses `default`.
   # When `decision` uses a different profile from the main loop, it also pre-checks
   # messages addressed to the agent (private chats, mentions, Console chat): an
@@ -213,6 +213,9 @@ llm:
   # `heartbeat` is kept as a legacy alias for `awareness`.
   # `/think <task>` uses routes.think when set, otherwise the default profile,
   # then temporarily applies reasoning_effort: "xhigh" for that task.
+  # `privacy` is the model of the Console's incognito topics (a topic started with the incognito
+  # button: no journal, no memory, removed when it is left). Point it at a model you trust with
+  # what should not leave, such as a local one. Unset, incognito topics use the usual model.
   # routes:
   #   main_loop:
   #     candidates:
@@ -227,6 +230,7 @@ llm:
   #   awareness: cheap
   #   think: reasoning
   #   plan_create: reasoning
+  #   privacy: local
   #   image: painter # a profile with an image model, e.g. inference_provider: openai, model: gpt-image-2
   #   transcription: ears # one profile; transcribes channel voice messages and Console voice input
 logging:

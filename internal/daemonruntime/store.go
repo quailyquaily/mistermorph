@@ -36,6 +36,9 @@ type TopicReader interface {
 type TopicListOptions struct {
 	Limit  int
 	Cursor string
+	// IncludeIncognito lists incognito topics too: the Console's own topic list. Every other
+	// reader (the agent's tools, Solo) goes without them.
+	IncludeIncognito bool
 }
 
 type TopicDeleter interface {

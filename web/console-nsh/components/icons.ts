@@ -41,6 +41,7 @@ import PhCornersOut from "../assets/icons/corners-out.svg";
 import PhCpu from "../assets/icons/cpu.svg";
 import PhCube from "../assets/icons/cube.svg";
 import PhDesktop from "../assets/icons/desktop.svg";
+import PhDetective from "../assets/icons/detective.svg";
 import PhDiceFive from "../assets/icons/dice-five.svg";
 import PhDotsThree from "../assets/icons/dots-three.svg";
 import PhDownloadSimple from "../assets/icons/download-simple.svg";
@@ -160,6 +161,7 @@ export const ICONS = {
   PhCpu,
   PhCube,
   PhDesktop,
+  PhDetective,
   PhDiceFive,
   PhDotsThree,
   PhDownloadSimple,

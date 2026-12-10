@@ -89,6 +89,11 @@ type ConsoleFileStore struct {
 	orderedIDs        []string
 	orderedIDsByTopic map[string][]string
 	orderedTopicIDs   []string
+
+	// incognito is the set of incognito topics (console_store_incognito.go); leftIncognito, the
+	// ones a stopped process left.
+	incognito     map[string]bool
+	leftIncognito []string
 }
 
 type legacyConsoleTopicFile struct {
@@ -356,6 +361,7 @@ func (s *ConsoleFileStore) UpsertWithTrigger(info TaskInfo, trigger TaskTrigger,
 		// A topic a task brings into being (a job's, a channel's, an agent's): drawn now, and
 		// recorded with the task.
 		topic.Avatar = s.newTopicAvatarLocked()
+		topic.Incognito = s.incognitoLocked(info.TopicID)
 	}
 	cursor, err := s.appendTaskEventLocked(info, &topic, now, effectiveTrigger, taskdomain.JournalTypeTaskUpsert)
 	if err != nil {
@@ -436,7 +442,7 @@ func (s *ConsoleFileStore) ReplaceTopicTasks(targetID string, info TaskInfo, tri
 	}
 	effectiveTrigger := taskdomain.NormalizeTaskTrigger(trigger)
 	topic = nextConsoleTopic(topic, true, info.TopicID, "", now, true)
-	cursor, err := taskdomain.AppendTaskReplaceEvent(s.journal, s.target, now, effectiveTrigger, info, &topic, removed)
+	cursor, err := s.appendTaskReplaceLocked(now, effectiveTrigger, info, &topic, removed)
 	if err != nil {
 		return nil, err
 	}
@@ -448,6 +454,57 @@ func (s *ConsoleFileStore) ReplaceTopicTasks(targetID string, info TaskInfo, tri
 	if s.onTaskUpdate != nil {
 		s.onTaskUpdate(TaskInfo{}, info, s.triggers[info.ID])
 	}
+	return removed, nil
+}
+
+// ClearTopicTasks drops every finished task of keepID's topic but keepID itself: `/clear` in the
+// Console, whose own task (keepID) stays as the one thing said since. Tasks still under way stay,
+// and so do Solo's cards and summaries of its work threads, as in ReplaceTopicTasks. It is one
+// journal event (taskdomain.JournalTypeTaskReplace, with keepID's task as it is), so a reload sees
+// the whole conversation or none of it. It returns the dropped tasks' IDs, newest first.
+func (s *ConsoleFileStore) ClearTopicTasks(keepID string) ([]string, error) {
+	if s == nil {
+		return nil, fmt.Errorf("console task store is nil")
+	}
+	keepID = strings.TrimSpace(keepID)
+	now := time.Now().UTC()
+
+	unlock, err := s.lockShared()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	keep, ok := s.items[keepID]
+	if !ok {
+		return nil, ErrMessageNotFound
+	}
+	topicID := strings.TrimSpace(keep.TopicID)
+	topic, ok := s.topics[topicID]
+	if !ok || topicDeleted(topic) {
+		return nil, ErrTopicNotFound
+	}
+	removed := make([]string, 0, len(s.orderedIDsByTopic[topicID]))
+	for _, id := range s.orderedIDsByTopic[topicID] {
+		if id == keepID || activeConsoleTask(s.items[id]) {
+			continue
+		}
+		if IsSoloTopicID(topicID) && soloRecordID(id) {
+			continue
+		}
+		removed = append(removed, id)
+	}
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	trigger := s.triggers[keepID]
+	cursor, err := s.appendTaskReplaceLocked(now, trigger, keep, &topic, removed)
+	if err != nil {
+		return nil, err
+	}
+	s.applyTaskReplaceLocked(keep, trigger, removed)
+	s.projectionCursor = cursor
+	s.persistTopicsProjectionLocked(now)
 	return removed, nil
 }
 
@@ -711,6 +768,10 @@ func (s *ConsoleFileStore) List(opts TaskListOptions) []TaskInfo {
 		if topicDeleted(s.topics[strings.TrimSpace(item.TopicID)]) {
 			continue
 		}
+		// A list across topics is not the incognito topic's own view.
+		if topicID == "" && s.incognitoLocked(item.TopicID) {
+			continue
+		}
 		out = append(out, item)
 		if len(out) >= limit {
 			break
@@ -771,7 +832,7 @@ func (s *ConsoleFileStore) ListTopicsPage(opts TopicListOptions) []TopicInfo {
 	out := make([]TopicInfo, 0, limit)
 	for _, id := range s.orderedTopicIDs[start:] {
 		topic, ok := s.topics[id]
-		if !ok || topicDeleted(topic) {
+		if !ok || topicDeleted(topic) || (!opts.IncludeIncognito && s.incognitoLocked(id)) {
 			continue
 		}
 		out = append(out, topic)
@@ -806,6 +867,12 @@ func (s *ConsoleFileStore) DeleteTopic(id string) (bool, error) {
 		return false, nil
 	}
 	if topic.DeletedAt != nil {
+		return true, nil
+	}
+	// Leaving an incognito topic: it and its history go, whatever still runs in it (the caller
+	// stops that), and nothing is recorded.
+	if s.incognitoLocked(id) {
+		s.purgeIncognitoTopicLocked(id)
 		return true, nil
 	}
 	for _, task := range s.items {
@@ -1146,6 +1213,7 @@ func (s *ConsoleFileStore) load() error {
 	if !s.persist {
 		return nil
 	}
+	s.loadLeftIncognitoTopicIDsLocked()
 
 	start, err := s.loadSnapshotLocked()
 	if err != nil {
@@ -1185,7 +1253,7 @@ func (s *ConsoleFileStore) persistTopicsProjectionLocked(now time.Time) {
 	items := make([]TopicInfo, 0, len(s.orderedTopicIDs))
 	for _, id := range s.orderedTopicIDs {
 		topic, ok := s.topics[id]
-		if !ok || topicDeleted(topic) {
+		if !ok || topicDeleted(topic) || s.incognitoLocked(id) {
 			continue
 		}
 		items = append(items, normalizeTopicInfo(topic))
@@ -1425,12 +1493,26 @@ func (s *ConsoleFileStore) appendTaskEventLocked(info TaskInfo, topic *TopicInfo
 	if s.journal == nil {
 		return domainjournal.Cursor{}, nil
 	}
+	// An incognito topic's tasks are not recorded: the cursor stays where it is.
+	if s.incognitoLocked(info.TopicID) {
+		return s.projectionCursor, nil
+	}
 	return taskdomain.AppendJournalEvent(s.journal, s.target, defaultType, now, trigger, &info, topic)
+}
+
+func (s *ConsoleFileStore) appendTaskReplaceLocked(now time.Time, trigger TaskTrigger, info TaskInfo, topic *TopicInfo, removed []string) (domainjournal.Cursor, error) {
+	if s.journal != nil && s.incognitoLocked(info.TopicID) {
+		return s.projectionCursor, nil
+	}
+	return taskdomain.AppendTaskReplaceEvent(s.journal, s.target, now, trigger, info, topic, removed)
 }
 
 func (s *ConsoleFileStore) appendTopicEventLocked(typ string, topic TopicInfo, now time.Time, trigger TaskTrigger) (domainjournal.Cursor, error) {
 	if s.journal == nil {
 		return domainjournal.Cursor{}, nil
+	}
+	if s.incognitoLocked(topic.ID) {
+		return s.projectionCursor, nil
 	}
 	topic = normalizeTopicInfo(topic)
 	return taskdomain.AppendJournalEvent(s.journal, s.target, typ, now, trigger, nil, &topic)
@@ -1448,8 +1530,12 @@ func (s *ConsoleFileStore) persistSnapshotAtRootLocked(rootDir string, now time.
 }
 
 func (s *ConsoleFileStore) saveSnapshotAtRootLocked(rootDir string, now time.Time, cursor domainjournal.Cursor) error {
+	// Incognito topics and their tasks are in no snapshot.
 	items := make([]TaskInfo, 0, len(s.items))
 	for _, item := range s.items {
+		if s.incognitoLocked(item.TopicID) {
+			continue
+		}
 		items = append(items, item)
 	}
 	sort.Slice(items, func(i, j int) bool {
@@ -1460,6 +1546,9 @@ func (s *ConsoleFileStore) saveSnapshotAtRootLocked(rootDir string, now time.Tim
 	})
 	topics := make([]TopicInfo, 0, len(s.topics))
 	for _, topic := range s.topics {
+		if s.incognitoLocked(topic.ID) {
+			continue
+		}
 		topics = append(topics, normalizeTopicInfo(topic))
 	}
 	sort.Slice(topics, func(i, j int) bool {
@@ -1470,7 +1559,7 @@ func (s *ConsoleFileStore) saveSnapshotAtRootLocked(rootDir string, now time.Tim
 	})
 	triggers := make(map[string]TaskTrigger, len(s.triggers))
 	for id, trigger := range s.triggers {
-		if taskdomain.HasTaskTrigger(trigger) {
+		if taskdomain.HasTaskTrigger(trigger) && !s.incognitoLocked(s.items[id].TopicID) {
 			triggers[id] = taskdomain.NormalizeTaskTrigger(trigger)
 		}
 	}
@@ -1490,6 +1579,9 @@ func (s *ConsoleFileStore) seedJournalLocked(journal *domainjournal.Journal, now
 	cursor := domainjournal.Cursor{}
 	topics := make([]TopicInfo, 0, len(s.topics))
 	for _, topic := range s.topics {
+		if s.incognitoLocked(topic.ID) {
+			continue
+		}
 		topics = append(topics, normalizeTopicInfo(topic))
 	}
 	sort.Slice(topics, func(i, j int) bool {
@@ -1511,6 +1603,9 @@ func (s *ConsoleFileStore) seedJournalLocked(journal *domainjournal.Journal, now
 
 	items := make([]TaskInfo, 0, len(s.items))
 	for _, item := range s.items {
+		if s.incognitoLocked(item.TopicID) {
+			continue
+		}
 		items = append(items, normalizeConsoleTaskInfo(item))
 	}
 	sort.Slice(items, func(i, j int) bool {

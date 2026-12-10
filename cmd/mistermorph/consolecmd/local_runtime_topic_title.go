@@ -20,6 +20,10 @@ func (r *consoleLocalRuntime) regenerateTopicTitle(ctx context.Context, generati
 	if topicID == "" || !daemonruntime.TopicNameRegenerable(topicID) {
 		return daemonruntime.TopicInfo{}, daemonruntime.BadRequest("topic cannot be renamed")
 	}
+	// A model that names an incognito topic would read its conversation.
+	if r.store.TopicIncognito(topicID) {
+		return daemonruntime.TopicInfo{}, daemonruntime.BadRequest("an incognito topic is not named by a model")
+	}
 	if _, busy := r.topicTitleRegenerations.LoadOrStore(topicID, struct{}{}); busy {
 		return daemonruntime.TopicInfo{}, daemonruntime.ErrTopicTitleBusy
 	}
@@ -65,6 +69,9 @@ func (r *consoleLocalRuntime) suggestTopicTitle(ctx context.Context, generation 
 	topicID = strings.TrimSpace(topicID)
 	if !daemonruntime.TopicRenamable(topicID) {
 		return daemonruntime.TopicTitleSuggestion{}, daemonruntime.BadRequest("topic cannot be renamed")
+	}
+	if r.store.TopicIncognito(topicID) {
+		return daemonruntime.TopicTitleSuggestion{}, daemonruntime.BadRequest("an incognito topic is not named by a model")
 	}
 	input := consoleTopicTitleInput(r.store.TopicTitleTasks(topicID, 6))
 	if input == "" {

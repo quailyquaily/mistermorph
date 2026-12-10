@@ -68,6 +68,7 @@ import { rememberRecentWorkspaceDir } from "../../lib/core/recent-workspace-dirs
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
 import { topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
 import { chatModeState } from "../../lib/stores/index.js";
+import { showIncognitoTheme } from "../../lib/stores/appearance.js";
 import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
@@ -615,6 +616,8 @@ export function createChatController() {
   const composerLLMProfiles = signal<any[]>([]);
   const composerTopicLLMProfile = signal("");
   const composerLLMProfile = signal("");
+  // The `privacy` route's model, while that route is set (the runtime's /llm/profiles).
+  const composerPrivacyLLMProfile = signal<any>(null);
   const composerSkills = signal<any[]>([]);
   const composerSkillsLoading = signal(false);
   const composerSkillsError = signal("");
@@ -687,12 +690,14 @@ export function createChatController() {
   const composerAttachActive = () => Boolean(pendingWorkspaceDir());
   const chatDisclaimer = () => `${displayAgentName()} can make mistakes. Check important info.`;
   const composerLLMProfileItems = (): ComposerProfileItem[] => {
-    const defaults = composerDefaultLLMProfile() || {};
+    // An incognito conversation without a picked profile runs on the `privacy` route's model.
+    const privacy = incognitoShown() ? composerPrivacyLLMProfile() : null;
+    const defaults = privacy || composerDefaultLLMProfile() || {};
     const vendor = modelVendorMeta(defaults.modelName);
     return [
       {
         id: "chat-llm-profile-default-route",
-        title: t("chat_llm_profile_default"),
+        title: privacy ? t("chat_llm_profile_privacy") : t("chat_llm_profile_default"),
         subtitle: defaults.modelName,
         value: "",
         image: vendor.icon || undefined,
@@ -886,6 +891,33 @@ export function createChatController() {
     return { id, title: "", created_at: "", updated_at: "" };
   });
   const hasSelectedTopic = () => normalizeTopicID(selectedTopicID()) !== "";
+  /* ---------- incognito ----------
+     A topic started with the incognito button on the new-topic page: the runtime keeps it in
+     memory only (no journal, no memories written), runs it on the `privacy` route's model, and
+     erases it when it is left. `incognitoDraft` is the button's state on the new-topic page;
+     `incognitoStarted` holds the topics this view started so, until the topic list says it too. */
+  const incognitoDraft = signal(false);
+  const incognitoStarted = signal<Set<string>>(new Set());
+  const selectedTopicIncognito = () => {
+    const id = normalizeTopicID(selectedTopicID());
+    return id !== "" && (selectedTopic()?.incognito === true || incognitoStarted().has(id));
+  };
+  // The new-topic page: no topic is open (the landing), whether New Topic was pressed or not.
+  const newTopicPage = () => creatingTopic() || !hasSelectedTopic();
+  /** The conversation on screen is an incognito one, or a new topic that will be. */
+  const incognitoShown = computed(() => consoleTopicsEnabled() && (newTopicPage() ? incognitoDraft() : selectedTopicIncognito()));
+  /** The button stands on the new-topic page, where it turns the mode on, and in an incognito topic, where it leaves it. */
+  const incognitoButtonShown = () => consoleTopicsEnabled() && !chatReadonly() && showChatPane() && (newTopicPage() || selectedTopicIncognito());
+  const incognitoButtonLabel = () => (newTopicPage() ? t("chat_incognito") : t("chat_incognito_leave"));
+  function toggleIncognito() {
+    if (untracked(newTopicPage)) {
+      incognitoDraft.set(!untracked(incognitoDraft));
+      focusComposerOnDesktop();
+      return;
+    }
+    // Leaving erases the conversation: asked first, in the dialog a topic is deleted with.
+    if (untracked(selectedTopicIncognito)) confirmDeleteTopic();
+  }
   // Who the conversation's replies are from (the line above each reply), when it is not the agent
   // itself: in Solo mode a topic's replies are its avatar's, the one at work there
   // (avatar-identity.js). Solo's own replies, and every reply outside Solo mode, are the agent's, and
@@ -1361,7 +1393,12 @@ export function createChatController() {
     if (id) void router.push(endpointRoutePath(endpointState.selectedRef, `/chat/${encodeURIComponent(id)}/context`));
   }
 
-  const topicDeleteDialogText = () => t("chat_topic_delete_confirm", { title: topicTitle(topicDeleteTarget() || selectedTopic() || {}) });
+  const topicDeleteIncognito = () => {
+    const id = normalizeTopicID(topicDeleteTarget()?.id || selectedTopicID());
+    return id !== "" && (topics().some((topic) => normalizeTopicID(topic?.id) === id && topic?.incognito === true) || incognitoStarted().has(id));
+  };
+  const topicDeleteDialogText = () =>
+    topicDeleteIncognito() ? t("chat_incognito_leave_confirm") : t("chat_topic_delete_confirm", { title: topicTitle(topicDeleteTarget() || selectedTopic() || {}) });
   const workspaceReady = () => Boolean(submitEndpointRef() && workspaceTopicID());
   const workspaceBusy = () => workspaceLoading() || workspaceSaving();
   const workspaceHintText = () => {
@@ -1716,6 +1753,7 @@ export function createChatController() {
     const apply = (data: any) =>
       batch(() => {
         composerDefaultLLMProfile.set(normalizeChatLLMProfileMetadata(data?.default));
+        composerPrivacyLLMProfile.set(data?.privacy ? normalizeChatLLMProfileMetadata(data.privacy) : null);
         composerLLMProfiles.set(normalizeChatLLMProfiles(data?.items));
         syncComposerLLMProfile();
       });
@@ -3034,6 +3072,19 @@ export function createChatController() {
         closeTaskStream(taskID);
         void refreshTopicActivity();
         if (untracked(consoleTopicsEnabled)) void refreshWorkspaceState();
+        // `/clear` took the conversation out of the runtime: what stays on screen is the command,
+        // its answer, and the runs still under way. (A refresh only merges, so it would keep the rest.)
+        if (status === "done" && /^\/(clear|reset)(\s|$)/i.test(String(detail?.task || "").trim())) {
+          const kept = untracked(chatHistoryItems).filter((item) => {
+            const id = String(item?.taskId || "").trim();
+            return id === key || (id !== "" && trackedTasks.has(id));
+          });
+          if (untracked(activityDetail) && !kept.some((item) => item.id === String(untracked(activityDetail)?.itemID || ""))) closeActivityDetail();
+          batch(() => {
+            replaceHistoryItems(kept);
+            historyNextCursor.set("");
+          });
+        }
         // Another device may have steered messages into this task while it ran.
         void refreshHistory();
       }
@@ -3889,6 +3940,7 @@ export function createChatController() {
       topicDeleteError.set("");
       topicDeleteDialogOpen.set(false);
       topicDeleteTarget.set(null);
+      incognitoDraft.set(false);
       creatingTopic.set(false);
       pendingWorkspaceDir.set("");
       workspaceBrowserPendingMode.set(false);
@@ -3908,6 +3960,7 @@ export function createChatController() {
   function startNewTopic() {
     batch(() => {
       soloReturn.set(null);
+      incognitoDraft.set(false);
       creatingTopic.set(true);
       selectedTopicID.set("");
       applyComposerTopicLLMProfile("");
@@ -3989,6 +4042,9 @@ export function createChatController() {
     }) as { requestBody: Record<string, any>; submittedFiles: any[]; fileReferences: any[] };
     // Marks a task the chat watches, so the agent may ask its questions here.
     requestBody.trigger = CONSOLE_CHAT_TRIGGER;
+    // The first message of a new topic with the incognito button on starts an incognito topic.
+    const startsIncognito = usesTopics && !direct && !String(requestBody.topic_id || "").trim() && untracked(incognitoDraft);
+    if (startsIncognito) requestBody.incognito = true;
 
     // The draft goes with this send: a drop still being read was made on it, not on the next one.
     if (!direct) composerDropGeneration += 1;
@@ -4072,6 +4128,10 @@ export function createChatController() {
       if (usesTopics) {
         const topicID = submittedTopicID;
         batch(() => {
+          if (startsIncognito) {
+            incognitoStarted.set(new Set([...untracked(incognitoStarted), topicID]));
+            incognitoDraft.set(false);
+          }
           creatingTopic.set(false);
           selectedTopicID.set(topicID);
           // The thread on screen is this topic's: its first exchange.
@@ -4508,6 +4568,14 @@ export function createChatController() {
   // what is viewed. One poll and one tracker with Solo's overview pages (lib/topicActivity.ts).
   useTopicActivity(viewedTopicID);
 
+  // The different look of an incognito conversation: the Console goes dark while one is on screen
+  // (lib/stores/appearance.js), and is as it was again on any other page or topic.
+  effect(() => {
+    const on = incognitoShown() && (pageShown ? pageShown() : true);
+    untracked(() => showIncognitoTheme(on));
+  });
+  cleanup(() => showIncognitoTheme(false));
+
   effect(() => {
     void selectedTopicID();
     void showChatPane();
@@ -4859,6 +4927,11 @@ export function createChatController() {
     topicDeleteAvailable,
     topicDeleteDisabled,
     topicDeleteDialogText,
+    topicDeleteIncognito,
+    incognitoShown,
+    incognitoButtonShown,
+    incognitoButtonLabel,
+    toggleIncognito,
     topicRenameAvailable,
     topicRenameDisabled,
     topicRenameRegenerateDisabled,

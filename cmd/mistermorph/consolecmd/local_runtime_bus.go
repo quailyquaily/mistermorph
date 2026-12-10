@@ -87,7 +87,7 @@ func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntim
 	if strings.TrimSpace(llmProfile) == "" {
 		llmProfile = r.threadRoleModelProfile(generation, topicID)
 	}
-	resolvedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, model, llmProfile, taskID)
+	resolvedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, model, llmProfile, taskID, r.store.TopicIncognito(topicID))
 	if err != nil {
 		if strings.TrimSpace(llmProfile) != "" {
 			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, daemonruntime.BadRequest(strings.TrimSpace(err.Error()))

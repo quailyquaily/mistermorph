@@ -445,7 +445,9 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
             <Text class="text-xl text-(--text-xl) font-semibold text-foreground" role="header">
               {c.deskTitle()}
             </Text>
-            <Text class="text-sm text-(--text-sm) text-muted-foreground">{c.chatPlaceholderHint()}</Text>
+            <Text class="text-sm text-(--text-sm) text-muted-foreground" testID={c.incognitoShown() ? "chat-incognito-note" : undefined}>
+              {c.incognitoShown() ? t("chat_incognito_note") : c.chatPlaceholderHint()}
+            </Text>
           </View>
           <Composer conversation={props.conversation} landing />
         </View>
@@ -615,7 +617,11 @@ export function ChatPage() {
       (c.consoleTopicsEnabled() && c.workspaceSidebarAvailable() && c.showChatPane() && !(c.showChatPlaceholder() && !c.chatLoadErrorFull())));
   // The canvas toggle stands beside the panel toggle once the conversation has a canvas.
   const canvasToggleShown = () => workspaceToggleShown() && c.canvas.available();
-  const toolbarCount = () => (c.soloDashboardAvailable() ? 1 : 0) + (canvasToggleShown() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
+  // The incognito button: on the new-topic page it turns the mode on for the topic to come; in an
+  // incognito topic it is on, and a press leaves the topic (which erases it). On a phone it is in the bar.
+  const incognitoToggleShown = () => !c.mobileMode() && c.incognitoButtonShown();
+  const toolbarCount = () =>
+    (c.soloDashboardAvailable() ? 1 : 0) + (incognitoToggleShown() ? 1 : 0) + (canvasToggleShown() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
   // On a phone the dashboard is a sheet over Solo's conversation, opened from its bar.
   const threadsOpen = signal(false);
   const hasThreadsButton = (from: ChatController) => from.soloConversationShown() && from.mobileTopicSplitEnabled();
@@ -683,8 +689,18 @@ export function ChatPage() {
   // The bar ends in the toolbar pill, as the wide window's top right corner does: in Solo mode
   // Solo's dashboard (a sheet here) and the workspace panel, else the workspace panel alone.
   const mobileActions = (view: ChatController, bar: ReturnType<typeof barOf>) =>
-    (view.soloMode() && hasThreadsButton(view)) || bar.workspace() ? (
+    (view.soloMode() && hasThreadsButton(view)) || bar.workspace() || view.incognitoButtonShown() ? (
       <ToolbarPill glass testID={view.soloMode() ? "chat-toolbar" : "chat-bar-pill"}>
+        <If when={view.incognitoButtonShown()}>
+          <ToolbarPillToggle
+            icon="PhDetective"
+            plain
+            label={view.incognitoButtonLabel()}
+            selected={view.incognitoShown()}
+            onPress={() => view.toggleIncognito()}
+            testID="chat-incognito-toggle"
+          />
+        </If>
         <If when={view.soloMode() && hasThreadsButton(view)}>
           <ToolbarPillToggle
             icon="PhSquaresFour"
@@ -883,6 +899,15 @@ export function ChatPage() {
               <If when={c.soloDashboardAvailable()}>
                 <SoloDashboardToggle c={c} />
               </If>
+              <If when={incognitoToggleShown()}>
+                <ToolbarPillToggle
+                  icon="PhDetective"
+                  label={c.incognitoButtonLabel()}
+                  selected={c.incognitoShown()}
+                  onPress={() => c.toggleIncognito()}
+                  testID="chat-incognito-toggle"
+                />
+              </If>
               <If when={canvasToggleShown()}>
                 <ToolbarPillToggle
                   icon="PhAppWindow"
@@ -941,12 +966,17 @@ export function ChatPage() {
           onClose={() => c.closeTopicDeleteDialog()}
           icon="PhTrash"
           tone="danger"
-          title={t("chat_topic_delete_action")}
+          title={c.topicDeleteIncognito() ? t("chat_incognito_leave") : t("chat_topic_delete_action")}
           text={c.topicDeleteDialogText()}
           testID="chat-topic-delete-dialog"
           actions={[
             { id: "cancel", label: t("action_cancel"), variant: "outlined", onPress: () => c.closeTopicDeleteDialog() },
-            { id: "delete", label: t("action_delete"), variant: "danger", onPress: () => void c.deleteSelectedTopic() },
+            {
+              id: "delete",
+              label: c.topicDeleteIncognito() ? t("chat_incognito_leave_action") : t("action_delete"),
+              variant: "danger",
+              onPress: () => void c.deleteSelectedTopic(),
+            },
           ]}
         />
       </If>
