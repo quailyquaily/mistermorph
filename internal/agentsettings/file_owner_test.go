@@ -12,12 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quailyquaily/mistermorph/internal/configbootstrap"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/configsettings"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/secretkeys"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 )
 
 type fakeFileOwnerSecretBackend struct {
@@ -1675,4 +1677,195 @@ llm:
 			t.Fatalf("config kept supports_image_parts after it was cleared:\n%s", raw)
 		}
 	}
+}
+
+// A duplicated profile (copy_secret_from) takes the secrets of its source that the update leaves
+// out, as the source has them in config.yaml: a reference is shared, never read.
+func TestFileOwnerCopiesSecretsToADuplicatedProfile(t *testing.T) {
+	const mainID = "b_LsX7HLzAR3OShG7YjRcw"
+	const profileID = "c_LsX7HLzAR3OShG7YjRcw"
+	config := "llm:\n  provider: openai\n  model: gpt-main\n  api_key: " + secref.OSSecretRef(mainID) + "\n" +
+		"  profiles:\n" +
+		"    backup:\n      provider: openai\n      model: gpt-backup\n      api_key: " + secref.OSSecretRef(profileID) + "\n" +
+		"    edge:\n      provider: cloudflare\n      model: \"@cf/test\"\n      cloudflare:\n        account_id: acct\n        api_token: ${EDGE_TOKEN}\n" +
+		"    plain:\n      provider: openai\n      model: gpt-plain\n      api_key: plain-file-secret\n"
+	newOwner := func(t *testing.T) (*FileOwner, *fakeFileOwnerSecretBackend, string) {
+		t.Helper()
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		backend := &fakeFileOwnerSecretBackend{values: map[string]string{mainID: "main-secret", profileID: "backup-secret"}}
+		owner := NewFileOwner(FileOwnerOptions{
+			ConfigPath:   configPath,
+			Reader:       readFileOwnerTestConfigWithSource(t, configPath, backend),
+			SecretSource: backend,
+			OSStore:      backend,
+		})
+		return owner, backend, configPath
+	}
+	// decode goes through the JSON the Console sends, so a provided empty field counts as provided.
+	decode := func(t *testing.T, body string) *LLMProfileUpdate {
+		t.Helper()
+		var update LLMProfileUpdate
+		if err := json.Unmarshal([]byte(body), &update); err != nil {
+			t.Fatal(err)
+		}
+		return &update
+	}
+	profileBlock := func(t *testing.T, configPath, name string) string {
+		t.Helper()
+		raw, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := configbootstrap.LoadDocumentBytes(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		node := configbootstrap.FindMappingValue(configbootstrap.FindMappingValue(agentSettingsYAMLLLMNode(doc), "profiles"), name)
+		if node == nil {
+			t.Fatalf("profile %q is not in config:\n%s", name, raw)
+		}
+		out, err := yaml.Marshal(node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+
+	cases := []struct {
+		name string
+		body string
+		// want is in the new profile's block, notWant is not.
+		want    string
+		notWant string
+		puts    int
+		// status is the new profile's api_key status in the answer.
+		configured bool
+	}{
+		{
+			name:       "from the default model",
+			body:       `{"name":"copy","provider":"openai","model":"gpt-main","copy_secret_from":"default"}`,
+			want:       "api_key: " + secref.OSSecretRef(mainID),
+			configured: true,
+		},
+		{
+			name:       "from a saved profile",
+			body:       `{"name":"copy","provider":"openai","model":"gpt-backup","copy_secret_from":"backup"}`,
+			want:       "api_key: " + secref.OSSecretRef(profileID),
+			configured: true,
+		},
+		{
+			name:       "a typed key wins over the source",
+			body:       `{"name":"copy","provider":"openai","model":"gpt-main","api_key":"typed-secret","copy_secret_from":"default"}`,
+			notWant:    secref.OSSecretRef(mainID),
+			puts:       1,
+			configured: true,
+		},
+		{
+			name:    "a key provided empty stays cleared",
+			body:    `{"name":"copy","provider":"openai","model":"gpt-main","api_key":"","copy_secret_from":"default"}`,
+			notWant: "api_key",
+		},
+		{
+			name:    "no source named, no secret",
+			body:    `{"name":"copy","provider":"openai","model":"gpt-main"}`,
+			notWant: "api_key",
+		},
+		{
+			name:    "a source that is not there gives nothing",
+			body:    `{"name":"copy","provider":"openai","model":"gpt-main","copy_secret_from":"gone"}`,
+			notWant: "api_key",
+		},
+		{
+			name:       "a plain value in the file is stored like a typed one",
+			body:       `{"name":"copy","provider":"openai","model":"gpt-plain","copy_secret_from":"plain"}`,
+			notWant:    "plain-file-secret",
+			puts:       1,
+			configured: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			owner, backend, configPath := newOwner(t)
+			before, _ := os.ReadFile(configPath)
+			view, err := owner.Update(context.Background(), AgentSettingsUpdate{LLM: LLMSettingsUpdate{Profile: decode(t, tc.body)}})
+			if err != nil {
+				t.Fatalf("Update() error = %v", err)
+			}
+			block := profileBlock(t, configPath, "copy")
+			if tc.want != "" && !strings.Contains(block, tc.want) {
+				t.Fatalf("new profile lacks %q:\n%s", tc.want, block)
+			}
+			if tc.notWant != "" && strings.Contains(block, tc.notWant) {
+				t.Fatalf("new profile has %q:\n%s", tc.notWant, block)
+			}
+			if len(backend.puts) != tc.puts || len(backend.deletes) != 0 {
+				t.Fatalf("secret store operations puts=%v deletes=%v, want %d puts", backend.puts, backend.deletes, tc.puts)
+			}
+			if tc.puts == 1 && !strings.Contains(block, "api_key: "+secref.OSSecretRef(backend.puts[0])) {
+				t.Fatalf("new profile does not point at the stored secret:\n%s", block)
+			}
+			if got := view.SecretFields.LLMProfiles["copy"]["api_key"].Configured; got != tc.configured {
+				t.Fatalf("new profile api_key configured = %v, want %v", got, tc.configured)
+			}
+			// The sources are as they were: the saved file starts with the earlier one.
+			after, _ := os.ReadFile(configPath)
+			if !strings.HasPrefix(string(after), string(before)) {
+				t.Fatalf("the earlier profiles changed:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+			for _, secret := range []string{"main-secret", "backup-secret", "typed-secret"} {
+				if strings.Contains(string(after), secret) {
+					t.Fatalf("config holds the plain secret %q:\n%s", secret, after)
+				}
+			}
+		})
+	}
+
+	t.Run("a Cloudflare source's token reference is carried", func(t *testing.T) {
+		owner, backend, configPath := newOwner(t)
+		body := `{"name":"copy","provider":"cloudflare","model":"@cf/test","cloudflare_account_id":"acct","api_key":"","copy_secret_from":"edge"}`
+		if _, err := owner.Update(context.Background(), AgentSettingsUpdate{LLM: LLMSettingsUpdate{Profile: decode(t, body)}}); err != nil {
+			t.Fatalf("Update() error = %v", err)
+		}
+		if block := profileBlock(t, configPath, "copy"); !strings.Contains(block, "api_token: ${EDGE_TOKEN}") {
+			t.Fatalf("new profile lacks the token reference:\n%s", block)
+		}
+		if len(backend.puts) != 0 {
+			t.Fatalf("a reference was stored again: %v", backend.puts)
+		}
+	})
+
+	t.Run("without a secret store the reference is still carried", func(t *testing.T) {
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		backend := &fakeFileOwnerSecretBackend{values: map[string]string{mainID: "main-secret", profileID: "backup-secret"}}
+		owner := NewFileOwner(FileOwnerOptions{
+			ConfigPath:   configPath,
+			Reader:       readFileOwnerTestConfigWithSource(t, configPath, backend),
+			SecretSource: backend,
+		})
+		body := `{"name":"copy","provider":"openai","model":"gpt-main","copy_secret_from":"default"}`
+		if _, err := owner.Update(context.Background(), AgentSettingsUpdate{LLM: LLMSettingsUpdate{Profile: decode(t, body)}}); err != nil {
+			t.Fatalf("Update() error = %v", err)
+		}
+		if block := profileBlock(t, configPath, "copy"); !strings.Contains(block, "api_key: "+secref.OSSecretRef(mainID)) {
+			t.Fatalf("new profile lacks the default model's reference:\n%s", block)
+		}
+	})
+
+	t.Run("a saved profile's own secret is never replaced", func(t *testing.T) {
+		owner, _, configPath := newOwner(t)
+		body := `{"original_name":"backup","name":"backup","provider":"openai","model":"gpt-next","copy_secret_from":"default"}`
+		if _, err := owner.Update(context.Background(), AgentSettingsUpdate{LLM: LLMSettingsUpdate{Profile: decode(t, body)}}); err != nil {
+			t.Fatalf("Update() error = %v", err)
+		}
+		block := profileBlock(t, configPath, "backup")
+		if !strings.Contains(block, "api_key: "+secref.OSSecretRef(profileID)) || !strings.Contains(block, "gpt-next") {
+			t.Fatalf("saved profile lost its own secret:\n%s", block)
+		}
+	})
 }
