@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -508,8 +509,160 @@ func TestAchievementsHook(t *testing.T) {
 	show := exec.Command("bash", filepath.Join(p.Root, "hooks", "achievements.sh"), "show")
 	show.Env = append(os.Environ(), "ACHIEVEMENTS_DATA="+p.DataDir)
 	out, err := show.CombinedOutput()
-	if text := string(out); err != nil || !strings.Contains(text, "Achievements: 1 of 12") || !strings.Contains(text, "[x] First words") {
+	// At noon the first message is also one "between 12 and 1". `show` lists what was earned; the
+	// rest is a count, with no names.
+	text := string(out)
+	if err != nil || !strings.Contains(text, "Achievements: 2 of 64") || !strings.Contains(text, "[x] First words") || !strings.Contains(text, "[x] Lunch break") {
 		t.Fatalf("show = %q, %v", text, err)
+	}
+	if !strings.Contains(text, "62 more are not earned yet") || strings.Contains(text, "[ ]") || strings.Contains(text, "Century") {
+		t.Fatalf("show tells of badges not yet earned: %q", text)
+	}
+}
+
+// The badges are told from the plugin's logs: each case is a set of logs, then one file written
+// today, and the badges that are earned after it.
+func TestAchievementsBadges(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	withBuiltinPlugins(t)
+	// The hooks run at noon, as in TestAchievementsHook; `today` is the day it is there.
+	west := time.Now().UTC().Hour() - 12
+	t.Setenv("TZ", fmt.Sprintf("NOON%+d", west))
+	today := time.Now().UTC().Add(-time.Duration(west) * time.Hour).Format("2006-01-02")
+	lines := func(n int, line string) string { return strings.Repeat(line+"\n", n) }
+	cases := []struct {
+		name   string
+		files  map[string]string
+		earned []string
+		// What a badge that is not earned counts so far.
+		open map[string]int
+		// The day a badge was earned, where it was earned before.
+		days map[string]string
+	}{
+		{
+			name: "hours and days",
+			files: map[string]string{"messages.log": "" +
+				"2026-02-02\ta\n" + // a Monday, in a line of the old form
+				"2026-02-03\ta\t2\t10\n" +
+				"2026-02-04\ta\t3\t10\n" +
+				"2026-02-05\ta\t4\t1200\n" +
+				"2026-02-06\ta\t2\t3\n" +
+				"2026-02-07\tb\t2\t10\n" +
+				"2026-02-08\tb\t5\t10\n" +
+				"2026-02-08\tb\t23\t10\n" +
+				"2026-02-20\tc\t12\t10\n" +
+				"2026-03-13\tc\t0\t10\n"},
+			earned: []string{
+				"first-words", "warming-up", "three-in-a-row", "full-week", "weekday-warrior", "weekender",
+				"night-owl", "night-shift", "early-bird", "dawn-to-dusk", "lunch-break", "witching-hour",
+				"storyteller", "short-and-sweet", "welcome-back", "friday-13", "one-month-in", "maker",
+				"hat-trick", "collector",
+			},
+			open: map[string]int{"round-the-clock": 7, "dawn-patrol": 1, "regular": 3, "halfway": 20, "fortnight": 7, "century": 10},
+		},
+		{
+			// A line of the old form has no hour and no length, and a message that could not be
+			// read has no length: neither is a short message, or one at any hour.
+			name:   "lines without an hour or a length",
+			files:  map[string]string{"messages.log": lines(3, "2026-02-02\ta") + "2026-02-03\ta\t9\t\n", "goal": "century\n"},
+			earned: []string{"first-words", "maker"},
+			open:   map[string]int{"round-the-clock": 1, "three-in-a-row": 2, "warming-up": 4, "collector": 2},
+		},
+		{
+			name: "counts, dates and what was earned before",
+			files: map[string]string{
+				"messages.log": "2024-02-29\ts1\n2024-12-31\ts1\n2025-01-01\ts1\n2025-03-01\ts2\n" +
+					lines(21, "2025-06-01\ts3\t9\t20") + "2025-06-01\ts4\t9\t20\n2025-06-01\ts5\t9\t20\n2025-06-01\ts6\t9\t20\n2025-06-01\ts7\t9\t20\n",
+				"lookups.log":  lines(10, "2025-06-01"),
+				"files.log":    lines(5, "2025-06-01"),
+				"unlocked.tsv": "night-owl\t2026-01-05\n",
+				"streak":       "2025-06-01 4\n",
+			},
+			earned: []string{
+				"first-words", "warming-up", "night-owl", "leap-day", "years-end", "new-year", "anniversary", "one-month-in",
+				"half-a-year", "long-time-no-see", "welcome-back", "deep-dive", "busy-day", "juggler", "plate-spinner",
+				"explorer", "rabbit-hole", "maker", "productive-day", "all-rounder", "hat-trick", "collector",
+			},
+			open: map[string]int{"bookworm": 10, "workshop": 6, "three-in-a-row": 2, "regular": 7, "marathon": 21, "on-fire": 25, "thirty-days": 5},
+			days: map[string]string{"night-owl": "2026-01-05"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			p, err := store.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(p.DataDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, text := range c.files {
+				if err := os.WriteFile(filepath.Join(p.DataDir, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := func(mode string) string {
+				t.Helper()
+				cmd := exec.Command("bash", filepath.Join(p.Root, "hooks", "achievements.sh"), mode)
+				cmd.Env = append(os.Environ(), "MORPH_PLUGIN_DATA="+p.DataDir, "MISTERMORPH_SESSION_ID=now")
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("%s: %v", mode, err)
+				}
+				return string(out)
+			}
+			if out := script("file"); out != "" {
+				t.Fatalf("a file's hook printed %q", out)
+			}
+			var state struct {
+				Badges []struct {
+					ID     string `json:"id"`
+					Earned string `json:"earned"`
+					Count  int    `json:"count"`
+				} `json:"badges"`
+				Totals map[string]int `json:"totals"`
+			}
+			kept, err := os.ReadFile(filepath.Join(p.DataDir, "state.json"))
+			if err != nil || json.Unmarshal(kept, &state) != nil || strings.Contains(string(kept), "goal") {
+				t.Fatalf("state.json = %s, %v", kept, err)
+			}
+			var earned []string
+			for _, badge := range state.Badges {
+				if badge.Earned != "" {
+					earned = append(earned, badge.ID)
+					want := today
+					if day, ok := c.days[badge.ID]; ok {
+						want = day
+					}
+					if badge.Earned != want {
+						t.Errorf("%s was earned %s, not %s", badge.ID, badge.Earned, want)
+					}
+				} else if want, ok := c.open[badge.ID]; ok && badge.Count != want {
+					t.Errorf("%s counts %d, not %d", badge.ID, badge.Count, want)
+				}
+			}
+			want := append([]string{}, c.earned...)
+			sort.Strings(want)
+			sort.Strings(earned)
+			if strings.Join(earned, " ") != strings.Join(want, " ") {
+				t.Fatalf("earned:\n%s\nnot:\n%s", strings.Join(earned, " "), strings.Join(want, " "))
+			}
+			// No day of these logs is today or yesterday: the days are not running.
+			if state.Totals["streak"] != 0 || state.Totals["files"] != strings.Count(c.files["files.log"], "\n")+1 {
+				t.Fatalf("totals = %+v", state.Totals)
+			}
+			// What a file unlocked is told with the next message, once.
+			note := script("message")
+			if !strings.Contains(note, `- "Maker": the first file your agent wrote for you`) || !strings.Contains(note, "has just earned") {
+				t.Fatalf("the next message's note = %q", note)
+			}
+			if again := script("message"); strings.Contains(again, "Maker") {
+				t.Fatalf("the message after it = %q", again)
+			}
+		})
 	}
 }
 
