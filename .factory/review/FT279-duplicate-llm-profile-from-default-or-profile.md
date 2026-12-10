@@ -1,3 +1,7 @@
+---
+branch: factory/FT279-duplicate-llm-profile-from-default-or-profile
+round: 1
+---
 # Settings > Models: duplicate the default model or a profile into a new profile
 
 ## lyric · 2026-12-10 19:55
@@ -36,3 +40,17 @@ Secret values (API key, Bedrock keys, Cloudflare token) are never sent to the br
 - Console tests: Duplicate from the default model opens the dialog seeded with its values and Create saves a new profile with them; Duplicate from a profile pane (including unsaved pane edits) does the same; the source is unchanged after Create and after Cancel; an invalid/duplicate name still blocks Create; a source with a configured secret saves the copy without losing or exposing it.
 - `nsh check` in `web/console-nsh`, and the Console test run per factory.toml (`web/console-nsh/scripts/test.sh`).
 - Go gate from factory.toml if any Go changes: `gofmt`/`go vet`/`go test ./...`.
+
+## factory · plan · 2026-12-10 20:04
+Behaviour: Duplicate in the default model's "···" menu and in a profile pane's foot opens the existing Add Profile dialog on a draft pre-filled from the source's current form values (a profile source includes unsaved pane edits), name empty. Create/Cancel are the existing draft paths; the source is never written and the copy enters no route, fallback list, or current_profile. Both entries are disabled while loading/saving, read-only, or a dialog is already open.
+Scope: `store.ts`, `AgentSection.tsx`, i18n (all seven tables), one backend field, tests. Out: Model Routes' Add Profile (unchanged), Setup wizard, clipboard/export.
+Decisions: the draft copies `_envManaged`/`_secretFields`/`_secretDirty`, so `${ENV}` placeholders and the configured state carry into the dialog. A stored (OS/file) secret the page never holds cannot carry that way — the payload would omit the field and the backend's preserve would find nothing on the new profile, silently dropping it — so the draft names its source (`copy_secret_from`: "default" or the source's saved name) and the backend fills each unprovided secret field from the source's raw stored value before the existing secret handling. Typed or explicitly cleared fields are provided, so they win and are never filled. The marker is sent only until the first save, and the backend applies it to a new profile only.
+Checking: new `tests/settings-profile-duplicate.test.tsx` (seeded save from both sources, unsaved pane edits, Cancel, name validation, stored secret never sent in plaintext, typed secret carried, `${ENV}` placeholder, disabled states, all seven languages); `nsh check`; Console suite `scripts/test.sh`; Go tests for the copy fill (default/profile sources, typed wins, provided-empty stays cleared, missing source, no secret store).
+
+## factory · 2026-12-10 20:45
+Built on `factory/FT279-duplicate-llm-profile-from-default-or-profile` (2f58b5c2, 5ce2dd4d), plus a fix found while verifying (3f1ce22d): inside a duplicated draft, the model picker sent the draft's unsaved name as `target_profile`, so listing models with a stored key failed ("api key is required"). It now names the source (`_copySecretFrom`), and the server reuses the source's stored key only while provider and API base still match it — the guard it already had for saved profiles.
+
+Built: Duplicate menu item and pane button, seeded drafts, `copy_secret_from` on the profile payload until first save, backend fill in `prepareLLMSecretUpdates`, the picker fix. One quirk kept as typed: invalid JSON in a source's headers stays invalid in the draft, so the dialog refuses it instead of silently resetting.
+Tests: `nsh check` clean; `settings-profile-duplicate.test.tsx` 14/14 and `settings-menus.test.tsx` 5/5 (rerun by the manager); full Console suite 247 files, 0 failed after the script's own solo reruns; `gofmt` clean, `go vet ./...` and `go test ./...` pass (rerun by the manager). No installs.
+Not checked: the UI was looked at by the coder in headless Chrome against a real server (both dialog sizes, stored key shown as configured, saved file carrying the references, no secret in the log) but not by the manager; a real OS keyring end to end (covered by Go tests with a fake store), desktop/Android apps, and non-English rendering on screen are unchecked. The full Console suite was run against the pre-fix-picker code; the picker fix was covered by `nsh check` and the targeted tests.
+Known limits, unchanged by this build: a legacy profile stored as `provider` + `endpoint` with no `inference_provider` duplicates without its endpoint (its pane already shows it that way).
