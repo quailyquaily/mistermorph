@@ -21,3 +21,10 @@ Open points, to decide while building and record in the plan:
 
 ## factory · 2026-12-10 23:44
 Moved to `backlog/` on the owner's word ("move them to backlog"). Not built.
+
+## factory · 2026-12-11 00:44
+Built outside the factory, in a conversation with the owner, and committed to `master` on their word ("commit to master and move them to done"): commit `2019c194`, pushed, no tag. No factory branch, plan or review.
+
+`/clear` in the Console now drops the topic's finished messages from the store (one `task_replace` event) as well as the model's context; the view keeps the command and its answer. The topic stays. Tasks still running stay. An older test that required the history to stay was changed.
+
+Tests: `gofmt`, `go vet ./...`, `go test ./...`, `nsh check` and `web/console-nsh/scripts/test.sh` (248 files) passed.

@@ -31,3 +31,10 @@ Open points, to decide while building and record in the plan:
 
 ## factory · 2026-12-10 23:44
 Moved to `backlog/` on the owner's word ("move them to backlog"). Not built.
+
+## factory · 2026-12-11 00:44
+Built outside the factory, in a conversation with the owner, and committed to `master` on their word ("commit to master and move them to done"): commit `2019c194`, pushed, no tag. No factory branch, plan or review.
+
+A `privacy` route (`llm.routes.privacy`), and incognito topics started with the top-right button of the new-topic page: kept in memory only (no journal events, snapshots or topics projection), no memories written, no decision pre-check, on the privacy route unless a profile is picked, erased when left by pressing the button again (asked first). The Console goes dark while one is on screen. Not looked at: phone width, the desktop and Android apps, starting from a dark theme. Left on disk while a topic lives: a context checkpoint after compaction, cached attachments (the attachments stay after leaving).
+
+Tests: `gofmt`, `go vet ./...`, `go test ./...`, `nsh check` and `web/console-nsh/scripts/test.sh` (248 files) passed.
