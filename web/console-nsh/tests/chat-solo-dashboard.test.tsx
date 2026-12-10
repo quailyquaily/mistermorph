@@ -378,28 +378,24 @@ test("desktop Solo home follows both phases when the last window event said hidd
   expect(app.count("id:solo-thread-a-done")).toBe(0);
 });
 
-test("desktop opening an unread reply uses live window attention even if the last event said unfocused", async () => {
+test("desktop acknowledges a new reply in the open thread when live focus disagrees with the last event", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [running("a"), running("b")] });
   const { app } = await openSoloWork(w, {
+    location: "/e/default/chat/a",
     runtime: "desktop",
-    platform: "macos",
+    os: "macos",
     features: ["windowAttention"],
     host: { "morph.visibility.get": { visible: true, focused: true } },
   });
+  await app.waitFor("text:Conversation of a.");
+  await poll(app);
   await app.host.send("morph.visibility", { visible: true, focused: false });
   w.activity = [idle("a", "t1", 0), idle("b", "u1", 0)];
   await poll(app);
-  expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["a", "b"]);
-
-  await app.press(row("a"));
-  await app.waitFor("text:Conversation of a.");
-  await settle(app);
-  expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["b"]);
-  expect(app.count("id:solo-thread-a-done")).toBe(0);
   await app.press("id:solo-home");
   await app.waitFor("text:Solo answers here.");
-  await poll(app);
   expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["b"]);
+  expect(app.count("id:solo-thread-a-done")).toBe(0);
 });
 
 test("desktop pressing an unread Solo row moves it to Other threads without waiting for native attention", async () => {
@@ -407,7 +403,7 @@ test("desktop pressing an unread Solo row moves it to Other threads without wait
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2), thread("c", "Gamma", 3), thread("d", "Delta", 4)], activity: [running("a"), running("b"), asking("c"), approving("d")] });
   const { app } = await openSoloWork(w, {
     runtime: "desktop",
-    platform: "macos",
+    os: "macos",
     features: ["windowAttention"],
     host: { "morph.visibility.get": { visible: false, focused: false } },
   });
@@ -445,7 +441,7 @@ test("desktop a stale focused event cannot mark a background reply as viewed", a
   const { app } = await openSoloWork(w, {
     location: "/e/default/chat/a",
     runtime: "desktop",
-    platform: "macos",
+    os: "macos",
     features: ["windowAttention"],
     host: { "morph.visibility.get": { visible: true, focused: false } },
   });
