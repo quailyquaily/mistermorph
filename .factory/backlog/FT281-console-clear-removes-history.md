@@ -18,3 +18,6 @@ Open points, to decide while building and record in the plan:
 - Journal entries already written are left alone unless the code shows they are part of the topic's history.
 - Whether `/reset` (an alias in the channels) and the other channels' `/clear` change: the owner named the Console only.
 - What the command answers once the view is empty, and what a second client that has the topic open sees.
+
+## factory · 2026-12-10 23:44
+Moved to `backlog/` on the owner's word ("move them to backlog"). Not built.

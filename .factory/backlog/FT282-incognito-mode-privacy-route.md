@@ -28,3 +28,6 @@ Open points, to decide while building and record in the plan:
 - What a pending approval, a running task or a scheduled job in the topic does to leaving.
 - Console chat only: the channels are not asked for.
 - The look was not designed. After building, look at the incognito view and the button in a browser at desktop and phone widths, in light and dark, and say in the report what was and was not looked at.
+
+## factory · 2026-12-10 23:44
+Moved to `backlog/` on the owner's word ("move them to backlog"). Not built.
