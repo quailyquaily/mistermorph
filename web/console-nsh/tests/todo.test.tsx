@@ -2,6 +2,7 @@
 // entry, schedules, the calendar, the workspace picker, Heartbeat and the phone layout.
 import { expect, test } from "nsh/test";
 import { type ApiRequest, openConsole } from "./harness";
+import { instructionSnippet } from "../components/todo/TodoIndex";
 
 const LOCATION = "/e/default/todo";
 // The form of a job ID the Console and the agent make (internal/cron/jobid.go).
@@ -88,25 +89,6 @@ test("an item opens in the list's place, and the back arrow returns to the list"
   await app.press("id:todo-back");
   await app.waitFor("id:todo-item-task-2");
   expect(app.shows("id:todo-task-editor")).toBe(false);
-});
-
-test("items that are switched off sit under their own heading, after the others", async () => {
-  const { app } = await openTodo({
-    "GET /proxy:/todo/tasks": {
-      body: tasksBody({
-        tasks: [
-          { id: "task-1", title: "Review", content: "x", cron: "15 9 * * 1,3", tz: "UTC+9", enabled: false },
-          { id: "task-2", title: "Report", content: "Write it", at: "2030-01-02 12:30", tz: "UTC" },
-        ],
-      }),
-    },
-  });
-  await app.waitFor("id:todo-item-task-1");
-  const texts = app.texts();
-  expect(texts.indexOf("Report")).toBeLessThan(texts.indexOf("OFF"));
-  expect(texts.indexOf("OFF")).toBeLessThan(texts.indexOf("Review"));
-  expect(app.shows("id:todo-index-off >> id:todo-item-task-1")).toBe(true);
-  expect(app.shows("id:todo-index-off >> id:todo-item-task-2")).toBe(false);
 });
 
 test("an edit is saved by itself once the form is still: no Save, every item sent with the edit, and nothing said", async () => {
@@ -1418,36 +1400,338 @@ test("a runtime that knows no triggers gets the form as before, with nothing abo
   expect(calls.length).toBeGreaterThan(0);
 });
 
-/* ---------- writing a job in words ---------- */
+/* ---------- the list: search, groups by status, and each row's buttons ---------- */
 
-test("a sentence in the list's composer goes to the agent, and a note leads to the topic where it writes the job", async () => {
-  const { app, calls } = await openTodo({
-    "POST /proxy:/tasks": { body: { id: "task-new", status: "queued", topic_id: "topic-9" } },
-  });
-  await app.waitFor("id:todo-compose");
-  expect(app.shows("id:todo-compose-note")).toBe(false);
-  await app.type("id:chat-composer-input", "every Monday at 8, summarize open issues");
-  await app.press("id:chat-composer-send");
-  await app.waitFor("id:todo-compose-note");
-  const posts = proxied(calls, "POST", "/tasks");
-  expect(posts.length).toBe(1);
-  // The page asks the agent; it does not parse the sentence itself.
-  expect(posts[0].json.task).toContain("every Monday at 8, summarize open issues");
-  expect(posts[0].json.task).toContain("job_manage");
-  expect(posts[0].json.trigger).toEqual({ source: "ui", event: "job_compose", ref: "web/console/todo" });
-  expect(app.value("id:chat-composer-input")).toBe("");
-  await app.press("id:todo-compose-topic");
-  await app.waitUntil(() => lastLocation(app).endsWith("/chat/topic-9"));
+// Seven jobs in every state the list groups by. "archive logs" and "summarize inbox" are written
+// small: the name order takes no notice of letter case.
+const LIST_JOBS = [
+  { id: "j-uptime", title: "Site uptime check", content: "Fetch the status page.", cron: "0 10 * * *", tz: "UTC" },
+  { id: "j-sync", title: "Sync contacts", content: "Sync the address book, then mail a report.", cron: "0 2 * * *", tz: "UTC", enabled: false },
+  { id: "j-notes", title: "Release notes draft", content: "Draft release notes from merged pull requests.", cron: "0 16 * * *", tz: "UTC" },
+  { id: "j-brief", title: "Morning briefing", content: "Read the calendar and unread mail.", cron: "0 8 * * *", tz: "UTC" },
+  { id: "j-inbox", title: "summarize inbox", content: "Summarize new mail by sender.", cron: "30 9 * * *", tz: "UTC" },
+  { id: "j-invoice", title: "Invoice reminder", content: "Say which invoices are not sent yet.", cron: "0 12 * * *", tz: "UTC", enabled: false },
+  { id: "j-pr", title: "Check PR reviews", content: "List open pull requests.", cron: "0 11 * * *", tz: "UTC" },
+  { id: "j-logs", title: "archive logs", content: "Move old logs away.", cron: "0 3 * * *", tz: "UTC" },
+];
+const LIST_RUNS = [
+  { id: "j-pr", run_id: "run_pr", state: "running", started_at: "2030-01-02T11:00:00Z" },
+  { id: "j-notes", run_id: "run_notes", state: "queued" },
+];
+const LIST_CAUSE = { kind: "schedule", trigger_id: "", from_job_id: "", origin_run_id: "", note: "" };
+const listRun = (run_id: string, job_id: string, status: string, queued_at: string) => ({ run_id, job_id, status, queued_at, cause: LIST_CAUSE });
+// Newest first, as the runtime answers. A job's last run is its newest that ended: a skipped one
+// never started. An Off job and a running one stay in their groups whatever their last run was.
+const LIST_HISTORY = [
+  listRun("h8", "j-pr", "running", "2030-01-02T11:00:00Z"),
+  listRun("h7", "j-uptime", "skipped", "2030-01-02T10:00:00Z"),
+  listRun("h6", "j-inbox", "failed", "2030-01-02T09:30:00Z"),
+  listRun("h5", "j-brief", "done", "2030-01-02T08:00:00Z"),
+  listRun("h4", "j-invoice", "failed", "2030-01-01T12:00:00Z"),
+  listRun("h3", "j-pr", "failed", "2030-01-01T11:00:00Z"),
+  listRun("h2", "j-uptime", "done", "2030-01-01T10:00:00Z"),
+  listRun("h1", "j-brief", "failed", "2030-01-01T08:00:00Z"),
+];
+
+function listApi(extra: Record<string, unknown> = {}, history = true) {
+  return {
+    "GET /proxy:/todo/tasks": { body: tasksBody({ tasks: LIST_JOBS, runs: LIST_RUNS }) },
+    "GET /proxy:/todo/runs": { body: { runs: LIST_RUNS, finished: [] } },
+    ...(history ? { "GET /proxy:/todo/runs/history": { body: { items: LIST_HISTORY, limit: 500 } } } : {}),
+    ...extra,
+  };
+}
+
+/** The list's texts from `first` on, in the order they are drawn. */
+function order(app: { texts(): string[] }, names: string[]) {
+  const texts = app.texts();
+  return names.map((name) => texts.findIndex((text) => text === name || text.startsWith(`${name} `)));
+}
+
+function ascending(indexes: number[]) {
+  return indexes.every((index, at) => index >= 0 && (at === 0 || index > indexes[at - 1]));
+}
+
+test("the list groups the jobs by status under Heartbeat, each group in name order, with Off folded under its count", async () => {
+  const { app, calls } = await openTodo(listApi());
+  await app.waitFor("id:todo-index-failed");
+  // Running holds what runs and what waits; Failed the jobs that are on and whose last run failed.
+  expect(app.shows("id:todo-index-running >> id:todo-item-j-pr")).toBe(true);
+  expect(app.shows("id:todo-index-running >> id:todo-item-j-notes")).toBe(true);
+  expect(app.shows("id:todo-index-failed >> id:todo-item-j-inbox")).toBe(true);
+  expect(app.count("id:todo-index-failed >> label:/^Open topic, /")).toBe(1);
+  for (const id of ["j-logs", "j-brief", "j-uptime"]) expect(app.shows(`id:todo-index-on >> id:todo-item-${id}`)).toBe(true);
+  expect(
+    ascending(order(app, ["Heartbeat", "RUNNING", "Check PR reviews", "Release notes draft", "FAILED", "summarize inbox", "ON", "archive logs", "Morning briefing", "Site uptime check", "OFF"])),
+  ).toBe(true);
+  expect(app.texts()).toContain("Waiting · Every day at 4 PM");
+  // Off is folded: its heading counts its jobs, and none of them shows.
+  expect(app.texts()).toContain("OFF  2");
+  expect(app.shows("id:todo-item-j-invoice")).toBe(false);
+  expect(app.shows("id:todo-item-j-sync")).toBe(false);
+  await app.press("id:todo-index-off-toggle");
+  await app.waitFor("id:todo-index-off >> id:todo-item-j-invoice");
+  expect(ascending(order(app, ["OFF", "Invoice reminder", "Sync contacts"]))).toBe(true);
+  expect(app.texts()).not.toContain("OFF  2");
+  await app.press("id:todo-index-off-toggle");
+  await app.waitFor("id:todo-item-j-invoice", { state: "gone" });
+  // A read of the history serves every job (one as the page opens, one more as its live runs
+  // arrive), never one for each; and Heartbeat's row has no buttons.
+  const reads = proxied(calls, "GET", "/todo/runs/history").filter((call) => (call.uri || "").includes("limit=500"));
+  expect(reads.length).toBeGreaterThan(0);
+  expect(reads.length).toBeLessThan(3);
+  expect(reads.every((call) => !(call.uri || "").includes("job_id"))).toBe(true);
+  expect(app.count("label:/^(Start|Stop), /")).toBe(6);
+  expect(app.count("label:/^Open topic, /")).toBe(6);
+  expect(app.count("id:todo-heartbeat-item-row >> label:/^(Start|Stop|Open topic), /")).toBe(0);
 });
 
-test("a request the agent does not take says why and keeps the sentence", async () => {
-  const { app } = await openTodo({ "POST /proxy:/tasks": { status: 500, body: { error: "busy" } } });
-  await app.waitFor("id:todo-compose");
-  await app.type("id:chat-composer-input", "water the plants on Sunday");
-  await app.press("id:chat-composer-send");
-  await app.waitFor("text:/Could not ask the agent: .*busy/");
-  expect(app.value("id:chat-composer-input")).toBe("water the plants on Sunday");
-  expect(app.shows("id:todo-compose-note")).toBe(false);
+test("a group with no job has no heading, and without the run history no job is said to have failed", async () => {
+  const plain = await openTodo();
+  await plain.app.waitFor("id:todo-index-on >> id:todo-item-task-1");
+  for (const heading of ["RUNNING", "FAILED", "OFF"]) expect(plain.app.texts().some((text) => text.startsWith(heading))).toBe(false);
+  expect(ascending(order(plain.app, ["Heartbeat", "ON", "Report", "Review"]))).toBe(true);
+
+  const { app, calls } = await openTodo(listApi({}, false));
+  await app.waitFor("id:todo-index-on >> id:todo-item-j-inbox");
+  await app.waitUntil(() => proxied(calls, "GET", "/todo/runs/history").length > 0);
+  await app.wait(100);
+  expect(app.shows("id:todo-index-failed")).toBe(false);
+  expect(app.texts()).not.toContain("FAILED");
+  expect(ascending(order(app, ["ON", "archive logs", "Morning briefing", "Site uptime check", "summarize inbox", "OFF"]))).toBe(true);
+});
+
+test("a job whose last run is older than the runs read has it from the list itself", async () => {
+  const jobs = LIST_JOBS.map((job) => (job.id === "j-logs" ? { ...job, last_run_at: "2029-12-01T03:00:00Z", last_run_status: "failed" } : job));
+  const { app } = await openTodo(listApi({ "GET /proxy:/todo/tasks": { body: tasksBody({ tasks: jobs, runs: LIST_RUNS }) } }));
+  await app.waitFor("id:todo-index-failed >> id:todo-item-j-logs");
+  expect(app.shows("id:todo-index-failed >> id:todo-item-j-inbox")).toBe(true);
+  // The history's word comes first: Morning briefing failed once, and has finished since.
+  expect(app.shows("id:todo-index-on >> id:todo-item-j-brief")).toBe(true);
+});
+
+test("the search filters every group by name and by instruction, whatever the letter case, and opens Off", async () => {
+  const { app } = await openTodo(listApi());
+  await app.waitFor("id:todo-index-failed");
+  // By instruction: the jobs that say "mail", the one that is switched off too. Each shows the
+  // text it was found by; on a desktop its schedule stays on its line.
+  await app.type("id:todo-search", "MAIL");
+  await app.waitFor("id:todo-index-off >> id:todo-item-j-sync");
+  expect(app.shows("id:todo-item-j-brief >> text:Read the calendar and unread mail.")).toBe(true);
+  expect(app.shows("id:todo-item-j-brief >> text:Every day at 8 AM")).toBe(true);
+  expect(app.shows("id:todo-item-j-inbox >> text:Summarize new mail by sender.")).toBe(true);
+  expect(app.shows("id:todo-item-j-sync >> text:Sync the address book, then mail a report.")).toBe(true);
+  for (const id of ["j-uptime", "j-notes", "j-invoice", "j-pr", "j-logs"]) expect(app.shows(`id:todo-item-${id}`)).toBe(false);
+  expect(app.shows("id:todo-heartbeat-item")).toBe(false);
+  // The groups stay: Failed, On, Off; Running has no job left and so no heading.
+  expect(ascending(order(app, ["FAILED", "summarize inbox", "ON", "Morning briefing", "OFF", "Sync contacts"]))).toBe(true);
+  expect(app.texts()).not.toContain("RUNNING");
+
+  // By name: the row is as it always is, with nothing of its instruction.
+  await app.clear("id:todo-search");
+  await app.type("id:todo-search", "inBOX");
+  await app.waitFor("id:todo-item-j-brief", { state: "gone" });
+  expect(app.shows("id:todo-item-j-inbox")).toBe(true);
+  expect(app.shows("text:Summarize new mail by sender.")).toBe(false);
+  expect(app.shows("id:todo-item-j-inbox >> text:Every day at 9:30 AM")).toBe(true);
+
+  // The search is the page's: it is as it was when the list comes back from an open job.
+  await app.press("id:todo-item-j-inbox");
+  await app.waitFor("id:todo-task-editor");
+  await app.press("id:todo-back");
+  await app.waitFor("id:todo-item-j-inbox");
+  expect(app.value("id:todo-search")).toBe("inBOX");
+  expect(app.shows("id:todo-item-j-brief")).toBe(false);
+
+  // Nothing found says so; an empty search shows the list again, Off folded as before.
+  await app.clear("id:todo-search");
+  await app.type("id:todo-search", "no such job");
+  await app.waitFor("text:No job matches.");
+  expect(app.count("label:/^Open topic, /")).toBe(0);
+  expect(app.shows("id:todo-heartbeat-item")).toBe(false);
+  await app.clear("id:todo-search");
+  await app.waitFor("id:todo-heartbeat-item");
+  expect(app.shows("text:No job matches.")).toBe(false);
+  expect(app.shows("id:todo-item-j-pr")).toBe(true);
+  expect(app.shows("id:todo-item-j-sync")).toBe(false);
+  // Heartbeat is found by its name.
+  await app.type("id:todo-search", "heart");
+  await app.waitFor("id:todo-item-j-pr", { state: "gone" });
+  expect(app.shows("id:todo-heartbeat-item")).toBe(true);
+});
+
+test("an instruction that was found shows from its start, or from a little before a match that lies far in", () => {
+  expect(instructionSnippet("Read the calendar\n  and unread mail.", "mail")).toBe("Read the calendar and unread mail.");
+  expect(instructionSnippet("Read the calendar.", "mail")).toBe("");
+  const long = "Every morning, look at the board, the calendar and the unread mail of the last day, and then check the status page of the site.";
+  expect(instructionSnippet(long, "status page")).toBe("…day, and then check the status page of the site.");
+  expect(instructionSnippet("x".repeat(200) + "needle", "needle")).toBe(`…${"x".repeat(24)}needle`);
+});
+
+test("on a phone the search is a row under the head, and an instruction that was found takes the schedule's place", async () => {
+  const { app } = await openTodo(listApi(), { width: 390, height: 844 });
+  await app.waitFor("id:todo-index-failed");
+  expect(app.shows("id:todo-search")).toBe(true);
+  expect(app.shows("id:todo-add")).toBe(false);
+  expect(app.shows("id:todo-item-j-brief >> text:Every day at 8 AM")).toBe(true);
+  await app.type("id:todo-search", "unread");
+  await app.waitFor("id:todo-item-j-brief >> text:Read the calendar and unread mail.");
+  expect(app.shows("id:todo-item-j-brief >> text:Every day at 8 AM")).toBe(false);
+  expect(app.shows("id:todo-item-j-inbox")).toBe(false);
+});
+
+test("a row's Start runs its job from the list, and Stop stops one that runs or waits; neither opens the job", async () => {
+  const { app, calls } = await openTodo(
+    listApi({
+      "POST /proxy:/todo/tasks/j-uptime/run": { body: { ok: true } },
+      "POST /proxy:/todo/tasks/j-pr/stop": () => ({ status: 202, body: { status: "stopping", id: "j-pr", run_id: "run_pr" } }),
+      "POST /proxy:/todo/tasks/j-notes/stop": () => ({ status: 202, body: { status: "stopping", id: "j-notes", run_id: "run_notes" } }),
+    }),
+  );
+  await app.waitFor("id:todo-index-failed");
+  // A job that runs or waits has Stop in Start's place; the others have Start.
+  expect(app.shows("id:todo-row-stop-j-pr")).toBe(true);
+  expect(app.shows("id:todo-row-stop-j-notes")).toBe(true);
+  expect(app.shows("id:todo-row-start-j-pr")).toBe(false);
+  expect(app.shows("id:todo-row-stop-j-uptime")).toBe(false);
+  expect(app.shows("label:Start, Site uptime check")).toBe(true);
+
+  await app.press("id:todo-row-start-j-uptime");
+  await app.waitFor("id:todo-run-dialog");
+  await app.waitFor('text:/^"Site uptime check" will start soon/');
+  expect(proxied(calls, "POST", "/todo/tasks/j-uptime/run").length).toBe(1);
+  await app.press("id:dialog-action-dismiss");
+  await app.waitFor("id:todo-run-dialog", { state: "gone" });
+  expect(app.shows("id:todo-task-editor")).toBe(false);
+  expect(app.shows("id:todo-index")).toBe(true);
+
+  await app.press("id:todo-row-stop-j-pr");
+  await app.waitFor("label:Stopping…, Check PR reviews");
+  await expect(app.press("id:todo-row-stop-j-pr")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  // A job that waits for its turn is stopped by its run's name too: the runtime never starts it.
+  await app.press("id:todo-row-stop-j-notes");
+  await app.waitFor("label:Stopping…, Release notes draft");
+  expect(proxied(calls, "POST", "/todo/tasks/j-pr/stop").map((call) => call.json)).toEqual([{ run_id: "run_pr" }]);
+  expect(proxied(calls, "POST", "/todo/tasks/j-notes/stop").map((call) => call.json)).toEqual([{ run_id: "run_notes" }]);
+  expect(app.shows("id:todo-task-editor")).toBe(false);
+  expect(agentWrites(calls).map((call) => `${call.method} ${call.uri}`)).toEqual([
+    "POST /todo/tasks/j-uptime/run",
+    "POST /todo/tasks/j-pr/stop",
+    "POST /todo/tasks/j-notes/stop",
+  ]);
+});
+
+test("a job stopped from its row leaves Running when its run has ended, and the list says how", async () => {
+  const live = { runs: LIST_RUNS as any[], finished: [] as any[] };
+  const { app } = await openTodo(
+    listApi({
+      "GET /proxy:/todo/runs": () => ({ body: { runs: live.runs, finished: live.finished } }),
+      "POST /proxy:/todo/tasks/j-notes/stop": () => ({ status: 202, body: { status: "stopping", id: "j-notes", run_id: "run_notes" } }),
+    }),
+  );
+  await app.waitFor("id:todo-index-running >> id:todo-item-j-notes");
+  await app.press("id:todo-row-stop-j-notes");
+  await app.waitFor("label:Stopping…, Release notes draft");
+  live.runs = [LIST_RUNS[0]];
+  live.finished = [{ id: "j-notes", run_id: "run_notes", status: "canceled", stopping: true, finished_at: "2030-01-02T11:01:00Z" }];
+  await app.waitFor('Stopped "Release notes draft". What it already did is not undone.', { timeout: 4000 });
+  await app.waitFor("id:todo-index-on >> id:todo-item-j-notes");
+  expect(app.shows("id:todo-row-start-j-notes")).toBe(true);
+});
+
+test("a row's Open topic opens the job's topic once it has one, and takes no press until then; the rest of the row opens the job", async () => {
+  const { app, calls } = await openTodo(
+    listApi({ "GET /proxy:/topics/_cron_j-brief": { body: { id: "_cron_j-brief", title: "Morning briefing" } } }),
+  );
+  await app.waitFor("id:todo-index-failed");
+  await app.waitUntil(() => app.enabled("id:todo-row-topic-j-brief"));
+  // Every job on the list was asked for once, each with a read.
+  await app.waitUntil(() => ["j-uptime", "j-notes", "j-inbox", "j-pr", "j-logs"].every((id) => calls.some((call) => call.uri === `/topics/_cron_${id}`)));
+  expect(calls.filter((call) => (call.uri || "").startsWith("/topics/_cron_")).every((call) => call.method === "GET")).toBe(true);
+  expect(calls.filter((call) => call.uri === "/topics/_cron_j-uptime").length).toBe(1);
+  // No topic yet: the button is off, and a press on it does not fall through to the row.
+  await expect(app.press("id:todo-row-topic-j-uptime")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  expect(app.shows("id:todo-task-editor")).toBe(false);
+  await app.press("id:todo-item-j-uptime");
+  await app.waitUntil(() => app.value("id:todo-title") === "Site uptime check");
+  await app.press("id:todo-back");
+  await app.waitFor("id:todo-row-topic-j-brief");
+  await app.press("id:todo-row-topic-j-brief");
+  await app.waitUntil(() => lastLocation(app).endsWith("/chat/_cron_j-brief"));
+  expect(agentWrites(calls).length).toBe(0);
+});
+
+test("a job goes to Failed when its run ends in a failure: the history is read again as the live runs change", async () => {
+  const live = { runs: [LIST_RUNS[0]] as any[], history: LIST_HISTORY as any[] };
+  const { app, calls } = await openTodo(
+    listApi({
+      "GET /proxy:/todo/tasks": { body: tasksBody({ tasks: LIST_JOBS, runs: [LIST_RUNS[0]] }) },
+      "GET /proxy:/todo/runs": () => ({ body: { runs: live.runs, finished: [] } }),
+      "GET /proxy:/todo/runs/history": () => ({ body: { items: live.history, limit: 500 } }),
+    }),
+  );
+  await app.waitFor("id:todo-index-running >> id:todo-item-j-pr");
+  const reads = () => proxied(calls, "GET", "/todo/runs/history").filter((call) => (call.uri || "").includes("limit=500")).length;
+  const before = reads();
+  live.history = [listRun("h9", "j-pr", "failed", "2030-01-02T11:00:00Z"), ...LIST_HISTORY.slice(1)];
+  live.runs = [];
+  await app.waitFor("id:todo-index-failed >> id:todo-item-j-pr", { timeout: 8000 });
+  expect(reads()).toBeGreaterThan(before);
+  expect(app.shows("id:todo-index-running")).toBe(false);
+  expect(app.shows("id:todo-row-start-j-pr")).toBe(true);
+});
+
+test("the list's parts have the design's sizes: a one-line row with round buttons on a desktop, two lines with finger-size ones on a phone", async () => {
+  const size = (app: { layout(selector: string): { width: number; height: number } | null }, selector: string) => {
+    const at = app.layout(selector)!;
+    return [Math.round(at.width), Math.round(at.height)];
+  };
+  const desktop = (await openTodo(listApi())).app;
+  await desktop.waitFor("id:todo-index-failed");
+  expect(size(desktop, "id:todo-item-j-uptime-row")[1]).toBe(44);
+  expect(size(desktop, "id:todo-heartbeat-item-row")[1]).toBe(44);
+  expect(size(desktop, "id:todo-row-start-j-uptime")).toEqual([32, 32]);
+  expect(size(desktop, "id:todo-row-topic-j-uptime")).toEqual([32, 32]);
+  expect(size(desktop, "id:todo-row-stop-j-pr")).toEqual([32, 32]);
+  expect(size(desktop, "id:todo-search-box")).toEqual([260, 34]);
+  expect(size(desktop, "id:todo-add")).toEqual([34, 34]);
+  // The head's order: the search, Add, then the views' tabs.
+  const x = (selector: string) => desktop.layout(selector)!.x;
+  expect(x("id:todo-search-box")).toBeLessThan(x("id:todo-add"));
+  expect(x("id:todo-add")).toBeLessThan(x("id:todo-view-tabs"));
+  // The schedules of every row end on one edge: Heartbeat's row keeps the room of the buttons it has not.
+  const end = (selector: string) => {
+    const at = desktop.layout(selector)!;
+    return Math.round(at.x + at.width);
+  };
+  expect(end("id:todo-heartbeat-item")).toBe(end("id:todo-item-j-uptime"));
+  // A row found by its instruction is taller by that line.
+  await desktop.type("id:todo-search", "status page");
+  await desktop.waitFor("id:todo-item-j-uptime >> text:Fetch the status page.");
+  expect(size(desktop, "id:todo-item-j-uptime-row")[1]).toBeGreaterThan(55);
+
+  const phone = (await openTodo(listApi(), { width: 390, height: 844 })).app;
+  await phone.waitFor("id:todo-index-failed");
+  const row = size(phone, "id:todo-item-j-uptime-row")[1];
+  expect(row).toBeGreaterThanOrEqual(63);
+  expect(row).toBeLessThanOrEqual(66);
+  expect(size(phone, "id:todo-row-start-j-uptime")).toEqual([44, 44]);
+  expect(size(phone, "id:todo-row-topic-j-uptime")).toEqual([44, 44]);
+  // The search spans the page between its gutters, a finger tall.
+  expect(size(phone, "id:todo-search-box")).toEqual([390 - 2 * 12, 44]);
+});
+
+test("the list has no composer: on a desktop Add is in the head, beside the search", async () => {
+  const { app, calls } = await openTodo();
+  await app.waitFor("id:todo-item-task-1");
+  expect(app.shows("id:todo-compose")).toBe(false);
+  expect(app.count("id:chat-composer-input")).toBe(0);
+  expect(app.shows("id:todo-search")).toBe(true);
+  expect(app.shows("label:Search jobs")).toBe(true);
+  await app.press("id:todo-add");
+  await app.waitFor("id:todo-task-editor");
+  expect(app.value("id:todo-title")).toBe("Untitled job");
+  expect(proxied(calls, "POST", "/tasks").length).toBe(0);
 });
 
 /* ---------- run history ---------- */

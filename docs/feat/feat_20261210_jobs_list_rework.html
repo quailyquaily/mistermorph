@@ -7,7 +7,7 @@
 <!--
 date: 2026-12-10
 title: Jobs list: search, groups by status, and actions on each row
-status: design
+status: implemented
 -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
@@ -113,7 +113,7 @@ status: design
 </head>
 <body>
 <main>
-<p class="meta">2026-12-10 · status: design</p>
+<p class="meta">2026-12-10 · status: implemented</p>
 <h1>Jobs list: search, groups by status, and actions on each row</h1>
 <p>The list view of the Jobs page (<code>web/console-nsh/components/todo/TodoIndex.tsx</code>) was made for a handful of jobs. With more than 20 it is slow to use. This page is the design of the reworked list. The boards below work: type in the search field, press Start or Stop, open the Off group.</p>
 
@@ -201,6 +201,21 @@ status: design
   <li>Whether Heartbeat can be started by hand was not checked. If it can, its row gets the same Start button.</li>
   <li>Removing the composer removes <code>composeJob</code> and its state, the <code>todo_compose_*</code> texts in every language, and their tests. Whether the runtime keeps anything only for it was not checked.</li>
   <li>The list is an <code>Each</code> in a <code>Scroll</code>. That is still fine for tens of jobs.</li>
+</ul>
+
+<h2>As built</h2>
+<ul>
+  <li>The list is <code>web/console-nsh/components/todo/TodoIndex.tsx</code>; what its rows do is in <code>todo-state.ts</code> (<code>runTaskNow</code>, <code>stopTaskRun</code>, <code>taskTopicID</code>, <code>lastRunFailed</code>), and the open job's toolbar uses the same functions.</li>
+  <li>Stop on a row stops a job that waits as well as one that runs: the runtime takes a stop for a waiting run and never starts it. The open job's toolbar is as it was (Stop only while the job runs).</li>
+  <li>Start on a row shows the same dialog as Start on the open job's toolbar: the run was taken, and its topic once it is there.</li>
+  <li>The last runs come from one read of the newest 500 recorded runs of all jobs, taken again when a run starts or ends and when the list is loaded again. A job with no ended run among them has its last status from the list itself (<code>last_run_status</code>). A skipped run is not a last run.</li>
+  <li>A job's topic is looked up once (a read; four lookups at a time), and again when its run state changes while it has none.</li>
+  <li>Heartbeat cannot be started by hand, so its row has no buttons. It is found by its name.</li>
+  <li>The runtime kept nothing only for the composer (it used <code>POST /tasks</code>), so no runtime change was needed.</li>
+  <li>On a phone the search is the first row of the list and scrolls with it. The column keeps the page's gutter at both sides and the 28 margin (the sizes table), where the phone board drew 4 at the right and a 24 margin.</li>
+  <li>The search and the Off group's state are the page's: they are as they were when the list comes back from an open job. Escape empties the search while it has the focus.</li>
+  <li>An instruction that was found far into its text shows from a little before the match, so the row shows what was found.</li>
+  <li>The name order ignores letter case.</li>
 </ul>
 
 <h2>Not in scope</h2>

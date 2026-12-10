@@ -866,22 +866,3 @@ test("while a message is edited a path is text in silence, and the host is not a
   await app.waitFor("Finish or cancel the edit before pasting files: an edit sends text only.");
   expect(uploads).toEqual([]);
 });
-
-test("the TODO list's composer takes words only: a pasted file is refused with the reason, a path is words", async () => {
-  const asked: unknown[] = [];
-  const { app, calls } = await openConsole({
-    ...DESKTOP,
-    location: "/e/default/todo",
-    api: { "GET /proxy:/todo/tasks": { body: { items: [] } } },
-    host: { "morph.file.paste": (data: unknown) => (asked.push(data), { ok: false }) },
-  });
-  await app.waitFor("id:chat-composer-input");
-  await app.paste("id:chat-composer-input", { text: "/home/me/real.txt" });
-  await sleep(150);
-  expect(app.value("id:chat-composer-input")).toBe("/home/me/real.txt");
-  quiet(app);
-  await app.paste("id:chat-composer-input", { files: [`${FIXTURES}/report.pdf`] });
-  await app.waitFor("A job is written in words: pasted files are not added.");
-  expect(asked).toEqual([]);
-  expect(calls.some((call) => call.uri === "/files/upload")).toBe(false);
-});
