@@ -1,3 +1,7 @@
+---
+branch: factory/FT280-achievements-paper-medals
+round: 1
+---
 # Achievements plugin: a wall of layered paper medals, with 64 badges
 
 ## lyric · 2026-12-10 21:40
@@ -37,3 +41,20 @@ Open points, to decide while building and record in the plan:
 - The design was looked at in Chrome only, as still pictures with reduced motion on: the feel of dragging, opening and turning was never judged, and it was not tried in the desktop web view or on Android. An opened medal is a few hundred small elements; check that turning it stays smooth on a phone.
 - The design draws a light page only; a dark theme is not in scope.
 - Bump the plugin's version, and update `docs/plugins.md` or the plugin's own notes where they describe the page or the badges.
+
+## factory · plan · 2026-12-10 21:53
+
+Behaviour: the page becomes the design in `docs/feat/feat_20261210_achievements_page_medals.html` — a pale-grey wall of layered-paper medals moved by dragging (coast, edge give, wheel), count and totals pinned on top. Pressing a medal brings it forward and parts its layers; dragging turns/tips it; a press turns it to the bare card with the day. Opened layers are solid slabs with real side walls along every outline. Earned medals show picture, name/condition and day; unearned show only outline, card and grey ground (opened: "Not yet" / "Earn it to see what it is."), with no name, count or progress anywhere. No black edges, no metal/glass, every outline centrally symmetric.
+
+Scope: page (`canvas/index.html`), hook (`hooks/achievements.sh`, 64 badges), `canvas/state.json`, `plugin.json` (version bump), `show` skill wording, `docs/plugins.md`, Go tests. Out: Console changes, dark theme, new config keys, the design doc itself.
+
+Decisions (defaults taken): old 2-field `messages.log` lines count for totals/days/conversations but never for hour/length badges (unknown stays unknown, length empty rather than 0). `state` sends name/how only for earned badges; `show` lists earned only plus a count of the rest. `goal`/`set_goal`/`ask` removed entirely (existing `goal` data file left untouched and ignored). Streaks derived from the log (longest run ever; totals.streak is the current run), streak file read only when the log is empty. Lookup/file events unlock badges too, announced with the next message. Anniversary = message on/after the same month-day a year after the first; one-month-in/half-a-year = last message day ≥30/≥180 days after the first. Page stays one inline file under 256 KB; side walls built only for the opened medal.
+
+Checking: repo test command; page size/CSP/external-ref and syntax checks; synthetic-log hook scenarios in Go tests; headless-Chrome look at the page if available. Desktop GPUI and Android web views and drag feel on a phone are expected to remain unchecked and will be said so.
+
+## factory · 2026-12-10 22:10
+Built on `factory/FT280-achievements-paper-medals` (a2ba74b1, 30351bf2), pushed. Page (48,624 bytes) ported from the design doc without its catalogue/demo boards/font link: draggable wall with coast/edge-give/wheel, opened medal parts into solid slabs with side walls, press turns it to the bare card with the day; unearned medals are outline-only and opened show "Not yet". Hook now logs hour+length per message and derives all 64 badges from the logs; lookup/file events unlock too (announced with the next message). `goal`/`set_goal`/`ask` removed from page, hook, state and manifest (version 1.2.0); an existing `goal` file is ignored. `state` and `show` reveal name/how only for earned badges. Docs (`docs/plugins.md`, `canvas.go` example) updated; `canvas/state.json` regenerated.
+
+Decisions beyond the plan: unknown message length stays empty (not 0), so unreadable messages cannot earn "Short and sweet"; the page table holds only id/outline/colour and takes names from state when earned; earned medals show no count/target (the design shows none); side walls are hidden seen straight from behind (Chrome draws some through the back card), and the page uses `overflow: clip` so a focused off-screen medal cannot scroll the page. Definitions: anniversary = message on/after the same month-day a year after the first; welcome-back/long-time-no-see = ≥7/≥30 days between message days; completionist = 63 earned not counting itself. Consequence on upgrade: existing history earns its new badges on the next event, all dated that day.
+
+No installs. Tests: `go test ./...` passes with a throwaway HOME under umask 022 (manager re-ran `internal/plugins` and `skillscmd` green; the coder's one `skillscmd` failure was the sandbox umask 077 on an untouched package). gofmt and `go vet` clean; page checked in headless Chrome under the plugin CSP at desktop and phone sizes (drag/coast/wheel, open/turn/flip, malformed states), no console errors or network requests. Not checked: desktop GPUI and Android web views (backdrop-filter, 3D, drag smoothness on a phone), drag feel by hand, macOS BSD tools/bash 3.2. Moved to `review/`.
