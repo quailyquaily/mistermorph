@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jobs list: search, groups by status, and actions on each row</title>
+<!--
+date: 2026-12-10
+title: Jobs list: search, groups by status, and actions on each row
+status: design
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  /* The Console's own tokens (web/console-nsh/theme.json, Aojashin). */
+  :root {
+    --background: #f3f7fb;
+    --card: #fcfcff;
+    --foreground: #17182b;
+    --subtle: #2c435c;
+    --muted: #e4ebf3;
+    --muted-foreground: #4d6683;
+    --line: #39587b3d;
+    --line-soft: #39587b24;
+    --line-faint: #39587b1f;
+    --hover: #39587b12;
+    --hover-soft: #39587b0d;
+    --outline-bg: #ffffffa3;
+    --primary: #39587b;
+    --blue: #3f6793;
+    --blue-lighter: #a4bbd6;
+    --warn: #b4630b;
+    --danger: #b23b24;
+    --focus: #3f67938c;
+    --sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #ffffff; color: var(--foreground); font-family: var(--sans); font-size: 15px; line-height: 1.6; }
+  main { max-width: 960px; margin: 0 auto; padding: 40px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 40px 0 8px; }
+  p, ul { margin: 8px 0; }
+  ul { padding-left: 20px; }
+  code { font-family: var(--mono); font-size: 0.9em; background: #edf3f8; border-radius: 2px; padding: 0 4px; }
+  .meta { font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); }
+  th { font-weight: 500; color: var(--subtle); }
+  .scroll { overflow-x: auto; }
+
+  /* The Jobs page's list view, as the Console would draw it. */
+  .board-title { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted-foreground); margin: 24px 0 8px; }
+  .board { border: 1px solid var(--line-soft); border-radius: 6px; background: var(--background); overflow: hidden; line-height: normal; }
+  .board.phone { width: 390px; max-width: 100%; position: relative; padding-bottom: 96px; }
+  .board button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  .board button:focus-visible, .board input:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
+  .head { height: 57px; padding: 0 24px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line-faint); }
+  .head h3 { flex: 1; margin: 0; font-size: 20px; font-weight: 400; letter-spacing: -0.6px; }
+  .search { width: 260px; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--outline-bg); color: var(--muted-foreground); }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 14px; color: var(--foreground); }
+  .search input::placeholder { color: var(--muted-foreground); }
+  .add { width: 34px; height: 34px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+  .board button.add { background: var(--primary); color: #ffffff; }
+  .tabs { display: flex; gap: 2px; }
+  .tab { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
+  .board .tab.current { background: var(--muted); color: var(--foreground); }
+  .tab:hover, .ib:hover { background: var(--hover); }
+  .column { max-width: 808px; margin: 0 auto; padding: 8px 24px 40px; }
+  .group { margin: 22px 0 6px 28px; font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 1.32px; text-transform: uppercase; color: var(--muted-foreground); }
+  .board button.group { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 1.32px; text-transform: uppercase; color: var(--muted-foreground); }
+  .group svg { transition: transform 0.16s ease; }
+  .group[aria-expanded="true"] svg { transform: rotate(90deg); }
+  .row { display: flex; align-items: stretch; border-radius: 2px; transition: background 0.18s ease; }
+  .row:hover { background: var(--hover-soft); transition-delay: 0.06s; }
+  .margin { width: 28px; flex: none; height: 44px; display: flex; align-items: center; }
+  .mark { display: block; width: 7px; height: 7px; border-radius: 2px; background: var(--blue); }
+  .mark.wait { background: var(--warn); }
+  .mark.fail { background: var(--danger); }
+  .mark.off { background: none; border: 1.5px solid var(--muted-foreground); }
+  .mark.run { width: 10px; height: 10px; margin-left: -1.5px; border-radius: 50%; background: none; border: 1.5px solid var(--blue-lighter); border-top-color: var(--blue); animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .line { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid #39587b16; }
+  .board button.open { flex: 1; min-width: 0; align-self: stretch; text-align: left; padding: 9px 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+  .name { font-size: 15px; line-height: 22px; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.is-off .name { color: var(--muted-foreground); }
+  .snippet, .when { font-size: 13px; color: var(--muted-foreground); white-space: nowrap; }
+  .snippet { line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
+  .phone .snippet { line-height: 20px; }
+  .when { flex: none; margin: 0 8px; font-variant-numeric: tabular-nums; }
+  .ib { width: 32px; height: 32px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--subtle); }
+  .board button.ib:disabled { color: var(--blue-lighter); background: none; cursor: default; }
+  .ib:last-child { margin-right: 4px; }
+  .spacer { width: 72px; flex: none; }
+  .none { margin: 28px 0 0 28px; font-size: 14px; color: var(--muted-foreground); }
+
+  /* A phone: two lines a row, 44pt press targets, the floating Add. */
+  .phone .head { padding: 0 16px; border-bottom: 0; gap: 0; }
+  .phone .tab { width: 44px; height: 44px; border-radius: 0; background: none; }
+  .phone .tab.current { background: none; }
+  .phone .tab.current span { width: 38px; height: 38px; border-radius: 50%; background: var(--muted); display: flex; align-items: center; justify-content: center; }
+  .phone .search { width: auto; height: 44px; margin: 4px 16px 0; padding: 0 12px; }
+  .phone .search input { font-size: 16px; }
+  .phone .column { padding: 8px 4px 0 16px; }
+  .phone .group { margin: 18px 0 4px 24px; }
+  .phone .margin { width: 24px; }
+  .phone .line { gap: 0; }
+  .phone .name { font-size: 16px; line-height: 24px; }
+  .phone .when { margin: 0; line-height: 20px; overflow: hidden; text-overflow: ellipsis; }
+  .phone .ib { width: 44px; height: 44px; margin: 0; }
+  .phone .spacer { display: none; }
+  .phone .add { position: absolute; right: 16px; bottom: 28px; width: 56px; height: 56px; box-shadow: 0 4px 14px #182e483d; }
+</style>
+</head>
+<body>
+<main>
+<p class="meta">2026-12-10 · status: design</p>
+<h1>Jobs list: search, groups by status, and actions on each row</h1>
+<p>The list view of the Jobs page (<code>web/console-nsh/components/todo/TodoIndex.tsx</code>) was made for a handful of jobs. With more than 20 it is slow to use. This page is the design of the reworked list. The boards below work: type in the search field, press Start or Stop, open the Off group.</p>
+
+<h2>Today</h2>
+<ul>
+  <li>Finding a job means reading the whole list. There is no search, each job takes two lines, and the jobs are in the order they were written.</li>
+  <li>Nothing can be done from the list. To start or stop a job, or to open its topic and see what it did, the job has to be opened first.</li>
+  <li>A job whose last run failed looks like any other job that is switched on.</li>
+  <li>The list starts under a composer that writes a job from a sentence. It is rarely used and pushes the jobs down.</li>
+</ul>
+
+<h2>Goal</h2>
+<ul>
+  <li>Find one job among 20 or more in a few seconds.</li>
+  <li>Start a job, stop it, and open its topic without leaving the list.</li>
+  <li>See which jobs are running and which failed without reading every row.</li>
+</ul>
+
+<h2>The list</h2>
+<p class="board-title">Desktop</p>
+<div class="board" id="desktop"></div>
+<p class="board-title">Phone</p>
+<div class="board phone" id="phone"></div>
+
+<h2>Search</h2>
+<ul>
+  <li>The search field is in the head, between the page's title and the view tabs. On a phone it is a row of its own under the head.</li>
+  <li>It filters as you type, by a job's name and by its instruction text, in every group. Letter case is ignored.</li>
+  <li>A job that matches only by its instruction shows that text on a second line, so the row says why it is there. A job that matches by name stays one line. On a phone the instruction takes the schedule's place on the second line.</li>
+  <li>While a search is typed the Off group is open. With no match the list reads "No job matches."</li>
+  <li>The search belongs to the list view. The calendar and the flow keep their heads as they are.</li>
+</ul>
+
+<h2>Groups</h2>
+<div class="scroll">
+<table>
+  <tr><th>Group</th><th>Holds</th><th>Marker</th></tr>
+  <tr><td>Running</td><td>Jobs that run now, and jobs that wait for their turn to run.</td><td>The turning ring; orange while waiting, with "Waiting" before the schedule.</td></tr>
+  <tr><td>Failed</td><td>Jobs that are switched on and whose last run failed.</td><td>Red.</td></tr>
+  <tr><td>On</td><td>Every other job that is switched on.</td><td>Blue.</td></tr>
+  <tr><td>Off</td><td>Jobs that are switched off. Folded; the heading shows how many while it is folded.</td><td>Hollow.</td></tr>
+</table>
+</div>
+<ul>
+  <li>The groups come in that order. A group with no job shows no heading.</li>
+  <li>Inside a group the jobs are in name order. There is no sort control.</li>
+  <li>Heartbeat stays the first row, above the groups.</li>
+  <li>A job moves to another group when its status changes: Start moves it to Running, and it goes to On or Failed when the run ends.</li>
+</ul>
+
+<h2>A row</h2>
+<ul>
+  <li>On a desktop a row is one line: the marker in the margin, the name, the schedule, then two icon buttons. On a phone the schedule is a second line under the name.</li>
+  <li>The first button is Start. While the job runs or waits it is Stop. The second is Open topic; it is disabled while the job has no topic yet.</li>
+  <li>Both do what the open job's toolbar does today (<code>TodoJobToolbar</code>), with the same icons.</li>
+  <li>Pressing the rest of the row opens the job, as today.</li>
+  <li>Heartbeat's row has no buttons.</li>
+</ul>
+
+<h2>What goes away</h2>
+<ul>
+  <li>The composer above the list, and with it the note that links to the topic where the agent wrote the job, and the warning about pasted files.</li>
+  <li>On a desktop the Add button was in the composer. It moves to the head, between the search field and the view tabs. A phone keeps its floating Add button.</li>
+</ul>
+
+<h2>Sizes</h2>
+<div class="scroll">
+<table>
+  <tr><th>Part</th><th>Desktop</th><th>Phone</th></tr>
+  <tr><td>Row</td><td>44 high, one line</td><td>about 65 high, two lines</td></tr>
+  <tr><td>Name</td><td>15 / 22</td><td>16 / 24</td></tr>
+  <tr><td>Schedule, instruction line</td><td>13, muted</td><td>13 / 20, muted</td></tr>
+  <tr><td>Row buttons</td><td>32 round, 16 icon</td><td>44 square target, 18 icon</td></tr>
+  <tr><td>Search field</td><td>260 × 34</td><td>full width × 44</td></tr>
+  <tr><td>Add</td><td>34 round, primary, in the head</td><td>the floating button, unchanged</td></tr>
+  <tr><td>Group heading</td><td colspan="2">mono 11, uppercase, muted: the list's current Off heading</td></tr>
+  <tr><td>Marker, margin, column width</td><td colspan="2">unchanged (7 square in a 28 margin; the column is 760 wide at most)</td></tr>
+</table>
+</div>
+
+<h2>Build notes</h2>
+<ul>
+  <li>Failed needs the status of a job's last run. That comes from the run history (<code>GET /todo/runs/history</code>), which older runtimes do not have. Without it there is no Failed group and those jobs are in On.</li>
+  <li>Start, Stop and Open topic exist only for the open job (<code>runSelectedTaskNow</code>, <code>stopSelectedRun</code>, <code>openTaskTopic</code> in <code>todo-state.ts</code>). The row needs the same three for any job.</li>
+  <li>Whether Heartbeat can be started by hand was not checked. If it can, its row gets the same Start button.</li>
+  <li>Removing the composer removes <code>composeJob</code> and its state, the <code>todo_compose_*</code> texts in every language, and their tests. Whether the runtime keeps anything only for it was not checked.</li>
+  <li>The list is an <code>Each</code> in a <code>Scroll</code>. That is still fine for tens of jobs.</li>
+</ul>
+
+<h2>Not in scope</h2>
+<ul>
+  <li>The Today column beside the list. It stays as it is and is left out of the boards.</li>
+  <li>The calendar view and the flow view.</li>
+  <li>The page of an open job.</li>
+  <li>Sorting by anything other than the name.</li>
+</ul>
+</main>
+
+<script>
+(() => {
+  // id, name, schedule, instruction, status, no topic yet
+  const JOBS = [
+    ["j1", "Morning briefing", "Every day 08:00", "Read the calendar and unread mail, then send me a short briefing.", "on"],
+    ["j2", "Check PR reviews", "Every 30 min", "List open pull requests that wait for my review.", "run"],
+    ["j3", "Weekly usage report", "Mondays 10:00", "Sum last week's token usage by model and post the report.", "on"],
+    ["j4", "Summarize inbox", "Weekdays 09:30", "Summarize new mail by sender and mark what needs a reply.", "fail"],
+    ["j5", "Site uptime check", "Every 10 min", "Fetch the status page and tell me only when something is down.", "on"],
+    ["j6", "Dependency updates", "Fridays 16:00", "Check go.mod and package.json for new releases.", "on"],
+    ["j7", "Release notes draft", "After Check PR reviews", "Draft release notes from merged pull requests.", "wait"],
+    ["j8", "RSS digest", "Every day 12:00", "Read the feeds and write a digest of what is new.", "on", true],
+    ["j9", "Standup notes", "Weekdays 09:00", "Write standup notes from yesterday's commits and board moves.", "on"],
+    ["j10", "Back up memory", "Every day 03:00", "Copy memory.db to the backup folder and report its size.", "on"],
+    ["j11", "Close stale issues", "Sundays 20:00", "Comment on issues silent for 60 days and report the list.", "on"],
+    ["j12", "Disk space check", "Every 6 hours", "Warn me when a disk is over 85% full.", "on"],
+    ["j13", "Invoice reminder", "Day 25 of the month", "Remind me which invoices are not sent yet.", "off"],
+    ["j14", "Translate changelog", "After Release notes draft", "Translate the changelog and attach it to the report.", "off"],
+    ["j15", "Sync contacts", "Every day 02:00", "Sync the contact list with the address book.", "off", true],
+    ["j16", "Quarterly cost report", "Jan, Apr, Jul, Oct · day 1", "Report cloud cost for the last quarter.", "off"],
+  ];
+  const HEARTBEAT = ["hb", "Heartbeat", "Every 30 min", "", "on"];
+  const svg = (d, size = 16, extra = "") =>
+    `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"${extra}>${d}</svg>`;
+  const ICON = {
+    search: '<circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path>',
+    plus: '<path d="M8 3v10M3 8h10"></path>',
+    list: '<path d="M6 4h8M6 8h8M6 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"></path>',
+    calendar: '<rect x="2.5" y="3.5" width="11" height="10" rx="1.5"></rect><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"></path>',
+    flow: '<circle cx="4" cy="3.5" r="1.5"></circle><circle cx="12" cy="3.5" r="1.5"></circle><circle cx="8" cy="12.5" r="1.5"></circle><path d="M4 5v1.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V5M8 8.5V11"></path>',
+    start: '<path d="M5 3.2v9.6L12.5 8z"></path>',
+    stop: '<rect x="4" y="4" width="8" height="8" rx="1"></rect>',
+    topic: '<path d="M3 3.5h10v7.5H7.5L4.5 13.5V11H3z"></path>',
+    caret: '<path d="M6 4l4 4-4 4"></path>',
+  };
+  const esc = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+  function mount(root, phone) {
+    const state = { q: "", offOpen: false, flip: {} };
+    const add = `<button class="add" aria-label="Add a job" title="Add a job">${svg(ICON.plus, phone ? 22 : 16)}</button>`;
+    const search = `<label class="search">${svg(ICON.search)}<input aria-label="Search jobs" placeholder="Search jobs"></label>`;
+    const tab = (icon, label, current) =>
+      `<button class="tab${current ? " current" : ""}" aria-label="${label}" title="${label}"><span>${svg(icon)}</span></button>`;
+    const tabs = `<div class="tabs">${tab(ICON.list, "List", true)}${tab(ICON.calendar, "Calendar")}${tab(ICON.flow, "Flow")}</div>`;
+    root.innerHTML = phone
+      ? `<div class="head"><h3>Jobs</h3>${tabs}</div>${search}<div class="column"></div>${add}`
+      : `<div class="head"><h3>Jobs</h3>${search}${add}${tabs}</div><div class="column"></div>`;
+    const column = root.querySelector(".column");
+
+    // The mock-up's shortcut: a started job runs until it is stopped, and then is On.
+    const status = (job) => (state.flip[job[0]] ? (job[4] === "run" || job[4] === "wait" ? "on" : "run") : job[4]);
+    const row = (job, plain) => {
+      const q = state.q;
+      const st = status(job);
+      const active = st === "run" || st === "wait";
+      const when = st === "wait" ? `Waiting · ${job[2]}` : job[2];
+      const byText = q && !job[1].toLowerCase().includes(q);
+      const snippet = byText ? `<span class="snippet">${esc(job[3])}</span>` : "";
+      // A phone's second line is the schedule; the instruction takes its place when that is what matched.
+      const text = phone
+        ? `<span class="name">${esc(job[1])}</span>${snippet || `<span class="when">${esc(when)}</span>`}`
+        : `<span class="name">${esc(job[1])}</span>${snippet}`;
+      const buttons = plain
+        ? '<span class="spacer"></span>'
+        : `<button class="ib" data-run="${job[0]}" aria-label="${active ? "Stop" : "Start"}" title="${active ? "Stop" : "Start"}">${svg(active ? ICON.stop : ICON.start, phone ? 18 : 16)}</button>` +
+          `<button class="ib" aria-label="Open topic" title="Open topic"${job[5] ? " disabled" : ""}>${svg(ICON.topic, phone ? 18 : 16)}</button>`;
+      return (
+        `<div class="row${st === "off" ? " is-off" : ""}"><div class="margin"><span class="mark ${st}"></span></div>` +
+        `<div class="line"><button class="open">${text}</button>${phone ? "" : `<span class="when">${esc(when)}</span>`}${buttons}</div></div>`
+      );
+    };
+
+    function draw() {
+      const q = state.q;
+      const hit = (job) => !q || `${job[1]} ${job[3]}`.toLowerCase().includes(q);
+      const group = (...sts) => JOBS.filter((job) => sts.includes(status(job)) && hit(job)).sort((a, b) => a[1].localeCompare(b[1]));
+      let html = hit(HEARTBEAT) ? row(HEARTBEAT, true) : "";
+      for (const [name, jobs] of [["Running", group("run", "wait")], ["Failed", group("fail")], ["On", group("on")]]) {
+        if (jobs.length) html += `<h4 class="group">${name}</h4>${jobs.map((job) => row(job)).join("")}`;
+      }
+      const off = group("off");
+      const open = state.offOpen || !!q;
+      if (off.length) {
+        html += `<button class="group" data-off aria-expanded="${open}">${open ? "Off" : `Off&nbsp;&nbsp;${off.length}`}${svg(ICON.caret, 10)}</button>`;
+        if (open) html += off.map((job) => row(job)).join("");
+      }
+      column.innerHTML = html || '<p class="none">No job matches.</p>';
+    }
+
+    root.querySelector("input").addEventListener("input", (event) => {
+      state.q = event.target.value.trim().toLowerCase();
+      draw();
+    });
+    column.addEventListener("click", (event) => {
+      const run = event.target.closest("[data-run]");
+      if (run) state.flip[run.dataset.run] = !state.flip[run.dataset.run];
+      else if (event.target.closest("[data-off]")) state.offOpen = !state.offOpen;
+      else return;
+      draw();
+    });
+    draw();
+  }
+
+  mount(document.getElementById("desktop"), false);
+  mount(document.getElementById("phone"), true);
+})();
+</script>
+</body>
+</html>
