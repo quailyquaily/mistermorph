@@ -195,6 +195,8 @@ func TestAchievementsCanvas(t *testing.T) {
 	var state struct {
 		Badges []struct {
 			ID     string `json:"id"`
+			Name   string `json:"name"`
+			How    string `json:"how"`
 			Earned string `json:"earned"`
 			Count  int    `json:"count"`
 			Target int    `json:"target"`
@@ -204,46 +206,35 @@ func TestAchievementsCanvas(t *testing.T) {
 	if err := json.Unmarshal(kept.State, &state); err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Badges) != 12 || state.Totals["messages"] != 1 || state.Totals["lookups"] != 1 || state.Totals["streak"] != 1 {
+	if len(state.Badges) != 64 || state.Totals["messages"] != 1 || state.Totals["lookups"] != 1 || state.Totals["streak"] != 1 {
 		t.Fatalf("state = %+v", state)
 	}
-	// The page's set_goal action runs the plugin's own script, with no chat; "ask" is the agent's.
-	goal := func(id string) (string, error) {
-		t.Helper()
-		result, err := store.CanvasAction(context.Background(), CanvasActionRequest{Name: "achievements", Action: "set_goal", Args: json.RawMessage(`{"id":"` + id + `"}`)}, nil)
-		if err != nil {
-			return "", err
+	// The page shows; it does not act: the plugin declares no action, and its state has no goal.
+	if len(view.Actions) != 0 || strings.Contains(string(kept.State), "goal") {
+		t.Fatalf("actions = %+v, state = %s", view.Actions, kept.State)
+	}
+	if _, err := store.CanvasAction(context.Background(), CanvasActionRequest{Name: "achievements", Action: "set_goal", Args: json.RawMessage(`{"id":"century"}`)}, nil); err == nil {
+		t.Fatal("set_goal was taken")
+	}
+	for _, word := range []string{"set_goal", "Ask my agent", "Go for it", "http://", "https://"} {
+		if strings.Contains(view.HTML, word) {
+			t.Fatalf("the page has %q", word)
 		}
-		var left struct {
-			Goal string `json:"goal"`
-		}
-		if !result.Ran || result.State == nil || json.Unmarshal(result.State.State, &left) != nil {
-			t.Fatalf("set_goal %s = %+v", id, result)
-		}
-		return left.Goal, nil
 	}
-	if got, err := goal("century"); err != nil || got != "century" {
-		t.Fatalf("goal = %q, %v", got, err)
-	}
-	if got, err := goal("century"); err != nil || got != "" {
-		t.Fatalf("the same goal again = %q, %v", got, err)
-	}
-	if _, err := goal("no-such-badge"); err == nil || !strings.Contains(err.Error(), "no badge") {
-		t.Fatalf("an unknown badge: %v", err)
-	}
-	if _, err := goal("Bad Id"); err == nil {
-		t.Fatal("an id off the schema was taken")
-	}
-	if _, err := store.CanvasAction(context.Background(), CanvasActionRequest{Name: "achievements", Action: "ask", Args: json.RawMessage(`{"id":"century"}`)}, nil); err == nil || !strings.Contains(err.Error(), "chat") {
-		t.Fatalf("ask with no chat: %v", err)
-	}
-	if prompt := CanvasTaskPrompt(p.StateDir, "plugin:achievements#ask"); !strings.Contains(prompt, "Ask my agent") {
-		t.Fatalf("the ask task's prompt = %q", prompt)
-	}
+	seen := map[string]bool{}
 	for _, badge := range state.Badges {
+		seen[badge.ID] = true
+		// A badge not yet earned is a secret: the state does not say what it is.
+		if (badge.Earned == "") != (badge.Name == "") || (badge.Earned == "") != (badge.How == "") {
+			t.Fatalf("%s = %+v", badge.ID, badge)
+		}
+		// The page has an outline and a colour for every badge of the script.
+		if !strings.Contains(view.HTML, "\n"+badge.ID+"|") {
+			t.Fatalf("the page does not know %s", badge.ID)
+		}
 		switch badge.ID {
 		case "first-words":
-			if badge.Earned == "" || badge.Count != 1 {
+			if badge.Earned == "" || badge.Name != "First words" || badge.Count != 1 {
 				t.Fatalf("first-words = %+v", badge)
 			}
 		case "bookworm":
@@ -251,6 +242,9 @@ func TestAchievementsCanvas(t *testing.T) {
 				t.Fatalf("bookworm = %+v", badge)
 			}
 		}
+	}
+	if len(seen) != 64 {
+		t.Fatalf("%d different badges", len(seen))
 	}
 }
 
