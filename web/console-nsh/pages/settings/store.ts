@@ -2533,7 +2533,11 @@ export function createSettingsStore() {
       const apiKey = targetProfile ? llmFieldValue(targetProfile, targetEnv, credentialField) : llmFieldValue(state.llm, env, credentialField);
       const apiKeyRaw = targetProfile ? llmFieldEnvRawValue(targetEnv, credentialField) : llmFieldEnvRawValue(env, credentialField);
       return {
-        target_profile: targetProfile ? trimText(targetProfile._savedName) || trimText(targetProfile.name) : "",
+        // A duplicate not saved yet names its source: the server has the source's stored key, and
+        // uses it only while the provider and API base are still the source's.
+        target_profile: targetProfile
+          ? trimText(targetProfile._savedName) || trimText(targetProfile._copySecretFrom) || trimText(targetProfile.name)
+          : "",
         inference_provider: providerChoice,
         cloudflare_account_id:
           providerChoice === SETUP_PROVIDER_CLOUDFLARE

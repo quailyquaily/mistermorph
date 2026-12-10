@@ -10,6 +10,8 @@ const DIALOG = "id:settings-add-profile >> ";
 const PANE = "id:settings-profile-pane >> ";
 const DUPLICATE = "role:menuitem[Duplicate profile]";
 
+const LISTED = ["gpt-listed-a", "gpt-listed-b"];
+
 const STORED = { configured: true, source: "os", editable: true };
 
 type World = { llm: Record<string, any>; profiles: Record<string, any>[]; extra: Record<string, unknown> };
@@ -47,18 +49,28 @@ function view(w: World, revision: string) {
 /** The Models page over a fake server that keeps the saved profiles and records each PUT. */
 async function openModels(w: World = world()) {
   const puts: any[] = [];
+  const lookups: any[] = [];
   const { app } = await openConsole({
     location: "/e/default/settings/agent",
     api: {
       "GET /settings/agent": () => ({ body: view(w, "rev-1") }),
       "GET /auth/codex/status": { body: { status: { logged_in: false, access_token_present: false } } },
-      "POST /settings/agent/models": { body: { items: [] } },
+      "POST /settings/agent/models": (request) => {
+        lookups.push(request.json);
+        return { body: { items: LISTED } };
+      },
       "PUT /settings/agent": (request) => {
         const body: any = request.json;
         puts.push(body);
         const profile = body?.llm?.profile;
         if (profile) {
           const { original_name, copy_secret_from, ...fields } = profile;
+          // As the server does: a key the copy leaves out is its source's, and shows as configured.
+          const marks: any = w.extra.secret_fields;
+          const mark = copy_secret_from === "default" ? marks?.llm?.api_key : marks?.llm_profiles?.[copy_secret_from]?.api_key;
+          if (!original_name && mark && !("api_key" in fields)) {
+            marks.llm_profiles = { ...marks.llm_profiles, [fields.name]: { api_key: mark } };
+          }
           const at = w.profiles.findIndex((item) => item.name === (original_name || fields.name));
           if (at >= 0) w.profiles[at] = fields;
           else w.profiles.push(fields);
@@ -68,7 +80,7 @@ async function openModels(w: World = world()) {
     },
   });
   await app.waitFor("id:settings-profile-cheap");
-  return { app, puts, w };
+  return { app, puts, lookups, w };
 }
 
 async function duplicateDefault(app: any) {
@@ -212,7 +224,7 @@ test("A duplicate's name is checked like any new profile's", async () => {
 test("A stored secret shows as configured on the duplicate and is never sent: the save names the source", async () => {
   const secretFields = { llm: { api_key: STORED }, llm_profiles: { cheap: { api_key: STORED } } };
   for (const source of ["default", "cheap"]) {
-    const { app, puts } = await openModels(world({ secret_fields: secretFields }));
+    const { app, puts } = await openModels(world({ secret_fields: JSON.parse(JSON.stringify(secretFields)) }));
     if (source === "default") {
       await duplicateDefault(app);
     } else {
@@ -233,6 +245,81 @@ test("A stored secret shows as configured on the duplicate and is never sent: th
     expect(profile.copy_secret_from).toBe(source);
     app.dispose();
   }
+});
+
+test("The model picker in a duplicate asks for its source's models: the server has the source's stored key", async () => {
+  const secretFields = () => ({ llm: { api_key: STORED }, llm_profiles: { cheap: { api_key: STORED } } });
+  const endpoints: Record<string, string> = { default: "https://gw.example/v1", cheap: "https://cheap.example/v1" };
+  for (const source of ["default", "cheap"]) {
+    const { app, puts, lookups } = await openModels(world({ secret_fields: secretFields() }));
+    if (source === "default") {
+      await duplicateDefault(app);
+    } else {
+      await duplicateFromPane(app, source);
+      await app.press("id:settings-profile-duplicate");
+      await app.waitFor("id:settings-add-profile-name");
+    }
+    // The name typed for the copy is not what the lookup names.
+    await app.type("id:settings-add-profile-name", "twin");
+    await app.waitUntil(() => app.enabled(`${DIALOG}id:llm-model-picker`));
+    let sent = lookups.length;
+    await app.press(`${DIALOG}id:llm-model-picker`);
+    await app.waitUntil(() => lookups.length > sent);
+    expect(lookups[sent].target_profile).toBe(source);
+    expect(lookups[sent].api_key).toBe("");
+    expect(lookups[sent].inference_provider).toBe("openai_response_compatible");
+    expect(lookups[sent].endpoint).toBe(endpoints[source]);
+    await app.waitFor("id:setup-picker-list >> text:gpt-listed-a");
+    expect(app.count("id:setup-picker-error")).toBe(0);
+    // A model picked from the list goes into the copy.
+    await app.press("id:setup-picker-list >> text:gpt-listed-b");
+    await app.waitUntil(() => app.value(`${DIALOG}id:llm-model`) === "gpt-listed-b");
+
+    // Saved, the copy is looked up under its own name.
+    await app.press("id:settings-add-profile-save");
+    await app.waitFor("id:settings-add-profile", { state: "gone" });
+    expect(puts[puts.length - 1].llm.profile.model).toBe("gpt-listed-b");
+    await app.press("id:settings-profile-twin");
+    await app.waitUntil(() => app.value("id:settings-profile-name") === "twin");
+    sent = lookups.length;
+    await app.press(`${PANE}id:llm-model-picker`);
+    await app.waitUntil(() => lookups.length > sent);
+    expect(lookups[sent].target_profile).toBe("twin");
+    app.dispose();
+  }
+});
+
+test("A key typed in a duplicate goes with its model lookup", async () => {
+  const { app, lookups } = await openModels(world({ secret_fields: { llm_profiles: { cheap: { api_key: STORED } } } }));
+  await duplicateFromPane(app, "cheap");
+  await app.press("id:settings-profile-duplicate");
+  await app.waitFor("id:settings-add-profile-name");
+  await app.press(`${DIALOG}label:Replace`);
+  await app.type(`${DIALOG}id:llm-api_key-input`, "sk-typed-in-copy");
+  const sent = lookups.length;
+  await app.press(`${DIALOG}id:llm-model-picker`);
+  await app.waitUntil(() => lookups.length > sent);
+  expect(lookups[sent].target_profile).toBe("cheap");
+  expect(lookups[sent].api_key).toBe("sk-typed-in-copy");
+});
+
+test("An ordinary Add Profile still looks its models up under the name typed", async () => {
+  const { app, lookups } = await openModels();
+  await app.press("id:settings-profile-add");
+  await app.waitFor("id:settings-add-profile-name");
+  await app.type("id:settings-add-profile-name", "fresh");
+  await app.press(`${DIALOG}id:llm-provider-trigger`);
+  await app.waitFor("id:inference-provider-dialog");
+  await app.press("id:inference-provider-dialog >> text:OpenAI >> nth=0");
+  await app.waitFor("id:inference-provider-dialog", { state: "gone" });
+  await app.type(`${DIALOG}id:llm-api_key-input`, "sk-fresh");
+  await app.waitUntil(() => app.enabled(`${DIALOG}id:llm-model-picker`));
+  const sent = lookups.length;
+  await app.press(`${DIALOG}id:llm-model-picker`);
+  await app.waitUntil(() => lookups.length > sent);
+  expect(lookups[sent].target_profile).toBe("fresh");
+  expect(lookups[sent].api_key).toBe("sk-fresh");
+  await app.waitFor("id:setup-picker-list >> text:gpt-listed-a");
 });
 
 test("A source without a stored secret gives a duplicate that shows none", async () => {
