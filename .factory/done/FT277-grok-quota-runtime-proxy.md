@@ -46,3 +46,6 @@ notes:
 - Merged current master and fixed proxy precedence: the Grok quota child uses bypass settings from the same source as its proxy, plus loopback. Regression tests cover both directions.
 - Claude Code found no issues in the four changed Go files. The same Claude session authored the two fix commits. Formatting, full Go vet and tests (umask 022), and coderusage race tests passed. No installs.
 - Live Grok/proxy routing and Windows execution were not tested. Runtime inheritance covers environment proxies, not a macOS system-only proxy.
+
+## factory · 2026-12-10 12:09
+Shipped: merged into `master` at `aee031259cd78afb7d94d8f1c32ef4e26fb09ba6` (merge of `factory/FT274-grok-quota-runtime-proxy` head `a3da5229`), tagged `v0.3.180` and pushed atomically. Full `test` (gofmt, go vet ./..., go test ./...) passed on merged master. PR #96 auto-merged when its head entered `master`; close comment added as PR comment. Branch `factory/FT274-grok-quota-runtime-proxy` not deleted (no `clean` in ship actions). Live Grok/proxy routing and Windows execution were not tested.
