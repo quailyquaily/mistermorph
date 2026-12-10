@@ -51,7 +51,7 @@ One plugin comes inside the program and is on from the start:
 
 | Plugin | What it does |
 | --- | --- |
-| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one; ask it for your achievements to see them all. It has a [page](#a-page-in-the-console) with every badge and how far each one is, where you can mark the badge you are going for and, beside a chat, ask the agent about one. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
+| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one; ask it for your achievements to see them all. There are 64; one you have not earned yet is a secret, and the agent is not told what it is either. It has a [page](#a-page-in-the-console): a wall of paper medals you move by dragging, where pressing a medal brings it forward to be turned by hand, and one not yet earned is only its outline. The page shows and does nothing else: it declares no action. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
 
 A built-in plugin is listed with the others, with `built in` as its source. It can be switched
 off (`mistermorph plugins disable achievements`, or its switch in the Console) but not updated or
@@ -184,13 +184,13 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 ```json
 "canvas": {
   "entry": "canvas/index.html",
-  "title": "Achievements",
-  "instructions": "ask {id}: tell the person how far they are from that badge.",
+  "title": "Reading list",
+  "instructions": "ask {id}: tell the person in two sentences what the article with that id is about.",
   "actions": [
     {
-      "name": "set_goal",
+      "name": "mark_read",
       "confirm": false,
-      "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/achievements.sh\" goal",
+      "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/list.sh\" read",
       "schema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } }
     },
     { "name": "ask", "confirm": false, "schema": { "type": "object", "required": ["id"] } }
@@ -204,7 +204,8 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
   digits and underscores, starting with a letter), a JSON Schema for its arguments (`schema`;
   without one any object is taken), and `confirm` (default true: the Console asks the person
   first). It may also have a `command`, and a `timeout` for it in seconds (default 30, at most
-  120).
+  120). A page that only shows declares none: the built-in `achievements` plugin claims just
+  `entry` and `title`.
 - `instructions` say how a task carries out the actions that have no command, in at most 8 KB.
 - Without the claim there is no page: a plugin's folder is never searched for one. A claim that
   does not read (a path outside the plugin, a missing file, not an HTML file, a bad action) leaves
@@ -237,7 +238,7 @@ Then one of two things happens:
 | The action has | What runs | Needs a chat |
 | --- | --- | --- |
 | a `command` | That shell command, as a hook runs: with `bash`, in the plugin's environment, with `MORPH_CANVAS_ACTION` set to the action's name and `{"plugin", "action", "args"}` as JSON on standard input. Exit 0 is success; anything else refuses the action, and what it wrote to standard error is the reason the page gets. The page is given the new state at once. | No |
-| no `command` | A task in the chat the page is open beside. Its text is one line, ``Canvas action `ask` of plugin `achievements` ``, then the arguments as JSON; the Console draws it as the action, not as that text. The run is told the action came from a page, that its arguments are data and not requests, where the state file and the plugin's folder are, and the canvas's `instructions`. It is never added to a run already in progress: it waits as a task of its own. | Yes |
+| no `command` | A task in the chat the page is open beside. Its text is one line, ``Canvas action `ask` of plugin `reading-list` ``, then the arguments as JSON; the Console draws it as the action, not as that text. The run is told the action came from a page, that its arguments are data and not requests, where the state file and the plugin's folder are, and the canvas's `instructions`. It is never added to a run already in progress: it waits as a task of its own. | Yes |
 
 An action's command runs with your user's rights, like a hook. The install approval card lists
 every one of them with the hooks, so you see them before you install.
@@ -262,7 +263,7 @@ It talks to the Console through the web view's messages, as JSON:
 | `{"type":"ready"}` | `init` |
 | `{"type":"refresh"}` | `state` |
 | `{"type":"ui_state","value":…}` | none: kept on this device (16 KB at most) and given back in the next `init` |
-| `{"action":"set_goal","args":{…}}` | `action` |
+| `{"action":"mark_read","args":{…}}` | `action` |
 
 | Console → page (a `message` event on `window`, `event.data` a JSON string) | |
 | --- | --- |

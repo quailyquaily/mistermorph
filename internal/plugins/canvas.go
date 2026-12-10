@@ -23,9 +23,9 @@ import (
 //
 //	"canvas": {
 //	  "entry": "canvas/index.html",
-//	  "title": "Achievements",
+//	  "title": "Reading list",
 //	  "instructions": "...",
-//	  "actions": [{"name": "set_goal", "command": "bash \"${MORPH_PLUGIN_ROOT}/goal.sh\"", "schema": {...}}]
+//	  "actions": [{"name": "mark_read", "command": "bash \"${MORPH_PLUGIN_ROOT}/read.sh\"", "schema": {...}}]
 //	}
 //
 // The Console shows it in a sandboxed frame, under a policy that lets it load nothing and call
