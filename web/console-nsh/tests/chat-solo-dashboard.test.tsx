@@ -338,6 +338,46 @@ test("a topic open in a window nobody looks at is not viewed: its completion wai
   expect(inGroup(app, "waiting", ["a"])).toEqual([]);
 });
 
+test("desktop Solo home follows both phases when the last window event said hidden", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 1)], activity: [idle("a", "t1", 60)] });
+  let attention: { visible: boolean; focused: boolean } | null = { visible: true, focused: true };
+  const { app } = await openSoloWork(w, {
+    location: "/e/default/chat/a",
+    runtime: "desktop",
+    os: "macos",
+    features: ["windowAttention"],
+    host: { "morph.visibility.get": () => attention },
+  });
+  await app.waitFor("text:Conversation of a.");
+  await app.host.send("morph.visibility", { visible: false, focused: false });
+  // The native read can also be momentarily unavailable on activation. Neither reading should
+  // prevent the dashboard from learning about work. Only clearing unread needs a focus check.
+  attention = null;
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await openGroups(app, ["working"]);
+  // Include a live thread beyond the loaded page: activity and its topic record both matter.
+  w.byID = [thread("b", "Beta", 0)];
+  w.activity = [running("a", { latest_done_task_id: "t1", latest_done_at: at(60) }), running("b")];
+  await poll(app);
+  expect(inGroup(app, "working", ["a", "b"])).toEqual(["a", "b"]);
+
+  w.activity = [idle("a", "t2", 0)];
+  await poll(app);
+  expect(inGroup(app, "waiting", ["a"])).toEqual(["a"]);
+  expect(inGroup(app, "working", ["a"])).toEqual([]);
+  expect(app.count("id:solo-thread-a-done")).toBe(1);
+
+  attention = { visible: true, focused: true };
+  await app.press(row("a"));
+  await app.waitFor("text:Conversation of a.");
+  await poll(app);
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  expect(inGroup(app, "waiting", ["a"])).toEqual([]);
+  expect(app.count("id:solo-thread-a-done")).toBe(0);
+});
+
 test("desktop opening an unread reply uses live window attention even if the last event said unfocused", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [running("a"), running("b")] });
   const { app } = await openSoloWork(w, {

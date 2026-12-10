@@ -34,7 +34,7 @@ import { normalizeFinishedTodoRuns, todoRunList, TODO_RUN_RUNNING } from "../../
 import { todoTopicID } from "../../lib/core/todo-topic.js";
 import { EMPTY_TOPIC_LAYOUT, normalizeTopicLayout, orderGroupTopics } from "../../lib/core/topic-layout.js";
 import { sameTopicTags } from "../../lib/core/topic-tags.js";
-import { isVisible, onVisibilityChange } from "../../lib/platform";
+import { isDesktop, isVisible, onVisibilityChange } from "../../lib/platform";
 import { authState } from "../../lib/stores/index.js";
 import { topicActivity, topicActivityError, topicActivityLoaded, topicsEndpointRef, useTopicActivity } from "../../lib/topicActivity";
 import { createOlderTopicPages } from "../chat/olderTopics";
@@ -47,6 +47,8 @@ const PAGE_FRESH_MS = 4000;
 const PAGE_WAIT_MS = 15000;
 /** Every how many looks the older pages that were read are read again, to notice what was deleted. */
 const FULL_EVERY = 6;
+// Keep the topic records and activity in step on desktop, even after a stale window event.
+const canRefreshWork = () => isDesktop() || isVisible();
 
 /** A thread's row (or a pinned topic's): its topic and what it asks of the reader (lib/core/solo-overview.js `topicAttention`). */
 export interface SoloThreadRow {
@@ -456,7 +458,7 @@ effect(() => {
     // Nothing to ask for any more: an earlier failure says nothing now.
     const failures = [...lookupFailed()].filter((id) => ids.includes(id));
     if (failures.length !== lookupFailed().size) lookupFailed.set(new Set(failures));
-    if (!ref || !isVisible()) return;
+    if (!ref || !canRefreshWork()) return;
     for (const id of ids) {
       if (lookingUp().has(id)) continue;
       const was = gone.get(id);
@@ -543,7 +545,7 @@ export const soloJobsError = () => runsError() || topicActivityError() || pagesE
 
 async function refresh(full: boolean) {
   const ref = untracked(topicsEndpointRef);
-  if (!ref || untracked(users) === 0 || !isVisible()) return;
+  if (!ref || untracked(users) === 0 || !canRefreshWork()) return;
   look.update((count) => count + 1);
   await Promise.all([readPages(ref, full), readRuns(ref)]);
 }
@@ -573,7 +575,7 @@ effect(() => {
   cleanup(() => clearInterval(timer));
 });
 onVisibilityChange(() => {
-  if (isVisible()) void refresh(false);
+  if (canRefreshWork()) void refresh(false);
 });
 
 // A run whose topic is not there yet is named by its job. Read once for each such job.

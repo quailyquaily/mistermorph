@@ -11,7 +11,7 @@ import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { endpointState, runtimeApiFetchForEndpoint, runtimeEndpointByRef } from "./core/context.js";
 import { todoTopicsEndpointRef } from "./core/todo-topic.js";
 import { createTopicActivityTracker, topicActivitySignature } from "./core/topic-activity.js";
-import { canReadLiveWindowAttention, hasFocus, isVisible, onVisibilityChange, readLiveWindowAttention } from "./platform";
+import { canReadLiveWindowAttention, hasFocus, isDesktop, isVisible, onVisibilityChange, readLiveWindowAttention } from "./platform";
 import { authState } from "./stores/index.js";
 
 const REFRESH_INTERVAL_MS = 5000;
@@ -100,8 +100,10 @@ export async function refreshTopicActivity() {
   const here = () => untracked(followed) && boundRef === ref && untracked(topicsEndpointRef) === ref;
   try {
     const live = canReadLiveWindowAttention();
-    // Keep the hidden-window polling guard, but don't get stuck if its last event was stale.
-    if (!isVisible() && (!live || !(await readLiveWindowAttention())?.visible)) return;
+    // Native visibility can be stale or the host can fail to answer, even while Solo is shown.
+    // A mounted desktop view must still learn what is running. Window attention only decides
+    // whether a reply was viewed, not whether it can appear in the dashboard.
+    if (!isDesktop() && !isVisible()) return;
     if (!here() || !tracker.isLatest(request)) return;
     const data = await runtimeApiFetchForEndpoint(ref, "/topics/activity");
     if (!here() || !tracker.isLatest(request)) return;
