@@ -254,6 +254,14 @@ export function ProfilePane(props: { s: SettingsStore }) {
                 testID="settings-profile-test"
               />
               <Button
+                variant="outlined"
+                icon="PhCopy"
+                label={t("settings_agent_profile_duplicate")}
+                disabled={s.duplicateProfileDisabled()}
+                onPress={() => s.duplicateProfile(untracked(profile)._key)}
+                testID="settings-profile-duplicate"
+              />
+              <Button
                 variant="ghost-danger"
                 icon="PhTrash"
                 label={t("settings_agent_profile_delete")}
