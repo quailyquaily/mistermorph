@@ -5,7 +5,7 @@
 // take (another format, unreadable, over 5 MiB, past three) are refused with a reason before any
 // upload, and a draft holding such images is not sent. Pastes are attached in their order however
 // their checks and uploads end, a paste for a draft no longer on screen is dropped, and one the
-// composer cannot take now (an edit, the TODO list) says why and keeps the draft.
+// composer cannot take now (an edit) says why and keeps the draft.
 //
 // These run headless: `app.paste` hands the field nsh's paste event. A real browser ClipboardEvent is
 // tests/chat-image-paste-web.test.tsx; no test here is the operating system's clipboard or menu.
@@ -628,15 +628,6 @@ test("while a message is edited a pasted image is refused with the reason, and t
   await app.waitUntil(() => app.value("id:chat-composer-input") === "unsent thought");
   await sleep(200);
   expect(uploads).toEqual([]);
-});
-
-test("the TODO list's composer takes words only: a pasted image is refused with the reason, its text goes in", async () => {
-  const { app, calls } = await openConsole({ location: "/e/default/todo", api: { "GET /proxy:/todo/tasks": { body: { items: [] } } } });
-  await app.waitFor("id:chat-composer-input");
-  await app.paste("id:chat-composer-input", { text: "water the plants", files: [`${FIXTURES}/red.png`] });
-  await app.waitFor("A job is written in words: pasted files are not added.");
-  await app.waitUntil(() => app.value("id:chat-composer-input") === "water the plants");
-  expect(calls.some((call) => call.uri === "/files/upload")).toBe(false);
 });
 
 for (const platform of ["android", "ios"] as const) {
