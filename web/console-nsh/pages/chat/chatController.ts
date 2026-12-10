@@ -173,7 +173,7 @@ import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
 import { createTodoJobControl } from "../../components/chat/todoJob";
 import { attentionWorks, isPinnedTopic, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
-import { acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
+import { acknowledgeOpenedTopic, acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
 import { SystemBackScope } from "../../lib/systemBack";
 import { beginTopicsPage, soloThreads as soloThreadsOfGroup, type SoloThreadGroup } from "../solo/soloWork";
 
@@ -1516,7 +1516,7 @@ export function createChatController() {
   }
 
   /**
-   * Opens a topic from Solo's chips, thread cards and dashboard; on a phone, Back from it returns to Solo.
+   * Opens a topic on a press in Solo's chips, thread cards or dashboard; on a phone, Back from it returns to Solo.
    * `topic`: what is known of it, for one that is on no page of the topic list read so far.
    */
   function openTopicFromSolo(topicID: string, topic: any = null) {
@@ -1534,6 +1534,7 @@ export function createChatController() {
     batch(() => {
       selectTopic(id, fromSolo ? { turn: "push" } : {});
       if (fromSolo) soloReturn.set({ endpointRef: String(untracked(submitEndpointRef) || "").trim(), topicID: id });
+      acknowledgeOpenedTopic(id);
     });
   }
 

@@ -402,6 +402,44 @@ test("desktop opening an unread reply uses live window attention even if the las
   expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["b"]);
 });
 
+test("desktop pressing an unread Solo row moves it to Other threads without waiting for native attention", async () => {
+  const ids = ["a", "b", "c", "d"];
+  const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2), thread("c", "Gamma", 3), thread("d", "Delta", 4)], activity: [running("a"), running("b"), asking("c"), approving("d")] });
+  const { app } = await openSoloWork(w, {
+    runtime: "desktop",
+    platform: "macos",
+    features: ["windowAttention"],
+    host: { "morph.visibility.get": { visible: false, focused: false } },
+  });
+  await app.host.send("morph.visibility", { visible: false, focused: false });
+  w.activity = [idle("a", "t1", 0), idle("b", "u1", 0), asking("c"), approving("d")];
+  await poll(app);
+  await openGroups(app, ["other"]);
+  expect(inGroup(app, "waiting", ids)).toEqual(ids);
+  expect(app.count("id:solo-thread-a-done")).toBe(1);
+
+  await app.press(row("a"));
+  await app.waitFor("text:Conversation of a.");
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  expect(grouped(app, ids)).toEqual([["b", "c", "d"], [], ["a"]]);
+  expect(app.count("id:solo-thread-a-done")).toBe(0);
+
+  for (const id of ["c", "d"]) {
+    await app.press(row(id));
+    await app.waitFor(`text:Conversation of ${id}.`);
+    await app.press("id:solo-home");
+    await app.waitFor("text:Solo answers here.");
+  }
+  await poll(app);
+  expect(grouped(app, ids)).toEqual([["b", "c", "d"], [], ["a"]]);
+
+  // Coming back to Solo did not acknowledge this thread’s next reply.
+  w.activity[0] = idle("a", "t2", 0);
+  await poll(app);
+  expect(grouped(app, ids)).toEqual([ids, [], []]);
+});
+
 test("desktop a stale focused event cannot mark a background reply as viewed", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1)], activity: [running("a")] });
   const { app } = await openSoloWork(w, {
