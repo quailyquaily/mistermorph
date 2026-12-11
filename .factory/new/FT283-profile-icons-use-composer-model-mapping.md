@@ -16,3 +16,32 @@
 - 匹配不到时与 composer 一致：显示通用图标，不退回首字母文字。
 - 同一 profile 在 composer 下拉和 Settings 卡片显示同一个图标；有回归测试覆盖「同一 modelName 两处一致」与「无匹配时两处都是通用图标」。
 - 只改图标来源，不动 provider 路由/保存逻辑。
+
+## factory · plan · 2026-12-12 08:05
+
+**Behaviour.** The Settings → Models profile rows (`ProfileRow` in `pages/settings/sections/AgentSection.tsx`) pick their mark by *model name*, exactly as the composer's profile dropdown does, instead of by provider id.
+- Composer today: `composerLLMProfileItems()` (chatController.ts:692) calls `modelVendorMeta(profile.modelName)`, where `modelName` is normalized from the profile's `model` (lib/core/chat-llm-profiles.js:8-13). No match ⇒ `icon: ""` and the item shows `PhCpu`.
+- Settings today: `ProfileRow` renders `ProviderLogo item={provider()}`; `ProviderLogo` → `inferenceProviderLogo(value)` keys `INFERENCE_PROVIDER_LOGOS` by provider id, and falls back to *initials* when there is no logo.
+- After: the same `modelVendorMeta(profile.model)` drives the Settings row; no match draws the same generic chip (`PhCpu`), never initials. The two surfaces then show one mark for one `modelName`.
+- Provider-vs-model divergence cases the item names (openai_chat_compatible/magpie/cc_switch routing a qwen model, model names matching no prefix rule, route-only entries like openai_codex/xai_oauth) all resolve the same way on both sides.
+- The provider picker (`InferenceProviderPicker`, its dialog and trigger) is **not** touched: it picks a *provider*, so it keeps `inferenceProviderLogo`.
+- Empty/whitespace `model`: `modelVendorMeta("")` returns no icon, so the row shows the chip — matching the composer's default row with no model.
+
+**Scope.**
+- Change: the profile-row mark source in Settings (icon only). Reuse the existing plate (`LogoMark`) with `fallbackIcon="PhCpu"` and no `fallbackText`, so no-match is a chip like the composer.
+- The store's `profileLogo(profile)` helper (store.ts:1289) is updated to the model-based rule too (it is the named "profile row logo" helper; keep it consistent so no dead provider-based path stays).
+- Left out on purpose: `providerItems`, provider routing/saving, `inferenceProviderLogo`, the provider picker, `profileSummary` (it legitimately shows the provider + model as text), the composer.
+
+**Decisions.**
+- *Field name*: Settings profiles carry `model` (buildEmptyLLMForm, store.ts), not `modelName`; the composer's `modelName` is `raw.model`. So the row reads `props.profile.model`.
+- *Fallback*: generic chip, not initials — the item's acceptance says "匹配不到时与 composer 一致：显示通用图标，不退回首字母文字". Tests that asserted `settings-profile-logo-none.circle >> text:LLM` must change to expect `PhCpu`.
+- *Reuse over a new component*: the row keeps a circle plate of the same size/testID; only the `src`/fallback logic changes, so the plate/styling tests stay valid.
+- *Keep `profileLogo` in the store*: it is exported (store.ts:3777); update it in place rather than delete, so any future consumer gets the model-based rule.
+
+**Checking.**
+- Update `tests/logo-marks.test.tsx`:
+  - The Settings block's fixture must give profiles a `model` per row and assert the icon follows the **model** (the same `MODELS` used by the composer), so "same modelName ⇒ same icon on both surfaces" holds row by row.
+  - Add the "no known vendor ⇒ chip on both sides" case: the composer's `house` row and a Settings profile with a `house-model-7` model both show `PhCpu`, and neither shows initials.
+  - Replace the old provider-based expectation (`settings-profile-logo-none.circle >> text:LLM`).
+- Run `web/console-nsh/scripts/test.sh` (the Console's required run) and `nsh check` in `web/console-nsh`.
+- By hand: open Settings → Models with a `magpie`/`cc_switch` profile whose model is `qwen*` and confirm the card shows Qwen, the same as the composer dropdown.
