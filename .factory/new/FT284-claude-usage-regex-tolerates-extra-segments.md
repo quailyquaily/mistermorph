@@ -27,3 +27,26 @@ Current week (Fable): 86% used · resets Dec 16, 3pm (Asia/Tokyo)
 - 上面三行原文 → `ParseClaudeUsage` 返回 3 个 windows：five_hour、seven_day、seven_day_fable，used 分别 57/48/86，resets 分别解析正确（Asia/Tokyo → UTC）。
 - 老格式（`% used · resets ...` 与 `% used` 无 resets）仍按现有测试通过。
 - 复现测试进 testdata 或单测，防回归。
+
+## factory · plan · 2026-12-12 08:55
+**Behaviour**
+- `claudeUsageLine` matches a line that starts `Current session:` / `Current week (<model>):` followed by `<n>% used` and then any number of ` · … ` segments, ending the line. After `% used` the remaining tail is kept as one capture.
+- The reset time is found by searching that tail for `· resets <time>$` (rightmost match), not by requiring `resets` to follow `% used` directly.
+- A line with `% used` and no `resets` at all still matches; the window gets no `ResetsAt`.
+- The three real lines from the report parse to three windows: `five_hour` 57, `seven_day` 48, `seven_day_fable` 86, in that order (sort by kind), each with its reset parsed (Asia/Tokyo → UTC).
+- Old-format lines (`…% used · resets Nov 14, 12:10am (Asia/Tokyo)` and `…% used` with nothing after) behave exactly as before.
+
+**Scope**
+- Change only `internal/coderusage/claude_read.go` (`claudeUsageLine` and the `ParseClaudeUsage` loop that reads the captures).
+- Add tests to `internal/coderusage/coderusage_test.go` covering the new CLI format and a regression case for the old format. May add a `testdata` fixture; tests are table-driven per repo style.
+- Left out: any frontend/rendering change (report says rendering is fine), any change to `claudeReset` (reset parsing is correct), any change to other backends.
+
+**Decisions**
+- Implement the "match `% used`, then find `resets …` in the tail" approach rather than enumerating known extra segment shapes, so an unknown future segment does not drop the line again. Default taken because the report asks for exactly this tolerance.
+- Keep the tail capture non-greedy and anchor `resets` to the line end so a leading segment containing the word "resets" is not chosen over the real reset.
+- If a line has `% used` but the tail is malformed, still emit the window without `ResetsAt` (matches current "optional group" intent) instead of dropping it.
+
+**Checking**
+- Go tests: new + existing cases in `TestParseClaudeUsage`, run via `go test ./internal/coderusage/`.
+- The repo `test` command (`gofmt -l`, `go vet ./...`, `go test ./...`) must pass.
+- By hand: feed the exact three report lines and confirm 3 windows with 57/48/86.
