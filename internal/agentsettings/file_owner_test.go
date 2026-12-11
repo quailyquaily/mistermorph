@@ -14,7 +14,9 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/configbootstrap"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
+	"github.com/quailyquaily/mistermorph/internal/configrevision"
 	"github.com/quailyquaily/mistermorph/internal/configsettings"
+	"github.com/quailyquaily/mistermorph/internal/configstore"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/secretkeys"
@@ -1868,4 +1870,38 @@ func TestFileOwnerCopiesSecretsToADuplicatedProfile(t *testing.T) {
 			t.Fatalf("saved profile lost its own secret:\n%s", block)
 		}
 	})
+}
+
+// agent.db renders the config from its rows, so the document it gives back is not the one a save
+// wrote: the revision a save answers with must be the stored one, or the next save is refused.
+func TestFileOwnerSaveAnswersWithTheStoredRevisionOfAnAgentDBConfig(t *testing.T) {
+	configPath := configstore.DBConfigPath(t.TempDir())
+	initial := "llm:\n  provider: openai\n  model: gpt-5.2\n  api_key: sk-test\n  profiles:\n    morph_router_voice:\n      inference_provider: openai_response_compatible\n      endpoint: https://router.mistermorph.com/api\n      model: openai/gpt-4o-mini-transcribe\n      api_key: ${MORPH_ROUTER_API_KEY}\n"
+	if err := configstore.WriteFile(configPath, []byte(initial)); err != nil {
+		t.Fatal(err)
+	}
+	owner := NewFileOwner(FileOwnerOptions{ConfigPath: configPath, Reader: readFileOwnerTestConfig(t, configPath)})
+	view, err := owner.View(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"llm":{"profile":{"original_name":"morph_router_voice","name":"morph_router_voice","description":"","abilities":["transcription"],"inference_provider":"openai_response_compatible","provider":"","endpoint":"https://router.mistermorph.com/api","model":"openai/gpt-4o-mini-transcribe","context_window_tokens":"","supports_image_parts":"","headers":{},"cache_ttl":"","cache_key_prefix":"","request_timeout":"","temperature":"","reasoning_budget_tokens":"","azure_deployment":"","reasoning_effort":"","tools_emulation_mode":"","api_key":"${MORPH_ROUTER_API_KEY}","bedrock_aws_key":"","bedrock_aws_secret":"","bedrock_aws_session_token":"","bedrock_aws_profile":"","bedrock_region":"","bedrock_model_arn":"","cloudflare_api_token":"","cloudflare_account_id":""}}}`
+	for i := 0; i < 2; i++ {
+		var update AgentSettingsUpdate
+		if err := json.Unmarshal([]byte(body), &update); err != nil {
+			t.Fatal(err)
+		}
+		update.ConfigRevision = view.ConfigRevision
+		view, err = owner.Update(context.Background(), update)
+		if err != nil {
+			t.Fatalf("save %d: %v", i+1, err)
+		}
+		stored, err := configrevision.Read(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Revision != view.ConfigRevision {
+			t.Fatalf("save %d: revision = %s, want the stored %s", i+1, view.ConfigRevision, stored.Revision)
+		}
+	}
 }

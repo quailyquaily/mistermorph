@@ -680,7 +680,7 @@ func (o *FileOwner) persistedView(serialized []byte) (AgentSettingsView, error) 
 		ConfigValid:    true,
 		ConfigSource:   "config",
 		ReadOnly:       false,
-		ConfigRevision: configrevision.Hash(serialized),
+		ConfigRevision: configrevision.Saved(o.configPath, serialized),
 		ConfigValues:   configView.Values,
 		FieldStates:    configView.FieldStates,
 	}, nil

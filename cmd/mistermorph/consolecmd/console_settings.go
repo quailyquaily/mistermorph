@@ -648,7 +648,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"env_managed":      envManaged,
 		"secret_fields":    secretFields,
 		"config_path":      configPath,
-		"config_revision":  configrevision.Hash(serialized),
+		"config_revision":  configrevision.Saved(configPath, serialized),
 		"config_values":    configView.Values,
 		"field_states":     configView.FieldStates,
 		"apply_mode":       applyResult.ApplyMode,
