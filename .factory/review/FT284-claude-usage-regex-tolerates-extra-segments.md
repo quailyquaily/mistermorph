@@ -1,3 +1,7 @@
+---
+branch: factory/FT284-claude-usage-regex-tolerates-extra-segments
+round: 1
+---
 # Claude /usage parsing drops windows when the CLI adds progress segments
 
 ## lyric · 2026-12-12 07:50
@@ -50,3 +54,11 @@ Current week (Fable): 86% used · resets Dec 16, 3pm (Asia/Tokyo)
 - Go tests: new + existing cases in `TestParseClaudeUsage`, run via `go test ./internal/coderusage/`.
 - The repo `test` command (`gofmt -l`, `go vet ./...`, `go test ./...`) must pass.
 - By hand: feed the exact three report lines and confirm 3 windows with 57/48/86.
+
+## factory · 2026-12-12 09:10
+Built on `factory/FT284-claude-usage-regex-tolerates-extra-segments` (commit 2bc1fffd).
+- **What changed**: `internal/coderusage/claude_read.go` — `claudeUsageLine` now matches `<n>% used` and keeps the whole tail as one capture; a second regex (`claudeUsageReset`) pulls the reset from the tail's rightmost `resets …$`, so any number of ` · ` progress segments are tolerated. A missing or unparseable reset still yields the window, with `ResetsAt` empty. `internal/coderusage/coderusage_test.go` adds the real three-line /usage sample, the old format, multiple `resets`, and missing/invalid reset cases.
+- **Decisions**: tail-then-search for `resets` instead of enumerating segment shapes; `resets` anchored to the line end so a segment that itself says "resets" is not picked over the real one; malformed reset keeps the window.
+- **Installs**: none the repo did not already pin.
+- **Test result**: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes. (Full suite's `skillscmd` dir-permission assertion needs umask 0022; the run's shell umask is 0077.)
+- **Not checked**: not exercised against a live Claude account; verification used the exact /usage output from the report.
