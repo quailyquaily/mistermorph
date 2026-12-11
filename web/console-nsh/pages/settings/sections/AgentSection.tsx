@@ -6,10 +6,10 @@ import { LLM_SYSTEM_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.
 import { Button, DropdownMenu, Icon, MenuIconTrigger, SelectField, TextField } from "../../../components/ui";
 import { ConfigSettingsPanel, type ConfigGroup } from "../../../components/settings/ConfigSettingsPanel";
 import { InlineNotice } from "../../../components/settings/DialogShell";
-import { ProviderLogo } from "../../../components/settings/InferenceProviderPicker";
 import { LLMConfigForm } from "../../../components/settings/LLMConfigForm";
 import { ModelRoutesPanel } from "../../../components/settings/ModelRoutesPanel";
 import { SettingsPane } from "../../../components/settings/PaneTarget";
+import { LogoMark } from "../../../components/shared/LogoMark";
 import { DirtyDot, Fold, PlaceholderButton, SettingField, SettingRow, SettingsCard } from "../../../components/settings-page/parts";
 import { useRevealRow } from "../../../components/settings-page/reveal";
 import type { LLMProfile, SettingsStore } from "../store";
@@ -29,7 +29,9 @@ function SubHeading(props: { title: string; note: string }) {
 function ProfileRow(props: { s: SettingsStore; profile: LLMProfile }) {
   const s = props.s;
   const active = () => s.openProfileKey() === props.profile._key;
-  const provider = () => s.providerItems.find((item) => item.value === s.profileProviderChoice(props.profile)) || null;
+  // The mark of the profile's model, as the composer's profile list draws it: its vendor's, or a chip.
+  const logo = () => s.profileLogo(props.profile);
+  const id = () => props.profile.name || props.profile._key;
   return (
     <BaseButton
       onPress={() => s.openProfilePane(props.profile._key)}
@@ -41,9 +43,11 @@ function ProfileRow(props: { s: SettingsStore; profile: LLMProfile }) {
       }`}
     >
       <View
+        // For tests, which read no image: the mark is named by its vendor, a chip by its icon.
+        testID={`settings-profile-icon-${id()}.${logo().vendor || "PhCpu"}`}
         accessibilityLabel={t(s.profileIsInUse(props.profile) ? "settings_agent_profile_status_in_use" : "settings_agent_profile_status_available")}
       >
-        <ProviderLogo item={provider()} size={28} shape="circle" testID={`settings-profile-logo-${props.profile.name || props.profile._key}`} />
+        <LogoMark src={logo().src || undefined} shape="circle" size={28} fallbackIcon="PhCpu" testID={`settings-profile-logo-${id()}`} />
         <If when={s.profileIsInUse(props.profile)}>
           <View class="absolute -bottom-[3px] -right-[3px] size-[11px] rounded-[1px] border-2 border-card bg-info" />
         </If>

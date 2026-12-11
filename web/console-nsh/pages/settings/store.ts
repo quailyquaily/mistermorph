@@ -16,9 +16,9 @@ import {
   runtimeApiFetchForEndpoint,
   runtimeEndpointByRef,
 } from "../../lib/core/context.js";
+import { modelVendorMeta } from "../../lib/core/model-vendor.js";
 import { useNotice } from "../../lib/core/notices.js";
 import { captureUnsavedScopes, mergeConfigUpdates, restoreUnsavedScopes } from "../../lib/core/settings-save.js";
-import { inferenceProviderLogo } from "../../lib/core/inference-provider-logos.js";
 import {
   clearCodexLLMFields,
   clearUnmanagedLLMFields,
@@ -1285,18 +1285,12 @@ export function createSettingsStore() {
     const model = trimText(profile?.model);
     return [provider, model].filter(Boolean).join(" · ");
   }
-  // The provider's logo for a profile row, with initials when there is no logo.
+  // The mark of a profile row: its model's vendor's (lib/core/model-vendor.js), as the composer's
+  // profile list picks it, whatever the provider. A model of no known vendor, or none, has no mark
+  // (`src` null, no initials): the row draws a chip.
   function profileLogo(profile: any) {
-    const choice = profileProviderChoice(profile);
-    const logo = inferenceProviderLogo(choice) as { src?: any; className?: string };
-    const title = providerItems.find((item) => item.value === choice)?.title || "";
-    const initials = title
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((word) => word[0].toUpperCase())
-      .join("");
-    return { src: logo?.src || null, className: logo?.className || "is-fallback", text: initials || "LLM" };
+    const meta = modelVendorMeta(trimText(profile?.model)) as { vendor: string; icon: any };
+    return { src: meta.icon || null, vendor: meta.icon ? meta.vendor : "", className: meta.icon ? `is-${meta.vendor}` : "is-fallback", text: "" };
   }
 
   const defaultProviderChoice = computed<string>(() =>
