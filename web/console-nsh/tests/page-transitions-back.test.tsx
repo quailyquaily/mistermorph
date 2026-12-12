@@ -3,11 +3,14 @@
 // stretched to a minute (tests/slowSlidesConsole.tsx), so each step acts mid-slide:
 // - a settings section going back to the sections keeps showing that section as it slides out,
 //   never the sections' own (Persona);
+// - that section draws on the page's opaque paper all the way, in and out, so the sections under it
+//   (their scrollbar with them) show only where it is not;
 // - a page going out no longer takes Back: over a navigation page coming in, which takes none
 //   itself, Back is the system's at once, not what the outgoing page's own back arrow did.
 // A resize ends a running slide at once (both hosts), which the tests use to let one end.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
+import theme from "../theme.json";
 import { PANE_ARRIVAL_MS } from "../components/motion/PaneStack";
 import { MOBILE_LOCATION_KEY, openConsole } from "./harness";
 
@@ -69,6 +72,28 @@ test("Back from a settings section slides that section out, not the sections' fi
   // The section left the history with it: the next Back is the sections' own, to the chat page,
   // not the section again.
   await expectBackToChat(app);
+});
+
+test("a settings section slides over the sections on the page's paper, opaque, in and back out", async () => {
+  const app = await openSystemSection();
+  // #rrggbbaa: the default theme's paper, with no alpha.
+  const paper = `${theme.cssVars.light.paper}ff`;
+  const fill = () => app.viewStyle("id:settings-pane")?.backgroundColor;
+  // Sliding in over the sections.
+  expect(app.count("id:settings-index")).toBe(1);
+  expect(fill()).toBe(paper);
+  await endSlides(app, 843);
+  await app.waitFor("id:settings-index", { state: "gone" });
+  expect(fill()).toBe(paper);
+  // Sliding out over them.
+  await app.back();
+  await app.waitUntil(() => location(app) === "/e/default/settings");
+  expectSystemGoingOut(app);
+  expect(fill()).toBe(paper);
+  // Beside the sections on a wide window it has no fill of its own.
+  await app.setViewport(1280, 800);
+  await app.waitUntil(() => app.count("id:settings-index") === 1 && app.count("id:settings-pane") === 1);
+  expect(fill()).not.toBe(paper);
 });
 
 test("Back while a settings section still slides in turns it round with that section on it", async () => {
