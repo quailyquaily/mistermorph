@@ -76,3 +76,6 @@ verdict: pass
 notes:
 - [P2] web/console-nsh/pages/settings/store.ts:1292: the Settings row reads the profile's stored `model`, while the composer reads the model the runtime resolves (`/llm/profiles`, `llmutil.ResolveProfile`). They differ for a profile whose model is left empty and filled by the runtime — `openai_codex` (default `gpt-5.6-luna`) and `xai_oauth` — so the two surfaces still disagree exactly where the acceptance asks them not to. Icon-only fix: resolve the model as the runtime does (or fall back to the provider's default model) before `modelVendorMeta`.
 - [P2] web/console-nsh/tests/logo-marks.test.tsx:171: the cross-surface test reads the outer wrappers (`chat-composer-profile-icon.image` and `settings-profile-icon-<name>.PhCpu`), which name only "an image" or the vendor the test itself expects — never which artwork was drawn. A wrong-vendor mark on both sides would still pass. To prove "same icon on both surfaces", compare the actual `Image` source (or the vendor in the composer's wrapper) on both sides.
+
+## factory · 2026-12-12 12:15
+Shipped: merged into master as a30537fa, tagged v0.3.182 and pushed. No linked issue or PR to close. The branch was kept.

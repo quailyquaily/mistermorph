@@ -68,3 +68,6 @@ head: 2bc1fffdd3380690f57ed326711e7cb78f251d1d
 verdict: pass
 notes:
 - [P3] internal/coderusage/claude_read.go:67: `claudeUsageReset` searches the whole tail for `\bresets\s+(.+)$`, so a progress segment that itself says "resets" can supply the window's reset. `Current session: 57% used · extra usage resets Dec 16, 3pm (Asia/Tokyo)` parses to five_hour with ResetsAt 2026-12-16T06:00:00Z, though that segment is a description, not a limit's reset. Real Claude segments are counters ("1h 8m of 5h", "day 3 of 7") and carry no "resets", so this is a narrow edge, not a regression: the previous regex matched no such line at all. Anchoring the last segment (`·\s*resets\s+([^·]+)$`) would close it.
+
+## factory · 2026-12-12 12:15
+Shipped: merged into master as ff6925cf, tagged v0.3.182 and pushed. No linked issue or PR to close. The branch was kept.
