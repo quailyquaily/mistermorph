@@ -60,7 +60,6 @@ Every popup in the Console, as inspected for FT137. "Phone" is the floating pape
 | Chat composer, attachment sources (Android) | `AttachSourceSheet` (buttons in a dialog) | correct: plain buttons, no highlight | not shown |
 | Chat composer, `/` and `$` suggestions | own list in `ChatComposer` | unchanged, see below | unchanged, see below |
 | Bottom navigation, More | `NavList` in a sheet | correct: marks the current page only | not shown |
-| TODO calendar, "+N more" on a day | nsh `Popover` of entry buttons | correct: no highlight | correct |
 
 nsh's own `Menu` (0.5.1) needed no change: opened by the pointer it focuses no item; opened from
 the keyboard (Enter, Space, Down on the trigger) it focuses the first item, which is the keys'

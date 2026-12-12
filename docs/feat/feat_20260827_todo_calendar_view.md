@@ -1,8 +1,10 @@
 ---
 date: 2026-08-27
 title: TODO 日历视图
-status: implemented
+status: removed
 ---
+
+> 2026-12-13: the calendar view was removed from Jobs; an address with `?view=calendar` opens the list. Kept as a record only.
 
 # TODO 日历视图
 

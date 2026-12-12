@@ -117,7 +117,7 @@ The Console shows these links on the job's page (**Uses** and **Used by**) and a
 
 ### Run history
 
-Every run is kept with why it started (a schedule, a person, a poke, a message, or another job) and how it ended: the newest 200 per job, for up to 180 days. The Console shows it on the job's page, in the list's **Today** column and on the calendar, where past days show what ran and future days what is planned. Heartbeat runs are not recorded.
+Every run is kept with why it started (a schedule, a person, a poke, a message, or another job) and how it ended: the newest 200 per job, for up to 180 days. The Console shows it on the job's page and in the list's **Today** column. Heartbeat runs are not recorded.
 
 A one-time job that fails is tried again after 1, 5, 15 and 60 minutes, then left alone with a warning until it is given a new time or run by hand.
 
