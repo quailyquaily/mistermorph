@@ -1,3 +1,7 @@
+---
+branch: factory/FT283-profile-icons-use-composer-model-mapping
+round: 1
+---
 # Profile icons: Settings Models cards must use the AI composer's model-vendor mapping
 
 ## lyric · 2026-12-12 07:27
@@ -45,3 +49,23 @@
   - Replace the old provider-based expectation (`settings-profile-logo-none.circle >> text:LLM`).
 - Run `web/console-nsh/scripts/test.sh` (the Console's required run) and `nsh check` in `web/console-nsh`.
 - By hand: open Settings → Models with a `magpie`/`cc_switch` profile whose model is `qwen*` and confirm the card shows Qwen, the same as the composer dropdown.
+
+## factory · build · 2026-12-12 09:15
+Built. One commit, `28c9d065` (a stopped build's work, continued here — the branch was not yet pushed).
+
+What changed:
+- `pages/settings/sections/AgentSection.tsx`: `ProfileRow` draws `LogoMark` with `fallbackIcon="PhCpu"` and no `fallbackText`; the mark is `s.profileLogo(profile)`.
+- `pages/settings/store.ts`: `profileLogo(profile)` now returns `modelVendorMeta(profile.model)` — its mark, or `{ src: null, vendor: "", className: "is-fallback", text: "" }` for no known vendor. `inferenceProviderLogo` is no longer used for a profile row.
+- `tests/logo-marks.test.tsx`: the Settings block follows the model; new case "one mark in the composer's list and in Settings, whatever the provider"; the no-vendor chip replaces the old `…logo-none.circle >> text:LLM`.
+- `docs/console/logo-marks.md`: a profile's mark is its model's vendor's, chip for no known vendor.
+
+Decisions: the row keeps the same circle plate/size; `profileLogo` is updated in place (it is exported); the provider picker keeps `inferenceProviderLogo`.
+
+Installs: none.
+
+Tests:
+- `nsh check` in `web/console-nsh`: pass.
+- `web/console-nsh/scripts/test.sh` (required run): 248 files, 0 failed (614s); `tests/logo-marks.test.tsx` ok.
+- `test` (`gofmt -l .` empty, `go vet ./...`, `go test ./...`): gofmt and vet pass. `go test` fails only `cmd/mistermorph/skillscmd` (`TestRemoteSkillInstallMovesTheFetchedFilesIn`: "skill folder mode = -rwx------, want 0755"). This is not from this item: it fails the same way on a clean `origin/master` worktree here, because this machine's umask is 0077, so the test's created folder is 0700. Left as it is on master.
+
+Not checked by hand: the Settings page was not opened in a browser (no display here); the Console test drives it in Chrome instead.
