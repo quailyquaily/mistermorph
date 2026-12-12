@@ -35,7 +35,8 @@ use crate::{
 /// `insertText` and `set_paste_gate`). `vmStats`: Settings › Status shows the app's JS VM, its limits
 /// and what it holds (`morph.vm`). `installUpdate`: the app installs a downloaded update itself and
 /// starts it (`morph.desktop.installUpdate`, src/update_install.rs), when a check said it can.
-pub const FEATURES: [&str; 15] = [
+/// `windowAttention`: the native window can answer whether it is shown and focused right now.
+pub const FEATURES: [&str; 16] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -51,6 +52,7 @@ pub const FEATURES: [&str; 15] = [
     "pasteIntent",
     "vmStats",
     "installUpdate",
+    "windowAttention",
 ];
 
 /// Work for the main thread, where the window and GPUI's dialogs are.
@@ -62,6 +64,7 @@ pub enum Ui {
     Restart,
     OpenLog,
     Activate,
+    WindowAttention(HostReply),
     PickFiles { multiple: bool, accept: String, reply: HostReply },
     PickDirectory { reply: HostReply },
     Save { name: String, bytes: Vec<u8>, reply: HostReply },
@@ -383,6 +386,13 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
     host.handle("morph.title", move |call| {
         d.ui(Ui::Title(text(call.data(), "title")));
         call.resolve(Value::Null);
+    });
+
+    let d = desktop.clone();
+    host.handle("morph.visibility.get", move |call| {
+        if let Some(reply) = call.into_reply() {
+            d.ui(Ui::WindowAttention(reply));
+        }
     });
 
     // The page language matters to a browser (screen readers, translation); the window has none.

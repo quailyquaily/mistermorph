@@ -11,7 +11,7 @@ import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { endpointState, runtimeApiFetchForEndpoint, runtimeEndpointByRef } from "./core/context.js";
 import { todoTopicsEndpointRef } from "./core/todo-topic.js";
 import { createTopicActivityTracker, topicActivitySignature } from "./core/topic-activity.js";
-import { isVisible, onVisibilityChange } from "./platform";
+import { canReadLiveWindowAttention, hasFocus, isDesktop, isVisible, onVisibilityChange, readLiveWindowAttention } from "./platform";
 import { authState } from "./stores/index.js";
 
 const REFRESH_INTERVAL_MS = 5000;
@@ -42,8 +42,8 @@ function publish() {
   current.set(next);
 }
 
-/** The topic a conversation shows to someone who looks at it now, or "". */
-function viewedTopicID() {
+/** The topic shown in the current conversation, independently of window attention. */
+function shownTopicID() {
   for (const viewed of untracked(viewers)) {
     const id = untracked(viewed);
     if (id) return id;
@@ -62,10 +62,40 @@ function bind(ref: string) {
   publish();
 }
 
+/** A desktop reads the window at the point of acknowledgement, not from a possibly missed event. */
+async function liveViewedTopicID() {
+  const shown = shownTopicID();
+  if (!shown) return "";
+  const attention = await readLiveWindowAttention();
+  // Don't acknowledge either conversation if the user switched while the request was in flight.
+  return attention?.visible && attention.focused && shownTopicID() === shown ? shown : "";
+}
+
+function cachedViewedTopicID() {
+  return isVisible() && hasFocus() ? shownTopicID() : "";
+}
+
+/** Opening a conversation or interacting in it on desktop is direct evidence of a view, even
+ *  when the window attention check says otherwise. Remember shown replies by task ID even if
+ *  activity has yet to report them. Not for passive navigation. */
+export function acknowledgeExplicitTopicView(ref: string, id: string, taskIDs?: string[]) {
+  if (!isDesktop() || !ref || ref !== boundRef || ref !== untracked(topicsEndpointRef) || shownTopicID() !== id) return;
+  if (taskIDs) tracker.acknowledgeCompletions(id, taskIDs);
+  else tracker.acknowledge(id);
+  publish();
+}
+
 /** The topic being viewed is acknowledged, now. */
 export function acknowledgeViewedTopic() {
-  tracker.acknowledge(viewedTopicID());
-  publish();
+  const ack = (id: string) => {
+    tracker.acknowledge(id);
+    publish();
+  };
+  if (!canReadLiveWindowAttention()) return ack(cachedViewedTopicID());
+  const ref = boundRef;
+  void liveViewedTopicID().then((id) => {
+    if (id && ref === boundRef && ref === untracked(topicsEndpointRef)) ack(id);
+  });
 }
 
 let asking = 0;
@@ -74,14 +104,22 @@ export async function refreshTopicActivity() {
   const ref = untracked(topicsEndpointRef);
   if (!untracked(followed)) return;
   bind(ref);
-  if (!ref || !isVisible()) return;
+  if (!ref) return;
   const request = tracker.beginRequest();
   asking += 1;
   const here = () => untracked(followed) && boundRef === ref && untracked(topicsEndpointRef) === ref;
   try {
+    const live = canReadLiveWindowAttention();
+    // Native visibility can be stale or the host can fail to answer, even while Solo is shown.
+    // A mounted desktop view must still learn what is running. Window attention only decides
+    // whether a reply was viewed, not whether it can appear in the dashboard.
+    if (!isDesktop() && !isVisible()) return;
+    if (!here() || !tracker.isLatest(request)) return;
     const data = await runtimeApiFetchForEndpoint(ref, "/topics/activity");
+    if (!here() || !tracker.isLatest(request)) return;
+    const viewed = live ? await liveViewedTopicID() : cachedViewedTopicID();
     if (!here()) return;
-    if (!tracker.apply(request, data?.topics, viewedTopicID())) {
+    if (!tracker.apply(request, data?.topics, viewed)) {
       if (tracker.isLatest(request)) failure.set("-");
       return;
     }
@@ -97,13 +135,13 @@ export async function refreshTopicActivity() {
 }
 
 /**
- * Follows the activity while the calling component lives. `viewed` says which topic is being viewed
- * there, "" for none (a view that is no conversation has none).
+ * Follows activity while the component lives. `shown` says which conversation is on screen,
+ * or "" for none; the tracker checks window attention separately before treating it as viewed.
  */
-export function useTopicActivity(viewed: () => string = () => "") {
-  viewers.set([...untracked(viewers), viewed]);
+export function useTopicActivity(shown: () => string = () => "") {
+  viewers.set([...untracked(viewers), shown]);
   cleanup(() => {
-    viewers.set(untracked(viewers).filter((item) => item !== viewed));
+    viewers.set(untracked(viewers).filter((item) => item !== shown));
   });
   // Once the component is up: what it reads is there then. (The first one has been asked for above.)
   effect(() => {

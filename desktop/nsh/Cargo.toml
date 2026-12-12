@@ -91,9 +91,19 @@ keyring-core = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
+# Live key-window state for morph.visibility (src/attention.rs). Same objc2-app-kit as the
+# vendored nsh platform; not a GPUI fork.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSView", "NSWindow"] }
+raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1"
+# Live foreground and shown state for morph.visibility (src/attention.rs).
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # zbus is in the lock already (notify-rust); the Rust crypto keeps OpenSSL out of the build.
 [target.'cfg(target_os = "linux")'.dependencies]

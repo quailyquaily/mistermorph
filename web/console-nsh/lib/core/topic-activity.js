@@ -47,33 +47,43 @@ export function cronRunningCount(activity) {
   return count;
 }
 
-// A selected topic in the mobile sidebar or a background/unfocused window is not viewed.
-export function activelyViewedTopic({ topicID, viewActive, visibilityState, focused, showChatPane, creatingTopic }) {
-  return viewActive && visibilityState === "visible" && focused && showChatPane && !creatingTopic
-    ? topicID : "";
+// Selecting a topic is not showing it, for example while the mobile sidebar is open.
+export function shownConversationTopic({ topicID, viewActive, showChatPane, creatingTopic }) {
+  return viewActive && showChatPane && !creatingTopic ? topicID : "";
 }
 
-export function createTopicActivityTracker() {
+export function createTopicActivityTracker(now = Date.now) {
   let endpoint = "";
   let request = 0;
+  let requestedAt;
+  let baselineAt;
   let activity = new Map();
   const completions = new Map();
+  // Replies shown in history but not yet reported by activity, by topic and task ID.
+  const readAhead = new Map();
   const unread = new Set();
   return {
     setEndpoint(next) {
       if (endpoint === next) return;
       endpoint = next;
       request++;
+      baselineAt = undefined;
       activity = new Map();
       completions.clear();
+      readAhead.clear();
       unread.clear();
     },
     // Also invalidates outstanding requests when the view is unmounted.
-    beginRequest() { return ++request; },
+    beginRequest() {
+      requestedAt = now();
+      return ++request;
+    },
     isLatest(token) { return token === request; },
     // True when the answer was taken (false: an older request's, or not a list).
     apply(token, raw, viewedTopicID = "") {
       if (token !== request || !Array.isArray(raw)) return false;
+      // Use the time we asked for the first accepted snapshot, not when it arrived.
+      baselineAt ??= requestedAt;
       activity = normalizeTopicActivity(raw);
       for (const item of raw) {
         const id = typeof item?.id === "string" ? item.id.trim() : "";
@@ -81,22 +91,39 @@ export function createTopicActivityTracker() {
         const taskID = typeof item.latest_done_task_id === "string" ? item.latest_done_task_id.trim() : "";
         const at = Date.parse(item.latest_done_at);
         const previous = completions.get(id);
-        // Each topic's first observation is a baseline, including topics first seen later.
-        if (!previous) {
-          completions.set(id, { at: Number.isFinite(at) ? at : -Infinity, seen: new Set(taskID ? [taskID] : []) });
-          continue;
-        }
-        if (!taskID || !Number.isFinite(at) || previous.seen.has(taskID)) continue;
-        previous.seen.add(taskID);
+        // A thread can start and finish between polls. The history before our first look
+        // is the baseline, not everything a previously unknown thread has done.
+        const completion = previous ?? { at: -Infinity, taskID: "", seen: new Set() };
+        if (!previous) completions.set(id, completion);
+        if (!taskID || !Number.isFinite(at) || completion.seen.has(taskID)) continue;
+        completion.seen.add(taskID);
+        const read = readAhead.get(id);
+        const wasRead = read?.delete(taskID);
+        if (read?.size === 0) readAhead.delete(id);
         // Retention or deletion may expose an older successful task again.
-        if (at < previous.at) continue;
-        previous.at = at;
-        unread.add(id);
+        if (at < completion.at) continue;
+        completion.at = at;
+        completion.taskID = taskID;
+        if (wasRead) unread.delete(id);
+        else if (previous || at > baselineAt) unread.add(id);
       }
       if (viewedTopicID) unread.delete(viewedTopicID);
       return true;
     },
     acknowledge(topicID) { unread.delete(topicID); },
+    // The conversation can show a reply before activity reports it. Remember the exact task IDs,
+    // not the whole topic: a different reply can still make it unread after the reader leaves.
+    acknowledgeCompletions(topicID, taskIDs) {
+      const completion = completions.get(topicID);
+      for (const taskID of taskIDs) {
+        if (!taskID) continue;
+        if (completion?.taskID === taskID) unread.delete(topicID);
+        if (completion?.seen.has(taskID)) continue;
+        let read = readAhead.get(topicID);
+        if (!read) readAhead.set(topicID, (read = new Set()));
+        read.add(taskID);
+      }
+    },
     snapshot() {
       const result = new Map([...activity].filter(([, item]) => item.status));
       for (const id of unread) {
