@@ -1,6 +1,6 @@
 // A test entry for tests/mobile-back-button.test.tsx: the page bars that carry a back arrow, laid
 // out one under another as the pages do, beside the real TODO list head (TodoIndex on a phone, its
-// calendar toggle last), whose circle a back arrow is as big as. The bars: MobileBar (Contacts,
+// views' tabs last), whose circle a back arrow is as big as. The bars: MobileBar (Contacts,
 // Memories, Skills while an item is open), a PageBar with a `back` (Chat, TODO, Settings, the skill
 // store), and the same with a desktop size (Context, which keeps its 32pt arrow on wide windows).
 // On a phone each is the floating row of islands (components/frame/phoneBar.tsx). Each bar, each back arrow and its arrow glyph report their frames on the page;
@@ -22,7 +22,6 @@ const tasks = [task("digest", "Daily digest")];
 
 const state = {
   addTask: () => undefined,
-  toggleTodoView: () => undefined,
   heartbeatDisabled: () => false,
   heartbeatIndexMeta: () => "Every 30 minutes",
   heartbeatLoading: () => false,

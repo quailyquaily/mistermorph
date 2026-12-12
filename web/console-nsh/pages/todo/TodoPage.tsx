@@ -1,6 +1,6 @@
 // The TODO page: scheduled and manual agent tasks. The list is a page of its own and an item opens
 // in its place, behind a back button, on a desktop as on a phone (where the list also has the
-// floating add button). Only the desktop calendar keeps the selected item beside it.
+// floating add button). The page's other view of the same jobs is the flow of one into the next.
 import { effect, keyboardFrame, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import { useScrollMemory } from "../../lib/scrollMemory";
@@ -9,8 +9,6 @@ import { onSystemBack } from "../../lib/systemBack";
 import { BackButton, Button, Fab, type MessageAction, MessageDialog, Page, PageBar, PageTitle } from "../../components/ui";
 import { createPaneStack } from "../../components/motion/PaneStack";
 import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPickerDialog";
-import { TodoCalendar } from "../../components/todo/TodoCalendar";
-import { calendarDay, TodoDayList } from "../../components/todo/TodoDayList";
 import { TodoHeartbeatEditor } from "../../components/todo/TodoHeartbeatEditor";
 import { TodoRuns } from "../../components/todo/TodoRuns";
 import { TodoFlow } from "../../components/todo/TodoFlow";
@@ -19,32 +17,12 @@ import { TodoViewRule, todoViewRuleColor, todoViewSagCenter, TodoViewTabs } from
 import { gutterX, gutterY } from "../../components/frame/metrics";
 import { Entrance, SCROLLBAR } from "../../components/motion";
 import { TodoEnabledSwitch, todoRunsBeside, TodoJobToolbar, TodoTaskEditor, todoToolbarAtFoot } from "../../components/todo/TodoTaskEditor";
-import { createTodoState, type TodoState, type TodoTask } from "../../components/todo/todo-state";
+import { createTodoState, type TodoState } from "../../components/todo/todo-state";
 import { TODO_TOPIC_ERROR, TODO_TOPIC_READY, TODO_TOPIC_UNAVAILABLE } from "../../lib/core/todo-topic.js";
 import { PageBarRoom, PhoneBarCapsule, underPageBar } from "../../components/frame/phoneBar";
 import { BAR_BELOW, MobileBarSpacer } from "../../components/frame/mobileBar";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
-
-/**
- * The calendar's chosen day in its side column: every run of the day, in full (the grid's cells
- * fold the repeating ones). The calendar works the day out and leaves it in `calendarDay(state)`;
- * a run opens its job here, in the day's place.
- */
-function CalendarDayDetail(props: { state: TodoState; panel?: boolean }) {
-  const state = props.state;
-  const openJob = (jobId: string) => {
-    const task = state.tasks().find((item: TodoTask) => item.id === jobId);
-    if (task) state.selectTask(task);
-  };
-  return (
-    // Beside the grid it is the list's Today column: as wide, under the same head room, with the
-    // same gutters (the column's own 8pt margin taken off).
-    <View style={{ paddingTop: props.panel ? TODAY_TOP - 8 : 0, paddingHorizontal: props.panel ? 8 : 0 }}>
-      <TodoDayList day={calendarDay(state)() ?? null} mobile={!props.panel} onOpen={openJob} />
-    </View>
-  );
-}
 
 /** Nothing selected (`.todo-placeholder`): centred in the pane, the title, a note and Add TODO. */
 function Placeholder(props: { state: TodoState; mobile?: boolean }) {
@@ -88,41 +66,28 @@ function Placeholder(props: { state: TodoState; mobile?: boolean }) {
 
 /** Where Today starts beside the list: under the list's head, with room above its title. */
 const TODAY_TOP = 76;
-/** The column of runs beside the list and the calendar. */
+/** The column of runs beside the list. */
 const TODAY_WIDTH = 330;
 
 /** The open item's column on a desktop page: wide enough for the form, no wider than a page of text. */
 export const DETAIL_MAX_WIDTH = 1180;
 
-/** What the editor side shows, in the Vue template's order. */
-/** `page`: on a desktop, the open item as a page of its own (the list is behind its back arrow). */
-function EditorPane(props: { state: TodoState; mobile?: boolean; page?: boolean }) {
+/** What the editor side shows, in the Vue template's order: a page of its own, the list behind its back arrow. */
+function EditorPane(props: { state: TodoState; mobile?: boolean }) {
   const state = props.state;
   const mode = () => {
     if (!state.showEditorPane()) return "none";
-    if (!state.calendarView() && state.heartbeatSelected()) return "heartbeat";
+    if (state.heartbeatSelected()) return "heartbeat";
     if (state.selectedTask()) return "task";
-    if (state.calendarView() && state.selectedCalendarDate()) return "day";
     return "placeholder";
   };
-  // In the calendar's side column the card is a panel inset 8 all round and scrolls within the
-  // column; beside the list it is a framed box inset 8 at the top, right and bottom and none at the
-  // left, so its frame meets the list's column as the sidebar's frame does on the other side, and
-  // the rows sit the list's 16pt gutter from each (Contacts likewise); on phones 16 all round.
-  const panel = () => !props.mobile && state.calendarView();
   const margin = () =>
     props.mobile
       ? { margin: 16, marginBottom: 96 }
-      : props.page
-        ? // The column is centred within the page's gutters (padding, so a full-width column keeps them).
-          { paddingVertical: gutterY(), paddingHorizontal: gutterX(), alignItems: "center" as const }
-        : panel()
-          ? { margin: 8 }
-          : { marginTop: 8, marginRight: 8, marginBottom: 8 };
-  // Under a bar of its own: on a phone, and as a page on a desktop.
-  const barred = () => !!props.mobile || !!props.page;
-  // What it shows: an item of the list or a day of the calendar (the entrance plays for a new one).
-  const shown = () => `${mode()}:${state.selectedTaskKey() ?? ""}:${state.selectedCalendarDate() ?? ""}`;
+      : // The column is centred within the page's gutters (padding, so a full-width column keeps them).
+        { paddingVertical: gutterY(), paddingHorizontal: gutterX(), alignItems: "center" as const };
+  // What it shows: an item of the list (the entrance plays for a new one).
+  const shown = () => `${mode()}:${state.selectedTaskKey() ?? ""}`;
   // Where it is scrolled, across visits of the page, for as long as it shows the same item.
   const memory = useScrollMemory({
     column: 3,
@@ -136,24 +101,19 @@ function EditorPane(props: { state: TodoState; mobile?: boolean; page?: boolean 
         class="flex-1"
         scrollbar={SCROLLBAR}
         contentClass="min-h-full"
-        style={barred() ? underPageBar() : undefined}
+        style={underPageBar()}
         ref={memory.ref}
         onScroll={memory.onScroll}
       >
-        <If when={barred()}>
-          <PageBarRoom />
-        </If>
+        <PageBarRoom />
         <Entrance watch={shown()} class="flex-1" rise={4}>
           <View class="flex-1" style={margin()}>
-            <View class="w-full flex-1" style={{ maxWidth: props.page ? DETAIL_MAX_WIDTH : undefined }}>
+            <View class="w-full flex-1" style={{ maxWidth: props.mobile ? undefined : DETAIL_MAX_WIDTH }}>
               <If when={mode() === "heartbeat"}>
                 <TodoHeartbeatEditor state={state} />
               </If>
               <If when={mode() === "task"}>
-                <TodoTaskEditor state={state} panel={panel()} />
-              </If>
-              <If when={mode() === "day"}>
-                <CalendarDayDetail state={state} panel={panel()} />
+                <TodoTaskEditor state={state} />
               </If>
             </View>
           </View>
@@ -161,39 +121,6 @@ function EditorPane(props: { state: TodoState; mobile?: boolean; page?: boolean 
         <MobileBarSpacer />
       </Scroll>
     </If>
-  );
-}
-
-/** `split`: the day's runs or an open job stand in a column beside it. */
-function Calendar(props: { state: TodoState; mobile?: boolean; split?: boolean }) {
-  const state = props.state;
-  // The page's live runs (/todo/runs, which the state polls) as one value: when a run starts,
-  // moves on or ends, the calendar reads the run history again.
-  const liveKey = () =>
-    state
-      .tasks()
-      .map((task: TodoTask) => {
-        const run = state.taskRun(task);
-        return run ? `${task.id}:${run.state}:${run.runID}` : "";
-      })
-      .filter(Boolean)
-      .join("|");
-  return (
-    <TodoCalendar
-      mobile={props.mobile}
-      tasks={state.tasks()}
-      tasksLoading={state.tasksPending()}
-      taskTitle={state.taskTitle}
-      liveKey={liveKey()}
-      // The hairline toward the day's list; an open job there is a framed card of its own.
-      divider={Boolean(props.split) && !state.selectedTask()}
-      onAddTask={state.addTask}
-      onSelectDate={state.selectCalendarDate}
-      onSelectTask={state.selectTask}
-      onView={state.setTodoView}
-      flow={state.flowAvailable()}
-      onDay={(day) => calendarDay(state).set(day)}
-    />
   );
 }
 
@@ -233,20 +160,17 @@ export function TodoPage() {
   // The flow's head ends its row where the list's does; measured for its hairline's dip.
   const flowHeadWidth = signal(0);
   const flowSide = () => (state.sideRoom() ? TODAY_WIDTH : 0);
-  // Where the calendar is scrolled, across visits of the page (the list keeps its own, TodoIndex).
-  const calendarMemory = useScrollMemory({ column: 2, area: "calendar" });
   return (
     // The phone's bar belongs to the task (it slides with it), below.
     <Page title={t("todo_title")} hideBar scroll={false} testID="todo-page">
       {/* Where the list's changes stand (todo-state's saveState), drawn as nothing: tests wait on it. */}
       <View class="absolute size-px" style={{ pointerEvents: "none" }} testID={`todo-save-${state.saveState()}`} />
-      {/* The list and an open item take turns (a phone slides between them; a desktop swaps them).
-          Only the desktop calendar keeps the open item beside it. */}
+      {/* The list and an open item take turns (a phone slides between them; a desktop swaps them). */}
       <If
         when={!state.flowView()}
         else={
           // The flow of jobs into each other: one of the page's views, under the same head as the
-          // list's and the calendar's (the title, then the views' tabs).
+          // list's (the title, then the views' tabs).
           <View class="flex-1" testID="todo-flow-page">
             <View
               // Its hairline is drawn (TodoViewRule), dipping under the flow's tab; it draws over the graph for the dip.
@@ -279,133 +203,102 @@ export function TodoPage() {
           </View>
         }
       >
-      <If
-        when={state.calendarSplit()}
-        else={
-          <View class="flex-1">
-            <If when={panes.shown(0, state.showIndexPane())}>
-              <View
-                class="flex-1"
-                style={panes.style(0)}
-                accessibilityElementsHidden={panes.hidden(0) || undefined}
-                importantForAccessibility={panes.hidden(0) ? "no-hide-descendants" : undefined}
-              >
-                <If
-                  when={state.calendarView()}
-                  else={
-                    <View class="flex-1 flex-row">
-                      <View class="min-w-0 flex-1">
-                        <TodoIndex state={state} mobile={isMobile()} />
-                      </View>
-                      {/* What ran today and why, beside the list where there is room. */}
-                      <If when={state.sideRoom()}>
-                        <Scroll class="w-[330px] border-l border-line-soft" scrollbar={SCROLLBAR} contentClass="px-4 pb-10" style={{ paddingTop: TODAY_TOP }}>
-                          <TodoRuns title={t("todo_runs_today")} jobTitle={state.jobTitle} watch={state.liveRuns} onOpenJob={state.openJob} testID="todo-today" />
-                        </Scroll>
+        <View class="flex-1">
+          <If when={panes.shown(0, state.showIndexPane())}>
+            <View
+              class="flex-1"
+              style={panes.style(0)}
+              accessibilityElementsHidden={panes.hidden(0) || undefined}
+              importantForAccessibility={panes.hidden(0) ? "no-hide-descendants" : undefined}
+            >
+              <View class="flex-1 flex-row">
+                <View class="min-w-0 flex-1">
+                  <TodoIndex state={state} mobile={isMobile()} />
+                </View>
+                {/* What ran today and why, beside the list where there is room. */}
+                <If when={state.sideRoom()}>
+                  <Scroll class="w-[330px] border-l border-line-soft" scrollbar={SCROLLBAR} contentClass="px-4 pb-10" style={{ paddingTop: TODAY_TOP }}>
+                    <TodoRuns title={t("todo_runs_today")} jobTitle={state.jobTitle} watch={state.liveRuns} onOpenJob={state.openJob} testID="todo-today" />
+                  </Scroll>
+                </If>
+              </View>
+            </View>
+          </If>
+          <If when={panes.shown(1, !state.showIndexPane())}>
+            <View
+              class="flex-1 flex-row"
+              style={panes.style(1)}
+              accessibilityElementsHidden={panes.hidden(1) || undefined}
+              importantForAccessibility={panes.hidden(1) ? "no-hide-descendants" : undefined}
+            >
+              <View class="min-w-0 flex-1">
+              <PageBar
+                glass
+                // A phone: the floating row. The back circle; Heartbeat's name, plain and centred
+                // (a job is named by its title field, below); the open job's switch as the
+                // row's last island.
+                testID="todo-bar-row"
+                back={isMobile() ? <BackButton title={t("todo_nav_title")} testID="todo-back" onPress={state.showIndexView} /> : undefined}
+                title={state.selectedTask() ? "" : barTitle()}
+                phoneActions={
+                  state.selectedTask() ? (
+                    <PhoneBarCapsule testID="todo-bar-switch">
+                      <TodoEnabledSwitch state={state} />
+                    </PhoneBarCapsule>
+                  ) : undefined
+                }
+                leading={isMobile() ? undefined : (
+                  // The bar is the page's column (the title field's width): back and the open
+                  // job's switch at its left, the toolbar at its right (on a phone the toolbar
+                  // floats at the page's foot). A job is named by its title field, below, not
+                  // here; Heartbeat, which has none, is.
+                  <View class="flex-1 flex-row justify-center">
+                    <View class="w-full flex-row items-center gap-3" style={{ maxWidth: isMobile() ? undefined : DETAIL_MAX_WIDTH }} testID="todo-bar-row">
+                      <BackButton title={t("todo_nav_title")} testID="todo-back" onPress={state.showIndexView} />
+                      <If when={state.selectedTask()} else={<PageTitle text={barTitle()} />}>
+                        <TodoEnabledSwitch state={state} />
+                        <View class="flex-1" />
+                        <If when={!todoToolbarAtFoot()}>
+                          <TodoJobToolbar state={state} compact />
+                        </If>
                       </If>
                     </View>
-                  }
-                >
-                  {/* A phone's calendar, or a desktop's without room for the runs beside it: the grid alone. */}
-                  <Scroll class="flex-1" scrollbar={SCROLLBAR} contentClass={isMobile() ? "pb-24" : "min-h-full"} ref={calendarMemory.ref} onScroll={calendarMemory.onScroll}>
-                    <Calendar state={state} mobile={isMobile()} />
-                    <MobileBarSpacer />
-                  </Scroll>
-                </If>
-              </View>
-            </If>
-            <If when={panes.shown(1, !state.showIndexPane())}>
-              <View
-                class="flex-1 flex-row"
-                style={panes.style(1)}
-                accessibilityElementsHidden={panes.hidden(1) || undefined}
-                importantForAccessibility={panes.hidden(1) ? "no-hide-descendants" : undefined}
-              >
-                <View class="min-w-0 flex-1">
-                <PageBar
-                  glass
-                  // A phone: the floating row. The back circle; Heartbeat's name, plain and centred
-                  // (a job is named by its title field, below); the open job's switch as the
-                  // row's last island.
-                  testID="todo-bar-row"
-                  back={isMobile() ? <BackButton title={t("todo_nav_title")} testID="todo-back" onPress={state.showIndexView} /> : undefined}
-                  title={state.selectedTask() ? "" : barTitle()}
-                  phoneActions={
-                    state.selectedTask() ? (
-                      <PhoneBarCapsule testID="todo-bar-switch">
-                        <TodoEnabledSwitch state={state} />
-                      </PhoneBarCapsule>
-                    ) : undefined
-                  }
-                  leading={isMobile() ? undefined : (
-                    // The bar is the page's column (the title field's width): back and the open
-                    // job's switch at its left, the toolbar at its right (on a phone the toolbar
-                    // floats at the page's foot). A job is named by its title field, below, not
-                    // here; Heartbeat, which has none, is.
-                    <View class="flex-1 flex-row justify-center">
-                      <View class="w-full flex-row items-center gap-3" style={{ maxWidth: isMobile() ? undefined : DETAIL_MAX_WIDTH }} testID="todo-bar-row">
-                        <BackButton title={t("todo_nav_title")} testID="todo-back" onPress={state.showIndexView} />
-                        <If when={state.selectedTask()} else={<PageTitle text={barTitle()} />}>
-                          <TodoEnabledSwitch state={state} />
-                          <View class="flex-1" />
-                          <If when={!todoToolbarAtFoot()}>
-                            <TodoJobToolbar state={state} compact />
-                          </If>
-                        </If>
-                      </View>
-                    </View>
-                  )}
-                />
-                <EditorPane state={state} mobile={isMobile()} page={!isMobile()} />
-                {/* A phone: the open job's toolbar floats at the page's foot, where the bottom
-                    navigation does on the list (it steps aside for an open job). Not over the keyboard. */}
-                <If when={todoToolbarAtFoot() && state.selectedTask() && keyboardFrame().height <= 0}>
-                  <View class="absolute left-0 right-0 items-center" style={{ bottom: BAR_BELOW, pointerEvents: "box-none" }} testID="todo-foot-bar">
-                    <TodoJobToolbar state={state} />
                   </View>
-                </If>
-                </View>
-                {/* The job's runs, where the list has what ran today: the same column (as wide,
-                    behind the same hairline, under the same head room). */}
-                <If when={todoRunsBeside(state)}>
-                  <Scroll class="w-[330px] border-l border-line-soft" scrollbar={SCROLLBAR} contentClass="px-4 pb-10" style={{ paddingTop: TODAY_TOP }}>
-                    <TodoRuns
-                      jobID={state.selectedTask()?.id}
-                      title={t("todo_runs_title")}
-                      jobTitle={state.jobTitle}
-                      watch={state.liveRuns}
-                      onAvailable={(available) => state.jobRunsAvailable.set(available)}
-                    />
-                  </Scroll>
-                </If>
-              </View>
-            </If>
-            <If when={isMobile() && state.showIndexPane()}>
-              <Fab
-                label={t("todo_action_add")}
-                disabled={state.loading() || state.saving()}
-                testID="todo-fab"
-                onPress={state.addTask}
+                )}
               />
-            </If>
-          </View>
-        }
-      >
-        {/* The calendar and its side column share the page's height, 1.45 : 0.55 (360 at least). */}
-        {/* No gap between them: the calendar's pane is as wide as the list's beside its Today column. */}
-        <View class="flex-1 flex-row">
-          <Scroll class="flex-1" scrollbar={SCROLLBAR} contentClass="min-h-full" ref={calendarMemory.ref} onScroll={calendarMemory.onScroll}>
-            <Calendar state={state} />
-            <MobileBarSpacer />
-          </Scroll>
-          {/* The day's runs are the list's Today column (as wide, behind the same hairline); an
-              open job's card takes the room its form needs. */}
-          {/* As wide with a job's card in it, so the calendar and its head keep their place. */}
-          <View class={`w-[330px] ${state.selectedTask() ? "" : "border-l border-line-soft"}`}>
-            <EditorPane state={state} />
-          </View>
+              <EditorPane state={state} mobile={isMobile()} />
+              {/* A phone: the open job's toolbar floats at the page's foot, where the bottom
+                  navigation does on the list (it steps aside for an open job). Not over the keyboard. */}
+              <If when={todoToolbarAtFoot() && state.selectedTask() && keyboardFrame().height <= 0}>
+                <View class="absolute left-0 right-0 items-center" style={{ bottom: BAR_BELOW, pointerEvents: "box-none" }} testID="todo-foot-bar">
+                  <TodoJobToolbar state={state} />
+                </View>
+              </If>
+              </View>
+              {/* The job's runs, where the list has what ran today: the same column (as wide,
+                  behind the same hairline, under the same head room). */}
+              <If when={todoRunsBeside(state)}>
+                <Scroll class="w-[330px] border-l border-line-soft" scrollbar={SCROLLBAR} contentClass="px-4 pb-10" style={{ paddingTop: TODAY_TOP }}>
+                  <TodoRuns
+                    jobID={state.selectedTask()?.id}
+                    title={t("todo_runs_title")}
+                    jobTitle={state.jobTitle}
+                    watch={state.liveRuns}
+                    onAvailable={(available) => state.jobRunsAvailable.set(available)}
+                  />
+                </Scroll>
+              </If>
+            </View>
+          </If>
+          <If when={isMobile() && state.showIndexPane()}>
+            <Fab
+              label={t("todo_action_add")}
+              disabled={state.loading() || state.saving()}
+              testID="todo-fab"
+              onPress={state.addTask}
+            />
+          </If>
         </View>
-      </If>
       </If>
 
       <WorkspaceDirPickerDialog

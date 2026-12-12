@@ -42,9 +42,8 @@ export const TODO_INDEX_WIDTH = 310;
 /** `--workspace-head-height`: the index head, as tall as the page bar. */
 export const TODO_HEAD_HEIGHT = 57;
 
-// The calendar's head (TodoCalendar) still lays its buttons out over the old 310pt index column,
-// from these: the 38pt round buttons, and the inset that put the last one's icon over the old
-// list's markers. They go when the calendar's head is rebuilt over the page's column.
+// The old 310pt index column's head laid its buttons out from these: the 38pt round buttons, and
+// the inset that put the last one's icon over the old list's markers. Nothing uses them now.
 /** The head's buttons: the standard round icon button (CircleButton, 38pt) with a regular icon button's 16pt icon (BAR_ICON_SIZE). */
 export const TODO_HEAD_BUTTON = 38;
 /** The marker's slot at an item's end (RunMarker), the mark in its middle. */
@@ -335,8 +334,7 @@ export function TodoIndex(props: {
   /** Hears where parts lie on the page (tests): `index`, `head-title`, `head-action` (the head's last button),
    * `marker-<item>` and `title-<item>` (`heartbeat`, else the task's id; the title is the row's line, from the names' edge to the column's end), `empty-add`,
    * `empty-text` and `empty-marker` (the empty list's add row, its text column and its icon
-   * slot), `view-toggle` and `view-toggle-icon` (the calendar toggle and its
-   * icon). */
+   * slot), and the views' tabs' (TodoViewTabs). */
   onPartLayout?: PartLayoutListener;
 }) {
   const state = props.state;
@@ -459,7 +457,7 @@ export function TodoIndex(props: {
         style={{ ...glassBarStyle(), height: TODO_HEAD_HEIGHT, paddingHorizontal: gutterX() }}
         onLayout={(event) => headWidth.set(event.bounds.size.width)}
       >
-        {/* The head spans the pane, as the calendar's and the flow's do: the title at the pane's
+        {/* The head spans the pane, as the flow's does: the title at the pane's
             left gutter, the views' tabs at its right one (beside the Today column where there is
             one), so both keep their place whichever view shows. */}
         <View class="flex-1 flex-row items-center" style={{ gap: props.mobile ? 0 : 12 }}>

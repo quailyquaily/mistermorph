@@ -1,6 +1,6 @@
 // Flow: the jobs and the links between them ("job B uses job A's result") as a graph read from
-// left to right, for chains that are more than a tree. The third view of the jobs page, beside the
-// list and the calendar. It holds view state only (the selection, link mode, the open picker, how
+// left to right, for chains that are more than a tree. The second view of the jobs page, beside the
+// list. It holds view state only (the selection, link mode, the open picker, how
 // far a replay has travelled); every change to the data goes out through a callback.
 //
 // The picture is laid out by flow-layout.ts (pure, once per change of the jobs): a job is never

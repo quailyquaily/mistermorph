@@ -27,7 +27,6 @@ const empty = () => mode() === "empty";
 
 const state = {
   addTask: () => adds.update((count) => count + 1),
-  toggleTodoView: () => undefined,
   heartbeatDisabled: () => false,
   heartbeatIndexMeta: () => "Every 30 minutes",
   heartbeatLoading: () => false,

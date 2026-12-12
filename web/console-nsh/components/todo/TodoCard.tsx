@@ -2,7 +2,7 @@
 // `.app-section.is-boxed`) as the TODO page uses it, with a lead slot (the task editor's switch)
 // that ui.tsx's Section does not have. A hairline frame on the paper; the head is the frame's top
 // strip, 48pt, on its own hairline: a mono caps label, the meta on one line, the actions at the far
-// end one control high. In the calendar's side column it is a panel instead (TodoView.css: a white
+// end one control high. As a `panel` it has no frame (TodoView.css: a white
 // card with 8pt corners and a soft shadow, without the frame), as Chat's right pane is.
 import type { JSX } from "nsh";
 import { Text, View, windowSize } from "nsh";
@@ -23,7 +23,7 @@ export function TodoCard(props: {
   lead?: JSX.Element;
   /** The right end of the head: plain xs buttons and menus, one control (32pt) high. */
   actions?: JSX.Element;
-  /** panel: the calendar's side column (white, rounded, shadowed, unframed). */
+  /** panel: a side column's card (white, rounded, shadowed, unframed). */
   panel?: boolean;
   /** is-list: the body is a list of padded rows, so it keeps only 4pt above and below. */
   list?: boolean;

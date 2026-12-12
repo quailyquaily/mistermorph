@@ -1,7 +1,7 @@
-// The Jobs head's tabs between its three views of the same jobs: the list, the calendar and the
-// flow of jobs into each other. They are the shared head tabs (components/shared/HeadTabs.tsx).
-// Every view's head holds the same strip at its end, so a view is not a page under another: none
-// has a way "back"; and each head's bottom hairline dips under the current view's tab
+// The Jobs head's tabs between its two views of the same jobs: the list, and the flow of jobs into
+// each other. They are the shared head tabs (components/shared/HeadTabs.tsx). Both views' heads
+// hold the same strip at their end, so a view is not a page under another: neither has a way
+// "back"; and each head's bottom hairline dips under the current view's tab
 // (`TodoViewRule`, placed with `todoViewSagCenter`).
 import { token } from "nsh";
 import { translate } from "../../lib/core/context.js";
@@ -11,12 +11,11 @@ import type { IconName } from "../ui";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
 
-export type TodoView = "list" | "calendar" | "flow";
+export type TodoView = "list" | "flow";
 
 /** The tabs in order: the list first (the page opens on it). */
 export const TODO_VIEW_TABS: { view: TodoView; icon: IconName; label: () => string }[] = [
   { view: "list", icon: "PhListBullets", label: () => t("todo_view_list") },
-  { view: "calendar", icon: "PhCalendarBlank", label: () => t("todo_view_calendar") },
   { view: "flow", icon: "PhGitFork", label: () => t("todo_view_flow") },
 ];
 

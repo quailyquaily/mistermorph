@@ -1,5 +1,5 @@
 // A page head's tabs between views of the same thing (the Contacts head's humans and agents, the
-// Jobs head's list, calendar and flow): icons only, drawn as the head's round buttons are, with the
+// Jobs head's list and flow): icons only, drawn as the head's round buttons are, with the
 // head's bottom hairline dipping under the current tab and gliding to the next one.
 //
 // - `HeadTabs`: the strip. Each tab is the standard round 44pt button (`circleButtonClass`) with a

@@ -1,6 +1,6 @@
 // A test entry for tests/topic-head-icons.test.tsx: the real topic sidebar on a stand-in
 // controller, beside a regular icon-only Button at the bar size (BAR_BUTTON_SIZE, as the TODO
-// head's calendar toggle and the phone bars' back arrows), the reference for the head's icons. The
+// head's view tabs and the phone bars' back arrows), the reference for the head's icons. The
 // frames of every head button and its icon (the sidebar's `onPartLayout`), and the reference
 // button's and its icon's, are read out beside it, with the presses the head's buttons made. The
 // modes along the top: `plus` (topics, an agent topic so the agents toggle shows, Job runs

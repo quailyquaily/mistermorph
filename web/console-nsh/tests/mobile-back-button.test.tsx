@@ -1,5 +1,5 @@
 // Every page-bar back arrow is the standard round icon button (CircleButton, plain), as the TODO
-// head's calendar toggle is. On a phone it is the first island of the floating row
+// head's view tabs are. On a phone it is the first island of the floating row
 // (components/frame/phoneBar.tsx, design/floating-page-bar.md): a 44pt circle (BAR_BUTTON_SIZE, the
 // 16pt arrow in its middle) on an island's ground, 12pt from the screen's side and 8pt below the
 // row's top, in a row 52pt tall. For MobileBar (Contacts, Memories, Skills) and a PageBar with a
@@ -56,7 +56,7 @@ test("a back arrow is drawn as a plain circle button: round, the bar's side, the
   expect(CIRCLE_BUTTON_SIZES.sm).toBe(32);
   for (const [size, side] of [["lg", "size-11"], ["md", "size-[38px]"], ["sm", "size-8"]] as const) {
     const look = classes(size);
-    // Round, the glyph in the middle, as the TODO head's toggle; the plain button's hover and press.
+    // Round, the glyph in the middle, as the TODO head's tabs; the plain button's hover and press.
     for (const c of ["rounded-full", side, "items-center", "justify-center", "hover:bg-hover", "active:bg-press"]) expect(look).toContain(c);
     // No square corners, no fill or ring at rest.
     for (const c of look) expect(/^rounded-\(|^bg-|^border/.test(c)).toBe(false);
@@ -74,10 +74,10 @@ const PHONES = [
 ];
 
 for (const item of PHONES) {
-  test(`on ${item.name} every page-bar back arrow is the floating row's 44pt circle, as big as the TODO calendar toggle`, async () => {
+  test(`on ${item.name} every page-bar back arrow is the floating row's 44pt circle, as big as the TODO head's view tab`, async () => {
     const { app, frames } = await openBars(item.width, item.platform, item.colorScheme);
     const toggle = frames["head-action"];
-    // The reference: the calendar toggle, a 44pt circle, the phone gutter in from the head's end.
+    // The reference: the last of the views' tabs, a 44pt circle, the phone gutter in from the head's end.
     expect(Math.abs(toggle.w - 44)).toBeLessThan(0.5);
     expect(Math.abs(toggle.h - 44)).toBeLessThan(0.5);
     expect(Math.abs(right(frames.index) - right(toggle) - item.gutter)).toBeLessThan(0.5);

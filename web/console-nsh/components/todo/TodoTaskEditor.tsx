@@ -862,7 +862,7 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
     </View>
   );
 
-  // In the calendar's side column the job is a card, as before. As a page it is a sheet of labelled
+  // As a `panel` the job is a card (no page shows it so now). As a page it is a sheet of labelled
   // blocks: when it runs, what it does, whom it tells, what it uses, and its settings.
   const stacked = () => narrowWindow();
   // The run history is there (in the page's own column, or after the blocks): it replaces the

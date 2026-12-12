@@ -1,4 +1,4 @@
-// The spine at the left of a list of runs (the list's Today, a job's Runs, the calendar's day): a
+// The spine at the left of a list of runs (the list's Today, a job's Runs): a
 // hairline through every row with each run's mark on it. A run that another run started is set in
 // under it, and the spine swings out to it in one soft curve and back for the next run, so a chain
 // reads as a branch of the day rather than as rows that happen to follow each other.

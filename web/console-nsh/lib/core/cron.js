@@ -73,29 +73,3 @@ export function isValidCronExpression(raw) {
     return false;
   }
 }
-
-function fieldMatches(field, value) {
-  return field.any || field.values.has(value);
-}
-
-export function cronMatches(expression, wall) {
-  if (
-    !fieldMatches(expression.minute, wall.minute) ||
-    !fieldMatches(expression.hour, wall.hour) ||
-    !fieldMatches(expression.month, wall.month)
-  ) {
-    return false;
-  }
-  const dayMatches = fieldMatches(expression.day, wall.day);
-  const weekdayMatches = fieldMatches(expression.weekday, wall.weekday);
-  if (expression.day.any && expression.weekday.any) {
-    return true;
-  }
-  if (expression.day.any) {
-    return weekdayMatches;
-  }
-  if (expression.weekday.any) {
-    return dayMatches;
-  }
-  return dayMatches || weekdayMatches;
-}

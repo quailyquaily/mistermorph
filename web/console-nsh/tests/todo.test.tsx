@@ -1,5 +1,5 @@
 // The TODO page: the list, the editor, save, duplicate, delete, run now and its dialog, the topic
-// entry, schedules, the calendar, the workspace picker, Heartbeat and the phone layout.
+// entry, schedules, the workspace picker, Heartbeat, the flow and the phone layout.
 import { expect, test } from "nsh/test";
 import { type ApiRequest, openConsole } from "./harness";
 import { instructionSnippet } from "../components/todo/TodoIndex";
@@ -640,198 +640,6 @@ test("bash environment rows are validated and saved", async () => {
   expect(proxied(calls, "PUT", "/todo/tasks").at(-1)!.json.tasks[1].bash_env).toEqual([{ name: "MODE", value: "review" }]);
 });
 
-/** The calendar's own read: the recorded runs queued in the range it asks for (none, unless given). */
-function historyApi(items: Record<string, any>[] = []) {
-  return {
-    "GET /proxy:/todo/runs/history": (request: ApiRequest) => {
-      const query = new URLSearchParams((request.uri || "").split("?")[1] || "");
-      const from = Date.parse(query.get("from") || "");
-      const to = Date.parse(query.get("to") || "");
-      const inRange = items.filter((item) => Date.parse(item.queued_at) >= from && Date.parse(item.queued_at) < to);
-      return { body: { items: inRange, limit: Number(query.get("limit")) } };
-    },
-  };
-}
-
-function ranRun(run_id: string, job_id: string, status: string, queued_at: string, cause: Record<string, string> = {}, error = "") {
-  return {
-    run_id,
-    job_id,
-    status,
-    queued_at,
-    error,
-    cause: { kind: "schedule", trigger_id: "trg-schedule", from_job_id: "", origin_run_id: run_id, note: "", ...cause },
-  };
-}
-
-const calendarDay = (date: string) => `id:todo-calendar-day-${date}`;
-
-test("the calendar shows a month of what is planned; a day lists its runs, and a run opens its job", async () => {
-  const { app } = await openTodo(historyApi());
-  await app.waitFor("id:todo-item-task-1");
-  // The views are tabs of the one page: the list's is the current one.
-  expect(app.shows("id:todo-view-list-selected")).toBe(true);
-  await app.press("id:todo-view-calendar");
-  await app.waitFor("id:todo-calendar");
-  expect(app.shows("id:todo-view-calendar-selected")).toBe(true);
-  await app.waitUntil(() => lastLocation(app).includes("view=calendar"));
-  expect(lastLocation(app)).toMatch(/month=\d{4}-\d{2}/);
-
-  const month = lastLocation(app).match(/month=(\d{4})-(\d{2})/)!;
-  const next = new Date(Number(month[1]), Number(month[2]), 1);
-  await app.press("label:Next month");
-  await app.waitUntil(() =>
-    lastLocation(app).includes(`month=${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`),
-  );
-  // Today goes back to this month.
-  await app.press("id:todo-calendar-today");
-  await app.waitUntil(() => lastLocation(app).includes(`month=${month[1]}-${month[2]}`));
-  expect(app.count("label:/^Today, /")).toBe(1);
-
-  const { app: jan } = await openTodo(historyApi(), { location: `${LOCATION}?view=calendar&month=2030-01` });
-  await jan.waitFor("January 2030");
-  // The one-time job is written in its day. The repeating one is a hollow mark there.
-  await jan.waitFor(`${calendarDay("2030-01-02")} >> text:Report`);
-  expect(jan.shows(`${calendarDay("2030-01-02")} >> text:Review`)).toBe(false);
-  expect(jan.count(`${calendarDay("2030-01-02")} >> id:todo-calendar-mark-off`)).toBe(1);
-  // The day's list, beside the grid, has both.
-  await jan.press(calendarDay("2030-01-02"));
-  await jan.waitFor("id:todo-day-detail");
-  await jan.waitFor("id:todo-day-detail >> text:Wed, Jan 2");
-  expect(jan.shows("id:todo-day-detail >> text:Review")).toBe(true);
-  expect(jan.shows("id:todo-day-detail >> text:Report")).toBe(true);
-  expect(jan.count("id:todo-day-detail >> text:By schedule")).toBe(2);
-  await jan.press("id:todo-day-item-task-2");
-  await jan.waitFor("id:todo-task-editor");
-  expect(jan.value("id:todo-title")).toBe("Report");
-  // Another day selects the day again.
-  await jan.press(calendarDay("2030-01-03"));
-  await jan.waitFor("id:todo-day-detail >> text:Thu, Jan 3");
-  await jan.waitFor("No jobs scheduled for this day.");
-  // The list's tab shows the list again.
-  await jan.press("id:todo-view-list");
-  await jan.waitFor("id:todo-index");
-});
-
-test("a month with nothing on it says so", async () => {
-  const { app } = await openTodo(
-    { "GET /proxy:/todo/tasks": { body: tasksBody({ tasks: [] }) }, ...historyApi() },
-    { location: `${LOCATION}?view=calendar&month=2030-01` },
-  );
-  await app.waitFor("No jobs this month");
-});
-
-// January 2020 is over: its days show what ran. Review has two schedules and a poke, and Report
-// runs after each Review (as GET /todo/tasks stores them: `triggers` and `uses`).
-const WIRED_TASKS = [
-  {
-    id: "task-1",
-    title: "Review",
-    content: "Review it",
-    cron: "0 9 * * *",
-    tz: "UTC",
-    triggers: [
-      { id: "trg-a", kind: "schedule", cron: "0 9 * * *", tz: "UTC" },
-      { id: "trg-b", kind: "schedule", cron: "0 18 * * 6", tz: "UTC" },
-      { id: "trg-p", kind: "poke" },
-    ],
-  },
-  { id: "task-2", title: "Report", content: "Write it", triggers: [], uses: [{ job_id: "task-1" }] },
-];
-const afterReview = (origin: string, note = "") => ({ kind: "job", trigger_id: "", from_job_id: "task-1", origin_run_id: origin, note });
-const RAN = [
-  ranRun("r1", "task-1", "done", "2020-01-07T09:00:00Z", { trigger_id: "trg-a" }),
-  ranRun("d1", "task-2", "done", "2020-01-07T09:01:00Z", afterReview("r1")),
-  ranRun("r3", "task-1", "failed", "2020-01-08T09:00:00Z", { trigger_id: "trg-a" }, "the model timed out"),
-  ranRun("d3", "task-2", "skipped", "2020-01-08T09:00:00Z", afterReview("r3", "input job task-1 failed")),
-  ranRun("r4", "task-1", "done", "2020-01-09T12:00:00Z", { kind: "poke", trigger_id: "trg-p" }),
-  ranRun("d4", "task-2", "done", "2020-01-09T12:01:00Z", afterReview("r4")),
-  // Midday in UTC, as the others: a run late in UTC's day is on the next day east of Greenwich, and
-  // the calendar's days are the machine's time zone's.
-  ranRun("r2", "task-1", "done", "2020-01-11T06:00:00Z", { trigger_id: "trg-b" }),
-  ranRun("d2", "task-2", "done", "2020-01-11T06:01:00Z", afterReview("r2")),
-];
-
-test("a past month shows what ran, from the run history: the usual repeats as marks, the rest in words", async () => {
-  const marks = (app: any, date: string, kind: string) => app.count(`${calendarDay(date)} >> id:todo-calendar-mark-${kind}`);
-  const { app, calls } = await openTodo(
-    { "GET /proxy:/todo/tasks": { body: tasksBody({ tasks: WIRED_TASKS }) }, ...historyApi(RAN) },
-    { location: `${LOCATION}?view=calendar&month=2020-01` },
-  );
-  await app.waitFor("January 2020");
-  // The 7th: Review by its daily schedule and the Report after it, as usual: two marks, no words.
-  await app.waitUntil(() => marks(app, "2020-01-07", "on") === 2);
-  // No strip names the repeating jobs above the grid.
-  expect(app.count("id:todo-calendar-repeating")).toBe(0);
-  // The month's days were asked for, a full page at a time.
-  const asked = proxied(calls, "GET", "/todo/runs/history");
-  expect(asked.length).toBe(1);
-  const query = new URLSearchParams(asked[0].uri!.split("?")[1]);
-  expect(query.get("limit")).toBe("500");
-  expect(query.get("from")).toMatch(/^2019-12-2[78]T/);
-  expect(query.get("to")).toMatch(/^2020-02-0[89]T/);
-  expect(app.shows(`${calendarDay("2020-01-07")} >> text:Review`)).toBe(false);
-  // The 11th, a Saturday: the run of the second schedule folds too.
-  expect(marks(app, "2020-01-11", "on")).toBe(2);
-  expect(app.shows(`${calendarDay("2020-01-11")} >> text:Review`)).toBe(false);
-  // The 8th: the failure and the skipped Report are written.
-  expect(marks(app, "2020-01-08", "on")).toBe(0);
-  expect(app.shows(`${calendarDay("2020-01-08")} >> text:Review`)).toBe(true);
-  expect(app.shows(`${calendarDay("2020-01-08")} >> text:Report`)).toBe(true);
-  // The 9th: a poke, and the Report it led to, are never folded.
-  expect(marks(app, "2020-01-09", "on")).toBe(0);
-  expect(app.shows(`${calendarDay("2020-01-09")} >> text:Review`)).toBe(true);
-  expect(app.shows(`${calendarDay("2020-01-09")} >> text:Report`)).toBe(true);
-  // A past day shows no plan: nothing ran on the 10th.
-  expect(marks(app, "2020-01-10", "on") + marks(app, "2020-01-10", "off")).toBe(0);
-  expect(app.shows(`${calendarDay("2020-01-10")} >> text:Review`)).toBe(false);
-
-  // The day's list says what happened, the Report under the Review that led to it.
-  await app.press(calendarDay("2020-01-08"));
-  await app.waitFor("id:todo-day-detail >> text:Wed, Jan 8");
-  expect(app.shows("id:todo-day-detail >> text:By schedule · failed: the model timed out")).toBe(true);
-  expect(app.shows("id:todo-day-detail >> text:Skipped: input job Review failed")).toBe(true);
-  expect(app.count("id:todo-day-detail >> id:todo-day-row-d1 >> text:Report")).toBe(1);
-  await app.press(calendarDay("2020-01-09"));
-  await app.waitFor("id:todo-day-detail >> text:By poke");
-  expect(app.shows("id:todo-day-detail >> text:After Review")).toBe(true);
-  await app.press("id:todo-day-item-task-1");
-  await app.waitFor("id:todo-task-editor");
-  expect(app.value("id:todo-title")).toBe("Review");
-
-  // Another month asks for its own days.
-  await app.press("label:Previous month");
-  await app.waitFor("December 2019");
-  await app.waitUntil(() => proxied(calls, "GET", "/todo/runs/history").length === 2);
-  expect(new URLSearchParams(proxied(calls, "GET", "/todo/runs/history")[1].uri!.split("?")[1]).get("from")).toMatch(/^2019-11-(29|30)T/);
-});
-
-test("a run history that cannot be read says so, and the plan still shows", async () => {
-  const { app, calls } = await openTodo(
-    { "GET /proxy:/todo/runs/history": { status: 500, body: { error: "history is away" } } },
-    { location: `${LOCATION}?view=calendar&month=2030-01` },
-  );
-  await app.waitFor("id:todo-calendar-error");
-  expect(app.texts().some((text) => text.startsWith("Could not read what ran: "))).toBe(true);
-  await app.waitFor(`${calendarDay("2030-01-02")} >> text:Report`);
-  const before = proxied(calls, "GET", "/todo/runs/history").length;
-  await app.press("id:todo-calendar-retry");
-  await app.waitUntil(() => proxied(calls, "GET", "/todo/runs/history").length === before + 1);
-});
-
-test("the calendar reads the history again when a job starts running", async () => {
-  const live = liveRuns([]);
-  const { app, calls } = await openTodo({ ...live.api, ...historyApi() }, { location: `${LOCATION}?view=calendar&month=2030-01` });
-  await app.waitFor("January 2030");
-  const asked = () => proxied(calls, "GET", "/todo/runs/history").length;
-  await app.waitUntil(() => asked() >= 1);
-  await app.wait(300);
-  const before = asked();
-  live.state.runs = [RUN_A];
-  // The page polls its live runs every five seconds.
-  await app.waitUntil(() => asked() > before, { timeout: 9000 });
-});
-
 test("the workspace picker browses the agent's folders and fills in the chosen one", async () => {
   const { app, calls } = await openTodo({
     "GET /proxy:/workspace/browse": (request: ApiRequest) => {
@@ -971,47 +779,6 @@ test("on a phone the list and the editor take turns, with a back button and a fl
   await app.waitFor("id:todo-task-editor");
   expect(app.value("id:todo-title")).toBe("Untitled job");
   expect(agentWrites(calls).length).toBe(0);
-});
-
-test("on a phone the calendar's days are marks, and the chosen day's list is under the grid", async () => {
-  const { app } = await openTodo(historyApi(), { width: 390, height: 844, location: `${LOCATION}?view=calendar&month=2030-01` });
-  await app.waitFor("Jan 2030");
-  await app.waitFor(calendarDay("2030-01-02"));
-  expect(app.shows("id:todo-calendar-add")).toBe(false);
-  // The repeating Review is the small mark, the one-time Report a full one; neither is written in the grid.
-  await app.waitUntil(() => app.count(`${calendarDay("2030-01-02")} >> id:todo-calendar-mark-off-small`) === 1);
-  expect(app.count(`${calendarDay("2030-01-02")} >> id:todo-calendar-mark-off`)).toBe(1);
-  expect(app.shows(`${calendarDay("2030-01-02")} >> text:Report`)).toBe(false);
-  await app.press(calendarDay("2030-01-02"));
-  await app.waitFor("Selected day");
-  await app.waitFor("id:todo-calendar-agenda >> text:Wed, Jan 2");
-  expect(app.shows("id:todo-calendar-agenda >> text:Review")).toBe(true);
-  await app.press("text:Report");
-  await app.waitFor("id:todo-task-editor");
-  // The task slides in over the calendar, which goes once the slide has ended.
-  await app.waitFor("id:todo-calendar", { state: "gone" });
-});
-
-test("a day writes five runs and counts the rest; its list has them all", async () => {
-  const once = (id: string, title: string, minute: number) => ({ id, title, content: "x", at: `2030-01-15 09:0${minute}`, tz: "UTC" });
-  const names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta"];
-  const { app } = await openTodo(
-    {
-      "GET /proxy:/todo/tasks": { body: tasksBody({ tasks: names.map((title, index) => once(title.toLowerCase(), title, index)) }) },
-      ...historyApi(),
-    },
-    { location: `${LOCATION}?view=calendar&month=2030-01` },
-  );
-  await app.waitFor(`${calendarDay("2030-01-15")} >> text:+2 more`);
-  expect(app.shows(`${calendarDay("2030-01-15")} >> text:Epsilon`)).toBe(true);
-  expect(app.shows(`${calendarDay("2030-01-15")} >> text:Zeta`)).toBe(false);
-  // The whole cell chooses the day; the day's list is complete.
-  await app.press(calendarDay("2030-01-15"));
-  await app.waitFor("id:todo-day-detail >> text:Tue, Jan 15");
-  expect(app.count("id:todo-day-detail >> id:todo-day-row-d0")).toBe(7);
-  await app.press("id:todo-day-item-eta");
-  await app.waitFor("id:todo-task-editor");
-  expect(app.value("id:todo-title")).toBe("Eta");
 });
 
 test("notifying the console user asks for notification permission first", async () => {
@@ -1292,14 +1059,14 @@ function linkedTasks() {
   ];
 }
 
-function openLinked(overrides: Record<string, unknown> = {}) {
+function openLinked(overrides: Record<string, unknown> = {}, options: Record<string, unknown> = {}) {
   return openTodo({
     "GET /proxy:/todo/tasks": {
       body: tasksBody({ tasks: linkedTasks(), chat_options: [{ chat_id: "tg:-100", platform: "telegram", type: "group", name: "Family" }] }),
     },
     "PUT /proxy:/todo/tasks": (request: ApiRequest) => ({ body: { ...tasksBody(), tasks: request.json?.tasks } }),
     ...overrides,
-  });
+  }, options);
 }
 
 test("the list says what starts a job with no schedule, and its page offers no schedule controls", async () => {
@@ -1807,6 +1574,44 @@ test("the flow tab shows the jobs as a graph under the same head, with no way ba
   await app.waitFor("id:todo-item-report");
   expect(app.shows("id:todo-flow-page")).toBe(false);
 });
+
+test("an address that names the flow opens it", async () => {
+  const { app } = await openLinked({}, { location: `${LOCATION}?view=flow` });
+  await app.waitFor("id:todo-flow-page >> text:Morning report");
+  expect(app.shows("id:todo-index")).toBe(false);
+});
+
+// The calendar view is gone: an old address of it, as of any view the page does not have, is the list's.
+for (const [name, size] of [
+  ["a wide desktop", { width: 1280, height: 900 }],
+  ["a desktop with no room for the runs beside the list", { width: 1100, height: 800 }],
+  ["a phone", { width: 390, height: 844 }],
+  ["an Android phone", { width: 390, height: 844, platform: "android" }],
+] as const) {
+  test(`on ${name} an address that names the calendar, or a view the page does not have, opens the list`, async () => {
+    for (const view of ["view=calendar&month=2030-01", "view=Calendar", "view=board"]) {
+      const { app } = await openLinked({}, { location: `${LOCATION}?${view}`, ...size });
+      await app.waitFor("id:todo-item-report");
+      // The two views' tabs, the list's the current one.
+      expect(app.shows("id:todo-view-list-selected")).toBe(true);
+      expect(app.shows("id:todo-view-flow-idle")).toBe(true);
+      expect(app.count("id:todo-view-tabs >> role:tab")).toBe(2);
+      expect(app.count("id:todo-view-calendar")).toBe(0);
+      // It is the whole list: a job opens in its place and the back arrow returns to it.
+      await app.press("id:todo-item-report");
+      await app.waitFor("id:todo-task-editor");
+      await app.waitFor("id:todo-index", { state: "gone" });
+      await app.press("id:todo-back");
+      await app.waitFor("id:todo-item-report");
+      // And the way to the flow and back drops the old name.
+      await app.press("id:todo-view-flow");
+      await app.waitFor("id:todo-flow-page");
+      await app.press("id:todo-view-list");
+      await app.waitFor("id:todo-item-report");
+      await app.waitUntil(() => !lastLocation(app).includes("view="));
+    }
+  });
+}
 
 test("a runtime that knows no triggers offers no flow view", async () => {
   const { app } = await openTodo();
