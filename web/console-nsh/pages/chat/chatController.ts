@@ -1256,7 +1256,6 @@ export function createChatController() {
     const view = topicSidebarView();
     const searching = topicSearching();
     const groups = searchedTopicGroups();
-    if (view === "tags" && !searching && knownTags().length === 0 && groups.length > 0) rows.push({ kind: "note", key: "note:tags", text: t("chat_topics_tags_hint") });
     if (view === "agents" && agentTopics().length === 0) rows.push({ kind: "note", key: "note:agents", text: t("chat_topics_agents_empty") });
     if (view === "cron" && cronTopics().length === 0) rows.push({ kind: "note", key: "note:cron", text: t("chat_topics_cron_empty") });
     if (searching && groups.length === 0 && topicSidebarGroups().some((group) => (group.topics || []).length > 0)) {
