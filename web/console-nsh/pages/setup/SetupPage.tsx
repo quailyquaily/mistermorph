@@ -9,7 +9,7 @@ import type { ImageAsset, InputRef, JSX } from "nsh";
 import { Image, Scroll, Text, token, View, windowSize } from "nsh";
 import { shadowColor } from "../../components/solidLook";
 import { Button as BaseButton } from "nsh/base";
-import { ChatModeCards } from "../../components/chat/ChatModeMenu";
+import { ChatModeSetting } from "../../components/settings/ChatModeSetting";
 import { FontSizeControl } from "../../components/settings/FontSize";
 import { ThemeSetting } from "../../components/settings/ThemePicker";
 import { CodexAuthDialog, XAIAuthDialog } from "../../components/settings/AuthDialogs";
@@ -441,7 +441,7 @@ function UserStage(props: { s: SetupState }) {
 
 /* ---------- the appearance ---------- */
 
-/** The font size, the theme (one row that opens the Themes dialog, as in Settings) and the chat's mode, shown and kept as they are chosen: Next saves nothing. */
+/** The font size, the theme and the chat's mode (each one row that opens its dialog, as in Settings), shown and kept as they are chosen: Next saves nothing. */
 function AppearanceStage(props: { s: SetupState }) {
   const s = props.s;
   return (
@@ -456,7 +456,7 @@ function AppearanceStage(props: { s: SetupState }) {
       </View>
       <View class="gap-2.5" testID="setup-appearance-chat-mode">
         <FieldLabel>{t("settings_chat_mode_title")}</FieldLabel>
-        <ChatModeCards label={t("settings_chat_mode_title")} testID="setup-chat-mode" />
+        <ChatModeSetting field />
       </View>
       <StageError s={s} />
       <StageActions s={s} disabled={false} onPress={() => void s.continueFromAppearance()} />

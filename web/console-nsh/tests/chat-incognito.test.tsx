@@ -103,6 +103,8 @@ test("the incognito button starts an incognito topic, and leaves it again", asyn
   expect(app.shows("id:chat-incognito-note")).toBe(false);
   await app.press("id:chat-incognito-toggle");
   await app.waitFor("id:chat-incognito-note");
+  // The mark of the mode is a bar across the window's top, on any theme.
+  expect(app.shows("id:chat-incognito-bar")).toBe(true);
   // Off again, and on: the button is a toggle while the topic is not started.
   await app.press("id:chat-incognito-toggle");
   await app.waitFor("id:chat-incognito-note", { state: "gone" });

@@ -19,6 +19,7 @@ import { boot, isMobile, reportFrontendReady, setDocumentLanguage, setThemeColor
 import { route, router, startRouter } from "./lib/router";
 import { inShellless, inStandalone, startShell, systemInsets } from "./lib/shell";
 import { iosFrameInsets } from "./lib/systemInsets";
+import { incognitoBarShown } from "./components/frame/IncognitoBar";
 import { edgeSwipeBack, startSystemBack } from "./lib/systemBack";
 import { PageView } from "./pages/routes";
 
@@ -73,7 +74,7 @@ function App() {
     // the composer and the fields stay above it (dialogs make room themselves, in their own layer).
     // On Android the surface also runs under the status and navigation bars: the frame keeps the
     // pages out from under them.
-    <View class="flex-1 bg-paper" style={frameStyle()} testID={frameTestID()} {...swipeBack}>
+    <View class={`flex-1 ${incognitoBarShown() ? "bg-foreground" : "bg-paper"}`} style={frameStyle()} testID={frameTestID()} {...swipeBack}>
       <If when={route()}>
         <Shell shellless={inShellless()} standalone={inStandalone()}>
           <PageView />

@@ -1,7 +1,7 @@
 // The frame around every page (the Vue console's AppLayout): the pages move inside it (pages/routes.tsx
 // PageView: a slide on phones, a new top-level page rising into place on wide windows), and the last
 // press is noted for dialogs to grow out of. The
-// insecure-connection banner across the top; on wide windows the sidebar (agent switcher,
+// incognito bar (frame/IncognitoBar.tsx) and the insecure-connection banner across the top; on wide windows the sidebar (agent switcher,
 // navigation, foldable edge) beside the page; on phones the bottom navigation, floating over the
 // foot of the page, with its More and agent sheets; the workbench docked under the page (beside the
 // sidebar) when a page puts something in it (frame/Workbench.tsx); and the notice stack over
@@ -16,6 +16,7 @@ import { hasFavicon } from "../lib/platform";
 import { isMobile, mobileBottomNavVisible, systemInsets } from "../lib/shell";
 import { notePress } from "./motion/pressOrigin";
 import { AgentFavicon } from "./frame/AgentFavicon";
+import { INCOGNITO_CORNER, IncognitoBar, incognitoBarShown } from "./frame/IncognitoBar";
 import { InsecureBanner } from "./frame/InsecureBanner";
 import { MobileBottomMenus, MobileBottomNav } from "./frame/MobileBottomNav";
 import { Sidebar } from "./frame/Sidebar";
@@ -34,15 +35,18 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
   return (
     // Plain paper: no grid behind the pages (design/ui-refresh.html, "no background patterns").
     <View
-      class="flex-1 bg-paper"
+      class={`flex-1 ${incognitoBarShown() ? "bg-foreground" : "bg-paper"}`}
       onTouchStartCapture={(event) => notePress(event.pageX, event.pageY)}
     >
       {/* The browser tab's icon: the selected agent's profile image (web only). */}
       <If when={!props.shellless && hasFavicon()}>
         <AgentFavicon />
       </If>
+      {/* An incognito conversation's bar across the top; the frame under it keeps its paper, with
+          its two top corners rounded into the bar. */}
+      <IncognitoBar />
       <InsecureBanner />
-      <View class="relative flex-1 flex-row">
+      <View class={`relative flex-1 flex-row ${incognitoBarShown() ? `overflow-hidden bg-paper ${INCOGNITO_CORNER}` : ""}`}>
         <If when={withSidebar()}>
           <Sidebar />
         </If>

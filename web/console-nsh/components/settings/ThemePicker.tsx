@@ -11,6 +11,7 @@ import { THEMES, themeOf, themePreview } from "../../lib/core/themes.js";
 import { textScale, themeState } from "../../lib/stores/index.js";
 import { NARROW_PHONE } from "../../lib/layout";
 import { isMobile } from "../../lib/shell";
+import { ART_HEIGHT, ART_WIDTH } from "../chat/ChatModeMenu";
 import { Icon, Modal } from "../ui";
 import { CARD_CORNERS } from "../corners";
 import { useRevealRow } from "../settings-page/reveal";
@@ -195,7 +196,8 @@ export function ThemeSetting(props: {
           <Text class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground">{t(theme().summaryKey)}</Text>
         </View>
         <View class="shrink-0 flex-row items-center gap-3" testID="settings-theme-trailing">
-          <ThemePreview theme={theme()} width={isMobile() ? 80 : 112} testID="settings-theme-preview" />
+          {/* As wide as the Chat mode row's drawing above it, so the two pictures line up. */}
+          <ThemePreview theme={theme()} width={ART_WIDTH} height={ART_HEIGHT} testID="settings-theme-preview" />
           <Icon name="PhCaretRight" size={14} color="muted-foreground" />
         </View>
       </BaseButton>

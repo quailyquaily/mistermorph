@@ -6,6 +6,7 @@
 //
 // It runs in the ChatPage component's body: its effects, timers and sockets go with the page.
 import { avatarDisplayName, avatarProfileImageStyle, topicAvatar } from "../../lib/core/avatar-identity.js";
+import { showIncognitoBar } from "../../components/frame/IncognitoBar";
 import { batch, cleanup, computed, effect, LayoutAnimation, platform, reduceMotion, signal, untracked } from "nsh";
 import { MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import type { ListRef } from "nsh";
@@ -68,7 +69,6 @@ import { rememberRecentWorkspaceDir } from "../../lib/core/recent-workspace-dirs
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
 import { topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
 import { chatModeState } from "../../lib/stores/index.js";
-import { showIncognitoTheme } from "../../lib/stores/appearance.js";
 import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
@@ -4602,13 +4602,14 @@ export function createChatController() {
   // what is viewed. One poll and one tracker with Solo's overview pages (lib/topicActivity.ts).
   useTopicActivity(viewedTopicID);
 
-  // The different look of an incognito conversation: the Console goes dark while one is on screen
-  // (lib/stores/appearance.js), and is as it was again on any other page or topic.
+  // The mark of an incognito conversation: a bar across the window's top while one is on screen
+  // (components/frame/IncognitoBar.tsx), gone again on any other page or topic.
+  const incognitoBarOwner = {};
   effect(() => {
     const on = incognitoShown() && (pageShown ? pageShown() : true);
-    untracked(() => showIncognitoTheme(on));
+    untracked(() => showIncognitoBar(incognitoBarOwner, on ? { label: incognitoButtonLabel, leave: toggleIncognito } : null));
   });
-  cleanup(() => showIncognitoTheme(false));
+  cleanup(() => showIncognitoBar(incognitoBarOwner, null));
 
   effect(() => {
     void selectedTopicID();

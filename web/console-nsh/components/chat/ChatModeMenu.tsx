@@ -29,9 +29,9 @@ const MODES: { id: ChatMode; label: () => string; note: () => string }[] = [
 
 const chosen = (mode: ChatMode) => (mode === "solo" ? chatModeState.mode === "solo" : chatModeState.mode !== "solo");
 
-/** The drawing's plate, in points. */
-const ART_WIDTH = 118;
-const ART_HEIGHT = 66;
+/** The drawing's plate, in points; Settings' Theme row shows its picture at the same size (ThemePicker.tsx). */
+export const ART_WIDTH = 118;
+export const ART_HEIGHT = 66;
 
 const CARD_CORNERS = cornersClass(POPUP_ROW_RADIUS);
 const CARD_BOX = `flex-row items-center gap-4 ${CARD_CORNERS} border py-3.5 pl-3 pr-4 transition-colors duration-120`;
