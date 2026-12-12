@@ -1431,10 +1431,44 @@ export function createChatController() {
     endpointRef: () => submitEndpointRef(),
     topicID: () => workspaceTopicID(),
     items: () => chatHistoryItems(),
+    stored: () => (Array.isArray((selectedTopic() as any)?.plugins) ? (selectedTopic() as any).plugins : null),
+    save: (topicID, names, asked) => void saveTopicPlugins(topicID, names, asked),
     replyDone: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && normalizeTaskStatus(item?.status) === "done",
     replyRunning: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && !isTerminalStatus(normalizeTaskStatus(item?.status)),
     show: () => showCanvasSidebar(),
   });
+  // Keeps the plugins loaded in a topic with the topic (PUT /topics/<id>/plugins), as its tags are
+  // kept. The canvases show the new list at once and keep it while the page is open; a save that
+  // fails is said only when the person asked for the change (a reply loading one says nothing).
+  async function saveTopicPlugins(rawTopicID: string, names: string[], asked: boolean) {
+    const topicID = normalizeTopicID(rawTopicID);
+    const endpointRef = untracked(submitEndpointRef);
+    if (!topicID || !endpointRef) return;
+    try {
+      const updated = await runtimeApiFetchForEndpoint(endpointRef, `/topics/${encodeURIComponent(topicID)}/plugins`, {
+        method: "PUT",
+        body: { plugins: names },
+      });
+      if (untracked(submitEndpointRef) !== endpointRef) return;
+      const saved = Array.isArray(updated?.plugins) ? updated.plugins.map((name: unknown) => String(name || "").trim()).filter(Boolean) : names;
+      topics.update((list) => list.map((item) => (normalizeTopicID(item?.id) === topicID ? { ...item, plugins: saved } : item)));
+    } catch (error) {
+      if (asked && untracked(submitEndpointRef) === endpointRef) pushNotice({ type: "error", text: errorMessage(error, t("chat_topic_plugins_failed")) });
+    }
+  }
+  /** The composer's Plugins entry: the dialog that loads the agent's plugins in the conversation. */
+  const topicPluginsOpen = signal(false);
+  const topicPluginsAvailable = () => workspaceSidebarAvailable() && canvas.catalog().length > 0;
+  function openTopicPlugins() {
+    if (!untracked(workspaceSidebarAvailable)) return;
+    canvas.refresh();
+    topicPluginsOpen.set(true);
+  }
+  /** The switch of a plugin in that dialog: loaded, its page opens beside the conversation. */
+  function setTopicPlugin(name: string, on: boolean) {
+    if (on) canvas.open(name);
+    else canvas.unload(name);
+  }
   /** The canvas sidebar is there: asked for, beside a conversation that has a canvas. */
   function canvasSidebarOpen() {
     return canvasSidebarWanted() && workspaceSidebarAvailable() && canvas.available();
@@ -4908,6 +4942,11 @@ export function createChatController() {
     workspaceSidebarToggleLabel,
     workspacePanelTabs,
     canvas,
+    topicPluginsOpen,
+    topicPluginsAvailable,
+    openTopicPlugins,
+    closeTopicPlugins: () => topicPluginsOpen.set(false),
+    setTopicPlugin,
     canvasSidebarOpen,
     desktopCanvasSidebarVisible,
     mobileCanvasSidebarVisible,

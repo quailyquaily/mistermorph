@@ -1154,6 +1154,42 @@ func (s *ConsoleFileStore) SetTopicTags(id string, tags []string) (TopicInfo, er
 	return topic, nil
 }
 
+// SetTopicPlugins replaces the plugins loaded in a topic. Like tagging, it leaves updated_at
+// alone.
+func (s *ConsoleFileStore) SetTopicPlugins(id string, plugins []string) (TopicInfo, error) {
+	if s == nil {
+		return TopicInfo{}, fmt.Errorf("console task store is nil")
+	}
+	id = strings.TrimSpace(id)
+	normalized, err := taskdomain.NormalizeTopicPlugins(plugins)
+	if err != nil {
+		return TopicInfo{}, BadRequest(err.Error())
+	}
+	unlock, err := s.lockShared()
+	if err != nil {
+		return TopicInfo{}, err
+	}
+	defer unlock()
+	topic, ok := s.topics[id]
+	if !ok || topicDeleted(topic) {
+		return TopicInfo{}, ErrTopicNotFound
+	}
+	// An empty list, not none: the topic's plugins were set, to nothing.
+	if normalized == nil {
+		normalized = []string{}
+	}
+	topic.Plugins = normalized
+	now := time.Now().UTC()
+	cursor, err := s.appendTopicEventLocked(taskdomain.JournalTypeTopicPluginsUpdated, topic, now, TaskTrigger{})
+	if err != nil {
+		return TopicInfo{}, err
+	}
+	s.topics[id] = topic
+	s.projectionCursor = cursor
+	s.persistTopicsProjectionLocked(now)
+	return topic, nil
+}
+
 func (s *ConsoleFileStore) saveTopicTitleLocked(topic TopicInfo, now time.Time) error {
 	topic = normalizeTopicInfo(topic)
 	cursor, err := s.appendTopicEventLocked(taskdomain.JournalTypeTopicTitleUpdated, topic, now, TaskTrigger{})
@@ -1415,7 +1451,7 @@ func (s *ConsoleFileStore) replayJournalLocked(cursor domainjournal.Cursor) erro
 			return nil
 		}
 		switch rec.Event.Type {
-		case taskdomain.JournalTypeTopicUpsert, taskdomain.JournalTypeTopicTitleUpdated, taskdomain.JournalTypeTopicTagsUpdated, taskdomain.JournalTypeTopicDeleted:
+		case taskdomain.JournalTypeTopicUpsert, taskdomain.JournalTypeTopicTitleUpdated, taskdomain.JournalTypeTopicTagsUpdated, taskdomain.JournalTypeTopicPluginsUpdated, taskdomain.JournalTypeTopicDeleted:
 			if payload.Topic == nil {
 				return nil
 			}

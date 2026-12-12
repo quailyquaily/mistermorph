@@ -41,6 +41,8 @@ import { SoloDashboard } from "../solo/SoloDashboard";
 import { createPaneStack, type PaneStack } from "../../components/motion/PaneStack";
 import { ActivityDetailPanel } from "./ActivityDetailPanel";
 import { CanvasPanel, WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
+import { CanvasPaneResizer, canvasPaneWidth } from "./canvasPaneWidth";
+import { TopicPluginsDialog } from "./TopicPluginsDialog";
 import { useWorkbench } from "../../components/frame/Workbench";
 import { CARD_CORNERS } from "../../components/corners";
 
@@ -77,6 +79,10 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
     if (menu.sheet) afterMenuGone(go);
     else go();
   }
+  function openPlugins(menu: { sheet: boolean }) {
+    if (menu.sheet) afterMenuGone(() => c.openTopicPlugins());
+    else c.openTopicPlugins();
+  }
   return (
     <ChatComposer
       testID="chat-composer"
@@ -96,6 +102,9 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       // Solo starts its work in the workspaces it knows, so its menu leads to them instead.
       manageLabel={t("chat_composer_manage_workspaces")}
       onManage={c.soloConversation() ? manageWorkspaces : undefined}
+      // The agent's plugins that have a page, to load in this conversation.
+      pluginsLabel={t("settings_plugins_title")}
+      onPlugins={c.topicPluginsAvailable() ? openPlugins : undefined}
       uploadLabel={t("chat_composer_upload_files")}
       // An edit sends text alone: the draft's files wait with the draft (chatController's MessageEdit).
       uploading={!c.messageEdit() && c.composerUploading()}
@@ -572,6 +581,10 @@ export function ChatPage() {
   const SIDE_WIDTH = 314;
   const SLIDE_IN = 56;
   const rowWidth = signal(0);
+  // The whole row's width, and of it what the conversation and the canvas sidebar share: the list
+  // (or Solo's dashboard) beside them has its own.
+  const pageWidth = signal(0);
+  const canvasRoom = () => Math.max(0, pageWidth() - (c.showTopicSidebar() ? SIDE_WIDTH : 0));
   const sideX = createAnimatedValue(0);
   const mainX = createAnimatedValue(0);
   const mainInk = createAnimatedValue(1);
@@ -838,7 +851,7 @@ export function ChatPage() {
             dashboard, a topic) leaves the keyboard focus where it is, so typing goes on in the
             composer. Since nsh 0.7 a press elsewhere ends a field's editing on the desktops and
             the web; the views in the columns are still stops of Tab, each by its own `focusable`. */}
-        <View class="flex-1 flex-row" focusable={false}>
+        <View class="flex-1 flex-row" focusable={false} onLayout={({ bounds }) => pageWidth.set(bounds.size.width)}>
           {/* The list and the conversation. In Solo mode on a wide window the list is Solo's
               dashboard, one view that stands after the conversation (at its right) while that is
               Solo's own, and before it (at its left) beside a topic: the row is then laid out from
@@ -879,14 +892,22 @@ export function ChatPage() {
             </If>
           </View>
           <If when={c.desktopRightPanelVisible()}>
-            {/* A canvas is a page of its own: the panel is wider while it shows one. */}
-            <View class={`${c.desktopCanvasSidebarVisible() ? "w-[440px]" : "w-[314px]"} pl-1`} testID="chat-right-panel">
+            {/* A canvas is a page of its own: the panel is wider while it shows one, and as wide
+                as its edge was dragged to, up to the conversation's own width. */}
+            <View
+              class="relative pl-1"
+              style={{ width: c.desktopCanvasSidebarVisible() ? canvasPaneWidth(canvasRoom()) : SIDE_WIDTH }}
+              testID="chat-right-panel"
+            >
               {/* The toolbar pill lies over the tab row's end: its room is kept there. */}
               <If
                 when={c.desktopCanvasSidebarVisible()}
                 else={<WorkspacePanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />}
               >
                 <CanvasPanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />
+              </If>
+              <If when={c.desktopCanvasSidebarVisible()}>
+                <CanvasPaneResizer room={canvasRoom} offset={4} />
               </If>
             </View>
           </If>
@@ -956,6 +977,7 @@ export function ChatPage() {
           onClose={() => c.closeWorkspaceBrowser()}
           onConfirm={(dir) => void c.attachWorkspace(dir)}
         />
+        <TopicPluginsDialog c={c} />
         <PasteIntentDialog question={c.pasteQuestions.question()} onAnswer={(answer) => c.pasteQuestions.answer(answer)} onClosed={() => c.pasteQuestions.gone()} />
         <FilePreviewDialog c={c} />
         <RawJsonDialog open={c.rawDialogOpen()} json={c.rawDialogJSON()} onClose={() => c.closeRawDialog()} testID="chat-raw-json" />

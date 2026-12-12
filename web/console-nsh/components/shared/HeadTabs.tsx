@@ -17,7 +17,7 @@
 // a blue ring round the tab's circle. A tab is its 44pt circle, a finger's target, on a desktop and
 // on a phone alike; the small tabs (`size="sm"`) are 38pt circles, in a 44pt square of presses on a
 // phone.
-import { cleanup, effect, View, type ViewRef, windowSize } from "nsh";
+import { cleanup, effect, View, type ViewRef, windowSize, platform } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { sagHalf, SagRule } from "../motion/Sag";
 import { BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, type IconName, Tip } from "../ui";
@@ -100,6 +100,10 @@ export function HeadTabs<T extends string>(props: {
   /** The strip's test id; a tab's is `<name>-<id>`, and the view around it `<name>-<id>-selected` or `-idle`. */
   testID?: string;
   name: string;
+  /** A tab's menu is asked for: a right click (or the Menu key) on it, and a long press on a touch screen. */
+  onMenu?: (id: T) => void;
+  /** The tab whose menu is open: its tooltip is not shown over the menu. */
+  menuOf?: string;
   /** Hears where parts lie on the page (tests): for tab `id`, `part(id)` (its press target), `part(id) + "-box"` (its circle) and `part(id) + "-icon"`; and the last tab's circle again as `lastPart`. */
   onPartLayout?: PartLayoutListener;
   part?: (id: T) => string;
@@ -153,7 +157,9 @@ export function HeadTabs<T extends string>(props: {
                 node = value;
               }}
               onLayout={() => report()}
-              tooltip={<Tip text={tab().label} />}
+              onContextMenu={props.onMenu ? () => props.onMenu?.(tab().id) : undefined}
+              onLongPress={props.onMenu && !platform.desktop ? () => props.onMenu?.(tab().id) : undefined}
+              tooltip={props.menuOf === tab().id ? undefined : <Tip text={tab().label} />}
               testID={`${props.name}-${tab().id}-${selected() ? "selected" : "idle"}`}
             >
               <Tab

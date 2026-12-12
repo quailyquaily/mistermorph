@@ -377,6 +377,60 @@ test("a conversation that names a plugin's skill has its canvas; one that used n
   expect(plain.app.shows("id:chat-canvas-toggle")).toBe(false);
 });
 
+test("the plugins loaded in a topic are kept with it: the composer's Plugins entry loads and unloads them, and the canvas's edge is dragged", async () => {
+  const saved: unknown[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    // Wide enough for the conversation to be wider than the panel's least.
+    width: 1800,
+    api: {
+      ...CHAT_API,
+      // The topic has Notes loaded; nothing in its messages names a plugin.
+      "GET /proxy:/topics": { body: { items: [{ id: "topic-1", title: "Ops", created_at: NOW, updated_at: NOW, plugins: ["notes"] }] } },
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Hello", "Hi.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board"), plugin("notes", "Notes"), { name: "plain", enabled: true }),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+      "PUT /proxy:/topics/topic-1/plugins": (request: any) => {
+        saved.push(request.json?.plugins);
+        return { body: { id: "topic-1", title: "Ops", created_at: NOW, updated_at: NOW, plugins: request.json?.plugins } };
+      },
+    },
+  });
+  await app.waitFor("id:chat-canvas-toggle");
+  expect(app.shows("id:chat-canvas-panel")).toBe(false);
+
+  // The entry lists the plugins that have a page, with what the topic has loaded switched on.
+  await app.press("id:chat-composer-add");
+  await app.press("Plugins");
+  await app.waitFor("id:chat-topic-plugin-switch-board");
+  expect(app.shows("id:chat-topic-plugin-switch-plain")).toBe(false);
+  await app.press("id:chat-topic-plugin-switch-board");
+  await app.waitUntil(() => saved.length === 1);
+  expect(saved[0]).toEqual(["notes", "board"]);
+  // Loaded, its page is beside the conversation, with a tab for each.
+  await app.waitFor("id:chat-canvas-tab-board-selected");
+  expect(app.shows("id:chat-canvas-tab-notes-idle")).toBe(true);
+  await app.press("id:chat-topic-plugin-switch-notes");
+  await app.waitUntil(() => saved.length === 2);
+  expect(saved[1]).toEqual(["board"]);
+  await app.waitUntil(() => !app.shows("id:chat-canvas-tab-notes-idle"));
+  await app.press("id:chat-topic-plugins-close");
+
+  // The panel starts at its least width and is dragged up to the conversation's own, no further.
+  const width = () => app.layout("id:chat-right-panel")!.width;
+  const before = width();
+  expect(Math.abs(before - 440)).toBeLessThan(1.5);
+  await app.drag("id:chat-canvas-edge", { x: -100, y: 0 });
+  await app.waitUntil(() => Math.abs(width() - 540) < 1.5);
+  await app.drag("id:chat-canvas-edge", { x: -4000, y: 0 });
+  const most = width();
+  expect(most).toBeGreaterThan(540);
+  // The conversation (the columns less the topic list) is then as wide as the panel.
+  expect(Math.abs(app.layout("id:chat-columns")!.width - 314 - most)).toBeLessThan(2);
+  await app.drag("id:chat-canvas-edge", { x: 4000, y: 0 });
+  await app.waitUntil(() => Math.abs(width() - 440) < 1.5);
+});
+
 test("a canvas the agent cannot give says why, with a retry", async () => {
   let fail = true;
   const { app } = await openConsole({

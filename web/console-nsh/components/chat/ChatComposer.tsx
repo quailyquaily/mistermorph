@@ -174,6 +174,9 @@ export interface ChatComposerProps {
    * `sheet`: the menu is a sheet, on its way out.
    */
   onManage?: (menu: { sheet: boolean }) => void;
+  /** The menu's Plugins entry: loads the agent's plugins in the conversation. None without it. */
+  onPlugins?: (menu: { sheet: boolean }) => void;
+  pluginsLabel?: string;
   onUpload?: () => void;
   /**
    * Touch screens: Upload files asks where from first (AttachSourceSheet: Gallery or File), then
@@ -695,6 +698,9 @@ export function ChatComposer(props: ChatComposerProps) {
     props.onManage
       ? { id: "chat-composer-manage-workspaces", label: props.manageLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onManage?.({ sheet: touchScreen() || mobilePopups() })) }
       : { id: "chat-composer-add-workspace", label: props.attachLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onAttach?.()) },
+    ...(props.onPlugins
+      ? [{ id: "chat-composer-plugins", label: props.pluginsLabel || "", icon: "PhAppWindow" as IconName, onSelect: () => leaveFromSheet(() => props.onPlugins?.({ sheet: touchScreen() || mobilePopups() })) }]
+      : []),
   ];
 
   // The add button: a bare "+" in a 38pt circle (circleButtonClass, the menu's trigger draws its

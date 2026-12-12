@@ -301,8 +301,20 @@ there, so a page hides the buttons that need the agent.
 
   The block shows as a button in the reply, and a reply written while the chat is open opens the
   page by itself.
-- Once a conversation has opened it, or a message named one of the plugin's skills
-  (`$achievements:show`), the chat's toolbar has the canvas toggle.
+- The composer's **+**, **Plugins**: the agent's plugins that have a page, each with a switch
+  that loads it in the conversation.
+
+**Loaded in a topic.** A plugin whose page a conversation opened is loaded in that topic, and the
+topic keeps the list as it keeps its tags (`PUT /topics/<id>/plugins` with `{"plugins": [...]}`,
+and `plugins` in what the topic routes answer). A reply's block, a message naming one of the
+plugin's skills (`$achievements:show`), **Open in chat** and the composer's switch all load one.
+While a topic has plugins loaded, the chat's toolbar has the canvas toggle and the sidebar a tab
+for each, however long the conversation grows. A right click on a tab (a long press on a touch
+screen) has **Remove from this topic**; the composer's switch does the same. A topic from before
+the list shows the pages its loaded messages used until the list is first changed.
+
+On a wide window the sidebar's left edge is dragged to widen it, from 440 points up to the
+conversation's own width; the width is kept for every conversation.
 
 The page is served only while the plugin is switched on.
 

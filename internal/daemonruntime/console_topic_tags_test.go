@@ -57,6 +57,96 @@ func TestSetTopicTagsSurvivesReloadAndKeepsTheTopicOrder(t *testing.T) {
 	}
 }
 
+func TestSetTopicPluginsSurvivesReloadAndTheRouteSetsThem(t *testing.T) {
+	root := t.TempDir()
+	opts := ConsoleFileStoreOptions{RootDir: root, JournalDir: filepath.Join(root, "journal"), Persist: true}
+	store, err := NewConsoleFileStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, err := store.CreateTopic("seed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetTopicTags(topic.ID, []string{"Work"}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.SetTopicPlugins(topic.ID, []string{" achievements ", "Achievements", "", "reading-list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(loaded.Plugins, ",") != "achievements,reading-list" || !loaded.UpdatedAt.Equal(topic.UpdatedAt) || strings.Join(loaded.Tags, ",") != "Work" {
+		t.Fatalf("loaded = %+v", loaded)
+	}
+	// A later task and a change of tags keep them on the topic.
+	if err := store.Upsert(TaskInfo{ID: "task", TopicID: topic.ID, Task: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetTopicTags(topic.ID, []string{"Side"}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := NewConsoleFileStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := reloaded.GetTopic(topic.ID); got == nil || strings.Join(got.Plugins, ",") != "achievements,reading-list" {
+		t.Fatalf("reloaded topic = %+v", got)
+	}
+	// A topic that never had its plugins set says nothing of them; one emptied says an empty list.
+	other, _ := reloaded.CreateTopic("other")
+	if raw, _ := json.Marshal(other); strings.Contains(string(raw), `"plugins"`) {
+		t.Fatalf("a topic without plugins = %s", raw)
+	}
+	emptied, err := reloaded.SetTopicPlugins(other.ID, nil)
+	if raw, _ := json.Marshal(emptied); err != nil || !strings.Contains(string(raw), `"plugins":[]`) {
+		t.Fatalf("an emptied topic = %s, %v", raw, err)
+	}
+	again, _ := NewConsoleFileStore(opts)
+	if got, _ := again.GetTopic(other.ID); got == nil || got.Plugins == nil || len(got.Plugins) != 0 {
+		t.Fatalf("an emptied topic after a reload = %+v", got)
+	}
+	if _, err := reloaded.SetTopicPlugins(topic.ID, []string{"not a name"}); err == nil {
+		t.Fatal("a name with a space was accepted")
+	}
+	if _, err := reloaded.SetTopicPlugins("missing", []string{"a"}); err != ErrTopicNotFound {
+		t.Fatalf("unknown topic: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name, method, id, body string
+		unavailable            bool
+		status                 int
+	}{
+		{"unload", http.MethodPut, topic.ID, `{"plugins":["reading-list"]}`, false, 200},
+		{"wrong method", http.MethodPost, topic.ID, `{"plugins":[]}`, false, 405},
+		{"unknown topic", http.MethodPut, "missing", `{"plugins":["a"]}`, false, 404},
+		{"bad name", http.MethodPut, topic.ID, `{"plugins":["a b"]}`, false, 400},
+		{"bad json", http.MethodPut, topic.ID, `{`, false, 400},
+		{"unavailable", http.MethodPut, topic.ID, `{"plugins":[]}`, true, 503},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := RoutesOptions{AuthToken: "token", TaskTopic: TaskTopicRoutes{TopicReader: reloaded}}
+			if !tt.unavailable {
+				routes.TaskTopic.SetTopicPlugins = reloaded.SetTopicPlugins
+			}
+			req := httptest.NewRequest(tt.method, "/topics/"+tt.id+"/plugins", strings.NewReader(tt.body))
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			NewHandler(routes).ServeHTTP(rec, req)
+			if rec.Code != tt.status {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.status, rec.Body.String())
+			}
+			if tt.status == 200 {
+				var got TopicInfo
+				_ = json.Unmarshal(rec.Body.Bytes(), &got)
+				if strings.Join(got.Plugins, ",") != "reading-list" {
+					t.Fatalf("response = %+v", got)
+				}
+			}
+		})
+	}
+}
+
 func TestTopicTagsRoute(t *testing.T) {
 	store, _ := NewConsoleFileStore(ConsoleFileStoreOptions{})
 	topic, _ := store.CreateTopic("seed")

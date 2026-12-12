@@ -228,6 +228,8 @@ type TaskTopicRoutes struct {
 	SuggestTopicTitle func(context.Context, string) (TopicTitleSuggestion, error)
 	// SetTopicTags replaces a topic's tags; nil when the runtime has no taggable topics.
 	SetTopicTags func(topicID string, tags []string) (TopicInfo, error)
+	// SetTopicPlugins replaces the plugins loaded in a topic; nil when the runtime keeps none.
+	SetTopicPlugins func(topicID string, plugins []string) (TopicInfo, error)
 	// TopicLayout and SetTopicLayout read and replace how the tag view is arranged; nil when the
 	// runtime keeps no layout.
 	TopicLayout    func() (topicstate.Layout, error)

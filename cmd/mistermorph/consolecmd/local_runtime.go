@@ -1445,7 +1445,8 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			CreateTopic: func(title string) (daemonruntime.TopicInfo, error) {
 				return r.store.CreateNamedTopic(sanitizeConsoleTopicTitle(title))
 			},
-			SetTopicTags: r.store.SetTopicTags,
+			SetTopicTags:    r.store.SetTopicTags,
+			SetTopicPlugins: r.store.SetTopicPlugins,
 			TopicLayout: func() (topicstate.Layout, error) {
 				return topicstate.LoadLayout(paths.StateDir)
 			},

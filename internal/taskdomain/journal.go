@@ -23,7 +23,10 @@ const (
 	JournalTypeTopicUpsert       = "topic_upsert"
 	JournalTypeTopicTitleUpdated = "topic_title_updated"
 	JournalTypeTopicTagsUpdated  = "topic_tags_updated"
-	JournalTypeTopicDeleted      = "topic_deleted"
+	// JournalTypeTopicPluginsUpdated records the plugins loaded in a topic. A reader that does
+	// not know the type skips the event.
+	JournalTypeTopicPluginsUpdated = "topic_plugins_updated"
+	JournalTypeTopicDeleted        = "topic_deleted"
 )
 
 type JournalPayload struct {
