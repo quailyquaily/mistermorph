@@ -6,7 +6,7 @@
 // beam's path, a popover tail's room) when modules load, before the theme can be read (`token()`
 // reads nothing then).
 //
-// - control 8: buttons, text fields and textareas, select triggers, icon squares.
+// - control 8: buttons, text fields and textareas, select triggers, icon squares, floating notices.
 // - card 12: cards and boxed sections.
 // - popover 12: menus, select lists and popover bubbles.
 // - dialog 18: dialog panels and the phone's floating paper (popups on phones).
@@ -35,7 +35,7 @@ export const RADIUS = {
   track: 6,
 } as const;
 
-/** Buttons, fields, textareas, select triggers: 8pt, continuous. */
+/** Buttons, fields, textareas, select triggers, floating notices: 8pt, continuous. */
 export const CONTROL_CORNERS = "rounded-(--radius-control) corner-squircle";
 /** Cards and boxed sections: 12pt, continuous. */
 export const CARD_CORNERS = "rounded-(--radius-card) corner-squircle";

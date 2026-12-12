@@ -9,7 +9,7 @@ the Console's own.
 
 | Role | Radius | Class (`components/corners.ts`) | Where |
 | --- | --- | --- | --- |
-| Controls | 8pt | `CONTROL_CORNERS` | buttons (not round ones), text fields, textareas, select triggers, icon squares, the Fab, field-like triggers (`EnvManagedField`, the `InferenceProviderPicker` trigger), calendar days in date popovers (`CALENDAR_DAY_CLASS`), question options (`QUESTION_OPTION_CLASS`), the Markdown editor's picker rows (`PICKER_ROW_CLASS`), the inset of a confirm's rows (`ConfirmHost`) |
+| Controls | 8pt | `CONTROL_CORNERS` | buttons (not round ones), text fields, textareas, select triggers, icon squares, the Fab, field-like triggers (`EnvManagedField`, the `InferenceProviderPicker` trigger), calendar days in date popovers (`CALENDAR_DAY_CLASS`), question options (`QUESTION_OPTION_CLASS`), the Markdown editor's picker rows (`PICKER_ROW_CLASS`), the inset of a confirm's rows (`ConfirmHost`), floating notices (`NOTICE_BOX`) |
 | Cards | 12pt | `CARD_CORNERS` | `Card`, `Section` card and boxed, settings and knowledge boxes, question and elevation cards, the secret picker's and the provider picker's cards |
 | Popovers | 12pt | `POPOVER_CORNERS` | menus (`MENU_POPUP`), select lists, `PopoverPicker`, the calendar and date popovers, tag suggestions |
 | Dialogs | 18pt | `DIALOG_CORNERS`, `POPUP_RADIUS` | `DialogLayer` panels (`Modal`, `MessageDialog`), the phone's floating paper (`PopupSheet`, More, the agent sheet), the Contacts panel |
@@ -44,7 +44,8 @@ a provider's logo.
    times the radius fits half the shorter side (`cornerReach`); a radius that does not fit is drawn
    circular. The 24pt `xxs` button therefore takes 7pt (`fittingRadius`), not 8, and so does the
    24pt button that clears a date (`DATE_CLEAR_CLASS`). A one-line question option (about 25pt
-   tall) and a 32pt calendar day still fit 8pt.
+   tall) and a 32pt calendar day still fit 8pt, as does a floating notice (38pt on one line, taller
+   when its message wraps). Its 7pt mark is a small mark on the generic 2pt, whose curve just fits it.
    - The Fab's registration marks (`components/fabMark.ts`, drawn by `Fab` in
      `components/ui.tsx`) are not boxes with two border sides: those were painted side by side,
      each side's half of the turn on its own, and could part at the curve. Each mark is one open

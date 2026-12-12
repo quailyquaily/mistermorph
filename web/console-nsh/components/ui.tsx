@@ -2964,6 +2964,14 @@ export const NOTICE_TONES: Record<NoticeType, { frame: string; mark: string; lab
 };
 
 /**
+ * A notice's box: on one line as tall as a small button (38pt), so on the controls' corners, whose
+ * curve fits it; a longer message only makes it taller.
+ */
+export const NOTICE_BOX = `flex-row items-start gap-2.5 ${CONTROL_CORNERS} border bg-paper py-2 pl-3 pr-1.5`;
+/** Its 7pt mark: a small mark, on the generic 2pt, the largest whose continuous curve fits it. */
+export const NOTICE_MARK = `size-[7px] rounded-(--radius) ${CONTINUOUS}`;
+
+/**
  * One line of the notice stack (design/DESIGN.md §7, Notices): the square mark and the mono label in
  * brackets in the type's colour, then the message, in a hairline of the same colour, with no tint and
  * no shadow. It floats over the page, so its ground is the page's own paper: without one the text
@@ -2981,13 +2989,13 @@ function NoticeLine(props: { item: NoticeItem }) {
   return (
     <View
       role="alert"
-      class={`flex-row items-start gap-2.5 rounded-(--radius) border bg-paper py-2 pl-3 pr-1.5 ${tone().frame}`}
+      class={`${NOTICE_BOX} ${tone().frame}`}
       tooltip={network() ? <Tip text={props.item.text} /> : undefined}
       testID={`notice-${props.item.type}`}
     >
       <View class={`min-w-0 shrink grow ${stacked() ? "" : "flex-row items-start gap-2.5"}`}>
         <View class="shrink-0 flex-row items-center gap-2">
-          <View class={`size-[7px] rounded-[1px] ${tone().mark}`} accessibilityElementsHidden testID="notice-mark" />
+          <View class={`${NOTICE_MARK} ${tone().mark}`} accessibilityElementsHidden testID="notice-mark" />
           <Text
             class={`font-mono text-xs text-(--text-xs) font-medium uppercase leading-(--leading-20) tracking-[0.12em] ${tone().label}`}
             style={{ numberOfLines: 1 }}

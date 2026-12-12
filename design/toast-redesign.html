@@ -22,21 +22,29 @@
   --danger: #f4a097; --warn: #f0c674; --warn-dark: #f0c674; --blue: #cfa35a; --ok: #6fcf97;
 }
 
+/* The console's continuous corners, a preview's approximation of them. `--r` is the radius on the
+   scale. Where the browser has `corner-shape` (Chromium) this is the curve nsh draws on the web; the
+   others show circular corners of the same radius, as the desktop app does. */
+.notice, .notice .mark, .notice button, section { border-radius: var(--r); }
+@supports (corner-shape: superellipse(1.7)) {
+  .notice, .notice .mark, .notice button, section { border-radius: calc(var(--r) * 1.528); corner-shape: superellipse(1.7); }
+}
+
 /* ---- The notice: NoticeLine and NoticeHost in web/console-nsh/components/ui.tsx ---- */
 .notice {
-  --tone: var(--blue); --tone-text: var(--tone);
+  --tone: var(--blue); --tone-text: var(--tone); --r: var(--radius-control);
   display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
   background: var(--paper); color: var(--foreground); font: 14px/20px var(--sans);
 }
 .notice.error { --tone: var(--danger); }
 .notice.warning { --tone: var(--warn); --tone-text: var(--warn-dark); }
 .notice.success { --tone: var(--ok); }
 .notice .lead { flex: none; display: flex; align-items: center; gap: 8px; }
-.notice .mark { width: 7px; height: 7px; border-radius: 1px; background: var(--tone); }
+.notice .mark { --r: var(--radius); width: 7px; height: 7px; background: var(--tone); }
 .notice .label { font: 500 12px/20px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; color: var(--tone-text); }
 .notice .text { flex: 1 1 auto; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
-.notice button { flex: none; width: 24px; height: 24px; margin: -2px 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--subtle); cursor: pointer; transition: background-color 180ms; }
+.notice button { --r: 7px; flex: none; width: 24px; height: 24px; margin: -2px 0; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--subtle); cursor: pointer; transition: background-color 180ms; }
 .notice button:hover { background: var(--hover); color: var(--foreground); }
 .notice button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .notice svg { width: 14px; height: 14px; }
@@ -51,7 +59,7 @@ body { margin: 0; background: var(--paper); color: var(--foreground); font: 14px
 .kicker { font: 500 12px/1.4 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted-foreground); }
 h1 { margin: 8px 0 0; font-size: 24px; font-weight: 600; line-height: 1.3; }
 .intro { margin: 8px 0 0; max-width: 720px; color: var(--subtle); }
-section { border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+section { --r: var(--radius-card); border: 1px solid var(--line-soft); }
 .head { min-height: 48px; padding: 8px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; border-bottom: 1px solid var(--line-soft); }
 .head::before { content: ""; width: 7px; height: 7px; border-radius: 1px; background: var(--blue); }
 h2 { margin: 0; font: 600 11px/15.4px var(--mono); letter-spacing: 1.1px; text-transform: uppercase; color: var(--subtle); }
@@ -79,7 +87,7 @@ code { font: 12px var(--mono); }
   <header>
     <span class="kicker">Mister Morph · Console · floating notices</span>
     <h1>A status line, not a banner</h1>
-    <p class="intro">The floating toast after <code>DESIGN.md</code> §7, Notices: the square mark and the bracket label in the type's colour, the message in UI text, and a hairline mixed from the same colour. The close buttons work; “Show again” brings the notices back.</p>
+    <p class="intro">The floating toast after <code>DESIGN.md</code> §7, Notices: the square mark and the bracket label in the type's colour, the message in UI text, and a hairline mixed from the same colour, on the console's continuous corners. The corners here approximate the app's: in Chromium they follow the same curve, in other browsers they are circular. The close buttons work; “Show again” brings the notices back.</p>
   </header>
 
   <section>
@@ -131,10 +139,11 @@ notes.pdf is over 20 MiB;success|Done|Copied"></div>
     <div class="head"><h2>[Values]</h2><p>As built in <code>components/ui.tsx</code></p></div>
     <div class="body"><dl>
       <dt>Colour</dt><dd>error <code>danger</code> · warning <code>warn</code> (its label <code>warn-dark</code>) · info <code>blue</code> · success <code>ok</code></dd>
-      <dt>Mark</dt><dd>7px square, filled, 8px before the label</dd>
+      <dt>Mark</dt><dd>7px square, filled, 8px before the label; corners 2px, continuous: the small marks' <code>--radius</code></dd>
       <dt>Label</dt><dd>Mono 12px, weight 500, capitals, tracked 0.12em, in brackets</dd>
       <dt>Message</dt><dd>UI text 14px on a 20px line, in <code>foreground</code></dd>
-      <dt>Frame</dt><dd>1px of the colour at 45%, corner radius 2px; 38px tall on one line; 8px between notices</dd>
+      <dt>Frame</dt><dd>1px of the colour at 45%; 38px tall on one line; 8px between notices</dd>
+      <dt>Corners</dt><dd>8px, continuous: the controls' <code>CONTROL_CORNERS</code>, from the theme's <code>radius-control</code></dd>
       <dt>Ground</dt><dd>The page's own <code>paper</code>, opaque, so the text under a floating notice does not show through; no tint and no shadow</dd>
       <dt>Close</dt><dd>The plain 24px icon button; a soft fill on hover only</dd>
     </dl></div>
