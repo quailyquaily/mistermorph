@@ -105,8 +105,6 @@ func AgentFields() []Field {
 		{Path: "tools.bash.deny_paths", Kind: KindStringList, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.bash.path_extra", Kind: KindStringList, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.bash.injected_env_vars", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: []any{}},
-		{Path: "tools.bash.rewrite.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
-		{Path: "tools.bash.rewrite.binary", Kind: KindString, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.bash.elevation.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.bash.elevation.approval_timeout", Kind: KindDuration, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.bash.elevation.dialog", Kind: KindString, ApplyMode: ApplyNextGeneration},

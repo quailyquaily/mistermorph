@@ -77,3 +77,7 @@ func TestShellCommandCancellationStopsPipelineChildren(t *testing.T) {
 		})
 	}
 }
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}

@@ -309,8 +309,6 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.bash.deny_paths", []string{"config.yaml", "config.yaml.imported", "agent.db"})
 	v.SetDefault("tools.bash.path_extra", []string{})
 	v.SetDefault("tools.bash.injected_env_vars", []string{})
-	v.SetDefault("tools.bash.rewrite.enabled", false)
-	v.SetDefault("tools.bash.rewrite.binary", "")
 
 	// A bash command may run as root after the user approves it in a system dialog
 	// (docs/feat/feat_20261024_elevated_commands.md); Linux and macOS.
