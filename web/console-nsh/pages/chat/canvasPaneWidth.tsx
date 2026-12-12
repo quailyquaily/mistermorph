@@ -6,6 +6,7 @@
 import { cleanup, keymap, PanResponder, signal, untracked, View } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import { localStore } from "../../lib/platform";
+import { Tip } from "../../components/ui";
 
 const t = (key: string) => String(translate(key, null as never));
 const STORAGE_KEY = "mistermorph_console_canvas_pane_width_v1";
@@ -31,8 +32,9 @@ export function canvasPaneWidth(room: number) {
 }
 
 /**
- * The pane's left edge, to drag: put it last inside the pane (which is `relative`). It draws
- * nothing at rest; a line shows on hover, focus and while dragged. `room` is the width the
+ * The pane's left edge, to drag: put it last inside the pane (which is `relative`). Its handle is
+ * the workbench's pill, upright in the middle of the gap at the pane's left, shown only on hover,
+ * focus and while dragged. `room` is the width the
  * conversation and the pane share; `offset` moves the edge in from the pane's left (its gap).
  */
 export function CanvasPaneResizer(props: { room: () => number; offset?: number }) {
@@ -84,11 +86,16 @@ export function CanvasPaneResizer(props: { room: () => number; offset?: number }
         unbind = keymap.bind({ left: () => step(KEY_STEP), right: () => step(-KEY_STEP) });
       }}
       onBlur={stopKeys}
-      class="group absolute bottom-0 top-0 z-20 items-center"
-      style={{ left: (props.offset ?? 0) - GRAB / 2, width: GRAB, cursor: "col-resize" }}
+      tooltip={<Tip text={t("side_pane_resize")} placement="left" />}
+      class="group absolute bottom-0 top-0 z-20 items-center justify-center"
+      style={{ left: (props.offset ?? 0) / 2 - GRAB / 2, width: GRAB, cursor: "col-resize" }}
       testID="chat-canvas-edge"
     >
-      <View class={`h-full w-0.5 transition-colors duration-160 group-hover:bg-blue-light/70 group-focus:bg-blue-light/70 ${dragging() ? "bg-blue-light/70" : ""}`} />
+      {/* The workbench's pill (components/frame/Workbench.tsx), upright and on the page's paper. */}
+      <View
+        class={`h-9 w-1 rounded-full transition-colors duration-160 group-hover:bg-foreground/50 group-focus:bg-foreground/50 ${dragging() ? "bg-foreground/50" : ""}`}
+        testID="chat-canvas-handle"
+      />
     </View>
   );
 }
