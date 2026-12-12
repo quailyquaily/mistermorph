@@ -117,9 +117,11 @@ export async function refreshTopicActivity() {
     if (!here() || !tracker.isLatest(request)) return;
     const data = await runtimeApiFetchForEndpoint(ref, "/topics/activity");
     if (!here() || !tracker.isLatest(request)) return;
+    // Before the window is asked below: that is not part of how long the runtime took.
+    const elapsed = tracker.elapsed();
     const viewed = live ? await liveViewedTopicID() : cachedViewedTopicID();
     if (!here()) return;
-    if (!tracker.apply(request, data?.topics, viewed)) {
+    if (!tracker.apply(request, data?.topics, viewed, { serverNow: data?.now, elapsed })) {
       if (tracker.isLatest(request)) failure.set("-");
       return;
     }

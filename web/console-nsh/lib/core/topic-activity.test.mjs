@@ -90,11 +90,54 @@ test("a reply finishing while the initial snapshot is in flight is only unread i
   const fast = done("fast", "2026-11-05T09:00:01Z");
   const viewed = done("viewed", "2026-11-05T09:00:01Z", "open");
   now += 5000;
-  assert.equal(state.apply(first, [fast, viewed], "open"), true);
+  const answer = { serverNow: "2026-11-05T09:00:05Z", elapsed: state.elapsed() };
+  assert.equal(state.apply(first, [fast, viewed], "open", answer), true);
   assert.equal(state.snapshot().get("topic")?.status, "done");
   assert.equal(state.snapshot().has("open"), false);
   assert.equal(poll(state, [fast, viewed]), "done");
   assert.equal(state.snapshot().has("open"), false);
+});
+
+test("the runtime's clock decides what is new, however far this device's is from it", () => {
+  const serverNow = "2026-11-05T09:00:05.123456789Z";
+  for (const minutes of [5, 90, -5, -90]) {
+    // The runtime is ahead of this device by that much (behind it, below zero).
+    let now = Date.parse(serverNow) - minutes * 60_000;
+    const state = tracker(() => now);
+    const unread = (id) => [minutes, id, state.snapshot().get(id)?.status || ""];
+    const first = state.beginRequest();
+    now += 200;
+    const history = [
+      done("a", "2026-11-05T09:00:04Z"),
+      done("b", "2026-11-05T08:58:00Z", "recent"),
+      done("c", "2026-11-04T09:00:00Z", "old"),
+    ];
+    // Finished while the runtime was still putting the answer together.
+    const late = done("d", "2026-11-05T09:00:05.2Z", "late");
+    assert.equal(state.apply(first, [...history, late], "", { serverNow, elapsed: state.elapsed() }), true);
+    for (const id of ["topic", "recent", "old"]) assert.deepEqual(unread(id), [minutes, id, ""]);
+    assert.deepEqual(unread("late"), [minutes, "late", "done"]);
+    // The next look: a thread that started and finished since, and one whose history was not listed.
+    now += 5000;
+    const next = [...history, late, done("e", "2026-11-05T09:00:07Z", "new"), done("f", "2026-11-05T08:00:00Z", "restored")];
+    state.apply(state.beginRequest(), next, "", { serverNow: "2026-11-05T09:00:10Z", elapsed: 0 });
+    assert.deepEqual(unread("new"), [minutes, "new", "done"]);
+    assert.deepEqual(unread("restored"), [minutes, "restored", ""]);
+    assert.deepEqual(unread("topic"), [minutes, "topic", ""]);
+  }
+});
+
+test("without the runtime's time, the newest completion of the first answer is where the history ends", () => {
+  for (const serverNow of [undefined, "", "soon"]) {
+    for (const now of ["2026-11-05T07:00:00Z", "2026-11-05T11:00:00Z"]) {
+      const state = tracker(() => Date.parse(now));
+      const history = [done("a", "2026-11-05T09:00:00Z"), done("b", "2026-11-05T08:00:00Z", "earlier"), done("", undefined, "none"), running("busy"), null];
+      assert.equal(state.apply(state.beginRequest(), history, "", { serverNow, elapsed: 3000 }), true);
+      assert.deepEqual([...state.snapshot().keys()], ["busy"]);
+      state.apply(state.beginRequest(), [...history, done("c", "2026-11-05T08:30:00Z", "restored"), done("d", "2026-11-05T09:00:01Z", "new")]);
+      assert.deepEqual([...state.snapshot().keys()], ["busy", "new"]);
+    }
+  }
 });
 
 test("successful running-to-done persists until entering the topic without altering history", () => {

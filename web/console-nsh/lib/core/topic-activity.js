@@ -52,10 +52,26 @@ export function shownConversationTopic({ topicID, viewActive, showChatPane, crea
   return viewActive && showChatPane && !creatingTopic ? topicID : "";
 }
 
+// Where the history before the first look ends, by the runtime's clock: the time there when the look
+// was asked for, so a reply that finished while the answer was on its way is after it. An earlier
+// runtime does not say its time: the newest completion it reports stands in, and none of them is new.
+function firstLookAt(raw, serverNow, elapsed) {
+  const answeredAt = Date.parse(serverNow);
+  if (Number.isFinite(answeredAt)) return answeredAt - elapsed;
+  let newest = -Infinity;
+  for (const item of raw) {
+    const at = Date.parse(item?.latest_done_at);
+    if (at > newest) newest = at;
+  }
+  return newest;
+}
+
+// `now` is this device's clock, which may be behind or ahead of the runtime's. It only measures how
+// long a request took, and is never compared with a completion's time.
 export function createTopicActivityTracker(now = Date.now) {
   let endpoint = "";
   let request = 0;
-  let requestedAt;
+  let requestedAt = 0;
   let baselineAt;
   let activity = new Map();
   const completions = new Map();
@@ -79,11 +95,13 @@ export function createTopicActivityTracker(now = Date.now) {
       return ++request;
     },
     isLatest(token) { return token === request; },
-    // True when the answer was taken (false: an older request's, or not a list).
-    apply(token, raw, viewedTopicID = "") {
+    // How long ago the latest request was made, in milliseconds: read it when the answer comes.
+    elapsed() { return Math.max(0, now() - requestedAt); },
+    // True when the answer was taken (false: an older request's, or not a list). `serverNow` is the
+    // runtime's time in the answer ("" when it sent none) and `elapsed` how long the answer took.
+    apply(token, raw, viewedTopicID = "", { serverNow = "", elapsed = 0 } = {}) {
       if (token !== request || !Array.isArray(raw)) return false;
-      // Use the time we asked for the first accepted snapshot, not when it arrived.
-      baselineAt ??= requestedAt;
+      baselineAt ??= firstLookAt(raw, serverNow, elapsed);
       activity = normalizeTopicActivity(raw);
       for (const item of raw) {
         const id = typeof item?.id === "string" ? item.id.trim() : "";

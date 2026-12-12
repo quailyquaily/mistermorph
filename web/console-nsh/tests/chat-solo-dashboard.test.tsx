@@ -575,6 +575,30 @@ test("a new session starts from its own baseline: the archive is not unread", as
   expect(inGroup(app, "waiting", ["a", "b"])).toEqual([]);
 });
 
+test("the agent's clock decides what is new, ahead of this device's or behind it", async () => {
+  const ids = ["before", "meanwhile", "after"];
+  for (const ahead of [5, -5]) {
+    /** So many seconds after the agent answered the first time, by its clock. */
+    const there = (seconds: number) => at(-ahead - seconds / 60);
+    const finished = (id: string, seconds: number) => ({ ...idle(id, `task-${id}`), latest_done_at: there(seconds) });
+    const w = world({
+      topics: ids.map((id, n) => thread(id, `Thread ${id}`, n + 1)),
+      // One finished before the page opened, the other while the first answer was on its way.
+      activity: [finished("before", -60), finished("meanwhile", -1)],
+      now: there(0),
+      slow: new Map([["/topics/activity", 3000]]),
+    });
+    const { app } = await openSoloWork(w);
+    await openGroups(app);
+    await settle(app, 3000);
+    expect([ahead, inGroup(app, "waiting", ids)]).toEqual([ahead, ["meanwhile"]]);
+    w.activity.push(finished("after", 4));
+    w.now = there(5);
+    await poll(app);
+    expect([ahead, inGroup(app, "waiting", ids)]).toEqual([ahead, ["meanwhile", "after"]]);
+  }
+});
+
 test("five rows at most in a group, the newest first; See all is there with none too", async () => {
   const long = (n: number) => `A thread with a rather long title that does not fit in the column, number ${n}`;
   const work = Array.from({ length: 9 }, (_, n) => thread(`t${n}`, long(n), 10 + n));
