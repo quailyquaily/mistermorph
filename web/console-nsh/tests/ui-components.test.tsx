@@ -4,6 +4,8 @@
 // the title, the theme and the language as dropdowns, and the filter.
 import { expect, test } from "nsh/test";
 import { LANGUAGES } from "../components/LanguageSelector";
+import { CHROME_BAR_HEIGHT } from "../components/frame/metrics";
+import { NOTICE_TONES } from "../components/ui";
 import { NAV_ITEMS_META } from "../lib/navOrder";
 import { DEMOS } from "../pages/ui-components/demos";
 import { GALLERY_CARDS, GALLERY_ENTRIES, GALLERY_GROUPS } from "../pages/ui-components/inventory.js";
@@ -448,6 +450,86 @@ test("the controls work on local state, the overlays open and close, and nothing
   expect(afterLoad(calls, loaded)).toEqual([]);
   expect(writes(calls)).toEqual([]);
   expect(lastLocation(app)).toBe(PATH);
+});
+
+// The floating notices (design/DESIGN.md §7, Notices): a status line each, not a banner. A view's
+// border cannot be read back headless: the frame is checked through the classes it is built from.
+const NOTICE_KINDS = [
+  { type: "error", label: "[ERROR]", colour: "danger", text: "danger" },
+  { type: "warning", label: "[WARNING]", colour: "warn", text: "warn-dark" },
+  { type: "info", label: "[NOTE]", colour: "blue", text: "blue" },
+  { type: "success", label: "[DONE]", colour: "ok", text: "ok" },
+] as const;
+
+test("a notice is a status line: the square mark, the bracket label and the hairline in the type's colour, on plain paper", async () => {
+  const { app } = await openConsole({ location: `${PATH}?q=NoticeHost` });
+  await app.waitFor("id:uig-notice-error");
+  const rgba = (token: string) => `${(theme.cssVars.light as Record<string, string>)[token].toLowerCase()}ff`;
+  for (const { type } of NOTICE_KINDS) await app.press(`id:uig-notice-${type}`);
+  const host = app.layout("id:notice-host")!;
+  for (const { type, label, colour, text } of NOTICE_KINDS) {
+    const notice = `id:notice-host >> id:notice-${type}`;
+    await app.waitFor(notice);
+    // The mark: a 7pt square, filled.
+    expect(app.layout(`${notice} >> id:notice-mark`)).toMatchObject({ width: 7, height: 7 });
+    expect(app.viewStyle(`${notice} >> id:notice-mark`)?.backgroundColor?.toLowerCase()).toBe(rgba(colour));
+    // The label: mono, in brackets, in the same colour; the message: UI text in the ink.
+    expect(app.spanStyle(`${notice} >> text:${label}`)).toMatchObject({ color: rgba(text), fontSize: 12 });
+    expect(app.spanStyle(`${notice} >> text:A sample ${type} notice from the gallery.`)).toMatchObject({ color: rgba("foreground"), fontSize: 14 });
+    // The frame: one hairline mixed from the colour. No tint on the paper, no shadow, no side bar.
+    expect(NOTICE_TONES[type]).toMatchObject({ frame: `border-${colour}/45`, mark: `bg-${colour}`, label: `text-${text}` });
+    expect(app.viewStyle(notice)?.backgroundColor?.toLowerCase()).toBe(rgba("paper"));
+    // One line of the stack: as wide as the others, the message beside the label on one line.
+    const line = app.layout(notice)!;
+    expect([line.x, line.width]).toEqual([host.x, host.width]);
+    expect(line.height).toBe(38);
+    expect(app.layout(`${notice} >> id:notice-text`)!.y).toBe(app.layout(`${notice} >> id:notice-label`)!.y);
+  }
+  // At the bottom right of the window, 16pt in.
+  expect([host.x + host.width, host.y + host.height]).toEqual([1280 - 16, 800 - 16]);
+
+  // Its own plain X takes one notice away and leaves the others.
+  const dismiss = "id:notice-host >> id:notice-info >> role:button[Dismiss]";
+  expect(app.viewStyle(dismiss)?.backgroundColor ?? null).toBe(null);
+  await app.press(dismiss);
+  await app.waitFor("id:notice-info", { state: "gone" });
+  expect(NOTICE_KINDS.map(({ type }) => app.count(`id:notice-${type}`))).toEqual([1, 1, 0, 1]);
+});
+
+test("a long notice wraps beside its label, within 480pt; a network failure is said in plain words", async () => {
+  const { app } = await openConsole({ location: `${PATH}?q=NoticeHost` });
+  await app.waitFor("id:uig-notice-long");
+  await app.press("id:uig-notice-long");
+  await app.waitFor("id:notice-warning");
+  expect(app.layout("id:notice-host")!.width).toBe(480);
+  expect(app.layout("id:notice-warning")!.height).toBeGreaterThan(38);
+  // The label and the X stay on the message's first line.
+  const top = app.layout("id:notice-warning >> id:notice-text")!.y;
+  expect(app.layout("id:notice-warning >> id:notice-label")!.y).toBe(top);
+  const close = app.layout("id:notice-warning >> role:button[Dismiss]")!;
+  expect(close.y + close.height / 2).toBe(top + 10);
+
+  await app.press("id:uig-notice-network");
+  await app.waitFor("id:notice-error >> text:[NETWORK]");
+  expect(app.shows("id:notice-error >> text:Can't reach the server. Check the connection and try again.")).toBe(true);
+  // The browser's own message is the tooltip's.
+  expect(app.texts()).not.toContain("Failed to fetch");
+  await app.hover("id:notice-error >> id:notice-text");
+  await app.waitUntil(() => app.texts().includes("Failed to fetch"));
+});
+
+test("on a phone the notices are under the top bar, the window's width less the gutter; enlarged text goes under its label", async () => {
+  for (const level of ["2", "5"]) {
+    const { app } = await openConsole({ location: `${PATH}?q=NoticeHost`, width: 360, height: 760, kv: { "mistermorph.fontSize": level } });
+    await app.waitFor("id:uig-notice-error");
+    await app.press("id:uig-notice-error");
+    await app.waitFor("id:notice-error");
+    expect(app.layout("id:notice-host")).toMatchObject({ x: 12, y: CHROME_BAR_HEIGHT + 8, width: 336 });
+    const label = app.layout("id:notice-error >> id:notice-label")!;
+    const text = app.layout("id:notice-error >> id:notice-text")!;
+    if (level === "2") expect(text.y).toBe(label.y);
+    else expect(text.y).toBeGreaterThanOrEqual(label.y + label.height);
+  }
 });
 
 test("on a phone the gallery is one column inside the window, and its dialogs open and close", async () => {

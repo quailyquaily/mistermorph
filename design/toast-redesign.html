@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Floating notices · redesign</title>
+<style>
+/* The console's own values: web/console-nsh/theme.json, `theme` and `light` (Aojashin, the default). */
+:root {
+  --paper: #f3f7fb; --card: #fcfcff; --foreground: #17182b; --subtle: #2c435c; --muted-foreground: #4d6683;
+  --line: #39587b3d; --line-soft: #39587b24; --line-faint: #39587b1f; --hover: #39587b12; --ring: #39587b9e;
+  --danger: #b23b24; --warn: #a85e0e; --warn-dark: #8a4f0c; --blue: #3f6793; --ok: #0f6b80;
+  --radius: 2px; --radius-control: 8px; --radius-card: 12px;
+  --sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans CJK SC", monospace;
+}
+/* theme.json `dark` (Midnight). */
+.midnight {
+  --paper: #0f141c; --card: #151c27; --foreground: #e6e9ef; --subtle: #c9cfd9; --muted-foreground: #9aa3b2;
+  --line: #ffffff29; --line-soft: #ffffff14; --line-faint: #ffffff0f; --hover: #ffffff0f; --ring: #cfa35abf;
+  --danger: #f4a097; --warn: #f0c674; --warn-dark: #f0c674; --blue: #cfa35a; --ok: #6fcf97;
+}
+
+/* ---- The notice: NoticeLine and NoticeHost in web/console-nsh/components/ui.tsx ---- */
+.notice {
+  --tone: var(--blue); --tone-text: var(--tone);
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); border-radius: var(--radius);
+  background: var(--paper); color: var(--foreground); font: 14px/20px var(--sans);
+}
+.notice.error { --tone: var(--danger); }
+.notice.warning { --tone: var(--warn); --tone-text: var(--warn-dark); }
+.notice.success { --tone: var(--ok); }
+.notice .lead { flex: none; display: flex; align-items: center; gap: 8px; }
+.notice .mark { width: 7px; height: 7px; border-radius: 1px; background: var(--tone); }
+.notice .label { font: 500 12px/20px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; color: var(--tone-text); }
+.notice .text { flex: 1 1 auto; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.notice button { flex: none; width: 24px; height: 24px; margin: -2px 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--subtle); cursor: pointer; transition: background-color 180ms; }
+.notice button:hover { background: var(--hover); color: var(--foreground); }
+.notice button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.notice svg { width: 14px; height: 14px; }
+.stack { position: absolute; display: flex; flex-direction: column; gap: 8px; }
+.wide .stack { right: 16px; bottom: 16px; min-width: 320px; max-width: 480px; }
+.phone .stack { left: 12px; right: 12px; top: 65px; }
+
+/* ---- This page ---- */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--foreground); font: 14px/1.6 var(--sans); }
+.page { max-width: 1120px; margin: 0 auto; padding: 56px 24px 96px; display: flex; flex-direction: column; gap: 28px; }
+.kicker { font: 500 12px/1.4 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted-foreground); }
+h1 { margin: 8px 0 0; font-size: 24px; font-weight: 600; line-height: 1.3; }
+.intro { margin: 8px 0 0; max-width: 720px; color: var(--subtle); }
+section { border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+.head { min-height: 48px; padding: 8px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; border-bottom: 1px solid var(--line-soft); }
+.head::before { content: ""; width: 7px; height: 7px; border-radius: 1px; background: var(--blue); }
+h2 { margin: 0; font: 600 11px/15.4px var(--mono); letter-spacing: 1.1px; text-transform: uppercase; color: var(--subtle); }
+.head p { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.head .again { margin-left: auto; height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: transparent; font: 12px var(--sans); color: var(--subtle); cursor: pointer; }
+.head .again:hover { background: var(--hover); }
+.body { padding: 20px 16px; }
+.singles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+.single { width: max-content; min-width: min(100%, 320px); max-width: min(100%, 480px); min-height: 38px; }
+.window { position: relative; overflow: hidden; border-radius: 0 0 11px 11px; background: var(--paper); color: var(--foreground); }
+.window .copy { margin: 0; padding: 20px 24px; max-width: 1040px; color: var(--foreground); }
+.wide { height: 380px; }
+.phones { display: flex; flex-wrap: wrap; gap: 24px; }
+.phone { width: 360px; max-width: 100%; height: 480px; border: 1px solid var(--line); border-radius: 18px; }
+.phone .bar { height: 57px; padding: 0 16px; display: flex; align-items: center; border-bottom: 1px solid var(--line-soft); font-size: 20px; letter-spacing: -0.6px; }
+.phone .copy { padding: 16px; }
+dl { margin: 0; display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 8px 16px; font-size: 13px; }
+dt { font: 12px/20px var(--mono); color: var(--muted-foreground); }
+dd { margin: 0; }
+code { font: 12px var(--mono); }
+</style>
+</head>
+<body>
+<main class="page">
+  <header>
+    <span class="kicker">Mister Morph · Console · floating notices</span>
+    <h1>A status line, not a banner</h1>
+    <p class="intro">The floating toast after <code>DESIGN.md</code> §7, Notices: the square mark and the bracket label in the type's colour, the message in UI text, and a hairline mixed from the same colour. The close buttons work; “Show again” brings the notices back.</p>
+  </header>
+
+  <section>
+    <div class="head"><h2>[One notice]</h2><p>Each type alone, as wide as its message asks for: 320px at least, 480px at most</p><button class="again" type="button">Show again</button></div>
+    <div class="body singles">
+      <div class="single" data-notices="error|Error|Could not save the settings."></div>
+      <div class="single" data-notices="warning|Warning|No microphone was found."></div>
+      <div class="single" data-notices="info|Note|The run had already ended."></div>
+      <div class="single" data-notices="success|Done|Saved"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>[The stack]</h2><p>Bottom right on a wide window, 16px in; every line as wide as the longest asks for</p><button class="again" type="button">Show again</button></div>
+    <div class="window wide"><p class="copy" data-copy></p>
+      <div class="stack" data-notices="error|Error|Could not save the settings.;warning|Warning|No microphone was found.;info|Note|The run had already ended.;success|Done|Saved"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>[Long messages]</h2><p>They wrap beside the label, 480px at most; a network failure is said in plain words, the browser's message in its tooltip</p><button class="again" type="button">Show again</button></div>
+    <div class="window wide"><p class="copy" data-copy></p>
+      <div class="stack" data-notices="error|Network|Can't reach the server. Check the connection and try again.|Failed to fetch;error|Error|Could not start the run: the runtime answered 503 and gave no reason for it. The job stays in the list and can be started again.;warning|Warning|Two files were left out:
+photo.heic is not an image the model reads
+notes.pdf is over 20 MiB;success|Done|Copied"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>[Phone]</h2><p>Under the top bar, the window's width less 12px on each side</p><button class="again" type="button">Show again</button></div>
+    <div class="body phones">
+      <div class="window phone"><div class="bar">Settings</div><p class="copy" data-copy></p>
+        <div class="stack" data-notices="success|Done|Saved"></div>
+      </div>
+      <div class="window phone"><div class="bar">Settings</div><p class="copy" data-copy></p>
+        <div class="stack" data-notices="error|Network|Can't reach the server. Check the connection and try again.|Failed to fetch;warning|Warning|No microphone was found.;info|Note|The run had already ended.;success|Done|Saved"></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>[Midnight]</h2><p>The same tokens in the console's dark theme</p><button class="again" type="button">Show again</button></div>
+    <div class="window wide midnight"><p class="copy" data-copy></p>
+      <div class="stack" data-notices="error|Error|Could not save the settings.;warning|Warning|No microphone was found.;info|Note|The run had already ended.;success|Done|Saved"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>[Values]</h2><p>As built in <code>components/ui.tsx</code></p></div>
+    <div class="body"><dl>
+      <dt>Colour</dt><dd>error <code>danger</code> · warning <code>warn</code> (its label <code>warn-dark</code>) · info <code>blue</code> · success <code>ok</code></dd>
+      <dt>Mark</dt><dd>7px square, filled, 8px before the label</dd>
+      <dt>Label</dt><dd>Mono 12px, weight 500, capitals, tracked 0.12em, in brackets</dd>
+      <dt>Message</dt><dd>UI text 14px on a 20px line, in <code>foreground</code></dd>
+      <dt>Frame</dt><dd>1px of the colour at 45%, corner radius 2px; 38px tall on one line; 8px between notices</dd>
+      <dt>Ground</dt><dd>The page's own <code>paper</code>, opaque, so the text under a floating notice does not show through; no tint and no shadow</dd>
+      <dt>Close</dt><dd>The plain 24px icon button; a soft fill on hover only</dd>
+    </dl></div>
+  </section>
+</main>
+<script>
+const COPY = "The page runs on under the notices, as a conversation or a list of settings does. ".repeat(16);
+for (const copy of document.querySelectorAll("[data-copy]")) copy.textContent = COPY;
+
+// data-notices: "type|label|text|tooltip;…"
+const CLOSE = '<svg viewBox="0 0 256 256" aria-hidden="true" stroke="currentColor" stroke-linecap="round" stroke-width="16"><path d="M200 56 56 200M200 200 56 56"/></svg>';
+const part = (tag, name, text = "") => Object.assign(document.createElement(tag), { className: name, textContent: text });
+function fill(host) {
+  host.replaceChildren(...host.dataset.notices.split(";").map((entry) => {
+    const [type, label, text, tip = ""] = entry.split("|");
+    const notice = part("div", `notice ${type}`);
+    notice.setAttribute("role", "alert");
+    notice.title = tip;
+    const lead = part("span", "lead");
+    lead.append(part("span", "mark"), part("span", "label", `[${label}]`));
+    const close = part("button", "");
+    close.type = "button";
+    close.setAttribute("aria-label", "Dismiss");
+    close.innerHTML = CLOSE;
+    close.onclick = () => notice.remove();
+    notice.append(lead, part("span", "text", text), close);
+    return notice;
+  }));
+}
+document.querySelectorAll("[data-notices]").forEach(fill);
+for (const again of document.querySelectorAll(".again")) {
+  again.onclick = () => again.closest("section").querySelectorAll("[data-notices]").forEach(fill);
+}
+</script>
+</body>
+</html>
