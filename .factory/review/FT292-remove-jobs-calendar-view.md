@@ -1,3 +1,7 @@
+---
+branch: factory/FT292-remove-jobs-calendar-view
+round: 1
+---
 # Remove the calendar view from jobs
 
 ## lyric · 2026-12-13 06:12
@@ -31,3 +35,16 @@ Checking
 - `nsh check` in `web/console-nsh` passes.
 - `web/console-nsh/scripts/test.sh` passes; the todo and marker-alignment tests still pass, and any test that asserted the calendar tab is updated or removed with the feature.
 - By hand: open Jobs, confirm no Calendar tab; `?view=calendar` shows the list; `?view=flow` still shows the flow (when available).
+
+## factory · 2026-12-13 08:06
+Built. The Jobs page now has the list and the flow only; the Calendar tab, its month and day components, the runs/spine history behind them, its state, its i18n strings and its tests are gone. `?view=calendar` (or any unknown view) opens the list; `?view=flow` still shows the flow.
+
+Commits (3): bc9c6973 the calendar removal, 61c00fc0 docs, 565ea043 LoadingLine leaves the component gallery (only Settings used it once the calendar was gone).
+
+Decisions: dropped the calendar-only split layout with the calendar; kept the `view` query param and treat `calendar` as unknown so old links open the list; deleted calendar-only files and tests outright instead of leaving dead code.
+
+Installs: none (go, nsh and node were already present).
+
+Tests: `gofmt -l .` clean, `go vet ./...` clean, `nsh check` in web/console-nsh clean, `web/console-nsh/scripts/test.sh` 253 files, 0 failed. `go test ./...` fails on one pre-existing test, `TestRemoteSkillInstallMovesTheFetchedFilesIn` in cmd/mistermorph/skillscmd: `skill folder mode = -rwx------, <nil>; want 0755`. It fails the same way on `origin/master` (this machine runs with umask 0077), so it is not from this item and was not fixed here.
+
+Not checked: the UI was not opened in a browser; the calendar tab removal and the `?view=calendar` fallback were checked by the Console tests only.
