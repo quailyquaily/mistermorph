@@ -63,3 +63,20 @@ Not checked: the full Console suite and the settings page in a real browser; mac
 Outside dir: none written by the coder beyond installs and shared caches. The coder ran the Go suite under the real HOME; some existing tests rewrote `~/.morph/secret_keys.json` (holds save dates, no keys) and touched `~/.morph` db-wal/shm, journal, stats, tasks/console and today's log. No new `/tmp` paths appeared during the build.
 
 Round 1. Next: review.
+
+## factory · review · 2026-12-13 06:41
+head: c30556daf7c8d0b0ccf1729d133394e3d3d4cd69
+verdict: pass
+notes:
+- [—] The whole rewrite mechanism is gone, not only the "rtk" name: no reference remains in Go, the Console, the config template, the user docs or the translated docs. Only dated design records still mention it (`docs/feat/feat_20260904_complete_web_settings.md:309-310`, `docs/feat/feat_20260721_go_backend_architecture_review.md:613`), which matches the item's out-of-scope decision.
+- [—] Bash is otherwise unchanged: deny rules still run on the original command before execution; elevated commands already skipped the rewrite step; env and subtask code untouched. `bash.go` carries deletions only.
+- [—] The `shellQuote` move is safe: its only remaining user is the Linux-only test file it now lives in.
+- [—] The deny-token rule keeps cover: disabling the token check fails `TestBashTool_Execute_DeniesTokens` and only that test; it covers the normal command path better than the test it replaced.
+- [—] Old config with `tools.bash.rewrite` still loads and is silently ignored: with `enabled: true, binary: rtk` and its env vars set, base fails with `rtk: command not found` (exit 127) while this branch runs the command as given; neighbouring `timeout`/`deny_paths` still apply; the agent db export path was exercised too. The item's claim holds.
+- [P3] no test covers loading an old config with a removed key; the evidence is the reviewer's temporary probe. Risk is low (the loader ignores unknown keys).
+- [P3] The removed prefix is ignored silently, while `internal/configutil/expand.go` warns about removed `llm.image.*` keys. Anyone who used the prefix for a wrapper other than rtk gets no notice. A warning is the owner's call.
+- Repo rules: no `never` path touched; `config.example.yaml` updated with the keys. `nsh check` passes; the four settings/setup test files (76 tests) pass.
+
+Test: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (178 packages ok, under umask 022). Under the reviewer shell's default umask 077, `cmd/mistermorph/skillscmd` `TestRemoteSkillInstallMovesTheFetchedFilesIn` fails (`skill folder mode = -rwx------, <nil>; want 0755`); it fails the same on base and this branch does not touch that package — not counted as a finding. `web/console-nsh/lib/core/config-field-groups.test.mjs` also fails on base already.
+Installs: none.
+Not checked: the full Console suite; the desktop, Android and web builds; the separate demo modules (searched for references only); bash on macOS/Windows; a real sudo-elevated command.
