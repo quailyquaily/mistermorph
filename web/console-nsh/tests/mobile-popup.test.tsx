@@ -199,18 +199,23 @@ test("a date picker's value: the date, and the time when it has a time field", (
   expect(joinDateValue("2026-03-17", "", true, "2026-01-01")).toBe("2026-03-17T00:00");
 });
 
-for (const [label, options] of [
-  ["an Android phone with three-button navigation", { platform: "android", safeArea: BUTTONS }],
-  ["an iPhone", { platform: "ios", safeArea: HOME_INDICATOR }],
-  ["a narrow browser window", { platform: "linux", safeArea: null }],
-  ["a 320pt phone", { platform: "android", width: 320, height: 640, safeArea: BUTTONS }],
-  ["a phone on its side", { platform: "android", width: 844, height: 390, safeArea: SIDEWAYS }],
+// Every popup is walked through on the two windows at the ends: the narrowest phone, where a paper
+// has the least room across, and a phone on its side, with insets left and right and the least
+// room down. The windows between them differ only in their insets, so one popup of each kind
+// (SAMPLE) shows them there: the walk through all of them is most of this file's time.
+const SAMPLE = [DROPDOWNS[0], DROPDOWNS[2], DROPDOWNS[4], DROPDOWNS[6], DIALOGS[0], DIALOGS[3]];
+for (const [label, options, popups] of [
+  ["an Android phone with three-button navigation", { platform: "android", safeArea: BUTTONS }, SAMPLE],
+  ["an iPhone", { platform: "ios", safeArea: HOME_INDICATOR }, SAMPLE],
+  ["a narrow browser window", { platform: "linux", safeArea: null }, SAMPLE],
+  ["a 320pt phone", { platform: "android", width: 320, height: 640, safeArea: BUTTONS }, [...DROPDOWNS, ...DIALOGS]],
+  ["a phone on its side", { platform: "android", width: 844, height: 390, safeArea: SIDEWAYS }, [...DROPDOWNS, ...DIALOGS]],
 ] as const) {
-  test(`on ${label} every dropdown, bubble and dialog is the floating paper: gaps left, right and below, above the inset`, async () => {
+  test(`on ${label} ${popups === SAMPLE ? "a dropdown, bubble and dialog of each kind" : "every dropdown, bubble and dialog"} is the floating paper: gaps left, right and below, above the inset`, async () => {
     const run = await openFixture(options);
     const area = options.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
     const flow = run.report().flow;
-    for (const popup of [...DROPDOWNS, ...DIALOGS]) {
+    for (const popup of popups) {
       const frame = await run.show(popup.trigger, popup.name);
       // A dropdown's paper is never wider than POPUP_MAX_WIDTH; a dialog keeps its own widest.
       expectFloating(frame, run, area, 0, "widest" in popup ? popup.widest : POPUP_MAX_WIDTH);

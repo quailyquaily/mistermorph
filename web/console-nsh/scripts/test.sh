@@ -6,11 +6,15 @@
 # Usage: scripts/test.sh [test file ...]   (default: every tests/*.test.tsx)
 #   JOBS=8 scripts/test.sh                 files at a time (default: the machine's cores)
 #   WEB_TESTS=0 scripts/test.sh            without the run in Chrome (`nsh test --target web`)
+#   AGAIN_JOBS=4 scripts/test.sh           second runs and Chrome runs at a time (default: 4)
 # A failed file's output is printed, and all of it is kept in the folder named at the end.
 set -eu
 app=$(cd "$(dirname "$0")/.." && pwd)
 cd "$app"
 jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
+# The second runs of failed files and the runs in Chrome go fewer at a time: they are there to be
+# undisturbed, and a Chrome each is heavier than a test app.
+again_jobs=${AGAIN_JOBS:-4}
 logs=$(mktemp -d)
 all=0
 [ $# -gt 0 ] || { all=1; set -- tests/*.test.tsx; }
@@ -26,21 +30,31 @@ printf '%s\n' "$@" | LOGS="$logs" xargs -P "$jobs" -I {} sh -c '
     touch "$log.failed"
   fi
 ' sh {} || true
-# A few tests look at a frame right after a change, and miss it when the machine is busy: a file
-# that failed runs once more by itself, and fails only if it fails again.
+# A few tests look at a frame right after a change, and miss it when the machine is busy: the
+# files that failed run once more, a few at a time, and those that fail again once more by
+# themselves. A file fails only if it fails that last time.
+ls "$logs"/*.failed >/dev/null 2>&1 && for mark in "$logs"/*.failed; do
+  printf 'tests/%s\n' "$(basename "${mark%.log.failed}")"
+done | LOGS="$logs" xargs -P "$again_jobs" -I {} sh -c '
+  log="$LOGS/$(basename "$1").log"
+  if nsh test --web-host tests/noHost.js "$1" >"$log.again" 2>&1; then
+    echo "ok    $1  on a second run, after failing beside the others"
+    rm -f "$log.failed"
+  fi
+' sh {} || true
 failed=0
 for mark in "$logs"/*.failed; do
   [ -e "$mark" ] || continue
   log=${mark%.failed}
   file="tests/$(basename "$log" .log)"
-  if nsh test --web-host tests/noHost.js "$file" >"$log.again" 2>&1; then
-    echo "ok    $file  on its own, after failing beside the others"
+  if nsh test --web-host tests/noHost.js "$file" >"$log.alone" 2>&1; then
+    echo "ok    $file  on its own, after failing twice beside the others"
     continue
   fi
   failed=$((failed + 1))
   echo
   echo "---- $file"
-  cat "$log.again"
+  cat "$log.alone"
 done
 # With the whole suite: the UI component gallery's inventory against the sources (a new component
 # must be listed there, pages/ui-components/inventory.js).
@@ -191,19 +205,34 @@ if [ "$all" -eq 1 ]; then
     trap 'rm -f "$web_link"' EXIT
     web_tmpdir=$web_link
   fi
-  for file in tests/chat-image-paste-web.test.tsx tests/web/*.test.tsx; do
-    log="$logs/web-$(basename "$file" .test.tsx).log"
-    if [ "${WEB_TESTS:-1}" = 0 ]; then
+  if [ "${WEB_TESTS:-1}" = 0 ]; then
+    for file in tests/chat-image-paste-web.test.tsx tests/web/*.test.tsx; do
       echo "skip  $file in Chrome (WEB_TESTS=0)"
-    elif TMPDIR="$web_tmpdir" nsh test --target web "$file" >"$log" 2>&1; then
-      echo "ok    $file in Chrome  $(tail -n 1 "$log" | sed "s/^[^(]*//")"
-    else
+    done
+  else
+    printf '%s\n' tests/chat-image-paste-web.test.tsx tests/web/*.test.tsx | LOGS="$logs" TMPDIR="$web_tmpdir" xargs -P "$again_jobs" -I {} sh -c '
+      log="$LOGS/web-$(basename "$1" .test.tsx).log"
+      if nsh test --target web "$1" >"$log" 2>&1; then
+        echo "ok    $1 in Chrome  $(tail -n 1 "$log" | sed "s/^[^(]*//")"
+      else
+        touch "$log.failed"
+      fi
+    ' sh {} || true
+    # As above: a file that failed beside the others runs once more by itself.
+    for mark in "$logs"/web-*.failed; do
+      [ -e "$mark" ] || continue
+      log=${mark%.failed}
+      file=$(ls tests/"$(basename "$log" .log | sed "s/^web-//")".test.tsx tests/web/"$(basename "$log" .log | sed "s/^web-//")".test.tsx 2>/dev/null | head -n 1)
+      if TMPDIR="$web_tmpdir" nsh test --target web "$file" >"$log.alone" 2>&1; then
+        echo "ok    $file in Chrome  on its own, after failing beside the others"
+        continue
+      fi
       failed=$((failed + 1))
       echo
       echo "---- $file in Chrome"
-      cat "$log"
-    fi
-  done
+      cat "$log.alone"
+    done
+  fi
 fi
 echo
 echo "$# files, $failed failed, $(($(date +%s) - started))s (output: $logs)"
