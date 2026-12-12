@@ -68,7 +68,7 @@ import { SETUP_PROVIDER_OPTIONS } from "../../lib/core/setup-contract.js";
 import { invalidateResource, loadResource, peekResource, readResource, resourceKey, writeResource } from "../../lib/core/resources.js";
 import { rememberRecentWorkspaceDir } from "../../lib/core/recent-workspace-dirs.js";
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
-import { topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
+import { TOPIC_PAGE_LIMIT, topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
 import { chatModeState } from "../../lib/stores/index.js";
 import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
@@ -185,7 +185,6 @@ import { beginTopicsPage, soloThreads as soloThreadsOfGroup, type SoloThreadGrou
 const POLL_INTERVAL_MS = 1200;
 const POLL_RETRY_MAX_MS = 15000;
 const CHAT_HISTORY_LIMIT = 100;
-const TOPIC_PAGE_LIMIT = 100;
 export const DEFAULT_TOPIC_ID = "default";
 export const AWARENESS_TOPIC_ID = "_awareness";
 const AWARENESS_REFRESH_INTERVAL_MS = 5000;

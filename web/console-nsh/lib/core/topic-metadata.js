@@ -5,6 +5,12 @@ import { runtimeApiFetchForEndpoint } from "./context";
 import { loadResource, resourceKey } from "./resources";
 import { mergeTopicMetadata } from "./topic-metadata-merge.js";
 
+/**
+ * How many topics a page of the topic list asks for. One number for the chat's list, Solo's and the
+ * poll below: what the poll gets is Solo's first page too, and its cursor says whether older topics
+ * are left.
+ */
+export const TOPIC_PAGE_LIMIT = 50;
 
 export function topicIcon(topic) {
   return topicIcons[topic?.icon] || topicIcons.chat;
@@ -33,7 +39,7 @@ export function useTopicMetadata(topics, endpointRef, followsActivity = () => fa
     const takePage = beginPage?.(endpoint);
     try {
       const data = await loadResource(resourceKey("topic-metadata", endpoint), () =>
-        runtimeApiFetchForEndpoint(endpoint, "/topics?limit=100")
+        runtimeApiFetchForEndpoint(endpoint, `/topics?limit=${TOPIC_PAGE_LIMIT}`)
       );
       if (disposed || version !== requestVersion || endpoint !== endpointRef()) return;
       takePage?.(data);

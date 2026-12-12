@@ -125,8 +125,9 @@ test("the jobs' page: Working is the preview, the others every other job topic, 
 });
 
 test("a link from before the sections begins at the one it names, once: not over the reader's scroll, and not over a place come back to", async () => {
-  const waiting = Array.from({ length: 30 }, (_, n) => thread(`w${n}`, `Waits ${n}`, n + 1));
-  const work = Array.from({ length: 30 }, (_, n) => thread(`r${n}`, `Runs ${n}`, n + 1));
+  // With the old one, a whole first page: none of it waits to be loaded.
+  const waiting = Array.from({ length: 27 }, (_, n) => thread(`w${n}`, `Waits ${n}`, n + 1));
+  const work = Array.from({ length: 22 }, (_, n) => thread(`r${n}`, `Runs ${n}`, n + 1));
   const w = world({ topics: [...waiting, ...work, thread("old", "Old notes", 900)], activity: [...waiting.map((item) => asking(item.id)), ...work.map((item) => running(item.id))] });
   const key = (page: string) => `${page}|${LOCAL_REF}|2|sections`;
   const at = async (location: string, options = {}) => {
@@ -494,7 +495,7 @@ test("a late /topics answer brings no deleted thread and no old title back, and 
   // The chat page and the dashboard both read the first page: one's answer is late, the other's is not.
   const { app, calls } = await openSoloWork(w, { location: "/e/default/chat/_solo" });
   await app.waitFor(row("a"));
-  const pages = () => calls.filter((call) => call.uri === "/topics?limit=100").length;
+  const pages = () => calls.filter((call) => call.uri === "/topics?limit=50").length;
   w.slow.set("/topics", 14_000);
   for (let i = 0; i < 24 && w.slow.size > 0; i += 1) await app.clock!.runFor(250);
   expect(w.slow.size).toBe(0);
@@ -557,6 +558,39 @@ test("late answers of the agent that was left land nowhere, and none of them com
   await app.host.send("morph.pop", { location: "/e/default/solo/jobs" });
   await settle(app, 1500);
   expect([app.count(job("tj")), app.count(job("mj"))]).toEqual([0, 1]);
+});
+
+test("a short first page has no row for older topics; a full one has it until its older page was read", async () => {
+  const threads = (count: number) => Array.from({ length: count }, (_, n) => thread(`t${n}`, `Thread ${n}`, n + 1));
+  // The runtime has no page after it: nothing to load, now or after the polls.
+  const short = await openSoloWork(world({ topics: threads(49) }), { location: THREADS });
+  await short.app.waitFor(row("t48"));
+  await poll(short.app);
+  expect(short.app.count("id:solo-load-older")).toBe(0);
+  expect(short.app.count("role:header[Other threads, 49]")).toBe(1);
+  // One topic more than a page: there is an older one, and the row to ask for it.
+  const full = await openSoloWork(world({ topics: threads(51) }), { location: THREADS });
+  await full.app.waitFor(row("t49"));
+  await poll(full.app);
+  expect([full.app.count(row("t50")), full.app.count("id:solo-load-older")]).toEqual([0, 1]);
+  await full.app.press("id:solo-load-older");
+  await full.app.waitFor(row("t50"));
+  await poll(full.app);
+  expect(full.app.count("id:solo-load-older")).toBe(0);
+  expect(full.app.count("role:header[Other threads, 51]")).toBe(1);
+});
+
+test("every reader of the topic list asks for pages of the same size, so none of them moves where the list ends", async () => {
+  // More topics than a page, fewer than two: a reader of larger pages would say there are no older ones.
+  const topics = Array.from({ length: 70 }, (_, n) => thread(`t${n}`, `Thread ${n}`, n + 1));
+  const { app, calls } = await openSoloWork(world({ topics }), { location: "/e/default/chat/_solo" });
+  // The chat's own list and its poll, and the dashboard beside it.
+  await app.waitFor("id:chat-solo-dashboard");
+  await poll(app);
+  await poll(app);
+  const sizes = calls.filter((call) => call.uri?.startsWith("/topics?")).map((call) => new URLSearchParams(call.uri!.split("?")[1]).get("limit"));
+  expect(sizes.length).toBeGreaterThan(2);
+  expect([...new Set(sizes)]).toEqual(["50"]);
 });
 
 test("older pages are read on request, past pages with no thread; Wait for you and Working are whole without", async () => {

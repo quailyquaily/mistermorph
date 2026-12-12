@@ -33,13 +33,13 @@ import { isSoloTopicID, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { normalizeFinishedTodoRuns, todoRunList, TODO_RUN_RUNNING } from "../../lib/core/todo-runs.js";
 import { todoTopicID } from "../../lib/core/todo-topic.js";
 import { EMPTY_TOPIC_LAYOUT, normalizeTopicLayout, orderGroupTopics } from "../../lib/core/topic-layout.js";
+import { TOPIC_PAGE_LIMIT } from "../../lib/core/topic-metadata.js";
 import { sameTopicTags } from "../../lib/core/topic-tags.js";
 import { isVisible, onVisibilityChange } from "../../lib/platform";
 import { authState } from "../../lib/stores/index.js";
 import { topicActivity, topicActivityError, topicActivityLoaded, topicsEndpointRef, useTopicActivity } from "../../lib/topicActivity";
 import { createOlderTopicPages } from "../chat/olderTopics";
 
-const PAGE_LIMIT = 100;
 const REFRESH_INTERVAL_MS = 5000;
 /** A first page read this short ago (the chat page reads it too) is not read again. */
 const PAGE_FRESH_MS = 4000;
@@ -138,7 +138,7 @@ const older = createOlderTopicPages({
   blocked: () => !untracked(pagesLoaded) || untracked(topicsEndpointRef) === "",
   fetch: async (after) => {
     const asOf = ++clock;
-    const data = await runtimeApiFetchForEndpoint(untracked(topicsEndpointRef), `/topics?limit=${PAGE_LIMIT}&cursor=${encodeURIComponent(after)}`);
+    const data = await runtimeApiFetchForEndpoint(untracked(topicsEndpointRef), `/topics?limit=${TOPIC_PAGE_LIMIT}&cursor=${encodeURIComponent(after)}`);
     return { items: (Array.isArray(data?.items) ? data.items : []).map((topic: any) => ({ topic, asOf })), nextCursor: text(data?.next_cursor) };
   },
   land: (page) => {
@@ -283,7 +283,7 @@ async function readPages(ref: string, full: boolean) {
   const asOf = ++clock;
   const here = () => gen === generation && untracked(users) > 0;
   try {
-    const first = await runtimeApiFetchForEndpoint(ref, `/topics?limit=${PAGE_LIMIT}`);
+    const first = await runtimeApiFetchForEndpoint(ref, `/topics?limit=${TOPIC_PAGE_LIMIT}`);
     if (!here()) return;
     if (!full) {
       takeFirstPage(first, asOf);
@@ -293,7 +293,7 @@ async function readPages(ref: string, full: boolean) {
     let next = text(first?.next_cursor);
     let read = 1;
     for (; read < pages && next; read += 1) {
-      const page = await runtimeApiFetchForEndpoint(ref, `/topics?limit=${PAGE_LIMIT}&cursor=${encodeURIComponent(next)}`);
+      const page = await runtimeApiFetchForEndpoint(ref, `/topics?limit=${TOPIC_PAGE_LIMIT}&cursor=${encodeURIComponent(next)}`);
       if (!here()) return;
       items.push(...(Array.isArray(page?.items) ? page.items : []));
       const after = text(page?.next_cursor);
