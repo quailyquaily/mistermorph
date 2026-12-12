@@ -354,6 +354,65 @@ func TestParseClaudeUsage(t *testing.T) {
 	}
 }
 
+func TestParseClaudeUsageSegments(t *testing.T) {
+	now := time.Date(2026, 11, 13, 14, 0, 0, 0, time.UTC)
+	type wantWindow struct {
+		kind   string
+		used   float64
+		resets string
+	}
+	for _, tc := range []struct {
+		name string
+		text string
+		want []wantWindow
+	}{
+		{
+			name: "progress segments",
+			text: "Current session: 57% used · 1h 8m of 5h · resets Dec 12, 11:40am (Asia/Tokyo)\n" +
+				"Current week (all models): 48% used · day 3 of 7 · resets Dec 16, 3pm (Asia/Tokyo)\n" +
+				"Current week (Fable): 86% used · resets Dec 16, 3pm (Asia/Tokyo)",
+			want: []wantWindow{
+				{"five_hour", 57, "2026-12-12T02:40:00Z"},
+				{"seven_day", 48, "2026-12-16T06:00:00Z"},
+				{"seven_day_fable", 86, "2026-12-16T06:00:00Z"},
+			},
+		},
+		{
+			name: "old format with and without a reset",
+			text: "Current session: 70% used · resets Nov 14, 12:10am (Asia/Tokyo)\n" +
+				"Current week (all models): 12% used",
+			want: []wantWindow{{"five_hour", 70, "2026-11-13T15:10:00Z"}, {"seven_day", 12, ""}},
+		},
+		{
+			name: "rightmost reset",
+			text: "Current session: 57% used · resets in an hour · 1h 8m of 5h · resets Dec 12, 11:40am (Asia/Tokyo)",
+			want: []wantWindow{{"five_hour", 57, "2026-12-12T02:40:00Z"}},
+		},
+		{
+			name: "missing or malformed reset",
+			text: "Current session: 57% used · 1h 8m of 5h\n" +
+				"Current week (all models): 48% used · day 3 of 7 · resets unknown",
+			want: []wantWindow{{"five_hour", 57, ""}, {"seven_day", 48, ""}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q, err := ParseClaudeUsage(tc.text, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(q.Windows) != len(tc.want) {
+				t.Fatalf("got %d windows, want %d: %+v", len(q.Windows), len(tc.want), q.Windows)
+			}
+			for i, want := range tc.want {
+				w := q.Windows[i]
+				if w.Kind != want.kind || w.UsedPercent == nil || *w.UsedPercent != want.used || w.ResetsAt != want.resets {
+					t.Errorf("window %d = %+v, want %+v", i, w, want)
+				}
+			}
+		})
+	}
+}
+
 // Opt in to read the installed Claude Code's subscription usage (/usage: no model call).
 func TestInstalledClaudeUsage(t *testing.T) {
 	if os.Getenv("MISTERMORPH_TEST_CLAUDE") != "1" {

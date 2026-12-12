@@ -61,7 +61,10 @@ func ReadClaudeQuota(ctx context.Context, command string, env []string) (Quota, 
 
 // claudeUsageLine is one limit of /usage: "Current session: 70% used · resets Nov 14, 12:10am
 // (Asia/Tokyo)", "Current week (all models): 12% used · …", "Current week (Fable): 14% used · …".
-var claudeUsageLine = regexp.MustCompile(`^Current (session|week \(([^)]+)\)):\s*([0-9]+(?:\.[0-9]+)?)% used(?:\s*·\s*resets\s+(.+))?$`)
+var claudeUsageLine = regexp.MustCompile(`^Current (session|week \(([^)]+)\)):\s*([0-9]+(?:\.[0-9]+)?)% used\b(.*)$`)
+
+// The greedy prefix skips progress segments, which may themselves mention resets.
+var claudeUsageReset = regexp.MustCompile(`^.*\bresets\s+(.+)$`)
 
 // ParseClaudeUsage reads the limits of Claude Code's /usage text: the session (the 5-hour window),
 // the week for all models, and a week of one model ("seven_day_fable"). The rest of the text (what
@@ -88,8 +91,10 @@ func ParseClaudeUsage(text string, now time.Time) (Quota, error) {
 		if used >= 100 {
 			w.Status = StatusRejected
 		}
-		if reset, ok := parseClaudeReset(m[4], now); ok {
-			w.ResetsAt = reset.UTC().Format(time.RFC3339)
+		if tail := claudeUsageReset.FindStringSubmatch(m[4]); tail != nil {
+			if reset, ok := parseClaudeReset(tail[1], now); ok {
+				w.ResetsAt = reset.UTC().Format(time.RFC3339)
+			}
 		}
 		q.Windows = append(q.Windows, w)
 	}
