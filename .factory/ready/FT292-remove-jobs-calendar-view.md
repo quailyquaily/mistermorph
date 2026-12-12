@@ -1,6 +1,7 @@
 ---
 branch: factory/FT292-remove-jobs-calendar-view
 round: 1
+head: 565ea0430b6fdaab6767cb16333cbac90bab2710
 ---
 # Remove the calendar view from jobs
 
@@ -48,3 +49,13 @@ Installs: none (go, nsh and node were already present).
 Tests: `gofmt -l .` clean, `go vet ./...` clean, `nsh check` in web/console-nsh clean, `web/console-nsh/scripts/test.sh` 253 files, 0 failed. `go test ./...` fails on one pre-existing test, `TestRemoteSkillInstallMovesTheFetchedFilesIn` in cmd/mistermorph/skillscmd: `skill folder mode = -rwx------, <nil>; want 0755`. It fails the same way on `origin/master` (this machine runs with umask 0077), so it is not from this item and was not fixed here.
 
 Not checked: the UI was not opened in a browser; the calendar tab removal and the `?view=calendar` fallback were checked by the Console tests only.
+
+## factory · review · 2026-12-13 08:20
+head: 565ea0430b6fdaab6767cb16333cbac90bab2710
+verdict: pass
+notes:
+- [P2] web/console-nsh/components/todo/TodoTaskEditor.tsx:333: the `panel` layout existed only for the calendar's side column and nothing passes it any more; delete the `panel` prop and its card branch, the `enabledSwitch()`/`actions()` helpers it alone uses, and `panel`/`panelShadow` in TodoCard.tsx.
+- [P2] web/console-nsh/components/todo/TodoViewTabs.tsx:23: with the flow tab hidden the switcher is a lone always-selected "List" button; return nothing from TodoViewTabs and TodoViewRule when only one tab is shown, and update mobile-back-button and todo-marker-alignment tests.
+- [P3] web/console-nsh/components/todo/TodoIndex.tsx:45: TODO_HEAD_BUTTON, todoMarkerAxisInset, todoHeadPaddingRight and TODO_INDEX_WIDTH have no users; delete them and the helper constants only they use (keep TODO_MARKER_SLOT).
+- Checked: the calendar is gone end to end (tab, TodoView union, state, components, 29 text keys in all seven locales); `?view=calendar` and unknown views open the list, `?view=flow` still works; no dangling references to the deleted files. The files that looked unrelated follow from the removal (cron.js lost only `cronMatches`, used only by the deleted todo-calendar.js). `test.sh` lost only the calendar-runs block. The one `go test ./...` failure (`TestRemoteSkillInstallMovesTheFetchedFilesIn`) is pre-existing: it fails on origin/master too and passes on both sides under umask 022. Verified gofmt, go vet, go test, `nsh check` and `scripts/test.sh` (253 files, 0 failed) all clean; the desktop and Android apps were not built.
+- Installs: none reported.
