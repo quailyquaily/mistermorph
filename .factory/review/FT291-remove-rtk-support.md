@@ -1,3 +1,7 @@
+---
+branch: factory/FT291-remove-rtk-support
+round: 1
+---
 # Remove rtk support: bash rewrite code, option and config
 
 ## lyric · 2026-12-13 06:10
@@ -40,3 +44,22 @@ Checking:
 - `gofmt -l .`, `go vet ./...`, `go test ./...` (the `test` command).
 - `nsh check` in `web/console-nsh`, since its sources change.
 - Manual: a recursive search for rewrite over the live tree (excluding docs/feat and go.sum/go.mod noise) returns nothing meaningful.
+
+## factory · 2026-12-13 06:30
+Built on factory/FT291-remove-rtk-support (one commit, c30556da, 10 files, +6/−107).
+
+What was built: the whole bash command-rewrite mechanism is gone, not only the "rtk" name. Dropped `BashRewriteConfig`, the `Rewrite` field and `rewriteInvocation` from the bash tool; its wiring in `internal/toolsutil/static_register.go`; the two defaults in `internal/configdefaults/defaults.go`; the two settings fields in `internal/configsettings/fields.go`; the `rewrite:` block in `assets/config/config.example.yaml`; the two settings rows in `web/console-nsh/lib/core/config-field-groups.js`; the rewrite bullet in `docs/tools.md`; and the rewrite tests (with `installFakeRTK`). `tests/builtin/shell_process_linux_test.go` gained `shellQuote` (moved to its only remaining user). One test was added, `TestBashTool_Execute_DeniesTokens`, because a removed rewrite test was the only cover of the deny-token rule, which stays.
+
+Decisions: no migration or error handling for leftover `tools.bash.rewrite` keys — verified that an old config (file and agent.db) still loads and the keys are silently ignored, since config is read through viper keys, not a strict YAML struct. Historic `docs/feat/` notes left untouched.
+
+Leftover keys stay: the owner's scope asked to verify this; `config get/set/export` still carry the old keys and nothing cleans them up.
+
+Installs: none.
+
+Test: `test` (`test -z "$(gofmt -l .)" && go vet ./... && go test ./...`) passes (re-run by the manager on the built head, umask 022). `nsh check` in web/console-nsh passes. Note: `TestRemoteSkillInstallMovesTheFetchedFilesIn` fails under the shell's default umask 077; it fails the same way on the base commit and passes under 022 — not caused by this item. Three `web/console-nsh/lib/core/*.test.mjs` tests already fail on the base commit (they are not part of `scripts/test.sh`).
+
+Not checked: the full Console suite and the settings page in a real browser; macOS and Windows. The Console row removal was not looked at in a browser.
+
+Outside dir: none written by the coder beyond installs and shared caches. The coder ran the Go suite under the real HOME; some existing tests rewrote `~/.morph/secret_keys.json` (holds save dates, no keys) and touched `~/.morph` db-wal/shm, journal, stats, tasks/console and today's log. No new `/tmp` paths appeared during the build.
+
+Round 1. Next: review.
