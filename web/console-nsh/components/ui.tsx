@@ -45,7 +45,7 @@ import { IslandGround, PageBarRoom, PhoneBar, underPageBar } from "./frame/phone
 import { CHROME_BAR_HEIGHT, gutterX, gutterY, pageGap, pageTop } from "./frame/metrics";
 import { dialogLayerInsets, type Edges } from "../lib/systemInsets";
 import { mobilePopupEntrance, mobilePopupFrame, POPUP_MIN_HEIGHT } from "../lib/mobilePopup";
-import { keyboardCover, standInKeyboard } from "../lib/softKeyboard";
+import { keyboardCover, noteDialogLayerHeight, standInKeyboard } from "../lib/softKeyboard";
 import {
   MOTION_EASE,
   MOTION_EASE_CSS,
@@ -2547,6 +2547,9 @@ export function DialogLayer(props: {
       // On phones the backdrop of More and the agent switcher.
       class={`absolute inset-0 ${narrow() ? "bg-scrim" : "bg-scrim"}`}
       style={{ opacity: scrim }}
+      // The scrim fills the layer. Android: whether the system ends the layer above the keyboard
+      // (lib/softKeyboard.ts).
+      onLayout={({ bounds }) => noteDialogLayerHeight(bounds.size.height, untracked(windowSize).height)}
       // Android hands a touch that nothing in the panel takes (its padding, a label) to the views
       // behind it, so the scrim hears presses on the panel too: only those outside it close.
       onPress={(event) => {

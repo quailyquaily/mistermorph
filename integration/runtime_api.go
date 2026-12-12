@@ -158,14 +158,15 @@ func (a *runtimeAPI) routes() daemonruntime.RoutesOptions {
 		Poke:          a.jobs.Poke,
 		CronRun:       a.jobs.CronRun,
 		TaskTopic: daemonruntime.TaskTopicRoutes{
-			TaskReader:    a.store,
-			TopicReader:   a.store,
-			TopicDeleter:  a.store,
-			CreateTopic:   a.store.CreateNamedTopic,
-			SetTopicTags:  a.store.SetTopicTags,
-			SetTopicTitle: a.store.RenameTopic,
-			Submit:        a.submit,
-			Stop:          a.stop,
+			TaskReader:      a.store,
+			TopicReader:     a.store,
+			TopicDeleter:    a.store,
+			CreateTopic:     a.store.CreateNamedTopic,
+			SetTopicTags:    a.store.SetTopicTags,
+			SetTopicPlugins: a.store.SetTopicPlugins,
+			SetTopicTitle:   a.store.RenameTopic,
+			Submit:          a.submit,
+			Stop:            a.stop,
 		},
 	}
 }

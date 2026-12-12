@@ -40,7 +40,7 @@ function consoleSettings() {
   };
 }
 
-const MODELS_MENU = ["Advanced settings", "Context compaction", "Benchmark"];
+const MODELS_MENU = ["Advanced settings", "Context compaction", "Benchmark", "Duplicate profile"];
 
 function menuLabels(app: { texts(): string[] }) {
   return MODELS_MENU.filter((label) => app.texts().includes(label));
@@ -130,7 +130,7 @@ test("Models on a phone: the top-right menu's rows are actions, none highlighted
     height: 844,
     api: { "GET /settings/agent": { body: agentSettings() } },
   });
-  const highlighted = () => ["advanced", "context", "benchmark"].filter((id) => app.count(`id:settings-llm-menu-popup-highlighted-${id}`) > 0);
+  const highlighted = () => ["advanced", "context", "benchmark", "duplicate"].filter((id) => app.count(`id:settings-llm-menu-popup-highlighted-${id}`) > 0);
   await app.waitFor("id:settings-llm-menu");
   await app.press("id:settings-llm-menu");
   await app.waitFor("id:settings-llm-menu-popup-list");

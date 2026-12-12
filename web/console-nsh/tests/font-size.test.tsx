@@ -273,7 +273,7 @@ test("the settings search finds it", async () => {
 test("choosing a theme keeps the size, and the size keeps the theme", async () => {
   const { app } = await general({ [FONT_KEY]: "4" });
   await at(app, 4);
-  for (const id of ["midnight", "bunko", "spqr", "aojashin"]) {
+  for (const id of ["midnight", "bunko", "spqr", "zumen", "aojashin"]) {
     await app.press("id:settings-theme-row");
     await app.press(`id:settings-theme-${id}`);
     await app.waitUntil(() => saved(app, THEME_KEY) === id);
@@ -433,7 +433,7 @@ test("Setup's appearance step has the theme and the font size, kept as they are 
   expect(saved(app, FONT_KEY)).toBe("5");
   expect(size(app, "text:Choose a look")).toBe(45);
   await app.press("id:settings-theme-row");
-  for (const id of ["aojashin", "spqr", "midnight", "bunko"]) await app.waitFor(`id:settings-theme-${id}`);
+  for (const id of ["aojashin", "spqr", "zumen", "midnight", "bunko"]) await app.waitFor(`id:settings-theme-${id}`);
   await app.press("id:settings-theme-midnight");
   expect(saved(app, THEME_KEY)).toBe("midnight");
   await app.press("id:settings-themes >> label:Close");

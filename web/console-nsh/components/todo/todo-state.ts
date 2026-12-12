@@ -117,10 +117,12 @@ export interface TodoStop {
   runID: string;
   title: string;
   startedAt: string;
+  /** The run was still waiting for its turn: it never started, so it is not the item's last run. */
+  waiting: boolean;
   phase: "requesting" | "stopping";
 }
 
-/** The selected item's running execution, with whether a stop is on its way. */
+/** An item's execution that can be stopped, with whether a stop is on its way. */
 export interface SelectedRunStop {
   run: TodoRun;
   pending: boolean;
@@ -129,6 +131,10 @@ export interface SelectedRunStop {
 const FINISHED_STATUSES = [TODO_RUN_DONE, TODO_RUN_FAILED, TODO_RUN_CANCELED];
 /** How often /todo/runs is asked while a stop waits for the run's end. */
 const STOP_POLL_MS = 1000;
+/** The runs the list reads to know how each job's last run ended: the most the runtime answers at once. */
+const LAST_RUNS_LIMIT = 500;
+/** As many of the list's topic lookups are out at a time. */
+const TOPIC_LOOKUPS_AT_ONCE = 4;
 
 /** A dropdown entry of the timezone, schedule, model and chat pickers. */
 export interface TodoMenuItem {
@@ -152,6 +158,8 @@ export interface CalendarSelection {
 export interface RunDialogState {
   endpointRef: string;
   key: string;
+  /** What was open when it was asked (selectedTaskKey): the dialog goes when that changes. */
+  selection: string;
   taskID: string;
   title: string;
   status: string;
@@ -176,7 +184,7 @@ interface EditResult {
 type Editor = (task: TodoTask) => EditResult | void | undefined;
 
 function emptyRunDialog(): RunDialogState {
-  return { endpointRef: "", key: "", taskID: "", title: "", status: "", topicID: "", error: "" };
+  return { endpointRef: "", key: "", selection: "", taskID: "", title: "", status: "", topicID: "", error: "" };
 }
 
 function errorMessage(error: unknown) {
@@ -265,10 +273,19 @@ export function createTodoState() {
   const heartbeatTask = signal<TodoTask | null>(null);
   const heartbeatEnabled = signal(true);
   const runningTaskKey = signal("");
-  // The selected item's topic, once the endpoint has it: { key, topicID }, key naming the
-  // endpoint and item it was looked up for, so an answer about another one is not shown.
-  const taskTopic = signal({ key: "", topicID: "" });
-  let taskTopicLookupSeq = 0;
+  // The items' topics as far as they were looked up, by the endpoint and item they were looked up
+  // for (model.taskTopicKey): the topic's ID, or "" for an item that had none then.
+  const taskTopics = signal<Map<string, string>>(new Map());
+  // The list's search, and whether its Off group is open: the page's, so both are as they were
+  // when the list comes back from an open job.
+  const listQuery = signal("");
+  const listOffOpen = signal(false);
+  // How each job's last run ended, by job ID, from the run history (GET /todo/runs/history): null
+  // until it has answered, and for a runtime without it.
+  const lastRunStatuses = signal<Map<string, string> | null>(null);
+  let lastRunsSeq = 0;
+  /** Counts the list's loads: a reload reads the last runs again. */
+  const loads = signal(0);
   // The dialog after a manual run is accepted. status is checking while it looks for the item's
   // topic, then ready, unavailable (not there in time), error, or none when the endpoint lists no
   // topics. It never requests another run.
@@ -332,18 +349,6 @@ export function createTodoState() {
   });
   const deleteTarget = computed(() => tasks().find((task) => task._key === deleteTargetKey()) || null);
   const taskHasLocalChanges = computed(() => tasksDirty() || draftDirty());
-  const selectedTaskHasLocalChanges = computed(() => {
-    const task = selectedTask();
-    const key = task?._key;
-    if (!key) {
-      return false;
-    }
-    const persistedSignature = persistedTaskSignatures().get(key);
-    if (persistedSignature === undefined) {
-      return true;
-    }
-    return persistedSignature !== JSON.stringify(model.serializeTask(task, t("todo_untitled")));
-  });
   const selectedSaveValidationMessage = computed(() => {
     const task = selectedTask();
     return task ? (model.taskValidationMessage(task) as string) : "";
@@ -407,27 +412,29 @@ export function createTodoState() {
     return taskRuns().get(model.HEARTBEAT_ITEM_KEY) || null;
   }
 
-  const canRunSelectedTask = computed(
-    () =>
-      Boolean(selectedStoredTask()) &&
-      !heartbeatSelected() &&
-      !locked() &&
-      !runningTaskKey() &&
-      !runDialogOpen() &&
-      trimText(selectedStoredTask()?.id) !== "" &&
-      !taskRun(selectedStoredTask()),
-  );
-  // Only a running execution of a saved item offers Stop; idle, waiting and unsaved ones do not.
-  const selectedRunStop = computed<SelectedRunStop | null>(() => {
-    const task = selectedStoredTask();
-    if (!task || heartbeatSelected() || !persistedTaskSignatures().has(task._key)) {
+  /** A job of the list can be started now: one at a time, and not one that runs or waits already. */
+  function canRunTask(task: TodoTask | null | undefined): boolean {
+    return Boolean(task) && !locked() && !runningTaskKey() && !runDialogOpen() && trimText(task?.id) !== "" && !taskRun(task);
+  }
+  const canRunSelectedTask = computed(() => !heartbeatSelected() && canRunTask(selectedStoredTask()));
+  /**
+   * The execution of a saved job that can be stopped: the one that runs, or waits for its turn
+   * (the runtime then never starts it). Idle and unsaved jobs have none.
+   */
+  function taskRunStop(task: TodoTask | null | undefined): SelectedRunStop | null {
+    if (!task || !persistedTaskSignatures().has(task._key)) {
       return null;
     }
     const run = taskRun(task);
-    if (!run || run.state !== TODO_RUN_RUNNING || !run.runID) {
+    if (!run || !run.runID) {
       return null;
     }
     return { run, pending: run.stopping || stops().has(run.runID) };
+  }
+  // The open job's toolbar offers Stop only for a running execution; idle, waiting and unsaved ones do not.
+  const selectedRunStop = computed<SelectedRunStop | null>(() => {
+    const stop = heartbeatSelected() ? null : taskRunStop(selectedStoredTask());
+    return stop && stop.run.state === TODO_RUN_RUNNING ? stop : null;
   });
   const canDuplicateSelectedTask = computed(
     () => Boolean(selectedTask()) && !heartbeatSelected() && !locked(),
@@ -456,17 +463,35 @@ export function createTodoState() {
   const selectedCanMoveUp = computed(() => selectedIndex() > 0);
   const selectedCanMoveDown = computed(() => selectedIndex() >= 0 && selectedIndex() < tasks().length - 1);
 
-  const selectedTaskTopicKey = computed(() => {
-    const task = selectedStoredTask();
+  /** What a saved job's topic is looked up and kept under; "" for one that is not saved yet. */
+  function taskTopicKey(task: TodoTask | null | undefined): string {
     const id = trimText(task?.id);
-    if (!task || !id || heartbeatSelected() || !persistedTaskSignatures().has(task._key)) {
+    if (!task || !id || !persistedTaskSignatures().has(task._key)) {
       return "";
     }
     return model.taskTopicKey(endpointState.selectedRef, id) as string;
-  });
-  const selectedTaskTopicID = computed(() =>
-    selectedTaskTopicKey() && taskTopic().key === selectedTaskTopicKey() ? taskTopic().topicID : "",
-  );
+  }
+  /** A job's topic, once the endpoint has it and it was looked up; "" until then. */
+  function taskTopicID(task: TodoTask | null | undefined): string {
+    const key = taskTopicKey(task);
+    return key ? taskTopics().get(key) || "" : "";
+  }
+  const selectedTaskTopicKey = computed(() => (heartbeatSelected() ? "" : taskTopicKey(selectedStoredTask())));
+  const selectedTaskTopicID = computed(() => (heartbeatSelected() ? "" : taskTopicID(selectedStoredTask())));
+
+  /**
+   * Whether a job's last run failed, for the list's Failed group. The run history says so; a job
+   * whose last run is older than the runs read has it from the list itself. Without the history
+   * (an older runtime) no job is said to have failed.
+   */
+  function lastRunFailed(task: TodoTask | null | undefined): boolean {
+    const known = lastRunStatuses();
+    const id = trimText(task?.id);
+    if (!known || !id) {
+      return false;
+    }
+    return (known.get(id) ?? trimText(task?.last_run_status)) === TODO_RUN_FAILED;
+  }
 
   /** The runtime knows which job uses which: the flow has something to draw. */
   const flowAvailable = computed(() => tasks().some((task) => Array.isArray(task.triggers)));
@@ -659,7 +684,7 @@ export function createTodoState() {
     } else {
       pushNotice({ type: "info", text: t("todo_stop_ended", { title }) });
     }
-    if (FINISHED_STATUSES.includes(status)) {
+    if (FINISHED_STATUSES.includes(status) && !stop.waiting) {
       showLastRun(stop.taskID, status, stop.startedAt);
     }
   }
@@ -695,11 +720,15 @@ export function createTodoState() {
     }, STOP_POLL_MS);
   }
 
-  // Stops the selected item's running execution, the one shown now: the request names its run ID,
-  // so it can never stop a later run. One request at a time; the item stays as it is.
+  // Stops the open job's running execution (its toolbar's Stop).
   async function stopSelectedRun() {
-    const task = untracked(selectedStoredTask);
-    const target = untracked(selectedRunStop);
+    if (untracked(selectedRunStop)) await stopTaskRun(untracked(selectedStoredTask));
+  }
+
+  // Stops a job's execution, the one shown now (running, or waiting for its turn): the request
+  // names its run ID, so it can never stop a later run. One request at a time; the job stays as it is.
+  async function stopTaskRun(task: TodoTask | null | undefined) {
+    const target = untracked(() => taskRunStop(task));
     if (!task || !target || target.pending) {
       return;
     }
@@ -710,6 +739,7 @@ export function createTodoState() {
       runID: target.run.runID,
       title: taskTitle(task),
       startedAt: target.run.startedAt,
+      waiting: target.run.state !== TODO_RUN_RUNNING,
       phase: "requesting",
     };
     const claim = todoStopKey(stop.endpointRef, taskID, stop.runID);
@@ -1100,57 +1130,6 @@ export function createTodoState() {
     setJoin: (jobID: string, join: string) => flowEdit(jobID, (copy) => model.setJoin(copy, join)),
   };
 
-  /* ---------- writing a job in words ---------- */
-
-  // The list's composer: a sentence about what should happen and when goes to the agent, which
-  // writes the job with its own tool (job_manage). The page asks; it does not parse the sentence.
-  const composeText = signal("");
-  const composeSending = signal(false);
-  /** The topic the last request went to, until the job it asked for has arrived. */
-  const composeTopicID = signal("");
-  let composeReloads: ReturnType<typeof setTimeout>[] = [];
-  cleanup(() => composeReloads.forEach(clearTimeout));
-
-  async function composeJob() {
-    const text = trimText(untracked(composeText));
-    const endpointRef = untracked(() => endpointState.selectedRef);
-    if (!text || !endpointRef || untracked(composeSending)) {
-      return;
-    }
-    composeSending.set(true);
-    try {
-      const submitted = await runtimeApiFetchForEndpoint(endpointRef, "/tasks", {
-        method: "POST",
-        body: { task: t("todo_compose_request", { text }), trigger: { source: "ui", event: "job_compose", ref: "web/console/todo" } },
-      });
-      if (disposed) return;
-      const known = new Set(untracked(tasks).map((task) => trimText(task.id)));
-      batch(() => {
-        composeText.set("");
-        composeTopicID.set(trimText(submitted?.topic_id));
-      });
-      // The job arrives when the agent has written it: look again a few times, then leave it to the
-      // page's own refreshes. The note goes once a job the list did not have is there.
-      composeReloads.forEach(clearTimeout);
-      composeReloads = [4000, 10000, 20000, 40000].map((delay) =>
-        setTimeout(() => {
-          if (disposed || !untracked(composeTopicID)) return;
-          void load().then(() => {
-            if (untracked(tasks).some((task) => !known.has(trimText(task.id)))) composeTopicID.set("");
-          });
-        }, delay),
-      );
-    } catch (e) {
-      notice.error(t("todo_compose_failed", { error: errorMessage(e) || t("msg_load_failed") }));
-    } finally {
-      if (!disposed) composeSending.set(false);
-    }
-  }
-
-  function openComposeTopic() {
-    openTaskTopic(untracked(composeTopicID));
-  }
-
   /* ---------- triggers and the jobs a job uses ---------- */
 
   function chatTitle(chatID: string): string {
@@ -1502,6 +1481,7 @@ export function createTodoState() {
         loading.set(false);
         tasksFromLastTime.set(false);
         if (!untracked(loaded)) loaded.set(failed ? "failed" : "ok");
+        loads.update((count) => count + 1);
       });
     }
   }
@@ -1638,18 +1618,32 @@ export function createTodoState() {
 
   /* ---------- run now and the item's topic ---------- */
 
+  /** Starts the open job once (its toolbar's Start). */
   async function runSelectedTaskNow() {
-    const task = untracked(selectedStoredTask);
-    if (!untracked(canRunSelectedTask) || !task) {
+    if (untracked(canRunSelectedTask)) await runTaskNow(untracked(selectedStoredTask));
+  }
+
+  /** A job differs from what the runtime has: the open one as its form has it. */
+  function taskChanged(task: TodoTask) {
+    const persisted = untracked(persistedTaskSignatures).get(task._key);
+    if (persisted === undefined) {
+      return true;
+    }
+    return persisted !== JSON.stringify(model.serializeTask(untracked(() => taskListDisplayTask(task)), t("todo_untitled")));
+  }
+
+  // Starts one run of a job now: the open one from its toolbar, any one from its row of the list.
+  // What the page has not saved yet is saved first; the dialog then says the run was taken.
+  async function runTaskNow(target: TodoTask | null | undefined) {
+    const find = (key: string) => untracked(tasks).find((task) => task._key === key) || null;
+    const task = target ? find(target._key) : null;
+    if (!task || !untracked(() => canRunTask(task))) {
       return;
     }
     const id = trimText(task.id);
     const key = task._key;
     const endpointRef = endpointState.selectedRef;
-    if (!id) {
-      return;
-    }
-    const validation = untracked(selectedSaveValidationMessage);
+    const validation = model.taskValidationMessage(untracked(() => taskListDisplayTask(task))) as string;
     if (validation) {
       notice.error(validation);
       return;
@@ -1658,23 +1652,23 @@ export function createTodoState() {
     try {
       // The page's own save ends first; what it left unsaved is saved before the run.
       if (saveInFlight) await saveInFlight;
-      if (untracked(selectedTaskHasLocalChanges) && !(await saveTasks({ quiet: true }))) {
+      if (taskChanged(task) && !(await saveTasks({ quiet: true }))) {
         return;
       }
-      const stored = untracked(selectedStoredTask);
+      const stored = find(key);
       if (
         disposed ||
         untracked(loading) ||
         untracked(saving) ||
         endpointState.selectedRef !== endpointRef ||
-        stored?._key !== key ||
-        trimText(stored?.id) !== id
+        !stored ||
+        trimText(stored.id) !== id
       ) {
         return;
       }
       await runtimeApiFetch(`/todo/tasks/${encodeURIComponent(id)}/run`, { method: "POST" });
       if (disposed) return;
-      openRunDialog({ endpointRef, key, taskID: id, title: taskTitle(untracked(selectedStoredTask)) });
+      openRunDialog({ endpointRef, key, selection: untracked(selectedTaskKey), taskID: id, title: taskTitle(find(key) || stored) });
       void refreshTaskRuns();
     } catch (e) {
       notice.error(errorMessage(e) || t("todo_run_failed"));
@@ -1683,26 +1677,62 @@ export function createTodoState() {
     }
   }
 
-  // Looks the selected item's topic up once; viewing an item never creates its topic.
-  async function refreshSelectedTaskTopic() {
-    const key = untracked(selectedTaskTopicKey);
-    const seq = ++taskTopicLookupSeq;
-    if (!key) {
+  /* ---------- the jobs' topics ---------- */
+
+  // A job's topic is there once its first run has started; looking it up never creates it. Each
+  // saved job is asked for once, and again when its run state changes while it has none (a run
+  // that starts makes it). `topicAsked` is the run state each was last asked in.
+  const topicAsked = new Map<string, string>();
+  let topicQueue: { key: string; endpointRef: string; taskID: string }[] = [];
+  let topicLookups = 0;
+  let topicLookupWarned = false;
+
+  function setTaskTopic(key: string, topicID: string) {
+    const current = untracked(taskTopics);
+    // A topic that was found stays found: a slower answer from before it was there does not hide it.
+    if (current.get(key) === topicID || (!topicID && current.has(key))) {
       return;
     }
-    const endpointRef = endpointState.selectedRef;
-    const taskID = trimText(untracked(selectedStoredTask)?.id);
-    try {
-      const topicID = await findTodoTopic(
-        runtimeApiFetchForEndpoint,
-        todoTopicsEndpointRef(endpointRef, runtimeEndpointByRef),
-        taskID,
-      );
-      if (!disposed && seq === taskTopicLookupSeq && key === untracked(selectedTaskTopicKey)) {
-        taskTopic.set({ key, topicID });
-      }
-    } catch {
-      // The entry shows up at the next lookup; the TODO itself does not depend on it.
+    const next = new Map(current);
+    next.set(key, topicID);
+    taskTopics.set(next);
+  }
+
+  function askTaskTopic(task: TodoTask | null | undefined) {
+    const key = untracked(() => taskTopicKey(task));
+    if (!task || !key || untracked(taskTopics).get(key)) {
+      return;
+    }
+    const runState = untracked(() => taskRun(task))?.state || "";
+    if (topicAsked.get(key) === runState) {
+      return;
+    }
+    topicAsked.set(key, runState);
+    if (!topicQueue.some((entry) => entry.key === key)) {
+      topicQueue.push({ key, endpointRef: endpointState.selectedRef, taskID: trimText(task.id) });
+    }
+    pumpTopicLookups();
+  }
+
+  function pumpTopicLookups() {
+    while (!disposed && topicLookups < TOPIC_LOOKUPS_AT_ONCE && topicQueue.length > 0) {
+      const next = topicQueue.shift()!;
+      topicLookups += 1;
+      void findTodoTopic(runtimeApiFetchForEndpoint, todoTopicsEndpointRef(next.endpointRef, runtimeEndpointByRef), next.taskID)
+        .then((topicID: string) => {
+          if (!disposed) setTaskTopic(next.key, topicID);
+        })
+        .catch((e: unknown) => {
+          // The way to the topic stays off until a later lookup; the job itself does not depend on it.
+          if (!topicLookupWarned) {
+            topicLookupWarned = true;
+            console.warn("todo: a job's topic was not looked up:", errorMessage(e));
+          }
+        })
+        .finally(() => {
+          topicLookups -= 1;
+          pumpTopicLookups();
+        });
     }
   }
 
@@ -1721,7 +1751,7 @@ export function createTodoState() {
     }
   }
 
-  function openRunDialog(next: { endpointRef: string; key: string; taskID: string; title: string }) {
+  function openRunDialog(next: { endpointRef: string; key: string; selection: string; taskID: string; title: string }) {
     cancelRunDialogLookup();
     batch(() => {
       runDialog.set({ ...emptyRunDialog(), ...next });
@@ -1766,10 +1796,8 @@ export function createTodoState() {
       topicID: result.topicID,
       error: trimText((result.error as { message?: string } | null)?.message),
     });
-    const key = model.taskTopicKey(dialog.endpointRef, dialog.taskID) as string;
-    if (result.status === TODO_TOPIC_READY && key === untracked(selectedTaskTopicKey)) {
-      taskTopicLookupSeq += 1;
-      taskTopic.set({ key, topicID: result.topicID });
+    if (result.status === TODO_TOPIC_READY) {
+      setTaskTopic(model.taskTopicKey(dialog.endpointRef, dialog.taskID) as string, result.topicID);
     }
   }
 
@@ -1785,19 +1813,61 @@ export function createTodoState() {
     }
   }
 
-  // A new item or agent is looked up; the same one again when its run state changes, until its
-  // topic is there.
-  let previousTopicKey: string | null = null;
+  /** The list is the view shown (not the calendar, not the flow): its rows read the last runs and the topics. */
+  const listView = computed(() => !calendarView() && !flowView());
+  /** The list's loads after its first. */
+  const reloads = computed(() => Math.max(0, loads() - 1));
+
+  // The open job's topic is looked up, and each job's of the list while the list shows; the same
+  // one again when its run state changes, until its topic is there.
   effect(() => {
-    const key = selectedTaskTopicKey();
-    void (taskRun(selectedStoredTask())?.state || "");
+    void selectedTaskTopicKey();
+    void taskRuns();
+    const list = listView() && !tasksPending() ? tasks() : [];
+    void persistedTaskSignatures();
     untracked(() => {
-      const previous = previousTopicKey;
-      previousTopicKey = key;
-      if (previous !== null && key === previous && selectedTaskTopicID()) {
-        return;
+      if (!heartbeatSelected()) askTaskTopic(selectedStoredTask());
+      list.forEach((task) => askTaskTopic(task));
+    });
+  });
+
+  // How each job's last run ended, for the list's Failed group: one read of the newest recorded
+  // runs, every job's, taken again when a run starts or ends (the live runs change) and when the
+  // list is loaded again. The list never waits for it.
+  async function refreshLastRuns() {
+    const endpointRef = endpointState.selectedRef;
+    const seq = ++lastRunsSeq;
+    try {
+      const data = await runtimeApiFetchForEndpoint(endpointRef, `/todo/runs/history?limit=${LAST_RUNS_LIMIT}`);
+      if (disposed || seq !== lastRunsSeq) return;
+      // Newest first: a job's first run that has ended is its last. One that never started
+      // (skipped) or has not ended says nothing of how the job last went.
+      const next = new Map<string, string>();
+      for (const item of Array.isArray(data?.items) ? data.items : []) {
+        const id = trimText(item?.job_id);
+        const status = trimText(item?.status);
+        if (id && !next.has(id) && FINISHED_STATUSES.includes(status)) next.set(id, status);
       }
-      void refreshSelectedTaskTopic();
+      lastRunStatuses.set(next);
+    } catch {
+      // A runtime without the run history: no job is said to have failed. A later read that
+      // fails keeps what the last one said.
+    }
+  }
+  let lastRunsEndpoint = "";
+  effect(() => {
+    const endpointRef = trimText(endpointState.selectedRef);
+    const shown = listView();
+    void taskRuns();
+    // The first load reads nothing again: the read made as the page opened stands.
+    void reloads();
+    untracked(() => {
+      if (endpointRef !== lastRunsEndpoint) {
+        lastRunsEndpoint = endpointRef;
+        lastRunsSeq += 1;
+        lastRunStatuses.set(null);
+      }
+      if (shown && endpointRef) void refreshLastRuns();
     });
   });
 
@@ -1812,7 +1882,7 @@ export function createTodoState() {
     const key = selectedTaskKey();
     untracked(() => {
       const dialog = runDialog();
-      if (runDialogOpen() && (dialog.endpointRef !== ref || dialog.key !== key)) {
+      if (runDialogOpen() && (dialog.endpointRef !== ref || dialog.selection !== key)) {
         closeRunDialog();
       }
     });
@@ -1837,7 +1907,7 @@ export function createTodoState() {
         if (autosaveReady() && !untracked(loading) && !untracked(saving)) void saveTasks({ quiet: true });
       }
       disposed = true;
-      taskTopicLookupSeq += 1;
+      topicQueue = [];
       cancelRunDialogLookup();
     });
   }
@@ -1898,11 +1968,6 @@ export function createTodoState() {
     liveRuns: taskRuns,
     triggerPhrase,
     whenLabel,
-    composeText,
-    composeSending,
-    composeTopicID,
-    composeJob,
-    openComposeTopic,
     jobTitle,
     openJob,
     usableJobItems,
@@ -1930,6 +1995,15 @@ export function createTodoState() {
     runSelectedTaskNow,
     stopSelectedRun,
     openTaskTopic,
+    // the list's rows: the same for any job
+    listQuery,
+    listOffOpen,
+    canRunTask,
+    runTaskNow,
+    taskRunStop,
+    stopTaskRun,
+    taskTopicID,
+    lastRunFailed,
     closeRunDialog,
     retryRunDialogTopic,
     openRunDialogTopic,

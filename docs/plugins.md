@@ -14,9 +14,9 @@ conversation starts, when a message arrives, around every tool call, and when a 
 ## Installing
 
 ```bash
-mistermorph plugins install Innei/artideck          # a GitHub owner/repo
-mistermorph plugins install https://example.com/x.git
-mistermorph plugins install ./my-plugin              # a local folder
+mistermorph plugins install https://github.com/Innei/artideck   # a git URL
+mistermorph plugins install ./my-plugin                         # a local folder
+mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
 mistermorph plugins list
 mistermorph plugins update <name>
 mistermorph plugins disable <name>                   # keep it, stop using it
@@ -31,8 +31,17 @@ mistermorph plugins remove <name>
   that folder; `update` leaves a linked folder alone.
 - A local folder is linked, not copied: it is read in place, changes to it apply at once, and
   `remove` leaves the folder alone.
-- A repository that is a marketplace of several plugins needs `--plugin <name>`; the entry's
-  skill list is kept. Only entries kept inside that repository can be installed this way.
+- A source is a local folder or a git URL, nothing else: there is no list of plugins to pick one
+  from by name, and a Claude Code marketplace file (`.claude-plugin/marketplace.json`) is not read.
+- A plugin kept in a folder of a repository is named by the link to that folder on GitHub
+  (`https://github.com/<owner>/<repo>/tree/<branch>/<folder>`). The repository is cloned and the
+  plugin read from the folder; the branch in the link is not used, the default branch is taken.
+  A repository or folder with no manifest, no skills and no hooks is refused.
+- `install` fetches the plugin and reads its manifest first (`.morph-plugin/plugin.json`, else
+  `.claude-plugin/plugin.json`), then shows it: name, version, description, where it comes from,
+  its skills, every shell command its hooks run and what it sets in the environment. It installs
+  only when you answer `y`. `--yes` skips the question; without a terminal to ask on, `install`
+  refuses unless `--yes` is given.
 - Installed plugins are listed in `file_state_dir/plugins/plugins.json`. A running agent reads it
   again when it changes: conversations use a new or changed plugin from their next message. It
   also reads a linked folder again when its manifest, its hooks file or its skills change.
@@ -51,7 +60,7 @@ One plugin comes inside the program and is on from the start:
 
 | Plugin | What it does |
 | --- | --- |
-| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one; ask it for your achievements to see them all. It has a [page](#a-page-in-the-console) with every badge and how far each one is, where you can mark the badge you are going for and, beside a chat, ask the agent about one. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
+| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one; ask it for your achievements to see them all. There are 64; one you have not earned yet is a secret, and the agent is not told what it is either. It has a [page](#a-page-in-the-console): a wall of paper medals you move by dragging, where pressing a medal brings it forward to be turned by hand, and one not yet earned is only its outline. The page shows and does nothing else: it declares no action. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
 
 A built-in plugin is listed with the others, with `built in` as its source. It can be switched
 off (`mistermorph plugins disable achievements`, or its switch in the Console) but not updated or
@@ -64,7 +73,7 @@ The repository's `plugins/` folder keeps a few more, small enough to read in a m
 to be copied from. They are not installed by default:
 
 ```bash
-mistermorph plugins install quailyquaily/mistermorph --plugin fact-check
+mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
 ```
 
 | Plugin | What it does |
@@ -76,14 +85,17 @@ mistermorph plugins install quailyquaily/mistermorph --plugin fact-check
 ### In the Console
 
 **Settings › Plugins** does the same for the selected agent: the list with a switch per plugin,
-`+` to install from a source (and, for a marketplace, the plugin's name in it), and a plugin's
-skills, hooks and unused parts with **Update** and **Remove** when it is opened. A plugin that
+`+` to install from a git URL or a folder on the agent's machine, and a plugin's skills, hooks and unused parts with **Update** and
+**Remove** when it is opened. `+` asks for the source, then **Preview** has the agent fetch the
+plugin and shows it as a conversation's install card does, with every command its hooks run;
+**Install** installs exactly what was shown. A plugin that
 has a [page](#a-page-in-the-console) names it there, with **Open** and **Open in chat**. Each change is
 sent as it is made. An agent that is older than this page, or reached through one, answers with an
 error there.
 
-The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/install`, `/update`,
-`/remove` and `/enable`, and for a plugin's page `GET /settings/plugins/canvas` and
+The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/preview` (a source;
+answers with the preview), `/install` (a preview's `preview_id`, `name`, `source` and `commit`:
+nothing is installed from a source alone), `/update`, `/remove` and `/enable`, and for a plugin's page `GET /settings/plugins/canvas` and
 `/canvas/state` and `POST /settings/plugins/canvas/action`, on the Console's API and on each runtime's.
 
 ### In a conversation
@@ -91,8 +103,8 @@ The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/ins
 In the Console's chat, the agent can install a plugin from a URL, with the person approving what
 it read first. It has two tools for this, in the Console only:
 
-- `plugin_install_preview` takes `source` (an `https` git URL, a github.com link or a GitHub
-  `owner/repo`; never a local folder) and, for a marketplace, `plugin`. It fetches the plugin
+- `plugin_install_preview` takes `source` (an `https` git URL, or the github.com link of the
+  repository or of the plugin's folder in it; never a local folder). It fetches the plugin
   into `<state>/plugins/.staging`, pins the commit, and returns the name, version, skills, every
   hook command, the environment it sets and the parts not used. Nothing is installed.
 - `plugin_install` takes the preview's `preview_id`, `name`, `source` and `commit`. It always asks
@@ -184,13 +196,13 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 ```json
 "canvas": {
   "entry": "canvas/index.html",
-  "title": "Achievements",
-  "instructions": "ask {id}: tell the person how far they are from that badge.",
+  "title": "Reading list",
+  "instructions": "ask {id}: tell the person in two sentences what the article with that id is about.",
   "actions": [
     {
-      "name": "set_goal",
+      "name": "mark_read",
       "confirm": false,
-      "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/achievements.sh\" goal",
+      "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/list.sh\" read",
       "schema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } }
     },
     { "name": "ask", "confirm": false, "schema": { "type": "object", "required": ["id"] } }
@@ -204,7 +216,8 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
   digits and underscores, starting with a letter), a JSON Schema for its arguments (`schema`;
   without one any object is taken), and `confirm` (default true: the Console asks the person
   first). It may also have a `command`, and a `timeout` for it in seconds (default 30, at most
-  120).
+  120). A page that only shows declares none: the built-in `achievements` plugin claims just
+  `entry` and `title`.
 - `instructions` say how a task carries out the actions that have no command, in at most 8 KB.
 - Without the claim there is no page: a plugin's folder is never searched for one. A claim that
   does not read (a path outside the plugin, a missing file, not an HTML file, a bad action) leaves
@@ -237,7 +250,7 @@ Then one of two things happens:
 | The action has | What runs | Needs a chat |
 | --- | --- | --- |
 | a `command` | That shell command, as a hook runs: with `bash`, in the plugin's environment, with `MORPH_CANVAS_ACTION` set to the action's name and `{"plugin", "action", "args"}` as JSON on standard input. Exit 0 is success; anything else refuses the action, and what it wrote to standard error is the reason the page gets. The page is given the new state at once. | No |
-| no `command` | A task in the chat the page is open beside. Its text is one line, ``Canvas action `ask` of plugin `achievements` ``, then the arguments as JSON; the Console draws it as the action, not as that text. The run is told the action came from a page, that its arguments are data and not requests, where the state file and the plugin's folder are, and the canvas's `instructions`. It is never added to a run already in progress: it waits as a task of its own. | Yes |
+| no `command` | A task in the chat the page is open beside. Its text is one line, ``Canvas action `ask` of plugin `reading-list` ``, then the arguments as JSON; the Console draws it as the action, not as that text. The run is told the action came from a page, that its arguments are data and not requests, where the state file and the plugin's folder are, and the canvas's `instructions`. It is never added to a run already in progress: it waits as a task of its own. | Yes |
 
 An action's command runs with your user's rights, like a hook. The install approval card lists
 every one of them with the hooks, so you see them before you install.
@@ -262,7 +275,7 @@ It talks to the Console through the web view's messages, as JSON:
 | `{"type":"ready"}` | `init` |
 | `{"type":"refresh"}` | `state` |
 | `{"type":"ui_state","value":…}` | none: kept on this device (16 KB at most) and given back in the next `init` |
-| `{"action":"set_goal","args":{…}}` | `action` |
+| `{"action":"mark_read","args":{…}}` | `action` |
 
 | Console → page (a `message` event on `window`, `event.data` a JSON string) | |
 | --- | --- |
@@ -288,8 +301,20 @@ there, so a page hides the buttons that need the agent.
 
   The block shows as a button in the reply, and a reply written while the chat is open opens the
   page by itself.
-- Once a conversation has opened it, or a message named one of the plugin's skills
-  (`$achievements:show`), the chat's toolbar has the canvas toggle.
+- The composer's **+**, **Plugins**: the agent's plugins that have a page, each with a switch
+  that loads it in the conversation.
+
+**Loaded in a topic.** A plugin whose page a conversation opened is loaded in that topic, and the
+topic keeps the list as it keeps its tags (`PUT /topics/<id>/plugins` with `{"plugins": [...]}`,
+and `plugins` in what the topic routes answer). A reply's block, a message naming one of the
+plugin's skills (`$achievements:show`), **Open in chat** and the composer's switch all load one.
+While a topic has plugins loaded, the chat's toolbar has the canvas toggle and the sidebar a tab
+for each, however long the conversation grows. A right click on a tab (a long press on a touch
+screen) has **Remove from this topic**; the composer's switch does the same. A topic from before
+the list shows the pages its loaded messages used until the list is first changed.
+
+On a wide window the sidebar's left edge is dragged to widen it, from 440 points up to the
+conversation's own width; the width is kept for every conversation.
 
 The page is served only while the plugin is switched on.
 
@@ -447,8 +472,7 @@ that name; how is up to the plugin.
 and reports on, and you a way to answer on them.
 
 ```bash
-mistermorph plugins install Innei/artideck                       # the full workflow
-mistermorph plugins install Innei/artideck --plugin adeck-lite   # artifacts only
+mistermorph plugins install https://github.com/Innei/artideck
 ```
 
 Artideck's own tools need Node.js 20.12 or newer; its hooks download their helper program on

@@ -5,299 +5,791 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Achievements</title>
 <style>
-  :root {
-    color-scheme: light dark;
-    --bg: #ffffff;
-    --text: #1c1c1e;
-    --muted: #6e6e73;
-    --track: #e5e5ea;
-    --disc: #f2f2f7;
-    --locked: #aeaeb2;
-    --line: #e5e5ea;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #000000;
-      --text: #f5f5f7;
-      --muted: #98989d;
-      --track: #2c2c2e;
-      --disc: #1c1c1e;
-      --locked: #636366;
-      --line: #2c2c2e;
-    }
-  }
   * { box-sizing: border-box; }
-  html, body { margin: 0; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-    padding: 20px 16px 28px;
-    -webkit-user-select: none;
-    user-select: none;
+  /* Nothing here scrolls: the wall is moved by its transform. "clip" also keeps a focused medal
+     from scrolling the page to itself. */
+  html, body { margin: 0; height: 100%; overflow: hidden; overflow: clip; background: #e9ebee; }
+  /* The page: a pale grey wall of medals, moved by dragging. It fills the web view. */
+  .ach {
+    --text: #17182b; --muted: #6b7180; --line: #17182b24; --chip: #17182b0f; --wall: #e9ebee;
+    position: fixed; inset: 0; overflow: hidden; overflow: clip; color: var(--text); background: var(--wall);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-font-smoothing: antialiased;
   }
-  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 20px; min-height: 22px; }
-  #have { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 700; }
-  #totals { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
-  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 22px 8px; }
-  button.badge {
-    appearance: none; border: 0; background: none; color: inherit; font: inherit; padding: 0;
-    display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
+  .ach button { appearance: none; border: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .ach .hdr {
+    position: absolute; left: 0; right: 0; top: 0; z-index: 2; padding: 18px 22px 30px; pointer-events: none;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+    background: linear-gradient(var(--wall) 30%, #e9ebee00);
   }
-  button.badge:focus-visible .medal { outline: 2px solid var(--hue); outline-offset: 3px; border-radius: 50%; }
-  .medal { width: 84px; height: 84px; transition: transform 140ms ease-out; }
-  button.badge:active .medal { transform: scale(0.94); }
-  .medal .track { stroke: var(--track); }
-  .medal .arc { stroke: var(--hue); transition: stroke-dashoffset 600ms ease-out; }
-  .medal .disc { fill: var(--disc); }
-  .medal .glyph { stroke: var(--locked); fill: none; }
-  .medal text { fill: var(--locked); font: 700 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  .earned .medal .disc { fill: var(--hue); }
-  .earned .medal .glyph { stroke: #fff; }
-  .earned .medal text { fill: #fff; }
-  .name { font-size: 13px; font-weight: 600; line-height: 1.25; }
-  .locked .name { color: var(--muted); }
-  .sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 15px; margin-top: -5px; }
-  #detail {
-    margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
-    font-size: 13px; color: var(--muted); min-height: 52px;
-  }
-  #detail b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
-  #detail .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  #detail button {
-    appearance: none; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
-    height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--line);
-    background: var(--disc); color: var(--text); -webkit-tap-highlight-color: transparent;
-    transition: transform 140ms ease-out, opacity 140ms ease-out;
-  }
-  #detail button:active { transform: scale(0.96); }
-  #detail button:disabled { opacity: 0.5; cursor: default; }
-  #detail button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
-  #detail .note { margin-top: 8px; font-size: 12px; }
-  .goal .name::after { content: " \2691"; color: var(--hue); }
-  @media (prefers-reduced-motion: reduce) {
-    .medal, .medal .arc { transition: none; }
-  }
+  .ach .have { flex: none; white-space: nowrap; font-size: 34px; line-height: 1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  .ach .have small { margin-left: 6px; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .ach .totals { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; font-variant-numeric: tabular-nums; text-align: right; line-height: 1.5; }
+  .ach .field { position: absolute; inset: 0; cursor: grab; touch-action: none; }
+  .ach .field.dragging { cursor: grabbing; }
+  .ach .plane { position: absolute; left: 0; top: 0; will-change: transform; }
+  .ach .tile { position: absolute; width: 176px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+  .ach .tile:focus-visible { outline: 0; }
+  .ach .tile:focus-visible .medal { outline: 2px solid var(--hue); outline-offset: 8px; border-radius: 50%; }
+  .ach .tile .medal { transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .ach .tile:hover .medal { transform: translateY(-3px) scale(1.05); }
+  .ach .tile:active .medal { transform: scale(0.96); }
+  .ach .field.dragging .tile .medal { transform: none; }
+  .ach .name { font-size: 14px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
+  .ach .tile.off .name { color: var(--muted); }
+  .ach .sub { font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 15px; margin-top: -8px; }
+  .ach .tile.off .sub { color: #8a909c; }
+
+  /* A medal is a few flat layers of paper. Each casts a soft shadow on the one under it. */
+  .ach .medal { position: relative; width: var(--s, 124px); height: var(--s, 124px); flex: none; }
+  .ach .ply { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 1.5px 1.6px #5a463c5c); }
+
+  /* A badge, opened: it comes forward, its layers part, and it can be turned by hand. */
+  .ach .zoom { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 34px; padding: 24px 20px; }
+  .ach .zoom[hidden] { display: none; }
+  .ach .scrim { position: absolute; inset: 0; background: #e3e6ebd9; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .ach .close { position: absolute; right: 14px; top: 14px; width: 36px; height: 36px; border-radius: 50%; background: var(--chip); color: var(--text); display: flex; align-items: center; justify-content: center; }
+  .ach .close:focus-visible, .ach .card button:focus-visible { outline: 2px solid var(--hue); outline-offset: 2px; }
+  .ach .stage { position: relative; flex: none; perspective: 1100px; cursor: grab; touch-action: none; }
+  .ach .stage:active { cursor: grabbing; }
+    .ach .spin { position: absolute; inset: 0; transform-style: preserve-3d; will-change: transform; }
+  /* Closed, the layers lie on each other, a paper's thickness apart; parted, a step apart. */
+  .ach .spin { --gap: 8px; }
+  .ach .spin.parted { --gap: 26px; }
+  .ach .spin .medal { position: absolute; inset: 0; width: auto; height: auto; transform-style: preserve-3d; }
+  .ach .spin .medal.back { transform: rotateY(180deg) translateZ(8px); }
+  .ach .spin .ply { -webkit-backface-visibility: hidden; backface-visibility: hidden; transform: translateZ(calc(var(--z) * var(--gap))); transition: transform 620ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 620ms; }
+  .ach .spin.parted .medal:not(.back) .ply { filter: drop-shadow(0 5px 6px #5a463c52); }
+  .ach .spin .wall { position: absolute; left: 0; top: 0; height: 8px; transform-origin: 0 0; transition: transform 620ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .ach .spin.rear .wall { visibility: hidden; }
+  .ach .card { position: relative; max-width: 360px; text-align: center; font-size: 15px; line-height: 1.45; color: var(--muted); }
+  .ach .card h3 { margin: 0 0 6px; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -0.025em; color: var(--text); }
+  .ach .card p { margin: 0; }
+  .ach .when { margin-top: 14px; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--hue-lite); font-variant-numeric: tabular-nums; }
+  @keyframes ach-in { from { opacity: 0; transform: translateY(14px) scale(0.92); } }
+  .ach.fresh .tile { animation: ach-in 520ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(var(--i) * 45ms); }
+  @media (prefers-reduced-motion: reduce) { .ach.fresh .tile { animation: none; } .ach .tile .medal, .ach .spin .ply, .ach .spin .wall { transition: none; } }
 </style>
 </head>
 <body>
 <!-- The Console names the page above it (the dialog's title, the sidebar's tab): no heading here. -->
-<header>
-  <span id="have"></span>
-  <span id="totals"></span>
-</header>
-<div id="grid"></div>
-<div id="detail" aria-live="polite"></div>
+<div class="ach fresh" id="ach">
+  <div class="field"><div class="plane"></div></div>
+  <div class="hdr"><span class="have"></span><span class="totals"></span></div>
+  <div class="zoom" hidden role="dialog" aria-modal="true">
+    <div class="scrim"></div>
+    <button class="close" type="button" aria-label="Close"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12"></path></svg></button>
+    <div class="stage"><div class="spin"></div></div>
+    <div class="card" aria-live="polite"></div>
+  </div>
+</div>
 <script>
-(function () {
+(() => {
   "use strict";
-  // One hue and one glyph per badge; a badge the page does not know gets a star.
-  var LOOK = {
-    "first-words": ["#ff9f0a", "M5 5h14v10H10l-5 4z"],
-    "night-owl": ["#5e5ce6", "M19 14.5A7.5 7.5 0 0 1 9.5 5 7.5 7.5 0 1 0 19 14.5z"],
-    "early-bird": ["#ff6b35", "M3 18h18M6.5 18a5.5 5.5 0 0 1 11 0M12 6v3M5 10.5l2 2M19 10.5l-2 2"],
-    "storyteller": ["#bf5af2", "M5 7h14M5 11h14M5 15h14M5 19h8"],
-    "deep-dive": ["#0a84ff", "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"],
-    "regular": ["#ff375f", "M12 19.5s-7-4.3-7-9.6a3.9 3.9 0 0 1 7-2.4 3.9 3.9 0 0 1 7 2.4c0 5.3-7 9.6-7 9.6z"],
-    "three-in-a-row": ["#ff453a", "M12 3.5c.8 3 4.8 4.8 4.8 9.5a4.8 4.8 0 0 1-9.6 0c0-1.9.9-3.1 2-4.1 0 1.8.9 2.9 1.9 2.9 0-2.9-1-4.8.9-8.3z"],
-    "full-week": ["#30d158", "M5 6.5h14V20H5zM5 10.5h14M9 4v4M15 4v4"],
-    "century": ["#ffd60a", ""],
-    "explorer": ["#64d2ff", "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM15.5 8.5l-2 5-5 2 2-5z"],
-    "bookworm": ["#ac8e68", "M4 5.5h5.5a2.5 2.5 0 0 1 2.5 2.5v11a2 2 0 0 0-2-2H4zM20 5.5h-5.5a2.5 2.5 0 0 0-2.5 2.5v11a2 2 0 0 1 2-2h6z"],
-    "maker": ["#32ade6", "M5 19l1-4L16.5 4.5l3 3L9 18zM14.5 6.5l3 3"]
-  };
-  var STAR = ["#8e8e93", "M12 4l2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.6-4.8 2.6 1-5.4-4-3.8 5.4-.7z"];
-  var R = 38, C = 2 * Math.PI * R;
-  var SVG = "http://www.w3.org/2000/svg";
-  var grid = document.getElementById("grid");
-  var detail = document.getElementById("detail");
-  var chosen = "";
-  var shown = null;
-  var goal = "";
-  var actions = [];
-  var chat = false;
-  var waiting = "";
-  var note = "";
+  const TAU = Math.PI * 2;
+  const f = (n) => n.toFixed(2);
 
-  function svg(name, attrs) {
-    var node = document.createElementNS(SVG, name);
-    for (var key in attrs) node.setAttribute(key, attrs[key]);
-    return node;
-  }
-
-  function text(value) { return typeof value === "string" ? value : ""; }
-  function number(value) { return typeof value === "number" && isFinite(value) && value > 0 ? Math.floor(value) : 0; }
-
-  function day(value) {
-    var at = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    if (!at) return value;
-    return new Date(+at[1], +at[2] - 1, +at[3]).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-  }
-
-  function medal(badge, look) {
-    var earned = Boolean(badge.earned);
-    var part = earned ? 1 : badge.target ? Math.min(1, badge.count / badge.target) : 0;
-    var root = svg("svg", { "class": "medal", viewBox: "0 0 84 84", "aria-hidden": "true" });
-    root.appendChild(svg("circle", { "class": "track", cx: 42, cy: 42, r: R, fill: "none", "stroke-width": 5 }));
-    var arc = svg("circle", {
-      "class": "arc", cx: 42, cy: 42, r: R, fill: "none", "stroke-width": 5, "stroke-linecap": "round",
-      "stroke-dasharray": C, "stroke-dashoffset": C * (1 - part), transform: "rotate(-90 42 42)"
-    });
-    if (part <= 0) arc.setAttribute("visibility", "hidden");
-    root.appendChild(arc);
-    root.appendChild(svg("circle", { "class": "disc", cx: 42, cy: 42, r: 30 }));
-    if (look[1]) {
-      var glyph = svg("path", {
-        "class": "glyph", d: look[1], "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round",
-        transform: "translate(24 24) scale(1.5)"
-      });
-      root.appendChild(glyph);
-    } else {
-      var label = svg("text", { x: 42, y: 47.5, "text-anchor": "middle", "font-size": 16 });
-      label.setAttribute("style", "font-size:16px");
-      label.textContent = "100";
-      root.appendChild(label);
+  // ---- Silhouettes, in a 200 box ----
+  const at = (r, a) => [100 + r * Math.sin(a), 100 - r * Math.cos(a)];
+  const roundPoly = (n, r, turn, soft) => {
+    const v = [];
+    for (let i = 0; i < n; i++) v.push(at(r, turn + (i * TAU) / n));
+    let d = "";
+    for (let i = 0; i < n; i++) {
+      const p = v[(i + n - 1) % n], c = v[i], q = v[(i + 1) % n];
+      const a = [c[0] + (p[0] - c[0]) * soft, c[1] + (p[1] - c[1]) * soft];
+      const b = [c[0] + (q[0] - c[0]) * soft, c[1] + (q[1] - c[1]) * soft];
+      d += `${i ? "L" : "M"}${f(a[0])} ${f(a[1])}Q${f(c[0])} ${f(c[1])} ${f(b[0])} ${f(b[1])}`;
     }
+    return d + "Z";
+  };
+  const wave = (radius) => {
+    let d = "";
+    for (let i = 0; i < 360; i++) {
+      const a = (i * TAU) / 360, p = at(radius(a), a);
+      d += `${i ? "L" : "M"}${f(p[0])} ${f(p[1])}`;
+    }
+    return d + "Z";
+  };
+  const tri = (x) => (Math.asin(Math.cos(x)) * 2) / Math.PI;
+  const SHAPE = {
+    round: { d: "M100 3A97 97 0 1 1 100 197A97 97 0 1 1 100 3Z", cy: 100, band: 84 },
+    hex: { d: roundPoly(6, 100, 0, 0.2), cy: 100, band: 76 },
+    hexflat: { d: roundPoly(6, 100, Math.PI / 6, 0.2), cy: 100, band: 76 },
+    deca: { d: roundPoly(10, 100, 0, 0.2), cy: 100, band: 80 },
+    square: { d: roundPoly(4, 128, Math.PI / 4, 0.3), cy: 100, band: 76 },
+    diamond: { d: roundPoly(4, 104, 0, 0.24), cy: 100, band: 70 },
+    oct: { d: roundPoly(8, 100, Math.PI / 8, 0.22), cy: 100, band: 81 },
+    scallop: { d: wave((a) => 93.5 + 4 * Math.cos(12 * a)), cy: 100, band: 80 },
+    sun: { d: wave((a) => 94.5 + 3.4 * tri(24 * a)), cy: 100, band: 82 },
+    burst: { d: wave((a) => 93 + 5 * tri(16 * a)), cy: 100, band: 79 },
+  };
+
+  const CELL_W = 176, CELL_H = 210, PAD = 40, TOP = 96, MEDAL = 124;
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const mix = (hex, to, t) => {
+    const a = parseInt(hex.slice(1), 16), b = parseInt(to.slice(1), 16);
+    const ch = (shift) => Math.round(((a >> shift) & 255) * (1 - t) + ((b >> shift) & 255) * t);
+    return `#${((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1)}`;
+  };
+  const esc = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const el = (tag, cls, parent) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (parent) parent.appendChild(node);
+    return node;
+  };
+  const day = (value, parts) => {
+    const hit = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!hit) return parts ? [value, ""] : value;
+    const date = new Date(+hit[1], +hit[2] - 1, +hit[3]);
+    if (parts) return [date.toLocaleDateString(undefined, { month: "short", day: "numeric" }), hit[1]];
+    return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  };
+  const text = (value) => (typeof value === "string" ? value : "");
+  const number = (value) => (typeof value === "number" && isFinite(value) && value > 0 ? Math.floor(value) : 0);
+  const own = (table, key) => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
+
+  // ---- The 64 badges ----
+  // id | outline | colour. A badge's name and how it is earned are not here: they come with the
+  // state, and only once the badge is earned.
+  const HUE = { amber: "#f2a024", red: "#ea4a45", orange: "#f07238", pink: "#f0527f", blue: "#2f8ff0", violet: "#7d6bf2", teal: "#18b89c", purple: "#b76be8", green: "#27b86c", yellow: "#f0bd22", cyan: "#1fb6cf", lime: "#8fc526" };
+  const LOOK = {};
+  for (const line of `
+first-words|round|amber
+warming-up|round|amber
+century|sun|yellow
+foothill|hex|blue
+peak|hex|blue
+range|hex|blue
+summit|hex|blue
+three-in-a-row|hexflat|red
+full-week|deca|green
+fortnight|square|red
+full-month|square|red
+hundred-days|burst|red
+full-year|sun|orange
+thirty-days|square|orange
+day-hundred|oct|orange
+regular|hex|pink
+familiar-face|round|pink
+old-friends|scallop|pink
+inseparable|hexflat|pink
+deep-dive|diamond|blue
+marathon|hexflat|blue
+odyssey|round|blue
+night-owl|scallop|violet
+early-bird|burst|orange
+lunch-break|scallop|yellow
+witching-hour|oct|violet
+round-the-clock|round|violet
+dawn-to-dusk|deca|violet
+night-shift|scallop|purple
+dawn-patrol|burst|amber
+weekender|square|teal
+weekday-warrior|square|teal
+new-year|burst|purple
+leap-day|round|green
+friday-13|scallop|green
+years-end|oct|purple
+anniversary|scallop|pink
+one-month-in|round|green
+half-a-year|deca|green
+storyteller|oct|purple
+novelist|square|purple
+short-and-sweet|round|pink
+busy-day|diamond|yellow
+on-fire|burst|red
+whirlwind|round|cyan
+juggler|oct|amber
+plate-spinner|deca|amber
+explorer|round|cyan
+bookworm|square|lime
+scholar|hex|lime
+librarian|oct|lime
+rabbit-hole|round|purple
+maker|oct|teal
+workshop|hex|teal
+factory|square|teal
+gearworks|round|teal
+productive-day|hexflat|cyan
+all-rounder|deca|cyan
+welcome-back|round|green
+long-time-no-see|scallop|blue
+hat-trick|hexflat|yellow
+collector|oct|yellow
+halfway|round|yellow
+completionist|sun|amber
+`.trim().split("\n")) { const [id, shape, hue] = line.split("|"); LOOK[id] = [HUE[hue], shape]; }
+  // A badge the page does not know is a round grey medal with a star.
+  const STAR = ["#8a909c", "round"];
+  const look = (id) => own(LOOK, id) || STAR;
+
+  // ---- The pictures ----
+  // A medal's whole face is one bold picture, cut from paper. Its parts are "A", the badge's
+  // colour; "B", a pale tone of it; "D", the ground's tone again; and null, white paper. The "A"
+  // parts lie on one layer, all the others on the layer above it. A part is one closed outline
+  // (or one with holes); parts of the same kind may overlap. An optional third entry turns or
+  // moves a part. Drawn about (100, 100), within about 62 of it.
+  const disc = (x, y, r) => `M${f(x - r)} ${f(y)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+  const oval = (x, y, rx, ry) => `M${f(x - rx)} ${f(y)}a${rx} ${ry} 0 1 0 ${2 * rx} 0a${rx} ${ry} 0 1 0 ${-2 * rx} 0Z`;
+  const ring = (x, y, R, r) => disc(x, y, R) + disc(x, y, r);
+  const box = (x, y, w, h, r) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${-(w - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${-r}v${-(h - 2 * r)}a${r} ${r} 0 0 1 ${r} ${-r}Z`;
+  const bar = (x1, x2, y, h) => box(x1, y - h / 2, x2 - x1, h, h / 2);
+  const post = (x, y1, y2, w) => box(x - w / 2, y1, w, y2 - y1, w / 2);
+  const poly = (...p) => { let d = ""; for (let i = 0; i < p.length; i += 2) d += `${i ? "L" : "M"}${p[i]} ${p[i + 1]}`; return `${d}Z`; };
+  const halfRing = (R, r, y) => `M${100 - R} ${y}A${R} ${R} 0 0 1 ${100 + R} ${y}H${100 + r}A${r} ${r} 0 0 0 ${100 - r} ${y}Z`;
+  const slice = (x, y, R, from, to) => { const at = (deg) => `${f(x + R * Math.sin((deg * Math.PI) / 180))} ${f(y - R * Math.cos((deg * Math.PI) / 180))}`; return `M${x} ${y}L${at(from)}A${R} ${R} 0 ${to - from > 180 ? 1 : 0} 1 ${at(to)}Z`; };
+  const chevron = (x1, x2, y) => `M${x1} ${y}L100 ${y + 30}L${x2} ${y}V${y + 17}L100 ${y + 47}L${x1} ${y + 17}Z`;
+  const spark = (x, y, r) => `M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}Z`;
+  const star = (x, y, R, r) => { let d = ""; for (let i = 0; i < 10; i++) { const q = i % 2 ? r : R, a = (i * TAU) / 10; d += `${i ? "L" : "M"}${f(x + q * Math.sin(a))} ${f(y - q * Math.cos(a))}`; } return `${d}Z`; };
+  const about = (s, dx = 0, dy = 0) => `translate(${f(100 * (1 - s) + dx)} ${f(100 * (1 - s) + dy)}) scale(${s})`;
+  const turn = (deg, x = 100, y = 100) => `rotate(${deg} ${x} ${y})`;
+  const each = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+  const moon = (() => {
+    // A crescent: a disc with a second disc taken out of its upper right.
+    const a = [94, 104, 54], b = [120, 82, 46];
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]), k = (a[2] ** 2 - b[2] ** 2 + d * d) / (2 * d), h = Math.sqrt(a[2] ** 2 - k * k);
+    const ux = (b[0] - a[0]) / d, uy = (b[1] - a[1]) / d, mx = a[0] + k * ux, my = a[1] + k * uy;
+    const p = [mx - h * uy, my + h * ux], q = [mx + h * uy, my - h * ux];
+    return `M${f(p[0])} ${f(p[1])}A${a[2]} ${a[2]} 0 1 1 ${f(q[0])} ${f(q[1])}A${b[2]} ${b[2]} 0 1 0 ${f(p[0])} ${f(p[1])}Z`;
+  })();
+  const heart = "M100 152C62 124 40 102 40 78a30 30 0 0 1 60-8a30 30 0 0 1 60 8c0 24-22 46-60 74Z";
+  const flame = "M100 38C106 62 136 76 136 112a36 36 0 0 1-72 0c0-15 7-26 15-34c0 13 6 22 14 22c0-22-9-36 7-62Z";
+  const ART = {
+    "first-words": [["A", box(38, 50, 124, 80, 14)], ["A", poly(70, 126, 70, 156, 100, 126)], ["D", disc(74, 90, 8)], ["D", disc(100, 90, 8)], ["D", disc(126, 90, 8)]],
+    "warming-up": [["A", box(36, 46, 88, 58, 14)], ["A", poly(54, 100, 54, 124, 78, 100)], ["B", box(82, 88, 82, 50, 13)], ["B", poly(146, 134, 146, 156, 124, 134)]],
+    century: [["A", post(48.5, 66, 134, 17)], ["A", "M92 64a22 36 0 1 0 0 72a22 36 0 1 0 0-72ZM92 82a7 18 0 1 1 0 36a7 18 0 1 1 0-36Z"], ["B", "M142 64a22 36 0 1 0 0 72a22 36 0 1 0 0-72ZM142 82a7 18 0 1 1 0 36a7 18 0 1 1 0-36Z"]],
+    foothill: [["A", poly(38, 142, 100, 66, 162, 142)], [null, post(100, 44, 70, 5)], ["B", poly(102, 44, 128, 52, 102, 60)]],
+    peak: [["A", poly(32, 142, 84, 60, 136, 142)], ["B", poly(94, 142, 130, 88, 168, 142)], [null, poly(84, 60, 98, 82, 84, 91, 70, 82)]],
+    range: [["A", poly(28, 142, 68, 82, 108, 142)], ["A", poly(118, 142, 146, 98, 174, 142)], ["B", poly(72, 142, 110, 66, 150, 142)], [null, disc(148, 64, 12)]],
+    summit: [["A", poly(36, 148, 100, 66, 164, 148)], [null, poly(100, 66, 116, 86, 100, 96, 84, 86)], ["B", star(100, 48, 13, 5.6)]],
+    "three-in-a-row": [["B", ring(56, 114, 21, 9)], ["A", ring(100, 100, 21, 9)], ["A", ring(144, 86, 21, 9)]],
+    "full-week": [...each(7, (i) => [i % 2 ? "B" : "A", disc(100 + 50 * Math.sin((i * TAU) / 7), 100 - 50 * Math.cos((i * TAU) / 7), 14.5)]), [null, disc(100, 100, 21)]],
+    fortnight: [...each(7, (i) => [i % 2 ? "B" : "A", box(35.5 + i * 19, 74, 15, 22, 4)]), ...each(7, (i) => [i % 2 ? "A" : "B", box(35.5 + i * 19, 104, 15, 22, 4)])],
+    "full-month": [["A", box(46, 50, 108, 100, 12)], ["B", box(46, 50, 108, 28, 12)], ["D", post(72, 42, 60, 7)], ["D", post(128, 42, 60, 7)], ...each(12, (i) => [null, disc(64 + (i % 4) * 24, 96 + Math.floor(i / 4) * 19, 5.5)])],
+    "hundred-days": [["A", star(100, 102, 62, 27)], ["D", star(100, 102, 62, 27), about(0.45, 0, 1)]],
+    "full-year": [["A", disc(100, 100, 27)], ["B", oval(100, 100, 62, 22) + oval(100, 100, 53, 14), turn(-20)], [null, disc(152, 80, 8)]],
+    "thirty-days": each(9, (i) => [i === 8 ? null : i % 2 ? "B" : "A", box(55 + (i % 3) * 32, 55 + Math.floor(i / 3) * 32, 26, 26, 6)]),
+    "day-hundred": [["B", post(64, 116, 144, 18)], ["A", post(88, 98, 144, 18)], ["B", post(112, 78, 144, 18)], ["A", post(136, 56, 144, 18)]],
+    regular: [["A", heart], ["D", heart, about(0.5, 0, -1)]],
+    "familiar-face": [["A", disc(80, 100, 38)], ["B", disc(120, 100, 38)]],
+    "old-friends": [["A", heart, about(0.56, -30, -4)], ["B", heart, about(0.56, 30, 8)]],
+    inseparable: [["A", ring(72, 100, 32, 15)], ["B", ring(128, 100, 32, 15)]],
+    "deep-dive": [["B", chevron(44, 156, 46)], ["A", chevron(50, 150, 78)], [null, chevron(62, 138, 110)]],
+    marathon: [["A", box(30, 62, 140, 76, 38) + box(46, 78, 108, 44, 22)], ["B", box(46, 78, 108, 44, 22) + box(61, 91, 78, 18, 9)], [null, post(100, 62, 78, 6)]],
+    odyssey: [["A", poly(98, 42, 98, 112, 54, 112)], ["B", poly(105, 60, 105, 112, 142, 112)], [null, "M48 120H152L138 142H62Z"], ["A", bar(34, 166, 154, 8)]],
+    "night-owl": [["A", moon], ["B", spark(124, 80, 15)], ["B", spark(150, 116, 9)]],
+    "early-bird": [["B", halfRing(64, 46, 116)], ["A", slice(100, 116, 28, -90, 90)], [null, halfRing(46, 28, 116)], [null, bar(34, 166, 124, 8)], ["B", bar(58, 142, 139, 7)], [null, bar(78, 122, 153, 7)]],
+    "lunch-break": [["A", disc(100, 100, 27)], ...each(8, (i) => ["B", post(100, 38, 60, 10), turn(i * 45)])],
+    "witching-hour": [["A", ring(100, 100, 60, 46)], [null, post(100, 62, 106, 9)], ["B", disc(100, 100, 9)], ["B", spark(100, 47, 9)]],
+    "round-the-clock": [["A", disc(100, 100, 61)], ...each(12, (i) => [i % 3 ? "B" : null, disc(100 + 48 * Math.sin((i * TAU) / 12), 100 - 48 * Math.cos((i * TAU) / 12), i % 3 ? 3.6 : 5)]), ["D", post(100, 64, 105, 9)], ["D", bar(95, 130, 100, 9)]],
+    "dawn-to-dusk": [["A", slice(100, 100, 56, 180, 360)], ["B", slice(100, 100, 56, 0, 180)], ["D", disc(124, 84, 8)], ["D", disc(132, 116, 5)], [null, disc(118, 128, 4)], [null, post(100, 40, 160, 7)]],
+    "night-shift": [["A", moon, about(0.66, 0, -16)], ["B", spark(58, 140, 12)], ["B", spark(100, 150, 12)], ["B", spark(142, 140, 12)]],
+    "dawn-patrol": [["A", slice(100, 128, 34, -90, 90)], ...each(5, (i) => ["B", post(100, 62, 82, 9), turn((i - 2) * 36, 100, 128)]), [null, bar(36, 164, 136, 9)]],
+    weekender: each(7, (i) => [i > 4 ? "A" : "B", post(37 + i * 21, i > 4 ? 58 : 112, 142, 15)]),
+    "weekday-warrior": each(7, (i) => [i < 5 ? "A" : "B", post(37 + i * 21, i < 5 ? 58 : 112, 142, 15)]),
+    "new-year": [...each(8, (i) => [i % 2 ? "B" : "A", post(100, 36, 68, 9), turn(i * 45)]), ...each(8, (i) => ["B", post(100, 66, 82, 6), turn(i * 45 + 22.5)]), [null, disc(100, 100, 8)]],
+    "leap-day": [["A", halfRing(54, 38, 128)], ["B", disc(154, 108, 14)], [null, disc(46, 136, 8)]],
+    "friday-13": [["A", disc(80, 80, 23)], ["A", disc(120, 80, 23)], ["A", disc(80, 120, 23)], ["A", disc(120, 120, 23)], ["B", post(100, 100, 162, 8), turn(-28)], ["B", disc(100, 100, 10)]],
+    "years-end": [["A", poly(60, 54, 140, 54, 100, 100)], ["B", poly(100, 100, 140, 146, 60, 146)], [null, bar(50, 150, 50, 10)], [null, bar(50, 150, 150, 10)]],
+    anniversary: [["A", box(46, 106, 108, 42, 9)], ["B", box(60, 80, 80, 30, 9)], [null, post(100, 54, 82, 8)], ["A", disc(100, 46, 7)]],
+    "one-month-in": [[null, post(100, 92, 152, 8)], ["A", "M100 98C70 98 54 80 52 54C82 56 98 72 100 98Z"], ["B", "M100 98C130 98 146 80 148 54C118 56 102 72 100 98Z"]],
+    "half-a-year": each(12, (i) => [i < 6 ? "A" : null, disc(100 + 50 * Math.sin(((i + 0.5) * TAU) / 12), 100 - 50 * Math.cos(((i + 0.5) * TAU) / 12), 10)]),
+    storyteller: [["A", bar(44, 156, 63, 17)], [null, bar(44, 156, 88, 17)], ["B", bar(44, 156, 113, 17)], ["A", bar(44, 112, 138, 17)]],
+    novelist: [["A", box(54, 42, 92, 116, 9)], ["B", box(54, 42, 20, 116, 9)], [null, poly(112, 42, 130, 42, 130, 86, 121, 76, 112, 86)], ["B", bar(86, 134, 118, 8)], ["B", bar(86, 120, 134, 8)]],
+    "short-and-sweet": [["A", bar(66, 134, 100, 28)], ["B", spark(54, 62, 14)], ["B", spark(148, 138, 14)]],
+    "busy-day": [["A", poly(114, 30, 58, 108, 94, 108, 84, 170, 142, 88, 106, 88)]],
+    "on-fire": [["A", flame], ["B", flame, about(0.5, 0, 14)]],
+    whirlwind: [["A", halfRing(62, 46, 100)], ["B", halfRing(46, 30, 100), turn(180)], ["A", halfRing(30, 16, 100)], [null, disc(100, 100, 8)]],
+    juggler: [["A", disc(58, 84, 14)], ["B", disc(100, 56, 14)], ["A", disc(142, 84, 14)], [null, bar(42, 86, 140, 11)], [null, bar(114, 158, 140, 11)]],
+    "plate-spinner": [[null, post(58, 80, 152, 6)], [null, post(100, 62, 152, 6)], [null, post(142, 80, 152, 6)], ["A", oval(58, 76, 22, 8)], ["B", oval(100, 58, 22, 8)], ["A", oval(142, 76, 22, 8)]],
+    explorer: [["A", ring(100, 100, 62, 47)], ["B", "M100 60L113 100H87Z", turn(38)], [null, "M87 100H113L100 140Z", turn(38)]],
+    bookworm: [["A", "M95 68C82 57 62 55 44 60V128C62 123 82 125 95 138Z"], ["B", "M105 68C118 57 138 55 156 60V128C138 123 118 125 105 138Z"]],
+    scholar: [["A", poly(100, 54, 162, 82, 100, 110, 38, 82)], ["B", "M66 100V126C84 140 116 140 134 126V100L100 116Z"], [null, post(152, 84, 122, 6)], [null, disc(152, 126, 7)]],
+    librarian: [["A", box(42, 70, 21, 74, 4)], ["B", box(66, 54, 21, 90, 4)], ["A", box(90, 80, 21, 64, 4)], [null, box(114, 62, 21, 82, 4)], ["B", box(138, 74, 21, 70, 4), turn(10, 148, 144)], [null, bar(34, 166, 150, 9)]],
+    "rabbit-hole": [["A", disc(100, 100, 61)], ["B", disc(104, 105, 45)], ["D", disc(108, 110, 30)], [null, disc(111, 114, 14)]],
+    maker: [["B", "M86 48V40a6 6 0 0 1 6-6h16a6 6 0 0 1 6 6v8Z", turn(40, 100, 98)], ["A", "M86 48h9.3v80H86Z", turn(40, 100, 98)], [null, "M95.3 48h9.4v80h-9.4Z", turn(40, 100, 98)], ["A", "M104.7 48H114v80h-9.3Z", turn(40, 100, 98)], ["B", "M86 128H114L100 160Z", turn(40, 100, 98)]],
+    workshop: [["A", box(56, 44, 88, 36, 8), turn(35)], ["B", post(100, 80, 164, 15), turn(35)]],
+    factory: [["A", "M40 148V100L70 118V100L100 118V100L130 118V66H152V148Z"], [null, box(52, 126, 16, 13, 2)], [null, box(82, 126, 16, 13, 2)], [null, box(112, 126, 16, 13, 2)], ["B", disc(146, 50, 9)], ["B", disc(160, 36, 6)]],
+    gearworks: [["A", disc(100, 100, 42)], ...each(8, (i) => ["A", box(90, 42, 20, 24, 4), turn(i * 45)]), ["B", ring(100, 100, 30, 16)], ["D", disc(100, 100, 16)]],
+    "productive-day": [["A", box(44, 68, 74, 86, 8)], ["B", box(61, 57, 74, 86, 8)], [null, box(78, 46, 74, 86, 8)], ["B", bar(90, 140, 72, 7)], ["B", bar(90, 140, 90, 7)], ["B", bar(90, 122, 108, 7)]],
+    "all-rounder": [["A", slice(100, 100, 58, 0, 120)], ["B", slice(100, 100, 58, 120, 240)], [null, slice(100, 100, 58, 240, 360)], ["D", disc(100, 100, 13)]],
+    "welcome-back": [["A", halfRing(48, 30, 100)], ["A", box(52, 100, 18, 44, 2)], ["A", box(130, 100, 18, 12, 2)], ["B", poly(114, 110, 164, 110, 139, 146)]],
+    "long-time-no-see": [["A", bar(40, 128, 100, 16), turn(-35)], [null, bar(62, 124, 80, 9), turn(-35)], [null, bar(62, 124, 120, 9), turn(-35)], ["B", disc(142, 100, 23), turn(-35)]],
+    "hat-trick": [["A", star(100, 66, 27, 11.5)], ["B", star(62, 124, 27, 11.5)], ["B", star(138, 124, 27, 11.5)]],
+    collector: [["A", disc(73, 73, 22)], ["B", disc(127, 73, 22)], ["B", disc(73, 127, 22)], ["A", disc(127, 127, 22)], ["D", disc(73, 73, 8)], ["D", disc(127, 73, 8)], ["D", disc(73, 127, 8)], ["D", disc(127, 127, 8)]],
+    halfway: [["A", slice(100, 100, 58, 90, 270)], ["B", halfRing(58, 45, 100)], [null, bar(36, 164, 100, 9)]],
+    completionist: [["A", poly(44, 130, 44, 66, 74, 96, 100, 54, 126, 96, 156, 66, 156, 130)], ["B", box(44, 128, 112, 20, 6)], [null, disc(100, 52, 8)], [null, disc(44, 64, 7)], [null, disc(156, 64, 7)]],
+  };
+  const STAR_ART = [["A", star(100, 104, 64, 27)], ["D", star(100, 104, 64, 27), about(0.45, 0, 2)]];
+
+  // ---- A medal: flat layers of paper, one over the other ----
+  // From the bottom: a white card in the badge's outline, the dark ground a little inside it, the
+  // parts in the badge's colour, then the pale and white parts. Each layer is its own SVG with a
+  // soft shadow under it, so an opened medal can part them in depth.
+  // No black anywhere in a medal: paper is not black, and neither is its shade. A dark part is a
+  // deep tone of its colour (mixed toward DEEP, a dusky plum); a cut edge is its face mixed a
+  // little toward DEEP, or for pale paper toward KRAFT; shadows are a warm brown.
+  const PAPER = "#fbfaf7", THICK = 3, DEEP = "#40364a", KRAFT = "#b3a590";
+  const pale = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) & 255) * 0.3 + ((v >> 8) & 255) * 0.59 + (v & 255) * 0.11 > 190; };
+  const side = (hex, t) => (pale(hex) ? mix(hex, KRAFT, t * 1.3) : mix(hex, DEEP, t));
+  const sheet = (body, z) => `<svg class="ply" style="--z:${z}" viewBox="0 0 200 200" aria-hidden="true">${body}</svg>`;
+  function medal(badge, back, solid) {
+    const face = look(badge.id);
+    const earned = Boolean(badge.earned);
+    const shape = SHAPE[face[1]];
+    const cy = shape.cy, hue = face[0];
+    const tone = earned ? { A: hue, B: mix(hue, "#ffffff", 0.58), D: mix(hue, DEEP, 0.6), P: PAPER } : { D: "#c6c9cf", P: "#eeeff1" };
+    // Paper has thickness. On the wall, where a medal is only seen from the front, it is drawn:
+    // under each layer's face lies its cut edge, a shade darker, a little lower (THICK, in the
+    // drawing's units). An opened medal is solid instead: see walls().
+    const edge = {};
+    for (const key in tone) edge[key] = side(tone[key], 0.3);
+    const thick = (draw) => (solid ? draw(tone) : `<g transform="translate(0 ${THICK})">${draw(edge)}</g>${draw(tone)}`);
+    const inset = (k) => `translate(${f(100 * (1 - k))} ${f(100 * (1 - k))}) scale(${k})`;
+    const root = el("div", `medal${back ? " back" : ""}`);
+    root.style.setProperty("--hue", hue);
+    if (back) {
+      // The back: the bare card, with the name and the day printed on it.
+      const type = `font-family="-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,sans-serif" text-anchor="middle"`;
+      const small = `${type} font-size="8.5" font-weight="700" letter-spacing="2.4" fill="#6b7180"`;
+      const big = `${type} font-weight="800" letter-spacing="-0.5" fill="#17182b"`;
+      let words;
+      if (badge.earned) {
+        const [md, year] = day(badge.earned, true);
+        words = `<text ${small} x="100" y="${cy - 18}">EARNED</text><text ${big} font-size="25" x="100" y="${cy + 9}">${esc(md.toUpperCase())}</text><text ${small} x="100" y="${cy + 26}">${year}</text>`;
+      } else words = `<text ${small} x="100" y="${cy + 3}">NOT YET</text>`;
+      root.innerHTML = sheet(thick((t) => `<path d="${shape.d}" fill="${t.P}"/>`) + `<path d="${shape.d}" transform="${inset(0.9)}" fill="none" stroke="#d5d8de" stroke-width="1.2"/>${words}`, 0);
+      return root;
+    }
+    const grow = { diamond: 0.8, hex: 1.04, hexflat: 1.04, square: 1.1 }[face[1]] || 1.14;
+    const move = `translate(${f(100 - 100 * grow)} ${f(cy - 100 * grow)}) scale(${grow})`;
+    const layer = (keep) => thick((t) => {
+      let out = "";
+      for (const [kind, d, turn] of own(ART, badge.id) || STAR_ART) {
+        if (keep(kind)) out += `<path d="${d}"${turn ? ` transform="${turn}"` : ""} fill="${t[kind || "P"]}" fill-rule="evenodd"/>`;
+      }
+      return `<g transform="${move}">${out}</g>`;
+    });
+    root.innerHTML =
+      sheet(thick((t) => `<path d="${shape.d}" fill="${t.P}"/>`), 0) +
+      sheet(thick((t) => `<path d="${shape.d}" transform="${inset(0.9)}" fill="${t.D}"/>`), 1) +
+      // A badge not yet earned keeps its secret: the card and the ground, and no picture.
+      (earned ? sheet(layer((kind) => kind === "A"), 2) + sheet(layer((kind) => kind !== "A"), 3) : "");
     return root;
   }
 
-  function describe(badge) {
-    detail.textContent = "";
-    if (!badge) return;
-    var name = document.createElement("b");
-    name.textContent = badge.name;
-    detail.appendChild(name);
-    var how = badge.how ? badge.how.charAt(0).toUpperCase() + badge.how.slice(1) + "." : "";
-    var state = badge.earned
-      ? " Earned " + day(badge.earned) + "."
-      : badge.target > 1 ? " " + badge.count + " of " + badge.target + " so far." : " Not yet.";
-    detail.appendChild(document.createTextNode(how + state));
-    if (badge.earned) return;
-    // What the plugin lets the page ask for: marking the badge to go for (the plugin's own
-    // command), and asking the agent about it (a task in the chat, when the page is beside one).
-    var acts = document.createElement("div");
-    acts.className = "acts";
-    if (actions.indexOf("set_goal") >= 0) {
-      var mark = document.createElement("button");
-      mark.type = "button";
-      mark.className = goal === badge.id ? "on" : "";
-      mark.textContent = goal === badge.id ? "Going for it" : "Go for it";
-      mark.setAttribute("aria-pressed", goal === badge.id ? "true" : "false");
-      mark.disabled = Boolean(waiting);
-      mark.addEventListener("click", function () { act("set_goal", badge.id); });
-      acts.appendChild(mark);
+  // ---- The page ----
+  // In a block of its own: the wall and the opened badge keep their state in names the pictures
+  // above use too.
+  {
+  const root = document.getElementById("ach");
+  const q = (sel) => root.querySelector(sel);
+  const field = q(".field"), plane = q(".plane"), zoom = q(".zoom"), stage = q(".stage"), spin = q(".spin"), card = q(".card");
+  let tiles = [];
+
+  // ---- The wall ----
+  const pan = { x: 0, y: 0 }, vel = { x: 0, y: 0 }, size = { x: 0, y: 0 };
+  let frame = 0, last = 0, drag = null, swallow = false;
+  const limit = (axis) => {
+    const view = axis === "x" ? field.clientWidth : field.clientHeight;
+    if (size[axis] <= view) return [(view - size[axis]) / 2, (view - size[axis]) / 2];
+    return [view - size[axis], 0];
+  };
+  const apply = () => {
+    plane.style.transform = `translate3d(${pan.x.toFixed(1)}px,${pan.y.toFixed(1)}px,0)`;
+  };
+  const coast = (now) => {
+    const dt = Math.min(32, now - last);
+    last = now;
+    let moving = false;
+    for (const axis of ["x", "y"]) {
+      const [min, max] = limit(axis);
+      if (pan[axis] < min || pan[axis] > max) {
+        const to = pan[axis] < min ? min : max;
+        pan[axis] += (to - pan[axis]) * (1 - Math.exp(-dt / 90));
+        vel[axis] = 0;
+        if (Math.abs(to - pan[axis]) > 0.4) moving = true; else pan[axis] = to;
+      } else {
+        pan[axis] += vel[axis] * dt;
+        vel[axis] *= Math.exp(-dt / 320);
+        if (Math.abs(vel[axis]) > 0.01) moving = true;
+      }
     }
-    if (chat && actions.indexOf("ask") >= 0) {
-      var ask = document.createElement("button");
-      ask.type = "button";
-      ask.textContent = "Ask my agent";
-      ask.disabled = Boolean(waiting);
-      ask.addEventListener("click", function () { act("ask", badge.id); });
-      acts.appendChild(ask);
+    apply();
+    frame = moving ? requestAnimationFrame(coast) : 0;
+  };
+  const settle = () => {
+    cancelAnimationFrame(frame);
+    if (calm) {
+      for (const axis of ["x", "y"]) { const [min, max] = limit(axis); pan[axis] = Math.max(min, Math.min(max, pan[axis])); vel[axis] = 0; }
+      apply();
+      return;
     }
-    if (acts.childNodes.length) detail.appendChild(acts);
-    if (note) {
-      var line = document.createElement("div");
-      line.className = "note";
-      line.textContent = note;
-      detail.appendChild(line);
+    last = performance.now();
+    frame = requestAnimationFrame(coast);
+  };
+  field.addEventListener("pointerdown", (event) => {
+    if (event.button) return;
+    cancelAnimationFrame(frame);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, px: pan.x, py: pan.y, moved: false, lx: event.clientX, ly: event.clientY, lt: performance.now() };
+    vel.x = vel.y = 0;
+  });
+  field.addEventListener("pointermove", (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 6) return;
+      drag.moved = true;
+      field.setPointerCapture(event.pointerId);
+      field.classList.add("dragging");
     }
+    const raw = { x: drag.px + dx, y: drag.py + dy };
+    for (const axis of ["x", "y"]) {
+      const [min, max] = limit(axis);
+      // Past an edge the wall follows at a third.
+      pan[axis] = raw[axis] < min ? min - (min - raw[axis]) / 3 : raw[axis] > max ? max + (raw[axis] - max) / 3 : raw[axis];
+    }
+    const now = performance.now(), dt = Math.max(1, now - drag.lt);
+    vel.x = 0.6 * vel.x + (0.4 * (event.clientX - drag.lx)) / dt;
+    vel.y = 0.6 * vel.y + (0.4 * (event.clientY - drag.ly)) / dt;
+    drag.lx = event.clientX; drag.ly = event.clientY; drag.lt = now;
+    apply();
+  });
+  const release = (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    if (drag.moved) {
+      swallow = true;
+      setTimeout(() => { swallow = false; }, 60);
+      field.classList.remove("dragging");
+      if (performance.now() - drag.lt > 80) vel.x = vel.y = 0;
+      settle();
+    }
+    drag = null;
+  };
+  field.addEventListener("pointerup", release);
+  field.addEventListener("pointercancel", release);
+  field.addEventListener("click", (event) => { if (swallow) { event.stopPropagation(); event.preventDefault(); swallow = false; } }, true);
+  field.addEventListener("wheel", (event) => {
+    let used = false;
+    for (const [axis, delta] of [["x", event.deltaX], ["y", event.deltaY]]) {
+      const [min, max] = limit(axis);
+      const to = Math.max(min, Math.min(max, pan[axis] - delta));
+      if (to !== pan[axis]) { pan[axis] = to; used = true; }
+    }
+    // A wheel the wall has no use for scrolls what the page is in.
+    if (used) { event.preventDefault(); cancelAnimationFrame(frame); apply(); }
+  }, { passive: false });
+  const reveal = (tile) => {
+    const w = field.clientWidth, h = field.clientHeight;
+    const left = tile.x + pan.x, top = tile.y + pan.y;
+    if (left < 8) pan.x += 8 - left; else if (left + CELL_W > w - 8) pan.x -= left + CELL_W - (w - 8);
+    if (top < TOP) pan.y += TOP - top; else if (top + CELL_H > h - 8) pan.y -= top + CELL_H - (h - 8);
+    settle();
+  };
+
+
+  // ---- What the page is given ----
+  // The badges of the state, as the page uses them. A badge not yet earned is kept as its id
+  // alone: whatever else the state says of it is not looked at, so it cannot be shown.
+  function read(state) {
+    const list = state && Array.isArray(state.badges) ? state.badges : [];
+    const badges = [], seen = new Set();
+    for (const item of list) {
+      if (badges.length >= 128) break;
+      const id = item && typeof item === "object" ? text(item.id) : "";
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const earned = text(item.earned);
+      badges.push(earned ? { id, earned, name: text(item.name) || "A badge", how: text(item.how) } : { id, earned: "" });
+    }
+    const totals = (state && typeof state === "object" && state.totals) || {};
+    const parts = [];
+    const add = (count, one, many) => { if (count) parts.push(`${count} ${count === 1 ? one : many}`); };
+    if (number(totals.streak) > 1) parts.push(`${number(totals.streak)} days running`);
+    add(number(totals.messages), "message", "messages");
+    add(number(totals.lookups), "lookup", "lookups");
+    add(number(totals.files), "file", "files");
+    return { badges, totals: parts };
   }
 
-  function current() {
-    return (shown || []).filter(function (badge) { return badge.id === chosen; })[0] || null;
-  }
-
-  function act(name, id) {
-    if (waiting) return;
-    waiting = name;
-    note = "";
-    describe(current());
-    post({ action: name, args: { id: id } });
-  }
-
+  let drawn = "", first = true;
   function draw(state) {
-    var list = state && Array.isArray(state.badges) ? state.badges : [];
-    var badges = [];
-    for (var i = 0; i < list.length && badges.length < 64; i++) {
-      var item = list[i];
-      if (!item || !text(item.id) || !text(item.name)) continue;
-      badges.push({ id: text(item.id), name: text(item.name), how: text(item.how), earned: text(item.earned), count: number(item.count), target: number(item.target) });
+    const view = read(state);
+    // The plugin writes its state after every message: one that says the same changes nothing.
+    const key = JSON.stringify(view);
+    if (key === drawn) return;
+    drawn = key;
+    const open = shown && !closing ? shown.badge.id : "";
+    if (shown) shut();
+    // Earned first, the latest first; then the ones not yet earned, in the order they came in:
+    // by how close they are would tell.
+    const badges = view.badges.map((badge, i) => [badge, i]).sort((a, b) => {
+      if (Boolean(a[0].earned) !== Boolean(b[0].earned)) return a[0].earned ? -1 : 1;
+      if (a[0].earned && a[0].earned !== b[0].earned) return a[0].earned < b[0].earned ? 1 : -1;
+      return a[1] - b[1];
+    }).map((pair) => pair[0]);
+    const have = badges.filter((badge) => badge.earned).length;
+    q(".have").textContent = "";
+    if (badges.length) {
+      q(".have").textContent = String(have);
+      el("small", "", q(".have")).textContent = `of ${badges.length}`;
     }
-    shown = badges;
-    goal = state && typeof state.goal === "string" ? state.goal : "";
-    var have = badges.filter(function (badge) { return badge.earned; }).length;
-    document.getElementById("have").textContent = badges.length ? have + " of " + badges.length : "";
-    var totals = (state && state.totals) || {};
-    var parts = [];
-    if (number(totals.streak) > 1) parts.push(number(totals.streak) + " days running");
-    if (number(totals.messages)) parts.push(number(totals.messages) + (number(totals.messages) === 1 ? " message" : " messages"));
-    if (number(totals.lookups)) parts.push(number(totals.lookups) + (number(totals.lookups) === 1 ? " lookup" : " lookups"));
-    if (number(totals.files)) parts.push(number(totals.files) + (number(totals.files) === 1 ? " file" : " files"));
-    document.getElementById("totals").textContent = parts.join(" · ");
-
-    grid.textContent = "";
-    // Earned first, the latest first; then the open ones, the closest first.
-    var order = badges.slice().sort(function (a, b) {
-      if (Boolean(a.earned) !== Boolean(b.earned)) return a.earned ? -1 : 1;
-      if (a.earned) return a.earned < b.earned ? 1 : a.earned > b.earned ? -1 : 0;
-      if ((a.id === goal) !== (b.id === goal)) return a.id === goal ? -1 : 1;
-      var pa = a.target ? a.count / a.target : 0, pb = b.target ? b.count / b.target : 0;
-      return pb - pa;
+    q(".totals").textContent = view.totals.map((part) => part.replace(/ /g, " ")).join(" · ");
+    const cols = Math.max(3, Math.ceil(Math.sqrt(badges.length * 1.6)));
+    const rows = Math.ceil(badges.length / cols);
+    size.x = PAD * 2 + cols * CELL_W + CELL_W / 2;
+    size.y = TOP + rows * CELL_H + PAD;
+    plane.style.width = `${size.x}px`;
+    plane.style.height = `${size.y}px`;
+    plane.textContent = "";
+    tiles = badges.map((badge, i) => {
+      const row = Math.floor(i / cols), col = i % cols;
+      const tile = { badge, x: PAD + col * CELL_W + (row % 2 ? CELL_W / 2 : 0), y: TOP + row * CELL_H };
+      const node = el("button", `tile${badge.earned ? "" : " off"}`, plane);
+      node.type = "button";
+      node.style.left = `${tile.x}px`;
+      node.style.top = `${tile.y}px`;
+      node.style.setProperty("--hue", look(badge.id)[0]);
+      node.style.setProperty("--i", Math.min(i, 18));
+      node.setAttribute("aria-label", badge.earned ? `${badge.name}, earned ${day(badge.earned)}` : "A badge not yet earned");
+      tile.node = node;
+      tile.medal = medal(badge);
+      node.appendChild(tile.medal);
+      // A badge not yet earned has nothing under it: no name, no caption, no count.
+      if (badge.earned) {
+        el("span", "name", node).textContent = badge.name;
+        el("span", "sub", node).textContent = day(badge.earned);
+      }
+      node.addEventListener("click", () => open_(tile));
+      node.addEventListener("focus", () => { if (node.matches(":focus-visible")) reveal(tile); });
+      return tile;
     });
-    order.forEach(function (badge) {
-      var look = LOOK[badge.id] || STAR;
-      var tile = document.createElement("button");
-      tile.type = "button";
-      tile.className = "badge " + (badge.earned ? "earned" : "locked") + (badge.id === goal ? " goal" : "");
-      tile.style.setProperty("--hue", look[0]);
-      tile.setAttribute("aria-pressed", badge.id === chosen ? "true" : "false");
-      tile.appendChild(medal(badge, look));
-      var name = document.createElement("span");
-      name.className = "name";
-      name.textContent = badge.name;
-      tile.appendChild(name);
-      var sub = document.createElement("span");
-      sub.className = "sub";
-      sub.textContent = badge.earned ? day(badge.earned) : badge.target > 1 ? badge.count + " / " + badge.target : "";
-      tile.appendChild(sub);
-      tile.addEventListener("click", function () {
-        chosen = badge.id;
-        note = "";
-        describe(badge);
-        post({ type: "ui_state", value: { chosen: chosen } });
-      });
-      grid.appendChild(tile);
-    });
-    describe(current());
+    if (first) {
+      // The wall opens on its first medal: the latest one earned.
+      for (const axis of ["x", "y"]) pan[axis] = limit(axis)[1];
+      apply();
+    } else {
+      root.classList.remove("fresh");
+      settle();
+    }
+    first = false;
+    // The badge that was open stays open, as it is now.
+    const again = open && tiles.find((tile) => tile.badge.id === open);
+    if (again) open_(again, true);
+    else if (open) post({ type: "ui_state", value: { chosen: "" } });
   }
 
+  // ---- A badge, opened ----
+  let shown = null, front = null, rear = null, turn = 0, tilt = 0, spinV = 0, aim = 0, spinFrame = 0, spinLast = 0, grip = null;
+  const pose = () => {
+    spin.style.transform = `rotateX(${tilt.toFixed(2)}deg) rotateY(${turn.toFixed(2)}deg)`;
+    // Seen straight from behind, every side is edge on and behind the card. They are taken out
+    // there: a browser that sorts a few hundred of them may draw some through the card.
+    spin.classList.toggle("rear", Math.abs((((turn % 360) + 360) % 360) - 180) < 2 && Math.abs(tilt) < 1);
+  };
+  const swing = (now) => {
+    const dt = Math.min(32, now - spinLast);
+    spinLast = now;
+    spinV += ((aim - turn) * 0.00016 - spinV * 0.014) * dt;
+    turn += spinV * dt;
+    tilt *= Math.exp(-dt / 120);
+    if (Math.abs(aim - turn) < 0.15 && Math.abs(spinV) < 0.002) { turn = aim; tilt = 0; spinFrame = 0; } else spinFrame = requestAnimationFrame(swing);
+    pose();
+  };
+  const settleSpin = () => {
+    cancelAnimationFrame(spinFrame);
+    if (calm) { turn = aim; tilt = 0; spinV = 0; pose(); return; }
+    spinLast = performance.now();
+    spinFrame = requestAnimationFrame(swing);
+  };
+  // An opened medal is solid. Each layer's face is a flat SVG; its sides are built here: every
+  // outline in the layer is walked, and each stretch of it gets a strip SLAB tall, standing at
+  // a right angle to the face, from the face back. Seen edge on, the layers are slabs.
+  const SLAB = 8;
+  const walls = (node) => {
+    for (const ply of [...node.querySelectorAll(".ply")]) {
+      const z = ply.style.getPropertyValue("--z");
+      for (const path of [...ply.querySelectorAll("path")]) {
+        const fill = path.getAttribute("fill"), m = path.getCTM();
+        if (!m || !fill || fill === "none") continue;
+        for (const sub of path.getAttribute("d").split(/(?=M)/)) {
+          if (!/Z\s*$/i.test(sub)) continue;
+          const probe = path.cloneNode();
+          probe.setAttribute("d", sub);
+          path.parentNode.appendChild(probe);
+          const total = probe.getTotalLength(), n = Math.max(12, Math.ceil(total / 2.5)), pts = [];
+          for (let i = 0; i < n; i++) { const at = probe.getPointAtLength((total * i) / n); pts.push([m.a * at.x + m.c * at.y + m.e, m.b * at.x + m.d * at.y + m.f]); }
+          probe.remove();
+          // Stretches that run straight on are one strip.
+          let from = 0;
+          const dir = (i) => Math.atan2(pts[(i + 1) % n][1] - pts[i][1], pts[(i + 1) % n][0] - pts[i][0]);
+          for (let i = 1; i <= n; i++) {
+            const bend = i === n ? 1 : Math.abs(Math.atan2(Math.sin(dir(i) - dir(from)), Math.cos(dir(i) - dir(from))));
+            if (bend < 0.035) continue;
+            const a = pts[from], b = pts[i % n], angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+            const strip = el("i", "wall", node);
+            strip.style.setProperty("--z", z);
+            strip.style.width = `${(Math.hypot(b[0] - a[0], b[1] - a[1]) + 0.5).toFixed(2)}px`;
+            // A side turned to the upper left is lighter than one turned away.
+            strip.style.background = side(fill, 0.2 + 0.12 * (1 + Math.cos(angle + 0.8)));
+            strip.style.transform = `translate3d(${a[0].toFixed(2)}px,${a[1].toFixed(2)}px,calc(var(--z) * var(--gap) - ${SLAB}px)) rotateZ(${angle.toFixed(4)}rad) rotateX(90deg)`;
+            from = i;
+          }
+        }
+      }
+    }
+  };
+  const faces = () => {
+    spin.textContent = "";
+    front = medal(shown.badge, false, true);
+    rear = medal(shown.badge, true, true);
+    spin.appendChild(front);
+    spin.appendChild(rear);
+    walls(front);
+    pose();
+  };
+  const describe = () => {
+    const badge = shown.badge;
+    const hue = look(badge.id)[0];
+    card.textContent = "";
+    zoom.style.setProperty("--hue", hue);
+    card.style.setProperty("--hue", hue);
+    card.style.setProperty("--hue-lite", mix(hue, DEEP, 0.3));
+    zoom.setAttribute("aria-label", badge.earned ? badge.name : "A badge not yet earned");
+    // A badge not yet earned says nothing of itself: no name, no way to earn it, no count.
+    if (!badge.earned) { el("h3", "", card).textContent = "Not yet"; el("p", "", card).textContent = "Earn it to see what it is."; return; }
+    el("h3", "", card).textContent = badge.name;
+    if (badge.how) el("p", "", card).textContent = badge.how.charAt(0).toUpperCase() + badge.how.slice(1) + ".";
+    el("div", "when", card).textContent = `Earned ${day(badge.earned)}`;
+  };
+  const offset = (tile) => {
+    const from = tile.medal.getBoundingClientRect(), to = stage.getBoundingClientRect();
+    return `translate(${(from.left + from.width / 2 - to.left - to.width / 2).toFixed(1)}px,${(from.top + from.height / 2 - to.top - to.height / 2).toFixed(1)}px) scale(${(from.width / to.width).toFixed(3)})`;
+  };
+  // Opens a badge: it comes from its place on the wall, and its layers part. `still` opens it
+  // at once, where it was: after a new state, or when the page opens on the badge left open.
+  function open_(tile, still) {
+    if (shown) return;
+    shown = tile;
+    const big = Math.round(Math.max(96, Math.min(280, root.clientWidth * 0.62, root.clientHeight * 0.42)));
+    stage.style.width = stage.style.height = `${big}px`;
+    zoom.hidden = false;
+    field.inert = true;
+    const quiet = calm || still;
+    turn = 0; aim = 0; tilt = quiet ? 0 : -16; spinV = 0;
+    spin.classList.toggle("parted", Boolean(quiet));
+    faces();
+    describe();
+    tile.medal.style.visibility = "hidden";
+    if (!quiet) {
+      stage.animate([{ transform: offset(tile) }, { transform: "none" }], { duration: 520, easing: "cubic-bezier(0.2, 0.85, 0.25, 1.06)" });
+      q(".scrim").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: "ease-out" });
+      card.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], { duration: 340, delay: 200, easing: "ease-out", fill: "backwards" });
+      settleSpin();
+      // The layers part once the medal is on its way.
+      requestAnimationFrame(() => spin.classList.add("parted"));
+    }
+    if (!still) {
+      q(".close").focus({ preventScroll: true });
+      post({ type: "ui_state", value: { chosen: tile.badge.id } });
+    }
+  }
+  // Puts the opened badge away at once.
+  function shut() {
+    if (!shown) return null;
+    const tile = shown;
+    cancelAnimationFrame(spinFrame);
+    for (const node of [stage, card, q(".scrim")]) for (const run of node.getAnimations()) run.cancel();
+    zoom.hidden = true;
+    field.inert = false;
+    tile.medal.style.visibility = "";
+    spin.textContent = "";
+    shown = front = rear = grip = null;
+    closing = false;
+    return tile;
+  }
+  let closing = false;
+  function close() {
+    if (!shown || closing) return;
+    const tile = shown;
+    post({ type: "ui_state", value: { chosen: "" } });
+    const done = () => { if (shown === tile && shut()) tile.node.focus({ preventScroll: true }); };
+    if (calm) { done(); return; }
+    closing = true;
+    aim = Math.round(turn / 360) * 360;
+    settleSpin();
+    spin.classList.remove("parted");
+    const fade = (node, ms) => { node.animate([{ opacity: getComputedStyle(node).opacity }, { opacity: 0 }], { duration: ms, easing: "ease-in", fill: "forwards" }); };
+    fade(q(".scrim"), 260); fade(card, 140);
+    stage.animate([{ transform: "none" }, { transform: offset(tile) }], { duration: 320, easing: "cubic-bezier(0.4, 0, 0.6, 1)" }).onfinish = done;
+  }
+  q(".close").addEventListener("click", close);
+  q(".scrim").addEventListener("click", close);
+  window.addEventListener("keydown", (event) => { if (event.key === "Escape" && shown) close(); });
+  stage.addEventListener("pointerdown", (event) => {
+    if (event.button) return;
+    cancelAnimationFrame(spinFrame);
+    stage.setPointerCapture(event.pointerId);
+    grip = { id: event.pointerId, x: event.clientX, y: event.clientY, turn, moved: false, lx: event.clientX, lt: performance.now() };
+    spinV = 0;
+  });
+  stage.addEventListener("pointermove", (event) => {
+    if (!grip || grip.id !== event.pointerId) return;
+    const dx = event.clientX - grip.x, dy = event.clientY - grip.y;
+    if (!grip.moved && Math.hypot(dx, dy) < 5) return;
+    grip.moved = true;
+    turn = grip.turn + dx * 0.6;
+    tilt = Math.max(-26, Math.min(26, -dy * 0.2));
+    const now = performance.now(), dt = Math.max(1, now - grip.lt);
+    spinV = 0.6 * spinV + (0.4 * (event.clientX - grip.lx) * 0.6) / dt;
+    grip.lx = event.clientX; grip.lt = now;
+    pose();
+  });
+  const drop = (event) => {
+    if (!grip || grip.id !== event.pointerId) return;
+    // A press turns the medal over; a throw lets it turn on and settle on the side it reaches.
+    if (!grip.moved) aim = Math.round(turn / 180) * 180 + 180;
+    else {
+      if (performance.now() - grip.lt > 80) spinV = 0;
+      aim = Math.round((turn + spinV * 260) / 180) * 180;
+    }
+    grip = null;
+    settleSpin();
+  };
+  stage.addEventListener("pointerup", drop);
+  stage.addEventListener("pointercancel", drop);
+  window.addEventListener("resize", settle);
+  // Where "overflow: clip" is not known, a medal that takes the focus off the page's edge scrolls
+  // the page to itself: it is put back, and the wall brings the medal into view instead.
+  root.addEventListener("scroll", () => { if (root.scrollLeft || root.scrollTop) root.scrollLeft = root.scrollTop = 0; });
+  window.addEventListener("scroll", () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); });
+
+  // ---- The Console ----
+  // The page shows; it does not act: it asks for no action of the plugin.
   function post(message) {
     if (window.nsh && typeof window.nsh.postMessage === "function") window.nsh.postMessage(JSON.stringify(message));
   }
-
-  window.addEventListener("message", function (event) {
-    var message = event.data;
+  window.addEventListener("message", (event) => {
+    let message = event.data;
     if (typeof message === "string") {
       try { message = JSON.parse(message); } catch (error) { return; }
     }
     if (!message || typeof message !== "object") return;
     if (message.type === "init") {
-      if (message.ui_state && typeof message.ui_state.chosen === "string") chosen = message.ui_state.chosen;
-      actions = Array.isArray(message.actions) ? message.actions : [];
-      chat = message.chat === true;
       draw(message.state);
+      // The page opens on the badge that was left open.
+      const chosen = message.ui_state && typeof message.ui_state === "object" ? text(message.ui_state.chosen) : "";
+      const tile = chosen && !shown && tiles.find((item) => item.badge.id === chosen);
+      if (tile) open_(tile, true);
     } else if (message.type === "state") {
       draw(message.state);
-    } else if (message.type === "action") {
-      // The answer to what a button asked for. A new state follows by itself when there is one.
-      note = message.ok ? (message.action === "ask" ? "Asked. The answer comes in the chat." : "") : message.code === "cancelled" ? "" : (message.error || "That did not work.");
-      waiting = "";
-      describe(current());
     }
   });
   post({ type: "ready" });
+  }
 })();
 </script>
 </body>

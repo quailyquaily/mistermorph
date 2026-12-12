@@ -120,7 +120,7 @@ func (s *server) handleSystemSettingsPut(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              true,
 		"config_path":     configPath,
-		"config_revision": configrevision.Hash(serialized),
+		"config_revision": configrevision.Saved(configPath, serialized),
 		"config_values":   view.Values,
 		"field_states":    view.FieldStates,
 		"apply_mode":      applyResult.ApplyMode,

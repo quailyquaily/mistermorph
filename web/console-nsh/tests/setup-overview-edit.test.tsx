@@ -98,8 +98,12 @@ test("the appearance applies as it is chosen; Save only goes back", async () => 
   await app.press("id:settings-theme-midnight");
   await app.press("id:settings-themes >> label:Close");
   await app.waitFor("id:settings-themes", { state: "gone" });
-  // The chat's mode: the mode menu's cards.
-  await app.press("id:setup-chat-mode-option-solo >> text:Solo");
+  // The chat's mode is one row too: its dialog has the mode menu's cards.
+  expect(app.count("id:settings-chat-mode-option-solo")).toBe(0);
+  await app.press("id:settings-chat-mode-row");
+  await app.press("id:settings-chat-mode-option-solo >> text:Solo");
+  await app.press("id:settings-chat-modes >> label:Close");
+  await app.waitFor("id:settings-chat-modes", { state: "gone" });
   expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.value === "solo")).toBe(true);
   expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.value === "midnight")).toBe(true);
   await app.press("id:setup-submit");

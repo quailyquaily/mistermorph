@@ -26,10 +26,15 @@ type HookView struct {
 	Async   bool   `json:"async,omitempty"`
 }
 
-// PreviewSource is where a previewed plugin came from, pinned to the commit that was fetched.
+// PreviewSource is where a previewed plugin came from: a git URL, pinned to the commit that was
+// fetched, or a folder on this machine (no commit, Linked).
 type PreviewSource struct {
 	URL    string `json:"url"`
 	Commit string `json:"commit"`
+	// Subdir is the plugin's folder in the repository.
+	Subdir string `json:"subdir,omitempty"`
+	// Linked: the folder is read in place once installed, so what it holds can change afterwards.
+	Linked bool `json:"linked,omitempty"`
 }
 
 // Preview is a plugin fetched and read, not yet installed: what the person approves. Installing
@@ -94,25 +99,21 @@ func (s *Store) sweepPreviews(now time.Time) {
 	}
 }
 
-// IsLocalSource reports whether source names a folder on this machine. Such a plugin is linked,
-// so what is approved in a preview could change afterwards: previews take git sources only.
-func IsLocalSource(source string) bool {
-	source = strings.TrimSpace(source)
-	if strings.HasPrefix(source, "/") || strings.HasPrefix(source, ".") || strings.HasPrefix(source, "~") || strings.HasPrefix(source, "file:") {
-		return true
-	}
-	info, err := os.Stat(source)
-	return err == nil && info.IsDir()
-}
-
-// Preview fetches a plugin from a git source and reads it without installing it.
+// Preview fetches a plugin and reads it without installing it: what a person is shown before they
+// say yes. A git source is cloned into a staging folder, and installing the preview installs those
+// very files. A local folder (opts.FromPerson only) is read where it is, and is linked on install.
 func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, error) {
-	source := strings.TrimSpace(opts.Source)
-	if source == "" {
-		return Preview{}, errors.New("no plugin source given")
+	from, err := ParseSource(opts.Source)
+	if err != nil {
+		return Preview{}, err
 	}
-	if IsLocalSource(source) {
-		return Preview{}, errors.New("a preview takes a git URL or a GitHub owner/repo, not a local folder")
+	if !opts.FromPerson {
+		if from.Local != "" {
+			return Preview{}, errors.New("a plugin is installed here from a git URL, not from a folder on the agent's machine")
+		}
+		if !strings.HasPrefix(from.URL, "https://") {
+			return Preview{}, errors.New("a plugin is installed here from an https git URL")
+		}
 	}
 	records, err := s.List()
 	if err != nil {
@@ -139,24 +140,28 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 		delete(previews.fetching, staging)
 		previews.Unlock()
 	}()
-	if err := os.MkdirAll(staging, 0o700); err != nil {
-		return Preview{}, err
+	record := Record{Source: from.URL, Subdir: from.Subdir, Enabled: true}
+	checkout, commit := from.Local, ""
+	if from.Local != "" {
+		// Read where it is: nothing is staged for it.
+		record.Source, record.Linked = from.Local, true
+	} else {
+		if err := os.MkdirAll(staging, 0o700); err != nil {
+			return Preview{}, err
+		}
+		checkout = filepath.Join(staging, "repo")
+		clone := clonePreview
+		if opts.FromPerson {
+			clone = clonePerson
+		}
+		if err := clone(ctx, record.Source, checkout); err != nil {
+			return Preview{}, err
+		}
+		if commit, err = gitOutput(ctx, checkout, "rev-parse", "HEAD"); err != nil {
+			return Preview{}, err
+		}
 	}
-	record := Record{Source: gitURL(source), Enabled: true}
-	// The source comes from a conversation: https only, so no local path, ssh key or git helper
-	// transport is reached through it.
-	if !strings.HasPrefix(record.Source, "https://") {
-		return Preview{}, errors.New("a preview takes an https git URL or a GitHub owner/repo")
-	}
-	checkout := filepath.Join(staging, "repo")
-	if err := clonePreview(ctx, record.Source, checkout); err != nil {
-		return Preview{}, err
-	}
-	commit, err := gitOutput(ctx, checkout, "rev-parse", "HEAD")
-	if err != nil {
-		return Preview{}, err
-	}
-	if err := resolveEntry(checkout, strings.TrimSpace(opts.Entry), &record); err != nil {
+	if err := nameRecord(checkout, &record); err != nil {
 		return Preview{}, err
 	}
 	root := checkout
@@ -172,7 +177,7 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 		Name:        p.Name,
 		Version:     p.Version,
 		Description: p.Description,
-		Source:      PreviewSource{URL: record.Source, Commit: commit},
+		Source:      PreviewSource{URL: record.Source, Commit: commit, Subdir: record.Subdir, Linked: record.Linked},
 		Skills:      []SkillView{},
 		Hooks:       []HookView{},
 		Env:         p.Env,
@@ -272,4 +277,9 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 // clonePreview fetches a preview's source over https and nothing else (tests replace it).
 var clonePreview = func(ctx context.Context, url, dir string) error {
 	return git(ctx, "", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "clone", "--depth", "1", "--", url, dir)
+}
+
+// clonePerson fetches a source the person typed themselves, as their own git would.
+var clonePerson = func(ctx context.Context, url, dir string) error {
+	return git(ctx, "", "clone", "--depth", "1", "--", url, dir)
 }

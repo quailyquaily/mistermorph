@@ -20,6 +20,7 @@ const (
 	operationImageGenerate = "image_generate"
 	operationImageEdit     = "image_edit"
 	operationTranscribe    = "transcribe"
+	operationSpeak         = "speak"
 )
 
 // OperationCoder is the operation of a coder run's rows (the Codex and Claude Code CLIs the coder

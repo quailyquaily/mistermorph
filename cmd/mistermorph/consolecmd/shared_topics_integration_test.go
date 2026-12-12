@@ -160,10 +160,17 @@ func (c sharedTopicsHTTPClient) wait(id string, status daemonruntime.TaskStatus)
 }
 func newSharedTopicsAcceptance(t *testing.T) (sharedTopicsHTTPClient, sharedTopicsHTTPClient, *sharedTopicsProvider, string) {
 	t.Helper()
+	return newSharedTopicsAcceptanceIn(t, t.TempDir(), t.TempDir())
+}
+
+// newSharedTopicsAcceptanceIn is newSharedTopicsAcceptance with the runtime's two directories
+// given, for a test that reads what the runtime wrote there.
+func newSharedTopicsAcceptanceIn(t *testing.T, dirA, dirB string) (sharedTopicsHTTPClient, sharedTopicsHTTPClient, *sharedTopicsProvider, string) {
+	t.Helper()
 	provider := &sharedTopicsProvider{entered: make(chan struct{}, 8), release: make(chan struct{})}
 	fake := httptest.NewServer(provider)
 	t.Cleanup(fake.Close)
-	reader := consoleRuntimeBoundaryReader(t.TempDir(), t.TempDir())
+	reader := consoleRuntimeBoundaryReader(dirA, dirB)
 	workspace := t.TempDir()
 	reader.Set("workspace_dir", workspace)
 	reader.Set("llm.endpoint", fake.URL+"/v1")

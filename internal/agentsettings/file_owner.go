@@ -408,7 +408,17 @@ func hasStructuredAgentSettingsUpdate(update AgentSettingsUpdate) bool {
 }
 
 func (o *FileOwner) prepareLLMSecretUpdates(ctx context.Context, update *AgentSettingsUpdate) ([]string, error) {
-	if o == nil || update == nil || o.osStore == nil {
+	if o == nil || update == nil {
+		return nil, nil
+	}
+	if profile := update.LLM.Profile; profile != nil && strings.TrimSpace(profile.CopySecretFrom) != "" && strings.TrimSpace(profile.OriginalName) == "" {
+		doc, err := loadYAMLDocument(o.configPath)
+		if err != nil {
+			return nil, err
+		}
+		fillCopiedLLMProfileSecrets(agentSettingsYAMLLLMNode(doc), profile)
+	}
+	if o.osStore == nil {
 		return nil, nil
 	}
 	doc, err := loadYAMLDocument(o.configPath)
@@ -487,6 +497,62 @@ func (o *FileOwner) prepareLLMSecretUpdates(ctx context.Context, update *AgentSe
 		return nil, nil
 	}
 	return newSecretIDs, nil
+}
+
+// llmProfileCopySourceDefault is the CopySecretFrom value that names the default model.
+const llmProfileCopySourceDefault = "default"
+
+// fillCopiedLLMProfileSecrets gives a new profile the secrets of the one it was duplicated from
+// (profile.CopySecretFrom): each secret field the update does not provide takes the source's raw
+// config.yaml value. A reference is saved as it is, so both share the stored secret; a plain value
+// is then handled like a typed one. A provided field, an empty one too, is left alone.
+func fillCopiedLLMProfileSecrets(llmNode *yaml.Node, profile *LLMProfileUpdate) {
+	if llmNode == nil || profile == nil {
+		return
+	}
+	source := strings.TrimSpace(profile.CopySecretFrom)
+	sourceNode := llmNode
+	if source != llmProfileCopySourceDefault {
+		sourceNode = configbootstrap.FindMappingValue(configbootstrap.FindMappingValue(llmNode, "profiles"), source)
+	}
+	if sourceNode == nil || sourceNode.Kind != yaml.MappingNode {
+		return
+	}
+	// The source's own provider decides where its secrets sit (Cloudflare, Bedrock).
+	scalar := func(key string) string {
+		if node := configbootstrap.FindMappingValue(sourceNode, key); node != nil && node.Kind == yaml.ScalarNode {
+			return strings.TrimSpace(node.Value)
+		}
+		return ""
+	}
+	sourceFields := ResolveInferenceProviderSettingsFields(LLMConfigFieldsPayload{
+		InferenceProvider: scalar("inference_provider"),
+		Provider:          scalar("provider"),
+		Endpoint:          scalar("endpoint"),
+	})
+	provider := firstNonEmpty(strings.TrimSpace(sourceFields.Provider), strings.TrimSpace(sourceFields.InferenceProvider))
+	fields := []struct {
+		name  string
+		value *string
+	}{
+		{name: "api_key", value: &profile.APIKey},
+		{name: "bedrock_aws_key", value: &profile.BedrockAWSKey},
+		{name: "bedrock_aws_secret", value: &profile.BedrockAWSSecret},
+		{name: "bedrock_aws_session_token", value: &profile.BedrockAWSSessionToken},
+		{name: "cloudflare_api_token", value: &profile.CloudflareAPIToken},
+	}
+	for _, field := range fields {
+		if profile.secretFieldProvided(field.name, *field.value) {
+			continue
+		}
+		for _, node := range agentSettingsYAMLFieldNodes(sourceNode, provider, field.name) {
+			if node.Kind != yaml.ScalarNode || strings.TrimSpace(node.Value) == "" {
+				continue
+			}
+			*field.value = strings.TrimSpace(node.Value)
+			break
+		}
+	}
 }
 
 type llmSecretUpdate struct {
@@ -614,7 +680,7 @@ func (o *FileOwner) persistedView(serialized []byte) (AgentSettingsView, error) 
 		ConfigValid:    true,
 		ConfigSource:   "config",
 		ReadOnly:       false,
-		ConfigRevision: configrevision.Hash(serialized),
+		ConfigRevision: configrevision.Saved(o.configPath, serialized),
 		ConfigValues:   configView.Values,
 		FieldStates:    configView.FieldStates,
 	}, nil
@@ -1494,10 +1560,28 @@ func resolveAgentSettingsTestLLMFromReader(reader Reader, req agentSettingsTestR
 	targetProfile := agentSettingsTestTargetProfile(req)
 	snapshot := req.LLM
 	if targetProfile == "" || strings.EqualFold(targetProfile, llmutil.RouteProfileDefault) {
-		var err error
-		snapshot, err = resolveAgentSettingsLLMFromReader(reader, LLMSettingsPayloadAsNonEmptyUpdate(req.LLM))
+		saved, err := settingsFromRuntimeReader(reader)
 		if err != nil {
 			return LLMSettingsPayload{}, err
+		}
+		snapshot = applyLLMSettingsUpdate(saved, LLMSettingsPayloadAsNonEmptyUpdate(req.LLM))
+		// A field the form leaves empty is the saved default's. Not when the form names another
+		// provider than the saved one: its address and what it signs in with are that provider's,
+		// and the test would call the saved provider's address, or send it the saved key.
+		if testNamesAnotherProvider(saved.LLMConfigFieldsPayload, req.LLM.LLMConfigFieldsPayload) {
+			form := req.LLM.LLMConfigFieldsPayload
+			snapshot.Endpoint = strings.TrimSpace(form.Endpoint)
+			snapshot.APIKey = strings.TrimSpace(form.APIKey)
+			snapshot.Headers = form.Headers
+			snapshot.AzureDeployment = strings.TrimSpace(form.AzureDeployment)
+			snapshot.BedrockAWSKey = strings.TrimSpace(form.BedrockAWSKey)
+			snapshot.BedrockAWSSecret = strings.TrimSpace(form.BedrockAWSSecret)
+			snapshot.BedrockAWSSessionToken = strings.TrimSpace(form.BedrockAWSSessionToken)
+			snapshot.BedrockAWSProfile = strings.TrimSpace(form.BedrockAWSProfile)
+			snapshot.BedrockRegion = strings.TrimSpace(form.BedrockRegion)
+			snapshot.BedrockModelARN = strings.TrimSpace(form.BedrockModelARN)
+			snapshot.CloudflareAPIToken = strings.TrimSpace(form.CloudflareAPIToken)
+			snapshot.CloudflareAccountID = strings.TrimSpace(form.CloudflareAccountID)
 		}
 	}
 	values, err := ResolveConnectionTestValues(
@@ -1513,6 +1597,27 @@ func resolveAgentSettingsTestLLMFromReader(reader Reader, req agentSettingsTestR
 	payload.Profiles = nil
 	payload.FallbackProfiles = nil
 	return payload, nil
+}
+
+// testNamesAnotherProvider reports whether the form of a connection test names an inference
+// provider, and it is not the saved one.
+func testNamesAnotherProvider(saved, form LLMConfigFieldsPayload) bool {
+	if strings.TrimSpace(form.InferenceProvider) == "" && strings.TrimSpace(form.Provider) == "" {
+		return false
+	}
+	named := func(fields LLMConfigFieldsPayload) string {
+		values, err := llmutil.ResolveRuntimeValuesInferenceProvider(llmutil.RuntimeValues{
+			InferenceProvider: strings.TrimSpace(fields.InferenceProvider),
+			Provider:          NormalizeAgentSettingsProvider(fields.Provider),
+			Endpoint:          strings.TrimSpace(fields.Endpoint),
+		})
+		if err != nil {
+			return ""
+		}
+		return values.InferenceProvider
+	}
+	formProvider := named(form)
+	return formProvider != "" && formProvider != named(saved)
 }
 
 func agentSettingsTestTargetProfile(req agentSettingsTestRequest) string {

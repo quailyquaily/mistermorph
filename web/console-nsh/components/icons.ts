@@ -41,6 +41,7 @@ import PhCornersOut from "../assets/icons/corners-out.svg";
 import PhCpu from "../assets/icons/cpu.svg";
 import PhCube from "../assets/icons/cube.svg";
 import PhDesktop from "../assets/icons/desktop.svg";
+import PhDetective from "../assets/icons/detective.svg";
 import PhDiceFive from "../assets/icons/dice-five.svg";
 import PhDotsThree from "../assets/icons/dots-three.svg";
 import PhDownloadSimple from "../assets/icons/download-simple.svg";
@@ -69,6 +70,7 @@ import PhLockSimple from "../assets/icons/lock-simple.svg";
 import PhMagicWand from "../assets/icons/magic-wand.svg";
 import PhMagnifyingGlass from "../assets/icons/magnifying-glass.svg";
 import PhMicrophone from "../assets/icons/microphone.svg";
+import PhWaveform from "../assets/icons/waveform.svg";
 import PhNetwork from "../assets/icons/network.svg";
 import PhPaintBrush from "../assets/icons/paint-brush.svg";
 import PhPaperclip from "../assets/icons/paperclip.svg";
@@ -160,6 +162,7 @@ export const ICONS = {
   PhCpu,
   PhCube,
   PhDesktop,
+  PhDetective,
   PhDiceFive,
   PhDotsThree,
   PhDownloadSimple,
@@ -188,6 +191,7 @@ export const ICONS = {
   PhMagicWand,
   PhMagnifyingGlass,
   PhMicrophone,
+  PhWaveform,
   PhNetwork,
   PhPaintBrush,
   PhPaperclip,

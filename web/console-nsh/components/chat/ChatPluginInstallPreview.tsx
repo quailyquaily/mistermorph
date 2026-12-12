@@ -35,7 +35,8 @@ function Code(props: { text: string }) {
   );
 }
 
-export function ChatPluginInstallPreview(props: { preview: any }) {
+/** `note` replaces the closing line, which speaks of the approval card's Approve button. */
+export function ChatPluginInstallPreview(props: { preview: any; note?: string }) {
   const p = () => props.preview;
   return (
     <View class="gap-3" testID="chat-plugin-preview">
@@ -63,8 +64,14 @@ export function ChatPluginInstallPreview(props: { preview: any }) {
               <Text role="link" class="min-w-0 shrink text-xs text-(--text-xs) text-blue underline" onPress={() => openChatLink(p().sourceURL)}>
                 {p().sourceURL}
               </Text>
-              <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground">@{p().commit}</Text>
+              {/* A folder on the agent's machine has no commit: it is read in place. */}
+              <If when={p().commit}>
+                <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground">@{p().commit}</Text>
+              </If>
             </View>
+            <If when={p().folder}>
+              <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().folder}</Text>
+            </If>
           </Param>
           <If when={p().skills.length}>
             <Param name={t("settings_plugins_skills")}>
@@ -111,7 +118,7 @@ export function ChatPluginInstallPreview(props: { preview: any }) {
             )}
           </Each>
         </View>
-        <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("chat_plugin_preview_note")}</Text>
+        <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.note ?? t("chat_plugin_preview_note")}</Text>
       </If>
     </View>
   );

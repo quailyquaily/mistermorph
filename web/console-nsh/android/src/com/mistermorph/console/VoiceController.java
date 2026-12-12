@@ -15,7 +15,11 @@ import java.util.Map;
  * <ul>
  *   <li>{@code start} asks for the microphone the first time (and after a refusal), then records;
  *   it answers {@code {ok}} or {@code {ok: false, error}} with {@code permission-denied},
- *   {@code permission-blocked}, {@code no_mic}, {@code busy} or {@code cancelled}.</li>
+ *   {@code permission-blocked}, {@code no_mic}, {@code busy} or {@code cancelled}. Started with
+ *   {@code level}, it tells the app how loud the microphone is ({@code morph.voice.level},
+ *   {@code {level}}: the largest sample of the last tenth of a second, 0 to 1) ten times a second
+ *   until the recording ends, however it ends; a voice conversation hears from it when the person
+ *   began and stopped speaking.</li>
  *   <li>{@code stop} releases the microphone and answers the recording as a file
  *   ({@code {id, name, size, type}}), or null when it holds no audio.</li>
  *   <li>{@code upload} sends a stopped recording; the file goes once it was sent, and with
@@ -31,6 +35,11 @@ import java.util.Map;
  */
 final class VoiceController {
     static final String ENDED_EVENT = "morph.voice.ended";
+    static final String LEVEL_EVENT = "morph.voice.level";
+    /** How often the level is told. */
+    static final long LEVEL_EVERY_MS = 100;
+    /** A 16-bit sample's full scale, which the recorder's amplitude is a fraction of. */
+    private static final double FULL_SCALE = 32767.0;
     static final String FILE_NAME = "voice.m4a";
     static final String FILE_TYPE = "audio/mp4";
 
@@ -46,7 +55,11 @@ final class VoiceController {
     // recording is stale.
     private int generation;
     private Reply pendingStart;
+    // Whether the start that waits for the permission asked for the level.
+    private boolean pendingLevel;
     private VoicePlatform.Recording recording;
+    // Tells the level of the recording under way, when its start asked for it.
+    private VoicePlatform.Repeating meter;
     private File recordingFile;
     private final Map<String, File> files = new HashMap<>();
     private final Map<String, MultipartUpload> uploads = new HashMap<>();
@@ -63,7 +76,7 @@ final class VoiceController {
         return platform.hasMicrophone() ? "" : "no_mic";
     }
 
-    synchronized void start(Reply reply) {
+    synchronized void start(boolean level, Reply reply) {
         if (closed || !foreground) {
             reply.resolve(failure("cancelled", ""));
             return;
@@ -77,11 +90,12 @@ final class VoiceController {
             return;
         }
         if (platform.hasPermission()) {
-            begin(reply);
+            begin(reply, level);
             return;
         }
         final int token = ++generation;
         pendingStart = reply;
+        pendingLevel = level;
         platform.requestPermission(outcome -> permissionAnswered(token, outcome));
     }
 
@@ -97,24 +111,49 @@ final class VoiceController {
         } else if (closed || !foreground) {
             reply.resolve(failure("cancelled", ""));
         } else {
-            begin(reply);
+            begin(reply, pendingLevel);
         }
     }
 
-    private void begin(Reply reply) {
+    private void begin(Reply reply, boolean level) {
         final int token = ++generation;
         File file = null;
         try {
             file = platform.createRecordingFile();
             recording = platform.startRecording(file, message -> recorderFailed(token, message));
             recordingFile = file;
-            reply.resolve(success());
         } catch (Exception e) {
             recording = null;
             recordingFile = null;
             delete(file);
             reply.resolve(failure("busy", message(e)));
+            return;
         }
+        reply.resolve(success());
+        if (level) meter = platform.every(LEVEL_EVERY_MS, () -> tellLevel(token));
+    }
+
+    /** One tick of the meter: the loudest sample since the last one, as a fraction of full scale. */
+    private synchronized void tellLevel(int token) {
+        // A tick that was already on its way when the recording ended says nothing.
+        if (token != generation || recording == null) return;
+        int amplitude;
+        try {
+            amplitude = recording.maxAmplitude();
+        } catch (RuntimeException e) {
+            // The recorder is failing: its error listener ends the recording.
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("level", Math.max(0.0, Math.min(1.0, amplitude / FULL_SCALE)));
+        platform.send(LEVEL_EVENT, data);
+    }
+
+    private void stopMeter() {
+        if (meter == null) return;
+        VoicePlatform.Repeating current = meter;
+        meter = null;
+        current.cancel();
     }
 
     private synchronized void recorderFailed(int token, String message) {
@@ -137,6 +176,7 @@ final class VoiceController {
         recording = null;
         recordingFile = null;
         generation++;
+        stopMeter();
         boolean kept;
         try {
             kept = current.stop();
@@ -230,7 +270,7 @@ final class VoiceController {
 
     /** Whether anything holds the microphone or a recording (tests). */
     synchronized boolean idle() {
-        return pendingStart == null && recording == null && files.isEmpty() && uploads.isEmpty();
+        return pendingStart == null && recording == null && meter == null && files.isEmpty() && uploads.isEmpty();
     }
 
     private void discard(String reason) {
@@ -267,6 +307,7 @@ final class VoiceController {
         File file = recordingFile;
         recording = null;
         recordingFile = null;
+        stopMeter();
         try {
             current.stop();
         } catch (RuntimeException ignored) {

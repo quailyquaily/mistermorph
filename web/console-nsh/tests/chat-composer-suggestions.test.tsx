@@ -344,34 +344,3 @@ test("skills that fail to load say why, with no empty listbox", async () => {
   await app.waitFor("id:chat-composer-suggestions", { state: "gone" });
   expect(input(app)).toBe("$");
 });
-
-/* ---------- the Todo composer, which has no skills ---------- */
-
-test("in the Todo composer `$x` shows nothing and Enter writes the job", async () => {
-  const posts: ApiRequest[] = [];
-  const { app } = await openConsole({
-    location: "/e/default/todo",
-    api: {
-      ...chatApi([]),
-      "POST /proxy:/todo/tasks": (request: ApiRequest) => {
-        posts.push(request);
-        return { status: 500, body: { error: "not now" } };
-      },
-      "POST /proxy:/tasks": (request: ApiRequest) => {
-        posts.push(request);
-        return { status: 500, body: { error: "not now" } };
-      },
-      "POST /proxy:/topics": (request: ApiRequest) => {
-        posts.push(request);
-        return { status: 500, body: { error: "not now" } };
-      },
-    },
-  });
-  await app.waitFor("id:todo-compose");
-  await app.type("id:todo-compose >> id:chat-composer-input", "$x");
-  await settle(app);
-  expectNoPopup(app, "todo $x");
-  await app.keyboard.press("enter");
-  await app.waitUntil(() => posts.length > 0);
-  expect(JSON.stringify(posts[0].json)).toContain("$x");
-});

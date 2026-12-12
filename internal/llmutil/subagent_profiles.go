@@ -17,6 +17,8 @@ const (
 	AbilityDecision = "decision"
 	// AbilityTranscription is speech-to-text for voice input.
 	AbilityTranscription = "transcription"
+	// AbilitySpeech is text-to-speech: the profile's model reads text aloud.
+	AbilitySpeech = "speech"
 )
 
 // NormalizeAbilities trims, lowercases and deduplicates a profile's abilities, keeping their
@@ -30,9 +32,9 @@ func NormalizeAbilities(raw []string) ([]string, error) {
 			continue
 		}
 		switch value {
-		case AbilityText, AbilityImage, AbilityDecision, AbilityTranscription:
+		case AbilityText, AbilityImage, AbilityDecision, AbilityTranscription, AbilitySpeech:
 		default:
-			return nil, fmt.Errorf("unknown ability %q (use %s, %s, %s or %s)", value, AbilityText, AbilityImage, AbilityDecision, AbilityTranscription)
+			return nil, fmt.Errorf("unknown ability %q (use %s, %s, %s, %s or %s)", value, AbilityText, AbilityImage, AbilityDecision, AbilityTranscription, AbilitySpeech)
 		}
 		seen[value] = true
 		out = append(out, value)

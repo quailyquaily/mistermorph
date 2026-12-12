@@ -212,7 +212,7 @@ func (s *server) handleAutoUpdateSettingsPut(w http.ResponseWriter, r *http.Requ
 		"ok":              true,
 		"auto_update":     next.AutoUpdate,
 		"config_path":     configPath,
-		"config_revision": configrevision.Hash(serialized),
+		"config_revision": configrevision.Saved(configPath, serialized),
 		"apply_mode":      "immediate",
 		"apply_status":    "applied",
 	})

@@ -41,6 +41,7 @@ const (
 	BenchmarkEvaluate      = "evaluate"
 	BenchmarkSpeed         = "speed"
 	BenchmarkTranscription = "transcription"
+	BenchmarkSpeech        = "speech"
 )
 
 type ProfileMetadata struct {
@@ -51,22 +52,25 @@ type ProfileMetadata struct {
 	// EvaluateOnly profiles cannot chat, so they run only the Evaluate benchmark.
 	EvaluateOnly bool
 	// Abilities are the profile's normalized abilities; none means text. A profile with
-	// transcription runs the transcription benchmark, and one without text runs no chat benchmark.
+	// transcription or speech runs that benchmark, and one without text runs no chat benchmark.
 	Abilities []string
 }
 
 // Clients are what a profile is benchmarked through: Chat for the chat and Evaluate benchmarks,
-// Transcription for the transcription one. TranscriptionErr is why the transcription client
-// could not be made.
+// Transcription for the transcription one, Speech for the speech one. TranscriptionErr and
+// SpeechErr are why those clients could not be made.
 type Clients struct {
 	Chat             llm.Client
 	Transcription    llm.TranscriptionClient
 	TranscriptionErr error
+	Speech           llm.SpeechClient
+	SpeechErr        error
 }
 
 // BenchmarkIDs lists the benchmarks a profile runs, in order. A profile that chats runs text,
 // JSON, tool calling, Evaluate and speed; an Evaluate-only one runs Evaluate; one with transcription
-// adds the transcription benchmark, and a transcription-only one runs just that.
+// adds the transcription benchmark and one with speech the speech benchmark; a profile with only
+// those runs just them.
 func BenchmarkIDs(meta ProfileMetadata) []string {
 	var ids []string
 	switch {
@@ -77,6 +81,9 @@ func BenchmarkIDs(meta ProfileMetadata) []string {
 	}
 	if hasAbility(meta.Abilities, "transcription") {
 		ids = append(ids, BenchmarkTranscription)
+	}
+	if hasAbility(meta.Abilities, "speech") {
+		ids = append(ids, BenchmarkSpeech)
 	}
 	if len(ids) == 0 {
 		// An image-only profile still answers chat requests; it has nothing better to test.
@@ -92,7 +99,7 @@ func chatBenchmarkIDs() []string {
 // NeedsChat reports whether any of the profile's benchmarks go through a chat client.
 func NeedsChat(meta ProfileMetadata) bool {
 	for _, id := range BenchmarkIDs(meta) {
-		if id != BenchmarkTranscription {
+		if id != BenchmarkTranscription && id != BenchmarkSpeech {
 			return true
 		}
 	}
@@ -102,6 +109,11 @@ func NeedsChat(meta ProfileMetadata) bool {
 // NeedsTranscription reports whether the profile runs the transcription benchmark.
 func NeedsTranscription(meta ProfileMetadata) bool {
 	return hasAbility(meta.Abilities, "transcription")
+}
+
+// NeedsSpeech reports whether the profile runs the speech benchmark.
+func NeedsSpeech(meta ProfileMetadata) bool {
+	return hasAbility(meta.Abilities, "speech")
 }
 
 func hasAbility(abilities []string, ability string) bool {
@@ -167,6 +179,8 @@ func RunWithProgress(
 			result = RunSpeedBenchmark(ctx, clients.Chat, model)
 		case BenchmarkTranscription:
 			result = RunTranscriptionBenchmark(ctx, clients.Transcription, clients.TranscriptionErr, model)
+		case BenchmarkSpeech:
+			result = RunSpeechBenchmark(ctx, clients.Speech, clients.SpeechErr, model)
 		}
 		if onBenchmark != nil {
 			onBenchmark(result)

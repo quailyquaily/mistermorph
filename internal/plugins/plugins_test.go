@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -122,30 +123,43 @@ func TestInstallListRemove(t *testing.T) {
 	}
 }
 
-func TestMarketplaceEntry(t *testing.T) {
-	root := fixture(t)
-	writeFile(t, filepath.Join(root, ".claude-plugin", "marketplace.json"),
-		`{"name":"m","plugins":[{"name":"demo","source":"./"},{"name":"demo-lite","source":"./","skills":["./skills/greet"]},{"name":"far","source":{"source":"github","repo":"a/b"}}]}`)
+func TestParseSource(t *testing.T) {
+	folder := t.TempDir()
+	for source, want := range map[string]Source{
+		folder:                              {Local: folder},
+		"https://github.com/Innei/artideck": {URL: "https://github.com/Innei/artideck.git"},
+		"https://github.com/Innei/artideck/tree/dev?x=1#a":                           {URL: "https://github.com/Innei/artideck.git"},
+		"https://github.com/quailyquaily/mistermorph/tree/master/plugins/take-care/": {URL: "https://github.com/quailyquaily/mistermorph.git", Subdir: "plugins/take-care"},
+		"github.com/a/b.git":         {URL: "https://github.com/a/b.git"},
+		"https://gitlab.com/a/b.git": {URL: "https://gitlab.com/a/b.git"},
+		"git@github.com:a/b.git":     {URL: "git@github.com:a/b.git"},
+	} {
+		got, err := ParseSource(source)
+		if err != nil || got != want {
+			t.Errorf("ParseSource(%q) = %+v, %v; want %+v", source, got, err, want)
+		}
+	}
+	// A GitHub owner/repo is not a source any more, and a folder that is not there is not a URL.
+	for _, source := range []string{"", "a/b", "demo", "./missing", "/no/such/folder", "~/x", "https://github.com/a"} {
+		if got, err := ParseSource(source); err == nil {
+			t.Errorf("ParseSource(%q) = %+v, want an error", source, got)
+		}
+	}
+}
+
+// A folder that holds no plugin is refused: a repository of several plugins has none at its root.
+func TestInstallRefusesAFolderWithoutAPlugin(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, ".claude-plugin", "marketplace.json"), `{"name":"m","plugins":[{"name":"demo","source":"./plugins/demo"}]}`)
+	writeFile(t, filepath.Join(root, "plugins", "demo", NativeManifest), `{"name":"demo"}`)
+	writeFile(t, filepath.Join(root, "README.md"), "Several plugins.\n")
 	store := NewStore(t.TempDir())
-	record, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "demo-lite"})
-	if err != nil {
-		t.Fatal(err)
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root}); err == nil || !strings.Contains(err.Error(), "no plugin is here") {
+		t.Fatalf("Install(a folder of plugins) error = %v, want it refused", err)
 	}
-	plugin, err := store.Load(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(plugin.Skills) != 1 || plugin.Skills[0].Name != "demo-lite:greet" {
-		t.Fatalf("skills = %+v", plugin.Skills)
-	}
-	if filepath.Base(plugin.DataDir) != "demo-lite" {
-		t.Fatalf("data dir = %s", plugin.DataDir)
-	}
-	if _, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "far"}); err == nil {
-		t.Fatal("an entry kept in another repository was installed")
-	}
-	if _, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "missing"}); err == nil {
-		t.Fatal("an unknown entry was installed")
+	record, err := store.Install(context.Background(), InstallOptions{Source: filepath.Join(root, "plugins", "demo")})
+	if err != nil || record.Name != "demo" || !record.Linked {
+		t.Fatalf("Install(the plugin's folder) = %+v, %v", record, err)
 	}
 }
 
@@ -292,8 +306,44 @@ func TestHTTPHandler(t *testing.T) {
 	if code, out := call(http.MethodGet, "/settings/plugins", ""); code != 200 || len(items(out)) != 0 || out["active"] != true {
 		t.Fatalf("empty list = %d %v", code, out)
 	}
-	sourceJSON, _ := json.Marshal(map[string]string{"source": source})
-	code, out := call(http.MethodPost, "/settings/plugins/install", string(sourceJSON))
+	// The page installs what it previewed: the source is fetched and read first, and nothing is
+	// installed from a source alone.
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "one"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = source
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	old := clonePerson
+	clonePerson = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", source, dir) }
+	t.Cleanup(func() { clonePerson = old })
+	previewed := func() string {
+		t.Helper()
+		code, out := call(http.MethodPost, "/settings/plugins/preview", `{"source":"https://github.com/acme/demo"}`)
+		preview, _ := out["preview"].(map[string]any)
+		from, _ := preview["source"].(map[string]any)
+		if code != 200 || preview["name"] != "demo" || preview["version"] != "1.2.0" || from["url"] != "https://github.com/acme/demo.git" {
+			t.Fatalf("preview = %d %v", code, out)
+		}
+		body, _ := json.Marshal(map[string]any{"preview_id": preview["preview_id"], "name": preview["name"], "source": from["url"], "commit": from["commit"]})
+		return string(body)
+	}
+	// A folder on the agent's machine is previewed where it is: it would be linked.
+	if code, out := call(http.MethodPost, "/settings/plugins/preview", `{"source":"`+source+`"}`); code != 200 || fmt.Sprint(out["preview"].(map[string]any)["source"].(map[string]any)["linked"]) != "true" {
+		t.Fatalf("preview of a folder on the agent's machine = %d %v", code, out)
+	}
+	if code, out := call(http.MethodPost, "/settings/plugins/preview", `{"source":"acme/demo"}`); code != 400 || out["error"] == "" {
+		t.Fatalf("preview of an owner/repo = %d %v", code, out)
+	}
+	sourceJSON := previewed()
+	if _, out := call(http.MethodGet, "/settings/plugins", ""); len(items(out)) != 0 {
+		t.Fatalf("a preview installed %v", out)
+	}
+	if code, out := call(http.MethodPost, "/settings/plugins/install", `{"source":"https://github.com/acme/demo"}`); code != 400 || out["error"] == "" {
+		t.Fatalf("install from a source alone = %d %v", code, out)
+	}
+	code, out := call(http.MethodPost, "/settings/plugins/install", sourceJSON)
 	if code != 200 || len(items(out)) != 1 {
 		t.Fatalf("install = %d %v", code, out)
 	}
@@ -302,7 +352,7 @@ func TestHTTPHandler(t *testing.T) {
 		fmt.Sprint(item["hooks"]) != "[Stop]" || !strings.Contains(fmt.Sprint(item["skills"]), "demo:greet") {
 		t.Fatalf("item = %v", item)
 	}
-	if code, out := call(http.MethodPost, "/settings/plugins/install", string(sourceJSON)); code != 400 || out["error"] == "" {
+	if code, out := call(http.MethodPost, "/settings/plugins/install", sourceJSON); code != 400 || out["error"] == "" {
 		t.Fatalf("second install = %d %v", code, out)
 	}
 	if _, out := call(http.MethodPost, "/settings/plugins/enable", `{"name":"demo","enabled":false}`); items(out)[0].(map[string]any)["enabled"] != false {
@@ -374,12 +424,17 @@ func TestPreviewThenInstall(t *testing.T) {
 
 	ctx := context.Background()
 	store := NewStore(t.TempDir())
-	for _, source := range []string{origin, "./x", "git@github.com:a/b.git", "ext::sh -c id"} {
+	for _, source := range []string{origin, "./x", "git@github.com:a/b.git", "ext::sh -c id", "acme/demo", "http://github.com.example/a/b.git"} {
 		if _, err := store.Preview(ctx, InstallOptions{Source: source}); err == nil {
 			t.Errorf("Preview(%q) was accepted", source)
 		}
 	}
-	preview, err := store.Preview(ctx, InstallOptions{Source: "acme/demo"})
+	// The person at the command line may preview a folder of their own: it is linked, not staged.
+	local, err := store.Preview(ctx, InstallOptions{Source: origin, FromPerson: true})
+	if err != nil || local.Name != "demo" || !local.Source.Linked || local.Source.URL != origin || local.Source.Commit != "" {
+		t.Fatalf("Preview(a folder, from the person) = %+v, %v", local, err)
+	}
+	preview, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/demo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,23 +470,49 @@ func TestPreviewThenInstall(t *testing.T) {
 	if entries, _ := os.ReadDir(store.stagingDir()); len(entries) != 0 {
 		t.Fatalf("staging left behind: %v", entries)
 	}
-	again, err := store.Preview(ctx, InstallOptions{Source: "acme/demo"})
+	again, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/demo"})
 	if err != nil || !again.Installed {
 		t.Fatalf("second preview = %+v, %v", again, err)
 	}
 }
 
-func TestNormalizeSource(t *testing.T) {
-	for source, want := range map[string]string{
-		"https://github.com/Innei/artideck":                "https://github.com/Innei/artideck.git",
-		"https://github.com/Innei/artideck/tree/dev?x=1#a": "https://github.com/Innei/artideck.git",
-		"github.com/a/b.git":                               "https://github.com/a/b.git",
-		"a/b":                                              "a/b",
-		"https://gitlab.com/a/b.git":                       "https://gitlab.com/a/b.git",
-	} {
-		if got := NormalizeSource(source); got != want {
-			t.Errorf("NormalizeSource(%q) = %q, want %q", source, got, want)
+// A link to a folder of a repository installs the plugin in that folder.
+func TestPreviewOfAFolderInARepository(t *testing.T) {
+	origin := filepath.Join(t.TempDir(), "origin")
+	writeFile(t, filepath.Join(origin, "README.md"), "Several plugins.\n")
+	writeFile(t, filepath.Join(origin, "plugins", "mood", NativeManifest), `{"name":"daily-mood","version":"1.0.0","hooks":"./hooks.json"}`)
+	writeFile(t, filepath.Join(origin, "plugins", "mood", "hooks.json"), `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo mood"}]}]}}`)
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "one"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = origin
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
+	}
+	old := clonePreview
+	clonePreview = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", origin, dir) }
+	t.Cleanup(func() { clonePreview = old })
+
+	ctx := context.Background()
+	store := NewStore(t.TempDir())
+	if _, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/several"}); err == nil || !strings.Contains(err.Error(), "no plugin is here") {
+		t.Fatalf("Preview(the repository) error = %v, want it refused", err)
+	}
+	for _, link := range []string{"https://github.com/acme/several/tree/main/plugins/missing", "https://github.com/acme/several/tree/main/../x"} {
+		if _, err := store.Preview(ctx, InstallOptions{Source: link}); err == nil {
+			t.Errorf("Preview(%q) was accepted", link)
+		}
+	}
+	preview, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/several/tree/main/plugins/mood"})
+	if err != nil || preview.Name != "daily-mood" || preview.Source.Subdir != "plugins/mood" || len(preview.Hooks) != 1 {
+		t.Fatalf("Preview(the plugin's folder) = %+v, %v", preview, err)
+	}
+	record, err := store.InstallPreviewed(PreviewedInstall{PreviewID: preview.ID, Name: preview.Name, Source: preview.Source.URL, Commit: preview.Source.Commit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := store.Load(record); err != nil || p.Version != "1.0.0" || len(p.Hooks[EventSessionStart]) != 1 {
+		t.Fatalf("installed = %+v, %+v, %v", record, p, err)
 	}
 }
 
@@ -508,12 +589,164 @@ func TestAchievementsHook(t *testing.T) {
 	show := exec.Command("bash", filepath.Join(p.Root, "hooks", "achievements.sh"), "show")
 	show.Env = append(os.Environ(), "ACHIEVEMENTS_DATA="+p.DataDir)
 	out, err := show.CombinedOutput()
-	if text := string(out); err != nil || !strings.Contains(text, "Achievements: 1 of 12") || !strings.Contains(text, "[x] First words") {
+	// At noon the first message is also one "between 12 and 1". `show` lists what was earned; the
+	// rest is a count, with no names.
+	text := string(out)
+	if err != nil || !strings.Contains(text, "Achievements: 2 of 64") || !strings.Contains(text, "[x] First words") || !strings.Contains(text, "[x] Lunch break") {
 		t.Fatalf("show = %q, %v", text, err)
+	}
+	if !strings.Contains(text, "62 more are not earned yet") || strings.Contains(text, "[ ]") || strings.Contains(text, "Century") {
+		t.Fatalf("show tells of badges not yet earned: %q", text)
 	}
 }
 
-// The plugins kept in the repository's plugins/ folder load, and the marketplace file names each.
+// The badges are told from the plugin's logs: each case is a set of logs, then one file written
+// today, and the badges that are earned after it.
+func TestAchievementsBadges(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	withBuiltinPlugins(t)
+	// The hooks run at noon, as in TestAchievementsHook; `today` is the day it is there.
+	west := time.Now().UTC().Hour() - 12
+	t.Setenv("TZ", fmt.Sprintf("NOON%+d", west))
+	today := time.Now().UTC().Add(-time.Duration(west) * time.Hour).Format("2006-01-02")
+	lines := func(n int, line string) string { return strings.Repeat(line+"\n", n) }
+	cases := []struct {
+		name   string
+		files  map[string]string
+		earned []string
+		// What a badge that is not earned counts so far.
+		open map[string]int
+		// The day a badge was earned, where it was earned before.
+		days map[string]string
+	}{
+		{
+			name: "hours and days",
+			files: map[string]string{"messages.log": "" +
+				"2026-02-02\ta\n" + // a Monday, in a line of the old form
+				"2026-02-03\ta\t2\t10\n" +
+				"2026-02-04\ta\t3\t10\n" +
+				"2026-02-05\ta\t4\t1200\n" +
+				"2026-02-06\ta\t2\t3\n" +
+				"2026-02-07\tb\t2\t10\n" +
+				"2026-02-08\tb\t5\t10\n" +
+				"2026-02-08\tb\t23\t10\n" +
+				"2026-02-20\tc\t12\t10\n" +
+				"2026-03-13\tc\t0\t10\n"},
+			earned: []string{
+				"first-words", "warming-up", "three-in-a-row", "full-week", "weekday-warrior", "weekender",
+				"night-owl", "night-shift", "early-bird", "dawn-to-dusk", "lunch-break", "witching-hour",
+				"storyteller", "short-and-sweet", "welcome-back", "friday-13", "one-month-in", "maker",
+				"hat-trick", "collector",
+			},
+			open: map[string]int{"round-the-clock": 7, "dawn-patrol": 1, "regular": 3, "halfway": 20, "fortnight": 7, "century": 10},
+		},
+		{
+			// A line of the old form has no hour and no length, and a message that could not be
+			// read has no length: neither is a short message, or one at any hour.
+			name:   "lines without an hour or a length",
+			files:  map[string]string{"messages.log": lines(3, "2026-02-02\ta") + "2026-02-03\ta\t9\t\n", "goal": "century\n"},
+			earned: []string{"first-words", "maker"},
+			open:   map[string]int{"round-the-clock": 1, "three-in-a-row": 2, "warming-up": 4, "collector": 2},
+		},
+		{
+			name: "counts, dates and what was earned before",
+			files: map[string]string{
+				"messages.log": "2024-02-29\ts1\n2024-12-31\ts1\n2025-01-01\ts1\n2025-03-01\ts2\n" +
+					lines(21, "2025-06-01\ts3\t9\t20") + "2025-06-01\ts4\t9\t20\n2025-06-01\ts5\t9\t20\n2025-06-01\ts6\t9\t20\n2025-06-01\ts7\t9\t20\n",
+				"lookups.log":  lines(10, "2025-06-01"),
+				"files.log":    lines(5, "2025-06-01"),
+				"unlocked.tsv": "night-owl\t2026-01-05\n",
+				"streak":       "2025-06-01 4\n",
+			},
+			earned: []string{
+				"first-words", "warming-up", "night-owl", "leap-day", "years-end", "new-year", "anniversary", "one-month-in",
+				"half-a-year", "long-time-no-see", "welcome-back", "deep-dive", "busy-day", "juggler", "plate-spinner",
+				"explorer", "rabbit-hole", "maker", "productive-day", "all-rounder", "hat-trick", "collector",
+			},
+			open: map[string]int{"bookworm": 10, "workshop": 6, "three-in-a-row": 2, "regular": 7, "marathon": 21, "on-fire": 25, "thirty-days": 5},
+			days: map[string]string{"night-owl": "2026-01-05"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			p, err := store.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(p.DataDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, text := range c.files {
+				if err := os.WriteFile(filepath.Join(p.DataDir, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := func(mode string) string {
+				t.Helper()
+				cmd := exec.Command("bash", filepath.Join(p.Root, "hooks", "achievements.sh"), mode)
+				cmd.Env = append(os.Environ(), "MORPH_PLUGIN_DATA="+p.DataDir, "MISTERMORPH_SESSION_ID=now")
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("%s: %v", mode, err)
+				}
+				return string(out)
+			}
+			if out := script("file"); out != "" {
+				t.Fatalf("a file's hook printed %q", out)
+			}
+			var state struct {
+				Badges []struct {
+					ID     string `json:"id"`
+					Earned string `json:"earned"`
+					Count  int    `json:"count"`
+				} `json:"badges"`
+				Totals map[string]int `json:"totals"`
+			}
+			kept, err := os.ReadFile(filepath.Join(p.DataDir, "state.json"))
+			if err != nil || json.Unmarshal(kept, &state) != nil || strings.Contains(string(kept), "goal") {
+				t.Fatalf("state.json = %s, %v", kept, err)
+			}
+			var earned []string
+			for _, badge := range state.Badges {
+				if badge.Earned != "" {
+					earned = append(earned, badge.ID)
+					want := today
+					if day, ok := c.days[badge.ID]; ok {
+						want = day
+					}
+					if badge.Earned != want {
+						t.Errorf("%s was earned %s, not %s", badge.ID, badge.Earned, want)
+					}
+				} else if want, ok := c.open[badge.ID]; ok && badge.Count != want {
+					t.Errorf("%s counts %d, not %d", badge.ID, badge.Count, want)
+				}
+			}
+			want := append([]string{}, c.earned...)
+			sort.Strings(want)
+			sort.Strings(earned)
+			if strings.Join(earned, " ") != strings.Join(want, " ") {
+				t.Fatalf("earned:\n%s\nnot:\n%s", strings.Join(earned, " "), strings.Join(want, " "))
+			}
+			// No day of these logs is today or yesterday: the days are not running.
+			if state.Totals["streak"] != 0 || state.Totals["files"] != strings.Count(c.files["files.log"], "\n")+1 {
+				t.Fatalf("totals = %+v", state.Totals)
+			}
+			// What a file unlocked is told with the next message, once.
+			note := script("message")
+			if !strings.Contains(note, `- "Maker": the first file your agent wrote for you`) || !strings.Contains(note, "has just earned") {
+				t.Fatalf("the next message's note = %q", note)
+			}
+			if again := script("message"); strings.Contains(again, "Maker") {
+				t.Fatalf("the message after it = %q", again)
+			}
+		})
+	}
+}
+
+// The plugins kept in the repository's plugins/ folder load, each from its own folder.
 func TestRepositoryPlugins(t *testing.T) {
 	root := filepath.Join("..", "..")
 	for name, events := range map[string][]string{
@@ -521,9 +754,9 @@ func TestRepositoryPlugins(t *testing.T) {
 		"daily-mood": {EventSessionStart},
 		"take-care":  {EventUserPromptSubmit},
 	} {
-		record := Record{Source: root, Linked: true}
-		if err := resolveEntry(root, name, &record); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		record := Record{Source: root, Subdir: "plugins/" + name}
+		if err := nameRecord(root, &record); err != nil || record.Name != name {
+			t.Fatalf("%s: named %q, %v", name, record.Name, err)
 		}
 		p, err := Load(filepath.Join(root, filepath.FromSlash(record.Subdir)), LoadOptions{Name: record.Name})
 		if err != nil {

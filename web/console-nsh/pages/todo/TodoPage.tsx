@@ -86,7 +86,7 @@ function Placeholder(props: { state: TodoState; mobile?: boolean }) {
   );
 }
 
-/** Where Today starts beside the list: under the list's head, level with its composer. */
+/** Where Today starts beside the list: under the list's head, with room above its title. */
 const TODAY_TOP = 76;
 /** The column of runs beside the list and the calendar. */
 const TODAY_WIDTH = 330;

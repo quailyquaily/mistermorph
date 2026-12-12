@@ -57,6 +57,11 @@ type RuntimeValues struct {
 	ImageOptions    llm.ImageProviderOptions
 	// The transcription model is chosen by llm.routes.transcription.
 	TranscriptionTimeoutRaw string
+	// The text-to-speech model is chosen by llm.routes.speech; the voice, the way to speak and
+	// the timeout are shared.
+	SpeechTimeoutRaw   string
+	SpeechVoice        string
+	SpeechInstructions string
 
 	BedrockAWSKey          string `config:"llm.bedrock.aws_key"`
 	BedrockAWSSecret       string `config:"llm.bedrock.aws_secret"`
@@ -137,6 +142,9 @@ func RuntimeValuesFromReader(r ConfigReader) (RuntimeValues, error) {
 		Routes:                  routes,
 		ImageTimeoutRaw:         strings.TrimSpace(r.GetString("llm.image.request_timeout")),
 		TranscriptionTimeoutRaw: strings.TrimSpace(r.GetString("llm.transcription.request_timeout")),
+		SpeechTimeoutRaw:        strings.TrimSpace(r.GetString("llm.speech.request_timeout")),
+		SpeechVoice:             strings.TrimSpace(r.GetString("llm.speech.voice")),
+		SpeechInstructions:      strings.TrimSpace(r.GetString("llm.speech.instructions")),
 		ImageOptions: llm.ImageProviderOptions{
 			OpenAI:     openAIImageOptions,
 			Gemini:     geminiImageOptions,
@@ -345,6 +353,80 @@ func ResolveTranscriptionClientMetadata(values RuntimeValues) (ImageClientMetada
 	return ImageClientMetadata{
 		Provider: provider,
 		Endpoint: EndpointForProviderWithValues(provider, values),
+		Model:    strings.TrimSpace(values.Model),
+	}, nil
+}
+
+// ErrSpeechRouteUnset is returned when llm.routes.speech is not set, so nothing is read aloud.
+var ErrSpeechRouteUnset = errors.New("no speech model: set llm.routes.speech to a profile with a text-to-speech model")
+
+// SpeechRouteValues returns the settings of the model that reads text aloud: the profile
+// llm.routes.speech points at. As with transcription, an unset route returns
+// ErrSpeechRouteUnset instead of falling back to the chat model, and the profile must have the
+// speech ability.
+func SpeechRouteValues(values RuntimeValues) (RuntimeValues, error) {
+	if values.Routes.ParseErr != nil {
+		return RuntimeValues{}, values.Routes.ParseErr
+	}
+	policy := values.Routes.Speech
+	if err := validateRoutePolicy(policy, RoutePurposeSpeech); err != nil {
+		return RuntimeValues{}, err
+	}
+	if strings.TrimSpace(policy.Profile) == "" {
+		return RuntimeValues{}, ErrSpeechRouteUnset
+	}
+	profile, err := ResolveProfile(values, policy.Profile)
+	if err != nil {
+		return RuntimeValues{}, err
+	}
+	if strings.TrimSpace(profile.Values.Model) == "" {
+		return RuntimeValues{}, fmt.Errorf("llm.routes.speech: profile %q has no model", profile.Name)
+	}
+	if !HasAbility(profile.Values.Abilities, AbilitySpeech) {
+		return RuntimeValues{}, fmt.Errorf("llm.routes.speech: profile %q does not have the speech ability", profile.Name)
+	}
+	return profile.Values, nil
+}
+
+// SpeechClientFromValues builds the text-to-speech client from a speech route's values (see
+// SpeechRouteValues).
+func SpeechClientFromValues(values RuntimeValues) (llm.SpeechClient, error) {
+	meta, err := ResolveSpeechClientMetadata(values)
+	if err != nil {
+		return nil, err
+	}
+	requestTimeout, err := requestTimeoutFromValue(values.SpeechTimeoutRaw, "llm.speech.request_timeout")
+	if err != nil {
+		return nil, err
+	}
+	c, err := uniaiProvider.New(uniaiProvider.Config{
+		Provider:       meta.Provider,
+		Endpoint:       strings.TrimSpace(meta.Endpoint),
+		APIKey:         strings.TrimSpace(APIKeyForProviderWithValues(meta.Provider, values)),
+		Model:          strings.TrimSpace(meta.Model),
+		RequestTimeout: requestTimeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// ResolveSpeechClientMetadata maps a profile's provider to the uniai speech provider. uniai
+// speaks through OpenAI's Realtime API (OpenAI, and APIs that serve it at their base URL).
+func ResolveSpeechClientMetadata(values RuntimeValues) (ImageClientMetadata, error) {
+	if resolved, err := ResolveRuntimeValuesInferenceProvider(values); err == nil {
+		values = resolved
+	}
+	sourceProvider := normalizeProvider(values.Provider)
+	switch sourceProvider {
+	case "openai", "openai_resp":
+	default:
+		return ImageClientMetadata{}, fmt.Errorf("provider %q does not support speech (use OpenAI with a Realtime model)", firstNonEmpty(values.InferenceProvider, sourceProvider))
+	}
+	return ImageClientMetadata{
+		Provider: "openai",
+		Endpoint: EndpointForProviderWithValues("openai", values),
 		Model:    strings.TrimSpace(values.Model),
 	}, nil
 }

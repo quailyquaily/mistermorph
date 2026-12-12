@@ -6,6 +6,8 @@
 //
 // It runs in the ChatPage component's body: its effects, timers and sockets go with the page.
 import { avatarDisplayName, avatarProfileImageStyle, topicAvatar } from "../../lib/core/avatar-identity.js";
+import { showIncognitoBar } from "../../components/frame/IncognitoBar";
+import { showVoiceMode } from "../../components/frame/VoiceMode";
 import { batch, cleanup, computed, effect, LayoutAnimation, platform, reduceMotion, signal, untracked } from "nsh";
 import { MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import type { ListRef } from "nsh";
@@ -171,6 +173,8 @@ import {
 } from "../../components/chat/filePreview";
 import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
+import { createVoiceConversation, type ConversationReply } from "../../components/chat/voiceConversation";
+import { speakable } from "../../components/chat/speakable";
 import { createTodoJobControl } from "../../components/chat/todoJob";
 import { attentionWorks, isPinnedTopic, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
 import { acknowledgeExplicitTopicView, acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
@@ -614,6 +618,8 @@ export function createChatController() {
   const composerLLMProfiles = signal<any[]>([]);
   const composerTopicLLMProfile = signal("");
   const composerLLMProfile = signal("");
+  // The `privacy` route's model, while that route is set (the runtime's /llm/profiles).
+  const composerPrivacyLLMProfile = signal<any>(null);
   const composerSkills = signal<any[]>([]);
   const composerSkillsLoading = signal(false);
   const composerSkillsError = signal("");
@@ -686,12 +692,14 @@ export function createChatController() {
   const composerAttachActive = () => Boolean(pendingWorkspaceDir());
   const chatDisclaimer = () => `${displayAgentName()} can make mistakes. Check important info.`;
   const composerLLMProfileItems = (): ComposerProfileItem[] => {
-    const defaults = composerDefaultLLMProfile() || {};
+    // An incognito conversation without a picked profile runs on the `privacy` route's model.
+    const privacy = incognitoShown() ? composerPrivacyLLMProfile() : null;
+    const defaults = privacy || composerDefaultLLMProfile() || {};
     const vendor = modelVendorMeta(defaults.modelName);
     return [
       {
         id: "chat-llm-profile-default-route",
-        title: t("chat_llm_profile_default"),
+        title: privacy ? t("chat_llm_profile_privacy") : t("chat_llm_profile_default"),
         subtitle: defaults.modelName,
         value: "",
         image: vendor.icon || undefined,
@@ -885,6 +893,33 @@ export function createChatController() {
     return { id, title: "", created_at: "", updated_at: "" };
   });
   const hasSelectedTopic = () => normalizeTopicID(selectedTopicID()) !== "";
+  /* ---------- incognito ----------
+     A topic started with the incognito button on the new-topic page: the runtime keeps it in
+     memory only (no journal, no memories written), runs it on the `privacy` route's model, and
+     erases it when it is left. `incognitoDraft` is the button's state on the new-topic page;
+     `incognitoStarted` holds the topics this view started so, until the topic list says it too. */
+  const incognitoDraft = signal(false);
+  const incognitoStarted = signal<Set<string>>(new Set());
+  const selectedTopicIncognito = () => {
+    const id = normalizeTopicID(selectedTopicID());
+    return id !== "" && (selectedTopic()?.incognito === true || incognitoStarted().has(id));
+  };
+  // The new-topic page: no topic is open (the landing), whether New Topic was pressed or not.
+  const newTopicPage = () => creatingTopic() || !hasSelectedTopic();
+  /** The conversation on screen is an incognito one, or a new topic that will be. */
+  const incognitoShown = computed(() => consoleTopicsEnabled() && (newTopicPage() ? incognitoDraft() : selectedTopicIncognito()));
+  /** The button stands on the new-topic page, where it turns the mode on, and in an incognito topic, where it leaves it. */
+  const incognitoButtonShown = () => consoleTopicsEnabled() && !chatReadonly() && showChatPane() && (newTopicPage() || selectedTopicIncognito());
+  const incognitoButtonLabel = () => (newTopicPage() ? t("chat_incognito") : t("chat_incognito_leave"));
+  function toggleIncognito() {
+    if (untracked(newTopicPage)) {
+      incognitoDraft.set(!untracked(incognitoDraft));
+      focusComposerOnDesktop();
+      return;
+    }
+    // Leaving erases the conversation: asked first, in the dialog a topic is deleted with.
+    if (untracked(selectedTopicIncognito)) confirmDeleteTopic();
+  }
   // Who the conversation's replies are from (the line above each reply), when it is not the agent
   // itself: in Solo mode a topic's replies are its avatar's, the one at work there
   // (avatar-identity.js). Solo's own replies, and every reply outside Solo mode, are the agent's, and
@@ -1367,7 +1402,12 @@ export function createChatController() {
     if (id) void router.push(endpointRoutePath(endpointState.selectedRef, `/chat/${encodeURIComponent(id)}/context`));
   }
 
-  const topicDeleteDialogText = () => t("chat_topic_delete_confirm", { title: topicTitle(topicDeleteTarget() || selectedTopic() || {}) });
+  const topicDeleteIncognito = () => {
+    const id = normalizeTopicID(topicDeleteTarget()?.id || selectedTopicID());
+    return id !== "" && (topics().some((topic) => normalizeTopicID(topic?.id) === id && topic?.incognito === true) || incognitoStarted().has(id));
+  };
+  const topicDeleteDialogText = () =>
+    topicDeleteIncognito() ? t("chat_incognito_leave_confirm") : t("chat_topic_delete_confirm", { title: topicTitle(topicDeleteTarget() || selectedTopic() || {}) });
   const workspaceReady = () => Boolean(submitEndpointRef() && workspaceTopicID());
   const workspaceBusy = () => workspaceLoading() || workspaceSaving();
   const workspaceHintText = () => {
@@ -1400,10 +1440,44 @@ export function createChatController() {
     endpointRef: () => submitEndpointRef(),
     topicID: () => workspaceTopicID(),
     items: () => chatHistoryItems(),
+    stored: () => (Array.isArray((selectedTopic() as any)?.plugins) ? (selectedTopic() as any).plugins : null),
+    save: (topicID, names, asked) => void saveTopicPlugins(topicID, names, asked),
     replyDone: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && normalizeTaskStatus(item?.status) === "done",
     replyRunning: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && !isTerminalStatus(normalizeTaskStatus(item?.status)),
     show: () => showCanvasSidebar(),
   });
+  // Keeps the plugins loaded in a topic with the topic (PUT /topics/<id>/plugins), as its tags are
+  // kept. The canvases show the new list at once and keep it while the page is open; a save that
+  // fails is said only when the person asked for the change (a reply loading one says nothing).
+  async function saveTopicPlugins(rawTopicID: string, names: string[], asked: boolean) {
+    const topicID = normalizeTopicID(rawTopicID);
+    const endpointRef = untracked(submitEndpointRef);
+    if (!topicID || !endpointRef) return;
+    try {
+      const updated = await runtimeApiFetchForEndpoint(endpointRef, `/topics/${encodeURIComponent(topicID)}/plugins`, {
+        method: "PUT",
+        body: { plugins: names },
+      });
+      if (untracked(submitEndpointRef) !== endpointRef) return;
+      const saved = Array.isArray(updated?.plugins) ? updated.plugins.map((name: unknown) => String(name || "").trim()).filter(Boolean) : names;
+      topics.update((list) => list.map((item) => (normalizeTopicID(item?.id) === topicID ? { ...item, plugins: saved } : item)));
+    } catch (error) {
+      if (asked && untracked(submitEndpointRef) === endpointRef) pushNotice({ type: "error", text: errorMessage(error, t("chat_topic_plugins_failed")) });
+    }
+  }
+  /** The composer's Plugins entry: the dialog that loads the agent's plugins in the conversation. */
+  const topicPluginsOpen = signal(false);
+  const topicPluginsAvailable = () => workspaceSidebarAvailable() && canvas.catalog().length > 0;
+  function openTopicPlugins() {
+    if (!untracked(workspaceSidebarAvailable)) return;
+    canvas.refresh();
+    topicPluginsOpen.set(true);
+  }
+  /** The switch of a plugin in that dialog: loaded, its page opens beside the conversation. */
+  function setTopicPlugin(name: string, on: boolean) {
+    if (on) canvas.open(name);
+    else canvas.unload(name);
+  }
   /** The canvas sidebar is there: asked for, beside a conversation that has a canvas. */
   function canvasSidebarOpen() {
     return canvasSidebarWanted() && workspaceSidebarAvailable() && canvas.available();
@@ -1722,6 +1796,7 @@ export function createChatController() {
     const apply = (data: any) =>
       batch(() => {
         composerDefaultLLMProfile.set(normalizeChatLLMProfileMetadata(data?.default));
+        composerPrivacyLLMProfile.set(data?.privacy ? normalizeChatLLMProfileMetadata(data.privacy) : null);
         composerLLMProfiles.set(normalizeChatLLMProfiles(data?.items));
         syncComposerLLMProfile();
       });
@@ -3038,6 +3113,19 @@ export function createChatController() {
         closeTaskStream(taskID);
         void refreshTopicActivity();
         if (untracked(consoleTopicsEnabled)) void refreshWorkspaceState();
+        // `/clear` took the conversation out of the runtime: what stays on screen is the command,
+        // its answer, and the runs still under way. (A refresh only merges, so it would keep the rest.)
+        if (status === "done" && /^\/(clear|reset)(\s|$)/i.test(String(detail?.task || "").trim())) {
+          const kept = untracked(chatHistoryItems).filter((item) => {
+            const id = String(item?.taskId || "").trim();
+            return id === key || (id !== "" && trackedTasks.has(id));
+          });
+          if (untracked(activityDetail) && !kept.some((item) => item.id === String(untracked(activityDetail)?.itemID || ""))) closeActivityDetail();
+          batch(() => {
+            replaceHistoryItems(kept);
+            historyNextCursor.set("");
+          });
+        }
         // Another device may have steered messages into this task while it ran.
         void refreshHistory();
       }
@@ -3900,6 +3988,7 @@ export function createChatController() {
       topicDeleteError.set("");
       topicDeleteDialogOpen.set(false);
       topicDeleteTarget.set(null);
+      incognitoDraft.set(false);
       creatingTopic.set(false);
       pendingWorkspaceDir.set("");
       workspaceBrowserPendingMode.set(false);
@@ -3920,6 +4009,7 @@ export function createChatController() {
   function startNewTopic() {
     batch(() => {
       soloReturn.set(null);
+      incognitoDraft.set(false);
       creatingTopic.set(true);
       selectedTopicID.set("");
       applyComposerTopicLLMProfile("");
@@ -4001,6 +4091,9 @@ export function createChatController() {
     }) as { requestBody: Record<string, any>; submittedFiles: any[]; fileReferences: any[] };
     // Marks a task the chat watches, so the agent may ask its questions here.
     requestBody.trigger = CONSOLE_CHAT_TRIGGER;
+    // The first message of a new topic with the incognito button on starts an incognito topic.
+    const startsIncognito = usesTopics && !direct && !String(requestBody.topic_id || "").trim() && untracked(incognitoDraft);
+    if (startsIncognito) requestBody.incognito = true;
 
     // The draft goes with this send: a drop still being read was made on it, not on the next one.
     if (!direct) composerDropGeneration += 1;
@@ -4084,6 +4177,10 @@ export function createChatController() {
       if (usesTopics) {
         const topicID = submittedTopicID;
         batch(() => {
+          if (startsIncognito) {
+            incognitoStarted.set(new Set([...untracked(incognitoStarted), topicID]));
+            incognitoDraft.set(false);
+          }
           creatingTopic.set(false);
           selectedTopicID.set(topicID);
           // The thread on screen is this topic's: its first exchange.
@@ -4425,6 +4522,98 @@ export function createChatController() {
     },
   });
 
+  /* ---------- voice conversation ---------- */
+
+  // The task of the message the conversation last sent: its reply is what is read aloud.
+  const talkTaskID = signal("");
+  const talk = createVoiceConversation({
+    endpointRef: () => submitEndpointRef(),
+    scope: () => {
+      const scope = composerDraftScope();
+      return `${scope.endpointRef}\n${scope.topicID}`;
+    },
+    // Both of the agent's routes: llm.routes.transcription hears, llm.routes.speech answers.
+    canConverse: async (endpointRef) => {
+      const [hears, speaks] = await Promise.all([
+        runtimeApiFetchForEndpoint(endpointRef, "/voice/transcribe"),
+        runtimeApiFetchForEndpoint(endpointRef, "/voice/speech"),
+      ]);
+      return hears?.available === true && speaks?.available === true;
+    },
+    transcribe: (endpointRef, file) => transcribeRecording(endpointRef, file),
+    release: (file) => releaseFile(file),
+    speak: async (endpointRef, text) => {
+      const clip = await runtimeApiFetchForEndpoint(endpointRef, "/voice/speech", { method: "POST", body: { text } });
+      return { data: String(clip?.audio || ""), type: String(clip?.mime_type || "audio/wav") };
+    },
+    async send(text) {
+      talkTaskID.set("");
+      const before = new Set(untracked(chatHistoryItems).map((item) => item.id));
+      if (!(await submitTask({ text, keyboardDismissed: true }))) return false;
+      // The reply's row is the agent's one the send added.
+      const row = untracked(chatHistoryItems).findLast((item) => String(item?.role || "") === "agent" && !before.has(item.id));
+      talkTaskID.set(String(row?.taskId || "").trim());
+      return talkTaskID() !== "";
+    },
+    reply(): ConversationReply | null {
+      const taskID = talkTaskID();
+      if (!taskID) return null;
+      const row = chatHistoryItems().findLast((item) => String(item?.role || "") === "agent" && String(item?.taskId || "").trim() === taskID);
+      if (!row) return null;
+      const status = String(row.status || "");
+      const failed = status === "failed" || status === "canceled";
+      // A run that waits on an answer has said what it asks: the person answers aloud.
+      const done = failed || status === "done" || status === "pending";
+      // While the row still shows the waiting hint, the reply has no words yet.
+      return { text: row.awaiting ? "" : String(row.text || ""), done, failed };
+    },
+    onError(error) {
+      const message = String(error.message || "").trim();
+      if (error.code === "speech" || error.code === "playback") {
+        pushNotice({ type: "error", text: t("chat_talk_speech_failed", { message }) });
+        return;
+      }
+      pushNotice({ type: "error", text: t(voiceErrorKey(error), { message }) });
+    },
+  });
+  // The conversation takes the window (components/frame/VoiceMode.tsx). Its words: what the
+  // person said until the reply has words, then the reply's end, as far as it is written.
+  const talkOwner = {};
+  const talkWords = () => {
+    const taskID = talkTaskID();
+    const row = taskID ? chatHistoryItems().findLast((item) => String(item?.role || "") === "agent" && String(item?.taskId || "").trim() === taskID) : null;
+    const reply = row && !row.awaiting && String(row.status || "") !== "failed" ? speakable(String(row.text || "")) : "";
+    const state = talk.state();
+    if (reply && (state === "speaking" || state === "thinking")) return reply.length > 220 ? `…${reply.slice(-220)}` : reply;
+    return state === "transcribing" || state === "thinking" ? talk.heard() : "";
+  };
+  effect(() => {
+    const on = talk.state() !== "off" && (pageShown ? pageShown() : true);
+    untracked(() =>
+      showVoiceMode(
+        talkOwner,
+        on
+          ? {
+              state: () => talk.state(),
+              level: () => talk.level(),
+              name: () => displayAgentName(),
+              status: () => t(`chat_talk_${talk.state()}`),
+              hint: () => (talk.state() === "hearing" ? t("chat_talk_tap_send") : talk.state() === "thinking" || talk.state() === "speaking" ? t("chat_talk_tap_interrupt") : ""),
+              words: talkWords,
+              endLabel: () => t("chat_talk_end"),
+              interrupt: () => talk.interrupt(),
+              end: () => talk.stop(),
+            }
+          : null,
+      ),
+    );
+  });
+  cleanup(() => showVoiceMode(talkOwner, null));
+  // The microphone is one: a conversation ends a dictation under way.
+  effect(() => {
+    if (talk.state() !== "off") untracked(() => voice.cancel());
+  });
+
   /* ---------- the rows' shared state ---------- */
 
   const previews = createArtifactPreviews();
@@ -4519,6 +4708,15 @@ export function createChatController() {
   // The topic list's activity marks follow tasks in every topic, not only the open one; the one shown is
   // what is viewed. One poll and one tracker with Solo's overview pages (lib/topicActivity.ts).
   useTopicActivity(shownTopicID);
+
+  // The mark of an incognito conversation: a bar across the window's top while one is on screen
+  // (components/frame/IncognitoBar.tsx), gone again on any other page or topic.
+  const incognitoBarOwner = {};
+  effect(() => {
+    const on = incognitoShown() && (pageShown ? pageShown() : true);
+    untracked(() => showIncognitoBar(incognitoBarOwner, on ? { label: incognitoButtonLabel, leave: toggleIncognito } : null));
+  });
+  cleanup(() => showIncognitoBar(incognitoBarOwner, null));
 
   effect(() => {
     void selectedTopicID();
@@ -4774,6 +4972,7 @@ export function createChatController() {
     topicDeleteError,
     topicTagsError,
     voice,
+    talk,
     rowContext,
     // derived
     submitEndpointRef,
@@ -4852,6 +5051,11 @@ export function createChatController() {
     workspaceSidebarToggleLabel,
     workspacePanelTabs,
     canvas,
+    topicPluginsOpen,
+    topicPluginsAvailable,
+    openTopicPlugins,
+    closeTopicPlugins: () => topicPluginsOpen.set(false),
+    setTopicPlugin,
     canvasSidebarOpen,
     desktopCanvasSidebarVisible,
     mobileCanvasSidebarVisible,
@@ -4871,6 +5075,11 @@ export function createChatController() {
     topicDeleteAvailable,
     topicDeleteDisabled,
     topicDeleteDialogText,
+    topicDeleteIncognito,
+    incognitoShown,
+    incognitoButtonShown,
+    incognitoButtonLabel,
+    toggleIncognito,
     topicRenameAvailable,
     topicRenameDisabled,
     topicRenameRegenerateDisabled,

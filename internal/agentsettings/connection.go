@@ -54,7 +54,11 @@ func ResolveConnectionTestFieldValue(value string, source secref.Source) (string
 }
 
 func RunConnectionTest(ctx context.Context, values llmutil.RuntimeValues, opts ConnectionTestOptions) (ConnectionTestResult, error) {
-	// The model under test, as the main loop would reach it.
+	// The model under test, as the main loop would reach it were it the default model: values are
+	// that model's, a profile's or the default's, but carry the config's routes and profiles too.
+	// Left in, a main loop routed to a profile would have every test run that profile.
+	values.Routes = llmutil.RoutesConfig{}
+	values.Profiles = nil
 	route, err := llmutil.ResolveRoute(values, llmutil.RoutePurposeMainLoop)
 	if err != nil {
 		return ConnectionTestResult{}, err
@@ -76,6 +80,16 @@ func RunConnectionTest(ctx context.Context, values llmutil.RuntimeValues, opts C
 			defer closer.Close()
 		}
 		if meta, err := llmutil.ResolveTranscriptionClientMetadata(route.Values); err == nil {
+			metadata.Provider, metadata.APIBase, metadata.Model = meta.Provider, strings.TrimSpace(meta.Endpoint), meta.Model
+		}
+	}
+	if llmbench.NeedsSpeech(metadata) {
+		// A provider without speech fails the speech benchmark, not the test.
+		clients.Speech, clients.SpeechErr = llmutil.SpeechClientFromValues(route.Values)
+		if closer, ok := clients.Speech.(io.Closer); ok {
+			defer closer.Close()
+		}
+		if meta, err := llmutil.ResolveSpeechClientMetadata(route.Values); err == nil && !llmbench.NeedsTranscription(metadata) {
 			metadata.Provider, metadata.APIBase, metadata.Model = meta.Provider, strings.TrimSpace(meta.Endpoint), meta.Model
 		}
 	}

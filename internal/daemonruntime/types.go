@@ -35,6 +35,10 @@ type SubmitTaskRequest struct {
 	// child takes it in at its next step. A child that cannot take it is refused with a
 	// SteerRejectedError, and nothing is sent.
 	SteerTargetChildID string `json:"steer_target_child_id,omitempty"`
+	// Incognito starts the new topic this task brings into being (no TopicID) as an incognito
+	// one: kept in memory only, out of the journal and the memories, on the `privacy` route's
+	// model, and gone with its history when it is left. It changes nothing in an existing topic.
+	Incognito bool `json:"incognito,omitempty"`
 }
 
 type FileReference = taskdomain.FileReference

@@ -1,7 +1,9 @@
 // The canvases of a conversation (docs/plugins.md): which plugins' pages its canvas sidebar offers,
-// a tab each, and which one it shows. A conversation has a canvas once it used a plugin that has
-// one: a reply opened it with a `canvas` block, or a message named one of the plugin's skills
-// (`$plugin:skill`). The latest one used is shown, until the person or a reply chooses another.
+// a tab each, and which one it shows. They are the plugins loaded in the topic, which the runtime
+// keeps with the topic as it keeps its tags. A plugin is loaded by the person (the composer's
+// Plugins entry, "Open in chat"), by a reply that opens its page with a `canvas` block, and by a
+// message that names one of its skills (`$plugin:skill`); it stays until the person unloads it.
+// A topic the runtime keeps no list for yet shows what its loaded messages used, as before.
 import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { endpointApiFetch } from "../../lib/core/context.js";
 import { canvasBlockPlugins, canvasIntent, pluginReferences } from "../../lib/pluginCanvas";
@@ -18,6 +20,13 @@ export function createTopicCanvas(options: {
   /** The conversation a canvas can stand beside, "" when there is none. */
   topicID: () => string;
   items: () => any[];
+  /**
+   * The plugins the runtime keeps as loaded in the conversation's topic; null when it keeps no list
+   * for it yet (a topic from before the list, or one the topic list does not hold).
+   */
+  stored: () => string[] | null;
+  /** Keeps `names` as the plugins loaded in topic `topicID`; `asked` when the person asked for the change. */
+  save: (topicID: string, names: string[], asked: boolean) => void;
   /** Whether an item is a reply that has ended well, and whether it is still being written. */
   replyDone: (item: any) => boolean;
   replyRunning: (item: any) => boolean;
@@ -25,7 +34,8 @@ export function createTopicCanvas(options: {
   show: () => void;
 }) {
   // The agent's switched-on plugins that have a page, by endpoint.
-  const catalog = signal<{ endpointRef: string; plugins: CanvasPlugin[] }>({ endpointRef: "", plugins: [] });
+  // `listed`: the agent answered with its list, so a plugin that is not in it has no page to show.
+  const catalog = signal<{ endpointRef: string; plugins: CanvasPlugin[]; listed: boolean }>({ endpointRef: "", plugins: [], listed: false });
   let catalogSeq = 0;
   async function loadCatalog(endpointRef: string) {
     const seq = ++catalogSeq;
@@ -37,21 +47,32 @@ export function createTopicCanvas(options: {
       const name = String(item?.name || "").trim();
       if (name && item?.enabled === true && item?.canvas) plugins.push({ name, title: String(item.canvas.title || "").trim() || name });
     }
-    catalog.set({ endpointRef, plugins });
+    catalog.set({ endpointRef, plugins, listed: listed?.active !== false && Array.isArray(listed?.items) });
   }
   effect(() => {
     const endpointRef = String(options.endpointRef() || "").trim();
     untracked(() => {
       if (endpointRef) void loadCatalog(endpointRef);
-      else catalog.set({ endpointRef: "", plugins: [] });
+      else catalog.set({ endpointRef: "", plugins: [], listed: false });
     });
   });
   const known = () => (catalog().endpointRef === String(options.endpointRef() || "").trim() ? catalog().plugins : []);
 
-  // The canvases the conversation used, the latest last.
-  const used = computed(() => {
-    const byName = new Map<string, string>();
-    for (const plugin of known()) byName.set(plugin.name.toLowerCase(), plugin.name);
+  const key = () => `${String(options.endpointRef() || "").trim()}\n${options.topicID()}`;
+  const clean = (names: readonly unknown[]) => {
+    const out: string[] = [];
+    for (const item of names) {
+      const name = String(item || "").trim();
+      if (name && !out.some((other) => other.toLowerCase() === name.toLowerCase())) out.push(name);
+    }
+    return out;
+  };
+  // What this page changed, by conversation: it stands over what the topic list last said, which
+  // may be older (and has nothing of a topic that is not on its pages).
+  const changed = signal<Record<string, string[]>>({});
+  // A topic with no list yet has the canvases its messages used, the latest last: a reply's
+  // `canvas` block, a message naming a skill. They become its list with the first change.
+  const mentioned = computed(() => {
     const out: string[] = [];
     const add = (name: string) => {
       const at = out.indexOf(name);
@@ -65,40 +86,74 @@ export function createTopicCanvas(options: {
         if (text.includes("canvas")) for (const name of canvasBlockPlugins(text)) add(name);
       } else if (text.includes("$")) {
         for (const reference of pluginReferences(text)) {
-          const name = byName.get(reference);
-          if (name) add(name);
+          const named = known().find((plugin) => plugin.name.toLowerCase() === reference);
+          if (named) add(named.name);
         }
       }
     }
     return out;
   });
+  /** The plugins loaded in the conversation, in the order they were loaded. */
+  const loaded = computed(() => {
+    if (!options.topicID()) return [];
+    const mine = changed()[key()];
+    if (mine) return mine;
+    const stored = options.stored();
+    return stored ? clean(stored) : mentioned();
+  });
+  // The loaded ones that have a page to show: all of them until the agent has listed its plugins.
+  const used = computed(() => {
+    const list = loaded();
+    const state = catalog();
+    if (!state.listed || state.endpointRef !== String(options.endpointRef() || "").trim()) return list;
+    return list.filter((name) => state.plugins.some((plugin) => plugin.name.toLowerCase() === name.toLowerCase()));
+  });
+  const has = (name: string) => untracked(loaded).some((item) => item.toLowerCase() === name.toLowerCase());
+  function setLoaded(names: string[], asked: boolean) {
+    const topicID = untracked(options.topicID);
+    if (!topicID) return;
+    changed.set({ ...untracked(changed), [untracked(key)]: names });
+    options.save(topicID, names, asked);
+  }
+  /** Loads plugin `name` in the conversation: its page gets a tab. */
+  function load(name: string, asked = true) {
+    const next = String(name || "").trim();
+    if (next && !has(next)) setLoaded([...untracked(loaded), next], asked);
+  }
+  /** Takes plugin `name` out of the conversation: its tab goes. */
+  function unload(name: string) {
+    const gone = String(name || "").trim().toLowerCase();
+    if (!gone || !has(gone)) return;
+    if ((untracked(chosen)[untracked(key)] || "").toLowerCase() === gone) {
+      const rest = { ...untracked(chosen) };
+      delete rest[untracked(key)];
+      chosen.set(rest);
+    }
+    setLoaded(untracked(loaded).filter((item) => item.toLowerCase() !== gone), true);
+  }
 
   // What the person or a reply chose, by conversation.
   const chosen = signal<Record<string, string>>({});
-  const key = () => `${String(options.endpointRef() || "").trim()}\n${options.topicID()}`;
   const plugin = computed(() => {
     if (!options.topicID()) return "";
     const list = used();
-    return chosen()[key()] || list[list.length - 1] || "";
+    const picked = chosen()[key()] || "";
+    return list.find((name) => name === picked) || list[list.length - 1] || "";
   });
-  const titleOf = (name: string) => known().find((item) => item.name === name)?.title || name;
+  const titleOf = (name: string) => known().find((item) => item.name.toLowerCase() === name.toLowerCase())?.title || name;
   const title = () => titleOf(plugin());
-  /** The conversation's canvases, by name. */
-  const plugins = computed(() => {
-    const names = [...used()].sort();
-    const current = plugin();
-    if (current && !names.includes(current)) names.push(current);
-    return names.map((name) => ({ name, title: titleOf(name) }));
-  });
+  /** The conversation's canvases, in the order they were loaded. */
+  const plugins = computed(() => used().map((name) => ({ name, title: titleOf(name) })));
   function choose(name: string) {
     const next = String(name || "").trim();
     if (next && untracked(options.topicID)) chosen.set({ ...untracked(chosen), [untracked(key)]: next });
   }
 
-  function open(name: string) {
+  function open(name: string, asked = true) {
     const next = String(name || "").trim();
     if (!next || !untracked(options.topicID)) return;
-    choose(next);
+    load(next, asked);
+    choose(untracked(loaded).find((item) => item.toLowerCase() === next.toLowerCase()) || next);
     options.show();
   }
 
@@ -113,14 +168,25 @@ export function createTopicCanvas(options: {
         const id = String(item?.id || "").trim();
         if (!id) continue;
         if (options.replyRunning(item)) {
-          watched.add(id);
+          if (!watched.has(id)) {
+            watched.add(id);
+            // The message it answers named one of a plugin's skills: the plugin is loaded, shut.
+            const asked = items[items.indexOf(item) - 1];
+            const text = asked && String(asked?.role || "").trim().toLowerCase() !== "agent" ? String(asked?.text || "") : "";
+            if (text.includes("$")) {
+              for (const reference of pluginReferences(text)) {
+                const named = untracked(known).find((plugin) => plugin.name.toLowerCase() === reference);
+                if (named) load(named.name, false);
+              }
+            }
+          }
           continue;
         }
         if (!watched.has(id) || opened.has(id) || !options.replyDone(item)) continue;
         const names = canvasBlockPlugins(String(item?.text || ""));
         if (!names.length) continue;
         opened.add(id);
-        open(names[names.length - 1]);
+        open(names[names.length - 1], false);
       }
     });
   });
@@ -152,6 +218,17 @@ export function createTopicCanvas(options: {
     choose,
     available: () => Boolean(plugin()),
     open,
+    /** The agent's switched-on plugins that have a page: what can be loaded. */
+    catalog: known,
+    /** Asks the agent for its plugins again (one may have been installed or switched since). */
+    refresh: () => {
+      const endpointRef = String(untracked(options.endpointRef) || "").trim();
+      if (endpointRef) void loadCatalog(endpointRef);
+    },
+    /** Whether plugin `name` is loaded in the conversation. */
+    loaded: (name: string) => loaded().some((item) => item.toLowerCase() === String(name || "").trim().toLowerCase()),
+    load,
+    unload,
   };
 }
 

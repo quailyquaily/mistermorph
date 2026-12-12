@@ -6,9 +6,9 @@
 // start on; properties as rows of a 12pt label in an 88pt column beside a value on one 20pt line;
 // names at 15pt, values at 14pt, figures (dates, sizes, the window share) in mono at 12pt; icon
 // actions as 32pt squares.
-import { Image, List, Scroll, Text, token, View } from "nsh";
+import { Image, List, Scroll, signal, Text, token, View } from "nsh";
 import { Sheet } from "nsh/base";
-import { Button, holdEscape, Icon, type IconName, Kicker, Tip, TipButton, Toggle } from "../../components/ui";
+import { Button, DropdownMenu, holdEscape, Icon, type IconName, Kicker, type MenuEntry, Tip, TipButton, Toggle } from "../../components/ui";
 import { CARD_CORNERS, WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
@@ -412,11 +412,17 @@ export function WorkspacePanelTabs(props: {
   title?: string;
   /** The tabs' test name (`chat-workspace-tab` unless given). */
   name?: string;
+  /** The commands of a tab's menu (a right click on it, a long press on a touch screen); none without it. */
+  menu?: (id: string) => MenuEntry[];
   /** Hears where the tabs lie (tests): `tab-<id>` (its press target), `tab-<id>-box` (its circle), `tab-<id>-icon`. */
   onPartLayout?: PartLayoutListener;
 }) {
   const left = () => (props.phone ? PANEL_TABS_LEFT.phone : PANEL_TABS_LEFT.wide);
   const step = () => (props.phone ? HEAD_TAB_TOUCH : HEAD_TAB_SIZE);
+  // The tab whose menu is open, "" for none; the menu hangs from under that tab.
+  const menuFor = signal("");
+  const menuItems = () => (menuFor() && props.menu ? props.menu(menuFor()) : []);
+  const menuLeft = () => left() + Math.max(0, props.tabs.findIndex((tab) => tab.id === menuFor())) * step();
   // The x of the current tab's centre along the row, for the hairline's dip; none for no tab.
   const sagCenter = () => {
     const index = props.tabs.findIndex((tab) => tab.id === props.value);
@@ -436,7 +442,25 @@ export function WorkspacePanelTabs(props: {
         mobile={props.phone}
         name={props.name ?? "chat-workspace-tab"}
         onPartLayout={props.onPartLayout}
+        onMenu={props.menu ? (id) => menuFor.set(id) : undefined}
+        menuOf={menuFor()}
       />
+      <If when={props.menu}>
+        {/* The menu's anchor: nothing to see or press, under the tab the menu is of. */}
+        <View class="absolute" style={{ left: menuLeft(), top: (props.phone ? CHROME_BAR_HEIGHT : PANEL_TABS_HEIGHT) - 4, pointerEvents: menuFor() ? "auto" : "none" }}>
+          <DropdownMenu
+            trigger={<View style={{ width: step(), height: 1 }} />}
+            items={menuItems()}
+            open={menuFor() !== ""}
+            onOpenChange={(open) => {
+              if (!open) menuFor.set("");
+            }}
+            align="start"
+            label={props.tabs.find((tab) => tab.id === menuFor())?.label}
+            testID={`${props.name ?? "chat-workspace-tab"}-menu`}
+          />
+        </View>
+      </If>
       <If when={props.title} else={<View class="flex-1" />}>
         <View class="min-w-0 flex-1 justify-center pl-1.5" style={{ height: HEAD_TAB_SIZE }}>
           <Text class="text-sm text-(--text-sm) font-medium text-foreground line-clamp-1" testID="chat-canvas-title">
@@ -522,6 +546,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         trailing={props.trailing}
         title={c.canvas.title()}
         name="chat-canvas-tab"
+        menu={(id) => [{ id: "unload", label: t("chat_canvas_unload"), icon: "PhX", onSelect: () => c.canvas.unload(id) }]}
       />
       {/* The page is another's: a hairline frame sets it apart from the Console around it. */}
       <PluginCanvasView

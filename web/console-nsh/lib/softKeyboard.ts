@@ -60,9 +60,13 @@ export function dismissSoftKeyboard(fieldFocused: boolean): boolean {
 // phone paper and the centred panel). One answer for every layer, so that they all stand on the
 // same keyboard:
 //
-// - Android app: nsh draws a dialog in a window of its own, laid out above the keyboard (ModalHost):
-//   the layer already ends at the keyboard's top, and `keyboardFrame()` is only what it is short of
-//   the window (`layerAboveKeyboard`).
+// - Android app: nsh draws a dialog in a window of its own. Where the system resizes that window
+//   for the keyboard, the layer already ends at the keyboard's top, and `keyboardFrame()` is only
+//   what it is short of the window (`layerAboveKeyboard`). Where it does not (edge to edge, as
+//   Android 15 enforces: the window keeps the screen's height and the keyboard lies over its
+//   foot), the keyboard is counted as on iOS. Which one is measured, not assumed: a dialog's layer
+//   reports its height while the keyboard is up (`noteDialogLayerHeight`). Assuming the first on a
+//   Pixel 8a stood the paper under the keyboard, a bottom inset lower than without it.
 // - iOS app: `keyboardFrame()`, the keyboard over the surface's foot; the layer does not shrink.
 // - Browser: the layer is fixed to the layout viewport, which the keyboard does not shrink; the
 //   keyboard shrinks the visual viewport only, and iOS Safari also scrolls that down the layer
@@ -159,10 +163,35 @@ export function standInKeyboard(height: number | null, pan = 0) {
   keyboardStandIn.set(height === null ? null : { keyboard: Math.max(0, height), pan: Math.max(0, pan) });
 }
 
+/**
+ * Whether a layer `layerHeight` tall in a window `windowHeight` tall ends above a keyboard
+ * `keyboard` tall: it is short of the window by most of the keyboard's height. (Not all of it: the
+ * two are not always reported in the same frame.)
+ */
+export function layerEndsAboveKeyboard(layerHeight: number, windowHeight: number, keyboard: number): boolean {
+  return keyboard > 0 && layerHeight > 0 && layerHeight <= windowHeight - keyboard / 2;
+}
+
+// Android: whether the system lays a dialog's window out above the keyboard, as last measured.
+// Until a dialog has stood over a keyboard it is taken not to (edge to edge).
+const androidLayerShrinks = signal(false);
+
+/**
+ * A dialog layer's height in a window `windowHeight` tall (its `onLayout`): on Android, while the
+ * keyboard is up, it tells whether the system ends the layer above the keyboard.
+ */
+export function noteDialogLayerHeight(layerHeight: number, windowHeight: number) {
+  if (platform.os !== "android") return;
+  const keyboard = untracked(keyboardFrame).height;
+  if (!(keyboard > 0) || !(layerHeight > 0)) return;
+  const shrinks = layerEndsAboveKeyboard(layerHeight, windowHeight, keyboard);
+  if (shrinks !== untracked(androidLayerShrinks)) androidLayerShrinks.set(shrinks);
+}
+
 /** Where the software keyboard leaves a dialog's layer in view now (reactive; see above). */
 export function keyboardCover(): KeyboardCover {
   const standIn = keyboardStandIn();
   if (standIn) return { ...standIn, layerAboveKeyboard: false };
   if (browserCover) return { ...browserCover(), layerAboveKeyboard: false };
-  return { keyboard: keyboardFrame().height, pan: 0, layerAboveKeyboard: platform.os === "android" };
+  return { keyboard: keyboardFrame().height, pan: 0, layerAboveKeyboard: platform.os === "android" && androidLayerShrinks() };
 }

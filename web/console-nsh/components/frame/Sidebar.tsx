@@ -195,11 +195,14 @@ function SidebarEdge() {
       }}
       onBlur={stopKeys}
       onPress={() => setSidebarCollapsed(!sidebarCollapsed())}
-      class="group absolute bottom-0 right-0 top-0 w-1.5 flex-row justify-end"
+      class="group absolute bottom-0 right-0 top-0 w-1.5 flex-row items-center justify-center"
       style={{ cursor: "col-resize" }}
     >
+      {/* The workbench's pill, upright (the chat's canvas pane has the same: canvasPaneWidth.tsx):
+          shown only on hover, focus and while dragged. */}
       <View
-        class={`w-0.5 transition-colors duration-160 group-hover:bg-blue-light/70 group-focus:bg-blue-light/70 ${sidebarDragWidth() !== null ? "bg-blue-light/70" : ""}`}
+        class={`h-9 w-1 rounded-full transition-colors duration-160 group-hover:bg-foreground/50 group-focus:bg-foreground/50 ${sidebarDragWidth() !== null ? "bg-foreground/50" : ""}`}
+        testID="sidebar-handle"
       />
     </View>
   );

@@ -34,8 +34,25 @@ interface VoicePlatform {
     /** Runs {@code task} off the UI thread (uploads). */
     void runInBackground(Runnable task);
 
+    /**
+     * Runs {@code task} on the UI thread every {@code millis} until the answer is cancelled (the
+     * microphone's level, while a recording that asked for it runs).
+     */
+    Repeating every(long millis, Runnable task);
+
+    /** A task that repeats until it is cancelled. */
+    interface Repeating {
+        void cancel();
+    }
+
     /** A recording under way. */
     interface Recording {
+        /**
+         * The largest absolute sample since the last call, 0 to 32767 (16 bits' full scale); 0 at
+         * the first call.
+         */
+        int maxAmplitude();
+
         /** Stops recording; false when it holds no audio (stopped at once, or the recorder failed). */
         boolean stop();
 

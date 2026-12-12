@@ -27,6 +27,11 @@ func TestGrokDashboardCompleteUTF8(t *testing.T) {
 }
 
 func TestReadGrokDashboardUsage(t *testing.T) {
+	for _, key := range append(append([]string{"REQUEST_METHOD"}, grokProxyKeys...), grokNoProxyKeys...) {
+		t.Setenv(key, "")
+	}
+	t.Setenv("HTTPS_PROXY", "http://proxy.fixture.invalid:3128")
+	t.Setenv("NO_PROXY", "private.fixture.invalid")
 	for _, mode := range []string{"usage", "unsafe prompt", "hung modal"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
@@ -34,6 +39,8 @@ func TestReadGrokDashboardUsage(t *testing.T) {
 			ready := filepath.Join(dir, "submitted")
 			// This exercises the real PTY, including cursor rewrites and a loading frame.
 			const helper = `#!/bin/sh
+[ "$HTTPS_PROXY" = 'http://proxy.fixture.invalid:3128' ] &&
+  [ "$NO_PROXY" = 'private.fixture.invalid,localhost,127.0.0.1,::1,[::1]' ] || exit 19
 if [ "$*" = 'usage --json' ]; then
   printf '%s\n' "Error: can't show your plan's usage here yet" >&2
   exit 1

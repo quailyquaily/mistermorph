@@ -25,9 +25,10 @@ const LONG = [
 ];
 
 /** Seven light themes and five dark ones: short last rows in two and in three columns. */
+const REAL = { light: THEMES.filter((theme) => theme.scheme === "light"), dark: THEMES.filter((theme) => theme.scheme === "dark") };
 const MANY: Theme[] = [
-  ...LONG.map((name, index) => ({ ...THEMES[index % 2], id: `light${index + 1}`, name })),
-  ...Array.from({ length: 5 }, (_, index) => ({ ...THEMES[2 + (index % 2)], id: `dark${index + 1}`, name: `Dark ${index + 1}` })),
+  ...LONG.map((name, index) => ({ ...REAL.light[index % 2], id: `light${index + 1}`, name })),
+  ...Array.from({ length: 5 }, (_, index) => ({ ...REAL.dark[index % 2], id: `dark${index + 1}`, name: `Dark ${index + 1}` })),
 ] as Theme[];
 
 const frames = signal<Record<string, PartFrame>>({});

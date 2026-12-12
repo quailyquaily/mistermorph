@@ -13,17 +13,19 @@ plugin system.
 Install one:
 
 ```bash
-mistermorph plugins install quailyquaily/mistermorph --plugin fact-check
+mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
 ```
 
 or, from a checkout of this repository (the folder is then read in place, so edits apply at once):
 
 ```bash
-mistermorph plugins install . --plugin fact-check
+mistermorph plugins install ./plugins/fact-check
 ```
 
-In the Console: **Settings › Plugins › +**, with `quailyquaily/mistermorph` as the source and the
-plugin's name under it.
+Either way the plugin is shown first, with every command its hooks run, and installed when you
+say yes.
+
+In the Console: **Settings › Plugins › +**, with the link to the plugin's folder as the source.
 
 The `achievements` plugin, which comes inside the program, is in
 [`internal/plugins/builtin/achievements`](../internal/plugins/builtin/achievements).
@@ -40,5 +42,4 @@ Copy one of these folders. A plugin needs:
 What a `SessionStart` or `UserPromptSubmit` hook prints is a note the agent reads. A `Stop` hook
 that exits with code 2 sends the answer back, with what it wrote to standard error as the reason.
 
-Add the plugin to `.claude-plugin/marketplace.json` at the top of the repository so it can be
-installed with `--plugin`.
+Add the plugin to the table above and to the one in [docs/plugins.md](../docs/plugins.md).

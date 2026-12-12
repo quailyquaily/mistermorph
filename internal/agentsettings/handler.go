@@ -48,6 +48,11 @@ type LLMConfigFieldsUpdate struct {
 
 type LLMProfileUpdate struct {
 	OriginalName string `json:"original_name,omitempty"`
+	// CopySecretFrom names where a new profile's secrets come from: "default" for the default
+	// model, else a saved profile's name. A secret field the update leaves out takes what the
+	// source has in config.yaml (a reference stays a reference). It applies to a new profile only
+	// (no OriginalName).
+	CopySecretFrom string `json:"copy_secret_from,omitempty"`
 	LLMProfileSettingsPayload
 	providedSecretFields map[string]bool
 }

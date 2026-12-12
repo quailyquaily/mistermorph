@@ -95,8 +95,8 @@ anything uses it (the capsule navigation of the phone's bottom bar, for one). An
 area is a folder of `components/` or `pages/` (`chat`, `todo`, `settings`, `contacts`, …;
 `settings-page` counts with `settings`, a file directly in `components/` is `shared`). So the
 gallery has the shared kit (`components/ui.tsx`, `components/motion/`, `components/shared/`) and
-the parts one feature made that another took up (the chat composer on the Jobs page, the index
-column of the knowledge pages, the settings fields the Setup page uses).
+the parts one feature made that another took up (the chat's job toolbar, whose buttons the Jobs
+page uses, the index column of the knowledge pages, the settings fields the Setup page uses).
 
 Not listed, on purpose:
 

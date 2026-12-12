@@ -226,6 +226,8 @@ function pluginInstallApproval(approval) {
     version: String(preview.version || "").trim(),
     description: String(preview.description || "").trim(),
     sourceURL: String(source.url || "").trim(),
+    // The plugin's folder in the repository, "" when it is the repository itself.
+    folder: String(source.subdir || "").trim(),
     commit: commit.slice(0, 12),
     skills: (Array.isArray(preview.skills) ? preview.skills : []).filter(isPlainObject).map((skill) => ({
       name: String(skill.name || "").trim(),

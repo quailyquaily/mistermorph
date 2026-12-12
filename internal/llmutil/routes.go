@@ -17,12 +17,16 @@ const (
 	RoutePurposeHeartbeat  = "heartbeat"
 	RoutePurposeThink      = "think"
 	RoutePurposePlanCreate = "plan_create"
-	RoutePurposeImage      = "image"
+	// RoutePurposePrivacy picks the profile an incognito topic of the Console runs on.
+	RoutePurposePrivacy = "privacy"
+	RoutePurposeImage   = "image"
 	// RoutePurposeTranscription picks the speech-to-text model for voice input.
 	RoutePurposeTranscription = "transcription"
-	RouteProfileDefault       = "default"
-	ProfileSourceConfig       = "config"
-	ReasoningEffortXHigh      = "xhigh"
+	// RoutePurposeSpeech picks the text-to-speech model that reads replies aloud.
+	RoutePurposeSpeech   = "speech"
+	RouteProfileDefault  = "default"
+	ProfileSourceConfig  = "config"
+	ReasoningEffortXHigh = "xhigh"
 )
 
 type MissingProfileError struct {
@@ -93,12 +97,18 @@ type PurposeRoutes struct {
 	Heartbeat  RoutePolicyConfig `mapstructure:"heartbeat"`
 	Think      RoutePolicyConfig `mapstructure:"think"`
 	PlanCreate RoutePolicyConfig `mapstructure:"plan_create"`
+	// Privacy picks the profile for the Console's incognito topics: a model the person trusts
+	// with what should not leave, such as a local one. Unset, they run on the usual model.
+	Privacy RoutePolicyConfig `mapstructure:"privacy"`
 	// Image picks the profile for image_generate and image_edit. It takes one profile:
 	// image requests have no candidates or fallbacks.
 	Image RoutePolicyConfig `mapstructure:"image"`
 	// Transcription picks the profile that turns voice input into text. It takes one profile;
 	// unset, voice input is not transcribed.
 	Transcription RoutePolicyConfig `mapstructure:"transcription"`
+	// Speech picks the profile that reads text aloud. It takes one profile; unset, nothing is
+	// spoken.
+	Speech RoutePolicyConfig `mapstructure:"speech"`
 }
 
 type RoutesConfig struct {
@@ -408,8 +418,10 @@ func normalizePurposeRoutes(cfg PurposeRoutes) PurposeRoutes {
 	cfg.Heartbeat = normalizeRoutePolicy(cfg.Heartbeat)
 	cfg.Think = normalizeRoutePolicy(cfg.Think)
 	cfg.PlanCreate = normalizeRoutePolicy(cfg.PlanCreate)
+	cfg.Privacy = normalizeRoutePolicy(cfg.Privacy)
 	cfg.Image = normalizeRoutePolicy(cfg.Image)
 	cfg.Transcription = normalizeRoutePolicy(cfg.Transcription)
+	cfg.Speech = normalizeRoutePolicy(cfg.Speech)
 	return cfg
 }
 
@@ -449,13 +461,23 @@ func routeTargetForPurpose(routes PurposeRoutes, purpose string) RoutePolicyConf
 		return routes.Think
 	case RoutePurposePlanCreate:
 		return routes.PlanCreate
+	case RoutePurposePrivacy:
+		return routes.Privacy
 	case RoutePurposeImage:
 		return routes.Image
 	case RoutePurposeTranscription:
 		return routes.Transcription
+	case RoutePurposeSpeech:
+		return routes.Speech
 	default:
 		return RoutePolicyConfig{}
 	}
+}
+
+// RouteConfigured reports whether the config sets a route for purpose, rather than leaving it to
+// the default profile.
+func RouteConfigured(values RuntimeValues, purpose string) bool {
+	return !routePolicyEmpty(routeTargetForPurpose(values.Routes.PurposeRoutes, normalizeRoutePurpose(purpose)))
 }
 
 func normalizeRoutePurpose(purpose string) string {
@@ -464,7 +486,7 @@ func normalizeRoutePurpose(purpose string) string {
 
 func isSupportedRoutePurpose(purpose string) bool {
 	switch purpose {
-	case RoutePurposeMainLoop, RoutePurposeDecision, RoutePurposeAddressing, RoutePurposeAwareness, RoutePurposeHeartbeat, RoutePurposeThink, RoutePurposePlanCreate:
+	case RoutePurposeMainLoop, RoutePurposeDecision, RoutePurposeAddressing, RoutePurposeAwareness, RoutePurposeHeartbeat, RoutePurposeThink, RoutePurposePlanCreate, RoutePurposePrivacy:
 		return true
 	default:
 		return false
@@ -512,6 +534,9 @@ func runtimeValuesForNamedProfile(shared RuntimeValues, profile ProfileConfig) R
 		ImageTimeoutRaw:         shared.ImageTimeoutRaw,
 		ImageOptions:            shared.ImageOptions,
 		TranscriptionTimeoutRaw: shared.TranscriptionTimeoutRaw,
+		SpeechTimeoutRaw:        shared.SpeechTimeoutRaw,
+		SpeechVoice:             shared.SpeechVoice,
+		SpeechInstructions:      shared.SpeechInstructions,
 		BedrockAWSKey:           profile.Bedrock.AWSKey,
 		BedrockAWSSecret:        profile.Bedrock.AWSSecret,
 		BedrockAWSSessionToken:  profile.Bedrock.AWSSessionToken,
@@ -708,7 +733,7 @@ func validateRoutePolicy(policy RoutePolicyConfig, purpose string) error {
 	if strings.TrimSpace(policy.Profile) != "" && len(policy.Candidates) > 0 {
 		return fmt.Errorf("llm.routes.%s cannot set both profile and candidates", purpose)
 	}
-	if (purpose == RoutePurposeImage || purpose == RoutePurposeTranscription) && (len(policy.Candidates) > 0 || len(policy.FallbackProfiles) > 0) {
+	if (purpose == RoutePurposeImage || purpose == RoutePurposeTranscription || purpose == RoutePurposeSpeech) && (len(policy.Candidates) > 0 || len(policy.FallbackProfiles) > 0) {
 		return fmt.Errorf("llm.routes.%s takes one profile; candidates and fallback_profiles are not supported", purpose)
 	}
 	return nil
@@ -781,11 +806,19 @@ func parseRoutesConfig(raw map[string]any) (RoutesConfig, error) {
 	if err != nil {
 		return RoutesConfig{}, err
 	}
+	privacy, err := parseRoutePolicyValue(raw[RoutePurposePrivacy], "llm.routes."+RoutePurposePrivacy)
+	if err != nil {
+		return RoutesConfig{}, err
+	}
 	image, err := parseRoutePolicyValue(raw[RoutePurposeImage], "llm.routes."+RoutePurposeImage)
 	if err != nil {
 		return RoutesConfig{}, err
 	}
 	transcription, err := parseRoutePolicyValue(raw[RoutePurposeTranscription], "llm.routes."+RoutePurposeTranscription)
+	if err != nil {
+		return RoutesConfig{}, err
+	}
+	speech, err := parseRoutePolicyValue(raw[RoutePurposeSpeech], "llm.routes."+RoutePurposeSpeech)
 	if err != nil {
 		return RoutesConfig{}, err
 	}
@@ -798,8 +831,10 @@ func parseRoutesConfig(raw map[string]any) (RoutesConfig, error) {
 			Heartbeat:     heartbeat,
 			Think:         think,
 			PlanCreate:    planCreate,
+			Privacy:       privacy,
 			Image:         image,
 			Transcription: transcription,
+			Speech:        speech,
 		},
 	}, nil
 }

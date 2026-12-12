@@ -3,6 +3,7 @@
 package pluginscmd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"golang.org/x/term"
 )
 
 func New() *cobra.Command {
@@ -109,28 +112,149 @@ func newListCmd() *cobra.Command {
 
 func newInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "install <folder | git URL | owner/repo>",
+		Use:   "install <folder | git URL>",
 		Short: "Install a plugin",
-		Long: "Install a plugin from a local folder (linked: read in place), a git URL, or a GitHub owner/repo.\n\n" +
+		Long: "Install a plugin from a local folder (linked: read in place) or a git URL. For a plugin kept in\n" +
+			"a folder of a GitHub repository, give the link to that folder (.../tree/<branch>/<folder>).\n\n" +
+			"The plugin is fetched and read first, and shown: its skills and every shell command its hooks\n" +
+			"run. It is installed only when you say yes (--yes says it beforehand).\n\n" +
 			"A plugin's hooks are shell commands that run with your user's rights whenever the agent\n" +
 			"starts a conversation, gets a message, calls a tool or finishes a reply. Install only\n" +
 			"plugins you trust.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			entry, _ := cmd.Flags().GetString("plugin")
+			yes, _ := cmd.Flags().GetBool("yes")
 			store := plugins.NewStore(stateDir())
 			ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 			defer cancel()
-			record, err := store.Install(ctx, plugins.InstallOptions{Source: args[0], Entry: entry})
+			preview, err := store.Preview(ctx, plugins.InstallOptions{Source: args[0], FromPerson: true})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Installed %s: %s\nConversations use it from their next message.\n", record.Name, describe(store, record))
+			out := cmd.OutOrStdout()
+			printPreview(out, preview)
+			if preview.Installed {
+				return fmt.Errorf("plugin %q is already installed (update or remove it first)", preview.Name)
+			}
+			if !yes {
+				ok, err := confirmInstall(cmd.InOrStdin(), out)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					fmt.Fprintln(out, "Not installed.")
+					return nil
+				}
+			}
+			record, err := store.InstallPreviewed(plugins.PreviewedInstall{
+				PreviewID: preview.ID, Name: preview.Name, Source: preview.Source.URL, Commit: preview.Source.Commit,
+			})
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Installed %s: %s\nConversations use it from their next message.\n", record.Name, describe(store, record))
 			return nil
 		},
 	}
-	cmd.Flags().String("plugin", "", "The plugin to take from a marketplace repository that lists several.")
+	cmd.Flags().BoolP("yes", "y", false, "Install without asking, after showing the plugin.")
 	return cmd
+}
+
+// printPreview shows a fetched plugin as the person is asked about it: what it is, where it came
+// from, its skills, and every command its hooks run.
+func printPreview(out io.Writer, p plugins.Preview) {
+	title := p.Name
+	if p.Version != "" {
+		title += " " + p.Version
+	}
+	fmt.Fprintln(out, title)
+	if p.Description != "" {
+		fmt.Fprintf(out, "  %s\n", p.Description)
+	}
+	switch {
+	case p.Source.Linked:
+		fmt.Fprintf(out, "  From: %s (linked: read in place, so later changes to the folder apply)\n", p.Source.URL)
+	case p.Source.Subdir != "":
+		fmt.Fprintf(out, "  From: %s, folder %s, commit %s\n", p.Source.URL, p.Source.Subdir, shortCommit(p.Source.Commit))
+	default:
+		fmt.Fprintf(out, "  From: %s, commit %s\n", p.Source.URL, shortCommit(p.Source.Commit))
+	}
+	if len(p.Skills) > 0 {
+		fmt.Fprintf(out, "\n  Skills (%d):\n", len(p.Skills))
+		for _, skill := range p.Skills {
+			fmt.Fprintf(out, "    %s", skill.Name)
+			if skill.Description != "" {
+				fmt.Fprintf(out, "  %s", clip(skill.Description, 100))
+			}
+			fmt.Fprintln(out)
+		}
+	}
+	if len(p.Hooks) > 0 {
+		fmt.Fprintf(out, "\n  Hooks (%d): shell commands it runs by itself, with your user's rights\n", len(p.Hooks))
+		for _, hook := range p.Hooks {
+			when := hook.Event
+			if hook.Matcher != "" {
+				when += " [" + hook.Matcher + "]"
+			}
+			if hook.Async {
+				when += " (in the background)"
+			}
+			fmt.Fprintf(out, "    %s\n      %s\n", when, hook.Command)
+		}
+	}
+	if len(p.Env) > 0 {
+		names := make([]string, 0, len(p.Env))
+		for name := range p.Env {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		fmt.Fprintln(out, "\n  Sets in the environment of its hooks and of the shell tools:")
+		for _, name := range names {
+			fmt.Fprintf(out, "    %s=%s\n", name, p.Env[name])
+		}
+	}
+	if p.Canvas != nil {
+		fmt.Fprintf(out, "\n  Adds a page to the Console: %s\n", p.Canvas.Title)
+	}
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 {
+		fmt.Fprintln(out, "\n  It has no skills and no hooks.")
+	}
+	if len(p.Skipped) > 0 {
+		fmt.Fprintf(out, "\n  Not used here: %s\n", strings.Join(p.Skipped, ", "))
+	}
+	fmt.Fprintln(out)
+}
+
+func shortCommit(commit string) string {
+	if len(commit) > 12 {
+		return commit[:12]
+	}
+	return commit
+}
+
+func clip(text string, max int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if runes := []rune(text); len(runes) > max {
+		return string(runes[:max]) + "…"
+	}
+	return text
+}
+
+// confirmInstall asks whether to install the plugin just shown. Anything but y or yes is no.
+// Without a terminal to ask on there is no one to say yes: the command is refused, and --yes is
+// how a script says it.
+func confirmInstall(in io.Reader, out io.Writer) (bool, error) {
+	if file, ok := in.(*os.File); ok && !term.IsTerminal(int(file.Fd())) {
+		return false, errors.New("not installed: there is no terminal to confirm on; pass --yes to install without the question")
+	}
+	fmt.Fprint(out, "Install this plugin? [y/N] ")
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(out)
+		return false, nil
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", nil
 }
 
 func newUpdateCmd() *cobra.Command {

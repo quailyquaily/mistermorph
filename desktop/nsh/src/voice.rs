@@ -11,6 +11,11 @@
 //! created anew (0600), never opened through whatever was there before. That is Linux only for now: elsewhere, or without any of
 //! them, `support` answers [`NO_RECORDER`] and a tap on the mic says so.
 //!
+//! For a voice conversation the app also hears how loud the microphone is (feature "voiceLevel"):
+//! a recording started with a [`Level`] to tell has a meter, a thread that reads what the recorder
+//! added to its file every tenth of a second and tells the largest sample of it. The recorders
+//! are asked for short periods, so their files grow several times in that tenth.
+//!
 //! The recorder runs from a thread of its own that lives as long as the app, so on Linux it gets
 //! SIGTERM when the app goes (the parent-death signal follows the thread that forked).
 use std::{
@@ -58,11 +63,14 @@ impl Program {
     }
 
     /// Its arguments for 16 kHz mono 16-bit WAV at `out`, which speech-to-text models take as is.
+    /// Each is asked for periods of 50 ms or less (it writes its file a period at a time), so the
+    /// level meter finds new sound at every look: left alone, `arecord` writes every 125 ms, and
+    /// `pw-record` asks for 100 ms (it wrote every 20 ms on PipeWire 1.6 even so).
     fn args(self, out: &Path) -> Vec<OsString> {
         let flags: &[&str] = match self {
-            Program::PwRecord => &["--rate", "16000", "--channels", "1", "--format", "s16"],
-            Program::Parecord => &["--rate=16000", "--channels=1", "--format=s16le", "--file-format=wav"],
-            Program::Arecord => &["-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav"],
+            Program::PwRecord => &["--rate", "16000", "--channels", "1", "--format", "s16", "--latency", "50ms"],
+            Program::Parecord => &["--rate=16000", "--channels=1", "--format=s16le", "--file-format=wav", "--latency-msec=50"],
+            Program::Arecord => &["-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", "-F", "50000"],
         };
         let mut args: Vec<OsString> = flags.iter().map(OsString::from).collect();
         args.push(out.as_os_str().to_owned());
@@ -86,13 +94,13 @@ fn system_program() -> Option<(Program, PathBuf)> {
 }
 
 #[cfg(unix)]
-fn is_executable(file: &Path) -> bool {
+pub(crate) fn is_executable(file: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(file).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
-fn is_executable(file: &Path) -> bool {
+pub(crate) fn is_executable(file: &Path) -> bool {
     file.is_file()
 }
 
@@ -100,6 +108,15 @@ fn is_executable(file: &Path) -> bool {
 pub fn support() -> &'static str {
     if system_program().is_some() { "" } else { NO_RECORDER }
 }
+
+/// Hears how loud the microphone is while a recording runs: 0 (silence) to 1 (full scale), the
+/// largest sample of about the last tenth of a second, about ten times a second.
+pub type Level = Arc<dyn Fn(f64) + Send + Sync>;
+
+/// How often the meter looks at the recording and tells its level.
+const LEVEL_EVERY: Duration = Duration::from_millis(100);
+/// The bytes of [`LEVEL_EVERY`] of sound: 16 kHz, 16-bit, mono.
+const LEVEL_BYTES: u64 = 3200;
 
 type Job = Box<dyn FnOnce(&mut Worker) + Send>;
 type Locate = Arc<dyn Fn() -> Option<(Program, PathBuf)> + Send + Sync>;
@@ -154,9 +171,10 @@ impl Recorder {
 
     /// Starts recording; `reply` gets `{ ok: true }`, or `{ ok: false, error, message }` with
     /// `error` "busy", [`NO_RECORDER`], "audio-capture" (the recorder could not open the
-    /// microphone) or "failed".
-    pub fn start(&self, reply: impl FnOnce(Value) + Send + 'static) {
-        self.run(move |worker| reply(worker.start()));
+    /// microphone) or "failed". With `level`, it is told how loud the microphone is from then
+    /// until the recording is stopped or cancelled: never after either was answered.
+    pub fn start(&self, level: Option<Level>, reply: impl FnOnce(Value) + Send + 'static) {
+        self.run(move |worker| reply(worker.start(level)));
     }
 
     /// Stops recording; `reply` gets the recording, or None when nothing was recorded.
@@ -197,6 +215,75 @@ struct Session {
     child: Child,
     path: PathBuf,
     log: PathBuf,
+    meter: Option<Meter>,
+}
+
+/// The thread that tells a recording's level. It goes when `stop` is dropped.
+struct Meter {
+    stop: mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Meter {
+    /// Starts telling `level` how loud the recording at `path` is. None when the file cannot be
+    /// read or the thread cannot start: the recording goes on without levels.
+    fn start(path: &Path, level: Level) -> Option<Meter> {
+        let mut file = File::open(path).ok()?;
+        let (stop, stopped) = mpsc::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("voice-level".into())
+            .spawn(move || {
+                // Where the next unread sample is, once the file has its header.
+                let mut at: Option<u64> = None;
+                let mut next = Instant::now() + LEVEL_EVERY;
+                // Nothing is ever sent: the wait ends early only when the meter is ended.
+                while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                    next += LEVEL_EVERY;
+                    if let Some(peak) = read_level(&mut file, &mut at) {
+                        level(peak);
+                    }
+                }
+            })
+            .ok()?;
+        Some(Meter { stop, thread })
+    }
+
+    /// Ends the meter and waits for it: no level is told after this returns.
+    fn end(self) {
+        drop(self.stop);
+        let _ = self.thread.join();
+    }
+}
+
+/// The level of what a recorder added to its WAV file since the last call: the largest sample, as
+/// a fraction of full scale. `at` is where the next call reads from (None before the first sound;
+/// the first call skips all but the last tenth of a second). None when nothing was added, so a
+/// recorder that writes late is not taken for silence.
+fn read_level(file: &mut File, at: &mut Option<u64>) -> Option<f64> {
+    let len = file.metadata().ok()?.len();
+    let from = match *at {
+        Some(from) => from,
+        None => {
+            let mut head = vec![0u8; len.min(4096) as usize];
+            file.seek(SeekFrom::Start(0)).ok()?;
+            file.read_exact(&mut head).ok()?;
+            let start = data_chunk(&head)?.0 as u64 + 8;
+            // Whole samples only, counted from where the sound starts.
+            let skip = len.saturating_sub(start).saturating_sub(LEVEL_BYTES) & !1;
+            start + skip
+        }
+    };
+    *at = Some(from);
+    let fresh = len.saturating_sub(from) & !1;
+    if fresh == 0 {
+        return None;
+    }
+    let mut sound = vec![0u8; fresh as usize];
+    file.seek(SeekFrom::Start(from)).ok()?;
+    file.read_exact(&mut sound).ok()?;
+    *at = Some(from + fresh);
+    let peak = sound.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap_or(0);
+    Some((f64::from(peak) / 32768.0).min(1.0))
 }
 
 struct Worker {
@@ -208,11 +295,15 @@ struct Worker {
     session: Option<Session>,
 }
 
-/// Makes a directory in `parent` for this run's recordings: a random name, created by this call
+/// The start of the recordings' directory's name.
+const DIR_PREFIX: &str = "mistermorph-voice-";
+
+/// Makes a directory in `parent` for this run's recordings (or, src/speaker.rs, its clips): a
+/// name that starts with `prefix` and is random after it, created by this call
 /// (a name already taken, by a file, a directory or a link, is never used), open to the user only.
-fn make_private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
+pub(crate) fn make_private_dir(parent: &Path, prefix: &str) -> std::io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix("mistermorph-voice-");
+    builder.prefix(prefix);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -223,7 +314,7 @@ fn make_private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
 
 /// Creates the file `path`, which must not exist yet (not even as a dangling link), open to the
 /// user only.
-fn create_private(path: &Path) -> std::io::Result<File> {
+pub(crate) fn create_private(path: &Path) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -238,12 +329,12 @@ impl Worker {
     /// The recordings' directory, made the first time it is needed.
     fn dir(&mut self) -> std::io::Result<PathBuf> {
         if self.dir.is_none() {
-            self.dir = Some(make_private_dir(&self.parent)?);
+            self.dir = Some(make_private_dir(&self.parent, DIR_PREFIX)?);
         }
         Ok(self.dir.as_ref().map(|dir| dir.path().to_owned()).unwrap_or_default())
     }
 
-    fn start(&mut self) -> Value {
+    fn start(&mut self, level: Option<Level>) -> Value {
         if self.session.is_some() {
             return json!({ "ok": false, "error": "busy" });
         }
@@ -290,7 +381,8 @@ impl Worker {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.session = Some(Session { child, path, log });
+        let meter = level.and_then(|level| Meter::start(&path, level));
+        self.session = Some(Session { child, path, log, meter });
         json!({ "ok": true })
     }
 
@@ -298,6 +390,9 @@ impl Worker {
         let Some(mut session) = self.session.take() else {
             return Ok(None);
         };
+        if let Some(meter) = session.meter.take() {
+            meter.end();
+        }
         interrupt(&mut session.child);
         let said = read_tail(&session.log);
         let _ = std::fs::remove_file(&session.log);
@@ -320,6 +415,9 @@ impl Worker {
 
     fn cancel(&mut self) {
         if let Some(mut session) = self.session.take() {
+            if let Some(meter) = session.meter.take() {
+                meter.end();
+            }
             let _ = session.child.kill();
             let _ = session.child.wait();
             let _ = std::fs::remove_file(&session.path);
@@ -344,7 +442,7 @@ impl Drop for Worker {
 }
 
 #[cfg(target_os = "linux")]
-fn die_with_app(command: &mut Command) {
+pub(crate) fn die_with_app(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: prctl is async-signal-safe and touches no memory of the parent.
     unsafe {
@@ -356,7 +454,7 @@ fn die_with_app(command: &mut Command) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn die_with_app(_command: &mut Command) {}
+pub(crate) fn die_with_app(_command: &mut Command) {}
 
 /// Asks the recorder to finish its file (SIGINT), and kills it when it has not within [`STOP_GRACE`].
 fn interrupt(child: &mut Child) {
@@ -393,25 +491,35 @@ pub fn finish_wav(path: &Path) -> std::io::Result<u64> {
     if head.len() < 12 || &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
         return Err(invalid("not a WAV file"));
     }
+    let (at, size) = data_chunk(&head).ok_or_else(|| invalid("no sound in the WAV file"))?;
+    let start = at as u64 + 8;
+    let samples = len - start;
+    let riff = u32::try_from(len - 8).map_err(|_| invalid("the recording is too long"))?;
+    let data = u32::try_from(samples).map_err(|_| invalid("the recording is too long"))?;
+    if size != samples {
+        file.seek(SeekFrom::Start(4))?;
+        file.write_all(&riff.to_le_bytes())?;
+        file.seek(SeekFrom::Start(at as u64 + 4))?;
+        file.write_all(&data.to_le_bytes())?;
+    }
+    Ok(samples)
+}
+
+/// Where the `data` chunk of a WAV file starts in `head` (the file's first bytes) and the size it
+/// says it has; the sound follows its eight bytes. None when `head` is no WAV file or has none.
+fn data_chunk(head: &[u8]) -> Option<(usize, u64)> {
+    if head.len() < 12 || &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+        return None;
+    }
     let mut at = 12usize;
     while at + 8 <= head.len() {
         let size = u32::from_le_bytes([head[at + 4], head[at + 5], head[at + 6], head[at + 7]]) as u64;
         if &head[at..at + 4] == b"data" {
-            let start = at as u64 + 8;
-            let samples = len - start;
-            let riff = u32::try_from(len - 8).map_err(|_| invalid("the recording is too long"))?;
-            let data = u32::try_from(samples).map_err(|_| invalid("the recording is too long"))?;
-            if size != samples {
-                file.seek(SeekFrom::Start(4))?;
-                file.write_all(&riff.to_le_bytes())?;
-                file.seek(SeekFrom::Start(at as u64 + 4))?;
-                file.write_all(&data.to_le_bytes())?;
-            }
-            return Ok(samples);
+            return Some((at, size));
         }
         at += 8 + size as usize + (size as usize & 1);
     }
-    Err(invalid("no sound in the WAV file"))
+    None
 }
 
 #[cfg(test)]
@@ -519,9 +627,112 @@ mod tests {
     }
 
     fn start(recorder: &Recorder) -> Value {
+        start_with(recorder, None)
+    }
+
+    fn start_with(recorder: &Recorder, level: Option<Level>) -> Value {
         let (tx, rx) = mpsc::channel();
-        recorder.start(move |answer| tx.send(answer).unwrap());
+        recorder.start(level, move |answer| tx.send(answer).unwrap());
         rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    }
+
+    /// A recorder for the tests that hears a steady sound at half of full scale: it writes a WAV
+    /// header, then four samples of 16384 every 20 ms, until SIGINT.
+    #[cfg(target_os = "linux")]
+    fn loud_recorder(dir: &Path) -> Locate {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("arecord");
+        let body = concat!(
+            "for a; do out=$a; done\n",
+            "printf 'RIFF\\044\\000\\000\\000WAVEfmt \\020\\000\\000\\000\\001\\000\\001\\000\\200\\076\\000\\000\\000\\175\\000\\000\\002\\000\\020\\000data\\000\\000\\000\\000' > \"$out\"\n",
+            "trap 'exit 0' INT TERM\n",
+            "while :; do printf '\\000\\100\\000\\100\\000\\100\\000\\100' >> \"$out\"; sleep 0.02; done\n",
+        );
+        std::fs::write(&exe, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Arc::new(move || Some((Program::Arecord, exe.clone())))
+    }
+
+    /// A [`Level`] that keeps what it is told.
+    fn heard() -> (Level, Arc<Mutex<Vec<f64>>>) {
+        let levels = Arc::new(Mutex::new(Vec::new()));
+        let kept = levels.clone();
+        (Arc::new(move |level| kept.lock().unwrap().push(level)), levels)
+    }
+
+    #[test]
+    fn the_level_is_the_largest_sample_added_since_the_last_look() {
+        let dir = scratch("level");
+        let path = dir.join("growing.wav");
+        let mut out = File::create(&path).unwrap();
+        let mut file = File::open(&path).unwrap();
+        let mut at = None;
+        // Nothing yet, then half a header, then the header alone: no level, and nothing read.
+        assert_eq!(read_level(&mut file, &mut at), None);
+        let head = wav(0, &[]);
+        out.write_all(&head[..20]).unwrap();
+        assert_eq!(read_level(&mut file, &mut at), None);
+        assert_eq!(at, None);
+        out.write_all(&head[20..]).unwrap();
+        assert_eq!(read_level(&mut file, &mut at), None);
+        assert_eq!(at, Some(44));
+        // Samples 256, -16384 and half of the next one: the largest, whatever its sign.
+        out.write_all(&[0, 1, 0, 0xc0, 0xff]).unwrap();
+        assert_eq!(read_level(&mut file, &mut at), Some(0.5));
+        assert_eq!(at, Some(48));
+        // Nothing new is not silence.
+        assert_eq!(read_level(&mut file, &mut at), None);
+        // The rest of that sample (32767) with a quiet one: the half is not read twice or lost.
+        out.write_all(&[0x7f, 2, 0]).unwrap();
+        assert_eq!(read_level(&mut file, &mut at), Some(32767.0 / 32768.0));
+        // Silence is 0, and the most negative sample is full scale.
+        out.write_all(&[0, 0, 0, 0]).unwrap();
+        assert_eq!(read_level(&mut file, &mut at), Some(0.0));
+        out.write_all(&[0, 0x80]).unwrap();
+        assert_eq!(read_level(&mut file, &mut at), Some(1.0));
+        // A meter that starts late hears the last tenth of a second only: not the loud start.
+        let mut sound = vec![0u8, 0x40];
+        sound.extend(std::iter::repeat_n([0u8, 1], LEVEL_BYTES as usize / 2).flatten());
+        std::fs::write(&path, wav(0, &sound)).unwrap();
+        let mut file = File::open(&path).unwrap();
+        let mut at = None;
+        assert_eq!(read_level(&mut file, &mut at), Some(256.0 / 32768.0));
+        assert_eq!(at, Some(44 + sound.len() as u64));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_recording_tells_its_level_ten_times_a_second_until_it_ends() {
+        let dir = scratch("meter");
+        let recorder = Recorder::with_program(dir.clone(), loud_recorder(&dir));
+        // Stopped: nothing is told once the stop was answered.
+        let (level, levels) = heard();
+        assert_eq!(start_with(&recorder, Some(level)), json!({ "ok": true }));
+        std::thread::sleep(Duration::from_millis(650));
+        let picked = stop(&recorder).unwrap().expect("a recording");
+        let told = levels.lock().unwrap().clone();
+        assert!((4..=8).contains(&told.len()), "{told:?}");
+        assert!(told.iter().all(|level| *level == 0.5), "{told:?}");
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(levels.lock().unwrap().len(), told.len());
+        recorder.forget(&picked.path);
+        // Cancelled: the same.
+        let (level, levels) = heard();
+        assert_eq!(start_with(&recorder, Some(level)), json!({ "ok": true }));
+        std::thread::sleep(Duration::from_millis(350));
+        recorder.cancel();
+        assert!(matches!(stop(&recorder), Ok(None)));
+        let told = levels.lock().unwrap().len();
+        assert!(told >= 1, "{told}");
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(levels.lock().unwrap().len(), told);
+        // Not asked for: the recording has no meter.
+        assert_eq!(start(&recorder), json!({ "ok": true }));
+        recorder.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn stop(recorder: &Recorder) -> Result<Option<Picked>, String> {
@@ -582,7 +793,7 @@ mod tests {
         // What the app used to make, planted beforehand: never taken.
         let planted = dir.join(format!("mistermorph-voice-{}", std::process::id()));
         std::fs::create_dir_all(&planted).unwrap();
-        let (a, b) = (make_private_dir(&dir).unwrap(), make_private_dir(&dir).unwrap());
+        let (a, b) = (make_private_dir(&dir, DIR_PREFIX).unwrap(), make_private_dir(&dir, DIR_PREFIX).unwrap());
         for made in [&a, &b] {
             assert_ne!(made.path(), planted);
             assert_eq!(made.path().parent(), Some(dir.as_path()));
@@ -590,7 +801,7 @@ mod tests {
         }
         assert_ne!(a.path(), b.path());
         // Not in a parent that is not there (nor making it).
-        assert!(make_private_dir(&dir.join("gone")).is_err());
+        assert!(make_private_dir(&dir.join("gone"), DIR_PREFIX).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -705,12 +916,16 @@ mod tests {
     fn records_from_the_microphone() {
         let dir = scratch("live");
         let recorder = Recorder::new(dir.clone());
+        // When each level came, for how evenly they do.
+        let times = Arc::new(Mutex::new(Vec::new()));
+        let kept = times.clone();
+        let level: Level = Arc::new(move |level| kept.lock().unwrap().push((Instant::now(), level)));
         let (tx, rx) = mpsc::channel();
-        recorder.start(move |answer| tx.send(answer).unwrap());
+        recorder.start(Some(level), move |answer| tx.send(answer).unwrap());
         let answer = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(answer, json!({ "ok": true }), "{answer}");
         let (tx, rx) = mpsc::channel();
-        recorder.start(move |answer| tx.send(answer).unwrap());
+        recorder.start(None, move |answer| tx.send(answer).unwrap());
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap()["error"], "busy");
         std::thread::sleep(Duration::from_secs(1));
         let (tx, rx) = mpsc::channel();
@@ -719,7 +934,16 @@ mod tests {
         assert_eq!((picked.name.as_str(), picked.mime.as_str()), ("voice.wav", MIME));
         // A second at 16 kHz, 16-bit mono, give or take the recorder's start.
         assert!(picked.size > 44 + 16_000, "{}", picked.size);
+        // About ten levels in that second, none more than 150 ms after the one before.
+        let times = times.lock().unwrap().clone();
+        let gaps: Vec<u128> = times.windows(2).map(|pair| (pair[1].0 - pair[0].0).as_millis()).collect();
+        println!("levels {:?}, gaps {gaps:?} ms", times.iter().map(|t| (t.1 * 1000.0).round() / 1000.0).collect::<Vec<_>>());
+        assert!((8..=11).contains(&times.len()), "{}", times.len());
+        assert!(gaps.iter().all(|gap| *gap <= 150), "{gaps:?}");
+        assert!(times.iter().all(|(_, level)| (0.0..=1.0).contains(level)));
         recorder.forget(&picked.path);
+        // The recorder's thread forgets it: its next answer comes after.
+        assert!(matches!(stop(&recorder), Ok(None)));
         assert!(!picked.path.exists());
         recorder.shutdown();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);

@@ -16,29 +16,53 @@ const ADECK = {
 const LOCAL = { name: "notes", source: "~/plugins/notes", linked: true, enabled: false, skills: [], hooks: [] };
 const list = (...items: unknown[]) => ({ status: 200, body: { ok: true, active: true, items } });
 
-test("Plugins: an empty list says so; installing needs a source, shows the agent's error, then opens the plugin", async () => {
+const PREVIEW = {
+  preview_id: "pp_1",
+  name: "adeck",
+  version: "0.4.1",
+  description: "Pages the agent can show.",
+  source: { url: "https://github.com/acme/adeck.git", commit: "0123456789abcdef0123456789abcdef01234567", subdir: "plugins/adeck" },
+  skills: [{ name: "adeck:deck", description: "Builds a deck." }],
+  hooks: [{ event: "Stop", command: "bash hooks/stop.sh" }],
+  expires_at: "2099-01-01T00:00:00Z",
+};
+
+test("Plugins: an empty list says so; a source is previewed first, and Install installs what was shown", async () => {
   let attempt = 0;
   const { app, calls } = await openFixture({
     view: "plugins",
     api: {
       "GET /settings/plugins": list(),
-      "POST /settings/plugins/install": () => {
+      "POST /settings/plugins/preview": () => {
         attempt += 1;
-        return attempt === 1 ? { status: 400, body: { ok: false, error: "git clone: repository not found" } } : list(ADECK);
+        return attempt === 1 ? { status: 400, body: { ok: false, error: "git clone: repository not found" } } : { status: 200, body: { ok: true, preview: PREVIEW } };
       },
+      "POST /settings/plugins/install": list(ADECK),
     },
   });
+  const installs = () => calls.filter((call) => call.path === "/settings/plugins/install");
   await app.waitFor("No plugins");
   await app.press("id:plugins-add");
   await app.waitFor("id:plugins-pane");
-  await app.press("id:plugins-install");
+  await app.press("id:plugins-preview");
   await app.waitFor("Enter a source.");
-  await app.type("id:plugins-source", "acme/adeck");
-  await app.press("id:plugins-install");
+  await app.type("id:plugins-source", "https://github.com/acme/adeck/tree/main/plugins/adeck");
+  await app.press("id:plugins-preview");
   await app.waitFor("git clone: repository not found");
+  await app.press("id:plugins-preview");
+  // The plugin is shown, with the command its hook runs, and nothing is installed yet.
+  await app.waitFor("bash hooks/stop.sh");
+  expect(calls.filter((call) => call.path === "/settings/plugins/preview").at(-1)?.json).toEqual({ source: "https://github.com/acme/adeck/tree/main/plugins/adeck" });
+  for (const want of ["adeck", "0.4.1", "plugins/adeck", "@0123456789ab"]) expect(app.texts()).toContain(want);
+  expect(installs().length).toBe(0);
+  // Back keeps the source; the preview is asked for again.
+  await app.press("id:plugins-preview-back");
+  await app.waitFor("id:plugins-source");
+  await app.press("id:plugins-preview");
+  await app.waitFor("bash hooks/stop.sh");
   await app.press("id:plugins-install");
-  await app.waitFor("Pages the agent can show.");
-  expect(calls.filter((call) => call.path === "/settings/plugins/install").at(-1)?.json).toEqual({ source: "acme/adeck", plugin: "" });
+  await app.waitFor("Builds a deck.");
+  expect(installs().at(-1)?.json).toEqual({ preview_id: "pp_1", name: "adeck", source: PREVIEW.source.url, commit: PREVIEW.source.commit });
   const texts = app.texts();
   for (const want of ["0.4.1", "adeck:deck", "Builds a deck.", "SessionStart\nStop", "monitors"]) {
     expect(texts).toContain(want);

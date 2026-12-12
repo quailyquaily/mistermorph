@@ -154,18 +154,20 @@ func isGrokNoUsageHere(text string) bool {
 // ReadGrokQuota asks Grok Build for its plan's usage limit: `grok usage --json`, which the CLI
 // answers without a model or session. Only if the CLI says the shell route cannot report usage,
 // try the account-only /usage panel on its dashboard. We never read Grok's credentials or call
-// xAI's API ourselves; both reads use the same executable and coder environment.
+// xAI's API ourselves; both reads use the same executable and coder environment, with the
+// runtime's proxy inherited only for this quota check.
 func ReadGrokQuota(ctx context.Context, command string, env []string) (Quota, error) {
 	if strings.TrimSpace(command) == "" {
 		return Quota{}, fmt.Errorf("grok executable not found")
 	}
 	ctx, cancel := context.WithTimeout(ctx, GrokReadTimeout)
 	defer cancel()
+	env = grokQuotaProxyEnv(env, os.LookupEnv)
 	quota, err := readGrokUsageJSON(ctx, command, env)
 	if errors.Is(err, ErrGrokNoUsageHere) && ctx.Err() == nil {
 		return readGrokDashboardUsage(ctx, command, env)
 	}
-	return quota, err
+	return quota, grokQuotaJSONError(err, env)
 }
 
 func readGrokUsageJSON(ctx context.Context, command string, env []string) (Quota, error) {

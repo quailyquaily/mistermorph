@@ -151,7 +151,7 @@ test("the columns follow the window across the breakpoint while the dialog is op
   expectGrid(await measured(app, frames, { light: LIGHT, dark: DARK }, 2), "dark", DARK, 2, MOBILE_BREAKPOINT);
 });
 
-test("the real themes: each group one row of equal cards, every theme once, the current one ticked", async () => {
+test("the real themes: each group in rows of equal cards, every theme once, the current one ticked", async () => {
   for (const [width, columns] of [
     [390, 2],
     [1280, 3],
@@ -164,7 +164,7 @@ test("the real themes: each group one row of equal cards, every theme once, the 
     expectGrid(all, "dark", REAL_DARK, columns, width);
     for (const theme of THEMES) expect(app.count(`id:settings-theme-${theme.id}`)).toBe(1);
     // The groups keep their light and dark heads.
-    expect(app.shows("id:settings-themes-light >> text:/^light · 2$/i")).toBe(true);
+    expect(app.shows("id:settings-themes-light >> text:/^light · 3$/i")).toBe(true);
     expect(app.shows("id:settings-themes-dark >> text:/^dark · 2$/i")).toBe(true);
     expect(app.count("id:settings-theme-current")).toBe(1);
     expect(app.shows("id:settings-theme-aojashin >> id:settings-theme-current")).toBe(true);

@@ -47,7 +47,7 @@ func (t *PreviewTool) Name() string { return PreviewToolName }
 func (t *PreviewTool) Deferred() bool { return t.deps.Deferred }
 
 func (t *PreviewTool) Description() string {
-	return "Preview a plugin before installing it. Pass `source`: a git URL or a GitHub `owner/repo` (or its github.com link); for a marketplace of several plugins also `plugin`, the entry's name. " +
+	return "Preview a plugin before installing it. Pass `source`: an https git URL, or the github.com link of the repository; for a plugin kept in a folder of a repository, the github.com link of that folder (.../tree/<branch>/<folder>). " +
 		"Fetches and pins the plugin and returns its skills, the shell commands its hooks run, and what it sets in the environment. Installs nothing. " +
 		"Use it only when the user asks to install a plugin. Then call plugin_install with the returned values: its approval card shows the user this preview, and approving installs the plugin. " +
 		"If the preview fails, tell the user why and stop: never install the plugin another way (git clone, bash, write_file, `mistermorph plugins install`), since that skips the user's approval. " +
@@ -55,7 +55,7 @@ func (t *PreviewTool) Description() string {
 }
 
 func (t *PreviewTool) ParameterSchema() string {
-	return `{"type":"object","properties":{"source":{"type":"string","description":"Git URL, github.com link or GitHub owner/repo to install from."},"plugin":{"type":"string","description":"Name of the plugin inside a marketplace of several."}},"required":["source"],"additionalProperties":false}`
+	return `{"type":"object","properties":{"source":{"type":"string","description":"Https git URL to install from, or the github.com link of the repository or of the plugin's folder in it."}},"required":["source"]}`
 }
 
 func (t *PreviewTool) Execute(ctx context.Context, params map[string]any) (string, error) {
@@ -63,7 +63,7 @@ func (t *PreviewTool) Execute(ctx context.Context, params map[string]any) (strin
 	if err != nil {
 		return "", err
 	}
-	preview, err := store.Preview(ctx, InstallOptions{Source: NormalizeSource(stringParam(params, "source")), Entry: stringParam(params, "plugin")})
+	preview, err := store.Preview(ctx, InstallOptions{Source: stringParam(params, "source")})
 	if err != nil {
 		return "", err
 	}
@@ -112,26 +112,6 @@ func (t *InstallTool) Execute(_ context.Context, params map[string]any) (string,
 		"note":      "Installed and switched on. Conversations use it from their next message.",
 	}, "", "  ")
 	return string(data), nil
-}
-
-// NormalizeSource turns a github.com page link (a repository's, or one of its branch pages) into
-// the repository's clone URL, and leaves other sources alone.
-func NormalizeSource(source string) string {
-	source = strings.TrimSpace(source)
-	for _, prefix := range []string{"https://github.com/", "http://github.com/", "github.com/"} {
-		rest, ok := strings.CutPrefix(source, prefix)
-		if !ok {
-			continue
-		}
-		rest, _, _ = strings.Cut(rest, "?")
-		rest, _, _ = strings.Cut(rest, "#")
-		parts := strings.Split(strings.Trim(rest, "/"), "/")
-		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-			return source
-		}
-		return "https://github.com/" + parts[0] + "/" + strings.TrimSuffix(parts[1], ".git") + ".git"
-	}
-	return source
 }
 
 func stringParam(params map[string]any, key string) string {

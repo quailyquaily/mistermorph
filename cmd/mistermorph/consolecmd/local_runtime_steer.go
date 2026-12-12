@@ -40,12 +40,14 @@ func (r *consoleLocalRuntime) writeSteerReply(ctx context.Context, req runtimeco
 		return "", fmt.Errorf("console runtime generation is not initialized")
 	}
 	model, profile := "", ""
+	incognito := false
 	if r.store != nil {
 		if target, ok := r.store.Get(req.TaskID); ok && target != nil {
 			model, profile = target.Model, target.LLMProfile
+			incognito = r.store.TopicIncognito(target.TopicID)
 		}
 	}
-	route, model, err := resolveConsoleAdmittedRoute(generation, "", model, profile, req.TaskID)
+	route, model, err := resolveConsoleAdmittedRoute(generation, "", model, profile, req.TaskID, incognito)
 	if err != nil {
 		return "", err
 	}

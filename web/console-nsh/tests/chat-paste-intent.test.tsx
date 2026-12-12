@@ -928,18 +928,3 @@ test("while a message is edited a path is text in silence, and the host is not a
   expect([asked.length, app.count(TEXT)]).toEqual([0, 0]);
   quiet(app);
 });
-
-test("the TODO list's field keeps its pastes: no question there", async () => {
-  const asked: unknown[] = [];
-  const { app } = await openConsole({
-    runtime: "desktop",
-    features: FEATURES,
-    location: "/e/default/todo",
-    api: { "GET /proxy:/todo/tasks": { body: { items: [] } } },
-    host: { "morph.file.paste": (data: unknown) => (asked.push(data), { ok: false }) },
-  });
-  await app.waitFor(INPUT);
-  await app.paste(INPUT, { text: "/home/me/a.pdf" });
-  await sleep(150);
-  expect([app.value(INPUT), asked.length, app.count(TEXT)]).toEqual(["/home/me/a.pdf", 0, 0]);
-});

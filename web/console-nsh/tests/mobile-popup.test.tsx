@@ -11,6 +11,7 @@
 import type { Platform, SafeArea } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { mobilePopupEntrance, mobilePopupFrame, POPUP_GAP, POPUP_MAX_WIDTH, POPUP_MIN_HEIGHT } from "../lib/mobilePopup";
+import { layerEndsAboveKeyboard } from "../lib/softKeyboard";
 import { joinDateValue, splitDateValue } from "../components/shared/DateField";
 
 type Frame = { x: number; y: number; w: number; h: number };
@@ -148,6 +149,20 @@ test("the paper's place: a gap outside every inset, the keyboard in place of the
   expect(mobilePopupFrame({ width: 390, height: 844, area: { top: Number.NaN, bottom: -3 }, keyboard: Number.NaN }).bottom).toBe(12);
 });
 
+test("an Android dialog layer is measured: one the system leaves as tall as the screen counts the keyboard itself", () => {
+  // A Pixel 8a (edge to edge): the layer is the window's 914 points with a 365-point keyboard over
+  // its foot. Not above the keyboard: the paper pads by the keyboard, and ends above it.
+  expect(layerEndsAboveKeyboard(914, 914, 365)).toBe(false);
+  expect(mobilePopupFrame({ width: 411, height: 914, area: { top: 52, bottom: 24 }, keyboard: 365, layerAboveKeyboard: false }).bottom).toBe(377);
+  // A window the system resized for the keyboard: the layer is short of it by the keyboard.
+  expect(layerEndsAboveKeyboard(549, 914, 365)).toBe(true);
+  // Part-way through the keyboard's rise the layer may trail it: still the resized kind.
+  expect(layerEndsAboveKeyboard(700, 914, 365)).toBe(true);
+  // No keyboard, or no layout yet: nothing is told.
+  expect(layerEndsAboveKeyboard(914, 914, 0)).toBe(false);
+  expect(layerEndsAboveKeyboard(0, 914, 365)).toBe(false);
+});
+
 test("the paper comes from below the window's bottom edge, wherever it lands", () => {
   // A paper 300pt tall whose top is at 484: out of sight once its top is at the foot, 360pt (and a point) down.
   expect(mobilePopupEntrance(484, 300, 844)).toBe(361);
@@ -184,18 +199,23 @@ test("a date picker's value: the date, and the time when it has a time field", (
   expect(joinDateValue("2026-03-17", "", true, "2026-01-01")).toBe("2026-03-17T00:00");
 });
 
-for (const [label, options] of [
-  ["an Android phone with three-button navigation", { platform: "android", safeArea: BUTTONS }],
-  ["an iPhone", { platform: "ios", safeArea: HOME_INDICATOR }],
-  ["a narrow browser window", { platform: "linux", safeArea: null }],
-  ["a 320pt phone", { platform: "android", width: 320, height: 640, safeArea: BUTTONS }],
-  ["a phone on its side", { platform: "android", width: 844, height: 390, safeArea: SIDEWAYS }],
+// Every popup is walked through on the two windows at the ends: the narrowest phone, where a paper
+// has the least room across, and a phone on its side, with insets left and right and the least
+// room down. The windows between them differ only in their insets, so one popup of each kind
+// (SAMPLE) shows them there: the walk through all of them is most of this file's time.
+const SAMPLE = [DROPDOWNS[0], DROPDOWNS[2], DROPDOWNS[4], DROPDOWNS[6], DIALOGS[0], DIALOGS[3]];
+for (const [label, options, popups] of [
+  ["an Android phone with three-button navigation", { platform: "android", safeArea: BUTTONS }, SAMPLE],
+  ["an iPhone", { platform: "ios", safeArea: HOME_INDICATOR }, SAMPLE],
+  ["a narrow browser window", { platform: "linux", safeArea: null }, SAMPLE],
+  ["a 320pt phone", { platform: "android", width: 320, height: 640, safeArea: BUTTONS }, [...DROPDOWNS, ...DIALOGS]],
+  ["a phone on its side", { platform: "android", width: 844, height: 390, safeArea: SIDEWAYS }, [...DROPDOWNS, ...DIALOGS]],
 ] as const) {
-  test(`on ${label} every dropdown, bubble and dialog is the floating paper: gaps left, right and below, above the inset`, async () => {
+  test(`on ${label} ${popups === SAMPLE ? "a dropdown, bubble and dialog of each kind" : "every dropdown, bubble and dialog"} is the floating paper: gaps left, right and below, above the inset`, async () => {
     const run = await openFixture(options);
     const area = options.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
     const flow = run.report().flow;
-    for (const popup of [...DROPDOWNS, ...DIALOGS]) {
+    for (const popup of popups) {
       const frame = await run.show(popup.trigger, popup.name);
       // A dropdown's paper is never wider than POPUP_MAX_WIDTH; a dialog keeps its own widest.
       expectFloating(frame, run, area, 0, "widest" in popup ? popup.widest : POPUP_MAX_WIDTH);

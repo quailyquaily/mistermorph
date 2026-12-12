@@ -64,7 +64,9 @@ export interface CapsuleNavSlot {
 }
 
 /**
- * The navigation's two sizes, and the glide between them (the caller runs it, frame by frame).
+ * The navigation's two sizes, and the glide between them: the caller sets `openness` to where it
+ * goes and has the system ease the layout that follows (MobileBottomNav's `LayoutAnimation`); the
+ * captions' fade and the pill's slide take the same time here, as style transitions.
  * Without one the capsule is compact, as always.
  */
 export interface CapsuleNavExpansion {
@@ -72,8 +74,10 @@ export interface CapsuleNavExpansion {
   openness: number;
   /** Where it is going: the row's and captions' test ids name it. */
   expanded: boolean;
-  /** While it glides: the pill follows its slot frame by frame (its own slide would lag). */
+  /** While it glides: the pill moves with its slot, in the glide's time (its own slide would lag). */
   resizing: boolean;
+  /** How long a glide takes, in milliseconds (0: at once). */
+  resizeMs?: number;
   /** The row's test id, `<rowTestID>.expanded` or `.compact`. */
   rowTestID?: string;
 }
@@ -158,7 +162,13 @@ export function CapsuleNav(props: {
           accessibilityElementsHidden
           class="self-stretch overflow-hidden"
           // The caption is gone by half-way down, and comes in over the second half up.
-          style={{ height: between(0, NAV_LABEL_GAP + textPoints(NAV_LABEL_LINE), openness()), opacity: Math.max(0, openness() * 2 - 1) }}
+          style={{
+            height: between(0, NAV_LABEL_GAP + textPoints(NAV_LABEL_LINE), openness()),
+            opacity: Math.max(0, openness() * 2 - 1),
+            transitionProperty: "opacity",
+            transitionDuration: props.expansion?.resizeMs ?? 0,
+            transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+          }}
           testID={`${slot.testID}-label.${props.expansion?.expanded ? "shown" : "folded"}`}
         >
           <Text
@@ -191,9 +201,10 @@ export function CapsuleNav(props: {
             width: geometry().slot,
             transform: [{ translateX: geometry().left(activeIndex()) }],
             transitionProperty: "transform",
-            // Gliding to another slot; with its slot, frame by frame, while the capsule resizes.
-            transitionDuration: props.expansion?.resizing ? 0 : motionMs(240),
-            transitionTimingFunction: "cubic-bezier(0.2, 0.7, 0.2, 1)",
+            // Gliding to another slot; with its slot, in the glide's time and on its curve, while
+            // the capsule resizes.
+            transitionDuration: props.expansion?.resizing ? (props.expansion.resizeMs ?? 0) : motionMs(240),
+            transitionTimingFunction: props.expansion?.resizing ? "cubic-bezier(0.2, 0, 0, 1)" : "cubic-bezier(0.2, 0.7, 0.2, 1)",
           }}
         />
       </If>

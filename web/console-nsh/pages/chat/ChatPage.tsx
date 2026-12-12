@@ -41,6 +41,8 @@ import { SoloDashboard } from "../solo/SoloDashboard";
 import { createPaneStack, type PaneStack } from "../../components/motion/PaneStack";
 import { ActivityDetailPanel } from "./ActivityDetailPanel";
 import { CanvasPanel, WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
+import { CanvasPaneResizer, canvasPaneWidth } from "./canvasPaneWidth";
+import { TopicPluginsDialog } from "./TopicPluginsDialog";
 import { useWorkbench } from "../../components/frame/Workbench";
 import { CARD_CORNERS } from "../../components/corners";
 
@@ -77,6 +79,10 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
     if (menu.sheet) afterMenuGone(go);
     else go();
   }
+  function openPlugins(menu: { sheet: boolean }) {
+    if (menu.sheet) afterMenuGone(() => c.openTopicPlugins());
+    else c.openTopicPlugins();
+  }
   return (
     <ChatComposer
       testID="chat-composer"
@@ -96,6 +102,9 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       // Solo starts its work in the workspaces it knows, so its menu leads to them instead.
       manageLabel={t("chat_composer_manage_workspaces")}
       onManage={c.soloConversation() ? manageWorkspaces : undefined}
+      // The agent's plugins that have a page, to load in this conversation.
+      pluginsLabel={t("settings_plugins_title")}
+      onPlugins={c.topicPluginsAvailable() ? openPlugins : undefined}
       uploadLabel={t("chat_composer_upload_files")}
       // An edit sends text alone: the draft's files wait with the draft (chatController's MessageEdit).
       uploading={!c.messageEdit() && c.composerUploading()}
@@ -143,6 +152,22 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
             ? t("chat_composer_voice_stop")
             : t("chat_composer_voice")
       }
+      talkAvailable={c.talk.available()}
+      talkState={c.talk.state()}
+      talkLevel={c.talk.level()}
+      talkLabels={{
+        start: t("chat_talk_start"),
+        end: t("chat_talk_end"),
+        status: {
+          starting: t("chat_talk_starting"),
+          listening: t("chat_talk_listening"),
+          hearing: t("chat_talk_hearing"),
+          transcribing: t("chat_talk_transcribing"),
+          thinking: t("chat_talk_thinking"),
+          speaking: t("chat_talk_speaking"),
+        },
+        tap: { hearing: t("chat_talk_tap_send"), thinking: t("chat_talk_tap_interrupt"), speaking: t("chat_talk_tap_interrupt") },
+      }}
       voiceElapsed={c.voice.elapsed()}
       voicePreview={c.voice.preview()}
       voicePreviewEnabled={c.voice.previewable ? c.voice.previewEnabled() : null}
@@ -179,6 +204,8 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       }
       onRemoveWorkspace={() => c.removePendingWorkspace()}
       onRetryFile={(item) => c.retryComposerFile(item)}
+      onTalk={() => c.talk.toggle()}
+      onTalkInterrupt={() => c.talk.interrupt()}
       onVoice={() => c.voice.toggle()}
       onVoiceCancel={() => c.voice.cancel()}
       onVoicePreviewToggle={() => c.voice.togglePreview()}
@@ -445,7 +472,9 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
             <Text class="text-xl text-(--text-xl) font-semibold text-foreground" role="header">
               {c.deskTitle()}
             </Text>
-            <Text class="text-sm text-(--text-sm) text-muted-foreground">{c.chatPlaceholderHint()}</Text>
+            <Text class="text-sm text-(--text-sm) text-muted-foreground" testID={c.incognitoShown() ? "chat-incognito-note" : undefined}>
+              {c.incognitoShown() ? t("chat_incognito_note") : c.chatPlaceholderHint()}
+            </Text>
           </View>
           <Composer conversation={props.conversation} landing />
         </View>
@@ -570,6 +599,10 @@ export function ChatPage() {
   const SIDE_WIDTH = 314;
   const SLIDE_IN = 56;
   const rowWidth = signal(0);
+  // The whole row's width, and of it what the conversation and the canvas sidebar share: the list
+  // (or Solo's dashboard) beside them has its own.
+  const pageWidth = signal(0);
+  const canvasRoom = () => Math.max(0, pageWidth() - (c.showTopicSidebar() ? SIDE_WIDTH : 0));
   const sideX = createAnimatedValue(0);
   const mainX = createAnimatedValue(0);
   const mainInk = createAnimatedValue(1);
@@ -615,7 +648,11 @@ export function ChatPage() {
       (c.consoleTopicsEnabled() && c.workspaceSidebarAvailable() && c.showChatPane() && !(c.showChatPlaceholder() && !c.chatLoadErrorFull())));
   // The canvas toggle stands beside the panel toggle once the conversation has a canvas.
   const canvasToggleShown = () => workspaceToggleShown() && c.canvas.available();
-  const toolbarCount = () => (c.soloDashboardAvailable() ? 1 : 0) + (canvasToggleShown() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
+  // The incognito button: on the new-topic page it turns the mode on for the topic to come; in an
+  // incognito topic it is on, and a press leaves the topic (which erases it). On a phone it is in the bar.
+  const incognitoToggleShown = () => !c.mobileMode() && c.incognitoButtonShown();
+  const toolbarCount = () =>
+    (c.soloDashboardAvailable() ? 1 : 0) + (incognitoToggleShown() ? 1 : 0) + (canvasToggleShown() ? 1 : 0) + (workspaceToggleShown() ? 1 : 0);
   // On a phone the dashboard is a sheet over Solo's conversation, opened from its bar.
   const threadsOpen = signal(false);
   const hasThreadsButton = (from: ChatController) => from.soloConversationShown() && from.mobileTopicSplitEnabled();
@@ -683,8 +720,18 @@ export function ChatPage() {
   // The bar ends in the toolbar pill, as the wide window's top right corner does: in Solo mode
   // Solo's dashboard (a sheet here) and the workspace panel, else the workspace panel alone.
   const mobileActions = (view: ChatController, bar: ReturnType<typeof barOf>) =>
-    (view.soloMode() && hasThreadsButton(view)) || bar.workspace() ? (
+    (view.soloMode() && hasThreadsButton(view)) || bar.workspace() || view.incognitoButtonShown() ? (
       <ToolbarPill glass testID={view.soloMode() ? "chat-toolbar" : "chat-bar-pill"}>
+        <If when={view.incognitoButtonShown()}>
+          <ToolbarPillToggle
+            icon="PhDetective"
+            plain
+            label={view.incognitoButtonLabel()}
+            selected={view.incognitoShown()}
+            onPress={() => view.toggleIncognito()}
+            testID="chat-incognito-toggle"
+          />
+        </If>
         <If when={view.soloMode() && hasThreadsButton(view)}>
           <ToolbarPillToggle
             icon="PhSquaresFour"
@@ -822,7 +869,7 @@ export function ChatPage() {
             dashboard, a topic) leaves the keyboard focus where it is, so typing goes on in the
             composer. Since nsh 0.7 a press elsewhere ends a field's editing on the desktops and
             the web; the views in the columns are still stops of Tab, each by its own `focusable`. */}
-        <View class="flex-1 flex-row" focusable={false}>
+        <View class="flex-1 flex-row" focusable={false} onLayout={({ bounds }) => pageWidth.set(bounds.size.width)}>
           {/* The list and the conversation. In Solo mode on a wide window the list is Solo's
               dashboard, one view that stands after the conversation (at its right) while that is
               Solo's own, and before it (at its left) beside a topic: the row is then laid out from
@@ -863,14 +910,22 @@ export function ChatPage() {
             </If>
           </View>
           <If when={c.desktopRightPanelVisible()}>
-            {/* A canvas is a page of its own: the panel is wider while it shows one. */}
-            <View class={`${c.desktopCanvasSidebarVisible() ? "w-[440px]" : "w-[314px]"} pl-1`} testID="chat-right-panel">
+            {/* A canvas is a page of its own: the panel is wider while it shows one, and as wide
+                as its edge was dragged to, up to the conversation's own width. */}
+            <View
+              class="relative pl-1"
+              style={{ width: c.desktopCanvasSidebarVisible() ? canvasPaneWidth(canvasRoom()) : SIDE_WIDTH }}
+              testID="chat-right-panel"
+            >
               {/* The toolbar pill lies over the tab row's end: its room is kept there. */}
               <If
                 when={c.desktopCanvasSidebarVisible()}
                 else={<WorkspacePanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />}
               >
                 <CanvasPanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />
+              </If>
+              <If when={c.desktopCanvasSidebarVisible()}>
+                <CanvasPaneResizer room={canvasRoom} offset={4} />
               </If>
             </View>
           </If>
@@ -882,6 +937,15 @@ export function ChatPage() {
             <ToolbarPill class="absolute right-3 top-[6px]" testID="chat-toolbar">
               <If when={c.soloDashboardAvailable()}>
                 <SoloDashboardToggle c={c} />
+              </If>
+              <If when={incognitoToggleShown()}>
+                <ToolbarPillToggle
+                  icon="PhDetective"
+                  label={c.incognitoButtonLabel()}
+                  selected={c.incognitoShown()}
+                  onPress={() => c.toggleIncognito()}
+                  testID="chat-incognito-toggle"
+                />
               </If>
               <If when={canvasToggleShown()}>
                 <ToolbarPillToggle
@@ -931,6 +995,7 @@ export function ChatPage() {
           onClose={() => c.closeWorkspaceBrowser()}
           onConfirm={(dir) => void c.attachWorkspace(dir)}
         />
+        <TopicPluginsDialog c={c} />
         <PasteIntentDialog question={c.pasteQuestions.question()} onAnswer={(answer) => c.pasteQuestions.answer(answer)} onClosed={() => c.pasteQuestions.gone()} />
         <FilePreviewDialog c={c} />
         <RawJsonDialog open={c.rawDialogOpen()} json={c.rawDialogJSON()} onClose={() => c.closeRawDialog()} testID="chat-raw-json" />
@@ -941,12 +1006,17 @@ export function ChatPage() {
           onClose={() => c.closeTopicDeleteDialog()}
           icon="PhTrash"
           tone="danger"
-          title={t("chat_topic_delete_action")}
+          title={c.topicDeleteIncognito() ? t("chat_incognito_leave") : t("chat_topic_delete_action")}
           text={c.topicDeleteDialogText()}
           testID="chat-topic-delete-dialog"
           actions={[
             { id: "cancel", label: t("action_cancel"), variant: "outlined", onPress: () => c.closeTopicDeleteDialog() },
-            { id: "delete", label: t("action_delete"), variant: "danger", onPress: () => void c.deleteSelectedTopic() },
+            {
+              id: "delete",
+              label: c.topicDeleteIncognito() ? t("chat_incognito_leave_action") : t("action_delete"),
+              variant: "danger",
+              onPress: () => void c.deleteSelectedTopic(),
+            },
           ]}
         />
       </If>

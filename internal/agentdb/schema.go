@@ -21,6 +21,7 @@ func migrations() []sqlitedb.Migration {
 		{Name: "create the models last set per inference provider", SQL: providerModelsSQL},
 		{Name: "create role sets and roles", SQL: roleSetsSQL},
 		{Name: "give the models last set per inference provider their API base", SQL: providerAPIBasesSQL},
+		{Name: "let the route table hold every route purpose", SQL: openRoutePurposesSQL},
 	}
 }
 
@@ -432,4 +433,34 @@ CREATE TABLE roles (
 	model_profile TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (set_id, id)
 );
+`
+
+// openRoutePurposesSQL: llm_routes listed the purposes it took, and the list fell behind the code
+// (privacy was never in it, so saving that route failed; speech would have been the next). The
+// purposes are checked where they are written (configstore), so the table takes any. SQLite
+// cannot drop a CHECK: both tables are made again, the candidates first so dropping the routes
+// does not cascade into them.
+const openRoutePurposesSQL = `
+CREATE TABLE llm_routes_open (
+	purpose           TEXT PRIMARY KEY,
+	profile           TEXT NOT NULL DEFAULT '',
+	fallback_profiles TEXT NOT NULL DEFAULT '[]',
+	updated_at        TEXT NOT NULL,
+	updated_by        TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO llm_routes_open (purpose, profile, fallback_profiles, updated_at, updated_by)
+	SELECT purpose, profile, fallback_profiles, updated_at, updated_by FROM llm_routes;
+CREATE TABLE llm_route_candidates_open (
+	purpose  TEXT NOT NULL REFERENCES llm_routes_open (purpose) ON DELETE CASCADE,
+	position INTEGER NOT NULL,
+	profile  TEXT NOT NULL,
+	weight   INTEGER NOT NULL DEFAULT 1 CHECK (weight >= 0),
+	PRIMARY KEY (purpose, position)
+);
+INSERT INTO llm_route_candidates_open (purpose, position, profile, weight)
+	SELECT purpose, position, profile, weight FROM llm_route_candidates;
+DROP TABLE llm_route_candidates;
+DROP TABLE llm_routes;
+ALTER TABLE llm_routes_open RENAME TO llm_routes;
+ALTER TABLE llm_route_candidates_open RENAME TO llm_route_candidates;
 `

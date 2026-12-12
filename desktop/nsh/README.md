@@ -16,6 +16,7 @@ stops it on quit.
 | `src/update_install.rs` | "Restart to update": replaces the AppImage or the `.app` with the downloaded package and starts it |
 | `update-signing.pub` | The public key update manifests are signed with, compiled in by `build.rs` |
 | `src/paste.rs` | The local files a paste names |
+| `src/voice.rs`, `src/speaker.rs` | The microphone (the system's recorder, and its level for a voice conversation) and the speaker (the system's player) |
 | `src/files.rs` | Picked files, uploads (multipart or raw, with progress; profile image re-encoding), saves |
 | `src/config.rs`, `store.rs`, `window_state.rs`, `paths.rs`, `desktop_log.rs`, `notify.rs`, `startup_error.rs` | The small parts |
 

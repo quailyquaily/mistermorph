@@ -16,9 +16,9 @@ import {
   runtimeApiFetchForEndpoint,
   runtimeEndpointByRef,
 } from "../../lib/core/context.js";
+import { modelVendorMeta } from "../../lib/core/model-vendor.js";
 import { useNotice } from "../../lib/core/notices.js";
 import { captureUnsavedScopes, mergeConfigUpdates, restoreUnsavedScopes } from "../../lib/core/settings-save.js";
-import { inferenceProviderLogo } from "../../lib/core/inference-provider-logos.js";
 import {
   clearCodexLLMFields,
   clearUnmanagedLLMFields,
@@ -325,6 +325,8 @@ export type LLMProfile = ReturnType<typeof buildEmptyLLMForm> & {
   _savedName: string;
   _savedSnapshot: string;
   _draft: boolean;
+  /** A duplicate's source, until it is saved: "default" or a saved profile's name. The save sends it as `copy_secret_from`. */
+  _copySecretFrom: string;
   name: string;
   headers?: unknown;
 };
@@ -338,6 +340,7 @@ function buildLLMProfileState(data: Record<string, any> = {}): LLMProfile {
     _savedName: "",
     _savedSnapshot: "",
     _draft: false,
+    _copySecretFrom: "",
     name: "",
     ...buildEmptyLLMForm(),
     ...(data && typeof data === "object" ? data : {}),
@@ -1282,18 +1285,12 @@ export function createSettingsStore() {
     const model = trimText(profile?.model);
     return [provider, model].filter(Boolean).join(" · ");
   }
-  // The provider's logo for a profile row, with initials when there is no logo.
+  // The mark of a profile row: its model's vendor's (lib/core/model-vendor.js), as the composer's
+  // profile list picks it, whatever the provider. A model of no known vendor, or none, has no mark
+  // (`src` null, no initials): the row draws a chip.
   function profileLogo(profile: any) {
-    const choice = profileProviderChoice(profile);
-    const logo = inferenceProviderLogo(choice) as { src?: any; className?: string };
-    const title = providerItems.find((item) => item.value === choice)?.title || "";
-    const initials = title
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((word) => word[0].toUpperCase())
-      .join("");
-    return { src: logo?.src || null, className: logo?.className || "is-fallback", text: initials || "LLM" };
+    const meta = modelVendorMeta(trimText(profile?.model)) as { vendor: string; icon: any };
+    return { src: meta.icon || null, vendor: meta.icon ? meta.vendor : "", className: meta.icon ? `is-${meta.vendor}` : "is-fallback", text: "" };
   }
 
   const defaultProviderChoice = computed<string>(() =>
@@ -1352,12 +1349,13 @@ export function createSettingsStore() {
         title: trimText(profile.name) || t("settings_agent_profile_placeholder"),
         value: trimText(profile.name),
         note: trimText(profile.model),
+        abilities: splitAbilities(profile.abilities),
       }))
       .filter((item) => item.value !== ""),
   );
   // Routes can also name the top-level model, which is the "default" profile.
   const routeProfileOptions = computed(() => [
-    { title: "default", value: "default", note: trimText(state.llm.model) },
+    { title: "default", value: "default", note: trimText(state.llm.model), abilities: splitAbilities(state.llm.abilities) },
     ...profileOptions().filter((item) => item.value !== "default"),
   ]);
 
@@ -1857,14 +1855,52 @@ export function createSettingsStore() {
     return !draft || !trimText(draft.name) || profileSaveDisabled(draft);
   });
 
-  function openAddProfileDialog() {
+  // Opens the dialog on a new draft: an empty one, or one `seed` fills.
+  function openProfileDraft(seed: ((profile: LLMProfile) => void) | null = null, data: Record<string, any> = {}) {
     if (untracked(agentSettingsReadOnly) || untracked(agentLoading) || untracked(addProfileDraft)) return;
-    const profile = buildLLMProfileState();
+    const profile = buildLLMProfileState(data);
     profile._draft = true;
+    seed?.(profile);
     batch(() => {
       state.llm.profiles = [...untracked(() => state.llm.profiles), profile];
       addProfileKey.set(profile._key);
     });
+  }
+
+  function openAddProfileDialog() {
+    openProfileDraft();
+  }
+
+  const duplicateProfileDisabled = computed(() => agentLoading() || agentSaving() || agentSettingsReadOnly() || addProfileOpen());
+
+  // Duplicate: the Add Profile dialog on a draft filled from the default model's form ("") or a
+  // saved profile's, as the form is now (unsaved edits too). The source is only read. Secrets the
+  // page does not hold stay with the server: the draft takes the source's "configured" marks and
+  // ${...} placeholders, and names the source so the save carries its stored secrets over.
+  function duplicateProfile(profileKey = "") {
+    if (untracked(duplicateProfileDisabled)) return;
+    const key = String(profileKey || "").trim();
+    const source: any = key ? untracked(() => state.llm.profiles.find((item) => item._key === key && !item._draft)) : state.llm;
+    if (!source) return;
+    const values = untracked(() => serializeLLMProfile(source));
+    let headers: unknown = {};
+    try {
+      headers = JSON.parse(values.headers_text || "{}");
+    } catch {
+      headers = null;
+    }
+    const copy = (value: unknown) => JSON.parse(JSON.stringify(obj(value)));
+    openProfileDraft(
+      (profile) => {
+        // Headers that are not valid JSON stay as typed, for the dialog to refuse.
+        if (headers === null) profile.headers_text = values.headers_text;
+        profile._envManaged = copy(untracked(() => (key ? llmProfileEnvManaged(source) : llmEnvManaged())));
+        profile._secretFields = copy(untracked(() => (key ? llmProfileSecretFields(source) : llmSecretFields())));
+        profile._secretDirty = new Set(untracked(() => (key ? source._secretDirty : llmSecretDirty())) || []);
+        profile._copySecretFrom = key ? untracked(() => trimText(source._savedName)) : "default";
+      },
+      { ...values, name: "", headers },
+    );
   }
 
   function cancelAddProfile() {
@@ -2024,6 +2060,8 @@ export function createSettingsStore() {
       reasoning_effort: llmFieldEnvRawValue(envManaged, "reasoning_effort") || trimText(profile.reasoning_effort),
       tools_emulation_mode: llmFieldEnvRawValue(envManaged, "tools_emulation_mode") || trimText(profile.tools_emulation_mode),
     };
+    // A duplicate not saved yet: its untouched secrets come from the source, on the server.
+    if (trimText(profile._copySecretFrom)) payload.copy_secret_from = trimText(profile._copySecretFrom);
     const secret = (field: string) =>
       pickedReference(llmFieldEnvRawValue(envManaged, field), profile[field]) ||
       includeSecretValue(profile[field], secretFields, secretDirty, field);
@@ -2372,6 +2410,7 @@ export function createSettingsStore() {
     },
     { id: "context", label: "Context compaction", disabled: agentLoading() || agentSaving(), onSelect: () => openContextAdvancedSettings() },
     { id: "benchmark", label: t("setup_llm_test_button"), disabled: testConnectionDisabled(), onSelect: () => void openTestConnection() },
+    { id: "duplicate", label: t("settings_agent_profile_duplicate"), disabled: duplicateProfileDisabled(), onSelect: () => duplicateProfile() },
   ]);
   function channelActionMenuItems(channel: string) {
     return [
@@ -2489,7 +2528,11 @@ export function createSettingsStore() {
       const apiKey = targetProfile ? llmFieldValue(targetProfile, targetEnv, credentialField) : llmFieldValue(state.llm, env, credentialField);
       const apiKeyRaw = targetProfile ? llmFieldEnvRawValue(targetEnv, credentialField) : llmFieldEnvRawValue(env, credentialField);
       return {
-        target_profile: targetProfile ? trimText(targetProfile._savedName) || trimText(targetProfile.name) : "",
+        // A duplicate not saved yet names its source: the server has the source's stored key, and
+        // uses it only while the provider and API base are still the source's.
+        target_profile: targetProfile
+          ? trimText(targetProfile._savedName) || trimText(targetProfile._copySecretFrom) || trimText(targetProfile.name)
+          : "",
         inference_provider: providerChoice,
         cloudflare_account_id:
           providerChoice === SETUP_PROVIDER_CLOUDFLARE
@@ -3342,6 +3385,8 @@ export function createSettingsStore() {
         storedProfile.bedrock_aws_session_token = "";
         storedProfile.cloudflare_api_token = "";
         storedProfile._secretDirty = new Set();
+        // Saved: a duplicate is an ordinary profile now, with its own secrets.
+        storedProfile._copySecretFrom = "";
         // Saved: what the form kept per provider came from the draft before it.
         providerDrafts.delete(profileKey);
         if (payload?.llm_last_models && typeof payload.llm_last_models === "object") llmLastModels.set(obj(payload.llm_last_models));
@@ -3744,6 +3789,8 @@ export function createSettingsStore() {
     addProfileSaving,
     addProfileSaveDisabled,
     openAddProfileDialog,
+    duplicateProfile,
+    duplicateProfileDisabled,
     cancelAddProfile,
     createProfile,
     saveLLMProfile,

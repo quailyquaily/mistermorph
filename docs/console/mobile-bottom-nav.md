@@ -53,10 +53,13 @@ tests drive).
 - The room pages keep for the bar (`mobileBarRoom`: list spacers, the FAB, the phone sheets'
   position) is always the expanded height, whichever state is shown. The capsule resizing
   therefore never moves page content or a control. The bottom safe-area inset is taken as before.
-- The change takes 160ms on the shared ease (`NAV_RESIZE_MS`), drawn frame by frame by the strip
-  itself: slot widths, the row's height and the active pill follow it; a label folds in height and
-  is faded out by half-way (and back in over the second half when expanding). With reduced motion
-  it is immediate. Turned round mid-way, it goes back from where it is.
+- The change takes 160ms on the shared ease (`NAV_RESIZE_MS`). The strip sets its target size at
+  once and the system eases the layout that follows (`LayoutAnimation`): slot widths, the row's and
+  the capsule's size, and each label's height. The labels' fade and the active pill's move take the
+  same time as style transitions. With reduced motion it is immediate. Turned round mid-way, it
+  goes back from where it is. (It used to be drawn from script, one layout per animation frame; on
+  a Pixel 8a each step reached the screen every second frame, beside a list scrolling at the
+  display's rate.)
 - The agent's slot keeps its portrait and its sheet, and takes no label in either state: it is not
   a destination, and the portrait is its name (its accessible name stays "Agent: …").
 - The labels are hidden from assistive technology; each slot's accessible name is its button's

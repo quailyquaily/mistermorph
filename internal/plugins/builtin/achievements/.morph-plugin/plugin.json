@@ -1,51 +1,12 @@
 {
   "name": "achievements",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Badges for what you do with your agent: your first message, a late night, a week without a gap. The agent tells you when you earn one.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "canvas": {
     "entry": "canvas/index.html",
-    "title": "Achievements",
-    "instructions": "ask {id}: the person pressed \"Ask my agent\" on the badge with that id. Run `bash \"$ACHIEVEMENTS_ROOT/hooks/achievements.sh\" show`, then tell them in two short sentences how far they are from that badge and one thing they can do next to earn it. Keep it light. Change no file.",
-    "actions": [
-      {
-        "name": "set_goal",
-        "confirm": false,
-        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/achievements.sh\" goal",
-        "timeout": 10,
-        "schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "id"
-          ],
-          "properties": {
-            "id": {
-              "type": "string",
-              "pattern": "^[a-z0-9-]{0,40}$"
-            }
-          }
-        }
-      },
-      {
-        "name": "ask",
-        "confirm": false,
-        "schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "id"
-          ],
-          "properties": {
-            "id": {
-              "type": "string",
-              "pattern": "^[a-z0-9-]{1,40}$"
-            }
-          }
-        }
-      }
-    ]
+    "title": "Achievements"
   },
   "env": {
     "ACHIEVEMENTS_ROOT": "${MORPH_PLUGIN_ROOT}",
