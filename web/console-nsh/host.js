@@ -26,6 +26,7 @@ function readStore(storage) {
 export const PAGE_COLORS = {
   aojashin: { background: "#eaf0f6", color: "#17182b" },
   spqr: { background: "#f4ecf2", color: "#221a20" },
+  zumen: { background: "#f7f8f9", color: "#15171c" },
   midnight: { background: "#121822", color: "#e6e9ef" },
   bunko: { background: "#05060b", color: "#f2f7ff" },
 };

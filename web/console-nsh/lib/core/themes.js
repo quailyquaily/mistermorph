@@ -266,6 +266,60 @@ const SPQR = palette({
   },
 });
 
+// Zumen (図面, a drawing): a white sheet drawn in ink. Every surface is the sheet itself, so hairlines
+// and not fills divide it; the filled button is ink, and blueprint blue is the one colour, kept for
+// what is chosen, checked, focused or linked.
+const ZUMEN = palette({
+  scheme: "light",
+  background: "#ffffff",
+  card: "#ffffff",
+  popover: "#ffffff",
+  dialog: "#ffffff",
+  secondary: "#f5f6f7",
+  muted: "#f1f2f4",
+  segment: "#e6e8eb",
+  sidebar: "#ffffff",
+  nav: "#f7f8f9",
+  float: "#fafbfb",
+  foreground: "#15171c",
+  subtle: "#353a43",
+  mutedForeground: "#5c626c",
+  placeholder: "#8a909a",
+  ink: "#1d5598",
+  blue: "#2463ae",
+  blueLight: "#5d8ccb",
+  blueLighter: "#b8c9e2",
+  primary: "#15171c",
+  primaryForeground: "#ffffff",
+  primaryHover: "#2b2f37",
+  primaryPress: "#000000",
+  tint: "#1c2430",
+  selection: "#2463ae",
+  shadow: "#15171c",
+  ok: "#1f7a55",
+  danger: "#c0392b",
+  dangerHover: "#aa3226",
+  dangerPress: "#952b21",
+  warn: "#9a5f0b",
+  warnDark: "#7d4c08",
+  warnHover: "#89540a",
+  warnPress: "#784908",
+  info: "#2463ae",
+  pending: "#8a6a10",
+  onAccent: "#ffffff",
+  charts: ["#2463ae", "#d2603a", "#2a8a6a", "#b98a1f", "#9047b8", "#3a4150"],
+  mainnav: {
+    fill: "#f7f8f9",
+    foreground: "#15171c",
+    subtle: "#353a43",
+    muted: "#5c626c",
+    icon: "#2463ae",
+    selection: "#2463ae1a",
+    hover: "#1c24300d",
+    line: "#1c243024",
+  },
+});
+
 /** The theme a device has when it chose none. */
 export const DEFAULT_THEME = "aojashin";
 
@@ -291,6 +345,15 @@ export const THEMES = [
     builtIn: false,
     vars: SPQR,
     shared: { "radius-control": "6px", "radius-card": "8px", "radius-popover": "8px", "radius-dialog": "12px" },
+  },
+  {
+    id: "zumen",
+    name: "Zumen",
+    scheme: "light",
+    summaryKey: "settings_theme_summary_zumen",
+    builtIn: false,
+    vars: ZUMEN,
+    shared: { "radius-control": "5px", "radius-card": "8px", "radius-popover": "8px", "radius-dialog": "12px" },
   },
   {
     id: "midnight",

@@ -53,8 +53,8 @@ async function choose(app: App, id: string) {
   await app.waitFor("id:settings-themes", { state: "gone" });
 }
 
-test("stage 1 has four themes, two light and two dark, and each has every token", () => {
-  expect(THEMES.map((item) => `${item.id}:${item.scheme}`)).toEqual(["aojashin:light", "spqr:light", "midnight:dark", "bunko:dark"]);
+test("there are five themes, three light and two dark, and each has every token", () => {
+  expect(THEMES.map((item) => `${item.id}:${item.scheme}`)).toEqual(["aojashin:light", "spqr:light", "zumen:light", "midnight:dark", "bunko:dark"]);
   expect(DEFAULT_THEME).toBe("aojashin");
   const names = Object.keys(vars.light);
   for (const item of THEMES) expect(`${item.id} ${Object.keys(item.vars).sort().join()}`).toBe(`${item.id} ${[...names].sort().join()}`);
@@ -144,7 +144,7 @@ test("the console opens in Aojashin, also on a system that is dark", async () =>
   expect(writes(app)).toEqual([]);
 });
 
-test("Settings shows the current theme only; the Themes dialog shows all four, grouped, and switches at once", async () => {
+test("Settings shows the current theme only; the Themes dialog shows all five, grouped, and switches at once", async () => {
   const { app } = await openConsole(SETTINGS);
   await app.waitFor("id:settings-theme");
   expect(app.shows("id:settings-theme >> text:Slate blue on cool paper")).toBe(true);
@@ -152,7 +152,7 @@ test("Settings shows the current theme only; the Themes dialog shows all four, g
   await app.press("id:settings-theme-row");
   await app.waitFor("id:settings-themes");
   for (const item of THEMES) expect(app.shows(`id:settings-theme-${item.id}`)).toBe(true);
-  expect(app.shows("id:settings-themes >> text:LIGHT · 2") || app.shows("id:settings-themes >> text:Light · 2")).toBe(true);
+  expect(app.shows("id:settings-themes >> text:LIGHT · 3") || app.shows("id:settings-themes >> text:Light · 3")).toBe(true);
   expect(app.shows("id:settings-themes >> text:DARK · 2") || app.shows("id:settings-themes >> text:Dark · 2")).toBe(true);
   // The current one alone is ticked.
   expect(app.count("id:settings-theme-current")).toBe(1);
@@ -167,9 +167,10 @@ test("Settings shows the current theme only; the Themes dialog shows all four, g
   expect(app.shows("id:settings-theme >> text:Dark")).toBe(false);
   expect(writes(app)).toEqual(["bunko"]);
   await choose(app, "spqr");
+  await choose(app, "zumen");
   await choose(app, "midnight");
   await choose(app, "aojashin");
-  expect(writes(app)).toEqual(["bunko", "spqr", "midnight", "aojashin"]);
+  expect(writes(app)).toEqual(["bunko", "spqr", "zumen", "midnight", "aojashin"]);
   expect(app.shows("id:settings-theme >> text:Aojashin")).toBe(true);
 });
 
@@ -178,6 +179,22 @@ test("S.P.Q.R.'s main navigation is dark in a light theme, and reads on it", asy
   await app.waitFor("id:settings-theme");
   expect(ground(app)).toBe(paper("spqr"));
   expect(String(app.spanStyle("id:nav-settings >> text:Settings")?.color ?? "").toLowerCase()).toBe(`${varsOf("spqr")["mainnav-foreground"]}ff`);
+});
+
+test("Zumen is a white sheet: the page, its cards and its layers are white, its lines are ink and its one colour is blue", async () => {
+  const v = varsOf("zumen");
+  for (const name of ["background", "paper", "card", "popover", "dialog", "sidebar"]) expect(`${name} ${v[name].toLowerCase()}`).toBe(`${name} #ffffff`);
+  // The filled button is the text's own ink; what is chosen or linked is the one blue.
+  expect(v.primary).toBe(v.foreground);
+  for (const name of ["info", "chart-1", "mainnav-icon", "profile-image-foreground"]) expect(`${name} ${v[name]}`).toBe(`${name} ${v.blue}`);
+  expect(v.selection.slice(0, 7)).toBe(v.blue);
+  // Its lines are one ink at three strengths, so they can divide a sheet that has no fills.
+  expect(new Set(["border", "line", "line-soft", "line-faint", "input"].map((name) => v[name].slice(0, 7))).size).toBe(1);
+  const { app } = await openConsole({ ...SETTINGS, kv: { [KEY]: "zumen" } });
+  await app.waitFor("id:settings-theme");
+  expect(ground(app)).toBe("#ffffffff");
+  expect(app.shows("id:settings-theme >> text:Zumen")).toBe(true);
+  expect(app.shows("id:settings-theme >> text:Ink lines on a white sheet")).toBe(true);
 });
 
 test("the browser's theme-color follows the theme shown: at the start and at each switch, with no reload", async () => {
