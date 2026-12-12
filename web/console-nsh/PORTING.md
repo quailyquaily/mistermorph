@@ -581,8 +581,13 @@ Headless tests prove behaviour, not the look.
   it stays open as it was (tests/dialogs-over-sidebar.test.tsx). Never draw a dialog in an
   `Overlay`, nor raise one with a z-index. A panel's own Escape binding beside the content (a
   `SidePane` column) steps aside while a popup is open (`bindPaneEscape`, components/ui.tsx).
-- On Android an nsh `Dialog` (and `Sheet`) is a window of its own, which nsh lays out above the
-  software keyboard: its root is the window's height less the keyboard's. `keyboardFrame()` still
+- On Android an nsh `Dialog` (and `Sheet`) is a window of its own. Whether it ends above the
+  software keyboard depends on the system: where the window is resized for the keyboard its root is
+  the window's height less the keyboard's; edge to edge (enforced from Android 15: a Pixel 8a on
+  the app's 0.3.181) the window keeps the screen's height and the keyboard lies over its foot. A
+  dialog's layer measures which (`noteDialogLayerHeight`, lib/softKeyboard.ts) and counts the
+  keyboard itself in the second case; assuming the first put the paper under the keyboard. Where it
+  is resized: `keyboardFrame()` still
   reports the keyboard there, so a layer that also pads by it stands a keyboard's height too high
   (`popupFrame`'s `layerAboveKeyboard`, lib/mobilePopup.ts). And as the keyboard comes up,
   nsh 0.6.0 padded the scroll view around the focused field by what the keyboard covers before the

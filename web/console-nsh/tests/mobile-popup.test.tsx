@@ -11,6 +11,7 @@
 import type { Platform, SafeArea } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { mobilePopupEntrance, mobilePopupFrame, POPUP_GAP, POPUP_MAX_WIDTH, POPUP_MIN_HEIGHT } from "../lib/mobilePopup";
+import { layerEndsAboveKeyboard } from "../lib/softKeyboard";
 import { joinDateValue, splitDateValue } from "../components/shared/DateField";
 
 type Frame = { x: number; y: number; w: number; h: number };
@@ -146,6 +147,20 @@ test("the paper's place: a gap outside every inset, the keyboard in place of the
   expect(mobilePopupFrame({ width: 390, height: 844, area: BUTTONS, keyboard: 0, layerAboveKeyboard: true }).bottom).toBe(60);
   // Insets that are not numbers count for nothing.
   expect(mobilePopupFrame({ width: 390, height: 844, area: { top: Number.NaN, bottom: -3 }, keyboard: Number.NaN }).bottom).toBe(12);
+});
+
+test("an Android dialog layer is measured: one the system leaves as tall as the screen counts the keyboard itself", () => {
+  // A Pixel 8a (edge to edge): the layer is the window's 914 points with a 365-point keyboard over
+  // its foot. Not above the keyboard: the paper pads by the keyboard, and ends above it.
+  expect(layerEndsAboveKeyboard(914, 914, 365)).toBe(false);
+  expect(mobilePopupFrame({ width: 411, height: 914, area: { top: 52, bottom: 24 }, keyboard: 365, layerAboveKeyboard: false }).bottom).toBe(377);
+  // A window the system resized for the keyboard: the layer is short of it by the keyboard.
+  expect(layerEndsAboveKeyboard(549, 914, 365)).toBe(true);
+  // Part-way through the keyboard's rise the layer may trail it: still the resized kind.
+  expect(layerEndsAboveKeyboard(700, 914, 365)).toBe(true);
+  // No keyboard, or no layout yet: nothing is told.
+  expect(layerEndsAboveKeyboard(914, 914, 0)).toBe(false);
+  expect(layerEndsAboveKeyboard(0, 914, 365)).toBe(false);
 });
 
 test("the paper comes from below the window's bottom edge, wherever it lands", () => {
