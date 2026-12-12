@@ -173,7 +173,7 @@ import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
 import { createTodoJobControl } from "../../components/chat/todoJob";
 import { attentionWorks, isPinnedTopic, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
-import { acknowledgeOpenedTopic, acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
+import { acknowledgeExplicitTopicView, acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
 import { SystemBackScope } from "../../lib/systemBack";
 import { beginTopicsPage, soloThreads as soloThreadsOfGroup, type SoloThreadGroup } from "../solo/soloWork";
 
@@ -1168,8 +1168,15 @@ export function createChatController() {
   }
 
   const saveSelectedTopicTags = (tags: string[]) => saveTopicTags(untracked(workspaceTopicID), withPinned(tags, untracked(selectedTopicPinned)));
-  const setSelectedTopicPinned = (pinned: boolean) =>
-    saveTopicTags(untracked(workspaceTopicID), withPinned(untracked(selectedTopicOrdinaryTags), Boolean(pinned)));
+  function setSelectedTopicPinned(pinned: boolean) {
+    const id = normalizeTopicID(untracked(workspaceTopicID));
+    // Pinning from the open conversation is an interaction with its shown replies. Not so for
+    // pinning by dragging an unattended topic in the list (saveTopicTags itself changes no read state).
+    if (pinned && untracked(historyItemsScope) === historyScope()) {
+      acknowledgeShownReplies(untracked(submitEndpointRef), id, untracked(chatHistoryItems));
+    }
+    return saveTopicTags(id, withPinned(untracked(selectedTopicOrdinaryTags), pinned));
+  }
 
   // Tag groups, and the pinned group in either view, fold to their heading.
   const collapsedTopicGroups = signal(loadCollapsedTopicGroups());
@@ -1532,9 +1539,8 @@ export function createChatController() {
       untracked(mobileTopicSplitEnabled) && !untracked(creatingTopic) && isSoloTopicID(normalizeTopicID(untracked(selectedTopicID))) && !isSoloTopicID(id);
     // One change: the topic is never shown for a moment as one opened another way.
     batch(() => {
-      selectTopic(id, fromSolo ? { turn: "push" } : {});
+      selectTopic(id, { turn: fromSolo ? "push" : undefined, acknowledgeOpen: true });
       if (fromSolo) soloReturn.set({ endpointRef: String(untracked(submitEndpointRef) || "").trim(), topicID: id });
-      acknowledgeOpenedTopic(id);
     });
   }
 
@@ -3259,7 +3265,12 @@ export function createChatController() {
     }
   }
 
-  async function loadHistory(options: { preserveCurrent?: boolean; keepError?: boolean } = {}) {
+  function acknowledgeShownReplies(endpointRef: string, topicID: string, items: HistoryItem[]) {
+    const completed = items.filter((item) => item.role === "agent" && item.status === "done").map((item) => item.taskId);
+    if (completed.length) acknowledgeExplicitTopicView(endpointRef, topicID, completed);
+  }
+
+  async function loadHistory(options: { preserveCurrent?: boolean; keepError?: boolean; openedTopicID?: string } = {}) {
     const scope = historyScope();
     clearPollTimers();
     clearStreamSockets();
@@ -3312,6 +3323,7 @@ export function createChatController() {
           replaceHistoryItems(next.length > 0 ? next : [emptyHistoryItem()]);
           historyLoadError.set(null);
         });
+        if (options.openedTopicID) acknowledgeShownReplies(endpointRef, options.openedTopicID, loaded);
       };
       const sendsAtStart = historySends;
       // Another conversation is on screen (or none): this one as it was last time shows while the
@@ -3877,10 +3889,11 @@ export function createChatController() {
     return isSoloTopicID(from) && last.step === "forward" ? "push" : null;
   }
 
-  function selectTopic(topicID: string, options: { replace?: boolean; turn?: "push" | "pop" } = {}) {
+  function selectTopic(topicID: string, options: { replace?: boolean; turn?: "push" | "pop"; acknowledgeOpen?: boolean } = {}) {
     const id = normalizeTopicID(topicID);
     if (!id) return;
     cancelEntryFocus();
+    const historyOptions = options.acknowledgeOpen ? { openedTopicID: id } : {};
     let loading: Promise<unknown> | null = null;
     batch(() => {
       soloReturn.set(null);
@@ -3895,11 +3908,12 @@ export function createChatController() {
       if (!options.turn) return;
       turnConversation(options.turn);
       // In the same change, so the conversation coming in never shows the other one's messages.
-      loading = loadHistory();
+      loading = loadHistory(historyOptions);
     });
     rememberTopicSelection(untracked(submitEndpointRef), id);
     syncMobileTopicView({ preferChat: true });
-    void (loading ?? loadHistory()).finally(focusComposerOnDesktop);
+    if (options.acknowledgeOpen) acknowledgeExplicitTopicView(untracked(submitEndpointRef), id);
+    void (loading ?? loadHistory(historyOptions)).finally(focusComposerOnDesktop);
     void syncChatRoute(id, options);
   }
 

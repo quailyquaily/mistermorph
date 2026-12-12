@@ -118,6 +118,30 @@ test("completion while actively viewed is acknowledged and cannot reappear", () 
   assert.equal(poll(state, [done()]), "");
 });
 
+test("an explicitly viewed reply stays read when a later activity snapshot first reports it", () => {
+  const state = tracker();
+  poll(state, [running(), running("other")]);
+  state.acknowledgeCompletions("topic", ["a"]);
+  assert.equal(poll(state, [done(), done("a", undefined, "other")]), "");
+  assert.equal(state.snapshot().get("other")?.status, "done");
+  assert.equal(poll(state, [done()]), "");
+  assert.equal(poll(state, [done("b", "2026-11-05T10:00:00Z")]), "done");
+  // A cached view of the old reply does not acknowledge the newer one.
+  state.acknowledgeCompletions("topic", ["a"]);
+  assert.equal(state.snapshot().get("topic")?.status, "done");
+  state.acknowledgeCompletions("topic", ["b"]);
+  assert.equal(state.snapshot().has("topic"), false);
+});
+
+test("explicitly viewed replies are not carried to a different endpoint", () => {
+  const state = tracker();
+  poll(state, [running()]);
+  state.acknowledgeCompletions("topic", ["a"]);
+  state.setEndpoint("endpoint-b");
+  poll(state, [running()]);
+  assert.equal(poll(state, [done()]), "done");
+});
+
 test("a selected topic is only shown on the actual chat pane, including mobile navigation", () => {
   const visible = { topicID: "topic", viewActive: true, showChatPane: true, creatingTopic: false };
   assert.equal(shownConversationTopic(visible), "topic");

@@ -75,12 +75,13 @@ function cachedViewedTopicID() {
   return isVisible() && hasFocus() ? shownTopicID() : "";
 }
 
-/** A desktop press that opened a conversation is direct evidence of a view, even when the
- *  window's attention check says otherwise. It clears only an already known completion;
- *  future replies and waiting questions or approvals are unaffected. Not for passive navigation. */
-export function acknowledgeOpenedTopic(id: string) {
-  if (!isDesktop() || !boundRef || boundRef !== untracked(topicsEndpointRef) || shownTopicID() !== id) return;
-  tracker.acknowledge(id);
+/** Opening a conversation or interacting in it on desktop is direct evidence of a view, even
+ *  when the window attention check says otherwise. Remember shown replies by task ID even if
+ *  activity has yet to report them. Not for passive navigation. */
+export function acknowledgeExplicitTopicView(ref: string, id: string, taskIDs?: string[]) {
+  if (!isDesktop() || !ref || ref !== boundRef || ref !== untracked(topicsEndpointRef) || shownTopicID() !== id) return;
+  if (taskIDs) tracker.acknowledgeCompletions(id, taskIDs);
+  else tracker.acknowledge(id);
   publish();
 }
 
