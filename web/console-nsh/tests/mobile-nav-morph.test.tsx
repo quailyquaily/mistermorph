@@ -29,7 +29,7 @@ const API: Record<string, ApiHandler> = {
 };
 const CONTACTS_PAGE = "/e/default/contacts";
 const SOLO_PAGE = "/e/default/chat/_solo";
-const NOTE = "can make mistakes. Check important info.";
+const NOTE = "can make mistakes";
 
 async function openPhone(options: Partial<ConsoleOptions> = {}) {
   const { app, calls } = await openConsole({
@@ -181,8 +181,9 @@ for (const [name, from, slot] of [
     expect(revealing.length).toBeGreaterThan(1);
     expect(revealing.every((at) => at.progress === 1 && at.edge === MOBILE_NAV_PEEK_HEIGHT && at.height === 113)).toBe(true);
     expectTurnsInPlace(all);
-    // The note once, the address Solo's, one entry of the history for the press (its redirect replaces it).
-    expect(app.texts().filter((text) => text.includes(NOTE))).toHaveLength(1);
+    // No note, the address Solo's, one entry of the history for the press (its redirect replaces it).
+    expect(app.texts().some((text) => text.includes(NOTE))).toBe(false);
+    expect(app.shows("id:mobile-nav-peek-handle")).toBe(true);
     expect(app.enabled("id:mobile-nav-peek-button")).toBe(true);
     expect(pushes()).toBe(before + 1);
     await app.dispose();

@@ -690,7 +690,6 @@ export function createChatController() {
   };
   const composerPlaceholder = () => t("chat_input_placeholder", { name: displayAgentName() });
   const composerAttachActive = () => Boolean(pendingWorkspaceDir());
-  const chatDisclaimer = () => `${displayAgentName()} can make mistakes. Check important info.`;
   const composerLLMProfileItems = (): ComposerProfileItem[] => {
     // An incognito conversation without a picked profile runs on the `privacy` route's model.
     const privacy = incognitoShown() ? composerPrivacyLLMProfile() : null;
@@ -4978,7 +4977,6 @@ export function createChatController() {
     composerAddDisabled,
     soloConversation,
     openSoloWorkspaces,
-    chatDisclaimer,
     composerLLMProfileItems,
     composerInputHistory,
     mobileTopicSplitEnabled,

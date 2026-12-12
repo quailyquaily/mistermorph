@@ -69,8 +69,10 @@ tests drive).
 
 Solo's conversation keeps the navigation but wants its room. The navigation's **one panel** goes down
 until its slots are out of the window, and while it goes it grows upward from them: wider, with the
-sunk panel's corners, its new top staying at the foot of the window with a handle and the
-disclaimer. There is no second surface and no crossfade: the outline, the fill, the hairline, the
+sunk panel's corners, its new top staying at the foot of the window with a handle and the page's
+note, when it gives one (`markMobileNavPeek`). Solo's conversation gives none: the disclaimer it had
+there, and every composer under its frame, is gone (FT293), and the panel keeps its height. There is
+no second surface and no crossfade: the outline, the fill, the hairline, the
 glass and the shadow are the same view's all the way (`GlassCapsule` in `MobileBottomNav.tsx`),
 the slots sit at its foot, the handle and the note in what it grew.
 
