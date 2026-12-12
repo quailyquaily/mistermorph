@@ -1,6 +1,6 @@
 # Page title shows the agent name
 
-## lyric
+## lyric · 2026-12-13 08:14
 Browser favicon is already the agent's avatar. Take it one step further:
 the browser tab / page title should show the agent's name.
 
