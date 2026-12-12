@@ -13,7 +13,7 @@
 // (AgentSwitcher's `AgentList`, the sidebar switcher's rows). Escape, Android's Back or a press
 // outside closes either.
 import type { JSX, ViewRef } from "nsh";
-import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, PanResponder, platform, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, platform, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import {
   closeMobileMore,
@@ -371,34 +371,34 @@ export function MobileBottomNav(
     untracked(resetNavScroll);
   });
   // The capsule follows the scrolling (`expanded`: where it is going), and glides between its two
-  // sizes: `openness` runs from 0 (compact) to 1 (expanded) over NAV_RESIZE_MS on MOTION_EASE, at
-  // once with reduced motion, and the slots' width, the row's height and the labels follow it. The
-  // glide is the strip's own, frame by frame, so nothing else on the page moves with it (a layout
-  // animation would ease whatever else the same commit moves, such as a list's rows; and the web
-  // runtime's refs have no `animateLayout`). Turned round half-way, it goes back from where it is.
+  // sizes: `openness` is 0 (compact) or 1 (expanded), set at once, and the change of layout it
+  // makes (the slots' width, the row's and the capsule's size, the captions' height) is eased by
+  // the system over NAV_RESIZE_MS on MOTION_EASE (`LayoutAnimation`), every frame of the display;
+  // the captions' fade and the pill's slide ride with it as style transitions (CapsuleNav). At
+  // once with reduced motion. It used to be drawn from here, a new openness and a new layout per
+  // animation frame: on a phone (a Pixel 8a) each of those reached the screen every second frame,
+  // four or five jumps beside a list scrolling at the display's rate. Turned round half-way, the
+  // system eases back from where it is.
   const expanded = signal(!untracked(navCompact));
   const openness = signal(untracked(expanded) ? 1 : 0);
-  /** While it glides: the pill follows its slot frame by frame (its own slide would lag). */
+  /** While it glides: the pill moves with its slot (in the glide's time, not its own slide's). */
   const resizing = signal(false);
   let glide = 0;
   const glideTo = (to: number, ms: number) => {
     const run = ++glide;
-    const from = openness();
-    if (ms <= 0 || from === to) {
+    if (ms <= 0 || untracked(openness) === to) {
       openness.set(to);
       resizing.set(false);
       return;
     }
-    resizing.set(true);
-    const start = Date.now();
-    const step = () => {
-      if (run !== glide) return;
-      const t = Math.min(1, (Date.now() - start) / ms);
-      openness.set(t >= 1 ? to : between(from, to, easeProgress(t)));
-      if (t < 1) requestAnimationFrame(step);
-      else resizing.set(false);
-    };
-    requestAnimationFrame(step);
+    LayoutAnimation.configureNext({ duration: ms, update: { type: "bezier", bezier: MOTION_EASE } });
+    batch(() => {
+      resizing.set(true);
+      openness.set(to);
+    });
+    setTimeout(() => {
+      if (run === glide) resizing.set(false);
+    }, ms);
   };
   effect(() => {
     const next = !navCompact();
@@ -739,7 +739,7 @@ export function MobileBottomNav(
         width={stripWidth() || windowSize().width}
         testID="mobile-nav-capsule"
         onSlotLayout={props.onSlotLayout}
-        expansion={{ openness: openness(), expanded: expanded(), resizing: resizing(), rowTestID: "mobile-nav-row" }}
+        expansion={{ openness: openness(), expanded: expanded(), resizing: resizing(), resizeMs: motionMs(NAV_RESIZE_MS), rowTestID: "mobile-nav-row" }}
         // Still in the window on their way down, they take their presses.
         inert={sunk() && navSlotsOut(progress())}
         frame={(row) => (
