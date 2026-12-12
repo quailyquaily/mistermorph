@@ -26,7 +26,7 @@
 const FILES = {
   "components/ui.tsx": [
     "Icon", "StatusMark", "Spinner", "Kicker", "Markdown", "Tip", "TipButton", "BusyBeam", "CircleButton", "Button",
-    "TextField", "Toggle", "SelectField", "DropdownMenu", "Section", "Skeleton", "LoadingLine", "ProgressBar",
+    "TextField", "Toggle", "SelectField", "DropdownMenu", "Section", "Skeleton", "ProgressBar",
     "Tabs", "DialogLayer", "Modal", "MessageDialog", "NoticeHost", "Page", "PageBar", "BackButton", "SidePane", "Fab",
   ],
   "components/frame/AgentSwitcher.tsx": ["AgentSwitcher"],
@@ -83,7 +83,7 @@ const FAMILIES = {
     members: ["InlineNotice-knowledge-parts", "InlineNotice-settings-DialogShell", "InlineNotice-setup-InlineNotice"],
   },
   SearchFields: { title: "Search fields", members: ["SearchField", "IndexSearch"] },
-  Placeholders: { title: "Loading placeholders", members: ["Skeleton", "LoadingLine", "Blocks"] },
+  Placeholders: { title: "Loading placeholders", members: ["Skeleton", "Blocks"] },
   Sections: { title: "Sections", members: ["Section", "ObserveSection"] },
   ProfileImages: { title: "Profile images", members: ["ContactProfileImage", "CutoutProfileImage", "KindProfileImage"] },
 };

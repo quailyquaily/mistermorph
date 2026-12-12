@@ -11,7 +11,6 @@ import {
   Heading,
   Icon,
   Kicker,
-  LoadingLine,
   Markdown,
   MenuIconTrigger,
   Muted,
@@ -581,14 +580,6 @@ export const CONTROL_DEMOS: DemoMap = {
         <V s="loading" l="rows=3" class="w-64"><Skeleton rows={3} label={t("msg_loading")} /></V>
         <V s="loading" l="rows=6" class="w-64"><Skeleton rows={6} /></V>
       </Row>
-    ),
-  },
-  LoadingLine: {
-    render: () => (
-      <Col>
-        <V s="loading"><LoadingLine label={t("msg_loading")} /></V>
-        <V s="loading" l="no label"><LoadingLine /></V>
-      </Col>
     ),
   },
   ProgressBar: { render: () => <ProgressDemo /> },

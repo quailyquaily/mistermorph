@@ -51,8 +51,8 @@ in each language and in each theme, on a desktop window and on a phone.
   - a component with the parts drawn inside it (`Page` with `PageBar`, `PageTitle` and
     `BackButton`; `IndexColumn` with `IndexRow`; `DetailCard` with `MoreTrigger`);
   - components that do the same job in different files, side by side (the three `InlineNotice`s,
-    `SearchField` and `IndexSearch`, `Toggle` and `SwitchOnly`, `Skeleton`, `LoadingLine` and
-    `Blocks`, the dialogs, the sections, the dividers, the profile images).
+    `SearchField` and `IndexSearch`, `Toggle` and `SwitchOnly`, `Skeleton` and `Blocks`, the
+    dialogs, the sections, the dividers, the profile images).
 
   In a family's card each part stands under its own name, with its file where the family's files
   differ (the card's head has the file otherwise). A part another part's demo already draws in
