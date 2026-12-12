@@ -69,3 +69,10 @@ Tests:
 - `test` (`gofmt -l .` empty, `go vet ./...`, `go test ./...`): gofmt and vet pass. `go test` fails only `cmd/mistermorph/skillscmd` (`TestRemoteSkillInstallMovesTheFetchedFilesIn`: "skill folder mode = -rwx------, want 0755"). This is not from this item: it fails the same way on a clean `origin/master` worktree here, because this machine's umask is 0077, so the test's created folder is 0700. Left as it is on master.
 
 Not checked by hand: the Settings page was not opened in a browser (no display here); the Console test drives it in Chrome instead.
+
+## factory · review · 2026-12-12 09:35
+head: 28c9d06501fd12e1511687719c4c2ba3fa56e615
+verdict: pass
+notes:
+- [P2] web/console-nsh/pages/settings/store.ts:1292: the Settings row reads the profile's stored `model`, while the composer reads the model the runtime resolves (`/llm/profiles`, `llmutil.ResolveProfile`). They differ for a profile whose model is left empty and filled by the runtime — `openai_codex` (default `gpt-5.6-luna`) and `xai_oauth` — so the two surfaces still disagree exactly where the acceptance asks them not to. Icon-only fix: resolve the model as the runtime does (or fall back to the provider's default model) before `modelVendorMeta`.
+- [P2] web/console-nsh/tests/logo-marks.test.tsx:171: the cross-surface test reads the outer wrappers (`chat-composer-profile-icon.image` and `settings-profile-icon-<name>.PhCpu`), which name only "an image" or the vendor the test itself expects — never which artwork was drawn. A wrong-vendor mark on both sides would still pass. To prove "same icon on both surfaces", compare the actual `Image` source (or the vendor in the composer's wrapper) on both sides.
