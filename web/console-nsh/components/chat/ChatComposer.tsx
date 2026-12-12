@@ -153,6 +153,15 @@ export interface ChatComposerProps {
   voicePreviewEnabled?: boolean | null;
   voiceLabels?: { recording: string; transcribing: string; discard: string; previewOn: string; previewOff: string };
   /**
+   * A voice conversation (components/chat/voiceConversation.ts): whether it is offered, its state
+   * ("off" outside one), how loud the microphone is (0 to 1), and the words for its button, its
+   * states (`status`, by state) and the hint of what a tap on its bar does (`tap`, by state).
+   */
+  talkAvailable?: boolean;
+  talkState?: "off" | "starting" | "listening" | "hearing" | "transcribing" | "thinking" | "speaking";
+  talkLevel?: number;
+  talkLabels?: { start: string; end: string; status: Record<string, string>; tap: Record<string, string> };
+  /**
    * Editing a sent message (FT140): its text, quoted on one line above the field with Cancel at the
    * right (the quote bar, the voice bar's shape); unset when nothing is being edited. Escape in the
    * field cancels too.
@@ -216,6 +225,9 @@ export interface ChatComposerProps {
   onVoice?: () => void;
   onVoiceCancel?: () => void;
   onVoicePreviewToggle?: () => void;
+  /** Starts or ends the voice conversation; a tap on its bar ends the person's turn or cuts the agent off. */
+  onTalk?: () => void;
+  onTalkInterrupt?: () => void;
   onPreviewFile?: (item: ComposerFileItem) => void;
   onRemoveFile?: (item: ComposerFileItem) => void;
   onRequestCommands?: () => void;
@@ -366,7 +378,8 @@ export function ChatComposer(props: ChatComposerProps) {
   // transcribed, or a sent message is being edited.
   const profileSheetOpen = signal(false);
   const addOpen = signal(false);
-  const inUse = () => focused() || addOpen() || profileSheetOpen() || voiceActive() || props.editQuote !== undefined;
+  const talkOn = () => props.talkState !== undefined && props.talkState !== "off";
+  const inUse = () => focused() || addOpen() || profileSheetOpen() || voiceActive() || talkOn() || props.editQuote !== undefined;
   const expanded = signal(untracked(inUse));
   effect(() => {
     if (inUse()) {
@@ -845,6 +858,38 @@ export function ChatComposer(props: ChatComposerProps) {
     </CircleButton>
   );
 
+  // The voice conversation's button, the mic's outlined circle with a waveform; in a conversation
+  // it is the filled one, and a press ends it.
+  const talkControl = () => (
+    <CircleButton
+      onPress={() => props.onTalk?.()}
+      disabled={props.disabled && !talkOn()}
+      selected={talkOn()}
+      title={(talkOn() ? props.talkLabels?.end : props.talkLabels?.start) ?? ""}
+      hitSlop={3}
+      size="md"
+      testID="chat-composer-talk"
+      variant={talkOn() ? "primary" : "outlined"}
+    >
+      <View>
+        <Icon name="PhWaveform" size={14} color={circleIconColor(talkOn() ? "primary" : "outlined")} />
+      </View>
+    </CircleButton>
+  );
+  // The bar's dot: red while the person is heard, growing with their voice; the pending colour
+  // while their words and the reply are on their way; the accent while the agent speaks.
+  const talkDot = () => {
+    const state = props.talkState;
+    if (state === "hearing") return "bg-danger";
+    if (state === "speaking") return "bg-primary";
+    return state === "listening" ? "bg-muted-foreground" : "bg-status-pending";
+  };
+  const talkDotScale = () => {
+    const state = props.talkState;
+    if (state !== "listening" && state !== "hearing") return 1;
+    return 1 + Math.min(Math.max(Number(props.talkLevel) || 0, 0), 1) * 1.5;
+  };
+
   // The profile picker's pill: the profile's mark, its name while the composer is empty on wide
   // windows (the mark alone at phone widths and once there is a draft, to leave the field room;
   // the label and tip still name the profile), and a caret.
@@ -905,7 +950,8 @@ export function ChatComposer(props: ChatComposerProps) {
               <ProfilePopover />
             </If>
             {/* Voice, while there is voice input, whatever the draft; Send beside it, always there. */}
-            <If when={props.voiceAvailable}>{voiceControl()}</If>
+            <If when={props.talkAvailable && !voiceActive()}>{talkControl()}</If>
+            <If when={props.voiceAvailable && !talkOn()}>{voiceControl()}</If>
             {sendControl()}
             {props.actionsEnd}
     </View>
@@ -1100,6 +1146,26 @@ export function ChatComposer(props: ChatComposerProps) {
               testID="chat-composer-edit-cancel"
             />
           </View>
+        </If>
+        <If when={talkOn()}>
+          {/* The conversation's bar, the voice bar's shape: what it does now, and, pressed, the
+              person's turn ended or the agent cut off. */}
+          <BaseButton
+            class={COMPOSER_VOICE_BAR_CLASS}
+            onPress={() => props.onTalkInterrupt?.()}
+            accessibilityLabel={props.talkLabels?.status[props.talkState ?? ""] ?? ""}
+            testID="chat-composer-talk-strip"
+          >
+            <View class="size-4 items-center justify-center">
+              <View
+                class={`size-2 rounded-full ${talkDot()}`}
+                style={{ transform: [{ scale: talkDotScale() }], transitionProperty: "transform", transitionDuration: "120ms" }}
+                testID={`chat-composer-talk-dot.${props.talkState}`}
+              />
+            </View>
+            <Text class="flex-1 py-1 text-sm text-(--text-sm) text-foreground line-clamp-1">{props.talkLabels?.status[props.talkState ?? ""] ?? ""}</Text>
+            <Text class="pr-1.5 text-xs text-(--text-xs) text-muted-foreground">{props.talkLabels?.tap[props.talkState ?? ""] ?? ""}</Text>
+          </BaseButton>
         </If>
         <If when={voiceActive()}>
           <View role="text" class={COMPOSER_VOICE_BAR_CLASS} testID="chat-composer-voice-strip">

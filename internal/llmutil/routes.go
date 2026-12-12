@@ -22,9 +22,11 @@ const (
 	RoutePurposeImage   = "image"
 	// RoutePurposeTranscription picks the speech-to-text model for voice input.
 	RoutePurposeTranscription = "transcription"
-	RouteProfileDefault       = "default"
-	ProfileSourceConfig       = "config"
-	ReasoningEffortXHigh      = "xhigh"
+	// RoutePurposeSpeech picks the text-to-speech model that reads replies aloud.
+	RoutePurposeSpeech   = "speech"
+	RouteProfileDefault  = "default"
+	ProfileSourceConfig  = "config"
+	ReasoningEffortXHigh = "xhigh"
 )
 
 type MissingProfileError struct {
@@ -104,6 +106,9 @@ type PurposeRoutes struct {
 	// Transcription picks the profile that turns voice input into text. It takes one profile;
 	// unset, voice input is not transcribed.
 	Transcription RoutePolicyConfig `mapstructure:"transcription"`
+	// Speech picks the profile that reads text aloud. It takes one profile; unset, nothing is
+	// spoken.
+	Speech RoutePolicyConfig `mapstructure:"speech"`
 }
 
 type RoutesConfig struct {
@@ -416,6 +421,7 @@ func normalizePurposeRoutes(cfg PurposeRoutes) PurposeRoutes {
 	cfg.Privacy = normalizeRoutePolicy(cfg.Privacy)
 	cfg.Image = normalizeRoutePolicy(cfg.Image)
 	cfg.Transcription = normalizeRoutePolicy(cfg.Transcription)
+	cfg.Speech = normalizeRoutePolicy(cfg.Speech)
 	return cfg
 }
 
@@ -461,6 +467,8 @@ func routeTargetForPurpose(routes PurposeRoutes, purpose string) RoutePolicyConf
 		return routes.Image
 	case RoutePurposeTranscription:
 		return routes.Transcription
+	case RoutePurposeSpeech:
+		return routes.Speech
 	default:
 		return RoutePolicyConfig{}
 	}
@@ -526,6 +534,9 @@ func runtimeValuesForNamedProfile(shared RuntimeValues, profile ProfileConfig) R
 		ImageTimeoutRaw:         shared.ImageTimeoutRaw,
 		ImageOptions:            shared.ImageOptions,
 		TranscriptionTimeoutRaw: shared.TranscriptionTimeoutRaw,
+		SpeechTimeoutRaw:        shared.SpeechTimeoutRaw,
+		SpeechVoice:             shared.SpeechVoice,
+		SpeechInstructions:      shared.SpeechInstructions,
 		BedrockAWSKey:           profile.Bedrock.AWSKey,
 		BedrockAWSSecret:        profile.Bedrock.AWSSecret,
 		BedrockAWSSessionToken:  profile.Bedrock.AWSSessionToken,
@@ -722,7 +733,7 @@ func validateRoutePolicy(policy RoutePolicyConfig, purpose string) error {
 	if strings.TrimSpace(policy.Profile) != "" && len(policy.Candidates) > 0 {
 		return fmt.Errorf("llm.routes.%s cannot set both profile and candidates", purpose)
 	}
-	if (purpose == RoutePurposeImage || purpose == RoutePurposeTranscription) && (len(policy.Candidates) > 0 || len(policy.FallbackProfiles) > 0) {
+	if (purpose == RoutePurposeImage || purpose == RoutePurposeTranscription || purpose == RoutePurposeSpeech) && (len(policy.Candidates) > 0 || len(policy.FallbackProfiles) > 0) {
 		return fmt.Errorf("llm.routes.%s takes one profile; candidates and fallback_profiles are not supported", purpose)
 	}
 	return nil
@@ -807,6 +818,10 @@ func parseRoutesConfig(raw map[string]any) (RoutesConfig, error) {
 	if err != nil {
 		return RoutesConfig{}, err
 	}
+	speech, err := parseRoutePolicyValue(raw[RoutePurposeSpeech], "llm.routes."+RoutePurposeSpeech)
+	if err != nil {
+		return RoutesConfig{}, err
+	}
 	return RoutesConfig{
 		PurposeRoutes: PurposeRoutes{
 			MainLoop:      mainLoop,
@@ -819,6 +834,7 @@ func parseRoutesConfig(raw map[string]any) (RoutesConfig, error) {
 			Privacy:       privacy,
 			Image:         image,
 			Transcription: transcription,
+			Speech:        speech,
 		},
 	}, nil
 }

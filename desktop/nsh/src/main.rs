@@ -15,6 +15,7 @@ mod proxy;
 mod proxy_secret;
 mod redact;
 mod shell;
+mod speaker;
 mod startup_error;
 mod store;
 mod update;
@@ -123,6 +124,7 @@ fn main() -> ExitCode {
         let quitting = desktop.clone();
         cx.on_app_quit(move |_| {
             quitting.voice.shutdown();
+            quitting.speaker.shutdown();
             quitting.supervisor.stop();
             async {}
         })
@@ -183,6 +185,7 @@ fn main() -> ExitCode {
     });
     // Quitting stopped them already; this covers a run that ended another way.
     stopper.voice.shutdown();
+    stopper.speaker.shutdown();
     stopper.supervisor.stop();
     if result.load(Ordering::SeqCst) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

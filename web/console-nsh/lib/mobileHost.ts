@@ -18,6 +18,13 @@
 // records with the system's microphone (asking for it at the first recording) and sends the
 // recording to the agent's /voice/transcribe itself. An APK without it has no voice input.
 //
+// A voice conversation (components/chat/voiceConversation.ts) needs two more things of it: how loud
+// the microphone is while it records (`voiceLevel`: a recording started with `level: true` sends
+// `morph.voice.level` ten times a second) and a speaker for the replies (`audioPlay`:
+// `morph.audio.play` plays a WAV clip and answers at its end, `morph.audio.stop` silences it). Each
+// is offered only when the native part answers for it, so an APK built before them records as
+// before and shows no conversation.
+//
 // nsh has no system notifications either, and the app's page (with the console's notification
 // socket) is suspended in the background, so the native part also tells of finished tasks
 // (`morph.notify.*`, android/src/.../TaskNotifier.java): it holds the notification permission, and
@@ -165,6 +172,46 @@ async function probeVoice(): Promise<boolean> {
     console.warn("voice input: no native recorder in this app:", (error as Error)?.message || error);
     return false;
   }
+}
+
+// Whether the native part tells the microphone's level (`morph.voice.levels`), and whether it plays
+// clips (`morph.audio.*`): asked once at boot. A native part from before them answers neither.
+let nativeLevel = false;
+let nativeAudio = false;
+
+async function probeLevel(): Promise<boolean> {
+  if (!nativeVoice) return false;
+  try {
+    return (await host.call("morph.voice.levels", {})) === true;
+  } catch {
+    return false;
+  }
+}
+
+async function probeAudio(): Promise<boolean> {
+  try {
+    // Nothing plays at boot: stopping is asked only to hear that the call is answered.
+    await host.call("morph.audio.stop", {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Plays a clip with the native part: its answer when the clip ended, was stopped or cannot be played. */
+async function audioPlay(data: { data?: string; type?: string }) {
+  if (!nativeAudio) throw new Error("Playing audio is not available in this build of the phone app.");
+  // A clip takes as long as it plays: no timeout.
+  const answer = (await host.call("morph.audio.play", { data: String(data?.data || ""), type: String(data?.type || "") }, { timeout: 0 })) as {
+    ok?: boolean;
+    error?: string;
+  } | null;
+  return answer?.ok === true ? { ok: true } : { ok: false, error: String(answer?.error || "failed") };
+}
+
+function audioStop() {
+  if (!nativeAudio) return Promise.resolve(null);
+  return host.call("morph.audio.stop", {}).then(() => null);
 }
 
 function voiceCall(name: string, data: unknown = {}) {
@@ -355,6 +402,8 @@ async function bootData() {
   location = kv[LOCATION_KEY] || "/";
   const server = parseServer(kv[SERVER_KEY] || "");
   nativeVoice = await probeVoice();
+  nativeLevel = await probeLevel();
+  nativeAudio = await probeAudio();
   nativeNotify = await probeNotify();
   nativeSave = await probeSave();
   const shell = await probeShell();
@@ -381,6 +430,10 @@ async function bootData() {
       emit("morph.voice.ended", data);
     });
   }
+  if (nativeLevel) {
+    // How loud the microphone is, while a recording started with `level` runs.
+    host.on("morph.voice.level", (data: unknown) => emit("morph.voice.level", data));
+  }
   // The app's state is the window's visibility: in front and taking input, or not.
   effect(() => {
     const state = lifecycle();
@@ -388,6 +441,9 @@ async function bootData() {
     // Nothing records in the background: the native part stops when the activity does, and the
     // app ends its side here too. (A permission question only makes the app "inactive".)
     if (state === "background" && nativeVoice) untracked(() => endVoice("background"));
+    // Nothing speaks there either: the native part silences its clip when the activity stops, and
+    // the clip's `play` answers "stopped".
+    if (state === "background" && nativeAudio) void audioStop().catch((error: Error) => console.warn("audio: stop failed:", error?.message || error));
     // Back in front: a keyboard may have come or gone meanwhile. The last state holds until the
     // native part answers (a failed answer is "unknown").
     const active = state === "active";
@@ -411,6 +467,8 @@ async function bootData() {
       "pickFile",
       ...(nativeSave ? ["saveFile"] : []),
       ...(nativeVoice ? ["voiceRecord"] : []),
+      ...(nativeLevel ? ["voiceLevel"] : []),
+      ...(nativeAudio ? ["audioPlay"] : []),
       ...(nativeNotify ? ["backgroundTaskNotifications"] : []),
     ],
     secureContext: server ? server.origin.startsWith("https:") : null,
@@ -571,12 +629,17 @@ export async function call(name: string, data?: unknown): Promise<unknown> {
     case "morph.voice.support":
       return nativeVoice ? voiceCall("morph.voice.support").then((reason) => String(reason ?? "")) : "unsupported";
     case "morph.voice.start":
-      return voiceCall("morph.voice.start", {});
+      // `level`: the native part also tells how loud the microphone is (`morph.voice.level`).
+      return voiceCall("morph.voice.start", { level: nativeLevel && args.level === true });
     case "morph.voice.stop":
       return voiceStop();
     case "morph.voice.cancel":
       voiceFiles.clear();
       return voiceCall("morph.voice.cancel").then(() => null);
+    case "morph.audio.play":
+      return audioPlay(args);
+    case "morph.audio.stop":
+      return audioStop();
     case "morph.file.save":
       return save(args);
     default:

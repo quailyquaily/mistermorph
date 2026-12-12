@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.media.MediaRecorder;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import com.longbridge.nsh.NshView;
 import java.io.File;
 import java.io.IOException;
@@ -20,6 +22,7 @@ final class AndroidVoicePlatform implements VoicePlatform {
     private final Activity activity;
     private final NshView view;
     private final ExecutorService executor;
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
     AndroidVoicePlatform(Activity activity, NshView view, ExecutorService executor) {
         this.activity = activity;
@@ -83,6 +86,11 @@ final class AndroidVoicePlatform implements VoicePlatform {
         }
         return new Recording() {
             @Override
+            public int maxAmplitude() {
+                return recorder.getMaxAmplitude();
+            }
+
+            @Override
             public boolean stop() {
                 try {
                     recorder.stop();
@@ -108,5 +116,25 @@ final class AndroidVoicePlatform implements VoicePlatform {
     @Override
     public void runInBackground(Runnable task) {
         executor.execute(task);
+    }
+
+    @Override
+    public Repeating every(long millis, Runnable task) {
+        // Posted and cancelled on the UI thread, where the ticks run.
+        final boolean[] cancelled = {false};
+        Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (cancelled[0]) return;
+                task.run();
+                // The task may have cancelled it.
+                if (!cancelled[0]) ui.postDelayed(this, millis);
+            }
+        };
+        ui.postDelayed(tick, millis);
+        return () -> {
+            cancelled[0] = true;
+            ui.removeCallbacks(tick);
+        };
     }
 }

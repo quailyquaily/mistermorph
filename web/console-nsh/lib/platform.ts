@@ -389,7 +389,7 @@ export const voiceRecording = {
    * or the phone's `permission-denied` (asked again next time), `permission-blocked` (only the
    * system's Settings can allow it), `no_mic`, `busy` or `cancelled` (the app left the foreground).
    */
-  async start(options: { preview: boolean; lang: string }): Promise<{ ok: boolean; error?: string; message?: string }> {
+  async start(options: { preview: boolean; lang: string; level?: boolean }): Promise<{ ok: boolean; error?: string; message?: string }> {
     return ((await hostChannel.call("morph.voice.start", options, { timeout: 0 })) ?? { ok: false, error: "failed" }) as {
       ok: boolean;
       error?: string;
@@ -402,6 +402,17 @@ export const voiceRecording = {
   },
   cancel() {
     void hostChannel.call("morph.voice.cancel", {}).catch(() => {});
+  },
+  /** Whether the host says how loud the microphone is while it records (feature "voiceLevel"). */
+  levels: () => hasFeature("voiceLevel"),
+  /**
+   * How loud the microphone is, while a recording started with `level: true` runs: the largest
+   * sample of about the last tenth of a second, 0 (silence) to 1 (full scale), about ten times a
+   * second. A voice conversation hears from it when the person began and stopped speaking.
+   */
+  onLevel(listener: (level: number) => void) {
+    if (!hosted) return () => {};
+    return hostChannel.on("morph.voice.level", (data: unknown) => listener(Number((data as { level?: number })?.level) || 0));
   },
   /** The live preview of the words while recording, where the browser recognizes speech. */
   onPreview(listener: (text: string) => void) {
@@ -418,6 +429,24 @@ export const voiceRecording = {
       const ended = (data || {}) as { reason?: string; message?: string };
       listener({ reason: String(ended.reason || ""), message: String(ended.message || "") });
     });
+  },
+};
+
+/* ---------- audio playback ---------- */
+
+/**
+ * The host's speaker, for a voice conversation's replies (feature "audioPlay"). One clip plays at
+ * a time: `play` answers when its clip ended, was stopped (`stop`) or could not be played.
+ */
+export const audioPlayback = {
+  available: () => hosted && hasFeature("audioPlay"),
+  /** Plays a clip: `data` is the file's bytes in base64 (WAV, or what `type` names). */
+  async play(clip: { data: string; type: string }): Promise<{ ok: boolean; error?: string }> {
+    return ((await hostChannel.call("morph.audio.play", clip, { timeout: 0 })) ?? { ok: false, error: "failed" }) as { ok: boolean; error?: string };
+  },
+  /** Stops the clip that plays; its `play` answers. */
+  stop() {
+    void hostChannel.call("morph.audio.stop", {}).catch(() => {});
   },
 };
 

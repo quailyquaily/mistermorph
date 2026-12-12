@@ -5,13 +5,16 @@ export function profileAbilitySummaryKeys(abilities) {
   const image = list.includes("image");
   const decision = list.includes("decision");
   const transcription = list.includes("transcription");
+  const speech = list.includes("speech");
   const alsoTranscription = transcription ? ["settings_llm_abilities_summary_also_transcription"] : [];
+  const alsoSpeech = speech ? ["settings_llm_abilities_summary_also_speech"] : [];
   if (text) {
     return [
       "settings_llm_abilities_summary_text",
       ...(image ? ["settings_llm_abilities_summary_also_image"] : []),
       ...(decision ? ["settings_llm_abilities_summary_also_decision"] : []),
       ...alsoTranscription,
+      ...alsoSpeech,
     ];
   }
   if (decision) {
@@ -19,10 +22,14 @@ export function profileAbilitySummaryKeys(abilities) {
       "settings_llm_abilities_summary_decision_only",
       ...(image ? ["settings_llm_abilities_summary_also_image"] : []),
       ...alsoTranscription,
+      ...alsoSpeech,
     ];
   }
   if (image) {
-    return ["settings_llm_abilities_summary_image_only", ...alsoTranscription];
+    return ["settings_llm_abilities_summary_image_only", ...alsoTranscription, ...alsoSpeech];
   }
-  return transcription ? ["settings_llm_abilities_summary_transcription_only"] : [];
+  if (transcription) {
+    return ["settings_llm_abilities_summary_transcription_only", ...alsoSpeech];
+  }
+  return speech ? ["settings_llm_abilities_summary_speech_only"] : [];
 }

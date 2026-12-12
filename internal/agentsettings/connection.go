@@ -83,6 +83,16 @@ func RunConnectionTest(ctx context.Context, values llmutil.RuntimeValues, opts C
 			metadata.Provider, metadata.APIBase, metadata.Model = meta.Provider, strings.TrimSpace(meta.Endpoint), meta.Model
 		}
 	}
+	if llmbench.NeedsSpeech(metadata) {
+		// A provider without speech fails the speech benchmark, not the test.
+		clients.Speech, clients.SpeechErr = llmutil.SpeechClientFromValues(route.Values)
+		if closer, ok := clients.Speech.(io.Closer); ok {
+			defer closer.Close()
+		}
+		if meta, err := llmutil.ResolveSpeechClientMetadata(route.Values); err == nil && !llmbench.NeedsTranscription(metadata) {
+			metadata.Provider, metadata.APIBase, metadata.Model = meta.Provider, strings.TrimSpace(meta.Endpoint), meta.Model
+		}
+	}
 	if llmbench.NeedsChat(metadata) {
 		client, cleanup, err := connectionTestChatClient(route, opts, &metadata)
 		if err != nil {

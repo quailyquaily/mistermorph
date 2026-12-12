@@ -48,7 +48,7 @@ export interface VoiceInputOptions {
   recorder?: VoiceRecorder;
 }
 
-export type VoiceRecorder = typeof voiceRecording;
+export type VoiceRecorder = Pick<typeof voiceRecording, "available" | "previews" | "support" | "start" | "stop" | "cancel" | "onPreview" | "onEnded">;
 
 export function createVoiceInput(options: VoiceInputOptions) {
   const recorder = options.recorder ?? voiceRecording;

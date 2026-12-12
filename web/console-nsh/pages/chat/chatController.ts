@@ -7,6 +7,7 @@
 // It runs in the ChatPage component's body: its effects, timers and sockets go with the page.
 import { avatarDisplayName, avatarProfileImageStyle, topicAvatar } from "../../lib/core/avatar-identity.js";
 import { showIncognitoBar } from "../../components/frame/IncognitoBar";
+import { showVoiceMode } from "../../components/frame/VoiceMode";
 import { batch, cleanup, computed, effect, LayoutAnimation, platform, reduceMotion, signal, untracked } from "nsh";
 import { MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import type { ListRef } from "nsh";
@@ -173,6 +174,8 @@ import {
 } from "../../components/chat/filePreview";
 import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
+import { createVoiceConversation, type ConversationReply } from "../../components/chat/voiceConversation";
+import { speakable } from "../../components/chat/speakable";
 import { createTodoJobControl } from "../../components/chat/todoJob";
 import { attentionWorks, isPinnedTopic, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
 import { acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
@@ -4507,6 +4510,98 @@ export function createChatController() {
     },
   });
 
+  /* ---------- voice conversation ---------- */
+
+  // The task of the message the conversation last sent: its reply is what is read aloud.
+  const talkTaskID = signal("");
+  const talk = createVoiceConversation({
+    endpointRef: () => submitEndpointRef(),
+    scope: () => {
+      const scope = composerDraftScope();
+      return `${scope.endpointRef}\n${scope.topicID}`;
+    },
+    // Both of the agent's routes: llm.routes.transcription hears, llm.routes.speech answers.
+    canConverse: async (endpointRef) => {
+      const [hears, speaks] = await Promise.all([
+        runtimeApiFetchForEndpoint(endpointRef, "/voice/transcribe"),
+        runtimeApiFetchForEndpoint(endpointRef, "/voice/speech"),
+      ]);
+      return hears?.available === true && speaks?.available === true;
+    },
+    transcribe: (endpointRef, file) => transcribeRecording(endpointRef, file),
+    release: (file) => releaseFile(file),
+    speak: async (endpointRef, text) => {
+      const clip = await runtimeApiFetchForEndpoint(endpointRef, "/voice/speech", { method: "POST", body: { text } });
+      return { data: String(clip?.audio || ""), type: String(clip?.mime_type || "audio/wav") };
+    },
+    async send(text) {
+      talkTaskID.set("");
+      const before = new Set(untracked(chatHistoryItems).map((item) => item.id));
+      if (!(await submitTask({ text, keyboardDismissed: true }))) return false;
+      // The reply's row is the agent's one the send added.
+      const row = untracked(chatHistoryItems).findLast((item) => String(item?.role || "") === "agent" && !before.has(item.id));
+      talkTaskID.set(String(row?.taskId || "").trim());
+      return talkTaskID() !== "";
+    },
+    reply(): ConversationReply | null {
+      const taskID = talkTaskID();
+      if (!taskID) return null;
+      const row = chatHistoryItems().findLast((item) => String(item?.role || "") === "agent" && String(item?.taskId || "").trim() === taskID);
+      if (!row) return null;
+      const status = String(row.status || "");
+      const failed = status === "failed" || status === "canceled";
+      // A run that waits on an answer has said what it asks: the person answers aloud.
+      const done = failed || status === "done" || status === "pending";
+      // While the row still shows the waiting hint, the reply has no words yet.
+      return { text: row.awaiting ? "" : String(row.text || ""), done, failed };
+    },
+    onError(error) {
+      const message = String(error.message || "").trim();
+      if (error.code === "speech" || error.code === "playback") {
+        pushNotice({ type: "error", text: t("chat_talk_speech_failed", { message }) });
+        return;
+      }
+      pushNotice({ type: "error", text: t(voiceErrorKey(error), { message }) });
+    },
+  });
+  // The conversation takes the window (components/frame/VoiceMode.tsx). Its words: what the
+  // person said until the reply has words, then the reply's end, as far as it is written.
+  const talkOwner = {};
+  const talkWords = () => {
+    const taskID = talkTaskID();
+    const row = taskID ? chatHistoryItems().findLast((item) => String(item?.role || "") === "agent" && String(item?.taskId || "").trim() === taskID) : null;
+    const reply = row && !row.awaiting && String(row.status || "") !== "failed" ? speakable(String(row.text || "")) : "";
+    const state = talk.state();
+    if (reply && (state === "speaking" || state === "thinking")) return reply.length > 220 ? `…${reply.slice(-220)}` : reply;
+    return state === "transcribing" || state === "thinking" ? talk.heard() : "";
+  };
+  effect(() => {
+    const on = talk.state() !== "off" && (pageShown ? pageShown() : true);
+    untracked(() =>
+      showVoiceMode(
+        talkOwner,
+        on
+          ? {
+              state: () => talk.state(),
+              level: () => talk.level(),
+              name: () => displayAgentName(),
+              status: () => t(`chat_talk_${talk.state()}`),
+              hint: () => (talk.state() === "hearing" ? t("chat_talk_tap_send") : talk.state() === "thinking" || talk.state() === "speaking" ? t("chat_talk_tap_interrupt") : ""),
+              words: talkWords,
+              endLabel: () => t("chat_talk_end"),
+              interrupt: () => talk.interrupt(),
+              end: () => talk.stop(),
+            }
+          : null,
+      ),
+    );
+  });
+  cleanup(() => showVoiceMode(talkOwner, null));
+  // The microphone is one: a conversation ends a dictation under way.
+  effect(() => {
+    if (talk.state() !== "off") untracked(() => voice.cancel());
+  });
+
   /* ---------- the rows' shared state ---------- */
 
   const previews = createArtifactPreviews();
@@ -4865,6 +4960,7 @@ export function createChatController() {
     topicDeleteError,
     topicTagsError,
     voice,
+    talk,
     rowContext,
     // derived
     submitEndpointRef,

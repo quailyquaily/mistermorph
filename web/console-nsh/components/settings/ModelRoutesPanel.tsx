@@ -57,6 +57,8 @@ export interface RouteProfileItem {
   title?: string;
   value: string;
   note?: string;
+  /** The profile's checked abilities (none means text). */
+  abilities?: string[];
 }
 
 export interface ModelRoutesPanelProps {
@@ -86,6 +88,8 @@ interface Purpose {
   legacy?: boolean;
   single?: boolean;
   unsetOff?: boolean;
+  /** The ability the route's profile must have. */
+  ability?: string;
 }
 
 interface Route {
@@ -260,11 +264,17 @@ export function ModelRoutesPanel(props: ModelRoutesPanelProps) {
   const selectedPurpose = () => purposes().find((purpose) => purpose.key === selected()) || null;
 
   const problems = (purpose: Purpose): string[] =>
-    (routeProblems as (route: Route, known: string[] | null, options: { single: boolean }) => string[])(
-      routeOf(purpose),
-      knownProfiles().length ? knownProfiles() : null,
-      { single: purpose.single === true },
-    );
+    (
+      routeProblems as (
+        route: Route,
+        known: string[] | null,
+        options: { single: boolean; ability?: string; abilitiesOf?: (name: string) => string[] | null },
+      ) => string[]
+    )(routeOf(purpose), knownProfiles().length ? knownProfiles() : null, {
+      single: purpose.single === true,
+      ability: purpose.ability,
+      abilitiesOf: (name) => (props.profiles || []).find((item) => item.value === name)?.abilities ?? null,
+    });
   const locked = (purpose: Purpose | null) =>
     Boolean(props.loading || props.saving || (purpose && props.fieldStates?.[purpose.path]?.editable === false));
 

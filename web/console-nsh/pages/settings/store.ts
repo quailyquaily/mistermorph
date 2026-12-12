@@ -1349,12 +1349,13 @@ export function createSettingsStore() {
         title: trimText(profile.name) || t("settings_agent_profile_placeholder"),
         value: trimText(profile.name),
         note: trimText(profile.model),
+        abilities: splitAbilities(profile.abilities),
       }))
       .filter((item) => item.value !== ""),
   );
   // Routes can also name the top-level model, which is the "default" profile.
   const routeProfileOptions = computed(() => [
-    { title: "default", value: "default", note: trimText(state.llm.model) },
+    { title: "default", value: "default", note: trimText(state.llm.model), abilities: splitAbilities(state.llm.abilities) },
     ...profileOptions().filter((item) => item.value !== "default"),
   ]);
 

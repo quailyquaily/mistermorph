@@ -35,7 +35,12 @@ use crate::{
 /// `insertText` and `set_paste_gate`). `vmStats`: Settings › Status shows the app's JS VM, its limits
 /// and what it holds (`morph.vm`). `installUpdate`: the app installs a downloaded update itself and
 /// starts it (`morph.desktop.installUpdate`, src/update_install.rs), when a check said it can.
-pub const FEATURES: [&str; 15] = [
+/// `voiceLevel` and `audioPlay`: what a voice conversation needs. A recording that asks for it
+/// says how loud the microphone is (`morph.voice.level`, src/voice.rs), and the app plays the
+/// replies' sound on the system's player (`morph.audio.play`, src/speaker.rs). Both are named
+/// wherever the app runs, as `voiceRecord` is: without a recorder program the microphone says so
+/// when it is asked for (`morph.voice.support`).
+pub const FEATURES: [&str; 17] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -51,6 +56,8 @@ pub const FEATURES: [&str; 15] = [
     "pasteIntent",
     "vmStats",
     "installUpdate",
+    "voiceLevel",
+    "audioPlay",
 ];
 
 /// Work for the main thread, where the window and GPUI's dialogs are.
@@ -90,6 +97,7 @@ pub struct Desktop {
     app_state: Mutex<AppState>,
     files: Mutex<Registry>,
     pub voice: crate::voice::Recorder,
+    pub speaker: Arc<crate::speaker::Speaker>,
     ready: AtomicBool,
     /// The monitor installed in the app's engine while Settings › Status watches it.
     vm: Mutex<Option<Arc<PerfMonitor>>>,
@@ -129,6 +137,7 @@ impl Desktop {
             app_state: Mutex::new(AppState::load(crate::paths::app_state_file().as_deref())),
             files: Mutex::new(Registry::default()),
             voice: crate::voice::Recorder::new(crate::voice::Recorder::default_parent()),
+            speaker: Arc::new(crate::speaker::Speaker::new(crate::voice::Recorder::default_parent())),
             ready: AtomicBool::new(false),
             vm: Mutex::new(None),
             update: Mutex::new(None),
@@ -519,13 +528,24 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
     // Voice input: the recorder answers from its own thread (src/voice.rs).
     host.handle("morph.voice.support", |call| call.resolve(json!(crate::voice::support())));
 
+    // A voice conversation asks for the microphone's level (`level: true`): the recording's meter
+    // sends it from its own thread, about ten times a second, until the recording ends.
     let d = desktop.clone();
+    let channel = host.clone();
     host.handle("morph.voice.start", move |call| {
+        let level: Option<crate::voice::Level> = if call.data().get("level").and_then(Value::as_bool).unwrap_or(false) {
+            let channel = channel.clone();
+            Some(Arc::new(move |level| {
+                let _ = channel.send("morph.voice.level", json!({ "level": level }));
+            }))
+        } else {
+            None
+        };
         let Some(reply) = call.into_reply() else {
             return;
         };
         let log = d.log.clone();
-        d.voice.start(move |answer| {
+        d.voice.start(level, move |answer| {
             if answer["ok"] != json!(true) {
                 log.line(&format!("desktop_window voice recording failed to start: {answer}"));
             }
@@ -552,6 +572,27 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
     let d = desktop.clone();
     host.handle("morph.voice.cancel", move |call| {
         d.voice.cancel();
+        call.resolve(Value::Null);
+    });
+
+    // The speaker, for a voice conversation's replies (src/speaker.rs). A clip's call is answered
+    // when the clip is over, from a thread that waits for it.
+    let d = desktop.clone();
+    host.handle("morph.audio.play", move |call| {
+        let speaker = d.speaker.clone();
+        let log = d.log.clone();
+        on_thread(call, move |data| {
+            let answer = speaker.play(data.get("data").and_then(Value::as_str).unwrap_or(""));
+            if answer["ok"] != json!(true) && answer["error"] != json!(crate::speaker::STOPPED) {
+                log.line(&format!("desktop_window audio clip failed to play: {answer}"));
+            }
+            Ok(answer)
+        });
+    });
+
+    let d = desktop.clone();
+    host.handle("morph.audio.stop", move |call| {
+        d.speaker.stop();
         call.resolve(Value::Null);
     });
 
@@ -791,6 +832,8 @@ mod tests {
             "pasteIntent",
             "vmStats",
             "installUpdate",
+            "voiceLevel",
+            "audioPlay",
         ] {
             assert!(FEATURES.contains(&feature));
         }

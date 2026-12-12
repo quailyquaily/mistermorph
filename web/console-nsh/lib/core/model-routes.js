@@ -55,8 +55,16 @@ export function routeToValue(route) {
 // Problems the server would reject or that would fail at run time. `known` is the list of profile
 // names that exist (including "default"); pass null to skip that check.
 // single: the route takes one profile (llm.routes.image), so splits and fallbacks are problems.
-export function routeProblems(route, known = null, { single = false } = {}) {
+// `ability` is the ability the route's profile must have, and `abilitiesOf(name)` a profile's
+// abilities (null when unknown).
+export function routeProblems(route, known = null, { single = false, ability = "", abilitiesOf = null } = {}) {
   const problems = [];
+  if (ability && abilitiesOf && route.mode === ROUTE_MODE_PROFILE && text(route.profile)) {
+    const abilities = abilitiesOf(text(route.profile));
+    if (Array.isArray(abilities) && !abilities.includes(ability)) {
+      problems.push(`Profile "${text(route.profile)}" does not have the ${ability} ability. Check it in the profile.`);
+    }
+  }
   if (single && (route.mode === ROUTE_MODE_SPLIT || names(route.fallbacks).length)) {
     problems.push("This route takes one profile: no split and no fallbacks.");
   }
@@ -131,6 +139,16 @@ export const ROUTE_PURPOSES = [
     note: "Voice messages and Console voice input, to text. One profile; unset is off.",
     single: true,
     unsetOff: true,
+  },
+  // Nor can they speak: an unset speech route is off.
+  {
+    key: "speech",
+    path: "llm.routes.speech",
+    label: "Speech",
+    note: "Replies read aloud in a voice conversation. One profile with the speech ability; unset is off.",
+    single: true,
+    unsetOff: true,
+    ability: "speech",
   },
 ];
 

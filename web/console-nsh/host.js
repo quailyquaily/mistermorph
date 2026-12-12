@@ -258,6 +258,116 @@ function recordingExtension(type) {
   return "webm";
 }
 
+// One audio context for the page: it measures the microphone for a voice conversation and plays
+// the agent's spoken replies.
+let audioContext = null;
+function pageAudio() {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return null;
+  if (!audioContext || audioContext.state === "closed") audioContext = new Context();
+  // A context made outside a click starts suspended; the conversation's own start is a click.
+  if (audioContext.state === "suspended") void audioContext.resume().catch(() => {});
+  return audioContext;
+}
+
+// How loud the microphone is, sent as morph.voice.level about ten times a second: the largest
+// sample since the last one, 0 to 1. The app hears from it when the person began and stopped
+// speaking (components/chat/voiceConversation.ts).
+const LEVEL_SAMPLE_MS = 50;
+const LEVEL_EVERY = 2;
+
+function startLevelMeter(player, stream, stillRecording) {
+  const context = pageAudio();
+  if (!context) return () => {};
+  let source;
+  let analyser;
+  try {
+    source = context.createMediaStreamSource(stream);
+    analyser = context.createAnalyser();
+    analyser.fftSize = 2048;
+    source.connect(analyser);
+  } catch {
+    return () => {};
+  }
+  const samples = new Float32Array(analyser.fftSize);
+  let peak = 0;
+  let ticks = 0;
+  const timer = setInterval(() => {
+    analyser.getFloatTimeDomainData(samples);
+    for (let i = 0; i < samples.length; i += 1) {
+      const value = Math.abs(samples[i]);
+      if (value > peak) peak = value;
+    }
+    ticks += 1;
+    if (ticks < LEVEL_EVERY) return;
+    if (stillRecording()) player.hostEvent("morph.voice.level", { level: Math.min(peak, 1) });
+    peak = 0;
+    ticks = 0;
+  }, LEVEL_SAMPLE_MS);
+  return () => {
+    clearInterval(timer);
+    try {
+      source.disconnect();
+    } catch {
+      // Already gone with its stream.
+    }
+  };
+}
+
+// The speaker, for a voice conversation's replies (morph.audio.play, morph.audio.stop): one clip
+// at a time, answered when it ended or was stopped.
+function createAudioPlayer() {
+  // The clip that plays: { source, done }.
+  let current = null;
+  function end(clip, answer) {
+    if (current === clip) current = null;
+    clip.done(answer);
+  }
+  return {
+    async play({ data = "" } = {}) {
+      const context = pageAudio();
+      if (!context) return { ok: false, error: "unsupported" };
+      if (current) this.stop();
+      let buffer;
+      try {
+        const binary = atob(String(data));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        buffer = await context.decodeAudioData(bytes.buffer);
+      } catch (error) {
+        return { ok: false, error: String(error?.message || "the clip cannot be decoded") };
+      }
+      // Stopped, or another clip came, while this one was decoded.
+      if (current) this.stop();
+      return new Promise((resolve) => {
+        const source = context.createBufferSource();
+        const clip = { source, done: resolve };
+        source.buffer = buffer;
+        source.connect(context.destination);
+        source.onended = () => end(clip, { ok: true });
+        current = clip;
+        try {
+          source.start();
+        } catch (error) {
+          end(clip, { ok: false, error: String(error?.message || "failed") });
+        }
+      });
+    },
+    stop() {
+      const clip = current;
+      if (!clip) return;
+      current = null;
+      clip.source.onended = null;
+      try {
+        clip.source.stop();
+      } catch {
+        // Never started.
+      }
+      clip.done({ ok: false, error: "stopped" });
+    },
+  };
+}
+
 function createVoiceRecorder(player) {
   // The recording under way: { stream, recorder, chunks, type, recognition }.
   let current = null;
@@ -312,12 +422,14 @@ function createVoiceRecorder(player) {
       // Already stopped.
     }
     rec.recognition = null;
+    rec.stopMeter?.();
+    rec.stopMeter = null;
     for (const track of rec.stream.getTracks()) track.stop();
   }
 
   return {
     support: () => voiceSupport(),
-    async start({ preview = true, lang = "" } = {}) {
+    async start({ preview = true, lang = "", level = false } = {}) {
       const reason = voiceSupport();
       if (reason) return { ok: false, error: reason };
       if (current || starting) return { ok: false, error: "busy" };
@@ -338,13 +450,14 @@ function createVoiceRecorder(player) {
         for (const track of stream.getTracks()) track.stop();
         return { ok: false, error: error?.name || "NotSupportedError", message: String(error?.message || "") };
       }
-      const rec = { stream, recorder, chunks: [], type: recorder.mimeType || type, recognition: null };
+      const rec = { stream, recorder, chunks: [], type: recorder.mimeType || type, recognition: null, stopMeter: null };
       recorder.addEventListener("dataavailable", (event) => {
         if (event.data?.size) rec.chunks.push(event.data);
       });
       current = rec;
       recorder.start();
       if (preview) startPreview(rec, lang || navigator.language || "");
+      if (level) rec.stopMeter = startLevelMeter(player, stream, () => current === rec);
       return { ok: true };
     },
     // Stops and keeps the recording as a file for morph.file.upload; null when nothing was recorded.
@@ -778,6 +891,7 @@ export function browserVm(memory = globalThis.performance?.memory) {
 export function createHost(player) {
   const notifications = new Map();
   const voice = createVoiceRecorder(player);
+  const speaker = createAudioPlayer();
   const favicon = createFavicon();
   const sendVisibility = () =>
     player.hostEvent("morph.visibility", { visible: document.visibilityState === "visible", focused: document.hasFocus() });
@@ -808,7 +922,7 @@ export function createHost(player) {
         languages: [...(navigator.languages || [navigator.language || "en"])],
         desktopVersion: "",
         secureContext: window.isSecureContext,
-        features: ["pickFile", "saveFile", "voiceRecord", "voicePreview", ...(typeof Notification === "undefined" ? [] : ["notifications"]), ...(browserVm() ? ["vmStats"] : [])],
+        features: ["pickFile", "saveFile", "voiceRecord", "voicePreview", ...(window.AudioContext || window.webkitAudioContext ? ["voiceLevel", "audioPlay"] : []), ...(typeof Notification === "undefined" ? [] : ["notifications"]), ...(browserVm() ? ["vmStats"] : [])],
       }),
     ],
     [
@@ -884,6 +998,8 @@ export function createHost(player) {
     ["morph.voice.start", (args) => voice.start(args)],
     ["morph.voice.stop", () => voice.stop()],
     ["morph.voice.cancel", () => voice.cancel()],
+    ["morph.audio.play", (args) => speaker.play(args)],
+    ["morph.audio.stop", () => speaker.stop()],
   ]);
 
   queueMicrotask(sendVisibility);

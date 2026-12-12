@@ -78,7 +78,7 @@ var endpointColumns = []column{
 	{key: "auth_token", name: "auth_token", typ: colText},
 }
 
-var routePurposes = []string{"main_loop", "decision", "addressing", "awareness", "heartbeat", "think", "plan_create", "privacy", "image", "transcription"}
+var routePurposes = []string{"main_loop", "decision", "addressing", "awareness", "heartbeat", "think", "plan_create", "privacy", "image", "transcription", "speech"}
 
 var mcpNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 

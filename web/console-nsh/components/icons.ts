@@ -70,6 +70,7 @@ import PhLockSimple from "../assets/icons/lock-simple.svg";
 import PhMagicWand from "../assets/icons/magic-wand.svg";
 import PhMagnifyingGlass from "../assets/icons/magnifying-glass.svg";
 import PhMicrophone from "../assets/icons/microphone.svg";
+import PhWaveform from "../assets/icons/waveform.svg";
 import PhNetwork from "../assets/icons/network.svg";
 import PhPaintBrush from "../assets/icons/paint-brush.svg";
 import PhPaperclip from "../assets/icons/paperclip.svg";
@@ -190,6 +191,7 @@ export const ICONS = {
   PhMagicWand,
   PhMagnifyingGlass,
   PhMicrophone,
+  PhWaveform,
   PhNetwork,
   PhPaintBrush,
   PhPaperclip,

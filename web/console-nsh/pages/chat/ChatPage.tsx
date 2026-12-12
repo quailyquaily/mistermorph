@@ -152,6 +152,22 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
             ? t("chat_composer_voice_stop")
             : t("chat_composer_voice")
       }
+      talkAvailable={c.talk.available()}
+      talkState={c.talk.state()}
+      talkLevel={c.talk.level()}
+      talkLabels={{
+        start: t("chat_talk_start"),
+        end: t("chat_talk_end"),
+        status: {
+          starting: t("chat_talk_starting"),
+          listening: t("chat_talk_listening"),
+          hearing: t("chat_talk_hearing"),
+          transcribing: t("chat_talk_transcribing"),
+          thinking: t("chat_talk_thinking"),
+          speaking: t("chat_talk_speaking"),
+        },
+        tap: { hearing: t("chat_talk_tap_send"), thinking: t("chat_talk_tap_interrupt"), speaking: t("chat_talk_tap_interrupt") },
+      }}
       voiceElapsed={c.voice.elapsed()}
       voicePreview={c.voice.preview()}
       voicePreviewEnabled={c.voice.previewable ? c.voice.previewEnabled() : null}
@@ -188,6 +204,8 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       }
       onRemoveWorkspace={() => c.removePendingWorkspace()}
       onRetryFile={(item) => c.retryComposerFile(item)}
+      onTalk={() => c.talk.toggle()}
+      onTalkInterrupt={() => c.talk.interrupt()}
       onVoice={() => c.voice.toggle()}
       onVoiceCancel={() => c.voice.cancel()}
       onVoicePreviewToggle={() => c.voice.togglePreview()}

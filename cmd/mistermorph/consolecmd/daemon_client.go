@@ -160,6 +160,10 @@ func (c *daemonTaskClient) Proxy(ctx context.Context, method, endpointPath strin
 		namingClient.Timeout = 0
 		client = &namingClient
 	}
+	if req.Method == http.MethodPost && proxyPath == "/voice/speech" {
+		// A clip of a few sentences can take longer to synthesize than an ordinary call may.
+		client = c.uploadClient
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

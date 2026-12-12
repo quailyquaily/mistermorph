@@ -20,7 +20,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The phone app's recorder without Android: {@link VoiceController} on a fake platform, the
- * permission outcomes and the upload against a local HTTP server. Plain Java (no test framework):
+ * permission outcomes, the microphone's level and the upload against a local HTTP server; it runs
+ * the speaker's tests ({@link AudioControllerTest}) as well. Plain Java (no test framework):
  * scripts/android-host.sh test compiles and runs it on the JDK.
  */
 public final class VoiceControllerTest {
@@ -45,6 +46,10 @@ public final class VoiceControllerTest {
             run("release and close delete what is left", () -> releaseAndClose(dir));
             run("an upload without a field sends the file as the body", () -> rawUpload(dir));
             run("an HTTP error comes back as the answer", () -> httpError(dir));
+            run("a recording started with level tells the microphone's level", () -> levels(dir));
+            run("no level once the recording ended, however it ended", () -> levelsEnd(dir));
+            run("a start that had to ask keeps its level", () -> levelAfterAsking(dir));
+            AudioControllerTest.all();
         } finally {
             File[] left = dir.listFiles();
             if (left != null) for (File file : left) file.delete();
@@ -59,7 +64,7 @@ public final class VoiceControllerTest {
         void run() throws Exception;
     }
 
-    private static void run(String name, Body body) {
+    static void run(String name, Body body) {
         try {
             body.run();
             passed++;
@@ -70,11 +75,11 @@ public final class VoiceControllerTest {
         }
     }
 
-    private static void check(boolean condition, String what) {
+    static void check(boolean condition, String what) {
         if (!condition) throw new AssertionError(what);
     }
 
-    private static void equal(Object actual, Object expected, String what) {
+    static void equal(Object actual, Object expected, String what) {
         if (expected == null ? actual != null : !expected.equals(actual)) {
             throw new AssertionError(what + ": expected <" + expected + "> but was <" + actual + ">");
         }
@@ -88,10 +93,19 @@ public final class VoiceControllerTest {
         boolean stopped;
         boolean released;
         boolean audio = true;
+        // What the recorder says next of its loudest sample; -1: it throws.
+        int amplitude;
 
         FakeRecording(File file, VoicePlatform.RecordingErrorListener onError) {
             this.file = file;
             this.onError = onError;
+        }
+
+        @Override
+        public int maxAmplitude() {
+            check(!stopped && !released, "amplitude asked of an ended recording");
+            if (amplitude < 0) throw new IllegalStateException("recorder failed");
+            return amplitude;
         }
 
         @Override
@@ -118,6 +132,11 @@ public final class VoiceControllerTest {
         final List<FakeRecording> recordings = new ArrayList<>();
         final List<String> events = new ArrayList<>();
         final List<Thread> background = new ArrayList<>();
+        // The repeating tasks asked for, each with its period; a cancelled one is taken out.
+        final List<Runnable> ticking = new ArrayList<>();
+        final List<Long> periods = new ArrayList<>();
+        // Every task ever asked for, cancelled or not: a tick already on its way.
+        final List<Runnable> everTicking = new ArrayList<>();
 
         FakePlatform(File dir) {
             this.dir = dir;
@@ -166,6 +185,19 @@ public final class VoiceControllerTest {
             Thread thread = new Thread(task);
             background.add(thread);
             thread.start();
+        }
+
+        @Override
+        public Repeating every(long millis, Runnable task) {
+            ticking.add(task);
+            everTicking.add(task);
+            periods.add(millis);
+            return () -> ticking.remove(task);
+        }
+
+        /** The time of one period passes. */
+        void tick() {
+            for (Runnable task : new ArrayList<>(ticking)) task.run();
         }
 
         FakeRecording last() {
@@ -289,7 +321,7 @@ public final class VoiceControllerTest {
     /** Starts (granted) and stops a recording: its file's id. */
     static String recorded(VoiceController voice) throws Exception {
         Answer started = new Answer();
-        voice.start(started);
+        voice.start(false, started);
         equal(started.await().map().get("ok"), true, "started");
         Answer stopped = new Answer();
         voice.stop(stopped);
@@ -323,7 +355,7 @@ public final class VoiceControllerTest {
         platform.microphone = false;
         equal(voice.support(), "no_mic", "without one");
         Answer started = new Answer();
-        voice.start(started);
+        voice.start(false, started);
         equal(started.map().get("error"), "no_mic", "start without a microphone");
         equal(platform.recordings.size(), 0, "no recorder");
     }
@@ -332,13 +364,13 @@ public final class VoiceControllerTest {
         FakePlatform platform = new FakePlatform(dir);
         VoiceController voice = new VoiceController(platform);
         Answer started = new Answer();
-        voice.start(started);
+        voice.start(false, started);
         equal(started.map().get("ok"), true, "started");
         equal(platform.asked.size(), 0, "no question when allowed");
         FakeRecording recording = platform.last();
         check(recording.file.exists(), "recording into a file");
         Answer second = new Answer();
-        voice.start(second);
+        voice.start(false, second);
         equal(second.map().get("error"), "busy", "one recording at a time");
 
         Answer stopped = new Answer();
@@ -378,7 +410,7 @@ public final class VoiceControllerTest {
         platform.permission = false;
         VoiceController voice = new VoiceController(platform);
         Answer started = new Answer();
-        voice.start(started);
+        voice.start(false, started);
         equal(platform.asked.size(), 1, "asked");
         equal(started.answers, 0, "waits for the answer");
         equal(platform.recordings.size(), 0, "no recording before the answer");
@@ -396,13 +428,13 @@ public final class VoiceControllerTest {
         platform.permission = false;
         VoiceController voice = new VoiceController(platform);
         Answer denied = new Answer();
-        voice.start(denied);
+        voice.start(false, denied);
         platform.asked.get(0).done(VoicePermission.Outcome.DENIED);
         equal(denied.map().get("ok"), false, "denied");
         equal(denied.map().get("error"), "permission-denied", "denied error");
         // Retry: asks again.
         Answer blocked = new Answer();
-        voice.start(blocked);
+        voice.start(false, blocked);
         equal(platform.asked.size(), 2, "asked again on retry");
         platform.asked.get(1).done(VoicePermission.Outcome.BLOCKED);
         equal(blocked.map().get("error"), "permission-blocked", "blocked error");
@@ -416,7 +448,7 @@ public final class VoiceControllerTest {
         platform.permission = false;
         VoiceController voice = new VoiceController(platform);
         Answer started = new Answer();
-        voice.start(started);
+        voice.start(false, started);
         voice.cancel();
         equal(started.map().get("error"), "cancelled", "answered cancelled");
         platform.permission = true;
@@ -431,7 +463,7 @@ public final class VoiceControllerTest {
         FakePlatform platform = new FakePlatform(dir);
         VoiceController voice = new VoiceController(platform);
         Answer started = new Answer();
-        voice.start(started);
+        voice.start(false, started);
         FakeRecording recording = platform.last();
         voice.background();
         check(recording.stopped && recording.released, "microphone released");
@@ -442,7 +474,7 @@ public final class VoiceControllerTest {
         equal(stopped.value, null, "nothing to stop");
         // No recording while in the background.
         Answer away = new Answer();
-        voice.start(away);
+        voice.start(false, away);
         equal(away.map().get("error"), "cancelled", "start in the background");
         equal(platform.recordings.size(), 1, "no new recording");
         // Leaving again with nothing under way says nothing.
@@ -450,7 +482,7 @@ public final class VoiceControllerTest {
         equal(platform.events.size(), 1, "one event");
         voice.foreground();
         Answer back = new Answer();
-        voice.start(back);
+        voice.start(false, back);
         equal(back.map().get("ok"), true, "records again in front");
         voice.cancel();
     }
@@ -460,7 +492,7 @@ public final class VoiceControllerTest {
         platform.permission = false;
         VoiceController voice = new VoiceController(platform);
         Answer started = new Answer();
-        voice.start(started);
+        voice.start(false, started);
         voice.background();
         equal(started.map().get("error"), "cancelled", "answered cancelled");
         platform.permission = true;
@@ -473,7 +505,7 @@ public final class VoiceControllerTest {
         FakePlatform platform = new FakePlatform(dir);
         platform.writeAudio = false;
         VoiceController voice = new VoiceController(platform);
-        voice.start(new Answer());
+        voice.start(false, new Answer());
         FakeRecording recording = platform.last();
         recording.audio = false;
         Answer stopped = new Answer();
@@ -489,7 +521,7 @@ public final class VoiceControllerTest {
         platform.busy = true;
         VoiceController voice = new VoiceController(platform);
         Answer started = new Answer();
-        voice.start(started);
+        voice.start(false, started);
         equal(started.map().get("error"), "busy", "busy");
         equal(started.map().get("message"), "start failed", "message");
         equal(platform.files(), 0, "the empty file is gone");
@@ -499,13 +531,13 @@ public final class VoiceControllerTest {
     static void recorderError(File dir) throws Exception {
         FakePlatform platform = new FakePlatform(dir);
         VoiceController voice = new VoiceController(platform);
-        voice.start(new Answer());
+        voice.start(false, new Answer());
         FakeRecording first = platform.last();
         first.onError.failed("recorder died");
         check(first.released && !first.file.exists(), "released and deleted");
         equal(platform.events, List.of("morph.voice.ended {reason=error, message=recorder died}"), "the app is told");
         // An error of an older recording does not end the next one.
-        voice.start(new Answer());
+        voice.start(false, new Answer());
         FakeRecording second = platform.last();
         first.onError.failed("late");
         check(!second.released && second.file.exists(), "the new recording goes on");
@@ -543,13 +575,13 @@ public final class VoiceControllerTest {
         equal(gone.error, "The recording is no longer available.", "a released file cannot be sent");
 
         recorded(voice);
-        voice.start(new Answer());
+        voice.start(false, new Answer());
         FakeRecording open = platform.last();
         voice.close();
         check(open.released, "microphone released");
         equal(platform.files(), 0, "everything deleted");
         Answer after = new Answer();
-        voice.start(after);
+        voice.start(false, after);
         equal(after.map().get("error"), "cancelled", "nothing starts after close");
         check(voice.idle(), "nothing held");
     }
@@ -586,5 +618,109 @@ public final class VoiceControllerTest {
         equal(result.get("body"), "transcription failed: upstream", "body");
         platform.join();
         equal(platform.files(), 0, "deleted after a failed upload too");
+    }
+
+    static void levels(File dir) throws Exception {
+        FakePlatform platform = new FakePlatform(dir);
+        VoiceController voice = new VoiceController(platform);
+        // Without `level` nothing is measured.
+        voice.start(false, new Answer());
+        equal(platform.ticking.size(), 0, "no meter unless asked for");
+        voice.cancel();
+
+        Answer started = new Answer();
+        voice.start(true, started);
+        equal(started.map().get("ok"), true, "started");
+        equal(platform.periods, List.of(100L), "ten times a second");
+        equal(platform.events.size(), 0, "nothing before the first tenth of a second");
+        FakeRecording recording = platform.last();
+        recording.amplitude = 0;
+        platform.tick();
+        recording.amplitude = 16384;
+        platform.tick();
+        recording.amplitude = 32767;
+        platform.tick();
+        // Past full scale (-32768 as a sample) is still 1.
+        recording.amplitude = 32768;
+        platform.tick();
+        equal(
+            platform.events,
+            List.of("morph.voice.level {level=0.0}", "morph.voice.level {level=" + (16384 / 32767.0) + "}", "morph.voice.level {level=1.0}", "morph.voice.level {level=1.0}"),
+            "the loudest sample as a fraction of full scale"
+        );
+        // A recorder that cannot say tells nothing; the recording goes on.
+        recording.amplitude = -1;
+        platform.tick();
+        equal(platform.events.size(), 4, "no event from a failing recorder");
+        check(!recording.released, "still recording");
+        voice.cancel();
+    }
+
+    static void levelsEnd(File dir) throws Exception {
+        // stop, cancel, leaving the app, the activity going, a recorder error: each ends the meter,
+        // and a tick already on its way says nothing.
+        String[] ways = {"stop", "cancel", "background", "close", "error"};
+        for (String way : ways) {
+            FakePlatform platform = new FakePlatform(dir);
+            VoiceController voice = new VoiceController(platform);
+            voice.start(true, new Answer());
+            FakeRecording recording = platform.last();
+            recording.amplitude = 1000;
+            platform.tick();
+            equal(platform.events.size(), 1, way + ": a level while recording");
+            platform.events.clear();
+            switch (way) {
+                case "stop":
+                    voice.stop(new Answer());
+                    break;
+                case "cancel":
+                    voice.cancel();
+                    break;
+                case "background":
+                    voice.background();
+                    break;
+                case "close":
+                    voice.close();
+                    break;
+                default:
+                    recording.onError.failed("recorder died");
+            }
+            equal(platform.ticking.size(), 0, way + ": the meter is cancelled");
+            platform.events.clear();
+            for (Runnable late : platform.everTicking) late.run();
+            equal(platform.events.size(), 0, way + ": a late tick says nothing");
+            voice.release("voice-1");
+            check(voice.idle(), way + ": nothing held");
+        }
+        // The next recording's meter is its own: the old one's tick does not speak for it.
+        FakePlatform platform = new FakePlatform(dir);
+        VoiceController voice = new VoiceController(platform);
+        voice.start(true, new Answer());
+        voice.cancel();
+        voice.start(false, new Answer());
+        platform.last().amplitude = 5000;
+        for (Runnable late : platform.everTicking) late.run();
+        equal(platform.events.size(), 0, "an older meter says nothing of a newer recording");
+        voice.cancel();
+    }
+
+    static void levelAfterAsking(File dir) throws Exception {
+        FakePlatform platform = new FakePlatform(dir);
+        platform.permission = false;
+        VoiceController voice = new VoiceController(platform);
+        voice.start(true, new Answer());
+        equal(platform.ticking.size(), 0, "no meter while the system asks");
+        platform.permission = true;
+        platform.asked.get(0).done(VoicePermission.Outcome.GRANTED);
+        equal(platform.ticking.size(), 1, "measured once it records");
+        platform.last().amplitude = 32767;
+        platform.tick();
+        equal(platform.events, List.of("morph.voice.level {level=1.0}"), "level");
+        voice.cancel();
+        // A busy microphone starts no meter.
+        platform.busy = true;
+        voice.start(true, new Answer());
+        equal(platform.ticking.size(), 0, "no meter without a recording");
+        check(voice.idle(), "nothing held");
     }
 }

@@ -18,6 +18,7 @@ import { notePress } from "./motion/pressOrigin";
 import { AgentFavicon } from "./frame/AgentFavicon";
 import { INCOGNITO_CORNER, IncognitoBar, incognitoBarShown } from "./frame/IncognitoBar";
 import { InsecureBanner } from "./frame/InsecureBanner";
+import { VoiceMode } from "./frame/VoiceMode";
 import { MobileBottomMenus, MobileBottomNav } from "./frame/MobileBottomNav";
 import { Sidebar } from "./frame/Sidebar";
 import { startShortcutDispatch } from "./frame/shortcutDispatch";
@@ -72,6 +73,8 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
           <View accessibilityElementsHidden style={{ height: foot() }} testID={`frame-foot-${Math.round(foot())}`} />
         </View>
       </View>
+      {/* A voice conversation takes the whole window, under the notices. */}
+      <VoiceMode />
       <NoticeHost />
       <ConfirmHost />
     </View>

@@ -65,6 +65,16 @@ export const LLM_SYSTEM_CONFIG_GROUPS = [
     ],
   },
   {
+    id: "speech-model",
+    title: "Speech",
+    note: "Settings for reading replies aloud. Which model speaks is the Speech route in Model Routes.",
+    fields: [
+      { path: "llm.speech.voice", label: "Voice", type: "string", note: "The provider's voice name, such as marin or cedar. Empty uses its default." },
+      { path: "llm.speech.request_timeout", label: "Request timeout", type: "string", duration: true, editor: "duration" },
+      { path: "llm.speech.instructions", label: "Manner", type: "string", wide: true, note: "How to speak: tone, pace, accent. Optional." },
+    ],
+  },
+  {
     id: "execution-limits",
     title: "Execution limits",
     fields: [

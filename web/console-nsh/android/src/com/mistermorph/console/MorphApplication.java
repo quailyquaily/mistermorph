@@ -23,6 +23,9 @@ import java.util.concurrent.Executors;
  * NshView and answers the console's `morph.voice.*` host calls on it with a {@link VoiceController}.
  * The activity's start and stop are the controller's foreground: leaving the app ends a recording.
  *
+ * <p>It also answers `morph.audio.*`, the speaker of a voice conversation's replies
+ * ({@link AudioController}); leaving the app silences a clip as it ends a recording.
+ *
  * <p>It also answers `morph.notify.*`: the notification permission, the settings of the
  * {@link TaskNotifier} that tells of finished tasks while the app is away (which the activity's
  * stop starts and its start ends) and the topic of a pressed notification.
@@ -47,6 +50,7 @@ public final class MorphApplication extends Application implements Application.A
 
     private static final class Attached {
         final VoiceController voice;
+        final AudioController audio;
         final ExecutorService executor;
         final NshView view;
         // Saves download on their own thread: a long one does not hold up a voice upload.
@@ -54,8 +58,9 @@ public final class MorphApplication extends Application implements Application.A
         final AndroidHardwareKeyboard keyboard;
         final PasteNotices.Listener pastes;
 
-        Attached(VoiceController voice, ExecutorService executor, NshView view, ExecutorService saves, AndroidHardwareKeyboard keyboard, PasteNotices.Listener pastes) {
+        Attached(VoiceController voice, AudioController audio, ExecutorService executor, NshView view, ExecutorService saves, AndroidHardwareKeyboard keyboard, PasteNotices.Listener pastes) {
             this.voice = voice;
+            this.audio = audio;
             this.executor = executor;
             this.view = view;
             this.saves = saves;
@@ -93,7 +98,10 @@ public final class MorphApplication extends Application implements Application.A
         ExecutorService executor = Executors.newSingleThreadExecutor();
         VoiceController voice = new VoiceController(new AndroidVoicePlatform(activity, view, executor));
         view.handle("morph.voice.support", (data, reply) -> reply.resolve(voice.support()));
-        view.handle("morph.voice.start", (data, reply) -> voice.start(answer(reply)));
+        // `level: true` (a voice conversation): the recording also tells how loud the microphone is.
+        view.handle("morph.voice.start", (data, reply) -> voice.start(data instanceof Map && Boolean.TRUE.equals(((Map<?, ?>) data).get("level")), answer(reply)));
+        // That this native part tells the level at all; one built before it has no such call.
+        view.handle("morph.voice.levels", (data, reply) -> reply.resolve(true));
         view.handle("morph.voice.stop", (data, reply) -> voice.stop(answer(reply)));
         view.handle("morph.voice.cancel", (data, reply) -> {
             voice.cancel();
@@ -102,6 +110,12 @@ public final class MorphApplication extends Application implements Application.A
         view.handle("morph.voice.upload", (data, reply) -> voice.upload(data instanceof Map ? (Map<?, ?>) data : new java.util.HashMap<>(), answer(reply)));
         view.handle("morph.voice.release", (data, reply) -> {
             voice.release(data instanceof Map ? MultipartUpload.text(((Map<?, ?>) data).get("id")) : "");
+            reply.resolve(null);
+        });
+        AudioController audio = new AudioController(new AndroidAudioOutput());
+        view.handle("morph.audio.play", (data, reply) -> audio.play(data instanceof Map ? (Map<?, ?>) data : new java.util.HashMap<>(), answer(reply)));
+        view.handle("morph.audio.stop", (data, reply) -> {
+            audio.stop();
             reply.resolve(null);
         });
         view.handle("morph.shell.info", (data, reply) -> reply.resolve(shellInfo()));
@@ -145,7 +159,7 @@ public final class MorphApplication extends Application implements Application.A
             view.send("morph.paste.refused", refused);
         };
         PasteNotices.listen(pastes);
-        Attached result = new Attached(voice, executor, view, saves, keyboard, pastes);
+        Attached result = new Attached(voice, audio, executor, view, saves, keyboard, pastes);
         attached.put(activity, result);
         return result;
     }
@@ -196,7 +210,10 @@ public final class MorphApplication extends Application implements Application.A
     public void onActivityStarted(Activity activity) {
         // Android 9 has no onActivityPostCreated: onStart runs in the same launch transaction.
         Attached current = attach(activity);
-        if (current != null) current.voice.foreground();
+        if (current != null) {
+            current.voice.foreground();
+            current.audio.foreground();
+        }
         if (ours(activity)) return;
         notifier.foreground();
         // A pressed notification brought the app back: the app takes its topic (on a cold start it
@@ -207,7 +224,10 @@ public final class MorphApplication extends Application implements Application.A
     @Override
     public void onActivityStopped(Activity activity) {
         Attached current = attached.get(activity);
-        if (current != null) current.voice.background();
+        if (current != null) {
+            current.voice.background();
+            current.audio.background();
+        }
         // Rotations do not stop the activity (it handles them itself), so this is leaving the app.
         if (!ours(activity) && !activity.isChangingConfigurations()) notifier.background();
     }
@@ -217,6 +237,7 @@ public final class MorphApplication extends Application implements Application.A
         Attached current = attached.remove(activity);
         if (current == null) return;
         current.voice.close();
+        current.audio.close();
         current.keyboard.close();
         PasteNotices.stop(current.pastes);
         current.executor.shutdown();
