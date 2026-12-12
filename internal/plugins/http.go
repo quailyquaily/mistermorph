@@ -41,6 +41,7 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		"/settings/plugins":               h.List,
+		"/settings/plugins/preview":       h.Preview,
 		"/settings/plugins/install":       h.Install,
 		"/settings/plugins/update":        h.Update,
 		"/settings/plugins/remove":        h.Remove,
@@ -76,7 +77,7 @@ type View struct {
 
 func (h *HTTPHandler) view(r Record) View {
 	v := View{Record: r, Skills: []SkillView{}, Hooks: []string{}}
-	// A marketplace entry's skill folders are the record's own business, not the page's.
+	// The skill folders a record names are its own business, not the page's.
 	v.Record.Skills = nil
 	p, err := h.store.Load(r)
 	if err != nil {
@@ -140,14 +141,43 @@ func (h *HTTPHandler) change(w http.ResponseWriter, r *http.Request, req any, fn
 	h.writeList(w, http.StatusOK)
 }
 
-// Install serves POST /settings/plugins/install with {"source": "...", "plugin": "<marketplace entry>"}.
-func (h *HTTPHandler) Install(w http.ResponseWriter, r *http.Request) {
+// Preview serves POST /settings/plugins/preview with {"source": "..."}: the plugin fetched and
+// read, for the person to look at. It installs nothing. The source is the person's own, typed in
+// the Console's settings: a git URL, or a folder on the agent's machine, as at the command line.
+func (h *HTTPHandler) Preview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 	var req struct {
 		Source string `json:"source"`
-		Plugin string `json:"plugin"`
 	}
-	h.change(w, r, &req, func(ctx context.Context) error {
-		_, err := h.store.Install(ctx, InstallOptions{Source: NormalizeSource(req.Source), Entry: req.Plugin})
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeHTTPError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), installTimeout)
+	defer cancel()
+	preview, err := h.store.Preview(ctx, InstallOptions{Source: req.Source, FromPerson: true})
+	if err != nil {
+		writeHTTPError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeHTTPJSON(w, http.StatusOK, map[string]any{"ok": true, "preview": preview})
+}
+
+// Install serves POST /settings/plugins/install with a preview the person said yes to:
+// {"preview_id", "name", "source", "commit"}, as /settings/plugins/preview gave them. Nothing is
+// installed from a source alone.
+func (h *HTTPHandler) Install(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PreviewID string `json:"preview_id"`
+		Name      string `json:"name"`
+		Source    string `json:"source"`
+		Commit    string `json:"commit"`
+	}
+	h.change(w, r, &req, func(context.Context) error {
+		_, err := h.store.InstallPreviewed(PreviewedInstall{PreviewID: req.PreviewID, Name: req.Name, Source: req.Source, Commit: req.Commit})
 		return err
 	})
 }

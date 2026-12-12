@@ -62,7 +62,7 @@ func TestInsight_ConcurrentPreviewSweepsInFlightStaging(t *testing.T) {
 	}
 	first := make(chan result, 1)
 	go func() {
-		p, err := store.Preview(ctx, InstallOptions{Source: "acme/slow"})
+		p, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/slow"})
 		first <- result{p, err}
 	}()
 	select {
@@ -72,7 +72,7 @@ func TestInsight_ConcurrentPreviewSweepsInFlightStaging(t *testing.T) {
 	}
 
 	// A second conversation previews another plugin meanwhile.
-	if _, err := store.Preview(ctx, InstallOptions{Source: "acme/fast"}); err != nil {
+	if _, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/fast"}); err != nil {
 		t.Fatalf("second Preview: %v", err)
 	}
 	close(release)
@@ -102,7 +102,7 @@ func TestFailedPreviewLeavesNothingStaged(t *testing.T) {
 	clonePreview = func(context.Context, string, string) error { return fmt.Errorf("no such repository") }
 	t.Cleanup(func() { clonePreview = old })
 	store := NewStore(t.TempDir())
-	if _, err := store.Preview(context.Background(), InstallOptions{Source: "acme/missing"}); err == nil {
+	if _, err := store.Preview(context.Background(), InstallOptions{Source: "https://github.com/acme/missing"}); err == nil {
 		t.Fatal("the preview of a source that cannot be cloned succeeded")
 	}
 	if entries, _ := os.ReadDir(store.stagingDir()); len(entries) != 0 {

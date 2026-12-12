@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -30,7 +29,8 @@ type Record struct {
 	Builtin bool `json:"builtin,omitempty"`
 	// Subdir is the plugin's folder inside the clone or the linked folder.
 	Subdir string `json:"subdir,omitempty"`
-	// Skills, when set, are the only skill folders taken (a marketplace entry's list).
+	// Skills, when set, are the only skill folders taken. No install sets it any more: a record
+	// from when a plugin could be picked out of a marketplace file keeps its list.
 	Skills      []string `json:"skills,omitempty"`
 	Enabled     bool     `json:"enabled"`
 	InstalledAt string   `json:"installed_at,omitempty"`
@@ -129,38 +129,89 @@ func (s *Store) Load(r Record) (*Plugin, error) {
 
 // InstallOptions say what to install.
 type InstallOptions struct {
-	// Source is a local folder, a git URL, or a GitHub "owner/repo".
+	// Source is a local folder or a git URL (ParseSource).
 	Source string
-	// Entry picks a plugin of a marketplace by name; empty takes the source's own plugin.
-	Entry string
+	// FromPerson says the person typed the source themselves (the command line). A source from a
+	// conversation or the Console is a git URL over https only: no local path, ssh key or git
+	// helper transport is reached through it.
+	FromPerson bool
 }
 
-// Install adds a plugin, enabled. A local folder is linked: it is read in place and later changes
-// to it apply. Anything else is cloned with git.
-func (s *Store) Install(ctx context.Context, opts InstallOptions) (Record, error) {
-	source := strings.TrimSpace(opts.Source)
+// Source is where a plugin is installed from: a folder on this machine, or a git repository and
+// the plugin's folder in it.
+type Source struct {
+	// Local is the folder, absolute; empty for a git source.
+	Local string
+	// URL is the repository to clone.
+	URL string
+	// Subdir is the plugin's folder in the repository, with forward slashes; empty for its root.
+	Subdir string
+}
+
+// ParseSource reads what a person gives as a plugin's source: a folder on this machine, or a git
+// URL. A link to a folder of a GitHub repository (.../tree/<branch>/<folder>) names the plugin in
+// that folder; the repository's default branch is the one taken, whatever branch the link names.
+func ParseSource(source string) (Source, error) {
+	source = strings.TrimSpace(source)
 	if source == "" {
-		return Record{}, errors.New("no plugin source given")
+		return Source{}, errors.New("no plugin source given")
+	}
+	if info, err := os.Stat(source); err == nil && info.IsDir() {
+		abs, err := filepath.Abs(source)
+		if err != nil {
+			return Source{}, err
+		}
+		return Source{Local: abs}, nil
+	}
+	if strings.HasPrefix(source, "/") || strings.HasPrefix(source, ".") || strings.HasPrefix(source, "~") || strings.HasPrefix(source, "file:") {
+		return Source{}, fmt.Errorf("there is no folder at %s", source)
+	}
+	for _, prefix := range []string{"https://github.com/", "http://github.com/", "github.com/"} {
+		rest, ok := strings.CutPrefix(source, prefix)
+		if !ok {
+			continue
+		}
+		rest, _, _ = strings.Cut(rest, "?")
+		rest, _, _ = strings.Cut(rest, "#")
+		parts := strings.Split(strings.Trim(rest, "/"), "/")
+		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+			return Source{}, fmt.Errorf("%s names no repository", source)
+		}
+		out := Source{URL: "https://github.com/" + parts[0] + "/" + strings.TrimSuffix(parts[1], ".git") + ".git"}
+		// owner/repo/tree/<branch>/<folder...>
+		if len(parts) > 4 && parts[2] == "tree" {
+			out.Subdir = strings.Join(parts[4:], "/")
+		}
+		return out, nil
+	}
+	if strings.Contains(source, "://") || strings.HasPrefix(source, "git@") {
+		return Source{URL: source}, nil
+	}
+	return Source{}, fmt.Errorf("%q is neither a folder on this machine nor a git URL", source)
+}
+
+// Install adds a plugin, enabled, without asking: the command line, the Console and a conversation
+// show a Preview first and install that. A local folder is linked: it is read in place and later
+// changes to it apply. Anything else is cloned with git.
+func (s *Store) Install(ctx context.Context, opts InstallOptions) (Record, error) {
+	from, err := ParseSource(opts.Source)
+	if err != nil {
+		return Record{}, err
 	}
 	// An index that cannot be read fails the install before anything is fetched.
 	if _, err := s.List(); err != nil {
 		return Record{}, err
 	}
 	record := Record{Enabled: true, InstalledAt: time.Now().UTC().Format(time.RFC3339)}
-	var checkout, staging string
-	var err error
-	if info, statErr := os.Stat(source); statErr == nil && info.IsDir() {
-		abs, err := filepath.Abs(source)
-		if err != nil {
-			return Record{}, err
-		}
-		record.Source, record.Linked, checkout = abs, true, abs
+	var checkout string
+	if from.Local != "" {
+		record.Source, record.Linked, checkout = from.Local, true, from.Local
 	} else {
-		record.Source = gitURL(source)
+		record.Source, record.Subdir = from.URL, from.Subdir
 		if err := os.MkdirAll(s.dir, 0o700); err != nil {
 			return Record{}, err
 		}
-		staging, err = os.MkdirTemp(s.dir, ".install-")
+		staging, err := os.MkdirTemp(s.dir, ".install-")
 		if err != nil {
 			return Record{}, err
 		}
@@ -170,7 +221,7 @@ func (s *Store) Install(ctx context.Context, opts InstallOptions) (Record, error
 			return Record{}, err
 		}
 	}
-	if err := resolveEntry(checkout, strings.TrimSpace(opts.Entry), &record); err != nil {
+	if err := nameRecord(checkout, &record); err != nil {
 		return Record{}, err
 	}
 	return s.adopt(record, checkout)
@@ -223,69 +274,34 @@ func (s *Store) adopt(record Record, checkout string) (Record, error) {
 	return record, nil
 }
 
-// resolveEntry names the plugin in checkout: its own plugin.json, or the marketplace entry asked for.
-func resolveEntry(checkout, entry string, record *Record) error {
-	type marketEntry struct {
-		Name   string          `json:"name"`
-		Source json.RawMessage `json:"source"`
-		Skills []string        `json:"skills"`
-	}
-	var market struct {
-		Plugins []marketEntry `json:"plugins"`
-	}
-	hasMarket := false
-	if data, err := os.ReadFile(filepath.Join(checkout, ".claude-plugin", "marketplace.json")); err == nil {
-		if err := json.Unmarshal(data, &market); err != nil {
-			return fmt.Errorf(".claude-plugin/marketplace.json: %w", err)
+// nameRecord names the plugin of a fetched source, in checkout or the record's folder of it: by
+// its manifest, else by its folder. The folder must hold a plugin: a manifest, skills or hooks.
+func nameRecord(checkout string, record *Record) error {
+	root := checkout
+	if record.Subdir != "" {
+		sub, ok := insideRoot(checkout, record.Subdir)
+		if !ok {
+			return fmt.Errorf("the folder %s is outside the repository", record.Subdir)
 		}
-		hasMarket = true
+		if info, err := os.Stat(sub); err != nil || !info.IsDir() {
+			return fmt.Errorf("the repository has no folder %s", record.Subdir)
+		}
+		root = sub
 	}
-	m, err := readManifest(checkout)
+	m, err := readManifest(root)
 	if err != nil {
 		return err
 	}
-	if entry == "" {
-		switch {
-		case strings.TrimSpace(m.Name) != "":
-			record.Name = strings.TrimSpace(m.Name)
-		case hasMarket && len(market.Plugins) == 1:
-			entry = market.Plugins[0].Name
-		case hasMarket:
-			names := make([]string, 0, len(market.Plugins))
-			for _, p := range market.Plugins {
-				names = append(names, p.Name)
-			}
-			return fmt.Errorf("this is a marketplace of several plugins; pick one with --plugin (%s)", strings.Join(names, ", "))
-		default:
-			record.Name = filepath.Base(strings.TrimSuffix(strings.TrimSuffix(record.Source, "/"), ".git"))
-		}
+	if m.file == "" && !hasPluginFiles(root) {
+		return errors.New("no plugin is here: the folder has no plugin manifest, no skills and no hooks. For a plugin kept in a folder of a repository, give that folder (on GitHub, the link to it)")
 	}
-	if entry != "" {
-		if !hasMarket {
-			return fmt.Errorf("--plugin %s: the source has no .claude-plugin/marketplace.json", entry)
+	record.Name = strings.TrimSpace(m.Name)
+	if record.Name == "" {
+		named := record.Subdir
+		if named == "" {
+			named = strings.TrimSuffix(strings.TrimSuffix(record.Source, "/"), ".git")
 		}
-		found := false
-		for _, p := range market.Plugins {
-			if p.Name != entry {
-				continue
-			}
-			var rel string
-			if json.Unmarshal(p.Source, &rel) != nil {
-				return fmt.Errorf("plugin %s is kept outside this marketplace's repository; install it from its own source", entry)
-			}
-			sub, ok := insideRoot(checkout, rel)
-			if !ok {
-				return fmt.Errorf("plugin %s has a source outside the marketplace", entry)
-			}
-			if relSub, err := filepath.Rel(checkout, sub); err == nil && relSub != "." {
-				record.Subdir = filepath.ToSlash(relSub)
-			}
-			record.Name, record.Skills, found = p.Name, p.Skills, true
-			break
-		}
-		if !found {
-			return fmt.Errorf("the marketplace has no plugin named %q", entry)
-		}
+		record.Name = filepath.Base(filepath.FromSlash(named))
 	}
 	if !ValidName(record.Name) {
 		return fmt.Errorf("invalid plugin name %q", record.Name)
@@ -293,16 +309,11 @@ func resolveEntry(checkout, entry string, record *Record) error {
 	return nil
 }
 
-// gitURL turns a GitHub "owner/repo" into its URL and leaves other sources alone.
-func gitURL(source string) string {
-	if strings.Contains(source, "://") || strings.HasPrefix(source, "git@") {
-		return source
-	}
-	parts := strings.Split(source, "/")
-	if len(parts) == 2 && parts[0] != "" && parts[1] != "" && !strings.HasPrefix(source, ".") {
-		return "https://github.com/" + source + ".git"
-	}
-	return source
+// hasPluginFiles reports whether root, a folder without a manifest, is still a plugin: one with a
+// skill or a hook to read.
+func hasPluginFiles(root string) bool {
+	p, err := Load(root, LoadOptions{Name: "plugin"})
+	return err == nil && (len(p.Skills) > 0 || len(p.Hooks) > 0)
 }
 
 func git(ctx context.Context, dir string, args ...string) error {

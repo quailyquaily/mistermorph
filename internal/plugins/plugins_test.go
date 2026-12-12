@@ -123,30 +123,43 @@ func TestInstallListRemove(t *testing.T) {
 	}
 }
 
-func TestMarketplaceEntry(t *testing.T) {
-	root := fixture(t)
-	writeFile(t, filepath.Join(root, ".claude-plugin", "marketplace.json"),
-		`{"name":"m","plugins":[{"name":"demo","source":"./"},{"name":"demo-lite","source":"./","skills":["./skills/greet"]},{"name":"far","source":{"source":"github","repo":"a/b"}}]}`)
+func TestParseSource(t *testing.T) {
+	folder := t.TempDir()
+	for source, want := range map[string]Source{
+		folder:                              {Local: folder},
+		"https://github.com/Innei/artideck": {URL: "https://github.com/Innei/artideck.git"},
+		"https://github.com/Innei/artideck/tree/dev?x=1#a":                           {URL: "https://github.com/Innei/artideck.git"},
+		"https://github.com/quailyquaily/mistermorph/tree/master/plugins/take-care/": {URL: "https://github.com/quailyquaily/mistermorph.git", Subdir: "plugins/take-care"},
+		"github.com/a/b.git":         {URL: "https://github.com/a/b.git"},
+		"https://gitlab.com/a/b.git": {URL: "https://gitlab.com/a/b.git"},
+		"git@github.com:a/b.git":     {URL: "git@github.com:a/b.git"},
+	} {
+		got, err := ParseSource(source)
+		if err != nil || got != want {
+			t.Errorf("ParseSource(%q) = %+v, %v; want %+v", source, got, err, want)
+		}
+	}
+	// A GitHub owner/repo is not a source any more, and a folder that is not there is not a URL.
+	for _, source := range []string{"", "a/b", "demo", "./missing", "/no/such/folder", "~/x", "https://github.com/a"} {
+		if got, err := ParseSource(source); err == nil {
+			t.Errorf("ParseSource(%q) = %+v, want an error", source, got)
+		}
+	}
+}
+
+// A folder that holds no plugin is refused: a repository of several plugins has none at its root.
+func TestInstallRefusesAFolderWithoutAPlugin(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, ".claude-plugin", "marketplace.json"), `{"name":"m","plugins":[{"name":"demo","source":"./plugins/demo"}]}`)
+	writeFile(t, filepath.Join(root, "plugins", "demo", NativeManifest), `{"name":"demo"}`)
+	writeFile(t, filepath.Join(root, "README.md"), "Several plugins.\n")
 	store := NewStore(t.TempDir())
-	record, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "demo-lite"})
-	if err != nil {
-		t.Fatal(err)
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root}); err == nil || !strings.Contains(err.Error(), "no plugin is here") {
+		t.Fatalf("Install(a folder of plugins) error = %v, want it refused", err)
 	}
-	plugin, err := store.Load(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(plugin.Skills) != 1 || plugin.Skills[0].Name != "demo-lite:greet" {
-		t.Fatalf("skills = %+v", plugin.Skills)
-	}
-	if filepath.Base(plugin.DataDir) != "demo-lite" {
-		t.Fatalf("data dir = %s", plugin.DataDir)
-	}
-	if _, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "far"}); err == nil {
-		t.Fatal("an entry kept in another repository was installed")
-	}
-	if _, err := store.Install(context.Background(), InstallOptions{Source: root, Entry: "missing"}); err == nil {
-		t.Fatal("an unknown entry was installed")
+	record, err := store.Install(context.Background(), InstallOptions{Source: filepath.Join(root, "plugins", "demo")})
+	if err != nil || record.Name != "demo" || !record.Linked {
+		t.Fatalf("Install(the plugin's folder) = %+v, %v", record, err)
 	}
 }
 
@@ -293,8 +306,44 @@ func TestHTTPHandler(t *testing.T) {
 	if code, out := call(http.MethodGet, "/settings/plugins", ""); code != 200 || len(items(out)) != 0 || out["active"] != true {
 		t.Fatalf("empty list = %d %v", code, out)
 	}
-	sourceJSON, _ := json.Marshal(map[string]string{"source": source})
-	code, out := call(http.MethodPost, "/settings/plugins/install", string(sourceJSON))
+	// The page installs what it previewed: the source is fetched and read first, and nothing is
+	// installed from a source alone.
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "one"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = source
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	old := clonePerson
+	clonePerson = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", source, dir) }
+	t.Cleanup(func() { clonePerson = old })
+	previewed := func() string {
+		t.Helper()
+		code, out := call(http.MethodPost, "/settings/plugins/preview", `{"source":"https://github.com/acme/demo"}`)
+		preview, _ := out["preview"].(map[string]any)
+		from, _ := preview["source"].(map[string]any)
+		if code != 200 || preview["name"] != "demo" || preview["version"] != "1.2.0" || from["url"] != "https://github.com/acme/demo.git" {
+			t.Fatalf("preview = %d %v", code, out)
+		}
+		body, _ := json.Marshal(map[string]any{"preview_id": preview["preview_id"], "name": preview["name"], "source": from["url"], "commit": from["commit"]})
+		return string(body)
+	}
+	// A folder on the agent's machine is previewed where it is: it would be linked.
+	if code, out := call(http.MethodPost, "/settings/plugins/preview", `{"source":"`+source+`"}`); code != 200 || fmt.Sprint(out["preview"].(map[string]any)["source"].(map[string]any)["linked"]) != "true" {
+		t.Fatalf("preview of a folder on the agent's machine = %d %v", code, out)
+	}
+	if code, out := call(http.MethodPost, "/settings/plugins/preview", `{"source":"acme/demo"}`); code != 400 || out["error"] == "" {
+		t.Fatalf("preview of an owner/repo = %d %v", code, out)
+	}
+	sourceJSON := previewed()
+	if _, out := call(http.MethodGet, "/settings/plugins", ""); len(items(out)) != 0 {
+		t.Fatalf("a preview installed %v", out)
+	}
+	if code, out := call(http.MethodPost, "/settings/plugins/install", `{"source":"https://github.com/acme/demo"}`); code != 400 || out["error"] == "" {
+		t.Fatalf("install from a source alone = %d %v", code, out)
+	}
+	code, out := call(http.MethodPost, "/settings/plugins/install", sourceJSON)
 	if code != 200 || len(items(out)) != 1 {
 		t.Fatalf("install = %d %v", code, out)
 	}
@@ -303,7 +352,7 @@ func TestHTTPHandler(t *testing.T) {
 		fmt.Sprint(item["hooks"]) != "[Stop]" || !strings.Contains(fmt.Sprint(item["skills"]), "demo:greet") {
 		t.Fatalf("item = %v", item)
 	}
-	if code, out := call(http.MethodPost, "/settings/plugins/install", string(sourceJSON)); code != 400 || out["error"] == "" {
+	if code, out := call(http.MethodPost, "/settings/plugins/install", sourceJSON); code != 400 || out["error"] == "" {
 		t.Fatalf("second install = %d %v", code, out)
 	}
 	if _, out := call(http.MethodPost, "/settings/plugins/enable", `{"name":"demo","enabled":false}`); items(out)[0].(map[string]any)["enabled"] != false {
@@ -375,12 +424,17 @@ func TestPreviewThenInstall(t *testing.T) {
 
 	ctx := context.Background()
 	store := NewStore(t.TempDir())
-	for _, source := range []string{origin, "./x", "git@github.com:a/b.git", "ext::sh -c id"} {
+	for _, source := range []string{origin, "./x", "git@github.com:a/b.git", "ext::sh -c id", "acme/demo", "http://github.com.example/a/b.git"} {
 		if _, err := store.Preview(ctx, InstallOptions{Source: source}); err == nil {
 			t.Errorf("Preview(%q) was accepted", source)
 		}
 	}
-	preview, err := store.Preview(ctx, InstallOptions{Source: "acme/demo"})
+	// The person at the command line may preview a folder of their own: it is linked, not staged.
+	local, err := store.Preview(ctx, InstallOptions{Source: origin, FromPerson: true})
+	if err != nil || local.Name != "demo" || !local.Source.Linked || local.Source.URL != origin || local.Source.Commit != "" {
+		t.Fatalf("Preview(a folder, from the person) = %+v, %v", local, err)
+	}
+	preview, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/demo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,23 +470,49 @@ func TestPreviewThenInstall(t *testing.T) {
 	if entries, _ := os.ReadDir(store.stagingDir()); len(entries) != 0 {
 		t.Fatalf("staging left behind: %v", entries)
 	}
-	again, err := store.Preview(ctx, InstallOptions{Source: "acme/demo"})
+	again, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/demo"})
 	if err != nil || !again.Installed {
 		t.Fatalf("second preview = %+v, %v", again, err)
 	}
 }
 
-func TestNormalizeSource(t *testing.T) {
-	for source, want := range map[string]string{
-		"https://github.com/Innei/artideck":                "https://github.com/Innei/artideck.git",
-		"https://github.com/Innei/artideck/tree/dev?x=1#a": "https://github.com/Innei/artideck.git",
-		"github.com/a/b.git":                               "https://github.com/a/b.git",
-		"a/b":                                              "a/b",
-		"https://gitlab.com/a/b.git":                       "https://gitlab.com/a/b.git",
-	} {
-		if got := NormalizeSource(source); got != want {
-			t.Errorf("NormalizeSource(%q) = %q, want %q", source, got, want)
+// A link to a folder of a repository installs the plugin in that folder.
+func TestPreviewOfAFolderInARepository(t *testing.T) {
+	origin := filepath.Join(t.TempDir(), "origin")
+	writeFile(t, filepath.Join(origin, "README.md"), "Several plugins.\n")
+	writeFile(t, filepath.Join(origin, "plugins", "mood", NativeManifest), `{"name":"daily-mood","version":"1.0.0","hooks":"./hooks.json"}`)
+	writeFile(t, filepath.Join(origin, "plugins", "mood", "hooks.json"), `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo mood"}]}]}}`)
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "one"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = origin
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
+	}
+	old := clonePreview
+	clonePreview = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", origin, dir) }
+	t.Cleanup(func() { clonePreview = old })
+
+	ctx := context.Background()
+	store := NewStore(t.TempDir())
+	if _, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/several"}); err == nil || !strings.Contains(err.Error(), "no plugin is here") {
+		t.Fatalf("Preview(the repository) error = %v, want it refused", err)
+	}
+	for _, link := range []string{"https://github.com/acme/several/tree/main/plugins/missing", "https://github.com/acme/several/tree/main/../x"} {
+		if _, err := store.Preview(ctx, InstallOptions{Source: link}); err == nil {
+			t.Errorf("Preview(%q) was accepted", link)
+		}
+	}
+	preview, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/several/tree/main/plugins/mood"})
+	if err != nil || preview.Name != "daily-mood" || preview.Source.Subdir != "plugins/mood" || len(preview.Hooks) != 1 {
+		t.Fatalf("Preview(the plugin's folder) = %+v, %v", preview, err)
+	}
+	record, err := store.InstallPreviewed(PreviewedInstall{PreviewID: preview.ID, Name: preview.Name, Source: preview.Source.URL, Commit: preview.Source.Commit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := store.Load(record); err != nil || p.Version != "1.0.0" || len(p.Hooks[EventSessionStart]) != 1 {
+		t.Fatalf("installed = %+v, %+v, %v", record, p, err)
 	}
 }
 
@@ -666,7 +746,7 @@ func TestAchievementsBadges(t *testing.T) {
 	}
 }
 
-// The plugins kept in the repository's plugins/ folder load, and the marketplace file names each.
+// The plugins kept in the repository's plugins/ folder load, each from its own folder.
 func TestRepositoryPlugins(t *testing.T) {
 	root := filepath.Join("..", "..")
 	for name, events := range map[string][]string{
@@ -674,9 +754,9 @@ func TestRepositoryPlugins(t *testing.T) {
 		"daily-mood": {EventSessionStart},
 		"take-care":  {EventUserPromptSubmit},
 	} {
-		record := Record{Source: root, Linked: true}
-		if err := resolveEntry(root, name, &record); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		record := Record{Source: root, Subdir: "plugins/" + name}
+		if err := nameRecord(root, &record); err != nil || record.Name != name {
+			t.Fatalf("%s: named %q, %v", name, record.Name, err)
 		}
 		p, err := Load(filepath.Join(root, filepath.FromSlash(record.Subdir)), LoadOptions{Name: record.Name})
 		if err != nil {

@@ -14,9 +14,9 @@ conversation starts, when a message arrives, around every tool call, and when a 
 ## Installing
 
 ```bash
-mistermorph plugins install Innei/artideck          # a GitHub owner/repo
-mistermorph plugins install https://example.com/x.git
-mistermorph plugins install ./my-plugin              # a local folder
+mistermorph plugins install https://github.com/Innei/artideck   # a git URL
+mistermorph plugins install ./my-plugin                         # a local folder
+mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
 mistermorph plugins list
 mistermorph plugins update <name>
 mistermorph plugins disable <name>                   # keep it, stop using it
@@ -31,8 +31,17 @@ mistermorph plugins remove <name>
   that folder; `update` leaves a linked folder alone.
 - A local folder is linked, not copied: it is read in place, changes to it apply at once, and
   `remove` leaves the folder alone.
-- A repository that is a marketplace of several plugins needs `--plugin <name>`; the entry's
-  skill list is kept. Only entries kept inside that repository can be installed this way.
+- A source is a local folder or a git URL, nothing else: there is no list of plugins to pick one
+  from by name, and a Claude Code marketplace file (`.claude-plugin/marketplace.json`) is not read.
+- A plugin kept in a folder of a repository is named by the link to that folder on GitHub
+  (`https://github.com/<owner>/<repo>/tree/<branch>/<folder>`). The repository is cloned and the
+  plugin read from the folder; the branch in the link is not used, the default branch is taken.
+  A repository or folder with no manifest, no skills and no hooks is refused.
+- `install` fetches the plugin and reads its manifest first (`.morph-plugin/plugin.json`, else
+  `.claude-plugin/plugin.json`), then shows it: name, version, description, where it comes from,
+  its skills, every shell command its hooks run and what it sets in the environment. It installs
+  only when you answer `y`. `--yes` skips the question; without a terminal to ask on, `install`
+  refuses unless `--yes` is given.
 - Installed plugins are listed in `file_state_dir/plugins/plugins.json`. A running agent reads it
   again when it changes: conversations use a new or changed plugin from their next message. It
   also reads a linked folder again when its manifest, its hooks file or its skills change.
@@ -64,7 +73,7 @@ The repository's `plugins/` folder keeps a few more, small enough to read in a m
 to be copied from. They are not installed by default:
 
 ```bash
-mistermorph plugins install quailyquaily/mistermorph --plugin fact-check
+mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
 ```
 
 | Plugin | What it does |
@@ -76,14 +85,17 @@ mistermorph plugins install quailyquaily/mistermorph --plugin fact-check
 ### In the Console
 
 **Settings › Plugins** does the same for the selected agent: the list with a switch per plugin,
-`+` to install from a source (and, for a marketplace, the plugin's name in it), and a plugin's
-skills, hooks and unused parts with **Update** and **Remove** when it is opened. A plugin that
+`+` to install from a git URL or a folder on the agent's machine, and a plugin's skills, hooks and unused parts with **Update** and
+**Remove** when it is opened. `+` asks for the source, then **Preview** has the agent fetch the
+plugin and shows it as a conversation's install card does, with every command its hooks run;
+**Install** installs exactly what was shown. A plugin that
 has a [page](#a-page-in-the-console) names it there, with **Open** and **Open in chat**. Each change is
 sent as it is made. An agent that is older than this page, or reached through one, answers with an
 error there.
 
-The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/install`, `/update`,
-`/remove` and `/enable`, and for a plugin's page `GET /settings/plugins/canvas` and
+The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/preview` (a source;
+answers with the preview), `/install` (a preview's `preview_id`, `name`, `source` and `commit`:
+nothing is installed from a source alone), `/update`, `/remove` and `/enable`, and for a plugin's page `GET /settings/plugins/canvas` and
 `/canvas/state` and `POST /settings/plugins/canvas/action`, on the Console's API and on each runtime's.
 
 ### In a conversation
@@ -91,8 +103,8 @@ The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/ins
 In the Console's chat, the agent can install a plugin from a URL, with the person approving what
 it read first. It has two tools for this, in the Console only:
 
-- `plugin_install_preview` takes `source` (an `https` git URL, a github.com link or a GitHub
-  `owner/repo`; never a local folder) and, for a marketplace, `plugin`. It fetches the plugin
+- `plugin_install_preview` takes `source` (an `https` git URL, or the github.com link of the
+  repository or of the plugin's folder in it; never a local folder). It fetches the plugin
   into `<state>/plugins/.staging`, pins the commit, and returns the name, version, skills, every
   hook command, the environment it sets and the parts not used. Nothing is installed.
 - `plugin_install` takes the preview's `preview_id`, `name`, `source` and `commit`. It always asks
@@ -448,8 +460,7 @@ that name; how is up to the plugin.
 and reports on, and you a way to answer on them.
 
 ```bash
-mistermorph plugins install Innei/artideck                       # the full workflow
-mistermorph plugins install Innei/artideck --plugin adeck-lite   # artifacts only
+mistermorph plugins install https://github.com/Innei/artideck
 ```
 
 Artideck's own tools need Node.js 20.12 or newer; its hooks download their helper program on

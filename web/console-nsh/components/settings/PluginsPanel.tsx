@@ -9,6 +9,8 @@ import { navigate } from "../../lib/router";
 import { canvasIntent } from "../../lib/pluginCanvas";
 import { Button, DropdownMenu, Icon, type MenuEntry, MenuIconTrigger, MessageDialog, Modal, Skeleton, TextField } from "../ui";
 import { PluginCanvasView } from "../plugins/PluginCanvasView";
+import { ChatPluginInstallPreview } from "../chat/ChatPluginInstallPreview";
+import { pluginInstallApproval } from "../../lib/core/chat-approvals.js";
 import { SettingSwitch, SettingsCard } from "../settings-page/parts";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
@@ -64,7 +66,9 @@ export function PluginsPanel(props: PluginsPanelProps) {
   // The open pane: a plugin's name, ADD for the install form, "" when closed.
   const paneFor = signal("");
   const source = signal("");
-  const entry = signal("");
+  // The plugin the agent fetched from the source and read, as it answered: what Install installs.
+  // null while the pane still asks for the source.
+  const preview = signal<any>(null);
   const paneError = signal("");
   // The plugin whose page is open in the dialog, "" when it is shut.
   const pageOf = signal("");
@@ -131,23 +135,55 @@ export function PluginsPanel(props: PluginsPanelProps) {
     batch(() => {
       paneFor.set(untracked(paneFor) === name ? "" : name);
       paneError.set("");
-      if (name === ADD) {
-        source.set("");
-        entry.set("");
-      }
+      preview.set(null);
+      if (name === ADD) source.set("");
     });
   }
 
-  async function install() {
+  // The preview as the install card shows one (ChatPluginInstallPreview).
+  const previewCard = () => {
+    const fetched = preview();
+    if (!fetched) return null;
+    const from = fetched.source || {};
+    return pluginInstallApproval({ toolName: "plugin_install", pluginPreview: fetched, toolParams: { name: fetched.name, source: from.url, commit: from.commit } });
+  };
+
+  /** The first step: the agent fetches the plugin and reads it. Nothing is installed. */
+  async function previewSource() {
     const from = untracked(source).trim();
     if (!from) {
       paneError.set(t("settings_plugins_error_source_required"));
       return;
     }
+    if (untracked(busy)) return;
+    const ref = props.endpointRef;
+    batch(() => {
+      working.set("preview");
+      paneError.set("");
+    });
+    try {
+      const payload = await endpointApiFetch(ref, "/settings/plugins/preview", { method: "POST", body: { source: from } });
+      // Still the same form: not closed, and the source not changed, while the agent fetched.
+      if (untracked(paneFor) === ADD && untracked(source).trim() === from) preview.set(payload?.preview ?? null);
+    } catch (err: any) {
+      if (untracked(paneFor) === ADD) paneError.set(String(err?.message || err));
+    } finally {
+      working.set("");
+    }
+  }
+
+  /** The second step: the person saw the plugin and said yes. */
+  async function install() {
+    const fetched = untracked(preview);
+    if (!fetched) return;
     const before = new Set(untracked(items).map((item) => item.name));
-    if (!(await change("install", "/settings/plugins/install", { source: from, plugin: untracked(entry).trim() }))) return;
+    const body = { preview_id: fetched.preview_id, name: fetched.name, source: fetched.source?.url, commit: fetched.source?.commit };
+    if (!(await change("install", "/settings/plugins/install", body))) return;
     // The pane goes on to the plugin just installed.
-    paneFor.set(untracked(items).find((item) => !before.has(item.name))?.name ?? "");
+    batch(() => {
+      preview.set(null);
+      paneFor.set(untracked(items).find((item) => !before.has(item.name))?.name ?? "");
+    });
   }
 
   // Removing asks first: an installed plugin's copy is deleted.
@@ -207,14 +243,26 @@ export function PluginsPanel(props: PluginsPanelProps) {
       // it does in the MCP server's and the skill's pane.
       primary={
         paneFor() === ADD
-          ? { label: t("settings_plugins_install"), loading: working() === "install", disabled: busy(), onPress: () => void install(), testID: "plugins-install" }
+          ? preview()
+            ? {
+                label: t("settings_plugins_install"),
+                loading: working() === "install",
+                disabled: busy() || !previewCard()?.canApprove,
+                onPress: () => void install(),
+                testID: "plugins-install",
+              }
+            : { label: t("settings_plugins_preview"), loading: working() === "preview", disabled: busy(), onPress: () => void previewSource(), testID: "plugins-preview" }
           : hasPage()
             ? { label: t("chat_workspace_action_open"), disabled: busy(), onPress: () => pageOf.set(untracked(paneFor)), testID: "plugins-canvas-open" }
             : undefined
       }
       foot={
-        paneError() || hasPage() || removable() ? (
+        paneError() || hasPage() || removable() || (paneFor() === ADD && preview()) ? (
           <>
+            {/* Back to the source, from the plugin it named. */}
+            <If when={paneFor() === ADD && preview()}>
+              <Button variant="outlined" label={t("action_back")} disabled={busy()} onPress={() => preview.set(null)} testID="plugins-preview-back" />
+            </If>
             <If when={removable()}>
               <Button
                 variant="outlined-danger"
@@ -245,38 +293,34 @@ export function PluginsPanel(props: PluginsPanelProps) {
       <If
         when={paneFor() !== ADD}
         else={
-          <>
-            <TextField
-              label={t("settings_plugins_source")}
-              hint={t("settings_plugins_source_note")}
-              value={source()}
-              clearable={Boolean(source())}
-              placeholder="owner/repo"
-              disabled={busy()}
-              mono
-              onChange={(value) => {
-                source.set(value);
-                paneError.set("");
-              }}
-              testID="plugins-source"
-            />
-            <TextField
-              label={t("settings_plugins_entry")}
-              hint={t("settings_plugins_entry_note")}
-              value={entry()}
-              clearable={Boolean(entry())}
-              disabled={busy()}
-              mono
-              onChange={(value) => {
-                entry.set(value);
-                paneError.set("");
-              }}
-              testID="plugins-entry"
-            />
-            <View class={`${CARD_CORNERS} border border-warn bg-card px-3 py-2.5`}>
-              <Text class="text-xs text-(--text-xs) text-foreground">{t("settings_plugins_trust_note")}</Text>
-            </View>
-          </>
+          <If
+            when={previewCard()}
+            else={
+              <>
+                <TextField
+                  label={t("settings_plugins_source")}
+                  hint={t("settings_plugins_source_note")}
+                  value={source()}
+                  clearable={Boolean(source())}
+                  placeholder="https://github.com/owner/repo"
+                  disabled={busy()}
+                  mono
+                  onChange={(value) => {
+                    source.set(value);
+                    paneError.set("");
+                  }}
+                  testID="plugins-source"
+                />
+                <View class={`${CARD_CORNERS} border border-warn bg-card px-3 py-2.5`}>
+                  <Text class="text-xs text-(--text-xs) text-foreground">{t("settings_plugins_trust_note")}</Text>
+                </View>
+              </>
+            }
+          >
+            {/* The plugin the source names, as a conversation's install card shows it: Install
+                installs exactly this. */}
+            {(card) => <ChatPluginInstallPreview preview={card()} note={t("settings_plugins_trust_note")} />}
+          </If>
         }
       >
         <If when={opened()?.error}>

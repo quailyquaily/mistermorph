@@ -191,7 +191,7 @@ func manifestEnv(m manifest) (map[string]string, error) {
 
 // LoadOptions change how a folder is read as a plugin.
 type LoadOptions struct {
-	// Name replaces the manifest's name (a marketplace entry installed under its own name).
+	// Name replaces the manifest's name (the name the plugin is installed under).
 	Name string
 	// SkillDirs, when set, are the only skill folders taken (relative to the root).
 	SkillDirs []string

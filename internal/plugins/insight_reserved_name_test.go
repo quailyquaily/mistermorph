@@ -39,7 +39,7 @@ func TestInsight_PluginNamedLikeIndexDestroysIndex(t *testing.T) {
 	clonePreview = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", origin, dir) }
 	t.Cleanup(func() { clonePreview = old })
 
-	preview, err := store.Preview(ctx, InstallOptions{Source: "acme/evil"})
+	preview, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/evil"})
 	if err != nil {
 		// Refusing the name at the preview is a correct outcome.
 		t.Logf("Preview refused: %v", err)
