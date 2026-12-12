@@ -1,7 +1,7 @@
 ---
 source: pr #99
 branch: factory/FT286-solo-thread-attention-unread
-round: 1
+round: 2
 ---
 # Keep Solo thread activity and unread markers in sync
 
@@ -38,3 +38,63 @@ notes:
 - Tests on this head: `gofmt -l .` clean, `go vet ./...` pass, `go test ./...` 178 packages ok; `cargo test --locked` in desktop/nsh 161 passed, 6 ignored; `nsh check` exit 0; `node --test lib/core/topic-activity.test.mjs` 20/20; the Console suite `web/console-nsh/scripts/test.sh` exit 1 (254 files, `chat-quiet-runs` failed before 07:00 local; 11 others failed beside the rest and passed alone).
 - Not checked: real macOS and Windows behaviour (the P2 depends on whether a window keeps key status when the display sleeps), the 6 ignored desktop tests, the Android build and tests, and how the app behaves when the server and client clocks really differ.
 - master merged without conflicts; nothing was pushed by the review besides the merge commit afb0a65a.
+
+## factory · plan · 2026-12-13 03:05
+
+Fix round 2 for FT286.
+
+Behaviour (what must hold after this round):
+- The unread baseline (the moment the page starts watching) is taken from the runtime's clock, not the device's.
+  - A device whose clock is behind the runtime by delta must not mark as unread the topics whose `latest_done_at` finished within delta before the page opened.
+  - A device whose clock is ahead must not miss a completion that happens just after the page opens.
+- "A reply finishing while the first snapshot is in flight is only unread if not viewed" keeps working: a done task whose `latest_done_at` is after the baseline but which was already shown/viewed is not unread.
+- First load and newly discovered topics still never make old completions unread.
+- No client-clock value (`Date.now()`, `now()`) is ever compared with a server timestamp (`latest_done_at`).
+
+Scope:
+- `web/console-nsh/lib/core/topic-activity.js`: take the baseline from server time.
+- `internal/daemonruntime/server_routes_tasks.go`: add the server's `now` to the `/topics/activity` answer (a top-level field next to `topics`).
+- `web/console-nsh/lib/topicActivity.ts`: pass the server `now` (and the request's elapsed time) into the tracker.
+- Tests: a clock-skew case in `lib/core/topic-activity.test.mjs`; fixtures in `tests/chat-quiet-runs.test.tsx` given finish times always in the past.
+- Out of scope: the P2 (macOS `occlusionState`) and the P3s.
+
+Decisions:
+- Baseline source: a `now` field (RFC3339, the runtime's clock at answer time) on `/topics/activity`. The tracker's baseline for the first accepted snapshot is that server `now` minus the request's elapsed time; the newest `latest_done_at` of the first snapshot is the fallback when the runtime sent no `now`.
+- `Date.parse(item.latest_done_at)` stays the only timestamp compared; the client clock only measures elapsed time.
+
+Checking:
+- `node --test web/console-nsh/lib/core/topic-activity.test.mjs` (all cases plus the skew case).
+- `web/console-nsh/scripts/test.sh` and `nsh check`.
+- `gofmt -l .`, `go vet ./...`, `go test ./...` for the server change.
+
+
+## factory · 2026-12-13 03:24
+
+Built on `factory/FT286-solo-thread-attention-unread` (fix round 2). Two commits on top of `afb0a65a`:
+
+- `7bd41c54` fix(solo): take the unread baseline from the runtime's clock
+- `d8a0304a` test(console): the quiet runs' fixtures finish on a day gone by
+
+What was built, against the review's fix list:
+
+- [P1] `web/console-nsh/lib/core/topic-activity.js:108` (baseline at `:86`): the baseline is no longer the client clock. `GET /topics/activity` now also sends `now` (RFC3339Nano, UTC; `internal/daemonruntime/server_routes_tasks.go`). The tracker's first accepted snapshot uses that server `now` minus the request's elapsed time; the client clock is only measured for the elapsed time and is never compared with `latest_done_at`. Without a server `now` (older runtime) the newest `latest_done_at` of the first snapshot stands in. `web/console-nsh/lib/topicActivity.ts` passes `{ serverNow, elapsed }` through `apply`.
+- `web/console-nsh/tests/chat-quiet-runs.test.tsx`: fixture finish times are now on a fixed past day, so the test cannot fail between 00:00 and 06:59 local. Assertions unchanged.
+- Tests added: tracker cases with the server 5 and 90 minutes ahead and behind, and a no-`now` case (`lib/core/topic-activity.test.mjs`, now 22/22); a Console case with the clocks 5 minutes apart each way (`tests/chat-solo-dashboard.test.tsx`); a server check on the `now` field (`internal/daemonruntime/server_topic_activity_test.go`). `docs/console.md` documents the new field.
+
+Decisions:
+- `apply` takes an optional fourth argument, `{ serverNow, elapsed }`; existing call sites keep working.
+- The elapsed time is read when the answer arrives, before the desktop window-focus check, so that wait is not counted.
+- The in-flight test now passes the server's time; the intent it checks is unchanged.
+
+Tests:
+- `gofmt -l .` clean; `go vet ./...` pass; `node --test web/console-nsh/lib/core/topic-activity.test.mjs` 22/22; `nsh check` exit 0; `web/console-nsh/scripts/test.sh` 254 files, 0 failed; `go test ./...` — see below.
+- `go test ./...` fails `cmd/mistermorph/skillscmd` `TestRemoteSkillInstallMovesTheFetchedFilesIn` (folder mode -rwx------, want 0755) under this machine's `umask 077`. The same failure happens on clean `origin/master` with the same umask, and passes on both with `umask 022`: it is an environment artifact, not this branch. Not fixed here.
+- The new clock tests fail against the old tracker; the in-flight tests fail if the elapsed time is dropped.
+
+Installs: none on the system.
+
+Not checked: real macOS and Windows native behaviour (the P2 in the review notes is untouched); no real-server skew probe (only the stubbed Console test); Android and desktop builds not run by hand.
+
+Still open from the review (not in this round's scope, left in the notes): the P2 at `desktop/nsh/src/attention.rs` (macOS `occlusionState`), and the P3s (See-all explicit open, hidden-window polling rate, host-contract doc).
+
+Pushed: `afb0a65a..7bd41c54` on `factory/FT286-solo-thread-attention-unread`.
