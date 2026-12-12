@@ -65,3 +65,33 @@ func TestRunConnectionTestMeasuresSpeedOverAStream(t *testing.T) {
 		t.Fatalf("speed = %+v, want 40 output tokens, a first-token time and a rate", speed)
 	}
 }
+
+// A main loop routed to a profile does not take the test over: the model tested is the one named.
+func TestRunConnectionTestIgnoresTheMainLoopRoute(t *testing.T) {
+	answer := func(hits *int) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			*hits++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"{\"message\":\"Hello\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`))
+		}))
+	}
+	var tested, routed int
+	testedServer, routedServer := answer(&tested), answer(&routed)
+	defer testedServer.Close()
+	defer routedServer.Close()
+
+	values := llmutil.RuntimeValues{
+		Provider: "openai", Endpoint: testedServer.URL + "/v1", APIKey: "test-key", Model: "tested-model",
+		Profiles: map[string]llmutil.ProfileConfig{
+			"pa": {Provider: "openai", Endpoint: routedServer.URL + "/v1", APIKey: "pa-key", Model: "pa-model"},
+		},
+	}
+	values.Routes.MainLoop.Profile = "pa"
+	result, err := RunConnectionTest(context.Background(), values, ConnectionTestOptions{})
+	if err != nil {
+		t.Fatalf("RunConnectionTest() error = %v", err)
+	}
+	if result.Model != "tested-model" || tested == 0 || routed != 0 {
+		t.Fatalf("model = %q, requests to the tested model = %d, to the main loop's profile = %d; want only the tested model called", result.Model, tested, routed)
+	}
+}

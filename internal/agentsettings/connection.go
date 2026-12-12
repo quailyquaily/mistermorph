@@ -54,7 +54,11 @@ func ResolveConnectionTestFieldValue(value string, source secref.Source) (string
 }
 
 func RunConnectionTest(ctx context.Context, values llmutil.RuntimeValues, opts ConnectionTestOptions) (ConnectionTestResult, error) {
-	// The model under test, as the main loop would reach it.
+	// The model under test, as the main loop would reach it were it the default model: values are
+	// that model's, a profile's or the default's, but carry the config's routes and profiles too.
+	// Left in, a main loop routed to a profile would have every test run that profile.
+	values.Routes = llmutil.RoutesConfig{}
+	values.Profiles = nil
 	route, err := llmutil.ResolveRoute(values, llmutil.RoutePurposeMainLoop)
 	if err != nil {
 		return ConnectionTestResult{}, err

@@ -1560,10 +1560,28 @@ func resolveAgentSettingsTestLLMFromReader(reader Reader, req agentSettingsTestR
 	targetProfile := agentSettingsTestTargetProfile(req)
 	snapshot := req.LLM
 	if targetProfile == "" || strings.EqualFold(targetProfile, llmutil.RouteProfileDefault) {
-		var err error
-		snapshot, err = resolveAgentSettingsLLMFromReader(reader, LLMSettingsPayloadAsNonEmptyUpdate(req.LLM))
+		saved, err := settingsFromRuntimeReader(reader)
 		if err != nil {
 			return LLMSettingsPayload{}, err
+		}
+		snapshot = applyLLMSettingsUpdate(saved, LLMSettingsPayloadAsNonEmptyUpdate(req.LLM))
+		// A field the form leaves empty is the saved default's. Not when the form names another
+		// provider than the saved one: its address and what it signs in with are that provider's,
+		// and the test would call the saved provider's address, or send it the saved key.
+		if testNamesAnotherProvider(saved.LLMConfigFieldsPayload, req.LLM.LLMConfigFieldsPayload) {
+			form := req.LLM.LLMConfigFieldsPayload
+			snapshot.Endpoint = strings.TrimSpace(form.Endpoint)
+			snapshot.APIKey = strings.TrimSpace(form.APIKey)
+			snapshot.Headers = form.Headers
+			snapshot.AzureDeployment = strings.TrimSpace(form.AzureDeployment)
+			snapshot.BedrockAWSKey = strings.TrimSpace(form.BedrockAWSKey)
+			snapshot.BedrockAWSSecret = strings.TrimSpace(form.BedrockAWSSecret)
+			snapshot.BedrockAWSSessionToken = strings.TrimSpace(form.BedrockAWSSessionToken)
+			snapshot.BedrockAWSProfile = strings.TrimSpace(form.BedrockAWSProfile)
+			snapshot.BedrockRegion = strings.TrimSpace(form.BedrockRegion)
+			snapshot.BedrockModelARN = strings.TrimSpace(form.BedrockModelARN)
+			snapshot.CloudflareAPIToken = strings.TrimSpace(form.CloudflareAPIToken)
+			snapshot.CloudflareAccountID = strings.TrimSpace(form.CloudflareAccountID)
 		}
 	}
 	values, err := ResolveConnectionTestValues(
@@ -1579,6 +1597,27 @@ func resolveAgentSettingsTestLLMFromReader(reader Reader, req agentSettingsTestR
 	payload.Profiles = nil
 	payload.FallbackProfiles = nil
 	return payload, nil
+}
+
+// testNamesAnotherProvider reports whether the form of a connection test names an inference
+// provider, and it is not the saved one.
+func testNamesAnotherProvider(saved, form LLMConfigFieldsPayload) bool {
+	if strings.TrimSpace(form.InferenceProvider) == "" && strings.TrimSpace(form.Provider) == "" {
+		return false
+	}
+	named := func(fields LLMConfigFieldsPayload) string {
+		values, err := llmutil.ResolveRuntimeValuesInferenceProvider(llmutil.RuntimeValues{
+			InferenceProvider: strings.TrimSpace(fields.InferenceProvider),
+			Provider:          NormalizeAgentSettingsProvider(fields.Provider),
+			Endpoint:          strings.TrimSpace(fields.Endpoint),
+		})
+		if err != nil {
+			return ""
+		}
+		return values.InferenceProvider
+	}
+	formProvider := named(form)
+	return formProvider != "" && formProvider != named(saved)
 }
 
 func agentSettingsTestTargetProfile(req agentSettingsTestRequest) string {

@@ -1905,3 +1905,58 @@ func TestFileOwnerSaveAnswersWithTheStoredRevisionOfAnAgentDBConfig(t *testing.T
 		}
 	}
 }
+
+// The default model's test takes what its form leaves empty from the saved default, but not the
+// address or the key when the form names another provider.
+func TestDefaultModelTestKeepsTheSavedAddressAndKeyForTheSavedProviderOnly(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	initial := "llm:\n  inference_provider: openai_chat_compatible\n  endpoint: https://proxy.example/v1\n  api_key: sk-saved\n  model: gpt-5.2\n"
+	if err := os.WriteFile(configPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader := readFileOwnerTestConfig(t, configPath)
+	for _, tc := range []struct {
+		name         string
+		form         LLMConfigFieldsPayload
+		wantProvider string
+		wantEndpoint string
+		wantKey      string
+	}{
+		{
+			name:         "the saved provider",
+			form:         LLMConfigFieldsPayload{InferenceProvider: "openai_chat_compatible", Model: "gpt-5.2-mini"},
+			wantProvider: "openai",
+			wantEndpoint: "https://proxy.example/v1",
+			wantKey:      "sk-saved",
+		},
+		{
+			name:         "no provider named",
+			form:         LLMConfigFieldsPayload{Model: "gpt-5.2-mini"},
+			wantProvider: "openai",
+			wantEndpoint: "https://proxy.example/v1",
+			wantKey:      "sk-saved",
+		},
+		{
+			name:         "another provider",
+			form:         LLMConfigFieldsPayload{InferenceProvider: "typesafe", Model: "jev-latest"},
+			wantProvider: "typesafe",
+		},
+		{
+			name:         "another provider with its own address and key",
+			form:         LLMConfigFieldsPayload{InferenceProvider: "typesafe", Model: "jev-latest", Endpoint: "https://ts.example/v1", APIKey: "ts-key"},
+			wantProvider: "typesafe",
+			wantEndpoint: "https://ts.example/v1",
+			wantKey:      "ts-key",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveAgentSettingsTestLLMFromReader(reader, agentSettingsTestRequest{LLM: LLMSettingsPayload{LLMConfigFieldsPayload: tc.form}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Provider != tc.wantProvider || got.Endpoint != tc.wantEndpoint || got.APIKey != tc.wantKey || got.Model != tc.form.Model {
+				t.Fatalf("provider=%q endpoint=%q key=%q model=%q, want %q %q %q %q", got.Provider, got.Endpoint, got.APIKey, got.Model, tc.wantProvider, tc.wantEndpoint, tc.wantKey, tc.form.Model)
+			}
+		})
+	}
+}
