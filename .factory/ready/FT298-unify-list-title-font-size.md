@@ -48,3 +48,16 @@ Installs: none.
 Tests: `nsh check` passes. Repo `test` (`gofmt`, `go vet`, `go test ./...`) passes. Note: `cmd/mistermorph/skillscmd`'s `TestRemoteSkillInstallMovesTheFetchedFilesIn` fails under the runner's umask 0077 alone (it wants 0755 folders); it fails the same way on a pristine `origin/master` checkout and passes with umask 022, so it is not from this change. Console: `tests/list-title-size.test.tsx` and `tests/font-size.test.tsx` (the latter also pinned the old mobile 15) pass; `settings-page`, `settings-page-sections`, `chat-topics` (one flaky parallel run, clean when rerun alone), `chat-todo-job` and `memories` pass. The new Settings cases read `spanStyle(...).fontSize`, so the sizes are taken from the rendered styles.
 
 Not checked: the Android, iOS and desktop apps; the Settings search results were only read in the headless tests, not in Chrome. The coder also wrote a note under the Claude memory folder (`~/.claude/projects/…/memory/ft298-list-title-size.md`), outside the factory's folders but not in `/tmp`.
+
+## factory · review · 2026-12-13 12:28
+head: 05d7722c50bd68c8915a75770c08394e6eddbd37
+verdict: pass
+notes:
+- [P3] web/console-nsh/pages/solo/SoloRows.tsx:365: Solo's "load older" row still hardcodes 14pt at every width while the topic rows beside it now use topicTitleClass (14 desktop / 16 phone); Topics' own older row (TopicSidebar.tsx:455) already uses listTitleSize.
+- [P3] web/console-nsh/pages/audit/AuditPage.tsx:600: the Audit page's file list is a second-column list, a screen of its own on a phone, and still hardcodes 14pt, while the new comment at metrics.ts:30 says the size is set there and nowhere else.
+- [P3] web/console-nsh/components/todo/TodoFlow.tsx:352: a job's name reads 15pt in the flow view but 14 in the list; the flow cards are not list rows and the request names the jobs list, so this is a nit, not a miss.
+notes:
+- Request's three screens hold: Topics, Settings (sections and search results), Jobs and Memories all take their title size from listTitleSize; no title size is hardcoded there. The rendered styles were read (Chrome, 1280/981/980/390 wide): topics, settings, memories and jobs are 14px desktop and 16px phone, jobs desktop 15 to 14, phone untouched at 16.
+- Line heights match the new sizes (leading-17-3 / leading-20-8 where 16pt text took the 14pt leading); --text-base is 16px in theme.json; the jobs design note no longer states the old split.
+- Tests pin the change: this branch's list-title-size and font-size files against master's sources fail on the old sizes (desktop jobs 15, expected 14).
+- Contacts cards (15pt desktop name) stay out on purpose: a card library, not a list row, and the request names three screens.
