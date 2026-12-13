@@ -2,7 +2,6 @@ import { currentLocale, localeState, translate } from "../i18n";
 import { formatShortTimestamp } from "./time-format.js";
 import { authState, authValid, endpointState } from "../stores";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "./endpoints";
-import { recordApiRequest } from "./performance";
 import { loadResource, resourceKey } from "./resources";
 import { cacheClear } from "./resource-cache.js";
 import { basePath as hostBasePath, origin as hostOrigin } from "../platform";
@@ -14,7 +13,6 @@ let API_BASE = "/api";
 let WS_BASE = "";
 // The console server's origin (`http://127.0.0.1:9080`), "" when the host gave none.
 let ORIGIN = "";
-const RECORD_API_PERF = false;
 const ENDPOINT_HEALTH_RETRY_MS = 500;
 let endpointHealthRetry = 0;
 
@@ -60,20 +58,6 @@ function joinBasePath(basePath, suffix) {
   return tail.startsWith("/") ? `${base}${tail}` : `${base}/${tail}`;
 }
 
-function defaultPerfSource(pathname) {
-  const value = String(pathname || "");
-  if (
-    value === "/auth/me" ||
-    value === "/setup/integrity" ||
-    value === "/endpoints" ||
-    value === "/auth/config" ||
-    value === "/auth/login"
-  ) {
-    return "bootstrap";
-  }
-  return "page";
-}
-
 // Called when the console rejects the session token (401), so the app can send the user to log
 // in. /auth/me is left to the router's guard, which checks the session on every navigation.
 let authExpiredHandler = null;
@@ -108,52 +92,27 @@ async function apiFetch(pathname, options = {}) {
     body = JSON.stringify(body);
   }
 
-  const startedAt = RECORD_API_PERF ? performance.now() : 0;
-  const perfSource = String(options.perfSource || defaultPerfSource(pathname));
-  let status = 0;
-  let ok = false;
-  let error = "";
-  try {
-    const resp = await fetch(`${API_BASE}${pathname}`, {
-      method,
-      headers,
-      body,
-      cache: "no-store",
-    });
-    status = resp.status;
-    ok = resp.ok;
-    const raw = await resp.text();
-    const parsed = raw ? safeJSON(raw, { error: raw }) : {};
-    if (!resp.ok) {
-      if (resp.status === 401 && !options.noAuth && resp.headers.get("X-MisterMorph-Proxy-Upstream") !== "1") {
-        handleUnauthorized(pathname, sentToken);
-      }
-      const err = new Error(parsed.error || `HTTP ${resp.status}`);
-      err.status = resp.status;
-      // Some routes name the failure (for example "path_not_found"), so callers need not parse text.
-      if (typeof parsed.code === "string") {
-        err.code = parsed.code;
-      }
-      error = err.message;
-      throw err;
+  const resp = await fetch(`${API_BASE}${pathname}`, {
+    method,
+    headers,
+    body,
+    cache: "no-store",
+  });
+  const raw = await resp.text();
+  const parsed = raw ? safeJSON(raw, { error: raw }) : {};
+  if (!resp.ok) {
+    if (resp.status === 401 && !options.noAuth && resp.headers.get("X-MisterMorph-Proxy-Upstream") !== "1") {
+      handleUnauthorized(pathname, sentToken);
     }
-    return parsed;
-  } catch (err) {
-    error = error || String(err?.message || err || "request failed");
+    const err = new Error(parsed.error || `HTTP ${resp.status}`);
+    err.status = resp.status;
+    // Some routes name the failure (for example "path_not_found"), so callers need not parse text.
+    if (typeof parsed.code === "string") {
+      err.code = parsed.code;
+    }
     throw err;
-  } finally {
-    if (RECORD_API_PERF) {
-      recordApiRequest({
-        pathname,
-        method,
-        status,
-        ok,
-        error,
-        source: perfSource,
-        durationMs: performance.now() - startedAt,
-      });
-    }
   }
+  return parsed;
 }
 
 function isRawFetchBody(body) {
@@ -174,47 +133,22 @@ async function apiFetchBlob(pathname, options = {}) {
     headers.Authorization = `Bearer ${sentToken}`;
   }
 
-  const startedAt = RECORD_API_PERF ? performance.now() : 0;
-  const perfSource = String(options.perfSource || defaultPerfSource(pathname));
-  let status = 0;
-  let ok = false;
-  let error = "";
-  try {
-    const resp = await fetch(`${API_BASE}${pathname}`, {
-      method,
-      headers,
-      cache: options.cache || "no-store",
-    });
-    status = resp.status;
-    ok = resp.ok;
-    if (!resp.ok) {
-      const raw = await resp.text();
-      const parsed = raw ? safeJSON(raw, { error: raw }) : {};
-      if (resp.status === 401 && !options.noAuth && resp.headers.get("X-MisterMorph-Proxy-Upstream") !== "1") {
-        handleUnauthorized(pathname, sentToken);
-      }
-      const err = new Error(parsed.error || `HTTP ${resp.status}`);
-      err.status = resp.status;
-      error = err.message;
-      throw err;
+  const resp = await fetch(`${API_BASE}${pathname}`, {
+    method,
+    headers,
+    cache: options.cache || "no-store",
+  });
+  if (!resp.ok) {
+    const raw = await resp.text();
+    const parsed = raw ? safeJSON(raw, { error: raw }) : {};
+    if (resp.status === 401 && !options.noAuth && resp.headers.get("X-MisterMorph-Proxy-Upstream") !== "1") {
+      handleUnauthorized(pathname, sentToken);
     }
-    return resp.blob();
-  } catch (err) {
-    error = error || String(err?.message || err || "request failed");
+    const err = new Error(parsed.error || `HTTP ${resp.status}`);
+    err.status = resp.status;
     throw err;
-  } finally {
-    if (RECORD_API_PERF) {
-      recordApiRequest({
-        pathname,
-        method,
-        status,
-        ok,
-        error,
-        source: perfSource,
-        durationMs: performance.now() - startedAt,
-      });
-    }
   }
+  return resp.blob();
 }
 
 async function fetchConsoleAuthConfig() {
@@ -504,31 +438,6 @@ function formatShortTime(ts) {
   return formatShortTimestamp(ts, currentLocale());
 }
 
-function formatRemainingUntil(ts) {
-  if (!ts) {
-    return translate("ttl_unknown");
-  }
-  const ms = new Date(ts).getTime() - Date.now();
-  if (!Number.isFinite(ms)) {
-    return translate("ttl_invalid");
-  }
-  if (ms <= 0) {
-    return translate("ttl_expired");
-  }
-  const totalMinutes = Math.floor(ms / 60000);
-  if (totalMinutes < 60) {
-    return translate("ttl_min_left", { m: totalMinutes });
-  }
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours < 24) {
-    return translate("ttl_hour_left", { h: hours, m: minutes });
-  }
-  const days = Math.floor(hours / 24);
-  const hourPart = hours % 24;
-  return translate("ttl_day_left", { d: days, h: hourPart });
-}
-
 function toInt(value, fallback = 0) {
   const n = Number(value);
   if (!Number.isFinite(n)) {
@@ -579,7 +488,6 @@ export {
   API_BASE,
   BASE_PATH,
   configureApiBase,
-  joinBasePath,
   localeState,
   translate,
   currentLocale,
@@ -590,7 +498,6 @@ export {
   apiFetch,
   apiFetchBlob,
   onAuthExpired,
-  fetchConsoleAuthConfig,
   ensureConsoleSession,
   loadEndpoints,
   ensureEndpointsLoaded,
@@ -612,7 +519,6 @@ export {
   safeJSON,
   formatTime,
   formatShortTime,
-  formatRemainingUntil,
   toInt,
   toBool,
   formatBytes,

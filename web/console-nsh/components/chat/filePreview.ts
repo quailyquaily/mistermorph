@@ -119,8 +119,6 @@ export interface FilePreviewDeps {
   revokeObjectURL?: (url: string) => void;
 }
 
-export type FilePreview = ReturnType<typeof createFilePreview>;
-
 export function createFilePreview(deps: FilePreviewDeps) {
   const state = signal<FilePreviewState>(CLOSED_PREVIEW);
   const createURL = deps.createObjectURL ?? ((blob: Blob) => URL.createObjectURL(blob));

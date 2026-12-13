@@ -111,16 +111,6 @@ func (s *state) takePosts(n, limit int) bool {
 	return true
 }
 
-// postsToday is the day's post count so far.
-func (s *state) postsToday() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.data.Day != s.now().UTC().Format("2006-01-02") {
-		return 0
-	}
-	return s.data.Posts
-}
-
 func (s *state) saveLocked() {
 	if s.path == "" {
 		return

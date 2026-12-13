@@ -1,8 +1,6 @@
 // The context window inspector: the topic's last main request, split into parts by the runtime
 // (GET /topic/{id}/context), laid out on one bar the size of the context window.
 
-export const CONTEXT_PART_KINDS = ["system", "skills", "tools", "history", "current", "steps"];
-
 function positive(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : 0;

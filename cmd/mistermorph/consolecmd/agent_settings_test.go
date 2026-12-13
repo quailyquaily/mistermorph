@@ -33,7 +33,6 @@ type skillsSettingsPayload = agentsettings.SkillsSettingsPayload
 type agentSettingsPayload = agentsettings.FileSettings
 type agentSettingsUpdatePayload = agentsettings.AgentSettingsUpdate
 type toolsSettingsUpdatePayload = agentsettings.ToolsSettingsUpdate
-type agentSettingsEnvManagedField = agentsettings.EnvManagedField
 type agentSettingsEnvManagedPayload = agentsettings.EnvManagedPayload
 type agentSettingsBenchmarkResult = llmbench.BenchmarkResult
 

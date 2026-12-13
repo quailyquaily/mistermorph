@@ -15,7 +15,7 @@ import { parseServer } from "../../lib/mobileHost";
 import { serverAddress, setServer } from "../../lib/platform";
 import { type ScanEvent, type ScanFailure, scannedServer } from "../../lib/qrScan";
 import { QrScanner } from "./QrScanner";
-import { CARD_CORNERS, WEB_SAFE_CARD_CORNERS } from "../../components/corners";
+import { WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 
 /** How long a server may take to answer the check. */
 const CHECK_TIMEOUT_MS = 8000;

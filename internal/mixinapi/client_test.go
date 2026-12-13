@@ -266,10 +266,3 @@ func testCredentials() Credentials {
 		privateKey: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x33}, ed25519.SeedSize)),
 	}
 }
-
-func decodeRequestBody(t *testing.T, r *http.Request, target any) {
-	t.Helper()
-	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
-		t.Fatal(err)
-	}
-}

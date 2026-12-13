@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -24,25 +23,6 @@ type stubBashSubtaskRunner struct {
 func (s *stubBashSubtaskRunner) RunSubtask(_ context.Context, req agent.SubtaskRequest) (*agent.SubtaskResult, error) {
 	s.req = req
 	return s.result, nil
-}
-
-type recordingEventSink struct {
-	mu     sync.Mutex
-	events []agent.Event
-}
-
-func (s *recordingEventSink) HandleEvent(_ context.Context, event agent.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, event)
-}
-
-func (s *recordingEventSink) snapshot() []agent.Event {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]agent.Event, len(s.events))
-	copy(out, s.events)
-	return out
 }
 
 func TestContainsTokenBoundary(t *testing.T) {

@@ -3,7 +3,6 @@
 // right edge, which folds it to its icons when dragged (or with the arrow keys while focused).
 import { cleanup, effect, keymap, PanResponder, signal, Text, token, View } from "nsh";
 import { EdgeScroll } from "../motion/ScrollEdges";
-import { Button as BaseButton } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
 import {
   currentPath,

@@ -4,14 +4,13 @@
 // the native folder picker is offered too: what it picks becomes the selection.
 import { batch, computed, effect, Image, List, signal, Text, untracked, View, windowSize } from "nsh";
 import type { InputRef } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { runtimeApiFetch, runtimeApiFetchForEndpoint, endpointState, translate } from "../../lib/core/context.js";
 import { localDirectoryUsable } from "../chat/fileDrop";
 import { pushNotice } from "../../lib/core/notices.js";
 import { loadRecentWorkspaceDirs, rememberRecentWorkspaceDir } from "../../lib/core/recent-workspace-dirs.js";
 import { workspaceTreeIcon } from "../../lib/core/workspace-icons.js";
 import { buildTreeRows, hasOwnTreePath, normalizeTreeItems } from "../../lib/core/workspace-tree.js";
-import { hasFeature, isDesktop, pickDirectory } from "../../lib/platform";
+import { hasFeature, pickDirectory } from "../../lib/platform";
 import { isMobile } from "../../lib/shell";
 import { createSlidingSelection, FadeText, SCROLLBAR } from "../motion";
 import { Button, Modal, Tabs, TextField, Tip, TipButton, Toggle } from "../ui";

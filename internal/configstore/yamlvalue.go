@@ -245,7 +245,3 @@ func kindFits(registry, inferred string) bool {
 func isScalarString(node *yaml.Node) bool {
 	return node != nil && node.Kind == yaml.ScalarNode && node.ShortTag() == "!!str"
 }
-
-func isEmptyCollection(node *yaml.Node) bool {
-	return node != nil && (node.Kind == yaml.MappingNode || node.Kind == yaml.SequenceNode) && len(node.Content) == 0
-}

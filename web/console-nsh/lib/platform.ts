@@ -88,7 +88,6 @@ export const runtime = () => config.runtime;
 export const isDesktop = () => config.runtime === "desktop";
 /** The phone app, which reaches a console server at the address the user entered. */
 export const isMobile = () => config.runtime === "mobile";
-export const desktopVersion = () => config.desktopVersion;
 /**
  * The shell the Console runs in (the desktop app, the Android app, the iOS app) and its version as
  * its host reports it, or null in a browser. Never the console server's version: a host that
@@ -896,9 +895,6 @@ export async function vmStats(): Promise<VmStats | null> {
   }
 }
 
-export async function openDesktopLog() {
-  await hostChannel.call("morph.desktop.openLog");
-}
 /** Tells the desktop shell the first screen is ready (it hides its splash). */
 export function reportFrontendReady() {
   if (hosted) void hostChannel.call("morph.desktop.ready").catch(() => {});

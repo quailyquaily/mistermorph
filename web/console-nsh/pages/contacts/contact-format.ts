@@ -272,15 +272,6 @@ export const isActive = (item: Contact | null) => normalizeStatus(item?.status) 
 export const statusText = (item: Contact | null) => (isActive(item) ? t("contacts_status_active") : t("contacts_status_inactive"));
 export const kindText = (item: Contact | null) => (isAgent(item) ? t("contacts_kind_agent") : t("contacts_kind_human"));
 
-export function primaryContactMeta(item: Contact | null) {
-  if (!namedTitle(item)) return `${channelLabel(item?.channel)} · ${t("contacts_unnamed")}`;
-  const handle = channelHandles(item)[0];
-  if (handle) return `${handle.channel} · ${handle.short}`;
-  const channel = channelLabel(item?.channel);
-  const contactID = shortenIdentifier(item?.contact_id);
-  return contactID ? `${channel} · ${contactID}` : channel;
-}
-
 /**
  * The handle a library card shows under its channel's logo: the first handle's short form, the
  * contact's id when it has none, or "Unnamed User" for a contact without a name (whose title is then

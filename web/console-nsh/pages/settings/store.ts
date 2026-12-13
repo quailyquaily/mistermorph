@@ -88,7 +88,6 @@ import {
   LOCAL_CONSOLE_ENDPOINT_REF,
   MANAGED_RUNTIME_ITEMS,
   type SettingsSection,
-  TOOL_ITEMS,
   type ToolItem,
 } from "./constants";
 

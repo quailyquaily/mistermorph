@@ -317,5 +317,3 @@ export function createRoleSets(deps: { readOnly: () => boolean; newSetName: () =
     removeRole,
   };
 }
-
-export type RoleSets = ReturnType<typeof createRoleSets>;

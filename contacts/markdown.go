@@ -1,7 +1,6 @@
 package contacts
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"sort"
@@ -13,11 +12,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const (
-	busInboxFileVersion  = 1
-	busOutboxFileVersion = 1
-)
-
 type busInboxFile struct {
 	Version int              `json:"version"`
 	Records []BusInboxRecord `json:"records"`
@@ -26,14 +20,6 @@ type busInboxFile struct {
 type busOutboxFile struct {
 	Version int               `json:"version"`
 	Records []BusOutboxRecord `json:"records"`
-}
-
-type contactMarkdownBlock struct {
-	HeadingLine int
-	Heading     string
-	YAMLStart   int
-	YAMLEnd     int
-	YAML        string
 }
 
 type contactProfileSection struct {
@@ -69,198 +55,6 @@ type contactProfileSection struct {
 	TopicPreferences    []string `yaml:"topic_preferences,omitempty"`
 	CooldownUntil       string   `yaml:"cooldown_until"`
 	LastInteractionAt   string   `yaml:"last_interaction_at"`
-}
-
-type updatedContactMarkdownBlock struct {
-	Content string
-	Heading string
-	YAML    string
-}
-
-func parseContactsProfileMarkdown(content string) ([]Contact, error) {
-	clean := stripMarkdownHTMLComments(content)
-	scanner := bufio.NewScanner(strings.NewReader(clean))
-	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-
-	out := make([]Contact, 0, 64)
-	sectionTitle := ""
-	inYAML := false
-	yamlLines := make([]string, 0, 32)
-
-	flushProfile := func() error {
-		if len(yamlLines) == 0 {
-			yamlLines = yamlLines[:0]
-			return nil
-		}
-		var profile contactProfileSection
-		if err := yaml.Unmarshal([]byte(strings.Join(yamlLines, "\n")), &profile); err != nil {
-			return err
-		}
-		item, err := contactFromProfileSection(sectionTitle, profile)
-		if err != nil {
-			return err
-		}
-		out = append(out, item)
-		yamlLines = yamlLines[:0]
-		return nil
-	}
-
-	for scanner.Scan() {
-		rawLine := scanner.Text()
-		line := strings.TrimSpace(rawLine)
-
-		if !inYAML && strings.HasPrefix(line, "## ") {
-			sectionTitle = strings.TrimSpace(strings.TrimPrefix(line, "## "))
-			continue
-		}
-
-		if !inYAML && strings.HasPrefix(line, "```") {
-			lowerFence := strings.ToLower(line)
-			if strings.HasPrefix(lowerFence, "```yaml") || strings.HasPrefix(lowerFence, "```yml") {
-				inYAML = true
-				yamlLines = yamlLines[:0]
-			}
-			continue
-		}
-
-		if inYAML && strings.HasPrefix(line, "```") {
-			if err := flushProfile(); err != nil {
-				return nil, err
-			}
-			inYAML = false
-			continue
-		}
-
-		if inYAML {
-			yamlLines = append(yamlLines, rawLine)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	if inYAML {
-		if err := flushProfile(); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-func findContactMarkdownBlock(content string, contactID string) (contactMarkdownBlock, bool, error) {
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	contactID = strings.TrimSpace(contactID)
-	sectionTitle := ""
-	headingLine := -1
-	inYAML := false
-	yamlStart := -1
-
-	flush := func(yamlEnd int) (contactMarkdownBlock, bool, error) {
-		if yamlStart < 0 || yamlEnd < yamlStart {
-			return contactMarkdownBlock{}, false, nil
-		}
-		raw := strings.Join(lines[yamlStart:yamlEnd], "\n")
-		var profile contactProfileSection
-		if err := yaml.Unmarshal([]byte(raw), &profile); err != nil {
-			return contactMarkdownBlock{}, false, err
-		}
-		if strings.TrimSpace(profile.ContactID) != contactID {
-			return contactMarkdownBlock{}, false, nil
-		}
-		return contactMarkdownBlock{
-			HeadingLine: headingLine,
-			Heading:     sectionTitle,
-			YAMLStart:   yamlStart,
-			YAMLEnd:     yamlEnd,
-			YAML:        raw,
-		}, true, nil
-	}
-
-	for i, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if !inYAML && strings.HasPrefix(line, "## ") {
-			sectionTitle = strings.TrimSpace(strings.TrimPrefix(line, "## "))
-			headingLine = i
-			continue
-		}
-		if !inYAML && strings.HasPrefix(line, "```") {
-			lowerFence := strings.ToLower(line)
-			if strings.HasPrefix(lowerFence, "```yaml") || strings.HasPrefix(lowerFence, "```yml") {
-				inYAML = true
-				yamlStart = i + 1
-			}
-			continue
-		}
-		if inYAML && strings.HasPrefix(line, "```") {
-			block, ok, err := flush(i)
-			if err != nil || ok {
-				return block, ok, err
-			}
-			inYAML = false
-			yamlStart = -1
-		}
-	}
-	if inYAML {
-		return flush(len(lines))
-	}
-	return contactMarkdownBlock{}, false, nil
-}
-
-func updateContactMarkdownBlock(content string, block contactMarkdownBlock, contactID string, rawYAML string) (updatedContactMarkdownBlock, error) {
-	normalizedYAML := strings.Trim(strings.ReplaceAll(rawYAML, "\r\n", "\n"), "\n")
-	if normalizedYAML == "" {
-		return updatedContactMarkdownBlock{}, fmt.Errorf("yaml is required")
-	}
-	profile, _, err := validateContactYAMLBlock(normalizedYAML, contactID, block.Heading)
-	if err != nil {
-		return updatedContactMarkdownBlock{}, err
-	}
-
-	nextHeading := strings.TrimSpace(profile.Nickname)
-	if nextHeading == "" {
-		nextHeading = strings.TrimSpace(profile.ContactID)
-	}
-	if nextHeading == "" {
-		nextHeading = strings.TrimSpace(block.Heading)
-	}
-
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	if block.HeadingLine >= 0 && block.HeadingLine < len(lines) && nextHeading != "" {
-		lines[block.HeadingLine] = "## " + nextHeading
-	}
-	replacement := []string{}
-	if normalizedYAML != "" {
-		replacement = strings.Split(normalizedYAML, "\n")
-	}
-	out := make([]string, 0, len(lines)-max(0, block.YAMLEnd-block.YAMLStart)+len(replacement))
-	out = append(out, lines[:block.YAMLStart]...)
-	out = append(out, replacement...)
-	out = append(out, lines[block.YAMLEnd:]...)
-	return updatedContactMarkdownBlock{
-		Content: strings.Join(out, "\n"),
-		Heading: nextHeading,
-		YAML:    normalizedYAML,
-	}, nil
-}
-
-func deleteContactMarkdownBlock(content string, block contactMarkdownBlock) (string, error) {
-	if block.HeadingLine < 0 {
-		return "", fmt.Errorf("contact section heading not found")
-	}
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	sectionEnd := len(lines)
-	for i := block.YAMLEnd; i < len(lines); i++ {
-		if i <= block.YAMLEnd {
-			continue
-		}
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "## ") {
-			sectionEnd = i
-			break
-		}
-	}
-	out := make([]string, 0, len(lines)-max(0, sectionEnd-block.HeadingLine))
-	out = append(out, lines[:block.HeadingLine]...)
-	out = append(out, lines[sectionEnd:]...)
-	return strings.Join(out, "\n"), nil
 }
 
 func validateContactYAMLBlock(rawYAML string, contactID string, heading string) (contactProfileSection, Contact, error) {
@@ -701,81 +495,6 @@ func slugToken(raw string) string {
 	return token
 }
 
-func removeContactByID(items []Contact, contactID string) []Contact {
-	out := items[:0]
-	contactID = strings.TrimSpace(contactID)
-	for _, item := range items {
-		if strings.TrimSpace(item.ContactID) == contactID {
-			continue
-		}
-		out = append(out, item)
-	}
-	return out
-}
-
-func trimActiveContactsByInteraction(active []Contact, limit int) ([]Contact, []Contact) {
-	if limit <= 0 || len(active) <= limit {
-		return active, nil
-	}
-	ranked := append([]Contact(nil), active...)
-	sort.Slice(ranked, func(i, j int) bool {
-		left := contactInteractionTimestamp(ranked[i])
-		right := contactInteractionTimestamp(ranked[j])
-		if left.Equal(right) {
-			return strings.TrimSpace(ranked[i].ContactID) < strings.TrimSpace(ranked[j].ContactID)
-		}
-		return left.After(right)
-	})
-	kept := append([]Contact(nil), ranked[:limit]...)
-	moved := append([]Contact(nil), ranked[limit:]...)
-	return kept, moved
-}
-
-func contactInteractionTimestamp(contact Contact) time.Time {
-	if contact.LastInteractionAt == nil || contact.LastInteractionAt.IsZero() {
-		return time.Time{}
-	}
-	return contact.LastInteractionAt.UTC()
-}
-
-func hasContactID(items []Contact, contactID string) bool {
-	contactID = strings.TrimSpace(contactID)
-	if contactID == "" {
-		return false
-	}
-	for _, item := range items {
-		if strings.TrimSpace(item.ContactID) == contactID {
-			return true
-		}
-	}
-	return false
-}
-
-func findContactByID(active, inactive []Contact, contactID string) (Contact, bool) {
-	contactID = strings.TrimSpace(contactID)
-	for _, items := range [][]Contact{active, inactive} {
-		for _, item := range items {
-			if strings.TrimSpace(item.ContactID) == contactID {
-				return item, true
-			}
-		}
-	}
-	return Contact{}, false
-}
-
-func hasPairedContactID(items []Contact, contactID string) bool {
-	contactID = strings.TrimSpace(contactID)
-	if contactID == "" {
-		return false
-	}
-	for _, item := range items {
-		if strings.TrimSpace(item.ContactID) == contactID && item.Paired {
-			return true
-		}
-	}
-	return false
-}
-
 func normalizeContact(c Contact, now time.Time) Contact {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -1055,18 +774,6 @@ func normalizeInt64Slice(input []int64) []int64 {
 	return out
 }
 
-func busInboxRecordKey(channel string, platformMessageID string) (string, error) {
-	normalizedChannel, err := normalizeBusChannel(channel)
-	if err != nil {
-		return "", err
-	}
-	normalizedMessageID := strings.TrimSpace(platformMessageID)
-	if normalizedMessageID == "" {
-		return "", fmt.Errorf("platform_message_id is required")
-	}
-	return normalizedChannel + ":" + normalizedMessageID, nil
-}
-
 func busOutboxRecordKey(channel string, idempotencyKey string) (string, error) {
 	normalizedChannel, err := normalizeBusChannel(channel)
 	if err != nil {
@@ -1077,38 +784,6 @@ func busOutboxRecordKey(channel string, idempotencyKey string) (string, error) {
 		return "", fmt.Errorf("idempotency_key is required")
 	}
 	return normalizedChannel + ":" + normalizedKey, nil
-}
-
-func sortBusInboxRecords(records []BusInboxRecord) {
-	sort.Slice(records, func(i, j int) bool {
-		return lessBusInboxRecord(records[i], records[j])
-	})
-}
-
-func lessBusInboxRecord(a BusInboxRecord, b BusInboxRecord) bool {
-	if a.SeenAt.Equal(b.SeenAt) {
-		if a.Channel != b.Channel {
-			return a.Channel < b.Channel
-		}
-		return a.PlatformMessageID < b.PlatformMessageID
-	}
-	return a.SeenAt.After(b.SeenAt)
-}
-
-func sortBusOutboxRecords(records []BusOutboxRecord) {
-	sort.Slice(records, func(i, j int) bool {
-		return lessBusOutboxRecord(records[i], records[j])
-	})
-}
-
-func lessBusOutboxRecord(a BusOutboxRecord, b BusOutboxRecord) bool {
-	if a.UpdatedAt.Equal(b.UpdatedAt) {
-		if a.Channel != b.Channel {
-			return a.Channel < b.Channel
-		}
-		return a.IdempotencyKey < b.IdempotencyKey
-	}
-	return a.UpdatedAt.After(b.UpdatedAt)
 }
 
 func normalizeBusInboxRecord(record BusInboxRecord) (BusInboxRecord, error) {
@@ -1227,46 +902,4 @@ func ensureNotCanceled(ctx context.Context) error {
 	default:
 		return nil
 	}
-}
-
-// setYAMLOwner sets owner: true in a contact's YAML, or removes the key for false.
-func setYAMLOwner(raw string, owner bool) (string, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-		return "", fmt.Errorf("parse contact yaml: %w", err)
-	}
-	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return "", fmt.Errorf("contact yaml is not a mapping")
-	}
-	m := doc.Content[0]
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value != "owner" {
-			continue
-		}
-		if owner {
-			m.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}
-		} else {
-			m.Content = append(m.Content[:i], m.Content[i+2:]...)
-		}
-		return encodeYAMLNode(&doc)
-	}
-	if owner {
-		m.Content = append(m.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "owner"},
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
-	}
-	return encodeYAMLNode(&doc)
-}
-
-func encodeYAMLNode(doc *yaml.Node) (string, error) {
-	var out strings.Builder
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
-		return "", fmt.Errorf("encode contact yaml: %w", err)
-	}
-	if err := enc.Close(); err != nil {
-		return "", fmt.Errorf("encode contact yaml: %w", err)
-	}
-	return out.String(), nil
 }

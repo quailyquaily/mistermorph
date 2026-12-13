@@ -3,8 +3,8 @@
 // in the frame's workbench, docked under the window (components/frame/Workbench.tsx). On phones (≤ 980 points) the topic list and the
 // conversation are separate views, and the workspace panel is the right sheet. The behaviour is in
 // chatController.
-import { cleanup, computed, createAnimatedValue, effect, keyboardFrame, type ListRef, reduceMotion, signal, Text, token, untracked, View } from "nsh";
-import { BackButton, BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Fab, holdEscape, Icon, Kicker, MessageDialog, Page, PageBar, PopupList, Tip, TipButton } from "../../components/ui";
+import { computed, createAnimatedValue, effect, keyboardFrame, type ListRef, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Fab, holdEscape, Icon, Kicker, MessageDialog, Page, PageBar, Tip, TipButton } from "../../components/ui";
 import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
 import { ToolbarPill, ToolbarPillToggle, toolbarPillWidth } from "../../components/shared/ToolbarPill";
 import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
@@ -39,7 +39,7 @@ import { PasteIntentDialog } from "../../components/chat/PasteIntentDialog";
 import { TopicRenameDialog } from "./TopicRenameDialog";
 import { TopicSidebar } from "./TopicSidebar";
 import { SoloDashboard } from "../solo/SoloDashboard";
-import { createPaneStack, type PaneStack } from "../../components/motion/PaneStack";
+import { createPaneStack } from "../../components/motion/PaneStack";
 import { ActivityDetailPanel } from "./ActivityDetailPanel";
 import { CanvasPanel, WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
 import { CanvasPaneResizer, canvasPaneWidth } from "./canvasPaneWidth";

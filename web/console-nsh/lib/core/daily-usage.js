@@ -11,7 +11,6 @@ export const DAILY_METRICS = ["cost", "tokens", "cache"];
 export const MODEL_SLOTS = 6;
 export const OTHER_KEY = "__other__";
 export const CACHE_PARTS = ["hits", "writes", "uncached"];
-export const DAILY_SOURCES = ["agent", "coder"];
 
 function finite(value) {
   const n = Number(value);

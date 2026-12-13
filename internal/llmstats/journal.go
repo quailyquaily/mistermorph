@@ -3,7 +3,6 @@
 package llmstats
 
 import (
-	"fmt"
 	"os"
 	"regexp"
 	"sort"
@@ -57,8 +56,4 @@ func parseJournalSegmentFile(name string) (journalSegmentFile, bool) {
 		return journalSegmentFile{}, false
 	}
 	return journalSegmentFile{Key: name, Date: m[1], Index: idx}, true
-}
-
-func formatJournalFileName(date string, idx int) string {
-	return fmt.Sprintf("since-%s-%04d.jsonl", date, idx)
 }

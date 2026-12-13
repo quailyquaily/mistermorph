@@ -41,9 +41,6 @@ export interface WorkbenchContent {
 
 const content = signal<WorkbenchContent | null>(null);
 
-/** Whether the workbench shows something. */
-export const workbenchOpen = () => content() !== null;
-
 /** How long it takes to slide in or out. */
 const SLIDE_MS = MOTION_SLOW;
 

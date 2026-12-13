@@ -9,7 +9,7 @@
 // composer's suggestions, an input method, a message being edited, a panel beside the conversation,
 // a drag. A press that ends one of those never stops a task as well, wherever the focus is by then:
 // the key is free a moment after the last of them went (the next task), never within the press.
-import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { cleanup, computed, effect, signal } from "nsh";
 import { onKeyTaken } from "../../lib/platform";
 import { provideShortcut, shortcutKeys, shortcutRecording, STOP_TASK } from "../../lib/shortcuts";
 import { escapeHeld, popupOpen } from "../ui";

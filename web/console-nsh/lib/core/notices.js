@@ -87,18 +87,6 @@ export function dismissNotice(id) {
   items.update((list) => list.filter((entry) => entry.id !== id));
 }
 
-// Holds a notice while the pointer is on it, so it can be read; leaving starts its time again.
-export function holdNotice(id) {
-  clearTimer(id);
-}
-
-export function releaseNotice(id) {
-  const item = items().find((entry) => entry.id === id);
-  if (item && !item.pinned) {
-    startTimer(id, Math.min(DEFAULT_TIMEOUT[item.type], 3000));
-  }
-}
-
 // The replacement for Quail's useToast: notice.error(message), notice.success(message), and the
 // other types, each taking optional { label, timeout }.
 export function useNotice() {

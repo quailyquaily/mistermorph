@@ -45,7 +45,6 @@ const DEFAULT_CRON = "0 9 * * *";
 const DEFAULT_REPEAT_TIME = "09:00";
 const DEFAULT_REPEAT_KIND = "daily";
 const DEFAULT_TODO_TITLE = "";
-const HEARTBEAT_FILE_NAME = "HEARTBEAT.md";
 const HEARTBEAT_ITEM_KEY = "__heartbeat__";
 const CONSOLE_NOTIFICATION_CHAT_ID = "console:user";
 const CONSOLE_NOTIFICATION_ICON = "PhDesktop";
@@ -1982,11 +1981,7 @@ function llmProfileItem(items, task) {
 
 export {
   EDIT_CHANGED,
-  EDIT_NONE,
-  REPEAT_KINDS,
   WEEKDAYS,
-  DEFAULT_REPEAT_KIND,
-  HEARTBEAT_FILE_NAME,
   HEARTBEAT_ITEM_KEY,
   CONSOLE_NOTIFICATION_CHAT_ID,
   nextTaskKey,
@@ -2009,7 +2004,6 @@ export {
   serializeTask,
   taskLastRun,
   normalizeTaskBeforeSave,
-  recurringCron,
   taskTitle,
   updateTaskField,
   updateTaskEnabled,

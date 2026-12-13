@@ -12,22 +12,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
 
-// fakeShellTool stands in for the registered bash tool: it says which variables it injects.
-type fakeShellTool struct {
-	name     string
-	injected []shellenv.InjectedEnvVar
-}
-
-func (t *fakeShellTool) Name() string            { return t.name }
-func (t *fakeShellTool) Description() string     { return "shell" }
-func (t *fakeShellTool) ParameterSchema() string { return "{}" }
-func (t *fakeShellTool) Execute(context.Context, map[string]any) (string, error) {
-	return "", nil
-}
-func (t *fakeShellTool) ShellInjectedEnvVars() []shellenv.InjectedEnvVar {
-	return shellenv.CloneInjectedEnvVars(t.injected)
-}
-
 func TestCoderSessionRequestGetsTheCoderEnvironment(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake shell executable uses /bin/sh")

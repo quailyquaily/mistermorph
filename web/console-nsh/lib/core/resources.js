@@ -1,4 +1,3 @@
-import { cleanup, effect, signal, untracked } from "nsh";
 import { cacheClear, cacheDrop, cachePeek, cacheRead, cacheWrite } from "./resource-cache.js";
 
 const resourceCache = new Map();
@@ -11,20 +10,6 @@ function resourceKey(...parts) {
 
 function normalizeResourceKey(value) {
   return String(value || "").trim();
-}
-
-function resolveValue(value) {
-  if (typeof value === "function") {
-    return value();
-  }
-  if (value && typeof value === "object" && "value" in value) {
-    return value.value;
-  }
-  return value;
-}
-
-function resolveBool(value) {
-  return Boolean(resolveValue(value));
 }
 
 function resourceVersion(key) {
@@ -129,106 +114,11 @@ function invalidateResource(keyOrPrefix = "") {
   }
 }
 
-function clearResourceStateForTests() {
-  resourceCache.clear();
-  resourceInflight.clear();
-  resourceVersions.clear();
-}
-
-// A keyed load owned by the component that calls it: `data`, `error` and `loading` are signals,
-// and the load runs again when `options.key` or `options.enabled` (accessors) change.
-function useResource(options) {
-  const data = signal(options?.initialData ?? null);
-  const error = signal(null);
-  const loading = signal(false);
-  const key = signal("");
-  const enabled = options?.enabled ?? true;
-  const immediate = options?.immediate !== false;
-  const cache = options?.cache === true;
-  let version = 0;
-  let disposed = false;
-
-  async function refresh(refreshOptions = {}) {
-    const nextKey = normalizeResourceKey(untracked(() => resolveValue(options?.key)));
-    key.set(nextKey);
-    const isEnabled = untracked(() => resolveBool(enabled));
-    if (!isEnabled || !nextKey) {
-      version += 1;
-      loading.set(false);
-      error.set(null);
-      if (options?.clearOnDisabled !== false) {
-        data.set(options?.initialData ?? null);
-      }
-      return null;
-    }
-
-    const currentVersion = version + 1;
-    version = currentVersion;
-    loading.set(true);
-    error.set(null);
-    try {
-      const value = await loadResource(
-        nextKey,
-        () =>
-          options.load({
-            key: nextKey,
-            force: refreshOptions.force === true,
-          }),
-        {
-          force: refreshOptions.force === true,
-          cache,
-        }
-      );
-      if (!disposed && currentVersion === version) {
-        data.set(value);
-      }
-      return value;
-    } catch (e) {
-      if (!disposed && currentVersion === version) {
-        error.set(e);
-      }
-      return null;
-    } finally {
-      if (!disposed && currentVersion === version) {
-        loading.set(false);
-      }
-    }
-  }
-
-  let first = true;
-  effect(() => {
-    // Track the key and the switch; the load itself runs untracked.
-    resolveBool(enabled);
-    normalizeResourceKey(resolveValue(options?.key));
-    if (first && !immediate) {
-      first = false;
-      return;
-    }
-    first = false;
-    untracked(() => void refresh());
-  });
-
-  cleanup(() => {
-    disposed = true;
-    version += 1;
-  });
-
-  return {
-    data,
-    error,
-    loading,
-    key,
-    refresh,
-  };
-}
-
 export {
-  clearResourceStateForTests,
   invalidateResource,
   loadResource,
   peekResource,
   readResource,
   resourceKey,
   writeResource,
-  useResource,
 };

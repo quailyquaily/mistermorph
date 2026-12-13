@@ -318,5 +318,3 @@ export function createDeviceAuthFlow(options: DeviceAuthOptions) {
     dispose: resetFlow,
   };
 }
-
-export type DeviceAuthFlow = ReturnType<typeof createDeviceAuthFlow>;

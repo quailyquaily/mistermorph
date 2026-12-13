@@ -3,7 +3,7 @@
 // button that checks both, each one's own download, one list of release notes for what the checks
 // found, and automatic updates (the desktop app's own: only it downloads in the background). The
 // desktop app also installs a downloaded update itself, on a press of "Restart to update".
-import type { JSX, ViewRef } from "nsh";
+import type { ViewRef } from "nsh";
 import { cleanup, computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import appLogo from "../../assets/images/app_logo_current.svg";
 import { endpointApiFetch, endpointState, localeState, runtimeEndpointByRef } from "../../lib/core/context.js";

@@ -9,7 +9,7 @@
 import { Image, List, Scroll, signal, Text, token, View } from "nsh";
 import { Sheet } from "nsh/base";
 import { Button, DropdownMenu, holdEscape, Icon, type IconName, Kicker, type MenuEntry, Tip, TipButton, Toggle } from "../../components/ui";
-import { CARD_CORNERS, WEB_SAFE_CARD_CORNERS } from "../../components/corners";
+import { WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";

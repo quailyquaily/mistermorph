@@ -10,7 +10,6 @@ import {
   HEAD_TAB_SIZE,
   HEAD_TAB_TOUCH,
   HeadTabs,
-  headTabSize,
   headTabsPull,
   headTabsSagCenter,
 } from "../../components/shared/HeadTabs";
@@ -29,7 +28,6 @@ export const CONTACT_KIND_TAB_SIZE = HEAD_TAB_SIZE;
 export const CONTACT_KIND_TAB_TOUCH = HEAD_TAB_TOUCH;
 export const CONTACT_KIND_TAB_CIRCLE_CLASS = HEAD_TAB_CIRCLE_CLASS;
 export const CONTACT_KIND_TAB_ICON = HEAD_TAB_ICON;
-export const contactKindTabSize = headTabSize;
 export const contactKindStripPull = headTabsPull;
 
 /** Where the head's hairline dips: the x of the current tab's centre in the strip. */

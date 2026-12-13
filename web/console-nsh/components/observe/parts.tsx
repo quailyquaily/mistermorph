@@ -1,8 +1,7 @@
-// Small pieces the Stats, Audit and Logs pages share: hover hints, number formats, a segmented
-// choice row, and the badge weights the audit ledger uses.
+// Small pieces the Stats, Audit and Logs pages share: hover hints, number formats, and the badge
+// weights the audit ledger uses.
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { Skeleton, Tip } from "../ui";
 import { currentLocale, translate } from "../../lib/core/context.js";
 import { formatCompactCost, formatExactCost } from "../../lib/core/cost-format.js";
@@ -76,43 +75,6 @@ export function compactNumber(value: unknown): string {
 /** The exact integer with grouping, for hints. */
 export function exactNumber(value: unknown): string {
   return formatIntl(Math.trunc(Number(value) || 0));
-}
-
-export interface SegmentItem<V extends string | number> {
-  id: V;
-  label: string;
-}
-
-/**
- * A row of mutually exclusive choices (the Vue console's AppTabs used as a segmented control):
- * the current one marked. Each choice is a button with `testID` `${testID}-${id}`.
- */
-export function Segmented<V extends string | number>(props: {
-  items: SegmentItem<V>[];
-  value: V;
-  onChange?: (id: V) => void;
-  label?: string;
-  testID?: string;
-  class?: string;
-}) {
-  return (
-    <View class={`flex-row flex-wrap gap-1 ${props.class ?? ""}`} role="tablist" accessibilityLabel={props.label}>
-      <Each of={props.items} key={(item) => String(item.id)}>
-        {(item) => (
-          <BaseButton
-            role="tab"
-            selected={props.value === item().id}
-            onPress={() => props.onChange?.(item().id)}
-            accessibilityLabel={item().label}
-            testID={props.testID ? `${props.testID}-${item().id}` : undefined}
-            class="-mb-px border-b-2 border-transparent px-2 py-1 hover:bg-hover selected:border-blue"
-          >
-            <Text class={`text-sm text-(--text-sm) ${props.value === item().id ? "font-medium text-foreground" : "text-subtle"}`}>{item().label}</Text>
-          </BaseButton>
-        )}
-      </Each>
-    </View>
-  );
 }
 
 /**

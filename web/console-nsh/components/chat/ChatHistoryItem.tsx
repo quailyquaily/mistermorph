@@ -24,7 +24,6 @@ import {
   windowSize,
 } from "nsh";
 import { MOTION_EASE, MOTION_SLOW, motionMs } from "../motion/tokens";
-import { Button as BaseButton } from "nsh/base";
 import { ICONS } from "../icons";
 import { Button, Icon, StatusMark, Tip, TipButton } from "../ui";
 import { approvalParameterEntries, pluginInstallApproval, skillInstallApproval } from "../../lib/core/chat-approvals.js";

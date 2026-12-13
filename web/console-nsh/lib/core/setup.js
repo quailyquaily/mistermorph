@@ -215,30 +215,6 @@ function isAllowedRepairSetupRoute(routeLike, items) {
   return blockingSetupIntegrityItems(items).some((item) => item.key === repairKey);
 }
 
-async function consoleStateFileInfo(fileName, endpointRef = CONSOLE_LOCAL_ENDPOINT_REF) {
-  const ref = typeof endpointRef === "string" ? endpointRef.trim() : "";
-  if (!ref) {
-    return null;
-  }
-  try {
-    const name = encodeURIComponent(String(fileName || "").trim());
-    const data = await runtimeApiFetchForEndpoint(ref, `/state/files/${name}`);
-    const content = typeof data?.content === "string" ? data.content : "";
-    return {
-      exists: true,
-      content,
-    };
-  } catch (err) {
-    if (err?.status === 404) {
-      return {
-        exists: false,
-        content: "",
-      };
-    }
-    return null;
-  }
-}
-
 async function consoleStateFilesIndex(endpointRef = CONSOLE_LOCAL_ENDPOINT_REF) {
   const ref = typeof endpointRef === "string" ? endpointRef.trim() : "";
   if (!ref) {
@@ -499,12 +475,8 @@ function invalidateConsoleSetupReadiness() {
 }
 
 export {
-  buildConsoleSetupState,
   blockingSetupIntegrityItems,
-  consoleIdentityExists,
-  consoleSoulExists,
   consoleSetupTargetEndpointRef,
-  consoleStateFileInfo,
   fetchConsoleSetupIntegrity,
   invalidateConsoleSetupReadiness,
   isAllowedRepairSetupRoute,
@@ -514,9 +486,7 @@ export {
   isSetupResumeRoute,
   isSetupStageBeforeUserName,
   markSetupAppearanceDone,
-  repairRouteForKey,
   resolveConsoleSetupStage,
-  SETUP_APPEARANCE_STORAGE_KEY,
   setupEditQuery,
   setupEntryStage,
   setupReentryFirstStage,

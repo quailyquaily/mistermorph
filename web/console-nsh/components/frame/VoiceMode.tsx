@@ -47,9 +47,6 @@ interface Shown extends VoiceModeModel {
 
 const shown = signal<Shown | null>(null);
 
-/** Whether the voice mode is on screen. */
-export const voiceModeShown = () => shown() !== null;
-
 /** `owner`'s page is in a voice conversation (`model`), or no longer is. */
 export function showVoiceMode(owner: object, model: VoiceModeModel | null) {
   const current = untracked(shown);

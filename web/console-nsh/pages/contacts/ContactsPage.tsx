@@ -78,7 +78,7 @@ import {
   type LibraryMotion,
 } from "./ContactCard";
 import { createPartProbe, type PartLayoutListener } from "../../components/shared/partProbe";
-import { BarRoom, barRoom, underBar } from "../../components/frame/glassBar";
+import { BarRoom, barRoom } from "../../components/frame/glassBar";
 import { PageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { createPullSearch } from "../../components/shared/pullSearch";

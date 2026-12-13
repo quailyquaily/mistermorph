@@ -51,7 +51,6 @@ import { COMPOSER_INPUT_CLASS, ComposerFieldSlot, composerPlaceholderShown } fro
 import { ComposerMeasure, INITIAL_MEASURES } from "./ComposerMeasure";
 import { followComposerLayout, ONE_ROW, type ComposerHold, type ComposerLayout } from "./composerRows";
 import { provideComposerStop, type ComposerStop } from "./composerStop";
-import { t } from "./i18n";
 import { AttachSourceSheet, type AttachSource, type AttachSourceLabels } from "./AttachSourceSheet";
 import { draftFilePillClass, fileIcon } from "./filePill";
 import { draftFilePreviewable } from "./filePreview";
@@ -266,27 +265,6 @@ export function voiceButtonLook(state: "idle" | "recording" | "transcribing" | u
   if (state === "recording") return { look: "recording", variant: "danger", tint: "on-accent", busy: false };
   if (state === "transcribing") return { look: "busy", variant: "plain", tint: busyLook("primary").text, busy: true };
   return { look: "idle", variant: "outlined", tint: circleIconColor("outlined"), busy: false };
-}
-
-/** The former voice/Send drum: its chambers' spacing, its axis below the button's centre,
- * one chamber's turn, and the curve that overshoots a little and clicks back into place. */
-export const DRUM_STEP = 60;
-export const DRUM_RADIUS = 26;
-const DRUM_TURN_MS = 240;
-const DRUM_EASE: [number, number, number, number] = [0.34, 1.32, 0.64, 1];
-
-/**
- * Where a glyph on the drum sits, from the button's centre, at turns sampled along the arc (a
- * chamber's place is not linear in the turn): the chamber `offset` steps from the mic's (the mic's 0,
- * Send's -1), at angle (turn + offset) × DRUM_STEP from the top, clockwise. Upright, so only its
- * place moves.
- */
-export function drumOffsets(offset: number, axis: "x" | "y") {
-  return [-0.5, -0.25, 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5].map((turn) => {
-    const angle = ((turn + offset) * DRUM_STEP * Math.PI) / 180;
-    const value = axis === "x" ? DRUM_RADIUS * Math.sin(angle) : DRUM_RADIUS * (1 - Math.cos(angle));
-    return Math.round(value * 1000) / 1000;
-  });
 }
 
 /** The glyphs' side in points, their icons' grid, and the stroke on that grid. */

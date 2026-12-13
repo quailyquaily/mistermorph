@@ -84,7 +84,6 @@ import {
   SETUP_PROVIDER_XAI_OAUTH,
   setupOpenAICodexUsesAPIKey,
   setupProviderEvaluateOnly,
-  setupProviderRequiresAPIKey,
   setupProviderSupportsAPIKey,
   setupProviderSupportsCustomAPIBase,
   setupProviderSupportsModelLookup,

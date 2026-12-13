@@ -121,7 +121,6 @@ const SORT_KEYS = {
   output: (model) => model.rates.output,
   context: (model) => model.context,
 };
-export const SORTS = Object.keys(SORT_KEYS);
 
 /**
  * The page's lists for `request` and `filter`:

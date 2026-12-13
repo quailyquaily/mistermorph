@@ -13,7 +13,6 @@
 // that tag (./topicDrag.ts), the groups it can go to outlined meanwhile: with a mouse straight away,
 // on a touch screen once a finger has rested on it (a swipe stays the list's scroll).
 import { cleanup, Image, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
 import { ContactProfileImage } from "../../components/shared/ContactProfileImage";
 import { gutterX, IndexSearch } from "../../components/knowledge/parts";

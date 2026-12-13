@@ -1,22 +1,13 @@
 // A titled dialog with a close button that can be held open (the Vue console's AppDialogShell):
 // while `closeDisabled` is set, Escape, the backdrop and the close button do nothing.
 import type { JSX } from "nsh";
-import { Scroll, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { Text, View } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import { Modal, type ModalSize } from "../ui";
 import { CARD_CORNERS } from "../corners";
 
 /** `translate` typed: the JS default `vars = null` makes TS reject variables. */
 export const t = translate as unknown as (key: string, vars?: Record<string, unknown> | null) => string;
-
-const WIDTHS: Record<ModalSize, string> = {
-  sm: "w-full max-w-sm",
-  md: "w-full max-w-lg",
-  lg: "w-full max-w-2xl",
-  xl: "w-full max-w-4xl",
-  full: "w-full h-full",
-};
 
 export interface DialogShellProps {
   open: boolean;

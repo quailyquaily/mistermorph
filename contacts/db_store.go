@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -921,16 +920,6 @@ func putBusOutboxRecord(ctx context.Context, q queryer, r BusOutboxRecord) error
 		r.Attempts, agentdb.Bool(r.Accepted), agentdb.Bool(r.Deduped), r.LastError, agentdb.FormatTimePrecise(r.CreatedAt),
 		agentdb.FormatTimePrecise(r.UpdatedAt), lastAttempt, sent)
 	return err
-}
-
-// sortedContactIDs lists ids in order, for errors that name several contacts.
-func sortedContactIDs(items []Contact) []string {
-	ids := make([]string, 0, len(items))
-	for _, item := range items {
-		ids = append(ids, strings.TrimSpace(item.ContactID))
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 // decodePayload reads payload_base64: unpadded base64url, as the senders write it, or an older

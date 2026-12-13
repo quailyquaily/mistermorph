@@ -36,32 +36,10 @@ import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
 
-/** The Vue page's index width (`--todo-sidebar-width`). */
-export const TODO_INDEX_WIDTH = 310;
 /** `--workspace-head-height`: the index head, as tall as the page bar. */
 export const TODO_HEAD_HEIGHT = 57;
-
-// The old 310pt index column's head laid its buttons out from these: the 38pt round buttons, and
-// the inset that put the last one's icon over the old list's markers. Nothing uses them now.
-/** The head's buttons: the standard round icon button (CircleButton, 38pt) with a regular icon button's 16pt icon (BAR_ICON_SIZE). */
-export const TODO_HEAD_BUTTON = 38;
 /** The marker's slot at an item's end (RunMarker), the mark in its middle. */
 export const TODO_MARKER_SLOT = 16;
-const ROW_BORDER = 1;
-const DESKTOP_LIST_GUTTER_RIGHT = 16;
-const DESKTOP_ROW_PADDING_RIGHT = 10;
-
-/** How far the axis the head's last icon and the items' markers are centred on lies in from the index's right edge. */
-export function todoMarkerAxisInset(mobile: boolean): number {
-  return mobile
-    ? gutterX() + TODO_HEAD_BUTTON / 2
-    : DESKTOP_LIST_GUTTER_RIGHT + ROW_BORDER + DESKTOP_ROW_PADDING_RIGHT + TODO_MARKER_SLOT / 2;
-}
-
-/** The head's right padding, so its last button's icon is centred on the axis. */
-export function todoHeadPaddingRight(mobile: boolean): number {
-  return mobile ? gutterX() : todoMarkerAxisInset(false) - TODO_HEAD_BUTTON / 2;
-}
 
 // Hover: the row's soft fill (accent 6 %) fades in after a short pause and out at once.
 export const ROW_HOVER = { transitionDelay: 60 };

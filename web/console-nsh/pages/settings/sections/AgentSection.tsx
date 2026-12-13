@@ -10,7 +10,7 @@ import { LLMConfigForm } from "../../../components/settings/LLMConfigForm";
 import { ModelRoutesPanel } from "../../../components/settings/ModelRoutesPanel";
 import { SettingsPane } from "../../../components/settings/PaneTarget";
 import { LogoMark } from "../../../components/shared/LogoMark";
-import { DirtyDot, Fold, PlaceholderButton, SettingField, SettingRow, SettingsCard } from "../../../components/settings-page/parts";
+import { DirtyDot, Fold, PlaceholderButton, SettingField, SettingsCard } from "../../../components/settings-page/parts";
 import { useRevealRow } from "../../../components/settings-page/reveal";
 import type { LLMProfile, SettingsStore } from "../store";
 import { t } from "../i18n";

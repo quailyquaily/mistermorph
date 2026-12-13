@@ -5,7 +5,7 @@ import { batch, effect, Scroll, signal, Text, untracked, View, windowSize } from
 import { Button, Kicker, MessageDialog, Modal, ProgressBar, TextField } from "../../components/ui";
 import { ObserveSection } from "../../components/observe/parts";
 import { endpointApiFetch, translate } from "../../lib/core/context.js";
-import { endpointRefFromRouteParam, endpointRoutePath } from "../../lib/core/endpoint-routes.js";
+import { endpointRefFromRouteParam } from "../../lib/core/endpoint-routes.js";
 import { useNotice } from "../../lib/core/notices.js";
 import { fetchConsoleSetupIntegrity, invalidateConsoleSetupReadiness, setupResumePath, setupStagePath } from "../../lib/core/setup.js";
 import { currentRoute, locationOf, navigate } from "../../lib/router";

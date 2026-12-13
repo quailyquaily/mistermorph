@@ -160,14 +160,6 @@ func loadConfigExample() (string, error) {
 	return string(data), nil
 }
 
-func loadHeartbeatTemplate() (string, error) {
-	data, err := assets.ConfigFS.ReadFile("config/HEARTBEAT.md")
-	if err != nil {
-		return "", fmt.Errorf("read embedded HEARTBEAT.md: %w", err)
-	}
-	return string(data), nil
-}
-
 func loadIdentityTemplate() (string, error) {
 	data, err := assets.ConfigFS.ReadFile("config/persona/identity.yaml")
 	if err != nil {

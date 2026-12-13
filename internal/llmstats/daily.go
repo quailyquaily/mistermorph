@@ -53,15 +53,6 @@ type DailyUsage struct {
 	Sources SourceUsages `json:"sources"`
 }
 
-func addModelRecord(byModel map[string]*Totals, rec RequestRecord) {
-	totals, ok := byModel[rec.Model]
-	if !ok {
-		totals = &Totals{}
-		byModel[rec.Model] = totals
-	}
-	totals.AddRecord(rec)
-}
-
 // sourceModelSummaries is modelSummaries with an empty list rather than none, as the sources'
 // model lists are always present.
 func sourceModelSummaries(byModel map[string]*Totals) []ModelSummary {

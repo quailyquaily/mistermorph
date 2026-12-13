@@ -9,7 +9,6 @@ import type { ButtonProps as BaseButtonProps, TextViewClasses, TextViewStyles } 
 import { Canvas, cleanup, computed, context, createAnimatedValue, createMotion, Easing, effect, Image, keymap, platform, reduceMotion, safeArea, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
 import {
   Button as BaseButton,
-  Checkbox as BaseCheckbox,
   Dialog,
   Input,
   Menu,
@@ -1020,33 +1019,6 @@ export function Toggle(props: {
         </View>
       </If>
     </Switch>
-  );
-}
-
-/** A checkbox with its label. */
-export function CheckboxField(props: {
-  checked: boolean;
-  onChange?: (checked: boolean) => void;
-  label?: string;
-  disabled?: boolean;
-  indeterminate?: boolean;
-  class?: string;
-}) {
-  return (
-    <BaseCheckbox
-      checked={props.checked}
-      indeterminate={props.indeterminate}
-      disabled={props.disabled}
-      onChange={({ checked }) => props.onChange?.(checked)}
-      accessibilityLabel={props.label}
-      class={`flex-row items-center gap-2 disabled:opacity-50 ${props.class ?? ""}`}
-      indicatorClass={`size-4 items-center justify-center ${cornersClass(fittingRadius(RADIUS.control, 16))} border border-input bg-field checked:bg-blue checked:border-blue`}
-      indicator={<Icon name="PhCheck" size={12} color="on-accent" />}
-    >
-      <If when={props.label}>
-        <Text class="text-sm text-(--text-sm) text-foreground">{props.label}</Text>
-      </If>
-    </BaseCheckbox>
   );
 }
 

@@ -231,5 +231,3 @@ export function createTopicCanvas(options: {
     unload,
   };
 }
-
-export type TopicCanvas = ReturnType<typeof createTopicCanvas>;

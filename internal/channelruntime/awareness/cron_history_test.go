@@ -167,13 +167,6 @@ func (l *jobLoop) waitSettled(want int) []cronstore.RunRecord {
 	}
 }
 
-// advance moves the loop's clock on.
-func (l *jobLoop) advance(d time.Duration) {
-	l.mu.Lock()
-	l.now = l.now.Add(d)
-	l.mu.Unlock()
-}
-
 func (l *jobLoop) ranIDs() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()

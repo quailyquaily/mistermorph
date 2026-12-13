@@ -1,6 +1,6 @@
 // The Settings page's dialogs: Add Profile, a section's Advanced settings, the API base and model
 // pickers, a tool's schema, the connection test, the sign-in dialogs, and deleting a profile.
-import { cleanup, signal, Text, untracked, View } from "nsh";
+import { cleanup, untracked, View } from "nsh";
 import { MessageDialog, TextField } from "../../components/ui";
 import { CodexAuthDialog, XAIAuthDialog } from "../../components/settings/AuthDialogs";
 import {

@@ -426,12 +426,6 @@ export function goOverview() {
   if (untracked(() => route()?.path) !== "/overview") void navigate("/overview");
 }
 
-export function goSettings() {
-  closeMobileMore();
-  const next = endpointRoutePath(endpointState.selectedRef, "/settings");
-  if (next && untracked(() => route()?.path) !== next) void navigate(next, { tab: true });
-}
-
 function preloadSharedResources() {
   if (inShellless() || inSetup() || !authValid.value) return;
   const endpointRef = String(endpointState.selectedRef || "").trim();

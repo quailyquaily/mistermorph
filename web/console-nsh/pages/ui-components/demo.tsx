@@ -39,9 +39,6 @@ export const acts =
 export const LONG_TEXT =
   "A deliberately long synthetic line that keeps going well past the edge of a narrow phone screen, 然后继续用中文写下去，看看换行和截断是否正常，さらに日本語でも続けて、折り返しと省略の表示を確かめます。";
 export const LONG_WORD = "an_unbroken_identifier_without_any_spaces_that_cannot_wrap_at_a_word_boundary_0123456789";
-/** A fixed moment for anything a demo dates (never the clock). */
-export const FIXED_ISO = "2026-03-14T09:26:53Z";
-export const FIXED_MS = Date.parse(FIXED_ISO);
 
 const STATES = ["default", "selected", "disabled", "loading", "empty", "error", "long", "open", "closed", "readonly", "on", "off", "busy", "filled"] as const;
 export type DemoState = (typeof STATES)[number];

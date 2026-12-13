@@ -84,9 +84,6 @@ const compact = signal(false);
 /** Whether the bottom navigation is its compact, icon-only capsule now. */
 export const navCompact = () => compact();
 
-/** For tests: the whole state. */
-export const navScrollState = () => state();
-
 /** A scroller's report (lib/scrollMemory.ts passes each on). */
 export function noteNavScroll(sample: NavScrollSample) {
   const next = stepNavScroll(state(), sample);

@@ -374,15 +374,6 @@ func cloneImageAnyMap(in map[string]any) map[string]any {
 	return out
 }
 
-func firstNonEmptyImageRegister(items ...string) string {
-	for _, item := range items {
-		if strings.TrimSpace(item) != "" {
-			return strings.TrimSpace(item)
-		}
-	}
-	return ""
-}
-
 // ResolveImageToolLLMConfig reports the image provider and model, and whether they can be used:
 // OpenAI and Gemini need an API key, Cloudflare an account ID and a token. OAuth sign-ins (Codex,
 // xAI) do not grant image access, so those providers are never configured for images.
