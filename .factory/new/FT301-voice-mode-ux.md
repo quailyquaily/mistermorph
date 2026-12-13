@@ -233,3 +233,21 @@ on the chosen source, the thresholds, and the ~1 s cut-off of the agent's voice;
 dropping when a conversation starts (no test covers it). All three visuals were looked at in Chrome
 at 360x640; no other device was. The Android source choice was checked only for the fallback order
 and that it compiles.
+
+## factory · review · 2026-12-13 20:13
+head: f25961da63443d48bc6c06b14faec57231deed5e
+verdict: fix
+fix:
+- [P1] components/chat/voiceConversation.ts:432: the person's own voice is learnt as the agent's echo — every level in a piece's first 400 ms raises echoNow, so a person already talking when the piece starts has their own peak as the threshold and can never cut in. Do not learn echo from someone already loud when the piece began, keep loudMs across piece starts; test with varying levels, not one constant.
+- [P1] components/chat/voiceConversation.ts:319: after a real cut-in followed by a pause of about a second, one second of silence is read as the speaker interrupting themselves and their peak is stored as echo, so the next reply cannot be cut off. Bound the stored value by what the clip's own loudness explains, or let it expire.
+- [P1] lib/i18n/index.js:589: the strings chat_talk_tap_send and chat_talk_tap_interrupt are still there in all seven languages; the item and the plan both say to delete them. Delete them.
+notes:
+- [P2] components/chat/voiceConversation.ts:512: without echo cancellation (the desktop shell, and an Android phone on the MIC fallback) the agent cuts itself off: the 400 ms guard starts before player.play(), so playback delay and the clip's opening silence use it up. Start the guard at the clip's first audible sample (clipLevels has it) and turn cut-in off on hosts without echo cancellation.
+- [P2] android/src/com/mistermorph/console/AndroidVoicePlatform.java:85: nothing detects a source that reports zero loudness, so on such a phone the conversation never hears the person; the item says to fall back to MIC. Fall back after a run of zeros, or confirm on the test phone.
+- [P2] components/frame/VoiceMode.tsx:168: at 360x640 with a 48 pt Android button bar the status text sits on the vector scope's circle (10 pt overlap; master had 22 pt clearance). Account for the insets and test with bottom: 48.
+- [P2] pages/chat/ChatPage.tsx:212: interrupt() is still wired to the composer strip as a user action, so it is an enabled button in the accessibility tree; the item says it goes away. Remove onTalkInterrupt and make the strip plain text.
+- [P3] tests/voice-mode.test.tsx:230: the reduced-motion test passes reduceMotion but the runner reads reducedMotion, so it never turns reduced motion on. Rename the option.
+- [P3] android/src/com/mistermorph/console/AndroidAudioOutput.java:15: the comment still says the microphone is closed while a clip plays. Update it.
+- [P3] components/chat/ChatComposer.tsx:936: no test covers lowering the keyboard, so the item's first acceptance criterion is unproven. Add one.
+
+Reviewed by the coder with Claude Code against origin/master...HEAD; it ran the repository test (178 packages ok), nsh check, the console's scripts/test.sh on the three voice test files (3 files, 0 failed) and the full console suite (254 files, 0 failed). Cutting in by speaking was exercised against loudness curves from synthesized speech, with the agent's echo cancelled unless noted: the two P1 cut-in findings are from that. Not checked: anything on a real phone, and the Java change (no JDK here). Leaving out the plan's 240x240pt tap square was right — the item says a tap on the drawing does nothing.
