@@ -12,8 +12,11 @@ usual and read aloud while it is written.
 | A model that speaks | `llm.routes.speech`: a profile with the `speech` ability and a text-to-speech model |
 | A host that records with levels and plays clips | the web Console's page (features `voiceLevel`, `audioPlay`) |
 
-The conversation's button (a waveform, beside the mic) shows in the composer only when all three
-are there. Voice input alone (the mic) needs only the transcription route.
+The way in is the composer's Send button: with nothing to send (no text and no file) its paper
+plane turns into a waveform, and a press starts the conversation. It does so only when all three are
+there, and not while the mic records. For half a second after a press that sent, a press there starts
+nothing: it is the second one of a double press on Send. Voice input alone (the mic) needs only the
+transcription route.
 
 ### The speech ability and route
 

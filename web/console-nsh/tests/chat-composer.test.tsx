@@ -819,6 +819,96 @@ test("on the desktop Send leaves the field focused", async () => {
   expect(await fieldFocused(app)).toBe(true);
 });
 
+// An agent with both voice routes, in a browser that records with levels and plays clips: Send's
+// button is the way into a voice conversation while there is nothing to send, and only then.
+async function openTalkConsole(options: { location?: string; clock?: boolean; reducedMotion?: boolean } = {}) {
+  const sent: string[] = [];
+  const started: unknown[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    ...options,
+    features: ["pickFile", "saveFile", "voiceRecord", "voiceLevel", "audioPlay"],
+    host: {
+      "morph.voice.support": "",
+      "morph.voice.start": (data: unknown) => {
+        started.push(data);
+        return { ok: true };
+      },
+      "morph.voice.cancel": null,
+    },
+    api: {
+      "GET /proxy:/topics": TOPICS,
+      "GET /proxy:/tasks": { body: { items: [] } },
+      "GET /proxy:/voice/transcribe": { body: { available: true, profile: "ears", model: "hears" } },
+      "GET /proxy:/voice/speech": { body: { available: true, profile: "voice", model: "speaks" } },
+      "POST /proxy:/tasks": (request: ApiRequest) => {
+        sent.push(request.json.task);
+        return { body: { id: "task-1", status: "done", topic_id: "topic-1" } };
+      },
+      "GET /proxy:/tasks/task-1": { body: { id: "task-1", task: "hello", status: "done", topic_id: "topic-1", created_at: NOW, finished_at: NOW, result: { final: { output: "Hi." } } } },
+    },
+  });
+  await app.waitFor("id:chat-composer-talk");
+  return { app, sent, started };
+}
+
+test("with nothing to send Send's button starts a voice conversation; Enter only ever sends", async () => {
+  const { app, sent, started } = await openTalkConsole();
+  expect(app.count("id:chat-composer-send")).toBe(0);
+  expect(app.count("id:chat-composer-voice")).toBe(1);
+  // Enter in the empty field sends nothing and starts nothing.
+  await app.press("id:chat-composer-input");
+  await app.submit("id:chat-composer-input");
+
+  await app.type("id:chat-composer-input", "hello");
+  await app.waitFor("id:chat-composer-send");
+  expect(app.count("id:chat-composer-talk")).toBe(0);
+  await app.submit("id:chat-composer-input");
+  await app.waitFor("text:Hi.");
+  expect(sent).toEqual(["hello"]);
+  expect(started).toEqual([]);
+
+  // Sent, the field is empty: the button is the conversation's again, and starts it.
+  await app.waitFor("id:chat-composer-talk");
+  expect(app.count("id:chat-composer-send")).toBe(0);
+  expect(await fieldFocused(app)).toBe(true);
+  await app.press("id:chat-composer-talk");
+  await app.waitUntil(() => started.length === 1);
+  await app.waitFor("label:End voice conversation");
+  expect(sent).toEqual(["hello"]);
+});
+
+// The runtime takes a message within a few frames, and the button is the conversation's by the
+// second press of a double-click on Send. On a manual clock, for the time between the presses, and
+// with reduced motion: a press waits out the animations it starts, on that clock.
+for (const [where, location] of [
+  ["a topic", "/e/default/chat/topic-1"],
+  ["a new topic", "/e/default/chat"],
+] as const) {
+  test(`${where}: a double press on Send sends once and starts no voice conversation; a press half a second later does`, async () => {
+    const { app, sent, started } = await openTalkConsole({ location, clock: true, reducedMotion: true });
+    await app.type("id:chat-composer-input", "hello");
+    await app.press("id:chat-composer-send");
+    await app.clock!.runFor(120);
+    expect(sent).toEqual(["hello"]);
+    expect(app.count("id:chat-composer-talk")).toBe(1);
+    expect(app.enabled("id:chat-composer-talk")).toBe(true);
+    await app.press("id:chat-composer-talk");
+    await app.clock!.runFor(150);
+    await app.press("id:chat-composer-talk");
+    await app.clock!.runFor(100);
+    await app.press("id:chat-composer-talk");
+    expect(started).toEqual([]);
+    expect(app.count("label:End voice conversation")).toBe(0);
+
+    await app.clock!.runFor(200);
+    await app.press("id:chat-composer-talk");
+    await app.waitFor("label:End voice conversation");
+    expect(started.length).toBe(1);
+    expect(sent).toEqual(["hello"]);
+  });
+}
+
 test("the model picker's paper stands on a keyboard its filter raised, within the screen", () => {
   // The composer's popups are the phone's floating paper (design/mobile-popups.md): lib/mobilePopup.ts
   // places it, the gap above whatever covers the foot of the screen.

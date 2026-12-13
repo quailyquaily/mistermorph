@@ -2,14 +2,17 @@
 // Enter (on desktops; Shift+Enter for a new line), `/` commands and `$` skills offered as you type
 // (arrows, Enter or Tab, Escape), Up and Down through what you sent before, attached files with
 // their upload state, the add menu (upload files, attach a workspace or manage them), the model picker, voice
-// input, and Send, which stays Send while a reply runs (a message sent then steers it).
+// input, and Send, which stays Send while a reply runs (a message sent then steers it). With nothing
+// to send, Send's button is the way into a voice conversation, where the agent has one.
 //
 // Not ported: the coloured overlay that marked command and skill tokens inside the text (a native
 // text field draws its own text; nothing can be laid exactly over it).
 import type { InputRef, JSX } from "nsh";
-import { cleanup, effect, Image, Keyboard, keymap, platform, signal, Text, token, untracked, View } from "nsh";
+import { Canvas, cleanup, createAnimatedValue, Easing, effect, Image, Keyboard, keymap, platform, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { BorderBeam } from "../motion/BorderBeam";
+import { mix, withAlpha } from "../motion/color";
+import { bezier, MOTION_NORMAL, MOTION_SLOW } from "../motion/tokens";
 import { LogoMark } from "../shared/LogoMark";
 import { PopoverPicker } from "../shared/PopoverPicker";
 import { ICONS } from "../icons";
@@ -68,6 +71,13 @@ const ATTACH_HIDDEN_WIDTH = 8;
 /** How long the empty composer stays expanded once no one is at it: past the moment between a menu
  *  closing and the field taking the focus back, which would collapse it and expand it again. */
 const COLLAPSE_DELAY_MS = 100;
+
+// A press on Send can be the first of a double one, and the runtime takes the message before the
+// second lands: by then the same button is the way into a voice conversation. A press there this
+// soon after one that sent starts none. The time is kept for all composers: with a new topic's first
+// message the landing's goes and the conversation's takes its place.
+const TALK_AFTER_SEND_MS = 500;
+let lastSendPress = -Infinity;
 
 export interface ComposerFileItem {
   id: string;
@@ -277,6 +287,125 @@ export function drumOffsets(offset: number, axis: "x" | "y") {
     const value = axis === "x" ? DRUM_RADIUS * Math.sin(angle) : DRUM_RADIUS * (1 - Math.cos(angle));
     return Math.round(value * 1000) / 1000;
   });
+}
+
+/** The glyphs' side in points, their icons' grid, and the stroke on that grid. */
+const SEND_GLYPH = 14;
+const GLYPH_GRID = 256;
+const GLYPH_STROKE = 16;
+
+/**
+ * The paper plane and the waveform, stroke for stroke, on the icons' own grid
+ * (assets/icons/paper-plane-tilt.svg, waveform.svg): the plane is its four edges and its crease, the
+ * waveform five bars. `plane` is a stroke's points, its upper end first; an edge starts and ends in
+ * the middle of the plane's rounded corners. `bar` is the bar it becomes: its x, top and bottom.
+ */
+export const SEND_GLYPH_STROKES: readonly { plane: readonly (readonly [number, number])[]; bar: readonly [number, number, number] }[] = [
+  // The left wing's back edge, from its tip in to the crease.
+  { plane: [[16, 97.6], [20.6, 105.5], [108, 148]], bar: [48, 96, 160] },
+  // The long upper edge, from the nose to the left wing's tip.
+  { plane: [[221.7, 34.3], [213.8, 32.3], [21.8, 90.5], [16, 97.6]], bar: [88, 32, 224] },
+  // The crease.
+  { plane: [[160, 96], [108, 148]], bar: [128, 64, 192] },
+  // The lower wing's back edge, from the crease out to its tip.
+  { plane: [[108, 148], [150.5, 235.4], [158.4, 240]], bar: [168, 96, 160] },
+  // The long right edge, from the nose to the lower wing's tip.
+  { plane: [[221.7, 34.3], [223.7, 42.2], [165.5, 234.2], [158.4, 240]], bar: [208, 80, 176] },
+];
+
+/** The glyph's testID: the icon it draws and the button's look, for tests (no headless image query). */
+function sendGlyphID(wave: boolean, look: string) {
+  return `${wave ? "chat-composer-talk-icon.PhWaveform" : "chat-composer-send-icon.PhPaperPlaneTilt"}.${look}`;
+}
+
+/** How far along each stroke its points are, by their distances: where they go on the bar. */
+function shares(points: readonly (readonly [number, number])[]) {
+  const along = [0];
+  for (let i = 1; i < points.length; i += 1) along.push(along[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+  return along.map((length) => length / along[along.length - 1]);
+}
+
+// The curve of the circle's own change of fill (circleButtonClass's `transition-colors`): the glyph's
+// colour goes with the fill, in its time (MOTION_NORMAL), and its shape takes a little longer.
+const GLYPH_CURVE: [number, number, number, number] = [0.4, 0, 0.2, 1];
+const GLYPH_EASE = Easing.bezier(...GLYPH_CURVE);
+const glyphProgress = bezier(...GLYPH_CURVE);
+
+/**
+ * The glyph of the composer's last button: the paper plane of Send or the waveform of a voice
+ * conversation, one drawing whose strokes move from the one to the other in place, and from colour
+ * to colour meanwhile. Turned back on its way, it goes back from where it is. Reduced motion: the
+ * other glyph at once.
+ */
+export function SendTalkGlyph(props: {
+  wave: boolean;
+  tone: TokenName;
+  /** The button's look, for the testID. */
+  look: string;
+  /** Hears how to read the shape, 0 the plane and 1 the waveform (tests). */
+  probe?: (read: () => Promise<number>) => void;
+}) {
+  const shape = createAnimatedValue(untracked(() => props.wave) ? 1 : 0);
+  // The glyph's colour: the one it had at 0, its tone's at 1; and when it began to change.
+  const paint = createAnimatedValue(1);
+  const colour = (tone: TokenName) => withAlpha(String(token(tone)));
+  const tones = signal(untracked(() => ({ from: colour(props.tone), to: props.tone })));
+  let paintedAt = -Infinity;
+  let drawn = untracked(() => props.wave);
+  effect(() => {
+    const wave = props.wave;
+    if (wave === drawn) return;
+    drawn = wave;
+    if (untracked(reduceMotion)) shape.set(wave ? 1 : 0);
+    else void shape.timing(wave ? 1 : 0, { duration: MOTION_SLOW, easing: GLYPH_EASE });
+  });
+  effect(() => {
+    const tone = props.tone;
+    const last = untracked(tones);
+    if (tone === last.to) return;
+    const now = performance.now();
+    const done = glyphProgress(Math.min(1, (now - paintedAt) / MOTION_NORMAL));
+    paintedAt = now;
+    tones.set({ from: untracked(() => mix(last.from, colour(last.to), done)), to: tone });
+    if (untracked(reduceMotion)) {
+      paint.set(1);
+      return;
+    }
+    paint.set(0);
+    void paint.timing(1, { duration: MOTION_NORMAL, easing: GLYPH_EASE });
+  });
+  cleanup(() => {
+    void shape.stop();
+    void paint.stop();
+  });
+  props.probe?.(() => shape.getValue());
+
+  const between = (plane: number, bar: number) => shape.interpolate({ inputRange: [0, 1], outputRange: [plane, bar] });
+  const strokes = SEND_GLYPH_STROKES.map(({ plane, bar: [x, top, bottom] }) => {
+    const along = shares(plane);
+    return plane.map((point, i) => [between(point[0], x), between(point[1], top + (bottom - top) * along[i])] as const);
+  });
+  return (
+    <Canvas
+      accessibilityElementsHidden
+      testID={sendGlyphID(props.wave, props.look)}
+      style={{ width: SEND_GLYPH, height: SEND_GLYPH, pointerEvents: "none" }}
+      draw={(cx, size) => {
+        cx.scale(size.width / GLYPH_GRID, size.height / GLYPH_GRID);
+        cx.lineWidth = GLYPH_STROKE;
+        cx.lineCap = "round";
+        cx.lineJoin = "round";
+        cx.strokeStyle = paint.interpolate({ inputRange: [0, 1], outputRange: [tones().from, colour(tones().to)] });
+        // One path, so the strokes' ends, which lie on each other in the plane, are drawn once.
+        cx.beginPath();
+        for (const [[x, y], ...rest] of strokes) {
+          cx.moveTo(x, y);
+          for (const [nextX, nextY] of rest) cx.lineTo(nextX, nextY);
+        }
+        cx.stroke();
+      }}
+    />
+  );
 }
 
 /**
@@ -774,18 +903,26 @@ export function ChatComposer(props: ChatComposerProps) {
     </If>
   );
 
-  // Send, a circle button through two states by its look rather than by swapping parts (the Vue
-  // console's `.chat-composer-send`): nothing to send, a hairline ring with a muted plane; ready,
-  // filled ink with a light one. The plane keeps the circle's middle in every state. A running reply
-  // changes neither: Send is never Stop. While a message is being sent it is a busy primary button
-  // (BusyBeam, busyLook).
+  // The composer's last button: one circle, Send with something to send and the way into a voice
+  // conversation without (where the agent has one, `talkAvailable`), its glyph moving from the
+  // paper plane to the waveform and back in place (SendTalkGlyph). It goes by its look, not by
+  // swapping parts (the Vue console's `.chat-composer-send`), so it keeps its place and its focus.
+  //
+  // Send: nothing to send, a hairline ring with a muted plane; ready, filled ink with a light one.
+  // A running reply changes neither: Send is never Stop. While a message is being sent it is a busy
+  // primary button (BusyBeam, busyLook).
+  // The conversation: the mic's outlined circle with the waveform. In a conversation it is the filled
+  // one whatever the draft, and a press ends it. The mic recording or transcribing, it is not
+  // offered: the button is Send.
   const sendBusy = () => !!props.sending;
   const sendEmpty = () => value().trim() === "" && !(props.fileItems ?? []).length;
+  const talks = () => !sendBusy() && (talkOn() || (!!props.talkAvailable && sendEmpty() && !voiceActive()));
   // On touch screens a tap on Send lowers the keyboard, as messaging apps do, so the reply is not
   // under it; the draft stays the parent's to clear or keep. The parent is told, so that it does not
   // give the field the focus back after the send, whatever the window's width (a tablet lays the
   // chat out as a desktop does). Enter and the desktops leave the keyboard as it is.
   function send() {
+    lastSendPress = performance.now();
     if (!touchScreen()) {
       props.onSubmit?.();
       return;
@@ -793,34 +930,56 @@ export function ChatComposer(props: ChatComposerProps) {
     Keyboard.dismiss();
     props.onSubmit?.({ keyboardDismissed: true });
   }
+  function talk() {
+    if (performance.now() - lastSendPress < TALK_AFTER_SEND_MS) return;
+    props.onTalk?.();
+  }
+  const sendVariant = (): CircleButtonVariant => {
+    if (sendBusy()) return "plain";
+    return (talks() ? talkOn() : !sendEmpty()) ? "primary" : "outlined";
+  };
+  const sendTone = (): TokenName => {
+    if (sendBusy()) return busyLook("primary").text;
+    return !talks() && sendEmpty() ? "muted-foreground" : circleIconColor(sendVariant());
+  };
+  const sendLook = () => {
+    if (talks()) return talkOn() ? "on" : "idle";
+    return sendBusy() ? "busy" : sendEmpty() ? "empty" : "ready";
+  };
   const sendControl = () => (
     <CircleButton
-      onPress={send}
-      disabled={props.sendDisabled || sendBusy()}
+      onPress={() => (untracked(talks) ? talk() : send())}
+      disabled={talks() ? props.disabled && !talkOn() : props.sendDisabled || sendBusy()}
       busy={sendBusy()}
-      title={props.sendLabel ?? ""}
-      testID="chat-composer-send"
+      selected={talks() ? talkOn() : undefined}
+      title={(talks() ? (talkOn() ? props.talkLabels?.end : props.talkLabels?.start) : props.sendLabel) ?? ""}
+      testID={talks() ? "chat-composer-talk" : "chat-composer-send"}
       // The composer's own 38pt controls (composerField.ts), not the default round button.
       size="md"
-      variant={sendBusy() ? "plain" : sendEmpty() ? "outlined" : "primary"}
-      // Ready, it is the solid primary circle (its finish; faded while it cannot send).
+      // Filled, it is the solid primary circle (its finish; faded while it cannot send).
+      variant={sendVariant()}
       class={sendBusy() ? `border ${busyLook("primary").box}` : ""}
     >
-      {/* The glyph. Its testID names its look, for tests (no headless image query). */}
       <View class="absolute inset-0 items-center justify-center">
-        <Image
-          src={ICONS.PhPaperPlaneTilt}
-          accessibilityElementsHidden
-          testID={`chat-composer-send-icon.PhPaperPlaneTilt.${sendBusy() ? "busy" : sendEmpty() ? "empty" : "ready"}`}
-          class="overflow-hidden absolute transition duration-[260ms]"
-          style={{
-            width: 14,
-            height: 14,
-            tintColor: token(sendBusy() ? busyLook("primary").text : sendEmpty() ? "muted-foreground" : circleIconColor("primary")) as string,
-          }}
-        />
+        {/* Without a conversation to offer it is the plane's icon, always. Once there is one (the
+            agent is asked as the page opens), the glyph is there in the shape it has then: only a
+            change of the draft moves it. */}
+        <If
+          when={props.talkAvailable || talkOn()}
+          else={
+            <Image
+              src={ICONS.PhPaperPlaneTilt}
+              accessibilityElementsHidden
+              testID={sendGlyphID(false, sendLook())}
+              class="overflow-hidden absolute transition duration-[260ms]"
+              style={{ width: SEND_GLYPH, height: SEND_GLYPH, tintColor: token(sendTone()) as string }}
+            />
+          }
+        >
+          <SendTalkGlyph wave={talks()} tone={sendTone()} look={sendLook()} />
+        </If>
       </View>
-        <BusyBeam busy={sendBusy()} short radius={19} testID="chat-composer-send-beam" />
+      <BusyBeam busy={sendBusy()} short radius={19} testID="chat-composer-send-beam" />
     </CircleButton>
   );
 
@@ -857,24 +1016,6 @@ export function ChatComposer(props: ChatComposerProps) {
     </CircleButton>
   );
 
-  // The voice conversation's button, the mic's outlined circle with a waveform; in a conversation
-  // it is the filled one, and a press ends it.
-  const talkControl = () => (
-    <CircleButton
-      onPress={() => props.onTalk?.()}
-      disabled={props.disabled && !talkOn()}
-      selected={talkOn()}
-      title={(talkOn() ? props.talkLabels?.end : props.talkLabels?.start) ?? ""}
-      hitSlop={3}
-      size="md"
-      testID="chat-composer-talk"
-      variant={talkOn() ? "primary" : "outlined"}
-    >
-      <View>
-        <Icon name="PhWaveform" size={14} color={circleIconColor(talkOn() ? "primary" : "outlined")} />
-      </View>
-    </CircleButton>
-  );
   // The bar's dot: red while the person is heard, growing with their voice; the pending colour
   // while their words and the reply are on their way; the accent while the agent speaks.
   const talkDot = () => {
@@ -948,8 +1089,8 @@ export function ChatComposer(props: ChatComposerProps) {
                   composer; on phones and touch screens on the shared floating paper. */}
               <ProfilePopover />
             </If>
-            {/* Voice, while there is voice input, whatever the draft; Send beside it, always there. */}
-            <If when={props.talkAvailable && !voiceActive()}>{talkControl()}</If>
+            {/* Voice, while there is voice input and no conversation, whatever the draft; beside it the
+                button that is Send or the way into a conversation, always there. */}
             <If when={props.voiceAvailable && !talkOn()}>{voiceControl()}</If>
             {sendControl()}
             {props.actionsEnd}
