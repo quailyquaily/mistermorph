@@ -24,7 +24,7 @@
 // ends at the islands' top: over them the glass would have nothing to blur. With a plain title it
 // runs the full width to the row's foot and is gone 24pt below it.
 import type { JSX } from "nsh";
-import { platform, signal, token, View } from "nsh";
+import { signal, token, View } from "nsh";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
 import { isMobile } from "../../lib/layout";
 import { textPoints } from "../../lib/stores/index.js";
@@ -83,7 +83,7 @@ export function islandClass(): string {
   return `rounded-full border border-line-faint ${glassClass("nav")}`;
 }
 export function islandStyle(): Record<string, unknown> {
-  return { ...glassStyle(), boxShadow: platform.os === "android" ? undefined : barShadow() };
+  return { ...glassStyle(), boxShadow: barShadow() };
 }
 /** What an island's test id ends with while it is glass (as the capsule's does). */
 export const islandMark = () => (glassEnabled() ? ".glass" : "");
