@@ -137,23 +137,21 @@ export const mobileDetailOpen = computed(() => mobileDetails().some((when) => wh
 
 // A detail the bottom navigation does not leave but sinks under: the navigation's own panel goes
 // down until its slots are out of the window, and grows a top that stays at the foot of the page
-// (components/frame/MobileBottomNav.tsx) with a handle and the page's note; a press on it brings the
-// navigation back, and the handle over the navigation sends it down again. Solo's conversation is
-// one (pages/chat/ChatPage.tsx): a place to stay in, whose composer should have the room, with the
-// other pages still a press away.
-const mobileNavPeeks = signal<{ when: () => boolean; note: () => string; still: () => boolean }[]>([]);
+// (components/frame/MobileBottomNav.tsx) with a handle; a press on it brings the navigation back,
+// and the handle over the navigation sends it down again. Solo's conversation is one
+// (pages/chat/ChatPage.tsx): a place to stay in, whose composer should have the room, with the other
+// pages still a press away.
+const mobileNavPeeks = signal<{ when: () => boolean; still: () => boolean }[]>([]);
 /**
  * While the calling component lives, `when` says its open detail keeps the bottom navigation,
- * sunk; `note` is the line the sunk panel shows (the page's own footer line, which it then leaves
- * out); `still`, whether the page shows it in place (not its list, nor sliding in over that).
+ * sunk; `still`, whether the page shows it in place (not its list, nor sliding in over that).
  */
-export function markMobileNavPeek(when: () => boolean, note: () => string, still: () => boolean = () => true) {
+export function markMobileNavPeek(when: () => boolean, still: () => boolean = () => true) {
   const shown = SystemBackScope();
-  const entry = { when: shown ? () => shown() && when() : when, note, still: shown ? () => !shown() || still() : still };
+  const entry = { when: shown ? () => shown() && when() : when, still: shown ? () => !shown() || still() : still };
   mobileNavPeeks.update((list) => [...list, entry]);
   cleanup(() => mobileNavPeeks.update((list) => list.filter((item) => item !== entry)));
 }
-const mobileNavPeekEntry = computed(() => mobileNavPeeks().find((entry) => entry.when()) ?? null);
 // Solo's conversation is known by its address, so the navigation knows in the same tick as the
 // page changes that it sinks and does not leave: were it told a moment later by the page, it would
 // be taken away and put back, and its way down would never show. Only of a chat page that is open:
@@ -171,10 +169,8 @@ const soloAddress = computed(() => {
 });
 /** Whether the page shown keeps the bottom navigation sunk under one of its items (Solo's conversation, `markMobileNavPeek`). */
 export const mobileNavPeek = computed(
-  () => isMobile() && !inStandalone() && !inShellless() && (soloAddress() || mobileNavPeekEntry() !== null),
+  () => isMobile() && !inStandalone() && !inShellless() && (soloAddress() || mobileNavPeeks().some((entry) => entry.when())),
 );
-/** The line the sunk navigation's panel shows. */
-export const mobileNavPeekNote = () => mobileNavPeekEntry()?.note() ?? "";
 // Whether the reader brought the sunk navigation back up. It goes down again by its handle, when
 // the keyboard comes (typing is when the room matters), and each time the page sinks it anew.
 const mobileNavRaised = signal(false);

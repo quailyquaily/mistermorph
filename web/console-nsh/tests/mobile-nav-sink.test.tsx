@@ -2,8 +2,8 @@
 // goes down until its slots are out of the window and grows a top that stays at the foot of the page,
 // with a handle. A press on it brings the navigation back, with a handle above it that sends it down
 // again. Any other open topic hides the navigation as before. No line under the composer, nor one in
-// the panel, says the agent can make mistakes (FT293): the room at the foot stays. How it moves (after the page switch, as one panel, turned round part-way):
-// tests/mobile-nav-morph.test.tsx.
+// the panel, says the agent can make mistakes, and the room it took is the page's (FT293). How it
+// moves (after the page switch, as one panel, turned round part-way): tests/mobile-nav-morph.test.tsx.
 import { expect, test } from "nsh/test";
 import { openConsole, type ApiHandler, type ApiRequest } from "./harness";
 import { MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_PEEK_HEIGHT, MOBILE_NAV_SINK_TRAVEL } from "../components/frame/mobileBar";
@@ -40,7 +40,7 @@ const composerAbove = (app: App, height: number) => {
 const UNDER_FRAME = 10;
 
 test("the room at the foot of the page is the sunk panel's while the navigation is sunk", () => {
-  expect(MOBILE_NAV_PEEK_HEIGHT).toBe(40);
+  expect(MOBILE_NAV_PEEK_HEIGHT).toBe(24);
   // The navigation's own room (64 + 8 + 12) and its handle, less the strip.
   expect(MOBILE_NAV_SINK_TRAVEL).toBe(64 + 8 + 12 + MOBILE_NAV_HANDLE_HEIGHT - MOBILE_NAV_PEEK_HEIGHT);
 });
@@ -55,7 +55,21 @@ test("Solo opened on a phone: the navigation is there but sunk, and its panel sh
   expect(app.enabled("id:mobile-nav-handle")).toBe(false);
   await app.waitFor("text:Answer t1.");
   expect(noteShown(app)).toBe(false);
-  // The composer keeps clear of the panel.
+  // The composer keeps clear of the panel, and of nothing more.
+  expect(composerAbove(app, PHONE.height)).toBe(MOBILE_NAV_PEEK_HEIGHT + UNDER_FRAME);
+  // All of the panel in the window takes the press, its handle in the middle.
+  const button = app.layout("id:mobile-nav-peek-button")!;
+  const handle = app.layout("id:mobile-nav-peek-handle")!;
+  expect(button.height).toBe(MOBILE_NAV_PEEK_HEIGHT);
+  expect(Math.abs(button.y + button.height - PHONE.height)).toBeLessThanOrEqual(1);
+  expect(handle.y + handle.height / 2).toBe(button.y + button.height / 2);
+});
+
+test("the sunk panel has no text to grow with the font: at the largest size it takes the same room", async () => {
+  const { app } = await openConsole({ ...PHONE, location: "/e/default/chat/_solo", kv: { "mistermorph.fontSize": "5" } });
+  await app.waitFor("id:mobile-nav-peek-button");
+  await app.waitFor("text:Answer t1.");
+  expect(app.layout("id:mobile-nav-peek-button")!.height).toBe(MOBILE_NAV_PEEK_HEIGHT);
   expect(composerAbove(app, PHONE.height)).toBe(MOBILE_NAV_PEEK_HEIGHT + UNDER_FRAME);
 });
 
@@ -110,6 +124,8 @@ for (const [name, platform] of [["an iPhone", "ios"], ["a phone's browser", unde
     await solo.waitFor("text:Answer t1.");
     await solo.waitFor("id:mobile-nav-peek-button");
     expect(composerAbove(solo, PHONE.height)).toBe(BOTTOM + MOBILE_NAV_PEEK_HEIGHT + UNDER_FRAME);
+    // The panel's tap area reaches through the indicator's room.
+    expect(solo.layout("id:mobile-nav-peek-button")!.height).toBe(BOTTOM + MOBILE_NAV_PEEK_HEIGHT);
     const topic = (await open("/e/default/chat/topic-1")).app;
     await topic.waitFor("text:Answer t1.");
     expect(topic.count("id:mobile-bottom-nav")).toBe(0);

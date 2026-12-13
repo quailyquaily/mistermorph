@@ -69,18 +69,18 @@ tests drive).
 
 Solo's conversation keeps the navigation but wants its room. The navigation's **one panel** goes down
 until its slots are out of the window, and while it goes it grows upward from them: wider, with the
-sunk panel's corners, its new top staying at the foot of the window with a handle and the page's
-note, when it gives one (`markMobileNavPeek`). Solo's conversation gives none: the disclaimer it had
-there, and every composer under its frame, is gone (FT293), and the panel keeps its height. There is
-no second surface and no crossfade: the outline, the fill, the hairline, the
-glass and the shadow are the same view's all the way (`GlassCapsule` in `MobileBottomNav.tsx`),
-the slots sit at its foot, the handle and the note in what it grew.
+sunk panel's corners, its new top staying at the foot of the window with a handle. That top is 24pt
+over the bottom inset (`MOBILE_NAV_PEEK_HEIGHT`), the same at every font size: the handle and the room
+a press on it needs. It had the composer's "can make mistakes" line too, and was 40pt; that line is
+gone, there and under every composer (FT293). There is no second surface and no crossfade: the
+outline, the fill, the hairline, the glass and the shadow are the same view's all the way
+(`GlassCapsule` in `MobileBottomNav.tsx`), the slots sit at its foot, the handle in what it grew.
 
 ### Order
 
 1. **The page first.** Pressing Solo on another page moves the pages as always
    ([page-transitions.md](page-transitions.md)); the navigation stays as it is, its slots taking
-   presses, with no handle and no note.
+   presses, with no handle.
 2. **Then the sinking**, as the page host says the page is in place (`lib/pagePresented.ts`) and,
    over the topic list, the conversation's own slide has ended (`PaneStack.still`). That is the
    visual end of the switch, not the route and not the data: a conversation still loading, empty or
@@ -88,10 +88,10 @@ the slots sit at its foot, the handle and the note in what it grew.
 3. **The growing overlaps the sinking.** One number, `progress` (0 up, 1 sunk), is the whole
    position; `navPanelFrame` (`mobileBar.tsx`) reads the outline off it: the panel sinks over the
    first 85% and grows over the last 80%.
-4. **Then the handle and the note**, together, as one view's opacity.
+4. **Then the handle**, by its opacity.
 
-Back up (a press on the panel's top, or pulling it up) is the same way in reverse: the handle and
-the note go at once, the grown top contracts, the slots come back. Down again by the handle over the
+Back up (a press on the panel's top, or pulling it up) is the same way in reverse: the handle goes
+at once, the grown top contracts, the slots come back. Down again by the handle over the
 capsule, or by pulling the capsule or the handle down: the page does not move then, so nothing waits.
 
 ### State
@@ -104,9 +104,9 @@ reloaded, back from a topic), there is no switch to wait for: it is sunk from th
 ### Interruptions
 
 Every move starts from what is on screen (`progress`, the reveal, the handle), so a press, a pull or
-another page turns it round in place. Asking again for where it is going does nothing. What of the
-note has gone comes back only once the panel has its shape. Slots still in the window on the way down
-take presses; out of it they take neither presses nor focus. With reduced motion, also when it is
+another page turns it round in place. Asking again for where it is going does nothing. A handle that
+has begun to fade comes back only once the panel has its shape. Slots still in the window on the way
+down take presses; out of it they take neither presses nor focus. With reduced motion, also when it is
 switched on part-way, the panel and its content are there at once, after the page.
 
 ### Choices
@@ -125,9 +125,9 @@ switched on part-way, the panel and its content are there at once, after the pag
   pages read `mobileBarRoom`, the room at rest. A page on its way out keeps the room it had.
 - **The reach of it**: the strip is cut off at its own foot, so what has sunk never lies over an
   open workbench, and the bottom inset is under the panel once, up and sunk.
-- **Names**: the panel's top is the button "Show navigation" (not expanded), described by the note,
-  which is read there once (on a narrow phone it is drawn a little smaller, not cut off); the handle over the capsule is "Hide navigation" (expanded). The
-  keyboard's focus goes from one to the other as they change places.
+- **Names**: the panel's top is the button "Show navigation" (not expanded); the handle over the
+  capsule is "Hide navigation" (expanded). The keyboard's focus goes from one to the other as they
+  change places.
 
 ## Tests
 

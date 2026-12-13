@@ -13,7 +13,7 @@
 // (AgentSwitcher's `AgentList`, the sidebar switcher's rows). Escape, Android's Back or a press
 // outside closes either.
 import type { JSX, ViewRef } from "nsh";
-import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, platform, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, platform, reduceMotion, safeArea, signal, untracked, View, windowSize } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import {
   closeMobileMore,
@@ -29,7 +29,6 @@ import {
   switchEndpoint,
   EDGE_TO_EDGE,
   mobileNavPeek,
-  mobileNavPeekNote,
   mobileNavState,
   mobileNavSunk,
   raiseMobileNav,
@@ -59,7 +58,7 @@ import {
   mobileNavExpandedHeight,
   MOBILE_NAV_HANDLE_HEIGHT,
   MOBILE_NAV_HEIGHT,
-  mobileNavPeekHeight,
+  MOBILE_NAV_PEEK_HEIGHT,
   mobileNavSlots,
   navHandleInk,
   navPanelShadow,
@@ -340,7 +339,7 @@ export interface NavPanelMoment {
   state: MobileNavState;
   /** 0 up, 1 sunk. */
   progress: number;
-  /** How much of the panel's handle and note shows, and of the handle over the navigation. */
+  /** How much of the panel's handle shows, and of the handle over the navigation. */
   reveal: number;
   hide: number;
   /** Its outline: its upper edge over the window's foot, its height, width and corners. */
@@ -463,19 +462,19 @@ export function MobileBottomNav(
      Over a page that keeps the navigation but wants its room (Solo's conversation), the capsule goes
      down until its slots are out of the window, and while it goes it grows upward from them: the
      same panel, wider and with other corners, whose new top stays at the foot of the window. Once it
-     has its shape, that top's handle and the page's note fade in together. Back up, the same way in
-     reverse. One number says where it is, `progress` (0 up, 1 sunk); the panel's whole outline
-     (navPanelFrame) and the page's foot (mobileFootRoom) are read off it, so whatever turns it round
-     (a press, a pull, another page) goes on from what is on screen. */
+     has its shape, that top's handle fades in. Back up, the same way in reverse. One number says
+     where it is, `progress` (0 up, 1 sunk); the panel's whole outline (navPanelFrame) and the page's
+     foot (mobileFootRoom) are read off it, so whatever turns it round (a press, a pull, another page)
+     goes on from what is on screen. */
   /** The whole way down: as long as the two overlapping moves it was before. */
   const NAV_SINK_MS = 390;
   const NAV_RISE_MS = MOTION_SHEET_IN;
-  /** The handle and the note fading in, once the panel has its shape; they go in half of that. */
+  /** The handle fading in, once the panel has its shape; it goes in half of that. */
   const NAV_REVEAL_MS = 160;
   // Shown already sunk (a page opened there), it is simply where it belongs.
   const startState = untracked(mobileNavState);
   const progress = signal(startState === "sunk" ? 1 : 0);
-  /** How much of the panel's handle and note shows. */
+  /** How much of the panel's handle shows. */
   const reveal = signal(startState === "sunk" ? 1 : 0);
   /** How much of the handle over the navigation is there: none until the reader brought it back up. */
   const raisedHandle = signal(startState === "raised" ? 1 : 0);
@@ -559,7 +558,7 @@ export function MobileBottomNav(
       batch(() => {
         progress.set(between(from.progress, to, eased));
         raisedHandle.set(share >= 1 ? (state === "raised" ? 1 : 0) : between(handleFrom, handleTo, eased));
-        // Down, they come once the panel has its shape, never before; up, they go at once.
+        // Down, it comes once the panel has its shape, never before; up, it goes at once.
         reveal.set(sunk ? (share >= 1 ? between(from.reveal, 1, shown) : from.reveal) : between(from.reveal, 0, shown));
       });
       if (share < 1 || shown < 1) requestAnimationFrame(step);
@@ -676,8 +675,6 @@ export function MobileBottomNav(
       if (next) void Promise.resolve().then(() => next.focus());
     });
   });
-  // The note stays in the panel's top while that goes, also once the page that gave it has gone.
-  const note = computed<string>((before) => mobileNavPeekNote() || (progress() > 0 ? (before ?? "") : ""));
   const sunk = () => mobileNavSunk();
   const raised = () => mobileNavState() === "raised";
   const FOCUS_RING = "absolute rounded-full border-2 border-transparent group-focus-visible:border-blue-lighter";
@@ -763,7 +760,7 @@ export function MobileBottomNav(
             <View
               testID="mobile-nav-peek"
               class="absolute left-0 right-0 top-0 overflow-hidden"
-              style={{ height: Math.min(frame().top, mobileNavPeekHeight() + barBelow()), pointerEvents: sunk() ? "auto" : "none" }}
+              style={{ height: Math.min(frame().top, MOBILE_NAV_PEEK_HEIGHT + barBelow()), pointerEvents: sunk() ? "auto" : "none" }}
               accessibilityElementsHidden={!sunk()}
               importantForAccessibility={sunk() ? undefined : "no-hide-descendants"}
             >
@@ -781,33 +778,24 @@ export function MobileBottomNav(
                   if (focused === "show") focused = null;
                 }}
                 accessibilityLabel={t("mobile_nav_show")}
-                // The note is read with the button it is drawn in, once.
-                accessibilityDescription={note() || undefined}
                 accessibilityState={{ expanded: false }}
                 testID="mobile-nav-peek-button"
                 class="group items-center"
-                style={{ height: mobileNavPeekHeight() + barBelow() }}
+                style={{ height: MOBILE_NAV_PEEK_HEIGHT + barBelow() }}
               >
                 <View
                   accessibilityElementsHidden
                   class={`${FOCUS_RING} left-1 right-1 top-1`}
-                  style={{ height: mobileNavPeekHeight() - 8, pointerEvents: "none" }}
+                  style={{ height: MOBILE_NAV_PEEK_HEIGHT - 8, pointerEvents: "none" }}
                   testID="mobile-nav-peek-focus-ring"
                 />
-                {/* The handle and the note, as one. */}
-                <View class="items-center self-stretch" accessibilityElementsHidden style={{ opacity: shownReveal() }} testID="mobile-nav-peek-content">
-                  <View class="mt-1.5 h-1 w-9 rounded-full bg-line" testID="mobile-nav-peek-handle" />
-                  <Text
-                    class="mt-[7px] px-3 text-center font-mono text-(--text-11) leading-(--leading-15-4) tracking-[0.02em] text-muted-foreground"
-                    style={{ numberOfLines: 1 }}
-                    // Whole on a narrow phone too: a little smaller there, not cut off.
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.8}
-                    testID="mobile-nav-peek-note"
-                  >
-                    {note()}
-                  </Text>
-                </View>
+                {/* In the middle of the panel's room over the inset. */}
+                <View
+                  accessibilityElementsHidden
+                  class="mt-2.5 h-1 w-9 rounded-full bg-line"
+                  style={{ opacity: shownReveal() }}
+                  testID="mobile-nav-peek-handle"
+                />
               </View>
             </View>
           </GlassCapsule>

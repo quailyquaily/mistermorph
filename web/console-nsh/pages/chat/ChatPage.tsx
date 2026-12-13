@@ -559,11 +559,10 @@ export function ChatPage() {
   // the bottom navigation steps aside. Without topics the conversation is the page itself.
   markMobileDetail(() => c.mobileShowBack());
   // Solo's conversation is a place to stay in: the navigation does not leave it but sinks under
-  // it, its panel's top left at the foot with its handle and no note (components/frame/MobileBottomNav.tsx).
+  // it, its panel's top left at the foot with its handle (components/frame/MobileBottomNav.tsx).
   markMobileNavPeek(
     // An open conversation in Topics mode; the page itself in Solo mode.
     () => c.mobileTopicSplitEnabled() && (c.mobileShowBack() || c.soloMode()) && c.isSoloTopicID(c.selectedTopicID()) && !c.creatingTopic(),
-    () => "",
     // Over the topic list it slides in first (an address opens it a moment before the list moves).
     () => panes.still() && (!c.mobileTopicSplitEnabled() || c.showChatPane()),
   );
