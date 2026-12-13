@@ -79,3 +79,18 @@ base: branch is on top of `origin/master` (45bdef3e); no merge needed.
 installs: none.
 test: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (178 packages). `nsh check` passes. `web/console-nsh/scripts/test.sh` 254 files, 0 failed (two files failed once with an nsh bundling error, passed on the script's own rerun).
 not checked: a real double-click or double-tap in a browser or on a phone; a backend that answers slower than 500 ms — a press just after the window closes would still start a conversation.
+
+## factory · review · 2026-12-13 15:17
+head: 92b46ea16543b6831041ca9d41ddd2422271cd49
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/chat/ChatComposer.tsx:319 (also :384, :370): the new tests miss wrong glyph colours and an inverted drawing. The glyph's testID names `wave` and `look` but not `tone`, and the shape test reads the animation value, not what is drawn. Each of these alone still passes both changed test files: passing `tone="muted-foreground"` always (a ready Send loses its light glyph on the filled circle); swapping `outputRange: [plane, bar]` to `[bar, plane]` (Send draws the waveform, talk the plane); removing the colour turn-back, which undoes this round's own P3 fix. Add the tone to the testID, as the mic already does, and check the stroke points at shape 0 and 1. Today's result is correct in Chrome.
+checked:
+- repo test command: gofmt clean, `go vet` exit 0, `go test ./...` 178 packages ok (umask 022). `nsh check` exit 0; `web/console-nsh/scripts/test.sh` on tests/chat-composer.test.tsx and tests/voice-conversation-composer.test.tsx: 2 files, 0 failed, 27 s. Outside the required run: 75 further chat/voice/composer/gallery files, 0 failed in the end (16 needed the script's own rerun; the three logs opened failed with `bundle failed: checksum error`), and 6 `node --test` source checks exit 0.
+- the P1 of the last review (a double press on Send starting a live voice conversation) is fixed: in Chrome with both voice routes on, second presses up to about 450 ms after Send start nothing, by mouse or by touch, with the POST taking 10–400 ms; Enter or Space pressed twice, or held, on the focused button starts nothing either; a new topic's composer has moved by the second press; no path around the guard was found.
+- the P2 fixed for `wave`: flipping it at the composer now fails the tests. The colour and the drawing direction stay untested (the P3 above).
+- the P3 of the last review fixed: frame by frame the colour turns back with no jump in the light and midnight themes; reduced motion swaps the glyph at once.
+- over-blocking is as asked for: a deliberate talk press 200 ms after Send is dropped while the button looks enabled, and a press at about 520 ms works.
+- the plan's other points hold: one slot that keeps its place, one way into talk, no sending from the talk state, Enter unchanged.
+- reactor: the branch was merged with `origin/master` (`bd18d72e`) before the review, without conflicts; the review ran on the merge `9228918f`, whose tree is the branch's own.
+not checked: the morph on real Android, iOS and desktop windows, and the rest of the console suite. The branch's head on origin stays `92b46ea1`; the merge the review ran on is local to the review worktree.
