@@ -66,6 +66,7 @@ import {
   ensureCoContributors,
   resetCoContributors,
 } from "../../components/settings/CoContributors";
+import { listTitleSize } from "../../components/frame/metrics";
 import { PageBarRoom, pageBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
@@ -148,7 +149,7 @@ function SectionItem(props: {
         size={18}
         color={props.selected ? "blue" : hovered() ? "subtle" : "muted-foreground"}
       />
-      <Text class="flex-1 text-sm text-(--text-sm) leading-(--leading-18-2) tracking-tight text-foreground line-clamp-2">{props.item.title}</Text>
+      <Text class={`flex-1 ${listTitleSize(props.mobile)} ${props.mobile ? "leading-(--leading-20-8)" : "leading-(--leading-18-2)"} tracking-tight text-foreground line-clamp-2`}>{props.item.title}</Text>
     </BaseButton>
     </View>
   );
@@ -440,7 +441,7 @@ export function SettingsPage() {
                   activeResultID() === entry().id ? "bg-selection" : ""
                 }`}
               >
-                <Text class="text-sm text-(--text-sm) leading-(--leading-15-1) tracking-tight text-foreground line-clamp-2">{entry().title}</Text>
+                <Text class={`${listTitleSize(mobile())} ${mobile() ? "leading-(--leading-17-3)" : "leading-(--leading-15-1)"} tracking-tight text-foreground line-clamp-2`}>{entry().title}</Text>
                 <If when={searchWhere(entry())}>
                   <Text class={`text-xs text-(--text-xs) leading-(--leading-16-8) ${activeResultID() === entry().id ? "text-subtle" : "text-muted-foreground"}`}>
                     {searchWhere(entry())}

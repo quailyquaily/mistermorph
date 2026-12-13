@@ -25,7 +25,7 @@ import { useScrollMemory } from "../../lib/scrollMemory";
 import { touchSlop } from "../../lib/touchTarget";
 import { TODO_RUN_RUNNING } from "../../lib/core/todo-runs.js";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../frame/glassBar";
-import { gutterX, gutterY } from "../frame/metrics";
+import { gutterX, gutterY, listTitleSize } from "../frame/metrics";
 import { createArrivalTint, createScrollEdges, SCROLLBAR } from "../motion";
 import { withAlpha } from "../motion/color";
 import { Button, DISABLED_OPACITY, Icon, type IconName, StatusMark, Tip, TipButton } from "../ui";
@@ -205,7 +205,7 @@ function IndexItem(props: {
         </View>
         <View class={`min-w-0 flex-1 gap-px ${props.mobile ? "py-2.5" : "py-[9px]"}`}>
           <Text
-            class={`${props.mobile ? "text-base text-(--text-base) leading-(--leading-24)" : "text-(--text-15) leading-(--leading-22)"} font-normal tracking-[-0.2px] line-clamp-1 ${props.enabled ? "text-foreground" : "text-muted-foreground"}`}
+            class={`${listTitleSize(!!props.mobile)} ${props.mobile ? "leading-(--leading-24)" : "leading-(--leading-22)"} font-normal tracking-[-0.2px] line-clamp-1 ${props.enabled ? "text-foreground" : "text-muted-foreground"}`}
           >
             {props.title}
           </Text>

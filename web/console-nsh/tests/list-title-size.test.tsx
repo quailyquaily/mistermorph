@@ -1,5 +1,5 @@
-// The titles of the second column's list rows (Topics, Contacts, Memories, TODO) are 15pt
-// on mobile and 14pt on a desktop; their meta lines and group labels keep their smaller sizes, and
+// The titles of the lists' rows (Topics, Settings, Memories, Jobs) are 16pt on mobile and 14pt on a
+// desktop (`listTitleSize`); their meta lines and group labels keep their smaller sizes, and
 // a long title stays cut (one fading line for a topic, two lines for an index row) with no row
 // growing past its column or shrinking below its touch target.
 import { expect, open, test } from "nsh/test";
@@ -10,7 +10,7 @@ type Frame = { x: number; y: number; w: number; h: number };
 const NOW = new Date().toISOString();
 const VIEWPORTS = [
   { name: "desktop", width: 1280, height: 800, title: 14 },
-  { name: "phone", width: 390, height: 844, title: 15 },
+  { name: "phone", width: 390, height: 844, title: 16 },
 ] as const;
 
 const CRON_ID = "_cron_digest";
@@ -54,7 +54,7 @@ for (const viewport of VIEWPORTS) {
 
   // Contacts is a library of cards, not a list: a 15pt name over its kind (10pt mono) and its
   // handle (11.5pt mono); a phone's compact cards, three a row, are 13pt over 9pt and 10pt.
-  const card = viewport.title === 15 ? { name: 13, kind: 9, handle: 10 } : { name: 15, kind: 10, handle: 11.5 };
+  const card = viewport.name === "phone" ? { name: 13, kind: 9, handle: 10 } : { name: 15, kind: 10, handle: 11.5 };
   test(`Contacts on a ${viewport.name}: a card's ${card.name}pt name over a ${card.kind}pt kind and a ${card.handle}pt handle`, async () => {
     const { app } = await openConsole({ location: "/e/default/contacts", ...size, api: { "GET /proxy:/contacts/list": { body: { items: [ALICE] } } } });
     await app.waitFor("id:contact-row:tg:1001");
@@ -63,7 +63,18 @@ for (const viewport of VIEWPORTS) {
     expect(app.spanStyle("id:contact-row:tg:1001 >> text:@alice").fontSize).toBe(card.handle);
   });
 
-  test(`Memories on a ${viewport.name}: ${viewport.title}pt titles over 12pt metas; the Jobs list's names are ${viewport.width >= 1000 ? 15 : 16}pt over 13pt`, async () => {
+  test(`Settings on a ${viewport.name}: ${viewport.title}pt section titles, and the search's results the same over a 12pt place`, async () => {
+    const { app } = await openConsole({ location: "/e/default/settings", ...size });
+    await app.waitFor("id:settings-section-general");
+    expect(app.spanStyle("id:settings-section-general >> text:General").fontSize).toBe(viewport.title);
+    expect(app.spanStyle("id:settings-section-channels >> text:Channels").fontSize).toBe(viewport.title);
+    await app.type("id:settings-search", "font size");
+    await app.waitFor("id:settings-search-results");
+    expect(app.spanStyle("id:settings-search-results >> text:Font size").fontSize).toBe(viewport.title);
+    expect(app.spanStyle("id:settings-search-results >> text:General").fontSize).toBe(12);
+  });
+
+  test(`Memories and Jobs on a ${viewport.name}: ${viewport.title}pt titles over 12pt metas and 13pt schedules`, async () => {
     const memories = await openConsole({ location: "/e/default/memories", ...size, api: { "GET /proxy:/memories": { body: { items: [] } } } });
     await memories.app.waitFor("id:memories-journal");
     expect(memories.app.spanStyle("id:memories-journal >> text:Journal").fontSize).toBe(viewport.title);
@@ -79,12 +90,10 @@ for (const viewport of VIEWPORTS) {
       },
     });
     await todo.app.waitFor("id:todo-item-task-1");
-    // The Jobs list is a page of lines, not a column beside a pane: a desktop's one-line rows have
-    // 15pt names, a phone's two-line rows 16pt ones, the schedule 13pt on both
-    // (docs/feat/feat_20261210_jobs_list_rework.html).
-    const name = viewport.width >= 1000 ? 15 : 16;
-    expect(todo.app.spanStyle("id:todo-item-task-1 >> text:Review").fontSize).toBe(name);
-    expect(todo.app.spanStyle("id:todo-heartbeat-item >> text:Heartbeat").fontSize).toBe(name);
+    // The Jobs list is a page of lines, not a column beside a pane: its names are as large as the
+    // other lists' titles, its schedules 13pt on both (docs/feat/feat_20261210_jobs_list_rework.html).
+    expect(todo.app.spanStyle("id:todo-item-task-1 >> text:Review").fontSize).toBe(viewport.title);
+    expect(todo.app.spanStyle("id:todo-heartbeat-item >> text:Heartbeat").fontSize).toBe(viewport.title);
     expect(todo.app.spanStyle("id:todo-heartbeat-item >> text:Every 30 minutes").fontSize).toBe(13);
   });
 

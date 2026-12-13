@@ -305,7 +305,7 @@ const CHAT = {
 
 for (const viewport of [
   { name: "desktop", width: 1280, height: 800, title: 14 },
-  { name: "phone", width: 390, height: 844, title: 15 },
+  { name: "phone", width: 390, height: 844, title: 16 },
 ]) {
   for (const level of [1, 2, 3, 4, 5]) {
     test(`level ${level} on a ${viewport.name}: the list, the messages, the code and the composer`, async () => {

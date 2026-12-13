@@ -81,7 +81,7 @@ status: implemented
   @keyframes spin { to { transform: rotate(360deg); } }
   .line { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid #39587b16; }
   .board button.open { flex: 1; min-width: 0; align-self: stretch; text-align: left; padding: 9px 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
-  .name { font-size: 15px; line-height: 22px; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .name { font-size: 14px; line-height: 22px; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row.is-off .name { color: var(--muted-foreground); }
   .snippet, .when { font-size: 13px; color: var(--muted-foreground); white-space: nowrap; }
   .snippet { line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
@@ -184,7 +184,7 @@ status: implemented
 <table>
   <tr><th>Part</th><th>Desktop</th><th>Phone</th></tr>
   <tr><td>Row</td><td>44 high, one line</td><td>about 65 high, two lines</td></tr>
-  <tr><td>Name</td><td>15 / 22</td><td>16 / 24</td></tr>
+  <tr><td>Name</td><td>14 / 22</td><td>16 / 24</td></tr>
   <tr><td>Schedule, instruction line</td><td>13, muted</td><td>13 / 20, muted</td></tr>
   <tr><td>Row buttons</td><td>32 round, 16 icon</td><td>44 square target, 18 icon</td></tr>
   <tr><td>Search field</td><td>260 × 34</td><td>full width × 44</td></tr>
@@ -216,6 +216,7 @@ status: implemented
   <li>The search and the Off group's state are the page's: they are as they were when the list comes back from an open job. Escape empties the search while it has the focus.</li>
   <li>An instruction that was found far into its text shows from a little before the match, so the row shows what was found.</li>
   <li>The name order ignores letter case.</li>
+  <li>A name's size is the one the titles of every list take (<code>listTitleSize</code> in <code>components/frame/metrics.ts</code>).</li>
 </ul>
 
 <h2>Not in scope</h2>
