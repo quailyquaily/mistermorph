@@ -177,3 +177,12 @@ Not checked
 - A real iPhone or Android device, or a screen reader.
 - The one-time cache clear has no test of its own.
 - The composer with the software keyboard up (the extra room should then be 0): the test tools cannot raise a keyboard in the full Console.
+
+## factory · review · 2026-12-13 12:43
+head: 9fb19f63883a86d1c58df841156915bf505f6e58
+verdict: pass
+notes:
+- [P3] web/console-nsh/lib/shortcuts.ts:61: Mod+2 still opens Contacts and Mod+3 Jobs, so the number shortcuts no longer follow the navigation order. The plan kept shortcuts as they were; changing them is the owner's call.
+- [P3] web/console-nsh/components/frame/MobileBottomNav.tsx:297: in a window about 320–340pt high, More shows Contacts, Memories and Usage, then blank sheet with no scrollbar; Settings is reachable by scrolling but nothing shows it is below.
+- [P3] web/console-nsh/tests/todo-job-bar.test.tsx:127: the comment "five slots on a 390pt phone" is out of date; the navigation has four (the width assertion is still right).
+Verified: gofmt/vet clean; go test ./... 177 packages ok, the usual umask failure in cmd/mistermorph/skillscmd only (fails on clean master too); nsh check pass; web/console-nsh/scripts/test.sh 254 files, 0 failed (334s). Both items of the previous review's fix list are fixed: More's rows scroll (Settings reachable and pressable at 568x280–780x360 with touch), and the rotation test waits for the turned layout instead of 300ms. The branch merged with current origin/master (45bdef3e) without conflicts. Not checked: a real phone or native scrolling; a build that fills the sidebar's extension slots.
