@@ -11,8 +11,8 @@ import type { InputRef, JSX } from "nsh";
 import { Canvas, cleanup, createAnimatedValue, Easing, effect, Image, Keyboard, keymap, platform, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { BorderBeam } from "../motion/BorderBeam";
-import { withAlpha } from "../motion/color";
-import { MOTION_NORMAL, MOTION_SLOW } from "../motion/tokens";
+import { mix, withAlpha } from "../motion/color";
+import { bezier, MOTION_NORMAL, MOTION_SLOW } from "../motion/tokens";
 import { LogoMark } from "../shared/LogoMark";
 import { PopoverPicker } from "../shared/PopoverPicker";
 import { ICONS } from "../icons";
@@ -314,6 +314,11 @@ export const SEND_GLYPH_STROKES: readonly { plane: readonly (readonly [number, n
   { plane: [[221.7, 34.3], [223.7, 42.2], [165.5, 234.2], [158.4, 240]], bar: [208, 80, 176] },
 ];
 
+/** The glyph's testID: the icon it draws and the button's look, for tests (no headless image query). */
+function sendGlyphID(wave: boolean, look: string) {
+  return `${wave ? "chat-composer-talk-icon.PhWaveform" : "chat-composer-send-icon.PhPaperPlaneTilt"}.${look}`;
+}
+
 /** How far along each stroke its points are, by their distances: where they go on the bar. */
 function shares(points: readonly (readonly [number, number])[]) {
   const along = [0];
@@ -323,7 +328,9 @@ function shares(points: readonly (readonly [number, number])[]) {
 
 // The curve of the circle's own change of fill (circleButtonClass's `transition-colors`): the glyph's
 // colour goes with the fill, in its time (MOTION_NORMAL), and its shape takes a little longer.
-const GLYPH_EASE = Easing.bezier(0.4, 0, 0.2, 1);
+const GLYPH_CURVE: [number, number, number, number] = [0.4, 0, 0.2, 1];
+const GLYPH_EASE = Easing.bezier(...GLYPH_CURVE);
+const glyphProgress = bezier(...GLYPH_CURVE);
 
 /**
  * The glyph of the composer's last button: the paper plane of Send or the waveform of a voice
@@ -334,14 +341,17 @@ const GLYPH_EASE = Easing.bezier(0.4, 0, 0.2, 1);
 export function SendTalkGlyph(props: {
   wave: boolean;
   tone: TokenName;
-  testID?: string;
+  /** The button's look, for the testID. */
+  look: string;
   /** Hears how to read the shape, 0 the plane and 1 the waveform (tests). */
   probe?: (read: () => Promise<number>) => void;
 }) {
   const shape = createAnimatedValue(untracked(() => props.wave) ? 1 : 0);
-  // The glyph's colour: the last one at 0, the one it has now at 1.
+  // The glyph's colour: the one it had at 0, its tone's at 1; and when it began to change.
   const paint = createAnimatedValue(1);
-  const tones = signal(untracked(() => ({ from: props.tone, to: props.tone })));
+  const colour = (tone: TokenName) => withAlpha(String(token(tone)));
+  const tones = signal(untracked(() => ({ from: colour(props.tone), to: props.tone })));
+  let paintedAt = -Infinity;
   let drawn = untracked(() => props.wave);
   effect(() => {
     const wave = props.wave;
@@ -352,9 +362,12 @@ export function SendTalkGlyph(props: {
   });
   effect(() => {
     const tone = props.tone;
-    const last = untracked(tones).to;
-    if (tone === last) return;
-    tones.set({ from: last, to: tone });
+    const last = untracked(tones);
+    if (tone === last.to) return;
+    const now = performance.now();
+    const done = glyphProgress(Math.min(1, (now - paintedAt) / MOTION_NORMAL));
+    paintedAt = now;
+    tones.set({ from: untracked(() => mix(last.from, colour(last.to), done)), to: tone });
     if (untracked(reduceMotion)) {
       paint.set(1);
       return;
@@ -376,14 +389,14 @@ export function SendTalkGlyph(props: {
   return (
     <Canvas
       accessibilityElementsHidden
-      testID={props.testID}
+      testID={sendGlyphID(props.wave, props.look)}
       style={{ width: SEND_GLYPH, height: SEND_GLYPH, pointerEvents: "none" }}
       draw={(cx, size) => {
         cx.scale(size.width / GLYPH_GRID, size.height / GLYPH_GRID);
         cx.lineWidth = GLYPH_STROKE;
         cx.lineCap = "round";
         cx.lineJoin = "round";
-        cx.strokeStyle = paint.interpolate({ inputRange: [0, 1], outputRange: [tones().from, tones().to].map((tone) => withAlpha(String(token(tone)))) });
+        cx.strokeStyle = paint.interpolate({ inputRange: [0, 1], outputRange: [tones().from, colour(tones().to)] });
         // One path, so the strokes' ends, which lie on each other in the plane, are drawn once.
         cx.beginPath();
         for (const [[x, y], ...rest] of strokes) {
@@ -930,10 +943,10 @@ export function ChatComposer(props: ChatComposerProps) {
     if (sendBusy()) return busyLook("primary").text;
     return !talks() && sendEmpty() ? "muted-foreground" : circleIconColor(sendVariant());
   };
-  const sendIconID = () =>
-    talks()
-      ? `chat-composer-talk-icon.PhWaveform.${talkOn() ? "on" : "idle"}`
-      : `chat-composer-send-icon.PhPaperPlaneTilt.${sendBusy() ? "busy" : sendEmpty() ? "empty" : "ready"}`;
+  const sendLook = () => {
+    if (talks()) return talkOn() ? "on" : "idle";
+    return sendBusy() ? "busy" : sendEmpty() ? "empty" : "ready";
+  };
   const sendControl = () => (
     <CircleButton
       onPress={() => (untracked(talks) ? talk() : send())}
@@ -948,7 +961,6 @@ export function ChatComposer(props: ChatComposerProps) {
       variant={sendVariant()}
       class={sendBusy() ? `border ${busyLook("primary").box}` : ""}
     >
-      {/* The glyph. Its testID names its look, for tests (no headless image query). */}
       <View class="absolute inset-0 items-center justify-center">
         {/* Without a conversation to offer it is the plane's icon, always. Once there is one (the
             agent is asked as the page opens), the glyph is there in the shape it has then: only a
@@ -959,13 +971,13 @@ export function ChatComposer(props: ChatComposerProps) {
             <Image
               src={ICONS.PhPaperPlaneTilt}
               accessibilityElementsHidden
-              testID={sendIconID()}
+              testID={sendGlyphID(false, sendLook())}
               class="overflow-hidden absolute transition duration-[260ms]"
               style={{ width: SEND_GLYPH, height: SEND_GLYPH, tintColor: token(sendTone()) as string }}
             />
           }
         >
-          <SendTalkGlyph wave={talks()} tone={sendTone()} testID={sendIconID()} />
+          <SendTalkGlyph wave={talks()} tone={sendTone()} look={sendLook()} />
         </If>
       </View>
       <BusyBeam busy={sendBusy()} short radius={19} testID="chat-composer-send-beam" />

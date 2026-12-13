@@ -27,7 +27,7 @@ mount(() => (
     <View class="px-2 py-1" testID="turn" onPress={turn}>
       <Text>turn</Text>
     </View>
-    <SendTalkGlyph wave={wave()} tone={wave() ? "subtle" : "muted-foreground"} testID={`glyph.${wave() ? "wave" : "plane"}`} probe={(next) => (read = next)} />
+    <SendTalkGlyph wave={wave()} tone={wave() ? "subtle" : "muted-foreground"} look="alone" probe={(next) => (read = next)} />
     <Text>{`shapes=${JSON.stringify(shapes())}`}</Text>
   </View>
 ));
