@@ -3,7 +3,7 @@
 // topics' titles, foldable groups, each topic with its icon, title and activity mark, and older
 // topics on demand (the last row, `olderRow`). Metrics from the Vue
 // console's ChatView.css / common.css (`.chat-topic-*`, `.workspace-sidebar-*`): a 57pt head, rows
-// 40pt tall 2pt apart (44 on phones) with a 20pt icon and a 14pt title (15 on mobile) that fades
+// 40pt tall 2pt apart (44 on phones) with a 20pt icon and a 14pt title (16 on mobile) that fades
 // where it is cut, group labels in mono caps with a hairline running out to the right, one
 // selection highlight that glides between rows, and calm hover fills.
 //
@@ -131,7 +131,7 @@ export function StatusDot(props: {
 export const TOPIC_GROUP_TOGGLE_CLASS =
   "mt-1.5 flex-row items-center gap-2.5 rounded-(--radius) py-[7px] pl-3.5 pr-3.5 transition-colors duration-[180ms] hover:bg-hover-soft";
 
-/** A topic row's title type: 14pt on a 20pt line, 15 on 22 on mobile. Exported for
+/** A topic row's title type: 14pt on a 20pt line, 16 on 22 on mobile. Exported for
  * tests/list-title-size.test.tsx. */
 export const topicTitleClass = (mobile: boolean) =>
   `${listTitleSize(mobile)} ${mobile ? "leading-(--leading-22)" : "leading-(--leading-20)"} tracking-[-0.025em] text-foreground`;

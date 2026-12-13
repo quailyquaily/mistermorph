@@ -405,7 +405,7 @@ export function IndexDivider(props: { label: string; class?: string }) {
 }
 
 /**
- * One row of an index: a title (14pt, 15 on mobile; two lines at most) and a meta line (12pt),
+ * One row of an index: a title (14pt, 16 on mobile; two lines at most) and a meta line (12pt),
  * something before (a 20pt icon, a profile image) and after (a count, a 16pt marker). `sliding`: the
  * list draws the selected fill as one gliding highlight, so the row keeps none of its own.
  */
@@ -435,9 +435,9 @@ export function IndexRow(props: {
       : phone()
         ? "min-h-11 px-3 py-2.5"
         : "min-h-10 py-2 pr-[13px] pl-3.5";
-  // The title's line: 15.1pt over a meta and 18.2 alone at 14pt, as much more at mobile's 15pt.
+  // The title's line: 15.1pt over a meta and 18.2 alone at 14pt, as much more at mobile's 16pt.
   const titleLeading = () =>
-    isMobile() ? (props.meta ? "leading-(--leading-16-2)" : "leading-(--leading-19-5)") : props.meta ? "leading-(--leading-15-1)" : "leading-(--leading-18-2)";
+    isMobile() ? (props.meta ? "leading-(--leading-17-3)" : "leading-(--leading-20-8)") : props.meta ? "leading-(--leading-15-1)" : "leading-(--leading-18-2)";
   // The selected row hovered deepens its fill to 13 %: over the gliding highlight a 3 % layer, on
   // a row that draws its own fill the stronger fill itself.
   const hover = () => (props.active ? (props.sliding ? "hover:bg-hover-soft" : "hover:bg-selection-strong") : "hover:bg-hover-soft");

@@ -27,9 +27,8 @@ export const pageGap = computed(() => Math.round(clamp(14, windowSize().width * 
 export const pageTop = computed(() => Math.round(clamp(14, windowSize().width * 0.014, 20) * 10) / 10);
 
 /**
- * The size of a title in a list row of the second column (Topics, Contacts, Memories, Skills,
- * TODO): 14pt on a desktop, 15pt below the mobile breakpoint, where the list is a screen of its own
- * (the 15pt of the phone panels' titles). Each row sets its line height to match; meta lines stay
- * 12pt.
+ * The size of a title in a list's row (Topics, Settings, Memories, Jobs), set here and nowhere
+ * else: 14pt on a desktop, 16pt below the mobile breakpoint, where the list is a screen of its own.
+ * Each row sets its line height to match; meta lines keep their own sizes.
  */
-export const listTitleSize = (mobile: boolean) => (mobile ? "text-(--text-15)" : "text-sm text-(--text-sm)");
+export const listTitleSize = (mobile: boolean) => (mobile ? "text-base text-(--text-base)" : "text-sm text-(--text-sm)");
