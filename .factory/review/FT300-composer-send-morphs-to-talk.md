@@ -1,3 +1,7 @@
+---
+branch: factory/FT300-composer-send-morphs-to-talk
+round: 2
+---
 # Composer: empty input turns the send button into the talk (voice conversation) entry; icons morph
 
 ## lyric · 2026-12-13 12:21
@@ -65,3 +69,13 @@ checked:
 - morph in Chrome at 900 and 390 wide, frame by frame: strokes deform in place over ~260 ms, button stays 38×38 at the same position; reduced motion has no in-between shapes.
 - one way into talk only; the mic stays beside it; Enter never starts a conversation; a file, a send in progress or a recording keeps the slot as Send.
 - not verified: the morph in the real Android, iOS and desktop apps, the dark theme, or a conversation with a real microphone.
+
+## factory · 2026-12-13 14:45
+fix round 2: fixed the P1 from the last review. A press that sent records its time; a talk press within 500 ms of it is ignored, so a double press on Send sends once and starts no conversation. Window counts from the sending press and ignored presses do not extend it; pressing Enter does not open it. The window is shared by all composers, so a new topic's first message does not reopen the landing's slot to talk.
+also fixed: (P2) `SendTalkGlyph` builds its testID from its own `wave`, so the glyph drawn and the name agree (flipping `wave` now fails four tests); (P3) the glyph's colour turns back from where it is instead of jumping a frame.
+decisions: no disabled look while the window holds; the double press is only tested headless.
+commit: 5c57868a, 92b46ea1
+base: branch is on top of `origin/master` (45bdef3e); no merge needed.
+installs: none.
+test: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (178 packages). `nsh check` passes. `web/console-nsh/scripts/test.sh` 254 files, 0 failed (two files failed once with an nsh bundling error, passed on the script's own rerun).
+not checked: a real double-click or double-tap in a browser or on a phone; a backend that answers slower than 500 ms — a press just after the window closes would still start a conversation.
