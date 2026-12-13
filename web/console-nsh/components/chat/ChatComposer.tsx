@@ -163,13 +163,13 @@ export interface ChatComposerProps {
   voiceLabels?: { recording: string; transcribing: string; discard: string; previewOn: string; previewOff: string };
   /**
    * A voice conversation (components/chat/voiceConversation.ts): whether it is offered, its state
-   * ("off" outside one), how loud the microphone is (0 to 1), and the words for its button, its
-   * states (`status`, by state) and the hint of what a tap on its bar does (`tap`, by state).
+   * ("off" outside one), how loud the microphone is (0 to 1), and the words for its button and its
+   * states (`status`, by state).
    */
   talkAvailable?: boolean;
   talkState?: "off" | "starting" | "listening" | "hearing" | "transcribing" | "thinking" | "speaking";
   talkLevel?: number;
-  talkLabels?: { start: string; end: string; status: Record<string, string>; tap: Record<string, string> };
+  talkLabels?: { start: string; end: string; status: Record<string, string> };
   /**
    * Editing a sent message (FT140): its text, quoted on one line above the field with Cancel at the
    * right (the quote bar, the voice bar's shape); unset when nothing is being edited. Escape in the
@@ -932,6 +932,8 @@ export function ChatComposer(props: ChatComposerProps) {
   }
   function talk() {
     if (performance.now() - lastSendPress < TALK_AFTER_SEND_MS) return;
+    // As Send does: the voice mode has no field, and the keyboard would stand over its foot.
+    if (touchScreen()) Keyboard.dismiss();
     props.onTalk?.();
   }
   const sendVariant = (): CircleButtonVariant => {
@@ -1304,7 +1306,6 @@ export function ChatComposer(props: ChatComposerProps) {
               />
             </View>
             <Text class="flex-1 py-1 text-sm text-(--text-sm) text-foreground line-clamp-1">{props.talkLabels?.status[props.talkState ?? ""] ?? ""}</Text>
-            <Text class="pr-1.5 text-xs text-(--text-xs) text-muted-foreground">{props.talkLabels?.tap[props.talkState ?? ""] ?? ""}</Text>
           </BaseButton>
         </If>
         <If when={voiceActive()}>

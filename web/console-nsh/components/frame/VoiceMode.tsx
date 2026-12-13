@@ -3,14 +3,16 @@
 // vector scope, an oscilloscope or ridgelines, as this device chose in Settings), which shows what
 // the conversation does:
 //
-//   listening   it is almost still: the room barely stirs it
-//   hearing     it moves with the person's voice
-//   thinking    no sound: it takes its slow thinking shape
-//   speaking    it moves with the agent's voice
+//   listening      it is almost still: the room barely stirs it
+//   hearing        it moves with the person's voice
+//   transcribing   no sound: it takes its slow thinking shape
+//   thinking       the same, in the agent's colour
+//   speaking       it moves with the agent's voice
 //
-// Under it stand what the conversation does now, as a section's kicker, and the words: what the
-// person said, then the reply as it is said. A press on the visual ends the person's turn or cuts
-// the agent off; the cross, an outlined button, ends the conversation.
+// Its colour says whose turn it is. Under it stand what the conversation does now, as a section's
+// kicker, and both sides' last words (VoiceWords.tsx): the person's at the right, the agent's at the
+// left. Nothing here takes a press but the cross, an outlined button, which ends the conversation:
+// the person cuts the agent off by speaking.
 //
 // The mode comes in and goes out as one motion (`inness`): the page fades in while the visual grows
 // the last of its way into place and the words rise, and it all goes back out the same way,
@@ -19,11 +21,11 @@
 // The chat page says when a conversation runs (pages/chat/chatController.ts), as it does for the
 // incognito bar; the layer lies over the frame (components/Shell.tsx).
 import { cleanup, createAnimatedValue, effect, safeArea, signal, Text, untracked, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { voiceVisualState } from "../../lib/stores/index.js";
 import { MOTION_EASE, MOTION_EXIT_EASE, motionMs } from "../motion";
 import { CircleButton } from "../ui";
 import { VISUAL_CENTRE_Y, VoiceVisual } from "./VoiceVisuals";
+import { NO_WORDS, VoiceWords, type VoiceModeWords } from "./VoiceWords";
 
 export interface VoiceModeModel {
   /** The conversation's state: "starting", "listening", "hearing", "transcribing", "thinking" or "speaking"; "off" (or "") once it is over. */
@@ -32,12 +34,10 @@ export interface VoiceModeModel {
   level: () => number;
   /** What the conversation does now, in words. */
   status: () => string;
-  /** What a press on the visual does now, in words; "" when it does nothing. */
-  hint: () => string;
-  /** The words on screen: what the person said, or the reply. */
-  words: () => string;
+  /** What the person said last, and the agent's last reply, as far as it is written. */
+  userWords: () => VoiceModeWords;
+  agentWords: () => VoiceModeWords;
   endLabel: () => string;
-  interrupt: () => void;
   end: () => void;
 }
 
@@ -78,11 +78,17 @@ export const voiceModeLeave = {
 const VISUAL_FROM = 0.94;
 /** How far under their place the words wait, in points. */
 const WORDS_FROM = 14;
+/** How many lines of the person's words show, and of the agent's. */
+const USER_LINES = 2;
+const AGENT_LINES = 3;
+
+/** The states of the person's turn; the others are the agent's, or nobody's yet. */
+const personsTurn = (state: string) => state === "hearing" || state === "transcribing";
 
 /** What the conversation's model says, kept as it was before the conversation was over: the page
  *  still reads the same while it goes out. */
-function kept(read: (model: Shown) => string) {
-  let last = "";
+function kept<T>(read: (model: Shown) => T, nothing: T) {
+  let last = nothing;
   return () => {
     const model = shown();
     const state = model?.state() ?? "";
@@ -131,11 +137,11 @@ export function VoiceMode() {
       });
     });
   });
-  const state = kept((model) => model.state());
-  const status = kept((model) => model.status());
-  const hint = kept((model) => model.hint());
-  const words = kept((model) => model.words());
-  const endLabel = kept((model) => model.endLabel());
+  const state = kept((model) => model.state(), "");
+  const status = kept((model) => model.status(), "");
+  const userWords = kept((model) => model.userWords(), NO_WORDS);
+  const agentWords = kept((model) => model.agentWords(), NO_WORDS);
+  const endLabel = kept((model) => model.endLabel(), "");
 
   return (
     <If when={drawn()}>
@@ -154,15 +160,8 @@ export function VoiceMode() {
             transform: [{ scale: inness.interpolate({ inputRange: [0, 1], outputRange: [VISUAL_FROM, 1] }) }],
           }}
         >
-          <VoiceVisual visual={() => voiceVisualState.visual} state={state} level={() => shown()?.level() ?? 0} />
+          <VoiceVisual visual={() => voiceVisualState.visual} state={state} level={() => shown()?.level() ?? 0} alt={() => personsTurn(state())} />
         </View>
-        {/* The visual's part of the page takes the press: it ends the person's turn, or cuts the agent off. */}
-        <BaseButton
-          onPress={() => untracked(shown)?.interrupt()}
-          accessibilityLabel={hint() || status()}
-          class="absolute inset-x-0 top-[10%] h-[60%]"
-          testID={`voice-mode-mark.${state()}`}
-        />
         <View
           class="absolute inset-x-0 bottom-0 items-center gap-3 px-6"
           style={{
@@ -174,12 +173,10 @@ export function VoiceMode() {
           <Text class="font-mono text-(--text-10-5) font-medium uppercase tracking-[0.16em] text-muted-foreground" testID="voice-mode-status">
             {status().replace(/[.…。]+$/, "")}
           </Text>
-          <Text class="h-4 text-xs text-(--text-xs) text-muted-foreground">{hint() || " "}</Text>
-          {/* The words: three lines at most, the newest kept in view by the page that gives them. */}
-          <View class="h-[78px] max-w-[520px]">
-            <Text class="text-center text-(--text-15) leading-(--leading-26) text-subtle" style={{ numberOfLines: 3 }} testID="voice-mode-words">
-              {words()}
-            </Text>
+          {/* Both sides' last words, as a chat has them. */}
+          <View class="w-full max-w-[520px] gap-2">
+            <VoiceWords words={userWords} lines={USER_LINES} class="text-right" testID="voice-mode-user-words" />
+            <VoiceWords words={agentWords} lines={AGENT_LINES} class="text-left" testID="voice-mode-agent-words" />
           </View>
           <CircleButton variant="outlined" size="lg" icon="PhX" iconSize={16} iconColor="muted-foreground" title={endLabel()} onPress={() => untracked(shown)?.end()} testID="voice-mode-end" />
         </View>

@@ -75,12 +75,38 @@ Each request is one row in usage (operation `speak`, scene `console.speech`).
    links are left out.
 4. When all of the reply was said, it listens again.
 
-The microphone is closed while the agent thinks and speaks, since it would hear the speaker. A tap
-on the visual cuts the agent off and listens; a tap while the person speaks ends their turn at once
-instead of after the pause.
+### Cutting in
 
-The conversation ends by its cross, when the topic or the agent changes, and when the host lets go
-of the microphone (the phone app left the foreground).
+The person cuts the agent off by speaking. The microphone stays open while the agent thinks and
+speaks, for its level alone: that recording is never transcribed, and is thrown away. Once it was
+loud for 800 ms without a break, the voice stops, the pieces not yet said are dropped, and it
+listens. What the person said up to then is not in the next recording, so they say it again or go
+on. The agent's task is not stopped.
+
+The microphone hears the speaker too, so loud means more there than while it listens:
+
+- For the first 400 ms of each piece nothing cuts in: what is heard then is the agent's own voice,
+  its echo, and is measured.
+- The level must be above the loudness of speech by half of that echo (`CUT_IN_OVER_ECHO`), and
+  while a piece plays never under the echo itself.
+- If nobody goes on speaking within a second after the agent was cut off, it was the speaker, and
+  what was heard counts as its echo. So a loud speaker may cut the agent off once, not twice in a
+  row.
+
+What a host does about the echo before that:
+
+| Host | Microphone |
+|---|---|
+| Android app | `VOICE_COMMUNICATION`, which has the phone's echo cancellation; where the phone refuses it, `VOICE_RECOGNITION`, then `MIC`. The mic's dictation records from the same source |
+| Web page | `getUserMedia({ audio: true })`, where browsers cancel echoes unless told otherwise |
+| Desktop app | The plain microphone, with no echo cancellation |
+
+The thresholds (the constants in `voiceConversation.ts`) have not been tuned on a phone yet. They
+need to be: Android's source also suppresses noise and evens out the level.
+
+The conversation ends by its cross, in every state; when the topic or the agent changes; and when
+the host lets go of the microphone while it listens (the phone app left the foreground). Taken while
+the agent thinks or speaks, the microphone is missed only for cutting in.
 
 ## The voice mode
 
@@ -89,29 +115,46 @@ visualization in the middle of it. There are three, and each device chooses its 
 **Settings › General › Voice screen visual** (kept under `mistermorph.voiceVisual`); the vector
 scope is the default.
 
-| Visual | Listening | Hearing and speaking | Thinking |
+| Visual | Listening | Hearing and speaking | Sending and thinking |
 |---|---|---|---|
 | **Vector scope**: a closed glowing line over a circle with a cross | A ring, almost still | The voice shakes the ring out of round | A Lissajous figure (2:3) that turns once every 3.2 s |
 | **Oscilloscope**: one glowing trace across a graticule | A flat line | The trace waves with the voice | A slow sine runs along it |
-| **Ridgelines**: stacked traces, as in a 1970s pulsar chart | Flat lines moving back | Every 160 ms a new line rises at the front, as high as the sound is loud then | The lines are born higher and lower, to and fro every 3.2 s |
+| **Ridgelines**: stacked traces, as in a 1970s pulsar chart | Flat lines moving up | Every 160 ms a new line rises, as high as the sound is loud then | The lines are born higher and lower, to and fro every 3.2 s |
+
+The shape says whether there is sound or work; the colour says whose turn it is. While the person is
+heard and while what they said is sent, a trace and its glow are the theme's `chart-5`, else its
+accent (`blue`). The ridgelines also say it by their way: they rise at the front and move up, but
+while the agent thinks and speaks they rise at the back and move down.
 
 The oscilloscope and the ridgelines fade out at the left and the right. The graticules are the
-page's faintest lines; the traces and their glow are the theme's accent.
+page's faintest lines.
 
 None of them draws the sound's wave: a host reports how loud the sound is and nothing more, so the
-level only says how far the shapes go (at the level's root, since a voice's peaks are small).
+level only says how far the shapes go (at the level's root, since a voice's peaks are small). While
+it listens only a quarter of that shows, so the room's noise does not look like speech.
 
 Nothing in them jumps:
 
 - The level comes in steps about ten times a second. It is followed twice over (a follower goes
   toward it, a second one toward the first), so neither the drawn level nor its speed jumps.
-- A change of state takes about half a second.
-- A ridgeline is born at the front while it is still unseen and rises from flat to its height.
+- A change of state takes about half a second, its colour and the ridgelines' turning round too.
+- A ridgeline is born while it is still unseen and rises from flat to its height. Where it stands
+  alone says how high and how strong it is drawn, so turning round moves none of them by a jump.
 - Where the waves are comes from the time, so a frame that comes late moves nothing slower.
 
-Under the visual stand the state (a mono kicker in muted capitals, like a section's), what a tap
-does, and the words: what the person said while the agent thinks, then the reply as it is said.
-The cross that ends the conversation is an outlined round button.
+Under the visual stand the state (a mono kicker in muted capitals, like a section's) and both sides'
+last words: the person's at the right, two lines at most, and the agent's at the left, three lines
+at most. Of longer words the newest lines show. They stay through every state, and a conversation
+begins without any:
+
+- The person's change when an utterance was understood. While they speak again, and while that is
+  made text, the old ones are dimmed (to 45%).
+- The agent's change when the new reply has its first words, and then grow as it is written. From
+  the new utterance until then the old ones are dimmed.
+- New words fade in over the old ones (260 ms), by the turn: a reply that only grows does not fade.
+
+The cross that ends the conversation is an outlined round button, and all there is to press: a tap
+on the visual does nothing. On a phone the keyboard goes down as the conversation starts.
 
 The mode comes in and goes out as one motion. Coming in (360 ms), the page fades in over the
 Console while the visual grows the last of its way into place (from 94% of its size, about its own
@@ -139,6 +182,7 @@ speaker. With reduced motion a visual stands still in each state's shape.
 | The turn-taking | `web/console-nsh/components/chat/voiceConversation.ts` |
 | What of a reply is read, in which pieces | `web/console-nsh/components/chat/speakable.ts` |
 | The voice mode's screen | `web/console-nsh/components/frame/VoiceMode.tsx` |
+| Both sides' last words on it | `web/console-nsh/components/frame/VoiceWords.tsx` |
 | Its visuals, and which one this device chose | `web/console-nsh/components/frame/VoiceVisuals.tsx`, `web/console-nsh/lib/stores/voiceVisualStore.js` |
 | How loud a clip is as it plays | `web/console-nsh/components/chat/clipLevels.ts` |
 | The page's level meter and speaker | `web/console-nsh/host.js` (`startLevelMeter`, `createAudioPlayer`) |

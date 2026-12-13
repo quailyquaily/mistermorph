@@ -171,7 +171,6 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
           thinking: t("chat_talk_thinking"),
           speaking: t("chat_talk_speaking"),
         },
-        tap: { hearing: t("chat_talk_tap_send"), thinking: t("chat_talk_tap_interrupt"), speaking: t("chat_talk_tap_interrupt") },
       }}
       voiceElapsed={c.voice.elapsed()}
       voicePreview={c.voice.preview()}
