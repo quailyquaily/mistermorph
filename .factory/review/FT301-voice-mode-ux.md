@@ -1,6 +1,6 @@
 ---
 branch: factory/FT301-voice-mode-ux
-round: 1
+round: 2
 ---
 # Voice mode: show who is talking, keep both sides' last words, close button only
 
@@ -251,3 +251,19 @@ notes:
 - [P3] components/chat/ChatComposer.tsx:936: no test covers lowering the keyboard, so the item's first acceptance criterion is unproven. Add one.
 
 Reviewed by the coder with Claude Code against origin/master...HEAD; it ran the repository test (178 packages ok), nsh check, the console's scripts/test.sh on the three voice test files (3 files, 0 failed) and the full console suite (254 files, 0 failed). Cutting in by speaking was exercised against loudness curves from synthesized speech, with the agent's echo cancelled unless noted: the two P1 cut-in findings are from that. Not checked: anything on a real phone, and the Java change (no JDK here). Leaving out the plan's 240x240pt tap square was right — the item says a tap on the drawing does nothing.
+
+## factory · 2026-12-13 20:20 · fix round 2
+Fixed the review's three P1 findings and the P2/P3 ones, on `factory/FT301-voice-mode-ux` @ `b29e68aa`, four commits on top of the review's head `f25961da`. This run went on the worktree the review left, which was clean at that head and merged cleanly with `origin/master`, so nothing was rebased or merged.
+
+- `5e741123` (android) and `fba5272f` (console): **the two cut-in P1s**. The echo is now a share of how loud the clip is at that moment (`ownVoice()`): anything above `ECHO_MOST` (0.3) of the clip is read as the person and is never learnt as echo, so someone already talking when the piece begins keeps their running time (`loudMs` across piece starts) and can cut in. A peak too loud to be an echo is not stored (`doubt` is stored only when it is no louder than an echo can be), so a real cut-in followed by a pause no longer disables the next reply's cut-off. The Android source now reports `echoCancelled` when it records (a `VOICE_COMMUNICATION`/`VOICE_RECOGNITION` source has it; `MIC` does not), and without it, cutting in is off and the microphone stays closed for the agent's turn (finding 4). A `DeafSource` test double covers both branches.
+- `3f0f121f` (console): the third P1 — the strings `chat_talk_tap_send` / `chat_talk_tap_interrupt` are gone from all seven locales — and the composer strip is plain text (`role="text"`), with `onTalkInterrupt` removed from `ChatComposer.tsx` and `ChatPage.tsx` and `interrupt()` unwired (its only remaining caller is internal). The reduced-motion test passes `reducedMotion` (the runner's name), so it really turns reduced motion on.
+- `b29e68aa` (console): the 360x640 visual no longer sits on the status text: the visual rises with the words, leaving 38 pt clear over a 48 pt button bar.
+- `AndroidAudioOutput.java`'s comment now matches the open microphone, and a keyboard test for `talk()` is added (a touch screen dismisses, a desktop does not).
+
+**Decisions.** The desktop app: following finding 4 literally, no host there reports `echoCancelled`, so nobody can cut in there and the close button is the only way out; the item's barge-in requirement is about the phone. The alt-colour, two-lines, dimming, cross-fade and ridgeline behaviour the first build added are untouched.
+
+**Installs.** A temporary JDK was fetched to compile the Android change against a stub `android.jar`, then deleted; the Java above is compiled but has not run on a phone. Nothing else was installed.
+
+**Tests.** `test` (`gofmt -l`, `go vet ./...`, `go test ./...`) passes (this run: 178 packages). `nsh check` passes. `scripts/test.sh` on `tests/voice-mode.test.tsx`, `tests/voice-conversation.test.tsx`, `tests/voice-conversation-composer.test.tsx` and `tests/android-voice-conversation.test.tsx` passes (4 files, 0 failed). The review's other P2/P3 findings are all addressed.
+
+**Not checked by this run:** anything on a real phone (echo cancellation, whether `maxAmplitude()` still works on the chosen source, the `CUT_IN_OVER_ECHO` number, the ~1 s cut-off of the agent's voice), the Java change cannot run without a device, and the keyboard drop is covered by a test but not looked at on a device. `CUT_IN_OVER_ECHO` still needs its one number picked by measuring on the test phone.
