@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
 4 at your gates | 5 with the agent | 276 done | 35 sent back
-Drawn Dec 13, 09:11 | https://github.com/quailyquaily/mistermorph
+Drawn Dec 13, 09:33 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (5)                                 never built
     FT9     37d  Guard: redact streamed tool output instead of dropping it
@@ -16,13 +16,13 @@ BACKLOG (5)                                 never built
                    YYYY-MM-DD HH:MM
 
 NEW (5)                                     avg stay 2h
-    FT294    2h  Reorder jobs/contacts; move contacts entry into More menu on
-                 mobile
     FT295    2h  Mobile: make the focus button circular
-    FT297   56m  Page title shows the agent name
-    FT298   37m  Unify list title font sizes: desktop 14px, mobile 16px
-    FT293    1m  Topic list load size, hide "load old" button, drop composer
+    FT297    1h  Page title shows the agent name
+    FT298   58m  Unify list title font sizes: desktop 14px, mobile 16px
+    FT293   22m  Topic list load size, hide "load old" button, drop composer
                  disclaimer
+    FT294    1m  Reorder jobs/contacts; move contacts entry into More menu on
+                 mobile
 
 REVIEW (0)                                  avg stay 34m
     Nothing here
@@ -32,16 +32,16 @@ READY (4) [!]                               avg stay 5h
                  > Check, then ship
   * FT291    2h  Remove rtk support: bash rewrite code, option and config
                  > Check, then ship
-  * FT287    1h  UI fixes batch: tags copy, settings transition ghost, jobs add
+  * FT287    2h  UI fixes batch: tags copy, settings transition ghost, jobs add
                  button, composer send icon
                  > Check, then ship
-  * FT292   49m  Remove the calendar view from jobs
+  * FT292    1h  Remove the calendar view from jobs
                  > Check, then ship
 
 DONE (276)
-    FT283   20h  Profile icons: Settings Models cards must use the AI composer's
+    FT283   21h  Profile icons: Settings Models cards must use the AI composer's
                  model-vendor mapping
-    FT284   20h  Claude /usage parsing drops windows when the CLI adds progress
+    FT284   21h  Claude /usage parsing drops windows when the CLI adds progress
                  segments
     FT281    2d  Console: /clear also removes the topic's history
     FT282    2d  Incognito mode for a topic, with a `privacy` model route
