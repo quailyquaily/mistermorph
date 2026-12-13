@@ -62,7 +62,7 @@ test("the drop zones run from a group's heading to the next one's, the last to i
   const food = { key: "tag:food", drop: { kind: "tag", tag: "food" } };
   const travel = { key: "tag:travel", drop: { kind: "tag", tag: "travel" } };
   const rows: TopicRow[] = [
-    { kind: "note", key: "note:tags", text: "" },
+    { kind: "note", key: "note:search-older", text: "" },
     { kind: "group", key: "group:tag:food", group: food, collapsible: true, collapsed: false },
     { kind: "topic", key: "topic:tag:food:a", topic: { id: "a" }, group: food },
     { kind: "group", key: "group:tag:travel", group: travel, collapsible: true, collapsed: false },
@@ -70,7 +70,7 @@ test("the drop zones run from a group's heading to the next one's, the last to i
     { kind: "topic", key: "topic:tag:travel:c", topic: { id: "c" }, group: travel },
   ];
   const frames = new Map([
-    ["note:tags", frame(0, 30)],
+    ["note:search-older", frame(0, 30)],
     ["group:tag:food", frame(36, 30)],
     ["topic:tag:food:a", frame(68, 40)],
     ["group:tag:travel", frame(114, 30)],

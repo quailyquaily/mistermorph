@@ -776,9 +776,10 @@ export function ChatComposer(props: ChatComposerProps) {
   );
 
   // Send, a circle button through two states by its look rather than by swapping parts (the Vue
-  // console's `.chat-composer-send`): nothing to send, a hairline ring with a muted plane nudged
-  // down-left; ready, filled ink with the plane settled. A running reply changes neither: Send is
-  // never Stop. While a message is being sent it is a busy primary button (BusyBeam, busyLook).
+  // console's `.chat-composer-send`): nothing to send, a hairline ring with a muted plane; ready,
+  // filled ink with a light one. The plane keeps the circle's middle in every state. A running reply
+  // changes neither: Send is never Stop. While a message is being sent it is a busy primary button
+  // (BusyBeam, busyLook).
   const sendBusy = () => !!props.sending;
   const sendEmpty = () => value().trim() === "" && !(props.fileItems ?? []).length;
   // On touch screens a tap on Send lowers the keyboard, as messaging apps do, so the reply is not
@@ -817,7 +818,6 @@ export function ChatComposer(props: ChatComposerProps) {
             width: 14,
             height: 14,
             tintColor: token(sendBusy() ? busyLook("primary").text : sendEmpty() ? "muted-foreground" : circleIconColor("primary")) as string,
-            translate: sendEmpty() ? [-1.5, 1.5] : [0, 0],
           }}
         />
       </View>

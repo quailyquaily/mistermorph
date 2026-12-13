@@ -59,6 +59,19 @@ test("a topic in the address opens at once, and the tag view groups by tag", asy
   await app.waitFor("TODAY");
 });
 
+test("the tag view of topics with no tags lists them with no hint above", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat",
+    api: { "GET /proxy:/topics": { body: { items: [topic("topic-1", "Trip plans"), topic("topic-2", "Recipes")] } }, "GET /proxy:/tasks": history },
+  });
+  await app.waitFor("id:chat-topic-topic-1");
+  await app.press("id:chat-topics-view-tags");
+  await app.waitFor("id:chat-topic-group-tag:");
+  expect(app.shows("id:chat-topic-topic-1")).toBe(true);
+  expect(app.shows("id:chat-topic-topic-2")).toBe(true);
+  expect(app.texts().filter((text) => /\btags?\b/i.test(text))).toEqual([]);
+});
+
 test("activity marks follow the runtime, and the TODO toggle counts running runs", async () => {
   const { app } = await openConsole({
     location: "/e/default/chat",

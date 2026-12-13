@@ -556,11 +556,14 @@ export function SettingsPage() {
                   <View class="relative flex-1 flex-row">
                     <If when={panes.shown(0, showIndexPane())}>{index()}</If>
                     <If when={panes.shown(1, mobile() ? mobileLevel() === 1 : true)}>
+                      {/* On a phone the section slides over the list on the page's paper, opaque: with no
+                          fill of its own the list and its scrollbar showed through it on the way. */}
                       <View
-                        class="flex-1"
+                        class={`flex-1 ${panes.paper(1)}`}
                         style={panes.style(1)}
                         accessibilityElementsHidden={panes.hidden(1) || undefined}
                         importantForAccessibility={panes.hidden(1) ? "no-hide-descendants" : undefined}
+                        testID="settings-pane"
                       >
                         <If when={mobile()}>
                           <PageBar
