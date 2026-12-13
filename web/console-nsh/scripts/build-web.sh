@@ -32,6 +32,7 @@ html = html.replace(
   "</head>",
   `<style>html, body { background: ${first.background}; color: ${first.color}; }</style>\n<script>try{var P=${JSON.stringify(pages)};var t=localStorage.getItem("mistermorph.theme");if(!P[t])t=localStorage.getItem("mistermorph.colorScheme")==="dark"?"midnight":"";var c=P[t];if(c&&t!=="${DEFAULT_THEME}"){var s=document.createElement("style");s.textContent="html, body { background: "+c.background+"; color: "+c.color+"; }";document.head.appendChild(s);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",c.background);}}catch(e){}</script>\n</head>`,
 );
+// (lib/platform.ts APP_TITLE is the same title, for when no agent's name is in the tab.)
 html = html.replace("<title>Mister Morph</title>", "<title>Mistermorph Console</title>");
 fs.writeFileSync(file, html);
 JS

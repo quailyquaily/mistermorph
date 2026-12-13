@@ -216,6 +216,9 @@ export function dropHiddenFocus() {
   if (isBrowser()) void hostChannel.call("morph.dropHiddenFocus").catch(() => {});
 }
 
+/** The web page's own title, as the build writes it into index.html (scripts/build-web.sh). */
+export const APP_TITLE = "Mistermorph Console";
+/** The browser tab's title, or the desktop app's window title; the phone app has none. */
 export function setDocumentTitle(title: string) {
   if (hosted) void hostChannel.call("morph.title", { title }).catch(() => {});
 }
