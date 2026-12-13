@@ -105,3 +105,48 @@ Not checked
 - Browsers other than Chrome.
 - The troubleshooting and setup pages themselves (overview and login were tested).
 - Real desktop and phone apps (simulated only).
+
+
+## factory · review · 2026-12-13 11:49
+head: dd771a45eaf90914f0cd9de0c4ba41098e4a8035
+verdict: pass
+notes:
+- [P2] web/console-nsh/components/frame/AgentFavicon.tsx:62: an agent with no `agent_name` (and no persona name)
+  leaves the tab on `APP_TITLE`, while the Console shows a name for that agent. The switcher
+  (`Sidebar.tsx:251`, `personaName() || selectedEndpointItem()?.title`) and the installed web app's name
+  (`cmd/mistermorph/consolecmd/pwa.go:59`, `AgentName` then the endpoint's `name`) both fall back to the
+  endpoint's `name`; the new title stops at `agent_name` and ignores `name`, so two such agents share one
+  tab title. `AgentFavicon.tsx:69` passes `runtimeEndpointByRef(...)?.agent_name ?? ""`; the endpoint's row
+  (`selectedEndpointItem()?.title`) is the value the switcher shows and is already in this component (as
+  `selectedEndpointItem()?.image` at line 45). Trigger: a connected endpoint with `name: "Build box"`,
+  `agent_name: ""` and an empty persona name -> the switcher reads "Build box", the tab reads
+  "Mistermorph Console". `agent_name` empty is reachable:
+  `cmd/mistermorph/consolecmd/serve_endpoints_api_test.go:109`
+  (`ReturnsEmptyAgentNameWhenHealthDoesNotProvideIt`). Not P0/P1: the tab title is cosmetic and the usual
+  path (`agent_name` set) is right, and the plan chose `personaName() || agent_name` on purpose, so the
+  owner may keep it. If it changes, the test "an agent with no name leaves the app's own title" needs
+  updating (the local agent would then show its endpoint name).
+- [P3] web/console-nsh/components/frame/AgentFavicon.tsx:77: the phone half of the new test "the desktop
+  app and the phone app get no title: no morph.title" cannot fail: `lib/mobileHost.ts` answers
+  `morph.title` itself, so no `morph.title` host call is recorded for the phone and the test passes
+  whether or not a title would be sent. Harmless today (that handler does nothing): only the coverage
+  claim is overstated, not the behaviour.
+
+Scope: `origin/master...HEAD` on `factory/FT297-page-title-agent-name` (head dd771a45; 6 files:
+`Shell.tsx`, `frame/AgentFavicon.tsx`, `frame/personaSummary.ts`, `lib/platform.ts`,
+`scripts/build-web.sh`, `tests/agent-favicon.test.tsx`). The branch already merges cleanly with
+`origin/master`: no base merge was needed, so no conflict pass.
+
+Checked by the coder (no wrong-agent name under quick A→B→A→B switches with slow persona answers, no
+stale or blank title after logout, no favicon regression, no nsh reactivity trap) and by the manager
+(the P2 above, by reading `endpointDisplayItem`, `Sidebar.tsx:251`, `AgentSwitcher`'s fallback,
+`pwa.go` and the server test). Findings from both are above.
+
+Validation (manager, this run's worktree, umask 002, TMPDIR under the run dir):
+- `nsh check`: pass.
+- `nsh test --web-host tests/noHost.js tests/agent-favicon.test.tsx`: 12 tests, 12 passed.
+- The build's own runs still stand: `web/console-nsh/scripts/test.sh` 254 files, 0 failed; repo
+  `test` (gofmt/vet/go test) pass, and no Go file changed here.
+
+Residual risks: the phone test above cannot fail; the troubleshooting and setup pages and a real
+server with a real remote agent were not checked; browsers other than Chrome were not checked.
