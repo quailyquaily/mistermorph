@@ -194,8 +194,10 @@ indigo that can. Aojashin's sidebar is light, so its active item is marked in bl
   continuous, then the message in UI text. No word names the type; the mark's colour does (`danger`, `warn`, `accent`
   for a note, `ok`). The frame is a hairline mixed from the same colour, its corners the controls' 8 px, continuous
   (the console's corner scale: `docs/console/corners.md`); no fill, no shadow. Inline it sits in the flow; floating,
-  it is one line of the notice stack. A network failure gets a plain-language line, with the browser's message in the
-  tooltip. In the console: `AppNotice` and `AppNoticeHost`, in place of Quail's fence and toast.
+  it is one line of the notice stack. A floating notice fades in over 180 ms as it moves 6 px into place, up at the
+  bottom right and down under the phone's bar, and leaves the same way back, with no bounce; under reduced motion it
+  comes and goes at once. A network failure gets a plain-language line, with the browser's message in the tooltip. In
+  the console: `AppNotice` and `AppNoticeHost`, in place of Quail's fence and toast.
 - **Sections.** A titled block of a page, in place of Quail's card. Its head starts as a notice does, with the square
   mark in `accent`, then the title as a mono label in brackets (capitals, tracked +0.12 em; a name the user gave keeps
   its own case), the description in tertiary text, and an action area at the right end, all on a hairline. Three forms:

@@ -32,6 +32,10 @@ starts with a comment on why it is built the way it is; keep that when changing 
   staying mounted until out of sight; reopened on the way down, they turn back from where they
   are. Reduced motion: in place at once.
 - `DropdownMenu`, `SelectField` popups: drop in 4pt from the trigger with a fade (120 ms).
+- `NoticeHost`: a floating notice fades in as it moves 6pt into place (up at the bottom right, down
+  under the phone's bar) and leaves the same way back, `MOTION_NORMAL` both ways. One that has left
+  `lib/core/notices.js`' stack stays mounted in its place until it has faded out. Reduced motion: at
+  once.
 - `Button`: Vue's sizes (`md` 44, `sm` 38, `xs` 32, `xxs` 24pt), 500 weight, press overlay, hover
   colours with the ui-kit's transitions.
 - Tooltips: `Tip` (`tooltip={<Tip text="…" />}`) is the console's paper tooltip; `Button title`,

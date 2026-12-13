@@ -46,6 +46,13 @@
 .notice button:hover { background: var(--hover); color: var(--foreground); }
 .notice button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .notice svg { width: 14px; height: 14px; }
+/* In and out: it fades in as it moves 6px into place, and leaves the same way back. */
+.notice { animation: notice 180ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+.notice.leaving { animation-name: notice-out; animation-fill-mode: forwards; pointer-events: none; }
+.phone .notice { --away: -6px; }
+@keyframes notice { from { opacity: 0; translate: 0 var(--away, 6px); } }
+@keyframes notice-out { to { opacity: 0; translate: 0 var(--away, 6px); } }
+@media (prefers-reduced-motion: reduce) { .notice, .notice.leaving { animation: none; } }
 .stack { position: absolute; display: flex; flex-direction: column; gap: 8px; }
 .wide .stack { right: 16px; bottom: 16px; min-width: 320px; max-width: 480px; }
 .phone .stack { left: 12px; right: 12px; top: 65px; }
@@ -62,8 +69,9 @@ section { --r: var(--radius-card); border: 1px solid var(--line-soft); }
 .head::before { content: ""; width: 7px; height: 7px; border-radius: 1px; background: var(--blue); }
 h2 { margin: 0; font: 600 11px/15.4px var(--mono); letter-spacing: 1.1px; text-transform: uppercase; color: var(--subtle); }
 .head p { margin: 0; font-size: 12px; color: var(--muted-foreground); }
-.head .again { margin-left: auto; height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: transparent; font: 12px var(--sans); color: var(--subtle); cursor: pointer; }
-.head .again:hover { background: var(--hover); }
+.head .all { margin-left: auto; }
+.head button { height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: transparent; font: 12px var(--sans); color: var(--subtle); cursor: pointer; }
+.head button:hover { background: var(--hover); }
 .body { padding: 20px 16px; }
 .singles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
 .single { width: max-content; min-width: min(100%, 320px); max-width: min(100%, 480px); min-height: 38px; }
@@ -85,11 +93,11 @@ code { font: 12px var(--mono); }
   <header>
     <span class="kicker">Mister Morph · Console · floating notices</span>
     <h1>A status line, not a banner</h1>
-    <p class="intro">The floating toast after <code>DESIGN.md</code> §7, Notices: the square mark in the type's colour, the message in UI text, and a hairline mixed from the same colour, on the console's continuous corners. The corners here approximate the app's: in Chromium they follow the same curve, in other browsers they are circular. The close buttons work; “Show again” brings the notices back.</p>
+    <p class="intro">The floating toast after <code>DESIGN.md</code> §7, Notices: the square mark in the type's colour, the message in UI text, and a hairline mixed from the same colour, on the console's continuous corners. The corners here approximate the app's: in Chromium they follow the same curve, in other browsers they are circular. The close buttons work, “Dismiss all” sends a section's notices away together, and “Show again” brings them back: each fades in and out over a few pixels, or comes and goes at once where the system asks for less motion.</p>
   </header>
 
   <section>
-    <div class="head"><h2>One notice</h2><p>Each type alone, as wide as its message asks for: 320px at least, 480px at most</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>One notice</h2><p>Each type alone, as wide as its message asks for: 320px at least, 480px at most</p><button class="all" type="button">Dismiss all</button><button class="again" type="button">Show again</button></div>
     <div class="body singles">
       <div class="single" data-notices="error|Could not save the settings."></div>
       <div class="single" data-notices="warning|No microphone was found."></div>
@@ -99,14 +107,14 @@ code { font: 12px var(--mono); }
   </section>
 
   <section>
-    <div class="head"><h2>The stack</h2><p>Bottom right on a wide window, 16px in; every line as wide as the longest asks for</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>The stack</h2><p>Bottom right on a wide window, 16px in; every line as wide as the longest asks for</p><button class="all" type="button">Dismiss all</button><button class="again" type="button">Show again</button></div>
     <div class="window wide"><p class="copy" data-copy></p>
       <div class="stack" data-notices="error|Could not save the settings.;warning|No microphone was found.;info|The run had already ended.;success|Saved"></div>
     </div>
   </section>
 
   <section>
-    <div class="head"><h2>Long messages</h2><p>They wrap beside the mark, 480px at most; a network failure is said in plain words, the browser's message in its tooltip</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>Long messages</h2><p>They wrap beside the mark, 480px at most; a network failure is said in plain words, the browser's message in its tooltip</p><button class="all" type="button">Dismiss all</button><button class="again" type="button">Show again</button></div>
     <div class="window wide"><p class="copy" data-copy></p>
       <div class="stack" data-notices="error|Can't reach the server. Check the connection and try again.|Failed to fetch;error|Could not start the run: the runtime answered 503 and gave no reason for it. The job stays in the list and can be started again.;warning|Two files were left out:
 photo.heic is not an image the model reads
@@ -115,7 +123,7 @@ notes.pdf is over 20 MiB;success|Copied"></div>
   </section>
 
   <section>
-    <div class="head"><h2>Phone</h2><p>Under the top bar, the window's width less 12px on each side</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>Phone</h2><p>Under the top bar, the window's width less 12px on each side</p><button class="all" type="button">Dismiss all</button><button class="again" type="button">Show again</button></div>
     <div class="body phones">
       <div class="window phone"><div class="bar">Settings</div><p class="copy" data-copy></p>
         <div class="stack" data-notices="success|Saved"></div>
@@ -127,7 +135,7 @@ notes.pdf is over 20 MiB;success|Copied"></div>
   </section>
 
   <section>
-    <div class="head"><h2>Midnight</h2><p>The same tokens in the console's dark theme</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>Midnight</h2><p>The same tokens in the console's dark theme</p><button class="all" type="button">Dismiss all</button><button class="again" type="button">Show again</button></div>
     <div class="window wide midnight"><p class="copy" data-copy></p>
       <div class="stack" data-notices="error|Could not save the settings.;warning|No microphone was found.;info|The run had already ended.;success|Saved"></div>
     </div>
@@ -142,6 +150,7 @@ notes.pdf is over 20 MiB;success|Copied"></div>
       <dt>Frame</dt><dd>1px of the colour at 45%; 38px tall on one line; 8px between notices</dd>
       <dt>Corners</dt><dd>8px, continuous: the controls' <code>CONTROL_CORNERS</code>, from the theme's <code>radius-control</code></dd>
       <dt>Ground</dt><dd>The page's own <code>paper</code>, opaque, so the text under a floating notice does not show through; no tint and no shadow</dd>
+      <dt>Motion</dt><dd>In and out over 180ms (<code>MOTION_NORMAL</code>) on <code>cubic-bezier(0.2, 0, 0, 1)</code> (<code>MOTION_EASE</code>): it fades in as it moves 6px into place, up at the bottom right and down under the phone's bar, and leaves the same way back. It stays in its place until it has faded out; then the others close up. Reduced motion: at once</dd>
       <dt>Close</dt><dd>The plain 24px icon button; a soft fill on hover only</dd>
     </dl></div>
   </section>
@@ -153,6 +162,12 @@ for (const copy of document.querySelectorAll("[data-copy]")) copy.textContent = 
 // data-notices: "type|text|tooltip;…"
 const CLOSE = '<svg viewBox="0 0 256 256" aria-hidden="true" stroke="currentColor" stroke-linecap="round" stroke-width="16"><path d="M200 56 56 200M200 200 56 56"/></svg>';
 const part = (tag, name, text = "") => Object.assign(document.createElement(tag), { className: name, textContent: text });
+// Out of sight first, then out of the page, each on its own time; at once where nothing is animated.
+function leave(notice) {
+  notice.classList.add("leaving");
+  notice.setAttribute("aria-hidden", "true");
+  Promise.allSettled(notice.getAnimations().map((animation) => animation.finished)).then(() => notice.remove());
+}
 function fill(host) {
   host.replaceChildren(...host.dataset.notices.split(";").map((entry) => {
     const [type, text, tip = ""] = entry.split("|");
@@ -163,7 +178,7 @@ function fill(host) {
     close.type = "button";
     close.setAttribute("aria-label", "Dismiss");
     close.innerHTML = CLOSE;
-    close.onclick = () => notice.remove();
+    close.onclick = () => leave(notice);
     notice.append(part("span", "mark"), part("span", "text", text), close);
     return notice;
   }));
@@ -171,6 +186,9 @@ function fill(host) {
 document.querySelectorAll("[data-notices]").forEach(fill);
 for (const again of document.querySelectorAll(".again")) {
   again.onclick = () => again.closest("section").querySelectorAll("[data-notices]").forEach(fill);
+}
+for (const all of document.querySelectorAll(".all")) {
+  all.onclick = () => all.closest("section").querySelectorAll(".notice").forEach(leave);
 }
 </script>
 </body>

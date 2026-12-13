@@ -2950,6 +2950,8 @@ function ConfirmRows(props: { rows: ConfirmRow[] }) {
 
 type NoticeType = "error" | "warning" | "info" | "success";
 type NoticeItem = { id: string; type: NoticeType; text: string };
+/** A notice as drawn: in the stack, or (`leaving`) out of it and on its way off the screen. */
+type DrawnNotice = { item: NoticeItem; leaving: boolean };
 
 /** A notice's one colour, by type, on its hairline frame (the tints' "rest" step) and its square mark. */
 export const NOTICE_TONES: Record<NoticeType, { frame: string; mark: string }> = {
@@ -2966,6 +2968,8 @@ export const NOTICE_TONES: Record<NoticeType, { frame: string; mark: string }> =
 export const NOTICE_BOX = `flex-row items-start gap-2.5 ${CONTROL_CORNERS} border bg-paper py-2 pl-3 pr-1.5`;
 /** Its 7pt mark: a small mark, on the generic 2pt, the largest whose continuous curve fits it. */
 export const NOTICE_MARK = `size-[7px] rounded-(--radius) ${CONTINUOUS}`;
+/** How far it moves as it fades in and out, in points. */
+const NOTICE_TRAVEL = 6;
 
 /**
  * One line of the notice stack (design/DESIGN.md §7, Notices): the square mark in the type's colour,
@@ -2974,14 +2978,37 @@ export const NOTICE_MARK = `size-[7px] rounded-(--radius) ${CONTINUOUS}`;
  * under it would show through. A request that never reached the server is said in plain words, the
  * browser's own message in the tooltip. The mark and the close button stay centred on the message's
  * first line when it wraps.
+ *
+ * It fades in over a short way from the edge its stack is at (up from below at the bottom right, down
+ * from under the phone's top bar) and goes back the same way. While it leaves it takes no presses and
+ * screen readers pass over it; `onGone` says it is out of sight. Reduced motion: both at once.
  */
-function NoticeLine(props: { item: NoticeItem }) {
+function NoticeLine(props: DrawnNotice & { onGone: () => void }) {
   const tone = () => NOTICE_TONES[props.item.type];
   const network = () => props.item.type === "error" && isNetworkErrorMessage(props.item.text);
+  const away = () => (isMobile() ? -NOTICE_TRAVEL : NOTICE_TRAVEL);
+  const motion = createMotion({ initial: { opacity: 0, translateY: untracked(away) } });
+  // Its own answer alone starts a run: a new text, or another notice coming or going, starts none over.
+  const leaving = computed(() => props.leaving);
+  let seq = 0;
+  effect(() => {
+    const out = leaving();
+    untracked(() => {
+      const run = ++seq;
+      const timing = { duration: motionMs(MOTION_NORMAL), easing: MOTION_EASE };
+      // Each channel turns from where it is, so a notice that comes back on its way out does not jump.
+      void motion.translateY.timing(out ? away() : 0, timing);
+      void motion.opacity.timing(out ? 0 : 1, timing).then(() => {
+        if (out && run === seq) props.onGone();
+      });
+    });
+  });
   return (
     <View
       role="alert"
+      accessibilityElementsHidden={leaving() || undefined}
       class={`${NOTICE_BOX} ${tone().frame}`}
+      style={{ ...motion.style, pointerEvents: leaving() ? "none" : undefined }}
       tooltip={network() ? <Tip text={props.item.text} /> : undefined}
       testID={`notice-${props.item.type}`}
     >
@@ -3006,16 +3033,34 @@ function NoticeLine(props: { item: NoticeItem }) {
  * same, so the marks and the close buttons line up); on phones under the top bar, the screen's width
  * less the gutter, where it covers neither the bar's buttons (Back) nor the bottom navigation and the
  * composer (a notice saying to tap the mic again sat on the mic).
+ *
+ * A notice that has left the stack stays drawn in its place until it has faded out, each on its own
+ * time however many leave together. One pushed again by its id meanwhile (a page's error) comes back
+ * where it is.
  */
 export function NoticeHost(props: { class?: string }) {
+  const drawn = signal<DrawnNotice[]>([]);
+  effect(() => {
+    const stack = noticeState.items as NoticeItem[];
+    untracked(() => {
+      const before = drawn();
+      const kept = before.map(({ item }) => {
+        const current = stack.find((entry) => entry.id === item.id);
+        return { item: current ?? item, leaving: !current };
+      });
+      const added = stack.filter((item) => !before.some((line) => line.item.id === item.id));
+      drawn.set([...kept, ...added.map((item) => ({ item, leaving: false }))]);
+    });
+  });
+  const drop = (id: string) => drawn.set(drawn().filter((line) => line.item.id !== id));
   return (
     <View
       class={`absolute gap-2 ${isMobile() ? "left-3 right-3" : "bottom-4 right-4 min-w-80 max-w-120"} ${props.class ?? ""}`}
       style={{ pointerEvents: "box-none", top: isMobile() ? CHROME_BAR_HEIGHT + 8 : undefined }}
       testID="notice-host"
     >
-      <Each of={noticeState.items as NoticeItem[]} key={(item) => item.id}>
-        {(item) => <NoticeLine item={item()} />}
+      <Each of={drawn()} key={(line) => line.item.id}>
+        {(line) => <NoticeLine item={line().item} leaving={line().leaving} onGone={() => drop(line().item.id)} />}
       </Each>
     </View>
   );
