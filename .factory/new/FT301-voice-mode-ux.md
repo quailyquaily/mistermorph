@@ -1,6 +1,6 @@
 # Voice mode: show who is talking, keep both sides' last words, close button only
 
-## lyric · 2026-12-13 18:44
+## lyric · 2026-12-13 18:44 · barge-in 19:58
 
 Paths are under `web/console-nsh/`; lines are from `origin/master` @ `1771ad6e`.
 
@@ -39,13 +39,16 @@ Paths are under `web/console-nsh/`; lines are from `origin/master` @ `1771ad6e`.
 
 6. **Remove the hint text.** Delete the hint row (`VoiceMode.tsx:177`) and the same text in the composer strip (`ChatComposer.tsx:1307`), which lies under the voice screen.
    - Neither "Tap to interrupt" nor "Tap to send" is needed as a visible label: the only visible button is close.
-   - Keep both strings only as the screen-reader label of the tap target in item 7.
+   - Delete both strings: there is no visible or labelled tap any more. The close button keeps its own label.
 
-7. **Tap target. Owner to confirm; build the default unless told otherwise.**
-   - Finding: the microphone is closed while the agent thinks and speaks (`voiceConversation.ts:12-14`), so the tap is the only way to cut off a long reply without ending the conversation. It is also the only way to end a turn early in a noisy room.
-   - **Default (recommended):** remove the large zone. Keep `interrupt()` on a 240x240pt square centred on the drawing (`VISUAL_CENTRE_Y`), with no visible hint. The rest of the screen does nothing.
-   - Alternative: no tap at all. Closing is then the only way to stop a reply.
-   - Either way, the close button always ends the conversation, and the agent's task keeps running as today.
+7. **Voice interruption (barge-in), by the owner's decision: the person interrupts by speaking, not by tapping.**
+   - The microphone stays open while the agent thinks and speaks, instead of closing (`voiceConversation.ts:12-14`). It is used only for its level, not transcribed, while the reply is written.
+   - Trigger: the level is above the speech threshold and stays above it for 800 ms (the normal begin-of-speech gate is shorter; barge-in needs the longer one because of echo). On trigger: stop the audio playback, discard the remaining pieces, and go to `listening` as `interrupt()` does (`:381-389`). The tap zone and `interrupt()` as a user action go away; `interrupt()` remains internal for this path and the close button.
+   - Echo: the Android recorder uses `AudioSource.MIC` (`AndroidVoicePlatform.java:73`), which has no echo cancellation, so the agent's own TTS voice reaches the microphone. Two defences:
+     1. Prefer an echo-cancelled source when the host has one: on Android use `VOICE_RECOGNITION` (or `VOICE_COMMUNICATION`), falling back to `MIC` when `setAudioSource` throws. Check that `maxAmplitude()` still works on the chosen source; if it returns 0, keep `MIC` and rely on the gate only.
+     2. During `thinking` and `speaking`, raise the barge-in trigger level: require the level to exceed the speech threshold by 50% of the level last seen while `speaking` played back its own voice, or an absolute floor set from measured leakage. Pick one after measuring on the test phone; write the number in a named constant.
+   - The first 400 ms of `speaking` after each new piece starts does not arm the trigger: a clip's attack can leak into the mic.
+   - The close button always ends the conversation from every state, as today. The agent's task keeps running, as today.
 
 8. **Layout**, top to bottom: visual, agent status, the two text lines, close button.
 
@@ -76,7 +79,9 @@ Paths are under `web/console-nsh/`; lines are from `origin/master` @ `1771ad6e`.
 - [ ] With a long Chinese reply and a long English reply at 390x844 and 360x640, the newest words are visible. This also holds at the largest font size.
 - [ ] At the standard font size on those two screens, the text does not overlap the visual.
 - [ ] No "Tap to ..." text is drawn anywhere, in any language.
-- [ ] Default of item 7: a tap on the drawing interrupts, a tap elsewhere does nothing, and close ends the conversation from every state.
+- [ ] Speaking during `thinking` or `speaking` cuts the reply within about 1 s of sustained speech, on the test phone.
+- [ ] The agent's own voice does not trigger the interruption when it speaks, at the default volume, in a quiet room. Raising the volume to the max is allowed to trigger it once, never twice in a row.
+- [ ] A tap on the drawing does nothing; close ends the conversation from every state.
 - [ ] In all 3 styles, `hearing` and `transcribing` use the alt colour, the other states use `blue`, and the change has in-between colours.
 - [ ] Ridgelines move up for the user and down for the agent. On a change of direction no line jumps in position or opacity.
 - [ ] With reduced motion, colours and text change at once and the visual stands still.
