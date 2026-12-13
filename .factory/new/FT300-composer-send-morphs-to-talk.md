@@ -51,3 +51,17 @@ commit: 528649a3
 installs: none.
 test: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (all packages). `nsh check` in web/console-nsh passes. Console tests `tests/chat-composer.test.tsx` and `tests/voice-conversation-composer.test.tsx` pass.
 not checked: how the morph draws in the real Android, iOS and desktop apps; a live voice conversation with a real microphone. The UI changed and was looked at only in a headless Chrome at 900 and 390 wide (the button's position did not move), not on a device.
+
+## factory · review · 2026-12-13 14:25
+head: 528649a33b9354b0c74a4808ac536406993bdc95
+verdict: fix
+fix:
+- [P1] web/console-nsh/components/chat/ChatComposer.tsx:927: a second press of the same slot that just sent starts a live voice conversation. A double-click or double-tap on Send sends the draft, the POST answers in 10–150 ms, the draft clears and `sending` ends, and the second press (120–300 ms later) lands on the now-empty slot, which opens the full-window voice mode that then transcribes and sends what it hears. On base the same presses do nothing the second time. Ignore a talk press for about 500 ms after a press that sent, and add a double-press test to `tests/chat-composer.test.tsx`.
+notes:
+- [P2] web/console-nsh/components/chat/ChatComposer.tsx:956: no test checks which glyph the composer draws. The tests read a name `sendIconID()` works out separately from the `wave`/`tone` passed to the drawing, so flipping the glyph (`wave={!talks()}`) still passes all 49 composer/voice tests. Build the testID inside `SendTalkGlyph` from its own `wave`, or assert the drawn shape.
+- [P3] web/console-nsh/components/chat/ChatComposer.tsx:350: when the draft changes back mid-morph the glyph's colour jumps in one frame, while the comment at :324 says it returns from where it is.
+checked:
+- repository test command: gofmt clean, `go vet` exit 0, `go test ./...` 178 packages ok (umask 022). `nsh check` exit 0; `web/console-nsh/scripts/test.sh` 254 files, 0 failed.
+- morph in Chrome at 900 and 390 wide, frame by frame: strokes deform in place over ~260 ms, button stays 38×38 at the same position; reduced motion has no in-between shapes.
+- one way into talk only; the mic stays beside it; Enter never starts a conversation; a file, a send in progress or a recording keeps the slot as Send.
+- not verified: the morph in the real Android, iOS and desktop apps, the dark theme, or a conversation with a real microphone.
