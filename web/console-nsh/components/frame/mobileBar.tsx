@@ -2,7 +2,7 @@
 // over the foot of the page, so each page's main list ends with MobileBarSpacer to scroll its last
 // row clear of it.
 import type { JSX } from "nsh";
-import { platform, safeArea, signal, untracked, View } from "nsh";
+import { safeArea, signal, untracked, View } from "nsh";
 import { textPoints } from "../../lib/stores/index.js";
 import { shadowColor } from "../solidLook";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
@@ -56,7 +56,7 @@ const mobileNavUpRoom = () => mobileNavExpandedHeight() + BAR_BELOW + BAR_CLEARA
 export const BAR_SIDE = 16;
 export const BAR_INSET = 4;
 const BAR_BORDER = 0.5;
-/** The capsule's outer shadow (none on Android, where it would not follow the corners). */
+/** The capsule's outer shadow, the same on every platform: it follows the corners on Android too. */
 export const barShadow = () => `0 6px 20px ${shadowColor(0.1)}, 0 1px 3px ${shadowColor(0.06)}`;
 /**
  * The navigation panel's shadow at `progress` (0 up, 1 sunk): the capsule's own while it floats over
@@ -244,7 +244,7 @@ export function GlassCapsule(props: {
       style={{
         padding: BAR_INSET,
         ...glassStyle(),
-        boxShadow: platform.os === "android" ? undefined : barShadow(),
+        boxShadow: barShadow(),
         ...props.style,
       }}
     >

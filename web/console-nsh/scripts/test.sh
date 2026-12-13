@@ -112,6 +112,17 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/image-clip.log"
   fi
 fi
+# And the floating bars' shadow as it is mounted on each platform (scripts/bar-shadows.test.mjs).
+if [ "$all" -eq 1 ]; then
+  if node --test scripts/bar-shadows.test.mjs >"$logs/bar-shadows.log" 2>&1; then
+    echo "ok    scripts/bar-shadows.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- scripts/bar-shadows.test.mjs"
+    cat "$logs/bar-shadows.log"
+  fi
+fi
 # And the QR scanner's page (lib/qrScannerPage.js), which runs in a web view no test here opens:
 # against a browser made of fakes.
 if [ "$all" -eq 1 ]; then
