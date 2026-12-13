@@ -72,3 +72,14 @@ notes:
 - [P3] web/console-nsh/tests/bar-shadows.test.tsx:1: on its own the tsx test only catches the island guard; `scripts/bar-shadows.test.mjs` is what covers the capsule and the nav panel, and it does catch all three (verified by breaking each guard).
 - [P3] src/ui.tsx:2579: comment still says the bar has no Android shadow; it now does. No runtime effect.
 - Device check still open: the shadow's shape and the bottom-nav press regression need a real Android phone.
+
+## factory · 2026-12-14 00:40
+Shipped. Merged into `master` as `a96ba116` (merge commit for `factory/FT296-android-restore-shadows`
+@ `ce8e3211`), tagged `v0.3.187`, pushed.
+Tests on the merged base: `gofmt` clean, `go vet` clean, Console `nsh check` exit 0,
+`tests/bar-shadows.test.tsx` and `tests/mobile-nav-morph.test.tsx` pass, `scripts/bar-shadows.test.mjs` pass.
+`go test ./...`: one failure, `cmd/mistermorph/skillscmd` `TestRemoteSkillInstallMovesTheFetchedFilesIn`
+(3 subtests) — fails the same way on `origin/master` (eeb87346), pre-existing on base and unrelated
+to this Console-only change; not fixed here.
+No linked issue or PR to close. Branch kept (ship actions are merge, tag, push; no `clean`).
+Still not checked: the shadow shape and the bottom-nav press regression on a real Android device.
