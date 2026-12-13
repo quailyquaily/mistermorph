@@ -3,6 +3,7 @@
 import { expect, open, test, type App } from "nsh/test";
 import { clipLevels } from "../components/chat/clipLevels";
 import { createRidgelines, ridgeHeight, ridgeStrength } from "../components/frame/VoiceVisuals";
+import { wav } from "./wavClip";
 
 const USER = "voice-mode-user-words";
 const AGENT = "voice-mode-agent-words";
@@ -14,28 +15,6 @@ function buttons(app: App, selector: string) {
   type Node = { role?: string | null; label?: string | null; children?: Node[] | null };
   const all = (node: Node | null): string[] => (node ? [...(node.role === "button" ? [node.label ?? ""] : []), ...(node.children ?? []).flatMap(all)] : []);
   return all(app.accessibility(selector) as Node | null);
-}
-
-/** A 16-bit mono WAV of `samples` at `rate`, in base64; `open` leaves its lengths unsaid, as a streamed file does. */
-function wav(samples: number[], rate: number, open = false): string {
-  const bytes = new Uint8Array(44 + samples.length * 2);
-  const view = new DataView(bytes.buffer);
-  const text = (at: number, value: string) => [...value].forEach((letter, i) => view.setUint8(at + i, letter.charCodeAt(0)));
-  text(0, "RIFF");
-  view.setUint32(4, open ? 0xffffffff : 36 + samples.length * 2, true);
-  text(8, "WAVE");
-  text(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true);
-  view.setUint32(28, rate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  text(36, "data");
-  view.setUint32(40, open ? 0xffffffff : samples.length * 2, true);
-  samples.forEach((sample, i) => view.setInt16(44 + i * 2, sample, true));
-  return Buffer.from(bytes).toString("base64");
 }
 
 test("a clip's loudness is read from its samples, step by step", () => {
@@ -113,14 +92,27 @@ test("both sides' last words stay: the person's at the right, the agent's at the
   expect(says(USER, "yes")).toBe("full,leaving");
 }, SLOW_MS);
 
-for (const [width, height] of [[390, 844], [360, 640]]) {
-  test(`${width}x${height}: of long words the newest show, at the largest font size too, and they stand clear of the visual`, async () => {
-    const app = await open("./fixtures/voice-mode-app.tsx", { width, height, locale: "en-US", platform: "android", reducedMotion: true } as any);
+// The last one is a phone with a button bar.
+for (const [width, height, bottom] of [[390, 844, 0], [360, 640, 0], [360, 640, 48]]) {
+  test(`${width}x${height}${bottom ? ` over a ${bottom} pt button bar` : ""}: of long words the newest show, at the largest font size too, and they stand clear of the visual`, async () => {
+    const app = await open("./fixtures/voice-mode-app.tsx", {
+      width,
+      height,
+      locale: "en-US",
+      platform: "android",
+      reducedMotion: true,
+      safeArea: { top: 24, right: 0, bottom, left: 0 },
+    } as any);
     await app.waitFor("id:voice-mode");
     const box = (id: string) => app.layout(`id:${id}`)!;
     // How far the largest visual reaches under its middle (VoiceVisuals.tsx): the vector scope's circle, or the ridgelines' front.
-    const foot = height * 0.38 + Math.max(Math.min(width * 0.3, height * 0.19, 150), 91);
-    expect(box("voice-mode-status").y).toBeGreaterThan(foot);
+    const reach = Math.max(Math.min(width * 0.3, height * 0.19, 150), 91);
+    const field = box("voice-mode-field");
+    const middle = field.y + field.height * 0.38;
+    // Nor does it run under the status bar.
+    expect(middle - reach).toBeGreaterThan(24);
+    expect(box("voice-mode-status").y).toBeGreaterThan(middle + reach + 20);
+    expect(box("voice-mode-end").y + box("voice-mode-end").height).toBeLessThan(height - bottom);
     await app.press("id:to-speaking");
     await app.press("id:long");
     for (const size of ["standard", "largest"]) {
@@ -226,17 +218,25 @@ test("the visual is the one this device chose: the vector scope unless another w
   }
 }, SLOW_MS);
 
-test("with reduced motion every visual is drawn still", async () => {
-  const app = await open("./fixtures/voice-mode-app.tsx", { width: 390, height: 844, locale: "en-US", platform: "android", reduceMotion: true } as any);
+test("with reduced motion every visual is drawn still, the words change at once, and so does the mode", async () => {
+  const app = await open("./fixtures/voice-mode-app.tsx", { width: 390, height: 844, locale: "en-US", platform: "android", reducedMotion: true } as any);
   await app.waitFor("id:voice-mode-field");
+  // With motion these two would hold the layer, and the words it had, on their way out.
+  await app.press("id:hold");
+  await app.press("id:hold-words");
   for (const visual of ["vector", "oscilloscope", "ridgelines"]) {
     await app.waitFor(`id:voice-mode-visual.${visual}`);
     for (let i = 0; i < 3; i += 1) await app.press("id:next");
     await app.waitFor("THINKING");
     await app.press("id:next");
+    await app.waitFor("It is ten past nine.");
+    await app.press("id:to-thinking");
+    expect([app.count(`id:${USER}.full`), app.count(`id:${USER}-leaving`)]).toEqual([1, 0]);
+    await app.press("id:next");
     await app.press("id:next");
     // Off: the layer is gone at once, with no motion out.
     expect(app.count("id:voice-mode") + app.count("id:voice-mode-leaving")).toBe(0);
+    expect(app.count("text:held=no")).toBe(1);
     await app.press("id:next");
     await app.waitFor("LISTENING");
     await app.press("id:visual");

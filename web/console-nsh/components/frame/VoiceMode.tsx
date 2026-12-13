@@ -151,10 +151,13 @@ export function VoiceMode() {
         style={{ opacity: inness, pointerEvents: leaving() ? "none" : "auto" }}
         testID={leaving() ? "voice-mode-leaving" : "voice-mode"}
       >
-        {/* The visual grows about its own centre. */}
+        {/* The visual grows about its own centre. It goes up by the system's bar at the foot as the
+            words do, so it stands as far over them on a phone with one. */}
         <View
-          class="absolute inset-0"
+          class="absolute inset-x-0"
           style={{
+            top: -safeArea().bottom,
+            bottom: safeArea().bottom,
             pointerEvents: "none",
             transformOrigin: ["50%", `${VISUAL_CENTRE_Y * 100}%`],
             transform: [{ scale: inness.interpolate({ inputRange: [0, 1], outputRange: [VISUAL_FROM, 1] }) }],

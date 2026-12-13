@@ -152,6 +152,9 @@ Nothing in them jumps:
   alone says how high and how strong it is drawn, so turning round moves none of them by a jump.
 - Where the waves are comes from the time, so a frame that comes late moves nothing slower.
 
+The visual goes up by the system's bar at the foot of a phone's screen, as the words do, so the two
+stand as far apart with one as without.
+
 Under the visual stand the state (a mono kicker in muted capitals, like a section's) and both sides'
 last words: the person's at the right, two lines at most, and the agent's at the left, three lines
 at most. Of longer words the newest lines show. They stay through every state, and a conversation
