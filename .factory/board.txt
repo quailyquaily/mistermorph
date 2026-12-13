@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-4 at your gates | 5 with the agent | 276 done | 35 sent back
-Drawn Dec 13, 09:40 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 4 with the agent | 280 done | 36 sent back
+Drawn Dec 13, 12:28 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (5)                                 never built
     FT9     37d  Guard: redact streamed tool output instead of dropping it
@@ -11,40 +11,36 @@ BACKLOG (5)                                 never built
     FT252    9d  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
     FT285    1d  Journal: rotate the SQLite event log instead of the old JSONL
                  segments
-    FT296    1h  Android: restore box shadows on bottom nav, capsule and toolbar
+    FT296    4h  Android: restore box shadows on bottom nav, capsule and toolbar
                  ! Check the file: a section heading not in the form ## name ·
                    YYYY-MM-DD HH:MM
 
-NEW (4)                                     avg stay 2h
-    FT297    1h  Page title shows the agent name
-    FT298    1h  Unify list title font sizes: desktop 14px, mobile 16px
-    FT293   30m  Topic list load size, hide "load old" button, drop composer
-                 disclaimer
-    FT294    7m  Reorder jobs/contacts; move contacts entry into More menu on
+NEW (2)                                     avg stay 2h
+    FT299   19m  Notice polish: distinct info color, smooth exit reflow
+    FT300    6m  Composer: empty input turns the send button into the talk
+                 (voice conversation) entry; icons morph
+
+REVIEW (2)                                  avg stay 34m
+    FT293   57m  Reorder jobs/contacts; move contacts entry into More menu on
                  mobile
+    FT294   19m  Reorder jobs/contacts; move contacts entry into More menu on
+                 mobile (round 2)
 
-REVIEW (1)                                  avg stay 34m
-    FT295    1m  Mobile: make the focus button circular
-
-READY (4) [!]                               avg stay 5h
-  * FT286    5h  Keep Solo thread activity and unread markers in sync (round 2)
-                 > Check, then ship
-  * FT291    2h  Remove rtk support: bash rewrite code, option and config
-                 > Check, then ship
-  * FT287    2h  UI fixes batch: tags copy, settings transition ghost, jobs add
-                 button, composer send icon
-                 > Check, then ship
+READY (3) [!]                               avg stay 5h
   * FT292    1h  Remove the calendar view from jobs
                  > Check, then ship
+  * FT297   39m  Page title shows the agent name
+                 > Check, then ship
+  * FT298    1m  Unify list title font sizes: desktop 14px, mobile 16px
+                 > Check, then ship
 
-DONE (276)
-    FT283   21h  Profile icons: Settings Models cards must use the AI composer's
-                 model-vendor mapping
-    FT284   21h  Claude /usage parsing drops windows when the CLI adds progress
-                 segments
-    FT281    2d  Console: /clear also removes the topic's history
-    FT282    2d  Incognito mode for a topic, with a `privacy` model route
-    ... 272 more in .factory/done/
+DONE (280)
+    FT286    2h  Keep Solo thread activity and unread markers in sync (round 2)
+    FT287    2h  UI fixes batch: tags copy, settings transition ghost, jobs add
+                 button, composer send icon
+    FT291    2h  Remove rtk support: bash rewrite code, option and config
+    FT295    2h  Mobile: make the focus button circular
+    ... 276 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
