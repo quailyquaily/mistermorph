@@ -629,8 +629,9 @@ export async function call(name: string, data?: unknown): Promise<unknown> {
     case "morph.voice.support":
       return nativeVoice ? voiceCall("morph.voice.support").then((reason) => String(reason ?? "")) : "unsupported";
     case "morph.voice.start":
-      // `level`: the native part also tells how loud the microphone is (`morph.voice.level`).
-      return voiceCall("morph.voice.start", { level: nativeLevel && args.level === true });
+      // `level`: the native part also tells how loud the microphone is (`morph.voice.level`);
+      // `levelOnly`: the recording is there for nothing else.
+      return voiceCall("morph.voice.start", { level: nativeLevel && args.level === true, ...(args.levelOnly === true ? { levelOnly: true } : {}) });
     case "morph.voice.stop":
       return voiceStop();
     case "morph.voice.cancel":

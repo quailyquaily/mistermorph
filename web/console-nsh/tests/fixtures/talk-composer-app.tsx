@@ -62,10 +62,8 @@ mount(() => (
         start: "Voice conversation",
         end: "End voice conversation",
         status: { listening: "Listening...", hearing: "Hearing you...", thinking: "Thinking...", speaking: "Speaking..." },
-        tap: { hearing: "Tap to send", thinking: "Tap to interrupt", speaking: "Tap to interrupt" },
       }}
       onTalk={() => hear("talk")}
-      onTalkInterrupt={() => hear("interrupt")}
       onVoice={() => hear("voice")}
       onSubmit={() => hear("send")}
     />

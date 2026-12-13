@@ -14,7 +14,8 @@ import java.util.Map;
  *
  * <ul>
  *   <li>{@code start} asks for the microphone the first time (and after a refusal), then records;
- *   it answers {@code {ok}} or {@code {ok: false, error}} with {@code permission-denied},
+ *   it answers {@code {ok, echoCancelled}} (whether the phone takes its own speaker's sound out of
+ *   the recording) or {@code {ok: false, error}} with {@code permission-denied},
  *   {@code permission-blocked}, {@code no_mic}, {@code busy} or {@code cancelled}. Started with
  *   {@code level}, it tells the app how loud the microphone is ({@code morph.voice.level},
  *   {@code {level}}: the largest sample of the last tenth of a second, 0 to 1) ten times a second
@@ -57,6 +58,7 @@ final class VoiceController {
     private Reply pendingStart;
     // Whether the start that waits for the permission asked for the level.
     private boolean pendingLevel;
+    private boolean pendingLevelOnly;
     private VoicePlatform.Recording recording;
     // Tells the level of the recording under way, when its start asked for it.
     private VoicePlatform.Repeating meter;
@@ -76,7 +78,13 @@ final class VoiceController {
         return platform.hasMicrophone() ? "" : "no_mic";
     }
 
+    /** Starts a recording that is kept; {@code level}: it also tells how loud the microphone is. */
     synchronized void start(boolean level, Reply reply) {
+        start(level, false, reply);
+    }
+
+    /** {@code levelOnly}: the recording is there for its level alone, and is thrown away. */
+    synchronized void start(boolean level, boolean levelOnly, Reply reply) {
         if (closed || !foreground) {
             reply.resolve(failure("cancelled", ""));
             return;
@@ -90,12 +98,13 @@ final class VoiceController {
             return;
         }
         if (platform.hasPermission()) {
-            begin(reply, level);
+            begin(reply, level, levelOnly);
             return;
         }
         final int token = ++generation;
         pendingStart = reply;
         pendingLevel = level;
+        pendingLevelOnly = levelOnly;
         platform.requestPermission(outcome -> permissionAnswered(token, outcome));
     }
 
@@ -111,16 +120,16 @@ final class VoiceController {
         } else if (closed || !foreground) {
             reply.resolve(failure("cancelled", ""));
         } else {
-            begin(reply, pendingLevel);
+            begin(reply, pendingLevel, pendingLevelOnly);
         }
     }
 
-    private void begin(Reply reply, boolean level) {
+    private void begin(Reply reply, boolean level, boolean levelOnly) {
         final int token = ++generation;
         File file = null;
         try {
             file = platform.createRecordingFile();
-            recording = platform.startRecording(file, message -> recorderFailed(token, message));
+            recording = platform.startRecording(file, level, levelOnly, message -> recorderFailed(token, message));
             recordingFile = file;
         } catch (Exception e) {
             recording = null;
@@ -129,7 +138,9 @@ final class VoiceController {
             reply.resolve(failure("busy", message(e)));
             return;
         }
-        reply.resolve(success());
+        Map<String, Object> started = success();
+        started.put("echoCancelled", recording.echoCancelled());
+        reply.resolve(started);
         if (level) meter = platform.every(LEVEL_EVERY_MS, () -> tellLevel(token));
     }
 

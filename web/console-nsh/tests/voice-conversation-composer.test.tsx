@@ -1,6 +1,6 @@
 // The composer's part of a voice conversation: its last button, which is Send with something to
 // send and the way into a conversation without, its glyph moving from the one to the other; and, in
-// a conversation, its bar (what it does now, and what a tap on it does) in place of the mic.
+// a conversation, its bar (what it does now) in place of the mic.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { SEND_GLYPH_STROKES } from "../components/chat/ChatComposer";
@@ -27,7 +27,7 @@ function button(app: App) {
   return found.join(",");
 }
 
-test("in a conversation the composer's bar says what it does and takes the tap, and its button ends it", async () => {
+test("in a conversation the composer's bar says what it does and takes no press, and its button ends it", async () => {
   const app = await openComposer();
   await app.waitFor(TALK);
   await app.waitFor(MIC);
@@ -47,22 +47,24 @@ test("in a conversation the composer's bar says what it does and takes the tap, 
 
   await app.press("id:next");
   await app.waitFor("Hearing you...");
-  await app.waitFor("Tap to send");
-  await app.press("id:chat-composer-talk-strip");
-  await app.waitFor("heard=talk,interrupt");
+  // Plain text: no button for a screen reader either.
+  type Node = { role?: string | null; children?: Node[] | null };
+  const roles = (node: Node | null): string[] => (node ? [String(node.role ?? ""), ...(node.children ?? []).flatMap(roles)] : []);
+  const strip = roles(app.accessibility("id:chat-composer-talk-strip") as Node | null);
+  expect([strip.length > 0, strip.includes("button")]).toEqual([true, false]);
 
   // With words in the field too: the button ends the conversation, it does not send them.
   await app.type(INPUT, "typed meanwhile");
   expect(button(app)).toBe("talk.on");
   await app.press(TALK);
-  await app.waitFor("heard=talk,interrupt,talk");
+  await app.waitFor("heard=talk,talk");
   await app.clear(INPUT);
 
   await app.press("id:next");
   await app.waitFor("Thinking...");
   await app.press("id:next");
   await app.waitFor("Speaking...");
-  await app.waitFor("Tap to interrupt");
+  expect(app.texts().some((text) => text.startsWith("Tap to"))).toBe(false);
   // Nothing new starts in a disabled composer, but a conversation can be ended.
   await app.press("id:toggle-disabled");
   expect(app.enabled(TALK)).toBe(true);
@@ -107,6 +109,28 @@ for (const platform of ["linux", "android"] as const) {
     await app.wait(500);
     await app.press(TALK);
     expect(heard(app)).toBe("send,talk");
+  });
+}
+
+/** Whether the field has the focus, with which the keyboard is up on a phone: a key typed lands in it. */
+async function fieldFocused(app: App) {
+  const before = app.value(INPUT) ?? "";
+  await app.keyboard.press("`");
+  const landed = app.value(INPUT) !== before;
+  if (landed) await app.keyboard.press("backspace");
+  expect(app.value(INPUT) ?? "").toBe(before);
+  return landed;
+}
+
+for (const [platform, stays] of [["android", false], ["linux", true]] as const) {
+  test(`${platform}: starting a conversation ${stays ? "leaves the field its focus" : "lowers the keyboard"}`, async () => {
+    const app = await openComposer(platform);
+    await app.waitFor(TALK);
+    await app.press(INPUT);
+    expect(await fieldFocused(app)).toBe(true);
+    await app.press(TALK);
+    expect(heard(app)).toBe("talk");
+    expect(await fieldFocused(app)).toBe(stays);
   });
 }
 

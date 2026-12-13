@@ -162,13 +162,13 @@ export interface ChatComposerProps {
   voiceLabels?: { recording: string; transcribing: string; discard: string; previewOn: string; previewOff: string };
   /**
    * A voice conversation (components/chat/voiceConversation.ts): whether it is offered, its state
-   * ("off" outside one), how loud the microphone is (0 to 1), and the words for its button, its
-   * states (`status`, by state) and the hint of what a tap on its bar does (`tap`, by state).
+   * ("off" outside one), how loud the microphone is (0 to 1), and the words for its button and its
+   * states (`status`, by state).
    */
   talkAvailable?: boolean;
   talkState?: "off" | "starting" | "listening" | "hearing" | "transcribing" | "thinking" | "speaking";
   talkLevel?: number;
-  talkLabels?: { start: string; end: string; status: Record<string, string>; tap: Record<string, string> };
+  talkLabels?: { start: string; end: string; status: Record<string, string> };
   /**
    * Editing a sent message (FT140): its text, quoted on one line above the field with Cancel at the
    * right (the quote bar, the voice bar's shape); unset when nothing is being edited. Escape in the
@@ -233,9 +233,8 @@ export interface ChatComposerProps {
   onVoice?: () => void;
   onVoiceCancel?: () => void;
   onVoicePreviewToggle?: () => void;
-  /** Starts or ends the voice conversation; a tap on its bar ends the person's turn or cuts the agent off. */
+  /** Starts or ends the voice conversation. */
   onTalk?: () => void;
-  onTalkInterrupt?: () => void;
   onPreviewFile?: (item: ComposerFileItem) => void;
   onRemoveFile?: (item: ComposerFileItem) => void;
   onRequestCommands?: () => void;
@@ -910,6 +909,8 @@ export function ChatComposer(props: ChatComposerProps) {
   }
   function talk() {
     if (performance.now() - lastSendPress < TALK_AFTER_SEND_MS) return;
+    // As Send does: the voice mode has no field, and the keyboard would stand over its foot.
+    if (touchScreen()) Keyboard.dismiss();
     props.onTalk?.();
   }
   const sendVariant = (): CircleButtonVariant => {
@@ -1266,14 +1267,8 @@ export function ChatComposer(props: ChatComposerProps) {
           </View>
         </If>
         <If when={talkOn()}>
-          {/* The conversation's bar, the voice bar's shape: what it does now, and, pressed, the
-              person's turn ended or the agent cut off. */}
-          <BaseButton
-            class={COMPOSER_VOICE_BAR_CLASS}
-            onPress={() => props.onTalkInterrupt?.()}
-            accessibilityLabel={props.talkLabels?.status[props.talkState ?? ""] ?? ""}
-            testID="chat-composer-talk-strip"
-          >
+          {/* The conversation's bar, the voice bar's shape: what it does now. It takes no press. */}
+          <View role="text" class={COMPOSER_VOICE_BAR_CLASS} testID="chat-composer-talk-strip">
             <View class="size-4 items-center justify-center">
               <View
                 class={`size-2 rounded-full ${talkDot()}`}
@@ -1282,8 +1277,7 @@ export function ChatComposer(props: ChatComposerProps) {
               />
             </View>
             <Text class="flex-1 py-1 text-sm text-(--text-sm) text-foreground line-clamp-1">{props.talkLabels?.status[props.talkState ?? ""] ?? ""}</Text>
-            <Text class="pr-1.5 text-xs text-(--text-xs) text-muted-foreground">{props.talkLabels?.tap[props.talkState ?? ""] ?? ""}</Text>
-          </BaseButton>
+          </View>
         </If>
         <If when={voiceActive()}>
           <View role="text" class={COMPOSER_VOICE_BAR_CLASS} testID="chat-composer-voice-strip">

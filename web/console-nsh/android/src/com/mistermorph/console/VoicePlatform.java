@@ -24,9 +24,11 @@ interface VoicePlatform {
     /**
      * Opens the microphone and records into {@code file}. Throws when the microphone cannot be
      * opened (another app holds it, the recorder refuses its settings); then nothing is held.
-     * {@code onError} hears a failure after it started.
+     * {@code level}: its amplitude is measured (a voice conversation); without it, the plain
+     * microphone is used. {@code levelOnly}: the recording is there for its level alone, and is
+     * thrown away. {@code onError} hears a failure after it started.
      */
-    Recording startRecording(File file, RecordingErrorListener onError) throws Exception;
+    Recording startRecording(File file, boolean level, boolean levelOnly, RecordingErrorListener onError) throws Exception;
 
     /** Sends event {@code name} to the app (its {@code host.on(name, ...)}). */
     void send(String name, Map<String, Object> data);
@@ -52,6 +54,9 @@ interface VoicePlatform {
          * the first call.
          */
         int maxAmplitude();
+
+        /** Whether the phone takes what its own speaker plays out of the recording. */
+        boolean echoCancelled();
 
         /** Stops recording; false when it holds no audio (stopped at once, or the recorder failed). */
         boolean stop();

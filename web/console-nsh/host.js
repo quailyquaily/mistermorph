@@ -437,7 +437,8 @@ function createVoiceRecorder(player) {
       starting = true;
       let stream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // In a voice conversation the microphone is open while the agent speaks (voiceConversation.ts).
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
       } catch (error) {
         return { ok: false, error: error?.name || "failed", message: String(error?.message || "") };
       } finally {
@@ -459,7 +460,8 @@ function createVoiceRecorder(player) {
       recorder.start();
       if (preview) startPreview(rec, lang || navigator.language || "");
       if (level) rec.stopMeter = startLevelMeter(player, stream, () => current === rec);
-      return { ok: true };
+      // It is a wish: where the browser cannot take the page's own sound out, the track says so.
+      return { ok: true, echoCancelled: stream.getAudioTracks()[0]?.getSettings?.().echoCancellation !== false };
     },
     // Stops and keeps the recording as a file for morph.file.upload; null when nothing was recorded.
     stop() {

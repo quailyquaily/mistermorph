@@ -171,7 +171,6 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
           thinking: t("chat_talk_thinking"),
           speaking: t("chat_talk_speaking"),
         },
-        tap: { hearing: t("chat_talk_tap_send"), thinking: t("chat_talk_tap_interrupt"), speaking: t("chat_talk_tap_interrupt") },
       }}
       voiceElapsed={c.voice.elapsed()}
       voicePreview={c.voice.preview()}
@@ -210,7 +209,6 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       onRemoveWorkspace={() => c.removePendingWorkspace()}
       onRetryFile={(item) => c.retryComposerFile(item)}
       onTalk={() => c.talk.toggle()}
-      onTalkInterrupt={() => c.talk.interrupt()}
       onVoice={() => c.voice.toggle()}
       onVoiceCancel={() => c.voice.cancel()}
       onVoicePreviewToggle={() => c.voice.togglePreview()}
