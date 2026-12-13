@@ -86,30 +86,44 @@ on. The agent's task is not stopped.
 The microphone hears the speaker too: the agent's own voice, its echo. What can be heard of it is
 compared with how loud the clip is at that moment, which is read from the clip itself:
 
-- Nobody begins to cut in over the first 400 ms of a piece, counted from the clip's first sound: what
-  is heard then is the echo, and is measured. Whoever was talking already goes on, and what is heard
-  of them is not taken for the echo.
+- Nobody begins to cut in over the first 500 ms of a piece, counted from the clip's first sound.
+  Whoever was talking already goes on.
+- The echo is the loudest of what was heard in the last six seconds of the agent's voice while nobody
+  else was loud. So a mistake does not last: a quiet voice that began together with a piece cannot be
+  told from the echo, but once it was silent that long it can cut in.
 - The level must be above the loudness of speech by half of that echo (`CUT_IN_OVER_ECHO`), and
-  always above the echo itself. Where the clip is silent there is none.
-- What is louder than 30% of the clip (`ECHO_MOST`) is somebody, not the echo. So the echo is never
-  taken for a voice nobody can speak over.
-- If nobody goes on speaking within a second after the agent was cut off, it may have been the
-  speaker. Up to those 30% what was heard counts as the echo, so the agent is not cut off by the same
-  again. Louder, it was somebody who stopped to think, and nothing is learnt from it. When that
-  happens twice in a conversation, the host is taken to cancel little of the echo: from then on what
-  is heard over the first 400 ms of a piece is believed to be the echo however loud it is.
+  always above the echo itself.
+- Three things tell somebody from the echo, however quiet they are. What is louder than 30% of the
+  clip (`ECHO_MOST`) is somebody, so the echo is never taken for a voice nobody can speak over. Where
+  the clip is silent there is no echo: who was loud then is somebody for as long as they go on. And
+  the echo begins with the piece: where a piece could be heard for 300 ms already, what is suddenly
+  four times louder is somebody.
+
+The agent may cut itself off once (at full volume, say), and never twice in a row. If nobody goes on
+speaking within a second after it was cut off, it may have been the speaker, and from then on cutting
+in takes half as much again as the loudest that was heard then (`SUSPECT_OVER`). An echo that loud is
+there whenever the agent speaks. So after a second of the agent's voice with nothing near it
+(`SUSPECT_NEAR`) it was somebody who stopped to think, and they cut in as before.
 
 All of this needs a host that takes most of the echo out of the recording before. A host says so when
-it starts a recording (`echoCancelled`). Where it does not, the agent would cut itself off, so nobody
-can cut in there: the microphone is closed while the agent thinks and speaks, the reply is heard out,
-and the cross ends the conversation.
+it starts a recording (`echoCancelled`). Where it does not, the agent would cut itself off as soon as
+it speaks. There the person can cut in while the agent thinks, between two pieces of a reply too,
+since nothing plays then. While it speaks the microphone is closed: the piece is heard out, and the
+cross ends the conversation.
 
 | Host | Microphone | Cutting in |
 |---|---|---|
 | Android app | `VOICE_COMMUNICATION`, which has the phone's echo cancellation. The mic's dictation records from the same source | yes |
-| Android app on a phone without it | Where the phone refuses that source, `VOICE_RECOGNITION`, then `MIC`. Where the source reports no loudness at all for three seconds, and never did, the recording goes on from `MIC` (`DeafSource.java`), and later ones begin with it once that was heard | no |
-| Web page | `getUserMedia({ audio: true })`, where browsers cancel echoes unless told otherwise | yes |
-| Desktop app | The plain microphone, with no echo cancellation | no |
+| Android app on a phone without it | Where the phone refuses that source, `VOICE_RECOGNITION`, then `MIC`; or where that source is deaf, `MIC` (see below) | while the agent thinks |
+| Web page | `getUserMedia` with `echoCancellation: true`; the track says whether the browser does it | yes; where the browser does not, while the agent thinks |
+| Desktop app | The plain microphone, with no echo cancellation | while the agent thinks |
+
+On some phones the echo-cancelled source records and reports no loudness at all. But it also takes
+the noise out, so a quiet room sounds just the same. `DeafSource.java` tells the two apart. Where the
+source says nothing for the first three seconds of the person's turn, and never said anything before,
+the recording goes on from `MIC`. The next one begins with the better source again. Only after three
+recordings in which `MIC` then heard somebody speak do the recordings begin with `MIC`, for as long as
+the app runs. No source is judged by the recordings made to hear the person cut in.
 
 The thresholds (the constants in `voiceConversation.ts`) have not been tuned on a phone yet. They
 need to be: Android's source also suppresses noise and evens out the level.
@@ -208,7 +222,9 @@ A host offers the conversation by naming two features and answering their calls:
 - `voiceLevel`: a recording started with `level: true` sends `morph.voice.level` events,
   `{"level": 0..1}`, the largest sample since the last event, about ten a second. The start's answer
   says whether the host keeps what its own speaker plays out of the recording,
-  `{"ok": true, "echoCancelled": true}`; without it, nobody can cut in by speaking.
+  `{"ok": true, "echoCancelled": true}`; without it, the person can cut in only while the agent
+  thinks. A recording started with `levelOnly: true` as well is there for its level alone, and is
+  thrown away: its silence says nothing about the microphone.
 - `audioPlay`: `morph.audio.play {data, type}` plays a clip (`data` is the file in base64) and
   answers `{"ok": true}` when it ended, or `{"ok": false, "error"}` (`"stopped"` after
   `morph.audio.stop`).

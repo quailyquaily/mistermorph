@@ -35,11 +35,14 @@ function setup(options: SetupOptions = {}) {
   let clock = 1000;
   let recordings = 0;
   let starts = 0;
+  // Which of the recordings were started for their level alone.
+  const levelOnly: boolean[] = [];
   const recorder: ConversationRecorder = {
     available: () => true,
     levels: () => options.levels !== false,
     start: async (args) => {
       log.push(`start${args.level ? " level" : ""}`);
+      levelOnly.push(args.levelOnly === true);
       const cancelled = options.echoCancelled ?? [true];
       const echoCancelled = cancelled[Math.min(starts, cancelled.length - 1)];
       starts += 1;
@@ -134,7 +137,7 @@ function setup(options: SetupOptions = {}) {
     playing.shift()!.end();
     await settle();
   };
-  return { talk, log, mic, say, reply, scope, errors, sent, playing, endClip, hostEnds: (reason: string) => onEnded({ reason, message: "" }) };
+  return { talk, log, levelOnly, mic, say, reply, scope, errors, sent, playing, endClip, hostEnds: (reason: string) => onEnded({ reason, message: "" }) };
 }
 
 test("a turn: heard from the level, sent, the reply read aloud, then it listens again", async () => {
@@ -188,6 +191,8 @@ test("a turn: heard from the level, sent, the reply read aloud, then it listens 
   await t.endClip();
   expect(t.talk.state()).toBe("listening");
   expect(t.log.at(-1)).toBe("start level");
+  // The one in between was there to hear them cut in, and for nothing else.
+  expect(t.levelOnly).toEqual([false, true, false]);
   expect(t.errors).toEqual([]);
 });
 
@@ -384,43 +389,164 @@ test("the agent's voice is measured from the first sound of its clip, not from w
   expect(t.talk.state()).toBe("listening");
 });
 
-test("an echo too loud for a host that cancels it cuts the agent off twice, not again", async () => {
-  const t = await speaking(["one", "two", "three"], { sound: LATE_CLIP });
+/** The person says the next thing, and the agent answers. */
+async function nextReply(t: ReturnType<typeof setup>) {
+  await t.say();
+  t.reply.set({ text: "Another answer. And more.", done: true, failed: false });
+  await settle();
+  expect(t.talk.state()).toBe("speaking");
+}
+
+test("an echo too loud for a host that cancels it cuts the agent off once, not again", async () => {
+  const t = await speaking(["one", "two", "three", "four"], { sound: LATE_CLIP });
   const ECHO = [0.31, 0.36, 0.28, 0.34];
-  for (const cutsIn of [true, true, false]) {
+  for (const cutsIn of [true, false, false]) {
     t.mic(0.01, 500);
     t.mic(ECHO, 3000);
     await settle();
     expect(t.talk.state()).toBe(cutsIn ? "listening" : "speaking");
-    if (!cutsIn) break;
-    // The speaker is silent, and nobody goes on.
+    // Heard out, unless it was cut off; then the speaker is silent, and nobody goes on.
+    while (t.playing.length > 0) await t.endClip();
     t.mic(0.01, 1500);
-    await t.say();
-    t.reply.set({ text: "Another answer. And more.", done: true, failed: false });
-    await settle();
+    await nextReply(t);
   }
   // Louder than that echo still cuts in.
+  t.mic(0.01, 500);
+  t.mic(ECHO, 1000);
+  expect(t.talk.state()).toBe("speaking");
   t.mic([0.6, 0.75, 0.55], 900);
   await settle();
   expect(t.talk.state()).toBe("listening");
 });
 
-test("on a host that does not cancel the speaker's echo nobody cuts in: the microphone is closed until it listens", async () => {
-  const t = await speaking(["go on"], { echoCancelled: [false], sound: CLIP });
-  expect(t.log.filter((line) => line === "start level").length).toBe(1);
-  // Nor do levels that come all the same.
+test("however an echo comes and goes with the agent's words, it never cuts it off twice in a row", async () => {
+  let seed = 7;
+  const random = (from: number, to: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return from + ((to - from) * seed) / 2147483647;
+  };
+  let cuts = 0;
+  for (let conversation = 0; conversation < 40; conversation += 1) {
+    // Words of 200 ms with gaps between some, and a breath every two seconds or so.
+    const sound: [ms: number, loud: number][] = [];
+    for (let i = 0; i < 40; i += 1) sound.push([200, random(0.3, 0.7)], [i % 10 === 9 ? 400 : random(0, 1) < 0.3 ? 100 : 0, 0]);
+    const levels = sound.flatMap(([ms, loud]) => Array(ms / 100).fill(loud) as number[]);
+    const share = random(0.35, 0.9);
+    const t = await speaking(Array(6).fill("go on"), { sound });
+    let last = false;
+    for (let reply = 0; reply < 5; reply += 1) {
+      // The speaker is 200 ms late, and how much of it is left changes from word to word.
+      for (let at = 0; at < levels.length && t.talk.state() === "speaking"; at += 1) t.mic(Math.max(0.01, (levels[at - 2] ?? 0) * share * random(0.6, 1.4)), 0);
+      await settle();
+      const cut = t.talk.state() === "listening";
+      expect(cut && last).toBe(false);
+      last = cut;
+      cuts += cut ? 1 : 0;
+      while (t.playing.length > 0) await t.endClip();
+      t.mic(0.01, 1500);
+      await nextReply(t);
+    }
+  }
+  // It is loud enough to.
+  expect(cuts).toBeGreaterThan(30);
+});
+
+// A voice that is no louder than an echo may be.
+const QUIET = [0.14, 0.11, 0.16, 0.12];
+
+for (const [name, sound] of CLIPS) {
+  test(`${name}: a quiet voice is not taken for the echo when it begins after the piece, nor for long when it begins with it`, async () => {
+    // Four tenths of a second after it, where an echo would have been heard.
+    const t = await speaking(["go on"], { sound });
+    t.mic(0.01, 300);
+    t.mic(QUIET, 800);
+    expect(t.talk.state()).toBe("speaking");
+    t.mic(QUIET, 0);
+    await settle();
+    expect(t.talk.state()).toBe("listening");
+
+    // Together with it, nothing tells the two apart; once they were silent, they can cut in.
+    const s = await speaking(["go on"], { sound: sound && [[20000, 0.6]] });
+    s.mic(QUIET, 2000);
+    expect(s.talk.state()).toBe("speaking");
+    s.mic(0.01, 6500);
+    s.mic(QUIET, 600);
+    expect(s.talk.state()).toBe("speaking");
+    s.mic(QUIET, 0);
+    await settle();
+    expect(s.talk.state()).toBe("listening");
+  });
+
+  test(`${name}: a cut-in nobody went on after does not decide the rest of the conversation`, async () => {
+    const t = await speaking(["one", "two", "three"], { sound });
+    t.mic(0.01, 1200);
+    t.mic(VOICE, 800);
+    await settle();
+    expect(t.talk.state()).toBe("listening");
+    t.mic(0.01, 1500);
+    // The next reply is heard out, and the speaker is not heard in it: it was the person.
+    await nextReply(t);
+    t.mic(0.01, 1200);
+    while (t.playing.length > 0) await t.endClip();
+    // So who begins together with the one after it is not taken for the speaker.
+    await nextReply(t);
+    t.mic(VOICE, 1500);
+    await settle();
+    expect(t.talk.state()).toBe("listening");
+  });
+}
+
+test("a voice that goes on through the agent's breath is somebody, however quiet", async () => {
+  const t = await speaking(["go on"], { sound: [[2000, 0.6], [900, 0], [6000, 0.6]] });
+  t.mic(QUIET, 2200);
+  expect(t.talk.state()).toBe("speaking");
+  t.mic(QUIET, 900);
+  await settle();
+  expect(t.talk.state()).toBe("listening");
+});
+
+test("on a host that does not cancel the speaker's echo the person cuts in while the agent thinks, not while it speaks", async () => {
+  const opened = (t: ReturnType<typeof setup>) => t.log.filter((line) => line === "start level" || line === "cancel" || line.startsWith("play ")).slice(1);
+  const t = setup({ heard: ["one", "two", "three"], echoCancelled: [false], sound: CLIP });
+  await settle();
+  t.talk.start();
+  await settle();
+  await t.say();
+  expect([t.talk.state(), opened(t)]).toEqual(["thinking", ["start level"]]);
+  t.mic(VOICE, 700);
+  expect(t.talk.state()).toBe("thinking");
+  t.mic(VOICE, 100);
+  await settle();
+  expect(t.talk.state()).toBe("listening");
+
+  // The microphone is closed before the first piece plays, and levels that come all the same are not heard.
+  await t.say();
+  t.reply.set({ text: "It is ten past nine. Your next", done: false, failed: false });
+  await settle();
+  expect([t.talk.state(), opened(t).slice(-3)]).toEqual(["speaking", ["start level", "cancel", "play It is ten past nine."]]);
   t.mic(VOICE, 5000);
   await settle();
   expect(t.talk.state()).toBe("speaking");
-  while (t.playing.length > 0) await t.endClip();
+  // Between two pieces it thinks again: the microphone is open, and the end of the piece is nobody.
+  await t.endClip();
+  expect([t.talk.state(), opened(t).at(-1)]).toEqual(["thinking", "start level"]);
+  t.mic(0.6, 300);
+  t.mic(0.01, 100);
+  t.mic(VOICE, 600);
+  expect(t.talk.state()).toBe("thinking");
+  t.mic(VOICE, 100);
+  await settle();
   expect(t.talk.state()).toBe("listening");
-  expect(t.log.filter((line) => line === "start level").length).toBe(2);
-  t.mic(VOICE, 300);
-  expect(t.talk.state()).toBe("hearing");
+  // Heard out, it listens.
+  await t.say();
+  t.reply.set({ text: "Another answer.", done: true, failed: false });
+  await settle();
+  await t.endClip();
+  expect([t.talk.state(), opened(t).slice(-3)]).toEqual(["listening", ["cancel", "play Another answer.", "start level"]]);
 
-  // A phone that went over to its plain microphone meanwhile: what it opened to hear them cut in is closed again.
+  // A phone that went over to its plain microphone since it listened: the same.
   const s = await speaking(["go on"], { echoCancelled: [true, false], sound: CLIP });
-  expect(s.log.filter((line) => line === "start level" || line === "cancel")).toEqual(["start level", "start level", "cancel"]);
+  expect(opened(s)).toEqual(["start level", "cancel", "play A long answer begins."]);
   s.mic(VOICE, 5000);
   expect(s.talk.state()).toBe("speaking");
 });
