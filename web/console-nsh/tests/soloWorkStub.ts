@@ -33,6 +33,8 @@ export interface World {
   /** The most topics a page has, whatever is asked for. */
   pageSize: number;
   activity: any[];
+  /** The runtime's time as its activity says it (left out: an earlier runtime, which does not). */
+  now?: string;
   runs: any[];
   finished: any[];
   tasks: any[];
@@ -76,7 +78,7 @@ export function soloApi(all: World): Record<string, ApiHandler> {
       return { body: { items: from === 0 ? [SOLO, ...items] : items, next_cursor: from + size < list.length ? String(from + size) : "" }, ...late(w, "/topics") };
     },
     "GET /proxy:/topics/activity": (request) =>
-      failing(request, "/topics/activity") ?? { body: { topics: of(request).activity }, ...late(of(request), "/topics/activity") },
+      failing(request, "/topics/activity") ?? { body: { now: of(request).now, topics: of(request).activity }, ...late(of(request), "/topics/activity") },
     "GET /proxy:/todo/runs": (request) =>
       failing(request, "/todo/runs") ?? { body: { runs: of(request).runs, finished: of(request).finished }, ...late(of(request), "/todo/runs") },
     "GET /proxy:/todo/tasks": (request) => ({ body: { tasks: of(request).tasks, runs: of(request).runs } }),

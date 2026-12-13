@@ -404,8 +404,13 @@ func (routes *routeRegistration) registerTaskRoutes() {
 			http.Error(w, "task reader is unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		topics := topicActivity(reader, awaitingAnswer)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"topics": topicActivity(reader, awaitingAnswer)})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			// The clock the completion times are from: the reader's own may be behind or ahead of it.
+			"now":    time.Now().UTC().Format(time.RFC3339Nano),
+			"topics": topics,
+		})
 	})
 
 	mux.HandleFunc("/topics/layout", func(w http.ResponseWriter, r *http.Request) {

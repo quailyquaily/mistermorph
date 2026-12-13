@@ -125,7 +125,6 @@ type StaticBashConfig struct {
 	DenyPaths       []string
 	PathExtra       []string
 	InjectedEnvVars []shellenv.InjectedEnvVar
-	Rewrite         builtin.BashRewriteConfig
 	Elevation       elevate.Config
 }
 
@@ -254,10 +253,6 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 			DenyPaths:       append([]string(nil), reader.GetStringSlice("tools.bash.deny_paths")...),
 			PathExtra:       append([]string(nil), reader.GetStringSlice("tools.bash.path_extra")...),
 			InjectedEnvVars: shellenv.InjectedEnvVarsFromConfig(reader.Get("tools.bash.injected_env_vars")),
-			Rewrite: builtin.BashRewriteConfig{
-				Enabled: reader.GetBool("tools.bash.rewrite.enabled"),
-				Binary:  strings.TrimSpace(reader.GetString("tools.bash.rewrite.binary")),
-			},
 			Elevation: elevate.Config{
 				Key:             "tools.bash.elevation",
 				Enabled:         reader.GetBool("tools.bash.elevation.enabled"),
@@ -424,7 +419,6 @@ func RegisterStaticTools(reg *tools.Registry, cfg StaticRegistryConfig, selected
 		bt.DenyPaths = append([]string(nil), cfg.Bash.DenyPaths...)
 		bt.PathExtra = append([]string(nil), cfg.Bash.PathExtra...)
 		bt.InjectedEnvVars = shellenv.CloneInjectedEnvVars(cfg.Bash.InjectedEnvVars)
-		bt.Rewrite = cfg.Bash.Rewrite
 		bt.Elevation = cfg.Bash.Elevation
 		if cfg.Common.AuthenticatedHTTPConfigured {
 			// Safety default: allow bash for local automation, but deny curl when authenticated HTTP is configured.

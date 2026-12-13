@@ -245,6 +245,19 @@ const visibilityListeners = new Set<() => void>();
 /** Whether the page or window is shown and has focus (for notifications and polling). */
 export const isVisible = () => visible;
 export const hasFocus = () => focused;
+/** A desktop may have missed a focus event. Check the window itself before acknowledging a reply. */
+export const canReadLiveWindowAttention = () => isDesktop() && hasFeature("windowAttention");
+export async function readLiveWindowAttention(): Promise<{ visible: boolean; focused: boolean } | null> {
+  try {
+    const reading = (await hostChannel.call("morph.visibility.get", {}, { timeout: 1000 })) as { visible?: unknown; focused?: unknown } | null;
+    if (typeof reading?.visible === "boolean" && typeof reading.focused === "boolean") {
+      return { visible: reading.visible, focused: reading.focused };
+    }
+  } catch {
+    // Without a reliable answer, leave the reply unread and try again on the next look.
+  }
+  return null;
+}
 export function onVisibilityChange(listener: () => void) {
   visibilityListeners.add(listener);
   return () => {

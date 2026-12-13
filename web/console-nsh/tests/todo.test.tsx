@@ -1694,7 +1694,14 @@ test("the list's parts have the design's sizes: a one-line row with round button
   expect(size(desktop, "id:todo-row-topic-j-uptime")).toEqual([32, 32]);
   expect(size(desktop, "id:todo-row-stop-j-pr")).toEqual([32, 32]);
   expect(size(desktop, "id:todo-search-box")).toEqual([260, 34]);
-  expect(size(desktop, "id:todo-add")).toEqual([34, 34]);
+  // Add is the console's shared button with its glyph (`Button` sm), in the middle of the head beside the search.
+  expect(size(desktop, "id:todo-add")).toEqual([38, 38]);
+  expect(desktop.count("id:todo-add >> id:todo-add-glyph.primary-foreground")).toBe(1);
+  const middle = (selector: string) => {
+    const at = desktop.layout(selector)!;
+    return at.y + at.height / 2;
+  };
+  expect(Math.abs(middle("id:todo-add") - middle("id:todo-search-box"))).toBeLessThanOrEqual(0.5);
   // The head's order: the search, Add, then the views' tabs.
   const x = (selector: string) => desktop.layout(selector)!.x;
   expect(x("id:todo-search-box")).toBeLessThan(x("id:todo-add"));
