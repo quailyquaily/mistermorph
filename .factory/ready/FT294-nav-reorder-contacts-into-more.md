@@ -112,3 +112,14 @@ Test result
 Not checked
 - A real phone, or finger scrolling.
 - A build that fills the sidebar.bottom_left slot (empty here).
+
+## factory · review · 2026-12-13 13:41
+head: 9fb19f63883a86d1c58df841156915bf505f6e58
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/frame/MobileBottomNav.tsx:297: at 640x320 the sheet is cut just after the Usage row and the scroll bar stays hidden until you scroll or hover, so nothing shows Settings is below. Use `EdgeScroll`/`createScrollEdges`, which fade a cut edge on web and desktop.
+- [P3] web/console-nsh/tests/todo-job-bar.test.tsx:127: the comment and assertion still say "five slots on a 390pt phone" (mobile-nav-morph.test.tsx:71-72 too); now four. Stale only; they pass either way.
+
+Round 2 check: both round-1 fixes hold. The More rows scroll in their sheet at 640x320 and 568x320 (a tap on Settings opens /settings, also at the largest font size), and where they fit the sheet is as tall as its rows; the new landscape test fails if the `Scroll` or its `maxHeight` is removed. The rotation test now waits for the turned layout, not 300ms. The request is met: sidebar order Chat, Todo, Contacts, Memories, | Stats, Settings; phone bar Chat, Todo, More, Agent; More lists Contacts first; contacts stays a navigation root. The branch merges cleanly with origin/master (45bdef3e).
+
+Checked by the coder: `test` (gofmt and vet clean; go test 177 packages ok, the one skillscmd failure is the machine's umask 077 and fails the same way on base), `nsh check`, the full Console suite (254 files, 0 failed, 455s; some files passed only on a rerun under load, all from nsh bundler errors). Not checked: real iOS/Android devices and the packaged desktop app; no test covers the inner overflow-hidden of the More scroll box. Note for the owner: Mod+2 still opens Contacts and Mod+3 Jobs, so the keyboard shortcuts no longer match the new sidebar order (kept on purpose).
