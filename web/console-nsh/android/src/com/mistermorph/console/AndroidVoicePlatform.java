@@ -82,8 +82,8 @@ final class AndroidVoicePlatform implements VoicePlatform {
     }
 
     @Override
-    public Recording startRecording(File file, RecordingErrorListener onError) throws Exception {
-        return new MicrophoneRecording(file, onError);
+    public Recording startRecording(File file, boolean levelOnly, RecordingErrorListener onError) throws Exception {
+        return new MicrophoneRecording(file, levelOnly, onError);
     }
 
     /** A recording on a MediaRecorder, or on a second one where the first one's source was deaf. */
@@ -95,10 +95,11 @@ final class AndroidVoicePlatform implements VoicePlatform {
         // The one of AUDIO_SOURCES it records from.
         private int source;
 
-        MicrophoneRecording(File file, RecordingErrorListener onError) throws Exception {
+        MicrophoneRecording(File file, boolean levelOnly, RecordingErrorListener onError) throws Exception {
             this.file = file;
             this.onError = onError;
             open(deaf.plainOnly() ? PLAIN_SOURCE : AUDIO_SOURCES);
+            deaf.begins(levelOnly);
         }
 
         /** Records into the file from the first of {@code sources} that the phone takes. */
@@ -120,7 +121,6 @@ final class AndroidVoicePlatform implements VoicePlatform {
                 throw e;
             }
             recorder = opened;
-            deaf.opened();
         }
 
         private int takeSource(MediaRecorder opened, int[] sources) {

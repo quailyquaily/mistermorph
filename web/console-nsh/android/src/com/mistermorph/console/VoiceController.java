@@ -58,6 +58,7 @@ final class VoiceController {
     private Reply pendingStart;
     // Whether the start that waits for the permission asked for the level.
     private boolean pendingLevel;
+    private boolean pendingLevelOnly;
     private VoicePlatform.Recording recording;
     // Tells the level of the recording under way, when its start asked for it.
     private VoicePlatform.Repeating meter;
@@ -77,7 +78,13 @@ final class VoiceController {
         return platform.hasMicrophone() ? "" : "no_mic";
     }
 
+    /** Starts a recording that is kept; {@code level}: it also tells how loud the microphone is. */
     synchronized void start(boolean level, Reply reply) {
+        start(level, false, reply);
+    }
+
+    /** {@code levelOnly}: the recording is there for its level alone, and is thrown away. */
+    synchronized void start(boolean level, boolean levelOnly, Reply reply) {
         if (closed || !foreground) {
             reply.resolve(failure("cancelled", ""));
             return;
@@ -91,12 +98,13 @@ final class VoiceController {
             return;
         }
         if (platform.hasPermission()) {
-            begin(reply, level);
+            begin(reply, level, levelOnly);
             return;
         }
         final int token = ++generation;
         pendingStart = reply;
         pendingLevel = level;
+        pendingLevelOnly = levelOnly;
         platform.requestPermission(outcome -> permissionAnswered(token, outcome));
     }
 
@@ -112,16 +120,16 @@ final class VoiceController {
         } else if (closed || !foreground) {
             reply.resolve(failure("cancelled", ""));
         } else {
-            begin(reply, pendingLevel);
+            begin(reply, pendingLevel, pendingLevelOnly);
         }
     }
 
-    private void begin(Reply reply, boolean level) {
+    private void begin(Reply reply, boolean level, boolean levelOnly) {
         final int token = ++generation;
         File file = null;
         try {
             file = platform.createRecordingFile();
-            recording = platform.startRecording(file, message -> recorderFailed(token, message));
+            recording = platform.startRecording(file, levelOnly, message -> recorderFailed(token, message));
             recordingFile = file;
         } catch (Exception e) {
             recording = null;

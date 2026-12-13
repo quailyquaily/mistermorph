@@ -72,6 +72,11 @@ test("a recording started with level asks the native part for it, and its levels
   await app.press("id:start-plain");
   await app.waitUntil(() => named(app, "morph.voice.start").length === 2);
   expect(named(app, "morph.voice.start")[1].data).toEqual({ level: false });
+  // One that is there for its level alone says so: the native part judges no microphone by it.
+  await app.press("id:cancel");
+  await app.press("id:start-level-only");
+  await app.waitUntil(() => named(app, "morph.voice.start").length === 3);
+  expect(named(app, "morph.voice.start")[2].data).toEqual({ level: true, levelOnly: true });
 });
 
 test("an older native part is never asked for the level", async () => {

@@ -50,7 +50,8 @@ public final class VoiceControllerTest {
             run("no level once the recording ended, however it ended", () -> levelsEnd(dir));
             run("a start that had to ask keeps its level", () -> levelAfterAsking(dir));
             run("a start says whether the phone cancels its own echo", () -> echoCancelled(dir));
-            run("a source that reports no loudness is deaf, one that was heard is not", VoiceControllerTest::deafSource);
+            run("a recording for its level alone is started as one", () -> levelOnly(dir));
+            run("a source is deaf once somebody was heard without it in three recordings, and one that was heard is not", VoiceControllerTest::deafSource);
             AudioControllerTest.all();
         } finally {
             File[] left = dir.listFiles();
@@ -96,6 +97,7 @@ public final class VoiceControllerTest {
         boolean released;
         boolean audio = true;
         boolean echoCancelled = true;
+        boolean levelOnly;
         // What the recorder says next of its loudest sample; -1: it throws.
         int amplitude;
 
@@ -172,7 +174,7 @@ public final class VoiceControllerTest {
         }
 
         @Override
-        public Recording startRecording(File file, RecordingErrorListener onError) throws Exception {
+        public Recording startRecording(File file, boolean levelOnly, RecordingErrorListener onError) throws Exception {
             if (busy) throw new IllegalStateException("start failed");
             if (writeAudio) {
                 try (OutputStream out = new FileOutputStream(file)) {
@@ -181,6 +183,7 @@ public final class VoiceControllerTest {
             }
             FakeRecording recording = new FakeRecording(file, onError);
             recording.echoCancelled = echoCancelled;
+            recording.levelOnly = levelOnly;
             recordings.add(recording);
             return recording;
         }
@@ -750,6 +753,25 @@ public final class VoiceControllerTest {
         equal(refused.map().containsKey("echoCancelled"), false, "nothing records");
     }
 
+    static void levelOnly(File dir) {
+        FakePlatform platform = new FakePlatform(dir);
+        VoiceController voice = new VoiceController(platform);
+        voice.start(true, new Answer());
+        equal(platform.last().levelOnly, false, "a recording that is kept");
+        voice.cancel();
+        voice.start(true, true, new Answer());
+        equal(platform.last().levelOnly, true, "one for its level alone");
+        voice.cancel();
+        // Asked for first: it is still that one.
+        platform.permission = false;
+        voice.start(true, true, new Answer());
+        platform.asked.get(0).done(VoicePermission.Outcome.GRANTED);
+        equal(platform.last().levelOnly, true, "after asking");
+        equal(platform.ticking.size(), 1, "it tells its level");
+        voice.cancel();
+        check(voice.idle(), "nothing held");
+    }
+
     /** {@code times} readings of nothing; after how many of them the recording is to go on from the plain one, 0 for never. */
     private static int zeros(DeafSource source, boolean plain, int times) {
         for (int i = 1; i <= times; i++) {
@@ -758,34 +780,60 @@ public final class VoiceControllerTest {
         return 0;
     }
 
+    /** A recording in which the better source says nothing, and the plain one then reads {@code amplitudes}. */
+    private static void silentFirst(DeafSource deaf, int... amplitudes) {
+        deaf.begins(false);
+        equal(zeros(deaf, false, 100), 30, "after three seconds the plain one");
+        for (int amplitude : amplitudes) equal(deaf.reads(true, amplitude), false, "there is nothing plainer");
+    }
+
     static void deafSource() {
-        // Three seconds of nothing at all, in one recording: the plain microphone, and once that was
-        // heard the recordings after it begin there.
+        // Nothing at all from it, and then somebody from the plain one: deaf once that happened in
+        // three recordings, however long they spoke in each.
         DeafSource deaf = new DeafSource();
-        deaf.opened();
-        equal(zeros(deaf, false, 29), 0, "not yet");
-        deaf.opened();
-        equal(zeros(deaf, false, 100), 30, "deaf after three seconds");
-        deaf.opened();
-        equal(zeros(deaf, true, 100), 0, "there is nothing plainer");
-        equal(deaf.plainOnly(), false, "a muted microphone is no source's fault");
-        deaf.reads(true, 900);
-        equal(deaf.plainOnly(), true, "the plain one hears");
+        for (int recording = 1; recording <= 3; recording++) {
+            equal(deaf.plainOnly(), false, "it is tried again, recording " + recording);
+            silentFirst(deaf, 40, 9000, 12_000, 9000);
+        }
+        equal(deaf.plainOnly(), true, "the plain one from then on");
 
-        // Heard once, its zeros are a quiet room's, in this recording and the next.
+        // Somebody who is slow to begin, twice: heard from it the next time, it never gives way again.
+        DeafSource slow = new DeafSource();
+        silentFirst(slow, 9000);
+        silentFirst(slow, 9000);
+        slow.begins(false);
+        equal(zeros(slow, false, 20), 0, "not yet");
+        slow.reads(false, 1);
+        equal(zeros(slow, false, 600), 0, "silence");
+        for (int recording = 0; recording < 5; recording++) {
+            slow.begins(false);
+            equal(zeros(slow, false, 600), 0, "silence in the recordings after it");
+        }
+        equal(slow.plainOnly(), false, "it stays");
+
+        // The plain one hears the room alone, or nothing (the microphone is muted): that proves nothing.
         DeafSource quiet = new DeafSource();
-        quiet.opened();
-        equal(zeros(quiet, false, 20), 0, "not yet");
-        quiet.reads(false, 1);
-        equal(zeros(quiet, false, 600), 0, "silence");
-        quiet.opened();
-        equal(zeros(quiet, false, 600), 0, "silence in the next recording");
-        equal(quiet.plainOnly(), false, "it stays");
+        for (int recording = 0; recording < 10; recording++) silentFirst(quiet, 0, 40, 300, 0);
+        equal(quiet.plainOnly(), false, "nobody spoke");
 
-        // The phone took no other source than the plain one: nothing fell back.
+        // While the agent thinks and speaks, silence is what there is to hear.
+        DeafSource overhears = new DeafSource();
+        for (int recording = 0; recording < 10; recording++) {
+            overhears.begins(true);
+            equal(zeros(overhears, false, 300), 0, "no source is judged by it");
+        }
+        equal(overhears.plainOnly(), false, "nor by many");
+        // Heard there, it is heard.
+        overhears.reads(false, 9000);
+        overhears.begins(false);
+        equal(zeros(overhears, false, 300), 0, "silence");
+
+        // The phone took no other source than the plain one: nothing gave way.
         DeafSource plain = new DeafSource();
-        plain.opened();
-        plain.reads(true, 500);
+        for (int recording = 0; recording < 5; recording++) {
+            plain.begins(false);
+            plain.reads(true, 9000);
+        }
         equal(plain.plainOnly(), false, "the phone is asked for the better one again");
     }
 }

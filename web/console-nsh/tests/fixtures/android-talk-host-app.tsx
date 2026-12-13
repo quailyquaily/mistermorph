@@ -31,6 +31,7 @@ void boot().then(() => {
       <Text>{`can=${[voiceRecording.available() && "record", voiceRecording.levels() && "levels", audioPlayback.available() && "play"].filter(Boolean).join(",")}`}</Text>
       <Text>{`said=${said().join(" | ")}`}</Text>
       <Button id="start-level" onPress={() => void voiceRecording.start({ preview: false, lang: "en", level: true }).then((answer) => say(`started ${JSON.stringify(answer)}`))} />
+      <Button id="start-level-only" onPress={() => void voiceRecording.start({ preview: false, lang: "en", level: true, levelOnly: true }).then((answer) => say(`started ${JSON.stringify(answer)}`))} />
       <Button id="start-plain" onPress={() => void voiceRecording.start({ preview: false, lang: "en" }).then((answer) => say(`started ${JSON.stringify(answer)}`))} />
       <Button id="cancel" onPress={() => voiceRecording.cancel()} />
       <Button id="play-one" onPress={() => play("UklGRg==")} />

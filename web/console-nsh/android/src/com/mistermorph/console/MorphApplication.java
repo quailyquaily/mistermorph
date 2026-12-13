@@ -98,8 +98,9 @@ public final class MorphApplication extends Application implements Application.A
         ExecutorService executor = Executors.newSingleThreadExecutor();
         VoiceController voice = new VoiceController(new AndroidVoicePlatform(activity, view, executor));
         view.handle("morph.voice.support", (data, reply) -> reply.resolve(voice.support()));
-        // `level: true` (a voice conversation): the recording also tells how loud the microphone is.
-        view.handle("morph.voice.start", (data, reply) -> voice.start(data instanceof Map && Boolean.TRUE.equals(((Map<?, ?>) data).get("level")), answer(reply)));
+        // `level: true` (a voice conversation): the recording also tells how loud the microphone is;
+        // `levelOnly: true`: it is there for nothing else.
+        view.handle("morph.voice.start", (data, reply) -> voice.start(isTrue(data, "level"), isTrue(data, "levelOnly"), answer(reply)));
         // That this native part tells the level at all; one built before it has no such call.
         view.handle("morph.voice.levels", (data, reply) -> reply.resolve(true));
         view.handle("morph.voice.stop", (data, reply) -> voice.stop(answer(reply)));
@@ -180,6 +181,10 @@ public final class MorphApplication extends Application implements Application.A
     private static boolean ours(Activity activity) {
         return activity instanceof VoicePermissionActivity || activity instanceof NotificationPermissionActivity
             || activity instanceof NotificationOpenActivity || activity instanceof SaveDocumentActivity;
+    }
+
+    private static boolean isTrue(Object data, String key) {
+        return data instanceof Map && Boolean.TRUE.equals(((Map<?, ?>) data).get(key));
     }
 
     private static VoiceController.Reply answer(NshHostReply reply) {

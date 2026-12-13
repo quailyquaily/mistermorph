@@ -406,8 +406,11 @@ export const voiceRecording = {
    * system's Settings can allow it), `no_mic`, `busy` or `cancelled` (the app left the foreground).
    * `echoCancelled`: the host takes what its own speaker plays out of this recording (browsers, and
    * Android's source for calls). A host that says nothing records the speaker too (the desktop app).
+   * `level`: the host also says how loud the microphone is (`onLevel`). `levelOnly`: the recording is
+   * there for nothing else and is thrown away, so its silence says nothing about the microphone (the
+   * Android app judges its sources by the others: android/src/.../DeafSource.java).
    */
-  async start(options: { preview: boolean; lang: string; level?: boolean }): Promise<{ ok: boolean; echoCancelled?: boolean; error?: string; message?: string }> {
+  async start(options: { preview: boolean; lang: string; level?: boolean; levelOnly?: boolean }): Promise<{ ok: boolean; echoCancelled?: boolean; error?: string; message?: string }> {
     return ((await hostChannel.call("morph.voice.start", options, { timeout: 0 })) ?? { ok: false, error: "failed" }) as {
       ok: boolean;
       echoCancelled?: boolean;
