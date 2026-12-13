@@ -41,13 +41,12 @@ use crate::{
 /// replies' sound on the system's player (`morph.audio.play`, src/speaker.rs). Both are named
 /// wherever the app runs, as `voiceRecord` is: without a recorder program the microphone says so
 /// when it is asked for (`morph.voice.support`).
-pub const FEATURES: [&str; 18] = [
+pub const FEATURES: [&str; 17] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
     "restart",
     "quit",
-    "openLog",
     "saveFile",
     "pickFile",
     "voiceRecord",
@@ -69,7 +68,6 @@ pub enum Ui {
     /// An update is in the app's place: start it and quit.
     Relaunch(crate::update_install::Relaunch),
     Restart,
-    OpenLog,
     Activate,
     WindowAttention(HostReply),
     PickFiles { multiple: bool, accept: String, reply: HostReply },
@@ -675,15 +673,6 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         d.ui(Ui::Quit);
     });
 
-    let d = desktop.clone();
-    host.handle("morph.desktop.openLog", move |call| {
-        if d.log.path().is_none() {
-            return call.reject("desktop log path is not available");
-        }
-        d.ui(Ui::OpenLog);
-        call.resolve(Value::Null);
-    });
-
     // The network proxy setting. Reading it asks the credential store whether it is there, and
     // saving writes to it: both off the engine thread. Saving stores the setting and nothing
     // else; no answer and no log line holds a credential.
@@ -832,7 +821,6 @@ mod tests {
             "checkUpdate",
             "restart",
             "quit",
-            "openLog",
             "saveFile",
             "pickFile",
             "voiceRecord",

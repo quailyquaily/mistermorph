@@ -25,8 +25,6 @@ impl StartupError {
             ("backend_timeout", "The backend process started but did not become ready in time.")
         } else if detail.contains("start desktop console host") {
             ("backend_start_failed", "The desktop app could not launch the backend process.")
-        } else if detail.contains("build console url") {
-            ("backend_url_failed", "The desktop app could not build the local backend URL.")
         } else if detail.contains("listen") || detail.contains("loopback") {
             ("loopback_failed", "The desktop app could not reserve a local loopback port.")
         } else {

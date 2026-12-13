@@ -256,11 +256,6 @@ impl Shell {
                 cx.quit();
             }
             Ui::Restart => self.restart(cx),
-            Ui::OpenLog => {
-                if let Some(path) = self.desktop.log.path() {
-                    cx.open_with_system(path);
-                }
-            }
             Ui::Activate => {
                 window.activate_window();
                 cx.activate(true);

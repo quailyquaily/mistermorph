@@ -107,7 +107,7 @@ export const origin = () => config.origin;
 /** The browser's `isSecureContext`, or null when the host did not report it. */
 export const secureContext = (): boolean | null =>
   typeof config.secureContext === "boolean" ? config.secureContext : null;
-/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `openLog`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
+/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
 export const hasFeature = (name: string) => config.features.includes(name);
 
 /* ---------- the hardware keyboard (phone app) ---------- */

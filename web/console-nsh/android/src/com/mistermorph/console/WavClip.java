@@ -30,11 +30,6 @@ final class WavClip {
         return length / frameSize();
     }
 
-    /** How long it plays, in milliseconds. */
-    long millis() {
-        return frames() * 1000L / sampleRate;
-    }
-
     /** Reads a WAV file; throws IllegalArgumentException when it is not one this app plays. */
     static WavClip parse(byte[] file) {
         if (file.length < 12 || !tag(file, 0, "RIFF") || !tag(file, 8, "WAVE")) {

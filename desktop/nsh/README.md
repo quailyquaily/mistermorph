@@ -119,7 +119,7 @@ folders, `~/.config` and `~/.cache` on Linux):
 | `morph.desktop.checkUpdate` | The Go check, ported; re-reads `auto_update` from the config every time; `channel` overrides it. Its answer also has `installable` and, when false, `install_reason` |
 | `morph.desktop.installUpdate` | Installs the package the last check found installable, then starts the new app and quits. Takes no file from the Console. Rejects with what failed; feature `installUpdate` |
 | `morph.desktop.restart` | Stops the backend, starts it again (new port), reloads the console |
-| `morph.desktop.quit` / `openLog` / `ready` | Quit (stops the backend); the log in the system's viewer; logs `desktop_startup_frontend_ready` |
+| `morph.desktop.quit` / `ready` | Quit (stops the backend); logs `desktop_startup_frontend_ready` |
 | `morph.desktop.networkProxy.get` | Feature `networkProxy`. `{ saved, running, pending, credentialStore }`: the saved setting without its password (`hasPassword` says one is stored), what the app runs with since it was opened (`mode`, and `type`, `host`, `port`, `username` for an explicit proxy), whether the two differ, and whether the system has a credential store |
 | `morph.desktop.networkProxy.set` | `{ mode, type, host, port, username, password?, clearPassword? }`. Saves the setting and nothing else: no process starts or stops. Answers the new state with `ok: true`, or `ok: false` with `error` (`validation` with `fields` mapping a field to an error code, `credential_store` or `write` with a `message`); nothing is saved then. No answer holds a credential |
 

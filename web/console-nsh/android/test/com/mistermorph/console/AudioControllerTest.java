@@ -89,7 +89,6 @@ final class AudioControllerTest {
         equal(clip.offset, 44, "samples after the plain header");
         equal(clip.length, 4800, "bytes of samples");
         equal(clip.frames(), 2400, "frames");
-        equal(clip.millis(), 100L, "a tenth of a second");
         equal(clip.bytes[clip.offset] & 0xFF, 1, "the first sample");
 
         // Other chunks before the samples (a LIST of odd size, padded), stereo, and bytes after the

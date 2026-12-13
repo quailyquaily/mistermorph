@@ -35,11 +35,8 @@ final class FileDownload {
 
     /** Why a download failed, in words the console shows. */
     static final class Failure extends IOException {
-        final int status;
-
-        Failure(String message, int status) {
+        Failure(String message) {
             super(message);
-            this.status = status;
         }
     }
 
@@ -57,10 +54,10 @@ final class FileDownload {
             }
             int status = conn.getResponseCode();
             if (status >= 300 && status < 400) {
-                throw new Failure("The server redirected the download (HTTP " + status + "); it was not followed.", status);
+                throw new Failure("The server redirected the download (HTTP " + status + "); it was not followed.");
             }
             if (status < 200 || status >= 300) {
-                throw new Failure(errorMessage(status, conn.getErrorStream()), status);
+                throw new Failure(errorMessage(status, conn.getErrorStream()));
             }
             long expected = conn.getContentLengthLong();
             long written = 0;
@@ -73,7 +70,7 @@ final class FileDownload {
                 }
             }
             if (expected >= 0 && written != expected) {
-                throw new Failure("The download ended early (" + written + " of " + expected + " bytes).", status);
+                throw new Failure("The download ended early (" + written + " of " + expected + " bytes).");
             }
             return written;
         } finally {

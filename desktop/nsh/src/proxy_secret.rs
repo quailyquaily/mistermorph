@@ -2,7 +2,6 @@
 //! the Windows Credential Manager, the Secret Service on Linux). There is no plaintext fallback:
 //! without a store a password cannot be saved, and a saved one that cannot be read blocks the
 //! start (src/proxy.rs).
-use std::sync::Mutex;
 
 /// One password, the proxy's. Errors are messages for the user and the log; they never hold the
 /// password.
@@ -116,18 +115,20 @@ impl SecretStore for SystemStore {
 }
 
 /// A store in memory (tests): it can be made unavailable, as a machine without a Secret Service is.
+#[cfg(test)]
 #[derive(Default)]
 pub struct MemoryStore {
-    state: Mutex<MemoryState>,
+    state: std::sync::Mutex<MemoryState>,
 }
 
+#[cfg(test)]
 #[derive(Default)]
 struct MemoryState {
     password: Option<String>,
     unavailable: bool,
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 impl MemoryStore {
     pub fn with(password: Option<&str>) -> MemoryStore {
         let store = MemoryStore::default();
@@ -160,6 +161,7 @@ impl MemoryStore {
     }
 }
 
+#[cfg(test)]
 impl SecretStore for MemoryStore {
     fn available(&self) -> bool {
         self.open().is_ok()
