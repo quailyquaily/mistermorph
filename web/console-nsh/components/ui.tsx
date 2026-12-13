@@ -2953,11 +2953,16 @@ type NoticeItem = { id: string; type: NoticeType; text: string };
 /** A notice as drawn: in the stack, or (`leaving`) out of it and on its way off the screen. */
 type DrawnNotice = { item: NoticeItem; leaving: boolean };
 
-/** A notice's one colour, by type, on its hairline frame (the tints' "rest" step) and its square mark. */
+/**
+ * A notice's one colour, by type, on its hairline frame (the tints' "rest" step) and its square mark.
+ * It alone says the type, so a note is in `info`, the one blue every theme keeps apart from its status
+ * colours, and not in `blue`: that is a theme's accent, which is Bunkō's `ok`, nearly Aojashin's, and
+ * a gold beside Midnight's `warn` (tests/themes.test.tsx).
+ */
 export const NOTICE_TONES: Record<NoticeType, { frame: string; mark: string }> = {
   error: { frame: "border-danger/45", mark: "bg-danger" },
   warning: { frame: "border-warn/45", mark: "bg-warn" },
-  info: { frame: "border-blue/45", mark: "bg-blue" },
+  info: { frame: "border-info/45", mark: "bg-info" },
   success: { frame: "border-ok/45", mark: "bg-ok" },
 };
 

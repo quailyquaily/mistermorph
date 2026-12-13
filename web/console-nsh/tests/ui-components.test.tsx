@@ -457,7 +457,7 @@ test("the controls work on local state, the overlays open and close, and nothing
 const NOTICE_KINDS = [
   { type: "error", colour: "danger" },
   { type: "warning", colour: "warn" },
-  { type: "info", colour: "blue" },
+  { type: "info", colour: "info" },
   { type: "success", colour: "ok" },
 ] as const;
 /** The middle of a box's height, to the whole point (an odd mark on an even line sits half a point off). */

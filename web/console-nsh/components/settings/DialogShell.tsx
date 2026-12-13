@@ -58,7 +58,7 @@ export function InlineNotice(props: { type?: "error" | "warning" | "info" | "suc
         ? "border-warn"
         : props.type === "success"
           ? "border-ok"
-          : "border-blue";
+          : "border-info";
   const text = () =>
     props.type === "error"
       ? "text-danger"
