@@ -41,7 +41,7 @@ nsh-engine = { version = "=0.8.0", default-features = false, features = ["websoc
 nsh-extra = { version = "=0.8.0", features = ["speech"] }
 # Since 0.6.0 the runtime's parts are features, on by default; 0.5.0 built them in. Without `net`
 # the Console's fetch fails ("this host has no network stack") and the app never logs in. All the
-# defaults but `webview` (the app has none) and `updater` (src/update.rs is the app's own).
+# defaults shared by desktop targets. macOS adds `webview` below, and src/update.rs owns updates.
 nsh-platform-gpui = { version = "=0.8.0", default-features = false, features = [
     "js",
     "net",
@@ -90,6 +90,8 @@ libc = "0.2"
 keyring-core = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Factory and other plugin canvases use the native WKWebView on macOS.
+nsh-platform-gpui = { version = "=0.8.0", default-features = false, features = ["webview"] }
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # Live key-window state for morph.visibility (src/attention.rs). Same objc2-app-kit as the
 # vendored nsh platform; not a GPUI fork.

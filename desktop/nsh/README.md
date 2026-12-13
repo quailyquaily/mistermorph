@@ -1,9 +1,9 @@
 # MisterMorph Desktop (GPUI + nsh)
 
-The desktop app as a Rust [GPUI](https://www.gpui.rs) shell that draws the nsh console in
-`web/console-nsh` natively, without a WebView. It replaced the Wails app and keeps its behaviour
-and files: it starts the bundled `morph` backend on a random loopback port, waits for it, and
-stops it on quit.
+The desktop app is a Rust [GPUI](https://www.gpui.rs) shell that draws the nsh console in
+`web/console-nsh` natively. On macOS, plugin canvases such as Factory use a native WKWebView. The GPUI shell
+replaced the Wails app and keeps its behaviour and files: it starts the bundled `morph` backend
+on a random loopback port, waits for it, and stops it on quit.
 
 | File | What |
 | --- | --- |
