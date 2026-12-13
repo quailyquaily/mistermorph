@@ -88,3 +88,65 @@ Paths are under `web/console-nsh/`; lines are from `origin/master` @ `1771ad6e`.
 - [ ] `nsh check` and `web/console-nsh/scripts/test.sh` pass. Say in the report what was not checked on a real phone.
 
 Out of scope: interrupting by voice, stopping the agent's task from voice mode, live text while the user speaks.
+
+## factory · plan · 2026-12-13 19:00
+**Behaviour.** The voice mode keeps both sides' last words, tells them apart, and closes the
+keyboard out of the way on the way in.
+1. Keyboard. `talk()` in `components/chat/ChatComposer.tsx` drops the keyboard on a touch screen the
+   way `send()` does, after the double-press guard; on a desktop nothing changes.
+2. Two lines. `VoiceModeModel.words` becomes `userWords` and `agentWords`. Both are drawn in the
+   existing 520pt column: the person's at the right, at most 2 lines; the agent's at the left, at
+   most 3. A state change blanks neither. Both are empty when a conversation starts.
+3. Dimming. A line whose turn is over stands at about 45% opacity: the person's while `hearing` and
+   `transcribing` (until the new words arrive, or back to full when nothing was recognized), the
+   agent's from the new utterance until its reply has words (and it stays dim if that reply fails).
+4. Newest words. No 220-character cut, no `numberOfLines`. Each line is a box with hidden overflow
+   whose text is anchored to its bottom, its height the line count at `textPoints(26)`; the oldest
+   line is what is cut.
+5. Cross-fade. A line that gets new text fades the old out and the new in, in place, over
+   `motionMs(MOTION_SLOW)`. The fade goes by turn, not by text: the same words twice still fade, a
+   reply that only grows does not, and a reply that begins anew within one task does.
+6. No hint. The hint row in `VoiceMode.tsx` and the same words in the composer's talk strip are
+   gone; both strings stay only as the screen reader's label of the tap target.
+7. Tap target. The build takes the item's default: the wide 10%-70% zone goes, and `interrupt()`
+   stays on a 240x240pt square centred on the drawing; elsewhere no press. The close button ends the
+   conversation from every state, and the agent's task runs on.
+8. Layout: visual, status, the two lines, close button.
+9. Visuals: colour says whose turn it is, shape says sound or work. `speaking` and the two idle
+   states keep `blue`; `hearing` and `transcribing` take the alt colour, eased over `MORPH_MS`
+   through `mix()` from `components/motion/color.ts`, the glow with the line. `thinking` and
+   `transcribing` keep the same shape and are told apart by colour and by the ridgelines'
+   direction. `listening` scales the level to 25%. Ridgelines move by a signed, eased speed
+   instead of by age, so the person's rise and the agent's fall; lines moving down are born at the
+   back, and a newborn line's back edge fades in about 530 ms.
+10. Docs and tests: `docs/console/voice-conversation.md`, the voice mode fixture, and the tests
+    that wait on "Tap to send" / "Tap to interrupt".
+
+**Scope.** The Console only: `components/frame/VoiceMode.tsx`, `components/frame/VoiceVisuals.tsx`,
+`components/chat/voiceConversation.ts` (the direction the conversation runs), `pages/chat/
+chatController.ts` (the two lines and the model), `components/chat/ChatComposer.tsx` (the keyboard,
+the strip), `docs/console/voice-conversation.md`, `web/console-nsh/tests/*`. Out of scope on
+purpose: interrupting by voice, stopping the agent's task from the mode, live text while the person
+speaks, and a second close button (one exists at `VoiceMode.tsx:184`).
+
+**Decisions.**
+- Alt colour is the theme token `chart-5`, named in one constant (`ALT_COLOR`). It is the item's own
+  choice; across the themes it stays well clear of `blue` and of `danger`, and its contrast on the
+  page is the strongest of the chart tokens (light 5.0:1; dark themes 4.7-5.0:1).
+- The alt colour is carried as `VoiceVisualProps.alt: () => boolean` (the state, not the colour, so
+  a canvas keeps drawing from plain numbers): `alt()` is `hearing` or `transcribing`.
+- The "old text at 45%" is one constant (`WORDS_FADED = 0.45`) used by both lines.
+- The two lines are held by `chatController` (`talkUserWords` / `talkAgentWords`), since the reply
+  is the topic's own row and the page already reads it there; `voiceConversation` only says which
+  line is old (`heard` is its record of what was sent, read only in `transcribing`).
+- The line heights are `textPoints(26)` times 2 and 3, anchored to the bottom of a box with hidden
+  overflow, so no `maskImage` is needed (Android does not draw it).
+- The ridgelines' direction is a signed speed per line, eased, with a newborn line's back edge
+  shortened; no shape is added, and `thinking` keeps its own spread.
+
+**Checking.** `gofmt`/`go vet`/`go test ./...`; in `web/console-nsh`: `nsh check` and
+`scripts/test.sh` (the items' own requirement), with `tests/voice-mode.test.tsx`,
+`tests/voice-conversation-composer.test.tsx` and the fixture updated, plus a test for the keyboard
+on a touch screen and for the two lines' dimming. A real phone is not available: the shadow of a
+keyboard, and how the visuals look on a device, cannot be checked here and are said so in the
+report.
