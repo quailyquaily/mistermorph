@@ -63,3 +63,12 @@ regression the item flags — both need a device. Two comments at untouched plac
 (`MobileBottomNav.tsx:257`, `ui.tsx:2579`) still say "no Android shadow" and are now out of date.
 
 Installs: none. Written outside the worktree: none beyond the item's ``.
+
+## factory · review · 2026-12-13 18:30
+head: ce8e3211fdeb4f2e523e2f56e4f8afd178059c14
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/frame/MobileBottomNav.tsx:257: the popup sheet still has no Android shadow while the nav beside it now does; the plan leaves it out of scope on purpose.
+- [P3] web/console-nsh/tests/bar-shadows.test.tsx:1: on its own the tsx test only catches the island guard; `scripts/bar-shadows.test.mjs` is what covers the capsule and the nav panel, and it does catch all three (verified by breaking each guard).
+- [P3] src/ui.tsx:2579: comment still says the bar has no Android shadow; it now does. No runtime effect.
+- Device check still open: the shadow's shape and the bottom-nav press regression need a real Android phone.
