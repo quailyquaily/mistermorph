@@ -339,3 +339,18 @@ conversation was not held in a browser. `CUT_IN_OVER_ECHO` and `SUSPECT_OVER` st
 numbers picked on the test phone. The coder also wrote memory notes under
 `~/.claude/projects/…/memory/` and left `/tmp/ft301-edit.py` / `/tmp/ft301-edit2.py` from an earlier
 round; one new path, `/tmp/drive13823572115081316616`, appeared in `/tmp` during the run.
+
+## factory · review · 2026-12-13 22:19
+head: c16885c1389376bd310e9e2a0a4f983e71c9461b
+verdict: fix
+fix:
+- [P1] web/console-nsh/components/chat/voiceConversation.ts:393: the agent still cuts itself off twice in a row, and more, whenever the person answers quickly. On a self-cut `cutOff()` → `listen()` → `open()` resets `listenedMs`, and `doubt` survives the new turn; if the person speaks before `CUT_IN_GOES_ON_MS` (1000 ms), `hear()` reaches the speech branch first and line 393 drops `doubt` instead of moving it to `suspected` as lines 379-386 do, so the self-cut is never recorded and the next reply self-cuts again. The item's acceptance criterion says a max volume may trigger it "once, never twice in a row". Move `doubt` to `suspected` (and reset the stretches) at line 393, and add short waits (about 300 ms and 700 ms) to `tests/voice-conversation.test.tsx:410` / `:446`, which today only ever wait 1500 ms after a self-cut.
+notes:
+- [P2] web/console-nsh/components/chat/voiceConversation.ts:560: one soft second of the agent's own voice clears the suspicion (`SUSPECT_NEAR`), so with a distorting speaker a soft passage clears it and the next loud one cuts again; in the coder's simulation this hit 11 of 21 replies after a cut, though it needs a passage near a third of the loud level, so only a phone can settle it.
+- [P2] web/console-nsh/components/chat/voiceConversation.ts:544-554: the previous review's note is only partly fixed — a quiet voice (level 0.15) that begins 0-200 ms into a piece is still learnt as the echo and may not cut in for 5 s (17 of 40 simulated runs); from 400 ms in, all cut in.
+- [P3] web/console-nsh/components/chat/voiceConversation.ts:145: cutting in right as a piece starts takes about 1.4 s (1.1 s from 300 ms, 0.8 s from 700 ms): the guard is 500 ms plus 150 ms of speaker delay, where the item says 400 ms.
+- [P3] web/console-nsh/android/src/com/mistermorph/console/DeafSource.java:254: a phone whose echo-cancelled source is deaf can lose up to 3 s of speech per turn until three turns have fallen back to the plain microphone (read only, not run).
+
+Reviewed by the coder with Claude Code against `origin/master...HEAD` @ `c16885c1`. It ran `test` (gofmt/vet clean, 178 packages ok), `nsh check` (exit 0, nsh 0.8.0), `scripts/test.sh` over the full console suite (255 files, 0 failed) and the Android host tests with a temporary JDK 17; took Chrome screenshots at 390x844 and 360x640 (colours right in the settled states, newest words visible at the largest font, text clear of the visual) and measured `chart-5` contrast (≥3.56:1 in every theme). It reproduced the P1 by running the real conversation code on the shipped test's own clip and echo and only shortening the wait after a self-cut: at 800/700/500 ms the agent self-cut on all five replies; from 900 ms it never did. The previous review's other findings (the expiring suspicion, retrying the Android source, cutting in while the agent thinks, explicit `echoCancellation`, real dimming test coverage) are fixed. Not checked: anything on a real phone, `AndroidVoicePlatform.java` (read, not compiled or run), the cross-fade, in-between colours and the ridgelines turning round on screen, and the desktop app.
+
+At round 3 = `max_rounds`, this P1 does not send the item to `new/`: it stays in `review/` for the owner's word.
