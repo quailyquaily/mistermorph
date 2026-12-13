@@ -1,3 +1,7 @@
+---
+branch: factory/FT294-nav-reorder-contacts-into-more
+round: 1
+---
 # Reorder jobs/contacts; move contacts entry into More menu on mobile
 
 ## lyric · 2026-12-13 06:24
@@ -36,3 +40,40 @@ Checking
 - Order assert in tests/nav-motion.test.tsx (NAV_ITEMS_META) updated to the new order.
 - Tests pressing id:mobile-nav-contacts on a phone open More then id:mobile-more-contacts.
 - Console test run: web/console-nsh/scripts/test.sh.
+
+## factory · 2026-12-13 08:58
+Built on `factory/FT294-nav-reorder-contacts-into-more` (head d7fd310a).
+
+What changed
+- Navigation order is now Chat, Todo, Contacts, Memories, separator, Stats, Settings
+  (lib/navOrder.ts), so the wide-window sidebar and the phone More menu follow it.
+- Phone bottom bar is now four slots: Chat, Todo, More, Agent (MobileBottomNav.tsx
+  PRIMARY_PAGE_PATHS dropped "/contacts"). Contacts is the first row of the More menu
+  (id:mobile-more-contacts). The contacts page is still a navigation root: its list shows the
+  bar, an open contact hides it.
+- Docs/gallery updated: docs/console/mobile-bottom-nav.md, docs/console/page-transitions.md,
+  design/ui-refresh.html (dated note), pages/ui-components/demos/frame.tsx.
+
+Decisions
+- Contacts stays a full nav page (NAV_TAB_PATHS unchanged, isMobileNavRoot untouched); only the
+  phone slot moved to More.
+- Keyboard shortcuts unchanged: Mod+2 still opens Contacts, Mod+3 Jobs (order and shortcuts are
+  separate). Coder flagged this; the owner's request was about positions only.
+
+Checking
+- nsh check: pass.
+- Console suite (scripts/test.sh, JOBS=12): 254 files, 0 failed.
+- `test` (gofmt -l . && go vet ./... && go test ./...): gofmt clean, vet clean. One Go test
+  fails — cmd/mistermorph/skillscmd TestRemoteSkillInstallMovesTheFetchedFilesIn (skill folder
+  mode 0700, want 0755). It fails on base the same way: it is the machine's umask 0077, not this
+  change (the same test passes under umask 002). Not fixed on this branch.
+
+Not checked
+- The UI was checked by the coder in a Chrome screenshot; no manual review of the phone bar on a
+  real device.
+
+Installs: none by hand (nsh built its own declared nsh-extra dependency).
+
+Paths written outside the worktree: /tmp/ft294.jceFsS (throwaway HOME, deleted by the coder),
+/tmp/claude-995 (coder log). Written outside dir: /tmp/full-test3.log, /tmp/ltags.txt,
+/tmp/rtags.txt, /tmp/tmp.jB7mmoNEa0 (may be other programs').
