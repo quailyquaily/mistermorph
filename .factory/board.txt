@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 0 with the agent | 287 done | 40 sent back
-Drawn Dec 13, 23:29 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 0 with the agent | 288 done | 40 sent back
+Drawn Dec 14, 00:32 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (4)                                 never built
     FT9     38d  Guard: redact streamed tool output instead of dropping it
@@ -15,25 +15,24 @@ BACKLOG (4)                                 never built
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (1) [!]                              avg stay 35m
-  * FT301    1m  Voice mode: show who is talking, keep both sides' last words,
-                 close button only (round 3)
-                 > Decide: fix or take it
-                 ! Check the file: a section heading not in the form ## name ·
-                   YYYY-MM-DD HH:MM
+REVIEW (0)                                  avg stay 35m
+    Nothing here
 
 READY (1) [!]                               avg stay 5h
-  * FT296    4h  Android: restore box shadows on bottom nav, capsule and toolbar
+  * FT296    6h  Android: restore box shadows on bottom nav, capsule and toolbar
                  > Check, then ship
 
-DONE (287)
-    FT292    7h  Remove the calendar view from jobs
-    FT293    7h  Topic list load size, hide "load old" button, drop composer
+DONE (288)
+    FT301    1m  Voice mode: show who is talking, keep both sides' last words,
+                 close button only (round 3)
+                 ! Check the file: a section heading not in the form ## name ·
+                   YYYY-MM-DD HH:MM
+    FT292    8h  Remove the calendar view from jobs
+    FT293    8h  Topic list load size, hide "load old" button, drop composer
                  disclaimer (round 2)
-    FT294    7h  Reorder jobs/contacts; move contacts entry into More menu on
+    FT294    8h  Reorder jobs/contacts; move contacts entry into More menu on
                  mobile (round 2)
-    FT297    7h  Page title shows the agent name
-    ... 283 more in .factory/done/
+    ... 284 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
