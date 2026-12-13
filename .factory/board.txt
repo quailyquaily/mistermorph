@@ -1,9 +1,9 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 1 with the agent | 276 done | 34 sent back
-Drawn Dec 13, 02:59 | https://github.com/quailyquaily/mistermorph
+4 at your gates | 5 with the agent | 276 done | 35 sent back
+Drawn Dec 13, 09:11 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (4)                                 never built
+BACKLOG (5)                                 never built
     FT9     37d  Guard: redact streamed tool output instead of dropping it
                  (round 4)
     FT247   10d  Desktop updater: use nsh's native updater (download,
@@ -11,20 +11,37 @@ BACKLOG (4)                                 never built
     FT252    9d  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
     FT285    1d  Journal: rotate the SQLite event log instead of the old JSONL
                  segments
+    FT296    1h  Android: restore box shadows on bottom nav, capsule and toolbar
+                 ! Check the file: a section heading not in the form ## name ·
+                   YYYY-MM-DD HH:MM
 
-NEW (1)                                     avg stay 2h
-    FT286    5m  Keep Solo thread activity and unread markers in sync
+NEW (5)                                     avg stay 2h
+    FT294    2h  Reorder jobs/contacts; move contacts entry into More menu on
+                 mobile
+    FT295    2h  Mobile: make the focus button circular
+    FT297   56m  Page title shows the agent name
+    FT298   37m  Unify list title font sizes: desktop 14px, mobile 16px
+    FT293    1m  Topic list load size, hide "load old" button, drop composer
+                 disclaimer
 
 REVIEW (0)                                  avg stay 34m
     Nothing here
 
-READY (0)                                   avg stay 5h
-    Nothing here
+READY (4) [!]                               avg stay 5h
+  * FT286    5h  Keep Solo thread activity and unread markers in sync (round 2)
+                 > Check, then ship
+  * FT291    2h  Remove rtk support: bash rewrite code, option and config
+                 > Check, then ship
+  * FT287    1h  UI fixes batch: tags copy, settings transition ghost, jobs add
+                 button, composer send icon
+                 > Check, then ship
+  * FT292   49m  Remove the calendar view from jobs
+                 > Check, then ship
 
 DONE (276)
-    FT283   14h  Profile icons: Settings Models cards must use the AI composer's
+    FT283   20h  Profile icons: Settings Models cards must use the AI composer's
                  model-vendor mapping
-    FT284   14h  Claude /usage parsing drops windows when the CLI adds progress
+    FT284   20h  Claude /usage parsing drops windows when the CLI adds progress
                  segments
     FT281    2d  Console: /clear also removes the topic's history
     FT282    2d  Incognito mode for a topic, with a `privacy` model route
