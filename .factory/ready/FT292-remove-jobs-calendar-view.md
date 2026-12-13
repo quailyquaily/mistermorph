@@ -62,3 +62,12 @@ notes:
 
 ## factory · 2026-12-13 10:05
 Not shipped: a scheduled ship run merging it into `master` conflicted with the already-merged FT287 UI batch. `web/console-nsh/components/todo/TodoCalendar.tsx` was deleted by this item and modified by FT287 (its Jobs add-button fix ran `GitPlus`/`PhPlus` through the calendar's add button), so the merge conflict is modify/delete on that file, and `docs/console.md` also conflicts. A scheduled ship fixes nothing: the merge was aborted. `master` is now at 45bdef3e (`45bdef3e038b818355e03b3adf55f403a13d9e81`). Back in `review/`; the next review merges `master` into the branch and fixes it.
+
+## factory · review · 2026-12-13 10:38
+head: ac9102c1f1e2488994cd0fe8486e78c61739f789
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/todo/TodoTaskEditor.tsx:873: the editor's `panel` layout existed only for the calendar's side column and nothing passes it any more; delete that branch, the `panel` prop (line 333), the helpers only it uses (`menuItems`, `enabledSwitch`, `actions`) and `panel`/`panelShadow` in TodoCard.tsx.
+- [P3] web/console-nsh/components/todo/TodoIndex.tsx:44: the layout constants that master kept only for the calendar's head (`todoMarkerAxisInset`, `todoHeadPaddingRight`, `TODO_HEAD_BUTTON`, `ROW_BORDER`, `DESKTOP_LIST_GUTTER_RIGHT`, `DESKTOP_ROW_PADDING_RIGHT`) are unused; delete them (keep `TODO_MARKER_SLOT`).
+- Checked: this was also the review that merged `master` into the branch (head ac9102c1): the modify/delete on TodoCalendar.tsx resolved to the item's deletion, `docs/console.md` auto-merged, and FT287's Add-button fix is intact in TodoIndex.tsx and tests/todo.test.tsx. The calendar is gone end to end: `TodoView` is `"list" | "flow"`, the 29 calendar i18n keys are gone from all 7 locales, and `?view=calendar` / unknown views open the list while `?view=flow` still works. The merge result differs from `master` only by the item's own edits.
+- Verified: gofmt/go vet/go test (178 packages, 0 failed, under umask 002), `nsh check` clean, `scripts/test.sh` 253 files 0 failed (+14 in Chrome); the 3 `*.test.mjs` failures are pre-existing on `master`. Nothing installed. Desktop/Android not built and the UI was not opened by eye.
