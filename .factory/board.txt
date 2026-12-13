@@ -1,36 +1,38 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 0 with the agent | 287 done | 38 sent back
-Drawn Dec 13, 17:20 | https://github.com/quailyquaily/mistermorph
+2 at your gates | 0 with the agent | 287 done | 40 sent back
+Drawn Dec 13, 23:29 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (5)                                 never built
+BACKLOG (4)                                 never built
     FT9     38d  Guard: redact streamed tool output instead of dropping it
                  (round 4)
-    FT247   10d  Desktop updater: use nsh's native updater (download,
+    FT247   11d  Desktop updater: use nsh's native updater (download,
                  auto-install, restart)
-    FT252    9d  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
+    FT252   10d  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
     FT285    1d  Journal: rotate the SQLite event log instead of the old JSONL
                  segments
-    FT296    9h  Android: restore box shadows on bottom nav, capsule and toolbar
-                 ! Check the file: a section heading not in the form ## name ·
-                   YYYY-MM-DD HH:MM
 
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (0)                                  avg stay 35m
-    Nothing here
+REVIEW (1) [!]                              avg stay 35m
+  * FT301    1m  Voice mode: show who is talking, keep both sides' last words,
+                 close button only (round 3)
+                 > Decide: fix or take it
+                 ! Check the file: a section heading not in the form ## name ·
+                   YYYY-MM-DD HH:MM
 
-READY (0)                                   avg stay 5h
-    Nothing here
+READY (1) [!]                               avg stay 5h
+  * FT296    4h  Android: restore box shadows on bottom nav, capsule and toolbar
+                 > Check, then ship
 
 DONE (287)
-    FT292    1h  Remove the calendar view from jobs
-    FT293    1h  Topic list load size, hide "load old" button, drop composer
+    FT292    7h  Remove the calendar view from jobs
+    FT293    7h  Topic list load size, hide "load old" button, drop composer
                  disclaimer (round 2)
-    FT294    1h  Reorder jobs/contacts; move contacts entry into More menu on
+    FT294    7h  Reorder jobs/contacts; move contacts entry into More menu on
                  mobile (round 2)
-    FT297    1h  Page title shows the agent name
+    FT297    7h  Page title shows the agent name
     ... 283 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
