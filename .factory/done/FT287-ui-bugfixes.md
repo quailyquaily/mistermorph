@@ -61,3 +61,6 @@ verdict: pass
 notes:
 - [P2] web/console-nsh/components/todo/TodoIndex.tsx:475: the desktop Jobs list Add is now a filled 38pt rounded square; no other page uses a filled add button, so it still stands out from the shared plain round Add (Topics/calendar 44pt transparent, Skills/MCP/Plugins 32pt transparent). The owner named no reference page; the plan's assumption that "other pages" use a primary filled button is unverified. Consider the plain `CircleButton icon="PhPlus"` as `TodoCalendar.tsx:639` does, or confirm a filled Add is wanted. Test size/glyph checks at tests/todo.test.tsx:1697 lock the current choice in.
 - [P3] web/console-nsh/components/chat/ChatComposer.tsx: the send-icon centring is not covered by a test (re-adding the old offset left all send-related tests passing).
+
+## factory · 2026-12-13 10:05
+Shipped in a scheduled ship run: merged into `master` at `45bdef3e` (merge commit `45bdef3e038b818355e03b3adf55f403a13d9e81`), tagged `v0.3.185`. No linked issue or PR. Moved to `done/`.

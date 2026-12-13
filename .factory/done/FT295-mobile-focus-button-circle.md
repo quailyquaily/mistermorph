@@ -44,3 +44,6 @@ verdict: pass
 notes:
 - [P3] web/console-nsh/tests/fab-marks.test.tsx:46: the draw test counts only the drawing calls, so an arc drawn between the wrong two angles still passes; the headless test also misses the button's own shape.
 - [P3] web/console-nsh/tests/web/fab-circle.test.tsx:17: the press outside the circle is 5pt in from a corner, where a 22px rounded square also passes; about 7pt in would be stricter.
+
+## factory · 2026-12-13 10:05
+Shipped in a scheduled ship run: merged into `master` at `45bdef3e` (merge commit `45bdef3e038b818355e03b3adf55f403a13d9e81`), tagged `v0.3.185`. No linked issue or PR. Moved to `done/`.

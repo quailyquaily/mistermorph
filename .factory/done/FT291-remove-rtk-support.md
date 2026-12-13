@@ -80,3 +80,6 @@ notes:
 Test: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (178 packages ok, under umask 022). Under the reviewer shell's default umask 077, `cmd/mistermorph/skillscmd` `TestRemoteSkillInstallMovesTheFetchedFilesIn` fails (`skill folder mode = -rwx------, <nil>; want 0755`); it fails the same on base and this branch does not touch that package — not counted as a finding. `web/console-nsh/lib/core/config-field-groups.test.mjs` also fails on base already.
 Installs: none.
 Not checked: the full Console suite; the desktop, Android and web builds; the separate demo modules (searched for references only); bash on macOS/Windows; a real sudo-elevated command.
+
+## factory · 2026-12-13 10:05
+Shipped in a scheduled ship run: merged into `master` at `45bdef3e` (merge commit `45bdef3e038b818355e03b3adf55f403a13d9e81`), tagged `v0.3.185`. No linked issue or PR. Moved to `done/`.
