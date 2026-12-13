@@ -102,3 +102,9 @@ Test result:
 - `gofmt` and `go vet ./...`: pass; `go test ./...` passes except `cmd/mistermorph/skillscmd`, which fails only under this shell's `umask 0077` (it asserts folder mode 0755). Confirmed pre-existing on `origin/master` @ a96ba116 under `umask 0077`, unrelated to this change; passes under `umask 0022`.
 
 Not checked: on-device visual inspection (iOS/Android) and real-device localized text rendering across the 7 locales; covered by the headless nsh and Chrome web tests only. This item changes UI width, so it has not been looked at on a real screen.
+
+## factory · review · 2026-12-14 08:12
+head: 36ef71c54cfd9363dc61c709983d20a80dc5a50b
+verdict: pass
+notes:
+- [P3] web/console-nsh/tests/mobile-bottom-nav.test.tsx: the new tests do not cover 329pt, where the 72pt cap begins; measured correct in headless Chrome.
