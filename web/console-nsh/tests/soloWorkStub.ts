@@ -30,7 +30,7 @@ export interface World {
   byID: any[];
   /** Solo is put first by itself. */
   topics: any[];
-  /** How many topics a page has. */
+  /** The most topics a page has, whatever is asked for. */
   pageSize: number;
   activity: any[];
   /** The runtime's time as its activity says it (left out: an earlier runtime, which does not). */
@@ -70,10 +70,12 @@ export function soloApi(all: World): Record<string, ApiHandler> {
       const failed = failing(request, "/topics");
       if (failed) return failed;
       const w = of(request);
-      const from = Number(new URLSearchParams((request.uri || "").split("?")[1] || "").get("cursor") || 0);
+      const asked = new URLSearchParams((request.uri || "").split("?")[1] || "");
+      const from = Number(asked.get("cursor") || 0);
+      const size = Math.min(w.pageSize, Number(asked.get("limit") || w.pageSize));
       const list = sorted(w);
-      const items = list.slice(from, from + w.pageSize);
-      return { body: { items: from === 0 ? [SOLO, ...items] : items, next_cursor: from + w.pageSize < list.length ? String(from + w.pageSize) : "" }, ...late(w, "/topics") };
+      const items = list.slice(from, from + size);
+      return { body: { items: from === 0 ? [SOLO, ...items] : items, next_cursor: from + size < list.length ? String(from + size) : "" }, ...late(w, "/topics") };
     },
     "GET /proxy:/topics/activity": (request) =>
       failing(request, "/topics/activity") ?? { body: { now: of(request).now, topics: of(request).activity }, ...late(of(request), "/topics/activity") },

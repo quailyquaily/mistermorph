@@ -120,7 +120,7 @@ const PHONES: [string, ConsoleOptions][] = [
 for (const [name, options] of PHONES) {
   test(`${name}: one press opens the sheet once, and it stays as it is while the topics are polled`, async () => {
     const { app, calls } = await openSolo(options);
-    const polled = () => calls.filter((call) => call.uri?.startsWith("/topics?limit=100")).length;
+    const polled = () => calls.filter((call) => call.uri?.startsWith("/topics?limit=50")).length;
     await app.press(BUTTON);
     await app.clock!.runFor(50);
     const opening = openOnce(app);

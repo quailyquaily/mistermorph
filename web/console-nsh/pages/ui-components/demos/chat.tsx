@@ -80,7 +80,6 @@ function ComposerDemo(props: { mode: "default" | "files" | "sending" | "running"
       llmProfileValue={profile()}
       llmProfileLabel={t("uig_fixture_choice")}
       onLLMProfileChange={(value) => profile.set(value)}
-      footerText={props.mode === "landing" ? t("uig_fixture_hint") : undefined}
       voiceAvailable={props.mode === "voice" || props.mode === "default"}
       voiceState={props.mode === "voice" ? "recording" : "idle"}
       voiceLabel={t("uig_fixture_toggle")}

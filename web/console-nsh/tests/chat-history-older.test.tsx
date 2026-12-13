@@ -1,7 +1,8 @@
-// The row above the oldest loaded message (FT145), through the real chat page and controller: it is
-// there only while the runtime has an older page (`next_cursor`), asks for that page with the
-// cursor, puts it before the messages already loaded, goes with the last page, and stays for a
-// retry when the page fails to load. Its own layout and states: fixtures/chat-history-older-app.tsx.
+// The row above the oldest loaded message (FT145), through the real chat page and controller: a topic
+// opens with its last 50 tasks (FT293), and the row is there only while the runtime has an older page
+// (`next_cursor`), asks for that page with the cursor, puts it before the messages already loaded,
+// goes with the last page, and stays for a retry when the page fails to load. Its own layout and
+// states: fixtures/chat-history-older-app.tsx.
 // Where pages land on screen: tests/chat-scroll-anchor.test.tsx.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
@@ -48,6 +49,37 @@ test("with no older page there is no row above the conversation", async () => {
   await app.waitFor("text:Answer 3");
   expect(app.shows("id:chat-history-older")).toBe(false);
   expect(app.shows("id:chat-history-load-older")).toBe(false);
+});
+
+test("a topic opens with its last 50 tasks, and older pages are as long", async () => {
+  // 60 tasks, newest first, as many to a page as are asked for (as the runtime pages them).
+  const all = Array.from({ length: 60 }, (_, at) => {
+    const when = new Date(Date.parse("2025-01-03T00:00:00Z") - at * 60_000).toISOString();
+    return { ...task(1), id: `t${60 - at}`, task: `Ask ${60 - at}.`, created_at: when, started_at: when, finished_at: when, result: { final: { output: `Reply ${60 - at}.` } } };
+  });
+  const { app, calls } = await openConsole({
+    location: CHAT,
+    api: {
+      "GET /proxy:/topics": TOPICS,
+      "GET /proxy:/tasks": (request: ApiRequest) => {
+        if (!request.uri?.includes("topic_id=topic-1")) return { body: { items: [] } };
+        const from = Number(param(request, "cursor") || 0);
+        const end = from + Number(param(request, "limit"));
+        return { body: { items: all.slice(from, end), next_cursor: end < all.length ? String(end) : "" } };
+      },
+    },
+  });
+  await app.waitFor("text:Reply 60.");
+  const asked = () => calls.filter((call) => call.uri?.startsWith("/tasks?") && param(call, "topic_id") === "topic-1").map((call) => [param(call, "limit"), param(call, "cursor")]);
+  expect(asked().length).toBeGreaterThan(0);
+  expect(asked().every(([limit, cursor]) => limit === "50" && cursor === null)).toBe(true);
+  await app.scroll("id:chat-history", -100_000);
+  await app.waitFor("text:Ask 11.");
+  expect(app.shows("text:Ask 10.")).toBe(false);
+  await app.press("role:button[Load older messages]");
+  await app.waitFor("text:Ask 10.");
+  await app.waitFor("id:chat-history-older", { state: "gone" });
+  expect(olderRequests(calls).map((call) => [param(call, "limit"), param(call, "cursor")])).toEqual([["50", "50"]]);
 });
 
 test("older pages load by cursor, oldest first, and the row goes with the last one", async () => {

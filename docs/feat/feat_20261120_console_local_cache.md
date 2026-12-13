@@ -107,10 +107,10 @@ Keys are `resourceKey(...)` as before, with the agent's endpoint ref in them:
 
 | Key | Request |
 |---|---|
-| `chat:topics:<endpoint>` | `/topics?limit=100` |
+| `chat:topics:<endpoint>` | `/topics?limit=50` |
 | `chat:topic-layout:<endpoint>` | `/topics/layout` |
 | `chat:llm-profiles:<endpoint>` | `/llm/profiles` |
-| `chat:history:<endpoint>:<path>` | `/tasks?limit=…&topic_id=…` |
+| `chat:history:<endpoint>:<path>` | `/tasks?limit=50&topic_id=…` |
 | `todo:tasks:<endpoint>` | `/todo/tasks` |
 | `todo:heartbeat:<endpoint>` | `/heartbeat/workflows` |
 
@@ -131,7 +131,7 @@ It is **not** emptied when the router's guard drops the session because `/auth/m
 
 | Resource | Kept fresh by |
 |---|---|
-| Topic list, first page | Every open asks again. The first 100 topics on screen are written back whenever the list changes (a rename, tags, a pin, a delete, a new topic), so the next visit opens with the list as it was left. |
+| Topic list, first page | Every open asks again. The first 50 topics on screen are written back whenever the list changes (a rename, tags, a pin, a delete, a new topic), so the next visit opens with the list as it was left. |
 | Topic layout | Every open asks again; a moved group or topic is written back. |
 | Topic history, newest page | Every open asks again; so does the end of each run (`refreshHistory`). A deleted topic's entry is removed. |
 | To-do list | Every open asks again. After a save the list is asked for once more, only to keep it. |

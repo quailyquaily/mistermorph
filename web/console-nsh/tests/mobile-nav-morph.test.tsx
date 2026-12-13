@@ -1,7 +1,6 @@
 // The phone's bottom navigation sinking under Solo's conversation and coming back (FT210): it waits
 // for the page to have come, one panel changes shape all the way (tests/navPanelConsole.tsx reports
-// every moment of it), the handle and the note come together once it has its shape and go as it
-// turns back, and whatever turns it round goes on from where it is. What a browser alone shows (the
+// every moment of it), its handle comes once it has its shape and goes as it turns back, and whatever turns it round goes on from where it is. What a browser alone shows (the
 // pixels, a touch the system takes away, reduced motion switched on part-way) is listed in
 // docs/console/mobile-bottom-nav.md.
 import { expect, test } from "nsh/test";
@@ -29,7 +28,7 @@ const API: Record<string, ApiHandler> = {
 };
 const CONTACTS_PAGE = "/e/default/contacts";
 const SOLO_PAGE = "/e/default/chat/_solo";
-const NOTE = "can make mistakes. Check important info.";
+const NOTE = "can make mistakes";
 
 async function openPhone(options: Partial<ConsoleOptions> = {}) {
   const { app, calls } = await openConsole({
@@ -98,8 +97,8 @@ test("the panel's outline goes from the capsule round its slots to the sunk pane
       for (const key of ["left", "bottom", "width", "height", "radius", "top"] as const) {
         expect(Math.abs(now[key] - before[key])).toBeLessThan(Math.max(way, at.width) / 40);
       }
-      // Never less of it in the window than a hand's hold, never a gap under it.
-      expect(now.bottom + now.height).toBeGreaterThan(at.below + 28);
+      // Never much less of it in the window than sunk, never a gap under it.
+      expect(now.bottom + now.height).toBeGreaterThan(at.below + MOBILE_NAV_PEEK_HEIGHT - 8);
       expect(now.bottom).toBeLessThanOrEqual(before.bottom);
       expect(now.top).toBeGreaterThanOrEqual(before.top);
       // The slots are the same ones, as far above the panel's foot all the way.
@@ -137,7 +136,7 @@ test("the panel's shadow is the capsule's while it is up, and lighter and closer
   expect(new Set(Array.from({ length: 21 }, (_, step) => navPanelShadow(step / 20))).size).toBe(21);
 });
 
-test("the handle and the note have room only near the end, the handle over the navigation only near the start", () => {
+test("the handle has room only near the end, the handle over the navigation only near the start", () => {
   expect([navRevealRoom(1), navRevealRoom(0.65), navRevealRoom(0)]).toEqual([1, 0, 0]);
   expect([navHandleInk(0), navHandleInk(0.35), navHandleInk(1)]).toEqual([1, 0, 0]);
   for (let step = 0; step <= 100; step += 1) expect(navRevealRoom(step / 100) * navHandleInk(step / 100)).toBe(0);
@@ -153,7 +152,7 @@ for (const [name, from, slot] of [
   ["Contacts", CONTACTS_PAGE, "mobile-nav-chat"],
   ["the jobs", "/e/default/todo", "mobile-nav-chat"],
 ] as const) {
-  test(`Solo from ${name}: the page first, then one panel sinking as it grows, then the handle and the note together`, async () => {
+  test(`Solo from ${name}: the page first, then one panel sinking as it grows, then its handle`, async () => {
     const { app, nav, settled, pushes } = await openPhone({ location: from });
     expect(nav.now().state).toBe("up");
     const before = pushes();
@@ -174,15 +173,16 @@ for (const [name, from, slot] of [
       expect(all[i].height).toBeGreaterThanOrEqual(all[i - 1].height);
       expect(all[i].room).toBeLessThanOrEqual(all[i - 1].room + 0.01);
     }
-    // Nothing of the handle or the note before it has its shape; the handle over the navigation never.
+    // Nothing of the handle before it has its shape; the handle over the navigation never.
     expect(moving.every((at) => at.reveal === 0)).toBe(true);
     expect(all.every((at) => at.hide === 0)).toBe(true);
     const revealing = all.filter((at) => at.reveal > 0 && at.reveal < 1);
     expect(revealing.length).toBeGreaterThan(1);
-    expect(revealing.every((at) => at.progress === 1 && at.edge === MOBILE_NAV_PEEK_HEIGHT && at.height === 113)).toBe(true);
+    expect(revealing.every((at) => at.progress === 1 && at.edge === MOBILE_NAV_PEEK_HEIGHT && at.height === 97)).toBe(true);
     expectTurnsInPlace(all);
-    // The note once, the address Solo's, one entry of the history for the press (its redirect replaces it).
-    expect(app.texts().filter((text) => text.includes(NOTE))).toHaveLength(1);
+    // No note, the address Solo's, one entry of the history for the press (its redirect replaces it).
+    expect(app.texts().some((text) => text.includes(NOTE))).toBe(false);
+    expect(app.shows("id:mobile-nav-peek-handle")).toBe(true);
     expect(app.enabled("id:mobile-nav-peek-button")).toBe(true);
     expect(pushes()).toBe(before + 1);
     await app.dispose();
@@ -433,7 +433,7 @@ test("turned round at any moment it goes on from there, and the last word counts
   expect(nav.all()).toEqual([]);
 });
 
-test("left while it sinks or shows its note, the next page has the navigation as always", async () => {
+test("left while it sinks or shows its handle, the next page has the navigation as always", async () => {
   for (const at of [120, 300, 480]) {
     const { app, nav } = await openPhone();
     await app.press("id:mobile-nav-chat");
@@ -497,7 +497,7 @@ test("the bottom inset is under the panel once, up and sunk", async () => {
   expect(nav.now()).toMatchObject({ edge: 107, room: 118 });
   await app.press("id:mobile-nav-chat");
   await settled("sunk");
-  expect(nav.now()).toMatchObject({ edge: 74, room: 74 });
+  expect(nav.now()).toMatchObject({ edge: 58, room: 58 });
   await app.press("id:mobile-nav-peek-button");
   await settled("raised");
   expect(nav.now()).toMatchObject({ edge: 107, room: 140 });

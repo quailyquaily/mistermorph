@@ -2,8 +2,8 @@
 // (pages/chat/olderTopics.ts: a held fetch would hold a headless app's every step); the control in
 // the real TopicSidebar (fixtures/topic-load-older-app.tsx: its frames beside the topic rows, its
 // idle, loading, failed and gone states, the reader's place as a page lands); and through the real
-// console, in the date and tag views and during a search (older pages by cursor, a failure in the
-// control rather than the notices, a retry). The search's own note: tests/chat-topic-search.test.tsx.
+// console, with a short and a full first page, in the date and tag views and during a search (older
+// pages by cursor, a failure in the control rather than the notices, a retry). The search's own note: tests/chat-topic-search.test.tsx.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { createOlderTopicPages, type OlderTopicPage } from "../pages/chat/olderTopics";
@@ -255,6 +255,55 @@ function pagedTopics(fail: { c2: boolean }) {
     }
     return { body: { items: FIRST, next_cursor: "c2" } };
   };
+}
+
+/** The agent's `count` topics, newest first, as many to a page as are asked for (as the runtime pages them). */
+function topicPages(count: number) {
+  const all = Array.from({ length: count }, (_, n) => topic(`topic-${n + 1}`, `Topic ${n + 1}`, { updated_at: new Date(Date.parse(NOW) - n * 1000).toISOString() }));
+  return (request: ApiRequest) => {
+    const from = Number(param(request, "cursor") || 0);
+    const end = from + Number(param(request, "limit"));
+    return { body: { items: all.slice(from, end), ...(end < all.length ? { next_cursor: String(end) } : {}) } };
+  };
+}
+const pageSizes = (calls: ApiRequest[]) => [...new Set(calls.filter((call) => call.uri?.startsWith("/topics?")).map((call) => param(call, "limit")))];
+
+for (const screen of [
+  { name: "desktop", options: {} },
+  { name: "phone", options: { width: 390, height: 844 } },
+]) {
+  test(`${screen.name}: a first page with no page after it has no control`, async () => {
+    // Fewer topics than a page, exactly a page, and none at all.
+    for (const count of [3, 50, 0]) {
+      const { app, calls } = await openConsole({
+        ...screen.options,
+        location: "/e/default/chat",
+        api: { "GET /proxy:/topics": topicPages(count), "GET /proxy:/tasks": { body: { items: [] } } },
+      });
+      if (count > 0) await app.waitFor(`id:chat-topic-topic-${count}`);
+      else await app.waitUntil(() => calls.some((call) => call.uri?.startsWith("/topics?")));
+      await app.wait(300);
+      expect(app.count("id:chat-topics-load-older")).toBe(0);
+      expect(pageSizes(calls)).toEqual(["50"]);
+      await app.dispose();
+    }
+  });
+
+  test(`${screen.name}: a full first page with one after it has the control, which goes with the last page`, async () => {
+    const { app, calls } = await openConsole({
+      ...screen.options,
+      location: "/e/default/chat",
+      api: { "GET /proxy:/topics": topicPages(51), "GET /proxy:/tasks": { body: { items: [] } } },
+    });
+    await app.waitFor("id:chat-topic-topic-50");
+    await app.waitFor(IDLE);
+    expect(app.count("id:chat-topic-topic-51")).toBe(0);
+    await app.press(IDLE);
+    await app.waitFor("id:chat-topic-topic-51");
+    await app.waitFor("id:chat-topics-load-older", { state: "gone" });
+    expect(olderAsks(calls)).toEqual(["50"]);
+    expect(pageSizes(calls)).toEqual(["50"]);
+  });
 }
 
 test("a failed older page shows in the control, not the notices, and the retry loads it", async () => {

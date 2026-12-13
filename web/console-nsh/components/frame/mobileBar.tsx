@@ -20,15 +20,15 @@ export const MOBILE_NAV_HEIGHT = 58;
 export const MOBILE_NAV_EXPANDED_HEIGHT = 64;
 /** A label's line in the expanded capsule and what its text is drawn in, at the standard font size. */
 export const NAV_LABEL_LINE = 14;
-const PEEK_NOTE_LINE = 15.4;
 /** The room an enlarged line of text takes past the standard one (none when it is smaller). */
 const growth = (line: number) => Math.max(0, textPoints(line) - line);
 /** The expanded capsule's height at the font size shown: its labels' line grows it. */
 export const mobileNavExpandedHeight = () => MOBILE_NAV_EXPANDED_HEIGHT + growth(NAV_LABEL_LINE);
-/** The height of what the sunk navigation's panel shows, at the font size shown: its note's line grows it. */
-export const mobileNavPeekHeight = () => MOBILE_NAV_PEEK_HEIGHT + growth(PEEK_NOTE_LINE);
-/** What the sunk navigation's panel shows at the window's foot: its handle over the page's note. */
-export const MOBILE_NAV_PEEK_HEIGHT = 40;
+/**
+ * What the sunk navigation's panel shows at the window's foot, over the bottom inset: its handle,
+ * with the room above and below it that a press needs (the inset under it takes presses too).
+ */
+export const MOBILE_NAV_PEEK_HEIGHT = 24;
 /** The handle above the navigation brought back up, which sends it down again. */
 export const MOBILE_NAV_HANDLE_HEIGHT = 22;
 // The room the navigation has just now, without the bottom inset, while it is mounted (MobileBottomNav).
@@ -104,7 +104,7 @@ const SINK_MARGIN = 8;
 /** The part of the way the sinking takes, and where on the way the growing starts: they overlap in between. */
 const SINK_END = 0.85;
 const GROW_START = 0.2;
-/** The end of the way over which the panel's handle and note have their room. */
+/** The end of the way over which the panel's handle has its room. */
 const REVEAL_START = 0.65;
 const NAV_EDGE = 2 * (BAR_INSET + BAR_BORDER);
 
@@ -120,7 +120,7 @@ export interface NavPanelFrame {
   width: number;
   height: number;
   radius: number;
-  /** The room it has grown at its top, over its slots: the handle's and the note's. */
+  /** The room it has grown at its top, over its slots: the handle's. */
   top: number;
 }
 
@@ -141,8 +141,8 @@ export function navPanelFrame(progress: number, at: { width: number; rowWidth: n
   const way = navSinkWay(at.rowHeight, at.below);
   const capsule = at.rowHeight + NAV_EDGE;
   const bottom = at.below + BAR_BELOW - sink * way;
-  // Sunk, the panel's top stands mobileNavPeekHeight() over the inset.
-  const top = grow * (mobileNavPeekHeight() + SINK_MARGIN + at.below);
+  // Sunk, the panel's top stands MOBILE_NAV_PEEK_HEIGHT over the inset.
+  const top = grow * (MOBILE_NAV_PEEK_HEIGHT + SINK_MARGIN + at.below);
   const full = Math.max(0, at.width - 2 * BAR_SIDE);
   const width = part(Math.min(full, at.rowWidth + NAV_EDGE), full, grow);
   return { left: (at.width - width) / 2, bottom, width, height: capsule + top, radius: part(capsule / 2, SUNK_RADIUS, grow), top };
@@ -151,7 +151,7 @@ export function navPanelFrame(progress: number, at: { width: number; rowWidth: n
 /** Whether the navigation's slots are out of the window at `progress`. */
 export const navSlotsOut = (progress: number) => progress >= SINK_END;
 
-/** The most the panel's handle and note may show at `progress`: they are gone well before the navigation is up. */
+/** The most the panel's handle may show at `progress`: it is gone well before the navigation is up. */
 export const navRevealRoom = (progress: number) => clamp01((progress - REVEAL_START) / (1 - REVEAL_START));
 
 /** How much of the handle over the navigation (brought back up over Solo) shows at `progress`. */
@@ -162,7 +162,7 @@ export const navHandleInk = (progress: number) => clamp01(1 - progress / (1 - RE
  * capsule's (with `handle`, 0 to 1, of the room of the handle over it) to the sunk panel's.
  */
 export const navRoomAt = (progress: number, handle: number) =>
-  part(mobileNavUpRoom() + handle * MOBILE_NAV_HANDLE_HEIGHT, mobileNavPeekHeight(), clamp01(progress));
+  part(mobileNavUpRoom() + handle * MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_PEEK_HEIGHT, clamp01(progress));
 
 /** The share of the page's height More's and the agents' popup may take. */
 export const SHEET_MAX_SHARE = 0.62;
@@ -189,7 +189,7 @@ export function mobileBarRoom() {
   if (!mobileBottomNavVisible()) return 0;
   const below = barBelow();
   // Sunk, only the top of its panel is left at the foot of the window (MobileBottomNav).
-  if (mobileNavSunk()) return mobileNavPeekHeight() + below;
+  if (mobileNavSunk()) return MOBILE_NAV_PEEK_HEIGHT + below;
   // Brought back up over a page that sinks it, it has its handle above it.
   return mobileNavUpRoom() + below + (mobileNavState() === "raised" ? MOBILE_NAV_HANDLE_HEIGHT : 0);
 }

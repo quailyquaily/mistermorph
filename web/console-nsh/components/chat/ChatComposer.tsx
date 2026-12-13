@@ -139,10 +139,9 @@ export interface ChatComposerProps {
   llmProfileValue?: string;
   llmProfileLabel?: string;
   onLLMProfileChange?: (value: string) => void;
-  footerText?: string;
   landing?: boolean;
-  /** Hears the height of what lies under the frame (the footer line and the padding): the room
-   *  the conversation's fade keeps solid under a glass frame (pages/chat/ChatPage.tsx). */
+  /** Hears the height of what lies under the frame (the padding): the room the conversation's fade
+   *  keeps solid under a glass frame (pages/chat/ChatPage.tsx). */
   onFootRoom?: (height: number) => void;
   voiceAvailable?: boolean;
   voiceState?: "idle" | "recording" | "transcribing";
@@ -1280,9 +1279,6 @@ export function ChatComposer(props: ChatComposerProps) {
         onChoose={chooseSource}
         labels={props.uploadSourceLabels}
       />
-      <If when={props.footerText}>
-        <Text class="px-3 text-center font-mono text-(--text-11) leading-(--leading-15-4) tracking-[0.02em] text-muted-foreground">{props.footerText}</Text>
-      </If>
     </View>
   );
 }
