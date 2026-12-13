@@ -3272,7 +3272,7 @@ export function SidePane(props: {
 }
 
 /** One of the Fab's registration marks (fabMark.ts): a single muted hairline stroke on a canvas
- * just outside one corner, drawn behind the button, taking no presses and hidden from assistive tech. */
+ * round one side of it, drawn behind the button, taking no presses and hidden from assistive tech. */
 function FabMark(props: { corner: FabMarkCorner; probe: { ref?: (node: ViewRef) => void; onLayout?: () => void } }) {
   const outside = -FAB_MARK.gap;
   const place = props.corner === "start" ? { left: outside, top: outside } : { right: outside, bottom: outside };
@@ -3288,9 +3288,10 @@ function FabMark(props: { corner: FabMarkCorner; probe: { ref?: (node: ViewRef) 
 }
 
 /**
- * The floating add button of a page (the Vue console's AppFab): a 52pt ink square at the bottom
- * right, with registration marks just outside two opposite corners (the console's drawing-sheet
- * frames; components/fabMark.ts). It rises 12pt into place as it fades in, and sinks 1pt while pressed.
+ * The floating add button of a phone's page (the Vue console's AppFab): a 52pt ink circle at the
+ * bottom right, with registration marks round its top left and bottom right (the console's
+ * drawing-sheet frames; components/fabMark.ts). It rises 12pt into place as it fades in, and sinks
+ * 1pt while pressed.
  */
 export function Fab(props: {
   label: string;
@@ -3319,7 +3320,7 @@ export function Fab(props: {
         accessibilityLabel={props.label}
         testID={props.testID}
         tooltip={<Tip text={props.label} placement="left" />}
-        class={`size-13 items-center justify-center ${CONTROL_CORNERS} border border-primary-line bg-primary transition duration-120 active:translate-y-px disabled:opacity-50`}
+        class="size-13 items-center justify-center rounded-full border border-primary-line bg-primary transition duration-120 active:translate-y-px disabled:opacity-50"
         style={{ boxShadow: `0 6px 16px ${shadowColor(0.2)}, 0 1px 3px ${shadowColor(0.12)}`, transitionTimingFunction: MOTION_EASE_CSS }}
         activeStyle={{ boxShadow: `0 2px 6px ${shadowColor(0.18)}` }}
       >
