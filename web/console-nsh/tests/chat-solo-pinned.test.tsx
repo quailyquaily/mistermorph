@@ -2,7 +2,7 @@
 // in its one scroller, Solo's threads and the ordinary topics alike, in the topic list's order.
 import { expect, test } from "nsh/test";
 import { chooseChatMode, localEndpoint } from "./harness";
-import { asking, historyOf, idle, jobTopic, lastURL, openGroups, openSoloWork, poll, run, running, settle, thread, topic, world, type World } from "./soloWorkStub";
+import { asking, historyOf, idle, jobTopic, lastURL, openGroups, openSoloWork, poll, run, running, settle, soloApi, thread, topic, world, type World } from "./soloWorkStub";
 
 type App = Awaited<ReturnType<typeof openSoloWork>>["app"];
 const PHONE = { width: 390, height: 844 };
@@ -58,6 +58,124 @@ test("pinned threads and ordinary topics are over the other sections, each once;
   }
   await poll(app);
   expect(calls.filter((call) => call.uri && call.method.toUpperCase() !== "GET").map((call) => `${call.method} ${call.uri}`)).toEqual([]);
+});
+
+test("desktop opening a pinned unread thread clears both copies, without removing its pin", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 1, PINNED), thread("b", "Beta", 2, PINNED)], activity: [running("a"), asking("b")] });
+  const { app } = await openSoloWork(w, {
+    runtime: "desktop",
+    os: "macos",
+    features: ["windowAttention"],
+    host: { "morph.visibility.get": { visible: false, focused: false } },
+  });
+  await app.host.send("morph.visibility", { visible: false, focused: false });
+  await poll(app);
+  w.activity[0] = idle("a", "t-a", 0);
+  await poll(app);
+  await openGroups(app, ["other"]);
+  const marks = () => [app.count("id:solo-pinned-a-done"), app.count("id:solo-thread-a-done")];
+  expect(marks()).toEqual([1, 1]);
+  expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["a", "b"]);
+
+  await app.press(pin("a"));
+  await app.waitFor("text:Conversation of a.");
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await poll(app);
+  expect(shown(app, ["a", "b"])).toEqual(["a", "b"]);
+  expect(marks()).toEqual([0, 0]);
+  expect(inGroup(app, "waiting", ["a", "b"])).toEqual(["b"]);
+  expect(inGroup(app, "other", ["a", "b"])).toEqual(["a"]);
+
+  await app.press(pin("b"));
+  await app.waitFor("text:Conversation of b.");
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  expect(app.count("id:solo-pinned-b-waiting")).toBe(1);
+  // A later completion can still make both copies unread again.
+  w.activity[0] = idle("a", "next-a", 0);
+  await poll(app);
+  expect(marks()).toEqual([1, 1]);
+});
+
+test("desktop opening a pinned thread reads its cached reply even if the refresh is still pending when leaving", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 1, PINNED)], activity: [running("a")] });
+  const tasks = soloApi(w)["GET /proxy:/tasks"];
+  let holdRefresh = false;
+  let refreshAsked = false;
+  const { app } = await openSoloWork(w, {
+    // Visit by route first, not by an explicit open from Solo, so the reply is only cached.
+    location: "/e/default/chat/a",
+    runtime: "desktop",
+    os: "macos",
+    features: ["windowAttention"],
+    host: { "morph.visibility.get": { visible: false, focused: false } },
+    api: {
+      "GET /proxy:/tasks": (request) => {
+        if (holdRefresh && request.uri?.includes("topic_id=a")) {
+          refreshAsked = true;
+          return { body: { items: [] }, delay: 60_000 };
+        }
+        return typeof tasks === "function" ? tasks(request) : tasks;
+      },
+    },
+  });
+  await app.host.send("morph.visibility", { visible: false, focused: false });
+  await app.waitFor("text:Conversation of a.");
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await app.waitFor("id:solo-pinned-a-running");
+
+  holdRefresh = true;
+  await app.press(pin("a"));
+  await app.waitFor("text:Conversation of a."); // Only the cached page can show this reply.
+  expect(refreshAsked).toBe(true);
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  const marks = () => [app.count("id:solo-pinned-a-done"), app.count("id:solo-thread-a-done")];
+  w.activity = [idle("a", "t-a", 0)];
+  await poll(app);
+  expect(app.count(pin("a"))).toBe(1);
+  expect(marks()).toEqual([0, 0]);
+  expect(inGroup(app, "waiting", ["a"])).toEqual([]);
+
+  w.activity = [idle("a", "next-a", 0)];
+  await poll(app);
+  expect(marks()).toEqual([1, 1]);
+  expect(inGroup(app, "waiting", ["a"])).toEqual(["a"]);
+});
+
+test("desktop pinning a thread after reading its reply does not make it unread when activity catches up", async () => {
+  const w = world({ topics: [thread("a", "Alpha", 1)], activity: [running("a")] });
+  const { app, calls } = await openSoloWork(w, {
+    location: "/e/default/chat/a",
+    runtime: "desktop",
+    os: "macos",
+    features: ["windowAttention"],
+    host: { "morph.visibility.get": { visible: false, focused: false } },
+    api: {
+      "PUT /proxy:/topics/a/tags": ({ json }) => {
+        w.topics[0] = { ...w.topics[0], tags: json.tags };
+        return { body: w.topics[0] };
+      },
+    },
+  });
+  await app.host.send("morph.visibility", { visible: false, focused: false });
+  // The conversation already has t-a, but the dashboard only learns of it on the next poll.
+  await app.waitFor("text:Conversation of a.");
+  await app.press("id:chat-workspace-toggle");
+  await app.press("id:chat-topic-pin");
+  await app.waitUntil(() => calls.some((call) => call.method === "PUT" && call.json?.tags?.includes("pinned")));
+  await app.press("id:solo-home");
+  await app.waitFor("text:Solo answers here.");
+  await app.press("id:chat-solo-dashboard-toggle");
+  await openGroups(app, ["other"]);
+  w.activity = [idle("a", "t-a", 0)];
+  await poll(app);
+  await app.waitFor(pin("a"));
+  expect([app.count("id:solo-pinned-a-done"), app.count("id:solo-thread-a-done")]).toEqual([0, 0]);
+  expect(inGroup(app, "waiting", ["a"])).toEqual([]);
+  expect(inGroup(app, "other", ["a"])).toEqual(["a"]);
 });
 
 test("the order is the topic list's for its pinned group, with what that does not have first; the newest first without one", async () => {

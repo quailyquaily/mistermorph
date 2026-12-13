@@ -35,12 +35,13 @@ use crate::{
 /// `insertText` and `set_paste_gate`). `vmStats`: Settings › Status shows the app's JS VM, its limits
 /// and what it holds (`morph.vm`). `installUpdate`: the app installs a downloaded update itself and
 /// starts it (`morph.desktop.installUpdate`, src/update_install.rs), when a check said it can.
+/// `windowAttention`: the native window can answer whether it is shown and focused right now.
 /// `voiceLevel` and `audioPlay`: what a voice conversation needs. A recording that asks for it
 /// says how loud the microphone is (`morph.voice.level`, src/voice.rs), and the app plays the
 /// replies' sound on the system's player (`morph.audio.play`, src/speaker.rs). Both are named
 /// wherever the app runs, as `voiceRecord` is: without a recorder program the microphone says so
 /// when it is asked for (`morph.voice.support`).
-pub const FEATURES: [&str; 17] = [
+pub const FEATURES: [&str; 18] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -56,6 +57,7 @@ pub const FEATURES: [&str; 17] = [
     "pasteIntent",
     "vmStats",
     "installUpdate",
+    "windowAttention",
     "voiceLevel",
     "audioPlay",
 ];
@@ -69,6 +71,7 @@ pub enum Ui {
     Restart,
     OpenLog,
     Activate,
+    WindowAttention(HostReply),
     PickFiles { multiple: bool, accept: String, reply: HostReply },
     PickDirectory { reply: HostReply },
     Save { name: String, bytes: Vec<u8>, reply: HostReply },
@@ -392,6 +395,13 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
     host.handle("morph.title", move |call| {
         d.ui(Ui::Title(text(call.data(), "title")));
         call.resolve(Value::Null);
+    });
+
+    let d = desktop.clone();
+    host.handle("morph.visibility.get", move |call| {
+        if let Some(reply) = call.into_reply() {
+            d.ui(Ui::WindowAttention(reply));
+        }
     });
 
     // The page language matters to a browser (screen readers, translation); the window has none.

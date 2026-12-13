@@ -220,8 +220,6 @@ export const TOOL_ADVANCED_CONFIG_GROUPS = {
       { path: "tools.bash.deny_paths", label: "Bash denied paths", type: "string_list", wide: true, editor: "rows", placeholder: "~/.ssh", addLabel: "Add path" },
       { path: "tools.bash.path_extra", label: "Bash PATH additions", type: "string_list", wide: true, editor: "rows", placeholder: "/opt/tools/bin", addLabel: "Add directory" },
       { path: "tools.bash.injected_env_vars", label: "Bash injected environment", type: "json", wide: true, editor: "rows", rows: "env", addLabel: "Add variable" },
-      { path: "tools.bash.rewrite.enabled", label: "Bash command rewrite", type: "bool" },
-      { path: "tools.bash.rewrite.binary", label: "Rewrite binary", type: "string", placeholder: "rtk", dependsOn: "tools.bash.rewrite.enabled" },
     ],
   }, elevationGroup("bash", "Linux and macOS: a command the agent marks elevated runs as root after you enter your password, in the chat that started the task or else in a system dialog on this machine.", { client: true, dialog: true })],
   powershell: [{

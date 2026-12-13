@@ -9,7 +9,7 @@ the Console's own.
 
 | Role | Radius | Class (`components/corners.ts`) | Where |
 | --- | --- | --- | --- |
-| Controls | 8pt | `CONTROL_CORNERS` | buttons (not round ones), text fields, textareas, select triggers, icon squares, the Fab, field-like triggers (`EnvManagedField`, the `InferenceProviderPicker` trigger), calendar days in date popovers (`CALENDAR_DAY_CLASS`), question options (`QUESTION_OPTION_CLASS`), the Markdown editor's picker rows (`PICKER_ROW_CLASS`), the inset of a confirm's rows (`ConfirmHost`), floating notices (`NOTICE_BOX`) |
+| Controls | 8pt | `CONTROL_CORNERS` | buttons (not round ones), text fields, textareas, select triggers, icon squares, field-like triggers (`EnvManagedField`, the `InferenceProviderPicker` trigger), calendar days in date popovers (`CALENDAR_DAY_CLASS`), question options (`QUESTION_OPTION_CLASS`), the Markdown editor's picker rows (`PICKER_ROW_CLASS`), the inset of a confirm's rows (`ConfirmHost`), floating notices (`NOTICE_BOX`) |
 | Cards | 12pt | `CARD_CORNERS` | `Card`, `Section` card and boxed, settings and knowledge boxes, question and elevation cards, the secret picker's and the provider picker's cards |
 | Popovers | 12pt | `POPOVER_CORNERS` | menus (`MENU_POPUP`), select lists, `PopoverPicker`, the calendar and date popovers, tag suggestions |
 | Dialogs | 18pt | `DIALOG_CORNERS`, `POPUP_RADIUS` | `DialogLayer` panels (`Modal`, `MessageDialog`), the phone's floating paper (`PopupSheet`, More, the agent sheet), the Contacts panel |
@@ -24,9 +24,15 @@ a provider's logo.
 
 ## Rules
 
-1. **Circles stay circles.** Round buttons (`CircleButton`, `circleButtonClass`), profile images, status
-   dots, pills and the composer keep `rounded-full` or their own pill radius. A continuous corner
-   with no room for its curve is drawn circular by every nsh backend, so nothing round changes.
+1. **Circles stay circles.** Round buttons (`CircleButton`, `circleButtonClass`, the Fab), profile
+   images, status dots, pills and the composer keep `rounded-full` or their own pill radius. A
+   continuous corner with no room for its curve is drawn circular by every nsh backend, so nothing
+   round changes.
+   - The Fab's registration marks (`components/fabMark.ts`, drawn by `Fab` in
+     `components/ui.tsx`) are two arcs concentric with its 52pt circle, at its top left and bottom
+     right. Each is one open stroke on a decorative 31pt canvas: a 1pt muted hairline, its outer
+     edge 5pt outside the button (30.5pt from the centre to the stroke's, a clear gap of 4pt all
+     along), 72 degrees long with its middle on the diagonal.
 2. **Nested corners are derived, not chosen.** A box inside another, near its corner, takes the
    outer radius less the inset between them (the outer box's border and padding):
    `nestedRadius(outer, inset)`.
@@ -46,13 +52,6 @@ a provider's logo.
    24pt button that clears a date (`DATE_CLEAR_CLASS`). A one-line question option (about 25pt
    tall) and a 32pt calendar day still fit 8pt, as does a floating notice (38pt on one line, taller
    when its message wraps). Its 7pt mark is a small mark on the generic 2pt, whose curve just fits it.
-   - The Fab's registration marks (`components/fabMark.ts`, drawn by `Fab` in
-     `components/ui.tsx`) are not boxes with two border sides: those were painted side by side,
-     each side's half of the turn on its own, and could part at the curve. Each mark is one open
-     path stroked on a decorative 23pt canvas (a 1pt muted hairline, its outer edge 5pt outside
-     the button's top-left or bottom-right corner): a 22pt arm, the continuous curve concentric
-     with the button's (8 + 4.5 = 12.5pt to the stroke's centre, so the clear gap stays about 4pt
-     round the turn), and the other arm, meeting the curve on its tangents.
 4. **Docked panels keep square edges.** Side sheets (`SidePane`, the workspace and skill store
    sheets) and columns attached to a window edge are not rounded.
 5. **Only the corners change.** Colors, sizes, padding, text positions, behavior and accessibility
@@ -90,9 +89,11 @@ either.
   text positions on a desktop and a phone. The fixture also holds the page and editor surfaces on
   the scale (a variable-managed field, the provider picker, a date filter, a question card), which
   the test still drives: a date picked and cleared, an option answering, a provider chosen. Headless tests cannot read a radius or a curve back.
-- `tests/fab-marks.test.tsx` (fixture `tests/fixtures/fab-app.tsx`): the Fab marks' classes and
-  radius, and their frames round the button (enabled, disabled, another icon) on a desktop, a
-  390pt phone and with reduced motion; the button still presses and names itself.
+- `tests/fab-marks.test.tsx` (fixture `tests/fixtures/fab-app.tsx`): the Fab marks' arcs and the
+  even gap they keep round the button (enabled, disabled, another icon) on a desktop, a 390pt phone
+  and with reduced motion; the button still presses and names itself.
+- `tests/web/fab-circle.test.tsx` (the same fixture, in Chrome): the Fab is pressed across its
+  circle and not in its box's corners.
 - By eye: `nsh test --target web` with `app.screenshot`, or the fixture packaged for the web and
   opened in Chrome, where `getComputedStyle(el).cornerShape` reads `superellipse(1.7)` on every
   shaped control. The gallery (`/__ui-components`) shows the controls, a long value in a field and

@@ -596,8 +596,8 @@ export function TodoCalendar(props: TodoCalendarProps) {
     >
       {/* The head, as the list's (TodoIndex): the title, here with the month beside it, then the
           way through months, the view toggle and, on a desktop, Add (a phone's floating button
-          adds). The toggle and Add end the row as they end the list's, the same circles at the
-          same height. */}
+          adds). The toggle ends the row as it ends the list's, the same circles at the same
+          height. */}
       <View
         // It draws over the grid: its hairline dips under the current view's tab (TodoViewRule).
         class="relative z-10 flex-row items-center border-b border-transparent"

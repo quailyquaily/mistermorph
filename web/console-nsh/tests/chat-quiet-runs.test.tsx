@@ -13,11 +13,9 @@ const TOPIC = "_cron_job1";
 const TASK = "Run a factory build for this repository.";
 const QUIET = "No build performed: .factory/new/ is empty. Lock released; no notification sent.";
 
-/** Today at the given time, as the runtime writes it. */
+/** A day gone by at the given time, as the runtime writes it: a run never finishes after the test's own time. */
 function at(hour: number, minute = 0) {
-  const date = new Date();
-  date.setHours(hour, minute, 0, 0);
-  return date.toISOString();
+  return new Date(2026, 0, 15, hour, minute).toISOString();
 }
 
 function label(iso: string, locale = "en-US") {

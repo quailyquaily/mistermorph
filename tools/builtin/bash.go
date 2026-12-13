@@ -28,18 +28,12 @@ type BashTool struct {
 	DenyTokens      []string
 	PathExtra       []string
 	InjectedEnvVars []shellenv.InjectedEnvVar
-	Rewrite         BashRewriteConfig
 	// Elevation lets a command run as root after the user approves it in a system dialog
 	// (tools.bash.elevation).
 	Elevation elevate.Config
 }
 
 type bashExecutionPayload = shellExecutionPayload
-
-type BashRewriteConfig struct {
-	Enabled bool
-	Binary  string
-}
 
 func NewBashTool(enabled bool, defaultTimeout time.Duration, maxOutputBytes int, roots pathroots.PathRoots) *BashTool {
 	if defaultTimeout <= 0 {
@@ -108,10 +102,6 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) (string, 
 	}
 	if elevated, _ := asBool(params["elevated"]); elevated {
 		return t.executeElevated(ctx, inv)
-	}
-	inv, err = t.rewriteInvocation(inv)
-	if err != nil {
-		return "", err
 	}
 	runInSubtask, _ := asBool(params["run_in_subtask"])
 	// At the subtask depth limit the command runs here, in the current subtask.
@@ -207,26 +197,6 @@ func (t *BashTool) runnerSpec() shellRunnerSpec {
 		TimeoutExitCode:            124,
 		ReturnObservationOnFailure: true,
 	}
-}
-
-func (t *BashTool) rewriteInvocation(inv shellInvocation) (shellInvocation, error) {
-	if !t.Rewrite.Enabled {
-		return inv, nil
-	}
-	binary := strings.TrimSpace(t.Rewrite.Binary)
-	if binary == "" {
-		return inv, nil
-	}
-	rewritten := shellQuote(binary) + " " + inv.Command
-	if err := validateShellCommandAllowed(rewritten, t.commonConfig(), t.runnerSpec()); err != nil {
-		return shellInvocation{}, err
-	}
-	inv.Command = rewritten
-	return inv, nil
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
 func (t *BashTool) emitChunk(ctx context.Context, stream, text string) {
