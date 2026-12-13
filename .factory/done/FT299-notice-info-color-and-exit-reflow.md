@@ -53,3 +53,7 @@ checked:
 - Tests against 7 deliberate breakages: 6 caught (info back to blue, wrong anchor, an overtaken glide restarting, the reduced-motion guard gone, a wrong gap, the glide not triggered on leave); the DialogShell colour is not covered, a gap and not a defect.
 - Repository test command: gofmt clean, `go vet` exit 0, `go test ./...` 177 packages ok with only `cmd/mistermorph/skillscmd TestRemoteSkillInstallMovesTheFetchedFilesIn` failing (this machine's umask 077; the package passes under umask 022, and the branch changes no Go file). `nsh check` exit 0; `scripts/test.sh` on notices, themes, ui-components and corners: 4 files, 0 failed; the full Console suite: 255 files, 0 failed.
 - Looking only; the coder changed no file and made no commit.
+
+## factory · 2026-12-13 16:02
+Shipped. Merged as 46eb7781 "Merge FT299: Notice polish: distinct info color, smooth exit reflow" into master; tag v0.3.186; pushed atomically. One conflict, components/motion/README.md: both sides added a bullet at the same place (HEAD's voice-mode motion note, this item's NoticeHost note); both kept. No linked issue or PR; nothing to close. Branch factory/FT299-notice-info-color-and-exit-reflow kept.
+Ship fix: after the merge the floating notice stack covered the Send button on wide windows (with FT293's shorter composer); fixed ship-wide in 1771ad6e — the chat page reports its foot controls' height and NoticeHost sits above them; a fading notice still holds its place.

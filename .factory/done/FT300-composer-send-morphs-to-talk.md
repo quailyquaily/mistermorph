@@ -94,3 +94,6 @@ checked:
 - the plan's other points hold: one slot that keeps its place, one way into talk, no sending from the talk state, Enter unchanged.
 - reactor: the branch was merged with `origin/master` (`bd18d72e`) before the review, without conflicts; the review ran on the merge `9228918f`, whose tree is the branch's own.
 not checked: the morph on real Android, iOS and desktop windows, and the rest of the console suite. The branch's head on origin stays `92b46ea1`; the merge the review ran on is local to the review worktree.
+
+## factory · 2026-12-13 16:02
+Shipped. Merged as 80daa60a "Merge FT300: Composer: empty input turns the send button into the talk entry" into master; tag v0.3.186; pushed atomically. Clean merge. No linked issue or PR; nothing to close. Branch factory/FT300-composer-send-morphs-to-talk kept.

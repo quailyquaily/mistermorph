@@ -150,3 +150,6 @@ Validation (manager, this run's worktree, umask 002, TMPDIR under the run dir):
 
 Residual risks: the phone test above cannot fail; the troubleshooting and setup pages and a real
 server with a real remote agent were not checked; browsers other than Chrome were not checked.
+
+## factory · 2026-12-13 16:02
+Shipped. Merged as e2e20be6 "Merge FT297: Page title shows the agent name" into master; tag v0.3.186; pushed atomically. Clean merge. No linked issue or PR; nothing to close. Branch factory/FT297-page-title-agent-name kept.

@@ -61,3 +61,6 @@ notes:
 - Line heights match the new sizes (leading-17-3 / leading-20-8 where 16pt text took the 14pt leading); --text-base is 16px in theme.json; the jobs design note no longer states the old split.
 - Tests pin the change: this branch's list-title-size and font-size files against master's sources fail on the old sizes (desktop jobs 15, expected 14).
 - Contacts cards (15pt desktop name) stay out on purpose: a card library, not a list row, and the request names three screens.
+
+## factory · 2026-12-13 16:02
+Shipped. Merged as 94b95d02 "Merge FT298: Unify list title font sizes" into master; tag v0.3.186; pushed atomically. Clean merge. No linked issue or PR; nothing to close. Branch factory/FT298-unify-list-title-font-size kept.
