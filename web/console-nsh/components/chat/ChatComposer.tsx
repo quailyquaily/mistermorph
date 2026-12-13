@@ -72,6 +72,13 @@ const ATTACH_HIDDEN_WIDTH = 8;
  *  closing and the field taking the focus back, which would collapse it and expand it again. */
 const COLLAPSE_DELAY_MS = 100;
 
+// A press on Send can be the first of a double one, and the runtime takes the message before the
+// second lands: by then the same button is the way into a voice conversation. A press there this
+// soon after one that sent starts none. The time is kept for all composers: with a new topic's first
+// message the landing's goes and the conversation's takes its place.
+const TALK_AFTER_SEND_MS = 500;
+let lastSendPress = -Infinity;
+
 export interface ComposerFileItem {
   id: string;
   name: string;
@@ -903,12 +910,17 @@ export function ChatComposer(props: ChatComposerProps) {
   // give the field the focus back after the send, whatever the window's width (a tablet lays the
   // chat out as a desktop does). Enter and the desktops leave the keyboard as it is.
   function send() {
+    lastSendPress = performance.now();
     if (!touchScreen()) {
       props.onSubmit?.();
       return;
     }
     Keyboard.dismiss();
     props.onSubmit?.({ keyboardDismissed: true });
+  }
+  function talk() {
+    if (performance.now() - lastSendPress < TALK_AFTER_SEND_MS) return;
+    props.onTalk?.();
   }
   const sendVariant = (): CircleButtonVariant => {
     if (sendBusy()) return "plain";
@@ -924,7 +936,7 @@ export function ChatComposer(props: ChatComposerProps) {
       : `chat-composer-send-icon.PhPaperPlaneTilt.${sendBusy() ? "busy" : sendEmpty() ? "empty" : "ready"}`;
   const sendControl = () => (
     <CircleButton
-      onPress={() => (untracked(talks) ? props.onTalk?.() : send())}
+      onPress={() => (untracked(talks) ? talk() : send())}
       disabled={talks() ? props.disabled && !talkOn() : props.sendDisabled || sendBusy()}
       busy={sendBusy()}
       selected={talks() ? talkOn() : undefined}

@@ -103,6 +103,8 @@ for (const platform of ["linux", "android"] as const) {
     await app.type(INPUT, "  ");
     expect(button(app)).toBe("talk.idle");
     expect(app.layout(TALK)).toEqual(place);
+    // Not as the second press of a double one on Send: a while after it.
+    await app.wait(500);
     await app.press(TALK);
     expect(heard(app)).toBe("send,talk");
   });
