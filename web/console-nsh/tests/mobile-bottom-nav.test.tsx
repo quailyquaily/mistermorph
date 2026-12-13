@@ -203,7 +203,15 @@ test("rotating the phone refits the slots", async () => {
   expectSeparateSlots(frames(), 640, true);
   // Back: the compact slots fit the narrow window at their whole width; spread out, they refit to it.
   await app.setViewport(320, 640);
-  await app.wait(300);
+  // Compact, the slots' frames in their row are the same in both windows and do not tell that the
+  // rotation has come: the row's place in the window does (its middle is the window's), and the
+  // frames read out are then the ones laid out there.
+  await app.waitUntil(() => {
+    const row = SLOTS.map((slot) => app.layout(`id:${slot}`)!);
+    const last = row[row.length - 1];
+    const middle = (row[0].x + last.x + last.width) / 2;
+    return Math.abs(middle - 320 / 2) <= SNAP && SLOTS.every((slot, i) => Math.abs(frames()[slot].w - row[i].width) < 0.5);
+  });
   expectSeparateSlots(frames(), 320, true);
   await setCompact(false);
   await app.waitUntil(() => Math.abs(frames()["mobile-nav-chat"].w - spread(320)) <= SNAP);
