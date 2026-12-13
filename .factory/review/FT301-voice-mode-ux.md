@@ -1,6 +1,6 @@
 ---
 branch: factory/FT301-voice-mode-ux
-round: 2
+round: 3
 ---
 # Voice mode: show who is talking, keep both sides' last words, close button only
 
@@ -281,3 +281,61 @@ notes:
 - [P3] web/console-nsh/pages/chat/chatController.ts:4594: no test covers the real dimming and turn logic (`followReply`, `heardPast`); the fixture computes "old" itself. Coverage gap only.
 
 Reviewed by the coder with Claude Code against `origin/master...HEAD` @ `b29e68aa`. The three P1 findings from the previous review are fixed: a person already talking when a piece starts now cuts in (108 probe runs, mostly within 0.8-1.1 s; none did on the previous head), the cut-in-then-pause case cuts the next reply in 0.9-1.1 s, and the two tap strings are gone from all seven locales. The P1 above is new: the fix for the second one lets the agent cut itself off twice in a row. It ran `test` (gofmt/vet clean, 178 packages ok), `nsh check`, the four voice test files via `scripts/test.sh` (4 files, 0 failed), the full console suite (254 files, 0 failed), and the Java unit tests with a temporary JDK it then deleted. It also ran the real conversation code on loudness curves from synthesized speech and took Chrome screenshots at 390x844 and 360x640 with and without a button bar: colours, dimming and newest words are right and the text stays clear of the visual (39 pt over a 48 pt bar). Not checked: anything on a real phone (the echo and voice loudness that decide how often the P1 and first P2 occur, and whether a quiet room really reads zero), `AndroidVoicePlatform.java` was read but not compiled or run, and the cross-fade and ridgelines' change of direction were not watched on screen.
+
+## factory · 2026-12-13 22:19 · fix round 3
+Fixed the review's P1, its notes and its two P3s, on `factory/FT301-voice-mode-ux` from the review's
+head `b29e68aa`, three commits, pushed as `c16885c1`. The worktree the review left was clean at that
+head and still merged cleanly with `origin/master`, so nothing was rebased and nothing merged.
+
+- `210d90fd` (console): **the P1 and the two cut-in notes.** Lowering `LOUD_SPEAKER_AFTER` alone did
+  not make the agent safe from itself: the coder's simulation still had two self-cuts in a row in
+  about 15% of conversations at max volume. The count is gone. What the microphone hears of the
+  agent's own voice is now the loudest of the last six seconds (`ECHO_STRETCHES` of
+  `ECHO_STRETCH_MS`), not the peak of a piece's first moment, so a quiet voice that begins with a
+  piece is no longer learnt as the echo. A cut-in nobody follows
+  (`CUT_IN_GOES_ON_MS`) is remembered as a suspicion that raises the next cut-in to 1.5 times what was
+  heard then (`SUSPECT_OVER`), and two quiet stretches (`SUSPECT_NEAR`) clear it again. `nobodyWentOn`,
+  which never expired, is gone with it. The wait before anyone can cut in on a piece is 500 ms
+  (`CUT_IN_AFTER_MS`), the plan's 400 raised for a slow speaker's opening word.
+- Same commit: **cutting in while the agent only thinks.** `watch()` now opens the microphone for
+  `thinking` too, where nothing plays and there is no echo to fear, so the desktop app and phones on
+  `MIC` are not shut out of interrupting the reply entirely; `speaking` on a host without echo
+  cancellation is still uninterrupted, as the owner decided, and the microphone is let go when a
+  piece begins. The recording such a call makes is marked `levelOnly`, so it is never transcribed and
+  never used to judge the microphone source.
+- `33db3a92` (android): **the P2 on `DeafSource`.** Each recording tries the echo-cancelled source
+  again; it is called deaf only after three recordings in which the plain microphone went on to hear
+  somebody speak (`DEAF_RECORDINGS`), and only when the recording was not there for its level alone.
+  A quiet first three seconds no longer turns interruption off until the app restarts. Android also
+  no longer switches microphone sources in the middle of a `levelOnly` recording.
+- `c16885c1` (console, tests): **the P3 coverage gap.** `tests/chat-voice-mode.test.tsx` drives the
+  real Console and `chatController` through the page harness — not the fixture's own copy of "old" —
+  and covers `followReply`, the two lines, dimming and the turns. The P3 on `host.js` is in the same
+  run: the web microphone now asks for `echoCancellation: true` explicitly.
+
+**Decisions.**
+- The plan said to lower the counter to one; the coder took a stronger rule instead, because a
+  counter alone still let the agent cut itself off twice in a row. It departs from the plan twice
+  more, both times to avoid the same fault: the echo is still measured from a piece's start but that
+  measurement now expires, and once the echo-cancelled source has been heard it stays trusted for the
+  app's life. All three departures hold up on reading, and the owner's acceptance criterion (a max
+  volume cuts it off once, never twice in a row) is now what the test asserts.
+- The cost, recorded for the owner: someone who cuts in and then pauses over a second is heard less
+  well for the first 1-2.5 s of the next reply (the simulation: a normal voice got through 83-90% of
+  the time, against 98-99% before). The thresholds still need tuning on the test phone.
+
+**Installs.** A Python venv with `cjdk`, Temurin JDK 17 and the Robolectric Android classes, all
+under `/tmp/ft301-lgYEnd`, which the coder deleted. Nothing user-level or system-wide was installed.
+
+**Tests.** `test` (`gofmt -l`, `go vet ./...`, `go test ./...`) passes, 178 packages, run by this run
+too. `nsh check` passes. `scripts/test.sh` on the voice test files (voice-mode, voice-conversation,
+voice-conversation-composer, chat-voice-mode, android-voice-conversation) passes, 5 files, 0 failed;
+the coder's full console run was 255 files, 0 failed. The Java unit tests pass and the Android
+sources compile against Android 15's classes.
+
+**Not checked.** Anything on a real phone: the loudness thresholds, the echo the P1's simulation
+models, and the 500 ms guard. No APK was built and the desktop app was not run; a whole spoken
+conversation was not held in a browser. `CUT_IN_OVER_ECHO` and `SUSPECT_OVER` still need their
+numbers picked on the test phone. The coder also wrote memory notes under
+`~/.claude/projects/…/memory/` and left `/tmp/ft301-edit.py` / `/tmp/ft301-edit2.py` from an earlier
+round; one new path, `/tmp/drive13823572115081316616`, appeared in `/tmp` during the run.
