@@ -50,9 +50,8 @@ export const MOBILE_NAV_SINK_TRAVEL =
 /** The room of the navigation up over a page of its own, without the bottom inset, at the font size shown. */
 const mobileNavUpRoom = () => mobileNavExpandedHeight() + BAR_BELOW + BAR_CLEARANCE;
 
-/** The capsule's inset from the window's sides (a phone's chat gutter, components/chat/ChatHistoryList.tsx
- * `chatGutter`: the navigation spread out and the composer are one width, edge on edge), its padding
- * round the slots, and its hairline. */
+/** The capsule's minimum inset from the window's sides (matching a phone's chat gutter,
+ * components/chat/ChatHistoryList.tsx `chatGutter`), its padding round the slots, and its hairline. */
 export const BAR_SIDE = 16;
 export const BAR_INSET = 4;
 const BAR_BORDER = 0.5;
@@ -70,28 +69,20 @@ export function navPanelShadow(progress: number) {
 }
 /** A slot's width where the window has room for it (the compact capsule). */
 export const NAV_SLOT_MAX = 60;
-/** A slot's width, expanded, before the capsule knows how many slots it has. */
-export const NAV_SLOT_EXPANDED_MAX = 76;
-/** The widest the capsule spreads: the chat column (832pt) less a phone's chat gutters, the composer's width there. */
-export const NAV_EXPANDED_MAX_WIDTH = 832 - 2 * BAR_SIDE;
+/** A slot's width where the window has room for it (the expanded capsule, icons over labels). */
+export const NAV_SLOT_EXPANDED_MAX = 72;
 
 /**
  * The capsule's slots in a strip `width` wide: `count` slots side by side, none reaching under its
- * neighbour. Compact, each is as wide as the room allows up to NAV_SLOT_MAX, on whole points, so
- * the row never outgrows the capsule; `expanded`, they share the composer's width. Slot `i` starts at `slot * i`; the
- * active pill is one slot, placed the same way.
+ * neighbour. Each is as wide as the room allows up to NAV_SLOT_MAX (compact) or
+ * NAV_SLOT_EXPANDED_MAX (`expanded`), on whole points, so the row never outgrows the capsule.
+ * Slot `i` starts at `slot * i`; the active pill is one slot, placed the same way.
  */
 export function mobileNavSlots(width: number, count: number, expanded = false) {
   const edge = 2 * (BAR_INSET + BAR_BORDER);
   const room = width - 2 * BAR_SIDE - edge;
-  if (expanded) {
-    // Spread out, the capsule is as wide as the composer over it (the chat column's width less
-    // its gutters), edge on edge: its slots share all of that room, in tenths of a point.
-    const share = Math.max(0, Math.min(room, NAV_EXPANDED_MAX_WIDTH - edge));
-    const slot = count > 0 ? Math.floor((share / count) * 10) / 10 : NAV_SLOT_EXPANDED_MAX;
-    return { slot, rowWidth: slot * Math.max(0, count), left: (index: number) => slot * index };
-  }
-  const slot = count > 0 ? Math.max(0, Math.min(NAV_SLOT_MAX, Math.floor(room / count))) : NAV_SLOT_MAX;
+  const cap = expanded ? NAV_SLOT_EXPANDED_MAX : NAV_SLOT_MAX;
+  const slot = count > 0 ? Math.max(0, Math.min(cap, Math.floor(room / count))) : cap;
   return { slot, rowWidth: slot * Math.max(0, count), left: (index: number) => slot * index };
 }
 

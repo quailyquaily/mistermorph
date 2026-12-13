@@ -65,12 +65,14 @@ function expectTurnsInPlace(all: NavPanelReport[]) {
 
 /* ---------- the outline ---------- */
 
-// The first two: the capsule spread out, as wide as the window less its 16pt sides (the composer's width).
+// Expanded 4-slot capsules (room-limited at 320pt, capped at 288pt row / 297pt capsule from 360pt up)
+// and a compact 4-slot capsule (240pt row / 249pt capsule).
 const CASES = [
-  { width: 320, rowWidth: mobileNavSlots(320, 5, true).rowWidth, rowHeight: 56, below: 0 },
-  { width: 360, rowWidth: mobileNavSlots(360, 5, true).rowWidth, rowHeight: 56, below: 24 },
-  { width: 390, rowWidth: 300, rowHeight: 50, below: 34 },
-  { width: 844, rowWidth: 380, rowHeight: 56, below: 21 },
+  { width: 320, rowWidth: mobileNavSlots(320, 4, true).rowWidth, rowHeight: 56, below: 0 },
+  { width: 360, rowWidth: mobileNavSlots(360, 4, true).rowWidth, rowHeight: 56, below: 24 },
+  { width: 390, rowWidth: mobileNavSlots(390, 4, true).rowWidth, rowHeight: 56, below: 34 },
+  { width: 390, rowWidth: mobileNavSlots(390, 4, false).rowWidth, rowHeight: 50, below: 34 },
+  { width: 844, rowWidth: mobileNavSlots(844, 4, true).rowWidth, rowHeight: 56, below: 21 },
 ];
 
 test("the panel's outline goes from the capsule round its slots to the sunk panel without a jump", () => {
@@ -109,9 +111,19 @@ test("the panel's outline goes from the capsule round its slots to the sunk pane
     // It grows while it sinks, for most of the way.
     expect(overlapped).toBeGreaterThan(100);
   }
-  // Spread out, the capsule is the sunk panel's width: only its height, place and corners change.
-  const spread = navPanelFrame(0, CASES[0]);
-  expect([spread.left, spread.width]).toEqual([16, 288]);
+  // Expanded at 390pt: starts centred at 297pt (left 46.5) and grows smoothly to the sunk panel [16, 358].
+  const expanded390 = CASES[2];
+  const up390 = navPanelFrame(0, expanded390);
+  const sunk390 = navPanelFrame(1, expanded390);
+  expect([up390.left, up390.width]).toEqual([46.5, 297]);
+  expect([sunk390.left, sunk390.width]).toEqual([16, 358]);
+  let prev390 = up390;
+  for (let step = 1; step <= 20; step += 1) {
+    const now = navPanelFrame(step / 20, expanded390);
+    expect(now.width).toBeGreaterThanOrEqual(prev390.width);
+    expect(now.left).toBeLessThanOrEqual(prev390.left);
+    prev390 = now;
+  }
   // A row the window has no room for is held to the window's sides.
   expect(navPanelFrame(0, { width: 320, rowWidth: 300, rowHeight: 56, below: 0 })).toMatchObject({ left: 16, width: 288 });
 });

@@ -47,9 +47,9 @@ tests drive).
 ## Layout and motion
 
 - Compact: 58pt tall (50pt slots inset 4pt), slots up to 60pt wide. Expanded: 64pt tall (56pt
-  slots: a 24pt icon, a 2pt gap and a 14pt line of 11pt text), slots up to 76pt wide. Narrow
-  windows share the room equally in both states (`mobileNavSlots`); a slot is never narrower
-  than a press target.
+  slots: a 24pt icon, a 2pt gap and a 14pt line of 11pt text), slots up to 72pt wide (4 slots =
+  288pt row / 297pt capsule where the window has room). Narrow windows share the room equally in
+  both states (`mobileNavSlots`); a slot is never narrower than a press target.
 - The room pages keep for the bar (`mobileBarRoom`: list spacers, the FAB, the phone sheets'
   position) is always the expanded height, whichever state is shown. The capsule resizing
   therefore never moves page content or a control. The bottom safe-area inset is taken as before.
