@@ -51,7 +51,8 @@ async function toTodo(app: App, ready: string) {
 }
 
 async function toContacts(app: App, ready: string) {
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitFor(ready);
   expect(location(app)).toBe("/e/default/contacts");
 }
@@ -134,7 +135,8 @@ test(`slow and failing loads, from a first load on TODO, survive ${CYCLES} round
   });
   await app.waitFor("id:todo-item-task-0");
   for (let i = 0; i < CYCLES; i += 1) {
-    await app.press("id:mobile-nav-contacts");
+    await app.press("id:mobile-nav-more");
+    await app.press("id:mobile-more-contacts");
     // While it loads: the loading blocks, or the rows of the last load; then the rows or the error.
     await app.waitUntil(() => app.shows("id:contact-row:tg:1000") || app.shows("id:contacts-error"));
     expect(location(app)).toBe("/e/default/contacts");

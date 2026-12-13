@@ -82,14 +82,14 @@ export const FRAME_DEMOS: DemoMap = {
   CapsuleNav: {
     render: () => {
       const page = signal("chat");
-      // The phone's navigation: its pages with their captions, shown only in the expanded capsule.
+      // Pages with their captions, shown only in the expanded capsule.
       const slots = [
         { id: "chat", label: "Topics", caption: "Topics", icon: "PhChats" as const, testID: "uig-capsulenav-chat" },
-        { id: "contacts", label: "Contacts", caption: "Contacts", icon: "PhUsers" as const, testID: "uig-capsulenav-contacts" },
         { id: "todo", label: "Jobs", caption: "Jobs", icon: "PhListChecks" as const, testID: "uig-capsulenav-todo" },
+        { id: "contacts", label: "Contacts", caption: "Contacts", icon: "PhUsers" as const, testID: "uig-capsulenav-contacts" },
         { id: "more", label: "More", caption: "More", icon: "PhSquaresFour" as const, testID: "uig-capsulenav-more" },
       ];
-      // A fifth slot, as the navigation has with the agent's: on the narrowest phone the slots share the room.
+      // A fifth slot, one more than the phone's navigation has: on the narrowest phone the slots share the room.
       const five = (prefix: string) => [
         ...slots.map((slot) => ({ ...slot, testID: slot.testID.replace("uig-capsulenav", prefix) })),
         { id: "settings", label: "Settings", caption: "Settings", icon: "PhGearSix" as const, testID: `${prefix}-settings` },

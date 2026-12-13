@@ -1,16 +1,18 @@
-// The phone's bottom navigation: its five slots (Chat, Contacts, TODO, More, the agent) sit side by
-// side, none reaching under another, each wide enough to press, on the narrowest phones, in
-// landscape and with larger text, expanded (icons over labels) and compact (icons only); the active
-// pill covers its own slot and no other; and More and the agent open the same sheet: as wide as
-// the window less the bar's margins, above the bar, and no taller than its rows. When it expands
-// and compacts: tests/mobile-nav-scroll.test.tsx.
+// The phone's bottom navigation: its four slots (Chat, TODO, More, the agent) sit side by side,
+// none reaching under another, each wide enough to press, on the narrowest phones, in landscape and
+// with larger text, expanded (icons over labels) and compact (icons only); the active pill covers
+// its own slot and no other; and More and the agent open the same sheet: as wide as the window less
+// the bar's margins, above the bar, and no taller than its rows, which scroll in it where they do
+// not fit (a short phone on its side). When it expands and compacts: tests/mobile-nav-scroll.test.tsx.
 import { expect, open, test } from "nsh/test";
 import { BAR_SIDE, MOBILE_NAV_EXPANDED_HEIGHT, MOBILE_NAV_HEIGHT, mobileNavSlots, mobileSheetFrame, NAV_EXPANDED_MAX_WIDTH, NAV_SLOT_EXPANDED_MAX, NAV_SLOT_MAX } from "../components/frame/mobileBar";
+import { POPUP_TITLE_HEIGHT } from "../components/ui";
 import { POPUP_GAP, POPUP_MAX_WIDTH } from "../lib/mobilePopup";
+import { openConsole } from "./harness";
 
 type Frame = { x: number; y: number; w: number; h: number; from?: number };
 
-const SLOTS = ["mobile-nav-chat", "mobile-nav-contacts", "mobile-nav-todo", "mobile-nav-more", "mobile-nav-agent"];
+const SLOTS = ["mobile-nav-chat", "mobile-nav-todo", "mobile-nav-more", "mobile-nav-agent"];
 /** The smallest press target the platforms ask for. */
 const MIN_TARGET = 44;
 
@@ -84,16 +86,21 @@ function expectHighlightOn(frames: Record<string, Frame>, name: string) {
 test("the slots' geometry fits the strip without overlapping", () => {
   // 320 and 360pt phones, a 360pt phone at 125% page zoom or display size (288pt), landscape.
   for (const width of [288, 320, 360, 390, 740, 980]) {
-    const { slot, rowWidth, left } = mobileNavSlots(width, 5);
-    expect(slot).toBeGreaterThanOrEqual(MIN_TARGET);
-    expect(slot).toBeLessThanOrEqual(NAV_SLOT_MAX);
-    expect(Number.isInteger(slot)).toBe(true);
-    expect(rowWidth).toBe(slot * 5);
-    // The row and the capsule's padding (4pt), hairline and side margins (16pt, the chat gutter) fit the window.
-    expect(BAR_SIDE).toBe(16);
-    expect(rowWidth + 2 * (BAR_SIDE + 4 + 0.5)).toBeLessThanOrEqual(width);
-    for (let i = 1; i < 5; i++) expect(left(i) - left(i - 1)).toBe(slot);
+    for (const count of [SLOTS.length, 5]) {
+      const { slot, rowWidth, left } = mobileNavSlots(width, count);
+      expect(slot).toBeGreaterThanOrEqual(MIN_TARGET);
+      expect(slot).toBeLessThanOrEqual(NAV_SLOT_MAX);
+      expect(Number.isInteger(slot)).toBe(true);
+      expect(rowWidth).toBe(slot * count);
+      // The row and the capsule's padding (4pt), hairline and side margins (16pt, the chat gutter) fit the window.
+      expect(BAR_SIDE).toBe(16);
+      expect(rowWidth + 2 * (BAR_SIDE + 4 + 0.5)).toBeLessThanOrEqual(width);
+      for (let i = 1; i < count; i++) expect(left(i) - left(i - 1)).toBe(slot);
+    }
+    // The navigation's four have their whole width on every phone.
+    expect(mobileNavSlots(width, SLOTS.length).slot).toBe(NAV_SLOT_MAX);
   }
+  // A fifth would have to share the narrowest phones' room.
   expect(mobileNavSlots(288, 5).slot).toBe(49);
   expect(mobileNavSlots(320, 5).slot).toBe(55);
   expect(mobileNavSlots(360, 5).slot).toBe(NAV_SLOT_MAX);
@@ -135,14 +142,14 @@ for (const [label, width, height] of [
     // Expanded first: each label under its icon; the agent's portrait has none.
     expectSeparateSlots(frames(), width);
     expect(frames()["mobile-nav-chat"].h).toBe(MOBILE_NAV_EXPANDED_HEIGHT - 8);
-    for (const slot of ["mobile-nav-chat", "mobile-nav-contacts", "mobile-nav-todo", "mobile-nav-more"]) {
+    for (const slot of ["mobile-nav-chat", "mobile-nav-todo", "mobile-nav-more"]) {
       expect(app.shows(`id:${slot}-label.shown`)).toBe(true);
     }
     expect(app.count("id:mobile-nav-agent-label.shown") + app.count("id:mobile-nav-agent-label.folded")).toBe(0);
     // Compact: the same slots, icons alone, as before the labels came.
     await setCompact(true);
     expectSeparateSlots(frames(), width, true);
-    if (width >= 360) expect(frames()["mobile-nav-chat"].w).toBe(NAV_SLOT_MAX);
+    expect(frames()["mobile-nav-chat"].w).toBe(NAV_SLOT_MAX);
     expect(app.shows("id:mobile-nav-chat-label.folded")).toBe(false);
     expect(app.count("id:mobile-nav-chat-label.shown")).toBe(0);
 
@@ -187,16 +194,28 @@ test("rotating the phone refits the slots", async () => {
   const spread = (width: number) => mobileNavSlots(width, SLOTS.length, true).slot;
   expectSeparateSlots(frames(), 320);
   await app.setViewport(640, 320);
-  // Spread out over the wider window: 119.8pt slots, far past the old 76pt.
+  // Spread out over the wider window: 149.7pt slots, far past the old 76pt.
   await app.waitUntil(() => Math.abs(frames()["mobile-nav-chat"].w - spread(640)) <= SNAP);
-  expect(spread(640)).toBe(119.8);
+  expect(spread(640)).toBe(149.7);
   expectSeparateSlots(frames(), 640);
   await setCompact(true);
   await app.waitUntil(() => frames()["mobile-nav-chat"].w === NAV_SLOT_MAX);
   expectSeparateSlots(frames(), 640, true);
+  // Back: the compact slots fit the narrow window at their whole width; spread out, they refit to it.
   await app.setViewport(320, 640);
-  await app.waitUntil(() => frames()["mobile-nav-chat"].w === 55);
+  // Compact, the slots' frames in their row are the same in both windows and do not tell that the
+  // rotation has come: the row's place in the window does (its middle is the window's), and the
+  // frames read out are then the ones laid out there.
+  await app.waitUntil(() => {
+    const row = SLOTS.map((slot) => app.layout(`id:${slot}`)!);
+    const last = row[row.length - 1];
+    const middle = (row[0].x + last.x + last.width) / 2;
+    return Math.abs(middle - 320 / 2) <= SNAP && SLOTS.every((slot, i) => Math.abs(frames()[slot].w - row[i].width) < 0.5);
+  });
   expectSeparateSlots(frames(), 320, true);
+  await setCompact(false);
+  await app.waitUntil(() => Math.abs(frames()["mobile-nav-chat"].w - spread(320)) <= SNAP);
+  expectSeparateSlots(frames(), 320);
 });
 
 test("the capsule resizes in a short motion, and at once with reduced motion", async () => {
@@ -226,7 +245,7 @@ test("a resize restyles the captioned slots it has and makes none of them again"
   // work per frame and stuttered on a phone.
   const { app, setCompact } = await openNav(390, 844);
   const faces = () => JSON.parse((app.texts().find((text) => text.startsWith("faces:")) ?? "faces:{}").slice(6)) as Record<string, number>;
-  const captioned = ["mobile-nav-chat", "mobile-nav-contacts", "mobile-nav-todo", "mobile-nav-more"];
+  const captioned = ["mobile-nav-chat", "mobile-nav-todo", "mobile-nav-more"];
   await app.waitUntil(() => captioned.every((slot) => faces()[slot] === 1));
   await setCompact(true);
   await setCompact(false);
@@ -402,6 +421,56 @@ test("with reduced motion More and the agents are in place at once, in the same 
   }
   await moving.app.dispose();
   await still.app.dispose();
+});
+
+test("More's sheet is as tall as its rows where they fit, with nothing to scroll", async () => {
+  const { app, frames } = await openNav(390, 844);
+  await app.press("id:mobile-nav-more");
+  await app.waitFor("id:mobile-more-settings");
+  await app.waitUntil(() => Boolean(frames()["mobile-more"]));
+  const contacts = app.layout("id:mobile-more-contacts")!;
+  const settings = app.layout("id:mobile-more-settings")!;
+  expect(settings).toMatchObject({ hidden: false, clipped: false });
+  // The title, the four rows with 4pt over and under them, and the hairlines.
+  const rows = settings.y + settings.height - contacts.y;
+  expect(rows).toBe(4 * contacts.height);
+  expect(Math.abs(frames()["mobile-more"].h - (POPUP_TITLE_HEIGHT + rows + 2 * 4 + 2))).toBeLessThanOrEqual(1);
+  await expect(app.scroll("id:mobile-more-scroll", 100)).rejects.toThrow("cannot scroll");
+  await app.dispose();
+});
+
+test("on a short phone on its side More's rows scroll in the sheet, and Settings takes its press", async () => {
+  // The whole console: the sheet stands above the bar, and a press on a row opens its page.
+  const { app } = await openConsole({
+    location: "/e/default/todo",
+    width: 640,
+    height: 320,
+    api: { "GET /proxy:/tasks": { body: { items: [] } } },
+  });
+  await app.waitFor("id:mobile-bottom-nav");
+  await app.press("id:mobile-nav-more");
+  await app.waitFor("id:mobile-more-contacts");
+  const box = () => app.layout("id:mobile-more-scroll")!;
+  const settings = () => app.layout("id:mobile-more-settings")!;
+  // The four rows do not fit: the last one starts past the foot of the sheet's box.
+  await app.waitUntil(() => box().height > 0 && settings().height > 0);
+  expect(settings().y).toBeGreaterThanOrEqual(box().y + box().height);
+  expect(settings().clipped).toBe(true);
+  // Scrolled to the end it is whole, 4pt over the box's foot, with no empty stretch under it; the
+  // box is all inside the sheet.
+  await app.scroll("id:mobile-more-scroll", 400);
+  await app.waitUntil(() => !settings().clipped);
+  expect(settings().y).toBeGreaterThanOrEqual(box().y);
+  expect(settings().y + settings().height + 4).toBe(box().y + box().height);
+  const sheet = app.layout("id:mobile-more-sheet")!;
+  expect(box().y + box().height).toBeLessThanOrEqual(sheet.y + sheet.height);
+
+  await app.press("id:mobile-more-settings");
+  await app.waitFor("id:mobile-more", { state: "gone" });
+  await app.waitFor("id:settings-section-agent");
+  const opened = () => app.host.calls().filter((call) => call.name === "morph.history").at(-1)?.data as { url?: string } | undefined;
+  await app.waitUntil(() => opened()?.url === "/e/default/settings");
+  await app.dispose();
 });
 
 test("the agents' sheet is as tall as its rows, with no empty stretch to scroll", async () => {

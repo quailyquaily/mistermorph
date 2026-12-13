@@ -197,7 +197,7 @@ test("the navigation waits for the end of the slide, however long it is", async 
   await app.wait(1200);
   expect(nav.all().every((at) => at.progress === 0 && at.reveal === 0 && at.hide === 0 && at.edge === 73)).toBe(true);
   // Its slots take presses meanwhile; nothing says it can be brought back, as it never left.
-  expect(app.enabled("id:mobile-nav-contacts")).toBe(true);
+  expect(app.enabled("id:mobile-nav-todo")).toBe(true);
   expect(app.enabled("id:mobile-nav-handle")).toBe(false);
   expect(app.shows("id:mobile-nav-peek-button")).toBe(false);
   // A resize ends the slide: it sinks then.
@@ -211,7 +211,8 @@ test("leaving before the page has come, it never sinks", async () => {
   nav.mark();
   await app.press("id:mobile-nav-chat");
   await app.waitUntil(() => nav.now().state === "entering");
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitUntil(() => nav.now().state === "up");
   await app.setViewport(390, 840);
   await app.wait(900);
@@ -317,7 +318,7 @@ test("a press on the panel's top brings the navigation back on the same page, an
   expect(up.filter((at) => at.progress < 0.65).every((at) => at.reveal === 0)).toBe(true);
   expect(nav.now()).toMatchObject({ edge: 73, height: 65, hide: 1, room: 106, radius: 32.5 });
   expectTurnsInPlace(up);
-  expect(app.enabled("id:mobile-nav-contacts")).toBe(true);
+  expect(app.enabled("id:mobile-nav-todo")).toBe(true);
   expect(app.shows("id:mobile-nav-peek-button")).toBe(false);
 
   nav.mark();
@@ -358,12 +359,12 @@ test("the panel's top pulled up follows the finger; let go early it goes back, e
   expectTurnsInPlace(nav.all());
 
   // Down again: a third of the way goes on, less goes back; a tab pulled is not pressed.
-  await app.dragAndHold("id:mobile-nav-contacts", { y: 20 });
+  await app.dragAndHold("id:mobile-nav-todo", { y: 20 });
   expect(nav.now().progress).toBeGreaterThan(0.1);
   await app.wait(300);
   await app.drop();
   await settled("raised");
-  await app.dragAndHold("id:mobile-nav-contacts", { y: 50 });
+  await app.dragAndHold("id:mobile-nav-todo", { y: 50 });
   await app.wait(300);
   await app.drop();
   await settled("sunk");

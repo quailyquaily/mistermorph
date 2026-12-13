@@ -91,7 +91,7 @@ title bar and actions staying in place.
 
 | Category | Popups | Component | On phones |
 |---|---|---|---|
-| Navigation | More, the agent switcher | `components/frame/MobileBottomNav.tsx` | The reference. Own layer inside the page so the bottom bar stays usable; floats 12pt above the bar; 62% of the page at most. Slides up from below the page's bottom edge, behind the bar; keeps the gap inside side insets, 560pt at most |
+| Navigation | More, the agent switcher | `components/frame/MobileBottomNav.tsx` | The reference. Own layer inside the page so the bottom bar stays usable; floats 12pt above the bar; 62% of the page at most, the rows scrolling past that. Slides up from below the page's bottom edge, behind the bar; keeps the gap inside side insets, 560pt at most |
 | Menus of commands | Topic rows, skills, contacts, settings rows, every `DropdownMenu` | `DropdownMenu` (`components/ui.tsx`) | `PopupList`: the commands as rows (icon, danger tone, check mark, second line, separators as hairlines) |
 | Selects | `SelectField` (plain and searchable), settings lists (`SettingMenu`, behind `SettingSelect` and the unit pickers), TODO pickers (`TodoSelect`) | `components/ui.tsx`, `components/settings/SettingFields.tsx`, `components/todo/TodoSelect.tsx` | `PopupList`; a searchable one gets the filter field, which takes the focus only when pressed |
 | Date pickers | TODO "Run at" (date and time), the memories journal's "Since" (clears) | `components/shared/DateField.tsx` | `PopupSheet` holding the calendar, the time field and a Clear button |

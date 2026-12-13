@@ -4,8 +4,8 @@
 /** The workspace navigation, as the sidebar and the mobile nav show it. */
 export const NAV_ITEMS_META = [
   { id: "/chat", titleKey: "nav_chat", icon: "PhChats" },
-  { id: "/contacts", titleKey: "nav_contacts", icon: "PhUsers" },
   { id: "/todo", titleKey: "nav_todo", icon: "PhListChecks" },
+  { id: "/contacts", titleKey: "nav_contacts", icon: "PhUsers" },
   { id: "/memories", titleKey: "nav_memories", icon: "PhBrain" },
   { id: "__sep_primary", separator: true },
   { id: "/stats", titleKey: "nav_stats", icon: "PhChartBar" },

@@ -52,7 +52,13 @@ async function expectRule(app: App, shown: boolean) {
 }
 
 for (const layout of LAYOUTS) {
-  const nav = (page: string) => (layout.phone ? `id:mobile-nav-${page}` : `id:nav-${page}`);
+  const toChat = (app: App) => app.press(layout.phone ? "id:mobile-nav-chat" : "id:nav-chat");
+  // On a phone Contacts is in More.
+  const toContacts = async (app: App) => {
+    if (!layout.phone) return app.press("id:nav-contacts");
+    await app.press("id:mobile-nav-more");
+    await app.press("id:mobile-more-contacts");
+  };
 
   test(`${layout.name}: the head's hairline shows while the library is scrolled from its top at all`, async () => {
     const { app } = await openConsole({ location: "/e/default/contacts", api, scrollProbe: true, ...layout.options });
@@ -105,9 +111,9 @@ for (const layout of LAYOUTS) {
     await app.scroll("id:contacts-index", 400);
     await until(app, () => probe.live(LIBRARY_AREA) === 400);
     probe.mark();
-    await app.press(nav("chat"));
+    await toChat(app);
     await app.waitFor("id:contacts-index", { state: "gone" });
-    await app.press(nav("contacts"));
+    await toContacts(app);
     await app.waitFor("id:contacts-index");
     await until(app, () => probe.live(LIBRARY_AREA) === 400);
     await expectRule(app, true);
@@ -117,9 +123,9 @@ for (const layout of LAYOUTS) {
     await until(app, () => probe.live(LIBRARY_AREA) === 0);
     await expectRule(app, false);
     probe.mark();
-    await app.press(nav("chat"));
+    await toChat(app);
     await app.waitFor("id:contacts-index", { state: "gone" });
-    await app.press(nav("contacts"));
+    await toContacts(app);
     await app.waitFor("text:Person 1");
     await app.wait(600);
     expect(probe.live(LIBRARY_AREA) ?? 0).toBe(0);

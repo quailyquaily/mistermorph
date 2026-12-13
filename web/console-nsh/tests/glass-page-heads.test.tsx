@@ -32,7 +32,6 @@ const HEAD = 57;
 async function goTo(app: App, form: Form, page: PageName, ready: string = READY[page]) {
   if (page !== "topics") {
     if (form === "desktop") await app.press(`id:nav-${page}`);
-    else if (page === "contacts") await app.press("id:mobile-nav-contacts");
     else {
       await app.press("id:mobile-nav-more");
       await app.press(`id:mobile-more-${page}`);

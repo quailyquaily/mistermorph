@@ -13,7 +13,7 @@
 // (AgentSwitcher's `AgentList`, the sidebar switcher's rows). Escape, Android's Back or a press
 // outside closes either.
 import type { JSX, ViewRef } from "nsh";
-import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, platform, reduceMotion, safeArea, signal, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, platform, reduceMotion, safeArea, Scroll, signal, untracked, View, windowSize } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import {
   closeMobileMore,
@@ -84,7 +84,8 @@ const stripHeight = () => mobileNavExpandedHeight() + BAR_BELOW + MOBILE_NAV_HAN
 
 const t = translate as (key: string, vars?: Record<string, unknown>) => string;
 
-const PRIMARY_PAGE_PATHS = ["/chat", "/contacts", "/todo"];
+// The pages with a slot of their own; the navigation's others (Contacts first) are in More.
+const PRIMARY_PAGE_PATHS = ["/chat", "/todo"];
 
 // The agents' sheet; More's state is lib/shell's (navigation closes it).
 const agentMenuOpen = signal(false);
@@ -288,15 +289,20 @@ export function MobileBottomMenus(
       <BottomSheet open={mobileMoreOpen()} label={t("nav_more")} onClose={closeMobileMore} testID="mobile-more" onFrame={(frame) => props.onSheetLayout?.("mobile-more", frame)}
         onProgress={(progress, open) => props.onSheetProgress?.("mobile-more", progress, open)}
       >
-        {() => (
-          <View class="shrink">
-            <NavList items={moreItems()} mobile onNavigate={navigateTo} testPrefix="mobile-more" />
-            <If when={BottomLeft}>
-              <View class="border-t border-line-soft px-3 pb-3 pt-2">
-                {BottomLeft?.({ selectedEndpointItem: selectedEndpointItem(), currentPath: currentPath(), t })}
-              </View>
-            </If>
-          </View>
+        {(contentMax) => (
+          // As tall as its rows, up to the sheet's room; past that (a phone on its side) they scroll,
+          // as the agents do. The view in it clips, so no icon adds its own size to what scrolls
+          // (PickerList, PORTING.md).
+          <Scroll class="shrink" style={{ maxHeight: contentMax }} testID="mobile-more-scroll">
+            <View class="overflow-hidden">
+              <NavList items={moreItems()} mobile onNavigate={navigateTo} testPrefix="mobile-more" />
+              <If when={BottomLeft}>
+                <View class="border-t border-line-soft px-3 pb-3 pt-2">
+                  {BottomLeft?.({ selectedEndpointItem: selectedEndpointItem(), currentPath: currentPath(), t })}
+                </View>
+              </If>
+            </View>
+          </Scroll>
         )}
       </BottomSheet>
       <BottomSheet open={agentMenuOpen()} label={t("endpoint_switcher_title")} onClose={() => setAgentMenuOpen(false)} testID="mobile-agents"
@@ -430,7 +436,7 @@ export function MobileBottomNav(
 
   // The capsule holds its slots and no more, centred (the shared CapsuleNav): each slot has its
   // own stretch of the row, NAV_SLOT_MAX wide where the strip has room and narrower on a narrow
-  // phone, so all five fit; the active pill slides to the slot's place in the same geometry.
+  // phone, so all of them fit; the active pill slides to the slot's place in the same geometry.
   // Expanded, the slots are wider (NAV_SLOT_EXPANDED_MAX) and the pages' icons have their captions
   // under them; the capsule draws whatever `openness` says between the two sizes.
   // The strip's own width (the frame it floats in), the window's until its first layout.

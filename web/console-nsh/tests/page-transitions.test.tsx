@@ -25,14 +25,15 @@ test("bottom navigation moves pages as tiles in its order, both ways", async () 
   // The first page arrives without motion.
   expect(layer(app, "none")).toBe(1);
 
-  // TODO → Contacts: an earlier page of the strip, from the left.
-  await app.press("id:mobile-nav-contacts");
+  // TODO → Contacts (More): a later page of the strip, from the right.
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitUntil(() => location(app) === "/e/default/contacts");
-  expect(layer(app, "tab-back")).toBe(1);
+  expect(layer(app, "tab-forward")).toBe(1);
   await settled(app);
   expect(app.count("id:todo-page")).toBe(0);
 
-  // Contacts → Memories (More): a later one, from the right.
+  // Contacts → Memories (More too): later still, from the right again.
   await app.press("id:mobile-nav-more");
   await app.press("id:mobile-more-memories");
   await app.waitUntil(() => location(app) === "/e/default/memories");
@@ -40,7 +41,7 @@ test("bottom navigation moves pages as tiles in its order, both ways", async () 
   await settled(app);
   expect(app.count("id:contacts-page")).toBe(0);
 
-  // Memories → TODO: an earlier one again, from the left. (Android's Back does not walk these
+  // Memories → TODO: an earlier one, from the left. (Android's Back does not walk these
   // back: the browser's buttons, below, replay a step reversed.)
   await app.press("id:mobile-nav-todo");
   await app.waitUntil(() => location(app) === "/e/default/todo");
@@ -68,20 +69,21 @@ test("a page further in slides in from the right, Back slides it out to the righ
 test("the browser's back and forward buttons replay the step they undo or redo", async () => {
   const { app } = await openConsole({ width: 390, height: 844, location: "/e/default/todo", api: QUIET });
   await app.waitFor("id:mobile-bottom-nav");
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitFor("id:contacts-page");
-  expect(layer(app, "tab-back")).toBe(1);
+  expect(layer(app, "tab-forward")).toBe(1);
   await settled(app);
 
-  // Back: TODO comes back from the right, as the reverse of the step.
+  // Back: TODO comes back from the left, as the reverse of the step.
   await app.host.send("morph.pop", { location: "/e/default/todo" });
   await app.waitFor("id:todo-page");
-  expect(layer(app, "tab-forward")).toBe(1);
+  expect(layer(app, "tab-back")).toBe(1);
   await settled(app);
   // Forward: the step again.
   await app.host.send("morph.pop", { location: "/e/default/contacts" });
   await app.waitFor("id:contacts-page");
-  expect(layer(app, "tab-back")).toBe(1);
+  expect(layer(app, "tab-forward")).toBe(1);
   await settled(app);
   expect(app.count("id:todo-page")).toBe(0);
 });
@@ -89,7 +91,8 @@ test("the browser's back and forward buttons replay the step they undo or redo",
 test("rapid switches end on the last page, with nothing left behind", async () => {
   const { app } = await openConsole({ platform: "android", location: "/e/default/todo", api: QUIET });
   await app.waitFor("id:mobile-bottom-nav");
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.press("id:mobile-nav-chat");
   await app.press("id:mobile-nav-todo");
   await app.waitUntil(() => location(app) === "/e/default/todo");
@@ -103,7 +106,8 @@ test("rapid switches end on the last page, with nothing left behind", async () =
 test("with reduced motion pages switch at once", async () => {
   const { app } = await openConsole({ width: 390, height: 844, location: "/e/default/todo", api: QUIET, reducedMotion: true });
   await app.waitFor("id:mobile-bottom-nav");
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitFor("id:contacts-page");
   expect(app.count("id:page-layer-out")).toBe(0);
   expect(app.count("id:todo-page")).toBe(0);
@@ -167,7 +171,7 @@ test("a cancelled leave moves nothing", async () => {
   await app.waitFor("id:settings-save-bar");
 
   // An open section has no bottom navigation (lib/shell.ts markMobileDetail): leave through the
-  // navigation's keyboard shortcut (a hardware keyboard), which opens Contacts as its slot does.
+  // navigation's keyboard shortcut (a hardware keyboard), which opens Contacts as its row in More does.
   expect(app.count("id:mobile-bottom-nav")).toBe(0);
   await app.keyboard.press("ctrl+2");
   await app.waitFor("id:dialog-action-cancel");

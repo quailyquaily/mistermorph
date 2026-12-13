@@ -1,7 +1,7 @@
 # Phone bottom navigation: expanded and compact
 
-On a phone, the navigation's root pages (Topics, Contacts, TODO, and More's pages: Memories,
-Skills, Usage, Audit, Settings) show the floating capsule at the foot of the window
+On a phone, the navigation's root pages (Topics, TODO, and More's pages: Contacts, Memories,
+Usage, Settings) show the floating capsule at the foot of the window
 (`web/console-nsh/components/frame/MobileBottomNav.tsx`, drawn by the shared `CapsuleNav` of
 `web/console-nsh/components/shared/CapsuleBar.tsx` with its `expansion`). It has two sizes (FT172):
 
@@ -146,5 +146,6 @@ switched on part-way, the panel and its content are there at once, after the pag
   way up and at the top, another destination and a restored place, a short list, a topic page, and
   the unchanged desktop.
 - `web/console-nsh/tests/mobile-bottom-nav.test.tsx`: slot geometry in both states on narrow,
-  large-text and landscape phones, the pill on its slot, More and the agent from either state, and
-  the resize timing with and without reduced motion.
+  large-text and landscape phones, the pill on its slot, More and the agent from either state, More's
+  rows scrolling in their sheet on a short phone on its side, and the resize timing with and without
+  reduced motion.

@@ -180,7 +180,8 @@ test("on a phone, the bottom navigation brings Topics and Contacts back where th
   await app.waitFor("id:chat-topic-topic-1");
   await app.scroll("id:chat-topic-list", 700);
   await until(app, () => probe.live(TOPICS_AREA) === 700);
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitFor("text:Person 1");
   await app.wait(400);
   expect(probe.live(LIBRARY_AREA) ?? 0).toBe(0);
@@ -192,7 +193,8 @@ test("on a phone, the bottom navigation brings Topics and Contacts back where th
   await app.waitFor("id:chat-topic-list");
   await until(app, () => probe.live(TOPICS_AREA) === 700);
   probe.mark();
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitFor("id:contacts-index");
   await until(app, () => probe.live(LIBRARY_AREA) === 900);
 });

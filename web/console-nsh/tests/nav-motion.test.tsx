@@ -11,12 +11,12 @@ test("pages sit in the navigation's order, deeper pages below their page", () =>
   expect(navPosition(`${E}/chat`)).toEqual({ tab: 0, depth: 0, frame: "shell" });
   expect(navPosition(`${E}/chat/topic-1`)).toEqual({ tab: 0, depth: 1, frame: "shell" });
   expect(navPosition(`${E}/chat/topic-1/context`)).toEqual({ tab: 0, depth: 2, frame: "shell" });
-  expect(navPosition(`${E}/contacts`).tab).toBe(1);
-  expect(navPosition(`${E}/todo`).tab).toBe(2);
+  expect(navPosition(`${E}/todo`).tab).toBe(1);
+  expect(navPosition(`${E}/contacts`).tab).toBe(2);
   expect(navPosition(`${E}/memories`).tab).toBe(3);
   expect(navPosition(`${E}/stats`).tab).toBe(4);
   // Settings is next to Usage; Audit and Skills are sections of it, not pages of the navigation.
-  expect(NAV_TAB_PATHS).toEqual(["/chat", "/contacts", "/todo", "/memories", "/stats", "/settings"]);
+  expect(NAV_TAB_PATHS).toEqual(["/chat", "/todo", "/contacts", "/memories", "/stats", "/settings"]);
   expect(navPosition(`${E}/settings`).tab).toBe(5);
   expect(navPosition(`${E}/settings/agent`)).toEqual({ tab: 5, depth: 1, frame: "shell" });
   expect(navPosition(`${E}/settings/audit`)).toEqual({ tab: 5, depth: 1, frame: "shell" });
@@ -32,8 +32,8 @@ test("pages sit in the navigation's order, deeper pages below their page", () =>
 test("the navigation's groups: the pages, a separator, then Usage and Settings together", () => {
   expect(NAV_ITEMS_META.map((item) => ("separator" in item ? "-" : item.id))).toEqual([
     "/chat",
-    "/contacts",
     "/todo",
+    "/contacts",
     "/memories",
     "-",
     "/stats",
@@ -57,6 +57,9 @@ test("further in is forward, out again is back, whatever opened it", () => {
 test("the navigation's pages move in its order", () => {
   expect(classifyPageMotion(`${E}/chat`, `${E}/contacts`)).toBe("tab-forward");
   expect(classifyPageMotion(`${E}/contacts`, `${E}/chat`)).toBe("tab-back");
+  // Contacts comes after TODO.
+  expect(classifyPageMotion(`${E}/todo`, `${E}/contacts`)).toBe("tab-forward");
+  expect(classifyPageMotion(`${E}/contacts`, `${E}/todo`)).toBe("tab-back");
   expect(classifyPageMotion(`${E}/todo`, `${E}/memories`)).toBe("tab-forward");
   expect(classifyPageMotion(`${E}/settings`, `${E}/memories`)).toBe("tab-back");
   // Asked by the navigation from a page further in: still the strip's order.
@@ -80,11 +83,11 @@ test("the first page, another agent's copy and a change of frame", () => {
 test("history replays each step's motion: reversed going back, again going forward", () => {
   const history = new MotionHistory();
   history.replace(`${E}/todo`);
-  history.push(`${E}/contacts`, "tab-back");
+  history.push(`${E}/contacts`, "tab-forward");
   history.push(`${E}/chat/topic-1`, "forward");
   expect(history.pop(`${E}/contacts`)).toBe("back");
-  expect(history.pop(`${E}/todo`)).toBe("tab-forward");
-  expect(history.pop(`${E}/contacts`)).toBe("tab-back");
+  expect(history.pop(`${E}/todo`)).toBe("tab-back");
+  expect(history.pop(`${E}/contacts`)).toBe("tab-forward");
   expect(history.pop(`${E}/chat/topic-1`)).toBe("forward");
   // A replace keeps the motion that came to the place.
   history.replace(`${E}/chat/topic-2`);

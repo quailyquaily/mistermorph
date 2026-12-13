@@ -54,7 +54,8 @@ test("on a navigation page other than the chat page Back opens the chat page, al
   await app.waitUntil(() => location(app) === "/e/default/todo");
   await expectBackToChat(app);
 
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitUntil(() => location(app) === "/e/default/contacts");
   await app.press("id:mobile-nav-more");
   await app.press("id:mobile-more-memories");
@@ -273,7 +274,8 @@ test("on the web and the desktop nothing listens to Back: the browser's back but
     api: QUIET,
   });
   await app.waitFor("id:mobile-bottom-nav");
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitUntil(() =>
     app.host.calls().some((call) => call.name === "morph.history" && (call.data as any)?.url === "/e/default/contacts"),
   );

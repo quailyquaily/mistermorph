@@ -314,7 +314,7 @@ for (const viewport of [
       await list.app.waitFor("id:chat-topic-topic-1");
       expect(size(list.app, "id:chat-topic-topic-1 >> text:Trip plans")).toBe(scalePoints(viewport.title, level));
       if (viewport.name === "desktop") expect(size(list.app, "id:nav-settings >> text:Settings")).toBe(scalePoints(14, level));
-      else expect(size(list.app, "id:mobile-nav-contacts >> text:Contacts")).toBeGreaterThanOrEqual(level === 1 ? 9.9 : 11);
+      else expect(size(list.app, "id:mobile-nav-todo >> text:Jobs")).toBeGreaterThanOrEqual(level === 1 ? 9.9 : 11);
 
       const topic = await openConsole({ location: "/e/default/chat/topic-1", width, height: 2400, kv: { [FONT_KEY]: String(level) }, api: CHAT });
       await topic.app.waitFor("text:Reading text.");

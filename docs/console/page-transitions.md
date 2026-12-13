@@ -14,8 +14,8 @@ On phones (the bottom-navigation layout, at most 980 points wide):
   arrow, the browser's back button): the reverse. The page going out slides out to the right over
   the page it reveals.
 - **Bottom navigation** (the bar and More): the two pages move together, side by side, as tiles of
-  a horizontal strip in the navigation's order (Chat, Contacts, TODO, Memories, Skills, Stats,
-  Audit, Settings): to a later page the strip moves left, to an earlier one right. The browser's
+  a horizontal strip in the navigation's order (Chat, TODO, Contacts, Memories, Stats,
+  Settings): to a later page the strip moves left, to an earlier one right. The browser's
   history steps between them replay the step reversed (back) or again (forward); Android's Back
   takes no part there (these pages have no back action, `lib/systemBack.ts`).
 - **Solo and the topics opened from it** (FT208): a thread or a topic opened from Solo (a thread's
