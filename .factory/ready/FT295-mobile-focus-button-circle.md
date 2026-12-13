@@ -37,3 +37,10 @@ The repo `test` fails only `TestRemoteSkillInstallMovesTheFetchedFilesIn`
 umask is 0077. It fails the same way on `origin/master`, so the branch did not cause it.
 Not checked: the look by eye was from Chrome screenshots (390×844, light and dark); a real phone,
 the iOS and Android apps, and Safari or Firefox were not looked at.
+
+## factory · review · 2026-12-13 09:41
+head: 2285cf3c87b1cc2d687d46ee1e51729137a7b671
+verdict: pass
+notes:
+- [P3] web/console-nsh/tests/fab-marks.test.tsx:46: the draw test counts only the drawing calls, so an arc drawn between the wrong two angles still passes; the headless test also misses the button's own shape.
+- [P3] web/console-nsh/tests/web/fab-circle.test.tsx:17: the press outside the circle is 5pt in from a corner, where a 22px rounded square also passes; about 7pt in would be stricter.
