@@ -1,6 +1,6 @@
 ---
 branch: factory/FT294-nav-reorder-contacts-into-more
-round: 1
+round: 2
 ---
 # Reorder jobs/contacts; move contacts entry into More menu on mobile
 
@@ -85,3 +85,30 @@ fix:
 - [P2] web/console-nsh/components/frame/MobileBottomNav.tsx:295: More's rows do not scroll, so the fourth row (Settings) falls outside the sheet and its `overflow-hidden` on a short landscape window. Give them the same capped, scrollable box the agents' list uses (PickerList/Scroll under `contentMax`), and add a landscape test that presses `id:mobile-more-settings`.
 notes:
 - [P3] web/console-nsh/tests/mobile-bottom-nav.test.tsx:239: the rotation test waits a fixed 300ms instead of watching the layout; it can pass a frame that has not arrived yet.
+
+## factory · 2026-12-13 12:05
+
+Built on factory/FT294-nav-reorder-contacts-into-more (round 2, 2 commits on d7fd310a, head 9fb19f63). Branch pushed.
+
+What was built (fix round: the review's fix: list)
+- [P2] More's rows now sit in a scroll box capped at the sheet's room (Scroll `maxHeight: contentMax`, `id:mobile-more-scroll`), as the agents' list does; where they fit the sheet is as tall as its rows (240pt at 390x844) and there is nothing to scroll. On a short landscape window (640x320) Settings is whole when scrolled to and its press opens Settings.
+- [P2] New landscape test: a real Console at 640x320, checks Settings starts clipped past the sheet's foot, scrolls `id:mobile-more-scroll`, presses `id:mobile-more-settings`, and checks the app went to /e/default/settings. A second test pins the portrait case (sheet as tall as its rows, no scroll). Without the fix both fail.
+- [P3] The rotation test no longer waits a fixed 300ms: it waits until the slots' row is centred in the narrow window and the frames read out are the ones laid out there. Assertions unchanged.
+- Docs: design/mobile-popups.md and docs/console/mobile-bottom-nav.md, one line each.
+
+Decisions
+- Scroll used directly, not PickerList: PickerList would change More's row style and highlight.
+- The cap is contentMax, not contentMax - 16: this sheet has no padding around its rows.
+- The landscape test uses 640x320: at 780x360 Settings is only partly cut and a press could succeed there without the fix.
+
+Installs
+- None.
+
+Test result
+- test (gofmt -l . && go vet ./... && go test ./...): gofmt clean, vet clean, 178 packages ok, 0 failures under umask 002.
+- nsh check: pass. Console required run web/console-nsh/scripts/test.sh: 254 files, 0 failed (389s).
+- The branch merges cleanly with origin/master.
+
+Not checked
+- A real phone, or finger scrolling.
+- A build that fills the sidebar.bottom_left slot (empty here).
