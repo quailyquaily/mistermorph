@@ -77,3 +77,11 @@ Installs: none by hand (nsh built its own declared nsh-extra dependency).
 Paths written outside the worktree: /tmp/ft294.jceFsS (throwaway HOME, deleted by the coder),
 /tmp/claude-995 (coder log). Written outside dir: /tmp/full-test3.log, /tmp/ltags.txt,
 /tmp/rtags.txt, /tmp/tmp.jB7mmoNEa0 (may be other programs').
+
+## factory · review · 2026-12-13 09:38
+head: d7fd310a0747863b0d57f2ea72cda20fb030e48a
+verdict: fix
+fix:
+- [P2] web/console-nsh/components/frame/MobileBottomNav.tsx:295: More's rows do not scroll, so the fourth row (Settings) falls outside the sheet and its `overflow-hidden` on a short landscape window. Give them the same capped, scrollable box the agents' list uses (PickerList/Scroll under `contentMax`), and add a landscape test that presses `id:mobile-more-settings`.
+notes:
+- [P3] web/console-nsh/tests/mobile-bottom-nav.test.tsx:239: the rotation test waits a fixed 300ms instead of watching the layout; it can pass a frame that has not arrived yet.
