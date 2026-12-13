@@ -64,7 +64,6 @@ mount(() => (
         status: { listening: "Listening...", hearing: "Hearing you...", thinking: "Thinking...", speaking: "Speaking..." },
       }}
       onTalk={() => hear("talk")}
-      onTalkInterrupt={() => hear("interrupt")}
       onVoice={() => hear("voice")}
       onSubmit={() => hear("send")}
     />

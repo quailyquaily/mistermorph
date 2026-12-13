@@ -209,7 +209,6 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
       onRemoveWorkspace={() => c.removePendingWorkspace()}
       onRetryFile={(item) => c.retryComposerFile(item)}
       onTalk={() => c.talk.toggle()}
-      onTalkInterrupt={() => c.talk.interrupt()}
       onVoice={() => c.voice.toggle()}
       onVoiceCancel={() => c.voice.cancel()}
       onVoicePreviewToggle={() => c.voice.togglePreview()}

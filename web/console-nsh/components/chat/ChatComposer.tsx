@@ -234,9 +234,8 @@ export interface ChatComposerProps {
   onVoice?: () => void;
   onVoiceCancel?: () => void;
   onVoicePreviewToggle?: () => void;
-  /** Starts or ends the voice conversation; a tap on its bar ends the person's turn or cuts the agent off. */
+  /** Starts or ends the voice conversation. */
   onTalk?: () => void;
-  onTalkInterrupt?: () => void;
   onPreviewFile?: (item: ComposerFileItem) => void;
   onRemoveFile?: (item: ComposerFileItem) => void;
   onRequestCommands?: () => void;
@@ -1290,14 +1289,8 @@ export function ChatComposer(props: ChatComposerProps) {
           </View>
         </If>
         <If when={talkOn()}>
-          {/* The conversation's bar, the voice bar's shape: what it does now, and, pressed, the
-              person's turn ended or the agent cut off. */}
-          <BaseButton
-            class={COMPOSER_VOICE_BAR_CLASS}
-            onPress={() => props.onTalkInterrupt?.()}
-            accessibilityLabel={props.talkLabels?.status[props.talkState ?? ""] ?? ""}
-            testID="chat-composer-talk-strip"
-          >
+          {/* The conversation's bar, the voice bar's shape: what it does now. It takes no press. */}
+          <View role="text" class={COMPOSER_VOICE_BAR_CLASS} testID="chat-composer-talk-strip">
             <View class="size-4 items-center justify-center">
               <View
                 class={`size-2 rounded-full ${talkDot()}`}
@@ -1306,7 +1299,7 @@ export function ChatComposer(props: ChatComposerProps) {
               />
             </View>
             <Text class="flex-1 py-1 text-sm text-(--text-sm) text-foreground line-clamp-1">{props.talkLabels?.status[props.talkState ?? ""] ?? ""}</Text>
-          </BaseButton>
+          </View>
         </If>
         <If when={voiceActive()}>
           <View role="text" class={COMPOSER_VOICE_BAR_CLASS} testID="chat-composer-voice-strip">
