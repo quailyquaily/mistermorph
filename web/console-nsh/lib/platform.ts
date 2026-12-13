@@ -404,10 +404,13 @@ export const voiceRecording = {
    * Opens the microphone (asking for it first); `error` is the browser's error name when it cannot,
    * or the phone's `permission-denied` (asked again next time), `permission-blocked` (only the
    * system's Settings can allow it), `no_mic`, `busy` or `cancelled` (the app left the foreground).
+   * `echoCancelled`: the host takes what its own speaker plays out of this recording (browsers, and
+   * Android's source for calls). A host that says nothing records the speaker too (the desktop app).
    */
-  async start(options: { preview: boolean; lang: string; level?: boolean }): Promise<{ ok: boolean; error?: string; message?: string }> {
+  async start(options: { preview: boolean; lang: string; level?: boolean }): Promise<{ ok: boolean; echoCancelled?: boolean; error?: string; message?: string }> {
     return ((await hostChannel.call("morph.voice.start", options, { timeout: 0 })) ?? { ok: false, error: "failed" }) as {
       ok: boolean;
+      echoCancelled?: boolean;
       error?: string;
       message?: string;
     };

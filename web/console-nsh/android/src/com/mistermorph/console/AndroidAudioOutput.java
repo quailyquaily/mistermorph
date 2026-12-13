@@ -12,8 +12,10 @@ import android.os.SystemClock;
  * smallest buffer.
  *
  * <p>It asks for no audio focus: the app holds none anywhere, and asking for each clip would make
- * another app's music duck and come back between every two sentences. The microphone is closed
- * while a clip plays (the conversation takes turns), so nothing is done about echo either.
+ * another app's music duck and come back between every two sentences. The microphone stays open
+ * while a clip plays, so the person can cut in by speaking: the recording's source takes the clip's
+ * echo out of what it hears ({@link AndroidVoicePlatform}), and nothing is done about it here. On a
+ * phone whose source does not, the microphone is closed meanwhile (voiceConversation.ts).
  */
 final class AndroidAudioOutput implements AudioOutput {
     // What one write takes: about a tenth of a second of 24 kHz mono, so a stop is noticed soon.

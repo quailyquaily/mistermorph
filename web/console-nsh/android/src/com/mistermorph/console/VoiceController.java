@@ -14,7 +14,8 @@ import java.util.Map;
  *
  * <ul>
  *   <li>{@code start} asks for the microphone the first time (and after a refusal), then records;
- *   it answers {@code {ok}} or {@code {ok: false, error}} with {@code permission-denied},
+ *   it answers {@code {ok, echoCancelled}} (whether the phone takes its own speaker's sound out of
+ *   the recording) or {@code {ok: false, error}} with {@code permission-denied},
  *   {@code permission-blocked}, {@code no_mic}, {@code busy} or {@code cancelled}. Started with
  *   {@code level}, it tells the app how loud the microphone is ({@code morph.voice.level},
  *   {@code {level}}: the largest sample of the last tenth of a second, 0 to 1) ten times a second
@@ -129,7 +130,9 @@ final class VoiceController {
             reply.resolve(failure("busy", message(e)));
             return;
         }
-        reply.resolve(success());
+        Map<String, Object> started = success();
+        started.put("echoCancelled", recording.echoCancelled());
+        reply.resolve(started);
         if (level) meter = platform.every(LEVEL_EVERY_MS, () -> tellLevel(token));
     }
 

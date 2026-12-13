@@ -53,6 +53,9 @@ interface VoicePlatform {
          */
         int maxAmplitude();
 
+        /** Whether the phone takes what its own speaker plays out of the recording. */
+        boolean echoCancelled();
+
         /** Stops recording; false when it holds no audio (stopped at once, or the recorder failed). */
         boolean stop();
 

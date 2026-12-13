@@ -13,7 +13,7 @@ function nativeHost(overrides: Handlers = {}): Handlers {
   return {
     "morph.voice.support": "",
     "morph.voice.levels": true,
-    "morph.voice.start": { ok: true },
+    "morph.voice.start": { ok: true, echoCancelled: true },
     "morph.voice.stop": null,
     "morph.voice.cancel": null,
     "morph.audio.play": { ok: true },
@@ -57,16 +57,16 @@ test("the features follow what the native part answers", async () => {
   expect(line(speaker, "features=")).toBe("features=audioPlay");
 });
 
-test("a recording started with level asks the native part for it, and its levels reach the app", async () => {
+test("a recording started with level asks the native part for it, and its levels reach the app, as does whether it cancels the echo", async () => {
   const app = await openPhone(nativeHost());
   await app.press("id:start-level");
-  await app.waitUntil(() => line(app, "said=").includes('started {"ok":true}'));
+  await app.waitUntil(() => line(app, "said=").includes('started {"echoCancelled":true,"ok":true}'));
   expect(named(app, "morph.voice.start").map((call) => call.data)).toEqual([{ level: true }]);
   await app.host.send("morph.voice.level", { level: 0 });
   await app.host.send("morph.voice.level", { level: 0.25 });
   await app.host.send("morph.voice.level", { level: 1 });
   await app.waitUntil(() => line(app, "said=").includes("level 1"));
-  expect(line(app, "said=")).toBe('said=started {"ok":true} | level 0 | level 0.25 | level 1');
+  expect(line(app, "said=")).toBe('said=started {"echoCancelled":true,"ok":true} | level 0 | level 0.25 | level 1');
   // Without `level` the native part is not asked to measure.
   await app.press("id:cancel");
   await app.press("id:start-plain");

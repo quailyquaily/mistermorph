@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import com.longbridge.nsh.NshView;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -22,19 +23,21 @@ final class AndroidVoicePlatform implements VoicePlatform {
     // person while the agent speaks, so what leaks into the microphone is the phone's own speaker:
     // VOICE_COMMUNICATION carries the phone's built-in echo cancellation, which takes just that out.
     // It also suppresses noise and evens the level out, so the conversation's thresholds
-    // (voiceConversation.ts: LOUD_LEAST, LOUD_MOST, LOUD_OVER_ROOM, CUT_IN_OVER_ECHO) have to be tuned
-    // again on real phones. Where getMaxAmplitude() stays 0 on a source, MIC is the one to keep, and
-    // the level gate alone carries cutting in; nothing here finds that out, a check on the phone does.
+    // (voiceConversation.ts: LOUD_LEAST, LOUD_MOST, LOUD_OVER_ROOM, CUT_IN_OVER_ECHO, ECHO_MOST) have
+    // to be tuned again on real phones. The other two have none, and the conversation is told so.
+    // Where a source's getMaxAmplitude() stays 0, the recording goes on from MIC (DeafSource).
     private static final int[] AUDIO_SOURCES = {
         MediaRecorder.AudioSource.VOICE_COMMUNICATION,
         MediaRecorder.AudioSource.VOICE_RECOGNITION,
         MediaRecorder.AudioSource.MIC,
     };
+    private static final int[] PLAIN_SOURCE = {MediaRecorder.AudioSource.MIC};
 
     private final Activity activity;
     private final NshView view;
     private final ExecutorService executor;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final DeafSource deaf = new DeafSource();
 
     AndroidVoicePlatform(Activity activity, NshView view, ExecutorService executor) {
         this.activity = activity;
@@ -80,54 +83,105 @@ final class AndroidVoicePlatform implements VoicePlatform {
 
     @Override
     public Recording startRecording(File file, RecordingErrorListener onError) throws Exception {
-        final MediaRecorder recorder = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(activity) : new MediaRecorder();
-        try {
-            for (int i = 0; i < AUDIO_SOURCES.length; i++) {
+        return new MicrophoneRecording(file, onError);
+    }
+
+    /** A recording on a MediaRecorder, or on a second one where the first one's source was deaf. */
+    private final class MicrophoneRecording implements Recording {
+        private final File file;
+        private final RecordingErrorListener onError;
+        // Null once it is released.
+        private MediaRecorder recorder;
+        // The one of AUDIO_SOURCES it records from.
+        private int source;
+
+        MicrophoneRecording(File file, RecordingErrorListener onError) throws Exception {
+            this.file = file;
+            this.onError = onError;
+            open(deaf.plainOnly() ? PLAIN_SOURCE : AUDIO_SOURCES);
+        }
+
+        /** Records into the file from the first of {@code sources} that the phone takes. */
+        private void open(int[] sources) throws Exception {
+            MediaRecorder opened = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(activity) : new MediaRecorder();
+            try {
+                source = takeSource(opened, sources);
+                opened.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+                opened.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+                opened.setAudioChannels(1);
+                opened.setAudioSamplingRate(SAMPLE_RATE);
+                opened.setAudioEncodingBitRate(BIT_RATE);
+                opened.setOutputFile(file.getPath());
+                opened.setOnErrorListener((mr, what, extra) -> onError.failed("The recorder stopped (" + what + ", " + extra + ")."));
+                opened.prepare();
+                opened.start();
+            } catch (Exception e) {
+                opened.release();
+                throw e;
+            }
+            recorder = opened;
+            deaf.opened();
+        }
+
+        private int takeSource(MediaRecorder opened, int[] sources) {
+            for (int i = 0; ; i++) {
                 try {
-                    recorder.setAudioSource(AUDIO_SOURCES[i]);
-                    break;
+                    opened.setAudioSource(sources[i]);
+                    return sources[i];
                 } catch (RuntimeException e) {
                     // This phone does not have it. The last one, MIC, is the recording's own failure.
-                    if (i == AUDIO_SOURCES.length - 1) throw e;
+                    if (i == sources.length - 1) throw e;
                     // A refused source leaves the recorder in its error state, where it takes no other.
-                    recorder.reset();
+                    opened.reset();
                 }
             }
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioChannels(1);
-            recorder.setAudioSamplingRate(SAMPLE_RATE);
-            recorder.setAudioEncodingBitRate(BIT_RATE);
-            recorder.setOutputFile(file.getPath());
-            recorder.setOnErrorListener((mr, what, extra) -> onError.failed("The recorder stopped (" + what + ", " + extra + ")."));
-            recorder.prepare();
-            recorder.start();
-        } catch (Exception e) {
-            recorder.release();
-            throw e;
         }
-        return new Recording() {
-            @Override
-            public int maxAmplitude() {
-                return recorder.getMaxAmplitude();
-            }
 
-            @Override
-            public boolean stop() {
-                try {
-                    recorder.stop();
-                    return true;
-                } catch (RuntimeException e) {
-                    // Stopped before any audio was written: MediaRecorder deletes nothing, it throws.
-                    return false;
-                }
-            }
+        @Override
+        public int maxAmplitude() {
+            int amplitude = recorder.getMaxAmplitude();
+            if (deaf.reads(source == MediaRecorder.AudioSource.MIC, amplitude)) goOnFromPlainSource();
+            return amplitude;
+        }
 
-            @Override
-            public void release() {
-                recorder.release();
+        /** The recording begins anew in its file: there is nothing in it yet that was heard. */
+        private void goOnFromPlainSource() {
+            recorder.release();
+            recorder = null;
+            try {
+                // Emptied here: a recorder only opens the file it is given.
+                new FileOutputStream(file).close();
+                open(PLAIN_SOURCE);
+            } catch (Exception e) {
+                // Ends the recording; the level is not told any more.
+                onError.failed("The microphone could not be opened again (" + e.getMessage() + ").");
+                throw new IllegalStateException(e);
             }
-        };
+        }
+
+        @Override
+        public boolean echoCancelled() {
+            return source == MediaRecorder.AudioSource.VOICE_COMMUNICATION;
+        }
+
+        @Override
+        public boolean stop() {
+            if (recorder == null) return false;
+            try {
+                recorder.stop();
+                return true;
+            } catch (RuntimeException e) {
+                // Stopped before any audio was written: MediaRecorder deletes nothing, it throws.
+                return false;
+            }
+        }
+
+        @Override
+        public void release() {
+            if (recorder == null) return;
+            recorder.release();
+            recorder = null;
+        }
     }
 
     @Override
