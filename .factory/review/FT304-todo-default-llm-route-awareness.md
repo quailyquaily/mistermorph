@@ -1,6 +1,6 @@
 ---
 branch: factory/FT304-todo-default-llm-route-awareness
-round: 0
+round: 1
 ---
 # Console TODO: the default model it shows is the main loop's, not the one jobs run
 
@@ -39,3 +39,33 @@ Found while investigating how a scheduled job picks its LLM profile when it name
 ### Notes
 
 - Reading the chain: `llmutil.ResolveRoute` (`internal/llmutil/routes.go:175-235`) resolves an empty route policy's profile to `RouteProfileDefault` - the top-level `llm.*` fields, not an entry in `llm.profiles`; a profile name that is not configured is not an error to the runtime, it logs `cron_llm_profile_invalid` (`awareness/run.go:556-566`) and falls through to the routes. Whatever the Console shows as the default must match exactly that fallback, `awareness` -> `heartbeat` -> built-in default, or the next layer (the job-references output, the sidebar row) will disagree with the runtime.
+
+## factory · plan · 2026-12-14 08:48
+**Behaviour.** `runtimeLLMProfiles` keeps `catalog.Default` as the main loop's route (so `GET /llm/profiles` and the chat composer are unchanged) and adds `catalog.BuiltinDefault` (the built-in default profile, top-level `llm.*`, `json:"-"`) plus an optional `jobs_default_route` option resolved from `RoutePurposeAwareness`, which itself falls awareness → heartbeat → built-in default. `handleTodoTasks` (GET and PUT) answers `llm_default_route` from `catalog.BuiltinDefault` and `jobs_default_route` from the awareness route when it is configured. The Console subtitle/icon for the "None" row and the chat sidebar's pre-run topic row read `jobs_default_route`, falling back to `llm_default_route`; a topic that has run keeps its recorded pair.
+
+**Scope.** `internal/daemonruntime/server.go` (catalog struct, `runtimeLLMProfiles`, `handleTodoTasks` GET+PUT), its test file, `web/console-nsh/components/todo/todo-state.ts`, `components/todo/todo-model.js`, `lib/core/chat-cron-topics.js` and their tests, and the docs (`docs/runtime-api.full.openapi.yaml`, `docs/runtime-api.md`, `docs/console.md`). Left out on purpose: the runtime's own route resolution (`internal/llmutil`, `internal/channelruntime/awareness`) — already right; `catalog.Privacy`, `llm_default_route`'s meaning on `GET /llm/profiles`, and `SetCronTopicRunModel` are untouched.
+
+**Decisions.** Keep `llm_default_route` (top-level `llm.*`) rather than redefine it: renaming breaks byte compatibility and blurs the meaning. Add the awareness route as a separate optional field, the way `privacy` already has its own. Read the fallback on the Console side so an older runtime still renders.
+
+**Checking.** `internal/daemonruntime/server_todo_tasks_test.go` gets a fixture whose `main_loop` and `awareness` profiles differ, asserting `llm_default_route` is the built-in default and `jobs_default_route` the awareness profile on both PUT and GET, plus a heartbeat-fallback and an omitted-when-unset case. `nsh check` and `web/console-nsh/scripts/test.sh` for the todo, profile, cron-topic and sidebar suites. `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`.
+
+## factory · 2026-12-14 08:49
+Built on `factory/FT304-todo-default-llm-route-awareness` from `origin/master` @ a96ba116; branch pushed. Commit ca786ca0 "fix(console): show the awareness route as the default model for TODO jobs".
+
+What changed:
+- `internal/daemonruntime/server.go`: `runtimeLLMProfileCatalog` gains `BuiltinDefault` (`json:"-"`, the top-level `llm.*` default profile) and an optional `JobsDefaultRoute *runtimeLLMProfileOption` (`json:"jobs_default_route,omitempty"`), with a helper shared with `Privacy`. `runtimeLLMProfiles` keeps `Default` as `RoutePurposeMainLoop` (so `GET /llm/profiles` and the chat composer are unchanged) and fills `JobsDefaultRoute` from `RoutePurposeAwareness` when that route is configured. `handleTodoTasks` GET and PUT answer `llm_default_route` = `BuiltinDefault` and, when set, `jobs_default_route`.
+- `internal/daemonruntime/server_todo_tasks_test.go`: the round-trip fixture now sets distinct `main_loop`/`awareness` profiles and asserts `llm_default_route` is the built-in default and `jobs_default_route` the awareness profile on PUT and GET; added the heartbeat-fallback and the omitted-when-unset cases.
+- `web/console-nsh/components/todo/todo-state.ts` + `todo-model.js`: `llmDefaultRouteModel` renamed to `llmJobsDefaultRouteModel`, filled from `jobs_default_route?.model` with fallback to `llm_default_route?.model`, driving the "None" row's subtitle and vendor icon.
+- `web/console-nsh/lib/core/chat-cron-topics.js`: `cronTopicModels` prefers `jobs_default_route` over `llm_default_route`; a configured profile and a run's recorded pair keep their priority.
+- Tests: `chat-cron-topics.test.mjs`, `tests/todo.test.tsx`, `tests/chat-topics.test.tsx`.
+- Docs: `docs/runtime-api.full.openapi.yaml`, `docs/runtime-api.md`, `docs/console.md`.
+
+Decisions: keep `llm_default_route` as the built-in default and add `jobs_default_route` rather than redefine it; verify the settings/LLM page (`server_routes_system.go`) still expects `Default` = `main_loop` (it does — `server_llm_profiles_test.go` asserts it), so the chat composer is not regressed.
+
+Installs: none.
+
+Test result: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (run with umask 0022; under the environment's default umask 0077 an unrelated `cmd/mistermorph/skillscmd` mode assertion fails, and it is not from this change). `nsh check` passes; `chat-cron-topics.test.mjs` (4/4) and 16 Console test files via `scripts/test.sh` pass.
+
+Not checked: the full Console test suite and the headless-web tests; only the TODO, profile, cron-topic and sidebar suites were run. The UI change was not looked at in a browser.
+
+Nothing written outside the worktree and its TMPDIR, other than shared build caches.
