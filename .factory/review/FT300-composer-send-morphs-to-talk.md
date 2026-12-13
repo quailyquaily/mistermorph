@@ -43,3 +43,11 @@ Decisions:
 Checking:
 - Tests: draft empty → slot is the talk entry (waveform, press starts talk); draft non-empty → slot is Send (plane, press sends); no standalone talk button; recording keeps the mic and hides talk entry; sending shows the busy state.
 - Manual: on a phone width and a desktop width, the morph looks in place and does not move the row.
+
+## factory · 2026-12-13 13:35
+built: one circle in the composer's last slot. With a draft or an attached file it is Send (paper plane); with neither it is the voice conversation's entry (waveform), and the plane's strokes morph into the waveform's bars in place (reduced motion: swap at once). The separate talk button is gone; the mic stays beside it as dictation.
+decisions: (1) `talkControl` dropped, its press moved onto the send slot's empty state — one way into talk; (2) the mic kept while `voiceAvailable && !talkOn()`, since dictation is not the same as a conversation; (3) a draft may still be sent while the mic records, as before and as an existing test requires; (4) with no voice conversation offered, Send keeps its plain icon and nothing morphs; (5) no guard against a double-click's second press starting a conversation once a send is accepted quickly.
+commit: 528649a3
+installs: none.
+test: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (all packages). `nsh check` in web/console-nsh passes. Console tests `tests/chat-composer.test.tsx` and `tests/voice-conversation-composer.test.tsx` pass.
+not checked: how the morph draws in the real Android, iOS and desktop apps; a live voice conversation with a real microphone. The UI changed and was looked at only in a headless Chrome at 900 and 390 wide (the button's position did not move), not on a device.
