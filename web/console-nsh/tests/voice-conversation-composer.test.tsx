@@ -1,6 +1,6 @@
 // The composer's part of a voice conversation: its last button, which is Send with something to
 // send and the way into a conversation without, its glyph moving from the one to the other; and, in
-// a conversation, its bar (what it does now, and what a tap on it does) in place of the mic.
+// a conversation, its bar (what it does now) in place of the mic.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { SEND_GLYPH_STROKES } from "../components/chat/ChatComposer";
@@ -47,7 +47,6 @@ test("in a conversation the composer's bar says what it does and takes the tap, 
 
   await app.press("id:next");
   await app.waitFor("Hearing you...");
-  await app.waitFor("Tap to send");
   await app.press("id:chat-composer-talk-strip");
   await app.waitFor("heard=talk,interrupt");
 
@@ -62,7 +61,7 @@ test("in a conversation the composer's bar says what it does and takes the tap, 
   await app.waitFor("Thinking...");
   await app.press("id:next");
   await app.waitFor("Speaking...");
-  await app.waitFor("Tap to interrupt");
+  expect(app.texts().some((text) => text.startsWith("Tap to"))).toBe(false);
   // Nothing new starts in a disabled composer, but a conversation can be ended.
   await app.press("id:toggle-disabled");
   expect(app.enabled(TALK)).toBe(true);

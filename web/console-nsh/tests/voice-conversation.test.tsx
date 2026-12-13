@@ -143,7 +143,8 @@ test("a turn: heard from the level, sent, the reply read aloud, then it listens 
   await settle();
   expect(t.sent).toEqual(["what time is it"]);
   expect(t.talk.state()).toBe("thinking");
-  expect(t.log.slice(1)).toEqual(["stop", "transcribe rec-1", "release rec-1"]);
+  // The microphone opens again, for the person to cut in.
+  expect(t.log.slice(1)).toEqual(["stop", "transcribe rec-1", "release rec-1", "start level"]);
 
   // The first sentence is said as soon as it is whole, before the reply is.
   t.reply.set({ text: "It is ten", done: false, failed: false });
@@ -191,7 +192,7 @@ test("nothing understood, a failed reply and a reply without words all go back t
   expect(t.log.some((line) => line.startsWith("play"))).toBe(false);
 });
 
-test("a tap ends the person's turn at once, and cuts the agent off", async () => {
+test("interrupt ends the person's turn at once, and cuts the agent off", async () => {
   const t = setup({ heard: ["go on", "stop"] });
   await settle();
   t.talk.start();
@@ -213,6 +214,92 @@ test("a tap ends the person's turn at once, and cuts the agent off", async () =>
   // What was fetched for the reply cut off is not played.
   expect(t.playing.length).toBe(0);
   expect(t.log.filter((line) => line.startsWith("play ")).length).toBe(1);
+});
+
+/** The agent speaks: its reply, of a few sentences, is under way. */
+async function speaking(heard: string[]) {
+  const t = setup({ heard });
+  await settle();
+  t.talk.start();
+  await settle();
+  await t.say();
+  t.reply.set({ text: "A long answer begins. And goes on. And on.", done: true, failed: false });
+  await settle();
+  expect(t.talk.state()).toBe("speaking");
+  return t;
+}
+
+test("the person cuts in by speaking for long enough, while the agent thinks and while it speaks", async () => {
+  const t = setup({ heard: ["one", "two"] });
+  await settle();
+  t.talk.start();
+  await settle();
+  await t.say();
+  expect(t.talk.state()).toBe("thinking");
+  // A cough, and words with a break between them, are not enough.
+  t.mic(0.4, 500);
+  t.mic(0.01, 0);
+  t.mic(0.4, 500);
+  t.mic(0.01, 0);
+  expect(t.talk.state()).toBe("thinking");
+  t.mic(0.4, 800);
+  await settle();
+  expect([t.talk.state(), t.log.slice(-3)]).toEqual(["listening", ["player stop", "cancel", "start level"]]);
+
+  // A piece's first 400 ms are the speaker's: whoever is loud from its start waits that much longer.
+  const s = await speaking(["go on"]);
+  s.mic(0.01, 500);
+  s.mic(0.4, 600);
+  expect(s.talk.state()).toBe("speaking");
+  s.mic(0.4, 200);
+  await settle();
+  expect(s.talk.state()).toBe("listening");
+  expect(s.playing.length).toBe(0);
+  // Nothing more of that reply is said.
+  expect(s.log.filter((line) => line.startsWith("play ")).length).toBe(1);
+  // They go on, and that is their next utterance.
+  s.mic(0.4, 300);
+  expect(s.talk.state()).toBe("hearing");
+});
+
+test("the agent's own voice in the microphone does not cut it off; where it did once, it does not again", async () => {
+  // Heard from the start of the piece, the echo is known, and is never loud enough.
+  const t = await speaking(["go on"]);
+  t.mic(0.2, 300);
+  t.mic(0.19, 5000);
+  expect(t.talk.state()).toBe("speaking");
+  // Somebody louder than that still cuts in.
+  t.mic(0.5, 900);
+  await settle();
+  expect(t.talk.state()).toBe("listening");
+
+  // An echo that is louder later on cuts in once. Nobody goes on speaking, so it was the speaker.
+  const s = await speaking(["go on", "what else"]);
+  s.mic(0.01, 500);
+  s.mic(0.3, 900);
+  await settle();
+  expect(s.talk.state()).toBe("listening");
+  s.mic(0.01, 1500);
+  await s.say();
+  s.reply.set({ text: "Another answer. And more.", done: true, failed: false });
+  await settle();
+  expect(s.talk.state()).toBe("speaking");
+  s.mic(0.01, 500);
+  s.mic(0.29, 3000);
+  expect(s.talk.state()).toBe("speaking");
+});
+
+test("the microphone is let go with the conversation while the agent speaks, and the host taking it ends nothing then", async () => {
+  const t = await speaking(["go on"]);
+  t.talk.stop();
+  expect(t.log.slice(-2)).toEqual(["cancel", "player stop"]);
+
+  const s = await speaking(["go on"]);
+  s.hostEnds("background");
+  expect([s.talk.state(), s.errors]).toEqual(["speaking", []]);
+  s.talk.stop();
+  expect(s.log.at(-1)).toBe("player stop");
+  expect(s.log.includes("cancel")).toBe(false);
 });
 
 test("a reply that begins anew is read from its start", async () => {

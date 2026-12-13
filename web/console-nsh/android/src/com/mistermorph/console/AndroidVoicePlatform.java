@@ -18,6 +18,18 @@ final class AndroidVoicePlatform implements VoicePlatform {
     // Speech: one channel is enough, and 64 kbit/s AAC keeps five minutes under 3 MB.
     private static final int SAMPLE_RATE = 44_100;
     private static final int BIT_RATE = 64_000;
+    // Where the sound comes from, the first the phone takes. A voice conversation listens for the
+    // person while the agent speaks, so what leaks into the microphone is the phone's own speaker:
+    // VOICE_COMMUNICATION carries the phone's built-in echo cancellation, which takes just that out.
+    // It also suppresses noise and evens the level out, so the conversation's thresholds
+    // (voiceConversation.ts: LOUD_LEAST, LOUD_MOST, LOUD_OVER_ROOM, CUT_IN_OVER_ECHO) have to be tuned
+    // again on real phones. Where getMaxAmplitude() stays 0 on a source, MIC is the one to keep, and
+    // the level gate alone carries cutting in; nothing here finds that out, a check on the phone does.
+    private static final int[] AUDIO_SOURCES = {
+        MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+        MediaRecorder.AudioSource.VOICE_RECOGNITION,
+        MediaRecorder.AudioSource.MIC,
+    };
 
     private final Activity activity;
     private final NshView view;
@@ -70,7 +82,17 @@ final class AndroidVoicePlatform implements VoicePlatform {
     public Recording startRecording(File file, RecordingErrorListener onError) throws Exception {
         final MediaRecorder recorder = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(activity) : new MediaRecorder();
         try {
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            for (int i = 0; i < AUDIO_SOURCES.length; i++) {
+                try {
+                    recorder.setAudioSource(AUDIO_SOURCES[i]);
+                    break;
+                } catch (RuntimeException e) {
+                    // This phone does not have it. The last one, MIC, is the recording's own failure.
+                    if (i == AUDIO_SOURCES.length - 1) throw e;
+                    // A refused source leaves the recorder in its error state, where it takes no other.
+                    recorder.reset();
+                }
+            }
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
             recorder.setAudioChannels(1);
