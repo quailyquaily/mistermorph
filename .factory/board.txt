@@ -1,46 +1,37 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 4 with the agent | 280 done | 36 sent back
-Drawn Dec 13, 12:28 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 287 done | 38 sent back
+Drawn Dec 13, 17:20 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (5)                                 never built
-    FT9     37d  Guard: redact streamed tool output instead of dropping it
+    FT9     38d  Guard: redact streamed tool output instead of dropping it
                  (round 4)
     FT247   10d  Desktop updater: use nsh's native updater (download,
                  auto-install, restart)
     FT252    9d  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
     FT285    1d  Journal: rotate the SQLite event log instead of the old JSONL
                  segments
-    FT296    4h  Android: restore box shadows on bottom nav, capsule and toolbar
+    FT296    9h  Android: restore box shadows on bottom nav, capsule and toolbar
                  ! Check the file: a section heading not in the form ## name ·
                    YYYY-MM-DD HH:MM
 
-NEW (2)                                     avg stay 2h
-    FT299   19m  Notice polish: distinct info color, smooth exit reflow
-    FT300    6m  Composer: empty input turns the send button into the talk
-                 (voice conversation) entry; icons morph
+NEW (0)                                     avg stay 2h
+    Nothing here
 
-REVIEW (2)                                  avg stay 34m
-    FT293   57m  Reorder jobs/contacts; move contacts entry into More menu on
-                 mobile
-    FT294   19m  Reorder jobs/contacts; move contacts entry into More menu on
+REVIEW (0)                                  avg stay 35m
+    Nothing here
+
+READY (0)                                   avg stay 5h
+    Nothing here
+
+DONE (287)
+    FT292    1h  Remove the calendar view from jobs
+    FT293    1h  Topic list load size, hide "load old" button, drop composer
+                 disclaimer (round 2)
+    FT294    1h  Reorder jobs/contacts; move contacts entry into More menu on
                  mobile (round 2)
-
-READY (3) [!]                               avg stay 5h
-  * FT292    1h  Remove the calendar view from jobs
-                 > Check, then ship
-  * FT297   39m  Page title shows the agent name
-                 > Check, then ship
-  * FT298    1m  Unify list title font sizes: desktop 14px, mobile 16px
-                 > Check, then ship
-
-DONE (280)
-    FT286    2h  Keep Solo thread activity and unread markers in sync (round 2)
-    FT287    2h  UI fixes batch: tags copy, settings transition ghost, jobs add
-                 button, composer send icon
-    FT291    2h  Remove rtk support: bash rewrite code, option and config
-    FT295    2h  Mobile: make the focus button circular
-    ... 276 more in .factory/done/
+    FT297    1h  Page title shows the agent name
+    ... 283 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
