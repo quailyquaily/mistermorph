@@ -819,6 +819,75 @@ test("on the desktop Send leaves the field focused", async () => {
   expect(await fieldFocused(app)).toBe(true);
 });
 
+// On a wide window the notices are at the bottom right, where an open conversation has Send: the one
+// saying a message was not sent stays until it is dismissed, and Send is what sends it again. A press
+// there is not enough to tell: nsh/test lets one through where the notice's own X is over the middle
+// of the button (it did until the X moved by 6pt), so their places are compared.
+test("on a wide window a notice stands above the composer, however tall it is and with the workbench open under it", async () => {
+  let fail = true;
+  const sent: string[] = [];
+  const DONE = {
+    id: "t1",
+    task: "Check the logs",
+    topic_id: "topic-1",
+    status: "done",
+    created_at: NOW,
+    finished_at: NOW,
+    result: { final: { output: "Logs are fine." }, activity: { history: [{ id: "a1", kind: "tool", name: "bash", status: "done", args: { cmd: "tail log" } }] } },
+  };
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    api: {
+      "GET /proxy:/topics": TOPICS,
+      "GET /proxy:/tasks": (request: ApiRequest) => ({ body: { items: request.uri?.includes("topic_id=topic-1") ? [DONE] : [] } }),
+      "GET /proxy:/topic/topic-1/metadata": { body: { workspace: { workspace_dir: "", source: "none" } } },
+      "POST /proxy:/tasks": (request: ApiRequest) => {
+        sent.push(request.json.task);
+        if (fail) return { status: 500, body: { error: "queue full" } };
+        return { body: { id: "task-1", status: "queued", topic_id: "topic-1" } };
+      },
+      "GET /proxy:/tasks/task-1": { body: { id: "task-1", task: "hello", status: "running", topic_id: "topic-1", created_at: NOW } },
+    },
+  });
+  await app.waitFor("id:chat-status-card");
+  const EDGE = 16;
+  const frame = () => app.layout("id:chat-composer-frame")!;
+  const above = () => {
+    const notice = app.layout("id:notice-error")!;
+    return frame().y - notice.y - notice.height;
+  };
+  await app.type("id:chat-composer-input", "hello");
+  await app.press("id:chat-composer-send");
+  await app.waitFor("id:notice-error >> text:queue full");
+  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  expect(above()).toBe(EDGE);
+  // Still at the right of the window, over the end of the composer Send is at.
+  const notice = app.layout("id:notice-error")!;
+  expect(notice.x + notice.width).toBe(1280 - EDGE);
+
+  // A longer draft: the composer grows upwards, and the notice goes up with it.
+  const before = frame().height;
+  await app.type("id:chat-composer-input", "\nand\ngoodbye\nto\nall");
+  await app.waitUntil(() => frame().height > before);
+  await app.waitUntil(() => above() === EDGE);
+
+  // The workbench raises the page's foot, and the composer with it.
+  const shut = frame().y;
+  await app.press("id:chat-status-activity");
+  await app.waitFor("id:workbench >> id:chat-detail-panel");
+  await app.waitUntil(() => frame().y < shut);
+  await app.waitUntil(() => above() === EDGE);
+  await app.press("id:chat-detail-close");
+  await app.waitFor("id:workbench", { state: "gone" });
+  await app.waitUntil(() => above() === EDGE && frame().y === shut);
+
+  // Sent again, it goes.
+  fail = false;
+  await app.press("id:chat-composer-send");
+  await app.waitFor("id:notice-error", { state: "gone" });
+  expect(sent).toEqual(["hello", "hello\nand\ngoodbye\nto\nall"]);
+});
+
 // An agent with both voice routes, in a browser that records with levels and plays clips: Send's
 // button is the way into a voice conversation while there is nothing to send, and only then.
 async function openTalkConsole(options: { location?: string; clock?: boolean; reducedMotion?: boolean } = {}) {

@@ -27,6 +27,7 @@ import { WorkspaceDirPickerDialog } from "../../components/shared/WorkspaceDirPi
 import { onSystemBack, SystemBackScope } from "../../lib/systemBack";
 import { dropHiddenFocus } from "../../lib/platform";
 import { ChatSoloSourceDialog } from "../../components/chat/ChatSoloSourceDialog";
+import { markNoticeFoot } from "../../lib/noticeFoot";
 import { scrollAreaKey } from "../../lib/scrollMemory";
 import { markMobileDetail, markMobileNavPeek, mobileBottomNavVisible } from "../../lib/shell";
 import { provideShortcut } from "../../lib/shortcuts";
@@ -401,6 +402,10 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
   // it: the fade to the page is then solid only under the frame and ends behind the frame's lower
   // corners, not across all of it.
   const footRoom = signal(0);
+  // On a wide window the floating notices stand above the composer (or the line or toolbar in its
+  // place), not on its Send; a new topic's is in the middle of the page, out of their way.
+  const controlsHeight = signal(0);
+  markNoticeFoot(() => (placeholder() ? 0 : controlsHeight() + room()));
   const readonlyTopic = () => c.selectedTopicIsAgent() || c.selectedTopicIsCron();
   const glassFloat = () => glassEnabled() && !readonlyTopic() && footRoom() > 0;
   // A TODO item's toolbar floats on the conversation as the bottom navigation floats on a page: where
@@ -447,7 +452,11 @@ function ChatMain(props: { conversation: Conversation; underBar?: boolean }) {
               onLayout={({ bounds }) => composerRoom.set(bounds.size.height)}
               testID={glassFloat() || glassJobBar() ? "chat-composer-float.glass" : "chat-composer-float"}
             >
-              <View class="w-full max-w-[832px] self-center" style={{ paddingLeft: chatGutter(), paddingRight: chatGutter() }}>
+              <View
+                class="w-full max-w-[832px] self-center"
+                style={{ paddingLeft: chatGutter(), paddingRight: chatGutter() }}
+                onLayout={({ bounds }) => controlsHeight.set(bounds.size.height)}
+              >
                 <If when={c.chatLoadErrorKind() !== "" && !c.chatLoadErrorFull()}>
                   <LoadError c={c} compact testID="chat-load-error-strip" />
                 </If>

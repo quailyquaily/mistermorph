@@ -11,7 +11,7 @@ const LINE = 38;
 const GAP = 8;
 const heightOf = (lines: number) => lines * LINE + (lines - 1) * GAP;
 
-type Scene = "stack" | "page-error" | "between" | "joins" | "twice";
+type Scene = "stack" | "page-error" | "between" | "joins" | "twice" | "closed";
 type Glide = { at: number; text: string; shift: number }[];
 /** A window the stack is at the bottom of, and a phone's, where it hangs under the top bar. */
 const WIDE = 1000;
@@ -23,7 +23,8 @@ async function run(what: Scene, reducedMotion = false, width = WIDE) {
   await app.clock!.runFor(1500);
   const log = JSON.parse(app.texts().find((text) => text.startsWith("["))!) as { at: number; height: number }[];
   const glides = JSON.parse(app.texts().find((text) => text.startsWith("glides "))!.slice(7)) as Glide;
-  return { app, log, heights: log.map(({ height }) => height), glides };
+  const places = JSON.parse(app.texts().find((text) => text.startsWith("places "))!.slice(7)) as { at: number; up: number }[];
+  return { app, log, heights: log.map(({ height }) => height), glides, places };
 }
 
 /** Within three display frames: a timer, the start of an animation and its end each wait for the next. */
@@ -113,6 +114,16 @@ test("with reduced motion the others are in their new places at once", async () 
       expectAt(log[1].at, 1000);
     }
   }
+});
+
+test("the stack stands on the composer, and comes down only once a notice that leaves with it has faded out", async () => {
+  // At 1000 ms the composer, 120pt tall, goes and the error with it: the error fades where it was.
+  const { heights, places } = await run("closed");
+  expect(heights).toEqual([LINE, 0]);
+  expect(places.map(({ up }) => up)).toEqual([120 + 16, 16]);
+  expectAt(places[1].at, 1000 + MOTION_NORMAL);
+  // On a phone it hangs under the top bar, whatever the composer does.
+  expect((await run("closed", false, PHONE)).places).toHaveLength(1);
 });
 
 test("a line's way is worked out from the heights of the lines between it and the stack's anchor", () => {

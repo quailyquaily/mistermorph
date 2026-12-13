@@ -2978,6 +2978,8 @@ export const NOTICE_MARK = `size-[7px] rounded-(--radius) ${CONTINUOUS}`;
 const NOTICE_TRAVEL = 6;
 /** Between two notices, in points. */
 const NOTICE_GAP = 8;
+/** Between the stack and what is under it on wide windows (the window's foot, the composer), in points. */
+const NOTICE_EDGE = 16;
 
 /**
  * One line of the notice stack (design/DESIGN.md §7, Notices): the square mark in the type's colour,
@@ -3037,10 +3039,11 @@ function NoticeLine(props: DrawnNotice & { onGone: () => void }) {
 
 /**
  * The floating notice stack (the Vue console's AppNoticeHost), fed by lib/core/notices.js: at the
- * bottom right on wide windows, as wide as its longest line asks for (320 to 480pt, every line the
- * same, so the marks and the close buttons line up); on phones under the top bar, the screen's width
- * less the gutter, where it covers neither the bar's buttons (Back) nor the bottom navigation and the
- * composer (a notice saying to tap the mic again sat on the mic).
+ * bottom right on wide windows, above the composer where the page has one at its foot (`foot`: a
+ * notice saying a message was not sent sat on Send), as wide as its longest line asks for (320 to
+ * 480pt, every line the same, so the marks and the close buttons line up); on phones under the top
+ * bar, the screen's width less the gutter, where it covers neither the bar's buttons (Back) nor the
+ * bottom navigation and the composer (a notice saying to tap the mic again sat on the mic).
  *
  * A notice that has left the stack stays drawn in its place until it has faded out, each on its own
  * time however many leave together. One pushed again by its id meanwhile (a page's error) comes back
@@ -3050,8 +3053,12 @@ function NoticeLine(props: DrawnNotice & { onGone: () => void }) {
  */
 export function NoticeHost(props: {
   class?: string;
+  /** The room it leaves at the window's foot on wide windows, in points (lib/noticeFoot.ts). */
+  foot?: number;
   /** For tests: each line as it is made, with its distance from its place while it glides. */
   onLine?: (item: { text: string }, shift: AnimatedValue) => void;
+  /** For tests: the stack's frame, each time it is another. */
+  onLayout?: (event: { bounds: Bounds }) => void;
 }) {
   const drawn = signal<DrawnNotice[]>([]);
   effect(() => {
@@ -3068,10 +3075,30 @@ export function NoticeHost(props: {
   });
   const drop = (id: string) => drawn.set(drawn().filter((line) => line.item.id !== id));
   const glide = createStackGlide({ ids: () => drawn().map((line) => line.item.id), gap: NOTICE_GAP, atEnd: () => !isMobile() });
+  // It follows the composer as that grows and shrinks, but does not come down under a notice that is
+  // fading out, which goes in its place: sending again clears the error and a long draft, and a page
+  // that closes takes its composer and then its error, so whether one leaves is asked a microtask later.
+  const foot = signal(0);
+  const follow = () =>
+    untracked(() => {
+      const now = props.foot ?? 0;
+      if (now > foot() || !drawn().some((line) => line.leaving)) foot.set(now);
+    });
+  effect(() => {
+    void drawn();
+    if ((props.foot ?? 0) > untracked(foot)) follow();
+    else void Promise.resolve().then(follow);
+  });
   return (
     <View
-      class={`absolute ${isMobile() ? "left-3 right-3" : "bottom-4 right-4 min-w-80 max-w-120"} ${props.class ?? ""}`}
-      style={{ pointerEvents: "box-none", gap: NOTICE_GAP, top: isMobile() ? CHROME_BAR_HEIGHT + 8 : undefined }}
+      class={`absolute ${isMobile() ? "left-3 right-3" : "right-4 min-w-80 max-w-120"} ${props.class ?? ""}`}
+      style={{
+        pointerEvents: "box-none",
+        gap: NOTICE_GAP,
+        top: isMobile() ? CHROME_BAR_HEIGHT + 8 : undefined,
+        bottom: isMobile() ? undefined : NOTICE_EDGE + foot(),
+      }}
+      onLayout={(event) => props.onLayout?.(event)}
       testID="notice-host"
     >
       <Each of={drawn()} key={(line) => line.item.id}>

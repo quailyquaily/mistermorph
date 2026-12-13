@@ -28,6 +28,7 @@ stays the reference for behaviour, states and copy until the cutover.
 | `lib/shell.ts` | The frame's state: endpoints, nav items, mobile breakpoint, where the phone's navigation stands (`mobileNavState`) |
 | `lib/pagePresented.ts` | Which page the page host has in place: the visual end of a page switch |
 | `lib/systemBack.ts` | Android's Back (button and edge swipe): `onSystemBack` for a screen's own back; a screen without one takes none |
+| `lib/noticeFoot.ts` | How tall the controls at a page's foot are (the composer): the floating notices stand above them on wide windows |
 | `lib/softKeyboard.ts` | Whether the software keyboard is up; a phone back arrow lowers it before it leaves |
 | `lib/systemInsets.ts` | The room Android's status and navigation bars take: the frame's, the bottom nav's, the dialogs' |
 | `components/ui.tsx` | The design system: Button, TextField, Toggle, SelectField, DropdownMenu, Modal, MessageDialog, confirm, Badge, Section, Page, Markdown, Icon, ... |

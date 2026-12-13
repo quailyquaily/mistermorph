@@ -14,6 +14,7 @@
 import type { JSX } from "nsh";
 import { signal, View } from "nsh";
 import { hasFavicon } from "../lib/platform";
+import { noticeFoot } from "../lib/noticeFoot";
 import { isMobile, mobileBottomNavVisible, systemInsets } from "../lib/shell";
 import { notePress } from "./motion/pressOrigin";
 import { AgentFavicon } from "./frame/AgentFavicon";
@@ -32,6 +33,8 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
   startShortcutDispatch();
   // The height of the page's column (beside the sidebar): the page, and the workbench under it.
   const room = signal(0);
+  // The page's own height in that column: the rest of it is docked under the page.
+  const pageHeight = signal(0);
   const foot = () => systemInsets()?.foot ?? 0;
   // Every press passes here first (capture), so dialogs know which control opened them.
   return (
@@ -56,7 +59,7 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
             window's whole height: shortened with the page, its drawn edge (the selected row's band)
             was stretched by the layout motion and the band slid. */}
         <View class="flex-1" onLayout={({ bounds }) => room.set(bounds.size.height)}>
-          <View class="relative flex-1">
+          <View class="relative flex-1" onLayout={({ bounds }) => pageHeight.set(bounds.size.height)}>
             {/* The pages and their motion; the navigation below stays where it is. */}
             {props.children}
             <If when={mobileBottomNavVisible()}>
@@ -76,7 +79,8 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
       </View>
       {/* A voice conversation takes the whole window, under the notices. */}
       <VoiceMode />
-      <NoticeHost />
+      {/* Above the composer at the page's foot, which an open workbench raises. */}
+      <NoticeHost foot={noticeFoot() > 0 ? noticeFoot() + Math.max(0, room() - pageHeight()) : 0} />
       <ConfirmHost />
     </View>
   );

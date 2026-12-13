@@ -9,6 +9,9 @@ import { dismissNotice, pushNotice } from "../../lib/core/notices.js";
 
 const log = signal<{ at: number; height: number }[]>([]);
 const glides = signal<{ at: number; text: string; shift: number }[]>([]);
+/** What the stack stands above at the bottom of a window (the page's composer), and how far up it is each time that changes. */
+const foot = signal(0);
+const places = signal<{ at: number; up: number }[]>([]);
 let start = 0;
 
 /** Notes `shift` at each frame it is not 0, and the first one it is 0 again, while the line is there. */
@@ -33,6 +36,7 @@ function Act(props: { id: string; run: () => void }) {
     start = Date.now();
     log.set([]);
     glides.set([]);
+    places.set([]);
     props.run();
   };
   return <View role="button" testID={props.id} onPress={press}><Text>{props.id}</Text></View>;
@@ -74,6 +78,16 @@ function twice() {
   pushNotice({ type: "info", text: "Leaves next", timeout: 1060 });
 }
 
+/** An error over a tall composer, both gone at 1000 ms, the composer first (as with their page). */
+function closed() {
+  foot.set(120);
+  pushNotice({ id: "page-error", type: "error", text: "Not sent", timeout: 0 });
+  setTimeout(() => {
+    foot.set(0);
+    dismissNotice("page-error");
+  }, 1000);
+}
+
 mount(() => (
   <View class="flex-1 bg-paper">
     <Act id="stack" run={stack} />
@@ -81,6 +95,7 @@ mount(() => (
     <Act id="between" run={between} />
     <Act id="joins" run={joins} />
     <Act id="twice" run={twice} />
+    <Act id="closed" run={closed} />
     <Text>{JSON.stringify(log())}</Text>
     <View
       onLayout={({ bounds: { size } }) => {
@@ -88,11 +103,19 @@ mount(() => (
         if (log().at(-1)?.height !== size.height) log.set([...log(), { at: Date.now() - start, height: size.height }]);
       }}
     >
-      <NoticeHost class="relative" onLine={watch} />
+      <NoticeHost
+        class="relative"
+        foot={foot()}
+        onLine={watch}
+        onLayout={({ bounds: { origin } }) => {
+          if (places().at(-1)?.up !== -origin.y) places.set([...places(), { at: Date.now() - start, up: -origin.y }]);
+        }}
+      />
     </View>
     {/* Out of the way of the stack, whose place it would change as it grows. */}
     <View class="absolute bottom-0 left-0">
       <Text>{`glides ${JSON.stringify(glides())}`}</Text>
+      <Text>{`places ${JSON.stringify(places())}`}</Text>
     </View>
   </View>
 ));
