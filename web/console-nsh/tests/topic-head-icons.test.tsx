@@ -1,5 +1,5 @@
 // The Topics head's icons (the agents, Job runs and tag toggles, and New) are drawn at a regular
-// icon-only Button's icon size (BAR_BUTTON_SIZE's 16pt, the TODO head's calendar toggle and the
+// icon-only Button's icon size (BAR_BUTTON_SIZE's 16pt, the TODO head's view tabs and the
 // phone bars' back arrows), measured against such a Button beside the sidebar: on a desktop and on
 // phones, with New in the head or floating (split mode), with the Job runs' alarm clock turning,
 // and with no topics yet. The buttons keep their 44pt squares flush in a row, each icon centred in

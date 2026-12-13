@@ -310,7 +310,7 @@ test("the index shows one section, the filter finds components by name or file, 
   await app.clear("id:uig-filter");
   await app.type("id:uig-filter", "loading placeholders");
   await app.waitFor("id:uig-demo-Placeholders");
-  expect(app.shows(`id:uig-head.3-of-${GALLERY_ENTRIES.length}`)).toBe(true);
+  expect(app.shows(`id:uig-head.2-of-${GALLERY_ENTRIES.length}`)).toBe(true);
   await app.clear("id:uig-filter");
   await app.type("id:uig-filter", "composer");
   await app.waitFor("id:uig-demo-ChatComposer");

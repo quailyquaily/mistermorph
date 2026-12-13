@@ -1991,7 +1991,6 @@ export {
   CONSOLE_NOTIFICATION_CHAT_ID,
   nextTaskKey,
   trimText,
-  pad2,
   taskTopicKey,
   browserUTCOffsetValue,
   taskMode,

@@ -135,17 +135,6 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/logo-marks.log"
   fi
 fi
-# And the job calendar's rules (components/todo/calendar-runs.js): what folds, what is planned.
-if [ "$all" -eq 1 ]; then
-  if node --test components/todo/calendar-runs.test.mjs >"$logs/calendar-runs.log" 2>&1; then
-    echo "ok    components/todo/calendar-runs.test.mjs"
-  else
-    failed=$((failed + 1))
-    echo
-    echo "---- components/todo/calendar-runs.test.mjs"
-    cat "$logs/calendar-runs.log"
-  fi
-fi
 # And what Solo's dashboard and its overviews list (lib/core/solo-overview.js).
 if [ "$all" -eq 1 ]; then
   if node --test lib/core/solo-overview.test.mjs >"$logs/solo-overview.log" 2>&1; then

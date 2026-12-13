@@ -43,11 +43,12 @@ import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { isMobile } from "../../lib/shell";
 import { claimStop, releaseStop, todoStopKey } from "../../lib/stopRequests";
 import * as model from "./todo-model.js";
+import type { TodoView } from "./TodoViewTabs";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
 const trimText = model.trimText as (value: unknown) => string;
 
-/** The narrowest window whose list and calendar keep a side column of runs. */
+/** The narrowest window whose list and open job keep a side column of runs. */
 export const TODO_SIDE_MIN_WIDTH = 1180;
 
 /** A TODO item as the page edits it (normalizeTask's shape). */
@@ -146,13 +147,6 @@ export interface TodoMenuItem {
   icon?: string;
   /** An LLM profile: its mark sits in the profiles' filled circle. */
   llmProfile?: boolean;
-}
-
-export interface CalendarSelection {
-  date: string;
-  title: string;
-  task_ids: string[];
-  activate: boolean;
 }
 
 export interface RunDialogState {
@@ -256,9 +250,6 @@ export function createTodoState() {
   const llmProfiles = signal<any[]>([]);
   const selectedTaskKey = signal("");
   const selectedTaskDraft = signal<TodoTask | null>(null);
-  const selectedCalendarDate = signal("");
-  const selectedCalendarDateTitle = signal("");
-  const selectedCalendarTaskIDs = signal<string[]>([]);
   const draftDirty = signal(false);
   const tasksDirty = signal(false);
   const mobileEditorVisible = signal(false);
@@ -294,8 +285,6 @@ export function createTodoState() {
   let runDialogLookup: AbortController | null = null;
   const workspacePickerOpen = signal(false);
   let disposed = false;
-
-  const calendarView = () => trimText(currentRoute()?.query?.view).toLowerCase() === "calendar";
 
   effect(() => {
     const list = tasks();
@@ -341,12 +330,6 @@ export function createTodoState() {
       return Number(leftDisabled) - Number(rightDisabled);
     }),
   );
-  const selectedCalendarTasks = computed(() => {
-    const tasksByID = new Map(tasks().map((task) => [trimText(task?.id), task]));
-    return selectedCalendarTaskIDs()
-      .map((id) => tasksByID.get(id))
-      .filter(Boolean) as TodoTask[];
-  });
   const deleteTarget = computed(() => tasks().find((task) => task._key === deleteTargetKey()) || null);
   const taskHasLocalChanges = computed(() => tasksDirty() || draftDirty());
   const selectedSaveValidationMessage = computed(() => {
@@ -439,25 +422,19 @@ export function createTodoState() {
   const canDuplicateSelectedTask = computed(
     () => Boolean(selectedTask()) && !heartbeatSelected() && !locked(),
   );
-  // The list and an open item take turns: on a phone, and on a desktop too, where the list is a
-  // page of its own. Only the desktop calendar keeps the open item beside it.
-  // The calendar keeps its side column (the day's runs, an open job) only where the list shows
-  // its own (Today's runs): a desktop window with room for one. Narrower, the calendar is the page
-  // and a job opens in its place.
+  // A desktop window with room for a column of runs beside the list (Today's) or the open job (its own).
   const sideRoom = () => !isMobile() && windowSize().width >= TODO_SIDE_MIN_WIDTH;
-  const calendarSplit = () => sideRoom() && calendarView();
-  const paged = () => !calendarSplit();
-  const showIndexPane = computed(() => !paged() || !mobileEditorVisible());
-  const showEditorPane = computed(() => !paged() || mobileEditorVisible());
-  const mobileShowBack = computed(() => paged() && mobileEditorVisible());
+  // The list and an open item take turns: on a phone, and on a desktop too, where the list is a
+  // page of its own.
+  const showIndexPane = computed(() => !mobileEditorVisible());
+  const showEditorPane = computed(() => mobileEditorVisible());
+  const mobileShowBack = computed(() => mobileEditorVisible());
   const mobileBarTitle = computed(() =>
     mobileShowBack()
       ? heartbeatSelected()
         ? t("todo_heartbeat_title")
         : taskTitle(selectedTask()) || t("todo_detail_title")
-      : calendarView()
-        ? t("todo_view_calendar")
-        : t("todo_title"),
+      : t("todo_title"),
   );
   const selectedIndex = computed(() => tasks().findIndex((task) => task._key === selectedTaskKey()));
   const selectedCanMoveUp = computed(() => selectedIndex() > 0);
@@ -492,9 +469,6 @@ export function createTodoState() {
     }
     return (known.get(id) ?? trimText(task?.last_run_status)) === TODO_RUN_FAILED;
   }
-
-  /** The runtime knows which job uses which: the flow has something to draw. */
-  const flowAvailable = computed(() => tasks().some((task) => Array.isArray(task.triggers)));
 
   const taskActionMenuItems = computed<TaskActionItem[]>(() => [
     {
@@ -561,40 +535,20 @@ export function createTodoState() {
 
   /* ---------- views and selection ---------- */
 
-  effect(() => {
-    if (!paged()) {
-      untracked(() => mobileEditorVisible.set(false));
-    }
-  });
-
   function showIndexView() {
     mobileEditorVisible.set(false);
   }
 
-  function setTodoView(view: "list" | "calendar" | "flow") {
+  function setTodoView(view: TodoView) {
     mobileEditorVisible.set(false);
     const route = untracked(currentRoute);
     const query: Record<string, string> = { ...(route?.query || {}) };
-    if (view === "calendar") {
-      selectCalendarDate({ date: "", title: "", task_ids: [], activate: true });
-      const now = new Date();
-      query.view = "calendar";
-      if (!/^\d{4}-\d{2}$/.test(trimText(query.month))) {
-        query.month = `${now.getFullYear()}-${model.pad2(now.getMonth() + 1)}`;
-      }
-    } else if (view === "flow") {
+    if (view === "flow") {
       query.view = "flow";
-      delete query.month;
     } else {
       delete query.view;
-      delete query.month;
     }
     void navigate(locationOf(route?.path || "/", query));
-  }
-
-  // One toggle switches between the list and the calendar.
-  function toggleTodoView() {
-    setTodoView(untracked(calendarView) ? "list" : "calendar");
   }
 
   function taskTitle(task: TodoTask | null | undefined): string {
@@ -849,45 +803,21 @@ export function createTodoState() {
       } else if (!untracked(selectedTaskDraft)) {
         openSelectedTaskDraft();
       }
-      if (untracked(paged)) {
-        mobileEditorVisible.set(true);
-      }
-    });
-  }
-
-  function selectCalendarDate(selection: Partial<CalendarSelection> | null) {
-    batch(() => {
-      selectedCalendarDate.set(trimText(selection?.date));
-      selectedCalendarDateTitle.set(trimText(selection?.title));
-      selectedCalendarTaskIDs.set(
-        Array.isArray(selection?.task_ids) ? selection!.task_ids.map((id) => trimText(id)).filter(Boolean) : [],
-      );
-      if (selection?.activate !== true) {
-        return;
-      }
-      commitSelectedTaskDraft();
-      selectedTaskKey.set("");
-      selectedTaskDraft.set(null);
-      draftDirty.set(false);
-      mobileEditorVisible.set(false);
+      mobileEditorVisible.set(true);
     });
   }
 
   function selectHeartbeat() {
     batch(() => {
       if (untracked(heartbeatSelected)) {
-        if (untracked(paged)) {
-          mobileEditorVisible.set(true);
-        }
+        mobileEditorVisible.set(true);
         return;
       }
       commitSelectedTaskDraft();
       selectedTaskKey.set(model.HEARTBEAT_ITEM_KEY);
       selectedTaskDraft.set(null);
       draftDirty.set(false);
-      if (untracked(paged)) {
-        mobileEditorVisible.set(true);
-      }
+      mobileEditorVisible.set(true);
     });
   }
 
@@ -1813,8 +1743,8 @@ export function createTodoState() {
     }
   }
 
-  /** The list is the view shown (not the calendar, not the flow): its rows read the last runs and the topics. */
-  const listView = computed(() => !calendarView() && !flowView());
+  /** The list is the view shown (not the flow): its rows read the last runs and the topics. */
+  const listView = computed(() => !flowView());
   /** The list's loads after its first. */
   const reloads = computed(() => Math.max(0, loads() - 1));
 
@@ -1920,15 +1850,11 @@ export function createTodoState() {
     sideRoom,
     jobRunsAvailable,
     saveState,
-    calendarSplit,
     tasks,
     orderedTasks,
     selectedTask,
     selectedTaskKey,
     selectedStoredTask,
-    selectedCalendarDate,
-    selectedCalendarDateTitle,
-    selectedCalendarTasks,
     heartbeatLoading,
     placeholderRows,
     tasksPending,
@@ -1941,7 +1867,6 @@ export function createTodoState() {
     canRunSelectedTask,
     selectedRunStop,
     runningTaskKey,
-    calendarView,
     flowView,
     flow,
     showIndexPane,
@@ -1982,11 +1907,8 @@ export function createTodoState() {
     addTask,
     selectTask,
     selectHeartbeat,
-    selectCalendarDate,
     showIndexView,
     setTodoView,
-    toggleTodoView,
-    flowAvailable,
     duplicateSelectedTask,
     moveSelectedTask,
     confirmDeleteSelectedTask,

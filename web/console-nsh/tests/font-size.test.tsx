@@ -382,10 +382,6 @@ test("a phone makes room for enlarged text, and keeps its layout at the standard
     await overview.app.waitFor(`id:overview-console-${enlarged ? "below" : "beside"} >> id:overview-readout`);
     const wide = await opened("/overview", 1280);
     await wide.app.waitFor("id:overview-console-beside >> id:overview-readout");
-    // The calendar's month under its head.
-    const calendar = await opened("/e/default/todo?view=calendar");
-    await calendar.app.waitFor("id:todo-calendar-month");
-    expect(calendar.app.shows("id:todo-calendar-month-room")).toBe(enlarged);
     // The dates under the chart that fit, the last always.
     const stats = await opened("/e/default/stats");
     await stats.app.waitUntil(() => stats.app.texts().includes("11-07"));

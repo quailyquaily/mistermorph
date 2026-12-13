@@ -100,12 +100,11 @@ title bar and actions staying in place.
 | Action sheets | The composer's Gallery / File choice | `components/chat/AttachSourceSheet.tsx` | The paper (was a sheet with round top corners only) |
 
 Not popups, and left as they are: tooltips; the notice stack; the composer's slash and mention
-suggestions (a list inside the composer's own frame); the TODO calendar's "more" bubble (wide
-layout only); panels docked at a side of the screen (the chat's topic and workspace panel, the
-skill store's detail, `SidePane`), which are persistent panels with their own edge; and the
-phone's Progress workbench. Native pickers stay native: the system's photo and document pickers
-behind Gallery / File, the browser's file dialog, the system's notification and microphone
-permission prompts.
+suggestions (a list inside the composer's own frame); panels docked at a side of the screen (the
+chat's topic and workspace panel, the skill store's detail, `SidePane`), which are persistent
+panels with their own edge; and the phone's Progress workbench. Native pickers stay native: the
+system's photo and document pickers behind Gallery / File, the browser's file dialog, the system's
+notification and microphone permission prompts.
 
 ### Interaction and accessibility
 

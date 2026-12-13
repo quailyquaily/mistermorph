@@ -47,7 +47,7 @@ for (const item of CASES) {
   test(`on ${item.name} the TODO markers share one edge of the margin and the names one line`, async () => {
     const { app, frames } = await openIndex(item.width, "list");
     expect(await app.shows("id:todo-add")).toBe(item.add);
-    expect(await app.shows("id:todo-view-calendar")).toBe(true);
+    expect(await app.shows("id:todo-view-list")).toBe(true);
     const all = frames();
     const col = column(all);
     for (const id of ITEM_IDS) {

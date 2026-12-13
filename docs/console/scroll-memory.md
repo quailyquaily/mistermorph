@@ -45,7 +45,7 @@ it is wired, and what was checked.
 | --- | --- | --- |
 | Topics (chat) | the topic list | the conversation (the topic) |
 | Contacts | the library (of the tab it was left on) | the open contact, panel or phone pane (the contact) |
-| TODO | the list, the calendar | the editor (the task, heartbeat or day) |
+| TODO | the list | the editor (the task or heartbeat) |
 | Memories | the index | the main column (the subject or the journal) |
 | Skills | the index | the open skill (the skill) |
 | Usage | the page's body (its one column) | |

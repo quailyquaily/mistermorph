@@ -611,7 +611,7 @@ export function LinkText(props: { text: string; onPress: () => void; testID?: st
 
 /**
  * The phone's page bar while one item is open: back (the shared BackButton, as big as Todo's
- * calendar toggle), then its title (the workspace title face). Android's Back does what its back
+ * view tabs), then its title (the workspace title face). Android's Back does what its back
  * arrow does while it shows.
  */
 export function MobileBar(props: {
