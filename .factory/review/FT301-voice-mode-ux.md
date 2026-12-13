@@ -1,3 +1,7 @@
+---
+branch: factory/FT301-voice-mode-ux
+round: 1
+---
 # Voice mode: show who is talking, keep both sides' last words, close button only
 
 ## lyric · 2026-12-13 18:44 · barge-in 19:58
@@ -151,3 +155,81 @@ speaks, and a second close button (one exists at `VoiceMode.tsx:184`).
 on a touch screen and for the two lines' dimming. A real phone is not available: the shadow of a
 keyboard, and how the visuals look on a device, cannot be checked here and are said so in the
 report.
+
+## factory · 2026-12-13 20:05
+**Built.** Branch `factory/FT301-voice-mode-ux`, two commits, from `origin/master` @ `1771ad6e`.
+An earlier run planned this item and stopped with its work uncommitted in the worktree; this run
+went on there instead of starting over.
+
+- `b7d99ec9` (console): the voice mode's rework.
+  - Keyboard: `talk()` in `components/chat/ChatComposer.tsx` drops the keyboard on a touch screen, as
+    `send()` does; nothing changes on a desktop.
+  - Two lines: `VoiceModeModel.words` is gone; the model carries `userWords` and `agentWords`, each a
+    `VoiceModeWords` (`components/frame/VoiceWords.tsx`, new): the text, a turn number and whether it
+    is old. The person's stand right, two lines at most; the agent's left, three at most; both in the
+    existing 520pt column. A state change blanks neither; a conversation begins with both empty.
+  - Dimming: a line whose turn is over is drawn at `WORDS_FADED` (0.45, one constant): the person's
+    while `hearing` and `transcribing` (until the new words arrive, or back to full when nothing was
+    recognized), the agent's from the new utterance until its reply has words, and it stays dim when
+    that reply fails. The last reply is held in `chatController` (`talkReplied`, `followReply`), since
+    `talkSent`'s task is cleared on every send.
+  - Newest words: the 220-character cut and `numberOfLines` are gone. Each line is a box with hidden
+    overflow whose text is anchored to its bottom, its height the line count at `textPoints(26)`
+    (`textPoints(LINE) * lines`); the oldest line is what is cut. No `maskImage` (Android does not
+    draw it).
+  - Cross-fade: a line that gets new text fades the old out and the new in, in place, over
+    `motionMs(MOTION_SLOW)`. It goes by turn, not by text, so the same words twice still fade and a
+    reply that only grows does not.
+  - No hint: the hint row and the composer strip's words are gone; `tapLabel` is not in the model at
+    all. The two `chat_talk_tap_*` strings stay in the language files, unused.
+  - Tap target: the wide 10%-70% zone is gone; a tap on the drawing does nothing (the item's own
+    acceptance criterion). The close button ends the conversation from every state, as before.
+  - Layout: visual, status, the two lines, close button.
+- Barge-in, by the owner's decision: the person interrupts by speaking, not by tapping. The
+  microphone stays open while the agent thinks and speaks, for its level alone (`overhear`), and a
+  level that stands above the trigger for `CUT_IN_MS` (800 ms) stops the playback, throws the
+  remaining pieces away and listens. `interrupt()` stays internal for the close button. Echo: the
+  trigger is raised by `CUT_IN_OVER_ECHO` (0.5) of the level last heard of the agent's own voice, and
+  never falls under that echo while a piece plays; the first `CUT_IN_AFTER_MS` (400 ms) of each new
+  piece does not arm it. What is heard is followed as doubt until somebody goes on speaking
+  (`CUT_IN_GOES_ON_MS`), so the agent's own voice does not cut it off.
+- Visuals (`components/frame/VoiceVisuals.tsx`): colour says whose turn it is, shape says sound or
+  work. `alt` is `hearing` or `transcribing`; the alt colour is the token `chart-5`, one constant
+  (`ALT_COLOR`), eased over `MORPH_MS` (480 ms) through `mix()`, the glow with the line. `listening`
+  scales the level to `LISTENING_SHARE` (0.25). The ridgelines move by a signed, eased speed
+  (`travel()`): up for the person's states, down for the agent's; a line moving down is born at the
+  back, and a line born at the back shows within a step (`FADE_BORN_BACK`), so the agent's voice is
+  seen at once. `thinking` and `transcribing` keep the same shape, told apart by colour and
+  direction; no shape was added. Reduced motion still stands still.
+- `f25961da` (android): `AndroidVoicePlatform.java` tries `VOICE_COMMUNICATION`, then
+  `VOICE_RECOGNITION`, then `MIC`, with a `reset()` between tries (a refused source leaves the
+  recorder rejecting the next one too, so without it the fallback would never work). Dictation uses
+  the same path. Commented: `VOICE_COMMUNICATION` carries the phone's echo cancellation, and its
+  noise suppression and AGC mean the VAD thresholds above need re-tuning on real devices.
+- Docs: `docs/console/voice-conversation.md` corrected for the new behaviour.
+
+**Decisions.**
+- Alt colour is the theme token `chart-5`, carried as `VoiceVisualProps.alt: () => boolean` (the
+  state, not the colour), so a canvas keeps drawing from plain numbers.
+- The plan's tap-target Decision (a 240x240pt square) was not taken: the item's own words and its
+  acceptance criterion say a tap on the drawing does nothing, and an owner's words outrank the
+  manager's plan. The close button is the only control.
+- The last reply is held by `chatController`, not by `voiceConversation`, since the next message is
+  sent before the reply's row exists.
+- `CUT_IN_OVER_ECHO` and the raised trigger are named constants; the one number to pick after
+  measuring on the test phone is `CUT_IN_OVER_ECHO`'s share.
+
+**Installs.** none.
+
+**Tests.** `test` (`gofmt -l`, `go vet ./...`, `go test ./...`) passes: 178 packages ok. In
+`web/console-nsh`: `nsh check` passes; `scripts/test.sh tests/voice-mode.test.tsx
+tests/voice-conversation.test.tsx tests/voice-conversation-composer.test.tsx` passes, 3 files,
+0 failed. The tests that waited on "Tap to send"/"Tap to interrupt" and on the old `words`/`hint`
+model were updated, and now cover cutting in by speaking, the two lines and the ridgelines'
+direction.
+
+**Not checked.** Anything on a real phone: echo cancellation, whether `maxAmplitude()` still works
+on the chosen source, the thresholds, and the ~1 s cut-off of the agent's voice; and the keyboard
+dropping when a conversation starts (no test covers it). All three visuals were looked at in Chrome
+at 360x640; no other device was. The Android source choice was checked only for the fallback order
+and that it compiles.
