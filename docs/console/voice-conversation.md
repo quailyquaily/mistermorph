@@ -83,23 +83,33 @@ loud for 800 ms without a break, the voice stops, the pieces not yet said are dr
 listens. What the person said up to then is not in the next recording, so they say it again or go
 on. The agent's task is not stopped.
 
-The microphone hears the speaker too, so loud means more there than while it listens:
+The microphone hears the speaker too: the agent's own voice, its echo. What can be heard of it is
+compared with how loud the clip is at that moment, which is read from the clip itself:
 
-- For the first 400 ms of each piece nothing cuts in: what is heard then is the agent's own voice,
-  its echo, and is measured.
+- Nobody begins to cut in over the first 400 ms of a piece, counted from the clip's first sound: what
+  is heard then is the echo, and is measured. Whoever was talking already goes on, and what is heard
+  of them is not taken for the echo.
 - The level must be above the loudness of speech by half of that echo (`CUT_IN_OVER_ECHO`), and
-  while a piece plays never under the echo itself.
-- If nobody goes on speaking within a second after the agent was cut off, it was the speaker, and
-  what was heard counts as its echo. So a loud speaker may cut the agent off once, not twice in a
-  row.
+  always above the echo itself. Where the clip is silent there is none.
+- What is louder than 30% of the clip (`ECHO_MOST`) is somebody, not the echo. So the echo is never
+  taken for a voice nobody can speak over.
+- If nobody goes on speaking within a second after the agent was cut off, it may have been the
+  speaker. Up to those 30% what was heard counts as the echo, so the agent is not cut off by the same
+  again. Louder, it was somebody who stopped to think, and nothing is learnt from it. When that
+  happens twice in a conversation, the host is taken to cancel little of the echo: from then on what
+  is heard over the first 400 ms of a piece is believed to be the echo however loud it is.
 
-What a host does about the echo before that:
+All of this needs a host that takes most of the echo out of the recording before. A host says so when
+it starts a recording (`echoCancelled`). Where it does not, the agent would cut itself off, so nobody
+can cut in there: the microphone is closed while the agent thinks and speaks, the reply is heard out,
+and the cross ends the conversation.
 
-| Host | Microphone |
-|---|---|
-| Android app | `VOICE_COMMUNICATION`, which has the phone's echo cancellation; where the phone refuses it, `VOICE_RECOGNITION`, then `MIC`. The mic's dictation records from the same source |
-| Web page | `getUserMedia({ audio: true })`, where browsers cancel echoes unless told otherwise |
-| Desktop app | The plain microphone, with no echo cancellation |
+| Host | Microphone | Cutting in |
+|---|---|---|
+| Android app | `VOICE_COMMUNICATION`, which has the phone's echo cancellation. The mic's dictation records from the same source | yes |
+| Android app on a phone without it | Where the phone refuses that source, `VOICE_RECOGNITION`, then `MIC`. Where the source reports no loudness at all for three seconds, and never did, the recording goes on from `MIC` (`DeafSource.java`), and later ones begin with it once that was heard | no |
+| Web page | `getUserMedia({ audio: true })`, where browsers cancel echoes unless told otherwise | yes |
+| Desktop app | The plain microphone, with no echo cancellation | no |
 
 The thresholds (the constants in `voiceConversation.ts`) have not been tuned on a phone yet. They
 need to be: Android's source also suppresses noise and evens out the level.
@@ -193,7 +203,9 @@ speaker. With reduced motion a visual stands still in each state's shape.
 A host offers the conversation by naming two features and answering their calls:
 
 - `voiceLevel`: a recording started with `level: true` sends `morph.voice.level` events,
-  `{"level": 0..1}`, the largest sample since the last event, about ten a second.
+  `{"level": 0..1}`, the largest sample since the last event, about ten a second. The start's answer
+  says whether the host keeps what its own speaker plays out of the recording,
+  `{"ok": true, "echoCancelled": true}`; without it, nobody can cut in by speaking.
 - `audioPlay`: `morph.audio.play {data, type}` plays a clip (`data` is the file in base64) and
   answers `{"ok": true}` when it ended, or `{"ok": false, "error"}` (`"stopped"` after
   `morph.audio.stop`).

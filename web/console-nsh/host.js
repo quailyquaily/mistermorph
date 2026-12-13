@@ -459,7 +459,8 @@ function createVoiceRecorder(player) {
       recorder.start();
       if (preview) startPreview(rec, lang || navigator.language || "");
       if (level) rec.stopMeter = startLevelMeter(player, stream, () => current === rec);
-      return { ok: true };
+      // Browsers take the page's own sound out of the microphone unless they cannot, which the track says.
+      return { ok: true, echoCancelled: stream.getAudioTracks()[0]?.getSettings?.().echoCancellation !== false };
     },
     // Stops and keeps the recording as a file for morph.file.upload; null when nothing was recorded.
     stop() {
