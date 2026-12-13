@@ -40,3 +40,16 @@ Built on `factory/FT299-notice-info-color-and-exit-reflow` from `origin/toast-re
 - In Chrome: all five themes looked at; the glide measured frame by frame at desktop and phone widths, with and without reduced motion.
 
 **Not checked** — the Android, iOS and desktop apps (only nsh's engine code was read); the full Console suite (as instructed).
+
+## factory · review · 2026-12-13 14:35
+head: c6de4bb0863ed1f7d327122aeb6ba58e7d9dd318
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/knowledge/parts.tsx:67,73: a third inline notice still draws `info` in `blue`, which the commit message for ad95a793 says was not left. Midnight: info #cfa35a next to warning #f0c674 (OKLab distance 10.6) — the two golds the request named. Only the UI gallery passes `type="info"` to it today, and its icons differ (PhInfo / PhWarning), so the impact is small. Change `border-blue` → `border-info` and the icon colour `"blue"` → `"info"`.
+- [P3] design/toast-redesign.html:147,153 (and `--tone` at :35): the mock page is stale — it reads "info `blue`", draws info lines in `--blue`, and its Motion row says the others "close up" with no glide, while `design/README.md:25` presents it as the values the components are built from. Add `--info` and update the Colour and Motion rows.
+checked:
+- Colour, recomputed from `lib/core/themes.js` as OKLab distance of `info` against ok/warn/danger: aojashin 13.0/28.6/29.9, spqr 21.7/26.4/28.8, zumen 17.6/25.3/28.9, midnight 17.1/20.4/17.7, bunko 11.0/24.0/25.9 — every one clearly above the old `blue`'s worst (bunko 0.0 from ok, midnight 10.6 from warn, aojashin 5.1 from ok). No new hex value or token; info-on-paper contrast 4.53 or better in all five.
+- Glide, in Chrome at 1280 and 390 wide with position and opacity sampled every frame: leave, join, leave+join, a text change with a join, and three at once over the four-notice limit all move from the old place and land in about 180 ms with no one-frame jump; wide moves the lines above, phone the lines below, a join alone moves none; reduced motion moves nothing. The wrapper view changes no size (widths and heights at rest identical to ad95a793).
+- Tests against 7 deliberate breakages: 6 caught (info back to blue, wrong anchor, an overtaken glide restarting, the reduced-motion guard gone, a wrong gap, the glide not triggered on leave); the DialogShell colour is not covered, a gap and not a defect.
+- Repository test command: gofmt clean, `go vet` exit 0, `go test ./...` 177 packages ok with only `cmd/mistermorph/skillscmd TestRemoteSkillInstallMovesTheFetchedFilesIn` failing (this machine's umask 077; the package passes under umask 022, and the branch changes no Go file). `nsh check` exit 0; `scripts/test.sh` on notices, themes, ui-components and corners: 4 files, 0 failed; the full Console suite: 255 files, 0 failed.
+- Looking only; the coder changed no file and made no commit.
