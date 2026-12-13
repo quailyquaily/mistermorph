@@ -4,7 +4,7 @@
 // The look follows the Vue console's ui-kit: hairlines, a dark blue primary, quiet plain buttons,
 // mono caps for labels, and red only for what is destructive. Corners are the continuous scale of
 // ./corners.ts (controls 8, cards and popovers 12, dialogs 18, switch tracks 6); circles stay round.
-import type { Bounds, InputRef, JSX, KeyBindingOptions, Motion, MouseEvent, ScrollRef, ViewRef, ViewStyle } from "nsh";
+import type { AnimatedValue, Bounds, InputRef, JSX, KeyBindingOptions, Motion, MouseEvent, ScrollRef, ViewRef, ViewStyle } from "nsh";
 import type { ButtonProps as BaseButtonProps, TextViewClasses, TextViewStyles } from "nsh/base";
 import { Canvas, cleanup, computed, context, createAnimatedValue, createMotion, Easing, effect, Image, keymap, platform, reduceMotion, safeArea, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
 import {
@@ -35,6 +35,7 @@ import { RunningMark } from "./motion/RunningMark";
 import { sagHalf, SagRule } from "./motion/Sag";
 import { recentPress } from "./motion/pressOrigin";
 import { createScrollEdges, EdgeScroll, SCROLLBAR } from "./motion/ScrollEdges";
+import { createStackGlide } from "./motion/stackGlide";
 import { equalTabWidths, TAB_OVERFLOW_SLACK, tabRevealOffset, type TabBox } from "./shared/tabStrip";
 import { FadeText } from "./motion/FadeText";
 import { textEnlarged } from "../lib/stores/index.js";
@@ -2975,6 +2976,8 @@ export const NOTICE_BOX = `flex-row items-start gap-2.5 ${CONTROL_CORNERS} borde
 export const NOTICE_MARK = `size-[7px] rounded-(--radius) ${CONTINUOUS}`;
 /** How far it moves as it fades in and out, in points. */
 const NOTICE_TRAVEL = 6;
+/** Between two notices, in points. */
+const NOTICE_GAP = 8;
 
 /**
  * One line of the notice stack (design/DESIGN.md §7, Notices): the square mark in the type's colour,
@@ -3041,9 +3044,15 @@ function NoticeLine(props: DrawnNotice & { onGone: () => void }) {
  *
  * A notice that has left the stack stays drawn in its place until it has faded out, each on its own
  * time however many leave together. One pushed again by its id meanwhile (a page's error) comes back
- * where it is.
+ * where it is. When one is gone, or a new one is in, the others glide to their new places
+ * (components/motion/stackGlide.ts), each in a view of its own around the line, whose fade and travel
+ * are its own.
  */
-export function NoticeHost(props: { class?: string }) {
+export function NoticeHost(props: {
+  class?: string;
+  /** For tests: each line as it is made, with its distance from its place while it glides. */
+  onLine?: (item: { text: string }, shift: AnimatedValue) => void;
+}) {
   const drawn = signal<DrawnNotice[]>([]);
   effect(() => {
     const stack = noticeState.items as NoticeItem[];
@@ -3058,14 +3067,23 @@ export function NoticeHost(props: { class?: string }) {
     });
   });
   const drop = (id: string) => drawn.set(drawn().filter((line) => line.item.id !== id));
+  const glide = createStackGlide({ ids: () => drawn().map((line) => line.item.id), gap: NOTICE_GAP, atEnd: () => !isMobile() });
   return (
     <View
-      class={`absolute gap-2 ${isMobile() ? "left-3 right-3" : "bottom-4 right-4 min-w-80 max-w-120"} ${props.class ?? ""}`}
-      style={{ pointerEvents: "box-none", top: isMobile() ? CHROME_BAR_HEIGHT + 8 : undefined }}
+      class={`absolute ${isMobile() ? "left-3 right-3" : "bottom-4 right-4 min-w-80 max-w-120"} ${props.class ?? ""}`}
+      style={{ pointerEvents: "box-none", gap: NOTICE_GAP, top: isMobile() ? CHROME_BAR_HEIGHT + 8 : undefined }}
       testID="notice-host"
     >
       <Each of={drawn()} key={(line) => line.item.id}>
-        {(line) => <NoticeLine item={line().item} leaving={line().leaving} onGone={() => drop(line().item.id)} />}
+        {(line) => {
+          const { shift, onLayout, style } = glide.line(untracked(() => line().item.id));
+          untracked(() => props.onLine?.(line().item, shift));
+          return (
+            <View onLayout={onLayout} style={{ ...style, pointerEvents: "box-none" }}>
+              <NoticeLine item={line().item} leaving={line().leaving} onGone={() => drop(line().item.id)} />
+            </View>
+          );
+        }}
       </Each>
     </View>
   );

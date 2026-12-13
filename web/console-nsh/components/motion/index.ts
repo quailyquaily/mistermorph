@@ -4,6 +4,7 @@ export { FadeText } from "./FadeText";
 export { createScrollEdges, EdgeScroll, SCROLLBAR, type ScrollEdges } from "./ScrollEdges";
 export { createArrivalTint, Entrance, playRise } from "./Entrance";
 export { notePress, recentPress } from "./pressOrigin";
+export { createStackGlide } from "./stackGlide";
 export { PIXEL_RESOLVE_MS, PixelResolve } from "./PixelResolve";
 export {
   easeProgress,

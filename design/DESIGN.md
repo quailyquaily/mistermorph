@@ -195,10 +195,11 @@ indigo that can. Aojashin's sidebar is light, so its active item is marked in bl
   for a note, `ok`), so in every theme the four are told apart by hue. A note is never in `accent`: that is Bunkō's
   `ok`, and a gold beside Midnight's `warn`. The frame is a hairline mixed from the same colour, its corners the
   controls' 8 px, continuous (the console's corner scale: `docs/console/corners.md`); no fill, no shadow. Inline it
-  sits in the flow; floating, it is one line of the notice stack. A floating notice fades in over 180 ms as it moves 6 px into place, up at the
-  bottom right and down under the phone's bar, and leaves the same way back, with no bounce; under reduced motion it
-  comes and goes at once. A network failure gets a plain-language line, with the browser's message in the tooltip. In
-  the console: `AppNotice` and `AppNoticeHost`, in place of Quail's fence and toast.
+  sits in the flow; floating, it is one line of the notice stack. A floating notice fades in over 180 ms as it moves
+  6 px into place, up at the bottom right and down under the phone's bar, and leaves the same way back, with no
+  bounce. The lines it makes move, as it comes in or once it is gone, glide to their new places over the same 180 ms.
+  Under reduced motion all of it is at once. A network failure gets a plain-language line, with the browser's message
+  in the tooltip. In the console: `AppNotice` and `AppNoticeHost`, in place of Quail's fence and toast.
 - **Sections.** A titled block of a page, in place of Quail's card. Its head starts as a notice does, with the square
   mark in `accent`, then the title as a mono label in brackets (capitals, tracked +0.12 em; a name the user gave keeps
   its own case), the description in tertiary text, and an action area at the right end, all on a hairline. Three forms:
