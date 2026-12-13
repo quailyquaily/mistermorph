@@ -1,6 +1,6 @@
 ---
 branch: factory/FT303-narrow-bottom-nav
-round: 0
+round: 1
 ---
 # Phone bottom navigation: narrow the expanded capsule for four items
 
@@ -80,3 +80,25 @@ Compact (`249pt`) to expanded (`297pt`) is a balanced +48pt (+24pt per side) bre
 - Scroll expand/compact glide, active pill alignment, and Solo sink-to-full-width panel morph (`297pt -> width - 32pt`) run smoothly with no jump or clipping.
 - Localized labels fit cleanly inside `72pt` expanded slots without truncation on standard text size across EN, CJK, ES, and FR (including `Memories`, `Contactos`, `Utilisation`, `排程任務`, `トピック`).
 - `nsh check` and `web/console-nsh/scripts/test.sh` pass (including `mobile-bottom-nav`, `mobile-nav-morph`, `mobile-nav-scroll`, `mobile-nav-sink`, `todo-job-bar`), along with `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`.
+
+## factory · plan · 2026-12-14 07:58
+Build the item exactly as its width decision and "Required changes" state. Behaviour: expanded slots become whole-point and capped per slot at 72pt, the same shape as compact's 60pt cap; `mobileNavSlots(width, count, expanded)` returns one formula for both states (`cap = expanded ? 72 : 60`, `slot = count > 0 ? max(0, min(cap, floor(room / count))) : cap`). Scope: `web/console-nsh/components/frame/mobileBar.tsx`, `docs/console/mobile-bottom-nav.md`, `tests/mobile-bottom-nav.test.tsx`, `tests/mobile-nav-morph.test.tsx`; leave `CapsuleBar.tsx`, `MobileBottomNav.tsx`, `mobileSheetFrame`, `navPanelFrame`, vertical heights and `NAV_SLOT_MAX` unchanged. Decisions: per-slot cap (not a row cap); drop `NAV_EXPANDED_MAX_WIDTH`; whole-point slots in both states (removes sub-point rounding). Checking: `nsh check`, `web/console-nsh/scripts/test.sh`, and `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`.
+
+## factory · 2026-12-14 08:02
+Built on `factory/FT303-narrow-bottom-nav` (commit 36ef71c5).
+
+What changed:
+- `web/console-nsh/components/frame/mobileBar.tsx`: `NAV_SLOT_EXPANDED_MAX` 76 -> 72 (doc comment updated); removed `NAV_EXPANDED_MAX_WIDTH`; `mobileNavSlots` unified to one whole-point per-slot cap for both states; `BAR_SIDE`/`mobileNavSlots` comments no longer claim the expanded capsule matches the composer width edge-on-edge. `NAV_SLOT_MAX`, the vertical heights, `navPanelFrame` and `mobileSheetFrame` unchanged.
+- `docs/console/mobile-bottom-nav.md`: expanded slot cap 76pt -> 72pt.
+- `tests/mobile-bottom-nav.test.tsx`, `tests/mobile-nav-morph.test.tsx`: updated to the new geometry (4-slot 288/320/360/390/640/844/980 -> 61/69/72/72/72/72/72; 5-slot and 0-slot cases; rotation 320 -> 640 -> 320 between 69 and 72). `tests/todo-job-bar.test.tsx` verified green unchanged.
+
+Decisions: per-slot cap of 72pt (not a row cap), dropping `NAV_EXPANDED_MAX_WIDTH`; whole-point slots in both states, which removes the previous sub-point rounding in expanded.
+
+Installs: none.
+
+Test result:
+- `nsh check`: pass.
+- `web/console-nsh/scripts/test.sh` (full Console suite): pass (256 files, 0 failed).
+- `gofmt` and `go vet ./...`: pass; `go test ./...` passes except `cmd/mistermorph/skillscmd`, which fails only under this shell's `umask 0077` (it asserts folder mode 0755). Confirmed pre-existing on `origin/master` @ a96ba116 under `umask 0077`, unrelated to this change; passes under `umask 0022`.
+
+Not checked: on-device visual inspection (iOS/Android) and real-device localized text rendering across the 7 locales; covered by the headless nsh and Chrome web tests only. This item changes UI width, so it has not been looked at on a real screen.
