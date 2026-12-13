@@ -1,3 +1,7 @@
+---
+branch: factory/FT298-unify-list-title-font-size
+round: 1
+---
 # Unify list title font sizes: desktop 14px, mobile 16px
 
 ## lyric · 2026-12-13 08:34
@@ -31,3 +35,16 @@ Decisions: (1) A phone's Jobs row title is already 16pt, so only the desktop nam
 Checking: `nsh check` in `web/console-nsh`; `web/console-nsh/scripts/test.sh tests/list-title-size.test.tsx` and the pages the change touches; the repository `test` (`gofmt`, `go vet`, `go test`) as a whole unchanged.
 
 ## factory · 2026-12-13 10:18
+
+## factory · 2026-12-13 10:44
+Built. Commit 05d7722c on `factory/FT298-unify-list-title-font-size` (based on origin/master 45bdef3e, no conflicts).
+
+Size: `listTitleSize(mobile)` is now 14pt desktop / 16pt mobile, built from the theme's existing `text-base` (16px), so `theme.json` is unchanged. Settings' section rows (`SettingsPage.tsx:152`) and its search results (`:444`) now use `listTitleSize` instead of hardcoding 14pt; the Jobs name (`TodoIndex.tsx:208`) does too, so desktop goes 15 → 14 and mobile stays 16. Topics and Memories already used it, so only their comments changed. Doc `docs/feat/feat_20261210_jobs_list_rework.html`: sizes table 15/22 → 14/22, mock-up `.name` 15px → 14px, plus a line naming the shared source.
+
+Decisions: (1) the phone's Jobs name was already 16, so only its desktop size moved. (2) Contacts is a card library, not a list row: its 15pt desktop name stays; the request names topics, settings and jobs. (3) The mobile line heights of the index rows and Settings' rows grow with the 16pt text (leading-17-3 / leading-20-8), since the old ones were set for 14–15pt. (4) A job's name keeps its 22pt desktop line, so its row stays one line and 44pt high.
+
+Installs: none.
+
+Tests: `nsh check` passes. Repo `test` (`gofmt`, `go vet`, `go test ./...`) passes. Note: `cmd/mistermorph/skillscmd`'s `TestRemoteSkillInstallMovesTheFetchedFilesIn` fails under the runner's umask 0077 alone (it wants 0755 folders); it fails the same way on a pristine `origin/master` checkout and passes with umask 022, so it is not from this change. Console: `tests/list-title-size.test.tsx` and `tests/font-size.test.tsx` (the latter also pinned the old mobile 15) pass; `settings-page`, `settings-page-sections`, `chat-topics` (one flaky parallel run, clean when rerun alone), `chat-todo-job` and `memories` pass. The new Settings cases read `spanStyle(...).fontSize`, so the sizes are taken from the rendered styles.
+
+Not checked: the Android, iOS and desktop apps; the Settings search results were only read in the headless tests, not in Chrome. The coder also wrote a note under the Claude memory folder (`~/.claude/projects/…/memory/ft298-list-title-size.md`), outside the factory's folders but not in `/tmp`.
