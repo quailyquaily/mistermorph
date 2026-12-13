@@ -1,7 +1,7 @@
 # Phone bottom navigation: expanded and compact
 
-On a phone, the navigation's root pages (Topics, Contacts, TODO, and More's pages: Memories,
-Skills, Usage, Audit, Settings) show the floating capsule at the foot of the window
+On a phone, the navigation's root pages (Topics, TODO, and More's pages: Contacts, Memories,
+Usage, Settings) show the floating capsule at the foot of the window
 (`web/console-nsh/components/frame/MobileBottomNav.tsx`, drawn by the shared `CapsuleNav` of
 `web/console-nsh/components/shared/CapsuleBar.tsx` with its `expansion`). It has two sizes (FT172):
 

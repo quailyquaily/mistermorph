@@ -274,7 +274,7 @@ ul.plainlist { margin: 0; padding: 14px 20px 18px 36px; display: flex; flex-dire
         <span class="label">(tap a slot: the pill slides to it)</span>
       </div>
       <div class="spec"><dl>
-        <dt>where</dt><dd><code>components/frame/MobileBottomNav.tsx</code>: the same slots as now (Chat, Contacts, TODO, More, Agent). No labels, no new buttons.</dd>
+        <dt>where</dt><dd><code>components/frame/MobileBottomNav.tsx</code>: the same slots as now (Chat, Contacts, TODO, More, Agent). No labels, no new buttons. (Since 2026-12-13 Contacts is in More: the slots are Chat, TODO, More, Agent.)</dd>
         <dt>bar</dt><dd>A capsule floating over the page, centred and only as wide as its slots: five 60 px slots, each overlapping the one before by 8 px (only one is ever selected, so their pills never meet), 276 px in all with a 4 px inset. 8 px above the bottom safe area, 58 px high. (The demo above is the earlier full-width bar.)</dd>
         <dt>surface</dt><dd>Translucent card <code>rgba(249,251,253,0.86)</code> with a 20 px blur, a 0.5 px <code>#C8D4E4</code> hairline, shadow <code>0 6px 20px rgba(14,44,87,.10)</code>. Where nsh can’t blur, the card is opaque <code>#F9FBFD</code>.</dd>
         <dt>active</dt><dd>A pill behind the slot, the slot’s 60 px × 50 px, round, <code>rgba(36,99,174,.10)</code>. It slides to the new slot in 240 ms, <code>cubic-bezier(.2,.7,.2,1)</code>; with reduced motion it jumps. The icon fills and turns <code>#2463AE</code>; others stay outlined <code>#566A8A</code>.</dd>

@@ -57,7 +57,7 @@ test("a press on the panel brings the navigation back, and its handle sends it d
   await app.waitUntil(() => app.enabled("id:mobile-nav-handle"));
   expect(app.shows("id:mobile-nav-peek-button")).toBe(false);
   // Up, it is the navigation as on every page: its tabs take presses.
-  expect(app.shows("id:mobile-nav-contacts")).toBe(true);
+  expect(app.shows("id:mobile-nav-todo")).toBe(true);
   await app.press("id:mobile-nav-handle");
   await app.waitUntil(() => app.enabled("id:mobile-nav-peek-button"));
   expect(app.enabled("id:mobile-nav-handle")).toBe(false);
@@ -68,7 +68,8 @@ test("brought back up, the navigation goes to another page, which has it as alwa
   await app.waitFor("id:mobile-nav-peek-button");
   await app.press("id:mobile-nav-peek-button");
   await app.waitUntil(() => app.enabled("id:mobile-nav-handle"));
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitFor("id:mobile-nav-handle", { state: "gone" });
   expect(app.count("id:mobile-bottom-nav")).toBe(1);
   expect(app.shows("id:mobile-nav-peek-button")).toBe(false);

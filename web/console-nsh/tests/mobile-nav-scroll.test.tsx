@@ -158,7 +158,7 @@ const state = (app: App) => (app.count(COMPACT) ? "compact" : app.count(EXPANDED
 
 /** Every destination in the strip, by the name assistive technology reads, and its label's state. */
 function expectNamedSlots(app: App) {
-  for (const name of ["Topics", "Contacts", "Jobs", "More"]) {
+  for (const name of ["Topics", "Jobs", "More"]) {
     expect(app.count(`id:mobile-bottom-nav >> label:${name}`)).toBe(1);
   }
   expect(app.count("id:mobile-bottom-nav >> label:/^Agent: /")).toBe(1);
@@ -217,8 +217,9 @@ test("another destination starts expanded, and its restored place does not compa
   await scroll(app, LIST, 500);
   await app.waitFor(COMPACT);
 
-  // Pressed in the compact capsule, Contacts opens, expanded.
-  await app.press("id:mobile-nav-contacts");
+  // Opened from the compact capsule's More, Contacts comes expanded.
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitFor("id:contacts-index");
   await app.waitFor(EXPANDED);
   await begin(app, "id:contacts-index");

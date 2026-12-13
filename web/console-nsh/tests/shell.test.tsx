@@ -1,5 +1,6 @@
 // The frame: the sidebar's agent switcher, its foldable edge, the phone's bottom navigation with
 // its More and agent sheets, and the insecure-connection banner.
+import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
 import { LOCAL_REF, localEndpoint, openConsole } from "./harness";
 
@@ -246,6 +247,36 @@ test("on a phone the bottom navigation opens More and the agents", async () => {
   await app.waitFor("id:mobile-bottom-nav", { state: "gone" });
 });
 
+test("the navigation lists Jobs before Contacts; on a phone Contacts is More's first row, not a slot", async () => {
+  const api = { "GET /proxy:/tasks": { body: { items: [] } }, "GET /proxy:/contacts/list": { body: { items: [] } } };
+  const wide = await openConsole({ location: "/e/default/todo", api });
+  await wide.app.waitFor("id:nav-todo");
+  const inOrder = (app: App, ids: string[], axis: "x" | "y") => {
+    const at = ids.map((id) => app.layout(`id:${id}`)![axis]);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(new Set(at).size).toBe(ids.length);
+  };
+  inOrder(wide.app, ["nav-chat", "nav-todo", "nav-contacts", "nav-memories", "nav-stats", "nav-settings"], "y");
+
+  const { app } = await openConsole({ location: "/e/default/todo", width: 390, height: 844, api });
+  await app.waitFor("id:mobile-bottom-nav");
+  inOrder(app, ["mobile-nav-chat", "mobile-nav-todo", "mobile-nav-more", "mobile-nav-agent"], "x");
+  expect(app.count("id:mobile-nav-contacts")).toBe(0);
+  await app.press("id:mobile-nav-more");
+  await app.waitFor("id:mobile-more-sheet");
+  inOrder(app, ["mobile-more-contacts", "mobile-more-memories", "mobile-more-stats", "mobile-more-settings"], "y");
+  // The pages with a slot are not listed again.
+  expect(app.count("id:mobile-more-chat") + app.count("id:mobile-more-todo")).toBe(0);
+
+  // Contacts is still a page of the navigation: its list has the bar, whose More slot names it.
+  await app.press("id:mobile-more-contacts");
+  await app.waitFor("id:mobile-more", { state: "gone" });
+  await app.waitUntil(() => lastLocation(app) === "/e/default/contacts");
+  await app.waitFor("id:contacts-page");
+  await app.waitFor("label:Contacts · More");
+  expect(app.shows("id:mobile-bottom-nav")).toBe(true);
+});
+
 test("on a 320pt phone every slot of the bottom navigation takes its press", async () => {
   const { app } = await openConsole({
     location: "/e/default/todo",
@@ -259,8 +290,6 @@ test("on a 320pt phone every slot of the bottom navigation takes its press", asy
     },
   });
   await app.waitFor("id:mobile-bottom-nav");
-  await app.press("id:mobile-nav-contacts");
-  await app.waitUntil(() => lastLocation(app) === "/e/default/contacts");
   await app.press("id:mobile-nav-chat");
   await app.waitUntil(() => lastLocation(app).startsWith("/e/default/chat"));
   await app.press("id:mobile-nav-todo");
@@ -269,6 +298,12 @@ test("on a 320pt phone every slot of the bottom navigation takes its press", asy
   await app.waitFor("id:mobile-more");
   await app.press("id:mobile-nav-more");
   await app.waitFor("id:mobile-more", { state: "gone" });
+  // Contacts, through More; then TODO again for the agent's switch below.
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
+  await app.waitUntil(() => lastLocation(app) === "/e/default/contacts");
+  await app.press("id:mobile-nav-todo");
+  await app.waitUntil(() => lastLocation(app) === "/e/default/todo");
   await app.press("id:mobile-nav-agent");
   await app.waitFor("id:mobile-agents-list");
   await app.press("id:mobile-agent-option-ep_remote");

@@ -9,7 +9,7 @@ import { expect, test } from "nsh/test";
 import theme from "../theme.json";
 import { openConsole } from "./harness";
 
-const SLOTS = ["chat", "contacts", "todo", "more"] as const;
+const SLOTS = ["chat", "todo", "more"] as const;
 type Slot = (typeof SLOTS)[number];
 const EMPTY = { body: { items: [] } };
 
@@ -57,9 +57,9 @@ test("on a phone the selected page's glyph and More's are primary, the others qu
   await expectSelected(app, "todo");
 
   // Another primary page.
-  await app.press("id:mobile-nav-contacts");
-  await app.waitUntil(() => lastLocation(app) === "/e/default/contacts");
-  await expectSelected(app, "contacts");
+  await app.press("id:mobile-nav-chat");
+  await app.waitUntil(() => lastLocation(app).startsWith("/e/default/chat"));
+  await expectSelected(app, "chat");
 
   // More open takes the selection; closed, it goes back to the page.
   await app.press("id:mobile-nav-more");
@@ -67,15 +67,17 @@ test("on a phone the selected page's glyph and More's are primary, the others qu
   await expectSelected(app, "more");
   await app.press("id:mobile-nav-more");
   await app.waitFor("id:mobile-more", { state: "gone" });
-  await expectSelected(app, "contacts");
+  await expectSelected(app, "chat");
 
-  // A page kept under More: More's slot (with that page's glyph) is the selected one.
-  await app.press("id:mobile-nav-more");
-  await app.press("id:mobile-more-memories");
-  await app.waitFor("id:mobile-more", { state: "gone" });
-  await app.waitUntil(() => lastLocation(app) === "/e/default/memories");
-  await app.waitFor("label:Memories · More");
-  await expectSelected(app, "more");
+  // A page kept under More (Contacts is one): More's slot (with that page's glyph) is the selected one.
+  for (const [page, title] of [["contacts", "Contacts"], ["memories", "Memories"]]) {
+    await app.press("id:mobile-nav-more");
+    await app.press(`id:mobile-more-${page}`);
+    await app.waitFor("id:mobile-more", { state: "gone" });
+    await app.waitUntil(() => lastLocation(app) === `/e/default/${page}`);
+    await app.waitFor(`label:${title} · More`);
+    await expectSelected(app, "more");
+  }
 
   // The agents' sheet selects the agent's slot: no glyph is primary while it is open.
   await app.press("id:mobile-nav-agent");
@@ -86,7 +88,7 @@ test("on a phone the selected page's glyph and More's are primary, the others qu
   await expectSelected(app, "more");
 
   // Back on a primary page, More is quiet again.
-  await app.press("id:mobile-nav-chat");
-  await app.waitUntil(() => lastLocation(app).startsWith("/e/default/chat"));
-  await expectSelected(app, "chat");
+  await app.press("id:mobile-nav-todo");
+  await app.waitUntil(() => lastLocation(app) === "/e/default/todo");
+  await expectSelected(app, "todo");
 });

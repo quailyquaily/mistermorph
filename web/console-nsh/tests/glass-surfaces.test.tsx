@@ -225,7 +225,7 @@ test("phone, glass: the topics' head, the bottom navigation, a conversation's ba
   expect(app.count("id:bar-room-57")).toBe(1);
   expect(app.shows("id:mobile-nav-capsule.glass")).toBe(true);
   expect(app.shows("id:mobile-bottom-nav")).toBe(true);
-  for (const slot of ["chat", "contacts", "todo", "more", "agent"]) expect(app.shows(`id:mobile-nav-${slot}`)).toBe(true);
+  for (const slot of ["chat", "todo", "more", "agent"]) expect(app.shows(`id:mobile-nav-${slot}`)).toBe(true);
   // An open topic: the history runs on under the bar (its own top room) and behind the composer.
   await app.press("id:chat-topic-topic-3");
   await app.waitFor("id:chat-composer-frame.glass");

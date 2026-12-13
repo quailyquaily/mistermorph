@@ -85,7 +85,8 @@ const stripHeight = () => mobileNavExpandedHeight() + BAR_BELOW + MOBILE_NAV_HAN
 
 const t = translate as (key: string, vars?: Record<string, unknown>) => string;
 
-const PRIMARY_PAGE_PATHS = ["/chat", "/contacts", "/todo"];
+// The pages with a slot of their own; the navigation's others (Contacts first) are in More.
+const PRIMARY_PAGE_PATHS = ["/chat", "/todo"];
 
 // The agents' sheet; More's state is lib/shell's (navigation closes it).
 const agentMenuOpen = signal(false);
@@ -431,7 +432,7 @@ export function MobileBottomNav(
 
   // The capsule holds its slots and no more, centred (the shared CapsuleNav): each slot has its
   // own stretch of the row, NAV_SLOT_MAX wide where the strip has room and narrower on a narrow
-  // phone, so all five fit; the active pill slides to the slot's place in the same geometry.
+  // phone, so all of them fit; the active pill slides to the slot's place in the same geometry.
   // Expanded, the slots are wider (NAV_SLOT_EXPANDED_MAX) and the pages' icons have their captions
   // under them; the capsule draws whatever `openness` says between the two sizes.
   // The strip's own width (the frame it floats in), the window's until its first layout.

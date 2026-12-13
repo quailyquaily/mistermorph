@@ -84,7 +84,8 @@ test("Back does not walk back through the pages visited, and a topic read before
   await app.waitFor("id:chat-back");
   await app.back();
   await app.waitFor("id:chat-topic-sidebar");
-  await app.press("id:mobile-nav-contacts");
+  await app.press("id:mobile-nav-more");
+  await app.press("id:mobile-more-contacts");
   await app.waitUntil(() => location(app) === "/e/default/contacts");
   await app.press("id:mobile-nav-todo");
   await app.waitUntil(() => location(app) === "/e/default/todo");
