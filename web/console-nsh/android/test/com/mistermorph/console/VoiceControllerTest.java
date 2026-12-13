@@ -97,6 +97,7 @@ public final class VoiceControllerTest {
         boolean released;
         boolean audio = true;
         boolean echoCancelled = true;
+        boolean level;
         boolean levelOnly;
         // What the recorder says next of its loudest sample; -1: it throws.
         int amplitude;
@@ -174,7 +175,7 @@ public final class VoiceControllerTest {
         }
 
         @Override
-        public Recording startRecording(File file, boolean levelOnly, RecordingErrorListener onError) throws Exception {
+        public Recording startRecording(File file, boolean level, boolean levelOnly, RecordingErrorListener onError) throws Exception {
             if (busy) throw new IllegalStateException("start failed");
             if (writeAudio) {
                 try (OutputStream out = new FileOutputStream(file)) {
@@ -182,7 +183,8 @@ public final class VoiceControllerTest {
                 }
             }
             FakeRecording recording = new FakeRecording(file, onError);
-            recording.echoCancelled = echoCancelled;
+            recording.echoCancelled = level && echoCancelled;
+            recording.level = level;
             recording.levelOnly = levelOnly;
             recordings.add(recording);
             return recording;
@@ -745,8 +747,16 @@ public final class VoiceControllerTest {
             Answer started = new Answer();
             voice.start(true, started);
             equal(started.map(), Map.of("ok", true, "echoCancelled", cancelled), "started");
+            equal(platform.last().level, true, "with level");
             voice.cancel();
         }
+        // Dictation starts without `level`: it records from the plain microphone without echo cancellation.
+        platform.echoCancelled = true;
+        Answer dictation = new Answer();
+        voice.start(false, dictation);
+        equal(dictation.map(), Map.of("ok", true, "echoCancelled", false), "dictation uses the plain microphone");
+        equal(platform.last().level, false, "without level");
+        voice.cancel();
         platform.busy = true;
         Answer refused = new Answer();
         voice.start(true, refused);

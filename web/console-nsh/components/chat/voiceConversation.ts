@@ -104,10 +104,14 @@ interface Piece extends ClipLevels {
   over: number;
 }
 
-/** The quietest and the loudest of a few readings of the microphone, as shares of how loud the clip was. */
+/**
+ * The quietest and the loudest of a few readings of the microphone, as shares of how loud the clip was,
+ * and how loud the clip was at its quietest during them.
+ */
 interface Shares {
   least: number;
   most: number;
+  voice: number;
 }
 
 export interface VoiceConversationOptions {
@@ -142,7 +146,7 @@ const LOUD_OVER_ROOM = 3;
 // counted from its first sound, nobody begins to: what is heard then is the speaker, and is measured.
 // Whoever was talking already goes on.
 const CUT_IN_MS = 800;
-const CUT_IN_AFTER_MS = 500;
+const CUT_IN_AFTER_MS = 400;
 // The agent's own voice in the microphone (its echo) is a share of how loud the clip is. Loud, while
 // it sounds, is above the loudness of speech by this much of that echo, and always above the echo
 // itself. To be tuned on a phone, and the thresholds above with it where the microphone's echo
@@ -159,16 +163,19 @@ const ECHO_STRETCH_MS = 500;
 const ECHO_STRETCHES = 12;
 // The echo begins with the piece. Where a piece could be heard for this long already, what is so many
 // times louder than it was till then is somebody who began after it. (Not sooner: a slow speaker.)
-const ECHO_BEGINS_MS = 300;
+const ECHO_BEGINS_MS = 150;
 const ECHO_RISES = 4;
-// Whoever cut in goes on speaking: heard again this soon after it listens. If nobody is, the speaker
-// may have cut in on itself, and must not do it twice in a row: from then on cutting in takes half as
-// much again as the loudest it was then (SUSPECT_OVER). An echo that loud is there whenever the agent
-// speaks. So two stretches in a row that stay well under the quietest it was then (SUSPECT_NEAR) clear
-// the speaker: it was somebody, who stopped to think.
-const CUT_IN_GOES_ON_MS = 1000;
+// What cut in while a piece played may have been the speaker itself, and must not do it twice in a row:
+// from then on cutting in takes half as much again as the loudest it was then (SUSPECT_OVER). An echo
+// that loud is there whenever the agent speaks as loud (SUSPECT_VOICE). So two stretches in a row at
+// that loudness that stay well under the quietest it was then (SUSPECT_NEAR) clear the speaker; and
+// somebody who goes on speaking over the agent for SUSPECT_EXPIRES_MS without a pause (SUSPECT_GAP_MS)
+// clears it too, so their own voice never shuts them out for good.
 const SUSPECT_OVER = 1.5;
 const SUSPECT_NEAR = 0.6;
+const SUSPECT_VOICE = 0.75;
+const SUSPECT_EXPIRES_MS = 4200;
+const SUSPECT_GAP_MS = 350;
 // Where a clip is quieter than this (of full scale), the agent is silent.
 const VOICE_SILENT = 0.02;
 // Where it is quieter than this, the room's noise would pass for a large share of it: no echo is
@@ -223,21 +230,25 @@ export function createVoiceConversation(options: VoiceConversationOptions) {
   // Until then nobody begins to cut in: the first moment of the piece that plays.
   let guardedUntil = 0;
   // The most the microphone heard of the agent's own voice, as a share of the clip's loudness: in each
-  // of the last stretches, and in the one under way, which is `stretchMs` long so far.
+  // of the last stretches, and in the one under way, which is `stretchMs` long so far (`stretchVoice`
+  // is how loud the clip was in it).
   let stretches: number[] = [];
   let stretch = 0;
+  let stretchVoice = 0;
   let stretchMs = 0;
+  let clearStretches = 0;
   // The same over the first moment of the piece that plays, which could be heard for `firstMs` so far.
   let first = 0;
   let firstMs = 0;
   // When somebody was last loud while the agent thinks or speaks.
   let spokeAt = Number.NEGATIVE_INFINITY;
-  // The loud readings so far, without a break between them; those that cut in, until it is known who that
-  // was; and those nobody went on after, which may have been the speaker. (`most` is infinite where they
-  // were loud while the agent was silent: that is somebody.)
+  // The loud readings so far, without a break between them; and those that last cut in while a piece
+  // played, which may have been the speaker. (`most` is infinite where they were loud while the agent
+  // was silent: that is somebody.)
   let run: Shares | null = null;
-  let doubt: Shares | null = null;
   let suspected: Shares | null = null;
+  let suspectLoudMs = 0;
+  let suspectQuietMs = 0;
   // The reply being read: how much of it was taken, and the clips on their way to the speaker.
   let taken = 0;
   let takenText = "";
@@ -311,6 +322,8 @@ export function createVoiceConversation(options: VoiceConversationOptions) {
     heardMs = 0;
     listenedMs = 0;
     lastLevelAt = 0;
+    suspectLoudMs = 0;
+    suspectQuietMs = 0;
     // One start at a time: a browser refuses another while it still opens the microphone for the last.
     while (opening) await opening;
     if (mine !== mic) return null;
@@ -376,21 +389,12 @@ export function createVoiceConversation(options: VoiceConversationOptions) {
     const loud = Math.min(Math.max(Number(value) || 0, 0), 1);
     level.set(loud);
     listenedMs += dt;
-    if (doubt && listenedMs >= CUT_IN_GOES_ON_MS) {
-      suspected = doubt;
-      doubt = null;
-      // What clears the speaker is what is heard of it from now on.
-      stretches = [];
-      stretch = 0;
-      stretchMs = 0;
-    }
     if (loud >= speechFrom()) {
       loudMs += dt;
       quietMs = 0;
       if (current === "hearing") heardMs += dt;
       else if (loudMs >= BEGIN_MS) {
         heardMs = loudMs;
-        doubt = null;
         state.set("hearing");
       }
     } else {
@@ -498,6 +502,22 @@ export function createVoiceConversation(options: VoiceConversationOptions) {
   /** How much of the agent's own voice the microphone hears at most, as a share of the clip's loudness. */
   const echo = () => Math.max((suspected?.most ?? 0) * SUSPECT_OVER, stretch, ...stretches);
 
+  function clearSuspected(forgetStretches: boolean) {
+    suspected = null;
+    clearStretches = 0;
+    suspectLoudMs = 0;
+    suspectQuietMs = 0;
+    if (forgetStretches) {
+      stretches = [];
+      stretch = 0;
+      stretchVoice = 0;
+      stretchMs = 0;
+    } else {
+      stretch = Math.min(stretch, ECHO_MOST);
+      stretches = stretches.map((most) => Math.min(most, ECHO_MOST));
+    }
+  }
+
   /** The microphone while the agent thinks or speaks: somebody who is loud for long enough cuts it off. */
   function overhear(value: number) {
     // A level that was on its way when the microphone was closed.
@@ -510,17 +530,42 @@ export function createVoiceConversation(options: VoiceConversationOptions) {
     // The plain microphone still hears the end of a piece, as loud as anybody.
     if (voice && !echoCancelled) return;
     const share = voice ? loud / voice : Number.POSITIVE_INFINITY;
+    if (suspected && voice && at >= guardedUntil - CUT_IN_AFTER_MS) {
+      if (loud >= speechFrom() && share >= suspected.least * SUSPECT_NEAR) {
+        suspectLoudMs += dt;
+        suspectQuietMs = 0;
+        if (suspectLoudMs >= SUSPECT_EXPIRES_MS) clearSuspected(true);
+      } else {
+        suspectQuietMs += dt;
+        if (suspectQuietMs >= SUSPECT_GAP_MS) suspectLoudMs = 0;
+      }
+    }
     // Whoever was loud while the agent was silent is nobody's echo, for as long as they go on.
     const known = run?.most === Number.POSITIVE_INFINITY ? 0 : echo();
     const guarded = voice > 0 && at < guardedUntil;
     if (share > known && loud >= speechFrom() + CUT_IN_OVER_ECHO * known * voice && (!guarded || loudMs > 0)) {
       loudMs += dt;
       spokeAt = at;
-      run = { least: Math.min(run?.least ?? share, share), most: Math.max(run?.most ?? share, share) };
+      run = {
+        least: Math.min(run?.least ?? share, share),
+        most: Math.max(run?.most ?? share, share),
+        voice: voice ? Math.min(run?.voice ?? voice, voice) : (run?.voice ?? 0),
+      };
       if (loudMs < CUT_IN_MS) return;
-      // It may have been the agent's voice, unless they were loud while that was silent: `doubt` says
-      // so until somebody goes on.
-      doubt = Number.isFinite(run.most) ? run : null;
+      // It may have been the agent's voice, unless they were loud while that was silent: recorded at
+      // once so even a quick answer cannot make the next reply cut itself off again.
+      if (Number.isFinite(run.most)) {
+        suspected = {
+          least: run.least,
+          most: Math.max(suspected?.most ?? 0, run.most),
+          voice: run.voice,
+        };
+        clearStretches = 0;
+        stretches = [];
+        stretch = 0;
+        stretchVoice = 0;
+        stretchMs = 0;
+      }
       cutOff();
       return;
     }
@@ -528,15 +573,16 @@ export function createVoiceConversation(options: VoiceConversationOptions) {
     if (suspected && run && Number.isFinite(run.most)) suspected = { ...suspected, most: Math.max(suspected.most, run.most) };
     loudMs = 0;
     run = null;
+    const clipVoice = ownVoice(at - SPEAKER_LATE_MS - dt, at - SPEAKER_LATE_MS);
     if (!voice) {
       if (loud < speechFrom()) learnRoom(loud);
-    } else if (ownVoice(at - SPEAKER_LATE_MS - dt, at - SPEAKER_LATE_MS) >= VOICE_MEASURED) learnEcho(loud, share, dt);
+    } else if (clipVoice >= VOICE_MEASURED) learnEcho(loud, share, clipVoice, dt);
     // As while it listens: thrown away now and then, so it does not grow.
     if (listenedMs >= IDLE_RESTART_MS) void watch();
   }
 
   /** The agent's own voice as the microphone hears it, learnt from what is heard while nobody else speaks. */
-  function learnEcho(loud: number, share: number, dt: number) {
+  function learnEcho(loud: number, share: number, clipVoice: number, dt: number) {
     const at = now();
     // The piece is not heard yet; or somebody was loud just now, and has not stopped (a breath between
     // two words).
@@ -552,15 +598,20 @@ export function createVoiceConversation(options: VoiceConversationOptions) {
       firstMs += dt;
     }
     stretch = Math.max(stretch, suspected ? share : Math.min(share, ECHO_MOST));
+    stretchVoice = Math.max(stretchVoice, clipVoice);
     stretchMs += dt;
     if (stretchMs < ECHO_STRETCH_MS) return;
-    stretches = [...stretches, stretch].slice(-ECHO_STRETCHES);
+    const measured = stretch;
+    const measuredVoice = stretchVoice;
+    stretches = [...stretches, measured].slice(-ECHO_STRETCHES);
     stretch = 0;
+    stretchVoice = 0;
     stretchMs = 0;
-    if (suspected && stretches.length > 1 && Math.max(...stretches.slice(-2)) < suspected.least * SUSPECT_NEAR) {
+    if (suspected) {
+      if (measured >= suspected.least * SUSPECT_NEAR) clearStretches = 0;
+      else if (measuredVoice >= suspected.voice * SUSPECT_VOICE) clearStretches += 1;
       // What was louder than an echo can be was them.
-      suspected = null;
-      stretches = stretches.map((most) => Math.min(most, ECHO_MOST));
+      if (clearStretches >= 2) clearSuspected(false);
     }
   }
 
@@ -680,8 +731,9 @@ export function createVoiceConversation(options: VoiceConversationOptions) {
     heard.update((last) => ({ words: "", utterance: last.utterance + 1 }));
     stretches = [];
     stretch = 0;
+    stretchVoice = 0;
     stretchMs = 0;
-    doubt = null;
+    clearStretches = 0;
     suspected = null;
     void listen();
   }

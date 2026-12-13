@@ -82,24 +82,28 @@ final class AndroidVoicePlatform implements VoicePlatform {
     }
 
     @Override
-    public Recording startRecording(File file, boolean levelOnly, RecordingErrorListener onError) throws Exception {
-        return new MicrophoneRecording(file, levelOnly, onError);
+    public Recording startRecording(File file, boolean level, boolean levelOnly, RecordingErrorListener onError) throws Exception {
+        return new MicrophoneRecording(file, level, levelOnly, onError);
     }
 
     /** A recording on a MediaRecorder, or on a second one where the first one's source was deaf. */
     private final class MicrophoneRecording implements Recording {
         private final File file;
+        private final boolean level;
         private final RecordingErrorListener onError;
         // Null once it is released.
         private MediaRecorder recorder;
         // The one of AUDIO_SOURCES it records from.
         private int source;
 
-        MicrophoneRecording(File file, boolean levelOnly, RecordingErrorListener onError) throws Exception {
+        MicrophoneRecording(File file, boolean level, boolean levelOnly, RecordingErrorListener onError) throws Exception {
             this.file = file;
+            this.level = level;
             this.onError = onError;
-            open(deaf.plainOnly() ? PLAIN_SOURCE : AUDIO_SOURCES);
-            deaf.begins(levelOnly);
+            // Dictation starts without `level`: no meter polls getMaxAmplitude(), so DeafSource could
+            // never fall back, and nothing plays from our speaker anyway.
+            open(level && !deaf.plainOnly() ? AUDIO_SOURCES : PLAIN_SOURCE);
+            if (level) deaf.begins(levelOnly);
         }
 
         /** Records into the file from the first of {@code sources} that the phone takes. */
@@ -140,7 +144,7 @@ final class AndroidVoicePlatform implements VoicePlatform {
         @Override
         public int maxAmplitude() {
             int amplitude = recorder.getMaxAmplitude();
-            if (deaf.reads(source == MediaRecorder.AudioSource.MIC, amplitude)) goOnFromPlainSource();
+            if (level && deaf.reads(source == MediaRecorder.AudioSource.MIC, amplitude)) goOnFromPlainSource();
             return amplitude;
         }
 

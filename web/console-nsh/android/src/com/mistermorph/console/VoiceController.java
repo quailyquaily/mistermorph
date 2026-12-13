@@ -129,7 +129,7 @@ final class VoiceController {
         File file = null;
         try {
             file = platform.createRecordingFile();
-            recording = platform.startRecording(file, levelOnly, message -> recorderFailed(token, message));
+            recording = platform.startRecording(file, level, levelOnly, message -> recorderFailed(token, message));
             recordingFile = file;
         } catch (Exception e) {
             recording = null;

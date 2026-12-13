@@ -398,25 +398,47 @@ async function nextReply(t: ReturnType<typeof setup>) {
 }
 
 test("an echo too loud for a host that cancels it cuts the agent off once, not again", async () => {
-  const t = await speaking(["one", "two", "three", "four"], { sound: LATE_CLIP });
   const ECHO = [0.31, 0.36, 0.28, 0.34];
-  for (const cutsIn of [true, false, false]) {
+  // However soon the person answers after a self-cut — at once, after a short noise that transcribes to
+  // nothing, or after a long pause — the next reply does not cut itself off again.
+  for (const waitMs of [0, 300, 700, 1500, -1]) {
+    const heard = waitMs < 0 ? ["one", "", "two", "three", "four"] : ["one", "two", "three", "four"];
+    const t = await speaking(heard, { sound: LATE_CLIP });
+    for (const cutsIn of [true, false, false]) {
+      t.mic(0.01, 500);
+      t.mic(ECHO, 3000);
+      await settle();
+      expect(t.talk.state()).toBe(cutsIn ? "listening" : "speaking");
+      // Heard out, unless it was cut off; then the speaker is silent.
+      while (t.playing.length > 0) await t.endClip();
+      if (waitMs < 0 && cutsIn) {
+        // Three loud readings right after the self-cut, then silence (transcribed as "").
+        t.mic(0.3, 200);
+        t.mic(0.01, 900);
+        await settle();
+        expect(t.talk.state()).toBe("listening");
+      } else if (waitMs === 0) {
+        // Answered with no quiet gap at all.
+        t.mic(0.4, 600);
+        t.mic(0.01, 900);
+        await settle();
+        t.reply.set({ text: "Another answer. And more.", done: true, failed: false });
+        await settle();
+        expect(t.talk.state()).toBe("speaking");
+        continue;
+      } else {
+        t.mic(0.01, waitMs);
+      }
+      await nextReply(t);
+    }
+    // Louder than that echo still cuts in.
     t.mic(0.01, 500);
-    t.mic(ECHO, 3000);
+    t.mic(ECHO, 1000);
+    expect(t.talk.state()).toBe("speaking");
+    t.mic([0.6, 0.75, 0.55], 900);
     await settle();
-    expect(t.talk.state()).toBe(cutsIn ? "listening" : "speaking");
-    // Heard out, unless it was cut off; then the speaker is silent, and nobody goes on.
-    while (t.playing.length > 0) await t.endClip();
-    t.mic(0.01, 1500);
-    await nextReply(t);
+    expect(t.talk.state()).toBe("listening");
   }
-  // Louder than that echo still cuts in.
-  t.mic(0.01, 500);
-  t.mic(ECHO, 1000);
-  expect(t.talk.state()).toBe("speaking");
-  t.mic([0.6, 0.75, 0.55], 900);
-  await settle();
-  expect(t.talk.state()).toBe("listening");
 });
 
 test("however an echo comes and goes with the agent's words, it never cuts it off twice in a row", async () => {
@@ -425,6 +447,7 @@ test("however an echo comes and goes with the agent's words, it never cuts it of
     seed = (seed * 48271) % 2147483647;
     return from + ((to - from) * seed) / 2147483647;
   };
+  const waits = [0, 300, 700, 1500];
   let cuts = 0;
   for (let conversation = 0; conversation < 40; conversation += 1) {
     // Words of 200 ms with gaps between some, and a breath every two seconds or so.
@@ -443,7 +466,8 @@ test("however an echo comes and goes with the agent's words, it never cuts it of
       last = cut;
       cuts += cut ? 1 : 0;
       while (t.playing.length > 0) await t.endClip();
-      t.mic(0.01, 1500);
+      const waitMs = waits[(conversation + reply) % waits.length];
+      if (waitMs > 0) t.mic(0.01, waitMs);
       await nextReply(t);
     }
   }
@@ -451,19 +475,46 @@ test("however an echo comes and goes with the agent's words, it never cuts it of
   expect(cuts).toBeGreaterThan(30);
 });
 
+test("a soft passage of the agent's voice does not clear a distorting speaker's self-cut", async () => {
+  const sound: [ms: number, loud: number][] = [
+    [1000, 0.35],
+    [4000, 0.85],
+  ];
+  const levels = sound.flatMap(([ms, loud]) => Array(ms / 100).fill(loud) as number[]);
+  const t = await speaking(Array(6).fill("go on"), { sound });
+  const cuts: boolean[] = [];
+  for (let reply = 0; reply < 5; reply += 1) {
+    for (let at = 0; at < levels.length && t.talk.state() === "speaking"; at += 1) {
+      const clip = levels[at - 2] ?? 0;
+      t.mic(Math.max(0.01, 0.55 * clip * clip), 0);
+    }
+    await settle();
+    cuts.push(t.talk.state() === "listening");
+    while (t.playing.length > 0) await t.endClip();
+    t.mic(0.01, 300);
+    await nextReply(t);
+  }
+  expect(cuts).toEqual([true, false, false, false, false]);
+});
+
 // A voice that is no louder than an echo may be.
 const QUIET = [0.14, 0.11, 0.16, 0.12];
 
 for (const [name, sound] of CLIPS) {
   test(`${name}: a quiet voice is not taken for the echo when it begins after the piece, nor for long when it begins with it`, async () => {
-    // Four tenths of a second after it, where an echo would have been heard.
-    const t = await speaking(["go on"], { sound });
-    t.mic(0.01, 300);
-    t.mic(QUIET, 800);
-    expect(t.talk.state()).toBe("speaking");
-    t.mic(QUIET, 0);
-    await settle();
-    expect(t.talk.state()).toBe("listening");
+    // Three or four tenths of a second after it, where an echo would have been heard already.
+    for (const [quietMs, loudMs] of [
+      [200, 800],
+      [300, 700],
+    ] as const) {
+      const t = await speaking(["go on"], { sound });
+      t.mic(0.01, quietMs);
+      t.mic(QUIET, loudMs);
+      expect(t.talk.state()).toBe("speaking");
+      t.mic(QUIET, 0);
+      await settle();
+      expect(t.talk.state()).toBe("listening");
+    }
 
     // Together with it, nothing tells the two apart; once they were silent, they can cut in.
     const s = await speaking(["go on"], { sound: sound && [[20000, 0.6]] });
@@ -475,6 +526,22 @@ for (const [name, sound] of CLIPS) {
     s.mic(QUIET, 0);
     await settle();
     expect(s.talk.state()).toBe("listening");
+  });
+
+  test(`${name}: whoever cut in and speaks early in the next reply is still heard`, async () => {
+    for (const pauseMs of [0, 1500]) {
+      const t = await speaking(["one", "two"], { sound });
+      t.mic(0.01, 1200);
+      t.mic(VOICE, 800);
+      await settle();
+      expect(t.talk.state()).toBe("listening");
+      if (pauseMs > 0) t.mic(0.01, pauseMs);
+      await nextReply(t);
+      t.mic(0.01, 100);
+      t.mic(VOICE, 5500);
+      await settle();
+      expect(t.talk.state()).toBe("listening");
+    }
   });
 
   test(`${name}: a cut-in nobody went on after does not decide the rest of the conversation`, async () => {
