@@ -107,10 +107,10 @@ Keys are `resourceKey(...)` as before, with the agent's endpoint ref in them:
 
 | Key | Request |
 |---|---|
-| `chat:topics:<endpoint>` | `/topics?limit=100` |
+| `chat:topics:<endpoint>` | `/topics?limit=50` |
 | `chat:topic-layout:<endpoint>` | `/topics/layout` |
 | `chat:llm-profiles:<endpoint>` | `/llm/profiles` |
-| `chat:history:<endpoint>:<path>` | `/tasks?limit=…&topic_id=…` |
+| `chat:history:<endpoint>:<path>` | `/tasks?limit=50&topic_id=…` |
 | `todo:tasks:<endpoint>` | `/todo/tasks` |
 | `todo:heartbeat:<endpoint>` | `/heartbeat/workflows` |
 

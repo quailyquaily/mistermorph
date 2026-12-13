@@ -60,8 +60,12 @@ interface Index {
   entries: Record<string, IndexEntry>;
 }
 
-/** Raised when a stored shape changes: the entries of another version are removed at start. */
-export const CACHE_VERSION = 1;
+/**
+ * Raised when a stored shape or a key changes: the entries of another version are removed at start.
+ * 2: the history's key names its page size, now 50; an entry under the old one would never be read
+ * again, nor removed with its topic.
+ */
+export const CACHE_VERSION = 2;
 const INDEX_FILE = "index.json";
 const INDEX_TEMP = "index.json.tmp";
 

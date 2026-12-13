@@ -184,7 +184,8 @@ import { beginTopicsPage, soloThreads as soloThreadsOfGroup, type SoloThreadGrou
 
 const POLL_INTERVAL_MS = 1200;
 const POLL_RETRY_MAX_MS = 15000;
-const CHAT_HISTORY_LIMIT = 100;
+/** How many tasks a page of a conversation asks for: opening a topic, its refreshes, and "Load older". */
+const CHAT_HISTORY_LIMIT = 50;
 export const DEFAULT_TOPIC_ID = "default";
 export const AWARENESS_TOPIC_ID = "_awareness";
 const AWARENESS_REFRESH_INTERVAL_MS = 5000;
