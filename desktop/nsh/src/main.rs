@@ -2,6 +2,7 @@
 //! bundled backend (`morph console serve`) that this process starts, owns and stops.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod attention;
 mod backend;
 mod config;
 mod desktop_log;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  activelyViewedTopic,
+  shownConversationTopic,
   createTopicActivityTracker,
   cronRunningCount,
   normalizeTopicActivity,
@@ -55,8 +55,8 @@ const done = (task = "a", at = "2026-11-05T09:00:00Z", id = "topic") => ({
   id, status: "", latest_done_task_id: task, latest_done_at: at,
 });
 const running = (id = "topic") => ({ id, status: "running", running: 1 });
-function tracker() {
-  const state = createTopicActivityTracker();
+function tracker(now) {
+  const state = createTopicActivityTracker(now);
   state.setEndpoint("endpoint-a");
   return state;
 }
@@ -65,13 +65,79 @@ function poll(state, rows, viewed = "") {
   return state.snapshot().get("topic")?.status || "";
 }
 
-test("first load and newly discovered topics establish historical baselines", () => {
+test("first load and newly discovered topics do not make old completions unread", () => {
   const state = tracker();
   assert.equal(poll(state, [done()]), "");
   assert.equal(poll(state, [done(), done("old", undefined, "other")]), "");
   assert.equal(state.snapshot().has("other"), false);
   assert.equal(poll(state, [done("b", "2026-11-05T10:00:00Z")]), "done");
   assert.equal(poll(state, []), "done");
+});
+
+test("a new thread that finished between polls is unread on its first appearance", () => {
+  const state = tracker(() => Date.parse("2026-11-05T09:00:00Z"));
+  poll(state, []);
+  const fast = done("fast", "2026-11-05T09:00:01Z");
+  assert.equal(poll(state, [fast]), "done");
+  state.acknowledge("topic");
+  assert.equal(poll(state, [fast]), "");
+});
+
+test("a reply finishing while the initial snapshot is in flight is only unread if not viewed", () => {
+  let now = Date.parse("2026-11-05T09:00:00Z");
+  const state = tracker(() => now);
+  const first = state.beginRequest();
+  const fast = done("fast", "2026-11-05T09:00:01Z");
+  const viewed = done("viewed", "2026-11-05T09:00:01Z", "open");
+  now += 5000;
+  const answer = { serverNow: "2026-11-05T09:00:05Z", elapsed: state.elapsed() };
+  assert.equal(state.apply(first, [fast, viewed], "open", answer), true);
+  assert.equal(state.snapshot().get("topic")?.status, "done");
+  assert.equal(state.snapshot().has("open"), false);
+  assert.equal(poll(state, [fast, viewed]), "done");
+  assert.equal(state.snapshot().has("open"), false);
+});
+
+test("the runtime's clock decides what is new, however far this device's is from it", () => {
+  const serverNow = "2026-11-05T09:00:05.123456789Z";
+  for (const minutes of [5, 90, -5, -90]) {
+    // The runtime is ahead of this device by that much (behind it, below zero).
+    let now = Date.parse(serverNow) - minutes * 60_000;
+    const state = tracker(() => now);
+    const unread = (id) => [minutes, id, state.snapshot().get(id)?.status || ""];
+    const first = state.beginRequest();
+    now += 200;
+    const history = [
+      done("a", "2026-11-05T09:00:04Z"),
+      done("b", "2026-11-05T08:58:00Z", "recent"),
+      done("c", "2026-11-04T09:00:00Z", "old"),
+    ];
+    // Finished while the runtime was still putting the answer together.
+    const late = done("d", "2026-11-05T09:00:05.2Z", "late");
+    assert.equal(state.apply(first, [...history, late], "", { serverNow, elapsed: state.elapsed() }), true);
+    for (const id of ["topic", "recent", "old"]) assert.deepEqual(unread(id), [minutes, id, ""]);
+    assert.deepEqual(unread("late"), [minutes, "late", "done"]);
+    // The next look: a thread that started and finished since, and one whose history was not listed.
+    now += 5000;
+    const next = [...history, late, done("e", "2026-11-05T09:00:07Z", "new"), done("f", "2026-11-05T08:00:00Z", "restored")];
+    state.apply(state.beginRequest(), next, "", { serverNow: "2026-11-05T09:00:10Z", elapsed: 0 });
+    assert.deepEqual(unread("new"), [minutes, "new", "done"]);
+    assert.deepEqual(unread("restored"), [minutes, "restored", ""]);
+    assert.deepEqual(unread("topic"), [minutes, "topic", ""]);
+  }
+});
+
+test("without the runtime's time, the newest completion of the first answer is where the history ends", () => {
+  for (const serverNow of [undefined, "", "soon"]) {
+    for (const now of ["2026-11-05T07:00:00Z", "2026-11-05T11:00:00Z"]) {
+      const state = tracker(() => Date.parse(now));
+      const history = [done("a", "2026-11-05T09:00:00Z"), done("b", "2026-11-05T08:00:00Z", "earlier"), done("", undefined, "none"), running("busy"), null];
+      assert.equal(state.apply(state.beginRequest(), history, "", { serverNow, elapsed: 3000 }), true);
+      assert.deepEqual([...state.snapshot().keys()], ["busy"]);
+      state.apply(state.beginRequest(), [...history, done("c", "2026-11-05T08:30:00Z", "restored"), done("d", "2026-11-05T09:00:01Z", "new")]);
+      assert.deepEqual([...state.snapshot().keys()], ["busy", "new"]);
+    }
+  }
 });
 
 test("successful running-to-done persists until entering the topic without altering history", () => {
@@ -95,19 +161,43 @@ test("completion while actively viewed is acknowledged and cannot reappear", () 
   assert.equal(poll(state, [done()]), "");
 });
 
-test("visibility requires focus and the actual chat pane, including mobile navigation", () => {
-  const visible = { topicID: "topic", viewActive: true, visibilityState: "visible", focused: true, showChatPane: true, creatingTopic: false };
-  assert.equal(activelyViewedTopic(visible), "topic");
+test("an explicitly viewed reply stays read when a later activity snapshot first reports it", () => {
+  const state = tracker();
+  poll(state, [running(), running("other")]);
+  state.acknowledgeCompletions("topic", ["a"]);
+  assert.equal(poll(state, [done(), done("a", undefined, "other")]), "");
+  assert.equal(state.snapshot().get("other")?.status, "done");
+  assert.equal(poll(state, [done()]), "");
+  assert.equal(poll(state, [done("b", "2026-11-05T10:00:00Z")]), "done");
+  // A cached view of the old reply does not acknowledge the newer one.
+  state.acknowledgeCompletions("topic", ["a"]);
+  assert.equal(state.snapshot().get("topic")?.status, "done");
+  state.acknowledgeCompletions("topic", ["b"]);
+  assert.equal(state.snapshot().has("topic"), false);
+});
+
+test("explicitly viewed replies are not carried to a different endpoint", () => {
+  const state = tracker();
+  poll(state, [running()]);
+  state.acknowledgeCompletions("topic", ["a"]);
+  state.setEndpoint("endpoint-b");
+  poll(state, [running()]);
+  assert.equal(poll(state, [done()]), "done");
+});
+
+test("a selected topic is only shown on the actual chat pane, including mobile navigation", () => {
+  const visible = { topicID: "topic", viewActive: true, showChatPane: true, creatingTopic: false };
+  assert.equal(shownConversationTopic(visible), "topic");
   for (const hidden of [
-    { visibilityState: "hidden" }, { focused: false }, { showChatPane: false },
+    { showChatPane: false },
     { creatingTopic: true }, { viewActive: false },
   ]) {
     const state = tracker();
     poll(state, [running()]);
-    const viewed = activelyViewedTopic({ ...visible, ...hidden });
+    const viewed = shownConversationTopic({ ...visible, ...hidden });
     assert.equal(viewed, "");
     assert.equal(poll(state, [done()], viewed), "done");
-    state.acknowledge(activelyViewedTopic(visible));
+    state.acknowledge(shownConversationTopic(visible));
     assert.equal(state.snapshot().size, 0);
     assert.equal(poll(state, [done()]), "");
   }
