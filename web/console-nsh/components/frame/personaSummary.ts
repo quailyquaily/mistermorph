@@ -1,5 +1,5 @@
 // The selected agent's name and profile image for the frame (the Vue console's usePersonaSummary): loads
-// them when a switcher (or the tab's icon, AgentFavicon) mounts and when the selected endpoint
+// them when a switcher (or the tab's icon and title, AgentFavicon) mounts and when the selected endpoint
 // changes, and again when setup or the persona settings say the identity or the profile image changed.
 import { cleanup, effect, untracked } from "nsh";
 import { endpointState } from "../../lib/core/context.js";
@@ -17,8 +17,8 @@ export function selectedPersonaEndpointRef() {
 }
 
 // The setup and persona-settings events are heard once however many parts of the frame show the
-// summary (the sidebar or the phone's bar, and the tab's icon: AgentFavicon), so a change loads the
-// identity or the profile image once.
+// summary (the sidebar or the phone's bar, and the tab's icon and title: AgentFavicon), so a change
+// loads the identity or the profile image once.
 let eventUsers = 0;
 let stopEvents: (() => void) | null = null;
 
