@@ -34,6 +34,8 @@ import {
   MENU_ITEM_CORNERS,
   MENU_ITEM_RADIUS,
   MENU_POPUP,
+  NOTICE_BOX,
+  NOTICE_MARK,
   POPUP_RADIUS,
   POPUP_ROW_RADIUS,
   SWITCH_THUMB_CORNERS,
@@ -133,6 +135,18 @@ test("page and editor controls take the scale too: date filters, question option
     expect(cls).not.toContain("rounded-(--radius)");
     expect(cls).toContain(CONTINUOUS);
   }
+});
+
+test("a floating notice has the controls' corners, and its mark the generic 2pt, both continuous", () => {
+  // 38pt tall on one line, as a small button (tests/ui-components.test.tsx measures it), and taller
+  // when its message wraps: the controls' 8pt fits it.
+  expect(NOTICE_BOX).toContain(CONTROL_CORNERS);
+  expect(NOTICE_BOX).not.toContain("rounded-(--radius)");
+  expect(fittingRadius(RADIUS.control, 38)).toBe(RADIUS.control);
+  // The 7pt mark is a small mark: the generic radius, whose curve still fits it.
+  expect(NOTICE_MARK).toContain(`rounded-(--radius) ${CONTINUOUS}`);
+  expect(NOTICE_MARK).toContain("size-[7px]");
+  expect(fittingRadius(token("radius") as number, 7)).toBe(2);
 });
 
 type Frame = [number, number, number, number];

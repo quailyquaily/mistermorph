@@ -2,6 +2,7 @@
 // chosen in Settings › General › Theme, kept on this device and applied before the first page
 // shows. Each theme declares its own appearance; the status colours keep their meaning in each.
 import { expect, test } from "nsh/test";
+import { NOTICE_TONES } from "../components/ui";
 import { PAGE_COLORS, setPageColors, setThemeColor } from "../host.js";
 import { DEFAULT_THEME, storedTheme, themeOf, themePageColors, THEMES } from "../lib/core/themes.js";
 import theme from "../theme.json";
@@ -104,20 +105,42 @@ test("text and status colours keep their contrast in every theme", () => {
   }
 });
 
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+const linear = (hex: string) => rgb(hex).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+const oklab = (hex: string) => {
+  const [r, g, b] = linear(hex);
+  const [l, m, s] = [0.4122 * r + 0.5363 * g + 0.0514 * b, 0.2119 * r + 0.6807 * g + 0.1074 * b, 0.0883 * r + 0.2817 * g + 0.63 * b].map(Math.cbrt);
+  return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
+};
+/** How far apart two colours look: their distance in OKLab, black to white being 100. */
+const apart = (a: string, b: string) => 100 * Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
+/** The degrees between two colours' hues, 180 at most. */
+const turned = (a: string, b: string) => {
+  const [p, q] = [a, b].map((hex) => (Math.atan2(oklab(hex)[2], oklab(hex)[1]) * 180) / Math.PI);
+  return Math.abs(((p - q + 540) % 360) - 180);
+};
+
+test("a note's colour stands apart from success, warning and error in every theme: it alone says which a notice is", () => {
+  const token = (type: keyof typeof NOTICE_TONES) => NOTICE_TONES[type].mark.replace("bg-", "");
+  for (const type of Object.keys(NOTICE_TONES) as (keyof typeof NOTICE_TONES)[]) expect(NOTICE_TONES[type].frame).toBe(`border-${token(type)}/45`);
+  for (const item of THEMES) {
+    const v = item.vars as Record<string, string>;
+    const note = v[token("info")];
+    // `warn-dark` is the words of an inline warning (pages/setup/InlineNotice.tsx).
+    for (const other of [token("success"), token("warning"), token("error"), "warn-dark"]) {
+      // Of another hue, and not only lighter or darker: the mark is 7pt and the frame a hairline.
+      const distinct = apart(note, v[other]) >= 10 && turned(note, v[other]) >= 30;
+      expect(`${item.id} ${other} ${note} ${v[other]} ${distinct}`).toBe(`${item.id} ${other} ${note} ${v[other]} true`);
+    }
+  }
+});
+
 test("the charts' two newest colours stand apart from the other series, the Other grey and the ground in every theme", () => {
-  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-  const linear = (hex: string) => rgb(hex).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   const luminance = (hex: string) => linear(hex).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
   const contrast = (a: string, b: string) => {
     const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
     return (x + 0.05) / (y + 0.05);
   };
-  const oklab = (hex: string) => {
-    const [r, g, b] = linear(hex);
-    const [l, m, s] = [0.4122 * r + 0.5363 * g + 0.0514 * b, 0.2119 * r + 0.6807 * g + 0.1074 * b, 0.0883 * r + 0.2817 * g + 0.63 * b].map(Math.cbrt);
-    return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
-  };
-  const apart = (a: string, b: string) => 100 * Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
   for (const item of THEMES) {
     const v = item.vars as Record<string, string>;
     // Other: the muted text's colour at 40% over the ground.

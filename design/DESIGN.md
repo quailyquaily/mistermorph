@@ -190,14 +190,19 @@ indigo that can. Aojashin's sidebar is light, so its active item is marked in bl
   tertiary monospace.
 - **Status marks.** Square, 7 px: filled when on, hollow when off (the console's existing rule). `ok`, `warn` and
   `danger` colour them.
-- **Notices.** A status line, not a banner: the square mark and a mono label in brackets (`[ERROR]`) in the type's
-  colour, then the message in UI text. The frame is a hairline mixed from the same colour; no fill, no shadow. Inline it
-  sits in the flow; floating, it is one line of the notice stack. A network failure gets a plain-language line, with
-  the browser's message in the tooltip. In the console: `AppNotice` and `AppNoticeHost`, in place of Quail's fence and
-  toast.
-- **Sections.** A titled block of a page, in place of Quail's card. Its head reads like a notice: the square mark in
-  `accent`, the title as a mono label in brackets (capitals, tracked +0.12 em; a name the user gave keeps its own
-  case), the description in tertiary text, and an action area at the right end, all on a hairline. Three forms:
+- **Notices.** A status line, not a banner: a 7 px square mark in the type's colour, its corners the small marks' 2 px,
+  continuous, then the message in UI text. No word names the type; the mark's colour does (`danger`, `warn`, `info`
+  for a note, `ok`), so in every theme the four are told apart by hue. A note is never in `accent`: that is Bunkō's
+  `ok`, and a gold beside Midnight's `warn`. The frame is a hairline mixed from the same colour, its corners the
+  controls' 8 px, continuous (the console's corner scale: `docs/console/corners.md`); no fill, no shadow. Inline it
+  sits in the flow; floating, it is one line of the notice stack. A floating notice fades in over 180 ms as it moves
+  6 px into place, up at the bottom right and down under the phone's bar, and leaves the same way back, with no
+  bounce. The lines it makes move, as it comes in or once it is gone, glide to their new places over the same 180 ms.
+  Under reduced motion all of it is at once. A network failure gets a plain-language line, with the browser's message
+  in the tooltip. In the console: `AppNotice` and `AppNoticeHost`, in place of Quail's fence and toast.
+- **Sections.** A titled block of a page, in place of Quail's card. Its head starts as a notice does, with the square
+  mark in `accent`, then the title as a mono label in brackets (capitals, tracked +0.12 em; a name the user gave keeps
+  its own case), the description in tertiary text, and an action area at the right end, all on a hairline. Three forms:
   - *Plain*: no frame; the head's rule is the only line. For groups within a page.
   - *Boxed*: a hairline frame on the paper, corner radius 12 px (continuous, as cards), no fill or shadow of its own; the head is its top
     strip. For things that stand on their own.

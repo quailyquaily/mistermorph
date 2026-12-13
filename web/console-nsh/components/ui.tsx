@@ -4,7 +4,7 @@
 // The look follows the Vue console's ui-kit: hairlines, a dark blue primary, quiet plain buttons,
 // mono caps for labels, and red only for what is destructive. Corners are the continuous scale of
 // ./corners.ts (controls 8, cards and popovers 12, dialogs 18, switch tracks 6); circles stay round.
-import type { Bounds, InputRef, JSX, KeyBindingOptions, Motion, MouseEvent, ScrollRef, ViewRef, ViewStyle } from "nsh";
+import type { AnimatedValue, Bounds, InputRef, JSX, KeyBindingOptions, Motion, MouseEvent, ScrollRef, ViewRef, ViewStyle } from "nsh";
 import type { ButtonProps as BaseButtonProps, TextViewClasses, TextViewStyles } from "nsh/base";
 import { Canvas, cleanup, computed, context, createAnimatedValue, createMotion, Easing, effect, Image, keymap, platform, reduceMotion, safeArea, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
 import {
@@ -22,7 +22,8 @@ import {
   TextView,
   Tooltip,
 } from "nsh/base";
-import { dismissNotice, noticeState, pushNotice } from "../lib/core/notices.js";
+import { translate } from "../lib/core/context.js";
+import { dismissNotice, isNetworkErrorMessage, noticeState, pushNotice } from "../lib/core/notices.js";
 import { CARD_CORNERS, CONTINUOUS, CONTROL_CORNERS, cornersClass, fittingRadius, nestedRadius, POPOVER_CORNERS, RADIUS, TRACK_CORNERS, WEB_SAFE_CONTINUOUS } from "./corners";
 import { drawFabMark, FAB_MARK, FAB_MARK_SIZE, type FabMarkCorner } from "./fabMark";
 import { FILLED_ICONS, ICONS, type IconName } from "./icons";
@@ -34,6 +35,7 @@ import { RunningMark } from "./motion/RunningMark";
 import { sagHalf, SagRule } from "./motion/Sag";
 import { recentPress } from "./motion/pressOrigin";
 import { createScrollEdges, EdgeScroll, SCROLLBAR } from "./motion/ScrollEdges";
+import { createStackGlide } from "./motion/stackGlide";
 import { equalTabWidths, TAB_OVERFLOW_SLACK, tabRevealOffset, type TabBox } from "./shared/tabStrip";
 import { FadeText } from "./motion/FadeText";
 import { textEnlarged } from "../lib/stores/index.js";
@@ -2947,43 +2949,141 @@ function ConfirmRows(props: { rows: ConfirmRow[] }) {
 
 /* ---------- notices ---------- */
 
+type NoticeType = "error" | "warning" | "info" | "success";
+type NoticeItem = { id: string; type: NoticeType; text: string };
+/** A notice as drawn: in the stack, or (`leaving`) out of it and on its way off the screen. */
+type DrawnNotice = { item: NoticeItem; leaving: boolean };
+
 /**
- * The floating notice stack (the Vue console's AppNoticeHost), fed by lib/core/notices.js: at the
- * bottom right on wide windows; on phones under the top bar, the screen's width less the gutter,
- * where it covers neither the bar's buttons (Back) nor the bottom navigation and the composer (a
- * notice saying to tap the mic again sat on the mic).
+ * A notice's one colour, by type, on its hairline frame (the tints' "rest" step) and its square mark.
+ * It alone says the type, so a note is in `info`, the one blue every theme keeps apart from its status
+ * colours, and not in `blue`: that is a theme's accent, which is Bunkō's `ok`, nearly Aojashin's, and
+ * a gold beside Midnight's `warn` (tests/themes.test.tsx).
  */
-export function NoticeHost(props: { class?: string }) {
-  const tone = (type: string) =>
-    type === "error" ? "border-danger" : type === "warning" ? "border-warn" : type === "success" ? "border-ok" : "border-blue";
-  const icon = (type: string): IconName =>
-    type === "error" ? "PhWarningCircle" : type === "warning" ? "PhWarning" : type === "success" ? "PhCheckCircle" : "PhInfo";
-  const color = (type: string): TokenName =>
-    type === "error" ? "danger" : type === "warning" ? "warn-dark" : type === "success" ? "ok" : "blue";
+export const NOTICE_TONES: Record<NoticeType, { frame: string; mark: string }> = {
+  error: { frame: "border-danger/45", mark: "bg-danger" },
+  warning: { frame: "border-warn/45", mark: "bg-warn" },
+  info: { frame: "border-info/45", mark: "bg-info" },
+  success: { frame: "border-ok/45", mark: "bg-ok" },
+};
+
+/**
+ * A notice's box: on one line as tall as a small button (38pt), so on the controls' corners, whose
+ * curve fits it; a longer message only makes it taller.
+ */
+export const NOTICE_BOX = `flex-row items-start gap-2.5 ${CONTROL_CORNERS} border bg-paper py-2 pl-3 pr-1.5`;
+/** Its 7pt mark: a small mark, on the generic 2pt, the largest whose continuous curve fits it. */
+export const NOTICE_MARK = `size-[7px] rounded-(--radius) ${CONTINUOUS}`;
+/** How far it moves as it fades in and out, in points. */
+const NOTICE_TRAVEL = 6;
+/** Between two notices, in points. */
+const NOTICE_GAP = 8;
+
+/**
+ * One line of the notice stack (design/DESIGN.md §7, Notices): the square mark in the type's colour,
+ * then the message, in a hairline of the same colour, with no tint and no shadow. The colour alone
+ * says the type. It floats over the page, so its ground is the page's own paper: without one the text
+ * under it would show through. A request that never reached the server is said in plain words, the
+ * browser's own message in the tooltip. The mark and the close button stay centred on the message's
+ * first line when it wraps.
+ *
+ * It fades in over a short way from the edge its stack is at (up from below at the bottom right, down
+ * from under the phone's top bar) and goes back the same way. While it leaves it takes no presses and
+ * screen readers pass over it; `onGone` says it is out of sight. Reduced motion: both at once.
+ */
+function NoticeLine(props: DrawnNotice & { onGone: () => void }) {
+  const tone = () => NOTICE_TONES[props.item.type];
+  const network = () => props.item.type === "error" && isNetworkErrorMessage(props.item.text);
+  const away = () => (isMobile() ? -NOTICE_TRAVEL : NOTICE_TRAVEL);
+  const motion = createMotion({ initial: { opacity: 0, translateY: untracked(away) } });
+  // Its own answer alone starts a run: a new text, or another notice coming or going, starts none over.
+  const leaving = computed(() => props.leaving);
+  let seq = 0;
+  effect(() => {
+    const out = leaving();
+    untracked(() => {
+      const run = ++seq;
+      const timing = { duration: motionMs(MOTION_NORMAL), easing: MOTION_EASE };
+      // Each channel turns from where it is, so a notice that comes back on its way out does not jump.
+      void motion.translateY.timing(out ? away() : 0, timing);
+      void motion.opacity.timing(out ? 0 : 1, timing).then(() => {
+        if (out && run === seq) props.onGone();
+      });
+    });
+  });
   return (
     <View
-      class={`absolute gap-2 ${isMobile() ? "left-3 right-3" : "bottom-4 right-4 w-80 max-w-[90%]"} ${props.class ?? ""}`}
-      style={{ pointerEvents: "box-none", top: isMobile() ? CHROME_BAR_HEIGHT + 8 : undefined }}
+      role="alert"
+      accessibilityElementsHidden={leaving() || undefined}
+      class={`${NOTICE_BOX} ${tone().frame}`}
+      style={{ ...motion.style, pointerEvents: leaving() ? "none" : undefined }}
+      tooltip={network() ? <Tip text={props.item.text} /> : undefined}
+      testID={`notice-${props.item.type}`}
+    >
+      <View class="min-h-(--leading-20) shrink-0 justify-center">
+        <View class={`${NOTICE_MARK} ${tone().mark}`} accessibilityElementsHidden testID="notice-mark" />
+      </View>
+      <View class="min-w-0 shrink grow" selectable testID="notice-text">
+        <Text class="text-sm text-(--text-sm) leading-(--leading-20) text-foreground">
+          {network() ? String(translate("notice_network_text", null as never)) : props.item.text}
+        </Text>
+      </View>
+      <View class="min-h-(--leading-20) shrink-0 justify-center">
+        <Button variant="plain" size="xxs" iconOnly icon="PhX" title="Dismiss" class="-my-0.5" onPress={() => dismissNotice(props.item.id)} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * The floating notice stack (the Vue console's AppNoticeHost), fed by lib/core/notices.js: at the
+ * bottom right on wide windows, as wide as its longest line asks for (320 to 480pt, every line the
+ * same, so the marks and the close buttons line up); on phones under the top bar, the screen's width
+ * less the gutter, where it covers neither the bar's buttons (Back) nor the bottom navigation and the
+ * composer (a notice saying to tap the mic again sat on the mic).
+ *
+ * A notice that has left the stack stays drawn in its place until it has faded out, each on its own
+ * time however many leave together. One pushed again by its id meanwhile (a page's error) comes back
+ * where it is. When one is gone, or a new one is in, the others glide to their new places
+ * (components/motion/stackGlide.ts), each in a view of its own around the line, whose fade and travel
+ * are its own.
+ */
+export function NoticeHost(props: {
+  class?: string;
+  /** For tests: each line as it is made, with its distance from its place while it glides. */
+  onLine?: (item: { text: string }, shift: AnimatedValue) => void;
+}) {
+  const drawn = signal<DrawnNotice[]>([]);
+  effect(() => {
+    const stack = noticeState.items as NoticeItem[];
+    untracked(() => {
+      const before = drawn();
+      const kept = before.map(({ item }) => {
+        const current = stack.find((entry) => entry.id === item.id);
+        return { item: current ?? item, leaving: !current };
+      });
+      const added = stack.filter((item) => !before.some((line) => line.item.id === item.id));
+      drawn.set([...kept, ...added.map((item) => ({ item, leaving: false }))]);
+    });
+  });
+  const drop = (id: string) => drawn.set(drawn().filter((line) => line.item.id !== id));
+  const glide = createStackGlide({ ids: () => drawn().map((line) => line.item.id), gap: NOTICE_GAP, atEnd: () => !isMobile() });
+  return (
+    <View
+      class={`absolute ${isMobile() ? "left-3 right-3" : "bottom-4 right-4 min-w-80 max-w-120"} ${props.class ?? ""}`}
+      style={{ pointerEvents: "box-none", gap: NOTICE_GAP, top: isMobile() ? CHROME_BAR_HEIGHT + 8 : undefined }}
       testID="notice-host"
     >
-      <Each of={noticeState.items as { id: string; type: string; text: string; label: string }[]} key={(item) => item.id}>
-        {(item) => (
-          <View
-            role="alert"
-            class={`flex-row items-start gap-2 rounded-(--radius) border-l-2 bg-popover px-3 py-2 shadow-md ${tone(item().type)}`}
-          >
-            <Icon name={icon(item().type)} size={16} color={color(item().type)} />
-            <View class="flex-1 gap-0.5">
-              <If when={item().label}>
-                <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">{item().label}</Text>
-              </If>
-              <View selectable>
-                <Text class="text-sm text-(--text-sm) text-foreground">{item().text}</Text>
-              </View>
+      <Each of={drawn()} key={(line) => line.item.id}>
+        {(line) => {
+          const { shift, onLayout, style } = glide.line(untracked(() => line().item.id));
+          untracked(() => props.onLine?.(line().item, shift));
+          return (
+            <View onLayout={onLayout} style={{ ...style, pointerEvents: "box-none" }}>
+              <NoticeLine item={line().item} leaving={line().leaving} onGone={() => drop(line().item.id)} />
             </View>
-            <Button variant="plain" size="xxs" iconOnly icon="PhX" title="Dismiss" onPress={() => dismissNotice(item().id)} />
-          </View>
-        )}
+          );
+        }}
       </Each>
     </View>
   );

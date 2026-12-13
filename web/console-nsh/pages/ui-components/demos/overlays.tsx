@@ -109,12 +109,13 @@ function MessageDialogDemo() {
 
 function NoticeDemo() {
   const ids = signal<string[]>([]);
-  const push = (type: string, long = false) => {
-    const id = `uig-notice-${type}${long ? "-long" : ""}`;
-    pushNotice({ id, type, text: long ? LONG_TEXT : t("uig_fixture_notice", { type }), timeout: 0 });
+  const show = (id: string, type: string, text: string) => {
+    pushNotice({ id, type, text, timeout: 0 });
     ids.update((all) => (all.includes(id) ? all : [...all, id]));
     act("pushNotice", type);
   };
+  const push = (type: string, long = false) =>
+    show(`uig-notice-${type}${long ? "-long" : ""}`, type, long ? LONG_TEXT : t("uig_fixture_notice", { type }));
   const clear = () => {
     for (const id of ids()) dismissNotice(id);
     ids.set([]);
@@ -129,7 +130,11 @@ function NoticeDemo() {
         )}
       </Each>
       <V s="long" row>
-        <Button variant="outlined" label={t("uig_fixture_open")} onPress={() => push("warning", true)} />
+        <Button variant="outlined" label={t("uig_fixture_open")} onPress={() => push("warning", true)} testID="uig-notice-long" />
+      </V>
+      {/* The browser's message for a request that never reached the server, shown in plain words. */}
+      <V l="network" row>
+        <Button variant="outlined" label={t("uig_fixture_open")} onPress={() => show("uig-notice-network", "error", "Failed to fetch")} testID="uig-notice-network" />
       </V>
       <V l="dismiss" row>
         <Button variant="plain" label={t("uig_fixture_reset")} onPress={clear} testID="uig-notice-clear" />
