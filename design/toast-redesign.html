@@ -10,7 +10,7 @@
 :root {
   --paper: #f3f7fb; --card: #fcfcff; --foreground: #17182b; --subtle: #2c435c; --muted-foreground: #4d6683;
   --line: #39587b3d; --line-soft: #39587b24; --line-faint: #39587b1f; --hover: #39587b12; --ring: #39587b9e;
-  --danger: #b23b24; --warn: #a85e0e; --warn-dark: #8a4f0c; --blue: #3f6793; --ok: #0f6b80;
+  --danger: #b23b24; --warn: #a85e0e; --blue: #3f6793; --ok: #0f6b80;
   --radius: 2px; --radius-control: 8px; --radius-card: 12px;
   --sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans CJK SC", monospace;
@@ -19,7 +19,7 @@
 .midnight {
   --paper: #0f141c; --card: #151c27; --foreground: #e6e9ef; --subtle: #c9cfd9; --muted-foreground: #9aa3b2;
   --line: #ffffff29; --line-soft: #ffffff14; --line-faint: #ffffff0f; --hover: #ffffff0f; --ring: #cfa35abf;
-  --danger: #f4a097; --warn: #f0c674; --warn-dark: #f0c674; --blue: #cfa35a; --ok: #6fcf97;
+  --danger: #f4a097; --warn: #f0c674; --blue: #cfa35a; --ok: #6fcf97;
 }
 
 /* The console's continuous corners, a preview's approximation of them. `--r` is the radius on the
@@ -32,17 +32,15 @@
 
 /* ---- The notice: NoticeLine and NoticeHost in web/console-nsh/components/ui.tsx ---- */
 .notice {
-  --tone: var(--blue); --tone-text: var(--tone); --r: var(--radius-control);
+  --tone: var(--blue); --r: var(--radius-control);
   display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px 8px 12px;
   border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
   background: var(--paper); color: var(--foreground); font: 14px/20px var(--sans);
 }
 .notice.error { --tone: var(--danger); }
-.notice.warning { --tone: var(--warn); --tone-text: var(--warn-dark); }
+.notice.warning { --tone: var(--warn); }
 .notice.success { --tone: var(--ok); }
-.notice .lead { flex: none; display: flex; align-items: center; gap: 8px; }
-.notice .mark { --r: var(--radius); width: 7px; height: 7px; background: var(--tone); }
-.notice .label { font: 500 12px/20px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; color: var(--tone-text); }
+.notice .mark { --r: var(--radius); flex: none; width: 7px; height: 7px; margin-top: 6.5px; background: var(--tone); }
 .notice .text { flex: 1 1 auto; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .notice button { --r: 7px; flex: none; width: 24px; height: 24px; margin: -2px 0; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--subtle); cursor: pointer; transition: background-color 180ms; }
 .notice button:hover { background: var(--hover); color: var(--foreground); }
@@ -87,60 +85,59 @@ code { font: 12px var(--mono); }
   <header>
     <span class="kicker">Mister Morph · Console · floating notices</span>
     <h1>A status line, not a banner</h1>
-    <p class="intro">The floating toast after <code>DESIGN.md</code> §7, Notices: the square mark and the bracket label in the type's colour, the message in UI text, and a hairline mixed from the same colour, on the console's continuous corners. The corners here approximate the app's: in Chromium they follow the same curve, in other browsers they are circular. The close buttons work; “Show again” brings the notices back.</p>
+    <p class="intro">The floating toast after <code>DESIGN.md</code> §7, Notices: the square mark in the type's colour, the message in UI text, and a hairline mixed from the same colour, on the console's continuous corners. The corners here approximate the app's: in Chromium they follow the same curve, in other browsers they are circular. The close buttons work; “Show again” brings the notices back.</p>
   </header>
 
   <section>
-    <div class="head"><h2>[One notice]</h2><p>Each type alone, as wide as its message asks for: 320px at least, 480px at most</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>One notice</h2><p>Each type alone, as wide as its message asks for: 320px at least, 480px at most</p><button class="again" type="button">Show again</button></div>
     <div class="body singles">
-      <div class="single" data-notices="error|Error|Could not save the settings."></div>
-      <div class="single" data-notices="warning|Warning|No microphone was found."></div>
-      <div class="single" data-notices="info|Note|The run had already ended."></div>
-      <div class="single" data-notices="success|Done|Saved"></div>
+      <div class="single" data-notices="error|Could not save the settings."></div>
+      <div class="single" data-notices="warning|No microphone was found."></div>
+      <div class="single" data-notices="info|The run had already ended."></div>
+      <div class="single" data-notices="success|Saved"></div>
     </div>
   </section>
 
   <section>
-    <div class="head"><h2>[The stack]</h2><p>Bottom right on a wide window, 16px in; every line as wide as the longest asks for</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>The stack</h2><p>Bottom right on a wide window, 16px in; every line as wide as the longest asks for</p><button class="again" type="button">Show again</button></div>
     <div class="window wide"><p class="copy" data-copy></p>
-      <div class="stack" data-notices="error|Error|Could not save the settings.;warning|Warning|No microphone was found.;info|Note|The run had already ended.;success|Done|Saved"></div>
+      <div class="stack" data-notices="error|Could not save the settings.;warning|No microphone was found.;info|The run had already ended.;success|Saved"></div>
     </div>
   </section>
 
   <section>
-    <div class="head"><h2>[Long messages]</h2><p>They wrap beside the label, 480px at most; a network failure is said in plain words, the browser's message in its tooltip</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>Long messages</h2><p>They wrap beside the mark, 480px at most; a network failure is said in plain words, the browser's message in its tooltip</p><button class="again" type="button">Show again</button></div>
     <div class="window wide"><p class="copy" data-copy></p>
-      <div class="stack" data-notices="error|Network|Can't reach the server. Check the connection and try again.|Failed to fetch;error|Error|Could not start the run: the runtime answered 503 and gave no reason for it. The job stays in the list and can be started again.;warning|Warning|Two files were left out:
+      <div class="stack" data-notices="error|Can't reach the server. Check the connection and try again.|Failed to fetch;error|Could not start the run: the runtime answered 503 and gave no reason for it. The job stays in the list and can be started again.;warning|Two files were left out:
 photo.heic is not an image the model reads
-notes.pdf is over 20 MiB;success|Done|Copied"></div>
+notes.pdf is over 20 MiB;success|Copied"></div>
     </div>
   </section>
 
   <section>
-    <div class="head"><h2>[Phone]</h2><p>Under the top bar, the window's width less 12px on each side</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>Phone</h2><p>Under the top bar, the window's width less 12px on each side</p><button class="again" type="button">Show again</button></div>
     <div class="body phones">
       <div class="window phone"><div class="bar">Settings</div><p class="copy" data-copy></p>
-        <div class="stack" data-notices="success|Done|Saved"></div>
+        <div class="stack" data-notices="success|Saved"></div>
       </div>
       <div class="window phone"><div class="bar">Settings</div><p class="copy" data-copy></p>
-        <div class="stack" data-notices="error|Network|Can't reach the server. Check the connection and try again.|Failed to fetch;warning|Warning|No microphone was found.;info|Note|The run had already ended.;success|Done|Saved"></div>
+        <div class="stack" data-notices="error|Can't reach the server. Check the connection and try again.|Failed to fetch;warning|No microphone was found.;info|The run had already ended.;success|Saved"></div>
       </div>
     </div>
   </section>
 
   <section>
-    <div class="head"><h2>[Midnight]</h2><p>The same tokens in the console's dark theme</p><button class="again" type="button">Show again</button></div>
+    <div class="head"><h2>Midnight</h2><p>The same tokens in the console's dark theme</p><button class="again" type="button">Show again</button></div>
     <div class="window wide midnight"><p class="copy" data-copy></p>
-      <div class="stack" data-notices="error|Error|Could not save the settings.;warning|Warning|No microphone was found.;info|Note|The run had already ended.;success|Done|Saved"></div>
+      <div class="stack" data-notices="error|Could not save the settings.;warning|No microphone was found.;info|The run had already ended.;success|Saved"></div>
     </div>
   </section>
 
   <section>
-    <div class="head"><h2>[Values]</h2><p>As built in <code>components/ui.tsx</code></p></div>
+    <div class="head"><h2>Values</h2><p>As built in <code>components/ui.tsx</code></p></div>
     <div class="body"><dl>
-      <dt>Colour</dt><dd>error <code>danger</code> · warning <code>warn</code> (its label <code>warn-dark</code>) · info <code>blue</code> · success <code>ok</code></dd>
-      <dt>Mark</dt><dd>7px square, filled, 8px before the label; corners 2px, continuous: the small marks' <code>--radius</code></dd>
-      <dt>Label</dt><dd>Mono 12px, weight 500, capitals, tracked 0.12em, in brackets</dd>
+      <dt>Colour</dt><dd>error <code>danger</code> · warning <code>warn</code> · info <code>blue</code> · success <code>ok</code></dd>
+      <dt>Mark</dt><dd>7px square, filled, 10px before the message, centred on its first line; corners 2px, continuous: the small marks' <code>--radius</code></dd>
       <dt>Message</dt><dd>UI text 14px on a 20px line, in <code>foreground</code></dd>
       <dt>Frame</dt><dd>1px of the colour at 45%; 38px tall on one line; 8px between notices</dd>
       <dt>Corners</dt><dd>8px, continuous: the controls' <code>CONTROL_CORNERS</code>, from the theme's <code>radius-control</code></dd>
@@ -153,23 +150,21 @@ notes.pdf is over 20 MiB;success|Done|Copied"></div>
 const COPY = "The page runs on under the notices, as a conversation or a list of settings does. ".repeat(16);
 for (const copy of document.querySelectorAll("[data-copy]")) copy.textContent = COPY;
 
-// data-notices: "type|label|text|tooltip;…"
+// data-notices: "type|text|tooltip;…"
 const CLOSE = '<svg viewBox="0 0 256 256" aria-hidden="true" stroke="currentColor" stroke-linecap="round" stroke-width="16"><path d="M200 56 56 200M200 200 56 56"/></svg>';
 const part = (tag, name, text = "") => Object.assign(document.createElement(tag), { className: name, textContent: text });
 function fill(host) {
   host.replaceChildren(...host.dataset.notices.split(";").map((entry) => {
-    const [type, label, text, tip = ""] = entry.split("|");
+    const [type, text, tip = ""] = entry.split("|");
     const notice = part("div", `notice ${type}`);
     notice.setAttribute("role", "alert");
     notice.title = tip;
-    const lead = part("span", "lead");
-    lead.append(part("span", "mark"), part("span", "label", `[${label}]`));
     const close = part("button", "");
     close.type = "button";
     close.setAttribute("aria-label", "Dismiss");
     close.innerHTML = CLOSE;
     close.onclick = () => notice.remove();
-    notice.append(lead, part("span", "text", text), close);
+    notice.append(part("span", "mark"), part("span", "text", text), close);
     return notice;
   }));
 }

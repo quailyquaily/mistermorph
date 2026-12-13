@@ -2949,18 +2949,14 @@ function ConfirmRows(props: { rows: ConfirmRow[] }) {
 /* ---------- notices ---------- */
 
 type NoticeType = "error" | "warning" | "info" | "success";
-type NoticeItem = { id: string; type: NoticeType; text: string; label: string };
+type NoticeItem = { id: string; type: NoticeType; text: string };
 
-/**
- * A notice's one colour, by type, on its three parts: the hairline frame (the tints' "rest" step),
- * the square mark and the bracket label (warn's text is `warn-dark`, as everywhere). `name` is the
- * label's string.
- */
-export const NOTICE_TONES: Record<NoticeType, { frame: string; mark: string; label: string; name: string }> = {
-  error: { frame: "border-danger/45", mark: "bg-danger", label: "text-danger", name: "notice_error_label" },
-  warning: { frame: "border-warn/45", mark: "bg-warn", label: "text-warn-dark", name: "notice_warning_label" },
-  info: { frame: "border-blue/45", mark: "bg-blue", label: "text-blue", name: "notice_info_label" },
-  success: { frame: "border-ok/45", mark: "bg-ok", label: "text-ok", name: "notice_success_label" },
+/** A notice's one colour, by type, on its hairline frame (the tints' "rest" step) and its square mark. */
+export const NOTICE_TONES: Record<NoticeType, { frame: string; mark: string }> = {
+  error: { frame: "border-danger/45", mark: "bg-danger" },
+  warning: { frame: "border-warn/45", mark: "bg-warn" },
+  info: { frame: "border-blue/45", mark: "bg-blue" },
+  success: { frame: "border-ok/45", mark: "bg-ok" },
 };
 
 /**
@@ -2972,20 +2968,16 @@ export const NOTICE_BOX = `flex-row items-start gap-2.5 ${CONTROL_CORNERS} borde
 export const NOTICE_MARK = `size-[7px] rounded-(--radius) ${CONTINUOUS}`;
 
 /**
- * One line of the notice stack (design/DESIGN.md §7, Notices): the square mark and the mono label in
- * brackets in the type's colour, then the message, in a hairline of the same colour, with no tint and
- * no shadow. It floats over the page, so its ground is the page's own paper: without one the text
+ * One line of the notice stack (design/DESIGN.md §7, Notices): the square mark in the type's colour,
+ * then the message, in a hairline of the same colour, with no tint and no shadow. The colour alone
+ * says the type. It floats over the page, so its ground is the page's own paper: without one the text
  * under it would show through. A request that never reached the server is said in plain words, the
- * browser's own message in the tooltip. The label and the message share a line height, so the mark,
- * the label and the close button stay on the message's first line when it wraps.
+ * browser's own message in the tooltip. The mark and the close button stay centred on the message's
+ * first line when it wraps.
  */
 function NoticeLine(props: { item: NoticeItem }) {
   const tone = () => NOTICE_TONES[props.item.type];
   const network = () => props.item.type === "error" && isNetworkErrorMessage(props.item.text);
-  const label = () => props.item.label || String(translate(network() ? "notice_network_label" : tone().name, null as never));
-  const text = () => (network() ? String(translate("notice_network_text", null as never)) : props.item.text);
-  // Beside an enlarged label a phone has no room for the message: it goes under the label.
-  const stacked = () => isMobile() && textEnlarged();
   return (
     <View
       role="alert"
@@ -2993,20 +2985,13 @@ function NoticeLine(props: { item: NoticeItem }) {
       tooltip={network() ? <Tip text={props.item.text} /> : undefined}
       testID={`notice-${props.item.type}`}
     >
-      <View class={`min-w-0 shrink grow ${stacked() ? "" : "flex-row items-start gap-2.5"}`}>
-        <View class="shrink-0 flex-row items-center gap-2">
-          <View class={`${NOTICE_MARK} ${tone().mark}`} accessibilityElementsHidden testID="notice-mark" />
-          <Text
-            class={`font-mono text-xs text-(--text-xs) font-medium uppercase leading-(--leading-20) tracking-[0.12em] ${tone().label}`}
-            style={{ numberOfLines: 1 }}
-            testID="notice-label"
-          >
-            {`[${label()}]`}
-          </Text>
-        </View>
-        <View class="min-w-0 shrink grow" selectable testID="notice-text">
-          <Text class="text-sm text-(--text-sm) leading-(--leading-20) text-foreground">{text()}</Text>
-        </View>
+      <View class="min-h-(--leading-20) shrink-0 justify-center">
+        <View class={`${NOTICE_MARK} ${tone().mark}`} accessibilityElementsHidden testID="notice-mark" />
+      </View>
+      <View class="min-w-0 shrink grow" selectable testID="notice-text">
+        <Text class="text-sm text-(--text-sm) leading-(--leading-20) text-foreground">
+          {network() ? String(translate("notice_network_text", null as never)) : props.item.text}
+        </Text>
       </View>
       <View class="min-h-(--leading-20) shrink-0 justify-center">
         <Button variant="plain" size="xxs" iconOnly icon="PhX" title="Dismiss" class="-my-0.5" onPress={() => dismissNotice(props.item.id)} />
