@@ -1,5 +1,5 @@
 ---
-branch: factory/FT302-narrow-bottom-nav
+branch: factory/FT303-narrow-bottom-nav
 round: 0
 ---
 # Phone bottom navigation: narrow the expanded capsule for four items
