@@ -1,6 +1,6 @@
 ---
 branch: factory/FT293-topic-list-and-composer-tweaks
-round: 1
+round: 2
 ---
 # Topic list load size, hide "load old" button, drop composer disclaimer
 
@@ -74,3 +74,31 @@ notes:
 - [P3] web/console-nsh/pages/chat/ChatPage.tsx:55: no test covers "no room while the keyboard is up".
 - Verified by running: gofmt/vet clean; go test fails only in skillscmd (umask 0077, fails on master too, no Go files touched); nsh check pass; scripts/test.sh 254 files 0 failed (313s). Load-older row verified with the real runtime over 1..101 topics (cursor only when another page exists, incl. exactly 50/100) — the row now shows for agents with 51-100 topics incl. filtered views. Safe area measured across iPhone/Android/iPad/desktop; job toolbars on iPhone moved from 8pt to 42pt clear of the indicator.
 - Not checked: real device; on-screen keyboard over an open topic.
+
+## factory · 2026-12-13 10:55
+
+Built on factory/FT293-topic-list-and-composer-tweaks (round 2, 3 commits + a merge of master, head 4b912e33). Branch pushed.
+
+What was built (fix round: the review's fix: list and owner notes since the last factory section)
+- [P1] Point 1 now matches the owner's words: opening a topic loads half the tasks — CHAT_HISTORY_LIMIT in pages/chat/chatController.ts is 50. The topic list's own page size stays TOPIC_PAGE_LIMIT 50.
+- [P1] Solo on a phone frees the room the note used to take: the sunk navigation panel is 24pt (handle + tap area) and the PEEK_NOTE_LINE font-size growth is gone. The composer sits 34pt above the window foot, 68pt with a home indicator (was 50pt / 84pt), still clear of the safe area.
+- [P3] docs/feat/feat_20261120_console_local_cache.md now says 50 (both lines); docs/console/mobile-bottom-nav.md describes the new panel.
+- [P3] Dead note code removed from lib/shell.ts, components/frame/MobileBottomNav.tsx and pages/chat/ChatPage.tsx; footerText removed from components/chat/ChatComposer.tsx and the component gallery demo (pages/ui-components/demos/chat.tsx).
+
+Decisions
+- Panel height 24pt: the handle plus a small tap area; without a home indicator 24pt is the whole target, under the 44pt the repo aims for — a taller panel would give back the freed space. Taken as the reasonable default.
+- CACHE_VERSION in lib/cacheFiles.ts raised 1 → 2 (not on the review's list): the phone app keys stored conversations by page size, so old copies would otherwise outlive their topic. Cost: one launch with an empty cache.
+- Reading of point 1 confirmed: it means the tasks loaded when a topic opens (CHAT_HISTORY_LIMIT), not the topic list's page size. Both are 50 now, so the ambiguity no longer changes the result.
+
+Installs
+- None.
+
+Test result
+- nsh check: pass. Console required run web/console-nsh/scripts/test.sh: 254 files, 0 failed (three files ran once more by themselves and passed).
+- Repo test test -z "$(gofmt -l .)" && go vet ./... && go test ./...: gofmt and vet pass; go test fails only in cmd/mistermorph/skillscmd at insight_remote_skill_install_test.go:190 (skill folder mode -rwx------ want 0755). This is the machine's umask 0077, not this change: the same test fails the same way on origin/master, and the change touches no Go code (Console TS/JS and docs only). Passing under umask 022.
+- The branch merges cleanly with origin/master; after merging master (FT295) nsh check and the 12 test files nearest the change pass.
+
+Not checked
+- A real iPhone or Android device, or a screen reader.
+- The one-time cache clear has no test of its own.
+- The composer with the software keyboard up (the extra room should then be 0): the test tools cannot raise a keyboard in the full Console.
