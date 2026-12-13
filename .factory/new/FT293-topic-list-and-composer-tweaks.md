@@ -60,3 +60,17 @@ Not checked
 - A real iPhone or Android device.
 - The composer with the software keyboard up (the extra room should then be 0): the test tools cannot raise a keyboard in the full Console.
 - Flag for the reviewer/owner: whether "tasks loaded in a topic" meant the conversation history page (CHAT_HISTORY_LIMIT, still 100) rather than the topic list. This build read it as the topic list's page size.
+
+## factory · review · 2026-12-13 08:58
+head: a15359002c580cfa29437023b2c7d38b740fc0b1
+verdict: fix
+fix:
+- [P1] web/console-nsh/pages/chat/chatController.ts:187: point 1 is not done as written — the owner wrote "topic 中每次默认加载的 tasks 数量" (tasks loaded in a topic), and this change halved the *topic list* page size (TOPIC_PAGE_LIMIT 50) instead. Opening a topic still sends `/tasks?limit=100` (`CHAT_HISTORY_LIMIT`, line 3328). Set CHAT_HISTORY_LIMIT to 50 so opening a topic loads half the tasks. Confirm with the owner whether the topic list should stay at 50 (the plan flagged this reading).
+- [P2] web/console-nsh/pages/chat/ChatPage.tsx:566, components/frame/mobileBar.tsx:29-31: Solo on a phone frees no space — the composer still sits 84pt above the window foot (50pt without a home indicator) and the panel under it is now blank except its handle, still growing 40→48pt at the largest font for a note that is no longer drawn. Shrink the panel to the handle plus a tap area and drop the PEEK_NOTE_LINE growth.
+notes:
+- [P3] docs/feat/feat_20261120_console_local_cache.md:110: still says `/topics?limit=100`; line 134 was updated, this one was not.
+- [P3] web/console-nsh/lib/shell.ts:145-150, components/frame/MobileBottomNav.tsx:680,800-809: the panel's note code is now dead (its only caller passes ""); empty text node still drawn, comments still describe a footer line.
+- [P3] web/console-nsh/components/chat/ChatComposer.tsx:142,1283: only the component gallery still uses `footerText`.
+- [P3] web/console-nsh/pages/chat/ChatPage.tsx:55: no test covers "no room while the keyboard is up".
+- Verified by running: gofmt/vet clean; go test fails only in skillscmd (umask 0077, fails on master too, no Go files touched); nsh check pass; scripts/test.sh 254 files 0 failed (313s). Load-older row verified with the real runtime over 1..101 topics (cursor only when another page exists, incl. exactly 50/100) — the row now shows for agents with 51-100 topics incl. filtered views. Safe area measured across iPhone/Android/iPad/desktop; job toolbars on iPhone moved from 8pt to 42pt clear of the indicator.
+- Not checked: real device; on-screen keyboard over an open topic.
