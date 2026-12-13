@@ -573,11 +573,6 @@ tools:
     #   - name: MY_FIXED_TOKEN
     #     value: "xxxxxx"
     injected_env_vars: []
-    # Optional command prefix before execution, for tools such as RTK.
-    # Example: binary "rtk" turns `git status` into `rtk git status`.
-    rewrite:
-      enabled: false
-      binary: ""
     # Linux and macOS: a command the agent marks `elevated: true` runs as root through
     # `sudo -k -A`, after the user approves it in a system dialog on this machine that shows the
     # command. Every command needs its own approval, and the password goes to sudo only.

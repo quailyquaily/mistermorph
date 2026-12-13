@@ -35,15 +35,23 @@ func TestTopicActivityRouteListsUnfinishedTasksAndSuccessfulCompletions(t *testi
 	req := httptest.NewRequest(http.MethodGet, "/topics/activity", nil)
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
+	asked := time.Now()
 	mux.ServeHTTP(rec, req)
+	answered := time.Now()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
 	var payload struct {
+		Now    string          `json:"now"`
 		Topics []TopicActivity `json:"topics"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
+	}
+	// The runtime's time, in UTC: what a client compares the completion times with.
+	serverNow, err := time.Parse(time.RFC3339Nano, payload.Now)
+	if err != nil || !strings.HasSuffix(payload.Now, "Z") || serverNow.Before(asked) || serverNow.After(answered) {
+		t.Fatalf("now = %q (%v), want a UTC time from %v to %v", payload.Now, err, asked, answered)
 	}
 	want := []TopicActivity{
 		{ID: "alpha", Status: "running", Running: 2, Queued: 1},
@@ -79,8 +87,12 @@ func TestTopicActivityRouteListsUnfinishedTasksAndSuccessfulCompletions(t *testi
 	req.Header.Set("Authorization", "Bearer token")
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
-	if body := rec.Body.String(); body != "{\"topics\":[]}\n" {
-		t.Fatalf("empty body = %q", body)
+	var empty map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &empty); err != nil {
+		t.Fatal(err)
+	}
+	if len(empty) != 2 || string(empty["topics"]) != "[]" || len(empty["now"]) == 0 {
+		t.Fatalf("empty body = %q", rec.Body.String())
 	}
 }
 

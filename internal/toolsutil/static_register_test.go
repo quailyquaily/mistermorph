@@ -23,8 +23,6 @@ func TestStaticRegistryConfigFromReaderOwnsStaticToolConfiguration(t *testing.T)
 	reader.Set("file_state_dir", stateDir)
 	reader.Set("file_cache_dir", cacheDir)
 	reader.Set("contacts.dir_name", "people")
-	reader.Set("tools.bash.rewrite.enabled", true)
-	reader.Set("tools.bash.rewrite.binary", "sandbox-shell")
 	reader.Set("tools.bash.injected_env_vars", []map[string]any{{"name": "TOKEN", "value": "secret"}})
 	reader.Set("tools.contacts_send.enabled", true)
 	reader.Set("lark.app_id", "lark-id")
@@ -50,9 +48,6 @@ func TestStaticRegistryConfigFromReaderOwnsStaticToolConfiguration(t *testing.T)
 	cfg, err := StaticRegistryConfigFromReader(reader)
 	if err != nil {
 		t.Fatalf("StaticRegistryConfigFromReader() error = %v", err)
-	}
-	if !cfg.Bash.Rewrite.Enabled || cfg.Bash.Rewrite.Binary != "sandbox-shell" {
-		t.Fatalf("bash rewrite = %#v", cfg.Bash.Rewrite)
 	}
 	if len(cfg.Bash.InjectedEnvVars) != 1 || cfg.Bash.InjectedEnvVars[0].Name != "TOKEN" {
 		t.Fatalf("bash injected env = %#v", cfg.Bash.InjectedEnvVars)

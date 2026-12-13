@@ -28,8 +28,7 @@ import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../frame/glassB
 import { gutterX, gutterY } from "../frame/metrics";
 import { createArrivalTint, createScrollEdges, SCROLLBAR } from "../motion";
 import { withAlpha } from "../motion/color";
-import { solidBox, solidStateStyles } from "../solidLook";
-import { BAR_ICON_SIZE, DISABLED_OPACITY, Icon, type IconName, StatusMark, Tip, TipButton } from "../ui";
+import { Button, DISABLED_OPACITY, Icon, type IconName, StatusMark, Tip, TipButton } from "../ui";
 import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import type { TodoRun, TodoState, TodoTask } from "./todo-state";
 import { TodoViewRule, todoViewRuleColor, todoViewSagCenter, TodoViewTabs } from "./TodoViewTabs";
@@ -97,8 +96,6 @@ export const TODO_ROW_HEIGHT = 44;
 export const TODO_SEARCH_WIDTH = 260;
 export const TODO_SEARCH_HEIGHT = 34;
 export const TODO_SEARCH_PHONE_HEIGHT = 44;
-/** Add in a desktop's head: a primary circle as tall as the search field. */
-export const TODO_ADD_SIZE = 34;
 /** A row's buttons: a 32pt circle with a 16pt glyph on a desktop, a 44pt target with an 18pt one on a phone. */
 export const todoRowButton = (mobile: boolean) => (mobile ? { side: 44, icon: 18 } : { side: 32, icon: 16 });
 /** The room of a desktop row's two buttons (each 32pt, 4pt before, between and after them), kept by Heartbeat's row, which has none. */
@@ -473,22 +470,17 @@ export function TodoIndex(props: {
           <If when={!props.mobile}>
             <View class="min-w-0 shrink flex-row items-center gap-3">
               {search()}
-              <TipButton
-                onPress={() => state.addTask()}
+              <Button
+                variant="primary"
+                size="sm"
+                align="center"
+                icon="PhPlus"
+                label={t("todo_action_add")}
                 disabled={state.loading()}
-                accessibilityLabel={t("todo_action_add")}
-                tooltip={<Tip text={t("todo_action_add")} />}
-                hitSlop={touchSlop(TODO_ADD_SIZE, TODO_ADD_SIZE, 12)}
+                onPress={() => state.addTask()}
+                class="shrink-0"
                 testID="todo-add"
-                class={`relative shrink-0 items-center justify-center rounded-full transition-colors duration-[180ms] ${solidBox("primary")} ${state.loading() ? DISABLED_OPACITY : ""}`}
-                style={{ width: TODO_ADD_SIZE, height: TODO_ADD_SIZE, boxShadow: solidStateStyles("primary").style?.boxShadow }}
-                hoverStyle={solidStateStyles("primary").hoverStyle}
-                focusVisibleStyle={solidStateStyles("primary").focusVisibleStyle}
-                activeStyle={solidStateStyles("primary").activeStyle}
-                disabledStyle={solidStateStyles("primary").disabledStyle}
-              >
-                <Icon name="PhPlus" size={BAR_ICON_SIZE} color="primary-foreground" />
-              </TipButton>
+              />
             </View>
           </If>
           {/* The page's views, as tabs (the flow only where the runtime knows which job uses which). */}
