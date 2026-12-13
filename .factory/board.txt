@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
 4 at your gates | 5 with the agent | 276 done | 35 sent back
-Drawn Dec 13, 09:33 | https://github.com/quailyquaily/mistermorph
+Drawn Dec 13, 09:40 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (5)                                 never built
     FT9     37d  Guard: redact streamed tool output instead of dropping it
@@ -15,17 +15,16 @@ BACKLOG (5)                                 never built
                  ! Check the file: a section heading not in the form ## name ·
                    YYYY-MM-DD HH:MM
 
-NEW (5)                                     avg stay 2h
-    FT295    2h  Mobile: make the focus button circular
+NEW (4)                                     avg stay 2h
     FT297    1h  Page title shows the agent name
-    FT298   58m  Unify list title font sizes: desktop 14px, mobile 16px
-    FT293   22m  Topic list load size, hide "load old" button, drop composer
+    FT298    1h  Unify list title font sizes: desktop 14px, mobile 16px
+    FT293   30m  Topic list load size, hide "load old" button, drop composer
                  disclaimer
-    FT294    1m  Reorder jobs/contacts; move contacts entry into More menu on
+    FT294    7m  Reorder jobs/contacts; move contacts entry into More menu on
                  mobile
 
-REVIEW (0)                                  avg stay 34m
-    Nothing here
+REVIEW (1)                                  avg stay 34m
+    FT295    1m  Mobile: make the focus button circular
 
 READY (4) [!]                               avg stay 5h
   * FT286    5h  Keep Solo thread activity and unread markers in sync (round 2)
