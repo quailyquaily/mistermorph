@@ -13,7 +13,7 @@
 // (AgentSwitcher's `AgentList`, the sidebar switcher's rows). Escape, Android's Back or a press
 // outside closes either.
 import type { JSX, ViewRef } from "nsh";
-import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, platform, reduceMotion, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, platform, reduceMotion, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import {
   closeMobileMore,
@@ -290,15 +290,20 @@ export function MobileBottomMenus(
       <BottomSheet open={mobileMoreOpen()} label={t("nav_more")} onClose={closeMobileMore} testID="mobile-more" onFrame={(frame) => props.onSheetLayout?.("mobile-more", frame)}
         onProgress={(progress, open) => props.onSheetProgress?.("mobile-more", progress, open)}
       >
-        {() => (
-          <View class="shrink">
-            <NavList items={moreItems()} mobile onNavigate={navigateTo} testPrefix="mobile-more" />
-            <If when={BottomLeft}>
-              <View class="border-t border-line-soft px-3 pb-3 pt-2">
-                {BottomLeft?.({ selectedEndpointItem: selectedEndpointItem(), currentPath: currentPath(), t })}
-              </View>
-            </If>
-          </View>
+        {(contentMax) => (
+          // As tall as its rows, up to the sheet's room; past that (a phone on its side) they scroll,
+          // as the agents do. The view in it clips, so no icon adds its own size to what scrolls
+          // (PickerList, PORTING.md).
+          <Scroll class="shrink" style={{ maxHeight: contentMax }} testID="mobile-more-scroll">
+            <View class="overflow-hidden">
+              <NavList items={moreItems()} mobile onNavigate={navigateTo} testPrefix="mobile-more" />
+              <If when={BottomLeft}>
+                <View class="border-t border-line-soft px-3 pb-3 pt-2">
+                  {BottomLeft?.({ selectedEndpointItem: selectedEndpointItem(), currentPath: currentPath(), t })}
+                </View>
+              </If>
+            </View>
+          </Scroll>
         )}
       </BottomSheet>
       <BottomSheet open={agentMenuOpen()} label={t("endpoint_switcher_title")} onClose={() => setAgentMenuOpen(false)} testID="mobile-agents"

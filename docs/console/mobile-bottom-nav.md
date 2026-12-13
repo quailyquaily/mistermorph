@@ -144,5 +144,6 @@ switched on part-way, the panel and its content are there at once, after the pag
   way up and at the top, another destination and a restored place, a short list, a topic page, and
   the unchanged desktop.
 - `web/console-nsh/tests/mobile-bottom-nav.test.tsx`: slot geometry in both states on narrow,
-  large-text and landscape phones, the pill on its slot, More and the agent from either state, and
-  the resize timing with and without reduced motion.
+  large-text and landscape phones, the pill on its slot, More and the agent from either state, More's
+  rows scrolling in their sheet on a short phone on its side, and the resize timing with and without
+  reduced motion.

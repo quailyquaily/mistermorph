@@ -2,11 +2,13 @@
 // none reaching under another, each wide enough to press, on the narrowest phones, in landscape and
 // with larger text, expanded (icons over labels) and compact (icons only); the active pill covers
 // its own slot and no other; and More and the agent open the same sheet: as wide as the window less
-// the bar's margins, above the bar, and no taller than its rows. When it expands and compacts:
-// tests/mobile-nav-scroll.test.tsx.
+// the bar's margins, above the bar, and no taller than its rows, which scroll in it where they do
+// not fit (a short phone on its side). When it expands and compacts: tests/mobile-nav-scroll.test.tsx.
 import { expect, open, test } from "nsh/test";
 import { BAR_SIDE, MOBILE_NAV_EXPANDED_HEIGHT, MOBILE_NAV_HEIGHT, mobileNavSlots, mobileSheetFrame, NAV_EXPANDED_MAX_WIDTH, NAV_SLOT_EXPANDED_MAX, NAV_SLOT_MAX } from "../components/frame/mobileBar";
+import { POPUP_TITLE_HEIGHT } from "../components/ui";
 import { POPUP_GAP, POPUP_MAX_WIDTH } from "../lib/mobilePopup";
+import { openConsole } from "./harness";
 
 type Frame = { x: number; y: number; w: number; h: number; from?: number };
 
@@ -411,6 +413,56 @@ test("with reduced motion More and the agents are in place at once, in the same 
   }
   await moving.app.dispose();
   await still.app.dispose();
+});
+
+test("More's sheet is as tall as its rows where they fit, with nothing to scroll", async () => {
+  const { app, frames } = await openNav(390, 844);
+  await app.press("id:mobile-nav-more");
+  await app.waitFor("id:mobile-more-settings");
+  await app.waitUntil(() => Boolean(frames()["mobile-more"]));
+  const contacts = app.layout("id:mobile-more-contacts")!;
+  const settings = app.layout("id:mobile-more-settings")!;
+  expect(settings).toMatchObject({ hidden: false, clipped: false });
+  // The title, the four rows with 4pt over and under them, and the hairlines.
+  const rows = settings.y + settings.height - contacts.y;
+  expect(rows).toBe(4 * contacts.height);
+  expect(Math.abs(frames()["mobile-more"].h - (POPUP_TITLE_HEIGHT + rows + 2 * 4 + 2))).toBeLessThanOrEqual(1);
+  await expect(app.scroll("id:mobile-more-scroll", 100)).rejects.toThrow("cannot scroll");
+  await app.dispose();
+});
+
+test("on a short phone on its side More's rows scroll in the sheet, and Settings takes its press", async () => {
+  // The whole console: the sheet stands above the bar, and a press on a row opens its page.
+  const { app } = await openConsole({
+    location: "/e/default/todo",
+    width: 640,
+    height: 320,
+    api: { "GET /proxy:/tasks": { body: { items: [] } } },
+  });
+  await app.waitFor("id:mobile-bottom-nav");
+  await app.press("id:mobile-nav-more");
+  await app.waitFor("id:mobile-more-contacts");
+  const box = () => app.layout("id:mobile-more-scroll")!;
+  const settings = () => app.layout("id:mobile-more-settings")!;
+  // The four rows do not fit: the last one starts past the foot of the sheet's box.
+  await app.waitUntil(() => box().height > 0 && settings().height > 0);
+  expect(settings().y).toBeGreaterThanOrEqual(box().y + box().height);
+  expect(settings().clipped).toBe(true);
+  // Scrolled to the end it is whole, 4pt over the box's foot, with no empty stretch under it; the
+  // box is all inside the sheet.
+  await app.scroll("id:mobile-more-scroll", 400);
+  await app.waitUntil(() => !settings().clipped);
+  expect(settings().y).toBeGreaterThanOrEqual(box().y);
+  expect(settings().y + settings().height + 4).toBe(box().y + box().height);
+  const sheet = app.layout("id:mobile-more-sheet")!;
+  expect(box().y + box().height).toBeLessThanOrEqual(sheet.y + sheet.height);
+
+  await app.press("id:mobile-more-settings");
+  await app.waitFor("id:mobile-more", { state: "gone" });
+  await app.waitFor("id:settings-section-agent");
+  const opened = () => app.host.calls().filter((call) => call.name === "morph.history").at(-1)?.data as { url?: string } | undefined;
+  await app.waitUntil(() => opened()?.url === "/e/default/settings");
+  await app.dispose();
 });
 
 test("the agents' sheet is as tall as its rows, with no empty stretch to scroll", async () => {
