@@ -47,6 +47,7 @@ func TestTodoTasksRouteRoundTrip(t *testing.T) {
 	settings.Set("llm.inference_provider", "openai")
 	settings.Set("llm.model", "default-model")
 	settings.Set("llm.routes.main_loop.profile", "batch")
+	settings.Set("llm.routes.awareness.profile", "reasoning")
 	settings.Set("llm.profiles", map[string]any{
 		"reasoning": map[string]any{"inference_provider": "xai", "model": "reasoning-model"},
 		"batch":     map[string]any{"model": "batch-model"},
@@ -101,12 +102,38 @@ func TestTodoTasksRouteRoundTrip(t *testing.T) {
 			InferenceProvider string `json:"inference_provider"`
 			Model             string `json:"model"`
 		} `json:"llm_default_route"`
+		JobsDefaultRoute *struct {
+			Name              string `json:"name"`
+			InferenceProvider string `json:"inference_provider"`
+			Model             string `json:"model"`
+		} `json:"jobs_default_route"`
 		ChatOptions []struct {
 			ChatID   string `json:"chat_id"`
 			Platform string `json:"platform"`
 			Type     string `json:"type"`
 			Name     string `json:"name"`
 		} `json:"chat_options"`
+	}
+	var putPayload struct {
+		LLMDefaultRoute struct {
+			Name              string `json:"name"`
+			InferenceProvider string `json:"inference_provider"`
+			Model             string `json:"model"`
+		} `json:"llm_default_route"`
+		JobsDefaultRoute *struct {
+			Name              string `json:"name"`
+			InferenceProvider string `json:"inference_provider"`
+			Model             string `json:"model"`
+		} `json:"jobs_default_route"`
+	}
+	if err := json.Unmarshal(putRec.Body.Bytes(), &putPayload); err != nil {
+		t.Fatalf("invalid PUT json: %v", err)
+	}
+	if putPayload.LLMDefaultRoute.Name != "default" || putPayload.LLMDefaultRoute.InferenceProvider != "openai" || putPayload.LLMDefaultRoute.Model != "default-model" {
+		t.Fatalf("unexpected PUT default llm route: %#v", putPayload.LLMDefaultRoute)
+	}
+	if putPayload.JobsDefaultRoute == nil || putPayload.JobsDefaultRoute.Name != "reasoning" || putPayload.JobsDefaultRoute.InferenceProvider != "xai" || putPayload.JobsDefaultRoute.Model != "reasoning-model" {
+		t.Fatalf("unexpected PUT jobs default llm route: %#v", putPayload.JobsDefaultRoute)
 	}
 	if err := json.Unmarshal(getRec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("invalid json: %v", err)
@@ -135,12 +162,120 @@ func TestTodoTasksRouteRoundTrip(t *testing.T) {
 		payload.LLMProfiles[2].Name != "reasoning" || payload.LLMProfiles[2].InferenceProvider != "xai" || payload.LLMProfiles[2].Model != "reasoning-model" {
 		t.Fatalf("unexpected llm profiles: %#v", payload.LLMProfiles)
 	}
-	if payload.LLMDefaultRoute.Name != "default" || payload.LLMDefaultRoute.InferenceProvider != "openai" || payload.LLMDefaultRoute.Model != "batch-model" {
+	if payload.LLMDefaultRoute.Name != "default" || payload.LLMDefaultRoute.InferenceProvider != "openai" || payload.LLMDefaultRoute.Model != "default-model" {
 		t.Fatalf("unexpected default llm route: %#v", payload.LLMDefaultRoute)
+	}
+	if payload.JobsDefaultRoute == nil || payload.JobsDefaultRoute.Name != "reasoning" || payload.JobsDefaultRoute.InferenceProvider != "xai" || payload.JobsDefaultRoute.Model != "reasoning-model" {
+		t.Fatalf("unexpected jobs default llm route: %#v", payload.JobsDefaultRoute)
 	}
 	if len(payload.ChatOptions) != 2 || payload.ChatOptions[0].ChatID != "tg:-100" || payload.ChatOptions[0].Name != "Project Room" || payload.ChatOptions[1].Name != "tg:-200" {
 		t.Fatalf("unexpected chat options: %#v", payload.ChatOptions)
 	}
+}
+
+func TestTodoTasksRouteJobsDefaultRouteFallback(t *testing.T) {
+	t.Run("heartbeat fallback when awareness is unset", func(t *testing.T) {
+		stateDir := t.TempDir()
+		settings := viper.New()
+		settings.Set("file_state_dir", stateDir)
+		settings.Set("llm.inference_provider", "openai")
+		settings.Set("llm.model", "default-model")
+		settings.Set("llm.routes.main_loop.profile", "privacy")
+		settings.Set("llm.routes.heartbeat.profile", "ds")
+		settings.Set("llm.profiles", map[string]any{
+			"privacy": map[string]any{"inference_provider": "ollama", "model": "qwen4-35b-a3b-ultra"},
+			"ds":      map[string]any{"inference_provider": "deepseek", "model": "deepseek-ai/DeepSeek-V4.1-Flash"},
+		})
+
+		mux := http.NewServeMux()
+		RegisterRoutes(mux, RoutesOptions{
+			Mode:                "serve",
+			AuthToken:           "token",
+			AgentSettingsReader: settings,
+			RuntimePaths:        testRuntimePaths(stateDir),
+		})
+
+		for _, method := range []string{http.MethodGet, http.MethodPut} {
+			var body *strings.Reader
+			if method == http.MethodPut {
+				body = strings.NewReader(`{"tasks":[]}`)
+			}
+			var req *http.Request
+			if body != nil {
+				req = httptest.NewRequest(method, "/todo/tasks", body)
+			} else {
+				req = httptest.NewRequest(method, "/todo/tasks", nil)
+			}
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s status = %d, want 200 (%s)", method, rec.Code, rec.Body.String())
+			}
+			var payload struct {
+				LLMDefaultRoute  runtimeLLMProfileOption  `json:"llm_default_route"`
+				JobsDefaultRoute *runtimeLLMProfileOption `json:"jobs_default_route"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("%s invalid json: %v", method, err)
+			}
+			if payload.LLMDefaultRoute.Name != "default" || payload.LLMDefaultRoute.InferenceProvider != "openai" || payload.LLMDefaultRoute.Model != "default-model" {
+				t.Fatalf("%s llm_default_route = %#v, want built-in default openai/default-model", method, payload.LLMDefaultRoute)
+			}
+			if payload.JobsDefaultRoute == nil || payload.JobsDefaultRoute.Name != "ds" || payload.JobsDefaultRoute.InferenceProvider != "deepseek" || payload.JobsDefaultRoute.Model != "deepseek-ai/DeepSeek-V4.1-Flash" {
+				t.Fatalf("%s jobs_default_route = %#v, want heartbeat profile ds", method, payload.JobsDefaultRoute)
+			}
+		}
+	})
+
+	t.Run("omitted when neither awareness nor heartbeat is configured", func(t *testing.T) {
+		stateDir := t.TempDir()
+		settings := viper.New()
+		settings.Set("file_state_dir", stateDir)
+		settings.Set("llm.inference_provider", "openai")
+		settings.Set("llm.model", "default-model")
+		settings.Set("llm.routes.main_loop.profile", "privacy")
+		settings.Set("llm.profiles", map[string]any{
+			"privacy": map[string]any{"inference_provider": "ollama", "model": "qwen4-35b-a3b-ultra"},
+		})
+
+		mux := http.NewServeMux()
+		RegisterRoutes(mux, RoutesOptions{
+			Mode:                "serve",
+			AuthToken:           "token",
+			AgentSettingsReader: settings,
+			RuntimePaths:        testRuntimePaths(stateDir),
+		})
+
+		for _, method := range []string{http.MethodGet, http.MethodPut} {
+			var req *http.Request
+			if method == http.MethodPut {
+				req = httptest.NewRequest(method, "/todo/tasks", strings.NewReader(`{"tasks":[]}`))
+			} else {
+				req = httptest.NewRequest(method, "/todo/tasks", nil)
+			}
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s status = %d, want 200 (%s)", method, rec.Code, rec.Body.String())
+			}
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+				t.Fatalf("%s invalid json: %v", method, err)
+			}
+			if _, exists := raw["jobs_default_route"]; exists {
+				t.Fatalf("%s jobs_default_route should be omitted when awareness and heartbeat are unconfigured, got %s", method, string(raw["jobs_default_route"]))
+			}
+			var defaultRoute runtimeLLMProfileOption
+			if err := json.Unmarshal(raw["llm_default_route"], &defaultRoute); err != nil {
+				t.Fatalf("%s invalid llm_default_route: %v", method, err)
+			}
+			if defaultRoute.Name != "default" || defaultRoute.InferenceProvider != "openai" || defaultRoute.Model != "default-model" {
+				t.Fatalf("%s llm_default_route = %#v, want built-in default openai/default-model", method, defaultRoute)
+			}
+		}
+	})
 }
 
 func TestTodoTasksRouteIncludesContactChatsWithoutExternalFetch(t *testing.T) {

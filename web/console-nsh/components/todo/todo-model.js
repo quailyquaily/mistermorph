@@ -1936,13 +1936,13 @@ function chatItem(items, task) {
   );
 }
 
-function llmProfileMenuItems(defaultRouteModel, profiles, vendorMeta) {
-  const defaultVendor = vendorMeta(defaultRouteModel);
+function llmProfileMenuItems(jobsDefaultRouteModel, profiles, vendorMeta) {
+  const defaultVendor = vendorMeta(jobsDefaultRouteModel);
   return [
     {
       id: "llm-profile-none",
       title: t("todo_llm_profile_none"),
-      subtitle: defaultRouteModel,
+      subtitle: jobsDefaultRouteModel,
       value: "",
       llmProfile: true,
       image: defaultVendor.icon || undefined,

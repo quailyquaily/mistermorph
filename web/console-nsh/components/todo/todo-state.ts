@@ -246,7 +246,7 @@ export function createTodoState() {
   const stops = signal<Map<string, TodoStop>>(new Map());
   let stopPollTimer: ReturnType<typeof setTimeout> | null = null;
   const chatOptions = signal<any[]>([]);
-  const llmDefaultRouteModel = signal("");
+  const llmJobsDefaultRouteModel = signal("");
   const llmProfiles = signal<any[]>([]);
   const selectedTaskKey = signal("");
   const selectedTaskDraft = signal<TodoTask | null>(null);
@@ -359,7 +359,7 @@ export function createTodoState() {
 
   const chatMenuItems = computed<TodoMenuItem[]>(() => model.chatMenuItems(chatOptions()));
   const llmProfileMenuItems = computed<TodoMenuItem[]>(() =>
-    model.llmProfileMenuItems(llmDefaultRouteModel(), llmProfiles(), modelVendorMeta),
+    model.llmProfileMenuItems(llmJobsDefaultRouteModel(), llmProfiles(), modelVendorMeta),
   );
   const heartbeatIndexMeta = computed(() => {
     if (loading() || heartbeatLoading()) {
@@ -887,7 +887,9 @@ export function createTodoState() {
 
   function applyOptions(data: any) {
     chatOptions.set(model.normalizeChatOptions(data?.chat_options) as any[]);
-    llmDefaultRouteModel.set(trimText(data?.llm_default_route?.model));
+    llmJobsDefaultRouteModel.set(
+      trimText(data?.jobs_default_route?.model) || trimText(data?.llm_default_route?.model),
+    );
     llmProfiles.set(model.normalizeLLMProfiles(data?.llm_profiles) as any[]);
   }
 

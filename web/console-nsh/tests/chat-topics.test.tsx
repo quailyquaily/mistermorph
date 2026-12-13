@@ -370,7 +370,8 @@ test("a TODO topic finds its item by job_id: its model while the item is listed,
       "GET /proxy:/todo/tasks": () => ({
         body: {
           tasks: jobs,
-          llm_default_route: { inference_provider: "openai", model: "gpt-5.2" },
+          llm_default_route: { inference_provider: "ollama", model: "qwen4-35b-a3b-ultra" },
+          jobs_default_route: { name: "ds", inference_provider: "deepseek", model: "deepseek-ai/DeepSeek-V4.1-Flash" },
           llm_profiles: [{ name: "batch", inference_provider: "xai", model: "grok-4" }],
         },
       }),
@@ -380,7 +381,8 @@ test("a TODO topic finds its item by job_id: its model while the item is listed,
   await app.waitFor("text:Done.");
   await app.waitFor("Old digest");
   await app.waitUntil(() => app.texts().some((text) => text.endsWith("· grok-4")));
-  expect(app.texts().filter((text) => text.endsWith("· gpt-5.2")).length).toBe(1);
+  expect(app.texts().filter((text) => text.endsWith("· deepseek-ai/DeepSeek-V4.1-Flash")).length).toBe(1);
+  expect(app.texts().some((text) => text.endsWith("· qwen4-35b-a3b-ultra"))).toBe(false);
   // The topic's toolbar (Start, View Job) is the item's, found by its job_id.
   await app.waitFor("id:chat-todo-job-bar");
   await app.waitUntil(() => app.enabled("id:chat-todo-job-view"));

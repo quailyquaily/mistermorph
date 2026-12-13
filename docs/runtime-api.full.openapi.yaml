@@ -5501,6 +5501,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LLMProfile'
+        privacy:
+          allOf:
+          - $ref: '#/components/schemas/LLMProfile'
+          description: Model resolved for the privacy route (incognito topics without an explicit profile);
+            omitted when llm.routes.privacy is not configured.
+        jobs_default_route:
+          allOf:
+          - $ref: '#/components/schemas/LLMProfile'
+          description: Model resolved for scheduled jobs with no llm_profile (llm.routes.awareness, falling
+            back to llm.routes.heartbeat, then the built-in default); omitted when neither awareness nor
+            heartbeat is configured.
       required:
       - default
       - items
@@ -6249,7 +6260,17 @@ components:
         heartbeat_enabled:
           type: boolean
         llm_default_route:
-          $ref: '#/components/schemas/LLMProfile'
+          allOf:
+          - $ref: '#/components/schemas/LLMProfile'
+          description: Built-in default profile from top-level llm.* (name "default"), used when a job
+            names no profile and neither llm.routes.awareness nor llm.routes.heartbeat is configured.
+        jobs_default_route:
+          allOf:
+          - $ref: '#/components/schemas/LLMProfile'
+          description: Model a scheduled job runs when it names no llm_profile (or names one no longer
+            configured): resolved from llm.routes.awareness, falling back to llm.routes.heartbeat and then
+            the built-in default. Omitted when neither awareness nor heartbeat is configured (clients fall
+            back to llm_default_route).
         llm_profiles:
           type: array
           items:

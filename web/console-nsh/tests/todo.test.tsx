@@ -3,6 +3,8 @@
 import { expect, test } from "nsh/test";
 import { type ApiRequest, openConsole } from "./harness";
 import { instructionSnippet } from "../components/todo/TodoIndex";
+import { llmProfileMenuItems } from "../components/todo/todo-model.js";
+import { modelVendorMeta } from "../lib/core/model-vendor.js";
 
 const LOCATION = "/e/default/todo";
 // The form of a job ID the Console and the agent make (internal/cron/jobid.go).
@@ -609,6 +611,8 @@ test("the timezone, model and chat pickers set the item's fields", async () => {
   await app.press("label:Timezone");
   await app.press("text:UTC+8 · Shanghai");
   await app.press("label:LLM Profile");
+  // Without jobs_default_route, the Default row falls back to llm_default_route.
+  await app.waitFor("text:claude-sonnet-4-5");
   await app.press("text:reviewer");
   await app.press("label:Notify Chat");
   await app.press("text:Team");
@@ -618,6 +622,32 @@ test("the timezone, model and chat pickers set the item's fields", async () => {
     llm_profile: "reviewer",
     chat_id: "tg:42",
   });
+});
+
+test("the model picker's Default row shows jobs_default_route and its vendor icon", async () => {
+  const dsModel = "deepseek-ai/DeepSeek-V4.1-Flash";
+  const mainModel = "qwen4-35b-a3b-ultra";
+  const { app } = await openTodo({
+    "GET /proxy:/todo/tasks": {
+      body: tasksBody({
+        llm_profiles: [{ name: "reviewer", inference_provider: "openai", model: "gpt-5.2" }],
+        llm_default_route: { name: "default", inference_provider: "ollama", model: mainModel },
+        jobs_default_route: { name: "ds", inference_provider: "deepseek", model: dsModel },
+      }),
+    },
+  });
+  await app.press("id:todo-item-task-2");
+  await app.press("label:LLM Profile");
+  await app.waitFor(`text:${dsModel}`);
+  expect(app.texts().includes(mainModel)).toBe(false);
+  // The Default row shows jobs_default_route's model and vendor icon, not llm_default_route's.
+  const menuItems = llmProfileMenuItems(dsModel, [{ name: "reviewer", modelName: "gpt-5.2" }], modelVendorMeta);
+  expect(menuItems[0]).toMatchObject({
+    id: "llm-profile-none",
+    subtitle: dsModel,
+    image: modelVendorMeta(dsModel).icon,
+  });
+  expect(menuItems[0].image).not.toBe(modelVendorMeta(mainModel).icon);
 });
 
 test("bash environment rows are validated and saved", async () => {
