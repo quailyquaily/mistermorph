@@ -32,6 +32,9 @@ starts with a comment on why it is built the way it is; keep that when changing 
   staying mounted until out of sight; reopened on the way down, they turn back from where they
   are. Reduced motion: in place at once.
 - `DropdownMenu`, `SelectField` popups: drop in 4pt from the trigger with a fade (120 ms).
+- The voice mode (`components/frame/VoiceMode.tsx`): the layer fades in over the window while its
+  visual grows from 94 % and its words rise 14pt (360 ms, `MOTION_EASE`), and goes back out the
+  same way (220 ms, `MOTION_EXIT_EASE`), drawn with what it said last until it is out.
 - `Button`: Vue's sizes (`md` 44, `sm` 38, `xs` 32, `xxs` 24pt), 500 weight, press overlay, hover
   colours with the ui-kit's transitions.
 - Tooltips: `Tip` (`tooltip={<Tip text="…" />}`) is the console's paper tooltip; `Button title`,

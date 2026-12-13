@@ -11,7 +11,7 @@ import { Scrollbar } from "nsh/base";
 import { SCROLLBAR } from "./components/motion/ScrollEdges";
 import { Shell } from "./components/Shell";
 import { authState, configureApiBase, endpointState, localeState } from "./lib/core/context.js";
-import { chatModeState, fontSizeState, themeState } from "./lib/stores/index.js";
+import { chatModeState, fontSizeState, themeState, voiceVisualState } from "./lib/stores/index.js";
 import { currentLocale } from "./lib/i18n/index.js";
 import { installSystemNotifications } from "./lib/core/system-notifications.js";
 import { startCache } from "./lib/cache";
@@ -94,6 +94,7 @@ async function start() {
   // And its font size: no page at the standard size before a larger one.
   fontSizeState.hydrateFontSize();
   chatModeState.hydrateMode();
+  voiceVisualState.hydrateVisual();
   authState.hydrate();
   endpointState.hydrateEndpointSelection();
   // The pages' last answers, read before the first page mounts so it opens with them.

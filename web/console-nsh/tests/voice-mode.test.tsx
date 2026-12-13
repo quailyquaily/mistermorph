@@ -45,23 +45,23 @@ test("the voice mode lies over the window, says what the conversation does, and 
   const app = await open("./fixtures/voice-mode-app.tsx", { width: 900, height: 700, locale: "en-US", platform: "linux" } as any);
   await app.waitFor("id:voice-mode");
   await app.waitFor("id:voice-mode-field");
-  await app.waitFor("MORPH");
-  // The label stands in brackets and capitals, without the sentence's dots.
-  await app.waitFor("[LISTENING]");
+  // What it does now stands as a kicker: capitals, without the sentence's dots, brackets or a mark.
+  await app.waitFor("LISTENING");
+  expect(app.texts().some((text) => text.includes("["))).toBe(false);
   expect(app.count("id:voice-mode-mark.listening")).toBe(1);
 
   await app.press("id:next");
-  await app.waitFor("[HEARING YOU]");
+  await app.waitFor("HEARING YOU");
   await app.waitFor("Tap to send");
   await app.press("id:voice-mode-mark.hearing");
   await app.waitFor("heard=interrupt");
 
   await app.press("id:next");
-  await app.waitFor("[THINKING]");
+  await app.waitFor("THINKING");
   await app.waitFor("What is on today?");
 
   await app.press("id:next");
-  await app.waitFor("[SPEAKING]");
+  await app.waitFor("SPEAKING");
   await app.waitFor("It is ten past nine.");
   await app.waitFor("label:End voice conversation");
   await app.press("id:voice-mode-end");
@@ -69,10 +69,77 @@ test("the voice mode lies over the window, says what the conversation does, and 
   expect(app.count("id:voice-mode")).toBe(0);
 });
 
-test("with reduced motion the field is drawn still", async () => {
+test("the mode goes out as a motion: the layer stays with what it said last until it is out; a conversation that starts meanwhile turns it back", async () => {
+  const app = await open("./fixtures/voice-mode-app.tsx", { width: 900, height: 700, locale: "en-US", platform: "linux" } as any);
+  await app.waitFor("id:voice-mode");
+  // The fixture holds the layer on its way out until `release`.
+  await app.press("id:hold");
+  for (const status of ["HEARING YOU", "THINKING", "SPEAKING"]) {
+    await app.press("id:next");
+    await app.waitFor(status);
+  }
+  // Off: on its way out the page still reads as it did.
+  await app.press("id:next");
+  await app.waitFor("held=yes");
+  expect(app.count("id:voice-mode")).toBe(0);
+  expect(app.count("id:voice-mode-leaving")).toBe(1);
+  expect(app.count("id:voice-mode-mark.speaking")).toBe(1);
+  expect(app.count("id:voice-mode-leaving >> text:SPEAKING")).toBe(1);
+  expect(app.count("id:voice-mode-leaving >> text:It is ten past nine.")).toBe(1);
+  // Out: the layer is gone.
+  await app.press("id:release");
+  await app.waitFor("held=no");
+  expect(app.count("id:voice-mode") + app.count("id:voice-mode-leaving")).toBe(0);
+  expect(app.count("text:SPEAKING")).toBe(0);
+
+  // In again, out, and in again before it is out: the same layer turns back, and nothing takes it away.
+  await app.press("id:next");
+  await app.waitFor("LISTENING");
+  for (let i = 0; i < 4; i += 1) await app.press("id:next");
+  await app.waitFor("held=yes");
+  expect(app.count("id:voice-mode-leaving")).toBe(1);
+  await app.press("id:next");
+  await app.waitFor("held=no");
+  await app.waitFor("LISTENING");
+  expect(app.count("id:voice-mode")).toBe(1);
+  expect(app.count("id:voice-mode-leaving")).toBe(0);
+});
+
+test("the visual is the one this device chose: the vector scope unless another was chosen", async () => {
+  const app = await open("./fixtures/voice-mode-app.tsx", { width: 900, height: 700, locale: "en-US", platform: "linux" } as any);
+  await app.waitFor("id:voice-mode-field");
+  await app.waitFor("id:voice-mode-visual.vector");
+  // Each one takes the conversation through its states.
+  for (const visual of ["oscilloscope", "ridgelines", "vector"]) {
+    await app.press("id:visual");
+    await app.waitFor(`visual=${visual}`);
+    await app.waitFor(`id:voice-mode-visual.${visual}`);
+    expect(app.count("id:voice-mode-visual.vector") + app.count("id:voice-mode-visual.oscilloscope") + app.count("id:voice-mode-visual.ridgelines")).toBe(1);
+    for (const status of ["HEARING YOU", "THINKING", "SPEAKING"]) {
+      await app.press("id:next");
+      await app.waitFor(status);
+    }
+    // Off, and on again: listening.
+    await app.press("id:next");
+    await app.press("id:next");
+    await app.waitFor("LISTENING");
+  }
+});
+
+test("with reduced motion every visual is drawn still", async () => {
   const app = await open("./fixtures/voice-mode-app.tsx", { width: 390, height: 844, locale: "en-US", platform: "android", reduceMotion: true } as any);
   await app.waitFor("id:voice-mode-field");
-  await app.press("id:next");
-  await app.press("id:next");
-  await app.waitFor("[THINKING]");
+  for (const visual of ["vector", "oscilloscope", "ridgelines"]) {
+    await app.waitFor(`id:voice-mode-visual.${visual}`);
+    await app.press("id:next");
+    await app.press("id:next");
+    await app.waitFor("THINKING");
+    await app.press("id:next");
+    await app.press("id:next");
+    // Off: the layer is gone at once, with no motion out.
+    expect(app.count("id:voice-mode") + app.count("id:voice-mode-leaving")).toBe(0);
+    await app.press("id:next");
+    await app.waitFor("LISTENING");
+    await app.press("id:visual");
+  }
 });

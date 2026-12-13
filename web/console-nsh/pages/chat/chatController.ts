@@ -4595,7 +4595,6 @@ export function createChatController() {
           ? {
               state: () => talk.state(),
               level: () => talk.level(),
-              name: () => displayAgentName(),
               status: () => t(`chat_talk_${talk.state()}`),
               hint: () => (talk.state() === "hearing" ? t("chat_talk_tap_send") : talk.state() === "thinking" || talk.state() === "speaking" ? t("chat_talk_tap_interrupt") : ""),
               words: talkWords,

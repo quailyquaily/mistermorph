@@ -711,6 +711,18 @@ Headless tests prove behaviour, not the look.
   moves. Read the page through `frameElement.ownerDocument.defaultView` (lib/softKeyboard.ts
   `pageWindow`), falling back to `globalThis` where nsh runs the app in the page itself (an opaque
   origin). The software keyboard read from the frame was never there: tests/web/page-keyboard.test.tsx.
+- **Web: derived animated values cost the square of their number.** Each `.interpolate()`,
+  `.add()`, `.mul()` (any derived `AnimatedNode`) walks every living derived value of the app and
+  sends their ids along with the new one (nsh-platform-web, browser/animation.js `makeNode`,
+  which asks the runtime whether the same value exists already). One costs 0.04 ms while few
+  live and about 0.4 ms once 1,500 do, so a thousand take a third of a second and three thousand
+  over a second, during which the page stands still; more, the more derived values the app
+  already holds. The voice mode's visuals were Canvas paths with an animated value per point
+  (1,300 to 3,200 derived values each) and opened after 0.3 to 1.2 s in a nearly empty
+  Console (2 s was reported from one in use). They are drawn again each frame from plain numbers now (components/frame/VoiceVisuals.tsx,
+  `createMotion`: a signal set from `requestAnimationFrame`, which the Canvas's `draw` reads) and
+  open in the next frame. Keep derived values to tens per view; for a path with many moving
+  points, draw per frame.
 
 ## The QR scanner (the phone app's server address)
 

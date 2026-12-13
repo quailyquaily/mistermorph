@@ -4,7 +4,8 @@
 // its steps are this device's appearance and the selected agent's own.
 import { Text, untracked, View } from "nsh";
 import { Button } from "../../../components/ui";
-import { localeState } from "../../../lib/stores/index.js";
+import { localeState, voiceVisualState } from "../../../lib/stores/index.js";
+import { VOICE_VISUALS } from "../../../lib/stores/voiceVisualStore.js";
 import { ChatModeSetting } from "../../../components/settings/ChatModeSetting";
 import { SettingSelect } from "../../../components/settings/SettingFields";
 import { FontSizeSetting } from "../../../components/settings/FontSize";
@@ -109,6 +110,17 @@ export function GeneralSection(props: { s: SettingsStore }) {
           <ChatModeSetting />
           <ThemeSetting />
           <FontSizeSetting />
+          <SettingRow title={t("settings_voice_visual_title")} note={t("settings_voice_visual_hint")}>
+            <View class={settingControlBox()}>
+              <SettingSelect
+                value={voiceVisualState.visual}
+                options={VOICE_VISUALS.map((visual) => ({ title: t(`settings_voice_visual_${visual}`), value: visual }))}
+                onChange={(value) => voiceVisualState.setVisual(value)}
+                label={t("settings_voice_visual_title")}
+                testID="settings-voice-visual"
+              />
+            </View>
+          </SettingRow>
           <RunSetupRow s={s} />
           <View class="border-t border-line-soft">
             <TopicNotificationSetting />

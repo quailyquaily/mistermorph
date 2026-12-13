@@ -73,7 +73,7 @@ Each request is one row in usage (operation `speak`, scene `console.speech`).
 4. When all of the reply was said, it listens again.
 
 The microphone is closed while the agent thinks and speaks, since it would hear the speaker. A tap
-on the field cuts the agent off and listens; a tap while the person speaks ends their turn at once
+on the visual cuts the agent off and listens; a tap while the person speaks ends their turn at once
 instead of after the pause.
 
 The conversation ends by its cross, when the topic or the agent changes, and when the host lets go
@@ -81,25 +81,50 @@ of the microphone (the phone app left the foreground).
 
 ## The voice mode
 
-While a conversation runs it takes the whole window. The screen shows the brand's mark at work
-(`design/DESIGN.md` §3 and §6): a field of pixel rows bent by a ghost that is never drawn. Each
-state is a way the ghost disturbs the field:
+While a conversation runs it takes the whole window. The screen is a quiet page with one old
+visualization in the middle of it. There are three, and each device chooses its own in
+**Settings › General › Voice screen visual** (kept under `mistermorph.voiceVisual`); the vector
+scope is the default.
 
-| State | Motion |
-|---|---|
-| Listening | The bend holds still, shallow. |
-| Hearing | The person's voice runs along the pixel rows as waves, in toward the ghost. |
-| Thinking | The bend deepens and relaxes, 0.2 to 0.6 every 3.2 s (Kangae). |
-| Speaking | The ghost's pull reaches further with the agent's voice, and its rows pulse one after another from the middle outward. |
+| Visual | Listening | Hearing and speaking | Thinking |
+|---|---|---|---|
+| **Vector scope**: a closed glowing line over a circle with a cross | A ring, almost still | The voice shakes the ring out of round | A Lissajous figure (2:3) that turns once every 3.2 s |
+| **Oscilloscope**: one glowing trace across a graticule | A flat line | The trace waves with the voice | A slow sine runs along it |
+| **Ridgelines**: stacked traces, as in a 1970s pulsar chart | Flat lines moving back | Every 160 ms a new line rises at the front, as high as the sound is loud then | The lines are born higher and lower, to and fro every 3.2 s |
 
-Under the field stand the state (the square status mark and a mono label in brackets), what a tap
+The oscilloscope and the ridgelines fade out at the left and the right. The graticules are the
+page's faintest lines; the traces and their glow are the theme's accent.
+
+None of them draws the sound's wave: a host reports how loud the sound is and nothing more, so the
+level only says how far the shapes go (at the level's root, since a voice's peaks are small).
+
+Nothing in them jumps:
+
+- The level comes in steps about ten times a second. It is followed twice over (a follower goes
+  toward it, a second one toward the first), so neither the drawn level nor its speed jumps.
+- A change of state takes about half a second.
+- A ridgeline is born at the front while it is still unseen and rises from flat to its height.
+- Where the waves are comes from the time, so a frame that comes late moves nothing slower.
+
+Under the visual stand the state (a mono kicker in muted capitals, like a section's), what a tap
 does, and the words: what the person said while the agent thinks, then the reply as it is said.
+The cross that ends the conversation is an outlined round button.
 
-The field is one Canvas drawing whose coordinates are animated values, so it moves natively
-without JavaScript per frame; the conversation only sets where the values go, about ten times a
-second. How loud the person is comes from the host's level events. How loud the agent is comes
-from the clip itself: its samples are read in the app, since no host reports its speaker. With
-reduced motion the field is drawn still.
+The mode comes in and goes out as one motion. Coming in (360 ms), the page fades in over the
+Console while the visual grows the last of its way into place (from 94% of its size, about its own
+centre) and the words rise 14 points. Going out (220 ms, on the exit easing) is the same motion
+backwards: the layer stays drawn with what it said last, takes no press, and is taken away when it
+is out. A conversation that starts again on the way out turns the layer back from where it is. With
+reduced motion the mode is there, and gone, at once.
+
+Each visual is a Canvas drawn again every frame from plain numbers; what does not move (a
+graticule) is a canvas of its own, drawn once. Opening the mode therefore makes nothing but the
+canvases, and it is on screen in the next frame. (The visuals were first paths with an animated
+value per point, which move without JavaScript; making a thousand and more of those blocked the
+page for one to two seconds on the web: see `web/console-nsh/PORTING.md`.) How loud the person is
+comes from the host's level events. How loud the
+agent is comes from the clip itself: its samples are read in the app, since no host reports its
+speaker. With reduced motion a visual stands still in each state's shape.
 
 ## Where the code is
 
@@ -111,6 +136,7 @@ reduced motion the field is drawn still.
 | The turn-taking | `web/console-nsh/components/chat/voiceConversation.ts` |
 | What of a reply is read, in which pieces | `web/console-nsh/components/chat/speakable.ts` |
 | The voice mode's screen | `web/console-nsh/components/frame/VoiceMode.tsx` |
+| Its visuals, and which one this device chose | `web/console-nsh/components/frame/VoiceVisuals.tsx`, `web/console-nsh/lib/stores/voiceVisualStore.js` |
 | How loud a clip is as it plays | `web/console-nsh/components/chat/clipLevels.ts` |
 | The page's level meter and speaker | `web/console-nsh/host.js` (`startLevelMeter`, `createAudioPlayer`) |
 | The host's interface | `web/console-nsh/lib/platform.ts` (`voiceRecording.onLevel`, `audioPlayback`) |

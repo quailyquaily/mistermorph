@@ -504,6 +504,21 @@ test("in a web browser General ends with the App card, over HTTPS or plain HTTP,
   }
 });
 
+test("General chooses the voice screen's visual: the vector scope until another is chosen, kept on this device, and search finds it", async () => {
+  const { app } = await openConsole({ location: GENERAL });
+  await app.waitFor("id:settings-voice-visual");
+  expect(app.shows("id:settings-voice-visual >> text:Vector scope")).toBe(true);
+  await app.press("id:settings-voice-visual");
+  await app.waitFor("text:Oscilloscope");
+  await app.press("text:Ridgelines");
+  await app.waitFor("id:settings-voice-visual >> text:Ridgelines");
+  const saved = app.host.calls().filter((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.voiceVisual").map((call) => (call.data as any)?.value);
+  expect(saved).toEqual(["ridgelines"]);
+  await app.type("id:settings-search", "Voice screen");
+  await app.waitFor("id:settings-search-results");
+  await app.waitFor("role:option[Voice screen visual]");
+});
+
 test("the desktop and phone apps have no App card in General, and search does not offer it", async () => {
   const shell = { "morph.shell.info": { version: "0.3.80", build: "3080" } };
   const cases: [string, Parameters<typeof openConsole>[0]][] = [
