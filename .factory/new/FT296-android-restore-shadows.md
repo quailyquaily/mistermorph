@@ -1,6 +1,6 @@
 # Android: restore box shadows on bottom nav, capsule and toolbar
 
-## lyric
+## lyric · 2026-12-13 08:06
 移动端（Android）的底部导航、capsule、toolbar 都没有投影，而 iOS / web / 手机浏览器有。这是 Android 分支上刻意关掉的，理由已经过时，现在要放开。
 
 ## Scope
