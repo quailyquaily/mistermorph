@@ -118,3 +118,12 @@ failure in `cmd/mistermorph/skillscmd` (`TestRemoteSkillInstallMovesTheFetchedFi
 Not checked: the button's visuals and the Android Back behaviour on a real browser window or device (headless only);
 the console suite beyond the files above.
 Written outside dir: none.
+
+## factory · review · 2026-12-14 19:20
+head: ca8be45da09bbf8037328f89acf398b29c736bb2
+verdict: pass
+notes:
+- [P2] web/console-nsh/lib/router.ts:1: `stepBackInBrowser()` falls back to `window.history.back()` on any browser whose history carries no `morph.history` state; the button then leaves `/overview` (the address toggle's old behaviour) instead of doing nothing. The request only pins the no-previous-page case inside the app's own history, and the fallback is what makes Back work after a reload, so this is a note, not a fix.
+- Checked the two round-2 commits (`ca8be45d`) against the round-1 P1/P2/P3 and the request: `canGoBack()` gates `onSystemBack` on `/overview` plus a known previous page, so Android Back leaves the app again when it is opened directly (`tests/mobile-root-back.test.tsx:162` passes on the branch, fails on the round-1 head); `back()` returns early while the history is no longer on `/overview`, so one double press no longer pops two entries; the phone control now uses `PHONE_BAR_SIDE`/`PHONE_BAR_TOP` (12, 8) while wide windows keep (20, 12); `previousLocation()` tracks `navigation()` so the gate re-evaluates after each navigation.
+- Run on `ca8be45d`: `nsh check` pass; `scripts/test.sh` on `tests/overview.test.tsx tests/mobile-root-back.test.tsx tests/i18n-languages.test.tsx` pass (3 files, 0 failed); `gofmt -l . && go vet ./...` clean; `gofmt -l . && go vet ./... && go test ./...` fails only in `cmd/mistermorph/skillscmd` (`TestRemoteSkillInstallMovesTheFetchedFilesIn`), which fails the same way on `origin/master` and is not this branch's. Merge of `origin/master` into the head is clean (`git merge-tree --write-tree` reports no conflicts; the branch is 2 commits on `5d53505d`).
+- Not checked: a real browser window, phone or device; the console suite beyond the files above.
