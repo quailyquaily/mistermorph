@@ -70,3 +70,8 @@ head: 2f78c7a2
 verdict: pass
 notes:
 - [P3] web/console-nsh/components/ui.tsx:2715: the `Modal` `description` prop now has no caller in the app; keep it only if a dialog still wants a subtitle.
+
+## factory · 2026-12-14 10:06
+Shipped in v0.3.188: merged into `master` as `5ae50e48b` (`--no-ff`), tag `v0.3.188` pushed with it.
+- Tests on the merged `master`: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (178 packages, 0 failures, umask 0022); `nsh check` passed; the affected Console files (`mobile-bottom-nav`, `mobile-nav-morph`, `todo-job-bar`, `todo`, `chat-topics`) and `chat-cron-topics.test.mjs` passed.
+- Linked issues/PRs: none. Branch kept: `ship` lists no `clean` action, so merged `factory/` branches are not deleted.

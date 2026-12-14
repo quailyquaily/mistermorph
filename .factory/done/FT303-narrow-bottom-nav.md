@@ -108,3 +108,8 @@ head: 36ef71c54cfd9363dc61c709983d20a80dc5a50b
 verdict: pass
 notes:
 - [P3] web/console-nsh/tests/mobile-bottom-nav.test.tsx: the new tests do not cover 329pt, where the 72pt cap begins; measured correct in headless Chrome.
+
+## factory · 2026-12-14 10:06
+Shipped in v0.3.188: merged into `master` as `4faa97771` (`--no-ff`), tag `v0.3.188` pushed with it.
+- Tests on the merged `master`: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (178 packages, 0 failures, umask 0022); `nsh check` passed; the affected Console files (`mobile-bottom-nav`, `mobile-nav-morph`, `todo-job-bar`, `todo`, `chat-topics`) and `chat-cron-topics.test.mjs` passed.
+- Linked issues/PRs: none. Branch kept: `ship` lists no `clean` action, so merged `factory/` branches are not deleted.

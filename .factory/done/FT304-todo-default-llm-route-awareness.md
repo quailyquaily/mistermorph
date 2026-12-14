@@ -101,3 +101,8 @@ notes:
 - [P3] a `/think` job with no profile runs the `think` route, but the Console still shows the awareness default before its first run. Outside the item's acceptance criteria.
 
 Checked: `origin/master...HEAD` (base a96ba116, head 48bfa158), all 11 changed files and both rounds. The round-1 P1 (OpenAPI file did not parse at ca786ca0, parses at HEAD) and P3 (test fixture's main_loop profile now resolves, so the two defaults are told apart) are fixed — reverting the vendor or the route makes the round-trip test and both new subtests fail. `test` (gofmt, vet, `go test ./...`) passes on a fresh run; `nsh check` passes and `scripts/test.sh` on 13 affected Console test files has 0 failures; `chat-cron-topics.test.mjs` 4/4 when run directly. Six resolving route shapes all gave `jobs_default_route` the same profile and model as the runtime's awareness route. Nothing written outside the worktree and its TMPDIR; the worktree is clean. No installs.
+
+## factory · 2026-12-14 10:06
+Shipped in v0.3.188: merged into `master` as `e9ccf87cb` (`--no-ff`), tag `v0.3.188` pushed with it.
+- Tests on the merged `master`: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (178 packages, 0 failures, umask 0022); `nsh check` passed; the affected Console files (`mobile-bottom-nav`, `mobile-nav-morph`, `todo-job-bar`, `todo`, `chat-topics`) and `chat-cron-topics.test.mjs` passed.
+- Linked issues/PRs: none. Branch kept: `ship` lists no `clean` action, so merged `factory/` branches are not deleted.
