@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/domainjournal"
@@ -159,16 +160,27 @@ type CoderTurnResult struct {
 	Quota            *CoderQuota `json:"quota,omitempty"`
 }
 
+// coderTopicScope namespaces persistent topic sessions separately from ephemeral turns
+// ("ephemeral:<uuid>") and taskruntime's internal "run:<uuid>" scopes so no TopicID value
+// can collide with an ephemeral turn.
+func coderTopicScope(topicID string) string {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return ""
+	}
+	return "topic:" + topicID
+}
+
 // ResetCoderSession closes and clears every coding CLI session scoped to topicID.
 func (rt *Runtime) ResetCoderSession(topicID string) {
 	if rt == nil {
 		return
 	}
-	topicID = strings.TrimSpace(topicID)
-	if topicID == "" {
+	scope := coderTopicScope(topicID)
+	if scope == "" {
 		return
 	}
-	rt.coderSessions.Reset(topicID)
+	rt.coderSessions.Reset(scope)
 }
 
 // RunCoderTurn drives a local coding CLI (codex, claude, agy, grok) directly without invoking
@@ -219,10 +231,9 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 	}
 
 	ctx = llmstats.WithRunID(ctx, taskID)
-	scope := topicID
-	ephemeral := scope == ""
-	if ephemeral {
-		scope = "run:" + taskID
+	scope := coderTopicScope(topicID)
+	if scope == "" {
+		scope = "ephemeral:" + uuid.NewString()
 		defer rt.coderSessions.Reset(scope)
 	}
 
@@ -251,7 +262,9 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 			Model:     backend,
 			CreatedAt: now,
 			TopicID:   topicID,
-			Result:    coderJournalResult("", backend, strings.TrimSpace(req.SessionID)),
+			// Store backend/session metadata in TaskInfo.Result to avoid a journal schema change;
+			// this payload is the persisted record of the coder session in journal.db.
+			Result: coderJournalResult("", backend, strings.TrimSpace(req.SessionID)),
 		}
 		if _, err := taskdomain.AppendJournalEvent(taskJournal, defaultIntegrationTaskTarget, taskdomain.JournalTypeTaskUpsert, now, taskTrigger, &taskInfo, nil); err != nil {
 			return result, err
@@ -305,7 +318,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 	}
 
 	output, runErr := rt.coderSessions.Run(ctx, scope, sessReq)
-	if backendSessionID == "" {
+	if runErr == nil && backendSessionID == "" {
 		backendSessionID = rt.coderSessions.SessionID(scope, backend)
 	}
 	usageRun.Backend = backend
@@ -450,11 +463,12 @@ func mapCoderQuota(q *coderusage.Quota) *CoderQuota {
 func resolveCoderTurnCWD(ctx context.Context, roots pathroots.PathRoots, raw string) (string, error) {
 	roots = pathroots.Resolve(ctx, roots)
 	cwd := strings.TrimSpace(raw)
-	explicit := cwd != ""
-	if !explicit {
+	if cwd == "" {
 		if workspaceDir := strings.TrimSpace(roots.WorkspaceDir); workspaceDir != "" {
 			cwd = workspaceDir
 		} else {
+			// Fall back to the process working directory when neither CWD nor WorkspaceDir is set;
+			// the resolved absolute path is still validated against configured PathRoots below.
 			cwd = "."
 		}
 	}
@@ -481,10 +495,8 @@ func resolveCoderTurnCWD(ctx context.Context, roots pathroots.PathRoots, raw str
 	if !info.IsDir() {
 		return "", fmt.Errorf("coder cwd %q is not a directory", abs)
 	}
-	if explicit {
-		if err := validateCoderCWDPathRoots(abs, roots); err != nil {
-			return "", err
-		}
+	if err := validateCoderCWDPathRoots(abs, roots); err != nil {
+		return "", err
 	}
 	return abs, nil
 }

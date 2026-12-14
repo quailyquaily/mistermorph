@@ -133,6 +133,17 @@ func runFakeIntegrationClaude(args []string) {
 		switch task {
 		case "approve":
 			pending = "approve"
+			if os.Getenv("MM_CLAUDE_SAY_BEFORE_PERM") == "1" {
+				write(map[string]any{
+					"type":               "assistant",
+					"session_id":         session,
+					"parent_tool_use_id": nil,
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": []any{map[string]any{"type": "text", "text": "I will run it."}},
+					},
+				})
+			}
 			write(map[string]any{
 				"type":       "control_request",
 				"request_id": "req-perm",
@@ -1035,4 +1046,283 @@ func assertIntegrationProcessReaped(t *testing.T, pid int) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
+}
+
+func TestRunCoderTurnEphemeralDoesNotCollideWithRunPrefixTopic(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	var pidTopic1, pidTopic2, pidEphemeral, pidTopic3 int
+	res1, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "one",
+		TopicID:         "run:x",
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pidTopic1 = pid },
+	})
+	if err != nil || res1.Output != "codex:1:one" {
+		t.Fatalf("topic turn 1: res=%+v err=%v", res1, err)
+	}
+	res2, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "two",
+		TopicID:         "run:x",
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pidTopic2 = pid },
+	})
+	if err != nil || res2.Output != "codex:2:two" || pidTopic2 != pidTopic1 {
+		t.Fatalf("topic turn 2: res=%+v pid=%d (want %d) err=%v", res2, pidTopic2, pidTopic1, err)
+	}
+
+	// Ephemeral turn with TaskID="x" must NOT join topic "run:x" or wipe its session on exit.
+	resEph, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "ephemeral",
+		TaskID:          "x",
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pidEphemeral = pid },
+	})
+	if err != nil || resEph.Output != "codex:1:ephemeral" {
+		t.Fatalf("ephemeral turn: res=%+v err=%v", resEph, err)
+	}
+	if pidEphemeral == 0 || pidEphemeral == pidTopic1 {
+		t.Fatalf("ephemeral pid = %d, must differ from topic pid %d", pidEphemeral, pidTopic1)
+	}
+	assertIntegrationProcessReaped(t, pidEphemeral)
+
+	// Next turn on topic "run:x" continues on the same warm process at turn 3.
+	res3, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "three",
+		TopicID:         "run:x",
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pidTopic3 = pid },
+	})
+	if err != nil || res3.Output != "codex:3:three" || pidTopic3 != pidTopic1 {
+		t.Fatalf("topic turn 3: res=%+v pid=%d (want %d) err=%v", res3, pidTopic3, pidTopic1, err)
+	}
+
+	rt.ResetCoderSession("run:x")
+	assertIntegrationProcessReaped(t, pidTopic1)
+}
+
+func TestRunCoderTurnConcurrentSameTopicNoRace(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	for i := 0; i < 3; i++ {
+		topic := fmt.Sprintf("topic-race-%d", i)
+		gateFile := filepath.Join(t.TempDir(), fmt.Sprintf("gate-%d", i))
+		started := make(chan struct{})
+		var startOnce sync.Once
+
+		firstDone := make(chan error, 1)
+		var firstRes CoderTurnResult
+		go func() {
+			defer startOnce.Do(func() { close(started) })
+			var err error
+			firstRes, err = rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+				Backend:         "claude",
+				Prompt:          "gate-stream",
+				TopicID:         topic,
+				BypassApprovals: true,
+				Env:             map[string]string{"MM_STREAM_GATE_FILE": gateFile},
+				OnProcess: func(int) {
+					startOnce.Do(func() { close(started) })
+				},
+			})
+			firstDone <- err
+		}()
+
+		// Wait until the first turn has acquired the scope and spawned Claude (just before
+		// system/init writes s.id), then fire concurrent turns on the same topic.
+		<-started
+		var wg sync.WaitGroup
+		var busyCount atomic.Int32
+		for j := 0; j < 4; j++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+					Backend:         "claude",
+					Prompt:          "hello",
+					TopicID:         topic,
+					BypassApprovals: true,
+				})
+				if err != nil && strings.Contains(err.Error(), "already handling a task") {
+					busyCount.Add(1)
+					if res.BackendSessionID != "" {
+						t.Errorf("busy failed turn unexpectedly returned BackendSessionID=%q", res.BackendSessionID)
+					}
+				}
+			}()
+		}
+
+		wg.Wait()
+		_ = os.WriteFile(gateFile, []byte("go"), 0o600)
+
+		if err := <-firstDone; err != nil {
+			t.Fatalf("iter %d: first turn error = %v", i, err)
+		}
+		if firstRes.Output != "live-chunk-finished" {
+			t.Fatalf("iter %d: first output = %q", i, firstRes.Output)
+		}
+		if busyCount.Load() != 4 {
+			t.Fatalf("iter %d: busyCount = %d, want 4", i, busyCount.Load())
+		}
+	}
+}
+
+func TestRunCoderTurnDefaultCWDValidatedAgainstPathRoots(t *testing.T) {
+	rt, stateDir, _ := newCoderPassthroughTestRuntime(t, func(cfg *Config, _ map[string]string) {
+		cfg.Set("workspace_dir", "")
+	}, nil)
+
+	// Default CWD falls back to "." (the test package dir), which is outside configured PathRoots
+	// (stateDir, cacheDir) and must be rejected just like an explicit outside CWD.
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "hello",
+		TopicID:         "topic-default-cwd",
+		BypassApprovals: true,
+	}); err == nil || !strings.Contains(err.Error(), "outside configured path roots") {
+		t.Fatalf("default outside CWD err = %v, want outside configured path roots", err)
+	}
+
+	// Passing the same directory explicitly produces the same rejection.
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "hello",
+		TopicID:         "topic-explicit-cwd",
+		CWD:             wd,
+		BypassApprovals: true,
+	}); err == nil || !strings.Contains(err.Error(), "outside configured path roots") {
+		t.Fatalf("explicit outside CWD err = %v, want outside configured path roots", err)
+	}
+
+	// Passing an allowed root (stateDir) succeeds.
+	res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "hello",
+		TopicID:         "topic-allowed-cwd",
+		CWD:             stateDir,
+		BypassApprovals: true,
+	})
+	if err != nil || res.Output != "codex:1:hello" {
+		t.Fatalf("allowed CWD turn: res=%+v err=%v", res, err)
+	}
+}
+
+func TestRunCoderTurnEnvOnlyChangeRestartsSession(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, func(cfg *Config, baseEnv map[string]string) {
+		env := map[string]string{}
+		for k, v := range baseEnv {
+			env[k] = v
+		}
+		env["CFG_VAR"] = "from-config"
+		cfg.Set("tools.coder.env", env)
+	}, nil)
+
+	var pids []int
+	onProc := func(pid int) { pids = append(pids, pid) }
+
+	res1, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "env",
+		TopicID:         "topic-env-only",
+		BypassApprovals: true,
+		Env:             map[string]string{"OVR_VAR": "one"},
+		OnProcess:       onProc,
+	})
+	if err != nil || res1.Output != "cfg=from-config;ovr=one" {
+		t.Fatalf("turn 1: res=%+v err=%v", res1, err)
+	}
+
+	// Change only Env (same CWD, Backend, TopicID, BypassApprovals).
+	res2, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "env",
+		TopicID:         "topic-env-only",
+		BypassApprovals: true,
+		Env:             map[string]string{"OVR_VAR": "two"},
+		OnProcess:       onProc,
+	})
+	if err != nil || res2.Output != "cfg=from-config;ovr=two" {
+		t.Fatalf("turn 2: res=%+v err=%v", res2, err)
+	}
+	if len(pids) != 2 || pids[1] == pids[0] {
+		t.Fatalf("pids = %v, want restart when Env changes alone", pids)
+	}
+
+	// Unchanged Env reuses the warm process.
+	res3, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "env",
+		TopicID:         "topic-env-only",
+		BypassApprovals: true,
+		Env:             map[string]string{"OVR_VAR": "two"},
+		OnProcess:       onProc,
+	})
+	if err != nil || res3.Output != "cfg=from-config;ovr=two" {
+		t.Fatalf("turn 3: res=%+v err=%v", res3, err)
+	}
+	if len(pids) != 3 || pids[2] != pids[1] {
+		t.Fatalf("pids = %v, want warm reuse when Env is unchanged", pids)
+	}
+}
+
+func TestRunCoderTurnClaudePermissionStreamsResult(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	t.Run("result-only after approval", func(t *testing.T) {
+		var deltas strings.Builder
+		res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "claude",
+			Prompt:          "approve",
+			TopicID:         "topic-claude-perm-only",
+			BypassApprovals: false,
+			Ask: func(context.Context, CoderQuestion) (CoderAnswer, error) {
+				return CoderAnswer{Option: 0}, nil
+			},
+			OnEvent: func(ev CoderEvent) {
+				if ev.Kind == CoderEventTextDelta {
+					deltas.WriteString(ev.Text)
+				}
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunCoderTurn() error = %v", err)
+		}
+		if res.Output != "perm:allow" || deltas.String() != "perm:allow" {
+			t.Fatalf("output=%q deltas=%q, want both perm:allow", res.Output, deltas.String())
+		}
+	})
+
+	t.Run("pre-approval text plus approval result", func(t *testing.T) {
+		var deltas strings.Builder
+		res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "claude",
+			Prompt:          "approve",
+			TopicID:         "topic-claude-perm-text",
+			BypassApprovals: false,
+			Env:             map[string]string{"MM_CLAUDE_SAY_BEFORE_PERM": "1"},
+			Ask: func(context.Context, CoderQuestion) (CoderAnswer, error) {
+				return CoderAnswer{Option: 0}, nil
+			},
+			OnEvent: func(ev CoderEvent) {
+				if ev.Kind == CoderEventTextDelta {
+					deltas.WriteString(ev.Text)
+				}
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunCoderTurn() error = %v", err)
+		}
+		const want = "I will run it.\n\nperm:allow"
+		if res.Output != want || deltas.String() != want {
+			t.Fatalf("output=%q deltas=%q, want both %q", res.Output, deltas.String(), want)
+		}
+	})
 }

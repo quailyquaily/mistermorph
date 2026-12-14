@@ -328,7 +328,7 @@ func (rt *Runtime) newRunEngineWithRegistry(ctx context.Context, task string, ba
 	taskPrepared, err = runPreparer.PrepareEngine(ctx, taskruntime.RunRequest{
 		Task:              task,
 		LLMProfile:        strings.TrimSpace(profile),
-		CoderConversation: strings.TrimSpace(topicID),
+		CoderConversation: coderTopicScope(topicID),
 	})
 	if err != nil {
 		return nil, err
