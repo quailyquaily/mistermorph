@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 0 with the agent | 289 done | 38 sent back
-Drawn Dec 14, 09:57 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 292 done | 38 sent back
+Drawn Dec 14, 10:06 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (2)                                 never built
     FT247   11d  Desktop updater: use nsh's native updater (download,
@@ -15,26 +15,17 @@ NEW (0)                                     avg stay 2h
 REVIEW (0)                                  avg stay 35m
     Nothing here
 
-READY (3) [!]                               avg stay 5h
-  * FT303    1h  Phone bottom navigation: narrow the expanded capsule for four
-                 items
-                 > Check, then ship
-  * FT302   25m  Drop the description under the plugins dialog title
-                 > Check, then ship
-  * FT304    1m  Console TODO: the default model it shows is the main loop's,
-                 not the one jobs run (round 2)
-                 > Check, then ship
+READY (0)                                   avg stay 5h
+    Nothing here
 
-DONE (289)
+DONE (292)
+    FT302    1m  Drop the description under the plugins dialog title
+    FT303    1m  Phone bottom navigation: narrow the expanded capsule for four
+                 items
+    FT304    1m  Console TODO: the default model it shows is the main loop's,
+                 not the one jobs run (round 2)
     FT296    9h  Android: restore box shadows on bottom nav, capsule and toolbar
-    FT301    9h  Voice mode: show who is talking, keep both sides' last words,
-                 close button only (round 3)
-                 ! Check the file: a section heading not in the form ## name ·
-                   YYYY-MM-DD HH:MM
-    FT292   17h  Remove the calendar view from jobs
-    FT293   17h  Topic list load size, hide "load old" button, drop composer
-                 disclaimer (round 2)
-    ... 285 more in .factory/done/
+    ... 288 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
