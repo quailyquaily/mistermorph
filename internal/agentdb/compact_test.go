@@ -99,9 +99,13 @@ func TestDBCompactTopicContextsSnapshotsAndBusRetention(t *testing.T) {
 	}
 
 	res, err := db.Compact(ctx, CompactOptions{
-		Now:             now,
-		DeletedTopicIDs: []string{"topic_del", "", "topic_del"},
-		Vacuum:          sqlitedb.VacuumOptions{MinFreeRatio: 0.20},
+		Now: now,
+		DeletedTopicIDs: []DeletedTopic{
+			{Target: "console", TopicID: "topic_del"},
+			{Target: "console", TopicID: ""},
+			{Target: "console", TopicID: "topic_del"},
+		},
+		Vacuum: sqlitedb.VacuumOptions{MinFreeRatio: 0.20},
 	})
 	if err != nil {
 		t.Fatalf("Compact() error = %v", err)
@@ -178,7 +182,7 @@ func TestDBCompactTopicContextsSnapshotsAndBusRetention(t *testing.T) {
 	// Second compaction run is an idempotent no-op.
 	res2, err := db.Compact(ctx, CompactOptions{
 		Now:             now,
-		DeletedTopicIDs: []string{"topic_del"},
+		DeletedTopicIDs: []DeletedTopic{{Target: "console", TopicID: "topic_del"}},
 	})
 	if err != nil {
 		t.Fatalf("second Compact() error = %v", err)
@@ -186,4 +190,98 @@ func TestDBCompactTopicContextsSnapshotsAndBusRetention(t *testing.T) {
 	if res2.TotalAffected() != 0 || res2.Vacuumed {
 		t.Fatalf("second Compact() = %#v, want 0 affected and Vacuumed=false", res2)
 	}
+}
+
+func TestDBCompactScopesDeletedTopicsByTarget(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenWithoutImports(ctx, filepath.Join(t.TempDir(), "agent.db"))
+	if err != nil {
+		t.Fatalf("OpenWithoutImports() error = %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	ts := FormatTime(now)
+
+	// Seed topic_contexts + topic_context_snapshots across targets sharing topic IDs.
+	for _, row := range []struct {
+		key, topicID, runtime string
+		hasContext            bool
+	}{
+		// Shared "_awareness": console is deleted, integration must stay intact.
+		{"console:_awareness", "_awareness", "console", true},
+		{"integration:_awareness", "_awareness", "integration", true},
+		// Chat CLI shares console topic with conversation_key "console:<topic_id>" and runtime "chat".
+		{"console:chat_shared", "chat_shared", "chat", true},
+		// Custom integration session key: matched via topic_contexts.runtime = 'integration'.
+		{"sess_custom_1", "custom_t", "integration", true},
+		// Orphan snapshot with non-canonical key and no topic_contexts row: narrowest safe default leaves it alone.
+		{"orphan_unowned_key", "custom_t", "", false},
+		// Orphan snapshot with canonical console key and no topic_contexts row: deleted via canonical key.
+		{"console:orphan_canonical", "orphan_canonical", "", false},
+		// Untargeted context/snapshot row (runtime=''): deleted by untargeted tombstone.
+		{"legacy_untargeted", "untargeted_t", "", true},
+	} {
+		if row.hasContext {
+			if _, err := db.ExecContext(ctx, `
+				INSERT INTO topic_contexts (conversation_key, topic_id, runtime, model, used_input_tokens, updated_at)
+				VALUES (?, ?, ?, 'gpt-test', 100, ?)`,
+				row.key, row.topicID, row.runtime, ts); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.ExecContext(ctx, `
+			INSERT INTO topic_context_snapshots (conversation_key, topic_id, run_id, model, captured_at, snapshot, request)
+			VALUES (?, ?, 'run_1', 'gpt-test', ?, '{}', ?)`,
+			row.key, row.topicID, ts, []byte("req")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res, err := db.Compact(ctx, CompactOptions{
+		Now: now,
+		DeletedTopicIDs: []DeletedTopic{
+			{Target: "console", TopicID: "_awareness"},
+			{Target: "console", TopicID: "chat_shared"},
+			{Target: "integration", TopicID: "custom_t"},
+			{Target: "console", TopicID: "orphan_canonical"},
+			// Untargeted tombstone for "_awareness" must NOT touch integration:_awareness.
+			{Target: "", TopicID: "_awareness"},
+			{Target: "", TopicID: "untargeted_t"},
+		},
+		ColdSnapshotRetention: -1,
+		BusInboxRetention:     -1,
+		BusOutboxRetention:    -1,
+	})
+	if err != nil {
+		t.Fatalf("Compact() error = %v", err)
+	}
+	if res.DeletedTopicContexts != 4 {
+		t.Fatalf("DeletedTopicContexts = %d, want 4", res.DeletedTopicContexts)
+	}
+	if res.DeletedTopicContextSnapshots != 5 {
+		t.Fatalf("DeletedTopicContextSnapshots = %d, want 5", res.DeletedTopicContextSnapshots)
+	}
+
+	assertRowCount := func(table, key string, want int) {
+		t.Helper()
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE conversation_key = ?`, key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != want {
+			t.Fatalf("%s[%q] count = %d, want %d", table, key, n, want)
+		}
+	}
+
+	for _, gone := range []string{"console:_awareness", "console:chat_shared", "sess_custom_1", "legacy_untargeted"} {
+		assertRowCount("topic_contexts", gone, 0)
+		assertRowCount("topic_context_snapshots", gone, 0)
+	}
+	assertRowCount("topic_context_snapshots", "console:orphan_canonical", 0)
+
+	// Other target's shared topic and unattributable orphan snapshot survive untouched.
+	assertRowCount("topic_contexts", "integration:_awareness", 1)
+	assertRowCount("topic_context_snapshots", "integration:_awareness", 1)
+	assertRowCount("topic_context_snapshots", "orphan_unowned_key", 1)
 }

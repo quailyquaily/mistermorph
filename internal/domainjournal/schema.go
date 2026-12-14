@@ -66,6 +66,10 @@ CREATE TRIGGER journal_events_text_delete AFTER DELETE ON journal_events WHEN ol
 END;
 `
 
+const targetTopicIndexSQL = `
+CREATE INDEX journal_events_target_topic ON journal_events (target, topic_id) WHERE topic_id != '';
+`
+
 func migrations(dir string) []sqlitedb.Migration {
 	return []sqlitedb.Migration{
 		{Name: "create journal", SQL: schemaSQL},
@@ -73,6 +77,7 @@ func migrations(dir string) []sqlitedb.Migration {
 			return importSegments(ctx, tx, dir)
 		}},
 		{Name: "sync journal_text on delete", SQL: ftsDeleteTriggerSQL},
+		{Name: "index journal_events by target and topic", SQL: targetTopicIndexSQL},
 	}
 }
 

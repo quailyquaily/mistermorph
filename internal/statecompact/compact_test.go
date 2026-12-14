@@ -59,7 +59,8 @@ func TestRunCompactsJournalAgentAndUsageDatabases(t *testing.T) {
 	stateDir := t.TempDir()
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 
-	// 1. Seed journal.db with a deleted topic + large payloads.
+	// 1. Seed journal.db with a deleted topic on target "console" + large payloads, AND a live
+	//    topic with the SAME topic_id on target "integration" to verify target-scoped compaction.
 	journalDir := filepath.Join(stateDir, statepaths.JournalDirName)
 	j, err := domainjournal.New(domainjournal.JournalOptions{Dir: journalDir, SyncEachWrite: true})
 	if err != nil {
@@ -73,7 +74,7 @@ func TestRunCompactsJournalAgentAndUsageDatabases(t *testing.T) {
 		if _, err := j.Append(domainjournal.Event{
 			ID: fmt.Sprintf("evt_d_%d", i), Time: now.Add(-time.Hour).Format(time.RFC3339Nano),
 			Domain: "task", Type: "task_upsert", SchemaVersion: 1,
-			Trace:   domainjournal.Trace{TopicID: "topic_deleted_1", TaskID: fmt.Sprintf("td_%d", i)},
+			Trace:   domainjournal.Trace{Runtime: "console", Target: "console", TopicID: "topic_deleted_1", TaskID: fmt.Sprintf("td_%d", i)},
 			Payload: raw,
 		}); err != nil {
 			t.Fatal(err)
@@ -85,7 +86,18 @@ func TestRunCompactsJournalAgentAndUsageDatabases(t *testing.T) {
 	if _, err := j.Append(domainjournal.Event{
 		ID: "evt_del_tombstone", Time: now.Format(time.RFC3339Nano),
 		Domain: "task", Type: "topic_deleted", SchemaVersion: 1,
-		Trace: domainjournal.Trace{TopicID: "topic_deleted_1"}, Payload: delRaw,
+		Trace: domainjournal.Trace{Runtime: "console", Target: "console", TopicID: "topic_deleted_1"}, Payload: delRaw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	intRaw, _ := json.Marshal(map[string]any{
+		"topic": map[string]any{"id": "topic_deleted_1", "title": "Integration Alive"},
+		"task":  map[string]any{"id": "int_task_1", "topic_id": "topic_deleted_1", "status": "done", "task": "integration shared topic stays alive"},
+	})
+	if _, err := j.Append(domainjournal.Event{
+		ID: "evt_int_alive", Time: now.Format(time.RFC3339Nano),
+		Domain: "task", Type: "task_upsert", SchemaVersion: 1,
+		Trace: domainjournal.Trace{Runtime: "integration", Target: "integration", TopicID: "topic_deleted_1", TaskID: "int_task_1"}, Payload: intRaw,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +105,8 @@ func TestRunCompactsJournalAgentAndUsageDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Seed agent.db with orphaned topic_contexts/snapshots, cold snapshot request, and expired bus rows.
+	// 2. Seed agent.db with orphaned console topic_contexts/snapshots, live integration rows for
+	//    the SAME topic_id, cold snapshot request, and expired bus rows.
 	adb, err := agentdb.OpenWithoutImports(ctx, filepath.Join(stateDir, statepaths.AgentDBFilename))
 	if err != nil {
 		t.Fatal(err)
@@ -102,15 +115,17 @@ func TestRunCompactsJournalAgentAndUsageDatabases(t *testing.T) {
 	if _, err := adb.ExecContext(ctx, `
 		INSERT INTO topic_contexts (conversation_key, topic_id, runtime, model, used_input_tokens, updated_at)
 		VALUES ('console:topic_deleted_1', 'topic_deleted_1', 'console', 'gpt-test', 100, ?),
+		       ('integration:topic_deleted_1', 'topic_deleted_1', 'integration', 'gpt-test', 150, ?),
 		       ('console:topic_live_cold', 'topic_live_cold', 'console', 'gpt-test', 200, ?)`,
-		agentdb.FormatTime(now), agentdb.FormatTime(now.Add(-40*24*time.Hour))); err != nil {
+		agentdb.FormatTime(now), agentdb.FormatTime(now), agentdb.FormatTime(now.Add(-40*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := adb.ExecContext(ctx, `
 		INSERT INTO topic_context_snapshots (conversation_key, topic_id, run_id, model, captured_at, snapshot, request)
 		VALUES ('console:topic_deleted_1', 'topic_deleted_1', 'r1', 'gpt-test', ?, '{}', ?),
+		       ('integration:topic_deleted_1', 'topic_deleted_1', 'r_int', 'gpt-test', ?, '{}', ?),
 		       ('console:topic_live_cold', 'topic_live_cold', 'r2', 'gpt-test', ?, '{}', ?)`,
-		agentdb.FormatTime(now), bigReq, agentdb.FormatTime(now.Add(-40*24*time.Hour)), bigReq); err != nil {
+		agentdb.FormatTime(now), bigReq, agentdb.FormatTime(now), []byte("keep-int"), agentdb.FormatTime(now.Add(-40*24*time.Hour)), bigReq); err != nil {
 		t.Fatal(err)
 	}
 	oldBus := agentdb.FormatTimePrecise(now.Add(-10 * 24 * time.Hour))
@@ -173,6 +188,22 @@ func TestRunCompactsJournalAgentAndUsageDatabases(t *testing.T) {
 	}
 	if !res.UsagePresent || res.Usage.PurgedRequests != 80 || !res.Usage.Vacuumed {
 		t.Fatalf("Usage result = %#v, want Present=true, PurgedRequests=80, Vacuumed=true", res.Usage)
+	}
+
+	// Verify integration's rows for the shared topic_id survived in agent.db while console's were removed.
+	verifyDB, err := agentdb.OpenWithoutImports(ctx, filepath.Join(stateDir, statepaths.AgentDBFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var intCtxCount, intSnapCount int
+	if err := verifyDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM topic_contexts WHERE conversation_key = 'integration:topic_deleted_1'`).Scan(&intCtxCount); err != nil || intCtxCount != 1 {
+		t.Fatalf("integration topic_contexts count = %d, err = %v; want 1", intCtxCount, err)
+	}
+	if err := verifyDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM topic_context_snapshots WHERE conversation_key = 'integration:topic_deleted_1'`).Scan(&intSnapCount); err != nil || intSnapCount != 1 {
+		t.Fatalf("integration topic_context_snapshots count = %d, err = %v; want 1", intSnapCount, err)
+	}
+	if err := verifyDB.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	// Second run is idempotent.

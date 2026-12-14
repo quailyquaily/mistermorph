@@ -420,7 +420,7 @@ func (j *Journal) ReadIndex(kind string, key string, limit int) ([]IndexRecord, 
 	if kind == "topic" {
 		column = "topic_id"
 	}
-	rows, err := db.Query(`SELECT seq FROM (SELECT seq FROM journal_events WHERE `+column+` = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`, key, limit)
+	rows, err := db.Query(`SELECT seq FROM (SELECT seq FROM journal_events WHERE `+column+` != '' AND `+column+` = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`, key, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read journal index: %w", err)
 	}

@@ -2,9 +2,13 @@ package domainjournal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +41,11 @@ func maxSeqOf(t *testing.T, j *Journal) int64 {
 
 func appendTaskJSON(t *testing.T, j *Journal, id string, at time.Time, typ, topicID, taskID string, payload map[string]any) Cursor {
 	t.Helper()
+	return appendTaskJSONTarget(t, j, "console", id, at, typ, topicID, taskID, payload)
+}
+
+func appendTaskJSONTarget(t *testing.T, j *Journal, target, id string, at time.Time, typ, topicID, taskID string, payload map[string]any) Cursor {
+	t.Helper()
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +56,7 @@ func appendTaskJSON(t *testing.T, j *Journal, id string, at time.Time, typ, topi
 		Domain:        "task",
 		Type:          typ,
 		SchemaVersion: 1,
-		Trace:         Trace{Runtime: "console", Target: "console", TopicID: topicID, TaskID: taskID},
+		Trace:         Trace{Runtime: target, Target: target, TopicID: topicID, TaskID: taskID},
 		Payload:       raw,
 	})
 	if err != nil {
@@ -173,8 +182,9 @@ func TestJournalCompactLosslessFoldingTombstonesFTSAndIdempotency(t *testing.T) 
 	if res.PrunedUntriggered != 0 {
 		t.Fatalf("PrunedUntriggered = %d, want 0", res.PrunedUntriggered)
 	}
-	if len(res.DeletedTopicIDs) != 1 || res.DeletedTopicIDs[0] != "topic_gone" {
-		t.Fatalf("DeletedTopicIDs = %v, want [topic_gone]", res.DeletedTopicIDs)
+	wantDeleted := []DeletedTopic{{Target: "console", TopicID: "topic_gone"}}
+	if !reflect.DeepEqual(res.DeletedTopicIDs, wantDeleted) {
+		t.Fatalf("DeletedTopicIDs = %#v, want %#v", res.DeletedTopicIDs, wantDeleted)
 	}
 
 	// MAX(seq) and surviving seq values are preserved.
@@ -230,8 +240,8 @@ func TestJournalCompactLosslessFoldingTombstonesFTSAndIdempotency(t *testing.T) 
 	if res2.TotalDeleted() != 0 || res2.Vacuumed {
 		t.Fatalf("second Compact() = %#v, want 0 deletes and Vacuumed=false", res2)
 	}
-	if len(res2.DeletedTopicIDs) != 1 || res2.DeletedTopicIDs[0] != "topic_gone" {
-		t.Fatalf("second Compact().DeletedTopicIDs = %v, want [topic_gone]", res2.DeletedTopicIDs)
+	if !reflect.DeepEqual(res2.DeletedTopicIDs, wantDeleted) {
+		t.Fatalf("second Compact().DeletedTopicIDs = %#v, want %#v", res2.DeletedTopicIDs, wantDeleted)
 	}
 	checkFTSIntegrity(t, j)
 }
@@ -396,4 +406,539 @@ func TestJournalCompactMigratesExistingV2DatabaseAndSyncsFTS(t *testing.T) {
 	if hits, _, err := j.Search(SearchOptions{Query: "legacy prompt", AllAudiences: true}); err != nil || len(hits) != 0 {
 		t.Fatalf("Search(deleted legacy prompt) = %#v, %v; want 0 hits", hits, err)
 	}
+}
+
+func explainQueryPlan(t *testing.T, db *sql.DB, query string, args ...any) string {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN failed for %q: %v", query, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var lines []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("scan EXPLAIN QUERY PLAN: %v", err)
+		}
+		lines = append(lines, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate EXPLAIN QUERY PLAN: %v", err)
+	}
+	return strings.Join(lines, " | ")
+}
+
+func TestJournalCompactQueryPlansUsePartialIndexes(t *testing.T) {
+	dir := t.TempDir()
+	j, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	defer func() { _ = j.Close() }()
+
+	db, err := j.handle()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name      string
+		query     string
+		args      []any
+		wantIndex string
+	}{
+		{
+			name: "delete deleted-topic rows",
+			query: `
+				DELETE FROM journal_events
+				WHERE domain = 'task'
+				  AND topic_id != ''
+				  AND target = ?
+				  AND topic_id = ?
+				  AND seq != ?
+				  AND seq < ?`,
+			args:      []any{"console", "topic_1", 10, 20},
+			wantIndex: "USING INDEX journal_events_target_topic",
+		},
+		{
+			name: "topic revival check",
+			query: `
+				SELECT payload
+				FROM journal_events
+				WHERE domain = 'task'
+				  AND topic_id != ''
+				  AND target = ?
+				  AND topic_id = ?
+				  AND seq > ?
+				ORDER BY seq DESC`,
+			args:      []any{"console", "topic_1", 10},
+			wantIndex: "USING INDEX journal_events_target_topic",
+		},
+		{
+			name: "delete replaced task rows",
+			query: `
+				DELETE FROM journal_events
+				WHERE domain = 'task'
+				  AND task_id != ''
+				  AND target = ?
+				  AND task_id = ?
+				  AND type != 'task_replace'
+				  AND seq < ?`,
+			args:      []any{"console", "task_1", 20},
+			wantIndex: "USING INDEX journal_events_task",
+		},
+		{
+			name: "delete superseded topic metadata",
+			query: `
+				DELETE FROM journal_events
+				WHERE domain = 'task'
+				  AND topic_id != ''
+				  AND target = ?
+				  AND topic_id = ?
+				  AND task_id = ''
+				  AND text = ''
+				  AND type IN ('topic_upsert', 'topic_title_updated', 'topic_tags_updated', 'topic_plugins_updated', 'topic_deleted')
+				  AND seq < ?`,
+			args:      []any{"console", "topic_1", 20},
+			wantIndex: "USING INDEX journal_events_target_topic",
+		},
+		{
+			name: "fold terminal task intermediate select",
+			query: `
+				SELECT seq, payload
+				FROM journal_events
+				WHERE domain = 'task'
+				  AND task_id != ''
+				  AND target = ?
+				  AND task_id = ?
+				  AND type = 'task_update'
+				  AND text = ''
+				  AND seq < ?`,
+			args:      []any{"console", "task_1", 20},
+			wantIndex: "USING INDEX journal_events_task",
+		},
+		{
+			name: "fold terminal task candidate EXISTS",
+			query: `
+				SELECT latest.target, latest.task_id, latest.seq, latest.payload
+				FROM journal_events latest
+				JOIN (
+					SELECT target, task_id, MAX(seq) AS max_seq
+					FROM journal_events
+					WHERE domain = 'task' AND task_id != ''
+					GROUP BY task_id, target
+					HAVING COUNT(*) > 1
+					   AND SUM(CASE WHEN type = 'task_update' AND text = '' THEN 1 ELSE 0 END) > 0
+				) agg ON latest.seq = agg.max_seq
+				WHERE EXISTS (
+					SELECT 1 FROM journal_events cand
+					WHERE cand.domain = 'task'
+					  AND cand.task_id != ''
+					  AND cand.target = latest.target
+					  AND cand.task_id = latest.task_id
+					  AND cand.type = 'task_update'
+					  AND cand.text = ''
+					  AND cand.seq < latest.seq
+				)`,
+			wantIndex: "SEARCH cand EXISTS USING INDEX journal_events_task",
+		},
+		{
+			name:      "ReadIndex by task",
+			query:     `SELECT seq FROM (SELECT seq FROM journal_events WHERE task_id != '' AND task_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`,
+			args:      []any{"task_1", 50},
+			wantIndex: "USING COVERING INDEX journal_events_task",
+		},
+		{
+			name:      "ReadIndex by topic",
+			query:     `SELECT seq FROM (SELECT seq FROM journal_events WHERE topic_id != '' AND topic_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`,
+			args:      []any{"topic_1", 50},
+			wantIndex: "USING COVERING INDEX journal_events_topic",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := explainQueryPlan(t, db, tc.query, tc.args...)
+			t.Logf("%s plan: %s", tc.name, plan)
+			if !strings.Contains(plan, tc.wantIndex) {
+				t.Fatalf("query plan = %q, want substring %q", plan, tc.wantIndex)
+			}
+		})
+	}
+}
+
+func TestJournalCompactPurgesLateRowsAfterTopicDeleted(t *testing.T) {
+	dir := t.TempDir()
+	j, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	defer func() { _ = j.Close() }()
+
+	base := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+	deletedAt := base.Add(2 * time.Second).Format(time.RFC3339)
+
+	// Pre-delete prompt + topic_deleted tombstone + late task_update arriving AFTER delete.
+	seqBefore := appendTaskJSONTarget(t, j, "console", "evt_late_1", base, "task_upsert", "topic_race", "task_race", map[string]any{
+		"task": map[string]any{"id": "task_race", "topic_id": "topic_race", "status": "running", "task": "secret race prompt before delete"},
+	})
+	seqTombstone := appendTaskJSONTarget(t, j, "console", "evt_late_del", base.Add(2*time.Second), "topic_deleted", "topic_race", "", map[string]any{
+		"topic": map[string]any{"id": "topic_race", "title": "Race", "deleted_at": deletedAt},
+	})
+	// Late output written after topic_deleted (no topic field), initially IS MAX(seq).
+	seqLate := appendTaskJSONTarget(t, j, "console", "evt_late_after", base.Add(3*time.Second), "task_update", "topic_race", "task_race", map[string]any{
+		"task": map[string]any{
+			"id": "task_race", "topic_id": "topic_race", "status": "done",
+			"result": map[string]any{"final": map[string]any{"output": "secret late output after delete"}},
+		},
+	})
+
+	// Compact while seqLate is MAX(seq): pre-delete row is purged, tombstone AND MAX(seq) stay.
+	res1, err := j.Compact(context.Background(), CompactOptions{})
+	if err != nil {
+		t.Fatalf("first Compact() error = %v", err)
+	}
+	if res1.PurgedDeletedTopics != 1 {
+		t.Fatalf("first PurgedDeletedTopics = %d, want 1", res1.PurgedDeletedTopics)
+	}
+	if got := maxSeqOf(t, j); got != seqLate.Seq {
+		t.Fatalf("MAX(seq) = %d, want %d", got, seqLate.Seq)
+	}
+	if _, err := j.ReadAt(RecordRef{Seq: seqBefore.Seq}); err == nil {
+		t.Fatalf("expected pre-delete row seq %d to be purged", seqBefore.Seq)
+	}
+	if _, err := j.ReadAt(RecordRef{Seq: seqTombstone.Seq}); err != nil {
+		t.Fatalf("expected tombstone seq %d to survive: %v", seqTombstone.Seq, err)
+	}
+	if _, err := j.ReadAt(RecordRef{Seq: seqLate.Seq}); err != nil {
+		t.Fatalf("expected MAX(seq) %d to survive: %v", seqLate.Seq, err)
+	}
+	checkFTSIntegrity(t, j)
+
+	// Append an unrelated event (and a same-topic_id event on a DIFFERENT target) so seqLate < MAX(seq).
+	seqOtherTarget := appendTaskJSONTarget(t, j, "integration", "evt_other_target", base.Add(4*time.Second), "task_upsert", "topic_race", "task_other_target", map[string]any{
+		"task": map[string]any{"id": "task_other_target", "topic_id": "topic_race", "status": "done", "task": "integration topic_race survives"},
+	})
+	seqTail := appendTaskJSONTarget(t, j, "console", "evt_tail", base.Add(5*time.Second), "topic_upsert", "topic_other", "", map[string]any{
+		"topic": map[string]any{"id": "topic_other", "title": "Other"},
+	})
+
+	// Second Compact purges the late post-delete row too, while keeping the tombstone, MAX(seq),
+	// and the other target's row for the same topic_id.
+	res2, err := j.Compact(context.Background(), CompactOptions{})
+	if err != nil {
+		t.Fatalf("second Compact() error = %v", err)
+	}
+	if res2.PurgedDeletedTopics != 1 {
+		t.Fatalf("second PurgedDeletedTopics = %d, want 1", res2.PurgedDeletedTopics)
+	}
+	if got := maxSeqOf(t, j); got != seqTail.Seq {
+		t.Fatalf("MAX(seq) = %d, want %d", got, seqTail.Seq)
+	}
+	if _, err := j.ReadAt(RecordRef{Seq: seqLate.Seq}); err == nil {
+		t.Fatalf("expected late post-delete row seq %d to be purged", seqLate.Seq)
+	}
+	if _, err := j.ReadAt(RecordRef{Seq: seqTombstone.Seq}); err != nil {
+		t.Fatalf("expected tombstone seq %d to survive: %v", seqTombstone.Seq, err)
+	}
+	if _, err := j.ReadAt(RecordRef{Seq: seqOtherTarget.Seq}); err != nil {
+		t.Fatalf("expected other-target row seq %d to survive: %v", seqOtherTarget.Seq, err)
+	}
+	checkFTSIntegrity(t, j)
+
+	for _, gone := range []string{"secret race prompt", "secret late output"} {
+		if hits, _, err := j.Search(SearchOptions{Query: gone, AllAudiences: true}); err != nil || len(hits) != 0 {
+			t.Fatalf("Search(%q) = %#v, %v; want 0 hits", gone, hits, err)
+		}
+	}
+	if hits, _, err := j.Search(SearchOptions{Query: "integration topic_race survives", AllAudiences: true}); err != nil || len(hits) != 1 {
+		t.Fatalf("Search(other target) = %#v, %v; want 1 hit", hits, err)
+	}
+}
+
+func TestJournalCompactTwoTargetsSharedTopicID(t *testing.T) {
+	dir := t.TempDir()
+	j, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	defer func() { _ = j.Close() }()
+
+	base := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
+	deletedAt := base.Add(10 * time.Second).Format(time.RFC3339)
+
+	// Shared topic "_awareness": console deletes it; integration keeps it alive (even writes after console's delete).
+	seqConsoleAwTask := appendTaskJSONTarget(t, j, "console", "evt_c_aw_1", base, "task_upsert", "_awareness", "c_task_aw", map[string]any{
+		"topic": map[string]any{"id": "_awareness", "title": "Console Awareness"},
+		"task":  map[string]any{"id": "c_task_aw", "topic_id": "_awareness", "status": "done", "task": "console awareness prompt"},
+	})
+	seqIntAwTask1 := appendTaskJSONTarget(t, j, "integration", "evt_i_aw_1", base.Add(time.Second), "task_upsert", "_awareness", "i_task_aw", map[string]any{
+		"topic": map[string]any{"id": "_awareness", "title": "Integration Awareness"},
+		"task":  map[string]any{"id": "i_task_aw", "topic_id": "_awareness", "status": "done", "task": "integration awareness prompt"},
+	})
+	seqConsoleAwDel := appendTaskJSONTarget(t, j, "console", "evt_c_aw_del", base.Add(2*time.Second), "topic_deleted", "_awareness", "", map[string]any{
+		"topic": map[string]any{"id": "_awareness", "title": "Console Awareness", "deleted_at": deletedAt},
+	})
+	// Integration writes another live event on "_awareness" AFTER console deleted it; must NOT revive console's topic.
+	seqIntAwTask2 := appendTaskJSONTarget(t, j, "integration", "evt_i_aw_2", base.Add(3*time.Second), "task_upsert", "_awareness", "i_task_aw_2", map[string]any{
+		"topic": map[string]any{"id": "_awareness", "title": "Integration Awareness"},
+		"task":  map[string]any{"id": "i_task_aw_2", "topic_id": "_awareness", "status": "done", "task": "integration awareness second prompt"},
+	})
+
+	// Shared topic "_cron_daily": both targets have metadata updates; console's latest is newer than integration's latest.
+	seqIntMetaOld := appendTaskJSONTarget(t, j, "integration", "evt_i_m1", base.Add(4*time.Second), "topic_upsert", "_cron_daily", "", map[string]any{
+		"topic": map[string]any{"id": "_cron_daily", "title": "Integration Old"},
+	})
+	seqIntMetaLatest := appendTaskJSONTarget(t, j, "integration", "evt_i_m2", base.Add(5*time.Second), "topic_title_updated", "_cron_daily", "", map[string]any{
+		"topic": map[string]any{"id": "_cron_daily", "title": "Integration Final"},
+	})
+	seqConsoleMetaOld := appendTaskJSONTarget(t, j, "console", "evt_c_m1", base.Add(6*time.Second), "topic_upsert", "_cron_daily", "", map[string]any{
+		"topic": map[string]any{"id": "_cron_daily", "title": "Console Old"},
+	})
+	seqConsoleMetaLatest := appendTaskJSONTarget(t, j, "console", "evt_c_m2", base.Add(7*time.Second), "topic_title_updated", "_cron_daily", "", map[string]any{
+		"topic": map[string]any{"id": "_cron_daily", "title": "Console Final"},
+	})
+
+	res, err := j.Compact(context.Background(), CompactOptions{})
+	if err != nil {
+		t.Fatalf("Compact() error = %v", err)
+	}
+
+	wantDeleted := []DeletedTopic{{Target: "console", TopicID: "_awareness"}}
+	if !reflect.DeepEqual(res.DeletedTopicIDs, wantDeleted) {
+		t.Fatalf("DeletedTopicIDs = %#v, want %#v", res.DeletedTopicIDs, wantDeleted)
+	}
+	if res.PurgedDeletedTopics != 1 {
+		t.Fatalf("PurgedDeletedTopics = %d, want 1", res.PurgedDeletedTopics)
+	}
+	if res.PurgedTopicMetadata != 2 {
+		t.Fatalf("PurgedTopicMetadata = %d, want 2 (1 per target)", res.PurgedTopicMetadata)
+	}
+
+	for _, gone := range []Cursor{seqConsoleAwTask, seqIntMetaOld, seqConsoleMetaOld} {
+		if _, err := j.ReadAt(RecordRef{Seq: gone.Seq}); err == nil {
+			t.Fatalf("expected seq %d to be deleted", gone.Seq)
+		}
+	}
+	for _, kept := range []Cursor{seqConsoleAwDel, seqIntAwTask1, seqIntAwTask2, seqIntMetaLatest, seqConsoleMetaLatest} {
+		if _, err := j.ReadAt(RecordRef{Seq: kept.Seq}); err != nil {
+			t.Fatalf("expected seq %d to survive: %v", kept.Seq, err)
+		}
+	}
+	checkFTSIntegrity(t, j)
+
+	if hits, _, err := j.Search(SearchOptions{Query: "console awareness prompt", AllAudiences: true}); err != nil || len(hits) != 0 {
+		t.Fatalf("Search(deleted console awareness) = %#v, %v; want 0 hits", hits, err)
+	}
+	if hits, _, err := j.Search(SearchOptions{Query: "integration awareness prompt", AllAudiences: true}); err != nil || len(hits) != 2 {
+		t.Fatalf("Search(live integration awareness) = %#v, %v; want 2 hits", hits, err)
+	}
+}
+
+func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
+	dir := t.TempDir()
+	j, err := New(JournalOptions{Dir: dir, SyncEachWrite: false})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	defer func() { _ = j.Close() }()
+
+	// Build a large journal (~10,000 rows) in one transaction:
+	// - 1,000 terminal tasks x 5 events (1 upsert + 3 intermediate updates + 1 done update) = 5,000 rows
+	// - 10 deleted topics x 200 rows + 1 tombstone = 2,010 rows
+	// - 50 replaced tasks x 2 rows + 1 task_replace = 150 rows
+	// - 50 live topics x 10 metadata rows = 500 rows
+	// - 2,500 live single-row tasks = 2,500 rows
+	db, err := j.handle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	insertRaw := func(id, typ, target, topicID, taskID string, at time.Time, payload map[string]any) {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := insertEvent(context.Background(), tx, Event{
+			ID:            id,
+			Time:          at.UTC().Format(time.RFC3339Nano),
+			Domain:        "task",
+			Type:          typ,
+			SchemaVersion: 1,
+			Trace:         Trace{Runtime: target, Target: target, TopicID: topicID, TaskID: taskID},
+			Payload:       raw,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for i := 0; i < 1000; i++ {
+		tid := fmt.Sprintf("task_term_%d", i)
+		top := fmt.Sprintf("topic_live_%d", i%50)
+		insertRaw(fmt.Sprintf("e_tu_%d", i), "task_upsert", "console", top, tid, base, map[string]any{
+			"task": map[string]any{"id": tid, "topic_id": top, "status": "queued", "task": fmt.Sprintf("terminal prompt %d", i)},
+		})
+		for s := 0; s < 3; s++ {
+			insertRaw(fmt.Sprintf("e_tr_%d_%d", i, s), "task_update", "console", top, tid, base, map[string]any{
+				"task": map[string]any{"id": tid, "topic_id": top, "status": "running"},
+			})
+		}
+		insertRaw(fmt.Sprintf("e_td_%d", i), "task_update", "console", top, tid, base, map[string]any{
+			"task": map[string]any{"id": tid, "topic_id": top, "status": "done", "result": map[string]any{"final": map[string]any{"output": fmt.Sprintf("done %d", i)}}},
+		})
+	}
+	deletedAt := base.Add(time.Hour).Format(time.RFC3339)
+	for d := 0; d < 10; d++ {
+		top := fmt.Sprintf("topic_del_%d", d)
+		for k := 0; k < 200; k++ {
+			tid := fmt.Sprintf("task_del_%d_%d", d, k)
+			insertRaw(fmt.Sprintf("e_dt_%d_%d", d, k), "task_upsert", "console", top, tid, base, map[string]any{
+				"task": map[string]any{"id": tid, "topic_id": top, "status": "done", "task": fmt.Sprintf("deleted prompt %d %d", d, k)},
+			})
+		}
+		insertRaw(fmt.Sprintf("e_dt_tomb_%d", d), "topic_deleted", "console", top, "", base.Add(time.Hour), map[string]any{
+			"topic": map[string]any{"id": top, "deleted_at": deletedAt},
+		})
+	}
+	for r := 0; r < 50; r++ {
+		oldID := fmt.Sprintf("task_rep_old_%d", r)
+		newID := fmt.Sprintf("task_rep_new_%d", r)
+		insertRaw(fmt.Sprintf("e_ro1_%d", r), "task_upsert", "console", "topic_live_0", oldID, base, map[string]any{
+			"task": map[string]any{"id": oldID, "topic_id": "topic_live_0", "status": "queued", "task": "old"},
+		})
+		insertRaw(fmt.Sprintf("e_ro2_%d", r), "task_update", "console", "topic_live_0", oldID, base, map[string]any{
+			"task": map[string]any{"id": oldID, "topic_id": "topic_live_0", "status": "done"},
+		})
+		insertRaw(fmt.Sprintf("e_rn_%d", r), "task_replace", "console", "topic_live_0", newID, base, map[string]any{
+			"removed_task_ids": []string{oldID},
+			"task":             map[string]any{"id": newID, "topic_id": "topic_live_0", "status": "done"},
+		})
+	}
+	for m := 0; m < 50; m++ {
+		top := fmt.Sprintf("topic_live_%d", m)
+		for u := 0; u < 10; u++ {
+			insertRaw(fmt.Sprintf("e_tm_%d_%d", m, u), "topic_title_updated", "console", top, "", base, map[string]any{
+				"topic": map[string]any{"id": top, "title": fmt.Sprintf("Title %d", u)},
+			})
+		}
+	}
+	for s := 0; s < 2500; s++ {
+		tid := fmt.Sprintf("task_single_%d", s)
+		insertRaw(fmt.Sprintf("e_s_%d", s), "task_upsert", "console", "topic_live_1", tid, base, map[string]any{
+			"task": map[string]any{"id": tid, "topic_id": "topic_live_1", "status": "done", "task": "single row"},
+		})
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	maxBefore := maxSeqOf(t, j)
+
+	// Open a separate Journal handle on the same directory to exercise real concurrent SQLite locking.
+	writer, err := New(JournalOptions{Dir: dir, SyncEachWrite: false})
+	if err != nil {
+		t.Fatalf("open concurrent writer: %v", err)
+	}
+	defer func() { _ = writer.Close() }()
+
+	stopWriter := make(chan struct{})
+	var appended atomic.Int64
+	var writeErrMu sync.Mutex
+	var writeErrs []error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		raw, _ := json.Marshal(map[string]any{
+			"task": map[string]any{"id": "live_turn", "topic_id": "topic_live_0", "status": "done", "task": "concurrent live turn"},
+		})
+		for i := 0; ; i++ {
+			select {
+			case <-stopWriter:
+				return
+			default:
+			}
+			cur, err := writer.Append(Event{
+				ID:            fmt.Sprintf("evt_concurrent_%d", i),
+				Time:          base.Add(2 * time.Hour).Format(time.RFC3339Nano),
+				Domain:        "task",
+				Type:          "task_upsert",
+				SchemaVersion: 1,
+				Trace:         Trace{Runtime: "console", Target: "console", TopicID: "topic_live_0", TaskID: fmt.Sprintf("live_%d", i)},
+				Payload:       raw,
+			})
+			if err != nil {
+				writeErrMu.Lock()
+				writeErrs = append(writeErrs, err)
+				writeErrMu.Unlock()
+				return
+			}
+			if cur.Seq <= maxBefore {
+				writeErrMu.Lock()
+				writeErrs = append(writeErrs, fmt.Errorf("concurrent append seq %d <= maxBefore %d", cur.Seq, maxBefore))
+				writeErrMu.Unlock()
+				return
+			}
+			appended.Add(1)
+			time.Sleep(time.Millisecond)
+		}
+	}()
+
+	// Wait until the concurrent writer has started appending before starting Compact.
+	deadline := time.Now().Add(2 * time.Second)
+	for appended.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+
+	start := time.Now()
+	res, err := j.Compact(context.Background(), CompactOptions{
+		Vacuum: sqlitedb.VacuumOptions{MinFreeRatio: -1, MinFreeBytes: -1},
+	})
+	elapsed := time.Since(start)
+
+	// Let writer perform a few more appends after compaction finishes, then stop it.
+	afterStart := appended.Load()
+	postDeadline := time.Now().Add(2 * time.Second)
+	for appended.Load() < afterStart+5 && time.Now().Before(postDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	close(stopWriter)
+	wg.Wait()
+
+	t.Logf("Compacted %d-row journal in %v: deleted=%d (folded=%d, deleted_topics=%d, replaced=%d, metadata=%d); concurrent appends=%d",
+		maxBefore, elapsed, res.TotalDeleted(), res.FoldedTaskUpdates, res.PurgedDeletedTopics, res.PurgedReplacedTasks, res.PurgedTopicMetadata, appended.Load())
+
+	if err != nil {
+		t.Fatalf("Compact() error = %v", err)
+	}
+	if len(writeErrs) > 0 {
+		t.Fatalf("concurrent writer failed with %d error(s), first: %v", len(writeErrs), writeErrs[0])
+	}
+	if appended.Load() < 5 {
+		t.Fatalf("concurrent writer appended only %d events, want >= 5", appended.Load())
+	}
+	if res.FoldedTaskUpdates != 3000 {
+		t.Fatalf("FoldedTaskUpdates = %d, want 3000", res.FoldedTaskUpdates)
+	}
+	if res.PurgedDeletedTopics != 2000 {
+		t.Fatalf("PurgedDeletedTopics = %d, want 2000", res.PurgedDeletedTopics)
+	}
+	if res.PurgedReplacedTasks != 100 {
+		t.Fatalf("PurgedReplacedTasks = %d, want 100", res.PurgedReplacedTasks)
+	}
+	if res.PurgedTopicMetadata != 450 {
+		t.Fatalf("PurgedTopicMetadata = %d, want 450", res.PurgedTopicMetadata)
+	}
+	// Locked section must stay below BusyTimeout (10s).
+	if elapsed >= sqlitedb.BusyTimeout {
+		t.Fatalf("Compact() took %v on %d rows, want under BusyTimeout (%v)", elapsed, maxBefore, sqlitedb.BusyTimeout)
+	}
+	checkFTSIntegrity(t, j)
 }

@@ -22,13 +22,19 @@ const (
 	compactBatchSize = 500
 )
 
+// DeletedTopic identifies a deleted topic within a specific runtime target.
+type DeletedTopic struct {
+	Target  string
+	TopicID string
+}
+
 // CompactOptions configures DB.Compact.
 type CompactOptions struct {
 	// Now overrides the clock used to compute retention cutoffs (defaults to time.Now).
 	Now time.Time
-	// DeletedTopicIDs are topic IDs whose latest journal event is topic_deleted. Matching rows in
-	// topic_contexts and topic_context_snapshots are deleted.
-	DeletedTopicIDs []string
+	// DeletedTopicIDs are (target, topic_id) pairs whose latest journal event is topic_deleted.
+	// Matching rows in topic_contexts and topic_context_snapshots for that target are deleted.
+	DeletedTopicIDs []DeletedTopic
 	// ColdSnapshotRetention nulls topic_context_snapshots.request payloads older than this window.
 	// Zero uses DefaultColdSnapshotRetention (30 days); negative disables.
 	ColdSnapshotRetention time.Duration
@@ -91,7 +97,7 @@ func (d *DB) Compact(ctx context.Context, opts CompactOptions) (CompactResult, e
 		outboxRetention = DefaultBusRetention
 	}
 
-	deletedTopics := uniqueNonEmptyStrings(opts.DeletedTopicIDs)
+	deletedTopics := uniqueDeletedTopics(opts.DeletedTopicIDs)
 
 	var result CompactResult
 	tx, err := d.DB.BeginTx(ctx, nil)
@@ -101,16 +107,11 @@ func (d *DB) Compact(ctx context.Context, opts CompactOptions) (CompactResult, e
 	defer func() { _ = tx.Rollback() }()
 
 	if len(deletedTopics) > 0 {
-		deletedCtx, err := deleteByTopicIDsTx(ctx, tx, "topic_contexts", deletedTopics)
+		deletedCtx, deletedSnap, err := deleteDeletedTopicsTx(ctx, tx, deletedTopics)
 		if err != nil {
-			return CompactResult{}, fmt.Errorf("delete orphaned topic_contexts: %w", err)
+			return CompactResult{}, err
 		}
 		result.DeletedTopicContexts = deletedCtx
-
-		deletedSnap, err := deleteByTopicIDsTx(ctx, tx, "topic_context_snapshots", deletedTopics)
-		if err != nil {
-			return CompactResult{}, fmt.Errorf("delete orphaned topic_context_snapshots: %w", err)
-		}
 		result.DeletedTopicContextSnapshots = deletedSnap
 	}
 
@@ -162,18 +163,88 @@ func (d *DB) Compact(ctx context.Context, opts CompactOptions) (CompactResult, e
 	return result, nil
 }
 
-func deleteByTopicIDsTx(ctx context.Context, tx *sql.Tx, table string, topicIDs []string) (int64, error) {
+func deleteDeletedTopicsTx(ctx context.Context, tx *sql.Tx, topics []DeletedTopic) (deletedCtx, deletedSnap int64, err error) {
+	ctxKeySet := make(map[string]struct{})
+	snapKeySet := make(map[string]struct{})
+
+	for _, topic := range topics {
+		var rows *sql.Rows
+		if topic.Target != "" {
+			canonicalKey := topic.Target + ":" + topic.TopicID
+			snapKeySet[canonicalKey] = struct{}{}
+			rows, err = tx.QueryContext(ctx, `
+				SELECT conversation_key
+				FROM topic_contexts
+				WHERE topic_id != ''
+				  AND topic_id = ?
+				  AND (LOWER(runtime) = LOWER(?) OR conversation_key = ?)`,
+				topic.TopicID, topic.Target, canonicalKey)
+		} else {
+			// Untargeted tombstones cannot be attributed to a named runtime safely, so only
+			// remove untargeted rows (runtime = '').
+			rows, err = tx.QueryContext(ctx, `
+				SELECT conversation_key
+				FROM topic_contexts
+				WHERE topic_id != ''
+				  AND topic_id = ?
+				  AND runtime = ''`,
+				topic.TopicID)
+		}
+		if err != nil {
+			return 0, 0, fmt.Errorf("query orphaned topic_contexts for %q (target %q): %w", topic.TopicID, topic.Target, err)
+		}
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				_ = rows.Close()
+				return 0, 0, fmt.Errorf("scan orphaned topic_contexts key: %w", err)
+			}
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			ctxKeySet[key] = struct{}{}
+			snapKeySet[key] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return 0, 0, fmt.Errorf("iterate orphaned topic_contexts keys: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return 0, 0, err
+		}
+	}
+
+	ctxKeys := sortedKeySlice(ctxKeySet)
+	snapKeys := sortedKeySlice(snapKeySet)
+
+	if len(ctxKeys) > 0 {
+		deletedCtx, err = deleteByConversationKeysTx(ctx, tx, "topic_contexts", ctxKeys)
+		if err != nil {
+			return 0, 0, fmt.Errorf("delete orphaned topic_contexts: %w", err)
+		}
+	}
+	if len(snapKeys) > 0 {
+		deletedSnap, err = deleteByConversationKeysTx(ctx, tx, "topic_context_snapshots", snapKeys)
+		if err != nil {
+			return deletedCtx, 0, fmt.Errorf("delete orphaned topic_context_snapshots: %w", err)
+		}
+	}
+	return deletedCtx, deletedSnap, nil
+}
+
+func deleteByConversationKeysTx(ctx context.Context, tx *sql.Tx, table string, keys []string) (int64, error) {
 	var total int64
-	for start := 0; start < len(topicIDs); start += compactBatchSize {
-		end := min(start+compactBatchSize, len(topicIDs))
-		chunk := topicIDs[start:end]
+	for start := 0; start < len(keys); start += compactBatchSize {
+		end := min(start+compactBatchSize, len(keys))
+		chunk := keys[start:end]
 		args := make([]any, len(chunk))
-		for i, id := range chunk {
-			args[i] = id
+		for i, key := range chunk {
+			args[i] = key
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(chunk)), ", ")
 		res, err := tx.ExecContext(ctx,
-			`DELETE FROM `+table+` WHERE topic_id != '' AND topic_id IN (`+placeholders+`)`,
+			`DELETE FROM `+table+` WHERE conversation_key IN (`+placeholders+`)`,
 			args...)
 		if err != nil {
 			return total, err
@@ -184,22 +255,42 @@ func deleteByTopicIDsTx(ctx context.Context, tx *sql.Tx, table string, topicIDs 
 	return total, nil
 }
 
-func uniqueNonEmptyStrings(items []string) []string {
+func uniqueDeletedTopics(items []DeletedTopic) []DeletedTopic {
 	if len(items) == 0 {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(items))
-	out := make([]string, 0, len(items))
+	seen := make(map[DeletedTopic]struct{}, len(items))
+	out := make([]DeletedTopic, 0, len(items))
 	for _, raw := range items {
-		val := strings.TrimSpace(raw)
-		if val == "" {
+		item := DeletedTopic{
+			Target:  strings.TrimSpace(raw.Target),
+			TopicID: strings.TrimSpace(raw.TopicID),
+		}
+		if item.TopicID == "" {
 			continue
 		}
-		if _, exists := seen[val]; exists {
+		if _, exists := seen[item]; exists {
 			continue
 		}
-		seen[val] = struct{}{}
-		out = append(out, val)
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, k int) bool {
+		if out[i].Target != out[k].Target {
+			return out[i].Target < out[k].Target
+		}
+		return out[i].TopicID < out[k].TopicID
+	})
+	return out
+}
+
+func sortedKeySlice(set map[string]struct{}) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
 	}
 	sort.Strings(out)
 	return out

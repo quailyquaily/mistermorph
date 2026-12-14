@@ -348,3 +348,175 @@ func TestConsoleAndFileStoreReplayAndSnapshotAfterJournalCompact(t *testing.T) {
 	}
 	assertConsoleStoreEquivalent(t, "restored snapshot", restoredConsole, baselineConsole, doomedTopic.ID)
 }
+
+func TestTwoTargetsSharedTopicIDReplayAfterJournalCompact(t *testing.T) {
+	stateDir := t.TempDir()
+	journalDir := filepath.Join(stateDir, "journal")
+	consoleRoot := filepath.Join(stateDir, "tasks", "console")
+	intRoot := filepath.Join(stateDir, "tasks", "integration")
+
+	consoleStore, err := NewConsoleFileStore(ConsoleFileStoreOptions{
+		RootDir:      consoleRoot,
+		Target:       "console",
+		JournalDir:   journalDir,
+		Persist:      true,
+		SkipRecovery: true,
+	})
+	if err != nil {
+		t.Fatalf("NewConsoleFileStore(console) error = %v", err)
+	}
+	intStore, err := NewConsoleFileStore(ConsoleFileStoreOptions{
+		RootDir:      intRoot,
+		Target:       "integration",
+		JournalDir:   journalDir,
+		Persist:      true,
+		SkipRecovery: true,
+	})
+	if err != nil {
+		t.Fatalf("NewConsoleFileStore(integration) error = %v", err)
+	}
+
+	base := time.Date(2026, 10, 6, 10, 0, 0, 0, time.UTC)
+	sharedTopicA := "shared_topic_a"
+	sharedTopicB := "shared_topic_b"
+	cronTopicID := CronTopicID("daily")
+
+	// Both targets use the same topic IDs: shared_topic_a, shared_topic_b, _awareness, and _cron_daily.
+	cTrig := TaskTrigger{Source: "console", Event: "chat", Ref: "c1", TraceID: "tr_c1"}
+	iTrig := TaskTrigger{Source: "integration", Event: "chat", Ref: "i1", TraceID: "tr_i1"}
+
+	if err := consoleStore.UpsertWithTrigger(TaskInfo{
+		ID: "c_a_1", TopicID: sharedTopicA, Status: TaskDone, Task: "console topic A", CreatedAt: base,
+		Result: map[string]any{"final": map[string]any{"output": "console A out"}},
+	}, cTrig, "Console Topic A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := intStore.UpsertWithTrigger(TaskInfo{
+		ID: "i_a_1", TopicID: sharedTopicA, Status: TaskDone, Task: "integration topic A", CreatedAt: base.Add(time.Second),
+		Result: map[string]any{"final": map[string]any{"output": "integration A out"}},
+	}, iTrig, "Integration Topic A"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both targets update metadata on sharedTopicB and _cron_daily; console's updates are newer than integration's.
+	if err := intStore.UpsertWithTrigger(TaskInfo{
+		ID: "i_b_1", TopicID: sharedTopicB, Status: TaskDone, Task: "integration topic B", CreatedAt: base.Add(2 * time.Second),
+		Result: map[string]any{"final": map[string]any{"output": "integration B ok"}},
+	}, iTrig, "Integration B"); err != nil {
+		t.Fatal(err)
+	}
+	if err := intStore.SetTopicTitle(sharedTopicB, "Integration B v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := intStore.SetTopicTags(sharedTopicB, []string{"int-tag"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := consoleStore.UpsertWithTrigger(TaskInfo{
+		ID: "c_b_1", TopicID: sharedTopicB, Status: TaskDone, Task: "console topic B", CreatedAt: base.Add(3 * time.Second),
+		Result: map[string]any{"final": map[string]any{"output": "console B ok"}},
+	}, cTrig, "Console B"); err != nil {
+		t.Fatal(err)
+	}
+	if err := consoleStore.SetTopicTitle(sharedTopicB, "Console B v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consoleStore.SetTopicTags(sharedTopicB, []string{"console-tag"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Shared reserved topic _cron_daily: both targets update metadata (tags/title) and keep it live.
+	if err := intStore.UpsertWithTrigger(TaskInfo{
+		ID: "i_cron_1", TopicID: cronTopicID, Status: TaskDone, Task: "integration daily job", CreatedAt: base.Add(4 * time.Second),
+		Result: map[string]any{"final": map[string]any{"output": "integration daily ok"}},
+	}, iTrig, "Integration Cron"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := intStore.SetTopicTags(cronTopicID, []string{"int-cron"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := consoleStore.UpsertWithTrigger(TaskInfo{
+		ID: "c_cron_1", TopicID: cronTopicID, Status: TaskDone, Task: "console daily job", CreatedAt: base.Add(5 * time.Second),
+		Result: map[string]any{"final": map[string]any{"output": "console daily ok"}},
+	}, cTrig, "Console Cron"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consoleStore.SetTopicTags(cronTopicID, []string{"console-cron"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Console deletes sharedTopicA; integration keeps sharedTopicA alive.
+	if deleted, err := consoleStore.DeleteTopic(sharedTopicA); err != nil || !deleted {
+		t.Fatalf("consoleStore.DeleteTopic(%s) = (%v, %v), want (true, nil)", sharedTopicA, deleted, err)
+	}
+	// Integration deletes sharedTopicB; console keeps sharedTopicB alive.
+	if deleted, err := intStore.DeleteTopic(sharedTopicB); err != nil || !deleted {
+		t.Fatalf("intStore.DeleteTopic(%s) = (%v, %v), want (true, nil)", sharedTopicB, deleted, err)
+	}
+
+	// Capture pre-compaction baselines for both targets from full replay.
+	baselineConsole, err := NewConsoleFileStore(ConsoleFileStoreOptions{
+		RootDir: filepath.Join(t.TempDir(), "base_console"), Target: "console", JournalDir: journalDir, Persist: true, SkipRecovery: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baselineInt, err := NewConsoleFileStore(ConsoleFileStoreOptions{
+		RootDir: filepath.Join(t.TempDir(), "base_int"), Target: "integration", JournalDir: journalDir, Persist: true, SkipRecovery: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Compact the shared journal.
+	journal, err := domainjournal.New(domainjournal.JournalOptions{Dir: journalDir, SyncEachWrite: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compactRes, err := journal.Compact(context.Background(), domainjournal.CompactOptions{})
+	if err != nil {
+		t.Fatalf("Compact() error = %v", err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	wantDeleted := []domainjournal.DeletedTopic{
+		{Target: "console", TopicID: sharedTopicA},
+		{Target: "integration", TopicID: sharedTopicB},
+	}
+	if !reflect.DeepEqual(compactRes.DeletedTopicIDs, wantDeleted) {
+		t.Fatalf("DeletedTopicIDs = %#v, want %#v", compactRes.DeletedTopicIDs, wantDeleted)
+	}
+
+	// Replay both targets from Cursor{} and assert each matches its pre-compaction baseline exactly.
+	replayedConsole, err := NewConsoleFileStore(ConsoleFileStoreOptions{
+		RootDir: filepath.Join(t.TempDir(), "rep_console"), Target: "console", JournalDir: journalDir, Persist: true, SkipRecovery: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertConsoleStoreEquivalent(t, "console two-target full replay", replayedConsole, baselineConsole, sharedTopicA)
+	if topic, ok := replayedConsole.GetTopic(sharedTopicB); !ok || topic.DeletedAt != nil || topic.Title != "Console B v1" || !reflect.DeepEqual(topic.Tags, []string{"console-tag"}) {
+		t.Fatalf("console %s after compaction = (%#v, %v), want live topic with Console B v1 / [console-tag]", sharedTopicB, topic, ok)
+	}
+	if topic, ok := replayedConsole.GetTopic(cronTopicID); !ok || !reflect.DeepEqual(topic.Tags, []string{"console-cron"}) {
+		t.Fatalf("console %s after compaction = (%#v, %v), want [console-cron]", cronTopicID, topic, ok)
+	}
+
+	replayedInt, err := NewConsoleFileStore(ConsoleFileStoreOptions{
+		RootDir: filepath.Join(t.TempDir(), "rep_int"), Target: "integration", JournalDir: journalDir, Persist: true, SkipRecovery: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertConsoleStoreEquivalent(t, "integration two-target full replay", replayedInt, baselineInt, sharedTopicB)
+	if topic, ok := replayedInt.GetTopic(sharedTopicA); !ok || topic.DeletedAt != nil {
+		t.Fatalf("integration %s after compaction = (%#v, %v), want live topic", sharedTopicA, topic, ok)
+	}
+	if tasks := replayedInt.List(TaskListOptions{Limit: 10, TopicID: sharedTopicA}); len(tasks) != 1 || tasks[0].ID != "i_a_1" {
+		t.Fatalf("integration %s tasks after compaction = %#v, want [i_a_1]", sharedTopicA, tasks)
+	}
+	if topic, ok := replayedInt.GetTopic(cronTopicID); !ok || !reflect.DeepEqual(topic.Tags, []string{"int-cron"}) {
+		t.Fatalf("integration %s after compaction = (%#v, %v), want [int-cron]", cronTopicID, topic, ok)
+	}
+}

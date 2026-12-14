@@ -118,9 +118,16 @@ func Run(ctx context.Context, stateDir string, opts Options) (Result, error) {
 		if err != nil {
 			return result, err
 		}
+		deletedTopics := make([]agentdb.DeletedTopic, 0, len(result.Journal.DeletedTopicIDs))
+		for _, item := range result.Journal.DeletedTopicIDs {
+			deletedTopics = append(deletedTopics, agentdb.DeletedTopic{
+				Target:  item.Target,
+				TopicID: item.TopicID,
+			})
+		}
 		aRes, compactErr := db.Compact(ctx, agentdb.CompactOptions{
 			Now:                   now,
-			DeletedTopicIDs:       result.Journal.DeletedTopicIDs,
+			DeletedTopicIDs:       deletedTopics,
 			ColdSnapshotRetention: opts.ColdSnapshotRetention,
 			BusInboxRetention:     opts.BusInboxRetention,
 			BusOutboxRetention:    opts.BusOutboxRetention,
