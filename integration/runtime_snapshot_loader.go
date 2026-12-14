@@ -26,14 +26,24 @@ import (
 func loadRuntimeSnapshot(cfg Config) runtimeSnapshot {
 	v := viper.New()
 	ApplyViperDefaults(v)
+	var rawCoderEnv any
+	hasRawCoderEnv := false
 	for k, value := range cfg.Overrides {
 		key := strings.TrimSpace(k)
 		if key == "" {
 			continue
 		}
+		if key == "tools.coder.env" {
+			rawCoderEnv = value
+			hasRawCoderEnv = true
+		}
 		v.Set(key, value)
 	}
-	return loadRuntimeSnapshotFromReader(v)
+	snap := loadRuntimeSnapshotFromReader(v)
+	if hasRawCoderEnv {
+		snap.Registry.ToolsCoderExtraEnv = parseCoderExtraEnv(rawCoderEnv)
+	}
+	return snap
 }
 
 func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
@@ -77,6 +87,7 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 			ToolsSpawnEnabled:         v.GetBool("tools.spawn.enabled"),
 			ToolsCoderEnabled:         v.GetBool("tools.coder.enabled"),
 			ToolsCoderEnv:             shellenv.CoderEnvFromConfig(v),
+			ToolsCoderExtraEnv:        parseCoderExtraEnv(v.Get("tools.coder.env")),
 			ToolsAgentNameSet:         agent.NormalizeWorkerNameSet(v.GetString("tools.agent_name_set")),
 			ToolsAgentRoles:           rolesets.WorkerRoles(v),
 			ToolsPlanCreateEnabled:    v.GetBool("tools.plan_create.enabled"),

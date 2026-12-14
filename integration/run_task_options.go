@@ -120,7 +120,7 @@ func (rt *Runtime) RunTaskWithOptions(ctx context.Context, task string, opts Run
 		}
 	}
 
-	prepared, err := rt.newRunEngineWithRegistry(ctx, task, opts.Registry, profile)
+	prepared, err := rt.newRunEngineWithRegistry(ctx, task, opts.Registry, profile, topicID)
 	if err != nil {
 		if taskJournal != nil {
 			err = errors.Join(err, appendIntegrationTaskFailed(taskJournal, taskTrigger, taskInfo, err, false))

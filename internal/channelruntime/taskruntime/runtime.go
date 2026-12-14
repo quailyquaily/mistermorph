@@ -39,6 +39,9 @@ type BootstrapOptions struct {
 	AgentConfig       agent.Config
 	EngineToolsConfig *agent.EngineToolsConfig
 	ClientDecorator   ClientDecorator
+	// CoderSessions, when non-nil, is shared with the caller (e.g., integration.Runtime)
+	// instead of owning a per-taskruntime session map. Close() does not close shared sessions.
+	CoderSessions *codersessions.Sessions
 }
 
 type runtimeClientOwners struct {
@@ -112,6 +115,7 @@ func (owners *runtimeClientOwners) resources() []any {
 type Runtime struct {
 	// CoderSessions are the coding CLIs' sessions of this runtime, closed with it.
 	CoderSessions         codersessions.Sessions
+	sharedCoderSessions   *codersessions.Sessions
 	commonDeps            depsutil.CommonDependencies
 	bootstrapClientOwners *runtimeClientOwners
 	closeOnce             sync.Once
@@ -296,6 +300,7 @@ func NewRunPreparer(d depsutil.CommonDependencies, opts BootstrapOptions) (*Runt
 		}
 	}
 	return &Runtime{
+		sharedCoderSessions:   opts.CoderSessions,
 		commonDeps:            d,
 		bootstrapClientOwners: &runtimeClientOwners{},
 		Logger:                logger,
@@ -353,6 +358,13 @@ func Bootstrap(d depsutil.CommonDependencies, opts BootstrapOptions) (*Runtime, 
 	rt.PlanClient = planClient
 	rt.PlanModel = strings.TrimSpace(planRoute.ClientConfig.Model)
 	return rt, nil
+}
+
+func (rt *Runtime) coderSessions() *codersessions.Sessions {
+	if rt != nil && rt.sharedCoderSessions != nil {
+		return rt.sharedCoderSessions
+	}
+	return &rt.CoderSessions
 }
 
 func (rt *Runtime) Close() error {
@@ -624,7 +636,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	cleanup := func() error {
 		cleanupOnce.Do(func() {
 			if req.CoderConversation == "" {
-				rt.CoderSessions.Reset(coderScope)
+				rt.coderSessions().Reset(coderScope)
 			}
 			cleanupErr = errors.Join(closeToolSearch(), closeTaskMCP(), memoryStore.Close(), closeRuntimeClientScope(logger, runClientOwners, ownedImageClient))
 		})
@@ -849,7 +861,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		agent.WithSubtaskRunner(boundSubtaskRunner{runtime: rt, route: mainRoute}),
 		agent.WithEngineToolsConfig(engineToolsConfig),
 	}
-	engineOpts = append(engineOpts, agent.WithCoderSessions(CoderSessionRunner(&rt.CoderSessions, coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))))
+	engineOpts = append(engineOpts, agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))))
 
 	if engineToolsConfig.SpawnEnabled || engineToolsConfig.ToolTriggers["spawn"] {
 		if lister := ModelProfileLister(rt.commonDeps, mainRoute.Profile); lister != nil {

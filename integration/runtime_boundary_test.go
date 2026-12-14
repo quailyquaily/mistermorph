@@ -2,11 +2,15 @@ package integration
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -343,5 +347,124 @@ func writeIntegrationPersona(t *testing.T, stateDir, name string) {
 	soul := "# soul\n\n## Core Truths\n- " + name + "\n\n## Boundaries\n- safe\n\n## Vibe\n- calm\n"
 	if err := os.WriteFile(filepath.Join(personaDir, "soul.md"), []byte(soul), 0o600); err != nil {
 		t.Fatalf("WriteFile(soul) error = %v", err)
+	}
+}
+
+func TestIntegrationExportedAPIDoesNotExposeInternalCoderPackages(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("ReadDir(.) error = %v", err)
+	}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("ParseFile(%s) error = %v", name, err)
+		}
+		forbiddenIdents := map[string]string{}
+		for _, imp := range file.Imports {
+			importPath, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				continue
+			}
+			if !strings.HasSuffix(importPath, "/internal/codersessions") && !strings.HasSuffix(importPath, "/internal/coderusage") {
+				continue
+			}
+			alias := filepath.Base(importPath)
+			if imp.Name != nil && imp.Name.Name != "" && imp.Name.Name != "_" && imp.Name.Name != "." {
+				alias = imp.Name.Name
+			}
+			forbiddenIdents[alias] = importPath
+		}
+		if len(forbiddenIdents) == 0 {
+			continue
+		}
+		checkExpr := func(owner string, expr ast.Expr) {
+			if expr == nil {
+				return
+			}
+			ast.Inspect(expr, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				ident, ok := sel.X.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if pkgPath, forbidden := forbiddenIdents[ident.Name]; forbidden {
+					t.Errorf("%s: exported %s exposes internal package %q via %s.%s", name, owner, pkgPath, ident.Name, sel.Sel.Name)
+				}
+				return true
+			})
+		}
+		checkFields := func(owner string, fl *ast.FieldList) {
+			if fl == nil {
+				return
+			}
+			for _, field := range fl.List {
+				if len(field.Names) == 0 {
+					checkExpr(owner, field.Type)
+					continue
+				}
+				for _, fieldName := range field.Names {
+					if ast.IsExported(fieldName.Name) {
+						checkExpr(owner+"."+fieldName.Name, field.Type)
+					}
+				}
+			}
+		}
+		for _, decl := range file.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if !ast.IsExported(d.Name.Name) {
+					continue
+				}
+				if d.Recv != nil {
+					for _, r := range d.Recv.List {
+						checkExpr("method "+d.Name.Name+" receiver", r.Type)
+					}
+				}
+				if d.Type != nil {
+					if d.Type.Params != nil {
+						for _, p := range d.Type.Params.List {
+							checkExpr("func "+d.Name.Name+" param", p.Type)
+						}
+					}
+					if d.Type.Results != nil {
+						for _, r := range d.Type.Results.List {
+							checkExpr("func "+d.Name.Name+" result", r.Type)
+						}
+					}
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						if !ast.IsExported(s.Name.Name) {
+							continue
+						}
+						switch st := s.Type.(type) {
+						case *ast.StructType:
+							checkFields("type "+s.Name.Name, st.Fields)
+						case *ast.InterfaceType:
+							checkFields("interface "+s.Name.Name, st.Methods)
+						default:
+							checkExpr("type "+s.Name.Name, s.Type)
+						}
+					case *ast.ValueSpec:
+						for _, ident := range s.Names {
+							if ast.IsExported(ident.Name) {
+								checkExpr("var/const "+ident.Name, s.Type)
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 }

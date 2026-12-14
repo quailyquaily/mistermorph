@@ -1,0 +1,1038 @@
+package integration
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/coderusage"
+	"github.com/quailyquaily/mistermorph/internal/llmconfig"
+	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/llm"
+	"github.com/spf13/viper"
+)
+
+// TestHelperCoderCLI acts as a fast local fake coding CLI (codex, claude, agy, grok) when
+// invoked by the wrapper scripts created in installFakeCoderCLIs.
+func TestHelperCoderCLI(t *testing.T) {
+	if os.Getenv("MM_INTEGRATION_CODER_HELPER") != "1" {
+		return
+	}
+	idx := slices.Index(os.Args, "--")
+	if idx < 0 || idx+1 >= len(os.Args) {
+		os.Exit(2)
+	}
+	backend := os.Args[idx+1]
+	cliArgs := os.Args[idx+2:]
+	switch backend {
+	case "claude":
+		runFakeIntegrationClaude(cliArgs)
+	case "codex":
+		runFakeIntegrationCodex()
+	case "agy":
+		runFakeIntegrationAgy()
+	case "grok":
+		runFakeIntegrationGrok()
+	default:
+		os.Exit(3)
+	}
+	os.Exit(0)
+}
+
+func runFakeIntegrationClaude(args []string) {
+	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
+	session := "claude-sess-1"
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--session-id" || args[i] == "--resume" {
+			session = args[i+1]
+		}
+	}
+	usage := map[string]any{
+		"claude-opus-5-5": map[string]any{
+			"inputTokens":              60,
+			"outputTokens":             15,
+			"cacheReadInputTokens":     30,
+			"cacheCreationInputTokens": 10,
+			"costUSD":                  0.12,
+		},
+	}
+	sendResult := func(text string) {
+		write(map[string]any{
+			"type": "rate_limit_event",
+			"rate_limit_info": map[string]any{
+				"status":        "allowed",
+				"rateLimitType": "five_hour",
+				"unifiedWindows": map[string]any{
+					"five_hour": map[string]any{
+						"utilization": 0.25,
+						"resetsAt":    4102444800,
+						"status":      "allowed",
+					},
+				},
+			},
+		})
+		write(map[string]any{
+			"type":                          "result",
+			"subtype":                       "success",
+			"is_error":                      false,
+			"result":                        text,
+			"num_turns":                     1,
+			"session_id":                    session,
+			"model_usage_since_last_result": usage,
+		})
+	}
+	scan := bufio.NewScanner(os.Stdin)
+	pending := ""
+	for scan.Scan() {
+		var line struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+			Response struct {
+				Response struct {
+					Behavior     string `json:"behavior"`
+					UpdatedInput struct {
+						Answers map[string]string `json:"answers"`
+					} `json:"updatedInput"`
+				} `json:"response"`
+			} `json:"response"`
+		}
+		if json.Unmarshal(scan.Bytes(), &line) != nil {
+			continue
+		}
+		if line.Type == "control_response" {
+			resp := line.Response.Response
+			if pending == "ask" {
+				sendResult("answered:" + resp.UpdatedInput.Answers["Target?"])
+			} else {
+				sendResult("perm:" + resp.Behavior)
+			}
+			pending = ""
+			continue
+		}
+		if line.Type != "user" {
+			continue
+		}
+		task := line.Message.Content
+		write(map[string]any{"type": "system", "subtype": "init", "session_id": session})
+		switch task {
+		case "approve":
+			pending = "approve"
+			write(map[string]any{
+				"type":       "control_request",
+				"request_id": "req-perm",
+				"request": map[string]any{
+					"subtype":     "can_use_tool",
+					"tool_name":   "Bash",
+					"description": "Run tests",
+					"input":       map[string]any{"command": "go test ./..."},
+				},
+			})
+		case "ask":
+			pending = "ask"
+			write(map[string]any{
+				"type":       "control_request",
+				"request_id": "req-ask",
+				"request": map[string]any{
+					"subtype":   "can_use_tool",
+					"tool_name": "AskUserQuestion",
+					"input": map[string]any{
+						"questions": []any{
+							map[string]any{
+								"question": "Target?",
+								"options":  []any{map[string]any{"label": "staging"}, map[string]any{"label": "prod"}},
+							},
+						},
+					},
+				},
+			})
+		case "gate-stream":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "live-chunk"}}})
+			waitForGateFile(os.Getenv("MM_STREAM_GATE_FILE"))
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "-finished"}}})
+			sendResult("live-chunk-finished")
+		case "env":
+			text := "cfg=" + os.Getenv("CFG_VAR") + ";ovr=" + os.Getenv("OVR_VAR")
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": text}}})
+			sendResult(text)
+		case "wait":
+			// Stay open until cancelled.
+		default:
+			text := "claude:" + task
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": text}}})
+			sendResult(text)
+		}
+	}
+}
+
+func runFakeIntegrationCodex() {
+	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
+	reply := func(id json.RawMessage, v any) { write(map[string]any{"id": id, "result": v}) }
+	event := func(method string, p any) { write(map[string]any{"method": method, "params": p}) }
+	scan := bufio.NewScanner(os.Stdin)
+	turn := 0
+	pendingMode := ""
+	threadID := "codex-thread-1"
+	completeTurn := func(text string) {
+		tid := fmt.Sprint(turn)
+		event("item/agentMessage/delta", map[string]any{"threadId": threadID, "turnId": tid, "delta": text})
+		event("thread/tokenUsage/updated", map[string]any{
+			"threadId": threadID,
+			"turnId":   tid,
+			"tokenUsage": map[string]any{
+				"total": map[string]any{"totalTokens": turn * 120},
+				"last":  map[string]any{"inputTokens": 100, "outputTokens": 20, "cachedInputTokens": 25},
+			},
+		})
+		event("turn/completed", map[string]any{"threadId": threadID, "turn": map[string]any{"id": tid, "status": "completed"}})
+	}
+	for scan.Scan() {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
+		}
+		if json.Unmarshal(scan.Bytes(), &m) != nil {
+			continue
+		}
+		if m.Method == "" && len(m.ID) > 0 {
+			var res map[string]any
+			_ = json.Unmarshal(m.Result, &res)
+			if pendingMode == "ask" {
+				answers, _ := res["answers"].(map[string]any)
+				q1, _ := answers["q1"].(map[string]any)
+				list, _ := q1["answers"].([]any)
+				ans := ""
+				if len(list) > 0 {
+					ans = fmt.Sprint(list[0])
+				}
+				completeTurn("codex-ask:" + ans)
+			} else {
+				completeTurn("codex-perm:" + fmt.Sprint(res["decision"]))
+			}
+			pendingMode = ""
+			continue
+		}
+		switch m.Method {
+		case "initialize":
+			reply(m.ID, map[string]any{})
+		case "thread/start", "thread/resume":
+			reply(m.ID, map[string]any{"thread": map[string]any{"id": threadID}, "model": "gpt-6.1-sol"})
+		case "account/rateLimits/read":
+			reply(m.ID, map[string]any{"rateLimits": map[string]any{"planType": "pro", "primary": map[string]any{"usedPercent": 15, "windowDurationMins": 300, "resetsAt": 1900000000}}})
+		case "turn/interrupt":
+			reply(m.ID, map[string]any{})
+			event("turn/completed", map[string]any{"threadId": threadID, "turn": map[string]any{"id": fmt.Sprint(turn), "status": "interrupted"}})
+		case "turn/start":
+			turn++
+			var p struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			task := ""
+			if len(p.Input) > 0 {
+				task = p.Input[0].Text
+			}
+			reply(m.ID, map[string]any{"turn": map[string]any{"id": fmt.Sprint(turn)}})
+			switch task {
+			case "approve":
+				pendingMode = "approve"
+				write(map[string]any{"id": "srv-1", "method": "item/commandExecution/requestApproval", "params": map[string]any{"command": "echo hi"}})
+			case "ask":
+				pendingMode = "ask"
+				write(map[string]any{"id": "srv-2", "method": "item/tool/requestUserInput", "params": map[string]any{"questions": []any{map[string]any{"id": "q1", "question": "Pick branch?", "options": []any{map[string]any{"label": "main"}, map[string]any{"label": "dev"}}}}}})
+			case "env":
+				completeTurn("cfg=" + os.Getenv("CFG_VAR") + ";ovr=" + os.Getenv("OVR_VAR"))
+			case "wait":
+			default:
+				completeTurn(fmt.Sprintf("codex:%d:%s", turn, task))
+			}
+		}
+	}
+}
+
+func runFakeIntegrationAgy() {
+	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
+	reply := func(id json.RawMessage, v any) { write(map[string]any{"id": id, "result": v}) }
+	event := func(method string, p any) { write(map[string]any{"method": method, "params": p}) }
+	scan := bufio.NewScanner(os.Stdin)
+	var pendingPrompt json.RawMessage
+	sessionID := "agy-sess-1"
+	finish := func(id json.RawMessage, text string) {
+		event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}})
+		reply(id, map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 50, "outputTokens": 12}})
+	}
+	for scan.Scan() {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
+		}
+		if json.Unmarshal(scan.Bytes(), &m) != nil {
+			continue
+		}
+		if m.Method == "" && len(m.ID) > 0 {
+			var res struct {
+				Outcome struct {
+					OptionID string `json:"optionId"`
+				} `json:"outcome"`
+			}
+			_ = json.Unmarshal(m.Result, &res)
+			finish(pendingPrompt, "agy-perm:"+res.Outcome.OptionID)
+			pendingPrompt = nil
+			continue
+		}
+		switch m.Method {
+		case "initialize":
+			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}})
+		case "session/new", "session/resume":
+			reply(m.ID, map[string]any{"sessionId": sessionID, "models": map[string]any{"currentModelId": "gemini-3.8-flash-high"}})
+		case "session/prompt":
+			var p struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			task := ""
+			if len(p.Prompt) > 0 {
+				task = p.Prompt[0].Text
+			}
+			if task == "approve" {
+				pendingPrompt = m.ID
+				write(map[string]any{
+					"id":     "perm-1",
+					"method": "session/request_permission",
+					"params": map[string]any{
+						"toolCall": map[string]any{"title": "Run rm -f tmp"},
+						"options": []any{
+							map[string]any{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+							map[string]any{"optionId": "reject_once", "name": "Deny", "kind": "reject_once"},
+						},
+					},
+				})
+				continue
+			}
+			finish(m.ID, "agy:"+task)
+		}
+	}
+}
+
+func runFakeIntegrationGrok() {
+	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
+	reply := func(id json.RawMessage, v any) { write(map[string]any{"jsonrpc": "2.0", "id": id, "result": v}) }
+	event := func(method string, p any) { write(map[string]any{"jsonrpc": "2.0", "method": method, "params": p}) }
+	scan := bufio.NewScanner(os.Stdin)
+	var pendingPrompt json.RawMessage
+	pendingKind := ""
+	sessionID := "grok-sess-1"
+	finish := func(id json.RawMessage, text string) {
+		event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}})
+		reply(id, map[string]any{
+			"stopReason": "end_turn",
+			"_meta": map[string]any{
+				"sessionId": sessionID,
+				"modelId":   "grok-test-build",
+				"usage": map[string]any{
+					"modelUsage": map[string]any{
+						"grok-test-build": map[string]any{"inputTokens": 80, "outputTokens": 15},
+					},
+				},
+			},
+		})
+	}
+	for scan.Scan() {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
+		}
+		if json.Unmarshal(scan.Bytes(), &m) != nil {
+			continue
+		}
+		if m.Method == "" && len(m.ID) > 0 {
+			var res map[string]any
+			_ = json.Unmarshal(m.Result, &res)
+			switch pendingKind {
+			case "approve":
+				outcome, _ := res["outcome"].(map[string]any)
+				finish(pendingPrompt, "grok-perm:"+fmt.Sprint(outcome["optionId"]))
+			case "ask":
+				answers, _ := res["answers"].(map[string]any)
+				list, _ := answers["Which env?"].([]any)
+				ans := ""
+				if len(list) > 0 {
+					ans = fmt.Sprint(list[0])
+				}
+				finish(pendingPrompt, "grok-ask:"+ans)
+			case "plan":
+				finish(pendingPrompt, "grok-plan:"+fmt.Sprint(res["outcome"]))
+			}
+			pendingPrompt = nil
+			pendingKind = ""
+			continue
+		}
+		switch m.Method {
+		case "initialize":
+			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"resume": map[string]any{}}}})
+		case "session/new", "session/resume":
+			reply(m.ID, map[string]any{"sessionId": sessionID, "models": map[string]any{"currentModelId": "grok-test-build"}})
+		case "session/prompt":
+			var p struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			task := ""
+			if len(p.Prompt) > 0 {
+				task = p.Prompt[0].Text
+			}
+			switch task {
+			case "approve":
+				pendingPrompt, pendingKind = m.ID, "approve"
+				write(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "session/request_permission", "params": map[string]any{
+					"toolCall": map[string]any{"title": "Execute `make`"},
+					"options": []any{
+						map[string]any{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+						map[string]any{"optionId": "reject-once", "name": "Deny", "kind": "reject_once"},
+					},
+				}})
+			case "ask":
+				pendingPrompt, pendingKind = m.ID, "ask"
+				write(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "_x.ai/ask_user_question", "params": map[string]any{
+					"questions": []any{
+						map[string]any{"question": "Which env?", "options": []any{map[string]any{"label": "dev"}, map[string]any{"label": "prod"}}},
+					},
+				}})
+			case "plan":
+				pendingPrompt, pendingKind = m.ID, "plan"
+				write(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "_x.ai/exit_plan_mode", "params": map[string]any{
+					"planContent": "1. Edit file\n2. Run tests",
+				}})
+			default:
+				finish(m.ID, "grok:"+task)
+			}
+		}
+	}
+}
+
+func waitForGateFile(path string) {
+	if path == "" {
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func installFakeCoderCLIs(t *testing.T) (binDir string, homeEnv map[string]string) {
+	t.Helper()
+	binDir = t.TempDir()
+	homeDir := t.TempDir()
+	testBin := os.Args[0]
+	for _, backend := range []string{"codex", "claude", "agy", "grok"} {
+		script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run='^TestHelperCoderCLI$' -- %s \"$@\"\n", testBin, backend)
+		path := filepath.Join(binDir, backend)
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatalf("WriteFile(%s) error = %v", path, err)
+		}
+	}
+	homeEnv = map[string]string{
+		"MM_INTEGRATION_CODER_HELPER": "1",
+		"HOME":                        homeDir,
+		"XDG_CACHE_HOME":              filepath.Join(homeDir, "xdg-cache"),
+		"XDG_CONFIG_HOME":             filepath.Join(homeDir, "xdg-config"),
+		"XDG_DATA_HOME":               filepath.Join(homeDir, "xdg-data"),
+		"XDG_STATE_HOME":              filepath.Join(homeDir, "xdg-state"),
+		"CODEX_HOME":                  filepath.Join(homeDir, "codex"),
+	}
+	return binDir, homeEnv
+}
+
+func newCoderPassthroughTestRuntime(t *testing.T, extraCfg func(*Config, map[string]string), llmCalls *atomic.Int32) (*Runtime, string, string) {
+	t.Helper()
+	binDir, baseEnv := installFakeCoderCLIs(t)
+	stateDir := t.TempDir()
+	cacheDir := t.TempDir()
+	workspaceDir := t.TempDir()
+
+	cfg := DefaultConfig()
+	cfg.Features.Skills = false
+	cfg.Features.Guard = false
+	cfg.Features.PlanTool = false
+	cfg.Set("file_state_dir", stateDir)
+	cfg.Set("file_cache_dir", cacheDir)
+	cfg.Set("workspace_dir", workspaceDir)
+	cfg.Set("tools.coder.enabled", true)
+	cfg.Set("tools.coder.path_extra", []string{binDir})
+	cfg.Set("tools.coder.env", baseEnv)
+	cfg.Set("llm.provider", "openai")
+	cfg.Set("llm.model", "gpt-5.2")
+	if extraCfg != nil {
+		extraCfg(&cfg, baseEnv)
+	}
+	rt := newRuntime(cfg, runtimeBuildDependencies{
+		buildClient: func(llmconfig.ClientConfig, llmutil.RuntimeValues) (llm.Client, error) {
+			if llmCalls != nil {
+				llmCalls.Add(1)
+			}
+			return nil, errors.New("outer LLM client must not be created for direct passthrough turns")
+		},
+	})
+	if err := rt.Err(); err != nil {
+		t.Fatalf("runtime Err() = %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	return rt, stateDir, workspaceDir
+}
+
+func TestRunCoderTurnWarmSessionReuseAndZeroOuterLLMCalls(t *testing.T) {
+	var llmCalls atomic.Int32
+	rt, _, workspaceDir := newCoderPassthroughTestRuntime(t, func(cfg *Config, baseEnv map[string]string) {
+		env := map[string]string{}
+		for k, v := range baseEnv {
+			env[k] = v
+		}
+		env["CFG_VAR"] = "from-config"
+		env["OVR_VAR"] = "from-config"
+		cfg.Set("tools.coder.env", env)
+	}, &llmCalls)
+
+	var pids []int
+	onProc := func(pid int) { pids = append(pids, pid) }
+
+	// Turn 1: cold start on topic-1.
+	res1, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "hello",
+		TopicID:         "topic-1",
+		BypassApprovals: true,
+		OnProcess:       onProc,
+	})
+	if err != nil {
+		t.Fatalf("turn 1 error = %v", err)
+	}
+	if res1.Output != "codex:1:hello" || res1.BackendSessionID != "codex-thread-1" || res1.TopicID != "topic-1" || res1.TaskID == "" {
+		t.Fatalf("res1 = %+v", res1)
+	}
+
+	// Turn 2: same topic + backend reuses the warm process (same PID).
+	res2, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "again",
+		TopicID:         "topic-1",
+		BypassApprovals: true,
+		OnProcess:       onProc,
+	})
+	if err != nil {
+		t.Fatalf("turn 2 error = %v", err)
+	}
+	if res2.Output != "codex:2:again" {
+		t.Fatalf("res2.Output = %q", res2.Output)
+	}
+	if len(pids) != 2 || pids[0] != pids[1] {
+		t.Fatalf("pids = %v, want warm process reuse", pids)
+	}
+
+	// Changing BypassApprovals restarts the backend process.
+	_, err = rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "restarted",
+		TopicID:         "topic-1",
+		BypassApprovals: false,
+		OnProcess:       onProc,
+	})
+	if err != nil {
+		t.Fatalf("turn 3 error = %v", err)
+	}
+	if len(pids) != 3 || pids[2] == pids[1] {
+		t.Fatalf("pids = %v, want restart on BypassApprovals change", pids)
+	}
+
+	// Changing CWD (valid subdir inside workspace) restarts the session and picks up merged env.
+	subDir := filepath.Join(workspaceDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res4, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "env",
+		TopicID:         "topic-1",
+		CWD:             subDir,
+		BypassApprovals: false,
+		Env:             map[string]string{"OVR_VAR": "from-request"},
+		OnProcess:       onProc,
+	})
+	if err != nil {
+		t.Fatalf("turn 4 error = %v", err)
+	}
+	if res4.Output != "cfg=from-config;ovr=from-request" {
+		t.Fatalf("merged env output = %q, want cfg=from-config;ovr=from-request", res4.Output)
+	}
+	if len(pids) != 4 || pids[3] == pids[2] {
+		t.Fatalf("pids = %v, want restart on CWD change", pids)
+	}
+
+	// CWD outside configured PathRoots is rejected.
+	outsideDir := t.TempDir()
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "hello",
+		TopicID:         "topic-1",
+		CWD:             outsideDir,
+		BypassApprovals: true,
+	}); err == nil || !strings.Contains(err.Error(), "outside configured path roots") {
+		t.Fatalf("outside CWD err = %v, want path roots rejection", err)
+	}
+
+	if llmCalls.Load() != 0 {
+		t.Fatalf("outer LLM calls = %d, want 0", llmCalls.Load())
+	}
+}
+
+func TestRunCoderTurnInteractiveAskApprovalsAndQuestions(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	tests := []struct {
+		name      string
+		backend   string
+		prompt    string
+		answer    CoderAnswer
+		wantOut   string
+		wantInTxt string
+	}{
+		{
+			name:      "claude permission",
+			backend:   "claude",
+			prompt:    "approve",
+			answer:    CoderAnswer{Option: 0},
+			wantOut:   "perm:allow",
+			wantInTxt: "Bash",
+		},
+		{
+			name:      "claude AskUserQuestion",
+			backend:   "claude",
+			prompt:    "ask",
+			answer:    CoderAnswer{Option: 1},
+			wantOut:   "answered:prod",
+			wantInTxt: "Target?",
+		},
+		{
+			name:      "codex permission",
+			backend:   "codex",
+			prompt:    "approve",
+			answer:    CoderAnswer{Option: 0},
+			wantOut:   "codex-perm:accept",
+			wantInTxt: "requestApproval",
+		},
+		{
+			name:      "codex requestUserInput",
+			backend:   "codex",
+			prompt:    "ask",
+			answer:    CoderAnswer{Option: 1},
+			wantOut:   "codex-ask:dev",
+			wantInTxt: "Pick branch?",
+		},
+		{
+			name:      "agy session/request_permission",
+			backend:   "agy",
+			prompt:    "approve",
+			answer:    CoderAnswer{Option: 0},
+			wantOut:   "agy-perm:allow_once",
+			wantInTxt: "Run rm -f tmp",
+		},
+		{
+			name:      "grok session/request_permission",
+			backend:   "grok",
+			prompt:    "approve",
+			answer:    CoderAnswer{Option: 0},
+			wantOut:   "grok-perm:allow-once",
+			wantInTxt: "Execute `make`",
+		},
+		{
+			name:      "grok x.ai/ask_user_question",
+			backend:   "grok",
+			prompt:    "ask",
+			answer:    CoderAnswer{Option: 1},
+			wantOut:   "grok-ask:prod",
+			wantInTxt: "Which env?",
+		},
+		{
+			name:      "grok x.ai/exit_plan_mode",
+			backend:   "grok",
+			prompt:    "plan",
+			answer:    CoderAnswer{Option: 0},
+			wantOut:   "grok-plan:approved",
+			wantInTxt: "1. Edit file",
+		},
+	}
+
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked []CoderQuestion
+			res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+				Backend:         tc.backend,
+				Prompt:          tc.prompt,
+				TopicID:         fmt.Sprintf("topic-ask-%d", i),
+				BypassApprovals: false,
+				Ask: func(_ context.Context, q CoderQuestion) (CoderAnswer, error) {
+					asked = append(asked, q)
+					return tc.answer, nil
+				},
+			})
+			if err != nil {
+				t.Fatalf("RunCoderTurn() error = %v", err)
+			}
+			if res.Output != tc.wantOut {
+				t.Fatalf("output = %q, want %q", res.Output, tc.wantOut)
+			}
+			if len(asked) != 1 || !strings.Contains(asked[0].Text, tc.wantInTxt) {
+				t.Fatalf("asked = %+v, want text containing %q", asked, tc.wantInTxt)
+			}
+		})
+	}
+}
+
+func TestRunCoderTurnLiveOnEventBeforeCompletion(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+	gateFile := filepath.Join(t.TempDir(), "release.gate")
+
+	var mu sync.Mutex
+	var events []CoderEvent
+	turnFinished := atomic.Bool{}
+	sawLiveBeforeDone := atomic.Bool{}
+
+	res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "claude",
+		Prompt:          "gate-stream",
+		TopicID:         "topic-stream",
+		BypassApprovals: true,
+		Env:             map[string]string{"MM_STREAM_GATE_FILE": gateFile},
+		OnEvent: func(ev CoderEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+			if ev.Kind == CoderEventTextDelta && ev.Text == "live-chunk" && !turnFinished.Load() {
+				sawLiveBeforeDone.Store(true)
+				// Unblock the fake CLI so the turn can finish only after we observed live streaming.
+				_ = os.WriteFile(gateFile, []byte("go"), 0o600)
+			}
+		},
+	})
+	turnFinished.Store(true)
+	if err != nil {
+		t.Fatalf("RunCoderTurn() error = %v", err)
+	}
+	if !sawLiveBeforeDone.Load() {
+		t.Fatal("did not receive live OnEvent text_delta before turn completion")
+	}
+	if res.Output != "live-chunk-finished" {
+		t.Fatalf("output = %q, want live-chunk-finished", res.Output)
+	}
+	var concat strings.Builder
+	for _, ev := range events {
+		if ev.Kind == CoderEventTextDelta {
+			concat.WriteString(ev.Text)
+		}
+	}
+	if concat.String() != res.Output {
+		t.Fatalf("streamed concat = %q, want %q", concat.String(), res.Output)
+	}
+}
+
+func TestRunCoderTurnPersistTaskJournalAndUsageDB(t *testing.T) {
+	rt, stateDir, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "claude",
+		Prompt:          "persist me",
+		TopicID:         "topic-persist",
+		TaskID:          "task-coder-1",
+		TraceID:         "trace-coder-1",
+		BypassApprovals: true,
+		PersistTask:     true,
+	})
+	if err != nil {
+		t.Fatalf("RunCoderTurn() error = %v", err)
+	}
+	if res.Output != "claude:persist me" || res.BackendSessionID == "" {
+		t.Fatalf("res = %+v", res)
+	}
+	if res.Usage.Backend != "claude" || len(res.Usage.Models) != 1 || res.Usage.Models[0].InputTokens != 100 || res.Usage.Models[0].OutputTokens != 15 {
+		t.Fatalf("res.Usage = %+v", res.Usage)
+	}
+	if res.Quota == nil || res.Quota.Backend != "claude" || len(res.Quota.Windows) != 1 || *res.Quota.Windows[0].UsedPercent != 25 {
+		t.Fatalf("res.Quota = %+v", res.Quota)
+	}
+
+	// Verify journal.db events: queued -> running -> done with coder metadata.
+	events := replayIntegrationTaskEvents(t, filepath.Join(stateDir, "journal"))
+	if len(events) != 3 {
+		t.Fatalf("len(journal events) = %d, want 3", len(events))
+	}
+	if events[0].Event.Type != taskdomain.JournalTypeTaskUpsert || events[1].Event.Type != taskdomain.JournalTypeTaskUpdate || events[2].Event.Type != taskdomain.JournalTypeTaskUpdate {
+		t.Fatalf("event types = %q, %q, %q", events[0].Event.Type, events[1].Event.Type, events[2].Event.Type)
+	}
+	p0 := decodeTaskJournalPayload(t, events[0].Event.Payload)
+	p1 := decodeTaskJournalPayload(t, events[1].Event.Payload)
+	p2 := decodeTaskJournalPayload(t, events[2].Event.Payload)
+	if p0.Task.Status != taskdomain.TaskQueued || p1.Task.Status != taskdomain.TaskRunning || p2.Task.Status != taskdomain.TaskDone {
+		t.Fatalf("statuses = %s -> %s -> %s", p0.Task.Status, p1.Task.Status, p2.Task.Status)
+	}
+	if p2.Task.ID != "task-coder-1" || p2.Task.TopicID != "topic-persist" || p2.Task.Task != "persist me" {
+		t.Fatalf("terminal task = %+v", p2.Task)
+	}
+	resMap, ok := p2.Task.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("result = %#v, want map", p2.Task.Result)
+	}
+	if got := fmt.Sprint(resMap["coder_backend"]); got != "claude" {
+		t.Fatalf("coder_backend = %q, want claude", got)
+	}
+	if got := fmt.Sprint(resMap["coder_session_id"]); got != res.BackendSessionID {
+		t.Fatalf("coder_session_id = %q, want %q", got, res.BackendSessionID)
+	}
+	finalMap, _ := resMap["final"].(map[string]any)
+	if got := fmt.Sprint(finalMap["output"]); got != "claude:persist me" {
+		t.Fatalf("final.output = %q, want claude:persist me", got)
+	}
+
+	// Verify usage.db recorded both coder run usage and subscription quota.
+	usageDBPath := rt.snapshot().Paths.UsageDBPath
+	records, err := llmstats.ReadUsageRecords(context.Background(), usageDBPath)
+	if err != nil {
+		t.Fatalf("ReadUsageRecords() error = %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("len(usage records) = %d, want 1", len(records))
+	}
+	if records[0].Operation != llmstats.OperationCoder || records[0].RunID != "task-coder-1" || records[0].Model != "claude-opus-5-5" || records[0].InputTokens != 100 || records[0].OutputTokens != 15 {
+		t.Fatalf("usage record = %+v", records[0])
+	}
+
+	store, err := llmstats.OpenUsageStore(context.Background(), usageDBPath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatalf("OpenUsageStore() error = %v", err)
+	}
+	defer store.Close()
+	quotas, err := coderusage.LoadQuotas(context.Background(), store)
+	if err != nil {
+		t.Fatalf("LoadQuotas() error = %v", err)
+	}
+	if len(quotas) != 1 || quotas[0].Backend != "claude" || len(quotas[0].Windows) != 1 || *quotas[0].Windows[0].UsedPercent != 25 {
+		t.Fatalf("saved quotas = %+v", quotas)
+	}
+
+	// Verify canceled turn records canceled status in journal.db.
+	cancelCtx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	_, err = rt.RunCoderTurn(cancelCtx, CoderTurnRequest{
+		Backend:         "claude",
+		Prompt:          "wait",
+		TopicID:         "topic-cancel",
+		TaskID:          "task-coder-cancel",
+		BypassApprovals: true,
+		PersistTask:     true,
+	})
+	if err == nil {
+		t.Fatal("expected cancellation error")
+	}
+	allEvents := replayIntegrationTaskEvents(t, filepath.Join(stateDir, "journal"))
+	last := decodeTaskJournalPayload(t, allEvents[len(allEvents)-1].Event.Payload)
+	if last.Task.ID != "task-coder-cancel" || last.Task.Status != taskdomain.TaskCanceled {
+		t.Fatalf("last task = %+v, want task-coder-cancel canceled", last.Task)
+	}
+}
+
+func TestResetCoderSessionAndRuntimeCloseCleanup(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	var pidA, pidB, pidA2 int
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "one",
+		TopicID:         "topic-a",
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pidA = pid },
+	}); err != nil {
+		t.Fatalf("topic-a error = %v", err)
+	}
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "one",
+		TopicID:         "topic-b",
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pidB = pid },
+	}); err != nil {
+		t.Fatalf("topic-b error = %v", err)
+	}
+	if pidA == 0 || pidB == 0 || pidA == pidB {
+		t.Fatalf("pids = (%d, %d), want distinct non-zero pids", pidA, pidB)
+	}
+
+	// Reset topic-a: reaps pidA while keeping topic-b warm.
+	rt.ResetCoderSession("topic-a")
+	assertIntegrationProcessReaped(t, pidA)
+
+	var pidB2 int
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "two",
+		TopicID:         "topic-b",
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pidB2 = pid },
+	}); err != nil {
+		t.Fatalf("topic-b second turn error = %v", err)
+	}
+	if pidB2 != pidB {
+		t.Fatalf("topic-b pid = %d, want warm %d", pidB2, pidB)
+	}
+
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "after-reset",
+		TopicID:         "topic-a",
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pidA2 = pid },
+	}); err != nil {
+		t.Fatalf("topic-a after reset error = %v", err)
+	}
+	if pidA2 == pidA {
+		t.Fatalf("topic-a pid after reset = %d, want fresh pid", pidA2)
+	}
+
+	// Runtime.Close is idempotent and reaps all remaining warm processes.
+	if err := rt.Close(); err != nil {
+		t.Fatalf("first Close() error = %v", err)
+	}
+	if err := rt.Close(); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+	assertIntegrationProcessReaped(t, pidB)
+	assertIntegrationProcessReaped(t, pidA2)
+
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "after-close",
+		TopicID:         "topic-b",
+		BypassApprovals: true,
+	}); err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("RunCoderTurn after Close err = %v, want closed error", err)
+	}
+}
+
+func TestRunTaskWithOptionsSharesWarmCoderSessionByTopic(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	binDir, baseEnv := installFakeCoderCLIs(t)
+	stateDir := t.TempDir()
+	cacheDir := t.TempDir()
+	workspaceDir := t.TempDir()
+	viper.Set("file_state_dir", stateDir)
+
+	// Ensure injected env vars reach the coder tool invoked via RunTaskWithOptions.
+	var injected []map[string]any
+	for k, v := range baseEnv {
+		injected = append(injected, map[string]any{"name": k, "value": v})
+	}
+
+	cfg := DefaultConfig()
+	cfg.Features.Skills = false
+	cfg.Features.Guard = false
+	cfg.Features.PlanTool = false
+	cfg.Set("file_state_dir", stateDir)
+	cfg.Set("file_cache_dir", cacheDir)
+	cfg.Set("workspace_dir", workspaceDir)
+	cfg.Set("tools.coder.enabled", true)
+	cfg.Set("tools.coder.path_extra", []string{binDir})
+	cfg.Set("tools.bash.injected_env_vars", injected)
+	cfg.Set("llm.provider", "openai")
+	cfg.Set("llm.model", "gpt-5.2")
+
+	var step atomic.Int32
+	chat := func(_ context.Context, req llm.Request) (llm.Result, error) {
+		n := step.Add(1)
+		if n%2 == 1 {
+			return llm.Result{
+				ToolCalls: []llm.ToolCall{{
+					ID:   fmt.Sprintf("call_%d", n),
+					Name: "coder",
+					Arguments: map[string]any{
+						"coder": "codex",
+						"task":  fmt.Sprintf("turn-%d", (n+1)/2),
+						"cwd":   workspaceDir,
+					},
+				}},
+			}, nil
+		}
+		// Return the coder tool output directly as final output so we can assert turn counter.
+		lastMsg := req.Messages[len(req.Messages)-1]
+		return llm.Result{Text: `{"type":"final","output":` + strconv.Quote(lastMsg.Content) + `}`}, nil
+	}
+
+	rt := newRuntimeWithStubIntegrationClient(cfg, chat)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	res1, err := rt.RunTaskWithOptions(context.Background(), "first task", RunTaskOptions{TopicID: "shared-topic"})
+	if err != nil {
+		t.Fatalf("RunTaskWithOptions(1) error = %v", err)
+	}
+	res2, err := rt.RunTaskWithOptions(context.Background(), "second task", RunTaskOptions{TopicID: "shared-topic"})
+	if err != nil {
+		t.Fatalf("RunTaskWithOptions(2) error = %v", err)
+	}
+	out1 := fmt.Sprint(res1.Final.Output)
+	out2 := fmt.Sprint(res2.Final.Output)
+	// Fake codex increments turn counter (1, then 2) only when the same warm process is reused!
+	if !strings.Contains(out1, "codex:1:turn-1") {
+		t.Fatalf("first run output = %q, want codex:1:turn-1", out1)
+	}
+	if !strings.Contains(out2, "codex:2:turn-2") {
+		t.Fatalf("second run output = %q, want codex:2:turn-2 (same warm coder session)", out2)
+	}
+}
+
+func assertIntegrationProcessReaped(t *testing.T, pid int) {
+	t.Helper()
+	if runtime.GOOS != "linux" || pid <= 0 {
+		return
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	path := "/proc/" + strconv.Itoa(pid) + "/stat"
+	for {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return
+		}
+		if time.Now().After(deadline) {
+			data, _ := os.ReadFile(path)
+			t.Fatalf("process %d still exists after deadline: %s", pid, strings.TrimSpace(string(data)))
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
