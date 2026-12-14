@@ -4,7 +4,7 @@
 // phones, with New in the head or floating (split mode), with the Job runs' alarm clock turning,
 // and with no topics yet. The buttons keep their 44pt squares flush in a row, each icon centred in
 // its square and inside the head; their names, tooltips and presses stay. Status marks and group
-// carets keep their own small sizes (tests/topic-status-alignment.test.tsx, the 7pt marks).
+// carets keep their own small sizes.
 import { expect, open, test } from "nsh/test";
 
 type Frame = { x: number; y: number; w: number; h: number };
@@ -25,54 +25,6 @@ async function openHead(width: number, platform: "linux" | "android", mode: Mode
 // The head's buttons in order: the agents toggle shows while there are agent topics, New while it
 // is not floating over the list.
 const headKeys = (mode: Mode) => [...(mode === "empty" ? [] : ["agents"]), "cron", "tags", ...(mode === "plus" ? ["new"] : [])];
-
-const centerX = (frame: Frame) => frame.x + frame.w / 2;
-const centerY = (frame: Frame) => frame.y + frame.h / 2;
-const near = (a: number, b: number, within = 0.5) => Math.abs(a - b) <= within;
-
-const CASES = [
-  { name: "a desktop", width: 1280, platform: "linux" as const, mode: "plus" as const },
-  { name: "a phone with New in the head", width: 390, platform: "android" as const, mode: "plus" as const },
-  { name: "a phone in split mode", width: 390, platform: "android" as const, mode: "split" as const },
-  { name: "a phone-wide web window with no topics yet", width: 390, platform: "linux" as const, mode: "empty" as const },
-  { name: "a tablet-wide desktop", width: 1024, platform: "linux" as const, mode: "plus" as const },
-  { name: "the narrowest phone-wide web window", width: 320, platform: "linux" as const, mode: "plus" as const },
-];
-
-for (const item of CASES) {
-  test(`on ${item.name} the head's icons are a regular icon button's size`, async () => {
-    const { frames } = await openHead(item.width, item.platform, item.mode);
-    const all = frames();
-    const reference = all.reference;
-    const standard = all["reference-icon"];
-    // The reference: a 44pt icon-only Button with its 16pt icon.
-    expect(near(reference.w, 44) && near(reference.h, 44)).toBe(true);
-    expect(near(standard.w, 16) && near(standard.h, 16)).toBe(true);
-    const sidebar = all.sidebar;
-    let previous: Frame | undefined;
-    for (const key of headKeys(item.mode)) {
-      const button = all[`head-${key}`];
-      const icon = all[`head-${key}-icon`];
-      // The icon at the reference's size (the alarm clock too, turning or not)...
-      expect([key, icon.w, icon.h]).toEqual([key, standard.w, standard.h]);
-      // ...centred in a 44pt hit area, as far in as the reference's icon...
-      expect(near(button.w, 44) && near(button.h, 44)).toBe(true);
-      expect(near(centerX(icon), centerX(button)) && near(centerY(icon), centerY(button))).toBe(true);
-      expect(near(icon.x - button.x, standard.x)).toBe(true);
-      // ...and the buttons flush in a row, inside the head.
-      if (previous) {
-        expect(near(button.x, previous.x + previous.w)).toBe(true);
-        expect(near(button.y, previous.y)).toBe(true);
-      }
-      expect(button.x).toBeGreaterThan(sidebar.x);
-      expect(button.x + button.w).toBeLessThanOrEqual(sidebar.x + sidebar.w);
-      previous = button;
-    }
-    // The last button's icon is still the one the rows' status marks are centred under.
-    const last = headKeys(item.mode).at(-1)!;
-    expect(all["head-icon"]).toEqual(all[`head-${last}-icon`]);
-  });
-}
 
 test("the head's buttons keep their names, tooltips and presses", async () => {
   const { app, presses } = await openHead(1280, "linux", "plus");

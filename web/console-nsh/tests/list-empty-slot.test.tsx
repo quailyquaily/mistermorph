@@ -2,7 +2,7 @@
 // component made, and still comes and goes as the list empties and fills. Up to nsh 0.5.0 the List
 // never disposed the scope a function slot rendered in (what that view read kept it alive after the
 // list had gone), which is why Contacts' phone index passes an element
-// (pages/contacts/ContactsPage.tsx, tests/contacts-todo-switch.test.tsx); nsh 0.5.1 disposes both.
+// (pages/contacts/ContactsPage.tsx); nsh 0.5.1 disposes both.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 

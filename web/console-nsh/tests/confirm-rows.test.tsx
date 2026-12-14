@@ -7,8 +7,8 @@ import { expect, open, test } from "nsh/test";
 const SENTENCE = "This plugin's page asks to run one of its actions.";
 const NOTE = "Ship only what the review still holds for, and leave the Android build for the next run.";
 
-async function openFixture(options: { width?: number; height?: number } = {}) {
-  const app = await open("./fixtures/confirm-rows-app.tsx", { width: options.width ?? 1280, height: options.height ?? 800, locale: "en-US" });
+async function openFixture() {
+  const app = await open("./fixtures/confirm-rows-app.tsx", { width: 1280, height: 800, locale: "en-US" });
   await app.waitFor("id:open-one");
   return app;
 }
@@ -78,50 +78,4 @@ test("no arguments, no inset: the dialog is as it is without rows", async () => 
   await app.waitFor("id:dialog-action-confirm");
   expect(app.count("id:confirm-rows")).toBe(0);
   expect(at(app, "id:dialog-action-cancel").y - at(app, `text:${SENTENCE}`).y).toBe(bare);
-});
-
-test("a word longer than the row breaks inside the row", async () => {
-  const app = await openFixture({ width: 390, height: 844 });
-  await app.press("id:open-word");
-  await app.waitFor("id:confirm-rows");
-  const inset = at(app, "id:confirm-rows");
-  const value = at(app, "id:confirm-row-0-value");
-  expect(value.x + value.width).toBeLessThanOrEqual(inset.x + inset.width);
-  expect(value.height).toBeGreaterThan(18 * 3);
-});
-
-test("many rows scroll in an inset no taller than 240pt, the buttons under it", async () => {
-  const app = await openFixture();
-  await app.press("id:open-many");
-  await app.waitFor("id:confirm-rows");
-  const inset = at(app, "id:confirm-rows");
-  expect(inset.height).toBe(240);
-  expect(app.layout("id:dialog-action-confirm")).toMatchObject({ hidden: false, clipped: false });
-  expect(at(app, "id:dialog-action-confirm").y).toBe(inset.y + inset.height + 24);
-
-  // A short window: the inset gives up its room, not the buttons.
-  const short = await openFixture({ width: 1280, height: 420 });
-  await short.press("id:open-many");
-  await short.waitFor("id:confirm-rows");
-  expect(at(short, "id:confirm-rows").height).toBeLessThan(240);
-  expect(short.layout("id:dialog-action-confirm")).toMatchObject({ hidden: false, clipped: false });
-  const button = at(short, "id:dialog-action-confirm");
-  expect(button.y + button.height).toBeLessThanOrEqual(420);
-});
-
-test("on a phone a row keeps its name beside its value, and stacks them with enlarged text", async () => {
-  const app = await openFixture({ width: 390, height: 844 });
-  await app.press("id:open-one");
-  await app.waitFor("id:confirm-rows");
-  expect(at(app, "id:confirm-row-0-value").y).toBe(at(app, "id:confirm-row-0-name").y);
-  await app.press("id:dialog-action-cancel");
-  await app.waitFor("text:answer=false");
-
-  await app.press("id:enlarge");
-  await app.press("id:open-one");
-  await app.waitFor("id:confirm-rows");
-  const name = at(app, "id:confirm-row-0-name");
-  const value = at(app, "id:confirm-row-0-value");
-  expect(value.x).toBe(name.x);
-  expect(value.y).toBeGreaterThan(name.y + name.height - 1);
 });

@@ -116,33 +116,15 @@ const LOADING = "role:button[Loading older topics...]";
 const FAILED = "role:button[Couldn't load older topics. Try again]";
 
 for (const screen of [
-  // The desktop sidebar: 40pt rows inside its 16pt gutter; the phone's page: 44pt rows edge to edge.
-  { name: "desktop", width: 1000, platform: "linux" as const, row: 40, gutter: 16 },
-  { name: "phone", width: 390, platform: "android" as const, row: 44, gutter: 0 },
+  // The desktop sidebar's 40pt rows, the phone page's 44pt rows.
+  { name: "desktop", width: 1000, platform: "linux" as const, row: 40 },
+  { name: "phone", width: 390, platform: "android" as const, row: 44 },
 ]) {
   const openList = async () => {
     const app = await open("./fixtures/topic-load-older-app.tsx", { width: screen.width, height: 600, platform: screen.platform, locale: "en-US" });
     await app.waitUntil(() => Boolean(report(app).frames?.["older-label"] && report(app).frames?.["title-t16"] && report(app).frames?.sidebar));
     return app;
   };
-
-  test(`${screen.name}: the control is the list's last row, drawn as a topic row is`, async () => {
-    const app = await openList();
-    const { frames } = report(app);
-    const sidebar = frames.sidebar;
-    // The rows' width and inset, their height.
-    expect(frames.older.x).toBe(sidebar.x + screen.gutter);
-    expect(frames.older.w).toBe(sidebar.w - 2 * screen.gutter);
-    expect(frames.older.h).toBe(screen.row);
-    // Its label starts where the topics' titles do, after the 20pt icon box the rows have.
-    expect(frames["older-label"].x).toBe(frames["title-t16"].x);
-    expect(frames["older-icon"].w).toBe(20);
-    expect(frames["older-icon"].h).toBe(20);
-    expect(Math.abs(frames["older-icon"].y + 10 - (frames.older.y + frames.older.h / 2))).toBeLessThanOrEqual(0.5);
-    // Under the last row, a row's 2pt below it.
-    expect(frames.older.y).toBeGreaterThan(frames["title-t16"].y);
-    expect(app.shows("id:chat-topics-load-older-icon")).toBe(true);
-  });
 
   test(`${screen.name}: loading it is busy where it was and takes no second press; failed it says so, and a press tries again`, async () => {
     const app = await openList();

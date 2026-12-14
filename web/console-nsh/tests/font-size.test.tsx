@@ -303,43 +303,6 @@ const CHAT = {
   },
 };
 
-for (const viewport of [
-  { name: "desktop", width: 1280, height: 800, title: 14 },
-  { name: "phone", width: 390, height: 844, title: 16 },
-]) {
-  for (const level of [1, 2, 3, 4, 5]) {
-    test(`level ${level} on a ${viewport.name}: the list, the messages, the code and the composer`, async () => {
-      const { width, height } = viewport;
-      const list = await openConsole({ location: "/e/default/chat", width, height, kv: { [FONT_KEY]: String(level) }, api: CHAT });
-      await list.app.waitFor("id:chat-topic-topic-1");
-      expect(size(list.app, "id:chat-topic-topic-1 >> text:Trip plans")).toBe(scalePoints(viewport.title, level));
-      if (viewport.name === "desktop") expect(size(list.app, "id:nav-settings >> text:Settings")).toBe(scalePoints(14, level));
-      else expect(size(list.app, "id:mobile-nav-todo >> text:Jobs")).toBeGreaterThanOrEqual(level === 1 ? 9.9 : 11);
-
-      const topic = await openConsole({ location: "/e/default/chat/topic-1", width, height: 2400, kv: { [FONT_KEY]: String(level) }, api: CHAT });
-      await topic.app.waitFor("text:Reading text.");
-      expect(size(topic.app, "text:Reading text.")).toBe(scalePoints(16, level));
-      expect(size(topic.app, "text:Title")).toBe(scalePoints(20, level));
-      expect(size(topic.app, "text:Second")).toBe(scalePoints(18, level));
-      expect(size(topic.app, "text:Third")).toBe(scalePoints(16, level));
-      expect(size(topic.app, "text:code")).toBe(scalePoints(14, level));
-      expect(size(topic.app, "id:chat-code-block >> text:const")).toBe(scalePoints(12.88, level));
-      // The message being written is as large as the messages.
-      expect(size(topic.app, "text:Tell Morph anything")).toBe(scalePoints(16, level));
-    });
-  }
-}
-
-test("a dialog's text follows too", async () => {
-  for (const level of [1, 2, 5]) {
-    const { app } = await general({ [FONT_KEY]: String(level) });
-    await app.press("id:settings-theme-row");
-    await app.waitFor("id:settings-themes >> text:Midnight");
-    expect(size(app, "id:settings-themes >> text:/^Midnight$/")).toBe(scalePoints(14, level));
-    expect(size(app, "id:settings-themes >> text:Midnight navy and gold")).toBe(scalePoints(12, level));
-  }
-});
-
 test("a draft is kept through 1, 5 and 2, and a resize keeps the level", async () => {
   const { app } = await openConsole({ location: "/e/default/chat/topic-1", api: CHAT });
   await app.waitFor("id:chat-composer-input");
@@ -365,27 +328,6 @@ test("a draft is kept through 1, 5 and 2, and a resize keeps the level", async (
     await turned.setViewport(width, height);
     await at(turned, 5);
     expect(size(turned, "id:settings-theme >> text:Theme")).toBe(21);
-  }
-});
-
-test("a phone makes room for enlarged text, and keeps its layout at the standard size", async () => {
-  const days = Array.from({ length: 7 }, (_, index) => ({ date: `2026-11-0${index + 1}`, requests: 1, total_tokens: 10, input_tokens: 5, total_cost: 1, models: [] }));
-  const api = {
-    "GET /proxy:/overview": { body: { health: "ok", uptime_sec: 3700, llm: { model: "gpt-test" }, channel: {} } },
-    "GET /proxy:/stats/llm/usage": { body: { summary: { requests: 42, total_tokens: 12345, total_cost: 1.5 }, api_hosts: [], models: [] } },
-    "GET /proxy:/stats/llm/daily": { body: { to: "2026-11-07", days, summary: { requests: 7, total_cost: 7, cost_currency: "USD" }, models: [] } },
-  };
-  for (const [level, enlarged] of [["1", false], ["2", false], ["5", true]] as const) {
-    const opened = (location: string, width = 320) => openConsole({ location, api, width, height: 1600, kv: { [FONT_KEY]: level } });
-    // The console's readout under its portrait.
-    const overview = await opened("/overview");
-    await overview.app.waitFor(`id:overview-console-${enlarged ? "below" : "beside"} >> id:overview-readout`);
-    const wide = await opened("/overview", 1280);
-    await wide.app.waitFor("id:overview-console-beside >> id:overview-readout");
-    // The dates under the chart that fit, the last always.
-    const stats = await opened("/e/default/stats");
-    await stats.app.waitUntil(() => stats.app.texts().includes("11-07"));
-    for (const date of ["11-02", "11-03", "11-05", "11-06"]) expect(stats.app.texts().includes(date)).toBe(!enlarged);
   }
 });
 

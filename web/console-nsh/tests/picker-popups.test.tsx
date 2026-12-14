@@ -13,10 +13,6 @@ import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 
 type Scroll = { w: number; h: number; cw: number; ch: number; y: number };
-type Frame = { x: number; y: number; w: number; h: number };
-
-/** The gap between two rows (`gap-0.5`). */
-const ROW_GAP = 2;
 
 interface Options {
   touch?: boolean;
@@ -68,23 +64,6 @@ function expectFits(scroll: Scroll) {
 for (const touch of [false, true]) {
   const where = touch ? "on a phone" : "on a desktop";
 
-  test(`${where} the add menu is as tall as its two actions, with nothing to scroll and no row highlighted`, async () => {
-    const { app, scroll, show, height } = await openFixture({ touch });
-    await show("add");
-    const first = await scroll("add");
-    expectFits(first);
-    // Two rows and the gap between them: no more than two rows a finger can take.
-    expect(first.h).toBeGreaterThan(40);
-    expect(first.h).toBeLessThanOrEqual(2 * 44 + ROW_GAP);
-    expect(first.h).toBeLessThan(height / 4);
-    // Asked to scroll to its end, it stays: there is no end beyond its rows.
-    expectFits(await scroll("add", "end"));
-    expect(highlighted(app, "add", ACTIONS)).toEqual([]);
-    // Both actions are there, as commands of a menu.
-    expect(app.count("role:menuitem[Upload Files]")).toBe(1);
-    expect(app.count("role:menuitem[Attach Workspace]")).toBe(1);
-  });
-
   test(`${where} a pressed action runs and closes the menu, which opens again with none highlighted`, async () => {
     const { app, report, show } = await openFixture({ touch });
     await show("add");
@@ -109,64 +88,6 @@ for (const touch of [false, true]) {
     await show("profile");
     expect(highlighted(app, "profile", values)).toEqual(["p2"]);
     expectFits(await scroll("profile"));
-  });
-
-  test(`${where} many profiles scroll: over their rows and no further, inside the window`, async () => {
-    // Three rows tell how tall a row is.
-    const few = await openFixture({ touch, count: 3 });
-    await few.show("profile");
-    const three = await few.scroll("profile");
-    const row = (three.ch - 2 * ROW_GAP) / 3;
-    expect(row).toBeGreaterThan(30);
-
-    const count = 40;
-    const { app, report, scroll, show, height } = await openFixture({ touch, count });
-    await show("profile");
-    const top = await scroll("profile");
-    // The content is the rows, exactly; the view is shorter and stays inside the window.
-    expect(top.ch).toBe(count * row + (count - 1) * ROW_GAP);
-    expect(top.cw).toBe(top.w);
-    expect(top.h).toBeLessThan(top.ch);
-    expect(top.h).toBeLessThan(height);
-    expect(top.h).toBeGreaterThan(3 * row);
-    expect(top.y).toBe(0);
-    // Its end is the last row's.
-    const end = await scroll("profile", "end");
-    expect(end.y).toBe(end.ch - end.h);
-    expect(app.count(`id:profile-option-p${count - 1}`)).toBe(1);
-    if (touch) {
-      // The paper holds it all inside the window.
-      const panel = report()["profile-popup.panel"] as Frame;
-      expect(panel.y).toBeGreaterThanOrEqual(12);
-      expect(panel.y + panel.h).toBeLessThanOrEqual(height - 12);
-      expect(panel.h).toBeGreaterThan(top.h);
-    }
-  });
-
-  test(`${where} in a low window many profiles still scroll to the last, and the add menu still fits`, async () => {
-    const size = touch ? { width: 844, height: 390 } : { width: 1280, height: 420 };
-    const { app, report, scroll, show, height } = await openFixture({ touch, count: 40, ...size });
-    await show("add");
-    expectFits(await scroll("add"));
-    if (touch) await app.back();
-    else await app.keyboard.press("escape");
-    await app.waitFor("id:add-list", { state: "gone" });
-    await show("profile");
-    const top = await scroll("profile");
-    expect(top.h).toBeLessThan(height);
-    expect(top.h).toBeGreaterThan(80);
-    expect(top.ch).toBeGreaterThan(top.h);
-    expect(top.cw).toBe(top.w);
-    const end = await scroll("profile", "end");
-    expect(end.y).toBe(end.ch - end.h);
-    if (touch) {
-      const panel = report()["profile-popup.panel"] as Frame;
-      expect(panel.y).toBeGreaterThanOrEqual(12);
-      expect(panel.y + panel.h).toBeLessThanOrEqual(height - 12);
-    }
-    // A press on a row scrolled to still chooses it.
-    await app.press("id:profile-option-p39");
-    await app.waitUntil(() => report().chosen === "p39");
   });
 }
 

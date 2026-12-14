@@ -126,12 +126,11 @@ export function StatusDot(props: {
 
 // A foldable group's heading, a toggle: its caret, icon, label, count and hairline sit in the
 // middle of its hover fill, 7pt above and below (the static heading's 10 and 4 together, so the
-// list keeps its rhythm). Exported for tests/topic-group-heading.test.tsx.
-export const TOPIC_GROUP_TOGGLE_CLASS =
+// list keeps its rhythm).
+const TOPIC_GROUP_TOGGLE_CLASS =
   "mt-1.5 flex-row items-center gap-2.5 rounded-(--radius) py-[7px] pl-3.5 pr-3.5 transition-colors duration-[180ms] hover:bg-hover-soft";
 
-/** A topic row's title type: 14pt on a 20pt line, 16 on 22 on mobile. Exported for
- * tests/list-title-size.test.tsx. */
+/** A topic row's title type: 14pt on a 20pt line, 16 on 22 on mobile; Solo's rows take it too. */
 export const topicTitleClass = (mobile: boolean) =>
   `${listTitleSize(mobile)} ${mobile ? "leading-(--leading-22)" : "leading-(--leading-20)"} tracking-[-0.025em] text-foreground`;
 

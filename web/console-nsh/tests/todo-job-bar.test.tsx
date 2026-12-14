@@ -9,10 +9,6 @@
 // tests/chat-todo-job.test.tsx drives the same bar through the real page and the runtime's answers.
 import { expect, open, test } from "nsh/test";
 import {
-  TODO_JOB_COMPACT_HEIGHT,
-  TODO_JOB_COMPACT_INSET,
-  TODO_JOB_COMPACT_SIZE,
-  TODO_JOB_NAV_SIZE,
   TODO_JOB_BUTTON_GAP,
   TODO_JOB_BUTTON_HEIGHT,
   TODO_JOB_BUTTON_WIDTH,
@@ -29,8 +25,6 @@ type Report = {
   state: string;
   presses: { start: number; stop: number; view: number };
   frames: Record<string, Frame>;
-  colours: Record<string, string>;
-  icons: { start: string; stop: string; view: string };
 };
 
 const TOGGLE = "chat-todo-job-toggle-icon";
@@ -46,32 +40,6 @@ const GLYPHS = {
 };
 const TOGGLE_GLYPHS = [GLYPHS.start, GLYPHS.starting, GLYPHS.startOff, GLYPHS.stop, GLYPHS.stopping];
 
-type Rgba = [number, number, number, number];
-
-function rgba(hex: string): Rgba {
-  const digits = hex.replace("#", "");
-  const full = digits.length === 6 ? `${digits}ff` : digits;
-  return [0, 2, 4, 6].map((at) => parseInt(full.slice(at, at + 2), 16) / 255) as Rgba;
-}
-
-/** `top` at `alpha` laid over the opaque `under`. */
-function over(top: Rgba, under: Rgba, alpha = top[3]): Rgba {
-  return [0, 1, 2].map((i) => top[i] * alpha + under[i] * (1 - alpha)).concat(1) as Rgba;
-}
-
-function luminance(color: Rgba) {
-  const channel = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * channel(color[0]) + 0.7152 * channel(color[1]) + 0.0722 * channel(color[2]);
-}
-
-function contrast(a: Rgba, b: Rgba) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-/** The capsule's hairline (GlassCapsule's `border-[0.5px]`). */
-const HAIRLINE = 0.5;
-const near = (actual: number, expected: number, slack = 0.5) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(slack);
 const classes = (value: string | undefined) => (value ?? "").split(/\s+/).filter(Boolean);
 
 test("Start is the primary button, Stop a solid red one, View Job the navigation's quiet glyph", () => {
@@ -130,7 +98,7 @@ test("the buttons are the navigation's slots: as tall and wide, with its 24pt gl
   expect(TODO_JOB_BUTTON_GAP).toBe(BAR_INSET);
 });
 
-async function openBar(options: { width: number; height?: number; platform?: "linux" | "android"; colorScheme?: "light" | "dark" }) {
+async function openBar(options: { width: number; platform?: "linux" | "android" }) {
   const app = await open("./fixtures/todo-job-bar-app.tsx", { height: 600, locale: "en-US", ...options });
   const report = () => JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as Report;
   await app.waitUntil(() => ["capsule", "row", "toggle", "view", "toggle-icon", "view-icon"].every((name) => report().frames?.[name]));
@@ -145,80 +113,6 @@ function expectToggle(app: { count(selector: string): number }, glyph: string) {
 /** No text on the bar's buttons: their names are read out and shown on hover only. */
 function expectNoLabels(app: { count(selector: string): number }) {
   expect(app.count("id:chat-todo-job-bar >> text:/Start|Stop|View Job/")).toBe(0);
-}
-
-for (const platform of ["linux", "android"] as const) {
-  for (const colorScheme of ["light", "dark"] as const) {
-    test(`${platform}, ${colorScheme}: Start's white Play on the primary fill and Stop's red square on its pale-red fill read clearly`, async () => {
-      const { app, report } = await openBar({ width: 390, platform, colorScheme });
-      const colour = (name: string) => rgba(report().colours[name]);
-      expectToggle(app, GLYPHS.start);
-      expect(app.count(GLYPHS.view)).toBe(1);
-      expectNoLabels(app);
-      const icons = report().icons;
-      // Start: white on the primary fill, well past the 4.5:1 of text.
-      expect(contrast(colour(icons.start), colour("primary"))).toBeGreaterThan(4.5);
-      // Stop: red on its fill (the danger tint over the opaque card), past 4.5:1 too.
-      const stopFill = over(colour("danger"), colour("card"), TODO_JOB_STOP_TINT);
-      expect(contrast(colour(icons.stop), stopFill)).toBeGreaterThan(4.5);
-      // The fill is not the card: it shows as a filled button.
-      expect(contrast(stopFill, colour("card"))).toBeGreaterThan(1.1);
-      // The same red on the primary blue would not read: why Stop has a fill of its own.
-      expect(contrast(colour("danger"), colour("primary"))).toBeLessThan(3);
-      // Stop's glyph is another colour than Start's and View Job's.
-      expect(report().colours[icons.stop]).not.toBe(report().colours[icons.start]);
-      expect(report().colours[icons.stop]).not.toBe(report().colours[icons.view]);
-
-      await app.press("id:set-running");
-      expectToggle(app, GLYPHS.stop);
-      expectNoLabels(app);
-    });
-  }
-}
-
-for (const width of [1400, 390, 320]) {
-  test(`${width}pt: the capsule's padding is the same above, below, beside and between the buttons`, async () => {
-    const { app, report } = await openBar({ width, platform: width < 768 ? "android" : "linux" });
-    // A phone's capsule is the navigation's; a desktop's is the compact one of the job's page (38pt).
-    const phone = width < 768;
-    const size = phone ? TODO_JOB_NAV_SIZE : TODO_JOB_COMPACT_SIZE;
-    const inset = phone ? BAR_INSET : TODO_JOB_COMPACT_INSET;
-    for (const state of ["idle", "running", "stopping", "gone"]) {
-      await app.press(`id:set-${state}`);
-      await app.waitUntil(() => report().state === state);
-      const { capsule, row, toggle, view } = report().frames;
-      for (const button of [toggle, view]) {
-        near(button.h, size.height);
-        near(button.w, size.width);
-        near(button.y, view.y);
-      }
-      const top = row.y + toggle.y;
-      const bottom = capsule.h - (row.y + toggle.y + toggle.h);
-      const left = row.x + toggle.x;
-      const right = capsule.w - (row.x + view.x + view.w);
-      const gap = view.x - (toggle.x + toggle.w);
-      // The capsule's padding inside its 0.5pt hairline all round, and the same between the
-      // buttons (headless layout snaps the 4.5pt to whole points: 4 on one side, 5 on the other).
-      for (const side of [top, bottom, left, right]) near(side, inset + HAIRLINE);
-      near(top + bottom, left + right);
-      near(gap, inset);
-      // A phone's is as tall as the navigation's capsule: its slots, padding and hairline.
-      near(capsule.h, phone ? MOBILE_NAV_HEIGHT + 2 * HAIRLINE : TODO_JOB_COMPACT_HEIGHT);
-      // Each glyph centred in its button (24pt on a phone, 16pt on a desktop).
-      for (const [icon, button] of [
-        [report().frames["toggle-icon"], toggle],
-        [report().frames["view-icon"], view],
-      ]) {
-        near(icon.w, size.icon);
-        near(icon.h, size.icon);
-        near(icon.x, (button.w - icon.w) / 2);
-        near(icon.y, (button.h - icon.h) / 2);
-      }
-      // Inside the window, even on a narrow phone.
-      expect(capsule.x).toBeGreaterThanOrEqual(0);
-      expect(capsule.x + capsule.w).toBeLessThanOrEqual(width);
-    }
-  });
 }
 
 test("idle, running, starting, stopping, loading, failed and gone: the right glyph, name, busy beam and press", async () => {

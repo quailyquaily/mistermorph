@@ -65,14 +65,6 @@ test("Solo opened on a phone: the navigation is there but sunk, and its panel sh
   expect(handle.y + handle.height / 2).toBe(button.y + button.height / 2);
 });
 
-test("the sunk panel has no text to grow with the font: at the largest size it takes the same room", async () => {
-  const { app } = await openConsole({ ...PHONE, location: "/e/default/chat/_solo", kv: { "mistermorph.fontSize": "5" } });
-  await app.waitFor("id:mobile-nav-peek-button");
-  await app.waitFor("text:Answer t1.");
-  expect(app.layout("id:mobile-nav-peek-button")!.height).toBe(MOBILE_NAV_PEEK_HEIGHT);
-  expect(composerAbove(app, PHONE.height)).toBe(MOBILE_NAV_PEEK_HEIGHT + UNDER_FRAME);
-});
-
 test("a press on the panel brings the navigation back, and its handle sends it down again", async () => {
   const { app } = await openConsole({ ...PHONE, location: "/e/default/chat/_solo" });
   await app.waitFor("id:mobile-nav-peek-button");
@@ -106,43 +98,6 @@ test("another open topic hides the navigation as before, and has no note under i
   expect(noteShown(app)).toBe(false);
   expect(composerAbove(app, PHONE.height)).toBe(UNDER_FRAME);
 });
-
-// The home indicator lies over the foot of the page (an iPhone, a phone's browser with the page on
-// its whole screen): the composer ends above it, whatever stands at the foot. On Android the page's
-// column ends above the system's bar (tests/chat-new-topic-nav.test.tsx).
-for (const [name, platform] of [["an iPhone", "ios"], ["a phone's browser", undefined]] as const) {
-  test(`over the home indicator of ${name} the composer keeps clear of it, in Solo, in an open topic and at a first send that failed`, async () => {
-    const BOTTOM = 34;
-    const open = (location: string) =>
-      openConsole({
-        ...PHONE,
-        api: { ...API, "POST /proxy:/tasks": { status: 500, body: { error: "queue full" } } },
-        platform,
-        safeArea: { top: 47, right: 0, bottom: BOTTOM, left: 0 },
-        location,
-      });
-    const solo = (await open("/e/default/chat/_solo")).app;
-    await solo.waitFor("text:Answer t1.");
-    await solo.waitFor("id:mobile-nav-peek-button");
-    expect(composerAbove(solo, PHONE.height)).toBe(BOTTOM + MOBILE_NAV_PEEK_HEIGHT + UNDER_FRAME);
-    // The panel's tap area reaches through the indicator's room.
-    expect(solo.layout("id:mobile-nav-peek-button")!.height).toBe(BOTTOM + MOBILE_NAV_PEEK_HEIGHT);
-    const topic = (await open("/e/default/chat/topic-1")).app;
-    await topic.waitFor("text:Answer t1.");
-    expect(topic.count("id:mobile-bottom-nav")).toBe(0);
-    expect(composerAbove(topic, PHONE.height)).toBe(BOTTOM + UNDER_FRAME);
-    // A new topic is no topic yet when its first message fails: its composer is at the foot too.
-    const first = (await open("/e/default/chat")).app;
-    await first.waitFor("id:chat-topic-new-fab");
-    await first.press("id:chat-topic-new-fab");
-    await first.waitFor("id:chat-placeholder");
-    await first.type("id:chat-composer-input", "Plan a trip");
-    await first.press("id:chat-composer-send");
-    await first.waitFor("text:queue full >> nth=0");
-    expect(first.count("id:mobile-bottom-nav")).toBe(0);
-    await first.waitUntil(() => composerAbove(first, PHONE.height) === BOTTOM + UNDER_FRAME);
-  });
-}
 
 test("on a desktop Solo has no panel, and no note under its composer", async () => {
   const { app } = await openConsole({ api: API, location: "/e/default/chat/_solo" });

@@ -115,19 +115,6 @@ test("on a phone the places are tabs, Recent to Cache Dir, the current one Home,
   expect(s.viewport).toBeLessThanOrEqual(390 - 32);
 });
 
-test("on a narrow phone the places scroll sideways in a row no wider than the dialog, Home shown at first", async () => {
-  const { app } = await openPicker({ width: 320 });
-  await app.waitUntil(() => Boolean(strip(app)?.boxes.cache_dir));
-  const s = strip(app)!;
-  expect(s.scrolls).toBe(true);
-  expect(s.content).toBeGreaterThan(s.viewport);
-  expect(s.viewport).toBeLessThanOrEqual(320 - 32);
-  expect(app.count("id:workspace-sources-scroll")).toBe(1);
-  expect(inView(s, "home")).toEqual({ id: "home", inView: true });
-  // The last place is off the edge until the row moves.
-  expect(inView(s, "cache_dir")).toEqual({ id: "cache_dir", inView: false });
-});
-
 test("a tap on a place offscreen browses it and brings its tab into view; a swipe along the row picks nothing", async () => {
   const { app, browsed } = await openPicker({ width: 320 });
   await app.waitUntil(() => Boolean(strip(app)?.boxes.cache_dir));

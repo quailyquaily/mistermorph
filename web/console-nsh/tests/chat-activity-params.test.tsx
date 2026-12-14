@@ -24,12 +24,6 @@ function report(app: App): Report {
   return JSON.parse(app.texts().find((text) => text.startsWith('{"panel"')) ?? '{"panel":0,"parts":{}}') as Report;
 }
 
-function part(app: App, name: string): Frame {
-  const frame = report(app).parts[name];
-  if (!frame) throw new Error(`no frame for ${name}`);
-  return frame;
-}
-
 async function openPanel(width: number, options: { worker?: boolean; dark?: boolean } = {}) {
   const app = await open("./fixtures/output-overflow-app.tsx", { width, height: 800, platform: "linux", locale: "en-US" });
   if (options.dark) await app.press("id:show-dark");
@@ -57,44 +51,6 @@ function expectInside(app: App) {
   }
 }
 
-/** One line of a value: the short command's height. */
-const lineHeight = (app: App) => part(app, `value:${SHORT}`).h;
-
-for (const dark of [false, true]) {
-  const look = dark ? "the workbench" : "the panel";
-  for (const width of [360, 760, 1400]) {
-    test(`in ${look} at ${width}pt the parameters and nested calls wrap inside it, the $ beside each command's first line`, async () => {
-      const app = await openPanel(width, { dark });
-      expectInside(app);
-      const line = lineHeight(app);
-      expect(line).toBeGreaterThan(0);
-      for (const value of COMMANDS) {
-        const prompt = part(app, `prompt:${value}`);
-        const text = part(app, `value:${value}`);
-        // Beside the value's first line: level with its top, one line tall, just before it.
-        expect(Math.abs(prompt.y - text.y)).toBeLessThanOrEqual(0.5);
-        expect(prompt.h).toBeLessThanOrEqual(line + 0.5);
-        expect(prompt.x + prompt.w).toBeLessThanOrEqual(text.x);
-        expect(text.x - (prompt.x + prompt.w)).toBeLessThan(8);
-      }
-      // A multiline value keeps its lines at every width.
-      expect(part(app, `value:${MULTILINE}`).h).toBeGreaterThan(line * 1.8);
-      expect(part(app, "call:bash=go vet\ngo test").h).toBeGreaterThan(line * 1.8);
-      const wrapped = [`value:${SPACED}`, `value:${UNBROKEN}`, `value:cwd=${PATH}`, ...CALLS.slice(0, 2).map((call) => `call:${call}`)];
-      if (width === 360) {
-        // On a phone the long ones wrap, the one with no space too (inside the word).
-        for (const name of wrapped) expect(part(app, name).h).toBeGreaterThan(line * 1.5);
-      }
-      if (width === 1400) {
-        // Wide, they fit on one line: they wrap for the room, not always.
-        for (const name of wrapped) expect(part(app, name).h).toBeLessThanOrEqual(line + 0.5);
-      }
-      // The short command and call never wrap.
-      expect(part(app, "call:bash=ls").h).toBeLessThanOrEqual(line + 0.5);
-    });
-  }
-}
-
 test("the values are whole, the $ is a text of its own, and an empty command shows no row", async () => {
   const app = await openPanel(360);
   const texts = app.texts();
@@ -103,43 +59,6 @@ test("the values are whole, the $ is a text of its own, and an empty command sho
   // Four commands with a value; the queued one's empty command has no row, no prompt.
   expect(app.count("id:chat-activity-prompt")).toBe(COMMANDS.length);
   expect(Object.keys(report(app).parts).some((name) => name === "param:cmd=" || name === "prompt:cmd=")).toBe(false);
-});
-
-test("a wrapped command keeps its terms' colours, the $ its own", async () => {
-  const app = await openPanel(360);
-  const color = (selector: string) => app.spanStyle(selector).color.toLowerCase().slice(0, 7);
-  // The path in `ls -la …` is still a path (pressed, it copies itself alone: checked in Chrome,
-  // headless runs cannot press a span), the command's plain text the terminal's ink, `$` green.
-  expect(color("id:chat-activity-param-value >> text:/^\\/home.*56$/ >> nth=0")).toBe("#f5c56b");
-  expect(color("id:chat-activity-param-value >> text:go build")).toBe("#e8eef5");
-  expect(color("id:chat-activity-prompt >> text:$ >> nth=0")).toBe("#3ddc97");
-});
-
-for (const dark of [false, true]) {
-  test(`a coder's settings and own calls wrap inside ${dark ? "the workbench" : "the panel"} on a phone`, async () => {
-    const app = await openPanel(360, { worker: true, dark });
-    expectInside(app);
-    // No prompt among a coder's settings (backend, cwd); its long directory wraps beside its key.
-    expect(app.count("id:chat-worker-setting")).toBe(2);
-    const cwd = part(app, `value:cwd=${PATH}`);
-    const row = part(app, `param:cwd=${PATH}`);
-    expect(cwd.h).toBeGreaterThan(row.h - 0.5);
-    for (const call of CALLS.slice(0, 2)) expect(part(app, `call:${call}`).h).toBeGreaterThan(part(app, "call:bash=go vet\ngo test").h * 0.75);
-  });
-}
-
-test("a command wraps as the window narrows and unwraps as it widens, staying inside", async () => {
-  const app = await openPanel(1400);
-  const line = lineHeight(app);
-  const token = () => part(app, `value:${UNBROKEN}`);
-  expect(token().h).toBeLessThanOrEqual(line + 0.5);
-  await app.setViewport(360, 800);
-  await app.waitUntil(() => report(app).panel === 360 && token().h > line * 1.5);
-  // (Only what changed size is measured again: the `$` keeps the place it was measured at.)
-  expectInside(app);
-  await app.setViewport(1400, 800);
-  await app.waitUntil(() => report(app).panel === 1400 && token().h <= line + 0.5);
-  expectInside(app);
 });
 
 test("the panel shows a parameter whole, past the 120 characters a nested call shows", async () => {

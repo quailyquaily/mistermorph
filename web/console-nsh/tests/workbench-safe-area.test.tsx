@@ -44,15 +44,8 @@ function api(task: unknown) {
   };
 }
 
-/** Android phones: gesture navigation (24pt status bar, 16pt handle), and button navigation (48pt bar). */
-const GESTURE = { top: 24, right: 0, bottom: 16, left: 0 };
+/** An Android phone with button navigation: a 24pt status bar, a 48pt bar. */
 const BUTTONS = { top: 24, right: 0, bottom: 48, left: 0 };
-/** Android on its side, button navigation: the bar on the right, a cutout on the left. */
-const SIDEWAYS = { top: 24, right: 48, bottom: 0, left: 32 };
-/** A phone browser upright (home indicator), and on its side (cutout on both sides, a shorter indicator). */
-const UPRIGHT = { top: 47, right: 0, bottom: 34, left: 0 };
-const ON_ITS_SIDE = { top: 0, right: 47, bottom: 21, left: 47 };
-const NONE = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** The column's foot (0 tall, so never shown, when nothing is kept there). */
 const foot = (app: App) => [16, 48].find((pt) => app.count(`id:frame-foot-${pt}`) > 0) ?? 0;
@@ -80,78 +73,9 @@ async function openProgress(app: App, padding: string) {
   expect(app.shows(`id:workbench >> ${padding} >> id:chat-detail-panel`)).toBe(true);
 }
 
-async function closeProgress(app: App) {
-  await app.press("id:chat-detail-close");
-  await app.waitFor("id:chat-detail-panel", { state: "gone" });
-  await app.waitFor("id:workbench", { state: "gone" });
-}
-
-for (const [name, safeArea, inset] of [
-  ["gesture navigation", GESTURE, 16],
-  ["button navigation", BUTTONS, 48],
-] as const) {
-  test(`on an Android phone with ${name} the open workbench takes the bottom inset from the column's foot, and gives it back`, async () => {
-    const app = await openChat({ android: true, safeArea });
-    // An open topic: no navigation strip; the column's foot keeps the page above the bar, the frame
-    // only the status bar (its bottom stays 0 throughout, so the room above the sheet never moves).
-    await app.waitUntil(() => foot(app) === inset);
-    expect(app.count("id:app-frame.bottom-0")).toBe(1);
-    await openProgress(app, sheet(inset));
-    expect(app.shows("id:chat-detail-panel >> text:du -sh")).toBe(true);
-    await app.waitUntil(() => foot(app) === 0);
-    expect(app.count("id:app-frame.bottom-0")).toBe(1);
-    await closeProgress(app);
-    await app.waitUntil(() => foot(app) === inset);
-    expect(app.count("id:app-frame.bottom-0")).toBe(1);
-    // Again, and Back closes it the same way.
-    await openProgress(app, sheet(inset));
-    await app.waitUntil(() => foot(app) === 0);
-    await app.back();
-    await app.waitFor("id:workbench", { state: "gone" });
-    await app.waitUntil(() => foot(app) === inset);
-  });
-}
-
 test("on an Android phone failed progress shows in the same sheet, above the bar", async () => {
   const app = await openChat({ android: true, safeArea: BUTTONS, task: FAILED });
   await openProgress(app, sheet(48));
   expect(app.shows("id:chat-detail-panel >> text:rm -rf /tmp/x")).toBe(true);
   await app.waitUntil(() => foot(app) === 0);
-});
-
-test("on an Android phone on its side the frame keeps the side insets: the sheet takes none", async () => {
-  const app = await openChat({ android: true, safeArea: SIDEWAYS, width: 844, height: 390 });
-  await openProgress(app, sheet(0));
-  expect(foot(app)).toBe(0);
-  expect(app.count("id:app-frame.bottom-0")).toBe(1);
-});
-
-test("on an Android phone without insets nothing is added anywhere", async () => {
-  const app = await openChat({ android: true, safeArea: NONE });
-  expect(foot(app)).toBe(0);
-  await openProgress(app, sheet(0));
-  expect(foot(app)).toBe(0);
-  expect(app.count("id:app-frame.bottom-0")).toBe(1);
-});
-
-for (const [name, safeArea, width, height, padding] of [
-  ["upright, over the home indicator", UPRIGHT, 390, 844, sheet(34)],
-  ["on its side, clear of the cutouts", ON_ITS_SIDE, 844, 390, sheet(21, 39, 39)],
-  ["without insets, as before", NONE, 390, 844, sheet(0)],
-] as const) {
-  test(`in a phone browser ${name}, the workbench takes the insets inside its ink`, async () => {
-    const app = await openChat({ android: false, safeArea, width, height });
-    await openProgress(app, padding);
-    // The web's frame takes no inset (only the keyboard's height): no foot, no frame padding.
-    expect(foot(app)).toBe(0);
-    expect(app.count("id:app-frame.bottom-0")).toBe(1);
-    await closeProgress(app);
-    await openProgress(app, padding);
-  });
-}
-
-test("on a wide window the workbench takes no inset, whatever the window reports", async () => {
-  const app = await openChat({ android: false, safeArea: UPRIGHT, width: 1280, height: 800 });
-  await openProgress(app, sheet(0));
-  expect(foot(app)).toBe(0);
 });

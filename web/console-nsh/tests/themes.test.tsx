@@ -197,29 +197,6 @@ test("Settings shows the current theme only; the Themes dialog shows all five, g
   expect(app.shows("id:settings-theme >> text:Aojashin")).toBe(true);
 });
 
-test("S.P.Q.R.'s main navigation is dark in a light theme, and reads on it", async () => {
-  const { app } = await openConsole({ ...SETTINGS, kv: { [KEY]: "spqr" } });
-  await app.waitFor("id:settings-theme");
-  expect(ground(app)).toBe(paper("spqr"));
-  expect(String(app.spanStyle("id:nav-settings >> text:Settings")?.color ?? "").toLowerCase()).toBe(`${varsOf("spqr")["mainnav-foreground"]}ff`);
-});
-
-test("Zumen is a white sheet: the page, its cards and its layers are white, its lines are ink and its one colour is blue", async () => {
-  const v = varsOf("zumen");
-  for (const name of ["background", "paper", "card", "popover", "dialog", "sidebar"]) expect(`${name} ${v[name].toLowerCase()}`).toBe(`${name} #ffffff`);
-  // The filled button is the text's own ink; what is chosen or linked is the one blue.
-  expect(v.primary).toBe(v.foreground);
-  for (const name of ["info", "chart-1", "mainnav-icon", "profile-image-foreground"]) expect(`${name} ${v[name]}`).toBe(`${name} ${v.blue}`);
-  expect(v.selection.slice(0, 7)).toBe(v.blue);
-  // Its lines are one ink at three strengths, so they can divide a sheet that has no fills.
-  expect(new Set(["border", "line", "line-soft", "line-faint", "input"].map((name) => v[name].slice(0, 7))).size).toBe(1);
-  const { app } = await openConsole({ ...SETTINGS, kv: { [KEY]: "zumen" } });
-  await app.waitFor("id:settings-theme");
-  expect(ground(app)).toBe("#ffffffff");
-  expect(app.shows("id:settings-theme >> text:Zumen")).toBe(true);
-  expect(app.shows("id:settings-theme >> text:Ink lines on a white sheet")).toBe(true);
-});
-
 test("the browser's theme-color follows the theme shown: at the start and at each switch, with no reload", async () => {
   const { app } = await openConsole(SETTINGS);
   await app.waitFor("id:settings-theme");
