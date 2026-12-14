@@ -60,14 +60,30 @@ func claudeArgs(id string, resume, bypass bool) []string {
 // task is one user line on stdin; it ends with its `result` line, and the process waits for the
 // next task.
 func (s *session) claude(ctx context.Context, req Request) (output string, run coderusage.Run, quota *coderusage.Quota, err error) {
+	output, run, quota, retryFresh, err := s.claudeOnce(ctx, req)
+	if retryFresh {
+		if s.rpc != nil {
+			s.rpc.close()
+			s.rpc = nil
+		}
+		s.id, s.resumable, s.seeded = "", false, false
+		output, run, quota, _, err = s.claudeOnce(ctx, req)
+	}
+	return output, run, quota, err
+}
+
+func (s *session) claudeOnce(ctx context.Context, req Request) (output string, run coderusage.Run, quota *coderusage.Quota, retryFresh bool, err error) {
 	run.Backend = coderusage.BackendClaude
 	task := &claudeTask{s: s, req: req}
 	started := false
+	seededResume := false
 	if s.rpc == nil {
 		// A session that never got as far as a reply may not be on disk: it starts over.
 		resume := s.id != "" && s.resumable
 		if !resume {
 			s.id, s.resumable = uuid.NewString(), false
+		} else if s.seeded {
+			seededResume = true
 		}
 		s.rpc, err = startProcess(req, true, claudeArgs(s.id, resume, req.BypassApprovals)...)
 		if err != nil {
@@ -76,6 +92,9 @@ func (s *session) claude(ctx context.Context, req Request) (output string, run c
 		started = true
 	} else {
 		task.between()
+	}
+	if s.id != "" {
+		reportSession(req, s.id)
 	}
 	if req.Process != nil {
 		req.Process(s.rpc.cmd.Process.Pid)
@@ -88,8 +107,12 @@ func (s *session) claude(ctx context.Context, req Request) (output string, run c
 		}
 		// A process that ended by itself without a line could not open the session (a reopened
 		// one whose file is gone, say): the next task starts a new one instead of failing again.
+		// When cold-starting from a caller-provided SessionID, fall back cleanly in-place.
 		if err != nil && ctx.Err() == nil && started && !heard {
 			s.id, s.resumable = "", false
+			if seededResume {
+				retryFresh = true
+			}
 		}
 	}()
 	line := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": req.Task}}
@@ -124,9 +147,15 @@ type claudeTask struct {
 	step string
 	// text is the last message Claude Code wrote, not said as a note yet: its reply when the
 	// task ends there, a note when it goes on working after it.
-	text   string
-	result string
-	tools  map[string]string // tool use ID to tool name
+	text     string
+	result   string
+	streamed textStream
+	tools    map[string]string // tool use ID to tool name
+
+	blockStreamedText     bool
+	blockStreamedThinking bool
+	subStreamedText       map[string]bool
+	subStreamedThinking   map[string]bool
 
 	models  []coderusage.ModelUsage
 	turns   int
@@ -135,6 +164,9 @@ type claudeTask struct {
 }
 
 func (t *claudeTask) answer() string {
+	if t.req.Stream != nil && t.streamed.buf.Len() > 0 {
+		return t.streamed.buf.String()
+	}
 	if t.result != "" {
 		return t.result
 	}
@@ -176,21 +208,31 @@ func (t *claudeTask) line(ctx context.Context, line []byte) (done bool, err erro
 	case "system":
 		switch {
 		case claudeString(p, "subtype") == "init":
+			if id := claudeString(p, "session_id"); id != "" {
+				t.s.id = id
+				reportSession(t.req, id)
+			}
 			t.setStep(claudeStepStarting)
 		case claudeString(p, "status") == "requesting":
 			t.setStep(claudeStepThinking)
 		}
 	case "tool_progress":
-		t.setStep(claudeToolStep(claudeString(p, "tool_name")))
+		parentID := claudeString(p, "parent_tool_use_id")
+		subagent := parentID != ""
+		name := claudeString(p, "tool_name")
+		id := claudeString(p, "tool_use_id")
+		t.setStep(claudeToolStep(name))
+		emitStream(t.req, Event{
+			Kind:            EventToolCall,
+			ID:              id,
+			Name:            name,
+			Title:           claudeToolStep(name),
+			Status:          "in_progress",
+			ParentToolUseID: parentID,
+			Subagent:        subagent,
+		})
 	case "stream_event":
-		event, _ := p["event"].(map[string]any)
-		block, _ := event["content_block"].(map[string]any)
-		switch claudeString(block, "type") {
-		case "tool_use":
-			t.setStep(claudeToolStep(claudeString(block, "name")))
-		case "thinking":
-			t.setStep(claudeStepThinking)
-		}
+		t.streamEvent(p)
 	case "assistant", "user":
 		t.message(p)
 	case "rate_limit_event":
@@ -204,11 +246,110 @@ func (t *claudeTask) line(ctx context.Context, line []byte) (done bool, err erro
 	return false, nil
 }
 
+func (t *claudeTask) streamEvent(p map[string]any) {
+	parentID := claudeString(p, "parent_tool_use_id")
+	subagent := parentID != ""
+	event, _ := p["event"].(map[string]any)
+	if event == nil {
+		return
+	}
+	eventType := claudeString(event, "type")
+	switch eventType {
+	case "content_block_start", "":
+		block, _ := event["content_block"].(map[string]any)
+		switch claudeString(block, "type") {
+		case "tool_use":
+			name := claudeString(block, "name")
+			id := claudeString(block, "id")
+			if id != "" && name != "" {
+				if t.tools == nil {
+					t.tools = map[string]string{}
+				}
+				t.tools[id] = name
+			}
+			t.setStep(claudeToolStep(name))
+			if !subagent {
+				t.streamed.onTool()
+			}
+			emitStream(t.req, Event{
+				Kind:            EventToolCall,
+				ID:              id,
+				Name:            name,
+				Title:           claudeToolStep(name),
+				Status:          "started",
+				ParentToolUseID: parentID,
+				Subagent:        subagent,
+			})
+		case "thinking":
+			t.setStep(claudeStepThinking)
+			if subagent {
+				delete(t.subStreamedThinking, parentID)
+			} else {
+				t.blockStreamedThinking = false
+			}
+		case "text":
+			if subagent {
+				delete(t.subStreamedText, parentID)
+			} else {
+				t.blockStreamedText = false
+			}
+		}
+	case "content_block_delta":
+		delta, _ := event["delta"].(map[string]any)
+		switch claudeString(delta, "type") {
+		case "text_delta":
+			raw, _ := delta["text"].(string)
+			if raw == "" {
+				return
+			}
+			if subagent {
+				if t.subStreamedText == nil {
+					t.subStreamedText = map[string]bool{}
+				}
+				t.subStreamedText[parentID] = true
+				emitStream(t.req, Event{
+					Kind:            EventTextDelta,
+					Text:            raw,
+					ParentToolUseID: parentID,
+					Subagent:        true,
+				})
+				return
+			}
+			t.blockStreamedText = true
+			t.streamed.write(t.req, raw)
+		case "thinking_delta":
+			raw, _ := delta["thinking"].(string)
+			if raw == "" {
+				raw, _ = delta["text"].(string)
+			}
+			if raw == "" {
+				return
+			}
+			t.setStep(claudeStepThinking)
+			if subagent {
+				if t.subStreamedThinking == nil {
+					t.subStreamedThinking = map[string]bool{}
+				}
+				t.subStreamedThinking[parentID] = true
+			} else {
+				t.blockStreamedThinking = true
+			}
+			emitStream(t.req, Event{
+				Kind:            EventThinkingDelta,
+				Text:            raw,
+				ParentToolUseID: parentID,
+				Subagent:        subagent,
+			})
+		}
+	}
+}
+
 // message reads an assistant message or the tool results that answer it. A sub-agent's messages
 // (parent_tool_use_id) show what is being done, but its text is not Claude Code's reply.
 func (t *claudeTask) message(p map[string]any) {
 	assistant := claudeString(p, "type") == "assistant"
-	_, subagent := p["parent_tool_use_id"].(string)
+	parentID := claudeString(p, "parent_tool_use_id")
+	subagent := parentID != ""
 	message, _ := p["message"].(map[string]any)
 	blocks, _ := message["content"].([]any)
 	if assistant && !subagent && len(blocks) > 0 {
@@ -222,33 +363,106 @@ func (t *claudeTask) message(p map[string]any) {
 		}
 		switch claudeString(block, "type") {
 		case "text":
-			if text := claudeString(block, "text"); assistant && !subagent && text != "" {
+			raw, _ := block["text"].(string)
+			if text := strings.TrimSpace(raw); assistant && !subagent && text != "" {
 				t.say()
 				t.text = text
 			}
+			if assistant && raw != "" {
+				if subagent {
+					if !t.subStreamedText[parentID] {
+						emitStream(t.req, Event{
+							Kind:            EventTextDelta,
+							Text:            raw,
+							ParentToolUseID: parentID,
+							Subagent:        true,
+						})
+					}
+					delete(t.subStreamedText, parentID)
+				} else {
+					if !t.blockStreamedText {
+						t.streamed.write(t.req, raw)
+					}
+					t.blockStreamedText = false
+				}
+			}
+		case "thinking":
+			raw, _ := block["thinking"].(string)
+			if raw == "" {
+				raw, _ = block["text"].(string)
+			}
+			if assistant && raw != "" {
+				if subagent {
+					if !t.subStreamedThinking[parentID] {
+						emitStream(t.req, Event{
+							Kind:            EventThinkingDelta,
+							Text:            raw,
+							ParentToolUseID: parentID,
+							Subagent:        true,
+						})
+					}
+					delete(t.subStreamedThinking, parentID)
+				} else {
+					if !t.blockStreamedThinking {
+						emitStream(t.req, Event{
+							Kind: EventThinkingDelta,
+							Text: raw,
+						})
+					}
+					t.blockStreamedThinking = false
+				}
+			}
 		case "tool_use":
+			id := claudeString(block, "id")
 			name := claudeString(block, "name")
 			if t.tools == nil {
 				t.tools = map[string]string{}
 			}
-			t.tools[claudeString(block, "id")] = name
+			t.tools[id] = name
 			if !subagent {
 				t.say()
+				t.streamed.onTool()
 			}
 			t.setStep(claudeToolStep(name))
 			input, _ := json.Marshal(block["input"])
 			t.activity("[claude] " + name + " " + string(input))
+			emitStream(t.req, Event{
+				Kind:            EventToolCall,
+				ID:              id,
+				Name:            name,
+				Title:           claudeToolTitle(name, block["input"]),
+				Status:          "running",
+				Input:           string(input),
+				ParentToolUseID: parentID,
+				Subagent:        subagent,
+			})
 		case "tool_result":
-			name := t.tools[claudeString(block, "tool_use_id")]
+			id := claudeString(block, "tool_use_id")
+			name := t.tools[id]
 			if name == "" {
 				name = "tool"
 			}
 			status := "completed"
-			if failed, _ := block["is_error"].(bool); failed {
+			failed, _ := block["is_error"].(bool)
+			if failed {
 				status = "failed"
 			}
+			if !subagent {
+				t.streamed.onTool()
+			}
+			content := claudeText(block["content"])
 			t.setStep(claudeStepThinking)
-			t.activity("[claude] " + name + " " + status + " " + claudeText(block["content"]))
+			t.activity("[claude] " + name + " " + status + " " + content)
+			emitStream(t.req, Event{
+				Kind:            EventToolResult,
+				ID:              id,
+				Name:            name,
+				Status:          status,
+				Output:          content,
+				IsError:         failed,
+				ParentToolUseID: parentID,
+				Subagent:        subagent,
+			})
 		}
 	}
 }
@@ -284,6 +498,7 @@ func (t *claudeTask) finish(p map[string]any) {
 	t.models, t.turns = coderusage.ClaudeTaskUsage(p)
 	if id := claudeString(p, "session_id"); id != "" {
 		t.s.id = id
+		reportSession(t.req, id)
 	}
 	t.s.resumable = true
 	t.result = claudeString(p, "result")
@@ -421,6 +636,17 @@ func claudePermissionText(tool, description string, input map[string]any) string
 		text += "\n" + clip(detail, claudeActivityMax)
 	}
 	return text
+}
+
+func claudeToolTitle(name string, rawInput any) string {
+	if input, ok := rawInput.(map[string]any); ok {
+		for _, key := range []string{"description", "command", "file_path", "pattern", "query"} {
+			if v := claudeString(input, key); v != "" {
+				return clip(v, claudeActivityMax)
+			}
+		}
+	}
+	return firstNonEmptyString(claudeToolStep(name), name)
 }
 
 func claudeToolStep(name string) string {

@@ -28,11 +28,23 @@ type session struct {
 	tokenTotal    int64
 	// Claude Code: whether the session is on disk (reopened with --resume).
 	resumable bool
+	// seeded is true when s.id was seeded from Request.SessionID on a cold start for this turn.
+	seeded bool
 }
 type Sessions struct {
 	mu     sync.Mutex
 	items  map[key]*session
 	closed bool
+}
+
+// SessionID returns the active backend session/thread ID for (scope, backend), or "" if none.
+func (m *Sessions) SessionID(scope, backend string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.items[key{scope, backend}]; s != nil {
+		return s.id
+	}
+	return ""
 }
 
 func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output string, err error) {
@@ -75,6 +87,15 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		old = s.rpc
 		s.rpc = nil
 	}
+	if s.id == "" && s.rpc == nil {
+		if seededID := strings.TrimSpace(req.SessionID); seededID != "" {
+			s.id = seededID
+			s.seeded = true
+			if req.Backend == "claude" {
+				s.resumable = true
+			}
+		}
+	}
 	s.bypass = req.BypassApprovals
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
@@ -87,32 +108,51 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	started := time.Now()
 	run := coderusage.Run{Backend: req.Backend}
 	var quota *coderusage.Quota
+	keepWarm := false
 	defer func() {
-		if (err != nil || ctx.Err() != nil) && s.rpc != nil {
-			s.rpc.close()
+		if s.id != "" {
+			reportSession(req, s.id)
 		}
 		if req.Report != nil {
 			run.DurationMs = time.Since(started).Milliseconds()
 			req.Report(run, quota)
 		}
+		var toClose *rpc
+		if s.rpc != nil && (((err != nil || ctx.Err() != nil) && !keepWarm) || s.rpc.ended()) {
+			toClose = s.rpc
+			s.rpc = nil
+		}
+		if toClose != nil {
+			toClose.close()
+		}
+		// Final check under lock: if Reset/Close removed this session while it was finishing,
+		// close the warm process outside m.mu before signaling s.finished so stop() waits for it.
 		m.mu.Lock()
-		defer m.mu.Unlock()
+		var extraClose *rpc
+		if s.rpc != nil && (m.closed || m.items[k] != s || s.rpc.ended()) {
+			extraClose = s.rpc
+			s.rpc = nil
+		}
+		if extraClose != nil {
+			m.mu.Unlock()
+			extraClose.close()
+			m.mu.Lock()
+		}
+		s.seeded = false
 		cancel()
 		close(s.finished)
 		s.busy = false
-		if err != nil {
-			s.rpc = nil
-		}
+		m.mu.Unlock()
 	}()
 	switch req.Backend {
 	case "codex":
-		output, run, quota, err = s.codex(ctx, req)
+		output, run, quota, keepWarm, err = s.codex(ctx, req)
 	case "claude":
 		output, run, quota, err = s.claude(ctx, req)
 	case "agy":
-		output, run, err = s.agy(ctx, req)
+		output, run, keepWarm, err = s.agy(ctx, req)
 	case "grok":
-		output, run, err = s.grok(ctx, req)
+		output, run, keepWarm, err = s.grok(ctx, req)
 	default:
 		// Checked above: a backend this switch does not know never runs as another one.
 		err = fmt.Errorf("unsupported coder: %s", req.Backend)

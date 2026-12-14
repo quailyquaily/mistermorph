@@ -11,7 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
 )
 
-func (s *session) codex(ctx context.Context, req Request) (output string, run coderusage.Run, quota *coderusage.Quota, err error) {
+func (s *session) codex(ctx context.Context, req Request) (output string, run coderusage.Run, quota *coderusage.Quota, keepWarm bool, err error) {
 	run.Backend = "codex"
 	getenv := func(key string) string {
 		if req.Env == nil {
@@ -33,6 +33,14 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 	done := false
 	var failure error
 	var deltas strings.Builder
+	var textOut textStream
+	sawAgentDelta := false
+	sawReasoningDelta := false
+	type codexToolMeta struct {
+		name  string
+		title string
+	}
+	tools := map[string]codexToolMeta{}
 	tracking := false
 	fallback := coderusage.ModelUsage{Model: s.model}
 	handle := func(m message) error {
@@ -40,10 +48,16 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 			return s.codexQuestion(ctx, req, m)
 		}
 		var p struct {
-			ThreadID string `json:"threadId"`
-			TurnID   string `json:"turnId"`
-			Delta    string `json:"delta"`
-			Turn     struct {
+			ThreadID    string `json:"threadId"`
+			TurnID      string `json:"turnId"`
+			ItemID      string `json:"itemId"`
+			Delta       string `json:"delta"`
+			Explanation string `json:"explanation"`
+			Plan        []struct {
+				Step   string `json:"step"`
+				Status string `json:"status"`
+			} `json:"plan"`
+			Turn struct {
 				ID     string `json:"id"`
 				Status string `json:"status"`
 				Error  *struct {
@@ -51,9 +65,24 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 				} `json:"error"`
 			} `json:"turn"`
 			Item struct {
-				Type  string `json:"type"`
-				Text  string `json:"text"`
-				Phase string `json:"phase"`
+				ID               string          `json:"id"`
+				Type             string          `json:"type"`
+				Text             string          `json:"text"`
+				Phase            string          `json:"phase"`
+				Status           string          `json:"status"`
+				Command          json.RawMessage `json:"command"`
+				AggregatedOutput string          `json:"aggregatedOutput"`
+				Output           string          `json:"output"`
+				ExitCode         *int            `json:"exitCode"`
+				Tool             string          `json:"tool"`
+				Server           string          `json:"server"`
+				Arguments        json.RawMessage `json:"arguments"`
+				Result           json.RawMessage `json:"result"`
+				Error            json.RawMessage `json:"error"`
+				Query            string          `json:"query"`
+				Changes          json.RawMessage `json:"changes"`
+				Summary          []string        `json:"summary"`
+				Content          []string        `json:"content"`
 			} `json:"item"`
 			TokenUsage struct {
 				Total struct {
@@ -69,7 +98,8 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 			} `json:"tokenUsage"`
 		}
 		if err := json.Unmarshal(m.Params, &p); err != nil {
-			return err
+			// Unknown or malformed notifications are ignored, not fatal.
+			return nil
 		}
 		if p.ThreadID != "" && p.ThreadID != s.id {
 			return nil
@@ -80,18 +110,121 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 		switch m.Method {
 		case "item/agentMessage/delta":
 			deltas.WriteString(p.Delta)
+			if p.Delta != "" {
+				sawAgentDelta = true
+				textOut.write(req, p.Delta)
+			}
+		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta", "item/reasoning/delta":
+			if p.Delta != "" {
+				sawReasoningDelta = true
+				emitStream(req, Event{Kind: EventThinkingDelta, Text: p.Delta})
+			}
 		case "item/started", "item/completed":
 			progress(req, codexItemStep(p.Item.Type))
-			if m.Method == "item/completed" && p.Item.Type == "agentMessage" {
-				// A message before the last one is what Codex said while working: a note of
-				// its own, whole, not the chunks it arrived in.
-				note(req, output)
-				output = p.Item.Text
+			switch p.Item.Type {
+			case "agentMessage":
+				if m.Method == "item/started" {
+					sawAgentDelta = false
+				} else {
+					// A message before the last one is what Codex said while working: a note of
+					// its own, whole, not the chunks it arrived in.
+					note(req, output)
+					output = p.Item.Text
+					if !sawAgentDelta && p.Item.Text != "" {
+						textOut.write(req, p.Item.Text)
+					}
+					sawAgentDelta = false
+					textOut.onTool()
+				}
+			case "reasoning":
+				if m.Method == "item/started" {
+					sawReasoningDelta = false
+				} else {
+					if !sawReasoningDelta {
+						reasoningText := firstNonEmptyString(
+							p.Item.Text,
+							strings.Join(p.Item.Summary, "\n"),
+							strings.Join(p.Item.Content, "\n"),
+						)
+						if reasoningText != "" {
+							emitStream(req, Event{Kind: EventThinkingDelta, Text: reasoningText})
+						}
+					}
+					sawReasoningDelta = false
+				}
+			case "userMessage", "":
+			default:
+				textOut.onTool()
+				name := codexToolName(p.Item.Type, p.Item.Server, p.Item.Tool)
+				title := codexToolTitle(p.Item.Type, p.Item.Command, p.Item.Query, name)
+				input := codexToolInput(p.Item.Command, p.Item.Arguments, p.Item.Query, p.Item.Changes)
+				if p.Item.ID != "" {
+					meta := tools[p.Item.ID]
+					if name != "" {
+						meta.name = name
+					}
+					if title != "" {
+						meta.title = title
+					}
+					tools[p.Item.ID] = meta
+					name = firstNonEmptyString(name, meta.name)
+					title = firstNonEmptyString(title, meta.title)
+				}
+				if m.Method == "item/started" {
+					emitStream(req, Event{
+						Kind:   EventToolCall,
+						ID:     p.Item.ID,
+						Name:   name,
+						Title:  title,
+						Status: firstNonEmptyString(p.Item.Status, "started"),
+						Input:  input,
+					})
+				} else {
+					outText := codexToolOutput(p.Item.AggregatedOutput, p.Item.Output, p.Item.Result, p.Item.Error)
+					isErr := strings.EqualFold(p.Item.Status, "failed") ||
+						(p.Item.ExitCode != nil && *p.Item.ExitCode != 0) ||
+						compactJSONValue(p.Item.Error) != ""
+					status := firstNonEmptyString(p.Item.Status, "completed")
+					if isErr && status == "completed" {
+						status = "failed"
+					}
+					emitStream(req, Event{
+						Kind:    EventToolResult,
+						ID:      p.Item.ID,
+						Name:    name,
+						Title:   title,
+						Status:  status,
+						Output:  outText,
+						IsError: isErr,
+					})
+				}
 			}
 		case "turn/plan/updated":
 			progress(req, "planning")
+			var steps []PlanStep
+			for _, step := range p.Plan {
+				if text := strings.TrimSpace(step.Step); text != "" {
+					steps = append(steps, PlanStep{Step: text, Status: strings.TrimSpace(step.Status)})
+				}
+			}
+			emitStream(req, Event{
+				Kind: EventPlan,
+				Text: strings.TrimSpace(p.Explanation),
+				Plan: steps,
+			})
 		case "item/commandExecution/outputDelta":
 			note(req, p.Delta)
+			if p.Delta != "" {
+				meta := tools[p.ItemID]
+				emitStream(req, Event{
+					Kind:   EventToolCall,
+					ID:     p.ItemID,
+					Name:   firstNonEmptyString(meta.name, "commandExecution"),
+					Title:  meta.title,
+					Status: "in_progress",
+					Output: p.Delta,
+				})
+			}
 		case "thread/tokenUsage/updated":
 			if !tracking {
 				s.tokenTotal = p.TokenUsage.Total.Total
@@ -142,15 +275,24 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 		if req.BypassApprovals {
 			policy, sandbox = "never", "danger-full-access"
 		}
-		params := map[string]any{"cwd": req.CWD, "approvalPolicy": policy, "sandbox": sandbox}
-		method := "thread/start"
-		resumed := s.id != ""
-		if resumed {
-			method = "thread/resume"
-			params["threadId"] = s.id
+		baseParams := func() map[string]any {
+			return map[string]any{"cwd": req.CWD, "approvalPolicy": policy, "sandbox": sandbox}
 		}
+		resumed := s.id != ""
 		var raw json.RawMessage
-		raw, err = s.rpc.call(initCtx, method, params, handle)
+		if resumed {
+			params := baseParams()
+			params["threadId"] = s.id
+			raw, err = s.rpc.call(initCtx, "thread/resume", params, handle)
+			if err != nil && initCtx.Err() == nil && !s.rpc.ended() {
+				// Saved thread is gone or cannot be reopened: fall back cleanly to a fresh thread.
+				s.id = ""
+				resumed = false
+				raw, err = s.rpc.call(initCtx, "thread/start", baseParams(), handle)
+			}
+		} else {
+			raw, err = s.rpc.call(initCtx, "thread/start", baseParams(), handle)
+		}
 		if err != nil {
 			return
 		}
@@ -173,6 +315,7 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 			s.usage = NewCodexUsageReader(getenv, home, req.CWD, s.id, resumed)
 		}
 	}
+	reportSession(req, s.id)
 	fallback.Model = s.model
 	if fallback.Model == "" {
 		fallback.Model = "codex"
@@ -181,12 +324,44 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 		req.Process(s.rpc.cmd.Process.Pid)
 	}
 	defer func() {
-		if ctx.Err() != nil && turnID != "" {
-			stopCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-			_, _ = s.rpc.call(stopCtx, "turn/interrupt", map[string]any{"threadId": s.id, "turnId": turnID}, handle)
+		if ctx.Err() != nil && turnID != "" && !done && s.rpc != nil && !s.rpc.ended() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), cancelGraceWindow)
+			handleCancel := func(m message) error {
+				if len(m.ID) > 0 && m.Method != "" {
+					s.codexCancelReply(m)
+					return nil
+				}
+				if m.Method == "turn/completed" {
+					var p struct {
+						ThreadID string `json:"threadId"`
+						Turn     struct {
+							ID string `json:"id"`
+						} `json:"turn"`
+					}
+					if json.Unmarshal(m.Params, &p) == nil && (p.ThreadID == "" || p.ThreadID == s.id) && (p.Turn.ID == "" || p.Turn.ID == turnID) {
+						done = true
+					}
+				}
+				return nil
+			}
+			_, interruptErr := s.rpc.call(stopCtx, "turn/interrupt", map[string]any{"threadId": s.id, "turnId": turnID}, handleCancel)
+			if interruptErr == nil {
+				for !done {
+					m, readErr := s.rpc.read(stopCtx)
+					if readErr != nil {
+						break
+					}
+					_ = handleCancel(m)
+				}
+				if done && !s.rpc.ended() {
+					keepWarm = true
+				}
+			}
 			cancel()
 		}
-		if output == "" {
+		if req.Stream != nil && textOut.buf.Len() > 0 {
+			output = textOut.buf.String()
+		} else if output == "" {
 			output = deltas.String()
 		}
 		if s.usage != nil && !s.protocolUsage {
@@ -263,6 +438,9 @@ func (s *session) codexQuestion(ctx context.Context, req Request, m message) err
 			}
 			a, err := ask(ctx, req, question)
 			if err != nil {
+				if ctx.Err() != nil {
+					s.codexCancelReply(m)
+				}
 				return err
 			}
 			text := a.Text
@@ -285,6 +463,9 @@ func (s *session) codexQuestion(ctx context.Context, req Request, m message) err
 	if !allow {
 		a, err := ask(ctx, req, Question{Text: m.Method + "\n" + string(m.Params), Options: []string{"Allow once", "Deny"}, ChoicesOnly: true})
 		if err != nil {
+			if ctx.Err() != nil {
+				s.codexCancelReply(m)
+			}
 			return err
 		}
 		if a.Option != 0 && a.Option != 1 {
@@ -313,6 +494,81 @@ func (s *session) codexQuestion(ctx context.Context, req Request, m message) err
 	}
 	return s.rpc.reply(m.ID, map[string]any{"decision": decision})
 }
+func (s *session) codexCancelReply(m message) {
+	if s.rpc == nil {
+		return
+	}
+	switch m.Method {
+	case "item/tool/requestUserInput":
+		_ = s.rpc.reply(m.ID, map[string]any{"answers": map[string]any{}})
+	case "item/permissions/requestApproval":
+		_ = s.rpc.reply(m.ID, map[string]any{"permissions": json.RawMessage(`{}`), "scope": "turn"})
+	default:
+		_ = s.rpc.reply(m.ID, map[string]any{"decision": "decline"})
+	}
+}
+
+func codexToolName(kind, server, tool string) string {
+	if tool != "" {
+		if server != "" {
+			return server + "." + tool
+		}
+		return tool
+	}
+	return kind
+}
+
+func codexCommandText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var argv []string
+	if json.Unmarshal(raw, &argv) == nil && len(argv) > 0 {
+		return strings.TrimSpace(strings.Join(argv, " "))
+	}
+	return compactJSONValue(raw)
+}
+
+func codexToolTitle(kind string, command json.RawMessage, query, name string) string {
+	if cmd := codexCommandText(command); cmd != "" {
+		return cmd
+	}
+	if q := strings.TrimSpace(query); q != "" {
+		return q
+	}
+	return firstNonEmptyString(codexItemStep(kind), name)
+}
+
+func codexToolInput(command, arguments json.RawMessage, query string, changes json.RawMessage) string {
+	if cmd := codexCommandText(command); cmd != "" {
+		return cmd
+	}
+	if args := compactJSONValue(arguments); args != "" {
+		return args
+	}
+	if q := strings.TrimSpace(query); q != "" {
+		return q
+	}
+	return compactJSONValue(changes)
+}
+
+func codexToolOutput(aggregated, output string, result, errRaw json.RawMessage) string {
+	if aggregated != "" {
+		return aggregated
+	}
+	if output != "" {
+		return output
+	}
+	if res := acpRawOutputText(result); res != "" {
+		return res
+	}
+	return acpRawOutputText(errRaw)
+}
+
 func codexItemStep(kind string) string {
 	switch kind {
 	case "commandExecution":

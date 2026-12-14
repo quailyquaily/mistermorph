@@ -36,22 +36,58 @@ func fakeServer() {
 	count := 0
 	var pending json.RawMessage
 	var pendingTask string
+	var activePromptID json.RawMessage
+	var activeTurnID string
+	sessionID := "s1"
 	backend := "codex"
 	if len(os.Args) > 1 && os.Args[1] == "acp" {
 		backend = "agy"
 	}
 	finish := func(id json.RawMessage, task string) {
 		if backend == "agy" {
+			if task == "stream-rich" {
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "Checking repo"}}})
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "First part."}}})
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "plan", "entries": []any{map[string]any{"content": "Inspect files", "status": "in_progress"}}}})
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "title": "ls -la", "rawInput": map[string]any{"cmd": "ls -la"}, "content": []any{}}})
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "kind": "execute", "title": "ls -la", "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "main.go"}}}}})
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}})
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "unknown_event_kind", "foo": "bar"}})
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Second part."}}})
+				reply(id, map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedReadTokens": 20, "thoughtTokens": 3}})
+				return
+			}
 			// As agy sends them: a tool call's content is a list, and its updates repeat or omit the title.
-			event("session/update", map[string]any{"sessionId": "s1", "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "title": "ls -la", "content": []any{}}})
-			event("session/update", map[string]any{"sessionId": "s1", "update": map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "kind": "execute", "title": "ls -la", "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "total 0"}}}}})
-			event("session/update", map[string]any{"sessionId": "s1", "update": map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}})
-			event("session/update", map[string]any{"sessionId": "s1", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "done"}}})
+			event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "title": "ls -la", "content": []any{}}})
+			event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "kind": "execute", "title": "ls -la", "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "total 0"}}}}})
+			event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}})
+			event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "done"}}})
 			reply(id, map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedReadTokens": 20, "thoughtTokens": 3}})
 			return
 		}
-		event("item/agentMessage/delta", map[string]any{"threadId": "s1", "turnId": fmt.Sprint(count), "delta": "done"})
-		event("thread/tokenUsage/updated", map[string]any{"threadId": "s1", "turnId": fmt.Sprint(count), "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
+		if task == "stream-rich" {
+			tid := fmt.Sprint(count)
+			event("item/started", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "r1", "type": "reasoning"}})
+			event("item/reasoning/summaryTextDelta", map[string]any{"threadId": sessionID, "turnId": tid, "delta": "Checking repo"})
+			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "r1", "type": "reasoning"}})
+			event("turn/plan/updated", map[string]any{"threadId": sessionID, "turnId": tid, "explanation": "Plan steps", "plan": []any{map[string]any{"step": "Inspect files", "status": "in_progress"}}})
+			event("item/started", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m1", "type": "agentMessage"}})
+			event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": tid, "delta": "First "})
+			event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": tid, "delta": "part."})
+			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m1", "type": "agentMessage", "text": "First part."}})
+			event("item/started", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "cmd1", "type": "commandExecution", "command": "ls -la"}})
+			event("item/commandExecution/outputDelta", map[string]any{"threadId": sessionID, "turnId": tid, "itemId": "cmd1", "delta": "main.go\n"})
+			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "cmd1", "type": "commandExecution", "command": "ls -la", "status": "completed", "aggregatedOutput": "main.go\n", "exitCode": 0}})
+			event("unknown/notification", "not-an-object")
+			event("item/started", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m2", "type": "agentMessage"}})
+			event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": tid, "delta": "Second part."})
+			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m2", "type": "agentMessage", "text": "Second part."}})
+			event("thread/tokenUsage/updated", map[string]any{"threadId": sessionID, "turnId": tid, "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
+			event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": tid, "status": "completed"}})
+			return
+		}
+		event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": fmt.Sprint(count), "delta": "done"})
+		event("thread/tokenUsage/updated", map[string]any{"threadId": sessionID, "turnId": fmt.Sprint(count), "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
 		status := "completed"
 		if task == "fail" {
 			status = "failed"
@@ -59,7 +95,7 @@ func fakeServer() {
 		if task == "interrupt" {
 			status = "interrupted"
 		}
-		event("turn/completed", map[string]any{"threadId": "s1", "turn": map[string]any{"id": fmt.Sprint(count), "status": status, "error": map[string]any{"message": "test failure"}}})
+		event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": fmt.Sprint(count), "status": status, "error": map[string]any{"message": "test failure"}}})
 	}
 	for scan.Scan() {
 		var m message
@@ -80,14 +116,40 @@ func fakeServer() {
 			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}})
 		case "thread/start", "thread/resume":
 			if m.Method == "thread/resume" {
+				if os.Getenv("MM_CODER_SESSION") == "missing" {
+					write(map[string]any{"id": m.ID, "error": map[string]any{"code": -32603, "message": "thread not found"}})
+					continue
+				}
+				var p struct {
+					ThreadID string `json:"threadId"`
+				}
+				_ = json.Unmarshal(m.Params, &p)
+				if p.ThreadID != "" {
+					sessionID = p.ThreadID
+				}
 				count = 1
+			} else if os.Getenv("MM_CODER_FRESH_ID") != "" {
+				sessionID = os.Getenv("MM_CODER_FRESH_ID")
 			}
-			reply(m.ID, map[string]any{"thread": map[string]any{"id": "s1"}, "model": "gpt-6.1-sol"})
+			reply(m.ID, map[string]any{"thread": map[string]any{"id": sessionID}, "model": "gpt-6.1-sol"})
 		case "session/new", "session/resume":
 			if os.Getenv("MM_CODER_AUTH") == "missing" {
 				write(map[string]any{"id": m.ID, "error": map[string]any{"code": -32000, "message": "Authentication required"}})
+			} else if m.Method == "session/resume" && os.Getenv("MM_CODER_SESSION") == "missing" {
+				write(map[string]any{"id": m.ID, "error": map[string]any{"code": -32603, "message": "session not found"}})
 			} else {
-				reply(m.ID, map[string]any{"sessionId": "s1", "models": map[string]any{"currentModelId": "gemini-3.8-flash-high"}})
+				if m.Method == "session/resume" {
+					var p struct {
+						SessionID string `json:"sessionId"`
+					}
+					_ = json.Unmarshal(m.Params, &p)
+					if p.SessionID != "" {
+						sessionID = p.SessionID
+					}
+				} else if os.Getenv("MM_CODER_FRESH_ID") != "" {
+					sessionID = os.Getenv("MM_CODER_FRESH_ID")
+				}
+				reply(m.ID, map[string]any{"sessionId": sessionID, "models": map[string]any{"currentModelId": "gemini-3.8-flash-high"}})
 			}
 		case "turn/start", "session/prompt":
 			count++
@@ -111,6 +173,11 @@ func fakeServer() {
 				reply(m.ID, map[string]any{"turn": map[string]any{"id": fmt.Sprint(count)}})
 			}
 			if task == "wait" {
+				continue
+			}
+			if task == "wait-settle" {
+				activePromptID = m.ID
+				activeTurnID = fmt.Sprint(count)
 				continue
 			}
 			if task == "approve" || task == "question" {
@@ -137,6 +204,16 @@ func fakeServer() {
 			reply(m.ID, map[string]any{"rateLimits": map[string]any{"primary": map[string]any{"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1800000000}}})
 		case "turn/interrupt":
 			reply(m.ID, map[string]any{})
+			if activeTurnID != "" {
+				event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": activeTurnID, "status": "interrupted"}})
+				activeTurnID = ""
+			}
+		case "session/cancel":
+			if activePromptID != nil {
+				id := activePromptID
+				activePromptID = nil
+				reply(id, map[string]any{"stopReason": "cancelled"})
+			}
 		}
 	}
 }

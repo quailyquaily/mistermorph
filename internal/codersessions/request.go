@@ -10,12 +10,53 @@ import (
 type Request struct {
 	Backend, Command, CWD, Task string
 	Env                         []string
-	BypassApprovals, CanAsk     bool
-	Ask                         func(context.Context, Question) (Answer, error)
-	Progress                    func(string)
-	Note                        func(string)
-	Process                     func(int)
-	Report                      func(coderusage.Run, *coderusage.Quota)
+	// SessionID optionally seeds a cold backend session (e.g., after a host restart) so the
+	// CLI reopens that session/thread when supported.
+	SessionID               string
+	BypassApprovals, CanAsk bool
+	Ask                     func(context.Context, Question) (Answer, error)
+	Progress                func(string)
+	Note                    func(string)
+	Process                 func(int)
+	Report                  func(coderusage.Run, *coderusage.Quota)
+	// Session reports the active backend session/thread ID once known or updated.
+	Session func(string)
+	// Stream receives structured live events during a turn when non-nil.
+	// When nil, Progress and Note behave unchanged.
+	Stream func(Event)
+}
+
+// EventKind identifies a structured live streaming event from a coding CLI.
+type EventKind string
+
+const (
+	EventTextDelta     EventKind = "text_delta"
+	EventThinkingDelta EventKind = "thinking_delta"
+	EventToolCall      EventKind = "tool_call"
+	EventToolResult    EventKind = "tool_result"
+	EventPlan          EventKind = "plan"
+)
+
+// PlanStep is one entry in a coder plan update.
+type PlanStep struct {
+	Step   string `json:"step"`
+	Status string `json:"status,omitempty"`
+}
+
+// Event is one structured live event emitted by a coding CLI during a turn.
+type Event struct {
+	Kind            EventKind  `json:"kind"`
+	Text            string     `json:"text,omitempty"`
+	ID              string     `json:"id,omitempty"`
+	Name            string     `json:"name,omitempty"`
+	Title           string     `json:"title,omitempty"`
+	Status          string     `json:"status,omitempty"`
+	Input           string     `json:"input,omitempty"`
+	Output          string     `json:"output,omitempty"`
+	IsError         bool       `json:"is_error,omitempty"`
+	Plan            []PlanStep `json:"plan,omitempty"`
+	ParentToolUseID string     `json:"parent_tool_use_id,omitempty"`
+	Subagent        bool       `json:"subagent,omitempty"`
 }
 
 // Question is what a coder asks the user: an approval, or a question of its own.

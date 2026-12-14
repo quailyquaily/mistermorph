@@ -12,11 +12,13 @@ import (
 
 const agySignIn = "agy is not signed in: run agy once in a terminal and sign in with a Google account, then try again"
 
-func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run, error) {
+func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run, bool, error) {
 	run := coderusage.Run{Backend: "agy"}
-	var answer strings.Builder
+	var textOut textStream
+	var tools acpToolTracker
 	noted := 0 // how much of the answer was handed over as notes
 	lastStep := ""
+	var pendingPerm json.RawMessage
 	handle := func(m message) error {
 		if m.Method == "session/update" {
 			var p struct {
@@ -25,13 +27,18 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 					Kind string `json:"sessionUpdate"`
 					// A message chunk's content is one block; a tool call's is a list of them.
 					Content        json.RawMessage `json:"content"`
+					ToolCallID     string          `json:"toolCallId"`
 					Title          string          `json:"title"`
 					KindTool       string          `json:"kind"`
+					Status         string          `json:"status"`
+					RawInput       json.RawMessage `json:"rawInput"`
+					RawOutput      json.RawMessage `json:"rawOutput"`
+					Entries        []acpPlanEntry  `json:"entries"`
 					CurrentModelID string          `json:"currentModelId"`
 				} `json:"update"`
 			}
 			if err := json.Unmarshal(m.Params, &p); err != nil {
-				return err
+				return nil
 			}
 			if p.SessionID != s.id {
 				return nil
@@ -39,16 +46,29 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			switch p.Update.Kind {
 			case "agent_message_chunk":
 				var block struct {
+					Type string `json:"type"`
 					Text string `json:"text"`
 				}
 				// A block that is not text (an image, a resource) has nothing to show here.
 				_ = json.Unmarshal(p.Update.Content, &block)
-				answer.WriteString(block.Text)
+				if block.Text != "" && (block.Type == "" || block.Type == "text") {
+					textOut.write(req, block.Text)
+				}
+			case "agent_thought_chunk":
+				var block struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				_ = json.Unmarshal(p.Update.Content, &block)
+				if block.Text != "" && (block.Type == "" || block.Type == "text") {
+					emitStream(req, Event{Kind: EventThinkingDelta, Text: block.Text})
+				}
 			case "tool_call", "tool_call_update":
 				// What agy wrote before it went on working is a note of its own, whole, not
 				// the chunks it arrived in.
-				note(req, strings.TrimSpace(answer.String()[noted:]))
-				noted = answer.Len()
+				note(req, strings.TrimSpace(textOut.buf.String()[noted:]))
+				noted = textOut.buf.Len()
+				textOut.onTool()
 				// An update carries only what changed: without a title it says nothing new,
 				// and with the same one it would repeat the line.
 				step := strings.TrimPrefix(p.Update.KindTool+": "+p.Update.Title, ": ")
@@ -56,8 +76,10 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 					lastStep = step
 					progress(req, step)
 				}
+				tools.emit(req, p.Update.Kind, p.Update.ToolCallID, p.Update.KindTool, p.Update.Title, p.Update.Status, p.Update.RawInput, p.Update.RawOutput, p.Update.Content)
 			case "plan":
 				progress(req, "planning")
+				emitStream(req, Event{Kind: EventPlan, Plan: acpPlanSteps(p.Update.Entries)})
 			case "current_model_update":
 				s.model = p.Update.CurrentModelID
 			}
@@ -69,6 +91,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 		if m.Method != "session/request_permission" {
 			return fmt.Errorf("agy needs a user answer (%s): %s", m.Method, m.Params)
 		}
+		pendingPerm = m.ID
 		var p struct {
 			ToolCall struct {
 				Title string `json:"title"`
@@ -80,6 +103,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			} `json:"options"`
 		}
 		if err := json.Unmarshal(m.Params, &p); err != nil {
+			pendingPerm = nil
 			return err
 		}
 		choice := -1
@@ -102,8 +126,10 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			choice = a.Option
 		}
 		if choice < 0 || choice >= len(p.Options) {
+			pendingPerm = nil
 			return fmt.Errorf("agy returned an invalid permission choice")
 		}
+		pendingPerm = nil
 		return s.rpc.reply(m.ID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": p.Options[choice].ID}})
 	}
 	if s.rpc == nil {
@@ -113,14 +139,14 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 		}
 		r, err := startRPC(req, args...)
 		if err != nil {
-			return "", run, err
+			return "", run, false, err
 		}
 		s.rpc = r
 		initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		raw, err := r.call(initCtx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "mistermorph", "version": "1"}}, nil)
 		if err != nil {
-			return "", run, err
+			return "", run, false, err
 		}
 		var capabilities struct {
 			AgentCapabilities struct {
@@ -129,24 +155,43 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			} `json:"agentCapabilities"`
 		}
 		_ = json.Unmarshal(raw, &capabilities)
-		method := "session/new"
-		params := map[string]any{"cwd": req.CWD, "mcpServers": []any{}}
+		openAuthErr := func(err error) bool {
+			return coderusage.IsAgyAuthError(err.Error()) || strings.Contains(strings.ToLower(err.Error()), "auth")
+		}
+		opened := false
 		if s.id != "" {
-			params["sessionId"] = s.id
-			method = "session/load"
+			method := ""
 			if _, ok := capabilities.AgentCapabilities.SessionCapabilities["resume"]; ok {
 				method = "session/resume"
-			} else if !capabilities.AgentCapabilities.LoadSession {
-				return "", run, fmt.Errorf("agy cannot reopen this session")
+			} else if capabilities.AgentCapabilities.LoadSession {
+				method = "session/load"
+			}
+			if method != "" {
+				// No handler during reopen: session/load replays earlier conversation messages.
+				raw, err = r.call(initCtx, method, map[string]any{"sessionId": s.id, "cwd": req.CWD, "mcpServers": []any{}}, nil)
+				if err == nil {
+					opened = true
+				} else if openAuthErr(err) {
+					run.NotSignedIn = true
+					return "", run, false, fmt.Errorf("%s", agySignIn)
+				} else if initCtx.Err() != nil || r.ended() {
+					return "", run, false, err
+				}
+			}
+			if !opened {
+				// Saved session is gone or cannot be reopened: fall back cleanly to a fresh session.
+				s.id = ""
 			}
 		}
-		raw, err = r.call(initCtx, method, params, handle)
-		if err != nil {
-			if coderusage.IsAgyAuthError(err.Error()) || strings.Contains(strings.ToLower(err.Error()), "auth") {
-				run.NotSignedIn = true
-				return "", run, fmt.Errorf("%s", agySignIn)
+		if !opened {
+			raw, err = r.call(initCtx, "session/new", map[string]any{"cwd": req.CWD, "mcpServers": []any{}}, nil)
+			if err != nil {
+				if openAuthErr(err) {
+					run.NotSignedIn = true
+					return "", run, false, fmt.Errorf("%s", agySignIn)
+				}
+				return "", run, false, err
 			}
-			return "", run, err
 		}
 		var result struct {
 			SessionID string `json:"sessionId"`
@@ -155,25 +200,31 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			} `json:"models"`
 		}
 		if err = json.Unmarshal(raw, &result); err != nil {
-			return "", run, err
+			return "", run, false, err
 		}
 		if result.SessionID != "" {
 			s.id = result.SessionID
 		}
 		s.model = result.Models.Current
 		if s.id == "" {
-			return "", run, fmt.Errorf("agy returned no session id")
+			return "", run, false, fmt.Errorf("agy returned no session id")
 		}
 	}
+	reportSession(req, s.id)
 	if req.Process != nil {
 		req.Process(s.rpc.cmd.Process.Pid)
 	}
 	raw, err := s.rpc.call(ctx, "session/prompt", map[string]any{"sessionId": s.id, "prompt": []any{map[string]any{"type": "text", "text": req.Task}}}, handle)
 	if err != nil {
+		if len(pendingPerm) > 0 {
+			_ = s.rpc.reply(pendingPerm, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+		}
 		if ctx.Err() != nil {
 			_ = s.rpc.notify("session/cancel", map[string]any{"sessionId": s.id})
+			settled := s.acpAwaitCancelled()
+			return textOut.buf.String(), run, settled && !s.rpc.ended(), ctx.Err()
 		}
-		return answer.String(), run, err
+		return textOut.buf.String(), run, false, err
 	}
 	var result struct {
 		Stop  string `json:"stopReason"`
@@ -186,7 +237,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 		} `json:"usage"`
 	}
 	if err = json.Unmarshal(raw, &result); err != nil {
-		return answer.String(), run, err
+		return textOut.buf.String(), run, false, err
 	}
 	u := result.Usage
 	// The model agy says it runs, so the catalog can price it; a model the catalog has no price
@@ -199,7 +250,33 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 	run.Turns = 1
 	run.Models = []coderusage.ModelUsage{{Model: model, InputTokens: u.Input, CachedInputTokens: u.Read, CacheCreationInputTokens: u.Write, OutputTokens: u.Output, ReasoningTokens: u.Thought}}
 	if result.Stop != "end_turn" {
-		return answer.String(), run, fmt.Errorf("agy prompt ended: %s", result.Stop)
+		return textOut.buf.String(), run, false, fmt.Errorf("agy prompt ended: %s", result.Stop)
 	}
-	return answer.String(), run, nil
+	return textOut.buf.String(), run, false, nil
+}
+
+// acpAwaitCancelled reads what an ACP server (agy, grok) sends after session/cancel until it
+// answers the in-flight session/prompt request or cancelGraceWindow elapses.
+func (s *session) acpAwaitCancelled() bool {
+	if s.rpc == nil || s.rpc.ended() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cancelGraceWindow)
+	defer cancel()
+	id := fmt.Sprint(s.rpc.next)
+	for {
+		m, err := s.rpc.read(ctx)
+		if err != nil {
+			return false
+		}
+		if m.Method == "" {
+			if string(m.ID) == id {
+				return true
+			}
+			continue
+		}
+		if len(m.ID) > 0 {
+			_ = s.rpc.reply(m.ID, grokPending{method: strings.TrimPrefix(m.Method, "_")}.cancelled())
+		}
+	}
 }
