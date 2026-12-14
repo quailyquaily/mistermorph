@@ -60,12 +60,19 @@ CREATE TABLE journal_import_rejects (
 );
 `
 
+const ftsDeleteTriggerSQL = `
+CREATE TRIGGER journal_events_text_delete AFTER DELETE ON journal_events WHEN old.text != '' BEGIN
+	INSERT INTO journal_text (journal_text, rowid, text) VALUES ('delete', old.seq, old.text);
+END;
+`
+
 func migrations(dir string) []sqlitedb.Migration {
 	return []sqlitedb.Migration{
 		{Name: "create journal", SQL: schemaSQL},
 		{Name: "import JSONL segments", Apply: func(ctx context.Context, tx *sql.Tx) error {
 			return importSegments(ctx, tx, dir)
 		}},
+		{Name: "sync journal_text on delete", SQL: ftsDeleteTriggerSQL},
 	}
 }
 
