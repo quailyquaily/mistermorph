@@ -1,5 +1,7 @@
 ---
 source: issue #101
+branch: factory/FT307-coder-streaming-passthrough-sessions
+round: 1
 ---
 # Coder & integration: live streaming deltas and direct passthrough coder sessions
 
@@ -76,3 +78,20 @@ Today `codex`, `claude`, `agy`, and `grok` can only be driven through the `coder
 - `journal.db`/`usage.db` writes reuse `taskdomain`/`llmstats` exactly as `taskruntime` does, so the views need no change.
 
 **Checking**: `go test ./internal/codersessions/... ./integration/... ./agent/...` plus the gate `test = gofmt -l . && go vet ./... && go test ./...`; new tests for the streaming events per backend with scripted JSON, sub-agent isolation, `\n\n` parity, cold-start `SessionID` resume, mid-turn cancel with no leaked child, `RunCoderTurn` warm reuse with zero outer LLM calls, interactive `Ask`, live `OnEvent` before completion, `PersistTask` writes, `ResetCoderSession`/`Close` cleanup, and the boundary test. New tests get a throwaway `HOME` from `mktemp -d` and a `TMPDIR` under the worktree. By hand: nothing UI-side is in scope, so nothing to look at.
+
+## factory · 2026-12-15 01:16
+Built on branch `factory/FT307-coder-streaming-passthrough-sessions` (head `deea2dc4`), from `origin/master` (`71c67418`). Two commits: `c7a51ed0` (`internal/codersessions`: live streaming events, `SessionID` resume, graceful interrupt), `deea2dc4` (`integration`: persistent coder sessions + direct passthrough API).
+
+What was built:
+- `codersessions.Request` gained optional `SessionID`, `Session func(string)` and `Stream func(Event)`; with `Stream == nil`, `Progress`/`Note` and the compact `coder` sub-agent path are unchanged. New `EventKind`s `text_delta`, `thinking_delta`, `tool_call`, `tool_result`, `plan`, emitted by all four backends (claude `stream_event`/`content_block_delta`/`tool_progress`/`tool_use`/`tool_result`; codex `item/agentMessage/delta`, reasoning deltas, `item/started|completed`, `item/commandExecution/outputDelta`, `turn/plan/updated`; agy/grok ACP `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`). `\n\n` paragraph parity is enforced across tool calls; claude lines with non-empty `parent_tool_use_id` are tagged `Subagent: true` and kept out of top-level `text_delta`.
+- Cold-start `SessionID` seeding (incl. `resumable` for `claude`) with in-place fallback to a fresh session when the CLI session is gone; `Sessions.SessionID` / `Request.Session` surface the active id.
+- Mid-turn cancel: bounded 500 ms grace window lets `codex` `turn/interrupt` and `agy`/`grok` `session/cancel` settle and keeps the warm process; otherwise `s.rpc.close()` reaps it outside `m.mu`. `claude -p` still closes and reopens via `--resume`.
+- `integration.Runtime` now owns one `codersessions.Sessions` for its lifetime (closed idempotently in `(*Runtime).Close()`, shared by `RunTaskWithOptions` when `TopicID` is set). New `RunCoderTurn` / `ResetCoderSession` with boundary-safe exported types: sessions scoped by `(topic_id, backend)`, `CWD` defaulted from `DefaultWorkspaceDir` and validated against `PathRoots`, `tools.coder.env` merged with per-request env, `Ask` enabling `CanAsk` for approvals/questions, `OnEvent`/`OnProcess`, and returned `Output`/`BackendSessionID`/`TaskID`/`TopicID`/`CoderUsage`/`CoderQuota`, bypassing `agent.Engine`. `PersistTask` appends `task_upsert`/`task_update` to `journal.db` and records usage/quota to `usage.db`.
+
+Decisions: grace window 500 ms; per-event struct with `Kind` plus fields; sub-agent events marked, not dropped; `ResetCoderSession(topicID)` resets every backend for the topic; journal metadata (`coder_backend`, `coder_session_id`) stored alongside `final.output` in `TaskInfo.Result` to avoid a schema change; `cfg.Overrides["tools.coder.env"]` read before viper lowercases keys.
+
+Installs: none (only already-pinned Go modules).
+
+Test result: `TMPDIR=<worktree tmp> umask 0022 bash -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./...'` → **PASS** (run by the manager in the worktree). `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/... ./internal/channelruntime/taskruntime/...` also passed. New tests cover per-backend streaming, claude sub-agent isolation, `\n\n` parity, cold-start `SessionID` resume + missing-session fallback, settled vs hung mid-turn cancel without leaked processes, `integration` warm multi-turn reuse with zero outer LLM calls, interactive `Ask`, live `OnEvent` before completion, `PersistTask` writes, `ResetCoderSession`/`Close` cleanup, and the AST boundary checks.
+
+Not checked: opt-in live tests against real installed CLIs (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=...`) were skipped, as in CI; protocol paths verified with scripted JSON stand-in CLIs. No UI changed, so nothing to look at.
