@@ -1,7 +1,7 @@
 ---
 source: issue #101
 branch: factory/FT307-coder-streaming-passthrough-sessions
-round: 2
+round: 3
 ---
 # Coder & integration: live streaming deltas and direct passthrough coder sessions
 
@@ -152,3 +152,24 @@ notes:
 - [P2] internal/codersessions/stream.go:78: when a full `assistant.text` message equals streamed text that is only a prefix of the final `result`, `reconcile` returns early and the remaining suffix is never emitted. Compare against what was actually sent, not the last message.
 
 Verified on `origin/master...HEAD` (base `71c67418`, head `fa8155db`, 20 files) with the `review-code` skill. The required gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASSES (exit 0, under `umask 0022`), and `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` PASSES (exit 0). Both P1s were reproduced with throwaway tests under `TMPDIR`, removed afterwards; the worktree is clean at `fa8155db` and no repository file was changed. The six P1s of round 1 are fixed: the scope namespace, the session-id read-back, the default-CWD rejection, the codex fallback counters, the env/command restart and the claude `result` reconciliation all hold up (the remaining claude gap is the P2 above). Everything the previous round added is covered by tests for all four backends, concurrency, persistence and the package boundary; the gaps are host re-entrancy, path identity and the `Stream == nil` join. Live CLI tests needing real accounts were not run, as in CI. Round 2 of 3, so the item goes back to `new/` for a fix round on the same branch.
+
+## factory · 2026-12-15 02:43
+Fixed both P1 findings and all four P2 notes from the review on branch `factory/FT307-coder-streaming-passthrough-sessions` (head `7519517c`), from the previous head `fa8155db`. Two commits:
+- `5663a7a5` `fix(codersessions): avoid callback re-entrancy deadlock and tighten stream parity`
+- `7519517c` `fix(integration): resolve symlinked coder cwd realpath and share runtime usage recorder`
+
+What was fixed:
+- [P1] `coder_passthrough.go:501`: `resolveCoderTurnCWD`/`validateCoderCWDPathRoots`/`resolveCoderTurnAliasedCWD` now `EvalSymlinks` first, validate the resolved realpath against the resolved `PathRoots`, and return the canonical realpath; `(*Sessions).Run` also canonicalizes so a warm session starts in and is compared against the real directory. Regression test `TestRunCoderTurnSymlinkedCWDRestartsOnRepointAndValidatesRealpath`.
+- [P1] `coder_passthrough.go:316`: `(*Sessions).stop` now tracks the active turn goroutine (`ownerGID`) and, when called re-entrantly from `OnEvent`/`OnProcess`/`Ask`, cancels and removes the session without waiting on `<-s.finished` (external `Reset`/`Close` still wait for the process). `ctx.Err()` is checked after `req.Ask` and before the read loop's `select`, so a mid-callback cancel aborts at once. Regression test `TestRunCoderTurnCallbackReentrancyDoesNotDeadlock` (`ResetCoderSession` inside `OnEvent`, `OnProcess`, `Ask`, and `Runtime.Close` inside `OnEvent`).
+- [P2] `coder_passthrough.go:330`: added `(*coderusage.Recorder).Close`; `integration.Runtime` holds one shared recorder and closes it in `(*Runtime).Close()`; a turn under a closed runtime opens a short-lived recorder instead of leaking the sink.
+- [P2] `agy.go:71` / `grok.go`: the `Stream == nil` join is unchanged (`AB` for agy, the previous `\n\n` gap for grok); paragraph normalization applies to streaming turns only.
+- [P2] `claude.go:108` / `grok.go:244`: the no-text fallbacks now go through `textStream.write`, so streaming `text_delta` concatenation matches `Output` on empty turns.
+- [P2] `stream.go:78`: `reconcile` no longer compares against `lastBlock`; it tracks what was actually streamed and emits the remaining suffix (including partial `blockStreamedText` in `claude.go`).
+
+Decisions: goroutine-ownership detection in `stop` rather than detaching every wait, so external `Reset`/`Close` keep the process-reap guarantee while re-entrant callers do not deadlock. `origin/master` was already an ancestor of `HEAD`, so no merge was needed.
+
+Installs: none.
+
+Test result: `umask 0022 && test -z "$(gofmt -l .)" && go vet ./... && go test ./...` → PASS; `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` → PASS (run by the manager in the worktree). New regression tests cover symlinked CWD re-point, callback re-entrancy (`ResetCoderSession`/`Close` inside `OnEvent`/`OnProcess`/`Ask`), the shared usage recorder, the non-streaming joins, the no-text fallbacks, and `textStream.reconcile` suffixes.
+
+Not checked: live tests against real installed CLIs (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=…`) were not run, as in CI; protocol paths use the repository's fake stdio servers. No UI changed, so nothing to look at.
