@@ -1,12 +1,12 @@
 mistermorph - factory board
 ===========================
 Nothing at your gates | 0 with the agent | 292 done | 38 sent back
-Drawn Dec 14, 10:22 | https://github.com/quailyquaily/mistermorph
+Drawn Dec 14, 10:23 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (2)                                 never built
     FT247   11d  Desktop updater: use nsh's native updater (download,
                  auto-install, restart)
-    FT305   11m  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
+    FT305   12m  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
                  single-file SQLite journal in place
 
 NEW (0)                                     avg stay 2h
@@ -19,10 +19,10 @@ READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (292)
-    FT302   15m  Drop the description under the plugins dialog title
-    FT303   15m  Phone bottom navigation: narrow the expanded capsule for four
+    FT302   16m  Drop the description under the plugins dialog title
+    FT303   16m  Phone bottom navigation: narrow the expanded capsule for four
                  items
-    FT304   15m  Console TODO: the default model it shows is the main loop's,
+    FT304   16m  Console TODO: the default model it shows is the main loop's,
                  not the one jobs run (round 2)
     FT296    9h  Android: restore box shadows on bottom nav, capsule and toolbar
     ... 288 more in .factory/done/
