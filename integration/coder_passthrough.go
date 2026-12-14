@@ -327,11 +327,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 	result.Usage = mapCoderUsage(usageRun)
 	result.Quota = mapCoderQuota(usageQuota)
 
-	recorder := coderusage.NewRecorder(snap.Paths.UsageDBPath, snap.Logger)
-	recorder.RecordRun(ctx, usageRun)
-	if usageQuota != nil {
-		recorder.SaveQuota(ctx, *usageQuota)
-	}
+	rt.recordCoderTurnUsage(ctx, snap, usageRun, usageQuota)
 
 	if taskJournal != nil {
 		if len(usageRun.Models) > 0 && strings.TrimSpace(usageRun.Models[0].Model) != "" {
@@ -351,6 +347,36 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 	}
 
 	return result, runErr
+}
+
+func (rt *Runtime) recordCoderTurnUsage(ctx context.Context, snap runtimeSnapshot, run coderusage.Run, quota *coderusage.Quota) {
+	if run.Empty() && quota == nil {
+		return
+	}
+	rt.coderUsageMu.Lock()
+	defer rt.coderUsageMu.Unlock()
+	if rt.coderUsageClosed {
+		rec := coderusage.NewRecorder(snap.Paths.UsageDBPath, snap.Logger)
+		if rec == nil {
+			return
+		}
+		defer func() { _ = rec.Close() }()
+		rec.RecordRun(ctx, run)
+		if quota != nil {
+			rec.SaveQuota(ctx, *quota)
+		}
+		return
+	}
+	if rt.coderUsageRecorder == nil {
+		rt.coderUsageRecorder = coderusage.NewRecorder(snap.Paths.UsageDBPath, snap.Logger)
+	}
+	if rt.coderUsageRecorder == nil {
+		return
+	}
+	rt.coderUsageRecorder.RecordRun(ctx, run)
+	if quota != nil {
+		rt.coderUsageRecorder.SaveQuota(ctx, *quota)
+	}
 }
 
 func coderJournalResult(output, backend, sessionID string) map[string]any {
@@ -488,42 +514,50 @@ func resolveCoderTurnCWD(ctx context.Context, roots pathroots.PathRoots, raw str
 	if err != nil {
 		return "", fmt.Errorf("resolve coder cwd: %w", err)
 	}
-	info, err := os.Stat(abs)
+	realCWD, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("resolve coder cwd: %w", err)
+	}
+	realCWD, err = filepath.Abs(filepath.Clean(realCWD))
+	if err != nil {
+		return "", fmt.Errorf("resolve coder cwd: %w", err)
+	}
+	info, err := os.Stat(realCWD)
 	if err != nil {
 		return "", fmt.Errorf("resolve coder cwd: %w", err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("coder cwd %q is not a directory", abs)
+		return "", fmt.Errorf("coder cwd %q is not a directory", realCWD)
 	}
-	if err := validateCoderCWDPathRoots(abs, roots); err != nil {
+	if err := validateCoderCWDPathRoots(realCWD, roots); err != nil {
 		return "", err
 	}
-	return abs, nil
+	return realCWD, nil
 }
 
-func validateCoderCWDPathRoots(candAbs string, roots pathroots.PathRoots) error {
+func validateCoderCWDPathRoots(candReal string, roots pathroots.PathRoots) error {
 	allowed := roots.AllowedBaseDirs()
 	if len(allowed) == 0 {
 		return nil
-	}
-	candReal := candAbs
-	if resolved, err := filepath.EvalSymlinks(candAbs); err == nil {
-		candReal = resolved
 	}
 	for _, base := range allowed {
 		baseAbs, err := filepath.Abs(pathutil.ExpandHomePath(base))
 		if err != nil {
 			continue
 		}
-		baseReal := baseAbs
-		if resolved, err := filepath.EvalSymlinks(baseAbs); err == nil {
-			baseReal = resolved
+		baseReal, err := filepath.EvalSymlinks(baseAbs)
+		if err != nil {
+			continue
 		}
-		if isSameOrWithinDir(baseAbs, candAbs) && isSameOrWithinDir(baseReal, candReal) {
+		baseReal, err = filepath.Abs(filepath.Clean(baseReal))
+		if err != nil {
+			continue
+		}
+		if isSameOrWithinDir(baseReal, candReal) {
 			return nil
 		}
 	}
-	return fmt.Errorf("coder cwd %q is outside configured path roots", candAbs)
+	return fmt.Errorf("coder cwd %q is outside configured path roots", candReal)
 }
 
 func isSameOrWithinDir(baseAbs, candAbs string) bool {
@@ -582,7 +616,18 @@ func resolveCoderTurnAliasedCWD(roots pathroots.PathRoots, alias string, rest st
 	if !isSameOrWithinDir(baseAbs, candAbs) {
 		return "", fmt.Errorf("refusing to access outside allowed base dir %s", alias)
 	}
-	return candAbs, nil
+	baseReal, err := filepath.EvalSymlinks(baseAbs)
+	if err != nil {
+		return "", err
+	}
+	candReal, err := filepath.EvalSymlinks(candAbs)
+	if err != nil {
+		return "", err
+	}
+	if !isSameOrWithinDir(baseReal, candReal) {
+		return "", fmt.Errorf("refusing to access outside allowed base dir %s", alias)
+	}
+	return candReal, nil
 }
 
 func parseCoderExtraEnv(raw any) map[string]string {

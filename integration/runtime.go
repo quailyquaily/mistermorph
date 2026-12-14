@@ -13,6 +13,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/codersessions"
+	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/llminspect"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
@@ -34,9 +35,12 @@ type Runtime struct {
 	selection        *llmselect.Store
 	buildDeps        runtimeBuildDependencies
 	// coderSessions persists warm coding CLI sessions across turns for the Runtime's lifetime.
-	coderSessions codersessions.Sessions
-	closeOnce     sync.Once
-	closeErr      error
+	coderSessions      codersessions.Sessions
+	coderUsageMu       sync.Mutex
+	coderUsageClosed   bool
+	coderUsageRecorder *coderusage.Recorder
+	closeOnce          sync.Once
+	closeErr           error
 	// jobs is the one job loop the runtime's channel bots, runtime API and RunJobs callers share.
 	jobs jobRunner
 }
@@ -86,6 +90,14 @@ func (rt *Runtime) Close() error {
 	}
 	rt.closeOnce.Do(func() {
 		rt.coderSessions.Close()
+		rt.coderUsageMu.Lock()
+		rt.coderUsageClosed = true
+		rec := rt.coderUsageRecorder
+		rt.coderUsageRecorder = nil
+		rt.coderUsageMu.Unlock()
+		if rec != nil {
+			rt.closeErr = errors.Join(rt.closeErr, rec.Close())
+		}
 	})
 	return rt.closeErr
 }

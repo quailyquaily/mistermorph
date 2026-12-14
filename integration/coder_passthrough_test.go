@@ -273,6 +273,9 @@ func runFakeIntegrationCodex() {
 				write(map[string]any{"id": "srv-2", "method": "item/tool/requestUserInput", "params": map[string]any{"questions": []any{map[string]any{"id": "q1", "question": "Pick branch?", "options": []any{map[string]any{"label": "main"}, map[string]any{"label": "dev"}}}}}})
 			case "env":
 				completeTurn("cfg=" + os.Getenv("CFG_VAR") + ";ovr=" + os.Getenv("OVR_VAR"))
+			case "pwd":
+				wd, _ := os.Getwd()
+				completeTurn(wd)
 			case "wait":
 			default:
 				completeTurn(fmt.Sprintf("codex:%d:%s", turn, task))
@@ -1324,5 +1327,296 @@ func TestRunCoderTurnClaudePermissionStreamsResult(t *testing.T) {
 		if res.Output != want || deltas.String() != want {
 			t.Fatalf("output=%q deltas=%q, want both %q", res.Output, deltas.String(), want)
 		}
+	})
+}
+
+func TestRunCoderTurnSymlinkedCWDRestartsOnRepointAndValidatesRealpath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink CWD test uses unix symlinks")
+	}
+	rt, _, workspaceDir := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	realA := filepath.Join(workspaceDir, "real-a")
+	realB := filepath.Join(workspaceDir, "real-b")
+	if err := os.MkdirAll(realA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(realB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantRealA, err := filepath.EvalSymlinks(realA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRealB, err := filepath.EvalSymlinks(realB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	linked := filepath.Join(workspaceDir, "linked")
+	if err := os.Symlink(realA, linked); err != nil {
+		t.Fatalf("Symlink(real-a) error = %v", err)
+	}
+
+	var pid1, pid2, pid3 int
+	res1, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "pwd",
+		TopicID:         "topic-symlink-cwd",
+		CWD:             linked,
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pid1 = pid },
+	})
+	if err != nil {
+		t.Fatalf("turn 1 error = %v", err)
+	}
+	if res1.Output != wantRealA {
+		t.Fatalf("turn 1 pwd = %q, want %q", res1.Output, wantRealA)
+	}
+
+	// Unchanged symlink target reuses the warm process.
+	res2, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "pwd",
+		TopicID:         "topic-symlink-cwd",
+		CWD:             linked,
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pid2 = pid },
+	})
+	if err != nil {
+		t.Fatalf("turn 2 error = %v", err)
+	}
+	if pid2 != pid1 || res2.Output != wantRealA {
+		t.Fatalf("turn 2: pid=%d (want %d) pwd=%q (want %q)", pid2, pid1, res2.Output, wantRealA)
+	}
+
+	// Re-point the symlink to real-b: must restart on a new process in real-b and reap pid1.
+	if err := os.Remove(linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realB, linked); err != nil {
+		t.Fatalf("Symlink(real-b) error = %v", err)
+	}
+	res3, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "pwd",
+		TopicID:         "topic-symlink-cwd",
+		CWD:             linked,
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pid3 = pid },
+	})
+	if err != nil {
+		t.Fatalf("turn 3 error = %v", err)
+	}
+	if pid3 == 0 || pid3 == pid1 {
+		t.Fatalf("turn 3 pid = %d, want fresh pid != %d after symlink re-point", pid3, pid1)
+	}
+	if res3.Output != wantRealB {
+		t.Fatalf("turn 3 pwd = %q, want %q", res3.Output, wantRealB)
+	}
+	assertIntegrationProcessReaped(t, pid1)
+
+	// Re-point the symlink outside configured PathRoots: must reject and keep/not leak.
+	outsideDir := t.TempDir()
+	if err := os.Remove(linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, linked); err != nil {
+		t.Fatalf("Symlink(outsideDir) error = %v", err)
+	}
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "pwd",
+		TopicID:         "topic-symlink-cwd",
+		CWD:             linked,
+		BypassApprovals: true,
+	}); err == nil || !strings.Contains(err.Error(), "outside configured path roots") {
+		t.Fatalf("re-pointed outside symlink err = %v, want outside configured path roots", err)
+	}
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "pwd",
+		TopicID:         "topic-symlink-cwd",
+		CWD:             "workspace_dir/linked",
+		BypassApprovals: true,
+	}); err == nil {
+		t.Fatal("expected aliased outside symlink to be rejected")
+	}
+}
+
+func TestRunCoderTurnCallbackReentrancyDoesNotDeadlock(t *testing.T) {
+	t.Run("ResetCoderSession inside OnEvent text_delta", func(t *testing.T) {
+		rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+		gateFile := filepath.Join(t.TempDir(), "gate")
+		var pid1, pid2 int
+		resetCalled := atomic.Bool{}
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+				Backend:         "claude",
+				Prompt:          "gate-stream",
+				TopicID:         "probe-topic",
+				BypassApprovals: true,
+				Env:             map[string]string{"MM_STREAM_GATE_FILE": gateFile},
+				OnProcess:       func(pid int) { pid1 = pid },
+				OnEvent: func(ev CoderEvent) {
+					if ev.Kind == CoderEventTextDelta && resetCalled.CompareAndSwap(false, true) {
+						rt.ResetCoderSession("probe-topic")
+					}
+				},
+			})
+			done <- err
+		}()
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want context.Canceled", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("ResetCoderSession inside OnEvent deadlocked")
+		}
+		if !resetCalled.Load() {
+			t.Fatal("OnEvent did not run ResetCoderSession")
+		}
+		assertIntegrationProcessReaped(t, pid1)
+
+		res2, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "claude",
+			Prompt:          "after-on-event-reset",
+			TopicID:         "probe-topic",
+			BypassApprovals: true,
+			OnProcess:       func(pid int) { pid2 = pid },
+		})
+		if err != nil || res2.Output != "claude:after-on-event-reset" {
+			t.Fatalf("subsequent turn: res=%+v err=%v", res2, err)
+		}
+		if pid2 == 0 || pid2 == pid1 {
+			t.Fatalf("pid2 = %d, want fresh pid != %d", pid2, pid1)
+		}
+	})
+
+	t.Run("ResetCoderSession inside OnProcess", func(t *testing.T) {
+		rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+		var pid1, pid2 int
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+				Backend:         "codex",
+				Prompt:          "hello",
+				TopicID:         "probe-topic-proc",
+				BypassApprovals: true,
+				OnProcess: func(pid int) {
+					pid1 = pid
+					rt.ResetCoderSession("probe-topic-proc")
+				},
+			})
+			done <- err
+		}()
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want context.Canceled", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("ResetCoderSession inside OnProcess deadlocked")
+		}
+		assertIntegrationProcessReaped(t, pid1)
+
+		res2, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "codex",
+			Prompt:          "after-on-process-reset",
+			TopicID:         "probe-topic-proc",
+			BypassApprovals: true,
+			OnProcess:       func(pid int) { pid2 = pid },
+		})
+		if err != nil || res2.Output != "codex:1:after-on-process-reset" {
+			t.Fatalf("subsequent turn: res=%+v err=%v", res2, err)
+		}
+		if pid2 == 0 || pid2 == pid1 {
+			t.Fatalf("pid2 = %d, want fresh pid != %d", pid2, pid1)
+		}
+	})
+
+	t.Run("ResetCoderSession inside Ask", func(t *testing.T) {
+		rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+		var pid1, pid2 int
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+				Backend:         "codex",
+				Prompt:          "ask",
+				TopicID:         "probe-topic-ask",
+				BypassApprovals: false,
+				OnProcess:       func(pid int) { pid1 = pid },
+				Ask: func(context.Context, CoderQuestion) (CoderAnswer, error) {
+					rt.ResetCoderSession("probe-topic-ask")
+					return CoderAnswer{Option: 0}, nil
+				},
+			})
+			done <- err
+		}()
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want context.Canceled", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("ResetCoderSession inside Ask deadlocked")
+		}
+		assertIntegrationProcessReaped(t, pid1)
+
+		res2, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "codex",
+			Prompt:          "after-ask-reset",
+			TopicID:         "probe-topic-ask",
+			BypassApprovals: true,
+			OnProcess:       func(pid int) { pid2 = pid },
+		})
+		if err != nil || res2.Output != "codex:1:after-ask-reset" {
+			t.Fatalf("subsequent turn: res=%+v err=%v", res2, err)
+		}
+		if pid2 == 0 || pid2 == pid1 {
+			t.Fatalf("pid2 = %d, want fresh pid != %d", pid2, pid1)
+		}
+	})
+
+	t.Run("Runtime.Close inside OnEvent", func(t *testing.T) {
+		rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+		gateFile := filepath.Join(t.TempDir(), "gate")
+		var pid1 int
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+				Backend:         "claude",
+				Prompt:          "gate-stream",
+				TopicID:         "probe-topic-close",
+				BypassApprovals: true,
+				Env:             map[string]string{"MM_STREAM_GATE_FILE": gateFile},
+				OnProcess:       func(pid int) { pid1 = pid },
+				OnEvent: func(ev CoderEvent) {
+					if ev.Kind == CoderEventTextDelta {
+						_ = rt.Close()
+					}
+				},
+			})
+			done <- err
+		}()
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want context.Canceled", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("Runtime.Close inside OnEvent deadlocked")
+		}
+		assertIntegrationProcessReaped(t, pid1)
 	})
 }
