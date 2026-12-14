@@ -141,3 +141,34 @@ notes:
 - [P3] web/console-nsh/lib/systemBack.ts:20: the header says the page hierarchy, never the history, decides Back; the overview now follows history — note the exception there.
 - Checked: `nsh check` pass; `scripts/test.sh` on `tests/overview.test.tsx tests/mobile-root-back.test.tsx tests/i18n-languages.test.tsx tests/solo-overviews.test.tsx tests/mobile-back-subpages.test.tsx tests/mobile-back-button.test.tsx tests/history-host.test.tsx` 0 failed; whole Console suite 256 files, 0 failed (369s); `gofmt`/`go vet` clean, `go test ./...` fails only `TestRemoteSkillInstallMovesTheFetchedFilesIn` (`cmd/mistermorph/skillscmd`), which fails the same way on `origin/master` (this shell's umask 0077; passes under 022) and is not this branch's. Broke 8 behaviours one at a time: the tests caught 7, the miss is the in-flight guard. Chrome: Back/Forward/Back, reload, four quick presses with and without a 1.5s `/auth/me` delay; layout matches `origin/master` at 8 window sizes and 2 font sizes. Headless: Android Back leaves the app from a directly opened `/overview`; iOS edge swipe with no previous page stays put. `overview_back` once in each of the seven locales; no new import cycle.
 - Not checked: a real Android or iOS device; the packaged desktop app (headless only); Firefox and Safari; the draw-in animation frame by frame.
+
+## factory · 2026-12-14 20:44
+Fixed round 3 on `factory/FT306-overview-page-back-button` (1 new commit, `ef0b9ad3`):
+- P1: `host.js` now records `morphDepth` on each entry the Console pushes (kept across replaces and
+  reloads), and `morph.history.back` runs `stepHistoryBack()`, which calls `history.back()` only when
+  `morphDepth > 0`. A directly opened `/overview` with an earlier tab entry (another site, `about:blank`)
+  now does nothing instead of leaving the Console. `tests/history-host.test.tsx` covers depth 0 (no step,
+  even with an earlier tab entry and after a replace) and depth 1/2 (steps to 0, then stops).
+- P2 (overview.test.tsx direct-open check): the check is now wired to `host.js`'s own
+  `writeHistoryEntry`/`stepHistoryBack` through a `browserTab` helper instead of a no-op `morph.history.back`
+  stub, so it can catch the P1 (an earlier external entry at depth 0, then depth 1 after a Console push).
+- P3 in-flight guard: a post-reload double-press test with deferred `popstate` delivery exercises the
+  `backStep` guard in `stepBackInBrowser()`.
+- P3 phone inset: `overview-address-toggle` now uses `PHONE_BAR_TOP`/`PHONE_BAR_SIDE` on a phone, in line
+  with the back button (20/12 kept on desktop); the layout test checks the alignment.
+- P3 name: `lib/router.ts`'s `previousLocation()` renamed to `previousHistoryLocation()`, so it no longer
+  collides with `lib/platform.ts`'s phone-only `previousLocation()`.
+- P3 header: `lib/systemBack.ts` notes that `/overview` follows the run's history, not the page hierarchy.
+
+Decisions: named the router copy `previousHistoryLocation` (it was introduced by this branch, so renaming
+it keeps the diff scoped); `replace` does not fabricate `morphDepth: 0`, and `historyDepth` treats a
+missing, invalid or non-positive value as 0.
+
+Installs: none.
+Tests: `nsh check` passed; `web/console-nsh/scripts/test.sh` 256 files, 0 failed (317s); targeted
+`tests/history-host.test.tsx`, `tests/overview.test.tsx`, `tests/mobile-root-back.test.tsx` passed;
+`test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (180 packages ok, no failure; the
+`cmd/mistermorph/skillscmd` umask test passed here at umask 0077).
+Not checked: a real Chrome tab with a real prior external origin (covered by host.js unit tests and by
+`overview.test.tsx` wired to `host.js`); the whole Go suite beyond the repo's own `test` command.
+Written outside dir: none.
