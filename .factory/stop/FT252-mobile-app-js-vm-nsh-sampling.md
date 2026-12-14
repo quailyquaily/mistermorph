@@ -52,3 +52,6 @@ Only after an nsh release exposing one of these does the repository side become 
 
 - `FT250-app-js-vm-stats-nondesktop-settings-status.md` (shipped v0.3.166).
 - `FT181-hide-app-card-outside-browser.md` (prior capability-gating precedent).
+
+## factory · 2026-12-14 09:57
+Moved from backlog to stop on the owner's word. Parked: the factory ignores it until the owner moves it back.

@@ -222,3 +222,6 @@ Left for when this is picked up again:
 - The branch `factory/FT9-guard-stream-redaction` (d4cb9514) is kept, with master 4ea09a6d merged in. Nothing was merged into master; with Guard on, the Console still shows coder status lines only.
 - The whole-unit design held where a unit really is complete and unchanged. The three P1 findings are all places where it was not: a failed terminal run's partial output reported as a unit; the final-answer fallback, which reports text rebuilt from the live pieces; and key-part hiding done after other rules had already eaten a BEGIN line. The two P2 notes are text changed before Guard (trimmed plain lines, the `$ ` before a command).
 - The open findings of the last review are above.
+
+## factory · 2026-12-14 09:57
+Moved from backlog to stop on the owner's word. Parked: the factory ignores it until the owner moves it back.
