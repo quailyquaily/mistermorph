@@ -444,117 +444,76 @@ func TestJournalCompactQueryPlansUsePartialIndexes(t *testing.T) {
 	}
 
 	cases := []struct {
-		name      string
-		query     string
-		args      []any
-		wantIndex string
+		name         string
+		query        string
+		args         []any
+		wantAnyIndex []string
 	}{
 		{
-			name: "delete deleted-topic rows",
-			query: `
-				DELETE FROM journal_events
-				WHERE domain = 'task'
-				  AND topic_id != ''
-				  AND target = ?
-				  AND topic_id = ?
-				  AND seq != ?
-				  AND seq < ?`,
-			args:      []any{"console", "topic_1", 10, 20},
-			wantIndex: "USING INDEX journal_events_target_topic",
+			name:         "select deleted-topic seqs",
+			query:        compactDeletedTopicSeqsSQL,
+			args:         []any{"console", "topic_1", 10, 0, 20, compactBatchSize},
+			wantAnyIndex: []string{"USING INDEX journal_events_target_topic", "USING INDEX journal_events_topic"},
 		},
 		{
-			name: "topic revival check",
-			query: `
-				SELECT payload
-				FROM journal_events
-				WHERE domain = 'task'
-				  AND topic_id != ''
-				  AND target = ?
-				  AND topic_id = ?
-				  AND seq > ?
-				ORDER BY seq DESC`,
-			args:      []any{"console", "topic_1", 10},
-			wantIndex: "USING INDEX journal_events_target_topic",
+			name:         "topic revival events after seq",
+			query:        compactTopicEventsAfterSeqSQL,
+			args:         []any{"console", "topic_1", 10, 20},
+			wantAnyIndex: []string{"USING INDEX journal_events_target_topic", "USING INDEX journal_events_topic"},
 		},
 		{
-			name: "delete replaced task rows",
-			query: `
-				DELETE FROM journal_events
-				WHERE domain = 'task'
-				  AND task_id != ''
-				  AND target = ?
-				  AND task_id = ?
-				  AND type != 'task_replace'
-				  AND seq < ?`,
-			args:      []any{"console", "task_1", 20},
-			wantIndex: "USING INDEX journal_events_task",
+			name:         "topic concurrent event guard",
+			query:        compactTopicHasEventAfterSeqSQL,
+			args:         []any{"console", "topic_1", 20},
+			wantAnyIndex: []string{"USING INDEX journal_events_target_topic", "USING INDEX journal_events_topic"},
 		},
 		{
-			name: "delete superseded topic metadata",
-			query: `
-				DELETE FROM journal_events
-				WHERE domain = 'task'
-				  AND topic_id != ''
-				  AND target = ?
-				  AND topic_id = ?
-				  AND task_id = ''
-				  AND text = ''
-				  AND type IN ('topic_upsert', 'topic_title_updated', 'topic_tags_updated', 'topic_plugins_updated', 'topic_deleted')
-				  AND seq < ?`,
-			args:      []any{"console", "topic_1", 20},
-			wantIndex: "USING INDEX journal_events_target_topic",
+			name:         "select replaced task seqs",
+			query:        compactReplacedTaskSeqsSQL,
+			args:         []any{"console", "task_1", 0, 20, compactBatchSize},
+			wantAnyIndex: []string{"USING INDEX journal_events_task"},
 		},
 		{
-			name: "fold terminal task intermediate select",
-			query: `
-				SELECT seq, payload
-				FROM journal_events
-				WHERE domain = 'task'
-				  AND task_id != ''
-				  AND target = ?
-				  AND task_id = ?
-				  AND type = 'task_update'
-				  AND text = ''
-				  AND seq < ?`,
-			args:      []any{"console", "task_1", 20},
-			wantIndex: "USING INDEX journal_events_task",
+			name:         "task concurrent event guard",
+			query:        compactTaskHasEventAfterSeqSQL,
+			args:         []any{"console", "task_1", 20},
+			wantAnyIndex: []string{"USING INDEX journal_events_task"},
 		},
 		{
-			name: "fold terminal task candidate EXISTS",
-			query: `
-				SELECT latest.target, latest.task_id, latest.seq, latest.payload
-				FROM journal_events latest
-				JOIN (
-					SELECT target, task_id, MAX(seq) AS max_seq
-					FROM journal_events
-					WHERE domain = 'task' AND task_id != ''
-					GROUP BY task_id, target
-					HAVING COUNT(*) > 1
-					   AND SUM(CASE WHEN type = 'task_update' AND text = '' THEN 1 ELSE 0 END) > 0
-				) agg ON latest.seq = agg.max_seq
-				WHERE EXISTS (
-					SELECT 1 FROM journal_events cand
-					WHERE cand.domain = 'task'
-					  AND cand.task_id != ''
-					  AND cand.target = latest.target
-					  AND cand.task_id = latest.task_id
-					  AND cand.type = 'task_update'
-					  AND cand.text = ''
-					  AND cand.seq < latest.seq
-				)`,
-			wantIndex: "SEARCH cand EXISTS USING INDEX journal_events_task",
+			name:         "select superseded topic metadata seqs",
+			query:        compactSupersededTopicMetaSeqsSQL,
+			args:         []any{"console", "topic_1", 0, 20, compactBatchSize},
+			wantAnyIndex: []string{"USING INDEX journal_events_target_topic", "USING INDEX journal_events_topic"},
 		},
 		{
-			name:      "ReadIndex by task",
-			query:     `SELECT seq FROM (SELECT seq FROM journal_events WHERE task_id != '' AND task_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`,
-			args:      []any{"task_1", 50},
-			wantIndex: "USING COVERING INDEX journal_events_task",
+			name:         "fold terminal task intermediate select",
+			query:        compactFoldIntermediateTaskUpdatesSQL,
+			args:         []any{"console", "task_1", 20},
+			wantAnyIndex: []string{"USING INDEX journal_events_task"},
 		},
 		{
-			name:      "ReadIndex by topic",
-			query:     `SELECT seq FROM (SELECT seq FROM journal_events WHERE topic_id != '' AND topic_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`,
-			args:      []any{"topic_1", 50},
-			wantIndex: "USING COVERING INDEX journal_events_topic",
+			name:         "fold terminal task candidate EXISTS",
+			query:        compactFoldTerminalTaskCandidatesSQL,
+			args:         []any{100},
+			wantAnyIndex: []string{"SEARCH cand EXISTS USING INDEX journal_events_task"},
+		},
+		{
+			name:         "select untriggered inbound seqs",
+			query:        compactUntriggeredInboundSeqsSQL,
+			args:         []any{int64(1000), 0, 100, compactBatchSize},
+			wantAnyIndex: []string{"USING INDEX journal_events_kind"},
+		},
+		{
+			name:         "ReadIndex by task",
+			query:        readIndexByTaskSQL,
+			args:         []any{"task_1", 50},
+			wantAnyIndex: []string{"USING COVERING INDEX journal_events_task"},
+		},
+		{
+			name:         "ReadIndex by topic",
+			query:        readIndexByTopicSQL,
+			args:         []any{"topic_1", 50},
+			wantAnyIndex: []string{"USING COVERING INDEX journal_events_topic"},
 		},
 	}
 
@@ -562,8 +521,15 @@ func TestJournalCompactQueryPlansUsePartialIndexes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := explainQueryPlan(t, db, tc.query, tc.args...)
 			t.Logf("%s plan: %s", tc.name, plan)
-			if !strings.Contains(plan, tc.wantIndex) {
-				t.Fatalf("query plan = %q, want substring %q", plan, tc.wantIndex)
+			matched := false
+			for _, want := range tc.wantAnyIndex {
+				if strings.Contains(plan, want) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Fatalf("query plan = %q, want one of %q", plan, tc.wantAnyIndex)
 			}
 		})
 	}
@@ -737,6 +703,506 @@ func TestJournalCompactTwoTargetsSharedTopicID(t *testing.T) {
 	}
 }
 
+func TestJournalCompactTwoTargetsSharedTaskID(t *testing.T) {
+	dir := t.TempDir()
+	j, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	defer func() { _ = j.Close() }()
+
+	base := time.Date(2026, 10, 3, 14, 0, 0, 0, time.UTC)
+
+	// 1. Replaced-task purge must be scoped by target:
+	// Both targets have task_id = "shared_rep_task", only console replaces it.
+	seqIntRep1 := appendTaskJSONTarget(t, j, "integration", "evt_ir_1", base, "task_upsert", "topic_1", "shared_rep_task", map[string]any{
+		"task": map[string]any{"id": "shared_rep_task", "topic_id": "topic_1", "status": "queued", "task": "integration shared replaced prompt"},
+	})
+	seqIntRep2 := appendTaskJSONTarget(t, j, "integration", "evt_ir_2", base.Add(time.Second), "task_update", "topic_1", "shared_rep_task", map[string]any{
+		"task": map[string]any{
+			"id": "shared_rep_task", "topic_id": "topic_1", "status": "done",
+			"result": map[string]any{"final": map[string]any{"output": "integration shared replaced answer"}},
+		},
+	})
+	seqConRep1 := appendTaskJSONTarget(t, j, "console", "evt_cr_1", base.Add(2*time.Second), "task_upsert", "topic_1", "shared_rep_task", map[string]any{
+		"task": map[string]any{"id": "shared_rep_task", "topic_id": "topic_1", "status": "queued", "task": "console replaced secret prompt"},
+	})
+	seqConRep2 := appendTaskJSONTarget(t, j, "console", "evt_cr_2", base.Add(3*time.Second), "task_update", "topic_1", "shared_rep_task", map[string]any{
+		"task": map[string]any{
+			"id": "shared_rep_task", "topic_id": "topic_1", "status": "done",
+			"result": map[string]any{"final": map[string]any{"output": "console replaced secret answer"}},
+		},
+	})
+	seqConReplace := appendTaskJSONTarget(t, j, "console", "evt_cr_rep", base.Add(4*time.Second), "task_replace", "topic_1", "console_rep_new", map[string]any{
+		"removed_task_ids": []string{"shared_rep_task"},
+		"task":             map[string]any{"id": "console_rep_new", "topic_id": "topic_1", "status": "done", "task": "console edited prompt"},
+	})
+
+	// 2. Terminal-task fold must be scoped by target (direction A):
+	// integration has a NON-terminal (running) task with intermediate updates; console later has a
+	// terminal (done) task with its own intermediate update and the SAME task_id. Only console's
+	// intermediate update may be folded; integration's earlier running updates must survive.
+	seqIntFoldAUpsert := appendTaskJSONTarget(t, j, "integration", "evt_ifa_1", base.Add(5*time.Second), "task_upsert", "topic_1", "shared_fold_a", map[string]any{
+		"task": map[string]any{"id": "shared_fold_a", "topic_id": "topic_1", "status": "queued", "task": "integration running a"},
+	})
+	seqIntFoldAMid1 := appendTaskJSONTarget(t, j, "integration", "evt_ifa_2", base.Add(6*time.Second), "task_update", "topic_1", "shared_fold_a", map[string]any{
+		"task": map[string]any{"id": "shared_fold_a", "topic_id": "topic_1", "status": "running"},
+	})
+	seqIntFoldAMid2 := appendTaskJSONTarget(t, j, "integration", "evt_ifa_3", base.Add(7*time.Second), "task_update", "topic_1", "shared_fold_a", map[string]any{
+		"task": map[string]any{"id": "shared_fold_a", "topic_id": "topic_1", "status": "running"},
+	})
+	seqConFoldAUpsert := appendTaskJSONTarget(t, j, "console", "evt_cfa_1", base.Add(8*time.Second), "task_upsert", "topic_1", "shared_fold_a", map[string]any{
+		"task": map[string]any{"id": "shared_fold_a", "topic_id": "topic_1", "status": "queued", "task": "console done a"},
+	})
+	seqConFoldAMid := appendTaskJSONTarget(t, j, "console", "evt_cfa_mid", base.Add(8*time.Second+500*time.Millisecond), "task_update", "topic_1", "shared_fold_a", map[string]any{
+		"task": map[string]any{"id": "shared_fold_a", "topic_id": "topic_1", "status": "running"},
+	})
+	seqConFoldADone := appendTaskJSONTarget(t, j, "console", "evt_cfa_2", base.Add(9*time.Second), "task_update", "topic_1", "shared_fold_a", map[string]any{
+		"task": map[string]any{
+			"id": "shared_fold_a", "topic_id": "topic_1", "status": "done",
+			"result": map[string]any{"final": map[string]any{"output": "console done a output"}},
+		},
+	})
+
+	// 3. Terminal-task fold must be scoped by target (direction B):
+	// console has a terminal (done) task with an intermediate update; integration later has a
+	// NON-terminal (running) task with the SAME task_id. console's intermediate row MUST be folded
+	// while integration's rows survive.
+	seqConFoldBUpsert := appendTaskJSONTarget(t, j, "console", "evt_cfb_1", base.Add(10*time.Second), "task_upsert", "topic_1", "shared_fold_b", map[string]any{
+		"task": map[string]any{"id": "shared_fold_b", "topic_id": "topic_1", "status": "queued", "task": "console done b"},
+	})
+	seqConFoldBMid := appendTaskJSONTarget(t, j, "console", "evt_cfb_2", base.Add(11*time.Second), "task_update", "topic_1", "shared_fold_b", map[string]any{
+		"task": map[string]any{"id": "shared_fold_b", "topic_id": "topic_1", "status": "running"},
+	})
+	seqConFoldBDone := appendTaskJSONTarget(t, j, "console", "evt_cfb_3", base.Add(12*time.Second), "task_update", "topic_1", "shared_fold_b", map[string]any{
+		"task": map[string]any{
+			"id": "shared_fold_b", "topic_id": "topic_1", "status": "done",
+			"result": map[string]any{"final": map[string]any{"output": "console done b output"}},
+		},
+	})
+	seqIntFoldBUpsert := appendTaskJSONTarget(t, j, "integration", "evt_ifb_1", base.Add(13*time.Second), "task_upsert", "topic_1", "shared_fold_b", map[string]any{
+		"task": map[string]any{"id": "shared_fold_b", "topic_id": "topic_1", "status": "queued", "task": "integration running b"},
+	})
+	seqIntFoldBRun := appendTaskJSONTarget(t, j, "integration", "evt_ifb_2", base.Add(14*time.Second), "task_update", "topic_1", "shared_fold_b", map[string]any{
+		"task": map[string]any{"id": "shared_fold_b", "topic_id": "topic_1", "status": "running"},
+	})
+
+	res, err := j.Compact(context.Background(), CompactOptions{})
+	if err != nil {
+		t.Fatalf("Compact() error = %v", err)
+	}
+	if res.PurgedReplacedTasks != 2 {
+		t.Fatalf("PurgedReplacedTasks = %d, want 2 (only console's rows)", res.PurgedReplacedTasks)
+	}
+	if res.FoldedTaskUpdates != 2 {
+		t.Fatalf("FoldedTaskUpdates = %d, want 2 (only console's shared_fold_a and shared_fold_b intermediates)", res.FoldedTaskUpdates)
+	}
+
+	for _, gone := range []Cursor{seqConRep1, seqConRep2, seqConFoldAMid, seqConFoldBMid} {
+		if _, err := j.ReadAt(RecordRef{Seq: gone.Seq}); err == nil {
+			t.Fatalf("expected seq %d to be deleted", gone.Seq)
+		}
+	}
+	for _, kept := range []Cursor{
+		seqIntRep1, seqIntRep2, seqConReplace,
+		seqIntFoldAUpsert, seqIntFoldAMid1, seqIntFoldAMid2, seqConFoldAUpsert, seqConFoldADone,
+		seqConFoldBUpsert, seqConFoldBDone, seqIntFoldBUpsert, seqIntFoldBRun,
+	} {
+		if _, err := j.ReadAt(RecordRef{Seq: kept.Seq}); err != nil {
+			t.Fatalf("expected seq %d to survive: %v", kept.Seq, err)
+		}
+	}
+	checkFTSIntegrity(t, j)
+
+	if hits, _, err := j.Search(SearchOptions{Query: "console replaced secret", AllAudiences: true}); err != nil || len(hits) != 0 {
+		t.Fatalf("Search(console replaced) = %#v, %v; want 0 hits", hits, err)
+	}
+	if hits, _, err := j.Search(SearchOptions{Query: "integration shared replaced prompt", AllAudiences: true}); err != nil || len(hits) != 1 {
+		t.Fatalf("Search(integration live prompt) = %#v, %v; want 1 hit", hits, err)
+	}
+}
+
+func TestJournalCompactConcurrentAppendInvalidatesCandidates(t *testing.T) {
+	base := time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)
+
+	t.Run("task becomes non-terminal between read and delete", func(t *testing.T) {
+		dir := t.TempDir()
+		j, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		defer func() { _ = j.Close() }()
+
+		writer, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+		if err != nil {
+			t.Fatalf("open writer: %v", err)
+		}
+		defer func() { _ = writer.Close() }()
+
+		seqUpsert := appendTaskJSON(t, j, "evt_r_1", base, "task_upsert", "topic_1", "task_race", map[string]any{
+			"task": map[string]any{"id": "task_race", "topic_id": "topic_1", "status": "queued", "task": "race prompt"},
+		})
+		seqMid1 := appendTaskJSON(t, j, "evt_r_2", base.Add(time.Second), "task_update", "topic_1", "task_race", map[string]any{
+			"task": map[string]any{"id": "task_race", "topic_id": "topic_1", "status": "running"},
+		})
+		seqMid2 := appendTaskJSON(t, j, "evt_r_3", base.Add(2*time.Second), "task_update", "topic_1", "task_race", map[string]any{
+			"task": map[string]any{"id": "task_race", "topic_id": "topic_1", "status": "running"},
+		})
+		seqDone := appendTaskJSON(t, j, "evt_r_4", base.Add(3*time.Second), "task_update", "topic_1", "task_race", map[string]any{
+			"task": map[string]any{
+				"id": "task_race", "topic_id": "topic_1", "status": "done",
+				"result": map[string]any{"final": map[string]any{"output": "initial done"}},
+			},
+		})
+
+		var injected Cursor
+		var injectedOnce bool
+		res, err := j.compact(context.Background(), CompactOptions{}, &compactHooks{
+			beforeDeleteBatch: func(phase string) {
+				if phase == "fold_task_updates" && !injectedOnce {
+					injectedOnce = true
+					injected = appendTaskJSON(t, writer, "evt_r_reopen", base.Add(4*time.Second), "task_update", "topic_1", "task_race", map[string]any{
+						"task": map[string]any{"id": "task_race", "topic_id": "topic_1", "status": "running"},
+					})
+				}
+			},
+		})
+		if err != nil {
+			t.Fatalf("compact() error = %v", err)
+		}
+		if !injectedOnce {
+			t.Fatalf("expected fold_task_updates hook to fire")
+		}
+		if res.FoldedTaskUpdates != 0 {
+			t.Fatalf("FoldedTaskUpdates = %d, want 0 after concurrent reopen", res.FoldedTaskUpdates)
+		}
+		for _, kept := range []Cursor{seqUpsert, seqMid1, seqMid2, seqDone, injected} {
+			if _, err := j.ReadAt(RecordRef{Seq: kept.Seq}); err != nil {
+				t.Fatalf("expected seq %d to survive: %v", kept.Seq, err)
+			}
+		}
+		checkFTSIntegrity(t, j)
+	})
+
+	t.Run("deleted topic revived between read and delete", func(t *testing.T) {
+		dir := t.TempDir()
+		j, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		defer func() { _ = j.Close() }()
+
+		writer, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+		if err != nil {
+			t.Fatalf("open writer: %v", err)
+		}
+		defer func() { _ = writer.Close() }()
+
+		seqTop1 := appendTaskJSON(t, j, "evt_tr_1", base, "topic_upsert", "topic_rev_race", "", map[string]any{
+			"topic": map[string]any{"id": "topic_rev_race", "title": "Original"},
+		})
+		seqTask1 := appendTaskJSON(t, j, "evt_tr_2", base.Add(time.Second), "task_upsert", "topic_rev_race", "task_rev_1", map[string]any{
+			"task": map[string]any{"id": "task_rev_1", "topic_id": "topic_rev_race", "status": "done", "task": "revived topic early prompt"},
+		})
+		seqDel := appendTaskJSON(t, j, "evt_tr_3", base.Add(2*time.Second), "topic_deleted", "topic_rev_race", "", map[string]any{
+			"topic": map[string]any{"id": "topic_rev_race", "title": "Original", "deleted_at": base.Add(2 * time.Second).Format(time.RFC3339)},
+		})
+
+		var seqRevived Cursor
+		var injectedOnce bool
+		res, err := j.compact(context.Background(), CompactOptions{}, &compactHooks{
+			beforeDeleteBatch: func(phase string) {
+				if phase == "deleted_topics" && !injectedOnce {
+					injectedOnce = true
+					seqRevived = appendTaskJSON(t, writer, "evt_tr_revived", base.Add(3*time.Second), "task_upsert", "topic_rev_race", "task_rev_2", map[string]any{
+						"topic": map[string]any{"id": "topic_rev_race", "title": "Revived"},
+						"task":  map[string]any{"id": "task_rev_2", "topic_id": "topic_rev_race", "status": "done", "task": "concurrently revived prompt"},
+					})
+				}
+			},
+		})
+		if err != nil {
+			t.Fatalf("compact() error = %v", err)
+		}
+		if !injectedOnce {
+			t.Fatalf("expected deleted_topics hook to fire")
+		}
+		if res.PurgedDeletedTopics != 0 {
+			t.Fatalf("PurgedDeletedTopics = %d, want 0 after concurrent revival", res.PurgedDeletedTopics)
+		}
+		if res.PurgedTopicMetadata != 0 {
+			t.Fatalf("PurgedTopicMetadata = %d, want 0 after concurrent revival", res.PurgedTopicMetadata)
+		}
+		if len(res.DeletedTopicIDs) != 0 {
+			t.Fatalf("DeletedTopicIDs = %#v, want empty after concurrent revival", res.DeletedTopicIDs)
+		}
+		for _, kept := range []Cursor{seqTop1, seqTask1, seqDel, seqRevived} {
+			if _, err := j.ReadAt(RecordRef{Seq: kept.Seq}); err != nil {
+				t.Fatalf("expected seq %d to survive: %v", kept.Seq, err)
+			}
+		}
+		if hits, _, err := j.Search(SearchOptions{Query: "concurrently revived prompt", AllAudiences: true}); err != nil || len(hits) != 1 {
+			t.Fatalf("Search(revived prompt) = %#v, %v; want 1 hit", hits, err)
+		}
+		checkFTSIntegrity(t, j)
+	})
+
+	t.Run("replaced task receives concurrent event between read and delete", func(t *testing.T) {
+		dir := t.TempDir()
+		j, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		defer func() { _ = j.Close() }()
+
+		writer, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+		if err != nil {
+			t.Fatalf("open writer: %v", err)
+		}
+		defer func() { _ = writer.Close() }()
+
+		seqOld := appendTaskJSON(t, j, "evt_rr_1", base, "task_upsert", "topic_1", "task_rep_race", map[string]any{
+			"task": map[string]any{"id": "task_rep_race", "topic_id": "topic_1", "status": "done", "task": "old replaced task"},
+		})
+		seqRep := appendTaskJSON(t, j, "evt_rr_2", base.Add(time.Second), "task_replace", "topic_1", "task_rep_new", map[string]any{
+			"removed_task_ids": []string{"task_rep_race"},
+			"task":             map[string]any{"id": "task_rep_new", "topic_id": "topic_1", "status": "done"},
+		})
+
+		var seqNew Cursor
+		var injectedOnce bool
+		res, err := j.compact(context.Background(), CompactOptions{}, &compactHooks{
+			beforeDeleteBatch: func(phase string) {
+				if phase == "replaced_tasks" && !injectedOnce {
+					injectedOnce = true
+					seqNew = appendTaskJSON(t, writer, "evt_rr_3", base.Add(2*time.Second), "task_update", "topic_1", "task_rep_race", map[string]any{
+						"task": map[string]any{"id": "task_rep_race", "topic_id": "topic_1", "status": "running"},
+					})
+				}
+			},
+		})
+		if err != nil {
+			t.Fatalf("compact() error = %v", err)
+		}
+		if !injectedOnce {
+			t.Fatalf("expected replaced_tasks hook to fire")
+		}
+		if res.PurgedReplacedTasks != 0 {
+			t.Fatalf("PurgedReplacedTasks = %d, want 0 after concurrent append", res.PurgedReplacedTasks)
+		}
+		for _, kept := range []Cursor{seqOld, seqRep, seqNew} {
+			if _, err := j.ReadAt(RecordRef{Seq: kept.Seq}); err != nil {
+				t.Fatalf("expected seq %d to survive: %v", kept.Seq, err)
+			}
+		}
+		checkFTSIntegrity(t, j)
+	})
+}
+
+// realisticPayloadText builds a deterministic ~size-byte string with realistic token entropy
+// (flate compresses ~3:1 rather than collapsing repeated characters to a few hundred bytes).
+func realisticPayloadText(seed, size int) string {
+	words := [...]string{
+		"handler", "request", "context", "database", "transaction", "sqlite", "journal", "compaction",
+		"snapshot", "payload", "terminal", "status", "metadata", "schedule", "message", "summary",
+		"artifact", "workflow", "dispatch", "provider", "response", "markdown", "endpoint", "pipeline",
+		"segment", "storage", "trigger", "session", "browser", "command", "timeout", "retries",
+	}
+	var b strings.Builder
+	b.Grow(size + 64)
+	x := uint64(seed)*6364136223846793005 + 1442695040888963407
+	for b.Len() < size {
+		x ^= x << 13
+		x ^= x >> 7
+		x ^= x << 17
+		b.WriteString(words[x%uint64(len(words))])
+		if x&7 == 0 {
+			b.WriteByte('_')
+			b.WriteByte('0' + byte((x>>8)%10))
+			b.WriteByte('0' + byte((x>>12)%10))
+			b.WriteByte('a' + byte((x>>16)%26))
+		}
+		if x&31 == 0 {
+			b.WriteByte('\n')
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	return b.String()[:size]
+}
+
+func TestJournalCompactWriteLockDoesNotScaleWithPayloadSize(t *testing.T) {
+	runCase := func(t *testing.T, payloadBytes int, withConcurrentWriter bool) (totalElapsed, maxWriteTx, totalWriteTx time.Duration, txCount int, appendsDuring int64) {
+		t.Helper()
+		dir := t.TempDir()
+		j, err := New(JournalOptions{Dir: dir, SyncEachWrite: false})
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		defer func() { _ = j.Close() }()
+
+		db, err := j.handle()
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := time.Date(2026, 10, 4, 10, 0, 0, 0, time.UTC)
+		tx, err := db.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		insertRaw := func(id, typ, topicID, taskID string, payload map[string]any) {
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := insertEvent(context.Background(), tx, Event{
+				ID:            id,
+				Time:          base.UTC().Format(time.RFC3339Nano),
+				Domain:        "task",
+				Type:          typ,
+				SchemaVersion: 1,
+				Trace:         Trace{Runtime: "console", Target: "console", TopicID: topicID, TaskID: taskID},
+				Payload:       raw,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		const taskCount = 400
+		for i := 0; i < taskCount; i++ {
+			tid := fmt.Sprintf("task_scale_%d", i)
+			top := fmt.Sprintf("topic_scale_%d", i%10)
+			insertRaw(fmt.Sprintf("es_u_%d", i), "task_upsert", top, tid, map[string]any{
+				"task": map[string]any{"id": tid, "topic_id": top, "status": "queued", "task": fmt.Sprintf("prompt %d", i)},
+			})
+			for s := 0; s < 3; s++ {
+				insertRaw(fmt.Sprintf("es_r_%d_%d", i, s), "task_update", top, tid, map[string]any{
+					"task": map[string]any{"id": tid, "topic_id": top, "status": "running"},
+				})
+			}
+			resultObj := map[string]any{
+				"final": map[string]any{"output": fmt.Sprintf("done %d", i)},
+			}
+			if payloadBytes > 0 {
+				resultObj["trace_blob"] = realisticPayloadText(i+1, payloadBytes)
+			}
+			insertRaw(fmt.Sprintf("es_d_%d", i), "task_update", top, tid, map[string]any{
+				"task": map[string]any{"id": tid, "topic_id": top, "status": "done", "result": resultObj},
+			})
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			stopWriter chan struct{}
+			wg         sync.WaitGroup
+			appended   atomic.Int64
+			writeErrMu sync.Mutex
+			writeErrs  []error
+			writer     *Journal
+		)
+		if withConcurrentWriter {
+			writer, err = New(JournalOptions{Dir: dir, SyncEachWrite: false})
+			if err != nil {
+				t.Fatalf("open concurrent writer: %v", err)
+			}
+			defer func() { _ = writer.Close() }()
+			stopWriter = make(chan struct{})
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				raw, _ := json.Marshal(map[string]any{
+					"task": map[string]any{"id": "live_scale", "topic_id": "topic_scale_0", "status": "done", "task": "live append"},
+				})
+				for i := 0; ; i++ {
+					select {
+					case <-stopWriter:
+						return
+					default:
+					}
+					if _, err := writer.Append(Event{
+						ID:            fmt.Sprintf("evt_scale_live_%d", i),
+						Time:          base.Add(time.Hour).Format(time.RFC3339Nano),
+						Domain:        "task",
+						Type:          "task_upsert",
+						SchemaVersion: 1,
+						Trace:         Trace{Runtime: "console", Target: "console", TopicID: "topic_scale_0", TaskID: fmt.Sprintf("live_%d", i)},
+						Payload:       raw,
+					}); err != nil {
+						writeErrMu.Lock()
+						writeErrs = append(writeErrs, err)
+						writeErrMu.Unlock()
+						return
+					}
+					appended.Add(1)
+					time.Sleep(time.Millisecond)
+				}
+			}()
+			deadline := time.Now().Add(2 * time.Second)
+			for appended.Load() == 0 && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+		}
+
+		appendedBefore := appended.Load()
+		start := time.Now()
+		res, err := j.compact(context.Background(), CompactOptions{
+			Vacuum: sqlitedb.VacuumOptions{MinFreeRatio: -1, MinFreeBytes: -1},
+		}, &compactHooks{
+			afterWriteTx: func(_ string, d time.Duration) {
+				txCount++
+				totalWriteTx += d
+				if d > maxWriteTx {
+					maxWriteTx = d
+				}
+			},
+		})
+		totalElapsed = time.Since(start)
+		appendsDuring = appended.Load() - appendedBefore
+
+		if withConcurrentWriter {
+			close(stopWriter)
+			wg.Wait()
+			if len(writeErrs) > 0 {
+				t.Fatalf("concurrent writer failed with %d error(s), first: %v", len(writeErrs), writeErrs[0])
+			}
+		}
+		if err != nil {
+			t.Fatalf("compact() error = %v", err)
+		}
+		if res.FoldedTaskUpdates != taskCount*3 {
+			t.Fatalf("FoldedTaskUpdates = %d, want %d", res.FoldedTaskUpdates, taskCount*3)
+		}
+		checkFTSIntegrity(t, j)
+		return totalElapsed, maxWriteTx, totalWriteTx, txCount, appendsDuring
+	}
+
+	smallTotal, smallMaxTx, smallSumTx, smallTxs, _ := runCase(t, 0, false)
+	largeTotal, largeMaxTx, largeSumTx, largeTxs, appendsDuring := runCase(t, 100<<10, true)
+
+	t.Logf("small payloads: total=%v maxWriteTx=%v totalWriteTx=%v (%d txs)", smallTotal, smallMaxTx, smallSumTx, smallTxs)
+	t.Logf("100KB payloads: total=%v maxWriteTx=%v totalWriteTx=%v (%d txs) appendsDuring=%d", largeTotal, largeMaxTx, largeSumTx, largeTxs, appendsDuring)
+
+	if largeMaxTx >= sqlitedb.BusyTimeout {
+		t.Fatalf("max single write tx = %v, want < BusyTimeout (%v)", largeMaxTx, sqlitedb.BusyTimeout)
+	}
+	if largeSumTx >= sqlitedb.BusyTimeout {
+		t.Fatalf("sum of write txs = %v, want < BusyTimeout (%v)", largeSumTx, sqlitedb.BusyTimeout)
+	}
+	// Each write tx only deletes a batch of seqs; it must stay far below BusyTimeout even with 100KB terminal payloads.
+	if largeMaxTx > 2*time.Second {
+		t.Fatalf("max single write tx = %v with 100KB payloads, want <= 2s (payload decode must happen outside write lock)", largeMaxTx)
+	}
+	// Read/decode of ~40MB of JSON payloads must dominate wall time over write-locked deletes.
+	if largeTotal <= largeSumTx {
+		t.Fatalf("expected non-locked read/decode time to exceed totalWriteTx: total=%v totalWriteTx=%v", largeTotal, largeSumTx)
+	}
+	if appendsDuring < 5 {
+		t.Fatalf("expected concurrent writer to make progress during 100KB-payload compaction, got %d appends during compact", appendsDuring)
+	}
+}
+
 func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
 	dir := t.TempDir()
 	j, err := New(JournalOptions{Dir: dir, SyncEachWrite: false})
@@ -745,8 +1211,8 @@ func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
 	}
 	defer func() { _ = j.Close() }()
 
-	// Build a large journal (~10,000 rows) in one transaction:
-	// - 1,000 terminal tasks x 5 events (1 upsert + 3 intermediate updates + 1 done update) = 5,000 rows
+	// Build a large journal (~10,160 rows) with realistic ~100 KB result payloads on terminal rows:
+	// - 1,000 terminal tasks x 5 events (1 upsert + 3 intermediate updates + 1 done update with ~100KB result) = 5,000 rows
 	// - 10 deleted topics x 200 rows + 1 tombstone = 2,010 rows
 	// - 50 replaced tasks x 2 rows + 1 task_replace = 150 rows
 	// - 50 live topics x 10 metadata rows = 500 rows
@@ -779,6 +1245,7 @@ func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
 		}
 	}
 
+	const terminalPayloadBytes = 100 << 10
 	for i := 0; i < 1000; i++ {
 		tid := fmt.Sprintf("task_term_%d", i)
 		top := fmt.Sprintf("topic_live_%d", i%50)
@@ -791,7 +1258,13 @@ func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
 			})
 		}
 		insertRaw(fmt.Sprintf("e_td_%d", i), "task_update", "console", top, tid, base, map[string]any{
-			"task": map[string]any{"id": tid, "topic_id": top, "status": "done", "result": map[string]any{"final": map[string]any{"output": fmt.Sprintf("done %d", i)}}},
+			"task": map[string]any{
+				"id": tid, "topic_id": top, "status": "done",
+				"result": map[string]any{
+					"final": map[string]any{"output": fmt.Sprintf("done %d", i)},
+					"trace": realisticPayloadText(i+1, terminalPayloadBytes),
+				},
+			},
 		})
 	}
 	deletedAt := base.Add(time.Hour).Format(time.RFC3339)
@@ -897,11 +1370,26 @@ func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
+	appendedBefore := appended.Load()
+	var (
+		maxWriteTx   time.Duration
+		totalWriteTx time.Duration
+		writeTxCount int
+	)
 	start := time.Now()
-	res, err := j.Compact(context.Background(), CompactOptions{
+	res, err := j.compact(context.Background(), CompactOptions{
 		Vacuum: sqlitedb.VacuumOptions{MinFreeRatio: -1, MinFreeBytes: -1},
+	}, &compactHooks{
+		afterWriteTx: func(_ string, d time.Duration) {
+			writeTxCount++
+			totalWriteTx += d
+			if d > maxWriteTx {
+				maxWriteTx = d
+			}
+		},
 	})
 	elapsed := time.Since(start)
+	appendedDuring := appended.Load() - appendedBefore
 
 	// Let writer perform a few more appends after compaction finishes, then stop it.
 	afterStart := appended.Load()
@@ -912,8 +1400,8 @@ func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
 	close(stopWriter)
 	wg.Wait()
 
-	t.Logf("Compacted %d-row journal in %v: deleted=%d (folded=%d, deleted_topics=%d, replaced=%d, metadata=%d); concurrent appends=%d",
-		maxBefore, elapsed, res.TotalDeleted(), res.FoldedTaskUpdates, res.PurgedDeletedTopics, res.PurgedReplacedTasks, res.PurgedTopicMetadata, appended.Load())
+	t.Logf("Compacted %d-row journal (~100KB terminal payloads) in %v (writeTx: max=%v total=%v count=%d): deleted=%d (folded=%d, deleted_topics=%d, replaced=%d, metadata=%d); concurrent appends=%d (during=%d)",
+		maxBefore, elapsed, maxWriteTx, totalWriteTx, writeTxCount, res.TotalDeleted(), res.FoldedTaskUpdates, res.PurgedDeletedTopics, res.PurgedReplacedTasks, res.PurgedTopicMetadata, appended.Load(), appendedDuring)
 
 	if err != nil {
 		t.Fatalf("Compact() error = %v", err)
@@ -923,6 +1411,9 @@ func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
 	}
 	if appended.Load() < 5 {
 		t.Fatalf("concurrent writer appended only %d events, want >= 5", appended.Load())
+	}
+	if appendedDuring < 5 {
+		t.Fatalf("concurrent writer appended only %d events during compaction, want >= 5", appendedDuring)
 	}
 	if res.FoldedTaskUpdates != 3000 {
 		t.Fatalf("FoldedTaskUpdates = %d, want 3000", res.FoldedTaskUpdates)
@@ -936,9 +1427,12 @@ func TestJournalCompactLargeJournalTimingAndConcurrentWriter(t *testing.T) {
 	if res.PurgedTopicMetadata != 450 {
 		t.Fatalf("PurgedTopicMetadata = %d, want 450", res.PurgedTopicMetadata)
 	}
-	// Locked section must stay below BusyTimeout (10s).
-	if elapsed >= sqlitedb.BusyTimeout {
-		t.Fatalf("Compact() took %v on %d rows, want under BusyTimeout (%v)", elapsed, maxBefore, sqlitedb.BusyTimeout)
+	// Each write-locked delete batch must stay well below BusyTimeout (10s).
+	if maxWriteTx >= sqlitedb.BusyTimeout {
+		t.Fatalf("max write tx took %v on %d rows, want under BusyTimeout (%v)", maxWriteTx, maxBefore, sqlitedb.BusyTimeout)
+	}
+	if totalWriteTx >= sqlitedb.BusyTimeout {
+		t.Fatalf("total write tx time %v on %d rows, want under BusyTimeout (%v)", totalWriteTx, maxBefore, sqlitedb.BusyTimeout)
 	}
 	checkFTSIntegrity(t, j)
 }

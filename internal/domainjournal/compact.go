@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -14,6 +15,152 @@ import (
 )
 
 const compactBatchSize = 500
+
+const (
+	compactMaxSeqSQL = `SELECT COALESCE(MAX(seq), 0) FROM journal_events`
+
+	compactReadPayloadBySeqSQL = `SELECT payload FROM journal_events WHERE seq = ?`
+
+	compactFindDeletedTopicsSQL = `
+		SELECT target, topic_id, MAX(seq)
+		FROM journal_events
+		WHERE domain = 'task' AND type = 'topic_deleted' AND topic_id != '' AND seq <= ?
+		GROUP BY target, topic_id`
+
+	compactTopicEventsAfterSeqSQL = `
+		SELECT seq
+		FROM journal_events
+		WHERE domain = 'task'
+		  AND topic_id != ''
+		  AND target = ?
+		  AND topic_id = ?
+		  AND seq > ?
+		  AND seq <= ?
+		ORDER BY seq DESC`
+
+	compactTopicHasEventAfterSeqSQL = `
+		SELECT 1
+		FROM journal_events
+		WHERE domain = 'task'
+		  AND topic_id != ''
+		  AND target = ?
+		  AND topic_id = ?
+		  AND seq > ?
+		LIMIT 1`
+
+	compactDeletedTopicSeqsSQL = `
+		SELECT seq
+		FROM journal_events
+		WHERE domain = 'task'
+		  AND topic_id != ''
+		  AND target = ?
+		  AND topic_id = ?
+		  AND seq != ?
+		  AND seq > ?
+		  AND seq < ?
+		ORDER BY seq
+		LIMIT ?`
+
+	compactTaskReplaceEventsSQL = `
+		SELECT target, seq
+		FROM journal_events
+		WHERE domain = 'task' AND type = 'task_replace' AND seq <= ?
+		ORDER BY seq`
+
+	compactReplacedTaskSeqsSQL = `
+		SELECT seq
+		FROM journal_events
+		WHERE domain = 'task'
+		  AND task_id != ''
+		  AND target = ?
+		  AND task_id = ?
+		  AND type != 'task_replace'
+		  AND seq > ?
+		  AND seq < ?
+		ORDER BY seq
+		LIMIT ?`
+
+	compactTaskHasEventAfterSeqSQL = `
+		SELECT 1
+		FROM journal_events
+		WHERE domain = 'task'
+		  AND task_id != ''
+		  AND target = ?
+		  AND task_id = ?
+		  AND seq > ?
+		LIMIT 1`
+
+	compactFindSupersededTopicMetaSQL = `
+		SELECT target, topic_id, MAX(seq)
+		FROM journal_events
+		WHERE domain = 'task'
+		  AND topic_id != ''
+		  AND task_id = ''
+		  AND type IN ('topic_upsert', 'topic_title_updated', 'topic_tags_updated', 'topic_plugins_updated', 'topic_deleted')
+		  AND seq <= ?
+		GROUP BY target, topic_id
+		HAVING COUNT(*) > 1`
+
+	compactSupersededTopicMetaSeqsSQL = `
+		SELECT seq
+		FROM journal_events
+		WHERE domain = 'task'
+		  AND topic_id != ''
+		  AND target = ?
+		  AND topic_id = ?
+		  AND task_id = ''
+		  AND text = ''
+		  AND type IN ('topic_upsert', 'topic_title_updated', 'topic_tags_updated', 'topic_plugins_updated', 'topic_deleted')
+		  AND seq > ?
+		  AND seq < ?
+		ORDER BY seq
+		LIMIT ?`
+
+	compactFoldTerminalTaskCandidatesSQL = `
+		SELECT latest.target, latest.task_id, latest.seq
+		FROM journal_events latest
+		JOIN (
+			SELECT target, task_id, MAX(seq) AS max_seq
+			FROM journal_events
+			WHERE domain = 'task' AND task_id != '' AND seq <= ?
+			GROUP BY task_id, target
+			HAVING COUNT(*) > 1
+			   AND SUM(CASE WHEN type = 'task_update' AND text = '' THEN 1 ELSE 0 END) > 0
+		) agg ON latest.seq = agg.max_seq
+		WHERE EXISTS (
+			SELECT 1 FROM journal_events cand
+			WHERE cand.domain = 'task'
+			  AND cand.task_id != ''
+			  AND cand.target = latest.target
+			  AND cand.task_id = latest.task_id
+			  AND cand.type = 'task_update'
+			  AND cand.text = ''
+			  AND cand.seq < latest.seq
+		)`
+
+	compactFoldIntermediateTaskUpdatesSQL = `
+		SELECT seq, payload
+		FROM journal_events
+		WHERE domain = 'task'
+		  AND task_id != ''
+		  AND target = ?
+		  AND task_id = ?
+		  AND type = 'task_update'
+		  AND text = ''
+		  AND seq < ?
+		ORDER BY seq`
+
+	compactUntriggeredInboundSeqsSQL = `
+		SELECT seq
+		FROM journal_events
+		WHERE domain = 'conversation'
+		  AND type = 'untriggered_inbound'
+		  AND at_ms < ?
+		  AND seq > ?
+		  AND seq < ?
+		ORDER BY seq
+		LIMIT ?`
+)
 
 // CompactOptions configures Journal.Compact.
 type CompactOptions struct {
@@ -44,7 +191,7 @@ type CompactResult struct {
 	PrunedUntriggered int64
 	// DeletedTopicIDs lists (target, topic_id) pairs whose latest topic state is topic_deleted, sorted.
 	DeletedTopicIDs []DeletedTopic
-	// Vacuumed reports whether VACUUM ran after the delete transaction committed.
+	// Vacuumed reports whether VACUUM ran after the delete transactions committed.
 	Vacuumed bool
 }
 
@@ -55,6 +202,16 @@ func (r CompactResult) TotalDeleted() int64 {
 		r.PurgedReplacedTasks +
 		r.PurgedTopicMetadata +
 		r.PrunedUntriggered
+}
+
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+type compactHooks struct {
+	beforeDeleteBatch func(phase string)
+	afterWriteTx      func(phase string, d time.Duration)
 }
 
 type topicSeq struct {
@@ -68,31 +225,35 @@ type taskKey struct {
 	taskID string
 }
 
-type taskLatestRow struct {
-	target  string
-	taskID  string
-	seq     int64
-	payload []byte
+type taskSeq struct {
+	target string
+	taskID string
+	seq    int64
 }
 
-type seqPayload struct {
-	seq     int64
-	payload []byte
+type seqTarget struct {
+	target string
+	seq    int64
 }
 
-type seqTargetPayload struct {
-	target  string
-	seq     int64
-	payload []byte
+type guardedTaskSeq struct {
+	key      taskKey
+	guardSeq int64
+	seq      int64
 }
 
 // Compact losslessly folds intermediate snapshots of terminal tasks, purges rows of deleted topics
 // (keeping each tombstone) and history before task_replace tombstones, drops superseded topic-only
-// metadata rows, and optionally prunes old conversation/untriggered_inbound rows. All deletes run in
-// one transaction (synchronized with journal_text via the AFTER DELETE trigger), never modifying
-// surviving seq values or MAX(seq). When free pages exceed opts.Vacuum thresholds, VACUUM runs after
-// commit.
+// metadata rows, and optionally prunes old conversation/untriggered_inbound rows. Candidate scans
+// and payload decompression/decoding run outside any write transaction; deletes execute by seq in
+// short batched write transactions (synchronized with journal_text via the AFTER DELETE trigger)
+// that re-check concurrent appends before deleting, never modifying surviving seq values or
+// MAX(seq). When free pages exceed opts.Vacuum thresholds, VACUUM runs after all deletes commit.
 func (j *Journal) Compact(ctx context.Context, opts CompactOptions) (CompactResult, error) {
+	return j.compact(ctx, opts, nil)
+}
+
+func (j *Journal) compact(ctx context.Context, opts CompactOptions, hooks *compactHooks) (CompactResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -102,83 +263,43 @@ func (j *Journal) Compact(ctx context.Context, opts CompactOptions) (CompactResu
 	}
 
 	var result CompactResult
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return CompactResult{}, fmt.Errorf("begin journal compact: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var maxSeq int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM journal_events`).Scan(&maxSeq); err != nil {
+	var snapshotMax int64
+	if err := db.QueryRowContext(ctx, compactMaxSeqSQL).Scan(&snapshotMax); err != nil {
 		return CompactResult{}, fmt.Errorf("read journal max seq: %w", err)
 	}
-	if maxSeq > 0 {
-		deletedTopics, err := findDeletedTopicsTx(ctx, tx)
+	if snapshotMax > 0 {
+		deletedTopicIDs, skipTopics, purgedDeleted, err := purgeDeletedTopics(ctx, db, snapshotMax, hooks)
 		if err != nil {
 			return CompactResult{}, err
 		}
-		if len(deletedTopics) > 0 {
-			result.DeletedTopicIDs = make([]DeletedTopic, 0, len(deletedTopics))
-			for topic := range deletedTopics {
-				result.DeletedTopicIDs = append(result.DeletedTopicIDs, topic)
-			}
-			sort.Slice(result.DeletedTopicIDs, func(i, k int) bool {
-				if result.DeletedTopicIDs[i].Target != result.DeletedTopicIDs[k].Target {
-					return result.DeletedTopicIDs[i].Target < result.DeletedTopicIDs[k].Target
-				}
-				return result.DeletedTopicIDs[i].TopicID < result.DeletedTopicIDs[k].TopicID
-			})
-			for _, topic := range result.DeletedTopicIDs {
-				deletedSeq := deletedTopics[topic]
-				res, err := tx.ExecContext(ctx, `
-					DELETE FROM journal_events
-					WHERE domain = 'task'
-					  AND topic_id != ''
-					  AND target = ?
-					  AND topic_id = ?
-					  AND seq != ?
-					  AND seq < ?`,
-					topic.Target, topic.TopicID, deletedSeq, maxSeq)
-				if err != nil {
-					return CompactResult{}, fmt.Errorf("purge deleted topic %q (target %q): %w", topic.TopicID, topic.Target, err)
-				}
-				n, _ := res.RowsAffected()
-				result.PurgedDeletedTopics += n
-			}
-		}
+		result.DeletedTopicIDs = deletedTopicIDs
+		result.PurgedDeletedTopics = purgedDeleted
 
-		purgedReplaced, err := purgeReplacedTasksTx(ctx, tx, maxSeq)
+		purgedReplaced, err := purgeReplacedTasks(ctx, db, snapshotMax, hooks)
 		if err != nil {
 			return CompactResult{}, err
 		}
 		result.PurgedReplacedTasks = purgedReplaced
 
-		purgedTopicMeta, err := purgeSupersededTopicMetadataTx(ctx, tx, deletedTopics, maxSeq)
+		purgedTopicMeta, err := purgeSupersededTopicMetadata(ctx, db, skipTopics, snapshotMax, hooks)
 		if err != nil {
 			return CompactResult{}, err
 		}
 		result.PurgedTopicMetadata = purgedTopicMeta
 
-		folded, err := foldTerminalTaskUpdatesTx(ctx, tx, maxSeq)
+		folded, err := foldTerminalTaskUpdates(ctx, db, snapshotMax, hooks)
 		if err != nil {
 			return CompactResult{}, err
 		}
 		result.FoldedTaskUpdates = folded
 
 		if !opts.UntriggeredInboundBefore.IsZero() {
-			res, err := tx.ExecContext(ctx,
-				`DELETE FROM journal_events WHERE domain = 'conversation' AND type = 'untriggered_inbound' AND at_ms < ? AND seq < ?`,
-				opts.UntriggeredInboundBefore.UTC().UnixMilli(), maxSeq)
+			pruned, err := pruneUntriggeredInbound(ctx, db, opts.UntriggeredInboundBefore.UTC().UnixMilli(), snapshotMax, hooks)
 			if err != nil {
-				return CompactResult{}, fmt.Errorf("prune untriggered inbound events: %w", err)
+				return CompactResult{}, err
 			}
-			n, _ := res.RowsAffected()
-			result.PrunedUntriggered = n
+			result.PrunedUntriggered = pruned
 		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return CompactResult{}, fmt.Errorf("commit journal compact: %w", err)
 	}
 
 	vacRes, err := sqlitedb.VacuumIfNeeded(ctx, db, opts.Vacuum)
@@ -189,12 +310,162 @@ func (j *Journal) Compact(ctx context.Context, opts CompactOptions) (CompactResu
 	return result, nil
 }
 
-func findDeletedTopicsTx(ctx context.Context, tx *sql.Tx) (map[DeletedTopic]int64, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT target, topic_id, MAX(seq)
-		FROM journal_events
-		WHERE domain = 'task' AND type = 'topic_deleted' AND topic_id != ''
-		GROUP BY target, topic_id`)
+func runWriteTx(ctx context.Context, db *sql.DB, phase string, hooks *compactHooks, fn func(tx *sql.Tx) error) error {
+	if hooks != nil && hooks.beforeDeleteBatch != nil {
+		hooks.beforeDeleteBatch(phase)
+	}
+	start := time.Now()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin journal compact %s: %w", phase, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		if hooks != nil && hooks.afterWriteTx != nil {
+			hooks.afterWriteTx(phase, time.Since(start))
+		}
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		if hooks != nil && hooks.afterWriteTx != nil {
+			hooks.afterWriteTx(phase, time.Since(start))
+		}
+		return fmt.Errorf("commit journal compact %s: %w", phase, err)
+	}
+	if hooks != nil && hooks.afterWriteTx != nil {
+		hooks.afterWriteTx(phase, time.Since(start))
+	}
+	return nil
+}
+
+func readPayloadBySeq(ctx context.Context, q queryer, seq int64) ([]byte, bool, error) {
+	var payload []byte
+	err := q.QueryRowContext(ctx, compactReadPayloadBySeqSQL, seq).Scan(&payload)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return payload, true, nil
+}
+
+func topicHasEventAfterSeq(ctx context.Context, q queryer, target, topicID string, afterSeq int64) (bool, error) {
+	var one int
+	err := q.QueryRowContext(ctx, compactTopicHasEventAfterSeqSQL, target, topicID, afterSeq).Scan(&one)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("check concurrent events for topic %q (target %q): %w", topicID, target, err)
+	}
+	return true, nil
+}
+
+func taskHasEventAfterSeq(ctx context.Context, q queryer, target, taskID string, afterSeq int64) (bool, error) {
+	var one int
+	err := q.QueryRowContext(ctx, compactTaskHasEventAfterSeqSQL, target, taskID, afterSeq).Scan(&one)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("check concurrent events for task %q (target %q): %w", taskID, target, err)
+	}
+	return true, nil
+}
+
+func purgeDeletedTopics(ctx context.Context, db *sql.DB, snapshotMax int64, hooks *compactHooks) ([]DeletedTopic, map[DeletedTopic]struct{}, int64, error) {
+	deletedCandidates, err := findDeletedTopics(ctx, db, snapshotMax)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	if len(deletedCandidates) == 0 {
+		return nil, nil, 0, nil
+	}
+
+	ordered := make([]DeletedTopic, 0, len(deletedCandidates))
+	for topic := range deletedCandidates {
+		ordered = append(ordered, topic)
+	}
+	sort.Slice(ordered, func(i, k int) bool {
+		if ordered[i].Target != ordered[k].Target {
+			return ordered[i].Target < ordered[k].Target
+		}
+		return ordered[i].TopicID < ordered[k].TopicID
+	})
+
+	skipTopics := make(map[DeletedTopic]struct{}, len(ordered))
+	var confirmed []DeletedTopic
+	var total int64
+
+	for _, topic := range ordered {
+		if err := ctx.Err(); err != nil {
+			return confirmed, skipTopics, total, err
+		}
+		deletedSeq := deletedCandidates[topic]
+		afterSeq := int64(0)
+		aborted := false
+		sawRows := false
+
+		for {
+			seqs, err := querySeqBatch(ctx, db, compactDeletedTopicSeqsSQL,
+				topic.Target, topic.TopicID, deletedSeq, afterSeq, snapshotMax, compactBatchSize)
+			if err != nil {
+				return confirmed, skipTopics, total, fmt.Errorf("query deleted topic %q (target %q): %w", topic.TopicID, topic.Target, err)
+			}
+			if len(seqs) == 0 {
+				if !sawRows {
+					hasNewer, err := topicHasEventAfterSeq(ctx, db, topic.Target, topic.TopicID, snapshotMax)
+					if err != nil {
+						return confirmed, skipTopics, total, err
+					}
+					if hasNewer {
+						aborted = true
+					}
+				}
+				break
+			}
+			sawRows = true
+			afterSeq = seqs[len(seqs)-1]
+
+			var deletedCount int64
+			if err := runWriteTx(ctx, db, "deleted_topics", hooks, func(tx *sql.Tx) error {
+				hasNewer, err := topicHasEventAfterSeq(ctx, tx, topic.Target, topic.TopicID, snapshotMax)
+				if err != nil {
+					return err
+				}
+				if hasNewer {
+					aborted = true
+					return nil
+				}
+				n, err := deleteSeqsTx(ctx, tx, seqs)
+				if err != nil {
+					return fmt.Errorf("purge deleted topic %q (target %q): %w", topic.TopicID, topic.Target, err)
+				}
+				deletedCount = n
+				return nil
+			}); err != nil {
+				return confirmed, skipTopics, total, err
+			}
+			total += deletedCount
+			if aborted || len(seqs) < compactBatchSize {
+				break
+			}
+		}
+
+		// Both confirmed deleted topics and concurrently-touched deleted-topic candidates are
+		// excluded from superseded-metadata pruning in this pass.
+		skipTopics[topic] = struct{}{}
+		if !aborted {
+			confirmed = append(confirmed, topic)
+		}
+	}
+
+	return confirmed, skipTopics, total, nil
+}
+
+func findDeletedTopics(ctx context.Context, db *sql.DB, snapshotMax int64) (map[DeletedTopic]int64, error) {
+	rows, err := db.QueryContext(ctx, compactFindDeletedTopicsSQL, snapshotMax)
 	if err != nil {
 		return nil, fmt.Errorf("query deleted topics: %w", err)
 	}
@@ -217,7 +488,10 @@ func findDeletedTopicsTx(ctx context.Context, tx *sql.Tx) (map[DeletedTopic]int6
 
 	deleted := make(map[DeletedTopic]int64, len(candidates))
 	for _, cand := range candidates {
-		revived, err := topicRevivedAfterSeqTx(ctx, tx, cand.target, cand.topicID, cand.seq)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		revived, err := topicRevivedAfterSeq(ctx, db, cand.target, cand.topicID, cand.seq, snapshotMax)
 		if err != nil {
 			return nil, err
 		}
@@ -228,27 +502,19 @@ func findDeletedTopicsTx(ctx context.Context, tx *sql.Tx) (map[DeletedTopic]int6
 	return deleted, nil
 }
 
-func topicRevivedAfterSeqTx(ctx context.Context, tx *sql.Tx, target, topicID string, deletedSeq int64) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT payload
-		FROM journal_events
-		WHERE domain = 'task'
-		  AND topic_id != ''
-		  AND target = ?
-		  AND topic_id = ?
-		  AND seq > ?
-		ORDER BY seq DESC`, target, topicID, deletedSeq)
+func topicRevivedAfterSeq(ctx context.Context, db *sql.DB, target, topicID string, deletedSeq, snapshotMax int64) (bool, error) {
+	rows, err := db.QueryContext(ctx, compactTopicEventsAfterSeqSQL, target, topicID, deletedSeq, snapshotMax)
 	if err != nil {
 		return false, fmt.Errorf("query topic events after delete for %q (target %q): %w", topicID, target, err)
 	}
-	var payloads [][]byte
+	var seqs []int64
 	for rows.Next() {
-		var payload []byte
-		if err := rows.Scan(&payload); err != nil {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
 			_ = rows.Close()
 			return false, fmt.Errorf("scan topic event after delete for %q (target %q): %w", topicID, target, err)
 		}
-		payloads = append(payloads, payload)
+		seqs = append(seqs, seq)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -258,7 +524,14 @@ func topicRevivedAfterSeqTx(ctx context.Context, tx *sql.Tx, target, topicID str
 		return false, err
 	}
 
-	for _, compressed := range payloads {
+	for _, seq := range seqs {
+		compressed, found, err := readPayloadBySeq(ctx, db, seq)
+		if err != nil {
+			return false, fmt.Errorf("read topic event %d after delete for %q (target %q): %w", seq, topicID, target, err)
+		}
+		if !found {
+			continue
+		}
 		raw, err := decompress(compressed)
 		if err != nil {
 			continue
@@ -277,19 +550,15 @@ func topicRevivedAfterSeqTx(ctx context.Context, tx *sql.Tx, target, topicID str
 	return false, nil
 }
 
-func purgeReplacedTasksTx(ctx context.Context, tx *sql.Tx, maxSeq int64) (int64, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT target, seq, payload
-		FROM journal_events
-		WHERE domain = 'task' AND type = 'task_replace'
-		ORDER BY seq`)
+func purgeReplacedTasks(ctx context.Context, db *sql.DB, snapshotMax int64, hooks *compactHooks) (int64, error) {
+	rows, err := db.QueryContext(ctx, compactTaskReplaceEventsSQL, snapshotMax)
 	if err != nil {
 		return 0, fmt.Errorf("query task_replace events: %w", err)
 	}
-	var replaces []seqTargetPayload
+	var replaces []seqTarget
 	for rows.Next() {
-		var item seqTargetPayload
-		if err := rows.Scan(&item.target, &item.seq, &item.payload); err != nil {
+		var item seqTarget
+		if err := rows.Scan(&item.target, &item.seq); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("scan task_replace event: %w", err)
 		}
@@ -305,7 +574,17 @@ func purgeReplacedTasksTx(ctx context.Context, tx *sql.Tx, maxSeq int64) (int64,
 
 	maxReplaceByTask := map[taskKey]int64{}
 	for _, item := range replaces {
-		raw, err := decompress(item.payload)
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		compressed, found, err := readPayloadBySeq(ctx, db, item.seq)
+		if err != nil {
+			return 0, fmt.Errorf("read task_replace event %d: %w", item.seq, err)
+		}
+		if !found {
+			continue
+		}
+		raw, err := decompress(compressed)
 		if err != nil {
 			continue
 		}
@@ -343,38 +622,59 @@ func purgeReplacedTasksTx(ctx context.Context, tx *sql.Tx, maxSeq int64) (int64,
 	})
 
 	var total int64
+	pending := make([]guardedTaskSeq, 0, compactBatchSize)
 	for _, key := range keys {
-		replaceSeq := maxReplaceByTask[key]
-		// Keep earlier task_replace rows so incremental replay from a cursor before an earlier
-		// replace still sees its RemovedTaskIDs tombstones; task_replace has no indexed text.
-		res, err := tx.ExecContext(ctx, `
-			DELETE FROM journal_events
-			WHERE domain = 'task'
-			  AND task_id != ''
-			  AND target = ?
-			  AND task_id = ?
-			  AND type != 'task_replace'
-			  AND seq < ?`,
-			key.target, key.taskID, min(replaceSeq, maxSeq))
-		if err != nil {
-			return total, fmt.Errorf("purge replaced task %q (target %q): %w", key.taskID, key.target, err)
+		if err := ctx.Err(); err != nil {
+			return total, err
 		}
-		n, _ := res.RowsAffected()
+		limitSeq := min(maxReplaceByTask[key], snapshotMax)
+		afterSeq := int64(0)
+		for {
+			// Keep earlier task_replace rows so incremental replay from a cursor before an earlier
+			// replace still sees its RemovedTaskIDs tombstones; task_replace has no indexed text.
+			seqs, err := querySeqBatch(ctx, db, compactReplacedTaskSeqsSQL,
+				key.target, key.taskID, afterSeq, limitSeq, compactBatchSize)
+			if err != nil {
+				return total, fmt.Errorf("query replaced task %q (target %q): %w", key.taskID, key.target, err)
+			}
+			if len(seqs) == 0 {
+				break
+			}
+			afterSeq = seqs[len(seqs)-1]
+			for _, seq := range seqs {
+				pending = append(pending, guardedTaskSeq{
+					key:      key,
+					guardSeq: snapshotMax,
+					seq:      seq,
+				})
+				if len(pending) >= compactBatchSize {
+					n, err := flushGuardedTaskDeletes(ctx, db, "replaced_tasks", hooks, pending[:compactBatchSize])
+					if err != nil {
+						return total, err
+					}
+					total += n
+					pending = append(pending[:0], pending[compactBatchSize:]...)
+				}
+			}
+			if len(seqs) < compactBatchSize {
+				break
+			}
+		}
+	}
+	for len(pending) > 0 {
+		end := min(len(pending), compactBatchSize)
+		n, err := flushGuardedTaskDeletes(ctx, db, "replaced_tasks", hooks, pending[:end])
+		if err != nil {
+			return total, err
+		}
 		total += n
+		pending = pending[end:]
 	}
 	return total, nil
 }
 
-func purgeSupersededTopicMetadataTx(ctx context.Context, tx *sql.Tx, deletedTopics map[DeletedTopic]int64, maxSeq int64) (int64, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT target, topic_id, MAX(seq)
-		FROM journal_events
-		WHERE domain = 'task'
-		  AND topic_id != ''
-		  AND task_id = ''
-		  AND type IN ('topic_upsert', 'topic_title_updated', 'topic_tags_updated', 'topic_plugins_updated', 'topic_deleted')
-		GROUP BY target, topic_id
-		HAVING COUNT(*) > 1`)
+func purgeSupersededTopicMetadata(ctx context.Context, db *sql.DB, skipTopics map[DeletedTopic]struct{}, snapshotMax int64, hooks *compactHooks) (int64, error) {
+	rows, err := db.QueryContext(ctx, compactFindSupersededTopicMetaSQL, snapshotMax)
 	if err != nil {
 		return 0, fmt.Errorf("query topic metadata rows: %w", err)
 	}
@@ -396,26 +696,60 @@ func purgeSupersededTopicMetadataTx(ctx context.Context, tx *sql.Tx, deletedTopi
 	}
 
 	var total int64
+	pending := make([]int64, 0, compactBatchSize)
+	flush := func(chunk []int64) error {
+		var deleted int64
+		if err := runWriteTx(ctx, db, "superseded_topic_meta", hooks, func(tx *sql.Tx) error {
+			n, err := deleteSeqsTx(ctx, tx, chunk)
+			if err != nil {
+				return fmt.Errorf("purge superseded topic metadata: %w", err)
+			}
+			deleted = n
+			return nil
+		}); err != nil {
+			return err
+		}
+		total += deleted
+		return nil
+	}
+
 	for _, item := range topics {
-		if _, isDeleted := deletedTopics[DeletedTopic{Target: item.target, TopicID: item.topicID}]; isDeleted {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		if _, skip := skipTopics[DeletedTopic{Target: item.target, TopicID: item.topicID}]; skip {
 			continue
 		}
-		res, err := tx.ExecContext(ctx, `
-			DELETE FROM journal_events
-			WHERE domain = 'task'
-			  AND topic_id != ''
-			  AND target = ?
-			  AND topic_id = ?
-			  AND task_id = ''
-			  AND text = ''
-			  AND type IN ('topic_upsert', 'topic_title_updated', 'topic_tags_updated', 'topic_plugins_updated', 'topic_deleted')
-			  AND seq < ?`,
-			item.target, item.topicID, min(item.seq, maxSeq))
-		if err != nil {
-			return total, fmt.Errorf("purge superseded topic metadata for %q (target %q): %w", item.topicID, item.target, err)
+		limitSeq := min(item.seq, snapshotMax)
+		afterSeq := int64(0)
+		for {
+			seqs, err := querySeqBatch(ctx, db, compactSupersededTopicMetaSeqsSQL,
+				item.target, item.topicID, afterSeq, limitSeq, compactBatchSize)
+			if err != nil {
+				return total, fmt.Errorf("query superseded topic metadata for %q (target %q): %w", item.topicID, item.target, err)
+			}
+			if len(seqs) == 0 {
+				break
+			}
+			afterSeq = seqs[len(seqs)-1]
+			pending = append(pending, seqs...)
+			for len(pending) >= compactBatchSize {
+				if err := flush(pending[:compactBatchSize]); err != nil {
+					return total, err
+				}
+				pending = append(pending[:0], pending[compactBatchSize:]...)
+			}
+			if len(seqs) < compactBatchSize {
+				break
+			}
 		}
-		n, _ := res.RowsAffected()
-		total += n
+	}
+	for len(pending) > 0 {
+		end := min(len(pending), compactBatchSize)
+		if err := flush(pending[:end]); err != nil {
+			return total, err
+		}
+		pending = pending[end:]
 	}
 	return total, nil
 }
@@ -428,39 +762,19 @@ type taskFoldEnvelope struct {
 	Topic *json.RawMessage `json:"topic"`
 }
 
-func foldTerminalTaskUpdatesTx(ctx context.Context, tx *sql.Tx, maxSeq int64) (int64, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT latest.target, latest.task_id, latest.seq, latest.payload
-		FROM journal_events latest
-		JOIN (
-			SELECT target, task_id, MAX(seq) AS max_seq
-			FROM journal_events
-			WHERE domain = 'task' AND task_id != ''
-			GROUP BY task_id, target
-			HAVING COUNT(*) > 1
-			   AND SUM(CASE WHEN type = 'task_update' AND text = '' THEN 1 ELSE 0 END) > 0
-		) agg ON latest.seq = agg.max_seq
-		WHERE EXISTS (
-			SELECT 1 FROM journal_events cand
-			WHERE cand.domain = 'task'
-			  AND cand.task_id != ''
-			  AND cand.target = latest.target
-			  AND cand.task_id = latest.task_id
-			  AND cand.type = 'task_update'
-			  AND cand.text = ''
-			  AND cand.seq < latest.seq
-		)`)
+func foldTerminalTaskUpdates(ctx context.Context, db *sql.DB, snapshotMax int64, hooks *compactHooks) (int64, error) {
+	rows, err := db.QueryContext(ctx, compactFoldTerminalTaskCandidatesSQL, snapshotMax)
 	if err != nil {
 		return 0, fmt.Errorf("query terminal task candidates: %w", err)
 	}
-	var latestRows []taskLatestRow
+	var candidates []taskSeq
 	for rows.Next() {
-		var row taskLatestRow
-		if err := rows.Scan(&row.target, &row.taskID, &row.seq, &row.payload); err != nil {
+		var item taskSeq
+		if err := rows.Scan(&item.target, &item.taskID, &item.seq); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("scan terminal task candidate: %w", err)
 		}
-		latestRows = append(latestRows, row)
+		candidates = append(candidates, item)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -470,9 +784,20 @@ func foldTerminalTaskUpdatesTx(ctx context.Context, tx *sql.Tx, maxSeq int64) (i
 		return 0, err
 	}
 
-	var deleteSeqs []int64
-	for _, latest := range latestRows {
-		raw, err := decompress(latest.payload)
+	var total int64
+	pending := make([]guardedTaskSeq, 0, compactBatchSize)
+	for _, latest := range candidates {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		compressed, found, err := readPayloadBySeq(ctx, db, latest.seq)
+		if err != nil {
+			return total, fmt.Errorf("read latest payload for task %q (target %q): %w", latest.taskID, latest.target, err)
+		}
+		if !found {
+			continue
+		}
+		raw, err := decompress(compressed)
 		if err != nil {
 			continue
 		}
@@ -485,58 +810,170 @@ func foldTerminalTaskUpdatesTx(ctx context.Context, tx *sql.Tx, maxSeq int64) (i
 		}
 		latestHasTrigger := hasNonNullJSON(latestEnv.Trigger)
 
-		candRows, err := tx.QueryContext(ctx, `
-			SELECT seq, payload
-			FROM journal_events
-			WHERE domain = 'task'
-			  AND task_id != ''
-			  AND target = ?
-			  AND task_id = ?
-			  AND type = 'task_update'
-			  AND text = ''
-			  AND seq < ?`,
-			latest.target, latest.taskID, min(latest.seq, maxSeq))
+		seqs, err := collectFoldableIntermediateSeqs(ctx, db, latest, latestHasTrigger, snapshotMax)
 		if err != nil {
-			return 0, fmt.Errorf("query intermediate updates for task %q (target %q): %w", latest.taskID, latest.target, err)
+			return total, err
 		}
-		var cands []seqPayload
-		for candRows.Next() {
-			var c seqPayload
-			if err := candRows.Scan(&c.seq, &c.payload); err != nil {
-				_ = candRows.Close()
-				return 0, fmt.Errorf("scan intermediate update for task %q (target %q): %w", latest.taskID, latest.target, err)
+		key := taskKey{target: latest.target, taskID: latest.taskID}
+		for _, seq := range seqs {
+			pending = append(pending, guardedTaskSeq{
+				key:      key,
+				guardSeq: latest.seq,
+				seq:      seq,
+			})
+			if len(pending) >= compactBatchSize {
+				n, err := flushGuardedTaskDeletes(ctx, db, "fold_task_updates", hooks, pending[:compactBatchSize])
+				if err != nil {
+					return total, err
+				}
+				total += n
+				pending = append(pending[:0], pending[compactBatchSize:]...)
 			}
-			cands = append(cands, c)
-		}
-		if err := candRows.Err(); err != nil {
-			_ = candRows.Close()
-			return 0, err
-		}
-		if err := candRows.Close(); err != nil {
-			return 0, err
-		}
-
-		for _, cand := range cands {
-			candRaw, err := decompress(cand.payload)
-			if err != nil {
-				continue
-			}
-			var candEnv taskFoldEnvelope
-			if json.Unmarshal(candRaw, &candEnv) != nil {
-				continue
-			}
-			// Keep any intermediate row that carries a topic state update or a trigger missing on latest.
-			if hasNonNullJSON(candEnv.Topic) {
-				continue
-			}
-			if !latestHasTrigger && hasNonNullJSON(candEnv.Trigger) {
-				continue
-			}
-			deleteSeqs = append(deleteSeqs, cand.seq)
 		}
 	}
+	for len(pending) > 0 {
+		end := min(len(pending), compactBatchSize)
+		n, err := flushGuardedTaskDeletes(ctx, db, "fold_task_updates", hooks, pending[:end])
+		if err != nil {
+			return total, err
+		}
+		total += n
+		pending = pending[end:]
+	}
+	return total, nil
+}
 
-	return deleteSeqsTx(ctx, tx, deleteSeqs)
+func collectFoldableIntermediateSeqs(ctx context.Context, db *sql.DB, latest taskSeq, latestHasTrigger bool, snapshotMax int64) ([]int64, error) {
+	rows, err := db.QueryContext(ctx, compactFoldIntermediateTaskUpdatesSQL,
+		latest.target, latest.taskID, min(latest.seq, snapshotMax))
+	if err != nil {
+		return nil, fmt.Errorf("query intermediate updates for task %q (target %q): %w", latest.taskID, latest.target, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var seqs []int64
+	for rows.Next() {
+		var (
+			seq     int64
+			payload []byte
+		)
+		if err := rows.Scan(&seq, &payload); err != nil {
+			return nil, fmt.Errorf("scan intermediate update for task %q (target %q): %w", latest.taskID, latest.target, err)
+		}
+		candRaw, err := decompress(payload)
+		if err != nil {
+			continue
+		}
+		var candEnv taskFoldEnvelope
+		if json.Unmarshal(candRaw, &candEnv) != nil {
+			continue
+		}
+		// Keep any intermediate row that carries a topic state update or a trigger missing on latest.
+		if hasNonNullJSON(candEnv.Topic) {
+			continue
+		}
+		if !latestHasTrigger && hasNonNullJSON(candEnv.Trigger) {
+			continue
+		}
+		seqs = append(seqs, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return seqs, nil
+}
+
+func pruneUntriggeredInbound(ctx context.Context, db *sql.DB, cutoffMS, snapshotMax int64, hooks *compactHooks) (int64, error) {
+	var total int64
+	afterSeq := int64(0)
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		seqs, err := querySeqBatch(ctx, db, compactUntriggeredInboundSeqsSQL,
+			cutoffMS, afterSeq, snapshotMax, compactBatchSize)
+		if err != nil {
+			return total, fmt.Errorf("query untriggered inbound events: %w", err)
+		}
+		if len(seqs) == 0 {
+			break
+		}
+		afterSeq = seqs[len(seqs)-1]
+		var deleted int64
+		if err := runWriteTx(ctx, db, "untriggered_inbound", hooks, func(tx *sql.Tx) error {
+			n, err := deleteSeqsTx(ctx, tx, seqs)
+			if err != nil {
+				return fmt.Errorf("prune untriggered inbound events: %w", err)
+			}
+			deleted = n
+			return nil
+		}); err != nil {
+			return total, err
+		}
+		total += deleted
+		if len(seqs) < compactBatchSize {
+			break
+		}
+	}
+	return total, nil
+}
+
+func querySeqBatch(ctx context.Context, q queryer, query string, args ...any) ([]int64, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var seqs []int64
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		seqs = append(seqs, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return seqs, nil
+}
+
+func flushGuardedTaskDeletes(ctx context.Context, db *sql.DB, phase string, hooks *compactHooks, batch []guardedTaskSeq) (int64, error) {
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	var deleted int64
+	if err := runWriteTx(ctx, db, phase, hooks, func(tx *sql.Tx) error {
+		hasNewerByKey := make(map[taskKey]bool)
+		deleteSeqs := make([]int64, 0, len(batch))
+		for _, item := range batch {
+			hasNewer, checked := hasNewerByKey[item.key]
+			if !checked {
+				var err error
+				hasNewer, err = taskHasEventAfterSeq(ctx, tx, item.key.target, item.key.taskID, item.guardSeq)
+				if err != nil {
+					return err
+				}
+				hasNewerByKey[item.key] = hasNewer
+			}
+			if !hasNewer {
+				deleteSeqs = append(deleteSeqs, item.seq)
+			}
+		}
+		if len(deleteSeqs) == 0 {
+			return nil
+		}
+		n, err := deleteSeqsTx(ctx, tx, deleteSeqs)
+		if err != nil {
+			return err
+		}
+		deleted = n
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	return deleted, nil
 }
 
 func deleteSeqsTx(ctx context.Context, tx *sql.Tx, seqs []int64) (int64, error) {
