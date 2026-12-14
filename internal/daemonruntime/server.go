@@ -1489,17 +1489,45 @@ type runtimeLLMProfileOption struct {
 }
 
 type runtimeLLMProfileCatalog struct {
-	Default runtimeLLMProfileOption   `json:"default"`
-	Items   []runtimeLLMProfileOption `json:"items"`
+	Default runtimeLLMProfileOption `json:"default"`
+	// BuiltinDefault is the built-in default profile (top-level `llm.*`, name "default"),
+	// without applying `llm.routes.main_loop`. Exposed as `llm_default_route` on `/todo/tasks`.
+	BuiltinDefault runtimeLLMProfileOption   `json:"-"`
+	Items          []runtimeLLMProfileOption `json:"items"`
 	// Privacy is the model of the `privacy` route, which an incognito topic runs on unless a
 	// profile is picked there; absent while the route is not set (then it is Default's).
 	Privacy *runtimeLLMProfileOption `json:"privacy,omitempty"`
+	// JobsDefaultRoute is the model of the `awareness` route (falling back to `heartbeat`),
+	// which a scheduled job with no profile runs on; absent while neither route is configured
+	// (jobs then run on BuiltinDefault).
+	JobsDefaultRoute *runtimeLLMProfileOption `json:"jobs_default_route,omitempty"`
+}
+
+func runtimeLLMRouteOption(values llmutil.RuntimeValues, purpose string) *runtimeLLMProfileOption {
+	if !llmutil.RouteConfigured(values, purpose) {
+		return nil
+	}
+	route, err := llmutil.ResolveRoute(values, purpose)
+	if err != nil {
+		return nil
+	}
+	option := runtimeLLMProfileOption{
+		Name:  strings.TrimSpace(route.Profile),
+		Model: strings.TrimSpace(route.ClientConfig.Model),
+	}
+	option.InferenceProvider = strings.TrimSpace(route.Values.InferenceProvider)
+	if option.InferenceProvider == "" {
+		option.InferenceProvider = strings.TrimSpace(route.ClientConfig.Provider)
+	}
+	return &option
 }
 
 func runtimeLLMProfiles(reader agentsettings.Reader) (runtimeLLMProfileCatalog, error) {
+	defaultOption := runtimeLLMProfileOption{Name: llmutil.RouteProfileDefault}
 	catalog := runtimeLLMProfileCatalog{
-		Default: runtimeLLMProfileOption{Name: llmutil.RouteProfileDefault},
-		Items:   []runtimeLLMProfileOption{},
+		Default:        defaultOption,
+		BuiltinDefault: defaultOption,
+		Items:          []runtimeLLMProfileOption{},
 	}
 	if reader == nil {
 		return catalog, nil
@@ -1508,8 +1536,16 @@ func runtimeLLMProfiles(reader agentsettings.Reader) (runtimeLLMProfileCatalog, 
 	if err != nil {
 		return runtimeLLMProfileCatalog{}, err
 	}
-	catalog.Default.InferenceProvider = strings.TrimSpace(values.InferenceProvider)
-	catalog.Default.Model = strings.TrimSpace(values.Model)
+	catalog.BuiltinDefault.InferenceProvider = strings.TrimSpace(values.InferenceProvider)
+	catalog.BuiltinDefault.Model = strings.TrimSpace(values.Model)
+	if profile, resolveErr := llmutil.ResolveProfile(values, llmutil.RouteProfileDefault); resolveErr == nil {
+		catalog.BuiltinDefault.InferenceProvider = strings.TrimSpace(profile.Values.InferenceProvider)
+		if catalog.BuiltinDefault.InferenceProvider == "" {
+			catalog.BuiltinDefault.InferenceProvider = strings.TrimSpace(profile.ClientConfig.Provider)
+		}
+		catalog.BuiltinDefault.Model = strings.TrimSpace(profile.ClientConfig.Model)
+	}
+	catalog.Default = catalog.BuiltinDefault
 	if route, resolveErr := llmutil.ResolveRoute(values, llmutil.RoutePurposeMainLoop); resolveErr == nil {
 		catalog.Default.InferenceProvider = strings.TrimSpace(route.Values.InferenceProvider)
 		if catalog.Default.InferenceProvider == "" {
@@ -1517,16 +1553,8 @@ func runtimeLLMProfiles(reader agentsettings.Reader) (runtimeLLMProfileCatalog, 
 		}
 		catalog.Default.Model = strings.TrimSpace(route.ClientConfig.Model)
 	}
-	if llmutil.RouteConfigured(values, llmutil.RoutePurposePrivacy) {
-		if route, resolveErr := llmutil.ResolveRoute(values, llmutil.RoutePurposePrivacy); resolveErr == nil {
-			option := runtimeLLMProfileOption{Name: strings.TrimSpace(route.Profile), Model: strings.TrimSpace(route.ClientConfig.Model)}
-			option.InferenceProvider = strings.TrimSpace(route.Values.InferenceProvider)
-			if option.InferenceProvider == "" {
-				option.InferenceProvider = strings.TrimSpace(route.ClientConfig.Provider)
-			}
-			catalog.Privacy = &option
-		}
-	}
+	catalog.Privacy = runtimeLLMRouteOption(values, llmutil.RoutePurposePrivacy)
+	catalog.JobsDefaultRoute = runtimeLLMRouteOption(values, llmutil.RoutePurposeAwareness)
 	names := make([]string, 0, len(values.Profiles))
 	profileConfigs := make(map[string]llmutil.ProfileConfig, len(values.Profiles))
 	for name, config := range values.Profiles {
@@ -1592,6 +1620,7 @@ func todoTaskViews(ctx context.Context, store *cronstore.Store, tasks []cronstor
 func handleTodoTasks(w http.ResponseWriter, r *http.Request, cronPath string, stateDir string, contactsDir string, mode string, settingsReader agentsettings.Reader, topics TopicReader) {
 	store := cronstore.NewStore(cronPath)
 	var defaultRoute runtimeLLMProfileOption
+	var jobsDefaultRoute *runtimeLLMProfileOption
 	var profiles []runtimeLLMProfileOption
 	if r.Method == http.MethodGet || r.Method == http.MethodPut {
 		catalog, err := runtimeLLMProfiles(settingsReader)
@@ -1599,7 +1628,8 @@ func handleTodoTasks(w http.ResponseWriter, r *http.Request, cronPath string, st
 			http.Error(w, strings.TrimSpace(err.Error()), http.StatusInternalServerError)
 			return
 		}
-		defaultRoute = catalog.Default
+		defaultRoute = catalog.BuiltinDefault
+		jobsDefaultRoute = catalog.JobsDefaultRoute
 		profiles = catalog.Items
 	}
 	switch r.Method {
@@ -1609,8 +1639,7 @@ func handleTodoTasks(w http.ResponseWriter, r *http.Request, cronPath string, st
 			http.Error(w, strings.TrimSpace(err.Error()), todoStoreErrorStatus(err, http.StatusInternalServerError))
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		payload := map[string]any{
 			"version":           cronstore.Version,
 			"exists":            true,
 			"revision":          revision,
@@ -1622,7 +1651,12 @@ func handleTodoTasks(w http.ResponseWriter, r *http.Request, cronPath string, st
 			"llm_profiles":      profiles,
 			"chat_options":      todoChatOptions(r.Context(), stateDir, contactsDir, mode),
 			"runs":              cronstore.Runs(cronPath),
-		})
+		}
+		if jobsDefaultRoute != nil {
+			payload["jobs_default_route"] = jobsDefaultRoute
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(payload)
 		return
 
 	case http.MethodPut:
@@ -1670,8 +1704,7 @@ func handleTodoTasks(w http.ResponseWriter, r *http.Request, cronPath string, st
 				_ = titler.SetCronTopicTitle(task.ID, title)
 			}
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		payload := map[string]any{
 			"ok":                true,
 			"version":           file.Version,
 			"revision":          revision,
@@ -1683,7 +1716,12 @@ func handleTodoTasks(w http.ResponseWriter, r *http.Request, cronPath string, st
 			"llm_profiles":      profiles,
 			"chat_options":      todoChatOptions(r.Context(), stateDir, contactsDir, mode),
 			"runs":              cronstore.Runs(cronPath),
-		})
+		}
+		if jobsDefaultRoute != nil {
+			payload["jobs_default_route"] = jobsDefaultRoute
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(payload)
 		return
 
 	default:

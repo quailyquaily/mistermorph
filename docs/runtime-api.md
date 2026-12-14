@@ -342,6 +342,13 @@ stored, and ignored on write. A one-time schedule whose run fails is tried
 again after 1, 5, 15 and 60 minutes; each failed try's history row says so in
 its cause's `note`.
 
+`GET /todo/tasks` and `PUT /todo/tasks` return both `llm_default_route` (the
+built-in default profile from top-level `llm.*`) and, when configured,
+`jobs_default_route` (the model a scheduled job runs when it names no
+`llm_profile`, resolved via `llm.routes.awareness` -> `llm.routes.heartbeat` ->
+built-in `default`). `jobs_default_route` is omitted when neither `awareness`
+nor `heartbeat` is configured; clients then fall back to `llm_default_route`.
+
 A job's `uses` (a list of `{job_id}`) name the jobs it depends on. Each `done`
 run of a used job starts the job, with cause `job`, and the run is given the
 used jobs' definitions and results as read-only source data, in the block job

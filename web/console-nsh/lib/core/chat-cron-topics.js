@@ -56,9 +56,10 @@ export function cronTopicJobGone(models, topic) {
 }
 
 // The model each TODO item runs with, by its job ID, from GET /todo/tasks: the item's own
-// LLM profile, or the default route when it names none or names one that is no longer
-// configured, which is what the runtime falls back to. A topic that is not in the map has no item
-// any more: a one-time item is gone once it has run, and an item can be deleted.
+// LLM profile, or the jobs default route (`jobs_default_route`, falling back to
+// `llm_default_route` when absent) when it names none or names one that is no longer configured,
+// which is what the runtime falls back to. A topic that is not in the map has no item any more:
+// a one-time item is gone once it has run, and an item can be deleted.
 export function cronTopicModels(data) {
   const profiles = new Map();
   for (const raw of Array.isArray(data?.llm_profiles) ? data.llm_profiles : []) {
@@ -67,10 +68,17 @@ export function cronTopicModels(data) {
       profiles.set(name, { provider: text(raw?.inference_provider), model: text(raw?.model) });
     }
   }
-  const fallback = {
-    provider: text(data?.llm_default_route?.inference_provider),
-    model: text(data?.llm_default_route?.model),
+  const jobsDefault = {
+    provider: text(data?.jobs_default_route?.inference_provider),
+    model: text(data?.jobs_default_route?.model),
   };
+  const fallback =
+    jobsDefault.provider || jobsDefault.model
+      ? jobsDefault
+      : {
+          provider: text(data?.llm_default_route?.inference_provider),
+          model: text(data?.llm_default_route?.model),
+        };
   const models = new Map();
   for (const task of Array.isArray(data?.tasks) ? data.tasks : []) {
     const id = text(task?.id);

@@ -44,3 +44,25 @@ test("the model row and the gone state look the job up by its ID", () => {
   assert.equal(cronTopicJobGone(null, gone), false);
   assert.equal(cronTopicJobGone(models, { id: "own" }), false);
 });
+
+test("jobs_default_route wins over llm_default_route for jobs without a configured profile", () => {
+  const models = cronTopicModels({
+    llm_default_route: { inference_provider: "ollama", model: "qwen4-35b-a3b-ultra" },
+    jobs_default_route: { name: "ds", inference_provider: "deepseek", model: "deepseek-ai/DeepSeek-V4.1-Flash" },
+    llm_profiles: [
+      { name: "batch", inference_provider: "xai", model: "grok" },
+      { name: "ds", inference_provider: "deepseek", model: "deepseek-ai/DeepSeek-V4.1-Flash" },
+    ],
+    tasks: [
+      { id: JOB, llm_profile: "batch" },
+      { id: "task-default" },
+      { id: "task-missing", llm_profile: "removed-profile" },
+    ],
+  });
+  assert.equal(cronTopicModelText(models, { id: `_cron_${JOB}`, job_id: JOB }), "xai · grok");
+  assert.equal(cronTopicModelText(models, { id: "_cron_task-default", job_id: "task-default" }), "deepseek · deepseek-ai/DeepSeek-V4.1-Flash");
+  assert.equal(cronTopicModelText(models, { id: "_cron_task-missing", job_id: "task-missing" }), "deepseek · deepseek-ai/DeepSeek-V4.1-Flash");
+  // A gone job with a recorded run keeps its own run record.
+  const gone = { id: "_cron_task-9", job_id: "task-9", llm_provider: "openai", llm_model: "gpt-4o" };
+  assert.equal(cronTopicModelText(models, gone), "openai · gpt-4o");
+});
