@@ -75,3 +75,16 @@ Tests: `nsh check` passed; `scripts/test.sh tests/overview.test.tsx` and
 Not checked: the button's visuals on a real browser window or a device (covered by headless tests).
 Written outside dir: `/tmp/tmp.2x1Qj5IqjQ`, `/tmp/tmp.7aGvb8Wnzo` (the coder's test-log folders),
 both named in `outside`.
+
+## factory · review · 2026-12-14 18:54
+head: eb406c0437139863ffcb63c8631c4d106d7807f0
+verdict: fix
+fix:
+- [P1] web/console-nsh/pages/overview/OverviewPage.tsx:278: `onSystemBack(() => true, back)` registers Back on the overview unconditionally, so Android Back no longer leaves the app from `/overview` when nothing is there to go back to; `tests/mobile-root-back.test.tsx:162` ("the pages outside an agent's navigation take no Back of this kind") passes on `master` and fails on this branch. Register the action only when there is somewhere to go back to, or update that test if the new behaviour is what the owner wants.
+notes:
+- [P2] web/console-nsh/pages/overview/OverviewPage.tsx:273: a second press while the first navigation still loads goes back two pages (each navigation waits on `/auth/me`, and the history has already moved). Starting `back()` with `if (untracked(currentPath) !== "/overview") return;` fixes it.
+- [P2] web/console-nsh/pages/overview/OverviewPage.tsx:275: after a browser reload the button does nothing although the tab still has a previous page: `previousLocation()` only knows the history since the page loaded.
+- [P3] web/console-nsh/pages/overview/OverviewPage.tsx:977: on a phone the button sits at x 20, y 12 while the other pages' back buttons sit at x 12, y 8; use `PHONE_BAR_SIDE` and `PHONE_BAR_TOP` there.
+- Checked: placement pushes nothing — no node, card or address toggle moved against `master` at five window and font sizes, and `Page`/`PageBar` is not needed since `BackButton` draws its own island on a phone; `overview_back` is present exactly once in each of the seven locales; the new tests fail when `onSystemBack`, the `goBackTo` fallback or the no-history no-op is removed, so they are not tautological.
+- Run: `nsh check` pass; `scripts/test.sh tests/overview.test.tsx tests/i18n-languages.test.tsx` pass (8 + i18n); `scripts/test.sh tests/mobile-root-back.test.tsx` fails at the P1 test (the same file passes on `origin/master`); `gofmt -l . && go vet ./... && go test ./...` fails only in `cmd/mistermorph/skillscmd` (`TestRemoteSkillInstallMovesTheFetchedFilesIn`, a folder-mode 0755 assertion), which fails the same way on `origin/master` and is not this branch's.
+- Not checked: a real browser window, phone or device (headless only); the double press on Android; the whole console suite.
