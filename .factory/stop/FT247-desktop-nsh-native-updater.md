@@ -82,3 +82,6 @@ package format during the build spike.
 ## lyric · 2026-12-05 22:29
 
 Replaced. The nsh upgrade this waited for is done (0.8.0), and the study after it showed nsh's updater does not fit an app that embeds nsh: no networking, no restart, no AppImage or deb, and a second manifest format. We build our own install-and-restart instead: see the item `desktop-self-update-install-restart` in `new/`. This one stays here as the record; do not build it.
+
+## factory · 2026-12-14 10:43
+Moved from backlog to stop on the owner's word (already superseded by FT263 in done/). Parked: the factory ignores it until the owner moves it back.
