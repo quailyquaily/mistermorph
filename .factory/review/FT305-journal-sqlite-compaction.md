@@ -1,3 +1,7 @@
+---
+branch: factory/FT305-journal-sqlite-compaction
+round: 1
+---
 # Journal: drop dead `tasks.rotate_max_bytes` surface and compact single-file SQLite journal in place
 
 ## factory · 2026-12-14 10:11
@@ -65,3 +69,27 @@ Most tables in `agent.db` (`internal/agentdb/schema.go`) overwrite rows by prima
 
 ## factory · 2026-12-14 10:23
 Owner decision: set the default retention threshold for both `contact_bus_inbox` (`seen_at`) and terminal `contact_bus_outbox` (`status IN ('sent', 'failed')`, `updated_at`) to **7 days**.
+
+## factory · plan · 2026-12-14 10:40
+Behaviour: `mistermorph state compact` runs one pass over the state folder. Journal: FTS5 delete trigger (new migration), fold terminal-task intermediates, purge tombstoned topic/task history, optional `conversation/untriggered_inbound` retention (default off), then conditional VACUUM. Agent DB: drop orphaned `topic_contexts`/`topic_context_snapshots` for journal-deleted topics, NULL cold snapshot `request` blobs (default 30 days), prune `contact_bus_inbox` and terminal `contact_bus_outbox` older than 7 days (never `pending`), conditional VACUUM. Usage DB: `PurgeOlderThan` when retention is set, then the same free-page VACUUM check. A missing DB file, no matching rows, and a DB below the free-page threshold are no-ops; compaction is idempotent. The journal pass is one transaction; Max(seq) and surviving seq never change, so cursors, `ReadAt`, `ReadIndex`, `Search` and `statesnapshot` keep working.
+
+Scope: `tasks.rotate_max_bytes` removal (Go wiring, config defaults, config-settings fields, Console Settings UI, `assets/config/config.example.yaml`, docs); `internal/domainjournal` Compact + migration + tests; `internal/agentdb` compaction; `internal/sqlitedb` shared conditional VACUUM; `internal/llmstats` compaction; `internal/statecompact` orchestrator; `cmd/mistermorph/statecmd` compact subcommand. Out of scope: splitting the journal, truncating live history by age or bytes, touching `guard.audit.rotate_max_bytes`.
+
+Decisions: `CompactOptions` carries the retention windows and a free-page threshold; `CompactResult` reports per-category deleted counts and which VACUUM ran. Defaults: bus retention 7 days, cold snapshot window 30 days, untriggered-inbound retention off, free-page threshold 20% / 4 MiB. The deprecated key stays accepted and ignored when reading config, but leaves the Settings field list and the example file; `JournalOptions.RotateMaxBytes` and `taskdomain.NewJournal`'s second parameter are gone, callers updated. Deletion SQL lives with each DB's owner; `internal/statecompact` wires them for the CLI. Deleted-topic detection comes from the journal's latest `topic_deleted` per `topic_id`. VACUUM runs outside the write transaction, with a BUSY retry, skipped below threshold.
+
+Checking: unit tests for journal compaction (FTS5 `integrity-check`, terminal-task folding, `topic_deleted` tombstone, `task_replace` removals, replay from `Cursor{}` and `ReplayFrom` before/between/after tombstones matching the pre-compaction projection, `Search` no longer returning deleted/replaced text, `IDs` provenance intact, snapshots), agent-DB compaction (orphan deletion, cold-request NULLing, inbox/outbox retention that never touches `pending`), a legacy config file still loading with `tasks.rotate_max_bytes`, plus `test` (`gofmt -l`, `go vet ./...`, `go test ./...`).
+
+
+## factory · 2026-12-14 10:52
+Built on `factory/FT305-journal-sqlite-compaction` (head 5aa15fed), three commits:
+- `0d4d8b03` refactor(journal): drop dead `tasks.rotate_max_bytes` config and wiring (Go wiring, config defaults, settings fields, Console Settings UI, `assets/config/config.example.yaml`, docs). The deprecated key stays accepted and ignored, so an old config file still loads; `guard.audit.rotate_max_bytes` untouched.
+- `1cfc8fde` feat(journal): FTS5 `AFTER DELETE` trigger (migration) and `(*Journal).Compact` — fold terminal-task intermediates, purge deleted-topic and `task_replace`-removed history, superseded live-topic metadata, optional untriggered-inbound retention, then conditional VACUUM.
+- `5aa15fed` feat(state): agent-DB compaction (orphaned topic contexts, cold snapshot `request` NULLing, 7-day bus inbox/outbox retention that never touches `pending`) and usage-DB compaction, a shared `internal/sqlitedb` conditional VACUUM, the `internal/statecompact` orchestrator and `mistermorph state compact`.
+
+Decisions: free-page threshold 20% or 4 MiB; bus retention 7 days; cold snapshot window 30 days; untriggered-inbound retention off. Deletion SQL lives with each DB's owner. `Max(seq)` and surviving `seq` are preserved, so cursors, `ReadAt`, `ReadIndex`, `Search` and `statesnapshot` keep working.
+
+Installs: none.
+
+Tests: `gofmt -l .`, `go vet ./...` and `go test ./...` all pass (verified by the manager on the worktree head).
+
+Not checked: the UI changed only on the settings-field list; the Console was not opened by hand. The full `web/console-nsh/scripts/test.sh` suite was not run (`nsh check` passed); one pre-existing `config-field-groups` assertion fails on `origin/master` too. No path was written outside the worktree and its `TMPDIR`.
