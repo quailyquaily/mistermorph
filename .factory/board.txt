@@ -1,33 +1,32 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 1 with the agent | 289 done | 41 sent back
-Drawn Dec 14, 09:35 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 0 with the agent | 289 done | 38 sent back
+Drawn Dec 14, 09:57 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (4)                                 never built
-    FT9     38d  Guard: redact streamed tool output instead of dropping it
-                 (round 4)
+BACKLOG (2)                                 never built
     FT247   11d  Desktop updater: use nsh's native updater (download,
                  auto-install, restart)
-    FT252   10d  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
     FT285    2d  Journal: rotate the SQLite event log instead of the old JSONL
                  segments
 
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (1)                                  avg stay 35m
-    FT304    9m  Console TODO: the default model it shows is the main loop's,
-                 not the one jobs run (round 2)
+REVIEW (0)                                  avg stay 35m
+    Nothing here
 
-READY (2) [!]                               avg stay 5h
+READY (3) [!]                               avg stay 5h
   * FT303    1h  Phone bottom navigation: narrow the expanded capsule for four
                  items
                  > Check, then ship
-  * FT302    3m  Drop the description under the plugins dialog title
+  * FT302   25m  Drop the description under the plugins dialog title
+                 > Check, then ship
+  * FT304    1m  Console TODO: the default model it shows is the main loop's,
+                 not the one jobs run (round 2)
                  > Check, then ship
 
 DONE (289)
-    FT296    8h  Android: restore box shadows on bottom nav, capsule and toolbar
+    FT296    9h  Android: restore box shadows on bottom nav, capsule and toolbar
     FT301    9h  Voice mode: show who is talking, keep both sides' last words,
                  close button only (round 3)
                  ! Check the file: a section heading not in the form ## name ·
