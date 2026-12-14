@@ -1,7 +1,7 @@
 ---
 source: issue #101
 branch: factory/FT307-coder-streaming-passthrough-sessions
-round: 1
+round: 2
 ---
 # Coder & integration: live streaming deltas and direct passthrough coder sessions
 
@@ -113,3 +113,28 @@ notes:
 - [P3] internal/codersessions/sessions.go:76: the "already handling a task in this scope" error is a plain `fmt.Errorf`; callers cannot tell it apart from a protocol failure without matching the string.
 
 Verified against `origin/master...HEAD` (base `71c67418`, head `deea2dc4`, 20 files). The required gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASSES (exit 0), and `go test -race ./integration/... ./internal/codersessions/...` passes on the existing tests. I reproduced P1 findings 1, 2, 3, 4 and 6 with throwaway tests under `TMPDIR` (removed afterwards) and confirmed finding 5 by reading the fallback path; no repository file was changed. Live CLI tests needing real accounts were not run, as in CI. Existing tests cover all four backends' main protocol events, cold-start resume, cancellation and reaping, interactive `Ask`, persistence and the package boundary; the gaps are state changes, concurrent turns and error recovery — exactly where these six sit. Round 1 of 3, so the item goes back to `new/` for a fix round on the same branch.
+
+## factory · 2026-12-15 01:56
+Fixed all six P1 findings from the review on branch `factory/FT307-coder-streaming-passthrough-sessions` (head `fa8155db`), from the previous head `deea2dc4`. Two commits:
+- `3670870e` `fix(codersessions): sync session IDs, reconcile claude result stream, reset codex fallback state, and restart on env/command changes`
+- `fa8155db` `fix(integration): isolate ephemeral coder scopes, skip failed session read-back, and validate default cwd against path roots`
+
+What was fixed:
+- [P1] `coder_passthrough.go:225`: topic scopes are now namespaced `"topic:" + TopicID` and topic-less turns `"ephemeral:" + uuid`; a topic named `run:x` and an ephemeral `TaskID=x` no longer share a session, and `RunTaskWithOptions` uses the same topic scope.
+- [P1] `coder_passthrough.go:309`: the `SessionID` read-back is dropped when `runErr != nil`, so a busy/failed turn never adopts another turn's session id.
+- [P1] `coder_passthrough.go:484`: the finally resolved `CWD` (default included) is validated against `PathRoots`; the `explicit` guard is gone, so an outside default directory is rejected like an explicit one.
+- [P1] `claude.go:167`: `textStream.reconcile` tracks streamed segments and emits the terminal `result` text that was not streamed, once, without duplication; control approval/question round-trips count as tool boundaries so a `result`-only reply still yields output.
+- [P1] `codex.go:289`: the resume-failure fallback resets every thread-level counter and reader (`id`, `model`, `usage`, `tokenTotal`, `protocolUsage`, rollout reader), so a fresh thread's usage is not compared against a dead thread's total.
+- [P1] `sessions.go:86`: a warm process restarts (and resumes per protocol) when the effective `Env` (canonicalized, per-run proctrack tags stripped) or the resolved command changes; a test changes env alone.
+
+Also: `s.id` reads/writes are synchronized (`idMu`, `setID`/`sessionID`); `ErrScopeBusy` sentinel for the busy-scope error (P3); a comment at the `TaskInfo.Result` session-metadata write site (P3); `Stream == nil` still returns compact final replies for the `coder` sub-agent tool (P2 note kept as documented).
+
+Decisions: topic scopes share one namespace across `RunCoderTurn`/`ResetCoderSession`/`RunTaskWithOptions`; ephemeral turns get a fresh uuid so no `TopicID` and no concurrent ephemeral turn can collide. Env comparison strips `proctrack` per-run tags and sorts keys so ordering or run tags do not cause spurious restarts. The default-`CWD` `.` fallback stays but is now validated.
+
+Installs: none.
+
+Test result: `umask 0022 && test -z "" && go vet ./... && go test ./...` → PASS (exit 0; re-run by the manager in the worktree). `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` → PASS (exit 0, zero data races). New regression tests cover: scope isolation for `TopicID="run:x"` vs ephemeral `TaskID="x"`; concurrent turns on one topic under `-race`; default-`CWD` `PathRoots` rejection; env-only warm restart on all four backends; concurrent `Run`/`SessionID` race; Codex resume-failure usage (protocol fallback and rollout reader); Claude `result` reconciliation incl. the permission-round-trip case; and the `textStream.reconcile` unit paths.
+
+Not checked: live installed CLIs (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=…`) were not run, as in CI; everything used the repository's fake-CLI harnesses. No UI changed, so nothing to look at.
+
+Environment note: the full gate was run under `umask 0022`. Under the shell's default `umask 0077` an unrelated pre-existing test (`cmd/mistermorph/skillscmd` `TestRemoteSkillInstallMovesTheFetchedFilesIn`) fails a `0755` permission assertion; that is not caused by this change.
