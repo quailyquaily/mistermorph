@@ -62,3 +62,6 @@ deletion would silently change the meaning of every existing config.
   `tasks.rotate_max_bytes` still ignored.
 - Before any auto-deletion, a test proves "persisted snapshot + remaining events" replays to
   the same state, and that a `/clear`-before snapshot restore does not resurrect cleared tasks.
+
+## factory · 2026-12-14 10:11
+Moved from backlog to stop on the owner's word; superseded by FT305 (single-file in-place SQLite journal compaction and removal of the dead `tasks.rotate_max_bytes` surface). Parked: the factory ignores it until the owner moves it back.
