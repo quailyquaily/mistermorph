@@ -12,7 +12,7 @@
 // measure them and move with them. A topic in the tag view can be dragged onto a tag group to add
 // that tag (./topicDrag.ts), the groups it can go to outlined meanwhile: with a mouse straight away,
 // on a touch screen once a finger has rested on it (a swipe stays the list's scroll).
-import { cleanup, Image, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
+import { cleanup, computed, Image, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
 import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
 import { ContactProfileImage } from "../../components/shared/ContactProfileImage";
 import { gutterX, IndexSearch } from "../../components/knowledge/parts";
@@ -319,31 +319,41 @@ export function TopicSidebar(props: {
   // A topic's row. The view around it takes the drag and reports the frame the sliding selection
   // and the drop zones are placed from; while dragged it follows the pointer on a card of its own,
   // and while a dropped tag saves it is dimmed. Letting go of a topic a finger lifted opens nothing.
+  const subtleTint = computed(() => token("subtle") as string);
   const topicRow = (row: () => Extract<TopicRow, { kind: "topic" }>) => {
     const key = row().key;
+    const topic = computed(() => row().topic);
+    const topicID = computed(() => normalizeTopicID(topic()?.id));
+    const title = computed(() => c.topicTitle(topic()));
+    const timeLabel = computed(() => (drag.hidesTip(key) ? "" : c.topicTimeLabel(topic())));
+    const tipNode = computed(() => {
+      const label = timeLabel();
+      return label ? <Tip text={label} /> : undefined;
+    });
+    const dragHandlers = drag.handlers(row);
     const placeSelection = selection.track(key);
     const placeDrop = drag.track(key);
     return (
       <View
-        {...drag.handlers(row)}
+        {...dragHandlers}
         ref={keepRowRef(key)}
         onLayout={(event) => {
           placeSelection(event);
           placeDrop(event);
         }}
-        class={`mt-0.5 rounded-(--radius) ${drag.lifted(key) ? "bg-card shadow-md" : ""} ${c.topicTagSaving(row().topic) ? "opacity-60" : ""}`}
+        class={`mt-0.5 rounded-(--radius) ${drag.lifted(key) ? "bg-card shadow-md" : ""} ${c.topicTagSaving(topic()) ? "opacity-60" : ""}`}
         style={drag.liftStyle(key)}
-        testID={`chat-topic-row-${normalizeTopicID(row().topic?.id)}`}
+        testID={`chat-topic-row-${topicID()}`}
       >
         <TipButton
-          selected={c.topicIsActive(row().topic)}
+          selected={c.topicIsActive(topic())}
           onPress={() => {
             if (drag.pressTaken(key)) return;
-            c.selectTopic(row().topic?.id);
+            c.selectTopic(topic()?.id);
           }}
-          accessibilityLabel={c.topicTitle(row().topic)}
-          testID={`chat-topic-${normalizeTopicID(row().topic?.id)}`}
-          tooltip={c.topicTimeLabel(row().topic) && !drag.hidesTip(key) ? <Tip text={c.topicTimeLabel(row().topic)} /> : undefined}
+          accessibilityLabel={title()}
+          testID={`chat-topic-${topicID()}`}
+          tooltip={tipNode()}
           class={`${rowHeight()} flex-row items-center gap-2.5 rounded-(--radius) border border-transparent py-2 ${rowPadding()} transition-colors duration-[180ms] hover:bg-hover-soft`}
           style={{ paddingRight: topicRowPaddingRight(c.mobileMode()) }}
         >
@@ -351,12 +361,12 @@ export function TopicSidebar(props: {
             when={view() === "agents"}
             else={
               <If
-                when={c.isCronTopicID(row().topic?.id) && !row().topic?.icon}
+                when={c.isCronTopicID(topic()?.id) && !topic()?.icon}
                 else={
                   <Image class="overflow-hidden"
-                    src={c.topicIcon(row().topic)}
+                    src={c.topicIcon(topic())}
                     accessibilityElementsHidden
-                    style={{ width: 20, height: 20, tintColor: token("subtle") as string }}
+                    style={{ width: 20, height: 20, tintColor: subtleTint() }}
                   />
                 }
               >
@@ -365,30 +375,30 @@ export function TopicSidebar(props: {
             }
           >
             <ContactProfileImage
-              item={c.topicAgentContact(row().topic)}
-              imageURL={c.topicAgentProfileImage(row().topic)}
-              name={c.topicTitle(row().topic)}
+              item={c.topicAgentContact(topic())}
+              imageURL={c.topicAgentProfileImage(topic())}
+              name={title()}
               endpointRef={c.submitEndpointRef()}
               class="size-6"
             />
           </If>
-          <View class="flex-1 gap-px" {...probe(() => `title-${normalizeTopicID(row().topic?.id)}`)}>
-            <FadeText text={c.topicTitle(row().topic)} class={topicTitleClass(c.mobileMode())} noTooltip />
-            <If when={c.isCronTopicID(row().topic?.id)}>
-              <FadeText text={c.cronTopicModel(row().topic)} class="font-mono text-xs text-(--text-xs) text-muted-foreground" noTooltip />
+          <View class="flex-1 gap-px" {...probe(() => `title-${topicID()}`)}>
+            <FadeText text={title()} class={topicTitleClass(c.mobileMode())} noTooltip />
+            <If when={c.isCronTopicID(topic()?.id)}>
+              <FadeText text={c.cronTopicModel(topic())} class="font-mono text-xs text-(--text-xs) text-muted-foreground" noTooltip />
             </If>
           </View>
           {/* A work thread Solo started is marked as such. */}
-          <If when={c.topicStartedFromSolo(row().topic)}>
-            <View role="image" accessibilityLabel={t("chat_topic_from_solo")} tooltip={<Tip text={t("chat_topic_from_solo")} />} testID={`chat-topic-from-solo-${normalizeTopicID(row().topic?.id)}`}>
+          <If when={c.topicStartedFromSolo(topic())}>
+            <View role="image" accessibilityLabel={t("chat_topic_from_solo")} tooltip={<Tip text={t("chat_topic_from_solo")} />} testID={`chat-topic-from-solo-${topicID()}`}>
               <Icon name="PhArrowsSplit" size={13} color="muted-foreground" />
             </View>
           </If>
-          <If when={c.topicActivityState(row().topic)}>
+          <If when={c.topicActivityState(topic())}>
             <StatusDot
-              status={c.topicActivityState(row().topic)}
-              label={c.topicActivityLabel(row().topic)}
-              {...probe(() => `status-${normalizeTopicID(row().topic?.id)}`)}
+              status={c.topicActivityState(topic())}
+              label={c.topicActivityLabel(topic())}
+              {...probe(() => `status-${topicID()}`)}
             />
           </If>
         </TipButton>

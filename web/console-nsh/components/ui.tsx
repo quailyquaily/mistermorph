@@ -28,7 +28,7 @@ import { drawFabMark, FAB_MARK, FAB_MARK_SIZE, type FabMarkCorner } from "./fabM
 import { FILLED_ICONS, ICONS, type IconName } from "./icons";
 import { PickerList, type PickerItem, type PickerProbe } from "./shared/PickerList";
 import { withAlpha } from "./motion/color";
-import { shadowColor, solidBox, SOLID_SHADOWS, solidStateStyles, type SolidTone } from "./solidLook";
+import { cachedToken, shadowColor, solidBox, SOLID_SHADOWS, solidStateStyles, type SolidTone } from "./solidLook";
 import { BorderBeam, type BeamTone } from "./motion/BorderBeam";
 import { RunningMark } from "./motion/RunningMark";
 import { sagHalf, SagRule } from "./motion/Sag";
@@ -94,7 +94,7 @@ export function Icon(props: {
       style={{
         width: props.size ?? 16,
         height: props.size ?? 16,
-        tintColor: token(props.color ?? "foreground") as string,
+        tintColor: cachedToken(props.color ?? "foreground"),
       }}
     />
   );
@@ -138,7 +138,7 @@ export function StatusMark(props: {
   return (
     <RunningMark
       running={props.state === "running"}
-      color={props.color ?? String(token(stateColor()))}
+      color={props.color ?? cachedToken(stateColor())}
       hollow={props.state === "off" && !props.color}
       ringColor={props.ringColor}
       size={props.size ?? 8}
@@ -236,7 +236,7 @@ export function Markdown(props: {
 
 // The console's tooltip (the Vue console's .app-tooltip, core/tooltips.js): a small paper card
 // with a hairline, rising 3pt into place after a short pause, in place of a grey box.
-const tipShadow = () => `0 4px 14px ${shadowColor(0.1)}`;
+const tipShadow = computed(() => `0 4px 14px ${shadowColor(0.1)}`);
 
 /** A tooltip: `tooltip={<Tip text="…" />}` on any view. */
 /** A tooltip; `shortcut` is the keyboard shortcut of what it names, shown after it (`⇧⌘O`). */
@@ -641,6 +641,7 @@ export function CircleButton(props: {
   children?: JSX.Element;
 }) {
   const circleGlyph = () => props.iconColor ?? circleIconColor(props.variant);
+  const solid = computed(() => solidStateStyles(circleSolidTone(props.variant)));
   return (
     <TipButton
       onPress={() => props.onPress?.()}
@@ -653,11 +654,11 @@ export function CircleButton(props: {
       testID={props.testID}
       class={`${circleButtonClass({ size: props.size, variant: props.variant })} ${props.disabled && !props.busy ? DISABLED_OPACITY : ""} ${props.class ?? ""}`}
       // A filled one's finish (solidLook.ts): its shadows by state; the fills are in its classes.
-      style={solidStateStyles(circleSolidTone(props.variant)).style}
-      hoverStyle={solidStateStyles(circleSolidTone(props.variant)).hoverStyle}
-      focusVisibleStyle={solidStateStyles(circleSolidTone(props.variant)).focusVisibleStyle}
-      activeStyle={solidStateStyles(circleSolidTone(props.variant)).activeStyle}
-      disabledStyle={solidStateStyles(circleSolidTone(props.variant)).disabledStyle}
+      style={solid().style}
+      hoverStyle={solid().hoverStyle}
+      focusVisibleStyle={solid().focusVisibleStyle}
+      activeStyle={solid().activeStyle}
+      disabledStyle={solid().disabledStyle}
     >
       <If
         when={props.children}

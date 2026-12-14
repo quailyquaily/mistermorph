@@ -427,7 +427,7 @@ func (s *consoleReasoningSink) Snapshot() string {
 }
 
 // consoleReplySnapshotInterval is how often, at most, the console sends a growing reply.
-const consoleReplySnapshotInterval = 100 * time.Millisecond
+const consoleReplySnapshotInterval = 40 * time.Millisecond
 
 func newConsoleReplySink(hub *consoleStreamHub, taskID string, logger *slog.Logger, outputGuard *guard.Guard) *consoleReplySink {
 	return &consoleReplySink{

@@ -190,6 +190,28 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/intl-new.log"
   fi
 fi
+# And the dev proxy's WebSocket upgrade forwarding for both hot reload and Console task streams (scripts/dev-proxy.test.mjs).
+if [ "$all" -eq 1 ]; then
+  if node --test scripts/dev-proxy.test.mjs >"$logs/dev-proxy.log" 2>&1; then
+    echo "ok    scripts/dev-proxy.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- scripts/dev-proxy.test.mjs"
+    cat "$logs/dev-proxy.log"
+  fi
+fi
+# And the adaptive stream pacer's Unicode and Markdown fence boundary slicing (lib/core/stream-smoother.test.mjs).
+if [ "$all" -eq 1 ]; then
+  if node --test lib/core/stream-smoother.test.mjs >"$logs/stream-smoother.log" 2>&1; then
+    echo "ok    lib/core/stream-smoother.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- lib/core/stream-smoother.test.mjs"
+    cat "$logs/stream-smoother.log"
+  fi
+fi
 # And in a real browser (`nsh test --target web`: the installed Chrome, Edge or Chromium, headless):
 # the pasted images, where a paste is a ClipboardEvent the page's runtime reads, and the contacts'
 # photos (tests/web/), which a headless run never loads. WEB_TESTS=0 skips them on a machine without

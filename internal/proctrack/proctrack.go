@@ -100,17 +100,32 @@ func (r *Run) snapshot() (started, ended time.Time, roots []Root, stopped []Stop
 	return r.started, r.ended, append([]Root(nil), r.roots...), append([]Stopped(nil), r.stopped...)
 }
 
+const treeSnapshotTTL = 200 * time.Millisecond
+
+type snapshotWaiter struct {
+	done  chan struct{}
+	procs []Proc
+	err   error
+}
+
 // Registry keeps the recent runs of this process.
 type Registry struct {
 	mu    sync.Mutex
 	runs  map[string]*Run
 	order []string
 	limit int
-	// list and signal are replaced in tests.
+	// list and signal are replaced in tests; when list is nil, Snapshot is used (with short-TTL
+	// coalescing across concurrent read-only Tree calls).
 	list   func() ([]Proc, error)
 	signal func(pid int, kill bool) error
 	grace  time.Duration
 	now    func() time.Time
+
+	snapMu       sync.Mutex
+	snapGen      uint64
+	snapAt       time.Time
+	snapProcs    []Proc
+	snapInflight *snapshotWaiter
 }
 
 // NewRegistry returns an empty registry that keeps the last limit runs.
@@ -118,7 +133,56 @@ func NewRegistry(limit int) *Registry {
 	if limit <= 0 {
 		limit = 256
 	}
-	return &Registry{runs: map[string]*Run{}, limit: limit, list: Snapshot, signal: signalProcess, grace: 2 * time.Second, now: time.Now}
+	return &Registry{runs: map[string]*Run{}, limit: limit, signal: signalProcess, grace: 2 * time.Second, now: time.Now}
+}
+
+func (g *Registry) invalidateSnapshotCache() {
+	g.snapMu.Lock()
+	g.snapGen++
+	g.snapAt = time.Time{}
+	g.snapProcs = nil
+	g.snapMu.Unlock()
+}
+
+func (g *Registry) readProcs(coalesce bool) ([]Proc, error) {
+	if g.list != nil {
+		return g.list()
+	}
+	if !coalesce {
+		g.invalidateSnapshotCache()
+		return Snapshot()
+	}
+	g.snapMu.Lock()
+	now := time.Now()
+	if !g.snapAt.IsZero() && now.Sub(g.snapAt) < treeSnapshotTTL {
+		cached := g.snapProcs
+		g.snapMu.Unlock()
+		return cached, nil
+	}
+	if w := g.snapInflight; w != nil {
+		g.snapMu.Unlock()
+		<-w.done
+		return w.procs, w.err
+	}
+	gen := g.snapGen
+	w := &snapshotWaiter{done: make(chan struct{})}
+	g.snapInflight = w
+	g.snapMu.Unlock()
+
+	procs, err := Snapshot()
+
+	g.snapMu.Lock()
+	w.procs, w.err = procs, err
+	if g.snapInflight == w {
+		g.snapInflight = nil
+	}
+	if err == nil && g.snapGen == gen {
+		g.snapAt = time.Now()
+		g.snapProcs = procs
+	}
+	close(w.done)
+	g.snapMu.Unlock()
+	return procs, err
 }
 
 // Default is the registry of this process's runs.
@@ -285,6 +349,7 @@ func AddRoot(ctx context.Context, root Root) {
 		}
 	}
 	r.roots = append(r.roots, root)
+	scopeOf(ctx).g.invalidateSnapshotCache()
 }
 
 // End closes the owner's run: a paused run (waiting for an approval) keeps going later, so only a
@@ -433,7 +498,7 @@ func members(id string, started, ended time.Time, roots []Root, procs []Proc, se
 }
 
 func (g *Registry) sweep(r *Run) error {
-	procs, err := g.list()
+	procs, err := g.readProcs(false)
 	if err != nil {
 		return err
 	}
@@ -465,7 +530,7 @@ func (g *Registry) stop(r *Run, procs []Proc, by string) []Stopped {
 		}
 	}
 	alive := func() []Proc {
-		now, err := g.list()
+		now, err := g.readProcs(false)
 		if err != nil {
 			return nil
 		}
@@ -507,6 +572,7 @@ func (g *Registry) stop(r *Run, procs []Proc, by string) []Stopped {
 		r.stopped = append([]Stopped(nil), r.stopped[n-200:]...)
 	}
 	r.mu.Unlock()
+	g.invalidateSnapshotCache()
 	return out
 }
 
@@ -570,7 +636,7 @@ func (g *Registry) Tree(runID string) (Tree, error) {
 		return tree, nil
 	}
 	tree.Known = true
-	procs, err := g.list()
+	procs, err := g.readProcs(true)
 	if err != nil {
 		return tree, err
 	}
@@ -623,7 +689,7 @@ func (g *Registry) Kill(runID string, pid int) ([]Stopped, error) {
 	if r == nil || !Supported {
 		return nil, ErrNotFound
 	}
-	procs, err := g.list()
+	procs, err := g.readProcs(false)
 	if err != nil {
 		return nil, err
 	}

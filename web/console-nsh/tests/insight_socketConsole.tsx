@@ -5,6 +5,7 @@ import { host } from "nsh";
 import "../App";
 
 let made = 0;
+const liveSockets = new Map<number, FakeSocket>();
 class FakeSocket {
   static CONNECTING = 0;
   static OPEN = 1;
@@ -17,14 +18,30 @@ class FakeSocket {
   onopen: (() => void) | null = null;
   readonly id = ++made;
   constructor(readonly url: string) {
+    liveSockets.set(this.id, this);
     host.post("morph.fixture.socket", { id: this.id, url, event: "open" });
   }
   send() {}
   close() {
     if (this.readyState === 3) return;
     this.readyState = 3;
+    liveSockets.delete(this.id);
     host.post("morph.fixture.socket", { id: this.id, url: this.url, event: "close" });
     this.onclose?.();
   }
 }
 (globalThis as any).WebSocket = FakeSocket;
+
+host.on("morph.fixture.socket.frame", (payload) => {
+  const { frame } = (payload ?? {}) as { frame?: unknown };
+  const data = JSON.stringify(frame ?? {});
+  for (const sock of [...liveSockets.values()]) {
+    sock.onmessage?.({ data });
+  }
+});
+
+let frozenRafId = 0;
+host.on("morph.fixture.freezeRaf", () => {
+  (globalThis as any).requestAnimationFrame = () => ++frozenRafId;
+  (globalThis as any).cancelAnimationFrame = () => {};
+});

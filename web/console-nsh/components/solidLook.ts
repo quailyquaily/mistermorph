@@ -25,11 +25,21 @@
 // Android: nsh's Android runtime moves the children of a box that clips and casts an outer shadow
 // into an inner box that takes the presses, and the button never gets them; Android solid controls
 // go without the shadows (fill, hairline and press only).
-import { platform, token } from "nsh";
+import { computed, platform, token } from "nsh";
 import theme from "../theme.json";
 import { withAlpha } from "./motion/color";
 
 type TokenName = Parameters<typeof token>[0];
+
+// Root-owned token memos avoid repeated JS <-> WASM op 402 lookups while still tracking setTheme and setColorScheme.
+const TOKEN_MEMOS = new Map<TokenName, () => string>();
+for (const name of Object.keys(theme.cssVars.light) as TokenName[]) {
+  TOKEN_MEMOS.set(name, computed(() => String(token(name))));
+}
+export function cachedToken(name: TokenName): string {
+  const memo = TOKEN_MEMOS.get(name);
+  return memo ? memo() : String(token(name));
+}
 
 /** A solid control's colour: the primary blue, the danger red, the highlight amber. */
 export type SolidTone = "primary" | "danger" | "warn";
@@ -72,7 +82,7 @@ export const SOLID_FOCUS_RING = 2;
  * The box shadow of a solid control of `tone` in `state`, from the tokens of the appearance shown
  * (`read`: a stand-in for `token` in tests). Pressed has none: it settles.
  */
-export function solidShadow(tone: SolidTone, state: SolidState, read: (name: TokenName) => unknown = token): string {
+export function solidShadow(tone: SolidTone, state: SolidState, read: (name: TokenName) => unknown = cachedToken): string {
   const sheen = String(read("solid-sheen"));
   const shadow = String(read("solid-shadow"));
   switch (state) {
@@ -96,12 +106,30 @@ const LIGHT_SHADOW_ALPHA = parseInt(theme.cssVars.light["solid-shadow"].slice(7,
  * deeper as its `solid-shadow` is (`read`: a stand-in for `token` in tests). Read it while drawing,
  * so it follows the appearance.
  */
-export function shadowColor(alpha: number, read: (name: TokenName) => unknown = token): string {
+export function shadowColor(alpha: number, read: (name: TokenName) => unknown = cachedToken): string {
   return withAlpha(String(read("solid-shadow")), alpha / LIGHT_SHADOW_ALPHA);
 }
 
 /** False on Android (see above): its solid controls draw no shadows. */
 export const SOLID_SHADOWS = platform.os !== "android";
+
+function buildSolidStateStyles(tone: SolidTone) {
+  return {
+    style: { boxShadow: solidShadow(tone, "rest") },
+    hoverStyle: { boxShadow: solidShadow(tone, "hover") },
+    focusVisibleStyle: { boxShadow: solidShadow(tone, "focus") },
+    activeStyle: { boxShadow: solidShadow(tone, "pressed") },
+    disabledStyle: { boxShadow: "none" },
+  };
+}
+
+const SOLID_STATE_STYLES: Record<SolidTone, () => ReturnType<typeof buildSolidStateStyles>> = {
+  primary: computed(() => buildSolidStateStyles("primary")),
+  danger: computed(() => buildSolidStateStyles("danger")),
+  warn: computed(() => buildSolidStateStyles("warn")),
+};
+
+const EMPTY_SOLID_STYLES = Object.freeze({});
 
 /** The state styles a solid control of `tone` passes to its pressable (none for no tone, or on Android). */
 export function solidStateStyles(tone: SolidTone | undefined): {
@@ -111,12 +139,6 @@ export function solidStateStyles(tone: SolidTone | undefined): {
   activeStyle?: { boxShadow: string };
   disabledStyle?: { boxShadow: string };
 } {
-  if (!tone || !SOLID_SHADOWS) return {};
-  return {
-    style: { boxShadow: solidShadow(tone, "rest") },
-    hoverStyle: { boxShadow: solidShadow(tone, "hover") },
-    focusVisibleStyle: { boxShadow: solidShadow(tone, "focus") },
-    activeStyle: { boxShadow: solidShadow(tone, "pressed") },
-    disabledStyle: { boxShadow: "none" },
-  };
+  if (!tone || !SOLID_SHADOWS) return EMPTY_SOLID_STYLES;
+  return SOLID_STATE_STYLES[tone]();
 }

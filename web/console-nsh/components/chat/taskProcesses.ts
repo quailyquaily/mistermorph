@@ -118,8 +118,29 @@ export interface TaskProcessStore {
 
 const readingKey = (endpointRef: string, taskID: string) => `${endpointRef}\u0000${taskID}`;
 
+const SETTLED_CACHE_LIMIT = 512;
+
 export function createTaskProcessStore(fetch: TaskProcessFetch): TaskProcessStore {
   const readings = new Map<string, Reading>();
+  // Finished tasks that the runtime does not track (`supported: false`, or `known: false` once
+  // no fast watcher follows a live run) can never acquire processes later; remembering their
+  // terminal reading avoids 5 s idle polls and scroll re-fetches without keeping active readings.
+  const settled = new Map<string, TaskProcessState>();
+
+  function rememberSettled(key: string, state: TaskProcessState) {
+    settled.delete(key);
+    settled.set(key, state);
+    if (settled.size > SETTLED_CACHE_LIMIT) {
+      const oldest = settled.keys().next().value;
+      if (oldest !== undefined) settled.delete(oldest);
+    }
+  }
+
+  function isTerminalDead(reading: Reading, state: TaskProcessState): boolean {
+    if (!state.loaded || state.error !== "" || !state.tree) return false;
+    if (state.tree.supported === false) return true;
+    return reading.fastWatchers === 0 && state.tree.known === false;
+  }
 
   async function read(reading: Reading) {
     const seq = ++reading.started;
@@ -134,6 +155,8 @@ export function createTaskProcessStore(fetch: TaskProcessFetch): TaskProcessStor
     }
     if (reading.ended || seq < reading.answered) return;
     reading.answered = seq;
+    if (isTerminalDead(reading, next)) rememberSettled(reading.key, next);
+    else settled.delete(reading.key);
     reading.state.set(next);
   }
 
@@ -143,8 +166,9 @@ export function createTaskProcessStore(fetch: TaskProcessFetch): TaskProcessStor
     if (reading.timer) clearTimeout(reading.timer);
     reading.timer = undefined;
     if (reading.ended || reading.polling) return;
-    // An agent that cannot track processes never will: nothing to read again.
-    if (untracked(reading.state).tree?.supported === false) return;
+    // An agent that cannot track processes, or a finished task the runtime has no record of,
+    // will never list live processes: nothing to read again while no fast watcher follows it.
+    if (isTerminalDead(reading, untracked(reading.state))) return;
     reading.timer = setTimeout(() => void poll(reading), delay);
   }
 
@@ -162,16 +186,29 @@ export function createTaskProcessStore(fetch: TaskProcessFetch): TaskProcessStor
 
   function add(endpointRef: string, taskID: string, fast: boolean): Reading {
     const key = readingKey(endpointRef, taskID);
+    if (fast) settled.delete(key);
     let reading = readings.get(key);
     const fresh = !reading;
     if (!reading) {
-      reading = { key, endpointRef, taskID, state: signal<TaskProcessState>(EMPTY), watchers: 0, fastWatchers: 0, started: 0, answered: 0, polling: false, ended: false };
+      const knownDead = !fast ? settled.get(key) : undefined;
+      reading = {
+        key,
+        endpointRef,
+        taskID,
+        state: signal<TaskProcessState>(knownDead ?? EMPTY),
+        watchers: 0,
+        fastWatchers: 0,
+        started: 0,
+        answered: 0,
+        polling: false,
+        ended: false,
+      };
       readings.set(key, reading);
     }
     reading.watchers += 1;
     if (fast) reading.fastWatchers += 1;
-    // A new reading reads at once; one that turns fast (the panel opens) reads again now.
-    if (fresh || (fast && reading.fastWatchers === 1)) schedule(reading, 0);
+    // A new reading reads at once (unless already settled dead); one that turns fast reads again now.
+    if ((fresh && !isTerminalDead(reading, untracked(reading.state))) || (fast && reading.fastWatchers === 1)) schedule(reading, 0);
     return reading;
   }
 

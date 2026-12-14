@@ -123,3 +123,108 @@ test("no task stream is open for a conversation that was left while its stream t
   // Garden has no task running: no task stream is open.
   expect(openStreams()).toEqual([]);
 });
+
+test("task stream renders incremental chunks even when hidden-iframe requestAnimationFrame never fires", async () => {
+  const running = { id: "t1", task: "Stream a story", topic_id: "topic-1", status: "running", created_at: NOW, started_at: NOW };
+  const topics = [{ id: "topic-1", title: "Ops", created_at: NOW, updated_at: NOW }];
+  const expires = new Date(Date.now() + DAY).toISOString();
+  const answer = (raw: StubRequest): StubResponse => {
+    const url = new URL(raw.url);
+    const path = url.pathname.replace(/^\/api/, "");
+    const uri = url.searchParams.get("uri") || "";
+    const key = `${raw.method.toUpperCase()} ${path === "/proxy" ? `proxy:${uri.split("?")[0]}` : path}`;
+    switch (key) {
+      case "GET /auth/config":
+        return { body: { password_required: false } };
+      case "POST /auth/login":
+        return { body: { access_token: "token-1", expires_at: expires, account: "console" } };
+      case "GET /auth/me":
+        return { body: { account: "console", expires_at: expires } };
+      case "GET /setup/integrity":
+        return { body: { items: [] } };
+      case "GET /endpoints":
+        return { body: { items: [localEndpoint()] } };
+      case "POST /stream/ticket":
+        return { body: { ticket: "ticket-1" } };
+      case "GET proxy:/state/files":
+        return { body: { items: ["identity.yaml", "soul.md", "HEARTBEAT.md", "cron.yaml"].map((name) => ({ name, exists: true, path: `/state/${name}`, group: "persona" })) } };
+      case "GET proxy:/state/files/identity.yaml":
+        return { body: { content: "name: Morph\n" } };
+      case "GET proxy:/state/files/soul.md":
+        return { body: { content: "# Soul\n" } };
+      case "GET proxy:/persona/identity":
+        return { body: { exists: true, identity: { name: "Morph", name_alts: [], creature: "", vibe: "", emoji: "", soul: "# Soul", extra: {} } } };
+      case "GET proxy:/contacts/list":
+        return { body: { items: [] } };
+      case "GET proxy:/topics":
+        return { body: { items: topics } };
+      case "GET proxy:/topics/activity":
+        return { body: { topics: [] } };
+      case "GET proxy:/tasks":
+        return { body: { items: [running] } };
+      case "GET proxy:/tasks/t1":
+        return { body: running };
+      default:
+        return { status: 404, body: { error: `no stub for ${key}` } };
+    }
+  };
+  const app = await open("./insight_socketConsole.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "linux",
+    locale: "en-US",
+    host: {
+      handlers: {
+        "morph.boot": {
+          runtime: "web",
+          origin: ORIGIN,
+          basePath: "/",
+          location: "/e/default/chat/topic-1",
+          kv: { "quail-language": "en" },
+          session: {},
+          languages: ["en-US"],
+          desktopVersion: "",
+          features: ["pickFile", "saveFile"],
+        },
+        "morph.kv.set": null,
+        "morph.history": null,
+        "morph.history.back": null,
+        "morph.title": null,
+        "morph.dropHiddenFocus": null,
+        "morph.themeColor": null,
+        "morph.favicon": null,
+        "morph.language": null,
+        "morph.notify.state": "default",
+        "morph.desktop.ready": null,
+        "morph.fixture.socket": null,
+      },
+    },
+    network: Object.fromEntries(["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => [`${method} *`, answer])),
+  });
+
+  await app.waitFor("text:Stream a story");
+  // Simulate Gecko/Firefox hidden-iframe behavior where requestAnimationFrame never fires.
+  await app.host.send("morph.fixture.freezeRaf", {});
+
+  // Leading-edge chunk renders immediately before done: true.
+  await app.host.send("morph.fixture.socket.frame", {
+    frame: { task_id: "t1", status: "running", text: "First streamed sentence." },
+  });
+  await app.waitFor("text:First streamed sentence.");
+
+  // Sub-32ms burst chunks coalesce and flush via setTimeout (~32ms), still while running (done: false).
+  await app.host.send("morph.fixture.socket.frame", {
+    frame: { task_id: "t1", status: "running", text: "First streamed sentence. Second" },
+  });
+  await app.host.send("morph.fixture.socket.frame", {
+    frame: { task_id: "t1", status: "running", text: "First streamed sentence. Second chunk live!" },
+  });
+  await app.wait(40);
+  await app.waitFor("text:First streamed sentence. Second chunk live!");
+
+  // Terminal frame flushes immediately and closes the socket.
+  await app.host.send("morph.fixture.socket.frame", {
+    frame: { task_id: "t1", status: "done", text: "First streamed sentence. Second chunk live! All done.", done: true },
+  });
+  await app.waitFor("text:First streamed sentence. Second chunk live! All done.");
+});

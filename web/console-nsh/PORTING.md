@@ -723,6 +723,19 @@ Headless tests prove behaviour, not the look.
   `createMotion`: a signal set from `requestAnimationFrame`, which the Canvas's `draw` reads) and
   open in the next frame. Keep derived values to tens per view; for a path with many moving
   points, draw per frame.
+- **Web: `bindProp`, `{...spread}` and `token()` cross into WASM without JS caching, `computed()` runs eagerly, and `requestAnimationFrame` never fires in Firefox's hidden `<iframe>`.**
+  Every reactive JSX prop (`prop={expr()}`) runs a `renderEffect` that calls `op 303` in WASM with
+  no JS `===` check first, `{...factory()}` re-runs `factory()` on every dependency tick, and
+  `token(name)` calls `op 402` in WASM on every read. Memoize derived booleans/strings passed to JSX
+  props with `computed()`, hoist per-row gesture handler objects (`drag.handlers(row)`) and tooltip
+  nodes out of inline JSX expressions, and read theme colours in hot controls via `cachedToken` /
+  `solidStateStyles` (components/solidLook.ts). Remember that `computed(fn)` evaluates `fn()`
+  synchronously when constructed: declare every signal or memo it reads above it to avoid TDZ errors.
+  Also note that nsh runs app JS inside `<iframe hidden>` (`display: none`), whose
+  `contentWindow.requestAnimationFrame` never fires (`0 Hz`) in Gecko/Firefox—use leading + trailing
+  `setTimeout` (~32 ms) rather than `requestAnimationFrame` when coalescing live data streams
+  (pages/chat/chatController.ts). See `docs/console/web-performance.md` for opcode profiling and
+  Canvas / streaming guidelines.
 
 ## The QR scanner (the phone app's server address)
 

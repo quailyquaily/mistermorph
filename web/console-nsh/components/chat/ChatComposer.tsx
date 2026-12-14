@@ -8,7 +8,7 @@
 // Not ported: the coloured overlay that marked command and skill tokens inside the text (a native
 // text field draws its own text; nothing can be laid exactly over it).
 import type { InputRef, JSX } from "nsh";
-import { Canvas, cleanup, createAnimatedValue, Easing, effect, Image, Keyboard, keymap, platform, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import { batch, Canvas, cleanup, computed, createAnimatedValue, Easing, effect, Image, Keyboard, keymap, platform, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { BorderBeam } from "../motion/BorderBeam";
 import { mix, withAlpha } from "../motion/color";
@@ -430,18 +430,22 @@ export function ChatComposer(props: ChatComposerProps) {
     props.editLabels ?? { title: "Editing", cancel: "Cancel", quote: `Editing your message: ${editQuoteLine(props.editQuote)}` };
   const voiceLabels = () =>
     props.voiceLabels ?? { recording: "Listening...", transcribing: "Transcribing...", discard: "Discard recording", previewOn: "Show live text", previewOff: "Hide live text" };
-  const suggestionItems = (): any[] => (buildComposerSuggestionItems as (options: unknown) => any[])({ context: suggestionContext(), commands: props.commands, skills: props.skills });
+  const isEmpty = computed(() => value() === "");
+  const trimmedEmpty = computed(() => value().trim() === "");
+  const suggestionItems = computed((): any[] =>
+    suggestionContext() === null ? [] : (buildComposerSuggestionItems as (options: unknown) => any[])({ context: suggestionContext(), commands: props.commands, skills: props.skills }),
+  );
   // What the list says while it has no candidates: the skills' loading or their load error. Else
   // nothing; commands have neither (they fall back to the built-in list).
-  const suggestionFeedback = () => {
+  const suggestionFeedback = computed(() => {
     if (suggestionContext()?.type !== "skill") return "";
     if (props.skillsLoading) return labels().loading;
     return String(props.skillsError ?? "");
-  };
+  });
   // The token before the caret is a `/` or `$` one (the context stays while it is), but the popup
   // shows only with something in it: candidates, or the skills' feedback. A path (`/home/x`) or a
   // token nothing matches shows nothing and leaves every key to the field and the page.
-  const suggestionsVisible = () => suggestionContext() !== null && (suggestionItems().length > 0 || suggestionFeedback() !== "");
+  const suggestionsVisible = computed(() => suggestionContext() !== null && (suggestionItems().length > 0 || suggestionFeedback() !== ""));
   // The candidates as one sequence with their context: a new token, a narrower query or a list
   // that arrived meanwhile starts again at the first, never at a candidate chosen before.
   const suggestionIdentity = () => {
@@ -483,8 +487,8 @@ export function ChatComposer(props: ChatComposerProps) {
   // transcribed, or a sent message is being edited.
   const profileSheetOpen = signal(false);
   const addOpen = signal(false);
-  const talkOn = () => props.talkState !== undefined && props.talkState !== "off";
-  const inUse = () => focused() || addOpen() || profileSheetOpen() || voiceActive() || talkOn() || props.editQuote !== undefined;
+  const talkOn = computed(() => props.talkState !== undefined && props.talkState !== "off");
+  const inUse = computed(() => focused() || addOpen() || profileSheetOpen() || voiceActive() || talkOn() || props.editQuote !== undefined);
   const expanded = signal(untracked(inUse));
   effect(() => {
     if (inUse()) {
@@ -513,7 +517,7 @@ export function ChatComposer(props: ChatComposerProps) {
     return hold ? composerHeldBox(hold, line) : composerFieldBox(multiRow(), layout().height, undefined, line);
   };
   // One line, cut with an ellipsis, over the field's first line (ComposerFieldSlot.tsx).
-  const placeholderShown = () => composerPlaceholderShown(props.placeholder, value(), composing());
+  const placeholderShown = computed(() => composerPlaceholderShown(props.placeholder, isEmpty() ? "" : "x", composing()));
   // The frame eases from one shape to the next, the field at one width; the history above moves with it.
   followComposerLayout(layout, value, measures, () => textPoints(COMPOSER_LINE_HEIGHT), expanded, held);
   // Enter sends where application shortcuts are on (lib/shortcutPolicy.ts) and is a new line where
@@ -620,9 +624,11 @@ export function ChatComposer(props: ChatComposerProps) {
   }
 
   function applyHistory(index: number, text: string) {
-    historyIndex.set(index);
     applyingHistory = true;
-    props.onChange(text);
+    batch(() => {
+      historyIndex.set(index);
+      props.onChange(text);
+    });
     applyingHistory = false;
     setCaret(text.length);
   }
@@ -654,6 +660,13 @@ export function ChatComposer(props: ChatComposerProps) {
   const shown = SystemBackScope();
   const leaving = () => shown !== null && !shown();
   trackPopup(() => focused() && !props.disabled && !leaving() && suggestionsVisible());
+  const browsingHistory = computed(() => {
+    const index = historyIndex();
+    if (index < 0) return false;
+    return value() === history()[index];
+  });
+  const hasHistory = computed(() => history().length > 0);
+  const canStepHistoryUp = computed(() => hasHistory() && (isEmpty() || browsingHistory()));
   // The keys the field lends: the suggestion list's while it shows, else Up and Down through the
   // messages sent before while the field is empty or showing one of them.
   effect(() => {
@@ -679,12 +692,10 @@ export function ChatComposer(props: ChatComposerProps) {
     // The sent messages are an application shortcut (lib/shortcutPolicy.ts): where those are off,
     // Up and Down stay the field's own (the caret's).
     if (!shortcutsEligible()) return;
-    const items = history();
-    if (!items.length) return;
-    const index = historyIndex();
-    const browsing = index >= 0 && value() === items[index];
-    if (value() === "" || browsing) cleanup(keymap.bind("up", () => historyStep("up"), { when: "always" }));
-    if (browsing) cleanup(keymap.bind("down", () => historyStep("down"), { when: "always" }));
+    const up = canStepHistoryUp();
+    const down = browsingHistory();
+    if (up) cleanup(keymap.bind("up", () => historyStep("up"), { when: "always" }));
+    if (down) cleanup(keymap.bind("down", () => historyStep("down"), { when: "always" }));
   });
 
   // Escape leaves an edit, from the field or anywhere on the page (a web field's first Escape only
@@ -705,9 +716,10 @@ export function ChatComposer(props: ChatComposerProps) {
 
   // Typing other text leaves the sent message being browsed.
   effect(() => {
+    const index = historyIndex();
+    if (index < 0) return;
     const text = value();
     untracked(() => {
-      const index = historyIndex();
       if (!applyingHistory && index >= 0 && text !== history()[index]) resetHistory();
     });
   });
@@ -892,8 +904,8 @@ export function ChatComposer(props: ChatComposerProps) {
   // one whatever the draft, and a press ends it. The mic recording or transcribing, it is not
   // offered: the button is Send.
   const sendBusy = () => !!props.sending;
-  const sendEmpty = () => value().trim() === "" && !(props.fileItems ?? []).length;
-  const talks = () => !sendBusy() && (talkOn() || (!!props.talkAvailable && sendEmpty() && !voiceActive()));
+  const sendEmpty = computed(() => trimmedEmpty() && !(props.fileItems ?? []).length);
+  const talks = computed(() => !sendBusy() && (talkOn() || (!!props.talkAvailable && sendEmpty() && !voiceActive())));
   // On touch screens a tap on Send lowers the keyboard, as messaging apps do, so the reply is not
   // under it; the draft stays the parent's to clear or keep. The parent is told, so that it does not
   // give the field the focus back after the send, whatever the window's width (a tablet lays the
@@ -913,18 +925,19 @@ export function ChatComposer(props: ChatComposerProps) {
     if (touchScreen()) Keyboard.dismiss();
     props.onTalk?.();
   }
-  const sendVariant = (): CircleButtonVariant => {
+  const sendVariant = computed((): CircleButtonVariant => {
     if (sendBusy()) return "plain";
     return (talks() ? talkOn() : !sendEmpty()) ? "primary" : "outlined";
-  };
-  const sendTone = (): TokenName => {
+  });
+  const sendTone = computed((): TokenName => {
     if (sendBusy()) return busyLook("primary").text;
     return !talks() && sendEmpty() ? "muted-foreground" : circleIconColor(sendVariant());
-  };
-  const sendLook = () => {
+  });
+  const sendTint = computed(() => token(sendTone()) as string);
+  const sendLook = computed(() => {
     if (talks()) return talkOn() ? "on" : "idle";
     return sendBusy() ? "busy" : sendEmpty() ? "empty" : "ready";
-  };
+  });
   const sendControl = () => (
     <CircleButton
       onPress={() => (untracked(talks) ? talk() : send())}
@@ -951,7 +964,7 @@ export function ChatComposer(props: ChatComposerProps) {
               accessibilityElementsHidden
               testID={sendGlyphID(false, sendLook())}
               class="overflow-hidden absolute transition duration-[260ms]"
-              style={{ width: SEND_GLYPH, height: SEND_GLYPH, tintColor: token(sendTone()) as string }}
+              style={{ width: SEND_GLYPH, height: SEND_GLYPH, tintColor: sendTint() }}
             />
           }
         >
@@ -1019,7 +1032,7 @@ export function ChatComposer(props: ChatComposerProps) {
       }`}
     >
       <View testID={`chat-composer-profile-icon.${selectedProfile()?.image ? "image" : "PhCpu"}`}>{profileGlyph(selectedProfile(), "chat-composer-profile-logo")}</View>
-      <If when={!isMobile() && value().trim() === ""}>
+      <If when={!isMobile() && trimmedEmpty()}>
         <Text testID="chat-composer-profile-name" class="max-w-40 text-xs text-(--text-xs) text-subtle line-clamp-1">
           {selectedProfile()?.title || props.llmProfileLabel || ""}
         </Text>

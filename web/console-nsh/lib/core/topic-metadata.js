@@ -44,10 +44,15 @@ export function useTopicMetadata(topics, endpointRef, followsActivity = () => fa
       if (disposed || version !== requestVersion || endpoint !== endpointRef()) return;
       takePage?.(data);
       const updated = new Map((data?.items || []).map((topic) => [topic.id, topic]));
-      topics.set(topics().map((topic) => {
+      const current = topics();
+      let changed = false;
+      const next = current.map((topic) => {
         if (topic !== original.get(topic.id)) return topic;
-        return mergeTopicMetadata(topic, updated.get(topic.id), followsActivity(topic));
-      }));
+        const merged = mergeTopicMetadata(topic, updated.get(topic.id), followsActivity(topic));
+        if (merged !== topic) changed = true;
+        return merged;
+      });
+      if (changed) topics.set(next);
     } catch {
       // Keep the current metadata; the next poll will retry.
     } finally {

@@ -68,6 +68,7 @@ import { modelVendorMeta } from "../../lib/core/model-vendor.js";
 import { SETUP_PROVIDER_OPTIONS } from "../../lib/core/setup-contract.js";
 import { invalidateResource, loadResource, peekResource, readResource, resourceKey, writeResource } from "../../lib/core/resources.js";
 import { rememberRecentWorkspaceDir } from "../../lib/core/recent-workspace-dirs.js";
+import { nextStreamPrefix, STREAM_TICK_MS } from "../../lib/core/stream-smoother.js";
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
 import { TOPIC_PAGE_LIMIT, topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
 import { chatModeState } from "../../lib/stores/index.js";
@@ -354,15 +355,19 @@ function applyDefaultHistoryDurationVisibility(items: HistoryItem[]) {
       break;
     }
   }
-  return items.map((item, index) => {
+  let changed = false;
+  const next = items.map((item, index) => {
     if (item?.durationVisibleManual === true) {
       if (item.durationVisible === (item?.durationVisible === true)) return item;
+      changed = true;
       return { ...item, durationVisibleManual: true, durationVisible: item?.durationVisible === true };
     }
     const visible = index === lastAgentIndex;
     if (item.durationVisibleManual === false && item.durationVisible === visible) return item;
+    changed = true;
     return { ...item, durationVisibleManual: false, durationVisible: visible };
   });
+  return changed ? next : items;
 }
 
 function newHistoryID() {
@@ -558,8 +563,8 @@ export function createChatController() {
   const workspaceDownloading = signal(false);
   const workspaceError = signal("");
   const composerFiles = signal<ComposerFileItem[]>([]);
-  const composerUploading = () => composerFiles().some((item) => item.status === "uploading");
-  const composerFilesPending = () => composerFiles().some((item) => item.status !== "ready");
+  const composerUploading = computed(() => composerFiles().some((item) => item.status === "uploading"));
+  const composerFilesPending = computed(() => composerFiles().some((item) => item.status !== "ready"));
   // The file preview dialog (components/chat/filePreview.ts): the composer's attachments preview
   // from the device first, sent files from the agent, and files the agent sent (`received`) from
   // the console's attachment route, saying why one cannot show.
@@ -601,7 +606,17 @@ export function createChatController() {
   // Running tasks being followed: taskID -> { historyID, endpointRef, timer, failures }.
   const trackedTasks = new Map<string, { historyID: string; endpointRef: string; timer?: ReturnType<typeof setTimeout>; failures: number }>();
   let pollGeneration = 0;
-  const streamSockets = new Map<string, { socket: WebSocket; historyID: string; endpointRef: string; closing: boolean }>();
+  const streamSockets = new Map<
+    string,
+    {
+      socket: WebSocket;
+      historyID: string;
+      endpointRef: string;
+      closing: boolean;
+      cancelFlush?: () => void;
+      isDrainingDone?: () => boolean;
+    }
+  >();
   const approvalDetailAttempts = new Set<string>();
   // The approvals whose decision is on its way (by request ID): their buttons wait for the answer,
   // whatever the task's polls and reloads make of its row meanwhile.
@@ -659,7 +674,7 @@ export function createChatController() {
   // A workspace chosen for one conversation's next message is not another's.
   if (untracked(pendingWorkspaceDir) && drafts.workspaceKey !== composerFileDraftKey(untracked(composerDraftScope))) pendingWorkspaceDir.set("");
 
-  const activeTaskItem = () => {
+  const activeTaskItem = computed(() => {
     const items = chatHistoryItems();
     for (let index = items.length - 1; index >= 0; index -= 1) {
       const item = items[index];
@@ -672,61 +687,37 @@ export function createChatController() {
       }
     }
     return null;
-  };
-  const composerHasInput = () => String(taskInput() || "").trim() !== "";
+  });
+  const composerHasInput = computed(() => String(taskInput() || "").trim() !== "");
   // A reply under way changes nothing about Send: a message sent meanwhile goes to the runtime as
   // any other, which steers the running task with it (or starts the next one once that finished).
   // The frame shows the reply runs (its border beam); Send stays Send.
-  const composerRunning = () => Boolean(activeTaskItem());
+  const composerRunning = computed(() => Boolean(activeTaskItem()));
   // `sending` covers one message's request only (submitTask), never the reply that follows.
-  const composerDisabled = () => Boolean(submitBlockedMessage()) || sending();
+  const composerDisabled = computed(() => Boolean(submitBlockedMessage()) || sending());
   // An edit sends text alone (its message's files go with it).
-  const sendDisabled = () => composerDisabled() || (!messageEdit() && composerFilesPending()) || !composerHasInput();
-  const composerActionLabel = () => {
+  const sendDisabled = computed(() => composerDisabled() || (!messageEdit() && composerFilesPending()) || !composerHasInput());
+  const composerActionLabel = computed(() => {
     // Enter is named only where it sends (lib/shortcutPolicy.ts, as the composer decides it).
     const enter = shortcutsEligible() ? " (Enter)" : "";
     if (messageEdit()) return `${t("chat_message_edit_send")}${enter}`;
     return `${t("chat_action_send")}${enter}`;
-  };
-  const composerPlaceholder = () => t("chat_input_placeholder", { name: displayAgentName() });
-  const composerAttachActive = () => Boolean(pendingWorkspaceDir());
-  const composerLLMProfileItems = (): ComposerProfileItem[] => {
-    // An incognito conversation without a picked profile runs on the `privacy` route's model.
-    const privacy = incognitoShown() ? composerPrivacyLLMProfile() : null;
-    const defaults = privacy || composerDefaultLLMProfile() || {};
-    const vendor = modelVendorMeta(defaults.modelName);
-    return [
-      {
-        id: "chat-llm-profile-default-route",
-        title: privacy ? t("chat_llm_profile_privacy") : t("chat_llm_profile_default"),
-        subtitle: defaults.modelName,
-        value: "",
-        image: vendor.icon || undefined,
-        icon: vendor.icon ? undefined : "PhCpu",
-      },
-      ...composerLLMProfiles().map((profile: any) => {
-        const meta = modelVendorMeta(profile.modelName);
-        return {
-          id: `chat-llm-profile-${profile.name}`,
-          title: profile.name,
-          subtitle: profile.modelName,
-          value: profile.name,
-          image: meta.icon || undefined,
-          icon: meta.icon ? undefined : "PhCpu",
-        };
-      }),
-    ];
-  };
-  const composerInputHistory = () => {
-    const items = chatHistoryItems();
-    const out: string[] = [];
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      if (String(items[i]?.role || "").trim().toLowerCase() !== "user") continue;
-      const text = String(items[i]?.text || "").trim();
-      if (text) out.push(text);
-    }
-    return out;
-  };
+  });
+  const composerPlaceholder = computed(() => t("chat_input_placeholder", { name: displayAgentName() }));
+  const composerAttachActive = computed(() => Boolean(pendingWorkspaceDir()));
+  const composerInputHistory = computed(
+    () => {
+      const items = chatHistoryItems();
+      const out: string[] = [];
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        if (String(items[i]?.role || "").trim().toLowerCase() !== "user") continue;
+        const text = String(items[i]?.text || "").trim();
+        if (text) out.push(text);
+      }
+      return out;
+    },
+    { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
+  );
   const mobileTopicSplitEnabled = () => consoleTopicsEnabled() && mobileMode();
 
   const visibleTopics = computed(() => {
@@ -907,6 +898,33 @@ export function createChatController() {
   const newTopicPage = () => creatingTopic() || !hasSelectedTopic();
   /** The conversation on screen is an incognito one, or a new topic that will be. */
   const incognitoShown = computed(() => consoleTopicsEnabled() && (newTopicPage() ? incognitoDraft() : selectedTopicIncognito()));
+  const composerLLMProfileItems = computed((): ComposerProfileItem[] => {
+    // An incognito conversation without a picked profile runs on the `privacy` route's model.
+    const privacy = incognitoShown() ? composerPrivacyLLMProfile() : null;
+    const defaults = privacy || composerDefaultLLMProfile() || {};
+    const vendor = modelVendorMeta(defaults.modelName);
+    return [
+      {
+        id: "chat-llm-profile-default-route",
+        title: privacy ? t("chat_llm_profile_privacy") : t("chat_llm_profile_default"),
+        subtitle: defaults.modelName,
+        value: "",
+        image: vendor.icon || undefined,
+        icon: vendor.icon ? undefined : "PhCpu",
+      },
+      ...composerLLMProfiles().map((profile: any) => {
+        const meta = modelVendorMeta(profile.modelName);
+        return {
+          id: `chat-llm-profile-${profile.name}`,
+          title: profile.name,
+          subtitle: profile.modelName,
+          value: profile.name,
+          image: meta.icon || undefined,
+          icon: meta.icon ? undefined : "PhCpu",
+        };
+      }),
+    ];
+  });
   /** The button stands on the new-topic page, where it turns the mode on, and in an incognito topic, where it leaves it. */
   const incognitoButtonShown = () => consoleTopicsEnabled() && !chatReadonly() && showChatPane() && (newTopicPage() || selectedTopicIncognito());
   const incognitoButtonLabel = () => (newTopicPage() ? t("chat_incognito") : t("chat_incognito_leave"));
@@ -2770,6 +2788,7 @@ export function createChatController() {
     const active = key ? streamSockets.get(key) : undefined;
     if (!active) return;
     active.closing = true;
+    active.cancelFlush?.();
     try {
       active.socket.close();
     } catch {
@@ -2782,21 +2801,32 @@ export function createChatController() {
     for (const taskID of [...streamSockets.keys()]) closeTaskStream(taskID);
   }
 
-  function patchHistoryItem(id: string, patch: Record<string, unknown>) {
-    const items = untracked(chatHistoryItems);
+  function applyHistoryPatch(items: HistoryItem[], id: string, patch: Record<string, unknown>): HistoryItem[] {
     const index = items.findIndex((item) => item.id === id);
-    if (index < 0) return;
+    if (index < 0) return items;
+    const current = items[index] as Record<string, unknown>;
+    const keys = Object.keys(patch);
+    if (keys.length === 0 || keys.every((k) => current[k] === patch[k])) return items;
     const next = items.slice();
-    next[index] = { ...next[index], ...patch };
-    replaceHistoryItems(next);
+    next[index] = { ...items[index], ...patch };
+    return next;
   }
 
-  function resolveAgentHistoryID(taskID: string, preferred = "") {
-    const items = untracked(chatHistoryItems);
+  function patchHistoryItem(id: string, patch: Record<string, unknown>) {
+    const current = untracked(chatHistoryItems);
+    const next = applyHistoryPatch(current, id, patch);
+    if (next !== current) replaceHistoryItems(next);
+  }
+
+  function resolveAgentHistoryIDIn(items: HistoryItem[], taskID: string, preferred = "") {
     if (preferred && items.some((item) => item.id === preferred)) return preferred;
     const key = String(taskID || "").trim();
     if (!key) return "";
     return String(items.find((item) => String(item?.role || "") === "agent" && String(item?.taskId || "").trim() === key)?.id || "").trim();
+  }
+
+  function resolveAgentHistoryID(taskID: string, preferred = "") {
+    return resolveAgentHistoryIDIn(untracked(chatHistoryItems), taskID, preferred);
   }
 
   function patchAgentHistoryItem(taskID: string, historyID: string, patch: Record<string, unknown>) {
@@ -2811,7 +2841,14 @@ export function createChatController() {
     if (!key || !supportsConsoleTaskStream(endpointRef)) return;
     const existing = streamSockets.get(key);
     // A socket dropped while the page was in the background is replaced.
-    if (existing && existing.historyID === historyID && existing.endpointRef === endpointRef && existing.socket.readyState <= WebSocket.OPEN) return;
+    if (
+      existing &&
+      existing.historyID === historyID &&
+      existing.endpointRef === endpointRef &&
+      (existing.socket.readyState <= WebSocket.OPEN || existing.isDrainingDone?.())
+    ) {
+      return;
+    }
     closeTaskStream(key);
     // Followed from here on, as a poll's task is (pollTask): until it ends or the conversation is left.
     if (!trackedTasks.has(key)) trackedTasks.set(key, { historyID, endpointRef, failures: 0 });
@@ -2835,47 +2872,257 @@ export function createChatController() {
       console.warn("chat: task stream", errorMessage(error, ""));
       return;
     }
-    const entry = { socket, historyID, endpointRef, closing: false };
+    // Coalesce metadata bursts with setTimeout (never requestAnimationFrame, which is 0 Hz inside
+    // nsh's hidden <iframe> in Gecko/Firefox) and pace streamed reply text through `nextStreamPrefix`
+    // at ~45 Hz (`STREAM_TICK_MS`) so bursty 40-150 ms snapshots flow smoothly instead of jumping.
+    const STREAM_COALESCE_MS = 32;
+    let pendingFrames: any[] = [];
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let paceTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastFlushAt = -Infinity;
+    let shownText: string | null = null;
+    let targetText: string | null = null;
+    let streamStarted = false;
+    let terminalDone = false;
+    let terminalStatus = "";
+    let finishTicks = 0;
+
+    const clearPaceTimer = () => {
+      if (paceTimer !== undefined) {
+        clearTimeout(paceTimer);
+        paceTimer = undefined;
+      }
+    };
+    const cancelFlush = () => {
+      if (flushTimer !== undefined) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+      }
+      clearPaceTimer();
+      pendingFrames = [];
+      targetText = null;
+      terminalDone = false;
+    };
+    const isDrainingDone = () =>
+      terminalDone && targetText !== null && shownText !== targetText;
+
+    const entry = { socket, historyID, endpointRef, closing: false, cancelFlush, isDrainingDone };
     streamSockets.set(key, entry);
+
+    const completeTerminalStream = () => {
+      closeTaskStream(key);
+      if (viewActive && generation === pollGeneration && trackedTasks.has(key)) {
+        scheduleTaskPoll(key, historyID, endpointRef, 0);
+      }
+    };
+
+    const stepStreamText = () => {
+      paceTimer = undefined;
+      if (streamSockets.get(key) !== entry || targetText === null) return;
+      const currentShown = shownText ?? "";
+      if (currentShown === targetText) {
+        if (terminalDone) {
+          if (terminalStatus) patchAgentHistoryItem(key, historyID, { status: terminalStatus });
+          completeTerminalStream();
+        }
+        return;
+      }
+      if (terminalDone) finishTicks += 1;
+      const nextShown =
+        untracked(reduceMotion) || (terminalDone && finishTicks >= 8)
+          ? targetText
+          : nextStreamPrefix(currentShown, targetText, { finishing: terminalDone });
+      shownText = nextShown;
+      const doneNow = terminalDone && nextShown === targetText;
+      const patch: Record<string, unknown> = { text: nextShown, awaiting: false };
+      if (doneNow && terminalStatus) patch.status = terminalStatus;
+      patchAgentHistoryItem(key, historyID, patch);
+      if (doneNow) {
+        completeTerminalStream();
+        return;
+      }
+      if (nextShown !== targetText) {
+        paceTimer = setTimeout(stepStreamText, STREAM_TICK_MS);
+      }
+    };
+
+    const scheduleTextPace = () => {
+      if (paceTimer === undefined && targetText !== null && shownText !== targetText) {
+        paceTimer = setTimeout(stepStreamText, STREAM_TICK_MS);
+      }
+    };
+
+    const flushStreamFrames = () => {
+      flushTimer = undefined;
+      if (streamSockets.get(key) !== entry || pendingFrames.length === 0) return;
+      lastFlushAt = Date.now();
+      const batchFrames = pendingFrames;
+      pendingFrames = [];
+      let items = untracked(chatHistoryItems);
+      const startItems = items;
+      let refreshActivity = false;
+      let closeNow = false;
+      for (const frame of batchFrames) {
+        if (typeof frame.user_reaction === "string" && frame.user_reaction.trim() !== "") {
+          items = applyUserReaction(items, key, frame.user_reaction, endpointRef);
+        }
+        const targetID = resolveAgentHistoryIDIn(items, key, historyID);
+        const existingItem = (targetID ? items.find((item) => item.id === targetID) : null) || null;
+        const isPreview = frame.preview === true;
+        const patch: Record<string, unknown> = {};
+        if (Array.isArray(frame.attachments)) patch.attachments = frame.attachments;
+        if (frame.plan && typeof frame.plan === "object") patch.plan = normalizePlan(frame.plan);
+        if (Array.isArray(frame.insights) && frame.insights.length > 0) patch.insights = normalizeInsights(frame.insights);
+        if (Array.isArray(frame.questions) && frame.questions.length > 0) patch.questions = normalizeQuestions(frame.questions);
+        if (Array.isArray(frame.elevations) && frame.elevations.length > 0) patch.elevations = normalizeElevations(frame.elevations);
+        if (frame.activity && typeof frame.activity === "object") patch.activity = normalizeActivity(frame.activity);
+        if (typeof frame.reasoning === "string" && frame.reasoning.trim() !== "") patch.reasoning = normalizeReasoning(frame.reasoning);
+
+        const nextStatus = typeof frame.status === "string" && frame.status !== "" ? normalizeTaskStatus(frame.status) : "";
+
+        if (frame.done && frame.user_reaction && !frame.text && !frame.error) {
+          clearPaceTimer();
+          shownText = "";
+          targetText = null;
+          terminalDone = false;
+          patch.text = "";
+          patch.awaiting = false;
+          if (nextStatus) patch.status = nextStatus;
+          closeNow = true;
+        } else if (frame.clear_text === true) {
+          // The text shown so far came from a response that called tools, not the reply.
+          clearPaceTimer();
+          shownText = "";
+          targetText = null;
+          streamStarted = false;
+          terminalDone = false;
+          finishTicks = 0;
+          patch.text = buildPollingHint(untracked(activeAgentName), t, historyPendingSeed(existingItem, key));
+          patch.awaiting = true;
+          if (nextStatus) patch.status = nextStatus;
+        } else if (!isPreview && typeof frame.error === "string" && frame.error !== "") {
+          clearPaceTimer();
+          shownText = frame.error;
+          targetText = frame.error;
+          terminalDone = false;
+          patch.text = frame.error;
+          patch.awaiting = false;
+          if (nextStatus) patch.status = nextStatus;
+          if (frame.done) closeNow = true;
+        } else if (!isPreview && typeof frame.text === "string" && frame.text !== "") {
+          if (shownText === null) {
+            shownText = existingItem && existingItem.awaiting !== true ? String(existingItem.text || "") : "";
+          }
+          const canPace =
+            !untracked(reduceMotion) &&
+            (streamStarted || existingItem?.awaiting === true || !frame.done);
+          streamStarted = true;
+          targetText = frame.text;
+          if (frame.done) {
+            terminalDone = true;
+            terminalStatus = nextStatus || "done";
+          }
+          if (!canPace) {
+            clearPaceTimer();
+            shownText = frame.text;
+            patch.text = frame.text;
+            patch.awaiting = false;
+            if (nextStatus) patch.status = nextStatus;
+            if (frame.done) closeNow = true;
+          } else {
+            if (shownText === "" || !frame.text.startsWith(shownText)) {
+              shownText = nextStreamPrefix(shownText, frame.text, {
+                first: shownText === "",
+                finishing: Boolean(frame.done),
+              });
+              patch.text = shownText;
+              patch.awaiting = false;
+            }
+            if (shownText === frame.text) {
+              clearPaceTimer();
+              patch.text = frame.text;
+              patch.awaiting = false;
+              if (frame.done) {
+                patch.status = terminalStatus || nextStatus || "done";
+                closeNow = true;
+              } else if (nextStatus) {
+                patch.status = nextStatus;
+              }
+            } else {
+              // Keep status running while the tail glides to completion so Markdown streaming
+              // options and the composer beam settle together with the final words.
+              patch.status = frame.done ? "running" : nextStatus || "running";
+            }
+          }
+        } else {
+          if (frame.done) {
+            if (targetText !== null && shownText !== targetText) {
+              terminalDone = true;
+              terminalStatus = nextStatus || "done";
+            } else {
+              if (nextStatus) patch.status = nextStatus;
+              closeNow = true;
+            }
+          } else if (nextStatus) {
+            patch.status = nextStatus;
+          }
+        }
+
+        if (targetID && Object.keys(patch).length > 0) {
+          items = applyHistoryPatch(items, targetID, patch);
+        }
+        if (patch.questions && taskWaitingForAnswer(existingItem) !== taskWaitingForAnswer({ ...existingItem, ...patch })) {
+          refreshActivity = true;
+        }
+      }
+      if (items !== startItems) replaceHistoryItems(items);
+      if (refreshActivity) void refreshTopicActivity();
+      if (closeNow) closeTaskStream(key);
+      else scheduleTextPace();
+    };
+
     socket.onmessage = (event) => {
       if (streamSockets.get(key) !== entry) return;
       const frame = safeJSON(typeof event.data === "string" ? event.data : "", null);
       if (!frame || typeof frame !== "object") return;
-      replaceHistoryItems(applyUserReaction(untracked(chatHistoryItems), key, frame.user_reaction, endpointRef));
-      const existingItem = untracked(chatHistoryItems).find((item) => item.id === historyID) || null;
-      const nextPlan = normalizePlan(frame.plan || existingItem?.plan);
-      const nextActivity = normalizeActivity(frame.activity || existingItem?.activity);
-      const isPreview = frame.preview === true;
-      const patch: Record<string, unknown> = {};
-      if (Array.isArray(frame.attachments)) patch.attachments = frame.attachments;
-      if (frame.plan && typeof frame.plan === "object") patch.plan = nextPlan;
-      if (Array.isArray(frame.insights) && frame.insights.length > 0) patch.insights = normalizeInsights(frame.insights);
-      if (Array.isArray(frame.questions) && frame.questions.length > 0) patch.questions = normalizeQuestions(frame.questions);
-      if (Array.isArray(frame.elevations) && frame.elevations.length > 0) patch.elevations = normalizeElevations(frame.elevations);
-      if (frame.activity && typeof frame.activity === "object") patch.activity = nextActivity;
-      if (typeof frame.reasoning === "string" && frame.reasoning.trim() !== "") patch.reasoning = normalizeReasoning(frame.reasoning);
-      if (frame.done && frame.user_reaction && !frame.text && !frame.error) {
-        patch.text = "";
-        patch.awaiting = false;
-      } else if (frame.clear_text === true) {
-        // The text shown so far came from a response that called tools, not the reply.
-        patch.text = buildPollingHint(activeAgentName(), t, historyPendingSeed(existingItem, key));
-        patch.awaiting = true;
-      } else if (!isPreview && typeof frame.text === "string" && frame.text !== "") {
-        patch.text = frame.text;
-        patch.awaiting = false;
-      } else if (!isPreview && typeof frame.error === "string" && frame.error !== "") {
-        patch.text = frame.error;
-        patch.awaiting = false;
+      pendingFrames.push(frame);
+      const immediate =
+        Boolean(frame.done) ||
+        frame.clear_text === true ||
+        Boolean(frame.user_reaction) ||
+        Boolean(frame.error) ||
+        Boolean(frame.questions) ||
+        Boolean(frame.elevations) ||
+        Boolean(frame.attachments);
+      const elapsed = Date.now() - lastFlushAt;
+      if (immediate || (flushTimer === undefined && elapsed >= STREAM_COALESCE_MS)) {
+        if (flushTimer !== undefined) {
+          clearTimeout(flushTimer);
+          flushTimer = undefined;
+        }
+        flushStreamFrames();
+      } else if (flushTimer === undefined) {
+        flushTimer = setTimeout(flushStreamFrames, Math.max(1, STREAM_COALESCE_MS - elapsed));
       }
-      if (typeof frame.status === "string" && frame.status !== "") patch.status = normalizeTaskStatus(frame.status);
-      if (Object.keys(patch).length > 0) patchAgentHistoryItem(key, historyID, patch);
-      // A question opened or closed: the topic list's mark follows now, not at its next poll.
-      if (patch.questions && taskWaitingForAnswer(existingItem) !== taskWaitingForAnswer({ ...existingItem, ...patch })) void refreshTopicActivity();
-      if (frame.done) closeTaskStream(key);
     };
     socket.onclose = () => {
-      if (streamSockets.get(key) === entry) streamSockets.delete(key);
+      if (streamSockets.get(key) === entry) {
+        if (!entry.closing && pendingFrames.length > 0) {
+          if (flushTimer !== undefined) {
+            clearTimeout(flushTimer);
+            flushTimer = undefined;
+          }
+          flushStreamFrames();
+        }
+        // If `done: true` was already received and the short tail glide is finishing, keep the
+        // entry alive for those last few ticks; `completeTerminalStream` will tear it down.
+        if (!entry.closing && isDrainingDone()) {
+          scheduleTextPace();
+          return;
+        }
+        cancelFlush();
+        streamSockets.delete(key);
+      }
     };
     socket.onerror = () => {
       // Polling stays active as the fallback path.
@@ -3067,6 +3314,10 @@ export function createChatController() {
       if (!viewActive) return;
       replaceHistoryItems(applyUserReaction(untracked(chatHistoryItems), key, detail?.user_reaction, endpointRef));
       const status = normalizeTaskStatus(detail?.status);
+      if (isTerminalStatus(status) && streamSockets.get(key)?.isDrainingDone?.()) {
+        if (generation === pollGeneration) scheduleTaskPoll(key, historyID, endpointRef, 60);
+        return;
+      }
       const resolvedID = resolveAgentHistoryID(taskID, historyID);
       const existing = untracked(chatHistoryItems).find((item) => item.id === resolvedID) || null;
       const pendingSeed = historyPendingSeed(existing, taskID);
@@ -3235,9 +3486,33 @@ export function createChatController() {
       }
       if (draftKey !== composerFileDraftKey(untracked(composerDraftScope))) return false;
       items.sort(compareTopicsNewestFirst);
+      const prevTopics = untracked(topics);
+      const prevByID = new Map(prevTopics.map((item) => [normalizeTopicID(item?.id), item]));
+      const sameTopicEntry = (a: any, b: any) => {
+        if (a === b) return true;
+        if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+        const keysA = Object.keys(a);
+        const keysB = Object.keys(b);
+        if (keysA.length !== keysB.length) return false;
+        for (const k of keysB) {
+          if (k === "tags") {
+            if (!sameTopicTags(a.tags || [], b.tags || [])) return false;
+          } else if (Array.isArray(a[k]) && Array.isArray(b[k])) {
+            if (a[k].length !== b[k].length || a[k].some((v: unknown, idx: number) => v !== b[k][idx])) return false;
+          } else if (a[k] !== b[k]) {
+            return false;
+          }
+        }
+        return true;
+      };
+      for (let i = 0; i < items.length; i += 1) {
+        const prev = prevByID.get(normalizeTopicID(items[i]?.id));
+        if (prev && sameTopicEntry(prev, items[i])) items[i] = prev;
+      }
+      const sameTopicsList = items.length === prevTopics.length && items.every((item, idx) => item === prevTopics[idx]);
       topicsKept = endpointRef === untracked(submitEndpointRef) ? { endpointRef, cursor: String(data?.next_cursor || "").trim() } : null;
       batch(() => {
-        topics.set(items);
+        if (!sameTopicsList) topics.set(items);
         topicsNextCursor.set(String(data?.next_cursor || "").trim());
         topicsLoadError.set("");
         topicsFromLastTime.set(false);
@@ -4341,15 +4616,17 @@ export function createChatController() {
   //
   // While a reply runs (or waits on an approval or a question) no message can be edited, and an
   // edit already open cannot be sent: the runtime refuses it too, rather than stopping the work.
-  const messageEditBlocked = () =>
-    sending() ||
-    Boolean(activeTaskItem()) ||
-    chatReadonly() ||
-    !consoleTopicsEnabled() ||
-    creatingTopic() ||
-    !hasSelectedTopic() ||
-    selectedTopicIsCron() ||
-    selectedTopicIsAgent();
+  const messageEditBlocked = computed(
+    () =>
+      sending() ||
+      Boolean(activeTaskItem()) ||
+      chatReadonly() ||
+      !consoleTopicsEnabled() ||
+      creatingTopic() ||
+      !hasSelectedTopic() ||
+      selectedTopicIsCron() ||
+      selectedTopicIsAgent(),
+  );
   const canEditMessage = (item: HistoryItem) => {
     if (messageEditBlocked() || !editableMessage(item)) return false;
     // A canvas's action was not typed: there is nothing of the person's to edit in it.

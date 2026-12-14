@@ -11,19 +11,21 @@ import type { JSX, ViewRef } from "nsh";
 import {
   Canvas,
   cleanup,
+  computed,
   createAnimatedValue,
   createMotion,
   Easing,
   effect,
   Image,
   platform,
+  signal,
   Text,
   token,
   untracked,
   View,
   windowSize,
 } from "nsh";
-import { MOTION_EASE, MOTION_SLOW, motionMs } from "../motion/tokens";
+import { MOTION_EASE, MOTION_NORMAL, MOTION_SLOW, motionMs } from "../motion/tokens";
 import { ICONS } from "../icons";
 import { Button, Icon, StatusMark, Tip, TipButton } from "../ui";
 import { approvalParameterEntries, pluginInstallApproval, skillInstallApproval } from "../../lib/core/chat-approvals.js";
@@ -176,16 +178,21 @@ function ReplyAuthorLine(props: { author: ReplyAuthor }) {
  * the copy icon's 14pt box and nothing scales, so the bubble never shifts; with reduced motion the
  * whole check shows at once.
  */
+const COPY_ICON_TINT = computed(() => token("muted-foreground") as string);
+const COPY_CHECK_COLOR = computed(() => String(token("blue")));
+
 function CopyButton(props: { copied: boolean; copySeq: number; label: string; onPress: () => void }) {
   const stroke = checkStroke(CHECK_SIZE);
   const dash = checkDash(stroke);
   const drawn = createAnimatedValue(0);
+  const canvasMounted = signal(untracked(() => props.copied));
   cleanup(() => void drawn.stop());
   let seen = untracked(() => props.copySeq);
   effect(() => {
     const seq = props.copySeq;
     const copied = props.copied;
     untracked(() => {
+      if (copied && !canvasMounted()) canvasMounted.set(true);
       const action = checkAction(seen, seq, copied, motionMs(1) === 0);
       seen = seq;
       if (action === "show") drawn.set(1);
@@ -215,37 +222,39 @@ function CopyButton(props: { copied: boolean; copySeq: number; label: string; on
         src={ICONS.PhCopy}
         accessibilityElementsHidden
         class="overflow-hidden absolute transition duration-150"
-        style={{ width: CHECK_SIZE, height: CHECK_SIZE, tintColor: token("muted-foreground") as string, opacity: props.copied ? 0 : 1 }}
+        style={{ width: CHECK_SIZE, height: CHECK_SIZE, tintColor: COPY_ICON_TINT(), opacity: props.copied ? 0 : 1 }}
       />
       {/* The check appears at once (its stroke is what moves) and fades when it expires; its test id
-          marks it only while it holds. */}
-      <Canvas
-        accessibilityElementsHidden
-        testID={props.copied ? "chat-copy-check" : undefined}
-        class="absolute"
-        style={{
-          width: CHECK_SIZE,
-          height: CHECK_SIZE,
-          opacity: props.copied ? 1 : 0,
-          transitionProperty: "opacity",
-          transitionDuration: props.copied ? 0 : motionMs(150),
-          pointerEvents: "none",
-        }}
-        draw={(cx) => {
-          const [a, b, c] = stroke.points;
-          cx.strokeStyle = String(token("blue"));
-          cx.lineWidth = stroke.width;
-          cx.lineCap = "round";
-          cx.lineJoin = "round";
-          cx.setLineDash(dash.segments);
-          cx.lineDashOffset = drawn.interpolate({ inputRange: [0, 1], outputRange: [checkDashOffset(stroke, 0), checkDashOffset(stroke, 1)] });
-          cx.beginPath();
-          cx.moveTo(a[0], a[1]);
-          cx.lineTo(b[0], b[1]);
-          cx.lineTo(c[0], c[1]);
-          cx.stroke();
-        }}
-      />
+          marks it only while it holds. Mounted lazily so idle rows carry no Canvas backing store. */}
+      <If when={canvasMounted()}>
+        <Canvas
+          accessibilityElementsHidden
+          testID={props.copied ? "chat-copy-check" : undefined}
+          class="absolute"
+          style={{
+            width: CHECK_SIZE,
+            height: CHECK_SIZE,
+            opacity: props.copied ? 1 : 0,
+            transitionProperty: "opacity",
+            transitionDuration: props.copied ? 0 : motionMs(150),
+            pointerEvents: "none",
+          }}
+          draw={(cx) => {
+            const [a, b, c] = stroke.points;
+            cx.strokeStyle = COPY_CHECK_COLOR();
+            cx.lineWidth = stroke.width;
+            cx.lineCap = "round";
+            cx.lineJoin = "round";
+            cx.setLineDash(dash.segments);
+            cx.lineDashOffset = drawn.interpolate({ inputRange: [0, 1], outputRange: [checkDashOffset(stroke, 0), checkDashOffset(stroke, 1)] });
+            cx.beginPath();
+            cx.moveTo(a[0], a[1]);
+            cx.lineTo(b[0], b[1]);
+            cx.lineTo(c[0], c[1]);
+            cx.stroke();
+          }}
+        />
+      </If>
     </TipButton>
   );
 }
@@ -467,6 +476,36 @@ export function ChatHistoryItem(props: {
     ctx.onPreviewFile({ ...previewItems[index], previewItems });
   }
 
+  // A reply whose awaiting cursor just gave way to its first streamed words eases into place on
+  // the compositor (`opacity` + a subtle 3pt settle), without animating history loads or switches.
+  const replyReveal = createMotion();
+  let revealID = "";
+  let revealWasAwaiting = false;
+  effect(() => {
+    const id = String(item()?.id ?? "");
+    const awaiting = awaitingReply();
+    const visible = bubbleVisible() && !awaiting && !(questionOpen() && item()?.awaiting);
+    untracked(() => {
+      if (id !== revealID) {
+        revealID = id;
+        revealWasAwaiting = awaiting;
+        replyReveal.reset();
+        return;
+      }
+      if (revealWasAwaiting && visible) {
+        revealWasAwaiting = false;
+        void replyReveal.play({
+          duration: MOTION_NORMAL,
+          easing: MOTION_EASE,
+          keyframes: { opacity: [0, 1], translateY: [3, 0] },
+        });
+      } else if (awaiting) {
+        revealWasAwaiting = true;
+        replyReveal.reset();
+      }
+    });
+  });
+
   const author = () => ctx.replyAuthor?.() ?? null;
   const statusCardShown = () => Boolean(item()?.plan || taskActivity() || reasoningVisible() || processesLive());
   const agentBody = () => (
@@ -560,17 +599,19 @@ export function ChatHistoryItem(props: {
         <BlinkCursor label={item()?.text} testID="chat-awaiting" />
       </If>
       <If when={bubbleVisible() && !awaitingReply() && !(questionOpen() && item()?.awaiting)}>
-        <ChatRichContent
-          source={String(item()?.text ?? "")}
-          ownerKey={`${item()?.id}:reply`}
-          endpointRef={ctx.endpointRef()}
-          fallbackTopicID={ctx.topicID()}
-          autoPreview={autoPreview()}
-          streaming={streaming()}
-          previews={ctx.previews}
-          onOpenCanvas={ctx.onOpenCanvas}
-          class={status() === "failed" ? "opacity-90" : ""}
-        />
+        <View style={replyReveal.style}>
+          <ChatRichContent
+            source={String(item()?.text ?? "")}
+            ownerKey={`${item()?.id}:reply`}
+            endpointRef={ctx.endpointRef()}
+            fallbackTopicID={ctx.topicID()}
+            autoPreview={autoPreview()}
+            streaming={streaming()}
+            previews={ctx.previews}
+            onOpenCanvas={ctx.onOpenCanvas}
+            class={status() === "failed" ? "opacity-90" : ""}
+          />
+        </View>
       </If>
       <If when={sources().length && isTerminalStatus(status())}>
         <ChatSoloSources
@@ -776,10 +817,10 @@ export function ChatHistoryItem(props: {
 
   // The room a sent message leaves on its left, and a reply on its right (the Vue console's
   // clamp(48px, 10vw, 144px) and clamp(10px, 2vw, 36px)).
-  const sideRoom = () => {
+  const sideRoom = computed(() => {
     const width = windowSize().width;
     return isAgent() ? Math.min(36, Math.max(10, width * 0.02)) : Math.min(144, Math.max(48, width * 0.1));
-  };
+  });
 
   return (
     <View
