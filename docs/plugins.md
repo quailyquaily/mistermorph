@@ -291,6 +291,16 @@ It talks to the Console through the web view's messages, as JSON:
 `chat` in `init` is false when the page is open on its own. An action without a command fails
 there, so a page hides the buttons that need the agent.
 
+**Following live conversations.** Every hook and every shell command of a conversation (including a
+scheduled job recorded under a topic) gets `MISTERMORPH_SESSION_ID`. A plugin whose page shows work
+tied to conversations writes that key as it is into `state.json`—or takes `session` from the
+`action` answer when the page itself started the task—and passes the keys it cares about in
+`watch` (each `watch` replaces the earlier list). The Console answers with `sessions` and sends
+another whenever a watched key moves between `"running"`, `"waiting"` (paused on an approval or a
+question to the person) and idle; idle and unknown keys are left out, so an absent key means
+nothing is running there. `open_session` switches the conversation beside the page when `chat` is
+true and the conversation exists.
+
 **Opening it.**
 
 - **Settings › Plugins**, the plugin, **Open**: the page in a dialog, beside no chat.
