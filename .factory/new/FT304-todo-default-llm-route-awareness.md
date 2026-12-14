@@ -69,3 +69,11 @@ Test result: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (
 Not checked: the full Console test suite and the headless-web tests; only the TODO, profile, cron-topic and sidebar suites were run. The UI change was not looked at in a browser.
 
 Nothing written outside the worktree and its TMPDIR, other than shared build caches.
+
+## factory · review · 2026-12-14 09:05
+head: ca786ca015fbcbd4003cb4ca38739bc5a16f3b34
+verdict: fix
+fix:
+- [P1] docs/runtime-api.full.openapi.yaml:6271: the new `jobs_default_route` description is an unquoted plain scalar containing "configured): resolved"; the colon+space makes the whole OpenAPI file fail to parse. Quote the description (or use `>-`, or replace the colon with a comma).
+notes:
+- [P3] internal/daemonruntime/server_todo_tasks_test.go:186 and :239: both new subtests give the main_loop profile `inference_provider: "ollama"`, which the resolver rejects, so main_loop never resolves and the main loop's default silently equals the built-in one; the `llm_default_route` assertions there cannot tell the two apart. Use a valid provider such as `xai`. (TestTodoTasksRouteRoundTrip does catch the bug on PUT, so this is weak coverage, not a gap.)
