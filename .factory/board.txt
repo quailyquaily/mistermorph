@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-1 at your gates | 0 with the agent | 288 done | 40 sent back
-Drawn Dec 14, 00:32 | https://github.com/quailyquaily/mistermorph
+2 at your gates | 1 with the agent | 289 done | 41 sent back
+Drawn Dec 14, 09:35 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (4)                                 never built
     FT9     38d  Guard: redact streamed tool output instead of dropping it
@@ -9,30 +9,33 @@ BACKLOG (4)                                 never built
     FT247   11d  Desktop updater: use nsh's native updater (download,
                  auto-install, restart)
     FT252   10d  Mobile "App JS VM" usage card: expose JS VM sampling from nsh
-    FT285    1d  Journal: rotate the SQLite event log instead of the old JSONL
+    FT285    2d  Journal: rotate the SQLite event log instead of the old JSONL
                  segments
 
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (0)                                  avg stay 35m
-    Nothing here
+REVIEW (1)                                  avg stay 35m
+    FT304    9m  Console TODO: the default model it shows is the main loop's,
+                 not the one jobs run (round 2)
 
-READY (1) [!]                               avg stay 5h
-  * FT296    6h  Android: restore box shadows on bottom nav, capsule and toolbar
+READY (2) [!]                               avg stay 5h
+  * FT303    1h  Phone bottom navigation: narrow the expanded capsule for four
+                 items
+                 > Check, then ship
+  * FT302    3m  Drop the description under the plugins dialog title
                  > Check, then ship
 
-DONE (288)
-    FT301    1m  Voice mode: show who is talking, keep both sides' last words,
+DONE (289)
+    FT296    8h  Android: restore box shadows on bottom nav, capsule and toolbar
+    FT301    9h  Voice mode: show who is talking, keep both sides' last words,
                  close button only (round 3)
                  ! Check the file: a section heading not in the form ## name ·
                    YYYY-MM-DD HH:MM
-    FT292    8h  Remove the calendar view from jobs
-    FT293    8h  Topic list load size, hide "load old" button, drop composer
+    FT292   17h  Remove the calendar view from jobs
+    FT293   17h  Topic list load size, hide "load old" button, drop composer
                  disclaimer (round 2)
-    FT294    8h  Reorder jobs/contacts; move contacts entry into More menu on
-                 mobile (round 2)
-    ... 284 more in .factory/done/
+    ... 285 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
