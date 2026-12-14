@@ -3,7 +3,7 @@
 // app the GPUI shell in desktop/nsh answers it natively; in the phone app, which has no embedding
 // app, lib/mobileHost.ts answers it inside the app. Pages never touch any of them directly: they use
 // the functions below, and only this file knows a host exists.
-import { Clipboard, host, locale, openUrl, platform } from "nsh";
+import { Clipboard, host, locale, openUrl, platform, signal } from "nsh";
 import { cacheClear } from "./core/resource-cache.js";
 import * as mobileHost from "./mobileHost";
 import { type BrowserInfo, browserTarget, type DownloadTarget, nativeTarget, UNKNOWN_TARGET } from "./downloadTarget";
@@ -61,6 +61,28 @@ let config: Boot = {
 
 let hosted = false;
 
+/**
+ * The desktop app's own console server (its local core) as its host reported it at boot: origin ""
+ * when the app opened on a remote server and has not started the local core. A remote server the
+ * user chose on the login page takes its place in `config` (`setServer`), and `useLocalServer`
+ * brings it back.
+ */
+let hostServer: { origin: string; basePath: string; secureContext?: boolean } = { origin: "", basePath: "/" };
+let serverRevision = 0;
+const serverSeq = signal(0);
+const touchServer = () => serverSeq.set(++serverRevision);
+
+/** A saved server address as the place the Console talks to (`origin`, `basePath`, `secureContext`). */
+function serverConfig(server: { origin: string; basePath: string }): Partial<Boot> {
+  // On a phone only HTTPS is encrypted; on the desktop a loopback HTTP origin is an SSH tunnel on
+  // this computer, which InsecureBanner works out from `origin()` when `secureContext` is unset.
+  return {
+    origin: server.origin,
+    basePath: server.basePath,
+    secureContext: config.runtime === "mobile" ? server.origin.startsWith("https:") : undefined,
+  };
+}
+
 /** Reads the host's boot data; App.tsx mounts after it. Without a host (tests), defaults stay. */
 export async function boot(overrides: Partial<Boot> = {}) {
   try {
@@ -73,12 +95,20 @@ export async function boot(overrides: Partial<Boot> = {}) {
     config = { ...config, languages: [locale()] };
   }
   config = { ...config, ...overrides };
+  hostServer = { origin: config.origin, basePath: config.basePath, secureContext: config.secureContext };
+  // The desktop app on a remote server the user chose: the Console talks to that one.
+  if (config.runtime === "desktop") {
+    const remote = mobileHost.parseServer(config.kv[mobileHost.SERVER_KEY] || "");
+    if (remote) config = { ...config, ...serverConfig(remote) };
+  }
+  touchServer();
   if (hosted) {
     hostChannel.on("morph.kv", (change: unknown) => {
       const { key, value } = (change || {}) as { key?: string; value?: string | null };
       if (!key) return;
       if (value === null || value === undefined) delete config.kv[key];
       else config.kv[key] = value;
+      if (key === mobileHost.SERVER_KEY) touchServer();
       for (const listener of kvListeners) listener(key);
     });
   }
@@ -102,12 +132,20 @@ export const shellInfo = (): ShellInfo | null =>
 export const isBrowser = () => !MOBILE && config.runtime === "web" && shellInfo() === null;
 export const languages = () => config.languages;
 export const initialLocation = () => config.location || "/";
-export const basePath = () => config.basePath || "/";
-export const origin = () => config.origin;
+export const basePath = () => {
+  void serverSeq();
+  return config.basePath || "/";
+};
+export const origin = () => {
+  void serverSeq();
+  return config.origin;
+};
 /** The browser's `isSecureContext`, or null when the host did not report it. */
-export const secureContext = (): boolean | null =>
-  typeof config.secureContext === "boolean" ? config.secureContext : null;
-/** Whether the host offers an optional feature: `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
+export const secureContext = (): boolean | null => {
+  void serverSeq();
+  return typeof config.secureContext === "boolean" ? config.secureContext : null;
+};
+/** Whether the host offers an optional feature: `remoteServer` (the desktop app can open on a remote server), `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
 export const hasFeature = (name: string) => config.features.includes(name);
 
 /* ---------- the hardware keyboard (phone app) ---------- */
@@ -123,22 +161,60 @@ export const physicalKeyboard = (): PhysicalKeyboard => (MOBILE ? mobileHost.phy
 
 /* ---------- the server (phone app) ---------- */
 
-/** The console server's address the phone app talks to, `""` before the user entered one. */
-export const serverAddress = () => (isMobile() ? (mobileHost.parseServer(config.kv[mobileHost.SERVER_KEY] || "")?.address ?? "") : "");
+/**
+ * The console server's address the user entered: the one the phone app talks to (`""` before the
+ * user entered one), or the remote server the desktop app talks to instead of its own local core
+ * (`""` on the local core).
+ */
+export const serverAddress = () => {
+  void serverSeq();
+  return isMobile() || isDesktop() ? (mobileHost.parseServer(config.kv[mobileHost.SERVER_KEY] || "")?.address ?? "") : "";
+};
 
 /**
- * Points the phone app at another console server: saves the address and changes `origin()` and
+ * Whether the user may choose the console server on the login page: the phone app (it has no server
+ * of its own), and the desktop app whose host can open on a remote server (`remoteServer`), which
+ * then chooses between its local core and a remote server.
+ */
+export const canChooseServer = () => isMobile() || (isDesktop() && hasFeature("remoteServer"));
+
+/** The desktop app talks to a remote server, not to its own local core. */
+export const onRemoteServer = () => isDesktop() && serverAddress() !== "";
+
+/**
+ * Points the app at another console server: saves the address and changes `origin()` and
  * `basePath()`. The caller re-reads them (`configureApiBase`) and drops the old server's session.
- * Returns the address as saved, or null when `raw` is no http(s) address.
+ * Returns the address as saved, or null when `raw` is no http(s) address. The desktop app opens on
+ * it from then on, without starting its local core.
  */
 export function setServer(raw: string): string | null {
   const server = mobileHost.parseServer(raw);
   if (!server) return null;
   // Another server's answers are not this one's.
   cacheClear();
-  config = { ...config, origin: server.origin, basePath: server.basePath, secureContext: server.origin.startsWith("https:") };
+  config = { ...config, ...serverConfig(server) };
   localStore.setItem(mobileHost.SERVER_KEY, server.address);
+  touchServer();
   return server.address;
+}
+
+/**
+ * Points the desktop app back at its own local core and forgets the remote server. `"here"`: the
+ * local core runs, and `origin()` and `basePath()` are its own again (the caller re-reads them and
+ * drops the remote server's session, as after `setServer`). `"starting"`: the app opened on the
+ * remote server, so the local core is not running; the host starts it and opens the app again on it.
+ */
+export async function useLocalServer(): Promise<"here" | "starting"> {
+  cacheClear();
+  localStore.removeItem(mobileHost.SERVER_KEY);
+  if (hostServer.origin) {
+    config = { ...config, origin: hostServer.origin, basePath: hostServer.basePath, secureContext: hostServer.secureContext };
+    touchServer();
+    return "here";
+  }
+  touchServer();
+  await hostChannel.call("morph.desktop.useLocal", {});
+  return "starting";
 }
 
 /* ---------- saved values ---------- */

@@ -6,18 +6,19 @@
 // (lib/platform.ts `resolveDroppedFiles`), and only the desktop app has such a host: a browser
 // never tells a page where a dropped file is.
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "../../lib/core/endpoints.js";
-import { hasFeature, isDesktop, type DroppedFiles, type PickedFile } from "../../lib/platform";
+import { hasFeature, isDesktop, onRemoteServer, type DroppedFiles, type PickedFile } from "../../lib/platform";
 
 /** Whether drops from the file manager can be taken at all: the desktop app with a host that reads them. */
 export const fileDropAvailable = () => isDesktop() && hasFeature("fileDrop");
 
 /**
  * Whether a directory of this machine is one the agent at `endpointRef` can work in: the desktop
- * app's own agent only. Any other agent runs elsewhere, where the path names nothing (or something
- * else), so it is never sent one (the same rule as the workspace dialog's native folder picker).
+ * app's own agent only, on its local core. Any other agent runs elsewhere, as does a remote
+ * server's own, where the path names nothing (or something else), so it is never sent one (the
+ * same rule as the workspace dialog's native folder picker).
  */
 export function localDirectoryUsable(endpointRef: string): boolean {
-  return isDesktop() && String(endpointRef || "").trim() === CONSOLE_LOCAL_ENDPOINT_REF;
+  return isDesktop() && !onRemoteServer() && String(endpointRef || "").trim() === CONSOLE_LOCAL_ENDPOINT_REF;
 }
 
 /** The `file:` URLs of a drop event, in their order, without blanks. */

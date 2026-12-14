@@ -155,9 +155,17 @@ async function fetchConsoleAuthConfig() {
   return apiFetch("/auth/config", { noAuth: true });
 }
 
-async function ensureConsoleSession() {
+/**
+ * A session: the one held, or, from a console without a password, a new one. `manual` is a press of
+ * Log in; without it (the router, the login page opening) a user who logged out by hand stays
+ * logged out (`authState.loggedOut()`).
+ */
+async function ensureConsoleSession({ manual = false } = {}) {
   if (authValid.value) {
     return true;
+  }
+  if (!manual && authState.loggedOut()) {
+    return false;
   }
   const authConfig = await fetchConsoleAuthConfig();
   if (authConfig?.password_required !== false) {
