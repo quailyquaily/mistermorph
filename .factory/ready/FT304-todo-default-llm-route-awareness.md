@@ -92,3 +92,12 @@ Installs: none. Test result: `test -z "$(gofmt -l .)" && go vet ./... && go test
 Not checked: no Console sources changed this round, so `nsh check` / `scripts/test.sh` were not re-run (they passed in round 1). The UI change was not looked at in a browser.
 
 Nothing written outside the worktree and its TMPDIR, other than shared build caches.
+
+## factory · review · 2026-12-14 09:57
+head: 48bfa158bb76caba392851dbe98e8fa3078552b6
+verdict: pass
+notes:
+- [P3] internal/daemonruntime/server.go: `jobs_default_route` is omitted when the awareness route names a profile that is not configured, so the Console falls back to the built-in default; the runtime errors on that job instead of falling back. Pre-existing shape, same as `privacy`, and not part of this request.
+- [P3] a `/think` job with no profile runs the `think` route, but the Console still shows the awareness default before its first run. Outside the item's acceptance criteria.
+
+Checked: `origin/master...HEAD` (base a96ba116, head 48bfa158), all 11 changed files and both rounds. The round-1 P1 (OpenAPI file did not parse at ca786ca0, parses at HEAD) and P3 (test fixture's main_loop profile now resolves, so the two defaults are told apart) are fixed — reverting the vendor or the route makes the round-trip test and both new subtests fail. `test` (gofmt, vet, `go test ./...`) passes on a fresh run; `nsh check` passes and `scripts/test.sh` on 13 affected Console test files has 0 failures; `chat-cron-topics.test.mjs` 4/4 when run directly. Six resolving route shapes all gave `jobs_default_route` the same profile and model as the runtime's awareness route. Nothing written outside the worktree and its TMPDIR; the worktree is clean. No installs.
