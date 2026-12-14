@@ -180,7 +180,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			}
 			if !opened {
 				// Saved session is gone or cannot be reopened: fall back cleanly to a fresh session.
-				s.id = ""
+				s.setID("")
 			}
 		}
 		if !opened {
@@ -203,7 +203,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			return "", run, false, err
 		}
 		if result.SessionID != "" {
-			s.id = result.SessionID
+			s.setID(result.SessionID)
 		}
 		s.model = result.Models.Current
 		if s.id == "" {

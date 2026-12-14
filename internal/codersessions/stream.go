@@ -28,6 +28,7 @@ func reportSession(req Request, id string) {
 // matches the final output.
 type textStream struct {
 	buf       strings.Builder
+	segment   strings.Builder
 	needBreak bool
 }
 
@@ -36,6 +37,7 @@ func (ts *textStream) onTool() {
 	if ts.buf.Len() > 0 {
 		ts.needBreak = true
 	}
+	ts.segment.Reset()
 }
 
 // write appends delta and emits top-level EventTextDelta events, inserting a paragraph separator
@@ -52,7 +54,63 @@ func (ts *textStream) write(req Request, delta string) {
 		}
 	}
 	ts.buf.WriteString(delta)
+	ts.segment.WriteString(delta)
 	emitStream(req, Event{Kind: EventTextDelta, Text: delta})
+}
+
+// reconcile ensures finalText from a terminal result message is reflected in the stream
+// without duplicating text that was already streamed.
+func (ts *textStream) reconcile(req Request, finalText, lastBlock string) {
+	trimmedFinal := strings.TrimSpace(finalText)
+	if trimmedFinal == "" {
+		return
+	}
+	if ts.buf.Len() == 0 {
+		ts.write(req, trimmedFinal)
+		return
+	}
+	full := ts.buf.String()
+	trimmedFull := strings.TrimSpace(full)
+	seg := ts.segment.String()
+	trimmedSeg := strings.TrimSpace(seg)
+	if trimmedFull == trimmedFinal ||
+		trimmedSeg == trimmedFinal ||
+		strings.TrimSpace(lastBlock) == trimmedFinal ||
+		strings.HasSuffix(trimmedFull, "\n"+trimmedFinal) {
+		return
+	}
+	if strings.HasPrefix(finalText, full) {
+		if rem := finalText[len(full):]; rem != "" {
+			ts.needBreak = false
+			ts.write(req, rem)
+		}
+		return
+	}
+	if strings.HasPrefix(trimmedFinal, trimmedFull) {
+		if rem := trimmedFinal[len(trimmedFull):]; rem != "" {
+			ts.needBreak = false
+			ts.write(req, rem)
+		}
+		return
+	}
+	if seg != "" {
+		if strings.HasPrefix(finalText, seg) {
+			if rem := finalText[len(seg):]; rem != "" {
+				ts.needBreak = false
+				ts.write(req, rem)
+			}
+			return
+		}
+		if trimmedSeg != "" && strings.HasPrefix(trimmedFinal, trimmedSeg) {
+			if rem := trimmedFinal[len(trimmedSeg):]; rem != "" {
+				ts.needBreak = false
+				ts.write(req, rem)
+			}
+			return
+		}
+	}
+	ts.onTool()
+	ts.write(req, trimmedFinal)
 }
 
 func paragraphSeparator(prev, next string) string {

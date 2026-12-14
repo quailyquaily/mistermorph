@@ -7,18 +7,29 @@ package codersessions
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"runtime"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
+	"github.com/quailyquaily/mistermorph/internal/proctrack"
 )
+
+// ErrScopeBusy is returned when a scope already has a turn running for the requested backend.
+var ErrScopeBusy = errors.New("coder is already handling a task in this scope")
 
 type key struct{ scope, backend string }
 type session struct {
 	rpc            *rpc
+	idMu           sync.Mutex
 	id, cwd, model string
+	command        string
+	env            []string
 	bypass, busy   bool
 	cancel         context.CancelFunc
 	finished       chan struct{}
@@ -31,6 +42,28 @@ type session struct {
 	// seeded is true when s.id was seeded from Request.SessionID on a cold start for this turn.
 	seeded bool
 }
+
+func (s *session) setID(id string) {
+	s.idMu.Lock()
+	s.id = id
+	s.idMu.Unlock()
+}
+
+func (s *session) sessionID() string {
+	s.idMu.Lock()
+	id := s.id
+	s.idMu.Unlock()
+	return id
+}
+
+func (s *session) resetCodexThread() {
+	s.setID("")
+	s.model = ""
+	s.usage = nil
+	s.tokenTotal = 0
+	s.protocolUsage = false
+}
+
 type Sessions struct {
 	mu     sync.Mutex
 	items  map[key]*session
@@ -42,7 +75,7 @@ func (m *Sessions) SessionID(scope, backend string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if s := m.items[key{scope, backend}]; s != nil {
-		return s.id
+		return s.sessionID()
 	}
 	return ""
 }
@@ -68,8 +101,9 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	s := m.items[k]
 	if s != nil && s.busy {
 		m.mu.Unlock()
-		return "", fmt.Errorf("coder is already handling a task in this scope")
+		return "", ErrScopeBusy
 	}
+	envKey := canonicalEnv(req.Env)
 	// A server this task does not go on with is closed once the lock is released: closing waits
 	// for the process, and the other scopes' sessions must not wait with it. The session is busy
 	// by then, so nothing else starts in it meanwhile.
@@ -80,16 +114,21 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		s = nil
 	}
 	if s == nil {
-		s = &session{cwd: req.CWD, bypass: req.BypassApprovals}
+		s = &session{
+			cwd:     req.CWD,
+			command: req.Command,
+			env:     envKey,
+			bypass:  req.BypassApprovals,
+		}
 		m.items[k] = s
 	}
-	if s.rpc != nil && (s.rpc.ended() || s.bypass != req.BypassApprovals) {
+	if s.rpc != nil && (s.rpc.ended() || s.bypass != req.BypassApprovals || s.command != req.Command || !slices.Equal(s.env, envKey)) {
 		old = s.rpc
 		s.rpc = nil
 	}
-	if s.id == "" && s.rpc == nil {
+	if s.sessionID() == "" && s.rpc == nil {
 		if seededID := strings.TrimSpace(req.SessionID); seededID != "" {
-			s.id = seededID
+			s.setID(seededID)
 			s.seeded = true
 			if req.Backend == "claude" {
 				s.resumable = true
@@ -97,6 +136,8 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		}
 	}
 	s.bypass = req.BypassApprovals
+	s.command = req.Command
+	s.env = envKey
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 	s.finished = make(chan struct{})
@@ -110,8 +151,8 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	var quota *coderusage.Quota
 	keepWarm := false
 	defer func() {
-		if s.id != "" {
-			reportSession(req, s.id)
+		if id := s.sessionID(); id != "" {
+			reportSession(req, id)
 		}
 		if req.Report != nil {
 			run.DurationMs = time.Since(started).Milliseconds()
@@ -218,4 +259,41 @@ func progress(req Request, text string) {
 	if req.Progress != nil {
 		req.Progress(text)
 	}
+}
+
+// canonicalEnv normalizes the effective child environment (after stripping per-run proctrack
+// tags) into a sorted KEY=VALUE slice so ordering or tag differences do not force restarts
+// while any real variable change does.
+func canonicalEnv(env []string) []string {
+	effective := proctrack.WithoutTags(envOrProcess(env))
+	values := make(map[string]string, len(effective))
+	canonicalKey := make(map[string]string, len(effective))
+	var raw []string
+	for _, entry := range effective {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok {
+			raw = append(raw, entry)
+			continue
+		}
+		nk := k
+		if runtime.GOOS == "windows" {
+			nk = strings.ToUpper(k)
+		}
+		values[nk] = v
+		canonicalKey[nk] = k
+	}
+	keys := make([]string, 0, len(values))
+	for nk := range values {
+		keys = append(keys, nk)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys)+len(raw))
+	for _, nk := range keys {
+		out = append(out, canonicalKey[nk]+"="+values[nk])
+	}
+	if len(raw) > 0 {
+		sort.Strings(raw)
+		out = append(out, raw...)
+	}
+	return out
 }

@@ -2,14 +2,19 @@ package codersessions
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/coderusage"
+	"github.com/quailyquaily/mistermorph/internal/proctrack"
 )
 
 func TestParagraphSeparatorCases(t *testing.T) {
@@ -388,5 +393,424 @@ func assertProcessReaped(t *testing.T, pid int) {
 			t.Fatalf("process %d still exists after deadline: %s", pid, strings.TrimSpace(string(data)))
 		}
 		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func TestTextStreamReconcile(t *testing.T) {
+	tests := []struct {
+		name       string
+		setup      func(*textStream, Request)
+		finalText  string
+		lastBlock  string
+		wantBuf    string
+		wantDeltas []string
+	}{
+		{
+			name:       "result-only emits text_delta",
+			finalText:  "perm:allow",
+			wantBuf:    "perm:allow",
+			wantDeltas: []string{"perm:allow"},
+		},
+		{
+			name: "exact match does not duplicate",
+			setup: func(ts *textStream, req Request) {
+				ts.write(req, "Hello world.")
+			},
+			finalText:  "Hello world.",
+			lastBlock:  "Hello world.",
+			wantBuf:    "Hello world.",
+			wantDeltas: []string{"Hello world."},
+		},
+		{
+			name: "multi-turn last block does not duplicate",
+			setup: func(ts *textStream, req Request) {
+				ts.write(req, "First part.")
+				ts.onTool()
+				ts.write(req, "Second part.")
+			},
+			finalText:  "Second part.",
+			lastBlock:  "Second part.",
+			wantBuf:    "First part.\n\nSecond part.",
+			wantDeltas: []string{"First part.", "\n\n", "Second part."},
+		},
+		{
+			name: "partial delta extended by result emits suffix only",
+			setup: func(ts *textStream, req Request) {
+				ts.write(req, "Hello ")
+			},
+			finalText:  "Hello world.",
+			wantBuf:    "Hello world.",
+			wantDeltas: []string{"Hello ", "world."},
+		},
+		{
+			name: "pre-approval text plus distinct result emits paragraph break and result",
+			setup: func(ts *textStream, req Request) {
+				ts.write(req, "I will run it.")
+				ts.onTool()
+			},
+			finalText:  "perm:allow",
+			lastBlock:  "I will run it.",
+			wantBuf:    "I will run it.\n\nperm:allow",
+			wantDeltas: []string{"I will run it.", "\n\n", "perm:allow"},
+		},
+		{
+			name: "short trailing substring is not falsely treated as already streamed",
+			setup: func(ts *textStream, req Request) {
+				ts.write(req, "I will run it.")
+			},
+			finalText:  "it.",
+			lastBlock:  "I will run it.",
+			wantBuf:    "I will run it.\n\nit.",
+			wantDeltas: []string{"I will run it.", "\n\n", "it."},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var deltas []string
+			req := Request{
+				Stream: func(ev Event) {
+					if ev.Kind == EventTextDelta {
+						deltas = append(deltas, ev.Text)
+					}
+				},
+			}
+			var ts textStream
+			if tc.setup != nil {
+				tc.setup(&ts, req)
+			}
+			ts.reconcile(req, tc.finalText, tc.lastBlock)
+			if got := ts.buf.String(); got != tc.wantBuf {
+				t.Fatalf("buf = %q, want %q", got, tc.wantBuf)
+			}
+			if !slices.Equal(deltas, tc.wantDeltas) {
+				t.Fatalf("deltas = %q, want %q", deltas, tc.wantDeltas)
+			}
+		})
+	}
+}
+
+func TestClaudeStreamReconcilesResult(t *testing.T) {
+	t.Run("result-only emits text_delta", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req, _ := claudeRequest(t, "result-only")
+		var deltas strings.Builder
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				deltas.WriteString(ev.Text)
+			}
+		}
+		out, err := sessions.Run(context.Background(), "claude-result-only", req)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if out != "only-from-result" {
+			t.Fatalf("output = %q, want %q", out, "only-from-result")
+		}
+		if deltas.String() != out {
+			t.Fatalf("streamed text_delta = %q, want %q", deltas.String(), out)
+		}
+	})
+
+	t.Run("pre-approval text plus approval result reconciles without discarding result", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req, _ := claudeRequest(t, "permission")
+		req.CanAsk = true
+		req.BypassApprovals = false
+		req.Ask = func(context.Context, Question) (Answer, error) {
+			return Answer{Option: 0}, nil
+		}
+		var deltas strings.Builder
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				deltas.WriteString(ev.Text)
+			}
+		}
+		out, err := sessions.Run(context.Background(), "claude-perm-stream", req)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		const want = "I will run it.\n\nran echo test"
+		if out != want {
+			t.Fatalf("output = %q, want %q", out, want)
+		}
+		if deltas.String() != want {
+			t.Fatalf("streamed text_delta = %q, want %q", deltas.String(), want)
+		}
+	})
+
+	t.Run("failed result does not emit error text as text_delta", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req, _ := claudeRequest(t, "fail")
+		var deltas strings.Builder
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				deltas.WriteString(ev.Text)
+			}
+		}
+		if _, err := sessions.Run(context.Background(), "claude-fail-stream", req); err == nil {
+			t.Fatal("expected failure")
+		}
+		if deltas.Len() != 0 {
+			t.Fatalf("unexpected text_delta on error: %q", deltas.String())
+		}
+	})
+}
+
+func TestCodexResumeFailureFallbackResetsUsageState(t *testing.T) {
+	t.Run("protocol fallback usage not dropped against dead thread total", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+
+		req := fakeRequest(t, "codex", "ok")
+		var reports []coderusage.Run
+		var sessionID string
+		req.Report = func(r coderusage.Run, _ *coderusage.Quota) {
+			reports = append(reports, r)
+		}
+		req.Session = func(id string) {
+			sessionID = id
+		}
+
+		// Two turns on the first thread advance s.tokenTotal to 220 and set s.protocolUsage=true.
+		for i := 0; i < 2; i++ {
+			if out, err := sessions.Run(context.Background(), "codex-fallback", req); err != nil || out != "done" {
+				t.Fatalf("turn %d: out=%q err=%v", i+1, out, err)
+			}
+		}
+		if len(reports) != 2 || len(reports[1].Models) != 1 || reports[1].Models[0].InputTokens != 100 {
+			t.Fatalf("initial reports = %+v", reports)
+		}
+
+		// Trigger a restart where thread/resume fails and Codex falls back to a fresh thread whose
+		// turn 1 totalTokens (110) is smaller than the dead thread's s.tokenTotal (220).
+		nextReq := req
+		nextReq.Env = append(slices.Clone(req.Env),
+			"MM_CODER_SESSION=missing",
+			"MM_CODER_FRESH_ID=fresh-thread-2",
+		)
+		if out, err := sessions.Run(context.Background(), "codex-fallback", nextReq); err != nil || out != "done" {
+			t.Fatalf("fallback turn: out=%q err=%v", out, err)
+		}
+		if sessionID != "fresh-thread-2" {
+			t.Fatalf("sessionID = %q, want fresh-thread-2", sessionID)
+		}
+		if len(reports) != 3 || len(reports[2].Models) != 1 || reports[2].Models[0].InputTokens != 100 || reports[2].Models[0].OutputTokens != 10 {
+			t.Fatalf("fallback report = %+v, want fresh thread usage (input=100, output=10)", reports[2])
+		}
+	})
+
+	t.Run("rollout usage reader resets to fresh thread rollout", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+
+		codexHome := t.TempDir()
+		sessionsDir := filepath.Join(codexHome, "sessions", "2026", "01", "01")
+		if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		oldRollout := filepath.Join(sessionsDir, "rollout-2026-01-01T00-00-00-s1.jsonl")
+		oldLines := `{"type":"turn_context","payload":{"model":"gpt-old"}}` + "\n" +
+			`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"output_tokens":50},"last_token_usage":{"input_tokens":500,"output_tokens":50}}}}` + "\n"
+		if err := os.WriteFile(oldRollout, []byte(oldLines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		req := Request{
+			Backend:         "codex",
+			Command:         os.Args[0],
+			Env:             append(os.Environ(), "MM_CODER_TEST_SERVER=1", "CODEX_HOME="+codexHome),
+			CWD:             t.TempDir(),
+			Task:            "ok",
+			BypassApprovals: true,
+		}
+		var reports []coderusage.Run
+		req.Report = func(r coderusage.Run, _ *coderusage.Quota) {
+			reports = append(reports, r)
+		}
+		if out, err := sessions.Run(context.Background(), "codex-rollout-fallback", req); err != nil || out != "done" {
+			t.Fatalf("turn 1: out=%q err=%v", out, err)
+		}
+		if len(reports) != 1 || len(reports[0].Models) != 1 || reports[0].Models[0].Model != "gpt-old" || reports[0].Models[0].InputTokens != 500 {
+			t.Fatalf("turn 1 report = %+v", reports)
+		}
+
+		// Write rollout for the fresh thread that fallback will create.
+		freshRollout := filepath.Join(sessionsDir, "rollout-2026-01-01T00-00-01-fresh-rollout-id.jsonl")
+		freshLines := `{"type":"turn_context","payload":{"model":"gpt-fresh"}}` + "\n" +
+			`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":333,"output_tokens":44},"last_token_usage":{"input_tokens":333,"output_tokens":44}}}}` + "\n"
+		if err := os.WriteFile(freshRollout, []byte(freshLines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		nextReq := req
+		nextReq.Env = append(slices.Clone(req.Env),
+			"MM_CODER_SESSION=missing",
+			"MM_CODER_FRESH_ID=fresh-rollout-id",
+		)
+		if out, err := sessions.Run(context.Background(), "codex-rollout-fallback", nextReq); err != nil || out != "done" {
+			t.Fatalf("turn 2: out=%q err=%v", out, err)
+		}
+		if len(reports) != 2 || len(reports[1].Models) != 1 || reports[1].Models[0].Model != "gpt-fresh" || reports[1].Models[0].InputTokens != 333 || reports[1].Models[0].OutputTokens != 44 {
+			t.Fatalf("turn 2 report = %+v, want gpt-fresh (input=333, output=44)", reports[1])
+		}
+	})
+}
+
+func TestWarmSessionRestartsOnEnvOrCommandChange(t *testing.T) {
+	for _, backend := range []string{"codex", "claude", "agy", "grok"} {
+		t.Run(backend+"/env-only", func(t *testing.T) {
+			var sessions Sessions
+			defer sessions.Close()
+
+			baseReq := fakeRequest(t, backend, "echo-env")
+			logPath := filepath.Join(t.TempDir(), "claude.jsonl")
+			if backend == "claude" {
+				baseReq.Env = append(slices.Clone(baseReq.Env), "MM_CLAUDE_LOG="+logPath)
+			}
+
+			var pids []int
+			var ids []string
+			runTurn := func(env []string) string {
+				req := baseReq
+				req.Env = env
+				req.Process = func(pid int) { pids = append(pids, pid) }
+				var sid string
+				req.Session = func(id string) { sid = id }
+				out, err := sessions.Run(context.Background(), "topic-env", req)
+				if err != nil {
+					t.Fatalf("Run() error = %v", err)
+				}
+				ids = append(ids, sid)
+				return out
+			}
+
+			// Turn 1: OVR_VAR=one.
+			env1 := append(slices.Clone(baseReq.Env), "OVR_VAR=one", proctrack.EnvRun+"=run-1")
+			if out := runTurn(env1); out != "ovr=one" {
+				t.Fatalf("turn 1 out = %q, want ovr=one", out)
+			}
+
+			// Turn 2: same effective env (only proctrack tag and order differ) must stay warm.
+			env2 := append([]string{"OVR_VAR=one", proctrack.EnvRun + "=run-2"}, slices.Clone(baseReq.Env)...)
+			if out := runTurn(env2); out != "ovr=one" {
+				t.Fatalf("turn 2 out = %q, want ovr=one", out)
+			}
+			if pids[1] != pids[0] {
+				t.Fatalf("pids = %v, want warm reuse when effective env is unchanged", pids)
+			}
+
+			// Turn 3: change OVR_VAR alone (same CWD, Command, BypassApprovals) must restart and resume.
+			env3 := append(slices.Clone(baseReq.Env), "OVR_VAR=two")
+			if out := runTurn(env3); out != "ovr=two" {
+				t.Fatalf("turn 3 out = %q, want ovr=two", out)
+			}
+			if pids[2] == pids[1] {
+				t.Fatalf("pids = %v, want restart when env changes alone", pids)
+			}
+			if ids[2] == "" || ids[2] != ids[0] {
+				t.Fatalf("session ids = %v, want resumed session %q", ids, ids[0])
+			}
+			if backend == "claude" {
+				starts := claudeStarts(t, logPath)
+				if len(starts) != 2 || flagValue(starts[1], "--resume") != ids[0] {
+					t.Fatalf("claude starts = %v, want --resume %s", starts, ids[0])
+				}
+			}
+		})
+
+		t.Run(backend+"/command-only", func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("symlink command test uses unix symlinks")
+			}
+			var sessions Sessions
+			defer sessions.Close()
+
+			altBin := filepath.Join(t.TempDir(), "alt-coder")
+			if err := os.Symlink(os.Args[0], altBin); err != nil {
+				t.Fatalf("Symlink() error = %v", err)
+			}
+
+			req := fakeRequest(t, backend, "ok")
+			var pids []int
+			var ids []string
+			req.Process = func(pid int) { pids = append(pids, pid) }
+			var lastID string
+			req.Session = func(id string) { lastID = id }
+
+			if out, err := sessions.Run(context.Background(), "topic-cmd", req); err != nil || out != "done" {
+				t.Fatalf("turn 1: out=%q err=%v", out, err)
+			}
+			ids = append(ids, lastID)
+
+			req.Command = altBin
+			if out, err := sessions.Run(context.Background(), "topic-cmd", req); err != nil || out != "done" {
+				t.Fatalf("turn 2: out=%q err=%v", out, err)
+			}
+			ids = append(ids, lastID)
+
+			if len(pids) != 2 || pids[1] == pids[0] {
+				t.Fatalf("pids = %v, want restart when Command changes alone", pids)
+			}
+			if ids[1] == "" || ids[1] != ids[0] {
+				t.Fatalf("session ids = %v, want resumed session %q", ids, ids[0])
+			}
+		})
+	}
+}
+
+func TestConcurrentRunAndSessionIDNoRace(t *testing.T) {
+	for _, backend := range []string{"claude", "codex"} {
+		t.Run(backend, func(t *testing.T) {
+			var sessions Sessions
+			defer sessions.Close()
+
+			req := fakeRequest(t, backend, "wait")
+			started := make(chan struct{})
+			var once sync.Once
+			req.Process = func(int) {
+				once.Do(func() { close(started) })
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			// Continuously read SessionID concurrently across startup, init, and active turn.
+			stopRead := make(chan struct{})
+			readDone := make(chan struct{})
+			go func() {
+				defer close(readDone)
+				for {
+					select {
+					case <-stopRead:
+						return
+					default:
+						_ = sessions.SessionID("race-scope", backend)
+					}
+				}
+			}()
+
+			done := make(chan error, 1)
+			go func() {
+				defer once.Do(func() { close(started) })
+				_, err := sessions.Run(ctx, "race-scope", req)
+				done <- err
+			}()
+
+			<-started
+			probeReq := req
+			probeReq.Task = "ok"
+			probeReq.Process = nil
+			_, busyErr := sessions.Run(context.Background(), "race-scope", probeReq)
+			if !errors.Is(busyErr, ErrScopeBusy) {
+				t.Fatalf("concurrent Run err = %v, want ErrScopeBusy", busyErr)
+			}
+			cancel()
+			<-done
+			close(stopRead)
+			<-readDone
+		})
 	}
 }

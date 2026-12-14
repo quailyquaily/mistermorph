@@ -214,6 +214,9 @@ func fakeGrok() {
 				tool("run_terminal_command", "Execute `ls -la`")
 				say("done")
 				done("end_turn", nil)
+			case task == "echo-env":
+				say("ovr=" + os.Getenv("OVR_VAR"))
+				done("end_turn", nil)
 			case task == "stream-rich":
 				update(sessionID, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "Checking repo"}})
 				say("First ")

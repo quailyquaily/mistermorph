@@ -57,6 +57,11 @@ func fakeServer() {
 				reply(id, map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedReadTokens": 20, "thoughtTokens": 3}})
 				return
 			}
+			if task == "echo-env" {
+				event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ovr=" + os.Getenv("OVR_VAR")}}})
+				reply(id, map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 100, "outputTokens": 10}})
+				return
+			}
 			// As agy sends them: a tool call's content is a list, and its updates repeat or omit the title.
 			event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "title": "ls -la", "content": []any{}}})
 			event("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "kind": "execute", "title": "ls -la", "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "total 0"}}}}})
@@ -84,6 +89,12 @@ func fakeServer() {
 			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m2", "type": "agentMessage", "text": "Second part."}})
 			event("thread/tokenUsage/updated", map[string]any{"threadId": sessionID, "turnId": tid, "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
 			event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": tid, "status": "completed"}})
+			return
+		}
+		if task == "echo-env" {
+			event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": fmt.Sprint(count), "delta": "ovr=" + os.Getenv("OVR_VAR")})
+			event("thread/tokenUsage/updated", map[string]any{"threadId": sessionID, "turnId": fmt.Sprint(count), "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
+			event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": fmt.Sprint(count), "status": "completed"}})
 			return
 		}
 		event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": fmt.Sprint(count), "delta": "done"})

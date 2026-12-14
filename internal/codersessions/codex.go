@@ -278,19 +278,22 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 		baseParams := func() map[string]any {
 			return map[string]any{"cwd": req.CWD, "approvalPolicy": policy, "sandbox": sandbox}
 		}
-		resumed := s.id != ""
+		prevID := s.id
+		resumed := prevID != ""
 		var raw json.RawMessage
 		if resumed {
 			params := baseParams()
-			params["threadId"] = s.id
+			params["threadId"] = prevID
 			raw, err = s.rpc.call(initCtx, "thread/resume", params, handle)
 			if err != nil && initCtx.Err() == nil && !s.rpc.ended() {
-				// Saved thread is gone or cannot be reopened: fall back cleanly to a fresh thread.
-				s.id = ""
+				// Saved thread is gone or cannot be reopened: reset all thread-scoped
+				// usage/token state and fall back cleanly to a fresh thread.
+				s.resetCodexThread()
 				resumed = false
 				raw, err = s.rpc.call(initCtx, "thread/start", baseParams(), handle)
 			}
 		} else {
+			s.resetCodexThread()
 			raw, err = s.rpc.call(initCtx, "thread/start", baseParams(), handle)
 		}
 		if err != nil {
@@ -305,7 +308,11 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 		if err = json.Unmarshal(raw, &response); err != nil {
 			return
 		}
-		s.id = response.Thread.ID
+		if !resumed || (prevID != "" && response.Thread.ID != prevID) {
+			s.resetCodexThread()
+			resumed = false
+		}
+		s.setID(response.Thread.ID)
 		s.model = response.Model
 		if s.id == "" {
 			err = fmt.Errorf("codex returned no thread id")

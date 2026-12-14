@@ -292,7 +292,8 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 			}
 		}
 		// The earlier session is gone, or cannot be reopened: the task is not failed for it.
-		s.id = ""
+		s.setID("")
+		s.model = ""
 		note(req, grokNewSessionNote)
 	}
 	raw, err = open("session/new", map[string]any{"cwd": req.CWD, "mcpServers": []any{}})
@@ -306,7 +307,7 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 	if result.SessionID == "" {
 		return fmt.Errorf("grok returned no session id")
 	}
-	s.id = result.SessionID
+	s.setID(result.SessionID)
 	s.grokModel(raw)
 	return nil
 }

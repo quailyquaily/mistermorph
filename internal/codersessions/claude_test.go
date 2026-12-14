@@ -133,6 +133,12 @@ func fakeClaude() {
 		case "ok":
 			say("done")
 			result("done", false)
+		case "echo-env":
+			val := "ovr=" + os.Getenv("OVR_VAR")
+			say(val)
+			result(val, false)
+		case "result-only":
+			result("only-from-result", false)
 		case "first", "second":
 			write(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "allowed", "rateLimitType": "five_hour", "unifiedWindows": map[string]any{
 				"five_hour": map[string]any{"utilization": 0.1 * float64(tasks), "resetsAt": 4102444800, "status": "allowed"}}}})

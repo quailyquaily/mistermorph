@@ -66,7 +66,8 @@ func (s *session) claude(ctx context.Context, req Request) (output string, run c
 			s.rpc.close()
 			s.rpc = nil
 		}
-		s.id, s.resumable, s.seeded = "", false, false
+		s.setID("")
+		s.resumable, s.seeded = false, false
 		output, run, quota, _, err = s.claudeOnce(ctx, req)
 	}
 	return output, run, quota, err
@@ -81,7 +82,8 @@ func (s *session) claudeOnce(ctx context.Context, req Request) (output string, r
 		// A session that never got as far as a reply may not be on disk: it starts over.
 		resume := s.id != "" && s.resumable
 		if !resume {
-			s.id, s.resumable = uuid.NewString(), false
+			s.setID(uuid.NewString())
+			s.resumable = false
 		} else if s.seeded {
 			seededResume = true
 		}
@@ -109,7 +111,8 @@ func (s *session) claudeOnce(ctx context.Context, req Request) (output string, r
 		// one whose file is gone, say): the next task starts a new one instead of failing again.
 		// When cold-starting from a caller-provided SessionID, fall back cleanly in-place.
 		if err != nil && ctx.Err() == nil && started && !heard {
-			s.id, s.resumable = "", false
+			s.setID("")
+			s.resumable = false
 			if seededResume {
 				retryFresh = true
 			}
@@ -209,7 +212,7 @@ func (t *claudeTask) line(ctx context.Context, line []byte) (done bool, err erro
 		switch {
 		case claudeString(p, "subtype") == "init":
 			if id := claudeString(p, "session_id"); id != "" {
-				t.s.id = id
+				t.s.setID(id)
 				reportSession(t.req, id)
 			}
 			t.setStep(claudeStepStarting)
@@ -497,12 +500,14 @@ func (t *claudeTask) rateLimit(p map[string]any) {
 func (t *claudeTask) finish(p map[string]any) {
 	t.models, t.turns = coderusage.ClaudeTaskUsage(p)
 	if id := claudeString(p, "session_id"); id != "" {
-		t.s.id = id
+		t.s.setID(id)
 		reportSession(t.req, id)
 	}
 	t.s.resumable = true
-	t.result = claudeString(p, "result")
+	rawResult, _ := p["result"].(string)
+	t.result = strings.TrimSpace(rawResult)
 	if failed, _ := p["is_error"].(bool); !failed {
+		t.streamed.reconcile(t.req, rawResult, t.text)
 		return
 	}
 	detail := t.result
@@ -519,6 +524,7 @@ func (t *claudeTask) finish(p map[string]any) {
 // control answers a request Claude Code puts to its host. The one it is started to send is
 // can_use_tool: a permission prompt, or its own question to the user (the AskUserQuestion tool).
 func (t *claudeTask) control(ctx context.Context, p map[string]any) error {
+	t.streamed.onTool()
 	request, _ := p["request"].(map[string]any)
 	if claudeString(request, "subtype") != "can_use_tool" {
 		return t.s.rpc.send(map[string]any{"type": "control_response", "response": map[string]any{
