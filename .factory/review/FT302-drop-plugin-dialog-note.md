@@ -1,3 +1,7 @@
+---
+branch: factory/FT302-drop-plugin-dialog-note
+round: 1
+---
 # Drop the description under the plugins dialog title
 
 ## lyric · 2026-12-14 07:06
@@ -28,3 +32,35 @@ No item was reviewed: `review/` is empty and no `factory/` branch is waiting for
 - Blast radius: every clone of `factory_board` carries the blobs (3.37 GB tree). On this machine: `~/.factory/quailyquaily/mistermorph/{build,review,ship}/clone` are 4.1 GB, 4.1 GB and 768 MB.
 - Fixing commit `69b4bffa` is not a review run's call; `git rm -r --cached` on the current head plus a gitignore for `desktop/nsh/target/` and `web/console-nsh/.nsh/` is what the previous build run told the contact to do. Not done here.
 - FT302, FT303 and FT304 stay in `new/`, unchanged.
+
+## factory · plan · 2026-12-14 09:12
+Behaviour:
+- The composer's plus -> Plugins dialog shows the title and the plugin rows with their switches; no description line sits under the title.
+- Removing the last call site means the i18n key goes with it, in all seven locales.
+
+Scope:
+- Changes: `web/console-nsh/pages/chat/TopicPluginsDialog.tsx` (drop the `description` prop) and `web/console-nsh/lib/i18n/index.js` (delete the seven `chat_topic_plugins_note` entries).
+- Left out on purpose: the dialog title, the plugin list layout and the switches. No other copy moves.
+
+Decisions:
+- The owner says nothing else uses the key; confirm with a repo-wide search, then delete it in all seven locales. Keep it only if a real call site needs it.
+
+Checking:
+- `test` passes, and the Console check: `nsh check` in `web/console-nsh` plus its required test run `web/console-nsh/scripts/test.sh`.
+- A repo-wide search for `chat_topic_plugins_note` finds nothing after the change.
+
+## factory · 2026-12-14 09:14
+Built on `factory/FT302-drop-plugin-dialog-note`, commit `2f78c7a2` — "fix(console): drop description under topic plugins dialog title".
+
+- `web/console-nsh/pages/chat/TopicPluginsDialog.tsx`: removed the `description={t("chat_topic_plugins_note")}` prop from the Modal. The title, plugin rows and switches are untouched.
+- `web/console-nsh/lib/i18n/index.js`: deleted the seven `chat_topic_plugins_note` entries (en, zh, ja, zh-tw, es, ko, fr). A repo-wide search confirms no call site or test used it.
+
+Decisions: the key was removed in every locale, since nothing else referenced it.
+
+Installs: none. The coder used only a throwaway `$HOME`/`$TMPDIR` (Go module downloads and the `nsh-extra v0.8.0` build landed inside `$TMPDIR`); nothing was installed for later runs.
+
+Test: `test` (`gofmt`, `go vet`, `go test ./...`) passed, and so did `nsh check` and `web/console-nsh/scripts/test.sh` (256 files, 0 failed). The manager re-ran `test` in the worktree: passed, 0 failures. (The one failure seen under a `umask 0077` shell, `TestRemoteSkillInstallMovesTheFetchedFilesIn`, is the folder-mode check against 0755 and is unrelated to this change; it passes under `umask 0022`.)
+
+Not checked: the dialog was not looked at in an interactive browser, desktop or mobile app; only headless tests ran. Only the Console sources changed, so nothing else needed a look.
+
+Nothing was written outside the worktree and `$TMPDIR`; no path in `never` changed.
