@@ -1,14 +1,13 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 1 with the agent | 292 done | 38 sent back
-Drawn Dec 14, 10:43 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 293 done | 40 sent back
+Drawn Dec 14, 14:25 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (1)                                     avg stay 2h
-    FT305   17m  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
-                 single-file SQLite journal in place
+NEW (0)                                     avg stay 2h
+    Nothing here
 
 REVIEW (0)                                  avg stay 35m
     Nothing here
@@ -16,14 +15,17 @@ REVIEW (0)                                  avg stay 35m
 READY (0)                                   avg stay 5h
     Nothing here
 
-DONE (292)
-    FT302   37m  Drop the description under the plugins dialog title
-    FT303   37m  Phone bottom navigation: narrow the expanded capsule for four
+DONE (293)
+    FT305    1m  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
+                 single-file SQLite journal in place (round 3)
+                 ! Check the file: a section heading not in the form ## name ·
+                   YYYY-MM-DD HH:MM
+    FT302    4h  Drop the description under the plugins dialog title
+    FT303    4h  Phone bottom navigation: narrow the expanded capsule for four
                  items
-    FT304   37m  Console TODO: the default model it shows is the main loop's,
+    FT304    4h  Console TODO: the default model it shows is the main loop's,
                  not the one jobs run (round 2)
-    FT296   10h  Android: restore box shadows on bottom nav, capsule and toolbar
-    ... 288 more in .factory/done/
+    ... 289 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
