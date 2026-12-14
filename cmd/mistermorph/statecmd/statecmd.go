@@ -3,6 +3,7 @@ package statecmd
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -111,6 +112,57 @@ func newSnapshotCmd() *cobra.Command {
 	return cmd
 }
 
+func buildCompactOptions(
+	untriggeredRetention time.Duration,
+	coldSnapshotDays int,
+	busRetentionDays int,
+	usageRetentionDays int,
+	vacuumMinFreeRatio float64,
+	forceVacuum bool,
+) (statecompact.Options, error) {
+	if untriggeredRetention < 0 {
+		return statecompact.Options{}, fmt.Errorf("--untriggered-retention must be >= 0")
+	}
+	if coldSnapshotDays < 0 {
+		return statecompact.Options{}, fmt.Errorf("--cold-snapshot-days must be >= 0")
+	}
+	if busRetentionDays < 0 {
+		return statecompact.Options{}, fmt.Errorf("--bus-retention-days must be >= 0")
+	}
+	if math.IsNaN(vacuumMinFreeRatio) || vacuumMinFreeRatio < 0 || vacuumMinFreeRatio > 1 {
+		return statecompact.Options{}, fmt.Errorf("--vacuum-min-free-ratio must be between 0 and 1")
+	}
+
+	minRatio := vacuumMinFreeRatio
+	if minRatio == 0 {
+		minRatio = -1
+	}
+
+	opts := statecompact.Options{
+		UntriggeredInboundRetention: untriggeredRetention,
+		UsageRetentionDays:          max(usageRetentionDays, 0),
+		Vacuum: sqlitedb.VacuumOptions{
+			MinFreeRatio: minRatio,
+			MinFreeBytes: sqlitedb.DefaultVacuumMinFreeBytes,
+			Force:        forceVacuum,
+		},
+	}
+	if coldSnapshotDays == 0 {
+		opts.ColdSnapshotRetention = -1
+	} else {
+		opts.ColdSnapshotRetention = time.Duration(coldSnapshotDays) * 24 * time.Hour
+	}
+	if busRetentionDays == 0 {
+		opts.BusInboxRetention = -1
+		opts.BusOutboxRetention = -1
+	} else {
+		window := time.Duration(busRetentionDays) * 24 * time.Hour
+		opts.BusInboxRetention = window
+		opts.BusOutboxRetention = window
+	}
+	return opts, nil
+}
+
 func newCompactCmd() *cobra.Command {
 	var (
 		untriggeredRetention time.Duration
@@ -123,46 +175,21 @@ func newCompactCmd() *cobra.Command {
 		Use:   "compact",
 		Short: "Compact the state databases in place and reclaim free pages",
 		Long: "Compact the SQLite databases under the state folder (journal/journal.db, agent.db, usage.db): " +
-			"fold intermediate snapshots of finished tasks, purge history before topic_deleted and task_replace tombstones, " +
+			"fold intermediate snapshots of finished tasks, purge deleted topics and history before task_replace tombstones, " +
 			"drop superseded topic metadata, remove orphaned topic contexts, null cold snapshot request payloads, " +
 			"prune expired contact bus inbox/outbox rows, and run VACUUM when free pages exceed the threshold.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if untriggeredRetention < 0 {
-				return fmt.Errorf("--untriggered-retention must be >= 0")
-			}
-			if coldSnapshotDays < 0 {
-				return fmt.Errorf("--cold-snapshot-days must be >= 0")
-			}
-			if busRetentionDays < 0 {
-				return fmt.Errorf("--bus-retention-days must be >= 0")
-			}
-			if vacuumMinFreeRatio < 0 || vacuumMinFreeRatio > 1 {
-				return fmt.Errorf("--vacuum-min-free-ratio must be between 0 and 1")
-			}
-
-			opts := statecompact.Options{
-				UntriggeredInboundRetention: untriggeredRetention,
-				UsageRetentionDays:          max(viper.GetInt(llmstats.RetentionDaysKey), 0),
-				Vacuum: sqlitedb.VacuumOptions{
-					Force: forceVacuum,
-				},
-			}
-			if coldSnapshotDays == 0 {
-				opts.ColdSnapshotRetention = -1
-			} else {
-				opts.ColdSnapshotRetention = time.Duration(coldSnapshotDays) * 24 * time.Hour
-			}
-			if busRetentionDays == 0 {
-				opts.BusInboxRetention = -1
-				opts.BusOutboxRetention = -1
-			} else {
-				window := time.Duration(busRetentionDays) * 24 * time.Hour
-				opts.BusInboxRetention = window
-				opts.BusOutboxRetention = window
-			}
-			if cmd.Flags().Changed("vacuum-min-free-ratio") {
-				opts.Vacuum.MinFreeRatio = vacuumMinFreeRatio
+			opts, err := buildCompactOptions(
+				untriggeredRetention,
+				coldSnapshotDays,
+				busRetentionDays,
+				viper.GetInt(llmstats.RetentionDaysKey),
+				vacuumMinFreeRatio,
+				forceVacuum,
+			)
+			if err != nil {
+				return err
 			}
 
 			stateDir := statepaths.FileStateDir()
@@ -205,7 +232,7 @@ func newCompactCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&untriggeredRetention, "untriggered-retention", 0, "Delete conversation/untriggered_inbound rows older than this duration (0 keeps all).")
 	cmd.Flags().IntVar(&coldSnapshotDays, "cold-snapshot-days", 30, "Null topic_context_snapshots.request payloads older than this many days (0 keeps all).")
 	cmd.Flags().IntVar(&busRetentionDays, "bus-retention-days", 7, "Delete contact_bus_inbox and sent/failed contact_bus_outbox rows older than this many days (0 keeps all).")
-	cmd.Flags().Float64Var(&vacuumMinFreeRatio, "vacuum-min-free-ratio", sqlitedb.DefaultVacuumMinFreeRatio, "Minimum free-page ratio (0..1) that triggers VACUUM.")
-	cmd.Flags().BoolVar(&forceVacuum, "force-vacuum", false, "Run VACUUM on present databases regardless of free-page ratio.")
+	cmd.Flags().Float64Var(&vacuumMinFreeRatio, "vacuum-min-free-ratio", sqlitedb.DefaultVacuumMinFreeRatio, "Minimum free-page ratio (0..1) that triggers VACUUM alongside the 4 MiB free-byte threshold (0 disables the ratio trigger).")
+	cmd.Flags().BoolVar(&forceVacuum, "force-vacuum", false, "Run VACUUM on present databases regardless of free-page threshold.")
 	return cmd
 }
