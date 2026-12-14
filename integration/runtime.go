@@ -88,8 +88,11 @@ func (rt *Runtime) Close() error {
 	if rt == nil {
 		return nil
 	}
+	// Close coder sessions outside closeOnce so a re-entrant Close() from a busy turn's
+	// callback cannot deadlock waiting on closeOnce while an external Close() waits for
+	// that turn to reap.
+	rt.coderSessions.Close()
 	rt.closeOnce.Do(func() {
-		rt.coderSessions.Close()
 		rt.coderUsageMu.Lock()
 		rt.coderUsageClosed = true
 		rec := rt.coderUsageRecorder

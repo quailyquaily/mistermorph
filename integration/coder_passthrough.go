@@ -219,7 +219,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 	}
 
 	roots := snap.StaticRegistry.Common.PathRoots.WithWorkspaceDir(snap.DefaultWorkspaceDir)
-	cwd, err := resolveCoderTurnCWD(ctx, roots, req.CWD)
+	cwd, cwdInfo, err := resolveCoderTurnCWD(ctx, roots, req.CWD)
 	if err != nil {
 		return result, err
 	}
@@ -286,6 +286,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 		Command:         command,
 		Env:             env,
 		CWD:             cwd,
+		CWDInfo:         cwdInfo,
 		Task:            prompt,
 		SessionID:       strings.TrimSpace(req.SessionID),
 		BypassApprovals: req.BypassApprovals,
@@ -486,7 +487,7 @@ func mapCoderQuota(q *coderusage.Quota) *CoderQuota {
 	return out
 }
 
-func resolveCoderTurnCWD(ctx context.Context, roots pathroots.PathRoots, raw string) (string, error) {
+func resolveCoderTurnCWD(ctx context.Context, roots pathroots.PathRoots, raw string) (string, os.FileInfo, error) {
 	roots = pathroots.Resolve(ctx, roots)
 	cwd := strings.TrimSpace(raw)
 	if cwd == "" {
@@ -512,27 +513,45 @@ func resolveCoderTurnCWD(ctx context.Context, roots pathroots.PathRoots, raw str
 		abs, err = filepath.Abs(cwd)
 	}
 	if err != nil {
-		return "", fmt.Errorf("resolve coder cwd: %w", err)
+		return "", nil, fmt.Errorf("resolve coder cwd: %w", err)
 	}
 	realCWD, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", fmt.Errorf("resolve coder cwd: %w", err)
+		return "", nil, fmt.Errorf("resolve coder cwd: %w", err)
 	}
 	realCWD, err = filepath.Abs(filepath.Clean(realCWD))
 	if err != nil {
-		return "", fmt.Errorf("resolve coder cwd: %w", err)
+		return "", nil, fmt.Errorf("resolve coder cwd: %w", err)
+	}
+	linfo, err := os.Lstat(realCWD)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve coder cwd: %w", err)
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return "", nil, fmt.Errorf("coder cwd %q changed during resolution", realCWD)
+	}
+	if !linfo.IsDir() {
+		return "", nil, fmt.Errorf("coder cwd %q is not a directory", realCWD)
+	}
+	if err := validateCoderCWDPathRoots(realCWD, roots); err != nil {
+		return "", nil, err
+	}
+	resolvedAgain, err := filepath.EvalSymlinks(realCWD)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve coder cwd: %w", err)
+	}
+	resolvedAgain, err = filepath.Abs(filepath.Clean(resolvedAgain))
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve coder cwd: %w", err)
 	}
 	info, err := os.Stat(realCWD)
 	if err != nil {
-		return "", fmt.Errorf("resolve coder cwd: %w", err)
+		return "", nil, fmt.Errorf("resolve coder cwd: %w", err)
 	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("coder cwd %q is not a directory", realCWD)
+	if resolvedAgain != realCWD || !info.IsDir() || !os.SameFile(linfo, info) {
+		return "", nil, fmt.Errorf("coder cwd %q changed during validation", realCWD)
 	}
-	if err := validateCoderCWDPathRoots(realCWD, roots); err != nil {
-		return "", err
-	}
-	return realCWD, nil
+	return realCWD, info, nil
 }
 
 func validateCoderCWDPathRoots(candReal string, roots pathroots.PathRoots) error {

@@ -445,11 +445,18 @@ func runFakeIntegrationGrok() {
 				write(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "_x.ai/exit_plan_mode", "params": map[string]any{
 					"planContent": "1. Edit file\n2. Run tests",
 				}})
+			case "pwd":
+				wd, _ := os.Getwd()
+				finish(m.ID, wd)
 			default:
 				finish(m.ID, "grok:"+task)
 			}
 		}
 	}
+	if marker := os.Getenv("MM_GROK_EOF_MARKER"); marker != "" {
+		_ = os.WriteFile(marker, []byte("eof"), 0o600)
+	}
+	waitForGateFile(os.Getenv("MM_GROK_EOF_GATE"))
 }
 
 func waitForGateFile(path string) {
@@ -1619,4 +1626,206 @@ func TestRunCoderTurnCallbackReentrancyDoesNotDeadlock(t *testing.T) {
 		}
 		assertIntegrationProcessReaped(t, pid1)
 	})
+}
+
+func TestRuntimeCloseConcurrentWithCallbackCloseDoesNotDeadlock(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+	inAsk := make(chan struct{})
+	var pid int
+
+	turnDone := make(chan error, 1)
+	go func() {
+		_, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "codex",
+			Prompt:          "ask",
+			TopicID:         "topic-concurrent-close",
+			BypassApprovals: false,
+			OnProcess:       func(p int) { pid = p },
+			Ask: func(askCtx context.Context, _ CoderQuestion) (CoderAnswer, error) {
+				close(inAsk)
+				<-askCtx.Done()
+				_ = rt.Close()
+				return CoderAnswer{}, askCtx.Err()
+			},
+		})
+		turnDone <- err
+	}()
+
+	select {
+	case <-inAsk:
+	case err := <-turnDone:
+		t.Fatalf("turn finished before Ask: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Ask callback")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- rt.Close()
+	}()
+
+	select {
+	case err := <-turnDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("turn err = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("RunCoderTurn deadlocked when Ask called Runtime.Close concurrently with external Runtime.Close")
+	}
+
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close() error = %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("external Runtime.Close deadlocked waiting for busy turn")
+	}
+	assertIntegrationProcessReaped(t, pid)
+}
+
+func TestRunCoderTurnRejectsCWDSymlinkSwapBetweenValidationAndStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink swap test uses unix symlinks")
+	}
+	rt, _, workspaceDir := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	dirA := filepath.Join(workspaceDir, "dir-a")
+	dirB := filepath.Join(workspaceDir, "dir-b")
+	if err := os.MkdirAll(dirA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dirB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := t.TempDir()
+
+	marker := filepath.Join(t.TempDir(), "grok-eof")
+	gate := filepath.Join(t.TempDir(), "grok-exit-gate")
+	defer func() { _ = os.WriteFile(gate, []byte("go"), 0o600) }()
+
+	// Turn 1 starts a warm grok process in dirA; when turn 2 closes it on CWD change,
+	// it writes marker on stdin EOF and pauses until gate appears.
+	if _, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "grok",
+		Prompt:          "pwd",
+		TopicID:         "topic-cwd-swap",
+		CWD:             dirA,
+		BypassApprovals: true,
+		Env: map[string]string{
+			"MM_GROK_EOF_MARKER": marker,
+			"MM_GROK_EOF_GATE":   gate,
+		},
+	}); err != nil {
+		t.Fatalf("turn 1 error = %v", err)
+	}
+
+	type turnResult struct {
+		res CoderTurnResult
+		err error
+	}
+	turn2Done := make(chan turnResult, 1)
+	go func() {
+		res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "grok",
+			Prompt:          "pwd",
+			TopicID:         "topic-cwd-swap",
+			CWD:             dirB,
+			BypassApprovals: true,
+		})
+		turn2Done <- turnResult{res: res, err: err}
+	}()
+
+	// Wait until turn 2 has validated dirB and begun closing turn 1's warm process.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for old session EOF marker")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Swap validated dirB to a symlink pointing outside PathRoots before turn 2 starts its child.
+	if err := os.Remove(dirB); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, dirB); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gate, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case got := <-turn2Done:
+		if got.err == nil {
+			t.Fatalf("turn 2 unexpectedly succeeded after dirB was swapped to outside symlink (output=%q, outsideDir=%q)", got.res.Output, outsideDir)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for turn 2")
+	}
+}
+
+func TestRunCoderTurnRestartsWarmSessionWhenCWDMovedAndRecreated(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("rename of in-use directory differs on windows")
+	}
+	rt, _, workspaceDir := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	projDir := filepath.Join(workspaceDir, "proj")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantProjReal, err := filepath.EvalSymlinks(projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := t.TempDir()
+
+	var pid1, pid2 int
+	res1, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "pwd",
+		TopicID:         "topic-moved-cwd",
+		CWD:             projDir,
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pid1 = pid },
+	})
+	if err != nil {
+		t.Fatalf("turn 1 error = %v", err)
+	}
+	if res1.Output != wantProjReal {
+		t.Fatalf("turn 1 pwd = %q, want %q", res1.Output, wantProjReal)
+	}
+
+	// Move projDir outside PathRoots and recreate a new directory at the same path.
+	movedPath := filepath.Join(outsideDir, "moved-proj")
+	if err := os.Rename(projDir, movedPath); err != nil {
+		t.Fatalf("Rename() error = %v", err)
+	}
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+
+	res2, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "codex",
+		Prompt:          "pwd",
+		TopicID:         "topic-moved-cwd",
+		CWD:             projDir,
+		BypassApprovals: true,
+		OnProcess:       func(pid int) { pid2 = pid },
+	})
+	if err != nil {
+		t.Fatalf("turn 2 error = %v", err)
+	}
+	if pid2 == 0 || pid2 == pid1 {
+		t.Fatalf("turn 2 reused warm pid=%d (moved cwd) instead of restarting in recreated dir (output=%q)", pid2, res2.Output)
+	}
+	if res2.Output != wantProjReal {
+		t.Fatalf("turn 2 pwd = %q, want %q", res2.Output, wantProjReal)
+	}
+	assertIntegrationProcessReaped(t, pid1)
 }
