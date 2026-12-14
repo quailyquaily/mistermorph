@@ -1,29 +1,31 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 0 with the agent | 293 done | 40 sent back
-Drawn Dec 14, 14:25 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 1 with the agent | 293 done | 43 sent back
+Drawn Dec 15, 02:09 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (0)                                 never built
+BACKLOG (1)                                 never built
+    FT308    1h  Console: dedicated direct-coder topics without outer LLM turns
+
+NEW (1)                                     avg stay 2h
+    FT307    1m  Coder & integration: live streaming deltas and direct
+                 passthrough coder sessions (round 2)
+
+REVIEW (0)                                  avg stay 34m
     Nothing here
 
-NEW (0)                                     avg stay 2h
-    Nothing here
-
-REVIEW (0)                                  avg stay 35m
-    Nothing here
-
-READY (0)                                   avg stay 5h
-    Nothing here
+READY (1) [!]                               avg stay 5h
+  * FT306    2h  Back button at the top-left of the overview page (round 3)
+                 > Check, then ship
 
 DONE (293)
-    FT305    1m  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
+    FT305   11h  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
                  single-file SQLite journal in place (round 3)
                  ! Check the file: a section heading not in the form ## name ·
                    YYYY-MM-DD HH:MM
-    FT302    4h  Drop the description under the plugins dialog title
-    FT303    4h  Phone bottom navigation: narrow the expanded capsule for four
+    FT302   16h  Drop the description under the plugins dialog title
+    FT303   16h  Phone bottom navigation: narrow the expanded capsule for four
                  items
-    FT304    4h  Console TODO: the default model it shows is the main loop's,
+    FT304   16h  Console TODO: the default model it shows is the main loop's,
                  not the one jobs run (round 2)
     ... 289 more in .factory/done/
 
