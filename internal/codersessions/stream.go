@@ -60,7 +60,7 @@ func (ts *textStream) write(req Request, delta string) {
 
 // reconcile ensures finalText from a terminal result message is reflected in the stream
 // without duplicating text that was already streamed.
-func (ts *textStream) reconcile(req Request, finalText, lastBlock string) {
+func (ts *textStream) reconcile(req Request, finalText string) {
 	trimmedFinal := strings.TrimSpace(finalText)
 	if trimmedFinal == "" {
 		return
@@ -75,12 +75,18 @@ func (ts *textStream) reconcile(req Request, finalText, lastBlock string) {
 	trimmedSeg := strings.TrimSpace(seg)
 	if trimmedFull == trimmedFinal ||
 		trimmedSeg == trimmedFinal ||
-		strings.TrimSpace(lastBlock) == trimmedFinal ||
 		strings.HasSuffix(trimmedFull, "\n"+trimmedFinal) {
 		return
 	}
 	if strings.HasPrefix(finalText, full) {
 		if rem := finalText[len(full):]; rem != "" {
+			ts.needBreak = false
+			ts.write(req, rem)
+		}
+		return
+	}
+	if strings.HasPrefix(trimmedFinal, full) {
+		if rem := trimmedFinal[len(full):]; rem != "" {
 			ts.needBreak = false
 			ts.write(req, rem)
 		}
@@ -96,6 +102,13 @@ func (ts *textStream) reconcile(req Request, finalText, lastBlock string) {
 	if seg != "" {
 		if strings.HasPrefix(finalText, seg) {
 			if rem := finalText[len(seg):]; rem != "" {
+				ts.needBreak = false
+				ts.write(req, rem)
+			}
+			return
+		}
+		if strings.HasPrefix(trimmedFinal, seg) {
+			if rem := trimmedFinal[len(seg):]; rem != "" {
 				ts.needBreak = false
 				ts.write(req, rem)
 			}

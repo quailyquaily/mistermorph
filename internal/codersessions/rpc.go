@@ -279,6 +279,9 @@ func (r *rpc) replyError(id json.RawMessage, code int, message string) error {
 	return r.send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
 }
 func (r *rpc) read(ctx context.Context) (message, error) {
+	if err := ctx.Err(); err != nil {
+		return message{}, err
+	}
 	select {
 	case <-ctx.Done():
 		return message{}, ctx.Err()

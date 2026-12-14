@@ -226,6 +226,11 @@ func fakeGrok() {
 				update(sessionID, map[string]any{"sessionUpdate": "unknown_event_kind", "foo": "bar"})
 				say("Second part.")
 				done("end_turn", nil)
+			case task == "newline-gap":
+				say("First\n")
+				tool("run_terminal_command", "Execute `ls -la`")
+				say("Second")
+				done("end_turn", nil)
 			case task == "text":
 				update("s1", map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "THOUGHT"}})
 				say("Look")

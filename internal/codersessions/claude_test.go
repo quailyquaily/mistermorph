@@ -139,6 +139,16 @@ func fakeClaude() {
 			result(val, false)
 		case "result-only":
 			result("only-from-result", false)
+		case "partial-stream-full-assistant":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "Hello "}}})
+			say("Hello")
+			result("Hello world.", false)
+		case "partial-delta-full-assistant":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "Hello "}}})
+			say("Hello world.")
+			result("Hello world.", false)
 		case "first", "second":
 			write(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "allowed", "rateLimitType": "five_hour", "unifiedWindows": map[string]any{
 				"five_hour": map[string]any{"utilization": 0.1 * float64(tasks), "resetsAt": 4102444800, "status": "allowed"}}}})

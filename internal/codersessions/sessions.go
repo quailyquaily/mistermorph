@@ -6,12 +6,15 @@
 package codersessions
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +34,7 @@ type session struct {
 	command        string
 	env            []string
 	bypass, busy   bool
+	ownerGID       int64
 	cancel         context.CancelFunc
 	finished       chan struct{}
 	// Codex's usage reader survives a server restart and counts only new responses.
@@ -89,6 +93,15 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	if scope == "" {
 		return "", fmt.Errorf("coder session requires a scope")
 	}
+	if req.CWD != "" {
+		if resolved, resolveErr := filepath.EvalSymlinks(req.CWD); resolveErr == nil {
+			if abs, absErr := filepath.Abs(filepath.Clean(resolved)); absErr == nil {
+				req.CWD = abs
+			} else {
+				req.CWD = filepath.Clean(resolved)
+			}
+		}
+	}
 	k := key{scope, req.Backend}
 	m.mu.Lock()
 	if m.closed {
@@ -141,6 +154,7 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 	s.finished = make(chan struct{})
+	s.ownerGID = currentGoroutineID()
 	s.busy = true
 	m.mu.Unlock()
 	if old != nil {
@@ -182,6 +196,7 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		s.seeded = false
 		cancel()
 		close(s.finished)
+		s.ownerGID = 0
 		s.busy = false
 		m.mu.Unlock()
 	}()
@@ -213,13 +228,18 @@ func (m *Sessions) stop(scope string, all bool) {
 	}
 	var wait []chan struct{}
 	// The idle servers are closed once the lock is released (see Run), all at once: each close
-	// waits for its process.
+	// waits for its process. When stop is called re-entrantly from a busy session's own goroutine
+	// (inside Stream/OnEvent, Process/OnProcess, Ask, etc.), do not wait on that session's
+	// finished channel; its Run defer still reaps the server as the cancelled turn unwinds.
 	var idle []*rpc
+	callerGID := currentGoroutineID()
 	for k, s := range m.items {
 		if all || k.scope == scope {
 			if s.busy {
 				s.cancel()
-				wait = append(wait, s.finished)
+				if callerGID == 0 || s.ownerGID != callerGID {
+					wait = append(wait, s.finished)
+				}
 			} else if s.rpc != nil {
 				idle = append(idle, s.rpc)
 			}
@@ -248,7 +268,29 @@ func ask(ctx context.Context, req Request, q Question) (Answer, error) {
 		}
 		return Answer{}, fmt.Errorf("coder needs a user answer: %s", text)
 	}
-	return req.Ask(ctx, q)
+	ans, err := req.Ask(ctx, q)
+	if err == nil && ctx.Err() != nil {
+		return ans, ctx.Err()
+	}
+	return ans, err
+}
+
+func currentGoroutineID() int64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	rest, ok := bytes.CutPrefix(buf[:n], []byte("goroutine "))
+	if !ok {
+		return 0
+	}
+	end := bytes.IndexByte(rest, ' ')
+	if end <= 0 {
+		return 0
+	}
+	id, err := strconv.ParseInt(string(rest[:end]), 10, 64)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
 }
 func note(req Request, text string) {
 	if req.Note != nil && text != "" {

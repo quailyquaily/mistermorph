@@ -14,11 +14,18 @@ const agySignIn = "agy is not signed in: run agy once in a terminal and sign in 
 
 func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run, bool, error) {
 	run := coderusage.Run{Backend: "agy"}
+	var answer strings.Builder
 	var textOut textStream
 	var tools acpToolTracker
 	noted := 0 // how much of the answer was handed over as notes
 	lastStep := ""
 	var pendingPerm json.RawMessage
+	replyText := func() string {
+		if req.Stream != nil {
+			return textOut.buf.String()
+		}
+		return answer.String()
+	}
 	handle := func(m message) error {
 		if m.Method == "session/update" {
 			var p struct {
@@ -52,6 +59,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 				// A block that is not text (an image, a resource) has nothing to show here.
 				_ = json.Unmarshal(p.Update.Content, &block)
 				if block.Text != "" && (block.Type == "" || block.Type == "text") {
+					answer.WriteString(block.Text)
 					textOut.write(req, block.Text)
 				}
 			case "agent_thought_chunk":
@@ -66,8 +74,8 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			case "tool_call", "tool_call_update":
 				// What agy wrote before it went on working is a note of its own, whole, not
 				// the chunks it arrived in.
-				note(req, strings.TrimSpace(textOut.buf.String()[noted:]))
-				noted = textOut.buf.Len()
+				note(req, strings.TrimSpace(answer.String()[noted:]))
+				noted = answer.Len()
 				textOut.onTool()
 				// An update carries only what changed: without a title it says nothing new,
 				// and with the same one it would repeat the line.
@@ -222,9 +230,9 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 		if ctx.Err() != nil {
 			_ = s.rpc.notify("session/cancel", map[string]any{"sessionId": s.id})
 			settled := s.acpAwaitCancelled()
-			return textOut.buf.String(), run, settled && !s.rpc.ended(), ctx.Err()
+			return replyText(), run, settled && !s.rpc.ended(), ctx.Err()
 		}
-		return textOut.buf.String(), run, false, err
+		return replyText(), run, false, err
 	}
 	var result struct {
 		Stop  string `json:"stopReason"`
@@ -237,7 +245,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 		} `json:"usage"`
 	}
 	if err = json.Unmarshal(raw, &result); err != nil {
-		return textOut.buf.String(), run, false, err
+		return replyText(), run, false, err
 	}
 	u := result.Usage
 	// The model agy says it runs, so the catalog can price it; a model the catalog has no price
@@ -250,9 +258,9 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 	run.Turns = 1
 	run.Models = []coderusage.ModelUsage{{Model: model, InputTokens: u.Input, CachedInputTokens: u.Read, CacheCreationInputTokens: u.Write, OutputTokens: u.Output, ReasoningTokens: u.Thought}}
 	if result.Stop != "end_turn" {
-		return textOut.buf.String(), run, false, fmt.Errorf("agy prompt ended: %s", result.Stop)
+		return replyText(), run, false, fmt.Errorf("agy prompt ended: %s", result.Stop)
 	}
-	return textOut.buf.String(), run, false, nil
+	return replyText(), run, false, nil
 }
 
 // acpAwaitCancelled reads what an ACP server (agy, grok) sends after session/cancel until it

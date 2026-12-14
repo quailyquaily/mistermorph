@@ -144,22 +144,69 @@ func TestStreamEventsAndParagraphParityAllBackends(t *testing.T) {
 }
 
 func TestStreamNilPreservesCompactClaudeReply(t *testing.T) {
-	var sessions Sessions
-	defer sessions.Close()
-	req := fakeRequest(t, "claude", "stream-rich")
-	var notes []string
-	req.Note = func(text string) { notes = append(notes, text) }
-	// Stream == nil keeps the compact last-message reply semantics.
-	out, err := sessions.Run(context.Background(), "run", req)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if out != "Second part." {
-		t.Fatalf("output = %q, want %q", out, "Second part.")
-	}
-	if len(notes) == 0 || notes[0] != "First part." {
-		t.Fatalf("notes = %q, want First part. note", notes)
-	}
+	t.Run("claude", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req := fakeRequest(t, "claude", "stream-rich")
+		var notes []string
+		req.Note = func(text string) { notes = append(notes, text) }
+		// Stream == nil keeps the compact last-message reply semantics.
+		out, err := sessions.Run(context.Background(), "run", req)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if out != "Second part." {
+			t.Fatalf("output = %q, want %q", out, "Second part.")
+		}
+		if len(notes) == 0 || notes[0] != "First part." {
+			t.Fatalf("notes = %q, want First part. note", notes)
+		}
+	})
+
+	t.Run("agy preserves non-streaming AB join", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req := fakeRequest(t, "agy", "stream-rich")
+		var notes []string
+		req.Note = func(text string) { notes = append(notes, text) }
+		out, err := sessions.Run(context.Background(), "run-agy", req)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if out != "First part.Second part." {
+			t.Fatalf("output = %q, want %q", out, "First part.Second part.")
+		}
+		if len(notes) == 0 || notes[0] != "First part." {
+			t.Fatalf("notes = %q, want First part. note", notes)
+		}
+	})
+
+	t.Run("grok preserves non-streaming gap join", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req := fakeRequest(t, "grok", "newline-gap")
+		out, err := sessions.Run(context.Background(), "run-grok", req)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if out != "First\n\n\nSecond" {
+			t.Fatalf("non-streaming output = %q, want %q", out, "First\n\n\nSecond")
+		}
+
+		var deltas strings.Builder
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				deltas.WriteString(ev.Text)
+			}
+		}
+		streamOut, err := sessions.Run(context.Background(), "run-grok-stream", req)
+		if err != nil {
+			t.Fatalf("streaming Run() error = %v", err)
+		}
+		if streamOut != "First\n\nSecond" || deltas.String() != streamOut {
+			t.Fatalf("streaming output=%q deltas=%q, want First\\n\\nSecond", streamOut, deltas.String())
+		}
+	})
 }
 
 func TestColdStartSessionIDResumeAndFallback(t *testing.T) {
@@ -401,7 +448,6 @@ func TestTextStreamReconcile(t *testing.T) {
 		name       string
 		setup      func(*textStream, Request)
 		finalText  string
-		lastBlock  string
 		wantBuf    string
 		wantDeltas []string
 	}{
@@ -417,7 +463,6 @@ func TestTextStreamReconcile(t *testing.T) {
 				ts.write(req, "Hello world.")
 			},
 			finalText:  "Hello world.",
-			lastBlock:  "Hello world.",
 			wantBuf:    "Hello world.",
 			wantDeltas: []string{"Hello world."},
 		},
@@ -429,7 +474,6 @@ func TestTextStreamReconcile(t *testing.T) {
 				ts.write(req, "Second part.")
 			},
 			finalText:  "Second part.",
-			lastBlock:  "Second part.",
 			wantBuf:    "First part.\n\nSecond part.",
 			wantDeltas: []string{"First part.", "\n\n", "Second part."},
 		},
@@ -443,13 +487,23 @@ func TestTextStreamReconcile(t *testing.T) {
 			wantDeltas: []string{"Hello ", "world."},
 		},
 		{
+			name: "multi-turn partial delta extended by result emits suffix only",
+			setup: func(ts *textStream, req Request) {
+				ts.write(req, "First part.")
+				ts.onTool()
+				ts.write(req, "Hello ")
+			},
+			finalText:  "Hello world.",
+			wantBuf:    "First part.\n\nHello world.",
+			wantDeltas: []string{"First part.", "\n\n", "Hello ", "world."},
+		},
+		{
 			name: "pre-approval text plus distinct result emits paragraph break and result",
 			setup: func(ts *textStream, req Request) {
 				ts.write(req, "I will run it.")
 				ts.onTool()
 			},
 			finalText:  "perm:allow",
-			lastBlock:  "I will run it.",
 			wantBuf:    "I will run it.\n\nperm:allow",
 			wantDeltas: []string{"I will run it.", "\n\n", "perm:allow"},
 		},
@@ -459,7 +513,6 @@ func TestTextStreamReconcile(t *testing.T) {
 				ts.write(req, "I will run it.")
 			},
 			finalText:  "it.",
-			lastBlock:  "I will run it.",
 			wantBuf:    "I will run it.\n\nit.",
 			wantDeltas: []string{"I will run it.", "\n\n", "it."},
 		},
@@ -478,7 +531,7 @@ func TestTextStreamReconcile(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(&ts, req)
 			}
-			ts.reconcile(req, tc.finalText, tc.lastBlock)
+			ts.reconcile(req, tc.finalText)
 			if got := ts.buf.String(); got != tc.wantBuf {
 				t.Fatalf("buf = %q, want %q", got, tc.wantBuf)
 			}
@@ -555,6 +608,54 @@ func TestClaudeStreamReconcilesResult(t *testing.T) {
 		}
 		if deltas.Len() != 0 {
 			t.Fatalf("unexpected text_delta on error: %q", deltas.String())
+		}
+	})
+
+	for _, task := range []string{"partial-stream-full-assistant", "partial-delta-full-assistant"} {
+		t.Run(task, func(t *testing.T) {
+			var sessions Sessions
+			defer sessions.Close()
+			req, _ := claudeRequest(t, task)
+			var deltas strings.Builder
+			req.Stream = func(ev Event) {
+				if ev.Kind == EventTextDelta {
+					deltas.WriteString(ev.Text)
+				}
+			}
+			out, err := sessions.Run(context.Background(), "claude-"+task, req)
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if out != "Hello world." || deltas.String() != "Hello world." {
+				t.Fatalf("out=%q deltas=%q, want Hello world.", out, deltas.String())
+			}
+		})
+	}
+
+	t.Run("no-text fallback streams matching text_delta for claude and grok", func(t *testing.T) {
+		for _, tc := range []struct {
+			backend string
+			want    string
+		}{
+			{"claude", claudeNoTextReply},
+			{"grok", grokNoTextReply},
+		} {
+			var sessions Sessions
+			defer sessions.Close()
+			req := fakeRequest(t, tc.backend, "empty")
+			var deltas strings.Builder
+			req.Stream = func(ev Event) {
+				if ev.Kind == EventTextDelta {
+					deltas.WriteString(ev.Text)
+				}
+			}
+			out, err := sessions.Run(context.Background(), "empty-"+tc.backend, req)
+			if err != nil {
+				t.Fatalf("%s Run() error = %v", tc.backend, err)
+			}
+			if out != tc.want || deltas.String() != tc.want {
+				t.Fatalf("%s out=%q deltas=%q, want %q", tc.backend, out, deltas.String(), tc.want)
+			}
 		}
 	})
 }

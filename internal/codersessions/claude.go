@@ -105,6 +105,7 @@ func (s *session) claudeOnce(ctx context.Context, req Request) (output string, r
 	defer func() {
 		output, run.Models, run.Turns, quota = task.answer(), task.models, task.turns, task.quota
 		if err == nil && output == "" {
+			task.streamed.write(req, claudeNoTextReply)
 			output = claudeNoTextReply
 		}
 		// A process that ended by itself without a line could not open the session (a reopened
@@ -385,6 +386,8 @@ func (t *claudeTask) message(p map[string]any) {
 				} else {
 					if !t.blockStreamedText {
 						t.streamed.write(t.req, raw)
+					} else if seg := t.streamed.segment.String(); seg != "" && strings.HasPrefix(raw, seg) && len(raw) > len(seg) {
+						t.streamed.write(t.req, raw[len(seg):])
 					}
 					t.blockStreamedText = false
 				}
@@ -507,7 +510,7 @@ func (t *claudeTask) finish(p map[string]any) {
 	rawResult, _ := p["result"].(string)
 	t.result = strings.TrimSpace(rawResult)
 	if failed, _ := p["is_error"].(bool); !failed {
-		t.streamed.reconcile(t.req, rawResult, t.text)
+		t.streamed.reconcile(t.req, rawResult)
 		return
 	}
 	detail := t.result

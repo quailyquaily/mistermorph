@@ -63,11 +63,19 @@ func (p grokPending) cancelled() any {
 
 func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run, bool, error) {
 	run := coderusage.Run{Backend: coderusage.BackendGrok}
+	var answer strings.Builder
 	var textOut textStream
 	var tools acpToolTracker
 	noted := 0     // how much of the answer was handed over as notes
+	gap := false   // a tool call came after the text so far: what follows is a new paragraph
 	lastStep := "" // the last progress line, not to repeat it
 	var pending *grokPending
+	replyText := func() string {
+		if req.Stream != nil {
+			return textOut.buf.String()
+		}
+		return answer.String()
+	}
 	handle := func(m message) error {
 		if m.Method == "session/update" {
 			var p struct {
@@ -105,6 +113,11 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 				if block.Text == "" || (block.Type != "" && block.Type != "text") {
 					break
 				}
+				if gap {
+					answer.WriteString("\n\n")
+					gap = false
+				}
+				answer.WriteString(block.Text)
 				textOut.write(req, block.Text)
 			case "agent_thought_chunk":
 				var block struct {
@@ -118,8 +131,9 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 			case "tool_call", "tool_call_update":
 				// What grok wrote before it went on working is a note of its own, whole, not the
 				// chunks it arrived in.
-				note(req, strings.TrimSpace(textOut.buf.String()[noted:]))
-				noted = textOut.buf.Len()
+				note(req, strings.TrimSpace(answer.String()[noted:]))
+				noted = answer.Len()
+				gap = noted > 0
 				textOut.onTool()
 				// A call starts under its tool's bare name ("run_terminal_command") and is then
 				// updated with a title that says what it does ("Execute `go test`"): that one is
@@ -207,13 +221,13 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 			// grok stops the commands it started when it is told; keep warm if it settles cleanly.
 			_ = s.rpc.notify("session/cancel", map[string]any{"sessionId": s.id})
 			settled := s.acpAwaitCancelled()
-			return textOut.buf.String(), run, settled && !s.rpc.ended(), ctx.Err()
+			return replyText(), run, settled && !s.rpc.ended(), ctx.Err()
 		}
 		if grokAuthError(err) {
 			run.NotSignedIn = true
-			return textOut.buf.String(), run, false, errors.New(grokSignIn)
+			return replyText(), run, false, errors.New(grokSignIn)
 		}
-		return textOut.buf.String(), run, false, grokError(err)
+		return replyText(), run, false, grokError(err)
 	}
 	var result struct {
 		Stop string `json:"stopReason"`
@@ -224,7 +238,7 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 		} `json:"_meta"`
 	}
 	if err = json.Unmarshal(raw, &result); err != nil {
-		return textOut.buf.String(), run, false, fmt.Errorf("grok answered the prompt with a result this host cannot read: %w", err)
+		return replyText(), run, false, fmt.Errorf("grok answered the prompt with a result this host cannot read: %w", err)
 	}
 	if models := grokUsage(result.Meta.Usage, firstNonEmptyString(result.Meta.ModelID, s.model)); len(models) > 0 {
 		run.Turns = 1
@@ -234,16 +248,20 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 	case result.Stop == "end_turn":
 	case result.Stop == "cancelled" && result.Meta.Category == "PermissionRejected":
 		// grok ends the turn when an approval is rejected.
-		return textOut.buf.String(), run, false, fmt.Errorf("grok ended the task: the approval it asked for was rejected")
+		return replyText(), run, false, fmt.Errorf("grok ended the task: the approval it asked for was rejected")
 	case result.Stop == "":
-		return textOut.buf.String(), run, false, fmt.Errorf("grok prompt ended without a stop reason")
+		return replyText(), run, false, fmt.Errorf("grok prompt ended without a stop reason")
 	default:
-		return textOut.buf.String(), run, false, fmt.Errorf("grok prompt ended: %s", result.Stop)
+		return replyText(), run, false, fmt.Errorf("grok prompt ended: %s", result.Stop)
 	}
-	if strings.TrimSpace(textOut.buf.String()) == "" {
+	if strings.TrimSpace(replyText()) == "" {
+		if req.Stream != nil {
+			textOut.write(req, grokNoTextReply)
+			return textOut.buf.String(), run, false, nil
+		}
 		return grokNoTextReply, run, false, nil
 	}
-	return textOut.buf.String(), run, false, nil
+	return replyText(), run, false, nil
 }
 
 // grokOpen does the handshake and opens the session: the one the scope had, reopened by what the
