@@ -546,7 +546,7 @@ function endBackStep() {
 }
 
 /** The location before the current one in this run's history, or "" when there is none. */
-export function previousLocation(): string {
+export function previousHistoryLocation(): string {
   navigation();
   return motionHistory.previous();
 }

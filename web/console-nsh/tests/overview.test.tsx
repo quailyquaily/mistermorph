@@ -1,12 +1,69 @@
 // The overview: every agent, its state and readout, masked addresses, and where each node goes.
+import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
 import { PHONE_BAR_SIDE, PHONE_BAR_TOP } from "../components/frame/phoneBar";
+import { stepHistoryBack, writeHistoryEntry } from "../host.js";
 import { localEndpoint, MOBILE_LOCATION_KEY, openConsole } from "./harness";
 import { tabHistory } from "./soloWorkStub";
 
 function lastLocation(app: { host: { calls(): { name: string; data: any }[] } }) {
   const writes = app.host.calls().filter((call) => call.name === "morph.history");
   return String(writes.at(-1)?.data?.url || "");
+}
+
+/** Browser tab history backed by host.js's own writeHistoryEntry and stepHistoryBack. */
+function browserTab(initial: Array<{ url: string; state?: unknown }>, options: { deferPop?: boolean } = {}) {
+  const entries: Array<{ state: unknown; url: string }> = initial.map((entry) => ({ state: entry.state ?? null, url: entry.url }));
+  let index = entries.length - 1;
+  let app: App | null = null;
+  let backs = 0;
+  let stepping: Promise<unknown> = Promise.resolve();
+  const pendingPops: Array<() => Promise<void>> = [];
+  const history = {
+    get state() {
+      return entries[index]?.state ?? null;
+    },
+    pushState(state: unknown, _title: string, url: string) {
+      entries.splice(++index, entries.length, { state, url });
+    },
+    replaceState(state: unknown, _title: string, url: string) {
+      entries[index] = { state, url };
+    },
+    back() {
+      backs += 1;
+      if (index <= 0) return;
+      index -= 1;
+      const deliver = async () => {
+        await app?.host.send("morph.pop", { location: entries[index].url });
+      };
+      if (options.deferPop) pendingPops.push(deliver);
+      else stepping = stepping.then(deliver);
+    },
+  };
+  return {
+    history,
+    attach: (opened: App) => {
+      app = opened;
+    },
+    here: () => entries[index].url,
+    backs: () => backs,
+    idle: () => stepping,
+    flushPop: async () => {
+      const next = pendingPops.shift();
+      if (next) await next();
+    },
+    host: {
+      "morph.history": ({ op, url }: any) => {
+        if (entries[index].url === url) return null;
+        writeHistoryEntry(op, url, history as any);
+        return null;
+      },
+      "morph.history.back": () => {
+        stepHistoryBack(history as any);
+        return null;
+      },
+    },
+  };
 }
 
 const REMOTE = {
@@ -148,12 +205,16 @@ test("the back button returns to the previous page and stays put with none", asy
   await desktop.app.waitUntil(() => lastLocation(desktop.app) === "/e/default/todo");
   await desktop.app.waitFor("id:overview-page", { state: "gone" });
 
-  // Opened directly on /overview with no previous page: pressing back stays on /overview.
-  const direct = await openConsole({ location: "/overview", endpoints: [localEndpoint()] });
+  // Opened directly on /overview (depth 0) even with an earlier site in the tab: host does not step back.
+  const directTab = browserTab([{ url: "https://example.com" }, { url: "/overview" }]);
+  const direct = await openConsole({ location: "/overview", endpoints: [localEndpoint()], host: directTab.host });
+  directTab.attach(direct.app);
   await direct.app.waitFor("id:overview-back");
   await direct.app.press("id:overview-back");
+  await directTab.idle();
   await direct.app.wait(100);
-  expect(lastLocation(direct.app)).toBe("/overview");
+  expect(directTab.backs()).toBe(0);
+  expect(directTab.here()).toBe("/overview");
   expect(direct.app.shows("id:overview-page")).toBe(true);
 });
 
@@ -197,8 +258,8 @@ test("on Android the back button and system back return to the previous page, or
 });
 
 test("after a browser reload the back button still steps back through the tab's history", async () => {
-  const tab = tabHistory("/e/default/todo");
-  tab.host["morph.history"]({ op: "push", url: "/overview" });
+  const tab = browserTab([{ url: "https://example.com" }, { url: "/e/default/todo" }]);
+  writeHistoryEntry("push", "/overview", tab.history as any);
   const { app } = await openConsole({
     location: "/overview",
     endpoints: [localEndpoint(), REMOTE],
@@ -212,7 +273,33 @@ test("after a browser reload the back button still steps back through the tab's 
   await tab.idle();
   await app.waitUntil(() => tab.here() === "/e/default/todo");
   await app.waitFor("id:overview-page", { state: "gone" });
-  expect(tab.steps()).toBe(1);
+  expect(tab.backs()).toBe(1);
+});
+
+test("after a browser reload a double back press before popstate only steps back one page", async () => {
+  const tab = browserTab([{ url: "/e/default/chat" }], { deferPop: true });
+  writeHistoryEntry("push", "/e/default/todo", tab.history as any);
+  writeHistoryEntry("push", "/overview", tab.history as any);
+  const { app } = await openConsole({
+    location: "/overview",
+    endpoints: [localEndpoint(), REMOTE],
+    api: { "GET /proxy:/tasks": { body: { items: [] } }, "GET /proxy:/topics": { body: { items: [] } } },
+    host: tab.host,
+  });
+  tab.attach(app);
+  await app.waitFor("id:overview-page");
+  await app.waitFor("id:overview-back");
+
+  // Two rapid presses while the first history.back() has not fired popstate yet: only one step back.
+  await app.press("id:overview-back");
+  await app.press("id:overview-back");
+  expect(tab.backs()).toBe(1);
+  expect(tab.here()).toBe("/e/default/todo");
+
+  await tab.flushPop();
+  await app.waitFor("id:overview-page", { state: "gone" });
+  expect(tab.backs()).toBe(1);
+  expect(tab.here()).toBe("/e/default/todo");
 });
 
 test("a second back press while the first navigation still loads only goes back one page", async () => {
@@ -286,18 +373,26 @@ test("a second back press while the first navigation still loads only goes back 
   expect(at()).toBe("/e/default/todo");
 });
 
-test("the back button sits at the phone bar's inset on a phone and at the desktop inset on wide windows", async () => {
+test("the back button and address toggle sit at the phone bar's inset on a phone and at the desktop inset on wide windows", async () => {
   const phone = await openConsole({ width: 390, height: 844, location: "/overview", endpoints: [localEndpoint()] });
   await phone.app.waitFor("id:overview-back");
+  await phone.app.waitFor("id:overview-address-toggle");
   const phonePage = phone.app.layout("id:overview-page")!;
   const phoneBack = phone.app.layout("id:overview-back")!;
+  const phoneToggle = phone.app.layout("id:overview-address-toggle")!;
   expect(Math.abs(phoneBack.x - phonePage.x - PHONE_BAR_SIDE)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(phoneBack.y - phonePage.y - PHONE_BAR_TOP)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(phoneToggle.y - phonePage.y - PHONE_BAR_TOP)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(phonePage.x + phonePage.width - (phoneToggle.x + phoneToggle.width) - PHONE_BAR_SIDE)).toBeLessThanOrEqual(0.5);
 
   const desktop = await openConsole({ width: 1280, height: 800, location: "/overview", endpoints: [localEndpoint()] });
   await desktop.app.waitFor("id:overview-back");
+  await desktop.app.waitFor("id:overview-address-toggle");
   const desktopPage = desktop.app.layout("id:overview-page")!;
   const desktopBack = desktop.app.layout("id:overview-back")!;
+  const desktopToggle = desktop.app.layout("id:overview-address-toggle")!;
   expect(Math.abs(desktopBack.x - desktopPage.x - 20)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(desktopBack.y - desktopPage.y - 12)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(desktopToggle.y - desktopPage.y - 12)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(desktopPage.x + desktopPage.width - (desktopToggle.x + desktopToggle.width) - 20)).toBeLessThanOrEqual(0.5);
 });

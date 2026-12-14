@@ -46,7 +46,7 @@ import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { goBack, localStore } from "../../lib/platform";
 import { isMobile } from "../../lib/shell";
 import { textEnlarged, textScale } from "../../lib/stores/index.js";
-import { currentPath, goBackTo, locationOf, navigate, previousLocation, stepBackInBrowser } from "../../lib/router";
+import { currentPath, goBackTo, locationOf, navigate, previousHistoryLocation, stepBackInBrowser } from "../../lib/router";
 import { onSystemBack } from "../../lib/systemBack";
 import telegramLogo from "../../assets/images/channels/telegram.svg";
 import slackLogo from "../../assets/images/channels/slack.svg";
@@ -271,11 +271,11 @@ export function OverviewPage() {
   const failedProfileImages = signal<Record<string, boolean>>({});
   usePageError(() => err());
 
-  const canGoBack = () => currentPath() === "/overview" && Boolean(previousLocation());
+  const canGoBack = () => currentPath() === "/overview" && Boolean(previousHistoryLocation());
   function back() {
     if (untracked(currentPath) !== "/overview") return;
     if (goBack()) return;
-    const prev = previousLocation();
+    const prev = previousHistoryLocation();
     if (prev) void goBackTo(prev);
     else stepBackInBrowser();
   }
@@ -985,7 +985,10 @@ export function OverviewPage() {
         <BackButton title={t("overview_back")} onPress={back} testID="overview-back" />
       </View>
       <If when={endpointRows().length > 0}>
-        <View class="absolute right-5 top-3">
+        <View
+          class="absolute"
+          style={{ right: isMobile() ? PHONE_BAR_SIDE : 20, top: isMobile() ? PHONE_BAR_TOP : 12 }}
+        >
           <Button
             variant="plain"
             size="md"
