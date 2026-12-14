@@ -101,6 +101,17 @@ if [ "$all" -eq 1 ]; then
     cat "$logs/testflight-submit.log"
   fi
 fi
+# And the Google Play upload against a fake Android Publisher API (scripts/play-upload.test.mjs).
+if [ "$all" -eq 1 ]; then
+  if node --test scripts/play-upload.test.mjs >"$logs/play-upload.log" 2>&1; then
+    echo "ok    scripts/play-upload.test.mjs"
+  else
+    failed=$((failed + 1))
+    echo
+    echo "---- scripts/play-upload.test.mjs"
+    cat "$logs/play-upload.log"
+  fi
+fi
 # And every Image clipping its source (scripts/image-clip.test.mjs).
 if [ "$all" -eq 1 ]; then
   if node --test scripts/image-clip.test.mjs >"$logs/image-clip.log" 2>&1; then

@@ -40,7 +40,7 @@ export interface Boot {
    * `build` ("" when the host cannot tell, as without the phone app's native part). Absent on the
    * web, which has no shell, and from desktop hosts that report `desktopVersion` instead.
    */
-  shell?: { version?: string; build?: string } | null;
+  shell?: { version?: string; build?: string; store?: string } | null;
   /** What the host can do beyond the basics (see `hasFeature`). */
   features: string[];
   /** Whether the browser treats the page as a secure context; absent from older hosts. */

@@ -435,6 +435,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
   const stateText = (which: UpdateTarget) => {
     const check = checks[which];
     if (which === "shell" && shellMode?.mode === "unavailable") {
+      if (shellMode.reason === "store") return t("settings_update_shell_store");
       return shellMode.reason === "unknown_version" ? t("settings_update_shell_unknown_version") : t("settings_update_shell_unsupported");
     }
     const current = check.result();

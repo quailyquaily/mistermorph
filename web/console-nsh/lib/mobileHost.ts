@@ -272,13 +272,14 @@ async function probeNotify(): Promise<boolean> {
 
 /**
  * The installed app's version name and code as Android has them (`morph.shell.info`, answered by
- * the native part: MorphApplication), or null without the native part (an APK `nsh package` built
- * alone, a test, the iOS app): then the app's version is unknown.
+ * the native part: MorphApplication), and `store`: "play" when Google Play installed it, which then
+ * updates it. Null without the native part (an APK `nsh package` built alone, a test, the iOS app):
+ * then the app's version is unknown.
  */
-async function probeShell(): Promise<{ version: string; build: string } | null> {
+async function probeShell(): Promise<{ version: string; build: string; store: string } | null> {
   try {
-    const info = (await host.call("morph.shell.info", {})) as { version?: unknown; build?: unknown } | null;
-    return { version: String(info?.version ?? "").trim(), build: String(info?.build ?? "").trim() };
+    const info = (await host.call("morph.shell.info", {})) as { version?: unknown; build?: unknown; store?: unknown } | null;
+    return { version: String(info?.version ?? "").trim(), build: String(info?.build ?? "").trim(), store: String(info?.store ?? "").trim() };
   } catch (error) {
     console.warn("app version: no native part in this app:", (error as Error)?.message || error);
     return null;

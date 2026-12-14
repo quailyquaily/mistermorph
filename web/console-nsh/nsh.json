@@ -49,6 +49,9 @@
   "web": {
     "host": "./host.js"
   },
+  "android": {
+    "targetSdk": 36
+  },
   "ios": {
     "infoPlist": {
       "ITSAppUsesNonExemptEncryption": false,

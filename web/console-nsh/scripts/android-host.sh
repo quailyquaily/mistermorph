@@ -10,11 +10,12 @@
 # the APK's classes.dex next to the runtime's own classes; MorphApplication (named in the manifest
 # by scripts/android-manifest.mjs) attaches it to nsh's AppActivity.
 #
-#   scripts/android-host.sh dex RUNTIME_DEX NSH_AAR ANDROID_JAR BUILD_TOOLS OUT_DIR NSH_VERSION
+#   scripts/android-host.sh dex RUNTIME_DEX NSH_AAR ANDROID_JAR BUILD_TOOLS OUT_DIR NSH_VERSION [STORE]
 #       OUT_DIR/classes.dex: RUNTIME_DEX (nsh's runtime/android/release/classes.dex, of nsh
 #       NSH_VERSION) with these classes, compiled against ANDROID_JAR and NSH_AAR's classes; the
-#       runtime's own classes of the patched nsh classes are left out. Fails for another nsh version
-#       than the one the patched classes come from.
+#       runtime's own classes of the patched nsh classes are left out. STORE ("play" or "") bakes
+#       the target distribution channel into BuildDistribution.STORE at compile time. Fails for
+#       another nsh version than the one the patched classes come from.
 #   scripts/android-host.sh test
 #       The JVM tests (android/test) of the parts that need no Android: the recording's states,
 #       permission outcomes, cleanup and the upload; the task notifications' watcher; saving a file
@@ -45,8 +46,12 @@ trap 'rm -rf "$work"' EXIT
 
 case "${1:-}" in
   dex)
-    [[ $# -eq 7 ]] || { echo "usage: $0 dex RUNTIME_DEX NSH_AAR ANDROID_JAR BUILD_TOOLS OUT_DIR NSH_VERSION" >&2; exit 1; }
-    runtime_dex=$2 aar=$3 android_jar=$4 build_tools=$5 out=$6 nsh_version=$7
+    [[ $# -eq 7 || $# -eq 8 ]] || { echo "usage: $0 dex RUNTIME_DEX NSH_AAR ANDROID_JAR BUILD_TOOLS OUT_DIR NSH_VERSION [STORE]" >&2; exit 1; }
+    runtime_dex=$2 aar=$3 android_jar=$4 build_tools=$5 out=$6 nsh_version=$7 store=${8:-}
+    case "$store" in
+      ""|play) ;;
+      *) echo "unknown Android store distribution '$store' (expected '' or 'play')" >&2; exit 1 ;;
+    esac
     if [[ "$nsh_version" != "$patched_nsh" ]]; then
       echo "android/src patches nsh $patched_nsh's Android runtime (com.longbridge.nsh: ${patched_classes[*]}), not nsh $nsh_version's:" >&2
       echo "check whether nsh $nsh_version fixed what they fix (docs/feat/feat_20261128_composer_image_paste.md), then drop them or patch its own files" >&2
@@ -57,8 +62,19 @@ case "${1:-}" in
     done
     # nsh's classes (NshView, NshHostReply) to compile against; the runtime's dex has them.
     (cd "$work" && "${java_home_bin}jar" xf "$aar" classes.jar)
-    mkdir -p "$work/classes" "$work/dex"
-    find "$src" -name '*.java' | sort >"$work/sources"
+    mkdir -p "$work/classes" "$work/dex" "$work/gen/com/mistermorph/console"
+    cat >"$work/gen/com/mistermorph/console/BuildDistribution.java" <<EOF
+package com.mistermorph.console;
+
+final class BuildDistribution {
+    private BuildDistribution() {}
+    static final String STORE = "$store";
+}
+EOF
+    {
+      find "$src" -name '*.java' ! -name 'BuildDistribution.java'
+      printf '%s\n' "$work/gen/com/mistermorph/console/BuildDistribution.java"
+    } | sort >"$work/sources"
     # Java 8 bytecode against the platform's android.jar (and the build tools' lambda stubs, which
     # it lacks); d8 desugars the lambdas.
     "${java_home_bin}javac" -source 8 -target 8 -Xlint:-options -encoding UTF-8 \

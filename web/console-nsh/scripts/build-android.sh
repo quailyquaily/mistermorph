@@ -10,9 +10,12 @@
 # (scripts/android-host.sh). nsh-extra (nsh.json) is left out of Android: the app records with its
 # native part, so the prebuilt runtime is all it needs.
 #
-#   scripts/build-android.sh [--out FILE] [--abi ABI]... [--format apk|aab] [--run]
+#   scripts/build-android.sh [--out FILE] [--abi ABI]... [--format apk|aab] [--store play|none] [--run]
 #                            [--keystore FILE --key-alias ALIAS]   (password: NSH_KEYSTORE_PASSWORD)
 #
+# `--store play` builds the Google Play compliant flavor (no in-app APK update checks or downloads;
+# `--format aab` enables `--store play` by default). Standalone APK builds default to `--store none`
+# so users who install the APK keep in-app APK updates.
 # Without --keystore the APK is signed with the debug key. VERSION (0.3.80) sets the version name
 # and the version code (3080).
 set -euo pipefail
@@ -20,19 +23,33 @@ set -euo pipefail
 app=$(cd "$(dirname "$0")/.." && pwd)
 out="$app/dist-android/MrMorph.apk"
 format=apk
+store_flag=""
 args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out="${2:?--out needs a file}"; shift 2 ;;
     --abi) args+=(--abi "${2:?--abi needs a value}"); shift 2 ;;
     --format) format="${2:?--format needs apk or aab}"; args+=(--format "$format"); shift 2 ;;
+    --store) store_flag="${2:?--store needs play or none}"; shift 2 ;;
     --run) args+=(--run); shift ;;
     --keystore) args+=(--keystore "${2:?--keystore needs a file}"); shift 2 ;;
     --key-alias) args+=(--key-alias "${2:?--key-alias needs a value}"); shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
+case "$store_flag" in
+  "")
+    if [[ "$format" == aab ]]; then
+      store="play"
+    else
+      store=""
+    fi
+    ;;
+  play) store="play" ;;
+  none|standalone) store="" ;;
+  *) echo "unknown --store '$store_flag': expected 'play' or 'none'" >&2; exit 1 ;;
+esac
 if [[ -n "${VERSION:-}" ]]; then
   version="${VERSION#v}"
   args+=(--app-version "$version")
@@ -99,10 +116,14 @@ trap 'rm -rf "$shim"' EXIT
 
 # nsh packages the runtime's classes.dex as it is, so it runs with a copy of the runtime
 # (NSH_RUNTIME) whose classes.dex also holds the app's Java; the native libraries are the runtime's.
+android_jar="$sdk/platforms/android-36/android.jar"
+if [[ ! -f "$android_jar" ]]; then
+  android_jar="$sdk/platforms/android-35/android.jar"
+fi
 mkdir -p "$shim/nsh-runtime/android/release"
 ln -s "$runtime/lib" "$shim/nsh-runtime/android/release/lib"
-"$app/scripts/android-host.sh" dex "$runtime/classes.dex" "$aar" "$sdk/platforms/android-35/android.jar" \
-  "$build_tools" "$shim/nsh-runtime/android/release" "$nsh_version"
+"$app/scripts/android-host.sh" dex "$runtime/classes.dex" "$aar" "$android_jar" \
+  "$build_tools" "$shim/nsh-runtime/android/release" "$nsh_version" "$store"
 
 # The manifest nsh links lacks what the app adds (scripts/android-manifest.mjs): cleartext HTTP (the
 # console server is usually plain http:// on the local network, nsh's Android runtime fetches through
@@ -186,11 +207,12 @@ if [[ "$format" == apk ]]; then
     fi
   done
   classes=$("$build_tools/dexdump" "$built" 2>/dev/null | grep "Class descriptor")
-  if ! grep -q "Lcom/mistermorph/console/MorphApplication;" <<<"$classes"; then
+  if ! grep -q "Lcom/mistermorph/console/MorphApplication;" <<<"$classes" ||
+    ! grep -q "Lcom/mistermorph/console/BuildDistribution;" <<<"$classes"; then
     echo "the APK's classes.dex lacks the app's Java: did nsh stop packaging NSH_RUNTIME's classes.dex?" >&2
     exit 1
   fi
 fi
 mkdir -p "$(dirname "$out")"
 cp "$built" "$out"
-echo "phone app: $out"
+echo "phone app (${store:-standalone}): $out"

@@ -192,10 +192,12 @@ NSH_KEYSTORE_PASSWORD=… web/console-nsh/scripts/build-android.sh --keystore re
 
 It needs nsh 0.8.0 (`nsh` on `PATH`; the build adds its Android runtime component when missing and
 fetches that release's `nsh.aar`), Node, a JDK (`javac`; `JAVA_HOME` is honoured) and the Android
-SDK (`ANDROID_HOME`, with `platforms;android-35` and build tools); no NDK and no Gradle. The native
+SDK (`ANDROID_HOME`, with `platforms;android-35`, `platforms;android-36` and build tools); no NDK and no Gradle. The native
 part's tests run on the JDK alone: `web/console-nsh/scripts/android-host.sh test`. Tagged releases publish `MrMorph-android.apk` when the repository has the
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` secrets: Android only
 updates an app signed with the same key, so releases are never signed with a runner's debug key.
+Putting the app on Google Play (a dedicated Play-compliant App Bundle built with `--format aab --store play`, and what Play asks of the app first)
+is in [Android Release](android_release.md).
 
 Wide tables and code blocks in replies scroll sideways inside the chat, and the Jobs graph scrolls
 both ways when it is larger than the screen. nsh 0.6.0's Android scroll view cancelled such a drag
@@ -259,7 +261,8 @@ routes stay on the server, where the desktop app reads them.
   host reports it in its boot data (`lib/platform.ts` `shellInfo()`): the desktop app as
   `desktopVersion` (`MISTERMORPH_DESKTOP_VERSION` at build time, `dev` otherwise), the Android app
   through its native part (`morph.shell.info`: Android's version name and version code of the
-  installed package, which `build-android.sh` sets from `VERSION`). A browser has no shell, so the
+  installed package, which `build-android.sh` sets from `VERSION`, and `store: "play"` in the
+  dedicated Google Play build `--store play` / `--format aab` or when Google Play installed it). A browser has no shell, so the
   row is not shown there.
 - **Server version**: the console server the Console is connected to, from that server's
   `GET /settings/auto-update` (`current_version`). Each load starts over, so connecting to another
@@ -271,6 +274,7 @@ The checks follow the same split:
 | --- | --- | --- |
 | Desktop app | The desktop app's own check (`morph.desktop.checkUpdate`, its version against the release manifest) and the file for this machine | The server's check (`POST /settings/auto-update/check`), no download for this device |
 | Android app | The release's Android app (`POST /settings/auto-update/check?download_os=android`, which reads the release feed) compared with the installed version; the APK download | The server's check, no download for this device |
+| Android app from Google Play | None: "Google Play updates this app.", no APK looked up or offered (Play's policy allows no other update) | The server's check, no download for this device |
 | iOS app | Not available: no iOS app is published and nsh has no store lookup; the version is Unknown unless a host answers `morph.shell.info` | The server's check, no download for this device |
 | Browser | None (no shell) | The server's check with the download for this device (`download_os`, `download_arch`) |
 

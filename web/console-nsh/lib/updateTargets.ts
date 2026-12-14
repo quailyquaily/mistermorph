@@ -11,11 +11,16 @@
 /** Which installed app the Console runs in. */
 export type ShellKind = "desktop" | "android" | "ios";
 
-/** The shell as its host reports it; `version` and `build` are "" when the host cannot tell. */
+/**
+ * The shell as its host reports it; `version` and `build` are "" when the host cannot tell.
+ * `store` is the store that installed it and updates it ("play": Google Play), "" when none did
+ * (an APK installed by hand, the desktop app) or the host cannot tell.
+ */
 export interface ShellInfo {
   kind: ShellKind;
   version: string;
   build: string;
+  store?: string;
 }
 
 /** What the host's boot data says of the shell (lib/platform.ts `Boot`). */
@@ -24,7 +29,7 @@ export interface ShellBoot {
   /** `platform.os` of nsh. */
   os: string;
   /** The shell the host reports (the phone app's native part), if any. */
-  shell?: { version?: unknown; build?: unknown } | null;
+  shell?: { version?: unknown; build?: unknown; store?: unknown } | null;
   /** The desktop app's version: the desktop host's older name for its shell's version. */
   desktopVersion?: unknown;
 }
@@ -38,7 +43,8 @@ export function shellFromBoot(boot: ShellBoot): ShellInfo | null {
     return { kind: "desktop", version: text(boot.shell?.version) || text(boot.desktopVersion), build: text(boot.shell?.build) };
   }
   const kind: ShellKind = String(boot.os || "").toLowerCase() === "ios" ? "ios" : "android";
-  return { kind, version: text(boot.shell?.version), build: text(boot.shell?.build) };
+  const store = text(boot.shell?.store);
+  return { kind, version: text(boot.shell?.version), build: text(boot.shell?.build), ...(store ? { store } : {}) };
 }
 
 /**
@@ -48,14 +54,20 @@ export function shellFromBoot(boot: ShellBoot): ShellInfo | null {
  *   `download_os`, which reads the release feed) and its version compared with the installed one
  *   here (the Android app, whose updates are the release's APK);
  * - `unavailable`: no check; `reason` says why (`unknown_version`: the host did not tell the
- *   installed version, so nothing can be compared; `unsupported`: this shell has no update check).
+ *   installed version, so nothing can be compared; `unsupported`: this shell has no update check;
+ *   `store`: a store installed it and updates it, as Google Play does the Android app it installed,
+ *   whose policy allows no other way: the release's APK is not offered there).
  */
-export type ShellCheck = { mode: "native" } | { mode: "release"; os: string } | { mode: "unavailable"; reason: "unknown_version" | "unsupported" };
+export type ShellCheck =
+  | { mode: "native" }
+  | { mode: "release"; os: string }
+  | { mode: "unavailable"; reason: "unknown_version" | "unsupported" | "store" };
 
 export function shellCheck(shell: ShellInfo, features: { checkUpdate: boolean }): ShellCheck {
   if (shell.kind === "desktop") return features.checkUpdate ? { mode: "native" } : { mode: "unavailable", reason: "unsupported" };
   // No iOS app is published, and nsh has no store lookup: nothing to check against.
   if (shell.kind === "ios") return { mode: "unavailable", reason: "unsupported" };
+  if (shell.store === "play") return { mode: "unavailable", reason: "store" };
   if (!shell.version) return { mode: "unavailable", reason: "unknown_version" };
   return { mode: "release", os: "android" };
 }
