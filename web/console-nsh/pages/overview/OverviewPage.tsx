@@ -25,6 +25,7 @@ import {
   platform,
   windowSize,
 } from "nsh";
+import { PHONE_BAR_SIDE, PHONE_BAR_TOP } from "../../components/frame/phoneBar";
 import { BackButton, Button, Icon, ProgressBar, Tip, usePageError } from "../../components/ui";
 import { RollingNumber } from "../../components/shared/RollingNumber";
 import { CutoutProfileImage } from "../../components/shared/CutoutProfileImage";
@@ -45,7 +46,7 @@ import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { goBack, localStore } from "../../lib/platform";
 import { isMobile } from "../../lib/shell";
 import { textEnlarged, textScale } from "../../lib/stores/index.js";
-import { goBackTo, locationOf, navigate, previousLocation } from "../../lib/router";
+import { currentPath, goBackTo, locationOf, navigate, previousLocation, stepBackInBrowser } from "../../lib/router";
 import { onSystemBack } from "../../lib/systemBack";
 import telegramLogo from "../../assets/images/channels/telegram.svg";
 import slackLogo from "../../assets/images/channels/slack.svg";
@@ -270,12 +271,15 @@ export function OverviewPage() {
   const failedProfileImages = signal<Record<string, boolean>>({});
   usePageError(() => err());
 
+  const canGoBack = () => currentPath() === "/overview" && Boolean(previousLocation());
   function back() {
+    if (untracked(currentPath) !== "/overview") return;
     if (goBack()) return;
     const prev = previousLocation();
     if (prev) void goBackTo(prev);
+    else stepBackInBrowser();
   }
-  onSystemBack(() => true, back);
+  onSystemBack(canGoBack, back);
 
   const endpointRows = computed(() => overviewRows(endpointState.items));
   const controller = () => endpointRows().find((item) => item.local) || null;
@@ -974,7 +978,10 @@ export function OverviewPage() {
           </View>
         </If>
       </Scroll>
-      <View class="absolute left-5 top-3">
+      <View
+        class="absolute"
+        style={{ left: isMobile() ? PHONE_BAR_SIDE : 20, top: isMobile() ? PHONE_BAR_TOP : 12 }}
+      >
         <BackButton title={t("overview_back")} onPress={back} testID="overview-back" />
       </View>
       <If when={endpointRows().length > 0}>

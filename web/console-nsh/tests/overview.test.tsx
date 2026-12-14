@@ -1,5 +1,6 @@
 // The overview: every agent, its state and readout, masked addresses, and where each node goes.
 import { expect, test } from "nsh/test";
+import { PHONE_BAR_SIDE, PHONE_BAR_TOP } from "../components/frame/phoneBar";
 import { localEndpoint, MOBILE_LOCATION_KEY, openConsole } from "./harness";
 import { tabHistory } from "./soloWorkStub";
 
@@ -185,12 +186,118 @@ test("on Android the back button and system back return to the previous page, or
   await app.waitUntil(() => at() === "/e/default/todo");
   await app.waitFor("id:overview-page", { state: "gone" });
 
-  // Direct on /overview: neither the button nor system back leaves the overview.
+  // Direct on /overview: the button stays put, and Android system back is left to the system.
   const direct = await openConsole({ platform: "android", location: "/overview", endpoints: [localEndpoint()] });
   await direct.app.waitFor("id:overview-back");
   await direct.app.press("id:overview-back");
-  await direct.app.back();
   await direct.app.wait(100);
+  await expect(direct.app.back()).rejects.toMatchObject({ code: "ERR_NSH_TEST_NO_BACK" });
   expect(String(direct.app.storage()[MOBILE_LOCATION_KEY] || "")).toBe("/overview");
   expect(direct.app.shows("id:overview-page")).toBe(true);
+});
+
+test("after a browser reload the back button still steps back through the tab's history", async () => {
+  const tab = tabHistory("/e/default/todo");
+  tab.host["morph.history"]({ op: "push", url: "/overview" });
+  const { app } = await openConsole({
+    location: "/overview",
+    endpoints: [localEndpoint(), REMOTE],
+    api: { "GET /proxy:/tasks": { body: { items: [] } } },
+    host: tab.host,
+  });
+  tab.attach(app);
+  await app.waitFor("id:overview-page");
+  await app.waitFor("id:overview-back");
+  await app.press("id:overview-back");
+  await tab.idle();
+  await app.waitUntil(() => tab.here() === "/e/default/todo");
+  await app.waitFor("id:overview-page", { state: "gone" });
+  expect(tab.steps()).toBe(1);
+});
+
+test("a second back press while the first navigation still loads only goes back one page", async () => {
+  const expires = new Date(Date.now() + 86_400_000).toISOString();
+  let slow = false;
+  const authApi = {
+    "GET /auth/me": () => {
+      const delayed = slow;
+      slow = false;
+      return { delay: delayed ? 600 : 0, body: { account: "console", expires_at: expires } };
+    },
+    "GET /proxy:/tasks": { body: { items: [] } },
+    "GET /proxy:/topics": { body: { items: [] } },
+  };
+
+  // Web: /e/default/chat -> /e/default/todo -> /overview, then double-press back while /auth/me waits.
+  const tab = tabHistory("/e/default/chat");
+  const { app } = await openConsole({
+    location: "/e/default/chat",
+    endpoints: [localEndpoint(), REMOTE],
+    api: authApi,
+    host: tab.host,
+  });
+  tab.attach(app);
+  await app.waitFor("id:nav-todo");
+  await app.press("id:nav-todo");
+  await app.waitUntil(() => tab.here() === "/e/default/todo");
+  await app.waitFor("id:agent-switcher-trigger");
+  await app.press("id:agent-switcher-trigger");
+  await app.waitFor("id:agent-switcher-overview");
+  await app.press("id:agent-switcher-overview");
+  await app.waitFor("id:overview-back");
+  await app.waitUntil(() => tab.here() === "/overview");
+
+  slow = true;
+  await app.press("id:overview-back");
+  await tab.idle();
+  // Still showing /overview while /auth/me waits: a second press must not pop a second entry.
+  expect(app.shows("id:overview-page")).toBe(true);
+  await app.press("id:overview-back");
+  await tab.idle();
+  expect(tab.steps()).toBe(1);
+  expect(tab.here()).toBe("/e/default/todo");
+  await app.waitFor("id:overview-page", { state: "gone" });
+  expect(tab.here()).toBe("/e/default/todo");
+  expect(tab.steps()).toBe(1);
+
+  // Android: /e/default/chat -> /e/default/todo -> /overview, then double-press while /auth/me waits.
+  const phone = await openConsole({
+    platform: "android",
+    location: "/e/default/chat",
+    endpoints: [localEndpoint(), REMOTE],
+    api: authApi,
+  });
+  const at = () => String(phone.app.storage()[MOBILE_LOCATION_KEY] || "");
+  await phone.app.waitFor("id:mobile-nav-todo");
+  await phone.app.press("id:mobile-nav-todo");
+  await phone.app.waitUntil(() => at() === "/e/default/todo");
+  await phone.app.press("id:mobile-nav-agent");
+  await phone.app.waitFor("id:mobile-agents-overview");
+  await phone.app.press("id:mobile-agents-overview");
+  await phone.app.waitFor("id:overview-back");
+  await phone.app.waitUntil(() => at() === "/overview");
+
+  slow = true;
+  await phone.app.press("id:overview-back");
+  expect(phone.app.shows("id:overview-page")).toBe(true);
+  await phone.app.press("id:overview-back");
+  expect(at()).toBe("/e/default/todo");
+  await phone.app.waitFor("id:overview-page", { state: "gone" });
+  expect(at()).toBe("/e/default/todo");
+});
+
+test("the back button sits at the phone bar's inset on a phone and at the desktop inset on wide windows", async () => {
+  const phone = await openConsole({ width: 390, height: 844, location: "/overview", endpoints: [localEndpoint()] });
+  await phone.app.waitFor("id:overview-back");
+  const phonePage = phone.app.layout("id:overview-page")!;
+  const phoneBack = phone.app.layout("id:overview-back")!;
+  expect(Math.abs(phoneBack.x - phonePage.x - PHONE_BAR_SIDE)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(phoneBack.y - phonePage.y - PHONE_BAR_TOP)).toBeLessThanOrEqual(0.5);
+
+  const desktop = await openConsole({ width: 1280, height: 800, location: "/overview", endpoints: [localEndpoint()] });
+  await desktop.app.waitFor("id:overview-back");
+  const desktopPage = desktop.app.layout("id:overview-page")!;
+  const desktopBack = desktop.app.layout("id:overview-back")!;
+  expect(Math.abs(desktopBack.x - desktopPage.x - 20)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(desktopBack.y - desktopPage.y - 12)).toBeLessThanOrEqual(0.5);
 });
