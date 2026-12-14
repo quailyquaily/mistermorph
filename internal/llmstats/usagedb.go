@@ -501,6 +501,52 @@ func (s *UsageStore) PurgeOlderThan(ctx context.Context, days int, force bool) (
 	return total, err
 }
 
+// UsageCompactOptions configures UsageStore.Compact.
+type UsageCompactOptions struct {
+	// RetentionDays, when > 0, purges llm_requests rows older than this many days (forced).
+	// When 0, uses the store's configured RetentionDays if any; negative disables purging.
+	RetentionDays int
+	// Vacuum controls post-purge SQLite VACUUM thresholds.
+	Vacuum sqlitedb.VacuumOptions
+}
+
+// UsageCompactResult reports what UsageStore.Compact purged and whether VACUUM ran.
+type UsageCompactResult struct {
+	PurgedRequests int64
+	Vacuumed       bool
+}
+
+// Compact purges expired usage rows when retention is configured and runs VACUUM when free pages
+// exceed opts.Vacuum thresholds.
+func (s *UsageStore) Compact(ctx context.Context, opts UsageCompactOptions) (UsageCompactResult, error) {
+	if s == nil || s.db == nil {
+		return UsageCompactResult{}, fmt.Errorf("usage store is not open")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var result UsageCompactResult
+	days := opts.RetentionDays
+	if days == 0 {
+		s.mu.Lock()
+		days = s.retentionDays
+		s.mu.Unlock()
+	}
+	if days > 0 {
+		purged, err := s.PurgeOlderThan(ctx, days, true)
+		if err != nil {
+			return result, fmt.Errorf("purge expired usage rows: %w", err)
+		}
+		result.PurgedRequests = purged
+	}
+	vacRes, err := sqlitedb.VacuumIfNeeded(ctx, s.db, opts.Vacuum)
+	if err != nil {
+		return result, fmt.Errorf("vacuum usage database: %w", err)
+	}
+	result.Vacuumed = vacRes.Vacuumed
+	return result, nil
+}
+
 // ImportRejects returns the JSONL lines the import skipped.
 func (s *UsageStore) ImportRejects(ctx context.Context) (stateimport.RejectList, error) {
 	return stateimport.Rejects(ctx, s.db, usageImportStore)

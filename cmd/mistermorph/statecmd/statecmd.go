@@ -4,9 +4,13 @@ package statecmd
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/configstore"
+	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/sqlitedb"
+	"github.com/quailyquaily/mistermorph/internal/statecompact"
 	"github.com/quailyquaily/mistermorph/internal/statefiles"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
 	"github.com/quailyquaily/mistermorph/internal/statesnapshot"
@@ -18,9 +22,9 @@ import (
 func New() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "state",
-		Short: "Snapshot, export and import the agent's state",
+		Short: "Snapshot, compact, export and import the agent's state",
 	}
-	cmd.AddCommand(newSnapshotCmd(), newExportCmd(), newImportCmd())
+	cmd.AddCommand(newSnapshotCmd(), newCompactCmd(), newExportCmd(), newImportCmd())
 	return cmd
 }
 
@@ -104,5 +108,104 @@ func newSnapshotCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringSliceVar(&skip, "skip", nil, "Databases to leave out: journal, memory, agent, usage (repeatable or comma-separated).")
+	return cmd
+}
+
+func newCompactCmd() *cobra.Command {
+	var (
+		untriggeredRetention time.Duration
+		coldSnapshotDays     int
+		busRetentionDays     int
+		vacuumMinFreeRatio   float64
+		forceVacuum          bool
+	)
+	cmd := &cobra.Command{
+		Use:   "compact",
+		Short: "Compact the state databases in place and reclaim free pages",
+		Long: "Compact the SQLite databases under the state folder (journal/journal.db, agent.db, usage.db): " +
+			"fold intermediate snapshots of finished tasks, purge history before topic_deleted and task_replace tombstones, " +
+			"drop superseded topic metadata, remove orphaned topic contexts, null cold snapshot request payloads, " +
+			"prune expired contact bus inbox/outbox rows, and run VACUUM when free pages exceed the threshold.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if untriggeredRetention < 0 {
+				return fmt.Errorf("--untriggered-retention must be >= 0")
+			}
+			if coldSnapshotDays < 0 {
+				return fmt.Errorf("--cold-snapshot-days must be >= 0")
+			}
+			if busRetentionDays < 0 {
+				return fmt.Errorf("--bus-retention-days must be >= 0")
+			}
+			if vacuumMinFreeRatio < 0 || vacuumMinFreeRatio > 1 {
+				return fmt.Errorf("--vacuum-min-free-ratio must be between 0 and 1")
+			}
+
+			opts := statecompact.Options{
+				UntriggeredInboundRetention: untriggeredRetention,
+				UsageRetentionDays:          max(viper.GetInt(llmstats.RetentionDaysKey), 0),
+				Vacuum: sqlitedb.VacuumOptions{
+					Force: forceVacuum,
+				},
+			}
+			if coldSnapshotDays == 0 {
+				opts.ColdSnapshotRetention = -1
+			} else {
+				opts.ColdSnapshotRetention = time.Duration(coldSnapshotDays) * 24 * time.Hour
+			}
+			if busRetentionDays == 0 {
+				opts.BusInboxRetention = -1
+				opts.BusOutboxRetention = -1
+			} else {
+				window := time.Duration(busRetentionDays) * 24 * time.Hour
+				opts.BusInboxRetention = window
+				opts.BusOutboxRetention = window
+			}
+			if cmd.Flags().Changed("vacuum-min-free-ratio") {
+				opts.Vacuum.MinFreeRatio = vacuumMinFreeRatio
+			}
+
+			stateDir := statepaths.FileStateDir()
+			res, err := statecompact.Run(cmd.Context(), stateDir, opts)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			_, _ = fmt.Fprintf(out, "compacted %s\n", stateDir)
+			if res.JournalPresent {
+				_, _ = fmt.Fprintf(out, "  journal.db: deleted %d rows (folded=%d, deleted_topics=%d, replaced_tasks=%d, topic_metadata=%d, untriggered=%d), vacuumed=%v\n",
+					res.Journal.TotalDeleted(),
+					res.Journal.FoldedTaskUpdates,
+					res.Journal.PurgedDeletedTopics,
+					res.Journal.PurgedReplacedTasks,
+					res.Journal.PurgedTopicMetadata,
+					res.Journal.PrunedUntriggered,
+					res.Journal.Vacuumed,
+				)
+			}
+			if res.AgentPresent {
+				_, _ = fmt.Fprintf(out, "  agent.db: topic_contexts=%d, topic_context_snapshots=%d, cold_requests_nulled=%d, bus_inbox=%d, bus_outbox=%d, vacuumed=%v\n",
+					res.Agent.DeletedTopicContexts,
+					res.Agent.DeletedTopicContextSnapshots,
+					res.Agent.NulledColdSnapshotRequests,
+					res.Agent.PrunedBusInbox,
+					res.Agent.PrunedBusOutbox,
+					res.Agent.Vacuumed,
+				)
+			}
+			if res.UsagePresent {
+				_, _ = fmt.Fprintf(out, "  usage.db: purged_requests=%d, vacuumed=%v\n",
+					res.Usage.PurgedRequests,
+					res.Usage.Vacuumed,
+				)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().DurationVar(&untriggeredRetention, "untriggered-retention", 0, "Delete conversation/untriggered_inbound rows older than this duration (0 keeps all).")
+	cmd.Flags().IntVar(&coldSnapshotDays, "cold-snapshot-days", 30, "Null topic_context_snapshots.request payloads older than this many days (0 keeps all).")
+	cmd.Flags().IntVar(&busRetentionDays, "bus-retention-days", 7, "Delete contact_bus_inbox and sent/failed contact_bus_outbox rows older than this many days (0 keeps all).")
+	cmd.Flags().Float64Var(&vacuumMinFreeRatio, "vacuum-min-free-ratio", sqlitedb.DefaultVacuumMinFreeRatio, "Minimum free-page ratio (0..1) that triggers VACUUM.")
+	cmd.Flags().BoolVar(&forceVacuum, "force-vacuum", false, "Run VACUUM on present databases regardless of free-page ratio.")
 	return cmd
 }
