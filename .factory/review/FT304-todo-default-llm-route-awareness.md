@@ -1,6 +1,6 @@
 ---
 branch: factory/FT304-todo-default-llm-route-awareness
-round: 1
+round: 2
 ---
 # Console TODO: the default model it shows is the main loop's, not the one jobs run
 
@@ -77,3 +77,18 @@ fix:
 - [P1] docs/runtime-api.full.openapi.yaml:6271: the new `jobs_default_route` description is an unquoted plain scalar containing "configured): resolved"; the colon+space makes the whole OpenAPI file fail to parse. Quote the description (or use `>-`, or replace the colon with a comma).
 notes:
 - [P3] internal/daemonruntime/server_todo_tasks_test.go:186 and :239: both new subtests give the main_loop profile `inference_provider: "ollama"`, which the resolver rejects, so main_loop never resolves and the main loop's default silently equals the built-in one; the `llm_default_route` assertions there cannot tell the two apart. Use a valid provider such as `xai`. (TestTodoTasksRouteRoundTrip does catch the bug on PUT, so this is weak coverage, not a gap.)
+
+## factory · 2026-12-14 09:26
+Fix round 2 on `factory/FT304-todo-default-llm-route-awareness`; branch pushed, head 48bfa158.
+
+Fixes the review's P1 and P3.
+- P1 `docs/runtime-api.full.openapi.yaml`: quoted the `jobs_default_route` description (single quotes), so the plain scalar no longer contains a bare `: ` after folding. Verified the file parses: `python3 -c "import yaml; yaml.safe_load(open('docs/runtime-api.full.openapi.yaml'))"` — it parses now, and the pre-fix revision fails with `ScannerError: mapping values are not allowed here` at line 6271.
+- P3 `internal/daemonruntime/server_todo_tasks_test.go` (~:186, ~:239): the `privacy` (main_loop) profile's `inference_provider` changed `ollama` → `xai`, so main_loop resolves and the `llm_default_route` assertions can tell it apart from the built-in default.
+
+Commits: `1b69672e fix(docs): quote jobs_default_route description in OpenAPI spec`, `48bfa158 test(daemonruntime): use valid provider for main_loop in todo route tests`.
+
+Installs: none. Test result: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (umask 0022; ~2m38s first run, then cached), plus a focused `go test -count=1 -run TestTodoTasksRoute ./internal/daemonruntime` pass.
+
+Not checked: no Console sources changed this round, so `nsh check` / `scripts/test.sh` were not re-run (they passed in round 1). The UI change was not looked at in a browser.
+
+Nothing written outside the worktree and its TMPDIR, other than shared build caches.
