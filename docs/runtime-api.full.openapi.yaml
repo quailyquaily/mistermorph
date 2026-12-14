@@ -6267,10 +6267,10 @@ components:
         jobs_default_route:
           allOf:
           - $ref: '#/components/schemas/LLMProfile'
-          description: Model a scheduled job runs when it names no llm_profile (or names one no longer
+          description: 'Model a scheduled job runs when it names no llm_profile (or names one no longer
             configured): resolved from llm.routes.awareness, falling back to llm.routes.heartbeat and then
             the built-in default. Omitted when neither awareness nor heartbeat is configured (clients fall
-            back to llm_default_route).
+            back to llm_default_route).'
         llm_profiles:
           type: array
           items:
