@@ -1,14 +1,13 @@
 mistermorph - factory board
 ===========================
 Nothing at your gates | 1 with the agent | 292 done | 38 sent back
-Drawn Dec 14, 10:26 | https://github.com/quailyquaily/mistermorph
+Drawn Dec 14, 10:43 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (1)                                 never built
-    FT247   11d  Desktop updater: use nsh's native updater (download,
-                 auto-install, restart)
+BACKLOG (0)                                 never built
+    Nothing here
 
 NEW (1)                                     avg stay 2h
-    FT305    1m  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
+    FT305   17m  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
                  single-file SQLite journal in place
 
 REVIEW (0)                                  avg stay 35m
@@ -18,12 +17,12 @@ READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (292)
-    FT302   20m  Drop the description under the plugins dialog title
-    FT303   20m  Phone bottom navigation: narrow the expanded capsule for four
+    FT302   37m  Drop the description under the plugins dialog title
+    FT303   37m  Phone bottom navigation: narrow the expanded capsule for four
                  items
-    FT304   20m  Console TODO: the default model it shows is the main loop's,
+    FT304   37m  Console TODO: the default model it shows is the main loop's,
                  not the one jobs run (round 2)
-    FT296    9h  Android: restore box shadows on bottom nav, capsule and toolbar
+    FT296   10h  Android: restore box shadows on bottom nav, capsule and toolbar
     ... 288 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
