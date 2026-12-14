@@ -1,0 +1,51 @@
+---
+source: issue #101
+---
+# Coder & integration: live streaming deltas and direct passthrough coder sessions
+
+## factory · 2026-12-15 00:48
+Implements GitHub issue #101 (https://github.com/quailyquaily/mistermorph/issues/101; the local `ultraviolet` replacement in `go.mod` noted in item 3 of #101 has already been removed on `master`).
+
+Today `codex`, `claude`, `agy`, and `grok` can only be driven through the `coder` sub-agent tool behind an outer `agent.Engine` loop, discarding live text/thinking/tool deltas until `SubtaskResult` finishes and tearing down `codersessions.Sessions` after each `integration.Runtime` task run. Add live streaming events to `internal/codersessions` and expose persistent, direct passthrough coder sessions on `integration.Runtime` while keeping the existing `coder` sub-agent tool path compact and unchanged.
+
+### 1. Live streaming deltas, session resume, and graceful interrupt in `internal/codersessions`
+
+1. **Optional structured `Stream func(Event)` on `codersessions.Request` (`internal/codersessions/request.go`):**
+   - Keep `Progress` and `Note` working as before so `agent/coder_tool.go` keeps its compact `SubtaskResult` behavior when `Stream == nil`.
+   - Emit structured live events across all four backends:
+     - `text_delta`: incremental assistant reply text (`claude` `stream_event` -> `content_block_delta` `text_delta`; `codex` `item/agentMessage/delta`; `agy` and `grok` `session/update` `agent_message_chunk`).
+     - `thinking_delta`: incremental reasoning/thinking text (`claude` `stream_event` -> `content_block_delta` `thinking_delta`; `codex` reasoning deltas when present; `agy` and `grok` `agent_thought_chunk` when present).
+     - `tool_call` and `tool_result`: tool invocation start, title/progress updates, and completion (`ID`, `Name`, `Title`, `Input`, `Output`, `IsError`) mapped from `claude` (`content_block_start`, `tool_progress`, `assistant`/`user` `tool_use` & `tool_result`), `codex` (`item/started`, `item/completed`, `item/commandExecution/outputDelta`), `agy` (`tool_call`, `tool_call_update`), and `grok` (`tool_call`, `tool_call_update`).
+     - `plan`: plan updates (`codex` `turn/plan/updated`, `agy` and `grok` `plan`).
+   - **Claude sub-agent separation:** `claude -p` lines emitted by internal sub-agents carry a non-empty `parent_tool_use_id` (`internal/codersessions/claude.go`). Tag sub-agent events (`ParentToolUseID` / `Subagent: true`) and never mix sub-agent `text_delta` chunks into top-level assistant reply deltas.
+   - **Paragraph boundary parity across tool calls:** when a backend emits assistant text, executes one or more tools, and then emits another assistant text block without a leading blank line, emit the `\n\n` paragraph separator in the top-level `text_delta` stream (or explicit message-segment boundaries) so concatenating top-level `text_delta` chunks matches the final returned `output`.
+
+2. **Cold-start session resume via `SessionID`:**
+   - Allow `codersessions.Request` to accept an optional `SessionID` to seed `s.id` (and `s.resumable` for `claude --resume`) when starting a cold process after a host restart, and surface the active backend session/thread ID back to the caller.
+   - If reopening a saved `SessionID` fails because the CLI session file/state is gone, fall back cleanly to starting a fresh session (matching existing `claude` and `grok` recovery semantics).
+
+3. **Graceful mid-turn interrupt:**
+   - On `ctx` cancellation during a turn, give protocol-capable backends (`codex` `turn/interrupt`, `agy` `session/cancel`, `grok` `session/cancel`) a short bounded grace window to acknowledge turn cancellation and keep the warm RPC process alive for subsequent turns in the same scope; close and reap the process (`s.rpc.close()`) if it does not settle within the grace window or on transport error (`claude -p` continues to close on cancel and reopen via `--resume` on the next turn).
+
+### 2. Persistent coder sessions and direct passthrough API on `integration.Runtime`
+
+1. **Runtime-owned `codersessions.Sessions` lifecycle:**
+   - Move `codersessions.Sessions` onto `integration.Runtime` so warm CLI sessions persist across turns for the lifetime of the `Runtime`, and close them in `(*Runtime).Close()` (idempotent; extend or add `Close() error` on `integration.Runtime` if not already closing coder sessions).
+   - Also wire `RunTaskWithOptions` (when `TopicID` is set) to share the runtime's `codersessions.Sessions` scoped by topic rather than destroying coder sessions at the end of each `RunTaskWithOptions` call.
+
+2. **Public direct passthrough API in `package integration`:**
+   - Do not expose `internal/codersessions` or `internal/coderusage` types in exported `integration` signatures (`integration/runtime_boundary_test.go` must pass).
+   - Add exported types and methods on `*integration.Runtime` (e.g. `RunCoderTurn(ctx context.Context, req CoderTurnRequest) (CoderTurnResult, error)` and `ResetCoderSession(topicID string)` / per-backend reset):
+     - Scope sessions by `(topic_id, backend)` with `CWD` resolved from `DefaultWorkspaceDir` when empty and validated against configured `PathRoots` (restarting the backend session when `CWD` or `BypassApprovals` changes, as `codersessions.Sessions` already does).
+     - Merge configured `tools.coder.env` with per-request env overrides.
+     - Support `BypassApprovals bool` and `Ask func(context.Context, CoderQuestion) (CoderAnswer, error)`: when `Ask != nil`, enable `CanAsk` so permission approvals and CLI questions (`AskUserQuestion`, `requestUserInput`, `session/request_permission`, `x.ai/ask_user_question`, `x.ai/exit_plan_mode`) are answered interactively by the embedding host instead of forcing approval bypass or failing on questions.
+     - Stream live `CoderEvent` items via `OnEvent func(CoderEvent)`, report child PID via `OnProcess func(int)`, and return final `Output`, `BackendSessionID`, `TaskID`, `TopicID`, and normalized `CoderUsage` / `*CoderQuota`.
+     - Bypass `agent.Engine` completely (no outer LLM client required or invoked).
+   - **Journal and usage persistence:**
+     - When `PersistTask` is true, append the turn's `task_upsert` and `task_update` (`queued` -> `running` -> `done` / `failed` / `canceled`) events to `journal.db` via `taskdomain`, including `TopicID`, prompt, final output, and coder metadata (`coder_backend`, `coder_session_id`).
+     - Record normalized coder run usage and subscription quota into `usage.db` (`llmstats` / coder usage store under `Paths`) just like `taskruntime`, so usage and quota views reflect direct passthrough turns.
+
+### Acceptance criteria
+- `internal/codersessions` tests cover live `text_delta`, `thinking_delta`, `tool_call`/`tool_result`, and `plan` streaming across `claude`, `codex`, `agy`, and `grok`; `claude` sub-agent `parent_tool_use_id` isolation; `\n\n` paragraph parity across tool calls; cold-start `SessionID` resume; and graceful mid-turn cancellation without leaking child processes.
+- Existing `coder` sub-agent tool tests pass unchanged with compact `SubtaskResult` output.
+- `integration` tests cover multi-turn warm session reuse across `RunCoderTurn` calls on the same `TopicID` with zero outer LLM calls, interactive `Ask` approvals and questions, live `OnEvent` streaming before turn completion, `PersistTask` `journal.db` + `usage.db` recording, `ResetCoderSession` / `Runtime.Close()` cleanup, and `runtime_boundary_test.go` package boundary checks.
