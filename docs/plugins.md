@@ -186,7 +186,8 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
   names is added to the prompt only for plugins without this manifest.
 
 Plugins apply to the run that answers the person. Subtasks (`spawn`) and awareness runs do not
-get them.
+get their skills or hooks; a scheduled job recorded under a topic still gives its shell tools
+`MISTERMORPH_SESSION_ID`, `MISTERMORPH_STATE_DIR` and the enabled plugins' `env`.
 
 ### A page in the Console
 
@@ -275,13 +276,16 @@ It talks to the Console through the web view's messages, as JSON:
 | `{"type":"ready"}` | `init` |
 | `{"type":"refresh"}` | `state` |
 | `{"type":"ui_state","value":…}` | none: kept on this device (16 KB at most) and given back in the next `init` |
+| `{"type":"watch","sessions":[keys]}` | `sessions` (up to 32 `MISTERMORPH_SESSION_ID` keys) |
+| `{"type":"open_session","session":"…"}` | none: opens that session beside the page when the host shows it |
 | `{"action":"mark_read","args":{…}}` | `action` |
 
 | Console → page (a `message` event on `window`, `event.data` a JSON string) | |
 | --- | --- |
 | `{"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}` | once, after `ready` |
 | `{"type":"state","state":…}` | after `refresh`, and whenever the state file changed |
-| `{"type":"action","action":…,"ok":true,"task_id":…}` | the action's command ran (`task_id` is empty), or its task was started |
+| `{"type":"sessions","sessions":{key:"running"\|"waiting"}}` | after `watch`, and whenever a watched session changes between running, waiting and idle (idle and unknown keys are omitted) |
+| `{"type":"action","action":…,"ok":true,"task_id":…,"session":…}` | the action's command ran (`task_id` is empty), or its task was started in `session` |
 | `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `failed` (`error` says why) |
 
 `chat` in `init` is false when the page is open on its own. An action without a command fails

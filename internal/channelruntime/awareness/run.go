@@ -60,6 +60,8 @@ type RunOptions struct {
 	// TopicContextScope, when set, says where a run recorded under a topic keeps its context usage,
 	// for a runtime that shows it per topic.
 	TopicContextScope func(topicID string) topiccontext.Scope
+	// ToolEnv, when set, returns variables to add to the shell tools' environment for a run's scope.
+	ToolEnv func(scope topiccontext.Scope) map[string]string
 	// TopicRunStarted, when set, is told of each run once it is recorded under its topic.
 	TopicRunStarted     func(TopicRun)
 	ChatInfoContactsDir string
@@ -244,6 +246,7 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 			TopicID:                  topicID,
 			TopicTitle:               topicTitle,
 			ContextScope:             contextScope,
+			ToolEnv:                  opts.ToolEnv,
 			TopicRunStarted:          opts.TopicRunStarted,
 			CronManual:               cronManual,
 			SourceData:               sourceData,
@@ -471,6 +474,8 @@ type awarenessTaskOptions struct {
 	TopicTitle string
 	// ContextScope, when it has a conversation key, records the run's context usage under it.
 	ContextScope topiccontext.Scope
+	// ToolEnv, when set, returns variables to add to the shell tools' environment for ContextScope.
+	ToolEnv func(scope topiccontext.Scope) map[string]string
 	// TopicRunStarted is told of the run once it is recorded under TopicID.
 	TopicRunStarted func(TopicRun)
 	// CronManual marks a TODO item's run a person asked for, rather than one its schedule fired.
@@ -854,6 +859,11 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	}
 	if progress != nil {
 		engineOptions = append(engineOptions, agent.WithPlanStepUpdate(progress.PlanStepUpdate))
+	}
+	if opts.ToolEnv != nil {
+		if env := opts.ToolEnv(opts.ContextScope); len(env) > 0 {
+			engineOptions = append(engineOptions, agent.WithToolEnv(env))
+		}
 	}
 	engine := agent.New(taskClient, reg, opts.Config, promptSpec, engineOptions...)
 	runOpts := agent.RunOptions{

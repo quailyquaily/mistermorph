@@ -1,12 +1,20 @@
 package awareness
 
 import (
+	"context"
+	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/awarenessutil"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	cronstore "github.com/quailyquaily/mistermorph/internal/cron"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/topiccontext"
+	"github.com/quailyquaily/mistermorph/llm"
+	"github.com/quailyquaily/mistermorph/tools"
 )
 
 type titledTaskStore struct {
@@ -97,5 +105,62 @@ func TestAwarenessTaskTriggerTellsScheduledFromManualRuns(t *testing.T) {
 				t.Fatalf("finished trigger = %+v, %v; want %+v", finished, ok, trigger)
 			}
 		})
+	}
+}
+
+type probeToolEnv struct {
+	seen map[string]string
+}
+
+func (t *probeToolEnv) Name() string            { return "probe_env" }
+func (t *probeToolEnv) Description() string     { return "reads tool env" }
+func (t *probeToolEnv) ParameterSchema() string { return "{}" }
+func (t *probeToolEnv) Execute(ctx context.Context, _ map[string]any) (string, error) {
+	t.seen = shellenv.ExtraEnv(ctx)
+	return "ok", nil
+}
+
+type scriptedAwarenessClient struct {
+	step int
+}
+
+func (c *scriptedAwarenessClient) Chat(_ context.Context, _ llm.Request) (llm.Result, error) {
+	c.step++
+	if c.step == 1 {
+		return llm.Result{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "probe_env", Arguments: map[string]any{}}}}, nil
+	}
+	return llm.Result{Text: `{"type":"final","output":"done"}`}, nil
+}
+
+func TestCronTopicRunPassesScopeToToolEnv(t *testing.T) {
+	probe := &probeToolEnv{}
+	reg := tools.NewRegistry()
+	reg.Register(probe)
+
+	topicID := daemonruntime.CronTopicID("build-job")
+	scope := topiccontext.Scope{Runtime: "console", ConversationKey: "console:" + topicID, TopicID: topicID}
+
+	_, err := runAwarenessTask(context.Background(), depsutil.CommonDependencies{
+		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+			return agent.PromptSpec{Identity: "identity"}, nil, nil
+		},
+	}, awarenessTaskOptions{
+		Behavior:     awarenessutil.BehaviorCron,
+		Client:       &scriptedAwarenessClient{},
+		Model:        "test-model",
+		Task:         "run factory build",
+		BaseRegistry: reg,
+		Config:       agent.Config{MaxSteps: 3},
+		TopicID:      topicID,
+		ContextScope: scope,
+		ToolEnv: func(got topiccontext.Scope) map[string]string {
+			return map[string]string{"MISTERMORPH_SESSION_ID": got.ConversationKey}
+		},
+	})
+	if err != nil {
+		t.Fatalf("runAwarenessTask() error = %v", err)
+	}
+	if probe.seen["MISTERMORPH_SESSION_ID"] != "console:_cron_build-job" {
+		t.Fatalf("session env = %q, want console:_cron_build-job (all=%#v)", probe.seen["MISTERMORPH_SESSION_ID"], probe.seen)
 	}
 }

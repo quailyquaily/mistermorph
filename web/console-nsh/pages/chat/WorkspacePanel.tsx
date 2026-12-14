@@ -6,11 +6,14 @@
 // start on; properties as rows of a 12pt label in an 88pt column beside a value on one 20pt line;
 // names at 15pt, values at 14pt, figures (dates, sizes, the window share) in mono at 12pt; icon
 // actions as 32pt squares.
-import { Image, List, Scroll, signal, Text, token, View } from "nsh";
+import { effect, Image, List, Scroll, signal, Text, token, untracked, View } from "nsh";
 import { Sheet } from "nsh/base";
 import { Button, DropdownMenu, holdEscape, Icon, type IconName, Kicker, type MenuEntry, Tip, TipButton, Toggle } from "../../components/ui";
 import { WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
+import { TOPIC_ACTIVITY_PENDING, TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_WAITING } from "../../lib/core/topic-activity.js";
+import type { CanvasSessionHost, CanvasSessionStatus } from "../../lib/pluginCanvas";
+import { refreshTopicActivity, topicActivity, topicsEndpointRef } from "../../lib/topicActivity";
 import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
@@ -536,6 +539,43 @@ export function WorkspacePanel(props: { c: ChatController; trailing?: any; phone
  */
 export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: boolean; class?: string }) {
   const c = props.c;
+  const listeners = new Set<() => void>();
+  effect(() => {
+    topicActivity();
+    topicsEndpointRef();
+    c.submitEndpointRef();
+    untracked(() => {
+      for (const notify of listeners) notify();
+    });
+  });
+  const topicFromSession = (session: string) => (session.startsWith("console:") ? session.slice("console:".length).trim() : "");
+  const readStatus = (session: string): CanvasSessionStatus | "" => {
+    const id = topicFromSession(session);
+    if (!id || untracked(() => c.submitEndpointRef()) !== untracked(topicsEndpointRef)) return "";
+    const status = untracked(topicActivity).get(id)?.status;
+    if (status === TOPIC_ACTIVITY_RUNNING) return "running";
+    if (status === TOPIC_ACTIVITY_PENDING || status === TOPIC_ACTIVITY_WAITING) return "waiting";
+    return "";
+  };
+  const sessions: CanvasSessionHost = {
+    status: readStatus,
+    sessionOf: (topicId) => (topicId ? `console:${topicId}` : ""),
+    onWatch: (watched) => {
+      if (watched.some((key) => topicFromSession(key) && !readStatus(key))) void refreshTopicActivity();
+    },
+    subscribe: (notify) => {
+      listeners.add(notify);
+      return () => void listeners.delete(notify);
+    },
+    open: (session) => {
+      const id = topicFromSession(session);
+      if (!id) return;
+      if (!c.topics().some((topic) => String(topic?.id || "").trim() === id) && !topicActivity().has(id)) return;
+      const activePlugin = c.canvas.plugin();
+      c.selectTopic(id, { acknowledgeOpen: true });
+      if (activePlugin && !c.mobileMode()) c.canvas.open(activePlugin, false);
+    },
+  };
   return (
     <View class={props.class ?? ""} accessibilityLabel={t("chat_canvas_label")} testID="chat-canvas-panel">
       <WorkspacePanelTabs
@@ -553,7 +593,11 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         endpointRef={c.submitEndpointRef()}
         plugin={c.canvas.plugin()}
         topicId={c.workspaceTopicID()}
-        onTaskStarted={() => c.showCanvasTask()}
+        onTaskStarted={() => {
+          c.showCanvasTask();
+          void refreshTopicActivity();
+        }}
+        sessions={sessions}
         class={`m-3 flex-1 overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-soft`}
       />
     </View>

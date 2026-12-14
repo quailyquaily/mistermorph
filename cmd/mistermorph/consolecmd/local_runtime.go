@@ -3584,6 +3584,15 @@ func (r *consoleLocalRuntime) reloadAwarenessLoop() {
 			TopicContextScope: func(topicID string) topiccontext.Scope {
 				return topiccontext.Scope{Runtime: "console", ConversationKey: buildConsoleConversationKey(topicID), TopicID: topicID}
 			},
+			ToolEnv: func(scope topiccontext.Scope) map[string]string {
+				if strings.TrimSpace(scope.ConversationKey) == "" {
+					return nil
+				}
+				if stateDir := strings.TrimSpace(generation.paths.StateDir); stateDir != "" && strings.TrimSpace(generation.paths.PluginsDir) != "" {
+					return plugins.For(stateDir).ToolEnv(logger, scope.ConversationKey)
+				}
+				return map[string]string{plugins.EnvSession: scope.ConversationKey}
+			},
 			TopicRunStarted: func(run awarenessloop.TopicRun) {
 				r.recordCronTopicRun(generation, run)
 			},

@@ -7,13 +7,16 @@
 //     {"type":"ready"}                        the page is up; answered with "init"
 //     {"type":"refresh"}                      read the plugin's state again; answered with "state"
 //     {"type":"ui_state","value":…}           keep this for the page's next opening (this device)
+//     {"type":"watch","sessions":[keys]}      follow whether these sessions are running or waiting
+//     {"type":"open_session","session":"…"}   open this session in the host beside the page
 //     {"action":"<name>","args":{…}}          ask for one of the declared actions
 //   Console → page, as JSON in a `message` event on `window`:
 //     {"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}
 //                                             ("chat" is false for a page open on its own, where
 //                                             an action that runs as a task is refused)
 //     {"type":"state","state":…}
-//     {"type":"action","action":"<name>","ok":true,"task_id":…}
+//     {"type":"sessions","sessions":{key:"running"|"waiting"}}
+//     {"type":"action","action":"<name>","ok":true,"task_id":…,"session":…}
 //     {"type":"action","action":"<name>","ok":false,"code":…,"error":…}
 //
 // An action is taken only when the manifest declares it; the agent checks it again, and its
@@ -31,6 +34,8 @@ import { signal } from "nsh";
 
 export const CANVAS_MESSAGE_MAX = 64 * 1024;
 export const CANVAS_UI_STATE_MAX = 16 * 1024;
+export const CANVAS_WATCH_SESSIONS_MAX = 32;
+export const CANVAS_SESSION_MAX = 160;
 /** The host every canvas page's address is under: `.invalid` names no host, the page is the text it is given. */
 export const CANVAS_HOST = "plugin-canvas.invalid";
 
@@ -73,10 +78,23 @@ export interface Canvas extends CanvasState {
   actions: CanvasAction[];
 }
 
+export type CanvasSessionStatus = "running" | "waiting";
+
+/** Optional host adapter that maps opaque `MISTERMORPH_SESSION_ID` keys to live UI activity. */
+export interface CanvasSessionHost {
+  status: (session: string) => CanvasSessionStatus | "";
+  sessionOf?: (topicId: string) => string;
+  onWatch?: (sessions: string[]) => void;
+  subscribe?: (notify: () => void) => () => void;
+  open?: (session: string) => void;
+}
+
 export type CanvasMessage =
   | { type: "ready" }
   | { type: "refresh" }
   | { type: "ui_state"; value: unknown }
+  | { type: "watch"; sessions: string[] }
+  | { type: "open_session"; session: string }
   | { type: "action"; action: string; args: Record<string, unknown> }
   | { type: "refused"; action: string; code: "unknown_action" | "invalid_args" };
 
@@ -108,6 +126,13 @@ export function normalizeCanvas(data: any): Canvas {
   };
 }
 
+function cleanSessionKey(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const key = raw.trim();
+  if (!key || key.length > CANVAS_SESSION_MAX || /[\s\x00-\x1f\x7f]/u.test(key)) return null;
+  return key;
+}
+
 /** What the page said, or null for anything that is not one of its messages. */
 export function readCanvasMessage(data: unknown, actions: CanvasAction[]): CanvasMessage | null {
   if (typeof data !== "string" || !data || data.length > CANVAS_MESSAGE_MAX) return null;
@@ -133,6 +158,20 @@ export function readCanvasMessage(data: unknown, actions: CanvasAction[]): Canva
       return { type: "refresh" };
     case "ui_state":
       return { type: "ui_state", value: message.value ?? null };
+    case "watch": {
+      if (!Array.isArray(message.sessions) || message.sessions.length > CANVAS_WATCH_SESSIONS_MAX) return null;
+      const sessions: string[] = [];
+      for (const item of message.sessions) {
+        const key = cleanSessionKey(item);
+        if (!key) return null;
+        if (!sessions.includes(key)) sessions.push(key);
+      }
+      return { type: "watch", sessions };
+    }
+    case "open_session": {
+      const session = cleanSessionKey(message.session);
+      return session ? { type: "open_session", session } : null;
+    }
     default:
       return null;
   }
@@ -144,12 +183,14 @@ export interface CanvasSessionOptions {
    * Asks the agent to carry the action out; rejects with an Error whose message says why not.
    * `state` is there when the action ran at once (it has a command): the state it left.
    */
-  sendAction: (action: string, args: Record<string, unknown>) => Promise<{ taskId: string; state?: CanvasState }>;
+  sendAction: (action: string, args: Record<string, unknown>) => Promise<{ taskId: string; session?: string; state?: CanvasState }>;
   readState: () => Promise<CanvasState>;
   /** Asks the person; false leaves the action unsent. */
   confirm: (action: CanvasAction, args: Record<string, unknown>) => Promise<boolean>;
   /** What the page kept for itself on this device (`ui_state`). */
   uiState?: { read: () => unknown; write: (value: unknown) => void };
+  /** Optional host adapter for watching and opening opaque conversation sessions. */
+  sessions?: CanvasSessionHost;
   /** How often the state is read again while the page is open. */
   pollMs?: number;
   /** Whether the page is beside a chat (default true): its actions' tasks run there. */
@@ -165,10 +206,26 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   let busy = false;
   let revision = canvas.revision;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let watchedSessions: string[] = [];
+  let lastSessionsJSON = "";
 
   const send = (message: Record<string, unknown>) => {
     if (!closed) post?.(JSON.stringify(message));
   };
+
+  function pushSessions(always: boolean) {
+    if (closed || (!always && !watchedSessions.length)) return;
+    const sessions: Record<string, CanvasSessionStatus> = {};
+    for (const key of watchedSessions) {
+      const status = options.sessions?.status(key);
+      if (status === "running" || status === "waiting") sessions[key] = status;
+    }
+    const next = JSON.stringify(sessions);
+    if (!always && next === lastSessionsJSON) return;
+    lastSessionsJSON = next;
+    send({ type: "sessions", sessions });
+  }
+  const unsubscribeSessions = options.sessions?.subscribe?.(() => pushSessions(false));
 
   async function refresh(always: boolean) {
     try {
@@ -201,7 +258,13 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       if (action.confirm && !(await options.confirm(action, args))) return refuse("cancelled");
       if (closed) return;
       const started = await options.sendAction(name, args);
-      send({ type: "action", action: name, ok: true, task_id: started.taskId });
+      send({
+        type: "action",
+        action: name,
+        ok: true,
+        task_id: started.taskId,
+        ...(started.session ? { session: started.session } : {}),
+      });
       if (started.state) {
         // It ran already: this is what it left.
         if (started.state.revision !== revision) {
@@ -245,6 +308,14 @@ export function openCanvasSession(options: CanvasSessionOptions) {
         case "ui_state":
           options.uiState?.write(message.value);
           return;
+        case "watch":
+          watchedSessions = message.sessions;
+          pushSessions(true);
+          options.sessions?.onWatch?.(watchedSessions);
+          return;
+        case "open_session":
+          options.sessions?.open?.(message.session);
+          return;
         case "refused":
           send({ type: "action", action: message.action, ok: false, code: message.code });
           return;
@@ -252,9 +323,14 @@ export function openCanvasSession(options: CanvasSessionOptions) {
           void act(message.action, message.args);
       }
     },
+    notifySessions() {
+      pushSessions(false);
+    },
     close() {
       closed = true;
       post = null;
+      watchedSessions = [];
+      unsubscribeSessions?.();
       if (timer) clearTimeout(timer);
       timer = null;
     },

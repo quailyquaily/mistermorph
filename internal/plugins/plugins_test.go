@@ -772,3 +772,35 @@ func TestRepositoryPlugins(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeToolEnvIncludesEnabledPluginEnvAndSessionKey(t *testing.T) {
+	state := t.TempDir()
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, ".morph-plugin", "plugin.json"), `{
+  "name": "board",
+  "version": "0.1.0",
+  "env": {
+    "BOARD_SCRIPT": "${MORPH_PLUGIN_ROOT}/scripts/board.py",
+    "BOARD_DATA": "${MORPH_PLUGIN_DATA}"
+  }
+}`)
+	store := NewStore(state)
+	if _, err := store.Install(context.Background(), InstallOptions{Source: src}); err != nil {
+		t.Fatal(err)
+	}
+	rt := For(state)
+	env := rt.ToolEnv(slog.Default(), "console:_cron_job-1")
+	if env[EnvSession] != "console:_cron_job-1" || env[EnvStateDir] != state {
+		t.Fatalf("env = %#v", env)
+	}
+	if env["BOARD_SCRIPT"] != filepath.Join(src, "scripts", "board.py") || env["BOARD_DATA"] != filepath.Join(state, "plugins", ".data", "board") {
+		t.Fatalf("plugin env = %#v", env)
+	}
+	if err := store.SetEnabled("board", false); err != nil {
+		t.Fatal(err)
+	}
+	withoutPlugin := rt.ToolEnv(slog.Default(), "console:_cron_job-1")
+	if withoutPlugin[EnvSession] != "console:_cron_job-1" || withoutPlugin["BOARD_SCRIPT"] != "" {
+		t.Fatalf("disabled plugin env = %#v", withoutPlugin)
+	}
+}

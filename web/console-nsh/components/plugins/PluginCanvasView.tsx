@@ -20,6 +20,7 @@ import {
   type Canvas,
   type CanvasAction,
   type CanvasSession,
+  type CanvasSessionHost,
 } from "../../lib/pluginCanvas";
 
 /** The most of one value the question shows; past it, the value is cut with "…". */
@@ -64,6 +65,8 @@ export function PluginCanvasView(props: {
   topicId: string;
   /** An action's task was started in the chat: the conversation has a new message to show. */
   onTaskStarted?: (taskId: string) => void;
+  /** Optional host adapter for watching and opening opaque conversation sessions. */
+  sessions?: CanvasSessionHost;
   class?: string;
   style?: { height?: number };
 }) {
@@ -105,6 +108,7 @@ export function PluginCanvasView(props: {
         uiState: canvasUIStateStore(localStore, endpointRef, plugin),
         confirm: ask,
         chat: Boolean(untracked(() => props.topicId)),
+        sessions: props.sessions,
         readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", plugin))),
         sendAction: async (action, args) => {
           // The chat it is beside now: a task runs there.
@@ -116,8 +120,10 @@ export function PluginCanvasView(props: {
           // A command ran at once and left this state; anything else started a task.
           if (started?.ran === true) return { taskId: "", state: normalizeCanvasState(started.canvas_state) };
           const taskId = String(started?.task_id || "");
+          const startedTopic = String(started?.topic_id || topic_id || "");
+          const sessionKey = startedTopic ? props.sessions?.sessionOf?.(startedTopic) || "" : "";
           props.onTaskStarted?.(taskId);
-          return { taskId };
+          return { taskId, ...(sessionKey ? { session: sessionKey } : {}) };
         },
       });
       canvas.set(next);

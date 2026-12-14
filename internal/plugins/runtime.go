@@ -165,19 +165,46 @@ func (r *Run) Skills() []Skill {
 	return out
 }
 
-// Env is what the shell tools add to a command's environment in this run.
-func (r *Run) Env() map[string]string {
+func toolEnv(plugins []*Plugin, stateDir, key string) map[string]string {
 	env := map[string]string{}
-	for _, p := range r.plugins {
+	for _, p := range plugins {
 		for name, value := range p.ownEnv() {
 			env[name] = value
 		}
 	}
-	env[EnvSession], env[EnvStateDir] = r.session.Key, r.rt.store.stateDir
+	if key != "" {
+		env[EnvSession] = key
+	}
+	if stateDir != "" {
+		env[EnvStateDir] = stateDir
+	}
 	if bin := selfPath(); bin != "" {
 		env[EnvBin] = bin
 	}
 	return env
+}
+
+// ToolEnv is what the shell tools add to a command's environment for a run recorded under key
+// that does not run plugin hooks (such as a scheduled job's topic): the conversation's key, the
+// state folder and the enabled plugins' own env.
+func (rt *Runtime) ToolEnv(log *slog.Logger, key string) map[string]string {
+	if rt == nil {
+		return nil
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	key = strings.TrimSpace(key)
+	plugins, _ := rt.current(log)
+	if len(plugins) == 0 && key == "" {
+		return nil
+	}
+	return toolEnv(plugins, rt.store.stateDir, key)
+}
+
+// Env is what the shell tools add to a command's environment in this run.
+func (r *Run) Env() map[string]string {
+	return toolEnv(r.plugins, r.rt.store.stateDir, r.session.Key)
 }
 
 // PromptBlock is the system prompt's part about plugins: how to read them here, and what their

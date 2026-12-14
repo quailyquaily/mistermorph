@@ -4,7 +4,9 @@ import { expect, test } from "nsh/test";
 import { openConsole } from "./harness";
 import {
   CANVAS_MESSAGE_MAX,
+  CANVAS_SESSION_MAX,
   CANVAS_UI_STATE_MAX,
+  CANVAS_WATCH_SESSIONS_MAX,
   canvasActionArgs,
   canvasBase,
   canvasBlockPlugin,
@@ -16,6 +18,7 @@ import {
   pluginReferences,
   readCanvasMessage,
   type CanvasAction,
+  type CanvasSessionStatus,
 } from "../lib/pluginCanvas";
 import { canvasArgRows } from "../components/plugins/PluginCanvasView";
 import { splitArtifactSegments } from "../components/chat/ChatRichContent";
@@ -38,6 +41,15 @@ test("only the page's own messages are heard, and an action only by its declared
   expect(readCanvasMessage('{"type":"ready"}', ACTIONS)).toEqual({ type: "ready" });
   expect(readCanvasMessage('{"type":"refresh"}', ACTIONS)).toEqual({ type: "refresh" });
   expect(readCanvasMessage('{"type":"ui_state","value":{"open":"FT1"}}', ACTIONS)).toEqual({ type: "ui_state", value: { open: "FT1" } });
+  expect(readCanvasMessage('{"type":"watch","sessions":["console:t1"," console:_cron_build ","console:t1"]}', ACTIONS)).toEqual({
+    type: "watch",
+    sessions: ["console:t1", "console:_cron_build"],
+  });
+  expect(readCanvasMessage('{"type":"watch","sessions":[]}', ACTIONS)).toEqual({ type: "watch", sessions: [] });
+  expect(readCanvasMessage('{"type":"open_session","session":" console:_cron_build "}', ACTIONS)).toEqual({
+    type: "open_session",
+    session: "console:_cron_build",
+  });
   expect(readCanvasMessage('{"action":"move_item","args":{"id":"FT1","to":"stop"}}', ACTIONS)).toEqual({
     type: "action",
     action: "move_item",
@@ -55,6 +67,20 @@ test("only the page's own messages are heard, and an action only by its declared
     expect({ data, heard: readCanvasMessage(data, ACTIONS) }).toEqual({ data, heard: null });
   }
   expect(readCanvasMessage(JSON.stringify({ action: "refresh", args: { pad: "x".repeat(CANVAS_MESSAGE_MAX) } }), ACTIONS)).toBeNull();
+  for (const bad of [
+    '{"type":"watch"}',
+    '{"type":"watch","sessions":"console:t1"}',
+    '{"type":"watch","sessions":[""]}',
+    '{"type":"watch","sessions":[7]}',
+    '{"type":"watch","sessions":["a b"]}',
+    JSON.stringify({ type: "watch", sessions: ["x".repeat(CANVAS_SESSION_MAX + 1)] }),
+    JSON.stringify({ type: "watch", sessions: Array.from({ length: CANVAS_WATCH_SESSIONS_MAX + 1 }, (_, i) => `console:t${i}`) }),
+    '{"type":"open_session"}',
+    '{"type":"open_session","session":""}',
+    '{"type":"open_session","session":"a\\nb"}',
+  ]) {
+    expect({ bad, heard: readCanvasMessage(bad, ACTIONS) }).toEqual({ bad, heard: null });
+  }
 });
 
 function session(overrides: Record<string, unknown> = {}) {
@@ -160,6 +186,65 @@ test("an action that ran at once brings the state it left", async () => {
   await tick(60);
   expect(s.posted).toHaveLength(3);
   s.live.close();
+});
+
+test("watched sessions report only running or waiting states, and open_session delegates silently", async () => {
+  const activity = new Map<string, CanvasSessionStatus | "">([
+    ["console:t_build", "running"],
+    ["console:t_other_secret", "running"],
+  ]);
+  const opened: string[] = [];
+  const watched: string[][] = [];
+  let notifyHost = () => {};
+  let unsubscribed = false;
+  const s = session({
+    sessions: {
+      status: (key: string) => activity.get(key) || "",
+      onWatch: (keys: string[]) => watched.push(keys),
+      subscribe: (fn: () => void) => {
+        notifyHost = fn;
+        return () => {
+          unsubscribed = true;
+          notifyHost = () => {};
+        };
+      },
+      open: (key: string) => opened.push(key),
+    },
+    sendAction: async () => ({ taskId: "task_9", session: "console:t_build" }),
+  });
+
+  s.live.receive('{"type":"ready"}');
+  // Probing idle or unknown session keys yields nothing: no existence oracle, and t_other_secret is not leaked.
+  s.live.receive('{"type":"watch","sessions":["console:t_build","console:t_idle","console:t_unknown"]}');
+  expect(watched).toEqual([["console:t_build", "console:t_idle", "console:t_unknown"]]);
+  expect(s.posted[1]).toEqual({ type: "sessions", sessions: { "console:t_build": "running" } });
+
+  // Unchanged notifications send nothing.
+  notifyHost();
+  expect(s.posted).toHaveLength(2);
+
+  // Transition to waiting, then to idle (stopped/finished).
+  activity.set("console:t_build", "waiting");
+  notifyHost();
+  expect(s.posted[2]).toEqual({ type: "sessions", sessions: { "console:t_build": "waiting" } });
+
+  activity.delete("console:t_build");
+  notifyHost();
+  expect(s.posted[3]).toEqual({ type: "sessions", sessions: {} });
+
+  // Started task echoes its opaque session key when given; open_session sends no oracle answer back to the frame.
+  s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+  await tick();
+  expect(s.posted[4]).toEqual({ type: "action", action: "move_item", ok: true, task_id: "task_9", session: "console:t_build" });
+
+  s.live.receive('{"type":"open_session","session":"console:t_build"}');
+  expect(opened).toEqual(["console:t_build"]);
+  expect(s.posted).toHaveLength(5);
+
+  s.live.close();
+  expect(unsubscribed).toBe(true);
+  s.live.receive('{"type":"open_session","session":"console:t_build"}');
+  expect(opened).toEqual(["console:t_build"]);
 });
 
 test("an action that is undeclared, declined, refused by the agent or sent during another starts nothing more", async () => {
