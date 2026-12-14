@@ -10,7 +10,7 @@ import type { ChatController } from "./chatController";
 export function TopicPluginsDialog(props: { c: ChatController }) {
   const c = props.c;
   return (
-    <Modal open={c.topicPluginsOpen()} onClose={() => c.closeTopicPlugins()} title={t("settings_plugins_title")} description={t("chat_topic_plugins_note")} size="sm" testID="chat-topic-plugins">
+    <Modal open={c.topicPluginsOpen()} onClose={() => c.closeTopicPlugins()} title={t("settings_plugins_title")} size="sm" testID="chat-topic-plugins">
       <View>
         <Each of={c.canvas.catalog()} key={(plugin) => plugin.name}>
           {(plugin, index) => (
