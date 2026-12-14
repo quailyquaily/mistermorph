@@ -64,3 +64,9 @@ Test: `test` (`gofmt`, `go vet`, `go test ./...`) passed, and so did `nsh check`
 Not checked: the dialog was not looked at in an interactive browser, desktop or mobile app; only headless tests ran. Only the Console sources changed, so nothing else needed a look.
 
 Nothing was written outside the worktree and `$TMPDIR`; no path in `never` changed.
+
+## factory · review · 2026-12-14 09:31
+head: 2f78c7a2
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/ui.tsx:2715: the `Modal` `description` prop now has no caller in the app; keep it only if a dialog still wants a subtitle.
