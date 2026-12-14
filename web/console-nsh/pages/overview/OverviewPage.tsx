@@ -25,7 +25,7 @@ import {
   platform,
   windowSize,
 } from "nsh";
-import { Button, Icon, ProgressBar, Tip, usePageError } from "../../components/ui";
+import { BackButton, Button, Icon, ProgressBar, Tip, usePageError } from "../../components/ui";
 import { RollingNumber } from "../../components/shared/RollingNumber";
 import { CutoutProfileImage } from "../../components/shared/CutoutProfileImage";
 import { APP_LOGO_STROKES } from "./app-logo";
@@ -42,10 +42,11 @@ import {
 } from "../../lib/core/context.js";
 import { endpointDisplayItem, isConsoleLocalEndpoint, visibleEndpoints } from "../../lib/core/endpoints.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
-import { localStore } from "../../lib/platform";
+import { goBack, localStore } from "../../lib/platform";
 import { isMobile } from "../../lib/shell";
 import { textEnlarged, textScale } from "../../lib/stores/index.js";
-import { locationOf, navigate } from "../../lib/router";
+import { goBackTo, locationOf, navigate, previousLocation } from "../../lib/router";
+import { onSystemBack } from "../../lib/systemBack";
 import telegramLogo from "../../assets/images/channels/telegram.svg";
 import slackLogo from "../../assets/images/channels/slack.svg";
 import lineLogo from "../../assets/images/channels/line.svg";
@@ -268,6 +269,13 @@ export function OverviewPage() {
   const showAddresses = signal(localStore.getItem(SHOW_ADDRESSES_STORAGE_KEY) === "true");
   const failedProfileImages = signal<Record<string, boolean>>({});
   usePageError(() => err());
+
+  function back() {
+    if (goBack()) return;
+    const prev = previousLocation();
+    if (prev) void goBackTo(prev);
+  }
+  onSystemBack(() => true, back);
 
   const endpointRows = computed(() => overviewRows(endpointState.items));
   const controller = () => endpointRows().find((item) => item.local) || null;
@@ -966,6 +974,9 @@ export function OverviewPage() {
           </View>
         </If>
       </Scroll>
+      <View class="absolute left-5 top-3">
+        <BackButton title={t("overview_back")} onPress={back} testID="overview-back" />
+      </View>
       <If when={endpointRows().length > 0}>
         <View class="absolute right-5 top-3">
           <Button

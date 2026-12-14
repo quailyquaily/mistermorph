@@ -545,6 +545,11 @@ function endBackStep() {
   backStep = undefined;
 }
 
+/** The location before the current one in this run's history, or "" when there is none. */
+export function previousLocation(): string {
+  return motionHistory.previous();
+}
+
 /**
  * Goes back to `to`, the page this one was opened from. Where that is the entry before in the history
  * this run wrote, a browser steps back to it, as its own back button would: the entry is there once,

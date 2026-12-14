@@ -1,6 +1,7 @@
 // The overview: every agent, its state and readout, masked addresses, and where each node goes.
 import { expect, test } from "nsh/test";
-import { localEndpoint, openConsole } from "./harness";
+import { localEndpoint, MOBILE_LOCATION_KEY, openConsole } from "./harness";
+import { tabHistory } from "./soloWorkStub";
 
 function lastLocation(app: { host: { calls(): { name: string; data: any }[] } }) {
   const writes = app.host.calls().filter((call) => call.name === "morph.history");
@@ -106,4 +107,90 @@ test("a remembered choice shows addresses from the start", async () => {
   });
   await app.waitFor("id:overview-node-ep_remote");
   expect(app.shows("label:Address hidden")).toBe(false);
+});
+
+test("the back button returns to the previous page and stays put with none", async () => {
+  const tab = tabHistory("/e/default/todo");
+  const { app } = await openConsole({
+    location: "/e/default/todo",
+    endpoints: [localEndpoint(), REMOTE],
+    api: { "GET /proxy:/tasks": { body: { items: [] } } },
+    host: tab.host,
+  });
+  tab.attach(app);
+  await app.waitFor("id:agent-switcher-trigger");
+  await app.press("id:agent-switcher-trigger");
+  await app.waitFor("id:agent-switcher-overview");
+  await app.press("id:agent-switcher-overview");
+  await app.waitFor("id:overview-page");
+  await app.waitFor("id:overview-back");
+  expect(app.shows("label:Back to the previous page")).toBe(true);
+  await app.press("id:overview-back");
+  await tab.idle();
+  await app.waitUntil(() => tab.here() === "/e/default/todo");
+  await app.waitFor("id:overview-page", { state: "gone" });
+  expect(tab.steps()).toBe(1);
+
+  // Desktop has no browser history: goBackTo replaces with the previous page directly.
+  const desktop = await openConsole({
+    runtime: "desktop",
+    location: "/e/default/todo",
+    endpoints: [localEndpoint(), REMOTE],
+    api: { "GET /proxy:/tasks": { body: { items: [] } } },
+  });
+  await desktop.app.waitFor("id:agent-switcher-trigger");
+  await desktop.app.press("id:agent-switcher-trigger");
+  await desktop.app.waitFor("id:agent-switcher-overview");
+  await desktop.app.press("id:agent-switcher-overview");
+  await desktop.app.waitFor("id:overview-back");
+  await desktop.app.press("id:overview-back");
+  await desktop.app.waitUntil(() => lastLocation(desktop.app) === "/e/default/todo");
+  await desktop.app.waitFor("id:overview-page", { state: "gone" });
+
+  // Opened directly on /overview with no previous page: pressing back stays on /overview.
+  const direct = await openConsole({ location: "/overview", endpoints: [localEndpoint()] });
+  await direct.app.waitFor("id:overview-back");
+  await direct.app.press("id:overview-back");
+  await direct.app.wait(100);
+  expect(lastLocation(direct.app)).toBe("/overview");
+  expect(direct.app.shows("id:overview-page")).toBe(true);
+});
+
+test("on Android the back button and system back return to the previous page, or stay put with none", async () => {
+  const { app } = await openConsole({
+    platform: "android",
+    location: "/e/default/todo",
+    endpoints: [localEndpoint(), REMOTE],
+    api: { "GET /proxy:/tasks": { body: { items: [] } } },
+  });
+  const at = () => String(app.storage()[MOBILE_LOCATION_KEY] || "");
+  await app.waitFor("id:mobile-nav-agent");
+  await app.press("id:mobile-nav-agent");
+  await app.waitFor("id:mobile-agents-overview");
+  await app.press("id:mobile-agents-overview");
+  await app.waitFor("id:overview-back");
+  await app.waitUntil(() => at() === "/overview");
+
+  await app.press("id:overview-back");
+  await app.waitUntil(() => at() === "/e/default/todo");
+  await app.waitFor("id:overview-page", { state: "gone" });
+
+  // Android system back does the same.
+  await app.press("id:mobile-nav-agent");
+  await app.waitFor("id:mobile-agents-overview");
+  await app.press("id:mobile-agents-overview");
+  await app.waitFor("id:overview-back");
+  await app.waitUntil(() => at() === "/overview");
+  await app.back();
+  await app.waitUntil(() => at() === "/e/default/todo");
+  await app.waitFor("id:overview-page", { state: "gone" });
+
+  // Direct on /overview: neither the button nor system back leaves the overview.
+  const direct = await openConsole({ platform: "android", location: "/overview", endpoints: [localEndpoint()] });
+  await direct.app.waitFor("id:overview-back");
+  await direct.app.press("id:overview-back");
+  await direct.app.back();
+  await direct.app.wait(100);
+  expect(String(direct.app.storage()[MOBILE_LOCATION_KEY] || "")).toBe("/overview");
+  expect(direct.app.shows("id:overview-page")).toBe(true);
 });
