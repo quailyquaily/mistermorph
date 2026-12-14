@@ -110,7 +110,6 @@ func runDiscordWithAwareness(ctx context.Context, deps discordruntime.Dependenci
 			PersistenceTargets: deps.TaskPersistenceTargets,
 			TasksDir:           deps.RuntimePaths.TasksDir,
 			JournalDir:         deps.RuntimePaths.JournalDir,
-			RotateMaxBytes:     deps.TaskRotateMaxBytes,
 		})
 		if err != nil {
 			return err

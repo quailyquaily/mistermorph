@@ -214,7 +214,6 @@ func runSlackLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			PersistenceTargets: d.TaskPersistenceTargets,
 			TasksDir:           d.RuntimePaths.TasksDir,
 			JournalDir:         d.RuntimePaths.JournalDir,
-			RotateMaxBytes:     d.TaskRotateMaxBytes,
 		})
 		if err != nil {
 			return err
@@ -298,13 +297,12 @@ func runSlackLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		return err
 	}
 	pairManager, err := agentpair.New(agentpair.Options{
-		Context:               ctx,
-		Self:                  slackInboundAgentPeer(auth.TeamID, botUserID, auth.User, auth.User, ""),
-		Admins:                admins,
-		Contacts:              contactsSvc,
-		JournalDir:            d.RuntimePaths.JournalDir,
-		JournalRotateMaxBytes: d.TaskRotateMaxBytes,
-		Logger:                logger,
+		Context:    ctx,
+		Self:       slackInboundAgentPeer(auth.TeamID, botUserID, auth.User, auth.User, ""),
+		Admins:     admins,
+		Contacts:   contactsSvc,
+		JournalDir: d.RuntimePaths.JournalDir,
+		Logger:     logger,
 		Send: func(sendCtx context.Context, target agentpair.Peer, body string) error {
 			userID, targetErr := slackPairSendUserID(target)
 			if targetErr != nil {

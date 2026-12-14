@@ -90,7 +90,7 @@ func TestJobTopicLinksItsJobAndKeepsRunsApart(t *testing.T) {
 func TestJobTopicLinkOfLegacyAndExplicitTopics(t *testing.T) {
 	root := t.TempDir()
 	journalDir := filepath.Join(root, "journal")
-	journal, err := taskdomain.NewJournal(journalDir, 0)
+	journal, err := taskdomain.NewJournal(journalDir)
 	if err != nil {
 		t.Fatal(err)
 	}

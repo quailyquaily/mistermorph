@@ -729,9 +729,6 @@ tasks:
   # Accepted task and topic changes from every target are still written to the journal.
   # Supported values: console, telegram, slack, line, lark, mixin, discord, wechat, whatsapp
   persistence_targets: ["console"]
-  # Size of each JSONL journal segment in older versions. The journal is now
-  # <file_state_dir>/journal/journal.db and this value is ignored.
-  rotate_max_bytes: 67108864
 
 skills:
   # Directory name under file_state_dir for skills.

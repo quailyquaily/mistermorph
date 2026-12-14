@@ -735,7 +735,6 @@ func (rt *Runtime) sharedDependencies(snap runtimeSnapshot) depsutil.CommonDepen
 		DefaultWorkspaceDir:    snap.DefaultWorkspaceDir,
 		AgentSettingsReader:    snap.AgentSettings,
 		TaskPersistenceTargets: append([]string(nil), snap.Registry.TaskPersistenceTargets...),
-		TaskRotateMaxBytes:     snap.Registry.TasksRotateMaxBytes,
 		Guard:                  func(logger *slog.Logger) (*guard.Guard, error) { return rt.buildGuard(snap.Guard, logger) },
 		PromptSpec: func(ctx context.Context, logger *slog.Logger, logOpts agent.LogOptions, task string, client llm.Client, model string, stickySkills []string) (agent.PromptSpec, []string, error) {
 			return rt.promptSpecWithSkillsFromConfig(ctx, logger, logOpts, task, client, model, snap.SkillsConfig, stickySkills)

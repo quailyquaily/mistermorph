@@ -32,7 +32,6 @@ func (s *chatSession) openLocalTopics(topicID string) error {
 		JournalDir:           filepath.Join(root, statepaths.JournalDirName),
 		TopicsProjectionPath: filepath.Join(root, "stats", "topics_projection.json"),
 		Persist:              !viper.IsSet("tasks.persistence_targets") || slices.ContainsFunc(viper.GetStringSlice("tasks.persistence_targets"), func(target string) bool { return strings.EqualFold(strings.TrimSpace(target), "console") }),
-		RotateMaxBytes:       viper.GetInt64("tasks.rotate_max_bytes"),
 		SkipRecovery:         true,
 	})
 	if err != nil {

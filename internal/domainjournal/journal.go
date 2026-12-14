@@ -55,9 +55,6 @@ type Event struct {
 
 type JournalOptions struct {
 	Dir string
-	// RotateMaxBytes applied to JSONL segments, which the journal no longer writes. It is accepted
-	// and ignored.
-	RotateMaxBytes int64
 	// SyncEachWrite makes every append reach the disk before Append returns.
 	SyncEachWrite bool
 }

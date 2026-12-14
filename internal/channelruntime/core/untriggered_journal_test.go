@@ -13,7 +13,7 @@ import (
 
 func TestUntriggeredRecorderWritesMinimalEvent(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := NewUntriggeredRecorder(dir, 0)
+	recorder, err := NewUntriggeredRecorder(dir)
 	if err != nil {
 		t.Fatalf("NewUntriggeredRecorder() error = %v", err)
 	}
@@ -86,7 +86,7 @@ func TestUntriggeredRecorderWritesMinimalEvent(t *testing.T) {
 
 func TestUntriggeredRecorderTruncatesUTF8(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := NewUntriggeredRecorder(dir, 0)
+	recorder, err := NewUntriggeredRecorder(dir)
 	if err != nil {
 		t.Fatalf("NewUntriggeredRecorder() error = %v", err)
 	}
@@ -121,7 +121,7 @@ func TestUntriggeredRecorderTruncatesUTF8(t *testing.T) {
 
 func TestUntriggeredRecorderSkipsEmptyMessage(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := NewUntriggeredRecorder(dir, 0)
+	recorder, err := NewUntriggeredRecorder(dir)
 	if err != nil {
 		t.Fatalf("NewUntriggeredRecorder() error = %v", err)
 	}

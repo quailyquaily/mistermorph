@@ -65,7 +65,7 @@ func TestConsoleMessageReactOriginAndLiveUpdates(t *testing.T) {
 }
 
 func TestConsoleMessageReactPersistenceFailure(t *testing.T) {
-	journal, err := taskdomain.NewJournal(t.TempDir(), 0)
+	journal, err := taskdomain.NewJournal(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

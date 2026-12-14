@@ -111,11 +111,10 @@ func (rt *Runtime) newRuntimeAPI(ctx context.Context, opts RuntimeAPIOptions) (*
 		return nil, errors.New("server.auth_token is required to serve the runtime API")
 	}
 	store, err := daemonruntime.NewConsoleFileStore(daemonruntime.ConsoleFileStoreOptions{
-		RootDir:        snap.Paths.TaskTargetDir(defaultIntegrationTaskTarget),
-		Target:         defaultIntegrationTaskTarget,
-		Persist:        true,
-		JournalDir:     snap.Paths.JournalDir,
-		RotateMaxBytes: snap.Registry.TasksRotateMaxBytes,
+		RootDir:    snap.Paths.TaskTargetDir(defaultIntegrationTaskTarget),
+		Target:     defaultIntegrationTaskTarget,
+		Persist:    true,
+		JournalDir: snap.Paths.JournalDir,
 		// The program may be running its own tasks; recoverStaleTasks cancels only ours.
 		SkipRecovery: true,
 	})

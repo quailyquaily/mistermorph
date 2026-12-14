@@ -52,7 +52,6 @@ type CommonDependencies struct {
 	RuntimeConfigSource          agentsettings.RuntimeConfigSource
 	AgentSettingsReader          agentsettings.Reader
 	TaskPersistenceTargets       []string
-	TaskRotateMaxBytes           int64
 	// Guard returns a new caller-owned guard. The caller must close a non-nil result.
 	Guard         func(logger *slog.Logger) (*guard.Guard, error)
 	PromptSpec    PromptSpecFunc
@@ -68,7 +67,6 @@ func ApplyRuntimeConfig(d CommonDependencies, toolsConfig toolsutil.RuntimeTools
 	d.RuntimeConfigSource = settingsOwner
 	d.AgentSettingsReader = settingsOwner.CurrentReader()
 	d.TaskPersistenceTargets = append([]string(nil), reader.GetStringSlice("tasks.persistence_targets")...)
-	d.TaskRotateMaxBytes = reader.GetInt64("tasks.rotate_max_bytes")
 	return d
 }
 

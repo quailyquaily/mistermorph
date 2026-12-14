@@ -426,7 +426,6 @@ export const SYSTEM_ADVANCED_CONFIG_GROUPS = [
       { path: "contacts.proactive.failure_cooldown", label: "Contact failure cooldown", type: "string", duration: true, editor: "duration" },
       { path: "tasks.dir_name", label: "Tasks directory name", type: "string" },
       { path: "tasks.persistence_targets", label: "Task persistence targets", type: "string_list", options: TASK_TARGET_OPTIONS, wide: true },
-      { path: "tasks.rotate_max_bytes", label: "Task journal rotation size", type: "int", editor: "bytes" },
       { path: "stats.llm_usage.retention_days", label: "LLM usage retention (0 keeps all)", type: "int", editor: "days", validate: "days" },
     ],
   },

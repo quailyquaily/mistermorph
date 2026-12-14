@@ -183,7 +183,6 @@ Shell 默认值按平台区分：
 | `contacts.proactive.failure_cooldown` | 主动发送失败后的冷却时长。 |
 | `tasks.dir_name` | task projection 快照目录名。 |
 | `tasks.persistence_targets` | 跨进程重启保存并恢复 task projection 的目标运行时；不影响统一 journal 记录。 |
-| `tasks.rotate_max_bytes` | task journal 单个分段的最大字节数。 |
 | `skills.dir_name` | skills 根目录名。 |
 | `skills.enabled` | 是否启用 skills 加载。 |
 | `skills.load` | 预加载 skill 列表；空列表表示加载全部已发现 skill。 |

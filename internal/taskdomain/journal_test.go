@@ -9,7 +9,7 @@ import (
 
 func TestJournalCodecRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	journal, err := NewJournal(dir, 1024*1024)
+	journal, err := NewJournal(dir)
 	if err != nil {
 		t.Fatalf("NewJournal() error = %v", err)
 	}

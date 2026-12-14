@@ -47,11 +47,10 @@ type ConsoleFileStoreOptions struct {
 	RootDir      string
 	// Target names the runtime whose journal records the store reads and writes. Empty means
 	// "console"; an embedding program serving its own runtime API uses its own target.
-	Target         string
-	Persist        bool
-	Journal        *domainjournal.Journal
-	JournalDir     string
-	RotateMaxBytes int64
+	Target     string
+	Persist    bool
+	Journal    *domainjournal.Journal
+	JournalDir string
 	// Local chat reads shared history without recovering another runtime's jobs.
 	SkipRecovery bool
 	// TopicsProjectionPath optionally receives a lightweight topics
@@ -132,7 +131,7 @@ func NewConsoleFileStore(opts ConsoleFileStoreOptions) (*ConsoleFileStore, error
 	}
 	journalDir := cleanOptionalPath(opts.JournalDir)
 	if s.journal == nil && journalDir != "" {
-		journal, err := taskdomain.NewJournal(journalDir, opts.RotateMaxBytes)
+		journal, err := taskdomain.NewJournal(journalDir)
 		if err != nil {
 			return nil, err
 		}
@@ -163,7 +162,7 @@ func (s *ConsoleFileStore) ApplyConfig(opts ConsoleFileStoreOptions) error {
 	nextJournalDir := cleanOptionalPath(opts.JournalDir)
 	if nextJournal == nil && nextJournalDir != "" {
 		var err error
-		nextJournal, err = taskdomain.NewJournal(nextJournalDir, opts.RotateMaxBytes)
+		nextJournal, err = taskdomain.NewJournal(nextJournalDir)
 		if err != nil {
 			return err
 		}

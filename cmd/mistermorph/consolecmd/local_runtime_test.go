@@ -2898,10 +2898,9 @@ func newConsoleLifecyclePersistenceTestRuntime(t *testing.T) (*consoleLocalRunti
 	root := t.TempDir()
 	journalDir := filepath.Join(root, "journal")
 	store, err := daemonruntime.NewConsoleFileStore(daemonruntime.ConsoleFileStoreOptions{
-		RootDir:        root,
-		Persist:        true,
-		JournalDir:     journalDir,
-		RotateMaxBytes: 1,
+		RootDir:    root,
+		Persist:    true,
+		JournalDir: journalDir,
 	})
 	if err != nil {
 		t.Fatalf("NewConsoleFileStore() error = %v", err)

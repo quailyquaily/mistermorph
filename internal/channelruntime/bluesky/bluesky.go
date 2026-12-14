@@ -122,7 +122,7 @@ func Run(ctx context.Context, d accountdm.Dependencies, opts RunOptions) error {
 	if opts.TaskStore == nil {
 		store, err := daemonruntime.NewTaskViewForTarget("bluesky", opts.ServerMaxQueue, daemonruntime.TaskViewConfig{
 			PersistenceTargets: d.TaskPersistenceTargets, TasksDir: d.RuntimePaths.TasksDir,
-			JournalDir: d.RuntimePaths.JournalDir, RotateMaxBytes: d.TaskRotateMaxBytes,
+			JournalDir: d.RuntimePaths.JournalDir,
 		})
 		if err != nil {
 			return err

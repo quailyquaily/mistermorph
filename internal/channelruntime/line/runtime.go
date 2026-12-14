@@ -95,7 +95,7 @@ func runLineLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	}
 	var untriggeredRecorder *runtimecore.UntriggeredRecorder
 	if opts.RecordUntriggered {
-		untriggeredRecorder, err = runtimecore.NewUntriggeredRecorder(d.RuntimePaths.JournalDir, d.TaskRotateMaxBytes)
+		untriggeredRecorder, err = runtimecore.NewUntriggeredRecorder(d.RuntimePaths.JournalDir)
 		if err != nil {
 			return fmt.Errorf("line untriggered journal: %w", err)
 		}
@@ -105,7 +105,6 @@ func runLineLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		PersistenceTargets: d.TaskPersistenceTargets,
 		TasksDir:           d.RuntimePaths.TasksDir,
 		JournalDir:         d.RuntimePaths.JournalDir,
-		RotateMaxBytes:     d.TaskRotateMaxBytes,
 	})
 	if err != nil {
 		return err

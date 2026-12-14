@@ -146,7 +146,6 @@ func runTelegramWithOptionalAwareness(
 			PersistenceTargets: telegramDeps.TaskPersistenceTargets,
 			TasksDir:           telegramDeps.RuntimePaths.TasksDir,
 			JournalDir:         telegramDeps.RuntimePaths.JournalDir,
-			RotateMaxBytes:     telegramDeps.TaskRotateMaxBytes,
 		})
 		if err != nil {
 			return err

@@ -39,15 +39,14 @@ type JournalPayload struct {
 	RemovedTaskIDs []string `json:"removed_task_ids,omitempty"`
 }
 
-func NewJournal(dir string, rotateMaxBytes int64) (*domainjournal.Journal, error) {
+func NewJournal(dir string) (*domainjournal.Journal, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return nil, fmt.Errorf("journal dir is required")
 	}
 	return domainjournal.New(domainjournal.JournalOptions{
-		Dir:            dir,
-		RotateMaxBytes: rotateMaxBytes,
-		SyncEachWrite:  true,
+		Dir:           dir,
+		SyncEachWrite: true,
 	})
 }
 

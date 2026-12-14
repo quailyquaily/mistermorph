@@ -22,7 +22,6 @@ func TestNewTaskViewForTargetUsesExplicitPersistenceConfig(t *testing.T) {
 		PersistenceTargets: []string{"telegram"},
 		TasksDir:           tasksDir,
 		JournalDir:         journalDir,
-		RotateMaxBytes:     4096,
 	})
 	if err != nil {
 		t.Fatalf("NewTaskViewForTarget() error = %v", err)
@@ -33,9 +32,6 @@ func TestNewTaskViewForTargetUsesExplicitPersistenceConfig(t *testing.T) {
 	}
 	if got, want := store.rootDir, filepath.Join(tasksDir, "telegram"); got != want {
 		t.Fatalf("rootDir = %q, want %q", got, want)
-	}
-	if got := store.rotateMaxBytes; got != 4096 {
-		t.Fatalf("rotateMaxBytes = %d, want 4096", got)
 	}
 	if info, statErr := os.Stat(journalDir); statErr != nil || !info.IsDir() {
 		t.Fatalf("journal directory was not created at %q: %v", journalDir, statErr)
@@ -162,11 +158,10 @@ func TestFileTaskStoreReplayAndRecover(t *testing.T) {
 	journalDir := filepath.Join(root, "journal")
 
 	store, err := NewFileTaskStore(FileTaskStoreOptions{
-		RootDir:        root,
-		Target:         "telegram",
-		Persist:        true,
-		RotateMaxBytes: 1 << 20,
-		JournalDir:     journalDir,
+		RootDir:    root,
+		Target:     "telegram",
+		Persist:    true,
+		JournalDir: journalDir,
 	})
 	if err != nil {
 		t.Fatalf("NewFileTaskStore() error = %v", err)
@@ -186,11 +181,10 @@ func TestFileTaskStoreReplayAndRecover(t *testing.T) {
 	})
 
 	reloaded, err := NewFileTaskStore(FileTaskStoreOptions{
-		RootDir:        root,
-		Target:         "telegram",
-		Persist:        true,
-		RotateMaxBytes: 1 << 20,
-		JournalDir:     journalDir,
+		RootDir:    root,
+		Target:     "telegram",
+		Persist:    true,
+		JournalDir: journalDir,
 	})
 	if err != nil {
 		t.Fatalf("reload NewFileTaskStore() error = %v", err)
@@ -216,11 +210,10 @@ func TestFileTaskStoreRotatesAndReplays(t *testing.T) {
 	journalDir := filepath.Join(root, "journal")
 
 	store, err := NewFileTaskStore(FileTaskStoreOptions{
-		RootDir:        root,
-		Target:         "slack",
-		Persist:        true,
-		RotateMaxBytes: 180,
-		JournalDir:     journalDir,
+		RootDir:    root,
+		Target:     "slack",
+		Persist:    true,
+		JournalDir: journalDir,
 	})
 	if err != nil {
 		t.Fatalf("NewFileTaskStore() error = %v", err)
@@ -242,11 +235,10 @@ func TestFileTaskStoreRotatesAndReplays(t *testing.T) {
 	}
 
 	reloaded, err := NewFileTaskStore(FileTaskStoreOptions{
-		RootDir:        root,
-		Target:         "slack",
-		Persist:        true,
-		RotateMaxBytes: 180,
-		JournalDir:     journalDir,
+		RootDir:    root,
+		Target:     "slack",
+		Persist:    true,
+		JournalDir: journalDir,
 	})
 	if err != nil {
 		t.Fatalf("reload NewFileTaskStore() error = %v", err)
@@ -477,7 +469,7 @@ func TestFileTaskStoreWritesUpsertAndUpdateTypesForTerminalStatuses(t *testing.T
 func TestFileTaskStoreLoadsSnapshotAndSkipsJournalBeforeCursor(t *testing.T) {
 	root := t.TempDir()
 	journalDir := filepath.Join(root, "journal")
-	journal, err := taskdomain.NewJournal(journalDir, 0)
+	journal, err := taskdomain.NewJournal(journalDir)
 	if err != nil {
 		t.Fatalf("NewJournal() error = %v", err)
 	}
@@ -534,7 +526,7 @@ func TestFileTaskStoreLoadsSnapshotAndSkipsJournalBeforeCursor(t *testing.T) {
 func TestFileTaskStoreReplaysJournalForSegmentCursorSnapshot(t *testing.T) {
 	root := t.TempDir()
 	journalDir := filepath.Join(root, "journal")
-	journal, err := taskdomain.NewJournal(journalDir, 0)
+	journal, err := taskdomain.NewJournal(journalDir)
 	if err != nil {
 		t.Fatalf("NewJournal() error = %v", err)
 	}

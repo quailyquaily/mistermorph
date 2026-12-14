@@ -41,11 +41,10 @@ type untriggeredPayload struct {
 	HasAttachment   bool   `json:"has_attachment,omitempty"`
 }
 
-func NewUntriggeredRecorder(journalDir string, rotateMaxBytes int64) (*UntriggeredRecorder, error) {
+func NewUntriggeredRecorder(journalDir string) (*UntriggeredRecorder, error) {
 	journal, err := domainjournal.New(domainjournal.JournalOptions{
-		Dir:            journalDir,
-		RotateMaxBytes: rotateMaxBytes,
-		SyncEachWrite:  true,
+		Dir:           journalDir,
+		SyncEachWrite: true,
 	})
 	if err != nil {
 		return nil, err

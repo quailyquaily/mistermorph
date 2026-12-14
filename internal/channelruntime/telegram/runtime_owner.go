@@ -61,7 +61,6 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 			PersistenceTargets: d.TaskPersistenceTargets,
 			TasksDir:           d.RuntimePaths.TasksDir,
 			JournalDir:         d.RuntimePaths.JournalDir,
-			RotateMaxBytes:     d.TaskRotateMaxBytes,
 		})
 		if err != nil {
 			return nil, err
@@ -190,13 +189,12 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 		return nil, err
 	}
 	pairManager, err := agentpair.New(agentpair.Options{
-		Context:               ctx,
-		Self:                  telegramInboundAgentPeer(me.ID, me.Username, telegramDisplayName(me), 0),
-		Admins:                admins,
-		Contacts:              contactsService,
-		JournalDir:            d.RuntimePaths.JournalDir,
-		JournalRotateMaxBytes: d.TaskRotateMaxBytes,
-		Logger:                logger,
+		Context:    ctx,
+		Self:       telegramInboundAgentPeer(me.ID, me.Username, telegramDisplayName(me), 0),
+		Admins:     admins,
+		Contacts:   contactsService,
+		JournalDir: d.RuntimePaths.JournalDir,
+		Logger:     logger,
 		Send: func(sendCtx context.Context, target agentpair.Peer, body string) error {
 			chatTarget, targetErr := telegramPairSendTarget(target)
 			if targetErr != nil {

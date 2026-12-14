@@ -16,7 +16,6 @@ func TestSharedDependenciesRetainCommonCapabilities(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Set("tools.write_file.enabled", false)
 	cfg.Set("tasks.persistence_targets", []string{"telegram"})
-	cfg.Set("tasks.rotate_max_bytes", int64(12345))
 	rt := New(cfg)
 	snap := rt.snapshot()
 	var common depsutil.CommonDependencies = rt.sharedDependencies(snap)
@@ -39,7 +38,7 @@ func TestSharedDependenciesRetainCommonCapabilities(t *testing.T) {
 	if common.PromptAugment == nil {
 		t.Fatal("optional common behavior was dropped")
 	}
-	if common.RuntimePaths.StateDir == "" || len(common.TaskPersistenceTargets) != 1 || common.TaskPersistenceTargets[0] != "telegram" || common.TaskRotateMaxBytes != 12345 {
+	if common.RuntimePaths.StateDir == "" || len(common.TaskPersistenceTargets) != 1 || common.TaskPersistenceTargets[0] != "telegram" {
 		t.Fatalf("runtime state dependencies were dropped: %#v", common)
 	}
 	if _, ok := common.Registry().Get(toolsutil.BuiltinContactsSend); ok {

@@ -27,7 +27,7 @@ func TestInsight_UnauthorizedGroupMessageIsJournaled(t *testing.T) {
 	defer server.Close()
 
 	dir := t.TempDir()
-	recorder, err := runtimecore.NewUntriggeredRecorder(dir, 0)
+	recorder, err := runtimecore.NewUntriggeredRecorder(dir)
 	if err != nil {
 		t.Fatalf("NewUntriggeredRecorder() error = %v", err)
 	}
