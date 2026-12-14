@@ -62,3 +62,6 @@ Most tables in `agent.db` (`internal/agentdb/schema.go`) overwrite rows by prima
 ### Additional acceptance criteria
 - Running state compaction deletes orphaned `topic_contexts` / `topic_context_snapshots` for `topic_deleted` topics, sets `request = NULL` on cold `topic_context_snapshots` older than the cutoff while keeping recent ones and `topic_contexts` intact, and prunes expired `contact_bus_inbox` rows plus old `sent`/`failed` `contact_bus_outbox` rows while never touching `status = 'pending'` outbox rows.
 - `VACUUM` reclaims disk pages on `journal.db`, `agent.db`, and `usage.db` when free pages exceed the threshold, and is a safe no-op when any optional DB file does not exist yet.
+
+## factory · 2026-12-14 10:23
+Owner decision: set the default retention threshold for both `contact_bus_inbox` (`seen_at`) and terminal `contact_bus_outbox` (`status IN ('sent', 'failed')`, `updated_at`) to **7 days**.
