@@ -1,6 +1,6 @@
 ---
 branch: factory/FT306-overview-page-back-button
-round: 1
+round: 2
 ---
 # Back button at the top-left of the overview page
 
@@ -88,3 +88,33 @@ notes:
 - Checked: placement pushes nothing — no node, card or address toggle moved against `master` at five window and font sizes, and `Page`/`PageBar` is not needed since `BackButton` draws its own island on a phone; `overview_back` is present exactly once in each of the seven locales; the new tests fail when `onSystemBack`, the `goBackTo` fallback or the no-history no-op is removed, so they are not tautological.
 - Run: `nsh check` pass; `scripts/test.sh tests/overview.test.tsx tests/i18n-languages.test.tsx` pass (8 + i18n); `scripts/test.sh tests/mobile-root-back.test.tsx` fails at the P1 test (the same file passes on `origin/master`); `gofmt -l . && go vet ./... && go test ./...` fails only in `cmd/mistermorph/skillscmd` (`TestRemoteSkillInstallMovesTheFetchedFilesIn`, a folder-mode 0755 assertion), which fails the same way on `origin/master` and is not this branch's.
 - Not checked: a real browser window, phone or device (headless only); the double press on Android; the whole console suite.
+
+## factory · 2026-12-14 19:08
+Fixed round 2 on `factory/FT306-overview-page-back-button` (1 new commit, `ca8be45d`):
+- P1: `onSystemBack` is now gated by `canGoBack = () => currentPath() === "/overview" && Boolean(previousLocation())`,
+  so Android Back still leaves the app from `/overview` opened directly, while Back is handled when the
+  reader came from another page. `tests/mobile-root-back.test.tsx:162` passes again.
+- P2 double press: `back()` starts with `if (untracked(currentPath()) !== "/overview") return;`, so a second
+  press while the first navigation is still loading no longer pops a second history entry.
+- P2 browser reload: when `previousLocation()` is empty in a browser, `back()` falls back to a new
+  `stepBackInBrowser()` in `lib/router.ts` (`morph.history.back`, shared in-flight guard with `goBackTo`),
+  so the button still steps back through the tab's history after a reload; it stays a no-op with no history
+  and outside a browser. `previousLocation()` now also tracks `navigation()`, so `canGoBack` re-evaluates.
+- P3 phone inset: on a phone the floating control now uses `PHONE_BAR_SIDE`/`PHONE_BAR_TOP` (12, 8), the
+  other pages' back-button inset; wide windows keep 20, 12. The address toggle is untouched.
+- `tests/overview.test.tsx` covers the direct-open Back behaviour, the reload step, the double press on web
+  and Android, and the phone/desktop coordinates.
+
+Decisions: gating `onSystemBack` rather than changing `tests/mobile-root-back.test.tsx`, since the owner's
+request says the press does nothing when there is no previous page; step back through the real browser
+history on reload instead of keeping extra session state, which would have touched the history host.
+
+Installs: none.
+Tests: `nsh check` passed; `tests/overview.test.tsx tests/mobile-root-back.test.tsx tests/i18n-languages.test.tsx`
+passed (3 files, 0 failed); regression run of `tests/solo-overviews.test.tsx tests/mobile-back-subpages.test.tsx
+tests/mobile-back-button.test.tsx tests/history-host.test.tsx tests/insight_router_superseded_guard_endpoint.test.tsx`
+passed; `gofmt -l . && go vet ./...` passed; `go test ./...` passes except the pre-existing `origin/master`
+failure in `cmd/mistermorph/skillscmd` (`TestRemoteSkillInstallMovesTheFetchedFilesIn`), which is not this branch's.
+Not checked: the button's visuals and the Android Back behaviour on a real browser window or device (headless only);
+the console suite beyond the files above.
+Written outside dir: none.
