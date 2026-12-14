@@ -84,10 +84,19 @@ func OpenWithOptions(ctx context.Context, path string, migrations []Migration, o
 // once without waiting out busy_timeout. A failed attempt rolls back, and user_version says which
 // steps ran, so trying again is safe.
 func migrateRetryingBusy(ctx context.Context, db *sql.DB, migrations []Migration) error {
+	return retryBusy(ctx, func() error {
+		return migrate(ctx, db, migrations)
+	})
+}
+
+func retryBusy(ctx context.Context, fn func() error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	deadline := time.Now().Add(BusyTimeout)
 	wait := 5 * time.Millisecond
 	for {
-		err := migrate(ctx, db, migrations)
+		err := fn()
 		if err == nil || !IsBusy(err) || time.Now().After(deadline) {
 			return err
 		}

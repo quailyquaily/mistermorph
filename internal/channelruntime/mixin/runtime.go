@@ -83,7 +83,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	if daemonStore == nil {
 		daemonStore, err = daemonruntime.NewTaskViewForTarget("mixin", opts.ServerMaxQueue, daemonruntime.TaskViewConfig{
 			PersistenceTargets: d.TaskPersistenceTargets, TasksDir: d.RuntimePaths.TasksDir,
-			JournalDir: d.RuntimePaths.JournalDir, RotateMaxBytes: d.TaskRotateMaxBytes,
+			JournalDir: d.RuntimePaths.JournalDir,
 		})
 		if err != nil {
 			return err
@@ -136,7 +136,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	}
 	pairManager, err := agentpair.New(agentpair.Options{
 		Context: ctx, Self: mixinInboundAgentPeer(bot, ""), Admins: admins, Contacts: contactsService,
-		JournalDir: d.RuntimePaths.JournalDir, JournalRotateMaxBytes: d.TaskRotateMaxBytes, Logger: logger,
+		JournalDir: d.RuntimePaths.JournalDir, Logger: logger,
 		Send: func(sendCtx context.Context, target agentpair.Peer, body string) error {
 			userID, targetErr := mixinPairSendUserID(target)
 			if targetErr != nil {

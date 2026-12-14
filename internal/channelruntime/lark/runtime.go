@@ -54,7 +54,7 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	}
 	var untriggeredRecorder *runtimecore.UntriggeredRecorder
 	if opts.RecordUntriggered {
-		untriggeredRecorder, err = runtimecore.NewUntriggeredRecorder(d.RuntimePaths.JournalDir, d.TaskRotateMaxBytes)
+		untriggeredRecorder, err = runtimecore.NewUntriggeredRecorder(d.RuntimePaths.JournalDir)
 		if err != nil {
 			return fmt.Errorf("lark untriggered journal: %w", err)
 		}
@@ -66,7 +66,6 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			PersistenceTargets: d.TaskPersistenceTargets,
 			TasksDir:           d.RuntimePaths.TasksDir,
 			JournalDir:         d.RuntimePaths.JournalDir,
-			RotateMaxBytes:     d.TaskRotateMaxBytes,
 		})
 		if err != nil {
 			return err

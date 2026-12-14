@@ -14,7 +14,7 @@ import (
 
 func TestTelegramRejectedGroupMessageWritesOneJournalEvent(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := runtimecore.NewUntriggeredRecorder(dir, 0)
+	recorder, err := runtimecore.NewUntriggeredRecorder(dir)
 	if err != nil {
 		t.Fatalf("NewUntriggeredRecorder() error = %v", err)
 	}

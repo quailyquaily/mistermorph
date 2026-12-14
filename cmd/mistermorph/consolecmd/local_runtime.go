@@ -232,7 +232,6 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 		RootDir:              gen.paths.TaskTargetDir("console"),
 		Persist:              persistTasks,
 		JournalDir:           gen.paths.JournalDir,
-		RotateMaxBytes:       gen.reader.GetInt64("tasks.rotate_max_bytes"),
 		TopicsProjectionPath: gen.paths.TopicsProjectionPath,
 		AvatarNameSet: func() string {
 			if reader := out.currentConfigReader(); reader != nil {

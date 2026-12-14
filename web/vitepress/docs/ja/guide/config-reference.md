@@ -169,7 +169,6 @@ Shell のデフォルト値はプラットフォームごとに分かれます�
 - `contacts.proactive.failure_cooldown`
 - `tasks.dir_name`
 - `tasks.persistence_targets`
-- `tasks.rotate_max_bytes`
 - `memories.enabled`
 - `skills.dir_name`
 - `skills.enabled`

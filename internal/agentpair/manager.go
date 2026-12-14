@@ -33,16 +33,15 @@ type Peer struct {
 type SendFunc func(ctx context.Context, target Peer, body string) error
 
 type Options struct {
-	Context               context.Context
-	Self                  Peer
-	Admins                Admins
-	Contacts              *contacts.Service
-	JournalDir            string
-	JournalRotateMaxBytes int64
-	Logger                *slog.Logger
-	Now                   func() time.Time
-	TTL                   time.Duration
-	Send                  SendFunc
+	Context    context.Context
+	Self       Peer
+	Admins     Admins
+	Contacts   *contacts.Service
+	JournalDir string
+	Logger     *slog.Logger
+	Now        func() time.Time
+	TTL        time.Duration
+	Send       SendFunc
 }
 
 type localIntent struct {
@@ -86,9 +85,8 @@ func New(opts Options) (*Manager, error) {
 		return nil, fmt.Errorf("Agent pair sender is required")
 	}
 	journal, err := domainjournal.New(domainjournal.JournalOptions{
-		Dir:            strings.TrimSpace(opts.JournalDir),
-		RotateMaxBytes: opts.JournalRotateMaxBytes,
-		SyncEachWrite:  true,
+		Dir:           strings.TrimSpace(opts.JournalDir),
+		SyncEachWrite: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open contacts journal: %w", err)

@@ -244,7 +244,6 @@ func TestIntegrationRuntimeStateStoresStayIsolatedFromGlobalViper(t *testing.T) 
 		PersistenceTargets: depsA.TaskPersistenceTargets,
 		TasksDir:           depsA.RuntimePaths.TasksDir,
 		JournalDir:         depsA.RuntimePaths.JournalDir,
-		RotateMaxBytes:     depsA.TaskRotateMaxBytes,
 	})
 	if err != nil {
 		t.Fatalf("runtimeA task store error = %v", err)
@@ -253,7 +252,6 @@ func TestIntegrationRuntimeStateStoresStayIsolatedFromGlobalViper(t *testing.T) 
 		PersistenceTargets: depsB.TaskPersistenceTargets,
 		TasksDir:           depsB.RuntimePaths.TasksDir,
 		JournalDir:         depsB.RuntimePaths.JournalDir,
-		RotateMaxBytes:     depsB.TaskRotateMaxBytes,
 	})
 	if err != nil {
 		t.Fatalf("runtimeB task store error = %v", err)

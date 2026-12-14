@@ -191,7 +191,7 @@ func newTelegramRuntimeState(config telegramRuntimeStateConfig) (*telegramRuntim
 		return nil, err
 	}
 	if config.options.RecordUntriggered {
-		untriggeredRecorder, err := runtimecore.NewUntriggeredRecorder(config.dependencies.RuntimePaths.JournalDir, config.dependencies.TaskRotateMaxBytes)
+		untriggeredRecorder, err := runtimecore.NewUntriggeredRecorder(config.dependencies.RuntimePaths.JournalDir)
 		if err != nil {
 			return fail(fmt.Errorf("telegram untriggered journal: %w", err))
 		}

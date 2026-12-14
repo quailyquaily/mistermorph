@@ -712,7 +712,6 @@ func newManagedRuntimeTaskStore(kind string, maxItems int, deps depsutil.CommonD
 			PersistenceTargets: deps.TaskPersistenceTargets,
 			TasksDir:           deps.RuntimePaths.TasksDir,
 			JournalDir:         deps.RuntimePaths.JournalDir,
-			RotateMaxBytes:     deps.TaskRotateMaxBytes,
 		})
 	default:
 		return nil, fmt.Errorf("unsupported managed runtime %q", kind)
@@ -837,7 +836,6 @@ func buildManagedRuntimeDepsFromReader(logger *slog.Logger, reader *viper.Viper)
 		RuntimePaths:           paths,
 		AgentSettingsReader:    agentsettings.NewReaderSnapshot(reader),
 		TaskPersistenceTargets: append([]string(nil), reader.GetStringSlice("tasks.persistence_targets")...),
-		TaskRotateMaxBytes:     reader.GetInt64("tasks.rotate_max_bytes"),
 		ToolTriggers: func(task string) map[string]bool {
 			cfg := skillsutil.SkillsConfigFromReader(reader)
 			refs := toolsutil.BuiltinToolTriggers(task, skillsutil.ResolveTaskSkillRefs(task, cfg))

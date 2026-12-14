@@ -185,7 +185,7 @@ func newSlackRuntimeState(config slackRuntimeStateConfig) (*slackRuntimeState, e
 		return nil, err
 	}
 	if config.options.RecordUntriggered {
-		untriggeredRecorder, err := runtimecore.NewUntriggeredRecorder(config.dependencies.RuntimePaths.JournalDir, config.dependencies.TaskRotateMaxBytes)
+		untriggeredRecorder, err := runtimecore.NewUntriggeredRecorder(config.dependencies.RuntimePaths.JournalDir)
 		if err != nil {
 			return fail(fmt.Errorf("slack untriggered journal: %w", err))
 		}

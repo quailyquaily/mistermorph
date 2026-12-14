@@ -191,7 +191,9 @@ There is no global fallback or CLI flag for this setting.
 
 Accepted task and topic changes from every runtime are written to the unified journal, `<file_state_dir>/journal/journal.db` (SQLite). `tasks.persistence_targets` only selects the runtimes whose task projections are saved and restored across process restarts. Removing a runtime from this list does not disable its journal records.
 
-The first start after upgrading imports the older `events.*.jsonl` segments into the database once and leaves them on disk; a line that cannot be read is kept in the database as it was. `tasks.rotate_max_bytes` applied to those segments and is ignored now.
+The first start after upgrading imports the older `events.*.jsonl` segments into the database once and leaves them on disk; a line that cannot be read is kept in the database as it was. Existing configs that still set `tasks.rotate_max_bytes` load without error and ignore the key.
+
+Use `mistermorph state compact` to reclaim space across the state databases (`journal/journal.db`, `agent.db`, `usage.db`): it folds intermediate snapshots of finished tasks, purges history before `topic_deleted` and `task_replace` tombstones, prunes orphaned topic contexts and expired contact bus records, and runs `VACUUM` when free pages exceed the threshold.
 
 ## Backing Up State
 

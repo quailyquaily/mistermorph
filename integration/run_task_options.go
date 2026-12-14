@@ -166,7 +166,7 @@ func (rt *Runtime) RunTaskWithOptions(ctx context.Context, task string, opts Run
 
 func (rt *Runtime) newIntegrationTaskJournal() (*domainjournal.Journal, error) {
 	snap := rt.snapshot()
-	return taskdomain.NewJournal(snap.Paths.JournalDir, snap.Registry.TasksRotateMaxBytes)
+	return taskdomain.NewJournal(snap.Paths.JournalDir)
 }
 
 func integrationRunMeta(base map[string]any, taskID, runID, topicID, traceID string) map[string]any {

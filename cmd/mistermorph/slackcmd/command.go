@@ -146,7 +146,6 @@ func runSlackWithOptionalAwareness(
 			PersistenceTargets: slackDeps.TaskPersistenceTargets,
 			TasksDir:           slackDeps.RuntimePaths.TasksDir,
 			JournalDir:         slackDeps.RuntimePaths.JournalDir,
-			RotateMaxBytes:     slackDeps.TaskRotateMaxBytes,
 		})
 		if err != nil {
 			return err

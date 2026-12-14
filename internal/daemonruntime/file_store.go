@@ -17,17 +17,15 @@ type TaskViewConfig struct {
 	PersistenceTargets []string
 	TasksDir           string
 	JournalDir         string
-	RotateMaxBytes     int64
 }
 
 type FileTaskStoreOptions struct {
-	RootDir        string
-	Target         string
-	Persist        bool
-	MaxItems       int
-	RotateMaxBytes int64
-	Journal        *domainjournal.Journal
-	JournalDir     string
+	RootDir    string
+	Target     string
+	Persist    bool
+	MaxItems   int
+	Journal    *domainjournal.Journal
+	JournalDir string
 }
 
 type FileTaskStore struct {
@@ -37,7 +35,6 @@ type FileTaskStore struct {
 	target           string
 	persist          bool
 	maxItems         int
-	rotateMaxBytes   int64
 	journal          *domainjournal.Journal
 	projectionCursor domainjournal.Cursor
 	projectionErr    error
@@ -76,12 +73,11 @@ func NewTaskViewForTarget(target string, maxItems int, cfg TaskViewConfig) (Task
 		rootDir = filepath.Join(tasksDir, target)
 	}
 	return NewFileTaskStore(FileTaskStoreOptions{
-		RootDir:        rootDir,
-		Target:         target,
-		Persist:        persist,
-		MaxItems:       maxItems,
-		RotateMaxBytes: cfg.RotateMaxBytes,
-		JournalDir:     journalDir,
+		RootDir:    rootDir,
+		Target:     target,
+		Persist:    persist,
+		MaxItems:   maxItems,
+		JournalDir: journalDir,
 	})
 }
 
@@ -95,14 +91,13 @@ func NewFileTaskStore(opts FileTaskStoreOptions) (*FileTaskStore, error) {
 		target = "tasks"
 	}
 	s := &FileTaskStore{
-		rootDir:        filepath.Clean(rootDir),
-		target:         target,
-		persist:        opts.Persist,
-		maxItems:       opts.MaxItems,
-		rotateMaxBytes: opts.RotateMaxBytes,
-		journal:        opts.Journal,
-		items:          map[string]TaskInfo{},
-		triggers:       map[string]TaskTrigger{},
+		rootDir:  filepath.Clean(rootDir),
+		target:   target,
+		persist:  opts.Persist,
+		maxItems: opts.MaxItems,
+		journal:  opts.Journal,
+		items:    map[string]TaskInfo{},
+		triggers: map[string]TaskTrigger{},
 	}
 	if s.maxItems <= 0 {
 		s.maxItems = defaultMaxItems
@@ -113,7 +108,7 @@ func NewFileTaskStore(opts FileTaskStoreOptions) (*FileTaskStore, error) {
 			return nil, fmt.Errorf("task store journal dir is required")
 		}
 		if journalDir != "" {
-			journal, err := taskdomain.NewJournal(journalDir, opts.RotateMaxBytes)
+			journal, err := taskdomain.NewJournal(journalDir)
 			if err != nil {
 				return nil, err
 			}

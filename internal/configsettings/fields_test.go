@@ -1,10 +1,13 @@
 package configsettings
 
 import (
+	"bytes"
 	"slices"
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/configdefaults"
+	"github.com/spf13/viper"
 )
 
 func TestPublicFieldSetsHaveUniquePathsAndApplyModes(t *testing.T) {
@@ -62,4 +65,47 @@ func TestAgentNameSetFieldMatchesTheRuntimeSets(t *testing.T) {
 		}
 	}
 	t.Fatal("tools.agent_name_set is not registered")
+}
+
+func TestLegacyTasksRotateMaxBytesConfigLoadsCleanlyAndIsRemovedFromFields(t *testing.T) {
+	for _, field := range append(append(AgentFields(), ConsoleFields()...), SystemFields()...) {
+		if field.Path == "tasks.rotate_max_bytes" {
+			t.Fatalf("tasks.rotate_max_bytes must not be registered in public settings fields")
+		}
+	}
+	foundGuard := false
+	for _, field := range append(append(AgentFields(), ConsoleFields()...), SystemFields()...) {
+		if field.Path == "guard.audit.rotate_max_bytes" {
+			foundGuard = true
+		}
+	}
+	if !foundGuard {
+		t.Fatalf("guard.audit.rotate_max_bytes must remain registered")
+	}
+
+	raw := []byte("tasks:\n  dir_name: tasks\n  persistence_targets:\n    - console\n  rotate_max_bytes: 67108864\n")
+	view, err := View(raw, SystemFields())
+	if err != nil {
+		t.Fatalf("View() with legacy tasks.rotate_max_bytes error = %v", err)
+	}
+	if _, exists := view.Values["tasks.rotate_max_bytes"]; exists {
+		t.Fatalf("tasks.rotate_max_bytes unexpectedly present in View values")
+	}
+	if _, exists := view.FieldStates["tasks.rotate_max_bytes"]; exists {
+		t.Fatalf("tasks.rotate_max_bytes unexpectedly present in View field states")
+	}
+	if got := view.Values["tasks.dir_name"]; got != "tasks" {
+		t.Fatalf("tasks.dir_name = %#v, want tasks", got)
+	}
+
+	// Viper also loads the legacy config file cleanly without error.
+	v := viper.New()
+	configdefaults.Apply(v)
+	v.SetConfigType("yaml")
+	if err := v.ReadConfig(bytes.NewReader(raw)); err != nil {
+		t.Fatalf("viper.ReadConfig() with legacy tasks.rotate_max_bytes error = %v", err)
+	}
+	if got := v.GetString("tasks.dir_name"); got != "tasks" {
+		t.Fatalf("viper tasks.dir_name = %q, want tasks", got)
+	}
 }

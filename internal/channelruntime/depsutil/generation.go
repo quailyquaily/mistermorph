@@ -163,7 +163,6 @@ func BuildGenerationDependencies(ctx context.Context, base CommonDependencies, r
 		RuntimeConfigSource:    base.RuntimeConfigSource,
 		AgentSettingsReader:    agentsettings.NewReaderSnapshot(reader),
 		TaskPersistenceTargets: append([]string(nil), reader.GetStringSlice("tasks.persistence_targets")...),
-		TaskRotateMaxBytes:     reader.GetInt64("tasks.rotate_max_bytes"),
 		Guard: func(guardLogger *slog.Logger) (*guard.Guard, error) {
 			if guardLogger == nil {
 				guardLogger = logger

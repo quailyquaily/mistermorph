@@ -62,7 +62,7 @@ func runLoop(ctx context.Context, d Dependencies, opts Options) error {
 	if daemonStore == nil {
 		daemonStore, err = daemonruntime.NewTaskViewForTarget(name, opts.ServerMaxQueue, daemonruntime.TaskViewConfig{
 			PersistenceTargets: d.TaskPersistenceTargets, TasksDir: d.RuntimePaths.TasksDir,
-			JournalDir: d.RuntimePaths.JournalDir, RotateMaxBytes: d.TaskRotateMaxBytes,
+			JournalDir: d.RuntimePaths.JournalDir,
 		})
 		if err != nil {
 			return err

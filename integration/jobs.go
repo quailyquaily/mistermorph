@@ -199,17 +199,16 @@ func (rt *Runtime) startJobLoop(snap runtimeSnapshot) (*jobLoop, error) {
 	}
 	// Runs are recorded beside the program's own tasks and the runtime API's, under the
 	// integration target: a job's output is read from there by the jobs that use it.
-	journal, err := taskdomain.NewJournal(snap.Paths.JournalDir, snap.Registry.TasksRotateMaxBytes)
+	journal, err := taskdomain.NewJournal(snap.Paths.JournalDir)
 	if err != nil {
 		cancel()
 		return nil, errors.Join(fmt.Errorf("jobs runner: open task journal: %w", err), closeDeps())
 	}
 	store, err := daemonruntime.NewConsoleFileStore(daemonruntime.ConsoleFileStoreOptions{
-		RootDir:        snap.Paths.TaskTargetDir(defaultIntegrationTaskTarget),
-		Target:         defaultIntegrationTaskTarget,
-		Persist:        true,
-		Journal:        journal,
-		RotateMaxBytes: snap.Registry.TasksRotateMaxBytes,
+		RootDir: snap.Paths.TaskTargetDir(defaultIntegrationTaskTarget),
+		Target:  defaultIntegrationTaskTarget,
+		Persist: true,
+		Journal: journal,
 		// The program and the runtime API may be running tasks of their own.
 		SkipRecovery: true,
 	})

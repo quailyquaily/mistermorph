@@ -55,9 +55,6 @@ type Event struct {
 
 type JournalOptions struct {
 	Dir string
-	// RotateMaxBytes applied to JSONL segments, which the journal no longer writes. It is accepted
-	// and ignored.
-	RotateMaxBytes int64
 	// SyncEachWrite makes every append reach the disk before Append returns.
 	SyncEachWrite bool
 }
@@ -404,6 +401,11 @@ func (j *Journal) ReadAt(ref RecordRef) (Record, error) {
 	return records[0], nil
 }
 
+const (
+	readIndexByTaskSQL  = `SELECT seq FROM (SELECT seq FROM journal_events WHERE task_id != '' AND task_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`
+	readIndexByTopicSQL = `SELECT seq FROM (SELECT seq FROM journal_events WHERE topic_id != '' AND topic_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`
+)
+
 // ReadIndex returns the last limit events of a task or topic, oldest first.
 func (j *Journal) ReadIndex(kind string, key string, limit int) ([]IndexRecord, error) {
 	kind = strings.TrimSpace(kind)
@@ -419,11 +421,11 @@ func (j *Journal) ReadIndex(kind string, key string, limit int) ([]IndexRecord, 
 		return nil, err
 	}
 	defer release()
-	column := "task_id"
+	query := readIndexByTaskSQL
 	if kind == "topic" {
-		column = "topic_id"
+		query = readIndexByTopicSQL
 	}
-	rows, err := db.Query(`SELECT seq FROM (SELECT seq FROM journal_events WHERE `+column+` = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq`, key, limit)
+	rows, err := db.Query(query, key, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read journal index: %w", err)
 	}

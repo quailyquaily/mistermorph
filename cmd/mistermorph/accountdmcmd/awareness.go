@@ -27,7 +27,7 @@ func Run(ctx context.Context, channel string, awarenessDeps awarenessruntime.Dep
 	if opts.TaskStore == nil {
 		taskStore, err := daemonruntime.NewTaskViewForTarget(channel, opts.ServerMaxQueue, daemonruntime.TaskViewConfig{
 			PersistenceTargets: deps.TaskPersistenceTargets, TasksDir: deps.RuntimePaths.TasksDir,
-			JournalDir: deps.RuntimePaths.JournalDir, RotateMaxBytes: deps.TaskRotateMaxBytes,
+			JournalDir: deps.RuntimePaths.JournalDir,
 		})
 		if err != nil {
 			return err
