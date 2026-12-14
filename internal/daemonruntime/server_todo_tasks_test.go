@@ -183,7 +183,7 @@ func TestTodoTasksRouteJobsDefaultRouteFallback(t *testing.T) {
 		settings.Set("llm.routes.main_loop.profile", "privacy")
 		settings.Set("llm.routes.heartbeat.profile", "ds")
 		settings.Set("llm.profiles", map[string]any{
-			"privacy": map[string]any{"inference_provider": "ollama", "model": "qwen4-35b-a3b-ultra"},
+			"privacy": map[string]any{"inference_provider": "xai", "model": "qwen4-35b-a3b-ultra"},
 			"ds":      map[string]any{"inference_provider": "deepseek", "model": "deepseek-ai/DeepSeek-V4.1-Flash"},
 		})
 
@@ -236,7 +236,7 @@ func TestTodoTasksRouteJobsDefaultRouteFallback(t *testing.T) {
 		settings.Set("llm.model", "default-model")
 		settings.Set("llm.routes.main_loop.profile", "privacy")
 		settings.Set("llm.profiles", map[string]any{
-			"privacy": map[string]any{"inference_provider": "ollama", "model": "qwen4-35b-a3b-ultra"},
+			"privacy": map[string]any{"inference_provider": "xai", "model": "qwen4-35b-a3b-ultra"},
 		})
 
 		mux := http.NewServeMux()
