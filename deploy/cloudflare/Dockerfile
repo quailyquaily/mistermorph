@@ -17,11 +17,10 @@ COPY assets/config/ ./assets/config/
 COPY web/console-nsh/ ./web/console-nsh/
 RUN web/console-nsh/scripts/build-web.sh /src/console-dist
 
-FROM golang:1.25-alpine AS builder
+FROM golang:1.26-alpine AS builder
 WORKDIR /src
 RUN apk add --no-cache ca-certificates git
 COPY go.mod go.sum ./
-COPY third_party/ultraviolet/ ./third_party/ultraviolet/
 RUN go mod download
 COPY . .
 COPY --from=console /src/console-dist/ ./cmd/mistermorph/consolecmd/static/
