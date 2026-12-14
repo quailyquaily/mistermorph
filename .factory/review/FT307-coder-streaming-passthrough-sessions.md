@@ -225,3 +225,26 @@ notes:
 - Run on `7519517c`: required gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASSES (exit 0, umask 0022); `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` PASSES. All probes ran under `TMPDIR` in the run's own directory and were removed; the worktree is clean at `7519517c` and no repository file was changed.
 - Not checked: live tests against the four real CLIs were not run, as in CI; protocol paths use the repository's fake stdio servers. Nothing UI-side is in scope.
 - Round 3 of 3, so the item stays in `review/` for you to decide: the four P1s above need a `new/` move with a note, or your own call.
+
+## factory · review · 2026-12-15 06:12
+head: 7519517c1caad164a2b32d6d37adaf7b3e1ba306
+verdict: fix
+fix:
+- [P1] integration/runtime.go:91: `Close` waits for a running turn's reap while holding `rt.closeOnce`, and a callback on that turn which calls `Close` after `Ask` saw the cancel blocks on the same `sync.Once`: two callers deadlock and the turn never returns. Take the reap wait out of the `once`.
+- [P1] internal/codersessions/agy.go:225 / rpc.go:263: a cancelled turn still sends its task. `sendCtx` writes the line before it checks `ctx.Err()`, so `session/prompt` (agy/grok), `turn/start` (codex) and the claude message reach the child after cancel. Check `ctx.Err()` before writing.
+- [P1] internal/codersessions/sessions.go:97: the resolved CWD is validated against `PathRoots` on `Sessions.Run`, then re-resolved for the start, so a validated directory replaced by a symlink to an outside directory between validation and start is started unchecked. Bind the started directory to the validated identity.
+- [P1] internal/codersessions/sessions.go:124: warm reuse still compares CWD as a string (`s.cwd != req.CWD`), so a directory moved out of `PathRoots` and re-created at the same path is reused and the warm process keeps running in the removed directory. Keep the started device+inode and compare with `os.SameFile` before reuse.
+notes:
+- [P2] integration/coder_passthrough.go:328: an agy passthrough turn always returns an empty `Quota` and `usage.db` never gets its subscription quota; read it from the run's command and merged env (as `agent/coder_tool.go:213` does).
+- [P2] integration/coder_passthrough.go:756: on Unix a lower-case `path` in the request env changes which executable `resolveCoderCommand` picks while the child keeps the original `PATH`; ignore name case on Windows only, as `mergeCoderEnv` does.
+- [P2] internal/codersessions/agy.go:281: `acpAwaitCancelled` returns only a bool, so the usage in a cancellation response is dropped; parse and keep it.
+- [P2] internal/codersessions/claude.go:114: a cold-start resume re-sends the task whenever the process exits before the first output line, even on a crash; retry only when the session is confirmed missing.
+- [P2] internal/codersessions/claude.go:387: `blockStreamedText` is one flag for the whole turn, so several text blocks duplicate (`A`, `B`, then a full `AB` yields `ABB\n\nAB`); track deltas per content-block index.
+- [P2] internal/codersessions/claude.go:421: `TodoWrite` is recognised as a plan step but only emits `EventToolCall`; emit `EventPlan` from `input.todos`. Same gap for `codex` `item/completed` of type `plan` (codex.go:156) and grok `_x.ai/exit_plan_mode` (grok.go:460).
+- [P2] internal/codersessions/codex.go:133: once an `agentMessage` delta arrived, the `item/completed` text is dropped and the stream buffer overrides `Output`, so a partial delta truncates the reply; track what was sent per message id.
+- [P2] internal/codersessions/sessions.go:142: a cold-start `SessionID` is stored before the process starts and kept after a failed start, so a later confirmed id is ignored; distinguish the pending resume id from the backend-confirmed one.
+- [P2] internal/codersessions/stream.go:81: when the final result shares a prefix with the text before a tool call, `reconcile` clears `needBreak`, so the paragraph boundary after the tool call is lost; apply the prefix match to the current text segment only.
+- [P3] internal/codersessions/claude.go:171: on a failed turn `answer()` still falls back to `t.result`, so error text appears as streamed output although no `text_delta` carried it.
+- Round-3 P1s that now hold: the symlinked-CWD re-point case and single-callback re-entrancy. No data race reproduces (`go test -race` on `internal/codersessions`, `integration`, `agent`: 0 races). Gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASSES (exit 0, umask 0022); the shell's default `umask 0077` fails only the unrelated, pre-existing `cmd/mistermorph/skillscmd` permission test, which reproduces on unmodified base.
+- Run on `7519517c`, reviewed with the `review-code` skill against `origin/master...HEAD` (base `71c67418`, 22 files). All probes ran under the run's `TMPDIR` and were removed; the worktree is clean at `7519517c` and no repository file was changed. Live tests against the four real CLIs were not run, as in CI. Nothing UI-side is in scope.
+- Round 3 of 3, so the item stays in `review/` for you to decide: the four P1s above need a `new/` move with a note, or your own call.
