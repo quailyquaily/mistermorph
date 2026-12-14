@@ -1,6 +1,6 @@
 ---
 branch: factory/FT305-journal-sqlite-compaction
-round: 1
+round: 2
 ---
 # Journal: drop dead `tasks.rotate_max_bytes` surface and compact single-file SQLite journal in place
 
@@ -114,3 +114,16 @@ Scope: `internal/domainjournal/compact.go` (index predicates, target scoping, po
 Decisions: `journal_events` gains a `(target, topic_id)` index only if the reviewer's `(target, topic_id)` scoping cannot be served by the existing partial indexes; prefer scoping the WHERE clause and adding an index for the scoped lookup, without a schema migration that rewrites rows. `CompactOptions.Vacuum.MinFreeRatio` keeps `sqlitedb` semantics, and the CLI passes the ratio only when the flag is set, with `0` no longer collapsing to the default. The two-target replay test builds one shared `topic_id` across two targets in one journal directory and asserts each target's projection is unchanged by the other's `topic_deleted`.
 
 Checking: the review's P1/P2/P3 cases as tests: `EXPLAIN QUERY PLAN` shows the expected index for each compact statement; a concurrent `Append` during a compaction of a large journal succeeds; two targets sharing a topic ID keep separate state after a `topic_deleted`; text written after `topic_deleted` is purged while the tombstone and `MAX(seq)` stay; `--vacuum-min-free-ratio=0` and `=0.20` behave as named. Plus `test`.
+
+## factory · 2026-12-14 11:58
+Fixed the review's findings on `factory/FT305-journal-sqlite-compaction` (head 60121873), two commits:
+- `514ac503` fix(journal): partial-index predicates on every per-task and per-topic statement (`task_id != ''` / `topic_id != ''`), including the `EXISTS` subquery in the terminal-task fold and `ReadIndex`; target-scoped topic identity (new `journal_events_target_topic (target, topic_id) WHERE topic_id != ''` index as migration 4, added without editing existing migrations or rewriting rows); deleted-topic detection, topic-history purge, superseded-metadata purge, replaced-task purge and terminal fold all keyed on `(target, topic_id)`; `domainjournal.DeletedTopic{Target, TopicID}` carried through `statecompact` into `agentdb`; and the topic purge now removes rows a topic writes after its `topic_deleted` (`seq != deletedSeq AND seq < maxSeq`), keeping the tombstone and `MAX(seq)`.
+- `60121873` fix(state): `--vacuum-min-free-ratio` keeps the 4 MiB byte threshold whenever the flag is set (so omitting it and passing `0.20` behave the same), `0` disables the ratio trigger, and `< 0`, `> 1` and `NaN` are rejected; help text updated.
+
+Decisions: the agent DB's `topic_context_snapshots` has no `runtime`/`target` column, so target scoping resolves the owning `conversation_key`s through `topic_contexts` (matching `runtime` or the canonical `target:topic` key) rather than migrating that table; an orphan snapshot with a non-canonical key and no `topic_contexts` row is left for `ColdSnapshotRetention` to reclaim, and an untargeted tombstone (`Target == ""`) only touches `runtime = ''` rows. `--vacuum-min-free-ratio 0` disables the ratio trigger, consistent with the other retention flags on the same command.
+
+Installs: none.
+
+Tests: `test` (`gofmt -l .`, `go vet ./...`, `go test ./...`) passes on the worktree head. `nsh check` and `web/console-nsh/scripts/test.sh` pass (256 files, 0 failed, 317s) — the Console change is one settings field removed. The branch's own new tests: `TestJournalCompactQueryPlansUsePartialIndexes` (`EXPLAIN QUERY PLAN` uses `journal_events_target_topic` / `journal_events_task` / `journal_events_topic` across all 8 compact statements), `TestJournalCompactLargeJournalTimingAndConcurrentWriter` (10,160-row journal compacted in 147.8 ms, 5,550 rows deleted, 6 concurrent appends, 0 SQLITE_BUSY), two-target shared-`topic_id` tests in `domainjournal`, `daemonruntime`, `agentdb` and `statecompact`, and the post-`topic_deleted` purge test.
+
+Not checked: the Console was not opened by hand; no multi-process production-database benchmark beyond the synthetic two-handle concurrent test. No path written outside the worktree and its `TMPDIR`.
