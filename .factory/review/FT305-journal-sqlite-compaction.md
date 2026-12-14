@@ -1,6 +1,6 @@
 ---
 branch: factory/FT305-journal-sqlite-compaction
-round: 2
+round: 3
 ---
 # Journal: drop dead `tasks.rotate_max_bytes` surface and compact single-file SQLite journal in place
 
@@ -139,3 +139,21 @@ notes:
 
 ## factory · note · 2026-12-14
 Review guidance for round 3 (owner-approved, from the agy verification of the two rollbacks): the final `VACUUM` holds an exclusive lock for its whole duration (SQLite-inherent; seconds to 10s+ on a 300-400 MB journal) and runs **outside** the write transaction, as the spec already requires. The next review must **not** bounce the item because `VACUUM` itself blocks concurrent `Append` — that is accepted behaviour for this item, and zero-downtime online shrinking (`auto_vacuum=INCREMENTAL` or an offline maintenance pass) is a separate task. The P1 that remains open is the `DELETE`/decode work **inside** the `IMMEDIATE` transaction (lock held 13-20s with realistic payloads, concurrent `Append` failing on `BusyTimeout`): fix by scanning candidates and decoding payloads before/without the big write lock and deleting in short batched transactions, with test rows that have realistic payload sizes.
+
+## factory · 2026-12-14 12:57
+Fixed the round-2 review's findings on `factory/FT305-journal-sqlite-compaction` (head 1c03bc30), one commit:
+- `1c03bc30` fix(journal): scan and decode payloads outside write lock with batched deletes.
+
+What changed (`internal/domainjournal/compact.go`, `compact_test.go`, `journal.go`):
+- `Compact` no longer runs its work inside one long `IMMEDIATE` transaction. `MAX(seq)` and every candidate scan run as plain WAL reads; all payload `decompress`/`json.Unmarshal` work happens outside any write transaction; the deletes run in short transactions that touch the lock only for `DELETE`/`SELECT` statements, batched by `compactBatchSize = 500`.
+- Concurrent-append guards inside each delete transaction (`seq > snapshotMax` probes for deleted topics and replaced tasks, `seq > latest.seq` for terminal folding) so an append that revives a topic or reopens a task between the scan and the delete is never lost and its rows survive.
+- Payload buffering removed: candidate queries return only keys and `seq`s; payloads are read and decoded one row at a time (`latestRows`, `replaces`, `payloads`, `cands` gone).
+- Every compaction statement moved into a shared constant, and `TestJournalCompactQueryPlansUsePartialIndexes` now runs the code's own SQL text (11 statements), so dropping a `task_id != ''`/`topic_id != ''` predicate or the `target` scoping fails the test.
+
+Decisions: the pass stays one logical compaction with the same `CompactResult` counts and the same losslessness (surviving `seq` and `MAX(seq)` never change); a candidate whose task or topic saw concurrent activity after its guard seq is skipped in that pass, so nothing live is dropped; VACUUM still runs after the writes commit, unchanged.
+
+Installs: none.
+
+Tests: `test` (`gofmt -l .`, `go vet ./...`, `go test ./...`) passes on the worktree head (gofmt and vet clean, all packages ok). New/updated tests: `TestJournalCompactLargeJournalTimingAndConcurrentWriter` now uses ~100 KB terminal result payloads (10,160 rows) and asserts write-transaction bounds under `sqlitedb.BusyTimeout`, 636 concurrent appends during compaction, 0 errors and the exact delete counts; `TestJournalCompactWriteLockDoesNotScaleWithPayloadSize` compares small against ~100 KB payloads and shows the write-lock time staying in milliseconds; `TestJournalCompactConcurrentAppendInvalidatesCandidates` covers a task becoming non-terminal, a deleted topic being revived (also excluded from `DeletedTopicIDs`) and a replaced-task append; `TestJournalCompactTwoTargetsSharedTaskID` covers `target` scoping in both the fold and the replaced-task purge. A one-off 10,000-terminal-task scale check (50,000 rows, ~100 KB payloads, 187.6 MB DB) compacted in 11.72s with a max write transaction of 27.0 ms and 1,715 concurrent appends without error.
+
+Not checked: the Console (`web/console-nsh`) was not touched and its suite was not run; no multi-process production benchmark beyond the two-handle concurrent tests and the synthetic 10,000-task check. `cmd/mistermorph/skillscmd` asserts 0755 folder modes and fails under this machine's default `umask 0077` (`go test ./...` passes under `umask 0022`); that package is untouched by this branch and the failure is pre-existing on `origin/master`. No path was written outside the worktree and its `TMPDIR`.
