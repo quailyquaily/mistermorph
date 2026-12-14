@@ -1,7 +1,7 @@
 ---
 source: issue #101
 branch: factory/FT307-coder-streaming-passthrough-sessions
-round: 3
+round: 4
 ---
 # Coder & integration: live streaming deltas and direct passthrough coder sessions
 
@@ -355,3 +355,26 @@ notes:
 - Verified on `origin/master...HEAD` (base `71c67418`, head `7519517c`, 22 files) with the `review-code` skill; the coder reviewed, the manager re-ran the gate. Required gate `umask 0022 && test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASSES (exit 0); `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` PASSES (exit 0, no data race). No `never` path changed, no config key schema change, and no `web/console-nsh` source changed, so the Console checks do not apply. `git status --porcelain` in the review worktree is empty at `7519517c`; all probes ran under the run's `TMPDIR` and under item-named paths where a tool ignored `TMPDIR`; no repository file was changed.
 - Not checked: live tests against the four real installed CLIs (real accounts) were not run, as in CI; protocol paths use the repository's fake stdio servers. Nothing UI-side is in scope.
 - Round 3 of 3 (`max_rounds` reached): the item stays in `review/` for the owner's call. The five P1s above need a `new/` move with a note from the owner, or the owner's own decision. This run was a review run, so it did not move the item; the manager sent nothing to the contact and left the item's folder unchanged.
+
+## factory · note · 2026-12-15 08:10
+Owner call: the round-3 fixes are already on the branch. Pushed `a4aafa0c` (`internal/codersessions`) and
+`17184d03` (`integration`), head `17184d03878678670e4e28500691e369d80b18f4` before the next review. Addressed
+all four open P1s and the stream-parity P2s:
+- `integration/runtime.go`: the busy-turn reap wait is out of the `closeOnce` path, so a callback that calls
+  `Close` after `Ask` saw the cancel no longer deadlocks with an external `Close`.
+- `internal/codersessions/rpc.go` `sendCtx`: checks `ctx.Err()` before writing, so a cancelled turn never
+  sends its prompt/turn/agent-message to the child.
+- `internal/codersessions/sessions.go`: the started directory is bound to the validated device+inode
+  (`os.SameFile`) — closes the validate/start symlink race and the moved-and-recreated warm-reuse gap.
+  `cwd_bind_unix.go` starts the child on the verified `/proc/self/fd` (Linux); `cwd_bind_other.go` degrades
+  to a checked path elsewhere.
+- `claude.go`: streamed text tracked per content-block index; codex `item/agentMessage/delta` attributed to
+  the last-started item when the delta carries no id, per-message text tracking, plan items emit `EventPlan`;
+  agy/grok plan/approval content emits `EventPlan`.
+Gate: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASS (exit 0, umask 0022);
+`go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` PASS (0 races).
+New regression tests: Runtime.Close concurrent with a callback Close; CWD symlink swap between
+validation and start; warm-session restart when CWD is moved and recreated; sendCtx writes nothing after
+cancel; claude two-block / codex per-message and partial-delta parity; codex plan item.
+Round 4 fix landed ahead of the build, so the build is a review-and-verify pass on head
+`17184d03878678670e4e28500691e369d80b18f4`. Move to `new/` per the owner's call.
