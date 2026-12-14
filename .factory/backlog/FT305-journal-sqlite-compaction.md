@@ -38,3 +38,27 @@ Add an explicit, transactional compaction routine `(*Journal).Compact(ctx contex
 - Replaying a compacted `journal.db` from `Cursor{}` (`seq = 0`) and incrementally via `ReplayFrom(cursor)` (for cursors before, between, and after compacted tombstones) yields the exact same `ConsoleFileStore` and `FileStore` state as before compaction, and never resurrects `/clear`-ed tasks or deleted topics.
 - `Journal.Search` still finds surviving tasks' prompts (`task_upsert`), final outputs (terminal `task_update`), and `SearchOptions.IDs` provenance hits, while no longer returning text from deleted topics or `task_replace`-removed tasks; `INSERT INTO journal_text(journal_text) VALUES ('integrity-check')` passes after compaction.
 - `statesnapshot.Take` snapshots and restores a compacted `journal.db` cleanly with no extra files or special cases.
+
+## factory · 2026-12-14 10:22
+Owner follow-up: extend the same state-compaction pass (`mistermorph state compact` / idle maintenance) to `agent.db` and `usage.db` as well:
+
+### 3. `agent.db` cleanup and compaction
+Most tables in `agent.db` (`internal/agentdb/schema.go`) overwrite rows by primary key, and `console_sessions` (`cmd/mistermorph/consolecmd/auth.go:178-210`), `job_runs` (`internal/cron/run_history.go:117-125`), and `workspace_uses` already bound their own rows. Cover the remaining three growth / large-BLOB hotspots in `agent.db`:
+
+1. **`topic_contexts` and `topic_context_snapshots` (`internal/agentdb/schema.go:43-71`, `internal/topiccontext/`):**
+   - Delete rows in `topic_contexts` and `topic_context_snapshots` whose `topic_id` (non-empty) belongs to a topic deleted in `journal.db` (`topic_deleted` as its latest topic event), removing orphaned snapshots left behind if a deletion did not go through `topiccontext.Delete`.
+   - Null out cold `topic_context_snapshots.request` payloads (`SET request = NULL WHERE request IS NOT NULL AND captured_at < ?`, formatted with `agentdb.FormatTime` / RFC3339 comparison safe across precision) for topics inactive past a configurable window (e.g. 14–30 days by default during compaction), keeping the lightweight `topic_contexts` token usage stats and `snapshot` head intact (`internal/topiccontext/count_test.go:98` already treats `request IS NULL` as valid).
+2. **`contact_bus_inbox` and `contact_bus_outbox` (`internal/agentdb/schema.go:160-190`, `contacts/db_store.go:779-923`):**
+   - Currently neither table has any deletion path, so both grow without bound.
+   - Delete `contact_bus_inbox` rows whose `seen_at` is older than a dedup retention window (e.g. 30 days; formatted with `agentdb.FormatTimePrecise`, matching `putBusInboxRecord`).
+   - Delete `contact_bus_outbox` rows in terminal states (`status IN ('sent', 'failed')`, never `'pending'`) whose `updated_at` is older than the retention window (e.g. 30 days; formatted with `agentdb.FormatTimePrecise`, matching `contacts/db_store.go:920-921`), reclaiming old `payload` BLOBs.
+3. **Conditional `VACUUM` on `agent.db`:**
+   - After committing the `DELETE` / `SET request = NULL` transaction, run `VACUUM` on `agent.db` when SQLite `freelist_count` / free bytes exceed the reclamation threshold.
+
+### 4. `usage.db` page reclamation
+- `usage.db` (`internal/llmstats/usagedb.go:451-502`) already purges expired `llm_requests` rows via `PurgeOlderThan` when `RetentionDays > 0` and `coder_quota` overwrites in place by `backend`, so no row-compaction change is needed.
+- Include `usage.db` in the shared post-purge free-page check so `mistermorph state compact` runs `VACUUM` on `usage.db` (if present and above the free-page threshold) after running `PurgeOlderThan` when retention is configured.
+
+### Additional acceptance criteria
+- Running state compaction deletes orphaned `topic_contexts` / `topic_context_snapshots` for `topic_deleted` topics, sets `request = NULL` on cold `topic_context_snapshots` older than the cutoff while keeping recent ones and `topic_contexts` intact, and prunes expired `contact_bus_inbox` rows plus old `sent`/`failed` `contact_bus_outbox` rows while never touching `status = 'pending'` outbox rows.
+- `VACUUM` reclaims disk pages on `journal.db`, `agent.db`, and `usage.db` when free pages exceed the threshold, and is a safe no-op when any optional DB file does not exist yet.
