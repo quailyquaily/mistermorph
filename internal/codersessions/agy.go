@@ -222,6 +222,9 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 	if req.Process != nil {
 		req.Process(s.rpc.cmd.Process.Pid)
 	}
+	if err := ctx.Err(); err != nil {
+		return replyText(), run, false, err
+	}
 	raw, err := s.rpc.call(ctx, "session/prompt", map[string]any{"sessionId": s.id, "prompt": []any{map[string]any{"type": "text", "text": req.Task}}}, handle)
 	if err != nil {
 		if len(pendingPerm) > 0 {

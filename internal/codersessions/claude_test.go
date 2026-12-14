@@ -128,6 +128,7 @@ func fakeClaude() {
 		}
 		tasks++
 		task := line.Message.Content
+		appendPromptLog(task)
 		write(map[string]any{"type": "system", "subtype": "init", "session_id": session})
 		switch task {
 		case "ok":
@@ -178,6 +179,15 @@ func fakeClaude() {
 			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "Second part."}}})
 			say("Second part.")
 			result("Second part.", false)
+		case "two-blocks":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "First"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_stop", "index": 0}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "text_delta", "text": "Second"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_stop", "index": 1}})
+			write(map[string]any{"type": "assistant", "session_id": session, "parent_tool_use_id": nil, "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "First"}, map[string]any{"type": "text", "text": "Second"}}}})
+			result("FirstSecond", false)
 		case "tools":
 			write(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "thinking"}}})
 			say("Looking.")

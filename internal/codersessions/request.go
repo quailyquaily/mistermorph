@@ -2,6 +2,7 @@ package codersessions
 
 import (
 	"context"
+	"os"
 
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
 )
@@ -9,7 +10,11 @@ import (
 // Request is one protocol task and its runtime-owned callbacks.
 type Request struct {
 	Backend, Command, CWD, Task string
-	Env                         []string
+	// CWDInfo, when non-nil, binds CWD to the validated directory identity captured when CWD was
+	// checked against PathRoots. Sessions.Run and process startup verify that CWD still resolves
+	// to this exact realpath and directory identity (os.SameFile) instead of re-resolving it.
+	CWDInfo os.FileInfo
+	Env     []string
 	// SessionID optionally seeds a cold backend session (e.g., after a host restart) so the
 	// CLI reopens that session/thread when supported.
 	SessionID               string

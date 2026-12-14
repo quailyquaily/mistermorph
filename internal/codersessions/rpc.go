@@ -108,7 +108,20 @@ func startRPC(req Request, args ...string) (*rpc, error) {
 func startProcess(req Request, lines bool, args ...string) (*rpc, error) {
 	cmd := exec.Command(req.Command, args...)
 	configureCoderProcess(cmd)
-	cmd.Dir = req.CWD
+	var cleanupCWD func()
+	if req.CWD != "" && req.CWDInfo != nil {
+		dir, cleanup, err := bindProcessCWD(cmd, req.CWD, req.CWDInfo)
+		if err != nil {
+			return nil, err
+		}
+		cleanupCWD = cleanup
+		cmd.Dir = dir
+	} else {
+		cmd.Dir = req.CWD
+	}
+	if cleanupCWD != nil {
+		defer cleanupCWD()
+	}
 	// The server outlives the run that starts it: it carries its own tag, not the run's, so a run
 	// can tell what the server left behind from what it keeps (internal/proctrack).
 	cmd.Env = append(proctrack.WithoutTags(envOrProcess(req.Env)), proctrack.EnvCoder+"="+uuid.NewString())
@@ -261,11 +274,18 @@ func (r *rpc) send(v any) error {
 // sendCtx is send for a line that can be large (a task): closing stdin interrupts a write that
 // blocks because the server stopped reading.
 func (r *rpc) sendCtx(ctx context.Context, v any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	stop := context.AfterFunc(ctx, func() { _ = r.in.Close() })
+	if err := ctx.Err(); err != nil {
+		stop()
+		return err
+	}
 	err := r.send(v)
 	stop()
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
 	return err
 }
@@ -309,6 +329,9 @@ func (r *rpc) read(ctx context.Context) (message, error) {
 	}
 }
 func (r *rpc) call(ctx context.Context, method string, params any, handle func(message) error) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	r.next++
 	id := fmt.Sprint(r.next)
 	if err := r.sendCtx(ctx, map[string]any{"jsonrpc": "2.0", "id": r.next, "method": method, "params": params}); err != nil {

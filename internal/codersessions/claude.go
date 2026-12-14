@@ -156,10 +156,15 @@ type claudeTask struct {
 	streamed textStream
 	tools    map[string]string // tool use ID to tool name
 
-	blockStreamedText     bool
-	blockStreamedThinking bool
-	subStreamedText       map[string]bool
-	subStreamedThinking   map[string]bool
+	// blockStreamedText/blockStreamedThinking record, per content-block index, that a block's
+	// deltas were already streamed: the assistant message that repeats the finished block must
+	// not stream its text again. Keyed by index so one block's state does not leak into the next.
+	blockStreamedText     map[int]bool
+	blockStreamedThinking map[int]bool
+	// currentBlock is the last stream index seen for a block, used when a delta arrives without one.
+	currentBlock        int
+	subStreamedText     map[string]bool
+	subStreamedThinking map[string]bool
 
 	models  []coderusage.ModelUsage
 	turns   int
@@ -260,6 +265,8 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 	eventType := claudeString(event, "type")
 	switch eventType {
 	case "content_block_start", "":
+		idx := t.blockIndex(event)
+		t.currentBlock = idx
 		block, _ := event["content_block"].(map[string]any)
 		switch claudeString(block, "type") {
 		case "tool_use":
@@ -289,13 +296,13 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 			if subagent {
 				delete(t.subStreamedThinking, parentID)
 			} else {
-				t.blockStreamedThinking = false
+				delete(t.blockStreamedThinking, idx)
 			}
 		case "text":
 			if subagent {
 				delete(t.subStreamedText, parentID)
 			} else {
-				t.blockStreamedText = false
+				delete(t.blockStreamedText, idx)
 			}
 		}
 	case "content_block_delta":
@@ -319,7 +326,7 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 				})
 				return
 			}
-			t.blockStreamedText = true
+			t.markStreamed(&t.blockStreamedText, t.blockIndex(event))
 			t.streamed.write(t.req, raw)
 		case "thinking_delta":
 			raw, _ := delta["thinking"].(string)
@@ -336,7 +343,7 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 				}
 				t.subStreamedThinking[parentID] = true
 			} else {
-				t.blockStreamedThinking = true
+				t.markStreamed(&t.blockStreamedThinking, t.blockIndex(event))
 			}
 			emitStream(t.req, Event{
 				Kind:            EventThinkingDelta,
@@ -360,7 +367,7 @@ func (t *claudeTask) message(p map[string]any) {
 		// The session is on disk once Claude Code has replied in it.
 		t.s.resumable = true
 	}
-	for _, value := range blocks {
+	for i, value := range blocks {
 		block, ok := value.(map[string]any)
 		if !ok {
 			continue
@@ -384,12 +391,7 @@ func (t *claudeTask) message(p map[string]any) {
 					}
 					delete(t.subStreamedText, parentID)
 				} else {
-					if !t.blockStreamedText {
-						t.streamed.write(t.req, raw)
-					} else if seg := t.streamed.segment.String(); seg != "" && strings.HasPrefix(raw, seg) && len(raw) > len(seg) {
-						t.streamed.write(t.req, raw[len(seg):])
-					}
-					t.blockStreamedText = false
+					t.fullBlockText(&t.blockStreamedText, i, raw)
 				}
 			}
 		case "thinking":
@@ -409,13 +411,7 @@ func (t *claudeTask) message(p map[string]any) {
 					}
 					delete(t.subStreamedThinking, parentID)
 				} else {
-					if !t.blockStreamedThinking {
-						emitStream(t.req, Event{
-							Kind: EventThinkingDelta,
-							Text: raw,
-						})
-					}
-					t.blockStreamedThinking = false
+					t.fullBlockThinking(&t.blockStreamedThinking, i, raw)
 				}
 			}
 		case "tool_use":
@@ -442,6 +438,9 @@ func (t *claudeTask) message(p map[string]any) {
 				ParentToolUseID: parentID,
 				Subagent:        subagent,
 			})
+			if !subagent && name == "TodoWrite" {
+				emitStream(t.req, Event{Kind: EventPlan, Plan: claudeTodoSteps(block["input"])})
+			}
 		case "tool_result":
 			id := claudeString(block, "tool_use_id")
 			name := t.tools[id]
@@ -471,6 +470,61 @@ func (t *claudeTask) message(p map[string]any) {
 			})
 		}
 	}
+}
+
+// blockIndex is the content-block index of a stream event. Claude Code numbers its blocks in
+// message order; a delta without one belongs to the block the last start opened.
+func (t *claudeTask) blockIndex(event map[string]any) int {
+	if idx, ok := claudeBlockIndex(event); ok {
+		t.currentBlock = idx
+	}
+	return t.currentBlock
+}
+
+func claudeBlockIndex(event map[string]any) (int, bool) {
+	switch v := event["index"].(type) {
+	case float64:
+		return int(v), true
+	case int:
+		return v, true
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return int(n), true
+		}
+	}
+	return 0, false
+}
+
+// markStreamed records that the block at idx had deltas streamed.
+func (t *claudeTask) markStreamed(set *map[int]bool, idx int) {
+	if *set == nil {
+		*set = map[int]bool{}
+	}
+	(*set)[idx] = true
+}
+
+// fullBlockText writes the finished text of the block at idx when its deltas were not streamed.
+// A block whose deltas were streamed never repeats them; its segment is consumed so the next
+// block starts clean.
+func (t *claudeTask) fullBlockText(set *map[int]bool, idx int, raw string) {
+	if *set == nil || !(*set)[idx] {
+		t.streamed.write(t.req, raw)
+	} else if seg := t.streamed.segment.String(); seg != "" && strings.HasPrefix(raw, seg) && len(raw) > len(seg) {
+		t.streamed.write(t.req, raw[len(seg):])
+	}
+	delete(*set, idx)
+}
+
+// fullBlockThinking emits the finished thinking of the block at idx when its deltas were not
+// streamed, and consumes its state so the next block starts clean.
+func (t *claudeTask) fullBlockThinking(set *map[int]bool, idx int, raw string) {
+	if *set == nil || !(*set)[idx] {
+		emitStream(t.req, Event{
+			Kind: EventThinkingDelta,
+			Text: raw,
+		})
+	}
+	delete(*set, idx)
 }
 
 // say hands over, as a note, the message Claude Code wrote before it went on working.
@@ -645,6 +699,37 @@ func claudePermissionText(tool, description string, input map[string]any) string
 		text += "\n" + clip(detail, claudeActivityMax)
 	}
 	return text
+}
+
+// claudeTodoSteps reads TodoWrite's input.todos into plan steps: content plus its status.
+func claudeTodoSteps(rawInput any) []PlanStep {
+	input, ok := rawInput.(map[string]any)
+	if !ok {
+		return nil
+	}
+	todos, ok := input["todos"].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]PlanStep, 0, len(todos))
+	for _, value := range todos {
+		item, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		step := claudeString(item, "content")
+		if step == "" {
+			step = claudeString(item, "activeForm")
+		}
+		if step == "" {
+			continue
+		}
+		out = append(out, PlanStep{Step: step, Status: claudeString(item, "status")})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func claudeToolTitle(name string, rawInput any) string {

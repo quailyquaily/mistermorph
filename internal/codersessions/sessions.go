@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -31,6 +32,7 @@ type session struct {
 	rpc            *rpc
 	idMu           sync.Mutex
 	id, cwd, model string
+	cwdInfo        os.FileInfo
 	command        string
 	env            []string
 	bypass, busy   bool
@@ -69,9 +71,10 @@ func (s *session) resetCodexThread() {
 }
 
 type Sessions struct {
-	mu     sync.Mutex
-	items  map[key]*session
-	closed bool
+	mu       sync.Mutex
+	items    map[key]*session
+	draining map[*session]string
+	closed   bool
 }
 
 // SessionID returns the active backend session/thread ID for (scope, backend), or "" if none.
@@ -93,14 +96,9 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	if scope == "" {
 		return "", fmt.Errorf("coder session requires a scope")
 	}
-	if req.CWD != "" {
-		if resolved, resolveErr := filepath.EvalSymlinks(req.CWD); resolveErr == nil {
-			if abs, absErr := filepath.Abs(filepath.Clean(resolved)); absErr == nil {
-				req.CWD = abs
-			} else {
-				req.CWD = filepath.Clean(resolved)
-			}
-		}
+	cwdInfo, err := prepareSessionCWD(&req)
+	if err != nil {
+		return "", err
 	}
 	k := key{scope, req.Backend}
 	m.mu.Lock()
@@ -121,7 +119,7 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	// for the process, and the other scopes' sessions must not wait with it. The session is busy
 	// by then, so nothing else starts in it meanwhile.
 	var old *rpc
-	if s != nil && s.cwd != req.CWD {
+	if s != nil && !sameCWD(s.cwd, s.cwdInfo, req.CWD, cwdInfo) {
 		old = s.rpc
 		delete(m.items, k)
 		s = nil
@@ -129,6 +127,7 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	if s == nil {
 		s = &session{
 			cwd:     req.CWD,
+			cwdInfo: cwdInfo,
 			command: req.Command,
 			env:     envKey,
 			bypass:  req.BypassApprovals,
@@ -193,6 +192,7 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 			extraClose.close()
 			m.mu.Lock()
 		}
+		delete(m.draining, s)
 		s.seeded = false
 		cancel()
 		close(s.finished)
@@ -233,10 +233,21 @@ func (m *Sessions) stop(scope string, all bool) {
 	// finished channel; its Run defer still reaps the server as the cancelled turn unwinds.
 	var idle []*rpc
 	callerGID := currentGoroutineID()
+	for s, sScope := range m.draining {
+		if all || sScope == scope {
+			if callerGID == 0 || s.ownerGID != callerGID {
+				wait = append(wait, s.finished)
+			}
+		}
+	}
 	for k, s := range m.items {
 		if all || k.scope == scope {
 			if s.busy {
 				s.cancel()
+				if m.draining == nil {
+					m.draining = map[*session]string{}
+				}
+				m.draining[s] = k.scope
 				if callerGID == 0 || s.ownerGID != callerGID {
 					wait = append(wait, s.finished)
 				}
@@ -338,4 +349,98 @@ func canonicalEnv(env []string) []string {
 		out = append(out, raw...)
 	}
 	return out
+}
+
+// prepareSessionCWD binds req.CWD to a single verified directory identity without re-resolving
+// a caller-validated CWD to a different target. When req.CWDInfo is provided (e.g. from
+// PathRoots validation), req.CWD must still resolve to itself and match req.CWDInfo via
+// os.SameFile. Otherwise, req.CWD is resolved once and bound to its stat identity for start.
+func prepareSessionCWD(req *Request) (os.FileInfo, error) {
+	if req.CWD == "" {
+		return nil, nil
+	}
+	if req.CWDInfo != nil {
+		abs, err := filepath.Abs(filepath.Clean(req.CWD))
+		if err != nil {
+			return nil, fmt.Errorf("resolve coder cwd: %w", err)
+		}
+		if err := verifyBoundCWD(abs, req.CWDInfo); err != nil {
+			return nil, err
+		}
+		req.CWD = abs
+		return req.CWDInfo, nil
+	}
+	resolved, err := filepath.EvalSymlinks(req.CWD)
+	if err != nil {
+		return nil, fmt.Errorf("resolve coder cwd: %w", err)
+	}
+	abs, err := filepath.Abs(filepath.Clean(resolved))
+	if err != nil {
+		abs = filepath.Clean(resolved)
+	}
+	linfo, err := os.Lstat(abs)
+	if err != nil {
+		return nil, fmt.Errorf("resolve coder cwd: %w", err)
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("coder cwd %q changed during resolution", abs)
+	}
+	if !linfo.IsDir() {
+		return nil, fmt.Errorf("coder cwd %q is not a directory", abs)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, fmt.Errorf("resolve coder cwd: %w", err)
+	}
+	if !info.IsDir() || !os.SameFile(linfo, info) {
+		return nil, fmt.Errorf("coder cwd %q changed during resolution", abs)
+	}
+	req.CWD = abs
+	req.CWDInfo = info
+	return info, nil
+}
+
+func verifyBoundCWD(abs string, expected os.FileInfo) error {
+	linfo, err := os.Lstat(abs)
+	if err != nil {
+		return fmt.Errorf("verify coder cwd %q: %w", abs, err)
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("coder cwd %q is now a symlink", abs)
+	}
+	if !linfo.IsDir() {
+		return fmt.Errorf("coder cwd %q is not a directory", abs)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return fmt.Errorf("verify coder cwd %q: %w", abs, err)
+	}
+	resolvedAbs, err := filepath.Abs(filepath.Clean(resolved))
+	if err != nil {
+		resolvedAbs = filepath.Clean(resolved)
+	}
+	if resolvedAbs != abs {
+		return fmt.Errorf("coder cwd %q changed realpath to %q", abs, resolvedAbs)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return fmt.Errorf("verify coder cwd %q: %w", abs, err)
+	}
+	if !info.IsDir() || !os.SameFile(expected, info) || !os.SameFile(linfo, info) {
+		return fmt.Errorf("coder cwd %q changed directory identity", abs)
+	}
+	return nil
+}
+
+func sameCWD(sessionCWD string, sessionInfo os.FileInfo, reqCWD string, reqInfo os.FileInfo) bool {
+	if sessionCWD != reqCWD {
+		return false
+	}
+	if reqCWD == "" {
+		return sessionInfo == nil && reqInfo == nil
+	}
+	if sessionInfo == nil || reqInfo == nil {
+		return false
+	}
+	return os.SameFile(sessionInfo, reqInfo)
 }

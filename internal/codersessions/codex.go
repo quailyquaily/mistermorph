@@ -34,8 +34,16 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 	var failure error
 	var deltas strings.Builder
 	var textOut textStream
-	sawAgentDelta := false
-	sawReasoningDelta := false
+	// streamedText/streamedThinking hold, per item id, what was already streamed for that item:
+	// the item/completed that repeats the finished text emits only the missing suffix, and one
+	// item's delta never suppresses another item's whole message.
+	streamedText := map[string]*strings.Builder{}
+	streamedThinking := map[string]*strings.Builder{}
+	// Codex delta notifications may arrive without an itemId; attribute them to the most
+	// recently started item of the matching kind so chunks of different messages never pool
+	// under a shared empty key.
+	lastMsgID := ""
+	lastReasoningID := ""
 	type codexToolMeta struct {
 		name  string
 		title string
@@ -111,12 +119,20 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 		case "item/agentMessage/delta":
 			deltas.WriteString(p.Delta)
 			if p.Delta != "" {
-				sawAgentDelta = true
+				id := p.ItemID
+				if id == "" {
+					id = lastMsgID
+				}
+				codexMarkStreamed(streamedText, id, p.Delta)
 				textOut.write(req, p.Delta)
 			}
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta", "item/reasoning/delta":
 			if p.Delta != "" {
-				sawReasoningDelta = true
+				id := p.ItemID
+				if id == "" {
+					id = lastReasoningID
+				}
+				codexMarkStreamed(streamedThinking, id, p.Delta)
 				emitStream(req, Event{Kind: EventThinkingDelta, Text: p.Delta})
 			}
 		case "item/started", "item/completed":
@@ -124,33 +140,38 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 			switch p.Item.Type {
 			case "agentMessage":
 				if m.Method == "item/started" {
-					sawAgentDelta = false
+					delete(streamedText, p.Item.ID)
+					lastMsgID = p.Item.ID
 				} else {
 					// A message before the last one is what Codex said while working: a note of
 					// its own, whole, not the chunks it arrived in.
 					note(req, output)
 					output = p.Item.Text
-					if !sawAgentDelta && p.Item.Text != "" {
-						textOut.write(req, p.Item.Text)
+					if suffix := codexMissingSuffix(streamedText, p.Item.ID, p.Item.Text); suffix != "" {
+						textOut.write(req, suffix)
 					}
-					sawAgentDelta = false
+					delete(streamedText, p.Item.ID)
 					textOut.onTool()
 				}
 			case "reasoning":
 				if m.Method == "item/started" {
-					sawReasoningDelta = false
+					delete(streamedThinking, p.Item.ID)
+					lastReasoningID = p.Item.ID
 				} else {
-					if !sawReasoningDelta {
-						reasoningText := firstNonEmptyString(
-							p.Item.Text,
-							strings.Join(p.Item.Summary, "\n"),
-							strings.Join(p.Item.Content, "\n"),
-						)
-						if reasoningText != "" {
-							emitStream(req, Event{Kind: EventThinkingDelta, Text: reasoningText})
-						}
+					reasoningText := firstNonEmptyString(
+						p.Item.Text,
+						strings.Join(p.Item.Summary, "\n"),
+						strings.Join(p.Item.Content, "\n"),
+					)
+					if suffix := codexMissingSuffix(streamedThinking, p.Item.ID, reasoningText); suffix != "" {
+						emitStream(req, Event{Kind: EventThinkingDelta, Text: suffix})
 					}
-					sawReasoningDelta = false
+					delete(streamedThinking, p.Item.ID)
+				}
+			case "plan":
+				if m.Method == "item/completed" {
+					planText := firstNonEmptyString(p.Item.Text, strings.Join(p.Item.Summary, "\n"))
+					emitStream(req, Event{Kind: EventPlan, Text: strings.TrimSpace(planText), Plan: codexPlanSteps(planText)})
 				}
 			case "userMessage", "":
 			default:
@@ -574,6 +595,70 @@ func codexToolOutput(aggregated, output string, result, errRaw json.RawMessage) 
 		return res
 	}
 	return acpRawOutputText(errRaw)
+}
+
+// codexPlanSteps turns a plan item's text into plan steps: one per non-empty line, with any
+// leading list marker removed. Codex sends a plan item's body, not a structured step list.
+// codexMarkStreamed appends a delta to what was already streamed for an item. A delta without an
+// item id is recorded under the empty key: it belongs to the turn's current message, so a later
+// item completed without an id is reconciled against it too.
+func codexMarkStreamed(streamed map[string]*strings.Builder, id, delta string) {
+	b := streamed[id]
+	if b == nil {
+		b = &strings.Builder{}
+		streamed[id] = b
+	}
+	b.WriteString(delta)
+}
+
+// codexStreamedText is what was streamed for an item: its own id's deltas, else the turn's
+// id-less deltas, since an item completed without an id still belongs to that message.
+func codexStreamedText(streamed map[string]*strings.Builder, id string) string {
+	if b := streamed[id]; b != nil {
+		return b.String()
+	}
+	if id != "" {
+		if b := streamed[""]; b != nil {
+			return b.String()
+		}
+	}
+	return ""
+}
+
+// codexMissingSuffix is the part of whole not yet streamed for the item at id: empty when whole
+// was streamed in full, the remaining suffix when only a prefix arrived, and whole when nothing
+// arrived. A whole that is not a continuation of what was streamed falls back to whole.
+func codexMissingSuffix(streamed map[string]*strings.Builder, id, whole string) string {
+	if whole == "" {
+		return ""
+	}
+	sent := codexStreamedText(streamed, id)
+	switch {
+	case sent == "":
+		return whole
+	case whole == sent:
+		return ""
+	case strings.HasPrefix(whole, sent):
+		return whole[len(sent):]
+	default:
+		return whole
+	}
+}
+
+func codexPlanSteps(text string) []PlanStep {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	out := make([]PlanStep, 0, len(lines))
+	for _, line := range lines {
+		step := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*0123456789.) "))
+		if step == "" {
+			continue
+		}
+		out = append(out, PlanStep{Step: step})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func codexItemStep(kind string) string {

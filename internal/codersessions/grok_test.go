@@ -202,6 +202,7 @@ func fakeGrok() {
 			if len(p.Prompt) > 0 {
 				task = p.Prompt[0].Text
 			}
+			appendPromptLog(task)
 			id := m.ID
 			prompt = id
 			done := func(stop string, extra map[string]any) {

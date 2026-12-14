@@ -2,11 +2,16 @@ package codersessions
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -87,6 +92,35 @@ func fakeServer() {
 			event("item/started", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m2", "type": "agentMessage"}})
 			event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": tid, "delta": "Second part."})
 			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m2", "type": "agentMessage", "text": "Second part."}})
+			event("thread/tokenUsage/updated", map[string]any{"threadId": sessionID, "turnId": tid, "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
+			event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": tid, "status": "completed"}})
+			return
+		}
+		if task == "partial-cmd" {
+			tid := fmt.Sprint(count)
+			event("item/started", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m1", "type": "agentMessage"}})
+			event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": tid, "itemId": "m1", "delta": "Hello"})
+			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m1", "type": "agentMessage", "text": "Hello world."}})
+			event("thread/tokenUsage/updated", map[string]any{"threadId": sessionID, "turnId": tid, "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
+			event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": tid, "status": "completed"}})
+			return
+		}
+		if task == "msg-ids" {
+			tid := fmt.Sprint(count)
+			event("item/started", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m1", "type": "agentMessage"}})
+			event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": tid, "itemId": "m1", "delta": "Alpha"})
+			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m1", "type": "agentMessage"}})
+			// Message B arrives whole (no delta, and no started line): its text must not be dropped.
+			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "m2", "type": "agentMessage", "text": "Beta"}})
+			event("thread/tokenUsage/updated", map[string]any{"threadId": sessionID, "turnId": tid, "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
+			event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": tid, "status": "completed"}})
+			return
+		}
+		if task == "plan-item" {
+			tid := fmt.Sprint(count)
+			event("item/started", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "p1", "type": "plan"}})
+			event("item/completed", map[string]any{"threadId": sessionID, "turnId": tid, "item": map[string]any{"id": "p1", "type": "plan", "text": "step one\nstep two"}})
+			event("item/agentMessage/delta", map[string]any{"threadId": sessionID, "turnId": tid, "delta": "planned"})
 			event("thread/tokenUsage/updated", map[string]any{"threadId": sessionID, "turnId": tid, "tokenUsage": map[string]any{"total": map[string]any{"totalTokens": count * 110}, "last": map[string]any{"inputTokens": 100, "outputTokens": 10, "cachedInputTokens": 20}}})
 			event("turn/completed", map[string]any{"threadId": sessionID, "turn": map[string]any{"id": tid, "status": "completed"}})
 			return
@@ -180,6 +214,7 @@ func fakeServer() {
 			if len(p.Prompt) > 0 {
 				task = p.Prompt[0].Text
 			}
+			appendPromptLog(task)
 			if backend == "codex" {
 				reply(m.ID, map[string]any{"turn": map[string]any{"id": fmt.Sprint(count)}})
 			}
@@ -370,6 +405,91 @@ func TestResetCancelsBusySession(t *testing.T) {
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("reset did not stop the session")
+			}
+		})
+	}
+}
+
+func appendPromptLog(task string) {
+	path := os.Getenv("MM_CODER_PROMPT_LOG")
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString(task + "\n")
+	_ = f.Close()
+}
+
+type recordingWriteCloser struct {
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	closed bool
+}
+
+func (w *recordingWriteCloser) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return 0, os.ErrClosed
+	}
+	return w.buf.Write(p)
+}
+
+func (w *recordingWriteCloser) Close() error {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	return nil
+}
+
+func TestSendCtxDoesNotWriteAfterCancel(t *testing.T) {
+	t.Run("rpc.sendCtx", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		for i := 0; i < 10; i++ {
+			w := &recordingWriteCloser{}
+			r := &rpc{in: w}
+			err := r.sendCtx(ctx, map[string]any{"method": "session/prompt", "task": "must-not-write"})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("iter %d: err = %v, want context.Canceled", i, err)
+			}
+			w.mu.Lock()
+			got := w.buf.String()
+			w.mu.Unlock()
+			if got != "" {
+				t.Fatalf("iter %d: sendCtx wrote %q to stdin after context cancel", i, got)
+			}
+		}
+	})
+
+	for _, backend := range []string{"codex", "claude", "agy", "grok"} {
+		t.Run(backend, func(t *testing.T) {
+			var sessions Sessions
+			defer sessions.Close()
+			logPath := filepath.Join(t.TempDir(), "prompts.log")
+			req := fakeRequest(t, backend, "ok")
+			req.Env = append(slices.Clone(req.Env), "MM_CODER_PROMPT_LOG="+logPath)
+			if out, err := sessions.Run(context.Background(), "cancel-send", req); err != nil || out != "done" {
+				t.Fatalf("warm turn: out=%q err=%v", out, err)
+			}
+
+			cancelledCtx, cancel := context.WithCancel(context.Background())
+			cancel()
+			req2 := req
+			req2.Task = "must-not-reach-child"
+			_, err := sessions.Run(cancelledCtx, "cancel-send", req2)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled turn err = %v, want context.Canceled", err)
+			}
+			data, readErr := os.ReadFile(logPath)
+			if readErr != nil {
+				t.Fatalf("ReadFile(%s) error = %v", logPath, readErr)
+			}
+			if strings.Contains(string(data), "must-not-reach-child") {
+				t.Fatalf("%s child received cancelled task: log=%q", backend, string(data))
 			}
 		})
 	}

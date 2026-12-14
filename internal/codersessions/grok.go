@@ -210,6 +210,9 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 	if req.Process != nil {
 		req.Process(s.rpc.cmd.Process.Pid)
 	}
+	if err := ctx.Err(); err != nil {
+		return replyText(), run, false, err
+	}
 	raw, err := s.rpc.call(ctx, "session/prompt", map[string]any{"sessionId": s.id, "prompt": []any{map[string]any{"type": "text", "text": req.Task}}}, handle)
 	if err != nil {
 		// A request left without an answer (the task was cancelled while the user was asked, or
@@ -457,6 +460,9 @@ func (s *session) grokPlan(ctx context.Context, req Request, params json.RawMess
 		return nil, fmt.Errorf("grok put up a plan this host cannot read: %w", err)
 	}
 	plan := strings.TrimSpace(p.Plan)
+	if plan != "" {
+		emitStream(req, Event{Kind: EventPlan, Text: plan, Plan: codexPlanSteps(plan)})
+	}
 	if req.BypassApprovals {
 		note(req, strings.TrimSpace("Grok Build's plan, approved without asking:\n\n"+plan))
 		return map[string]any{"outcome": "approved"}, nil
