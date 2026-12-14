@@ -172,3 +172,36 @@ Tests: `nsh check` passed; `web/console-nsh/scripts/test.sh` 256 files, 0 failed
 Not checked: a real Chrome tab with a real prior external origin (covered by host.js unit tests and by
 `overview.test.tsx` wired to `host.js`); the whole Go suite beyond the repo's own `test` command.
 Written outside dir: none.
+
+## factory · review · 2026-12-14 21:24
+head: ef0b9ad3b7ad27c92e2c7b1aa12ded49be123381
+verdict: pass
+notes:
+- [P3] web/console-nsh/host.js:975: nothing tests the line that carries the P1 fix — the new tests call
+  `stepHistoryBack()` directly or through a stand-in host, none goes through `createHost`'s own
+  `morph.history.back`. Restoring the pre-fix `() => history.back()` there leaves `history-host.test.tsx`
+  (5/5) and `overview.test.tsx` (12/12) green. Add a check through `createHost`, or a Chrome test.
+- Checked the round-3 commit (`ef0b9ad3`) against the round-2 P1/P2/P3 and the request: `host.js`'s
+  `writeHistoryEntry` records `morphDepth` (kept across replaces) and `morph.history.back` calls
+  `stepHistoryBack()`, which runs `history.back()` only when `morphDepth > 0`, so a directly opened
+  `/overview` with an earlier tab entry does nothing; the P2 direct-open check now drives `host.js`'s own
+  `writeHistoryEntry`/`stepHistoryBack`; the in-flight guard has a test that fails when it is removed; the
+  phone address toggle uses `PHONE_BAR_TOP`/`PHONE_BAR_SIDE` (12, 8); `previousLocation()` renamed to
+  `previousHistoryLocation()`; `systemBack.ts` notes the `/overview` history exception.
+- Chrome, built from `ca8be45d` vs `ef0b9ad3`: other site or `about:blank`, then `/overview`, leaves on the
+  old head and stays on the new; overview-first, chat, browser Back then page Back leaves before, stays now.
+  On the new head: Enter/Space on the button, two reloads, leaving and returning, four round trips all
+  behave; Back from a Console page reached normally and after a reload still steps one page. Layout matches
+  `origin/master` at 8 window sizes and 2 font sizes apart from the intended toggle move; the button covers
+  nothing unscrolled.
+- Run on `ef0b9ad3`: `test` (gofmt/vet/go test ./...) 180 packages ok; `nsh check` pass;
+  `web/console-nsh/scripts/test.sh` 256 files, 0 failed; pure JS `node --test` 3/422 fail, the same 3 on
+  `origin/master`; merge of `origin/master` into the head is clean. Nine behaviours broken one at a time
+  were all caught; the P3 above is the tenth.
+- Not checked: a real Android or iOS device, the packaged desktop app, Firefox and Safari, the draw-in
+  animation frame by frame. Known limits of the fix: typing `/overview` into the address bar from another
+  Console page makes Back a no-op; a tab open across the upgrade has old entries with no depth, so Back does
+  nothing there until the next navigation.
+- Written outside dir: the coder left probe notes under `~/.claude/projects/.../memory/`
+  (`probes/overview-back-extra-probe.mjs`, a note in `nsh-web-mouse-probe.md`) and command logs under
+  `/tmp/claude-995/`; installs: none.
