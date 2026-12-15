@@ -861,17 +861,39 @@ export function watchQuietTaps(target = document) {
   };
 }
 
+function historyDepth(entries = history) {
+  const depth = entries.state && typeof entries.state === "object" ? entries.state.morphDepth : 0;
+  return typeof depth === "number" && Number.isInteger(depth) && depth > 0 ? depth : 0;
+}
+
 /**
  * Writes the app's address to the tab's history, as a new entry or over the current one. nsh's
  * player notes its own place in the entries' state (`nsh`, how many dialogs deep; `nshSession`;
  * `nshIndex`) and goes by it when the user goes back from an open dialog's entry: an entry without
  * it looks like an address the user typed, where the dialogs stay open. So a rewritten entry keeps
  * its state, and a new one takes over the place of the one it follows, with no dialog over it.
+ *
+ * Each pushed entry also bumps `morphDepth` (kept across replaces and browser reloads) so
+ * `stepHistoryBack` only steps when the Console wrote the entry before this one (`morphDepth > 0`).
  */
 export function writeHistoryEntry(op, target, entries = history) {
   const kept = entries.state && typeof entries.state === "object" ? entries.state : {};
-  if (op === "replace") entries.replaceState({ ...kept }, "", target);
-  else entries.pushState("nsh" in kept ? { ...kept, nsh: 0 } : { ...kept }, "", target);
+  if (op === "replace") {
+    entries.replaceState({ ...kept }, "", target);
+  } else {
+    const next = "nsh" in kept ? { ...kept, nsh: 0 } : { ...kept };
+    entries.pushState({ ...next, morphDepth: historyDepth(entries) + 1 }, "", target);
+  }
+}
+
+/**
+ * Steps the tab's history back only when the Console pushed the current entry (`morphDepth > 0`),
+ * so a directly opened page never leaves the Console for an earlier entry in the tab.
+ */
+export function stepHistoryBack(entries = history) {
+  if (historyDepth(entries) <= 0) return false;
+  entries.back();
+  return true;
 }
 
 /**
@@ -949,7 +971,8 @@ export function createHost(player) {
       },
     ],
     // The tab's own step back: the app hears where it came to as of the browser's button (morph.pop).
-    ["morph.history.back", () => history.back()],
+    // Only steps when the Console wrote the entry before this one (morphDepth > 0).
+    ["morph.history.back", () => stepHistoryBack()],
     ["morph.title", ({ title }) => void (document.title = title)],
     // A pane on its way out keeps no focus (lib/platform.ts `dropHiddenFocus`).
     [
