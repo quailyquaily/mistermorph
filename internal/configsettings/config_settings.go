@@ -366,7 +366,37 @@ func Apply(raw []byte, update Update, fields []Field) ([]byte, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	// Check the resulting saved mode, including resets. A dormant web opt-in
+	// must not surface on a later owner-mode restart.
+	for _, path := range []string{"wecom.web_shortcuts", "wecom.hands_free", "wecom.confirmed_owner", "wecom.confirmed_chat"} {
+		_, changed := decoded[path]
+		_, cleared := reset[path]
+		if changed || cleared {
+			if err := validateWeComWebMode(root); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
 	return configbootstrap.MarshalDocument(doc)
+}
+
+func validateWeComWebMode(root *yaml.Node) error {
+	var mode struct {
+		Web       bool `yaml:"web_shortcuts"`
+		Owner     bool `yaml:"confirmed_owner"`
+		HandsFree bool `yaml:"hands_free"`
+		Chat      bool `yaml:"confirmed_chat"`
+	}
+	if node := findPath(root, "wecom"); node != nil {
+		if err := node.Decode(&mode); err != nil {
+			return fmt.Errorf("invalid WeCom mode settings")
+		}
+	}
+	if mode.Web && (!mode.HandsFree || !mode.Owner || mode.Chat) {
+		return fmt.Errorf("WeCom web shortcuts require hands-free owner mode; turn off web shortcuts before leaving this mode")
+	}
+	return nil
 }
 
 func validateField(field Field) error {

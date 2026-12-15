@@ -189,7 +189,11 @@ func runShellCommand(ctx context.Context, common shellToolCommon, spec shellRunn
 	cmd.Stdout = shellStreamWriter{stream: "stdout", dst: &stdout, emit: emit}
 	cmd.Stderr = shellStreamWriter{stream: "stderr", dst: &stderr, emit: emit}
 	cmd.WaitDelay = 100 * time.Millisecond
-	err := cmd.Start()
+	start := cmd.Start
+	if gate, ok := ctx.Value(shellStartGateKey{}).(ShellStartGate); ok {
+		start = func() error { return gate(runCtx, cmd.Start) }
+	}
+	err := start()
 	if err == nil {
 		agent.RecordWorkerProcess(ctx, spec.Program, cmd.Process.Pid)
 		proctrack.AddRoot(ctx, proctrack.Root{PID: cmd.Process.Pid, Kind: proctrack.KindShell, Program: common.ToolName, ActivityID: agent.ToolActivityID(ctx), Keep: inv.Keep})
@@ -486,4 +490,13 @@ func addKeepRunningParam(schema map[string]any) {
 		"type":        "boolean",
 		"description": keepRunningParamDescription,
 	}
+}
+
+type shellStartGateKey struct{}
+
+// ShellStartGate serializes the actual process start with channel revocation.
+type ShellStartGate func(context.Context, func() error) error
+
+func WithShellStartGate(ctx context.Context, gate ShellStartGate) context.Context {
+	return context.WithValue(ctx, shellStartGateKey{}, gate)
 }

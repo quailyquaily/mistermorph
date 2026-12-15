@@ -787,10 +787,7 @@ export function createSettingsStore() {
   }
 
   const CONSOLE_SNAPSHOTS: Record<string, () => string> = {
-    runtimes: () =>
-      JSON.stringify(
-        Object.fromEntries(["telegram", "slack", "lark", "mixin", "discord", "wechat", "whatsapp"].map((id) => [id, !!state.managedRuntimes[id]])),
-      ),
+    runtimes: () => JSON.stringify(enabledManagedRuntimes()),
     telegram: () =>
       JSON.stringify({
         bot_token: trimText(state.telegram.bot_token),
@@ -1194,6 +1191,10 @@ export function createSettingsStore() {
   }
 
   function channelFieldSet(kind: string, field: string): boolean {
+    if (kind === "wecom") {
+      const path = `wecom.${field}`;
+      return !!consoleFieldStates()[path]?.configured || trimText(consoleConfigValues()[path]) !== "";
+    }
     if (kind === "x" && field === "login") {
       return state.x.login?.logged_in === true || channelFieldSet("x", "refresh_token");
     }
@@ -3178,13 +3179,17 @@ export function createSettingsStore() {
     state.managedRuntimes[id] = !!value;
   }
 
+  function enabledManagedRuntimes() {
+    return MANAGED_RUNTIME_ITEMS.filter((item) => state.managedRuntimes[item.id]).map((item) => item.id);
+  }
+
   function buildConsoleSavePayload(target = "all") {
     const env = untracked(consoleEnvManaged);
     const envOf = (kind: string) => obj(env?.[kind]);
     const secret = (kind: string, field: string) =>
       pickedReference(consoleFieldRawValue(envOf(kind), field), channelState(kind)?.[field]) ||
       includeConsoleSecretValue(kind, field, channelState(kind)?.[field]);
-    const managed_runtimes = MANAGED_RUNTIME_ITEMS.filter((item) => state.managedRuntimes[item.id]).map((item) => item.id);
+    const managed_runtimes = enabledManagedRuntimes();
     const telegram: Record<string, any> = {
       allowed_chat_ids: parseConfigListText(state.telegram.allowed_chat_ids_text),
       group_trigger_mode: normalizeConsoleGroupTriggerMode(state.telegram.group_trigger_mode),

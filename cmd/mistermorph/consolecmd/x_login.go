@@ -168,6 +168,12 @@ func (s *server) reloadManagedRuntimesForLogin() {
 	if s.managed == nil {
 		return
 	}
+	s.settingsWriteMu.Lock()
+	defer s.settingsWriteMu.Unlock()
+	if s.wecomPolicyPending {
+		s.logger().Warn("managed_runtime_login_waiting_for_config_reload")
+		return
+	}
 	if err := s.managed.ReloadConfig(s.currentRuntimeConfigReader()); err != nil {
 		s.logger().Warn("managed_runtime_reload_after_login_failed", "error", err.Error())
 	}

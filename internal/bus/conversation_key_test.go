@@ -139,3 +139,22 @@ func TestAccountConversationKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestWeComConversationKey(t *testing.T) {
+	key, err := BuildAccountConversationKey(ChannelWeCom, "installation_A", "binding-H")
+	if err != nil || key != "wecom:installation_A:binding-H" {
+		t.Fatalf("build key: %q, %v", key, err)
+	}
+	account, peer, err := ParseAccountConversationKey(ChannelWeCom, key)
+	if err != nil || account != "installation_A" || peer != "binding-H" {
+		t.Fatalf("parse key: %q, %q, %v", account, peer, err)
+	}
+	for _, bad := range []string{" " + key, key + " ", "wecom:a:b:c", "wecom:a:b@wx", "wecom:a:b\t", "WECOM:a:b"} {
+		if _, _, err := ParseAccountConversationKey(ChannelWeCom, bad); err == nil {
+			t.Errorf("accepted noncanonical key %q", bad)
+		}
+	}
+	if _, err := BuildAccountConversationKey(ChannelWeCom, "a:b", "c"); err == nil {
+		t.Error("accepted a delimiter inside the installation key")
+	}
+}

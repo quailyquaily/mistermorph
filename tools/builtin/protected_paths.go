@@ -16,6 +16,9 @@ var protectedStateFiles = []string{
 	statepaths.AgentDBFilename,
 	statepaths.JobsDBFilename,
 	"config.yaml.imported",
+	"wecom.json",
+	"wecom.revision",
+	"wecom.revision.memory", // sealed private chat and persistent owner consent
 }
 
 // sqliteSidecarSuffixes name the files SQLite keeps beside a database: the write-ahead log (recent

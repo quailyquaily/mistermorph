@@ -316,6 +316,9 @@ func writeTasks(ctx context.Context, tx *sql.Tx, file File) error {
 	if err := ValidateFile(file); err != nil {
 		return err
 	}
+	if err := updateWeComRevisions(ctx, tx, storedByID, file.Tasks); err != nil {
+		return err
+	}
 	type kept struct {
 		createdAt, lastRunStatus string
 		lastRunAt                sql.NullString
@@ -636,7 +639,11 @@ func (s *Store) deleteByID(ctx context.Context, id string) (DeleteResult, error)
 // that had nothing else to start it and that no job uses is deleted, as one-time jobs always
 // were (deleted is then true); otherwise only the trigger is removed and the job stays. A job or
 // trigger that is no longer there changes nothing.
-func (s *Store) ConsumeOnceTrigger(ctx context.Context, id, triggerID string) (deleted bool, err error) {
+func (s *Store) ConsumeOnceTrigger(ctx context.Context, id, triggerID string) (bool, error) {
+	return s.consumeOnceTrigger(ctx, id, triggerID, nil)
+}
+
+func (s *Store) consumeOnceTrigger(ctx context.Context, id, triggerID string, verify func(context.Context, *sql.Tx, Task, Trigger) (bool, error)) (deleted bool, err error) {
 	id, triggerID = strings.TrimSpace(id), strings.TrimSpace(triggerID)
 	err = s.mutate(ctx, func(ctx context.Context, tx *sql.Tx, tasks []Task) error {
 		idx := -1
@@ -652,6 +659,14 @@ func (s *Store) ConsumeOnceTrigger(ctx context.Context, id, triggerID string) (d
 		trigger, ok := FindTrigger(tasks[idx], triggerID)
 		if !ok || trigger.Kind != TriggerSchedule || strings.TrimSpace(trigger.At) == "" {
 			return nil
+		}
+		if verify != nil {
+			allowed, err := verify(ctx, tx, tasks[idx], trigger)
+			if err != nil || !allowed {
+				return err
+			}
+		} else if IsWeComTarget(tasks[idx].ChatID) {
+			return ErrWeComTarget
 		}
 		if len(tasks[idx].Triggers) == 1 && len(dependentsOf(tasks, id)) == 0 {
 			deleted = true

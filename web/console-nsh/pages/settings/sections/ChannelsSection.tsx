@@ -2,7 +2,7 @@
 // right (a sheet on phones). Closing the pane keeps the draft: it stays in the save bar, and the
 // tile shows it is unsaved.
 import type { JSX } from "nsh";
-import { Image, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { Image, Scroll, cleanup, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { endpointApiFetch } from "../../../lib/core/context.js";
 import { CHANNEL_TRIGGER_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.js";
@@ -28,6 +28,7 @@ type Field =
   | { kind: "envText"; field: string; key: string; note?: boolean }
   | { kind: "list"; field: string; key: string; rows: number; placeholderKey?: string }
   | { kind: "trigger" }
+  | { kind: "wecom" }
   | { kind: "wechat" }
   | { kind: "xlogin" };
 
@@ -105,6 +106,7 @@ const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
       { kind: "trigger" },
     ],
   },
+  wecom: { metaKey: "settings_wecom_note", fields: [{ kind: "wecom" }] },
   wechat: { metaKey: "settings_console_wechat_note", fields: [{ kind: "wechat" }] },
   whatsapp: {
     metaKey: "settings_console_whatsapp_note",
@@ -304,6 +306,8 @@ function ChannelField(props: { s: SettingsStore; channel: string; field: Field }
         </SettingField>
       );
     }
+    case "wecom":
+      return <WeComPanel s={s} />;
     case "wechat":
       return (
         <SettingField label={t("settings_console_wechat_account_label")}>
@@ -346,6 +350,342 @@ function ChannelField(props: { s: SettingsStore; channel: string; field: Field }
         </SettingField>
       );
   }
+}
+
+type WeComCandidate = { id: string; bot: string; organization: string; user: string };
+type WeComStatus = {
+  connection: string;
+  candidate?: WeComCandidate;
+  persistent_console?: { enabled: boolean; revision: string; paused?: boolean };
+  memory?: { bot: string; organization: string; user: string; enabled: boolean; revision: string };
+  freshness_verified?: boolean;
+  confirmed_chat?: boolean;
+  confirmed_owner?: boolean;
+  hands_free?: boolean;
+  web_shortcuts?: boolean;
+  hands_free_mac?: boolean;
+  hands_free_files?: boolean;
+  delayed_delivery?: boolean;
+  owner_access?: { workspace: string; commands: boolean; peers: string[] };
+  job_target?: string;
+  bound?: boolean;
+  approvals?: { id: string; tool: string; summary: string }[];
+  tasks?: { id: string; state: string; delivery?: string; duplicate_risk?: boolean;
+    resend?: { final: string; part: number; destination: string } }[];
+};
+
+// An old server, partial response or unresolved policy is not an all-off policy.
+function ownerAccess(view: WeComStatus) {
+  const a = view.owner_access;
+  if (!view.confirmed_owner || !a || typeof view.delayed_delivery !== "boolean" ||
+      typeof a.workspace !== "string" || typeof a.commands !== "boolean" ||
+      !Array.isArray(a.peers) || !a.peers.every((name) => typeof name === "string" && name.length > 0) ||
+      (view.hands_free !== undefined && typeof view.hands_free !== "boolean") ||
+      (view.hands_free_files !== undefined && typeof view.hands_free_files !== "boolean") ||
+      (view.web_shortcuts !== undefined && typeof view.web_shortcuts !== "boolean") ||
+      (view.web_shortcuts && !view.hands_free) ||
+      (view.hands_free_mac !== undefined && typeof view.hands_free_mac !== "boolean") ||
+      (view.hands_free_mac && !view.hands_free) || (view.hands_free_files && !view.hands_free_mac) ||
+      (view.hands_free && (typeof view.hands_free_mac !== "boolean" || typeof view.hands_free_files !== "boolean" ||
+        view.delayed_delivery || view.confirmed_chat ||
+        view.freshness_verified || !!a.workspace || a.commands || a.peers.length)) ||
+      (a.commands && !a.workspace) || (!view.delayed_delivery && (a.commands || a.peers.length))) return undefined;
+  return a;
+}
+
+function WeComPanel(props: { s: SettingsStore }) {
+  const s = props.s;
+  const status = signal<WeComStatus>({ connection: "disabled" });
+  const direct = () => status().persistent_console?.enabled === true;
+  const grantsKnown = () => status().confirmed_owner ? !!ownerAccess(status()) :
+    !status().web_shortcuts && !status().hands_free && !status().hands_free_mac && !status().hands_free_files;
+  const statusFailed = signal(false);
+  const code = signal("");
+  const busy = signal(false);
+  const failed = signal(false);
+  const job = signal("");
+  const confirmResend = signal("");
+  // Remount the form (including its unchecked switches) whenever a grant,
+  // candidate or endpoint changes. Never derive web consent from chat consent.
+  const pairingKey = () => {
+    const view = status();
+    const c = view.candidate;
+    if (view.connection !== "awaiting_confirmation" || !c?.id || !grantsKnown() || statusFailed()) return "";
+    return JSON.stringify([s.settingsEndpointRef(), c.id, c.bot, c.organization, c.user,
+      view.confirmed_owner, view.confirmed_chat, view.hands_free, view.hands_free_mac, view.hands_free_files, view.web_shortcuts]);
+  };
+  function PairingForm(props: { identity: string }) {
+    const identity = untracked(() => props.identity);
+    const view = untracked(status);
+    const candidate = view.candidate!;
+    const chat = signal(false);
+    const web = signal(false);
+    const current = () => !busy() && identity === pairingKey();
+    const canConfirm = () => current() && (!view.hands_free || chat()) && (!view.web_shortcuts || web());
+    function confirm() {
+      if (!canConfirm()) return;
+      const fields: Record<string, unknown> = { candidate };
+      if (view.hands_free && chat()) fields.accept_undated_chat = true;
+      if (view.web_shortcuts && web()) fields.accept_web_shortcuts = true;
+      chat.set(false);
+      web.set(false);
+      void control("confirm", fields);
+    }
+    return (
+      <View class="gap-2">
+        <Text>{t("settings_wecom_bot_id") + " · " + candidate.bot}</Text>
+        <Text>{t("settings_wecom_organization") + " · " + (candidate.organization || t("settings_wecom_bot_scope"))}</Text>
+        <Text>{t("settings_wecom_user") + " · " + candidate.user}</Text>
+        <If when={view.hands_free}>
+          <SettingToggleRow
+            testID="settings-wecom-accept-undated"
+            title={t("settings_wecom_accept_undated")}
+            note={t("settings_wecom_undated_warning")}
+            checked={chat()}
+            disabled={!current()}
+            onChange={(checked) => { if (current()) chat.set(checked); }}
+          />
+        </If>
+        <If when={view.web_shortcuts}>
+          <SettingToggleRow
+            testID="settings-wecom-accept-web"
+            title={t("settings_wecom_accept_web")}
+            note={t("settings_wecom_web_warning")}
+            checked={web()}
+            disabled={!current()}
+            onChange={(checked) => { if (current()) web.set(checked); }}
+          />
+        </If>
+        <Button testID="settings-wecom-confirm" label={t("settings_wecom_confirm")} wrap disabled={!canConfirm()} onPress={confirm} />
+      </View>
+    );
+  }
+  // A refreshed or replaced binding must not inherit a click on a stale row.
+  const memoryKey = () => {
+    const view = status();
+    const m = view.memory;
+    // An incomplete owner policy must never permit an enable. The signed-in
+    // owner can still turn off an existing, paused permission.
+    const paused = view.persistent_console?.paused === true && view.persistent_console.enabled === true && m?.enabled === true;
+    if (statusFailed() || !view.bound || !view.hands_free || (!paused && !ownerAccess(view)) ||
+        !m || typeof m.enabled !== "boolean" || !m.revision || !m.bot || !m.user ||
+        typeof m.organization !== "string" || (!m.enabled && view.connection !== "ready")) return "";
+    return JSON.stringify([s.settingsEndpointRef(), m, view.persistent_console]);
+  };
+  function MemoryForm(props: { identity: string }) {
+    const identity = untracked(() => props.identity);
+    const m = untracked(status).memory!;
+    const session = untracked(status).persistent_console;
+    const full = session?.enabled === true;
+    return (
+      <View class="gap-2">
+        <Text>{t("settings_wecom_bot_id") + " · " + m.bot}</Text>
+        <Text>{t("settings_wecom_organization") + " · " + (m.organization || t("settings_wecom_bot_scope"))}</Text>
+        <Text>{t("settings_wecom_user") + " · " + m.user}</Text>
+        <SettingToggleRow testID="settings-wecom-memory" title={t("settings_wecom_memory")}
+          note={t(full && session?.paused ? "settings_wecom_console_paused" : full ? "settings_wecom_console_active" : "settings_wecom_memory_note")} checked={m.enabled} disabled={full || busy() || identity !== memoryKey()}
+          onChange={(checked) => {
+            if (!full && identity === memoryKey() && checked !== m.enabled) {
+              void control(checked ? "enable_memory" : "disable_memory", { memory_revision: m.revision });
+            }
+          }} />
+        <If when={m.enabled && !!session && typeof session.enabled === "boolean" && !!session.revision}>
+          <SettingToggleRow testID="settings-wecom-console" title={t("settings_wecom_console")}
+            note={t("settings_wecom_console_note")} checked={full} disabled={busy() || identity !== memoryKey() || (!full && status().connection !== "ready")}
+            onChange={(checked) => {
+              if (session && identity === memoryKey() && checked !== full && (!checked || status().connection === "ready")) {
+                void control(checked ? "enable_persistent_console" : "disable_console", { console_revision: session.revision });
+              }
+            }} />
+        </If>
+      </View>
+    );
+  }
+  let refreshVersion = 0;
+
+  async function refresh() {
+    const version = ++refreshVersion;
+    try {
+      const result = await endpointApiFetch(s.settingsEndpointRef(), "/settings/wecom");
+      if (version !== refreshVersion) return;
+      const view = result as WeComStatus;
+      if (!view || typeof view.connection !== "string") throw new Error("missing WeCom status");
+      status.set(view);
+      statusFailed.set(false);
+      if (view.connection !== "unpaired" || !grantsKnown()) code.set("");
+    } catch {
+      if (version !== refreshVersion) return;
+      statusFailed.set(true);
+      status.set({ connection: "disabled" });
+      code.set("");
+    }
+  }
+
+  async function control(action: string, fields: Record<string, unknown> = {}) {
+    if (busy()) return;
+    if ((statusFailed() || !grantsKnown()) && ["pair", "confirm", "approve", "enable_persistent_console"].includes(action)) return;
+    busy.set(true);
+    code.set("");
+    failed.set(false);
+    try {
+      const result: any = await endpointApiFetch(s.settingsEndpointRef(), "/settings/wecom", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...fields }),
+      });
+      if (action === "pair") code.set(result.code || "");
+      await refresh();
+    } catch {
+      failed.set(true);
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  effect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), 2500);
+    cleanup(() => {
+      clearInterval(timer);
+      refreshVersion++;
+    });
+  });
+
+  return (
+    <View class="gap-3">
+      <ConfigSettingsPanel
+        groups={[{ id: "wecom", fields: [
+          { path: "wecom.confirmed_chat", type: "bool", label: t("settings_wecom_confirmed_chat"), note: t("settings_wecom_confirmed_note") },
+          { path: "wecom.confirmed_owner", type: "bool", label: t("settings_wecom_owner"), note: t("settings_wecom_owner_note") },
+          { path: "wecom.hands_free", type: "bool", label: t("settings_wecom_shortcuts"), note: t("settings_wecom_shortcuts_note") + " " + t("settings_wecom_shortcut_scope") },
+          { path: "wecom.web_shortcuts", type: "bool", dependsOn: "wecom.hands_free", label: t("settings_wecom_web"), note: t("settings_wecom_shortcut_prefix") + " " + t("settings_wecom_web_note") },
+          { path: "wecom.hands_free_files", type: "bool", label: t("settings_wecom_previews"), note: t("settings_wecom_shortcut_prefix") + " " + t("settings_wecom_previews_note") },
+          { path: "wecom.bot_id", type: "string", label: t("settings_wecom_bot_id"), placeholder: "BOT_ID" },
+          { path: "wecom.bot_secret", type: "string", label: t("settings_wecom_bot_secret"), secret: true, writeOnly: true },
+        ] }]}
+        values={s.consoleConfigValues()}
+        fieldStates={s.consoleFieldStates()}
+        loading={s.consoleLoading()}
+        embedded
+        hideSingleGroupHeading
+        saveScope="console"
+        onSave={(update) => void s.saveConfigSettings("console", update)}
+      />
+      <If when={!statusFailed()}><Text>{t("settings_wecom_state_" + status().connection)}</Text></If>
+      <If when={status().connection === "unpaired" && !status().freshness_verified && !status().confirmed_chat && !status().confirmed_owner}>
+        <Text>{t("settings_wecom_pilot_gate")}</Text>
+      </If>
+      <If when={status().confirmed_chat}><Text testID="settings-wecom-chat-active">{t("settings_wecom_confirmed_active")}</Text></If>
+      <If when={status().confirmed_owner && !direct()}>
+        <Text testID="settings-wecom-owner-active">{t(status().hands_free ? "settings_wecom_shortcuts_active" : "settings_wecom_owner_active")}</Text>
+        <If when={ownerAccess(status())} else={
+          <Text testID="settings-wecom-access-unknown">{t("settings_wecom_access_unknown")}</Text>
+        }>
+          {(access) => (
+            <View class="gap-1">
+              <If when={status().hands_free} else={
+                <View class="gap-1">
+                  <If when={status().delayed_delivery} else={
+                    <Text testID="settings-wecom-owner-passive">{t("settings_wecom_owner_passive")}</Text>
+                  }>
+                    <Text testID="settings-wecom-owner-delayed">{t("settings_wecom_owner_delayed")}</Text>
+                  </If>
+                  <Text testID="settings-wecom-files">{access().workspace
+                    ? t("settings_wecom_files_on") + " · " + access().workspace : t("settings_wecom_files_off")}</Text>
+                  <Text testID="settings-wecom-commands">{t(access().commands ? "settings_wecom_commands_on" : "settings_wecom_commands_off")}</Text>
+                  <Text testID="settings-wecom-peers">{access().peers.length
+                    ? t("settings_wecom_peers_on") + " · " + access().peers.map((name) => "@" + name).join(", ") : t("settings_wecom_peers_off")}</Text>
+                </View>
+              }>
+                <View class="gap-1">
+                  <If when={status().hands_free_mac} else={
+                    <If when={!status().web_shortcuts}><Text testID="settings-wecom-shortcuts-chat-only">{t("settings_wecom_shortcuts_chat_only")}</Text></If>
+                  }>
+                    <Text testID="settings-wecom-shortcuts-mac">{t("settings_wecom_shortcuts_mac")}</Text>
+                  </If>
+                  <If when={status().web_shortcuts}><Text testID="settings-wecom-web-active">{t("settings_wecom_web_note")}</Text></If>
+                  <Text testID="settings-wecom-shortcuts-files">{t(status().hands_free_files ? "settings_wecom_previews_note" : "settings_wecom_files_off")}</Text>
+                </View>
+              </If>
+            </View>
+          )}
+        </If>
+      </If>
+      <If when={statusFailed() || failed()}><Text testID="settings-wecom-error">{t("settings_wecom_control_error")}</Text></If>
+      <If when={status().connection === "unpaired" && !status().bound && grantsKnown() && (status().freshness_verified || status().confirmed_chat || status().confirmed_owner)}>
+        <Button testID="settings-wecom-pair" label={t("settings_wecom_pair")} wrap disabled={busy()} onPress={() => void control("pair")} />
+      </If>
+      <If when={code() && grantsKnown() && status().connection === "unpaired"}>
+        <Text>{t("settings_wecom_pair_instruction")}</Text>
+        <TextField value={"/pair " + code()} readonly accessibilityLabel={t("settings_wecom_pair")} />
+      </If>
+      <Each of={pairingKey() ? [pairingKey()] : []} key={(identity) => identity}>
+        {(identity) => <PairingForm identity={identity()} />}
+      </Each>
+      <If when={status().connection === "credentials_rejected" || status().connection === "displaced"}>
+        <Button label={t("settings_wecom_reconnect")} wrap disabled={busy()} onPress={() => void control("reconnect")} />
+      </If>
+      <Each of={status().approvals || []} key={(approval) => approval.id}>
+        {(approval) => (
+          <View class="gap-2">
+            <Text>{t("settings_wecom_approval") + " · " + approval().tool}</Text>
+            <Text>{approval().summary}</Text>
+            <Button label={t("settings_wecom_approve")} wrap
+              disabled={busy() || !grantsKnown()} onPress={() => void control("approve", { approval: approval().id })} />
+            <Button label={t("settings_wecom_deny")} wrap
+              disabled={busy()} onPress={() => void control("deny", { approval: approval().id })} />
+          </View>
+        )}
+      </Each>
+      <If when={status().job_target}>
+        <SettingField label={t("settings_wecom_reminder_job")} note={t("settings_wecom_reminder_note")}>
+          <Text>{status().job_target}</Text>
+          <Text>{"wecom_user:" + status().job_target?.slice("wecom:".length)}</Text>
+          <TextField value={job()} onChange={(value) => job.set(value)} />
+          <Button label={t("settings_wecom_reminder_use")} wrap
+            disabled={busy() || !job().trim()} onPress={() => void control("target_job", { job: job().trim(), target: status().job_target })} />
+        </SettingField>
+      </If>
+      <Each of={memoryKey() ? [memoryKey()] : []} key={(identity) => identity}>
+        {(identity) => <MemoryForm identity={identity()} />}
+      </Each>
+      <If when={status().bound}>
+        <Button variant="outlined-danger" label={t("settings_wecom_clear")} wrap
+          disabled={busy()} onPress={() => void control("clear")} />
+        <Button variant="outlined-danger" label={t("settings_wecom_unpair")} wrap
+          disabled={busy()} onPress={() => void control("unpair")} />
+      </If>
+      <Each of={status().tasks || []} key={(task) => task.id}>
+        {(task) => (
+          <View class="gap-1">
+            <Text>{task().id + " · " + t("settings_wecom_task_" + task().state)}</Text>
+            <If when={task().delivery}><Text>{t("settings_wecom_delivery_" + task().delivery)}</Text></If>
+            <If when={task().duplicate_risk}><Text>{t("settings_wecom_duplicate_risk")}</Text></If>
+            <If when={task().resend}>
+              {(retry) => (
+                <View class="gap-1">
+                  <If when={confirmResend() === retry().final} else={
+                    <Button label={t("settings_wecom_resend")} wrap disabled={busy()} onPress={() => confirmResend.set(retry().final)} />
+                  }>
+                    <Text>{t("settings_wecom_resend_warning") + " · " + retry().destination + " · " + retry().part}</Text>
+                    <Button label={t("settings_wecom_resend_confirm")} wrap disabled={busy()} onPress={() => {
+                      const { final, part } = retry();
+                      confirmResend.set("");
+                      void control("resend", { task: task().id, final, part });
+                    }} />
+                    <Button label={t("settings_wecom_cancel")} wrap disabled={busy()} onPress={() => confirmResend.set("")} />
+                  </If>
+                </View>
+              )}
+            </If>
+            <If when={["pending", "running", "peer_wait", "approval_wait", "approval_ready"].includes(task().state) || ["pending", "unknown", "attempting"].includes(task().delivery || "")}>
+              <Button label={t("settings_wecom_stop")} wrap disabled={busy()} onPress={() => void control("stop", { task: task().id })} />
+            </If>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
 }
 
 function ChannelPaneBody(props: { s: SettingsStore }) {

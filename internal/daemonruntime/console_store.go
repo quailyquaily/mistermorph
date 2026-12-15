@@ -314,6 +314,13 @@ func (s *ConsoleFileStore) RecordTaskUpsert(info TaskInfo, trigger TaskTrigger) 
 }
 
 func (s *ConsoleFileStore) UpsertWithTrigger(info TaskInfo, trigger TaskTrigger, topicTitle string) error {
+	return s.UpsertWithTriggerIf(info, trigger, topicTitle, nil)
+}
+
+// UpsertWithTriggerIf checks admission immediately before committing the task
+// and topic, after waiting for the shared store. The optional check runs under
+// the store lock: it must not block or call back into the store.
+func (s *ConsoleFileStore) UpsertWithTriggerIf(info TaskInfo, trigger TaskTrigger, topicTitle string, check func() error) error {
 	if s == nil {
 		return nil
 	}
@@ -361,6 +368,11 @@ func (s *ConsoleFileStore) UpsertWithTrigger(info TaskInfo, trigger TaskTrigger,
 		// recorded with the task.
 		topic.Avatar = s.newTopicAvatarLocked()
 		topic.Incognito = s.incognitoLocked(info.TopicID)
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	cursor, err := s.appendTaskEventLocked(info, &topic, now, effectiveTrigger, taskdomain.JournalTypeTaskUpsert)
 	if err != nil {

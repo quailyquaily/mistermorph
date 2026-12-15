@@ -432,6 +432,10 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		return
 	}
 	configUpdate := configsettings.Update{Changes: req.ConfigChanges, Reset: req.Reset}
+	if err := validateWeComConfigUpdate(configUpdate); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := configsettings.RejectRuntimeOverrideUpdate(configUpdate, s.cfg.runtimeOverrides); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -466,8 +470,19 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 			newSecretIDs = append(newSecretIDs, authSecretIDs...)
 		}
 	}
+	if raw, exists := configUpdate.Changes["wecom.bot_secret"]; exists && s.secretStore == nil {
+		var secret string
+		if json.Unmarshal(raw, &secret) != nil || strings.TrimSpace(secret) != "" {
+			writeError(w, http.StatusServiceUnavailable, "WeCom secret store unavailable")
+			return
+		}
+	}
 	protectedIDs, protectErr := configsettings.ProtectSecrets(r.Context(), &configUpdate, configsettings.ConsoleFields(), s.secretStore)
 	if protectErr != nil {
+		if _, exists := configUpdate.Changes["wecom.bot_secret"]; exists {
+			writeError(w, http.StatusServiceUnavailable, "WeCom secret store unavailable")
+			return
+		}
 		s.logger().Warn("os_secret_store_write_failed", "scope", "console_settings", "error", protectErr)
 	} else {
 		newSecretIDs = append(newSecretIDs, protectedIDs...)
@@ -578,11 +593,16 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if err := s.applyWeComRevocation(r.Context(), snapshot.Data, serialized); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "WeCom revocation could not be confirmed")
+		return
+	}
 	if err := configstore.WriteFileBy(configPath, serialized, configstore.ByConsole); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	committed = true
+	_ = s.noteConfigSaved(r.Context())
 	s.syncSecretKeyLedger(snapshot.Data, serialized)
 	if req.Endpoints != nil {
 		s.replaceRuntimeEndpoints(endpoints)

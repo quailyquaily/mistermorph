@@ -421,7 +421,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
           envName={environmentManaged(field) ? environmentManagedName(field) : ""}
           value={text()}
           status={stateFor(field)}
-          revealPath={field.path}
+          revealPath={field.writeOnly ? undefined : field.path}
           placeholder={field.placeholder || ""}
           disabled={disabled()}
           onChange={set}

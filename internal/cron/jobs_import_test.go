@@ -509,6 +509,7 @@ func TestUpgradeFromAnAgentDBBeforeTheJobsTableKeepsItsState(t *testing.T) {
 		`DROP TABLE llm_provider_models`,
 		`DROP TABLE roles`,
 		`DROP TABLE role_sets`,
+		`DROP TABLE job_wecom_targets`,
 		`PRAGMA user_version = 5`,
 	} {
 		if _, err := raw.Exec(stmt); err != nil {
@@ -524,7 +525,7 @@ func TestUpgradeFromAnAgentDBBeforeTheJobsTableKeepsItsState(t *testing.T) {
 	}
 	check := openRawAgentDB(t, path)
 	var version int
-	if err := check.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 14 {
+	if err := check.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 15 {
 		t.Fatalf("user_version = %d, %v", version, err)
 	}
 	for query, want := range map[string]int{

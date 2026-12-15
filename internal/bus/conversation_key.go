@@ -13,6 +13,13 @@ func BuildConversationKey(channel Channel, id string) (string, error) {
 	if prefix == "" {
 		return "", fmt.Errorf("channel is invalid")
 	}
+	if channel == ChannelWeCom {
+		parts := strings.Split(id, ":")
+		if len(parts) != 2 || !opaqueWeComComponent(parts[0]) || !opaqueWeComComponent(parts[1]) {
+			return "", fmt.Errorf("invalid WeCom conversation key")
+		}
+		return prefix + ":" + id, nil
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", fmt.Errorf("conversation id is required")
@@ -122,6 +129,12 @@ func normalizeDiscordSnowflake(value string) (string, error) {
 // in the key, so rebinding to another account never reads the old account's history. Neither part
 // may contain ":" or spaces.
 func BuildAccountConversationKey(channel Channel, accountID, peerID string) (string, error) {
+	if channel == ChannelWeCom {
+		if !opaqueWeComComponent(accountID) || !opaqueWeComComponent(peerID) {
+			return "", fmt.Errorf("invalid WeCom conversation key")
+		}
+		return BuildConversationKey(channel, accountID+":"+peerID)
+	}
 	accountID = strings.TrimSpace(accountID)
 	peerID = strings.TrimSpace(peerID)
 	for _, part := range []string{accountID, peerID} {
@@ -140,6 +153,9 @@ func ParseAccountConversationKey(channel Channel, conversationKey string) (strin
 		return "", "", fmt.Errorf("%s conversation key is invalid", channel)
 	}
 	parts := strings.SplitN(value[len(prefix)+1:], ":", 3)
+	if channel == ChannelWeCom && (value != conversationKey || len(parts) != 2 || !opaqueWeComComponent(parts[0]) || !opaqueWeComComponent(parts[1])) {
+		return "", "", fmt.Errorf("invalid WeCom conversation key")
+	}
 	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
 		return "", "", fmt.Errorf("%s conversation key is invalid", channel)
 	}
@@ -175,6 +191,8 @@ func conversationKeyPrefix(channel Channel) string {
 		return "discord"
 	case ChannelMixin:
 		return "mixin"
+	case ChannelWeCom:
+		return "wecom"
 	case ChannelWeChat:
 		return "wechat"
 	case ChannelWhatsApp:
@@ -186,4 +204,10 @@ func conversationKeyPrefix(channel Channel) string {
 	default:
 		return ""
 	}
+}
+
+func opaqueWeComComponent(value string) bool {
+	return value != "" && len(value) <= 128 && strings.IndexFunc(value, func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+	}) < 0
 }
