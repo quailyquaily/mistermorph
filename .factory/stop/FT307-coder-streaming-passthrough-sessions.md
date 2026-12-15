@@ -470,3 +470,6 @@ notes:
 - Verified on `origin/master...HEAD` (base `927aef04`, merge base `71c67418`, head `b447ed46`, 25 files). Required gate `umask 0022 && test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASSES (exit 0); `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` PASSES (exit 0, no data race); `git diff --check origin/master...HEAD` passes. All probes ran under the run's `TMPDIR` via Go overlays and were removed; the worktree is clean at `b447ed46` and no repository file was changed. No `never` path changed and no `web/console-nsh` source changed, so the Console checks do not apply.
 - Not checked: live tests against the four real installed CLIs (real accounts) were not run, as in CI; protocol paths use the repository's fake stdio servers. `cwd_bind_other.go` (non-Linux) and Windows command resolution were not exercised.
 - Round 5 of 3 (`max_rounds` exceeded by the owner's call), so the item goes back to `new/` for a fix round on the same branch: three P1s and seven P2s above.
+
+## factory · 2026-12-15 10:30
+Parked in stop/ on the owner's word to finish the architectural cleanup directly and merge into master.
