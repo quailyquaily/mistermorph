@@ -174,14 +174,17 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 			// Never a success for a request this host does not know (grok's fs, terminal and
 			// other extensions): grok is told so, and the task says which one it was.
 			pending = nil
-			_ = s.rpc.replyError(m.ID, -32601, "Method not found")
+			_ = s.rpc.replyError(ctx, m.ID, -32601, "Method not found")
 			return fmt.Errorf("grok sent a request this host does not answer: %s", m.Method)
 		}
 		if err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		pending = nil
-		return s.rpc.reply(m.ID, result)
+		return s.rpc.reply(ctx, m.ID, result)
 	}
 	if s.rpc == nil {
 		// Agent options go before the mode. --no-leader: the agent, and what it runs, belong to
@@ -215,15 +218,31 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 	}
 	raw, err := s.rpc.call(ctx, "session/prompt", map[string]any{"sessionId": s.id, "prompt": []any{map[string]any{"type": "text", "text": req.Task}}}, handle)
 	if err != nil {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), cancelGraceWindow)
+		defer stopCancel()
 		// A request left without an answer (the task was cancelled while the user was asked, or
 		// the run cannot ask) is answered as cancelled, never left open and never granted.
 		if pending != nil {
-			_ = s.rpc.reply(pending.id, pending.cancelled())
+			_ = s.rpc.reply(stopCtx, pending.id, pending.cancelled())
 		}
 		if ctx.Err() != nil {
 			// grok stops the commands it started when it is told; keep warm if it settles cleanly.
-			_ = s.rpc.notify("session/cancel", map[string]any{"sessionId": s.id})
-			settled := s.acpAwaitCancelled()
+			_ = s.rpc.notify(stopCtx, "session/cancel", map[string]any{"sessionId": s.id})
+			cancelRaw, settled := s.acpAwaitCancelled(stopCtx)
+			if len(cancelRaw) > 0 {
+				var cancelRes struct {
+					Meta struct {
+						ModelID string          `json:"modelId"`
+						Usage   json.RawMessage `json:"usage"`
+					} `json:"_meta"`
+				}
+				if json.Unmarshal(cancelRaw, &cancelRes) == nil {
+					if models := grokUsage(cancelRes.Meta.Usage, firstNonEmptyString(cancelRes.Meta.ModelID, s.model)); len(models) > 0 {
+						run.Turns = 1
+						run.Models = models
+					}
+				}
+			}
 			return replyText(), run, settled && !s.rpc.ended(), ctx.Err()
 		}
 		if grokAuthError(err) {
@@ -476,8 +495,14 @@ func (s *session) grokPlan(ctx context.Context, req Request, params json.RawMess
 	if plan != "" {
 		emitStream(req, Event{Kind: EventPlan, Text: plan, Plan: codexPlanSteps(plan)})
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if req.BypassApprovals {
 		note(req, strings.TrimSpace("Grok Build's plan, approved without asking:\n\n"+plan))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return map[string]any{"outcome": "approved"}, nil
 	}
 	a, err := ask(ctx, req, Question{Text: strings.TrimSpace("Grok Build's plan:\n\n" + plan), Options: []string{"Approve", "Reject"}})

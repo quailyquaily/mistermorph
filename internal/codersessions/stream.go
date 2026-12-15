@@ -61,6 +61,10 @@ func (ts *textStream) write(req Request, delta string) {
 // reconcile ensures finalText from a terminal result message is reflected in the stream
 // without duplicating text that was already streamed.
 func (ts *textStream) reconcile(req Request, finalText string) {
+	ts.reconcileWithOptions(req, finalText, true)
+}
+
+func (ts *textStream) reconcileWithOptions(req Request, finalText string, allowDisjointAppend bool) {
 	trimmedFinal := strings.TrimSpace(finalText)
 	if trimmedFinal == "" {
 		return
@@ -118,6 +122,9 @@ func (ts *textStream) reconcile(req Request, finalText string) {
 				ts.needBreak = false
 				ts.write(req, rem)
 			}
+			return
+		}
+		if !allowDisjointAppend {
 			return
 		}
 	}

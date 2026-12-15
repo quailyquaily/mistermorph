@@ -109,7 +109,7 @@ func (s *session) claudeOnce(ctx context.Context, req Request, allowSeed bool) (
 	if req.Process != nil {
 		req.Process(s.rpc.cmd.Process.Pid)
 	}
-	heard := false
+	heardValid := false
 	confirmedSeed := false
 	defer func() {
 		output, run.Models, run.Turns, quota = task.answer(), task.models, task.turns, task.quota
@@ -117,15 +117,28 @@ func (s *session) claudeOnce(ctx context.Context, req Request, allowSeed bool) (
 			task.streamed.write(req, claudeNoTextReply)
 			output = claudeNoTextReply
 		}
-		// A process that ended by itself without a line could not open the session (a reopened
-		// one whose file is gone, say): the next task starts a new one instead of failing again.
-		// When cold-starting from a caller-provided SessionID, fall back cleanly in-place.
-		if err != nil && ctx.Err() == nil && started && !heard {
+		// A process that ended without a valid protocol frame could not open the session when its
+		// diagnostics indicate the resumed session is missing: fall back cleanly in-place only on a
+		// confirmed missing session (never on an arbitrary crash, which would re-run the task).
+		if err != nil && ctx.Err() == nil && started && !heardValid {
+			stderr := ""
+			if s.rpc != nil {
+				stderr = s.rpc.stderr.String()
+			}
 			s.setID("")
 			s.resumable = false
-			if seededResume {
+			if seededResume && claudeMissingSessionError(stderr, err) {
 				retryFresh = true
 			}
+		} else if err != nil && ctx.Err() == nil && seededResume && !task.replied && claudeMissingSessionError(func() string {
+			if s.rpc != nil {
+				return s.rpc.stderr.String()
+			}
+			return ""
+		}(), err) {
+			s.setID("")
+			s.resumable = false
+			retryFresh = true
 		}
 	}()
 	line := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": req.Task}}
@@ -138,18 +151,20 @@ func (s *session) claudeOnce(ctx context.Context, req Request, allowSeed bool) (
 			err = e
 			return
 		}
-		heard = true
-		done, e := task.line(ctx, m.line)
-		if seededResume && !confirmedSeed {
-			confirmedSeed = true
-			s.resumable = true
-			if s.sessionID() == "" {
+		valid, done, e := task.line(ctx, m.line)
+		if valid {
+			heardValid = true
+			if seededResume && !confirmedSeed {
+				confirmedSeed = true
+				s.resumable = true
+				if s.sessionID() == "" {
+					s.setID(launchID)
+					reportSession(req, launchID)
+				}
+			} else if started && !resume && s.sessionID() == "" {
 				s.setID(launchID)
 				reportSession(req, launchID)
 			}
-		} else if started && !resume && s.sessionID() == "" {
-			s.setID(launchID)
-			reportSession(req, launchID)
 		}
 		if e != nil {
 			err = e
@@ -160,6 +175,29 @@ func (s *session) claudeOnce(ctx context.Context, req Request, allowSeed bool) (
 			return
 		}
 	}
+}
+
+func claudeMissingSessionError(stderr string, runErr error) bool {
+	combined := strings.ToLower(stderr)
+	if runErr != nil {
+		combined += "\n" + strings.ToLower(runErr.Error())
+	}
+	for _, phrase := range []string{
+		"no conversation found",
+		"conversation not found",
+		"session not found",
+		"no session found",
+		"could not find session",
+		"could not find conversation",
+		"unknown session",
+		"invalid session",
+		"cannot resume",
+	} {
+		if strings.Contains(combined, phrase) {
+			return true
+		}
+	}
+	return strings.Contains(combined, "session") && strings.Contains(combined, "does not exist")
 }
 
 // claudeTask reads the lines of one task. Nothing of it outlives the task: the answer, the
@@ -176,11 +214,13 @@ type claudeTask struct {
 	streamed textStream
 	tools    map[string]string // tool use ID to tool name
 
-	// blockStreamedText/blockStreamedThinking record, per content-block index, that a block's
-	// deltas were already streamed: the assistant message that repeats the finished block must
-	// not stream its text again. Keyed by index so one block's state does not leak into the next.
-	blockStreamedText     map[int]bool
-	blockStreamedThinking map[int]bool
+	// blockSentText/blockSentThinking record, per content-block index, the exact prefix already
+	// streamed for that block: completing assistant blocks emit only raw[len(sent):] and never
+	// duplicate across repeated assistant snapshots of the same turn.
+	blockSentText         map[int]string
+	blockSentThinking     map[int]string
+	assistantTextComplete bool
+	replied               bool
 	// currentBlock is the last stream index seen for a block, used when a delta arrives without one.
 	currentBlock        int
 	subStreamedText     map[string]bool
@@ -219,7 +259,9 @@ func (t *claudeTask) between() {
 			case "rate_limit_event":
 				t.rateLimit(p)
 			case "control_request":
-				_ = t.respond(p, map[string]any{"behavior": "deny", "message": "No task is running."})
+				stopCtx, cancel := context.WithTimeout(context.Background(), cancelGraceWindow)
+				_ = t.respond(stopCtx, p, map[string]any{"behavior": "deny", "message": "No task is running."})
+				cancel()
 			}
 		default:
 			return
@@ -227,14 +269,16 @@ func (t *claudeTask) between() {
 	}
 }
 
-// line reads one line of the stream. done says the task's result arrived.
-func (t *claudeTask) line(ctx context.Context, line []byte) (done bool, err error) {
+// line reads one line of the stream. valid reports whether the line was a recognized Claude
+// protocol message; done says the task's top-level result arrived.
+func (t *claudeTask) line(ctx context.Context, line []byte) (valid bool, done bool, err error) {
 	var p map[string]any
 	if json.Unmarshal(line, &p) != nil {
-		return false, nil
+		return false, false, nil
 	}
 	switch claudeString(p, "type") {
 	case "system":
+		valid = true
 		switch {
 		case claudeString(p, "subtype") == "init":
 			if id := claudeString(p, "session_id"); id != "" {
@@ -246,6 +290,7 @@ func (t *claudeTask) line(ctx context.Context, line []byte) (done bool, err erro
 			t.setStep(claudeStepThinking)
 		}
 	case "tool_progress":
+		valid = true
 		parentID := claudeString(p, "parent_tool_use_id")
 		subagent := parentID != ""
 		name := claudeString(p, "tool_name")
@@ -261,21 +306,32 @@ func (t *claudeTask) line(ctx context.Context, line []byte) (done bool, err erro
 			Subagent:        subagent,
 		})
 	case "stream_event":
+		valid = true
 		t.streamEvent(p)
 	case "assistant", "user":
+		valid = true
 		t.message(p)
 	case "rate_limit_event":
+		valid = true
 		t.rateLimit(p)
 	case "control_request":
-		return false, t.control(ctx, p)
+		valid = true
+		return true, false, t.control(ctx, p)
 	case "result":
+		valid = true
 		if claudeString(p, "parent_tool_use_id") != "" {
-			return false, nil
+			return true, false, nil
 		}
 		t.finish(p)
-		return true, nil
+		return true, true, nil
+	default:
+		if id := claudeString(p, "session_id"); id != "" {
+			valid = true
+			t.s.setID(id)
+			reportSession(t.req, id)
+		}
 	}
-	return false, nil
+	return valid, false, nil
 }
 
 func (t *claudeTask) streamEvent(p map[string]any) {
@@ -287,9 +343,21 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 	}
 	eventType := claudeString(event, "type")
 	switch eventType {
+	case "message_start":
+		if !subagent {
+			t.replied = true
+			t.s.resumable = true
+			clear(t.blockSentText)
+			clear(t.blockSentThinking)
+			t.assistantTextComplete = false
+		}
 	case "content_block_start", "":
 		idx := t.blockIndex(event)
 		t.currentBlock = idx
+		if !subagent {
+			t.replied = true
+			t.s.resumable = true
+		}
 		block, _ := event["content_block"].(map[string]any)
 		switch claudeString(block, "type") {
 		case "tool_use":
@@ -303,6 +371,7 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 			}
 			t.setStep(claudeToolStep(name))
 			if !subagent {
+				t.assistantTextComplete = false
 				t.streamed.onTool()
 			}
 			emitStream(t.req, Event{
@@ -319,13 +388,14 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 			if subagent {
 				delete(t.subStreamedThinking, parentID)
 			} else {
-				delete(t.blockStreamedThinking, idx)
+				delete(t.blockSentThinking, idx)
 			}
 		case "text":
 			if subagent {
 				delete(t.subStreamedText, parentID)
 			} else {
-				delete(t.blockStreamedText, idx)
+				t.assistantTextComplete = false
+				delete(t.blockSentText, idx)
 			}
 		}
 	case "content_block_delta":
@@ -349,7 +419,10 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 				})
 				return
 			}
-			t.markStreamed(&t.blockStreamedText, t.blockIndex(event))
+			t.replied = true
+			t.s.resumable = true
+			t.assistantTextComplete = false
+			t.appendBlockSent(&t.blockSentText, t.blockIndex(event), raw)
 			t.streamed.write(t.req, raw)
 		case "thinking_delta":
 			raw, _ := delta["thinking"].(string)
@@ -366,7 +439,9 @@ func (t *claudeTask) streamEvent(p map[string]any) {
 				}
 				t.subStreamedThinking[parentID] = true
 			} else {
-				t.markStreamed(&t.blockStreamedThinking, t.blockIndex(event))
+				t.replied = true
+				t.s.resumable = true
+				t.appendBlockSent(&t.blockSentThinking, t.blockIndex(event), raw)
 			}
 			emitStream(t.req, Event{
 				Kind:            EventThinkingDelta,
@@ -388,7 +463,12 @@ func (t *claudeTask) message(p map[string]any) {
 	blocks, _ := message["content"].([]any)
 	if assistant && !subagent && len(blocks) > 0 {
 		// The session is on disk once Claude Code has replied in it.
+		t.replied = true
 		t.s.resumable = true
+	}
+	if !assistant && !subagent {
+		clear(t.blockSentText)
+		clear(t.blockSentThinking)
 	}
 	for i, value := range blocks {
 		block, ok := value.(map[string]any)
@@ -414,7 +494,7 @@ func (t *claudeTask) message(p map[string]any) {
 					}
 					delete(t.subStreamedText, parentID)
 				} else {
-					t.fullBlockText(&t.blockStreamedText, i, raw)
+					t.fullBlockText(i, raw)
 				}
 			}
 		case "thinking":
@@ -434,7 +514,7 @@ func (t *claudeTask) message(p map[string]any) {
 					}
 					delete(t.subStreamedThinking, parentID)
 				} else {
-					t.fullBlockThinking(&t.blockStreamedThinking, i, raw)
+					t.fullBlockThinking(i, raw)
 				}
 			}
 		case "tool_use":
@@ -446,6 +526,9 @@ func (t *claudeTask) message(p map[string]any) {
 			t.tools[id] = name
 			if !subagent {
 				t.say()
+				t.assistantTextComplete = false
+				clear(t.blockSentText)
+				clear(t.blockSentThinking)
 				t.streamed.onTool()
 			}
 			t.setStep(claudeToolStep(name))
@@ -476,6 +559,9 @@ func (t *claudeTask) message(p map[string]any) {
 				status = "failed"
 			}
 			if !subagent {
+				t.assistantTextComplete = false
+				clear(t.blockSentText)
+				clear(t.blockSentThinking)
 				t.streamed.onTool()
 			}
 			content := claudeText(block["content"])
@@ -518,36 +604,59 @@ func claudeBlockIndex(event map[string]any) (int, bool) {
 	return 0, false
 }
 
-// markStreamed records that the block at idx had deltas streamed.
-func (t *claudeTask) markStreamed(set *map[int]bool, idx int) {
-	if *set == nil {
-		*set = map[int]bool{}
+// appendBlockSent appends delta to what was already streamed for content-block idx.
+func (t *claudeTask) appendBlockSent(sentMap *map[int]string, idx int, delta string) {
+	if *sentMap == nil {
+		*sentMap = map[int]string{}
 	}
-	(*set)[idx] = true
+	(*sentMap)[idx] += delta
 }
 
-// fullBlockText writes the finished text of the block at idx when its deltas were not streamed.
-// A block whose deltas were streamed never repeats them; its segment is consumed so the next
-// block starts clean.
-func (t *claudeTask) fullBlockText(set *map[int]bool, idx int, raw string) {
-	if *set == nil || !(*set)[idx] {
-		t.streamed.write(t.req, raw)
-	} else if seg := t.streamed.segment.String(); seg != "" && strings.HasPrefix(raw, seg) && len(raw) > len(seg) {
-		t.streamed.write(t.req, raw[len(seg):])
+func (t *claudeTask) hasSentBlockAfter(idx int) bool {
+	for k, v := range t.blockSentText {
+		if k > idx && v != "" {
+			return true
+		}
 	}
-	delete(*set, idx)
+	return false
 }
 
-// fullBlockThinking emits the finished thinking of the block at idx when its deltas were not
-// streamed, and consumes its state so the next block starts clean.
-func (t *claudeTask) fullBlockThinking(set *map[int]bool, idx int, raw string) {
-	if *set == nil || !(*set)[idx] {
-		emitStream(t.req, Event{
-			Kind: EventThinkingDelta,
-			Text: raw,
-		})
+// fullBlockText emits only the unstreamed suffix of the finished text block at idx, keeping
+// the completed text recorded under idx so repeated assistant snapshots never re-emit it.
+func (t *claudeTask) fullBlockText(idx int, raw string) {
+	if t.blockSentText == nil {
+		t.blockSentText = map[int]string{}
 	}
-	delete(*set, idx)
+	sent, had := t.blockSentText[idx]
+	switch {
+	case !had || sent == "":
+		if !t.hasSentBlockAfter(idx) {
+			t.streamed.write(t.req, raw)
+		}
+	case raw == sent:
+	case strings.HasPrefix(raw, sent):
+		if !t.hasSentBlockAfter(idx) {
+			t.streamed.write(t.req, raw[len(sent):])
+		}
+	}
+	t.blockSentText[idx] = raw
+	t.assistantTextComplete = true
+}
+
+// fullBlockThinking emits only the unstreamed suffix of the finished thinking block at idx.
+func (t *claudeTask) fullBlockThinking(idx int, raw string) {
+	if t.blockSentThinking == nil {
+		t.blockSentThinking = map[int]string{}
+	}
+	sent, had := t.blockSentThinking[idx]
+	switch {
+	case !had || sent == "":
+		emitStream(t.req, Event{Kind: EventThinkingDelta, Text: raw})
+	case raw == sent:
+	case strings.HasPrefix(raw, sent):
+		emitStream(t.req, Event{Kind: EventThinkingDelta, Text: raw[len(sent):]})
+	}
+	t.blockSentThinking[idx] = raw
 }
 
 // say hands over, as a note, the message Claude Code wrote before it went on working.
@@ -586,8 +695,9 @@ func (t *claudeTask) finish(p map[string]any) {
 	t.s.resumable = true
 	rawResult, _ := p["result"].(string)
 	if failed, _ := p["is_error"].(bool); !failed {
+		t.replied = true
 		t.result = strings.TrimSpace(rawResult)
-		t.streamed.reconcile(t.req, rawResult)
+		t.streamed.reconcileWithOptions(t.req, rawResult, !t.assistantTextComplete)
 		return
 	}
 	detail := strings.TrimSpace(rawResult)
@@ -604,10 +714,13 @@ func (t *claudeTask) finish(p map[string]any) {
 // control answers a request Claude Code puts to its host. The one it is started to send is
 // can_use_tool: a permission prompt, or its own question to the user (the AskUserQuestion tool).
 func (t *claudeTask) control(ctx context.Context, p map[string]any) error {
+	t.assistantTextComplete = false
+	clear(t.blockSentText)
+	clear(t.blockSentThinking)
 	t.streamed.onTool()
 	request, _ := p["request"].(map[string]any)
 	if claudeString(request, "subtype") != "can_use_tool" {
-		return t.s.rpc.send(map[string]any{"type": "control_response", "response": map[string]any{
+		return t.s.rpc.sendCtx(ctx, map[string]any{"type": "control_response", "response": map[string]any{
 			"subtype": "error", "request_id": p["request_id"], "error": "unsupported request: " + claudeString(request, "subtype"),
 		}})
 	}
@@ -626,7 +739,7 @@ func (t *claudeTask) control(ctx context.Context, p map[string]any) error {
 			updated[key] = value
 		}
 		updated["answers"] = answers
-		return t.respond(p, map[string]any{"behavior": "allow", "updatedInput": updated})
+		return t.respond(ctx, p, map[string]any{"behavior": "allow", "updatedInput": updated})
 	}
 	allow := t.req.BypassApprovals
 	if !allow {
@@ -644,13 +757,13 @@ func (t *claudeTask) control(ctx context.Context, p map[string]any) error {
 	}
 	if !allow {
 		// A denied action does not end the task: Claude Code goes on and says what it could not do.
-		return t.respond(p, map[string]any{"behavior": "deny", "message": "The user denied this action."})
+		return t.respond(ctx, p, map[string]any{"behavior": "deny", "message": "The user denied this action."})
 	}
-	return t.respond(p, map[string]any{"behavior": "allow", "updatedInput": input})
+	return t.respond(ctx, p, map[string]any{"behavior": "allow", "updatedInput": input})
 }
 
-func (t *claudeTask) respond(p map[string]any, response map[string]any) error {
-	return t.s.rpc.send(map[string]any{"type": "control_response", "response": map[string]any{
+func (t *claudeTask) respond(ctx context.Context, p map[string]any, response map[string]any) error {
+	return t.s.rpc.sendCtx(ctx, map[string]any{"type": "control_response", "response": map[string]any{
 		"subtype": "success", "request_id": p["request_id"], "response": response,
 	}})
 }

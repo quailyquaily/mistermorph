@@ -36,7 +36,6 @@ type session struct {
 	command        string
 	env            []string
 	bypass, busy   bool
-	ownerGID       int64
 	cancel         context.CancelFunc
 	finished       chan struct{}
 	// Codex's usage reader survives a server restart and counts only new responses.
@@ -69,10 +68,106 @@ func (s *session) resetCodexThread() {
 }
 
 type Sessions struct {
-	mu       sync.Mutex
-	items    map[key]*session
-	draining map[*session]string
-	closed   bool
+	mu           sync.Mutex
+	items        map[key]*session
+	draining     map[*session]string
+	callbackGIDs map[int64]int
+	closed       bool
+}
+
+// IsClosed reports whether Close has been called on m.
+func (m *Sessions) IsClosed() bool {
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	return closed
+}
+
+func (m *Sessions) enterCallback() int64 {
+	gid := currentGoroutineID()
+	if gid == 0 {
+		return 0
+	}
+	m.mu.Lock()
+	if m.callbackGIDs == nil {
+		m.callbackGIDs = map[int64]int{}
+	}
+	m.callbackGIDs[gid]++
+	m.mu.Unlock()
+	return gid
+}
+
+func (m *Sessions) leaveCallback(gid int64) {
+	if gid == 0 {
+		return
+	}
+	m.mu.Lock()
+	if n := m.callbackGIDs[gid] - 1; n > 0 {
+		m.callbackGIDs[gid] = n
+	} else {
+		delete(m.callbackGIDs, gid)
+	}
+	m.mu.Unlock()
+}
+
+func (m *Sessions) wrapCallbacks(req Request) Request {
+	if req.Stream != nil {
+		orig := req.Stream
+		req.Stream = func(ev Event) {
+			gid := m.enterCallback()
+			defer m.leaveCallback(gid)
+			orig(ev)
+		}
+	}
+	if req.Process != nil {
+		orig := req.Process
+		req.Process = func(pid int) {
+			gid := m.enterCallback()
+			defer m.leaveCallback(gid)
+			orig(pid)
+		}
+	}
+	if req.Session != nil {
+		orig := req.Session
+		req.Session = func(id string) {
+			gid := m.enterCallback()
+			defer m.leaveCallback(gid)
+			orig(id)
+		}
+	}
+	if req.Report != nil {
+		orig := req.Report
+		req.Report = func(run coderusage.Run, quota *coderusage.Quota) {
+			gid := m.enterCallback()
+			defer m.leaveCallback(gid)
+			orig(run, quota)
+		}
+	}
+	if req.Progress != nil {
+		orig := req.Progress
+		req.Progress = func(step string) {
+			gid := m.enterCallback()
+			defer m.leaveCallback(gid)
+			orig(step)
+		}
+	}
+	if req.Note != nil {
+		orig := req.Note
+		req.Note = func(text string) {
+			gid := m.enterCallback()
+			defer m.leaveCallback(gid)
+			orig(text)
+		}
+	}
+	if req.Ask != nil {
+		orig := req.Ask
+		req.Ask = func(ctx context.Context, q Question) (Answer, error) {
+			gid := m.enterCallback()
+			defer m.leaveCallback(gid)
+			return orig(ctx, q)
+		}
+	}
+	return req
 }
 
 // SessionID returns the active backend session/thread ID for (scope, backend), or "" if none.
@@ -142,9 +237,9 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 	s.finished = make(chan struct{})
-	s.ownerGID = currentGoroutineID()
 	s.busy = true
 	m.mu.Unlock()
+	req = m.wrapCallbacks(req)
 	if old != nil {
 		old.close()
 	}
@@ -184,7 +279,6 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		delete(m.draining, s)
 		cancel()
 		close(s.finished)
-		s.ownerGID = 0
 		s.busy = false
 		m.mu.Unlock()
 	}()
@@ -216,14 +310,17 @@ func (m *Sessions) stop(scope string, all bool) {
 	}
 	var wait []chan struct{}
 	// The idle servers are closed once the lock is released (see Run), all at once: each close
-	// waits for its process. When stop is called re-entrantly from a busy session's own goroutine
-	// (inside Stream/OnEvent, Process/OnProcess, Ask, etc.), do not wait on that session's
-	// finished channel; its Run defer still reaps the server as the cancelled turn unwinds.
+	// waits for its process. When stop is called re-entrantly from inside any active turn
+	// callback (Stream/OnEvent, Process/OnProcess, Ask, etc.), cancel and detach targeted
+	// sessions without waiting on any busy session's finished channel: waiting would deadlock
+	// either on the caller's own turn or across two concurrent callbacks closing each other.
+	// Each busy turn's Run defer still reaps its server, and external callers still wait.
 	var idle []*rpc
 	callerGID := currentGoroutineID()
+	reentrant := callerGID != 0 && m.callbackGIDs[callerGID] > 0
 	for s, sScope := range m.draining {
 		if all || sScope == scope {
-			if callerGID == 0 || s.ownerGID != callerGID {
+			if !reentrant {
 				wait = append(wait, s.finished)
 			}
 		}
@@ -236,7 +333,7 @@ func (m *Sessions) stop(scope string, all bool) {
 					m.draining = map[*session]string{}
 				}
 				m.draining[s] = k.scope
-				if callerGID == 0 || s.ownerGID != callerGID {
+				if !reentrant {
 					wait = append(wait, s.finished)
 				}
 			} else if s.rpc != nil {

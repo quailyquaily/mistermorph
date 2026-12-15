@@ -280,6 +280,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 		backendSessionID string
 		usageRun         coderusage.Run
 		usageQuota       *coderusage.Quota
+		turnRan          bool
 	)
 	sessReq := codersessions.Request{
 		Backend:         backend,
@@ -298,6 +299,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 			}
 		},
 		Report: func(r coderusage.Run, q *coderusage.Quota) {
+			turnRan = true
 			usageRun = r
 			usageQuota = q
 		},
@@ -323,7 +325,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 		backendSessionID = rt.coderSessions.SessionID(scope, backend)
 	}
 	usageRun.Backend = backend
-	if usageQuota == nil && backend == coderusage.BackendAgy && !usageRun.NotSignedIn &&
+	if turnRan && !rt.coderSessions.IsClosed() && usageQuota == nil && backend == coderusage.BackendAgy && !usageRun.NotSignedIn &&
 		ctx.Err() == nil && !errors.Is(runErr, context.Canceled) &&
 		!errors.Is(runErr, context.DeadlineExceeded) && !errors.Is(runErr, codersessions.ErrScopeBusy) {
 		if read, err := coderusage.ReadAgyQuota(context.WithoutCancel(ctx), command, env); err == nil {

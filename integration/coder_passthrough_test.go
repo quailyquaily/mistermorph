@@ -1932,6 +1932,28 @@ func TestRunCoderTurnAgyReadsAndPersistsQuota(t *testing.T) {
 	if _, statErr := os.Stat(quotaLog); !os.IsNotExist(statErr) {
 		t.Fatalf("agy /usage was unexpectedly invoked for NotSignedIn run (statErr=%v)", statErr)
 	}
+
+	// After Runtime.Close(), a refused turn must not invoke ReadAgyQuota either.
+	closedQuotaLog := filepath.Join(t.TempDir(), "closed-quota.log")
+	if err := rt.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	closedRes, closedErr := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "agy",
+		Prompt:          "hello",
+		TopicID:         "topic-agy-after-close",
+		BypassApprovals: true,
+		Env:             map[string]string{"MM_AGY_QUOTA_LOG": closedQuotaLog},
+	})
+	if closedErr == nil {
+		t.Fatal("expected error from RunCoderTurn after Runtime.Close()")
+	}
+	if closedRes.Quota != nil {
+		t.Fatalf("closed res.Quota = %+v, want nil", closedRes.Quota)
+	}
+	if _, statErr := os.Stat(closedQuotaLog); !os.IsNotExist(statErr) {
+		t.Fatalf("agy /usage was unexpectedly invoked after Runtime.Close() (statErr=%v)", statErr)
+	}
 }
 
 func TestResolveCoderCommandEnvCaseSensitivity(t *testing.T) {

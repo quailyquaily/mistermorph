@@ -151,6 +151,9 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 						textOut.write(req, suffix)
 					}
 					codexClearStreamed(streamedText, p.Item.ID)
+					if p.Item.ID == "" || p.Item.ID == lastMsgID {
+						lastMsgID = ""
+					}
 					textOut.onTool()
 				}
 			case "reasoning":
@@ -167,6 +170,9 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 						emitStream(req, Event{Kind: EventThinkingDelta, Text: suffix})
 					}
 					codexClearStreamed(streamedThinking, p.Item.ID)
+					if p.Item.ID == "" || p.Item.ID == lastReasoningID {
+						lastReasoningID = ""
+					}
 				}
 			case "plan":
 				if m.Method == "item/completed" {
@@ -175,6 +181,8 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 				}
 			case "userMessage", "":
 			default:
+				lastMsgID = ""
+				lastReasoningID = ""
 				textOut.onTool()
 				name := codexToolName(p.Item.Type, p.Item.Server, p.Item.Tool)
 				title := codexToolTitle(p.Item.Type, p.Item.Command, p.Item.Query, name)
@@ -289,7 +297,7 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 		if err != nil {
 			return
 		}
-		if err = s.rpc.notify("initialized", map[string]any{}); err != nil {
+		if err = s.rpc.notify(initCtx, "initialized", map[string]any{}); err != nil {
 			return
 		}
 		policy, sandbox := "on-request", "workspace-write"
@@ -359,7 +367,7 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 			stopCtx, cancel := context.WithTimeout(context.Background(), cancelGraceWindow)
 			handleCancel := func(m message) error {
 				if len(m.ID) > 0 && m.Method != "" {
-					s.codexCancelReply(m)
+					s.codexCancelReply(stopCtx, m)
 					return nil
 				}
 				if m.Method == "turn/completed" {
@@ -470,7 +478,9 @@ func (s *session) codexQuestion(ctx context.Context, req Request, m message) err
 			a, err := ask(ctx, req, question)
 			if err != nil {
 				if ctx.Err() != nil {
-					s.codexCancelReply(m)
+					stopCtx, cancel := context.WithTimeout(context.Background(), cancelGraceWindow)
+					s.codexCancelReply(stopCtx, m)
+					cancel()
 				}
 				return err
 			}
@@ -483,7 +493,7 @@ func (s *session) codexQuestion(ctx context.Context, req Request, m message) err
 			}
 			answers[q.ID] = map[string]any{"answers": []string{text}}
 		}
-		return s.rpc.reply(m.ID, map[string]any{"answers": answers})
+		return s.rpc.reply(ctx, m.ID, map[string]any{"answers": answers})
 	}
 	switch m.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval":
@@ -495,7 +505,9 @@ func (s *session) codexQuestion(ctx context.Context, req Request, m message) err
 		a, err := ask(ctx, req, Question{Text: m.Method + "\n" + string(m.Params), Options: []string{"Allow once", "Deny"}, ChoicesOnly: true})
 		if err != nil {
 			if ctx.Err() != nil {
-				s.codexCancelReply(m)
+				stopCtx, cancel := context.WithTimeout(context.Background(), cancelGraceWindow)
+				s.codexCancelReply(stopCtx, m)
+				cancel()
 			}
 			return err
 		}
@@ -517,25 +529,25 @@ func (s *session) codexQuestion(ctx context.Context, req Request, m message) err
 				permissions = p.Permissions
 			}
 		}
-		return s.rpc.reply(m.ID, map[string]any{"permissions": permissions, "scope": "turn"})
+		return s.rpc.reply(ctx, m.ID, map[string]any{"permissions": permissions, "scope": "turn"})
 	}
 	decision := "decline"
 	if allow {
 		decision = "accept"
 	}
-	return s.rpc.reply(m.ID, map[string]any{"decision": decision})
+	return s.rpc.reply(ctx, m.ID, map[string]any{"decision": decision})
 }
-func (s *session) codexCancelReply(m message) {
+func (s *session) codexCancelReply(ctx context.Context, m message) {
 	if s.rpc == nil {
 		return
 	}
 	switch m.Method {
 	case "item/tool/requestUserInput":
-		_ = s.rpc.reply(m.ID, map[string]any{"answers": map[string]any{}})
+		_ = s.rpc.reply(ctx, m.ID, map[string]any{"answers": map[string]any{}})
 	case "item/permissions/requestApproval":
-		_ = s.rpc.reply(m.ID, map[string]any{"permissions": json.RawMessage(`{}`), "scope": "turn"})
+		_ = s.rpc.reply(ctx, m.ID, map[string]any{"permissions": json.RawMessage(`{}`), "scope": "turn"})
 	default:
-		_ = s.rpc.reply(m.ID, map[string]any{"decision": "decline"})
+		_ = s.rpc.reply(ctx, m.ID, map[string]any{"decision": "decline"})
 	}
 }
 

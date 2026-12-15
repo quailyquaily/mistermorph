@@ -109,6 +109,9 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 		if planText != "" || len(planSteps) > 0 {
 			emitStream(req, Event{Kind: EventPlan, Text: planText, Plan: planSteps})
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		choice := -1
 		if req.BypassApprovals {
 			for i, o := range p.Options {
@@ -132,8 +135,11 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			pendingPerm = nil
 			return fmt.Errorf("agy returned an invalid permission choice")
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		pendingPerm = nil
-		return s.rpc.reply(m.ID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": p.Options[choice].ID}})
+		return s.rpc.reply(ctx, m.ID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": p.Options[choice].ID}})
 	}
 	if s.rpc == nil {
 		args := []string{"acp"}
@@ -228,16 +234,32 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 	}
 	raw, err := s.rpc.call(ctx, "session/prompt", map[string]any{"sessionId": s.id, "prompt": []any{map[string]any{"type": "text", "text": req.Task}}}, handle)
 	if err != nil {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), cancelGraceWindow)
+		defer stopCancel()
 		if len(pendingPerm) > 0 {
-			_ = s.rpc.reply(pendingPerm, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+			_ = s.rpc.reply(stopCtx, pendingPerm, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
 		}
 		if ctx.Err() != nil {
-			_ = s.rpc.notify("session/cancel", map[string]any{"sessionId": s.id})
-			settled := s.acpAwaitCancelled()
+			_ = s.rpc.notify(stopCtx, "session/cancel", map[string]any{"sessionId": s.id})
+			cancelRaw, settled := s.acpAwaitCancelled(stopCtx)
+			if len(cancelRaw) > 0 {
+				_, _ = s.applyAgyPromptResult(&run, cancelRaw)
+			}
 			return replyText(), run, settled && !s.rpc.ended(), ctx.Err()
 		}
 		return replyText(), run, false, err
 	}
+	stopReason, parseErr := s.applyAgyPromptResult(&run, raw)
+	if parseErr != nil {
+		return replyText(), run, false, parseErr
+	}
+	if stopReason != "end_turn" {
+		return replyText(), run, false, fmt.Errorf("agy prompt ended: %s", stopReason)
+	}
+	return replyText(), run, false, nil
+}
+
+func (s *session) applyAgyPromptResult(run *coderusage.Run, raw json.RawMessage) (string, error) {
 	var result struct {
 		Stop  string `json:"stopReason"`
 		Usage struct {
@@ -248,47 +270,45 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			Thought int64 `json:"thoughtTokens"`
 		} `json:"usage"`
 	}
-	if err = json.Unmarshal(raw, &result); err != nil {
-		return replyText(), run, false, err
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", err
 	}
 	u := result.Usage
 	// The model agy says it runs, so the catalog can price it; a model the catalog has no price
 	// for keeps its tokens and no cost. ACP reports the prompt's total, not its requests: the
 	// prompt is priced as one request.
-	model := s.model
-	if model == "" {
-		model = "agy"
+	if u.Input > 0 || u.Output > 0 || u.Read > 0 || u.Write > 0 || u.Thought > 0 || result.Stop == "end_turn" {
+		model := s.model
+		if model == "" {
+			model = "agy"
+		}
+		run.Turns = 1
+		run.Models = []coderusage.ModelUsage{{Model: model, InputTokens: u.Input, CachedInputTokens: u.Read, CacheCreationInputTokens: u.Write, OutputTokens: u.Output, ReasoningTokens: u.Thought}}
 	}
-	run.Turns = 1
-	run.Models = []coderusage.ModelUsage{{Model: model, InputTokens: u.Input, CachedInputTokens: u.Read, CacheCreationInputTokens: u.Write, OutputTokens: u.Output, ReasoningTokens: u.Thought}}
-	if result.Stop != "end_turn" {
-		return replyText(), run, false, fmt.Errorf("agy prompt ended: %s", result.Stop)
-	}
-	return replyText(), run, false, nil
+	return result.Stop, nil
 }
 
 // acpAwaitCancelled reads what an ACP server (agy, grok) sends after session/cancel until it
-// answers the in-flight session/prompt request or cancelGraceWindow elapses.
-func (s *session) acpAwaitCancelled() bool {
+// answers the in-flight session/prompt request or stopCtx elapses, returning any JSON result
+// payload so usage reported on a cancelled prompt is preserved.
+func (s *session) acpAwaitCancelled(stopCtx context.Context) (json.RawMessage, bool) {
 	if s.rpc == nil || s.rpc.ended() {
-		return false
+		return nil, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cancelGraceWindow)
-	defer cancel()
 	id := fmt.Sprint(s.rpc.next)
 	for {
-		m, err := s.rpc.read(ctx)
+		m, err := s.rpc.read(stopCtx)
 		if err != nil {
-			return false
+			return nil, false
 		}
 		if m.Method == "" {
 			if string(m.ID) == id {
-				return true
+				return m.Result, true
 			}
 			continue
 		}
 		if len(m.ID) > 0 {
-			_ = s.rpc.reply(m.ID, grokPending{method: strings.TrimPrefix(m.Method, "_")}.cancelled())
+			_ = s.rpc.reply(stopCtx, m.ID, grokPending{method: strings.TrimPrefix(m.Method, "_")}.cancelled())
 		}
 	}
 }

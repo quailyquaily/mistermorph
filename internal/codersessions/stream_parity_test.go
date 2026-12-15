@@ -3,10 +3,15 @@ package codersessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/coderusage"
 )
 
 // Regression: Claude may stream two separate text content blocks and then repeat the whole
@@ -353,5 +358,382 @@ func TestColdStartSessionIDNotStoredOrReportedOnFailedStart(t *testing.T) {
 				t.Fatalf("SessionID() = %q after auth failure, want empty", stored)
 			}
 		})
+	}
+}
+
+func round5Request(t *testing.T, backend, mode string, extraEnv ...string) Request {
+	t.Helper()
+	env := append(os.Environ(), "MM_CODER_ROUND5_FAKE="+mode)
+	env = append(env, extraEnv...)
+	return Request{
+		Backend:         backend,
+		Command:         os.Args[0],
+		CWD:             t.TempDir(),
+		Task:            "probe",
+		Env:             env,
+		BypassApprovals: true,
+	}
+}
+
+func runRound5Fake(mode string) {
+	writeJSON := func(v any) {
+		b, _ := json.Marshal(v)
+		os.Stdout.Write(append(b, '\n'))
+	}
+	appendLog := func(entry string) {
+		if p := os.Getenv("MM_R5_LOG"); p != "" {
+			f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err == nil {
+				_, _ = f.WriteString(entry + "\n")
+				_ = f.Close()
+			}
+		}
+	}
+	switch mode {
+	case "claude-SyncClose":
+		// Read one user line, emit one text_delta, then wait until stdin closes.
+		var buf [4096]byte
+		_, _ = os.Stdin.Read(buf[:])
+		writeJSON(map[string]any{"type": "system", "subtype": "init", "session_id": "s-sync"})
+		writeJSON(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text"}}})
+		writeJSON(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "hi"}}})
+		for {
+			if _, err := os.Stdin.Read(buf[:]); err != nil {
+				return
+			}
+		}
+	case "codex-StuckStdin":
+		// Perform initialize + thread/start + turn/start, then ask a question and STOP reading stdin.
+		dec := json.NewDecoder(os.Stdin)
+		for i := 0; i < 4; i++ {
+			var m message
+			if dec.Decode(&m) != nil {
+				return
+			}
+			switch m.Method {
+			case "initialize":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{"protocolVersion": 1}})
+			case "initialized":
+			case "thread/start":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{"thread": map[string]any{"id": "t-stuck"}, "model": "gpt-5"}})
+			case "turn/start":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{"turn": map[string]any{"id": "1"}}})
+				writeJSON(map[string]any{"id": 99, "method": "item/tool/requestUserInput", "params": map[string]any{
+					"questions": []any{map[string]any{"id": "q1", "question": "Give big answer"}},
+				}})
+			}
+		}
+		// Never read stdin again until killed.
+		select {}
+	case "acp-PlanCancelOrUsage":
+		dec := json.NewDecoder(os.Stdin)
+		var promptID json.RawMessage
+		for {
+			var m message
+			if dec.Decode(&m) != nil {
+				return
+			}
+			if len(m.ID) > 0 && m.Method == "" {
+				appendLog("reply:" + string(m.Result))
+				continue
+			}
+			appendLog("method:" + m.Method)
+			switch m.Method {
+			case "initialize":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}})
+			case "session/new":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{"sessionId": "acp-s1", "models": map[string]any{"currentModelId": "m1"}}})
+			case "session/prompt":
+				promptID = m.ID
+				if os.Getenv("MM_R5_BACKEND") == "grok" {
+					writeJSON(map[string]any{"id": 77, "method": "_x.ai/exit_plan_mode", "params": map[string]any{"planContent": "1. Step A\n2. Step B"}})
+				} else {
+					writeJSON(map[string]any{"id": 77, "method": "session/request_permission", "params": map[string]any{
+						"planContent": "1. Step A\n2. Step B",
+						"toolCall":    map[string]any{"title": "Approve plan", "kind": "plan"},
+						"options":     []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}},
+					}})
+				}
+			case "session/cancel":
+				if os.Getenv("MM_R5_BACKEND") == "grok" {
+					writeJSON(map[string]any{"id": promptID, "result": map[string]any{
+						"stopReason": "cancelled",
+						"_meta":      map[string]any{"modelId": "grok-4", "usage": map[string]any{"inputTokens": 120, "outputTokens": 18}},
+					}})
+				} else {
+					writeJSON(map[string]any{"id": promptID, "result": map[string]any{
+						"stopReason": "cancelled",
+						"usage":      map[string]any{"inputTokens": 100, "outputTokens": 15},
+					}})
+				}
+			}
+		}
+	case "claude-Crash17":
+		appendLog(strings.Join(os.Args[1:], " "))
+		var buf [4096]byte
+		_, _ = os.Stdin.Read(buf[:])
+		os.Exit(17)
+	case "claude-Garbage":
+		var buf [4096]byte
+		_, _ = os.Stdin.Read(buf[:])
+		os.Stdout.WriteString("garbage\n")
+		os.Exit(1)
+	case "claude-MidDeltaHold":
+		appendLog(strings.Join(os.Args[1:], " "))
+		dec := json.NewDecoder(os.Stdin)
+		var u map[string]any
+		if dec.Decode(&u) != nil {
+			return
+		}
+		if slices.Contains(os.Args[1:], "--resume") {
+			idx := slices.Index(os.Args[1:], "--resume")
+			sid := os.Args[1:][idx+1]
+			writeJSON(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "resumed-ok"}}}})
+			writeJSON(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "resumed-ok", "session_id": sid})
+			return
+		}
+		writeJSON(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text"}}})
+		writeJSON(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "partial"}}})
+		for dec.Decode(&u) == nil {
+		}
+	case "claude-TwoBlockPartial":
+		var buf [4096]byte
+		_, _ = os.Stdin.Read(buf[:])
+		writeJSON(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text"}}})
+		writeJSON(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "Hello "}}})
+		writeJSON(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "text"}}})
+		writeJSON(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "text_delta", "text": "wor"}}})
+		writeJSON(map[string]any{"type": "assistant", "session_id": "s-2b", "message": map[string]any{"role": "assistant", "content": []any{
+			map[string]any{"type": "text", "text": "Hello "},
+			map[string]any{"type": "text", "text": "world"},
+		}}})
+		writeJSON(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "Hello world", "session_id": "s-2b"})
+	case "codex-IdlessAfterComplete":
+		dec := json.NewDecoder(os.Stdin)
+		for {
+			var m message
+			if dec.Decode(&m) != nil {
+				return
+			}
+			switch m.Method {
+			case "initialize":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{"protocolVersion": 1}})
+			case "account/rateLimits/read":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{}})
+			case "thread/start":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{"thread": map[string]any{"id": "t-idless"}, "model": "gpt-5"}})
+			case "turn/start":
+				writeJSON(map[string]any{"id": m.ID, "result": map[string]any{"turn": map[string]any{"id": "1"}}})
+				writeJSON(map[string]any{"method": "item/started", "params": map[string]any{"threadId": "t-idless", "turnId": "1", "item": map[string]any{"id": "m1", "type": "agentMessage"}}})
+				writeJSON(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": "t-idless", "turnId": "1", "delta": "A"}})
+				writeJSON(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": "t-idless", "turnId": "1", "item": map[string]any{"id": "m1", "type": "agentMessage", "text": "A"}}})
+				// Next message has an id-less delta with no item/started, then item/completed for m2.
+				writeJSON(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": "t-idless", "turnId": "1", "delta": "B"}})
+				writeJSON(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": "t-idless", "turnId": "1", "item": map[string]any{"id": "m2", "type": "agentMessage", "text": "Beta"}}})
+				writeJSON(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": "t-idless", "turn": map[string]any{"id": "1", "status": "completed"}}})
+			}
+		}
+	}
+}
+
+func TestTwoCallbacksClosingSimultaneouslyDoNotDeadlock(t *testing.T) {
+	var sessions Sessions
+	ready := make(chan struct{}, 2)
+	proceed := make(chan struct{})
+	done := make(chan error, 2)
+
+	for _, scope := range []string{"s-a", "s-b"} {
+		req := round5Request(t, "claude", "claude-SyncClose")
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				ready <- struct{}{}
+				<-proceed
+				sessions.Close()
+			}
+		}
+		go func(sc string, r Request) {
+			_, err := sessions.Run(context.Background(), sc, r)
+			done <- err
+		}(scope, req)
+	}
+
+	<-ready
+	<-ready
+	close(proceed)
+
+	timeout := time.After(3 * time.Second)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-done:
+		case <-timeout:
+			t.Fatal("deadlock when two concurrent session callbacks both called Close()")
+		}
+	}
+}
+
+func TestBlockedReplyUnblocksOnContextCancel(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	req := round5Request(t, "codex", "codex-StuckStdin")
+	req.BypassApprovals = false
+	req.CanAsk = true
+	big := strings.Repeat("x", 2<<20) // 2 MiB > OS pipe buffer
+	req.Ask = func(context.Context, Question) (Answer, error) {
+		time.AfterFunc(40*time.Millisecond, cancel)
+		return Answer{Option: -1, Text: big}, nil
+	}
+
+	start := time.Now()
+	_, err := sessions.Run(ctx, "stuck-reply", req)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("blocked reply took %v after cancel, want prompt interrupt", elapsed)
+	}
+}
+
+func TestPlanCallbackCancelSkipsAutoApprovalAndPreservesCancelUsage(t *testing.T) {
+	for _, backend := range []string{"agy", "grok"} {
+		t.Run(backend, func(t *testing.T) {
+			var sessions Sessions
+			defer sessions.Close()
+			logPath := filepath.Join(t.TempDir(), "acp.log")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			req := round5Request(t, backend, "acp-PlanCancelOrUsage", "MM_R5_LOG="+logPath, "MM_R5_BACKEND="+backend)
+			req.BypassApprovals = true
+			var gotUsage coderusage.Run
+			req.Report = func(r coderusage.Run, _ *coderusage.Quota) { gotUsage = r }
+			req.Stream = func(ev Event) {
+				if ev.Kind == EventPlan {
+					cancel()
+				}
+			}
+
+			_, err := sessions.Run(ctx, "plan-cancel-"+backend, req)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want context.Canceled", err)
+			}
+			rawLog, _ := os.ReadFile(logPath)
+			logText := string(rawLog)
+			if strings.Contains(logText, `"selected"`) || strings.Contains(logText, `"approved"`) {
+				t.Fatalf("auto-approval was sent after EventPlan cancelled the turn:\n%s", logText)
+			}
+			if len(gotUsage.Models) != 1 || gotUsage.Models[0].InputTokens <= 0 || gotUsage.Models[0].OutputTokens <= 0 {
+				t.Fatalf("cancelled turn dropped usage: %+v", gotUsage)
+			}
+		})
+	}
+}
+
+func TestClaudeRound5EdgeCases(t *testing.T) {
+	t.Run("cold-start abnormal crash does not resubmit task", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		logPath := filepath.Join(t.TempDir(), "crash.log")
+		req := round5Request(t, "claude", "claude-Crash17", "MM_R5_LOG="+logPath)
+		req.SessionID = "seed-crash-17"
+		if _, err := sessions.Run(context.Background(), "crash-17", req); err == nil {
+			t.Fatal("expected error from exit 17")
+		}
+		raw, _ := os.ReadFile(logPath)
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("process launched %d times (%v), want 1 (must not re-run task on non-missing crash)", len(lines), lines)
+		}
+	})
+
+	t.Run("garbage stdout does not confirm candidate SessionID", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req := round5Request(t, "claude", "claude-Garbage")
+		req.SessionID = "garbage-seed"
+		var reported []string
+		req.Session = func(id string) { reported = append(reported, id) }
+		if _, err := sessions.Run(context.Background(), "garbage-scope", req); err == nil {
+			t.Fatal("expected error")
+		}
+		if len(reported) != 0 || sessions.SessionID("garbage-scope", "claude") != "" {
+			t.Fatalf("garbage output confirmed seed: reported=%v stored=%q", reported, sessions.SessionID("garbage-scope", "claude"))
+		}
+	})
+
+	t.Run("cancel after first text_delta marks session resumable", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		logPath := filepath.Join(t.TempDir(), "resume.log")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		req := round5Request(t, "claude", "claude-MidDeltaHold", "MM_R5_LOG="+logPath)
+		var firstID string
+		req.Session = func(id string) { firstID = id }
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				cancel()
+			}
+		}
+		if _, err := sessions.Run(ctx, "mid-delta-resume", req); !errors.Is(err, context.Canceled) {
+			t.Fatalf("turn 1 err = %v, want context.Canceled", err)
+		}
+		if firstID == "" {
+			t.Fatal("expected session ID on turn 1")
+		}
+
+		req2 := req
+		req2.Stream = nil
+		req2.Session = nil
+		out, err := sessions.Run(context.Background(), "mid-delta-resume", req2)
+		if err != nil || out != "resumed-ok" {
+			t.Fatalf("turn 2 out=%q err=%v, want resumed-ok", out, err)
+		}
+		raw, _ := os.ReadFile(logPath)
+		if !strings.Contains(string(raw), "--resume "+firstID) {
+			t.Fatalf("turn 2 did not pass --resume %s:\n%s", firstID, string(raw))
+		}
+	})
+
+	t.Run("two-block partial deltas emit per-block missing suffix", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req := round5Request(t, "claude", "claude-TwoBlockPartial")
+		var deltas strings.Builder
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				deltas.WriteString(ev.Text)
+			}
+		}
+		out, err := sessions.Run(context.Background(), "two-block-partial", req)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if out != "Hello world" || deltas.String() != "Hello world" {
+			t.Fatalf("out=%q deltas=%q, want Hello world", out, deltas.String())
+		}
+	})
+}
+
+func TestCodexIDLessDeltaAfterCompletedMessage(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+	req := round5Request(t, "codex", "codex-IdlessAfterComplete")
+	var deltas strings.Builder
+	req.Stream = func(ev Event) {
+		if ev.Kind == EventTextDelta {
+			deltas.WriteString(ev.Text)
+		}
+	}
+	out, err := sessions.Run(context.Background(), "codex-idless-after-complete", req)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	const want = "A\n\nBeta"
+	if out != want || deltas.String() != want {
+		t.Fatalf("out=%q deltas=%q, want %q", out, deltas.String(), want)
 	}
 }

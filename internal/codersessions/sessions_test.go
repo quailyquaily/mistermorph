@@ -19,6 +19,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if mode := os.Getenv("MM_CODER_ROUND5_FAKE"); mode != "" {
+		runRound5Fake(mode)
+		os.Exit(0)
+	}
 	if os.Getenv("MM_CODER_TEST_SERVER") == "1" {
 		fakeServer()
 		os.Exit(0)
