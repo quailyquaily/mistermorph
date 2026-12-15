@@ -188,6 +188,80 @@ test("Channels: WeCom confirmed chat saves and reflects active runtime status", 
   await app.waitFor("id:settings-wecom-pair");
 });
 
+test("Channels: closing the WeCom pane keeps its draft and saves enable with restrictive config in one request", async () => {
+  let runtimes = ["telegram"];
+  let confirmedChat = false;
+  let failNextSave = true;
+  const writes: any[] = [];
+  let wecomPolls = 0;
+  const settings = () => consoleSettings({
+    config_revision: "rev-1",
+    managed_runtimes: runtimes,
+    config_values: { "wecom.confirmed_chat": confirmedChat },
+    field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
+  });
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    api: {
+      "GET /settings/console": () => ({ body: settings() }),
+      "GET /settings/wecom": () => {
+        wecomPolls += 1;
+        return { body: { connection: "disabled", confirmed_chat: confirmedChat } };
+      },
+      "PUT /settings/console": (request) => {
+        writes.push(request.json);
+        if (failNextSave) {
+          failNextSave = false;
+          return { status: 503, body: { error: "WeCom secret store unavailable" } };
+        }
+        runtimes = request.json.managed_runtimes ?? runtimes;
+        confirmedChat = request.json.config_changes?.["wecom.confirmed_chat"] ?? confirmedChat;
+        return { body: settings() };
+      },
+    },
+  });
+  await app.waitFor("id:settings-channel-wecom");
+  expect(wecomPolls).toBe(0);
+  expect(app.shows("id:settings-channel-wecom-running")).toBe(false);
+
+  await app.press("id:settings-channel-wecom");
+  await app.waitFor("id:setting-wecom.confirmed_chat-switch");
+  await app.waitUntil(() => wecomPolls >= 1);
+  await app.press("id:setting-wecom.confirmed_chat-switch");
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.waitFor("id:settings-save-bar");
+
+  // Closing the pane keeps the wecom.* draft registered and stops status polling.
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-channel-pane", { state: "gone" });
+  expect(app.shows("id:settings-save-bar")).toBe(true);
+
+  // A 503 on the single merged request commits neither managed_runtimes nor config_changes.
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => writes.length === 1);
+  expect(writes[0]).toEqual({
+    config_revision: "rev-1",
+    managed_runtimes: ["telegram", "wecom"],
+    config_changes: { "wecom.confirmed_chat": true },
+    reset: [],
+  });
+  expect(runtimes).toEqual(["telegram"]);
+  expect(confirmedChat).toBe(false);
+  expect(app.shows("id:settings-save-bar")).toBe(true);
+
+  // Retrying commits both in one version-stamped request.
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => writes.length === 2);
+  await app.waitFor("id:settings-save-bar", { state: "gone" });
+  expect(writes[1]).toEqual({
+    config_revision: "rev-1",
+    managed_runtimes: ["telegram", "wecom"],
+    config_changes: { "wecom.confirmed_chat": true },
+    reset: [],
+  });
+  expect(app.shows("id:settings-channel-wecom-running")).toBe(true);
+});
+
 test("Channels: WeCom owner tasks are opt-in and pairing follows runtime status, not the draft", async () => {
   let saved: any = null;
   let active = false;

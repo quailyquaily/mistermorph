@@ -8,7 +8,7 @@
 //
 // Vue to nsh: `save` is `onSave(update)`, `update:dirty` is `onDirtyChange(dirty)`. The Vue
 // `provide("settingsSaveRegistry", ...)` is the SettingsSaveRegistry context.
-import type { JSX } from "nsh";
+import type { JSX, Signal } from "nsh";
 import { batch, cleanup, computed, context, effect, signal, Text, untracked, View } from "nsh";
 import { isMobile } from "../../lib/shell";
 import { buildConfigUpdate, createConfigDraft } from "../../lib/core/config-fields.js";
@@ -87,6 +87,16 @@ export interface SettingsSaveEntry {
   dirty: () => boolean;
   /** Validated changes, null when there is nothing to save; throws (and shows the error) when invalid. */
   collectUpdate: () => ConfigUpdate | null;
+  /** Puts the panel's fields back to what was loaded (the save bar's Discard). */
+  discard?: () => void;
+}
+
+/** Persistent draft signals kept outside a pane that mounts and unmounts on open/close. */
+export interface ConfigPanelState {
+  draft: Signal<Record<string, any>>;
+  original: Signal<Record<string, any>>;
+  reset: Signal<Record<string, boolean>>;
+  validationError: Signal<string>;
 }
 
 export interface SettingsSaveRegistry {
@@ -111,6 +121,8 @@ export interface ConfigSettingsPanelProps {
   inactiveGroups?: Record<string, string>;
   /** "agent", "console" or "system": with a registry, the panel saves through the section save bar. */
   saveScope?: string;
+  /** Optional externally owned draft state; when set, the caller owns syncing and save registration. */
+  state?: ConfigPanelState;
   /** Field paths not shown right now; their drafts are kept. */
   hiddenPaths?: string[];
   /** A row of the caller's own above the first group's fields, a rule between them (a `SettingRow first`: a page it opens, a dialog's button). */
@@ -127,10 +139,10 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
   const registry = SettingsSaveRegistryContext();
   const registered = () => Boolean(registry && props.saveScope);
   const showHeading = () => !props.hideSingleGroupHeading || props.groups.length > 1;
-  const draft = signal<Record<string, any>>({});
-  const original = signal<Record<string, any>>({});
-  const reset = signal<Record<string, boolean>>({});
-  const validationError = signal("");
+  const draft = props.state?.draft ?? signal<Record<string, any>>({});
+  const original = props.state?.original ?? signal<Record<string, any>>({});
+  const reset = props.state?.reset ?? signal<Record<string, boolean>>({});
+  const validationError = props.state?.validationError ?? signal("");
 
   const fields = computed<ConfigField[]>(() =>
     (props.groups || []).flatMap((group) => (Array.isArray(group.fields) ? group.fields : [])),
@@ -162,11 +174,13 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
     });
   };
 
-  effect(() => {
-    void props.values;
-    void fieldsKey();
-    untracked(replaceDraft);
-  });
+  if (!props.state) {
+    effect(() => {
+      void props.values;
+      void fieldsKey();
+      untracked(replaceDraft);
+    });
+  }
 
   const dirty = computed(() => {
     if (Object.values(reset()).some(Boolean)) return true;
@@ -295,7 +309,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
   };
 
   const registryKey = `config-panel-${++panelSeq}`;
-  if (untracked(registered)) {
+  if (untracked(registered) && !props.state) {
     registry!.register({
       key: registryKey,
       scope: untracked(() => props.saveScope || ""),

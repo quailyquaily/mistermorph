@@ -2,13 +2,20 @@
 // right (a sheet on phones). Closing the pane keeps the draft: it stays in the save bar, and the
 // tile shows it is unsaved.
 import type { JSX } from "nsh";
-import { Image, Scroll, cleanup, effect, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, computed, effect, Image, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { endpointApiFetch } from "../../../lib/core/context.js";
+import { buildConfigUpdate, createConfigDraft } from "../../../lib/core/config-fields.js";
 import { CHANNEL_TRIGGER_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.js";
 import { Button, DropdownMenu, Kicker, MenuIconTrigger, SelectField, SidePane, TextField } from "../../../components/ui";
 import { SCROLLBAR } from "../../../components/motion";
-import { ConfigSettingsPanel, type ConfigGroup } from "../../../components/settings/ConfigSettingsPanel";
+import {
+  ConfigSettingsPanel,
+  SettingsSaveRegistryContext,
+  type ConfigGroup,
+  type ConfigPanelState,
+  type ConfigUpdate,
+} from "../../../components/settings/ConfigSettingsPanel";
 import { EnvManagedField } from "../../../components/settings/EnvManagedField";
 import { InSidePane } from "../../../components/settings/SettingFields";
 import { SecretInput } from "../../../components/settings/SecretInput";
@@ -402,6 +409,103 @@ function WeComDetailRow(props: { label: string; value: string; mono?: boolean; t
   );
 }
 
+type WeComConfigState = ConfigPanelState & { groups: ConfigGroup[] };
+
+// Kept at ChannelPane scope (outside SidePane, which unmounts on close) so WeCom's wecom.*
+// draft and save-bar registration survive closing the pane until save or discard.
+function createWeComConfigState(s: SettingsStore): WeComConfigState {
+  const groups: ConfigGroup[] = [
+    {
+      id: "wecom",
+      title: t("settings_wecom_title"),
+      fields: [
+        { path: "wecom.confirmed_chat", type: "bool", label: t("settings_wecom_confirmed_chat"), note: t("settings_wecom_confirmed_note") },
+        { path: "wecom.confirmed_owner", type: "bool", label: t("settings_wecom_owner"), note: t("settings_wecom_owner_note") },
+        { path: "wecom.bot_id", type: "string", label: t("settings_wecom_bot_id"), placeholder: "BOT_ID" },
+        { path: "wecom.bot_secret", type: "string", label: t("settings_wecom_bot_secret"), secret: true, writeOnly: true },
+      ],
+    },
+  ];
+  const fields = groups[0].fields;
+  const draft = signal<Record<string, any>>({});
+  const original = signal<Record<string, any>>({});
+  const reset = signal<Record<string, boolean>>({});
+  const validationError = signal("");
+
+  const replaceDraft = () => {
+    const next = createConfigDraft({ ...(s.consoleConfigValues() || {}) }, fields);
+    batch(() => {
+      draft.set(next);
+      original.set({ ...next });
+      reset.set({});
+      validationError.set("");
+    });
+  };
+
+  effect(() => {
+    void s.consoleConfigValues();
+    untracked(replaceDraft);
+  });
+
+  const dirty = computed(() => {
+    if (Object.values(reset()).some(Boolean)) return true;
+    const current = draft();
+    const saved = original();
+    return fields.some((field) => !Object.is(current[field.path], saved[field.path]));
+  });
+
+  const collectUpdate = (): ConfigUpdate | null => {
+    if (!untracked(dirty)) return null;
+    try {
+      const update = buildConfigUpdate(
+        untracked(draft),
+        untracked(original),
+        Object.keys(untracked(reset)).filter((path) => untracked(reset)[path]),
+        fields,
+      ) as ConfigUpdate;
+      validationError.set("");
+      return update;
+    } catch (error: any) {
+      validationError.set(error?.message || "Invalid setting");
+      throw error;
+    }
+  };
+
+  const registry = SettingsSaveRegistryContext();
+  if (registry) {
+    const key = "config-panel-wecom";
+    registry.register({
+      key,
+      scope: "console",
+      label: () => groups[0].title || "Settings",
+      dirty: () => dirty(),
+      collectUpdate,
+      discard: replaceDraft,
+    });
+    cleanup(() => registry.unregister(key));
+  }
+
+  return { groups, draft, original, reset, validationError };
+}
+
+function WeComConfigPanel(props: { s: SettingsStore; state: WeComConfigState }) {
+  const s = props.s;
+  return (
+    <ConfigSettingsPanel
+      groups={props.state.groups}
+      state={props.state}
+      values={s.consoleConfigValues()}
+      fieldStates={s.consoleFieldStates()}
+      loading={s.consoleLoading()}
+      saving={s.consoleSaving() && (s.consoleSavingTarget() === "config" || s.consoleSavingTarget() === "multiple")}
+      embedded
+      hideSingleGroupHeading
+      saveScope="console"
+      onSave={(update) => void s.saveConfigSettings("console", update)}
+    />
+  );
+}
+
 function WeComPanel(props: { s: SettingsStore }) {
   const s = props.s;
   const status = signal<WeComStatus>({ connection: "disabled" });
@@ -581,28 +685,6 @@ function WeComPanel(props: { s: SettingsStore }) {
 
   return (
     <View class="gap-4">
-      <ConfigSettingsPanel
-        groups={[
-          {
-            id: "wecom",
-            fields: [
-              { path: "wecom.confirmed_chat", type: "bool", label: t("settings_wecom_confirmed_chat"), note: t("settings_wecom_confirmed_note") },
-              { path: "wecom.confirmed_owner", type: "bool", label: t("settings_wecom_owner"), note: t("settings_wecom_owner_note") },
-              { path: "wecom.bot_id", type: "string", label: t("settings_wecom_bot_id"), placeholder: "BOT_ID" },
-              { path: "wecom.bot_secret", type: "string", label: t("settings_wecom_bot_secret"), secret: true, writeOnly: true },
-            ],
-          },
-        ]}
-        values={s.consoleConfigValues()}
-        fieldStates={s.consoleFieldStates()}
-        loading={s.consoleLoading()}
-        saving={s.consoleSaving() && s.consoleSavingTarget() === "config"}
-        embedded
-        hideSingleGroupHeading
-        saveScope="console"
-        onSave={(update) => void s.saveConfigSettings("console", update)}
-      />
-
       <SettingsCard
         title={t("uig_colors_status")}
         actions={
@@ -875,7 +957,7 @@ function WeComPanel(props: { s: SettingsStore }) {
   );
 }
 
-function ChannelPaneBody(props: { s: SettingsStore }) {
+function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigState }) {
   const s = props.s;
   const managed = () => s.channelManagedItem(s.openChannel());
   // The pane's forms take one field per row; the provider is here because the body is built
@@ -883,6 +965,11 @@ function ChannelPaneBody(props: { s: SettingsStore }) {
   return (
     <InSidePane.Provider value={true}>
     <View class="gap-4">
+      <If when={s.openChannel() === "wecom"}>
+        <View class="min-w-0" testID="settings-channel-wecom-config">
+          <WeComConfigPanel s={s} state={props.wecomConfig} />
+        </View>
+      </If>
       <Each of={s.openChannel() ? [s.openChannel()] : []} key={(id) => id}>
         {(id) => (
           <View class="gap-4">
@@ -952,6 +1039,7 @@ function ChannelPaneHeader(props: { s: SettingsStore }) {
 /** The open channel's pane: a drawer from the right, on wide windows as on phones. */
 export function ChannelPane(props: { s: SettingsStore }) {
   const s = props.s;
+  const wecomConfig = createWeComConfigState(s);
   const open = () => Boolean(s.openChannel());
   const frame = (body: JSX.Element) => (
     <InSidePane.Provider value={true}>
@@ -965,7 +1053,7 @@ export function ChannelPane(props: { s: SettingsStore }) {
   );
   return (
     <SidePane open={open()} onClose={() => s.closeChannelPane()} label={t(s.openChannelTitleKey())}>
-      {frame(<ChannelPaneBody s={s} />)}
+      {frame(<ChannelPaneBody s={s} wecomConfig={wecomConfig} />)}
     </SidePane>
   );
 }
