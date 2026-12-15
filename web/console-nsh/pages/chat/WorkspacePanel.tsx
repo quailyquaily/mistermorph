@@ -487,7 +487,7 @@ export function WorkspacePanelTabs(props: {
  * the same 448pt, so output and reasoning get the whole screen; the close in its head and Back
  * take it away (there is no scrim beside it on a phone to press).
  */
-export function WorkspaceSheet(props: { open: boolean; onClose: () => void; children?: any }) {
+export function WorkspaceSheet(props: { open: boolean; onClose: () => void; wide?: boolean; children?: any }) {
   holdEscape(() => props.open);
   return (
     <Sheet
@@ -499,7 +499,7 @@ export function WorkspaceSheet(props: { open: boolean; onClose: () => void; chil
         if (!open) props.onClose();
       }}
       backdropClass="bg-scrim"
-      popupClass="h-full w-[88%] max-w-md border-l border-line bg-card"
+      popupClass={props.wide ? "h-full w-full bg-card" : "h-full w-[88%] max-w-md border-l border-line bg-card"}
       popupStyle={rightSheetPopupStyle()}
     >
       {props.children}
@@ -583,7 +583,24 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         value={c.canvas.plugin()}
         onChange={(id) => c.canvas.choose(id)}
         phone={props.phone}
-        trailing={props.trailing}
+        trailing={
+          <View class="flex-row items-center">
+            <If when={!props.phone}>
+              <View class="pr-1">
+                <Button
+                  variant="plain"
+                  size="xs"
+                  iconOnly
+                  icon={c.canvasMaximized() ? "PhSidebarSimple" : "PhCornersOut"}
+                  title={t(c.canvasMaximized() ? "chat_canvas_restore" : "chat_canvas_maximize")}
+                  onPress={() => c.toggleCanvasMaximized()}
+                  testID="chat-canvas-maximize"
+                />
+              </View>
+            </If>
+            {untracked(() => props.trailing)}
+          </View>
+        }
         title={c.canvas.title()}
         name="chat-canvas-tab"
         menu={(id) => [{ id: "unload", label: t("chat_canvas_unload"), icon: "PhX", onSelect: () => c.canvas.unload(id) }]}
@@ -598,6 +615,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
           void refreshTopicActivity();
         }}
         sessions={sessions}
+        voice={c.canvasVoice}
         class={`m-3 flex-1 overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-soft`}
       />
     </View>

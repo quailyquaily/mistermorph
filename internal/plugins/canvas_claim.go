@@ -19,6 +19,8 @@ const (
 	// canvasRunTask is the one value an action's `run` may have: a task in the chat the page is
 	// open beside, which is also what an action without a `command` does.
 	canvasRunTask = "task"
+	// CanvasCapabilityVoice lets a canvas use the Console's host-proxied voice turn bridge.
+	CanvasCapabilityVoice = "voice"
 )
 
 var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -27,6 +29,7 @@ var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 type canvasClaim struct {
 	Entry        string
 	Instructions string
+	Capabilities []string
 	Actions      []CanvasAction
 }
 
@@ -48,6 +51,28 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 			return canvasClaim{}, fmt.Errorf("canvas.instructions must be text of at most %d KB", maxCanvasInstructionsBytes/1024)
 		}
 		claim.Instructions = strings.TrimSpace(text)
+	}
+	if fields["capabilities"] != nil {
+		rawCaps, ok := fields["capabilities"].([]any)
+		if !ok {
+			return canvasClaim{}, fmt.Errorf("canvas.capabilities must be a list")
+		}
+		seenCaps := make(map[string]bool, len(rawCaps))
+		for i, item := range rawCaps {
+			capName, ok := item.(string)
+			capName = strings.TrimSpace(capName)
+			if !ok || capName == "" {
+				return canvasClaim{}, fmt.Errorf("canvas.capabilities[%d]: capability must be a non-empty string", i)
+			}
+			if capName != CanvasCapabilityVoice {
+				return canvasClaim{}, fmt.Errorf("canvas.capabilities[%d]: unknown capability %q", i, capName)
+			}
+			if seenCaps[capName] {
+				return canvasClaim{}, fmt.Errorf("canvas.capabilities[%d]: capability %q is declared twice", i, capName)
+			}
+			seenCaps[capName] = true
+			claim.Capabilities = append(claim.Capabilities, capName)
+		}
 	}
 	rawActions, _ := fields["actions"].([]any)
 	if fields["actions"] != nil && rawActions == nil {

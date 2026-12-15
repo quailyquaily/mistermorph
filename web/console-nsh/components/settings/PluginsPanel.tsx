@@ -30,7 +30,7 @@ export interface PluginItem {
   hooks: string[];
   skipped?: string[];
   /** The page the plugin's manifest claims; `canvas_problem` says why a claim does not read. */
-  canvas?: { entry: string; title: string; actions?: { name: string; command?: string }[] };
+  canvas?: { entry: string; title: string; capabilities?: string[]; actions?: { name: string; command?: string }[] };
   canvas_problem?: string;
   error?: string;
 }
@@ -345,6 +345,12 @@ export function PluginsPanel(props: PluginsPanelProps) {
           <View class="gap-1" testID="plugins-canvas-problem">
             <Label text={t("chat_canvas_label")} />
             <Text class="text-xs text-(--text-xs) text-danger">{opened()?.canvas_problem ?? ""}</Text>
+          </View>
+        </If>
+        <If when={opened()?.canvas?.capabilities?.length}>
+          <View class="gap-1" testID="plugins-canvas-capabilities">
+            <Label text={t("chat_canvas_label")} />
+            <Text class="font-mono text-xs text-(--text-xs) text-foreground">{(opened()?.canvas?.capabilities ?? []).join(", ")}</Text>
           </View>
         </If>
         <If when={opened()?.skills.length}>

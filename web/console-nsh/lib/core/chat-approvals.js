@@ -242,6 +242,7 @@ function pluginInstallApproval(approval) {
     skipped: textList(preview.skipped),
     // The page the plugin brings to the Console, by its path in the plugin.
     canvas: isPlainObject(preview.canvas) ? String(preview.canvas.entry || "").trim() : "",
+    canvasCapabilities: isPlainObject(preview.canvas) ? textList(preview.canvas.capabilities) : [],
     // The shell commands its page's actions run, as the hooks' are listed.
     canvasCommands: (isPlainObject(preview.canvas) && Array.isArray(preview.canvas.actions) ? preview.canvas.actions : [])
       .filter((action) => isPlainObject(action) && String(action.command || "").trim())

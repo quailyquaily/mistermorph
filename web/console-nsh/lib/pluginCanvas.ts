@@ -36,6 +36,8 @@ export const CANVAS_MESSAGE_MAX = 64 * 1024;
 export const CANVAS_UI_STATE_MAX = 16 * 1024;
 export const CANVAS_WATCH_SESSIONS_MAX = 32;
 export const CANVAS_SESSION_MAX = 160;
+export const CANVAS_SPEAK_MAX = 600;
+export const CANVAS_CAPABILITY_VOICE = "voice";
 /** The host every canvas page's address is under: `.invalid` names no host, the page is the text it is given. */
 export const CANVAS_HOST = "plugin-canvas.invalid";
 
@@ -75,10 +77,58 @@ export interface Canvas extends CanvasState {
   name: string;
   entry: string;
   html: string;
+  capabilities: string[];
   actions: CanvasAction[];
 }
 
 export type CanvasSessionStatus = "running" | "waiting";
+
+export type CanvasVoiceState = "idle" | "recording" | "transcribing" | "thinking" | "speaking";
+
+export interface CanvasVoiceSnapshot {
+  available: boolean;
+  can_record: boolean;
+  can_speak: boolean;
+  state: CanvasVoiceState;
+}
+
+export interface CanvasVoiceEvent {
+  state: CanvasVoiceState;
+  level: number;
+  turn?: number;
+  user_text?: string;
+  agent_text?: string;
+  task_id?: string;
+  empty?: boolean;
+  can_record?: boolean;
+  can_speak?: boolean;
+}
+
+export type CanvasVoiceErrorCode =
+  | "capability_not_declared"
+  | "no_topic"
+  | "busy"
+  | "unsupported"
+  | "permission"
+  | "transcribe_failed"
+  | "send_failed"
+  | "speech_failed";
+
+export interface CanvasVoiceError {
+  code: CanvasVoiceErrorCode;
+  error?: string;
+}
+
+/** Optional host adapter that proxies button-driven voice turns for a `"voice"`-capable canvas. */
+export interface CanvasVoiceHost {
+  snapshot: () => CanvasVoiceSnapshot;
+  subscribe?: (onVoice: (event: CanvasVoiceEvent) => void, onError: (err: CanvasVoiceError) => void) => () => void;
+  start: () => void;
+  stop: (send: boolean) => void;
+  cancel: () => void;
+  speak: (text: string) => void;
+  shush: () => void;
+}
 
 /** Optional host adapter that maps opaque `MISTERMORPH_SESSION_ID` keys to live UI activity. */
 export interface CanvasSessionHost {
@@ -96,7 +146,12 @@ export type CanvasMessage =
   | { type: "watch"; sessions: string[] }
   | { type: "open_session"; session: string }
   | { type: "action"; action: string; args: Record<string, unknown> }
-  | { type: "refused"; action: string; code: "unknown_action" | "invalid_args" };
+  | { type: "refused"; action: string; code: "unknown_action" | "invalid_args" }
+  | { type: "voice_start" }
+  | { type: "voice_stop"; send: boolean }
+  | { type: "voice_cancel" }
+  | { type: "voice_speak"; text: string }
+  | { type: "voice_shush" };
 
 function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
@@ -116,11 +171,17 @@ export function normalizeCanvas(data: any): Canvas {
     const name = text(item?.name);
     if (name) actions.push({ name, confirm: item?.confirm !== false });
   }
+  const capabilities: string[] = [];
+  for (const item of Array.isArray(data?.capabilities) ? data.capabilities : []) {
+    const cap = text(item);
+    if (cap && !capabilities.includes(cap)) capabilities.push(cap);
+  }
   return {
     id: text(data?.id),
     name: text(data?.name) || text(data?.id),
     entry: text(data?.entry),
     html: typeof data?.html === "string" ? data.html : "",
+    capabilities,
     actions,
     ...normalizeCanvasState(data),
   };
@@ -172,6 +233,22 @@ export function readCanvasMessage(data: unknown, actions: CanvasAction[]): Canva
       const session = cleanSessionKey(message.session);
       return session ? { type: "open_session", session } : null;
     }
+    case "voice_start":
+      return { type: "voice_start" };
+    case "voice_stop": {
+      if (message.send !== undefined && typeof message.send !== "boolean") return null;
+      return { type: "voice_stop", send: message.send !== false };
+    }
+    case "voice_cancel":
+      return { type: "voice_cancel" };
+    case "voice_speak": {
+      if (typeof message.text !== "string") return null;
+      const line = message.text.trim();
+      if (!line || line.length > CANVAS_SPEAK_MAX) return null;
+      return { type: "voice_speak", text: line };
+    }
+    case "voice_shush":
+      return { type: "voice_shush" };
     default:
       return null;
   }
@@ -191,6 +268,8 @@ export interface CanvasSessionOptions {
   uiState?: { read: () => unknown; write: (value: unknown) => void };
   /** Optional host adapter for watching and opening opaque conversation sessions. */
   sessions?: CanvasSessionHost;
+  /** Optional host adapter for proxying button-driven voice turns when `"voice"` is declared. */
+  voice?: CanvasVoiceHost;
   /** How often the state is read again while the page is open. */
   pollMs?: number;
   /** Whether the page is beside a chat (default true): its actions' tasks run there. */
@@ -201,6 +280,7 @@ export interface CanvasSessionOptions {
 export function openCanvasSession(options: CanvasSessionOptions) {
   const { canvas } = options;
   const pollMs = options.pollMs ?? 3000;
+  const hasVoice = canvas.capabilities.includes(CANVAS_CAPABILITY_VOICE);
   let post: ((message: string) => void) | null = null;
   let closed = false;
   let busy = false;
@@ -208,10 +288,23 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let watchedSessions: string[] = [];
   let lastSessionsJSON = "";
+  let unsubscribeVoice: (() => void) | undefined;
 
   const send = (message: Record<string, unknown>) => {
     if (!closed) post?.(JSON.stringify(message));
   };
+
+  function routeVoice(run: (voice: CanvasVoiceHost) => void) {
+    if (!hasVoice) {
+      send({ type: "voice_error", code: "capability_not_declared" });
+      return;
+    }
+    if (options.chat === false || !options.voice) {
+      send({ type: "voice_error", code: "no_topic" });
+      return;
+    }
+    run(options.voice);
+  }
 
   function pushSessions(always: boolean) {
     if (closed || (!always && !watchedSessions.length)) return;
@@ -294,10 +387,26 @@ export function openCanvasSession(options: CanvasSessionOptions) {
           send({
             type: "init",
             actions: canvas.actions.map((action) => action.name),
+            ...(canvas.capabilities.length ? { capabilities: canvas.capabilities } : {}),
             state: canvas.state,
             ui_state: options.uiState?.read() ?? null,
             chat: options.chat !== false,
+            ...(hasVoice
+              ? {
+                  voice:
+                    options.chat !== false && options.voice
+                      ? options.voice.snapshot()
+                      : { available: false, can_record: false, can_speak: false, state: "idle" },
+                }
+              : {}),
           });
+          if (hasVoice && options.chat !== false && options.voice?.subscribe) {
+            unsubscribeVoice?.();
+            unsubscribeVoice = options.voice.subscribe(
+              (event) => send({ type: "voice", ...event }),
+              (err) => send({ type: "voice_error", ...err }),
+            );
+          }
           // The plugin's hooks, and its actions' tasks, write the state when they get there: it
           // is read again for as long as the page is open.
           poll();
@@ -321,6 +430,22 @@ export function openCanvasSession(options: CanvasSessionOptions) {
           return;
         case "action":
           void act(message.action, message.args);
+          return;
+        case "voice_start":
+          routeVoice((voice) => voice.start());
+          return;
+        case "voice_stop":
+          routeVoice((voice) => voice.stop(message.send));
+          return;
+        case "voice_cancel":
+          routeVoice((voice) => voice.cancel());
+          return;
+        case "voice_speak":
+          routeVoice((voice) => voice.speak(message.text));
+          return;
+        case "voice_shush":
+          routeVoice((voice) => voice.shush());
+          return;
       }
     },
     notifySessions() {
@@ -331,6 +456,12 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       post = null;
       watchedSessions = [];
       unsubscribeSessions?.();
+      unsubscribeVoice?.();
+      unsubscribeVoice = undefined;
+      if (hasVoice && options.voice) {
+        options.voice.cancel();
+        options.voice.shush();
+      }
       if (timer) clearTimeout(timer);
       timer = null;
     },

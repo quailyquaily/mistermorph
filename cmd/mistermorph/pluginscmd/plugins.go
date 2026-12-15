@@ -215,6 +215,9 @@ func printPreview(out io.Writer, p plugins.Preview) {
 	}
 	if p.Canvas != nil {
 		fmt.Fprintf(out, "\n  Adds a page to the Console: %s\n", p.Canvas.Title)
+		if len(p.Canvas.Capabilities) > 0 {
+			fmt.Fprintf(out, "    Capabilities: %s\n", strings.Join(p.Canvas.Capabilities, ", "))
+		}
 	}
 	if len(p.Skills) == 0 && len(p.Hooks) == 0 {
 		fmt.Fprintln(out, "\n  It has no skills and no hooks.")

@@ -21,6 +21,7 @@ import {
   type CanvasAction,
   type CanvasSession,
   type CanvasSessionHost,
+  type CanvasVoiceHost,
 } from "../../lib/pluginCanvas";
 
 /** The most of one value the question shows; past it, the value is cut with "…". */
@@ -67,6 +68,8 @@ export function PluginCanvasView(props: {
   onTaskStarted?: (taskId: string) => void;
   /** Optional host adapter for watching and opening opaque conversation sessions. */
   sessions?: CanvasSessionHost;
+  /** Optional host adapter for proxying button-driven voice turns when `"voice"` is declared. */
+  voice?: CanvasVoiceHost;
   class?: string;
   style?: { height?: number };
 }) {
@@ -109,6 +112,7 @@ export function PluginCanvasView(props: {
         confirm: ask,
         chat: Boolean(untracked(() => props.topicId)),
         sessions: props.sessions,
+        voice: props.voice,
         readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", plugin))),
         sendAction: async (action, args) => {
           // The chat it is beside now: a task runs there.

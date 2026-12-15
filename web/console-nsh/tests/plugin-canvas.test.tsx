@@ -5,6 +5,7 @@ import { openConsole } from "./harness";
 import {
   CANVAS_MESSAGE_MAX,
   CANVAS_SESSION_MAX,
+  CANVAS_SPEAK_MAX,
   CANVAS_UI_STATE_MAX,
   CANVAS_WATCH_SESSIONS_MAX,
   canvasActionArgs,
@@ -20,6 +21,8 @@ import {
   type CanvasAction,
   type CanvasSessionStatus,
 } from "../lib/pluginCanvas";
+import { createCanvasVoiceController } from "../lib/canvasVoice";
+import type { ConversationReply } from "../components/chat/voiceConversation";
 import { canvasArgRows } from "../components/plugins/PluginCanvasView";
 import { splitArtifactSegments } from "../components/chat/ChatRichContent";
 
@@ -583,4 +586,210 @@ test("a message names a plugin by one of its skills", () => {
   expect(pluginReferences("show $achievements:show and $Daily-Mood:log.")).toEqual(["achievements", "daily-mood"]);
   // A name alone is a skill's, not a plugin's.
   expect(pluginReferences("use $board. and $notes-, not a$b:c or $x: y")).toEqual([]);
+});
+
+function makeWavBase64(samples: number[], rate = 8000): string {
+  const dataBytes = samples.length * 2;
+  const buf = new Uint8Array(44 + dataBytes);
+  const view = new DataView(buf.buffer);
+  const put = (at: number, tag: string) => {
+    for (let i = 0; i < tag.length; i++) buf[at + i] = tag.charCodeAt(i);
+  };
+  put(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  put(8, "WAVE");
+  put(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  put(36, "data");
+  view.setUint32(40, dataBytes, true);
+  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i], true);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < buf.length; i += 3) {
+    const a = buf[i];
+    const b = i + 1 < buf.length ? buf[i + 1] : 0;
+    const c = i + 2 < buf.length ? buf[i + 2] : 0;
+    out += alphabet[a >> 2];
+    out += alphabet[((a & 3) << 4) | (b >> 4)];
+    out += i + 1 < buf.length ? alphabet[((b & 15) << 2) | (c >> 6)] : "=";
+    out += i + 2 < buf.length ? alphabet[c & 63] : "=";
+  }
+  return out;
+}
+
+test("voice messages validate strictly and require the voice capability beside a chat", () => {
+  expect(readCanvasMessage('{"type":"voice_start"}', ACTIONS)).toEqual({ type: "voice_start" });
+  expect(readCanvasMessage('{"type":"voice_stop"}', ACTIONS)).toEqual({ type: "voice_stop", send: true });
+  expect(readCanvasMessage('{"type":"voice_stop","send":false}', ACTIONS)).toEqual({ type: "voice_stop", send: false });
+  expect(readCanvasMessage('{"type":"voice_cancel"}', ACTIONS)).toEqual({ type: "voice_cancel" });
+  expect(readCanvasMessage('{"type":"voice_shush"}', ACTIONS)).toEqual({ type: "voice_shush" });
+  expect(readCanvasMessage('{"type":"voice_speak","text":" Hey there. "}', ACTIONS)).toEqual({
+    type: "voice_speak",
+    text: "Hey there.",
+  });
+  for (const bad of [
+    '{"type":"voice_stop","send":"yes"}',
+    '{"type":"voice_speak"}',
+    '{"type":"voice_speak","text":"   "}',
+    JSON.stringify({ type: "voice_speak", text: "x".repeat(CANVAS_SPEAK_MAX + 1) }),
+  ]) {
+    expect({ bad, heard: readCanvasMessage(bad, ACTIONS) }).toEqual({ bad, heard: null });
+  }
+
+  // Without `capabilities: ["voice"]`, voice bridge calls are refused.
+  const plain = session();
+  plain.live.receive('{"type":"ready"}');
+  plain.posted.length = 0;
+  plain.live.receive('{"type":"voice_start"}');
+  expect(plain.posted).toEqual([{ type: "voice_error", code: "capability_not_declared" }]);
+  plain.live.close();
+
+  // With `capabilities: ["voice"]` but no chat (`chat: false`), voice bridge calls answer `no_topic`.
+  const standalone = session({
+    canvas: normalizeCanvas({ ...CANVAS, capabilities: ["voice"] }),
+    chat: false,
+  });
+  standalone.live.receive('{"type":"ready"}');
+  expect(standalone.posted[0].capabilities).toEqual(["voice"]);
+  expect(standalone.posted[0].voice).toEqual({ available: false, can_record: false, can_speak: false, state: "idle" });
+  standalone.posted.length = 0;
+  standalone.live.receive('{"type":"voice_start"}');
+  expect(standalone.posted).toEqual([{ type: "voice_error", code: "no_topic" }]);
+  standalone.live.close();
+});
+
+test("a voice-capable canvas runs a button-driven turn with mic levels, cues and lip-sync levels", async () => {
+  let onMicLevel = null as ((level: number) => void) | null;
+  const spokenTexts: string[] = [];
+  const submitted: string[] = [];
+  let liveReply: ConversationReply | null = null;
+  let resolvePlay = null as ((res: { ok: boolean }) => void) | null;
+  const wav = makeWavBase64(new Array(800).fill(16384), 8000);
+
+  const controller = createCanvasVoiceController({
+    endpointRef: () => "default",
+    canTranscribe: async () => true,
+    canSpeak: async () => true,
+    transcribe: async () => "Je voudrais un café",
+    speak: async (_ref, text) => {
+      spokenTexts.push(text);
+      return { data: wav, type: "audio/wav" };
+    },
+    send: async (text) => {
+      submitted.push(text);
+      return "task_call_1";
+    },
+    reply: (taskId) => (taskId === "task_call_1" ? liveReply : null),
+    recorder: {
+      available: () => true,
+      support: async () => "",
+      levels: () => true,
+      start: async () => ({ ok: true }),
+      stop: async () => ({ id: "f1", name: "turn.webm", size: 120, type: "audio/webm", preview: "" }),
+      cancel: () => {},
+      onLevel: (fn) => {
+        onMicLevel = fn;
+        return () => {
+          onMicLevel = null;
+        };
+      },
+      onEnded: () => () => {},
+    },
+    player: {
+      available: () => true,
+      play: () =>
+        new Promise((resolve) => {
+          resolvePlay = resolve;
+        }),
+      stop: () => {
+        resolvePlay?.({ ok: false });
+        resolvePlay = null;
+      },
+    },
+    stepMs: 20,
+  });
+
+  const s = session({
+    canvas: normalizeCanvas({ ...CANVAS, capabilities: ["voice"] }),
+    voice: controller,
+  });
+  s.live.receive('{"type":"ready"}');
+  await tick(10);
+  expect(s.posted.some((msg) => msg.type === "voice" && msg.can_record === true && msg.can_speak === true)).toBe(true);
+  s.posted.length = 0;
+
+  // Person taps to start speaking.
+  s.live.receive('{"type":"voice_start"}');
+  await tick(10);
+  onMicLevel?.(0.62);
+  expect(s.posted).toEqual([
+    { type: "voice", state: "recording", level: 0 },
+    { type: "voice", state: "recording", level: 0.62 },
+  ]);
+  s.posted.length = 0;
+
+  // Person taps to finish turn and let the character respond.
+  s.live.receive('{"type":"voice_stop"}');
+  await tick(10);
+  expect(submitted).toEqual(["Je voudrais un café"]);
+  expect(s.posted.map((m) => m.state)).toEqual(["transcribing", "thinking", "thinking"]);
+  expect(s.posted.at(-1)?.task_id).toBe("task_call_1");
+  s.posted.length = 0;
+
+  // Streaming reply arrives cleanly with markdown emphasis.
+  liveReply = { text: "Un café, *encore*?", done: true, failed: false };
+  controller.notifyReply();
+  await tick(30);
+  expect(spokenTexts).toEqual(["Un café, encore?"]);
+  const speakingMsg = s.posted.find((m) => m.type === "voice" && m.state === "speaking");
+  expect(speakingMsg?.level).toBeGreaterThan(0.4);
+
+  resolvePlay?.({ ok: true });
+  await tick(15);
+  expect(s.posted.at(-1)).toEqual({
+    type: "voice",
+    state: "idle",
+    level: 0,
+    turn: 1,
+    agent_text: "Un café, encore?",
+  });
+
+  s.live.close();
+  controller.dispose();
+});
+
+test("the desktop canvas panel expands over the conversation and restores without unmounting", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    height: 800,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:chat-canvas-maximize");
+
+  const sidebarWidth = app.layout("id:chat-right-panel")!.width;
+  expect(Math.abs(sidebarWidth - 440)).toBeLessThan(2);
+
+  await app.press("id:chat-canvas-maximize");
+  await app.waitUntil(() => app.layout("id:chat-right-panel")!.width > 800);
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+  expect(app.shows("id:chat-canvas-edge")).toBe(false);
+
+  await app.press("id:chat-canvas-maximize");
+  await app.waitUntil(() => Math.abs(app.layout("id:chat-right-panel")!.width - 440) < 2);
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+  expect(app.shows("id:chat-canvas-edge")).toBe(true);
 });
