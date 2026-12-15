@@ -60,48 +60,57 @@ func claudeArgs(id string, resume, bypass bool) []string {
 // task is one user line on stdin; it ends with its `result` line, and the process waits for the
 // next task.
 func (s *session) claude(ctx context.Context, req Request) (output string, run coderusage.Run, quota *coderusage.Quota, err error) {
-	output, run, quota, retryFresh, err := s.claudeOnce(ctx, req)
+	output, run, quota, retryFresh, err := s.claudeOnce(ctx, req, true)
 	if retryFresh {
 		if s.rpc != nil {
 			s.rpc.close()
 			s.rpc = nil
 		}
 		s.setID("")
-		s.resumable, s.seeded = false, false
-		output, run, quota, _, err = s.claudeOnce(ctx, req)
+		s.resumable = false
+		output, run, quota, _, err = s.claudeOnce(ctx, req, false)
 	}
 	return output, run, quota, err
 }
 
-func (s *session) claudeOnce(ctx context.Context, req Request) (output string, run coderusage.Run, quota *coderusage.Quota, retryFresh bool, err error) {
+func (s *session) claudeOnce(ctx context.Context, req Request, allowSeed bool) (output string, run coderusage.Run, quota *coderusage.Quota, retryFresh bool, err error) {
 	run.Backend = coderusage.BackendClaude
 	task := &claudeTask{s: s, req: req}
 	started := false
 	seededResume := false
+	resume := false
+	launchID := ""
 	if s.rpc == nil {
 		// A session that never got as far as a reply may not be on disk: it starts over.
-		resume := s.id != "" && s.resumable
-		if !resume {
-			s.setID(uuid.NewString())
-			s.resumable = false
-		} else if s.seeded {
+		resume = s.id != "" && s.resumable
+		switch {
+		case resume:
+			launchID = s.id
+		case allowSeed && s.id == "" && strings.TrimSpace(req.SessionID) != "":
+			launchID = strings.TrimSpace(req.SessionID)
+			resume = true
 			seededResume = true
+		default:
+			launchID = uuid.NewString()
+			s.setID("")
+			s.resumable = false
 		}
-		s.rpc, err = startProcess(req, true, claudeArgs(s.id, resume, req.BypassApprovals)...)
+		s.rpc, err = startProcess(req, true, claudeArgs(launchID, resume, req.BypassApprovals)...)
 		if err != nil {
 			return
 		}
 		started = true
 	} else {
 		task.between()
-	}
-	if s.id != "" {
-		reportSession(req, s.id)
+		if s.id != "" {
+			reportSession(req, s.id)
+		}
 	}
 	if req.Process != nil {
 		req.Process(s.rpc.cmd.Process.Pid)
 	}
 	heard := false
+	confirmedSeed := false
 	defer func() {
 		output, run.Models, run.Turns, quota = task.answer(), task.models, task.turns, task.quota
 		if err == nil && output == "" {
@@ -131,6 +140,17 @@ func (s *session) claudeOnce(ctx context.Context, req Request) (output string, r
 		}
 		heard = true
 		done, e := task.line(ctx, m.line)
+		if seededResume && !confirmedSeed {
+			confirmedSeed = true
+			s.resumable = true
+			if s.sessionID() == "" {
+				s.setID(launchID)
+				reportSession(req, launchID)
+			}
+		} else if started && !resume && s.sessionID() == "" {
+			s.setID(launchID)
+			reportSession(req, launchID)
+		}
 		if e != nil {
 			err = e
 			return
@@ -249,6 +269,9 @@ func (t *claudeTask) line(ctx context.Context, line []byte) (done bool, err erro
 	case "control_request":
 		return false, t.control(ctx, p)
 	case "result":
+		if claudeString(p, "parent_tool_use_id") != "" {
+			return false, nil
+		}
 		t.finish(p)
 		return true, nil
 	}

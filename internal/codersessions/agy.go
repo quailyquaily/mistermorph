@@ -100,19 +100,14 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			return fmt.Errorf("agy needs a user answer (%s): %s", m.Method, m.Params)
 		}
 		pendingPerm = m.ID
-		var p struct {
-			ToolCall struct {
-				Title string `json:"title"`
-			} `json:"toolCall"`
-			Options []struct {
-				ID   string `json:"optionId"`
-				Name string `json:"name"`
-				Kind string `json:"kind"`
-			} `json:"options"`
-		}
+		var p agyPermissionParams
 		if err := json.Unmarshal(m.Params, &p); err != nil {
 			pendingPerm = nil
 			return err
+		}
+		planText, planSteps := agyPermissionPlan(p)
+		if planText != "" || len(planSteps) > 0 {
+			emitStream(req, Event{Kind: EventPlan, Text: planText, Plan: planSteps})
 		}
 		choice := -1
 		if req.BypassApprovals {
@@ -123,7 +118,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 				}
 			}
 		} else {
-			q := Question{Text: p.ToolCall.Title, ChoicesOnly: true}
+			q := Question{Text: firstNonEmptyString(p.ToolCall.Title, planText), ChoicesOnly: true}
 			for _, o := range p.Options {
 				q.Options = append(q.Options, o.Name)
 			}
@@ -166,8 +161,12 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 		openAuthErr := func(err error) bool {
 			return coderusage.IsAgyAuthError(err.Error()) || strings.Contains(strings.ToLower(err.Error()), "auth")
 		}
+		resumeID := s.id
+		if resumeID == "" {
+			resumeID = strings.TrimSpace(req.SessionID)
+		}
 		opened := false
-		if s.id != "" {
+		if resumeID != "" {
 			method := ""
 			if _, ok := capabilities.AgentCapabilities.SessionCapabilities["resume"]; ok {
 				method = "session/resume"
@@ -176,7 +175,7 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 			}
 			if method != "" {
 				// No handler during reopen: session/load replays earlier conversation messages.
-				raw, err = r.call(initCtx, method, map[string]any{"sessionId": s.id, "cwd": req.CWD, "mcpServers": []any{}}, nil)
+				raw, err = r.call(initCtx, method, map[string]any{"sessionId": resumeID, "cwd": req.CWD, "mcpServers": []any{}}, nil)
 				if err == nil {
 					opened = true
 				} else if openAuthErr(err) {
@@ -212,6 +211,8 @@ func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run,
 		}
 		if result.SessionID != "" {
 			s.setID(result.SessionID)
+		} else if opened && resumeID != "" {
+			s.setID(resumeID)
 		}
 		s.model = result.Models.Current
 		if s.id == "" {
@@ -290,4 +291,60 @@ func (s *session) acpAwaitCancelled() bool {
 			_ = s.rpc.reply(m.ID, grokPending{method: strings.TrimPrefix(m.Method, "_")}.cancelled())
 		}
 	}
+}
+
+type agyPermissionParams struct {
+	PlanContent string         `json:"planContent"`
+	Plan        string         `json:"plan"`
+	Entries     []acpPlanEntry `json:"entries"`
+	ToolCall    struct {
+		Title     string          `json:"title"`
+		Kind      string          `json:"kind"`
+		Content   json.RawMessage `json:"content"`
+		RawInput  json.RawMessage `json:"rawInput"`
+		RawOutput json.RawMessage `json:"rawOutput"`
+		Entries   []acpPlanEntry  `json:"entries"`
+	} `json:"toolCall"`
+	Options []struct {
+		ID   string `json:"optionId"`
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+	} `json:"options"`
+}
+
+// agyPermissionPlan extracts plan content from an agy session/request_permission payload so plan
+// approvals reach the event stream as EventPlan without falsely tagging regular tool approvals.
+func agyPermissionPlan(p agyPermissionParams) (string, []PlanStep) {
+	steps := acpPlanSteps(p.Entries)
+	if len(steps) == 0 {
+		steps = acpPlanSteps(p.ToolCall.Entries)
+	}
+	text := strings.TrimSpace(firstNonEmptyString(p.PlanContent, p.Plan))
+	var rawIn struct {
+		PlanContent string         `json:"planContent"`
+		Plan        string         `json:"plan"`
+		Content     string         `json:"content"`
+		Entries     []acpPlanEntry `json:"entries"`
+	}
+	if len(p.ToolCall.RawInput) > 0 && json.Unmarshal(p.ToolCall.RawInput, &rawIn) == nil {
+		if text == "" {
+			text = strings.TrimSpace(firstNonEmptyString(rawIn.PlanContent, rawIn.Plan))
+		}
+		if len(steps) == 0 {
+			steps = acpPlanSteps(rawIn.Entries)
+		}
+	}
+	isPlanTool := strings.Contains(strings.ToLower(p.ToolCall.Kind), "plan") ||
+		strings.Contains(strings.ToLower(p.ToolCall.Title), "plan")
+	if isPlanTool && text == "" {
+		text = strings.TrimSpace(firstNonEmptyString(
+			acpContentText(p.ToolCall.Content),
+			rawIn.Content,
+			acpRawOutputText(p.ToolCall.RawOutput),
+		))
+	}
+	if len(steps) == 0 && text != "" {
+		steps = codexPlanSteps(text)
+	}
+	return text, steps
 }

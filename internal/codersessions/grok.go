@@ -295,7 +295,11 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 		}
 		return s.rpc.call(ctx, method, params, nil)
 	}
-	if s.id != "" {
+	resumeID := s.id
+	if resumeID == "" {
+		resumeID = strings.TrimSpace(req.SessionID)
+	}
+	if resumeID != "" {
 		method := ""
 		if _, ok := capabilities.AgentCapabilities.SessionCapabilities["resume"]; ok {
 			method = "session/resume"
@@ -303,8 +307,17 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 			method = "session/load"
 		}
 		if method != "" {
-			raw, err = open(method, map[string]any{"sessionId": s.id, "cwd": req.CWD, "mcpServers": []any{}})
+			raw, err = open(method, map[string]any{"sessionId": resumeID, "cwd": req.CWD, "mcpServers": []any{}})
 			if err == nil {
+				var result struct {
+					SessionID string `json:"sessionId"`
+				}
+				_ = json.Unmarshal(raw, &result)
+				if result.SessionID != "" {
+					s.setID(result.SessionID)
+				} else {
+					s.setID(resumeID)
+				}
 				s.grokModel(raw)
 				return nil
 			}

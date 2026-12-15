@@ -516,6 +516,16 @@ func TestTextStreamReconcile(t *testing.T) {
 			wantBuf:    "I will run it.\n\nit.",
 			wantDeltas: []string{"I will run it.", "\n\n", "it."},
 		},
+		{
+			name: "post-tool result sharing prefix with pre-tool text preserves paragraph boundary",
+			setup: func(ts *textStream, req Request) {
+				ts.write(req, "Checking")
+				ts.onTool()
+			},
+			finalText:  "Checking complete.",
+			wantBuf:    "Checking\n\nChecking complete.",
+			wantDeltas: []string{"Checking", "\n\n", "Checking complete."},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

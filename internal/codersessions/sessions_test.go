@@ -226,14 +226,30 @@ func fakeServer() {
 				activeTurnID = fmt.Sprint(count)
 				continue
 			}
-			if task == "approve" || task == "question" {
+			if task == "approve" || task == "question" || task == "plan-permission" {
 				pending = m.ID
 				pendingTask = task
 				method := "item/commandExecution/requestApproval"
 				params := map[string]any{"command": "echo test"}
 				if backend == "agy" {
 					method = "session/request_permission"
-					params = map[string]any{"toolCall": map[string]any{"title": "run echo test"}, "options": []any{map[string]any{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, map[string]any{"optionId": "no", "name": "Deny", "kind": "reject_once"}}}
+					if task == "plan-permission" {
+						params = map[string]any{
+							"toolCall": map[string]any{
+								"title": "Approve implementation plan",
+								"kind":  "plan",
+								"content": []any{
+									map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "1. Edit main.go\n2. Run tests"}},
+								},
+							},
+							"options": []any{
+								map[string]any{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+								map[string]any{"optionId": "no", "name": "Deny", "kind": "reject_once"},
+							},
+						}
+					} else {
+						params = map[string]any{"toolCall": map[string]any{"title": "run echo test"}, "options": []any{map[string]any{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, map[string]any{"optionId": "no", "name": "Deny", "kind": "reject_once"}}}
+					}
 				}
 				if task == "question" {
 					method = "item/tool/requestUserInput"

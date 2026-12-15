@@ -78,26 +78,25 @@ func (ts *textStream) reconcile(req Request, finalText string) {
 		strings.HasSuffix(trimmedFull, "\n"+trimmedFinal) {
 		return
 	}
-	if strings.HasPrefix(finalText, full) {
-		if rem := finalText[len(full):]; rem != "" {
-			ts.needBreak = false
-			ts.write(req, rem)
+	if !ts.needBreak {
+		if strings.HasPrefix(finalText, full) {
+			if rem := finalText[len(full):]; rem != "" {
+				ts.write(req, rem)
+			}
+			return
 		}
-		return
-	}
-	if strings.HasPrefix(trimmedFinal, full) {
-		if rem := trimmedFinal[len(full):]; rem != "" {
-			ts.needBreak = false
-			ts.write(req, rem)
+		if strings.HasPrefix(trimmedFinal, full) {
+			if rem := trimmedFinal[len(full):]; rem != "" {
+				ts.write(req, rem)
+			}
+			return
 		}
-		return
-	}
-	if strings.HasPrefix(trimmedFinal, trimmedFull) {
-		if rem := trimmedFinal[len(trimmedFull):]; rem != "" {
-			ts.needBreak = false
-			ts.write(req, rem)
+		if strings.HasPrefix(trimmedFinal, trimmedFull) {
+			if rem := trimmedFinal[len(trimmedFull):]; rem != "" {
+				ts.write(req, rem)
+			}
+			return
 		}
-		return
 	}
 	if seg != "" {
 		if strings.HasPrefix(finalText, seg) {
@@ -145,9 +144,10 @@ func paragraphSeparator(prev, next string) string {
 }
 
 type acpToolState struct {
-	name   string
-	title  string
-	output strings.Builder
+	name    string
+	title   string
+	started bool
+	output  strings.Builder
 }
 
 type acpToolTracker struct {
@@ -191,8 +191,20 @@ func (tr *acpToolTracker) emit(req Request, updateKind, id, name, title, status 
 		st.output.WriteString(chunkOut)
 	}
 	lowerStatus := strings.ToLower(strings.TrimSpace(status))
-	isTerminal := updateKind == "tool_call_update" && (lowerStatus == "completed" || lowerStatus == "failed" || lowerStatus == "cancelled" || lowerStatus == "canceled" || lowerStatus == "error")
+	isTerminalStatus := lowerStatus == "completed" || lowerStatus == "failed" || lowerStatus == "cancelled" || lowerStatus == "canceled" || lowerStatus == "error"
+	isTerminal := (updateKind == "tool_call_update" || updateKind == "tool_call") && isTerminalStatus
 	if isTerminal {
+		if updateKind == "tool_call" && !st.started {
+			st.started = true
+			emitStream(req, Event{
+				Kind:   EventToolCall,
+				ID:     id,
+				Name:   resolvedName,
+				Title:  resolvedTitle,
+				Status: "started",
+				Input:  inputStr,
+			})
+		}
 		finalOut := st.output.String()
 		if finalOut == "" {
 			finalOut = chunkOut
@@ -208,6 +220,7 @@ func (tr *acpToolTracker) emit(req Request, updateKind, id, name, title, status 
 		})
 		return
 	}
+	st.started = true
 	if status == "" {
 		if updateKind == "tool_call" {
 			status = "started"

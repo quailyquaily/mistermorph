@@ -45,8 +45,6 @@ type session struct {
 	tokenTotal    int64
 	// Claude Code: whether the session is on disk (reopened with --resume).
 	resumable bool
-	// seeded is true when s.id was seeded from Request.SessionID on a cold start for this turn.
-	seeded bool
 }
 
 func (s *session) setID(id string) {
@@ -138,15 +136,6 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		old = s.rpc
 		s.rpc = nil
 	}
-	if s.sessionID() == "" && s.rpc == nil {
-		if seededID := strings.TrimSpace(req.SessionID); seededID != "" {
-			s.setID(seededID)
-			s.seeded = true
-			if req.Backend == "claude" {
-				s.resumable = true
-			}
-		}
-	}
 	s.bypass = req.BypassApprovals
 	s.command = req.Command
 	s.env = envKey
@@ -193,7 +182,6 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 			m.mu.Lock()
 		}
 		delete(m.draining, s)
-		s.seeded = false
 		cancel()
 		close(s.finished)
 		s.ownerGID = 0

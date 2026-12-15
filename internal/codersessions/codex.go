@@ -300,6 +300,9 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 			return map[string]any{"cwd": req.CWD, "approvalPolicy": policy, "sandbox": sandbox}
 		}
 		prevID := s.id
+		if prevID == "" {
+			prevID = strings.TrimSpace(req.SessionID)
+		}
 		resumed := prevID != ""
 		var raw json.RawMessage
 		if resumed {
