@@ -384,11 +384,15 @@ func TestGracefulMidTurnInterrupt(t *testing.T) {
 		var sessions Sessions
 		defer sessions.Close()
 		req, logPath := claudeRequest(t, "wait")
-		started := make(chan int, 1)
-		req.Process = func(pid int) {
-			select {
-			case started <- pid:
-			default:
+		var firstPID int
+		ready := make(chan struct{}, 1)
+		req.Process = func(pid int) { firstPID = pid }
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				select {
+				case ready <- struct{}{}:
+				default:
+				}
 			}
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -397,8 +401,7 @@ func TestGracefulMidTurnInterrupt(t *testing.T) {
 			_, err := sessions.Run(ctx, "topic-claude", req)
 			done <- err
 		}()
-		firstPID := <-started
-		time.Sleep(40 * time.Millisecond)
+		<-ready
 		cancel()
 		if err := <-done; err != context.Canceled {
 			t.Fatalf("err = %v, want context.Canceled", err)
