@@ -373,6 +373,59 @@ test("a second back press while the first navigation still loads only goes back 
   expect(at()).toBe("/e/default/todo");
 });
 
+test("on Android a quick second system Back while going back is handled, while a tapped agent does not swallow Back", async () => {
+  const expires = new Date(Date.now() + 86_400_000).toISOString();
+  let slow = false;
+  const authApi = {
+    "GET /auth/me": () => {
+      const delayed = slow;
+      slow = false;
+      return { delay: delayed ? 1500 : 0, body: { account: "console", expires_at: expires } };
+    },
+    "GET /proxy:/tasks": { body: { items: [] } },
+    "GET /proxy:/topics": { body: { items: [] } },
+  };
+
+  // TODO -> /overview, then two quick Android system Backs while /auth/me waits 1500 ms:
+  // both presses are handled (no ERR_NSH_TEST_NO_BACK) and the app lands back on TODO.
+  const phone = await openConsole({
+    platform: "android",
+    location: "/e/default/todo",
+    endpoints: [localEndpoint(), REMOTE],
+    api: authApi,
+  });
+  const at = () => String(phone.app.storage()[MOBILE_LOCATION_KEY] || "");
+  await phone.app.waitFor("id:mobile-nav-agent");
+  await phone.app.press("id:mobile-nav-agent");
+  await phone.app.waitFor("id:mobile-agents-overview");
+  await phone.app.press("id:mobile-agents-overview");
+  await phone.app.waitFor("id:overview-back");
+  await phone.app.waitUntil(() => at() === "/overview");
+
+  slow = true;
+  await phone.app.back();
+  expect(phone.app.shows("id:overview-page")).toBe(true);
+  await phone.app.back();
+  expect(phone.app.shows("id:overview-page")).toBe(true);
+  expect(at()).toBe("/e/default/todo");
+  await phone.app.waitFor("id:overview-page", { state: "gone", timeout: 4000 });
+  expect(at()).toBe("/e/default/todo");
+
+  // Re-open /overview, tap an online agent while /auth/me waits 1500 ms: system Back is not swallowed.
+  await phone.app.press("id:mobile-nav-agent");
+  await phone.app.waitFor("id:mobile-agents-overview");
+  await phone.app.press("id:mobile-agents-overview");
+  await phone.app.waitFor("id:overview-node-ep_remote");
+  await phone.app.waitUntil(() => at() === "/overview");
+
+  slow = true;
+  await phone.app.press("id:overview-node-ep_remote");
+  expect(phone.app.shows("id:overview-page")).toBe(true);
+  await expect(phone.app.back()).rejects.toMatchObject({ code: "ERR_NSH_TEST_NO_BACK" });
+  await phone.app.waitFor("id:overview-page", { state: "gone", timeout: 4000 });
+  expect(at().startsWith("/e/ep_remote/chat")).toBe(true);
+});
+
 test("the back button and address toggle sit at the phone bar's inset on a phone and at the desktop inset on wide windows", async () => {
   const phone = await openConsole({ width: 390, height: 844, location: "/overview", endpoints: [localEndpoint()] });
   await phone.app.waitFor("id:overview-back");

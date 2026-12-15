@@ -271,13 +271,37 @@ export function OverviewPage() {
   const failedProfileImages = signal<Record<string, boolean>>({});
   usePageError(() => err());
 
-  const canGoBack = () => currentPath() === "/overview" && Boolean(previousHistoryLocation());
+  // Tracks the path of an in-flight Back navigation started here, so a quick second Android Back
+  // stays handled as a no-op until the previous page commits instead of falling through to the
+  // system, without swallowing Back while a tapped agent or other forward navigation loads.
+  const leavingBackTo = signal("");
+  effect(() => {
+    const path = currentPath();
+    const target = untracked(leavingBackTo);
+    if (target && path !== target) leavingBackTo.set("");
+  });
+  const canGoBack = () => {
+    const path = currentPath();
+    if (path === "/overview") return Boolean(previousHistoryLocation());
+    return leavingBackTo() !== "" && path === leavingBackTo();
+  };
   function back() {
     if (untracked(currentPath) !== "/overview") return;
-    if (goBack()) return;
-    const prev = previousHistoryLocation();
-    if (prev) void goBackTo(prev);
-    else stepBackInBrowser();
+    batch(() => {
+      if (goBack()) {
+        const next = untracked(currentPath);
+        if (next !== "/overview") leavingBackTo.set(next);
+        return;
+      }
+      const prev = previousHistoryLocation();
+      if (prev) {
+        void goBackTo(prev);
+        const next = untracked(currentPath);
+        if (next !== "/overview") leavingBackTo.set(next);
+      } else {
+        stepBackInBrowser();
+      }
+    });
   }
   onSystemBack(canGoBack, back);
 
