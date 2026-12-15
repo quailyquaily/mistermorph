@@ -158,3 +158,19 @@ Tests (manager-verified): `test -z "$(gofmt -l .)" && go vet ./... && go test ./
 Not checked: live WeCom WebSocket against the cloud endpoint (no live credentials here); the Console UI (no UI change this round) was not looked at.
 
 Written outside dir: `/tmp/tmp.KpfD97YqT2` (a `mktemp` dir agy made; not named after the item).
+
+## factory · review · 2026-12-16 01:25
+head: a35ebc5a70270383592c7be30abcef2e976c8110
+verdict: fix
+fix:
+- [P1] cmd/mistermorph/consolecmd/serve.go:807: When the configuration load fails, only confirmed-owner mode is suspended and standard mode keeps its old authority. Removing WeCom from managed_runtimes while setting /home/morph/morta/Codework to a nonexistent directory leaves the old runtime undisabled with wecomPolicyPending=false. Revoke the affected authority before unrelated configuration validation, or disable the old connection when the new policy cannot be determined.
+- [P1] internal/wecom/runtime.go:673: Unpairing clears the permanent direct-message receipts, so previously processed undated messages execute again after re-pairing the same owner. Replaying the same message after re-pairing and enabling Direct Console launched the task twice. Keep replay protection across pairing changes and manage receipt capacity separately.
+notes:
+- [P2] internal/wecom/jobs.go:191: The definition digest cannot tell apart two job instances with identical definitions. Deleting and recreating a recurring job with the same ID, target, content and schedule keeps the default LegacyScheduleTriggerID and the same digest, so stale authorization and pending results still pass validation. Check a durable job-instance identifier as well.
+- [P2] internal/wecom/jobs.go:474: Recovery invalidates every delivery of a job when one stale result is found, including valid newer results. A pending recurring reminder followed by retirement of a one-time trigger changes the digest, so recovery also drops the newly generated one-time reminder. Invalidate only the affected run or revision.
+- [P3] web/console-nsh/pages/settings/sections/ChannelsSection.tsx:434: A failed clipboard write only logs a warning, so a denied clipboard shows the user no error. Surface it through the existing errorText state.
+
+What was reviewed: `origin/master...HEAD` (`5378c800`..`a35ebc5a`), 63 changed files.
+Validation (coder): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0, 181 packages ok, no failures; `git diff --check` passed; `nsh check` passed; `node --test scripts/type-scale.test.mjs` 4/4; the two changed Console test files passed (59s); all 7 language tables hold the same 67 `settings_wecom_*` keys; two throwaway Go-overlay reproductions failed, confirming the 2 P1 findings. Workspace clean, no files changed, no push/fetch/gh. Installs: none.
+Of the last review's 8 P1 items: 5 fixed, 3 incomplete (job-change/ID reuse only partly, config-reload revoke only partly, and the re-pair replay regression the receipt separation introduced). The personal-shortcut files are gone, the named core-package intrusions are reverted, and the Console save state, polling cleanup and type-scale check meet the request.
+Not checked: the full Console suite, a live WeCom WebSocket, and any manual UI look. The two P2 notes come from code-path analysis without separate database reproduction.
