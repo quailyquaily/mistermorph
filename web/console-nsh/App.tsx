@@ -1,6 +1,7 @@
 // The entry: read the host's boot data, restore the session and the language, start the router,
 // then mount the frame. Page logic lives in pages/, shared state in lib/.
 import { effect, keyboardFrame, mount, platform, safeArea, token, untracked, View } from "nsh";
+import "./lib/pageFrame";
 import "./assets/fonts/ibm-plex-sans-latin-400-normal.woff2";
 import "./assets/fonts/ibm-plex-sans-latin-400-italic.woff2";
 import "./assets/fonts/ibm-plex-sans-latin-500-normal.woff2";
