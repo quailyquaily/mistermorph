@@ -174,3 +174,21 @@ What was reviewed: `origin/master...HEAD` (`5378c800`..`a35ebc5a`), 63 changed f
 Validation (coder): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0, 181 packages ok, no failures; `git diff --check` passed; `nsh check` passed; `node --test scripts/type-scale.test.mjs` 4/4; the two changed Console test files passed (59s); all 7 language tables hold the same 67 `settings_wecom_*` keys; two throwaway Go-overlay reproductions failed, confirming the 2 P1 findings. Workspace clean, no files changed, no push/fetch/gh. Installs: none.
 Of the last review's 8 P1 items: 5 fixed, 3 incomplete (job-change/ID reuse only partly, config-reload revoke only partly, and the re-pair replay regression the receipt separation introduced). The personal-shortcut files are gone, the named core-package intrusions are reverted, and the Console save state, polling cleanup and type-scale check meet the request.
 Not checked: the full Console suite, a live WeCom WebSocket, and any manual UI look. The two P2 notes come from code-path analysis without separate database reproduction.
+
+## factory · plan · 2026-12-16 01:20
+**Fix round 3.** Work is each finding in the latest review's `fix:` list (2 × P1). No owner notes follow the review.
+
+**Behaviour (what the fixes must hold)**
+- A config load failure revokes the affected WeCom authority in every mode before unrelated validation, not only confirmed-owner mode: removing WeCom from `managed_runtimes` or pointing a workspace at a nonexistent directory must not leave the old runtime serving with stale authority.
+- Unpairing does not clear the permanent direct-message replay receipts: replaying the same message after re-pairing the same owner must not run the task twice.
+
+**Scope**
+- In: `cmd/mistermorph/consolecmd/serve.go`, `internal/wecom/runtime.go`, `internal/wecom/confirmed_chat.go`, and their tests.
+- Out on purpose: the P2/P3 notes (notes, not `fix:` items).
+
+**Decisions**
+- On a config load failure, suspend/disable the old WeCom authority for every mode (do not gate on confirmed-owner alone); when the new policy cannot be determined, disable the old connection rather than keep it.
+- Direct receipts stay permanent across pairing changes and keep their own capacity; only re-pair-scoped state (binding/epoch) is cleared.
+
+**Checking**
+- `test` (gofmt + `go vet ./...` + `go test ./...`); add/adjust a unit test for each fix. No UI change this round.
