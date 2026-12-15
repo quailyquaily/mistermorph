@@ -108,3 +108,28 @@ notes:
 - [P2] web/console-nsh/pages/settings/sections/ChannelsSection.tsx:572: Starting a new request every 2.5s invalidates the previous request's version; if responses stay slower than that, every result is dropped and pairing status never updates. Schedule the next request only after the previous finishes, and cancel the old poll on exit or endpoint change.
 - [P3] web/console-nsh/pages/settings/sections/ChannelsSection.tsx:434: A failed copy of the pairing command writes only console.warn, so the user sees no error. Surface copy failure through the existing error area, and ignore late callbacks after the panel unmounts to avoid recreating the timer.
 - [P3] web/console-nsh/pages/settings/store.ts:2419: WeCom shows the advanced-settings menu, but CHANNEL_CONFIG_GROUPS has no matching entry, so clicking it returns immediately. Hide the menu item for channels without a config group.
+
+## factory · plan · 2026-12-16 00:35
+**Fix round 2.** Work is each finding in the latest review's `fix:` list (8 × P1). No owner notes follow the review.
+
+**Behaviour (what fixes must hold)**
+- A direct-Console task whose run passes ~2s still gets exactly one accepted final reply: the progress notification must not burn the `req_id` of the final answer.
+- A WeCom job or trigger that changed after scheduling cannot send or resend stale results; a re-scheduled trigger ID cannot be consumed by an old run.
+- A dead proactive delivery (deleted job / closed heartbeat) cannot head-block the queue for other messages for ~24h.
+- On disconnect, the old connection loses execution authority in every mode, not only confirmed mode: no offline start/resume of tool actions.
+- A WeCom config reload that removes/rotates the channel revokes the old connection's authority before preparing other runtimes.
+- The permanent direct-message replay records must not share the 8192 confirmed-mode quota, and re-pairing clears them.
+- `TestRemoteSkillInstallMovesTheFetchedFilesIn` sets its expected initial directory permissions explicitly, so it passes under the runner's umask.
+
+**Scope**
+- In: `internal/wecom/{outbox.go,jobs.go,runtime.go,confirmed_chat.go}`, `cmd/mistermorph/consolecmd/serve.go`, `cmd/mistermorph/skillscmd/insight_remote_skill_install_test.go`, and their tests.
+- Out on purpose: the P2/P3 notes (notes, not `fix:` items).
+
+**Decisions**
+- Prefer WeCom-side state (definition/trigger snapshot) over new shared-package hooks for revision checks.
+- Direct-task callback uses a dedicated path or a reserved unique callback so it does not collide with the final `req_id`; keep `ProactiveLimit` non-zero for slow direct replies in production.
+- Disconnect revocation covers standard mode too; finished results delivered later go through the separated proactive path.
+- Permanent dedup records move to their own store/limit; re-pair wipes them.
+
+**Checking**
+- `test` (gofmt + `go vet ./...` + `go test ./...`); add/adjust unit tests for each fix. UI unchanged in this round (no UI finding in `fix:`).
