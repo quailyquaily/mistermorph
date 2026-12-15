@@ -12,6 +12,8 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
+	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/llminspect"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
@@ -32,6 +34,13 @@ type Runtime struct {
 	snap             runtimeSnapshot
 	selection        *llmselect.Store
 	buildDeps        runtimeBuildDependencies
+	// coderSessions persists warm coding CLI sessions across turns for the Runtime's lifetime.
+	coderSessions      codersessions.Sessions
+	coderUsageMu       sync.Mutex
+	coderUsageClosed   bool
+	coderUsageRecorder *coderusage.Recorder
+	closeOnce          sync.Once
+	closeErr           error
 	// jobs is the one job loop the runtime's channel bots, runtime API and RunJobs callers share.
 	jobs jobRunner
 }
@@ -71,6 +80,29 @@ func (rt *Runtime) Err() error {
 		return errRuntimeNil
 	}
 	return rt.snap.InitErr
+}
+
+// Close releases runtime-owned resources, including any warm coding CLI sessions.
+// Close is safe to call more than once.
+func (rt *Runtime) Close() error {
+	if rt == nil {
+		return nil
+	}
+	// Close coder sessions outside closeOnce so a re-entrant Close() from a busy turn's
+	// callback cannot deadlock waiting on closeOnce while an external Close() waits for
+	// that turn to reap.
+	rt.coderSessions.Close()
+	rt.closeOnce.Do(func() {
+		rt.coderUsageMu.Lock()
+		rt.coderUsageClosed = true
+		rec := rt.coderUsageRecorder
+		rt.coderUsageRecorder = nil
+		rt.coderUsageMu.Unlock()
+		if rec != nil {
+			rt.closeErr = errors.Join(rt.closeErr, rec.Close())
+		}
+	})
+	return rt.closeErr
 }
 
 func newRuntime(cfg Config, buildDeps runtimeBuildDependencies) *Runtime {
@@ -159,7 +191,7 @@ func (rt *Runtime) NewRunEngine(ctx context.Context, task string) (*PreparedRun,
 }
 
 func (rt *Runtime) NewRunEngineWithRegistry(ctx context.Context, task string, baseReg *tools.Registry) (*PreparedRun, error) {
-	return rt.newRunEngineWithRegistry(ctx, task, baseReg, "")
+	return rt.newRunEngineWithRegistry(ctx, task, baseReg, "", "")
 }
 
 func (rt *Runtime) resolveRunMainRoute(ctx context.Context, snap runtimeSnapshot, profile string) (llmutil.ResolvedRoute, error) {
@@ -182,7 +214,7 @@ func (rt *Runtime) resolveRunMainRoute(ctx context.Context, snap runtimeSnapshot
 	return llmutil.SelectRouteCandidate(route, selectionKey), nil
 }
 
-func (rt *Runtime) newRunEngineWithRegistry(ctx context.Context, task string, baseReg *tools.Registry, profile string) (prepared *PreparedRun, err error) {
+func (rt *Runtime) newRunEngineWithRegistry(ctx context.Context, task string, baseReg *tools.Registry, profile string, topicID string) (prepared *PreparedRun, err error) {
 	if rt == nil {
 		return nil, fmt.Errorf("runtime is nil")
 	}
@@ -303,13 +335,15 @@ func (rt *Runtime) newRunEngineWithRegistry(ctx context.Context, task string, ba
 		AgentConfig:       snap.AgentLimits.ToConfig(),
 		EngineToolsConfig: &engineToolsConfig,
 		ClientDecorator:   clientDecorator,
+		CoderSessions:     &rt.coderSessions,
 	})
 	if err != nil {
 		return nil, err
 	}
 	taskPrepared, err = runPreparer.PrepareEngine(ctx, taskruntime.RunRequest{
-		Task:       task,
-		LLMProfile: strings.TrimSpace(profile),
+		Task:              task,
+		LLMProfile:        strings.TrimSpace(profile),
+		CoderConversation: coderTopicScope(topicID),
 	})
 	if err != nil {
 		return nil, err

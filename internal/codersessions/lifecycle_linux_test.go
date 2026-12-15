@@ -549,8 +549,20 @@ func TestGrokCommandsEndWithTheTask(t *testing.T) {
 		if state := waitGone(helper, false, reapWithin); state != "" {
 			t.Fatalf("command %d is still in state %q after the task was cancelled", helper, state)
 		}
+		// Because grok acknowledged session/cancel cleanly within the grace window, the warm
+		// server process stays alive for subsequent turns until Close/Reset reaps it.
+		var nextServer int
+		req.Task = "ok"
+		req.Process = func(pid int) { nextServer = pid }
+		if out, err := sessions.Run(context.Background(), "chat", req); err != nil || out != "done" {
+			t.Fatalf("next turn after graceful cancel: out=%q err=%v", out, err)
+		}
+		if nextServer != server {
+			t.Fatalf("server pid = %d after graceful cancel, want warm pid %d", nextServer, server)
+		}
+		sessions.Close()
 		if state := waitGone(server, false, reapWithin); state != "" {
-			t.Fatalf("server %d is still in state %q after the task was cancelled", server, state)
+			t.Fatalf("server %d is still in state %q after Close", server, state)
 		}
 	})
 	for _, how := range []string{"reset", "close"} {

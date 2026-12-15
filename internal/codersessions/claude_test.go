@@ -128,16 +128,80 @@ func fakeClaude() {
 		}
 		tasks++
 		task := line.Message.Content
+		appendPromptLog(task)
 		write(map[string]any{"type": "system", "subtype": "init", "session_id": session})
 		switch task {
 		case "ok":
 			say("done")
 			result("done", false)
+		case "echo-env":
+			val := "ovr=" + os.Getenv("OVR_VAR")
+			say(val)
+			result(val, false)
+		case "result-only":
+			result("only-from-result", false)
+		case "partial-stream-full-assistant":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "Hello "}}})
+			say("Hello")
+			result("Hello world.", false)
+		case "partial-delta-full-assistant":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "Hello "}}})
+			say("Hello world.")
+			result("Hello world.", false)
 		case "first", "second":
 			write(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "allowed", "rateLimitType": "five_hour", "unifiedWindows": map[string]any{
 				"five_hour": map[string]any{"utilization": 0.1 * float64(tasks), "resetsAt": 4102444800, "status": "allowed"}}}})
 			say("answer to " + task)
 			result("answer to "+task, false)
+		case "stream-rich":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "thinking"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "thinking_delta", "thinking": "Checking repo"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "First "}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "part."}}})
+			say("First part.")
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash"}}})
+			write(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": "ls -la"}}}}})
+			write(map[string]any{"type": "tool_progress", "parent_tool_use_id": nil, "tool_name": "Bash", "tool_use_id": "toolu_1", "elapsed_time_seconds": 1})
+			write(map[string]any{"type": "user", "parent_tool_use_id": nil, "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "content": "main.go"}}}})
+			// Sub-agent activity carries parent_tool_use_id and must stay isolated from top-level reply.
+			write(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": "toolu_sub", "name": "Agent", "input": map[string]any{"prompt": "inspect"}}}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": "toolu_sub", "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "thinking"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": "toolu_sub", "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "thinking_delta", "thinking": "sub thought"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": "toolu_sub", "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": "toolu_sub", "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "SUBAGENT_SECRET"}}})
+			write(map[string]any{"type": "assistant", "parent_tool_use_id": "toolu_sub", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SUBAGENT_SECRET"}}}})
+			write(map[string]any{"type": "user", "parent_tool_use_id": nil, "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_sub", "is_error": true, "content": "sub failed"}}}})
+			write(map[string]any{"type": "unknown_line_type", "payload": 123})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": "Second part."}}})
+			say("Second part.")
+			result("Second part.", false)
+		case "two-blocks":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "First"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_stop", "index": 0}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "text_delta", "text": "Second"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_stop", "index": 1}})
+			write(map[string]any{"type": "assistant", "session_id": session, "parent_tool_use_id": nil, "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "First"}, map[string]any{"type": "text", "text": "Second"}}}})
+			result("FirstSecond", false)
+		case "subagent-result":
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text"}}})
+			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "Top level."}}})
+			write(map[string]any{"type": "result", "parent_tool_use_id": "toolu_sub", "session_id": "sub-session-leak", "result": "SECRET"})
+			result("Top level. Done.", false)
+		case "todo-plan":
+			write(map[string]any{"type": "assistant", "session_id": session, "parent_tool_use_id": nil, "message": map[string]any{"role": "assistant", "content": []any{
+				map[string]any{"type": "tool_use", "id": "toolu_todo", "name": "TodoWrite", "input": map[string]any{"todos": []any{
+					map[string]any{"content": "Inspect files", "status": "in_progress"},
+					map[string]any{"content": "Run tests", "status": "pending"},
+				}}},
+			}}})
+			say("planned")
+			result("planned", false)
 		case "tools":
 			write(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "thinking"}}})
 			say("Looking.")
@@ -230,6 +294,9 @@ func fakeClaude() {
 			fmt.Fprintln(os.Stderr, "boom: out of memory")
 			os.Exit(7)
 		case "fail":
+			result("API Error: overloaded", true)
+		case "fail-after-text":
+			say("Partial progress.")
 			result("API Error: overloaded", true)
 		default:
 			os.Exit(4)
