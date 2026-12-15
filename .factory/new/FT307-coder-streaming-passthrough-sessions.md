@@ -418,3 +418,6 @@ Installs: none.
 Test result: `umask 0022 && test -z "$(gofmt -l .)" && go vet ./... && go test ./...` → **PASS** (exit 0, manager re-run). The coder also ran `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` → PASS. The manager checked the P1 fix is load-bearing: removing the new `parent_tool_use_id` guard makes `TestClaudeSubagentResultDoesNotLeakOrEndTurn` fail with `out = "Top level.\n\nSECRET", want "Top level. Done."`, exactly the reported defect; the guard was restored and the worktree is clean at `decdeaae`.
 
 Not checked: live opt-in tests against the four real installed CLIs (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=…`) were not run, as in CI; the protocol paths use the repository's stand-in CLI harnesses. `cwd_bind_other.go` (non-Linux) was not exercised. No UI changed, so nothing to look at.
+
+## factory · 2026-12-15 09:20
+Moved review → new for the owner's round-4 verify pass: the owner's note of 2026-12-15 08:10 asked for a `new/` move, and the plan of 08:53 is already on the file. Round 4 of 3 by the owner's call.
