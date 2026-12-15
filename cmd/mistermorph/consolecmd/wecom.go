@@ -775,14 +775,23 @@ func (s *server) revokeWeComForReload(ctx context.Context, reader *viper.Viper) 
 	}
 }
 
-// Caller holds settingsWriteMu. Do not wait for a successful reload to stop
-// an existing task or invalidate a queued worker and its pending reply.
-func (s *server) suspendWeComOwner() {
-	if s.managed != nil {
-		s.managed.transitionMu.Lock()
-		defer s.managed.transitionMu.Unlock()
-		s.suspendWeComOwnerLocked(s.managed.wecom)
+// Caller holds settingsWriteMu. When the reload configuration cannot be loaded
+// or validated, the new WeCom policy cannot be determined: disable the old
+// runtime across every mode so stale authority cannot continue serving.
+func (s *server) disableWeComForReloadFailure(ctx context.Context) {
+	if s.managed == nil {
+		return
 	}
+	s.managed.transitionMu.Lock()
+	defer s.managed.transitionMu.Unlock()
+	s.managed.mu.Lock()
+	channel := s.managed.wecom
+	s.managed.mu.Unlock()
+	if channel == nil {
+		return
+	}
+	s.wecomPolicyPending = true
+	_ = channel.Disable(ctx, false)
 }
 
 func (s *server) suspendWeComOwnerLocked(channel *wecom.Runtime) {

@@ -805,7 +805,7 @@ func (s *server) reloadRuntimeConfig() error {
 	defer s.settingsWriteMu.Unlock()
 	reader, err := loadConsoleRuntimeConfig(s.cfg.configPath, s.cfg.runtimeOverrides)
 	if err != nil {
-		s.suspendWeComOwner()
+		s.disableWeComForReloadFailure(context.Background())
 		return err
 	}
 	// Also fence file edits and resolved secret changes *before* preparing
