@@ -875,6 +875,8 @@ test("the list has no composer: on a desktop Add is in the head, beside the sear
   expect(app.count("id:chat-composer-input")).toBe(0);
   expect(app.shows("id:todo-search")).toBe(true);
   expect(app.shows("label:Search jobs")).toBe(true);
+  expect(app.shows("id:todo-add-glyph.subtle")).toBe(true);
+  expect(app.shows("id:todo-add >> text:Add")).toBe(false);
   await app.press("id:todo-add");
   await app.waitFor("id:todo-task-editor");
   expect(app.value("id:todo-title")).toBe("Untitled job");
