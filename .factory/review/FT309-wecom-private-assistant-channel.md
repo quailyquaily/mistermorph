@@ -1,7 +1,7 @@
 ---
 source: pr #102
 branch: factory/FT309-wecom-private-assistant-channel
-round: 2
+round: 3
 ---
 # WeCom: paired private assistant channel in the Console
 
@@ -192,3 +192,20 @@ Not checked: the full Console suite, a live WeCom WebSocket, and any manual UI l
 
 **Checking**
 - `test` (gofmt + `go vet ./...` + `go test ./...`); add/adjust a unit test for each fix. No UI change this round.
+
+## factory · 2026-12-16 01:55
+Fix round 3 on `factory/FT309-wecom-private-assistant-channel` (start point `a35ebc5a`; `origin/master` `5378c800` already merged). Head `a2a68595`.
+
+Commits: `1e4706e5` disable WeCom across all modes on config load failure; `a2a68595` preserve permanent direct-message receipts across pairing changes.
+
+Both P1 findings from the last review are fixed, each with a test:
+- serve.go:807 — the `loadConsoleRuntimeConfig` failure path now calls `disableWeComForReloadFailure`, which sets `wecomPolicyPending = true` and disables the old connection in every WeCom mode (standard, confirmed-chat, confirmed-owner), instead of only suspending confirmed-owner mode. A failed load can no longer leave the old runtime serving with stale authority. `TestWeComConfigLoadFailureDisablesAllModes` covers standard mode (WeCom removed + nonexistent `/home/morph/morta/Codework`, and invalid YAML), confirmed-chat and confirmed-owner: runtime goes to `disabled`, `wecomPolicyPending` is `true`, and a login-triggered reload does not restart stale config.
+- runtime.go:673 — `Runtime.Control("unpair")`, `Runtime.initialize` credential/mode transitions, `store.bind` (re-pair) and `store.setEnabled(unpair=true)` no longer clear `state.DirectReceipts`; only re-pair-scoped state (Binding, Epoch, JobTargets, Tasks, Deliveries, Approvals, Turns) is cleared. Permanent direct receipts keep their own capacity (`maxDirectReceipts`), isolated from `maxChatReceipts`. `TestConsoleDirectReplayBlockedAcrossUnpairAndRePair` verifies an undated direct message processed before unpair is not executed again after re-pairing the same owner and re-enabling Direct Console, while new messages still run; `TestConsoleDirectReceiptsSeparatedFromConfirmedQuota` was updated to assert receipts survive unpair.
+
+Decisions: use `channel.Disable(ctx, false)` on config load failure (revokes execution authority in every mode without destroying a valid owner binding on a transient config typo); receipts preserved consistently across all four unpair/re-pair/credential-change paths.
+
+Installs: none.
+
+Tests (manager-verified): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (exit 0). Coder also ran `-race` on `internal/wecom` and the `consolecmd` WeCom tests: no failures.
+
+Not checked: live WeCom WebSocket against the cloud endpoint (no live credentials here); the Console UI (no UI change this round) was not looked at. Written outside dir: none.
