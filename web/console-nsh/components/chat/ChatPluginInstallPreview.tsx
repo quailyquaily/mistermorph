@@ -88,6 +88,9 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
           <If when={p().canvas}>
             <Param name={t("chat_canvas_label")}>
               <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().canvas}</Text>
+              <If when={p().canvasCapabilities?.length}>
+                <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{p().canvasCapabilities.join(", ")}</Text>
+              </If>
             </Param>
           </If>
           <If when={p().skipped.length}>

@@ -176,6 +176,7 @@ import {
 import { t } from "../../components/chat/i18n";
 import { createVoiceInput, voiceErrorKey } from "../../components/chat/voice";
 import { createVoiceConversation, followReply, NOTHING_REPLIED, type ConversationReply } from "../../components/chat/voiceConversation";
+import { createCanvasVoiceController } from "../../lib/canvasVoice";
 import { createTodoJobControl } from "../../components/chat/todoJob";
 import { attentionWorks, isPinnedTopic, SOLO_THREAD_GROUPS, topicAttention } from "../../lib/core/solo-overview.js";
 import { acknowledgeExplicitTopicView, acknowledgeViewedTopic, refreshTopicActivity, topicActivity, useTopicActivity } from "../../lib/topicActivity";
@@ -1498,6 +1499,18 @@ export function createChatController() {
   function canvasSidebarOpen() {
     return canvasSidebarWanted() && workspaceSidebarAvailable() && canvas.available();
   }
+  const canvasMaximized = signal(false);
+  const desktopCanvasMaximized = () => desktopCanvasSidebarVisible() && canvasMaximized();
+  function toggleCanvasMaximized() {
+    if (!untracked(desktopCanvasSidebarVisible)) return;
+    easeRightColumns();
+    canvasMaximized.update((on) => !on);
+  }
+  effect(() => {
+    if (!desktopCanvasSidebarVisible() && untracked(canvasMaximized)) {
+      untracked(() => canvasMaximized.set(false));
+    }
+  });
   const canvasToggleLabel = () => t(canvasSidebarOpen() ? "chat_canvas_close" : "chat_canvas_open", { name: canvas.title() });
   function showCanvasSidebar() {
     if (!untracked(workspaceSidebarAvailable)) return;
@@ -4898,6 +4911,58 @@ export function createChatController() {
     if (talk.state() !== "off") untracked(() => voice.cancel());
   });
 
+  // Host-proxied voice turns for a plugin canvas declaring `"capabilities": ["voice"]`.
+  const canvasVoice = createCanvasVoiceController({
+    endpointRef: () => submitEndpointRef(),
+    canTranscribe: async (endpointRef) => (await runtimeApiFetchForEndpoint(endpointRef, "/voice/transcribe"))?.available === true,
+    canSpeak: async (endpointRef) => (await runtimeApiFetchForEndpoint(endpointRef, "/voice/speech"))?.available === true,
+    transcribe: (endpointRef, file) => transcribeRecording(endpointRef, file),
+    release: (file) => releaseFile(file),
+    speak: async (endpointRef, text) => {
+      const clip = await runtimeApiFetchForEndpoint(endpointRef, "/voice/speech", { method: "POST", body: { text } });
+      return { data: String(clip?.audio || ""), type: String(clip?.mime_type || "audio/wav") };
+    },
+    async send(text) {
+      const before = new Set(untracked(chatHistoryItems).map((item) => item.id));
+      if (!(await submitTask({ text, keyboardDismissed: true }))) return "";
+      const row = untracked(chatHistoryItems).findLast((item) => String(item?.role || "") === "agent" && !before.has(item.id));
+      return String(row?.taskId || "").trim();
+    },
+    reply(taskID) {
+      if (!taskID) return null;
+      const row = untracked(chatHistoryItems).findLast((item) => String(item?.role || "") === "agent" && String(item?.taskId || "").trim() === taskID);
+      if (!row) return null;
+      const status = String(row.status || "");
+      const failed = status === "failed" || status === "canceled";
+      const done = failed || status === "done" || status === "pending";
+      return { text: row.awaiting ? "" : String(row.text || ""), done, failed };
+    },
+    onBeforeRecord: () => {
+      voice.cancel();
+      if (talk.state() !== "off") talk.stop();
+    },
+  });
+  effect(() => {
+    chatHistoryItems();
+    untracked(() => canvasVoice.notifyReply());
+  });
+  effect(() => {
+    if (talk.state() !== "off" || voice.state() !== "idle") {
+      untracked(() => canvasVoice.cancel());
+    }
+  });
+  let lastCanvasVoiceScope = "";
+  effect(() => {
+    const scope = `${submitEndpointRef()}\n${workspaceTopicID()}\n${canvas.plugin()}\n${canvasSidebarOpen() ? "1" : "0"}`;
+    untracked(() => {
+      if (scope === lastCanvasVoiceScope) return;
+      lastCanvasVoiceScope = scope;
+      canvasVoice.cancel();
+      canvasVoice.shush();
+    });
+  });
+  cleanup(() => canvasVoice.dispose());
+
   /* ---------- the rows' shared state ---------- */
 
   const previews = createArtifactPreviews();
@@ -5334,6 +5399,7 @@ export function createChatController() {
     workspaceSidebarToggleLabel,
     workspacePanelTabs,
     canvas,
+    canvasVoice,
     topicPluginsOpen,
     topicPluginsAvailable,
     openTopicPlugins,
@@ -5341,6 +5407,9 @@ export function createChatController() {
     setTopicPlugin,
     canvasSidebarOpen,
     desktopCanvasSidebarVisible,
+    canvasMaximized,
+    desktopCanvasMaximized,
+    toggleCanvasMaximized,
     mobileCanvasSidebarVisible,
     canvasToggleLabel,
     toggleCanvas,

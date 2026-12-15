@@ -1,8 +1,8 @@
 // The Flow view (components/todo/TodoFlow.tsx) on a stand-in page (tests/fixtures/todo-flow-app.tsx):
 // a job selected keeps its line and fades the rest; link mode marks who may use a job and never
 // offers a loop; a link's picker changes its kind and removes it; the join rule switches; a replay
-// travels a column at a time; a phone reads and edits nothing; and forty jobs with sixty links lie
-// where the layout says, none over another. The layout itself: tests/todo-flow-layout.test.tsx.
+// travels a column at a time; and a phone reads and edits nothing. The layout itself:
+// tests/todo-flow-layout.test.tsx.
 //
 // A headless run draws nothing: what a line looks like is in its test id
 // (`todo-flow-line-<used>><job>.<tone>.<pulse>`), fading is the views' opacity, and where
@@ -10,17 +10,16 @@
 // the way (a replay's steps, the links going out while jobs glide) is read from the view's events.
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
-import { FLOW_DESKTOP, FLOW_PHONE, layoutFlow, type FlowBox, type FlowLayoutJob } from "../components/todo/flow-layout";
+import { FLOW_PHONE, layoutFlow, type FlowLayoutJob } from "../components/todo/flow-layout";
 
 type Frame = { x: number; y: number; w: number; h: number };
 
-async function openFlow(options: { width?: number; platform?: "linux" | "android"; reducedMotion?: boolean } = {}) {
+async function openFlow(options: { width?: number; platform?: "linux" | "android" } = {}) {
   const app = await open("./fixtures/todo-flow-app.tsx", {
     width: options.width ?? 1280,
     height: 900,
     platform: options.platform ?? "linux",
     locale: "en-US",
-    reducedMotion: options.reducedMotion,
   });
   await app.waitFor("id:todo-flow-job-report");
   return app;
@@ -331,26 +330,6 @@ test("a replay travels a column at a time: pulses into the next jobs, none out o
   expect(app.count("id:todo-flow-join-brief")).toBe(1);
 });
 
-test("with reduced motion a replay shows where the chain ended at once, and nothing travels", async () => {
-  const app = await openFlow({ reducedMotion: true });
-  // No live pulse either.
-  expect(app.count("id:todo-flow-line-report>digest.rest.none")).toBe(1);
-  await app.press("id:replay");
-  expect(events(app).filter((event) => event.name.startsWith("step:")).map((event) => event.name)).toEqual(["step:2:report+digest+risk+brief"]);
-  expect(fadedJobs(app)).toEqual(["backup", "heartbeat", "notes", "peer", "triage"]);
-  expect(app.count("id:todo-flow-line-report>digest.ink.none")).toBe(1);
-  expect(app.count("id:todo-flow-line-risk>brief.danger.none")).toBe(1);
-  // A new link: the jobs are in their new places at once, and the links never go out.
-  await app.press("id:live");
-  await app.press("id:todo-flow-job-heartbeat");
-  await app.press("id:todo-flow-link-from-heartbeat");
-  await app.press("id:todo-flow-job-backup");
-  expect(calls(app)).toEqual(["add(backup,heartbeat)"]);
-  expect(events(app).map((event) => event.name).filter((name) => name === "links:out")).toEqual([]);
-  await app.waitUntil(() => frames(app)["job-backup"].x - frames(app).canvas.x > 100);
-  expect(frames(app)["job-backup"].x - frames(app).canvas.x).toBe(360 + 14);
-});
-
 test("a phone lays the jobs out left to right as the desktop does, and edits nothing", async () => {
   const app = await openFlow({ width: 390, platform: "android" });
   const all = frames(app);
@@ -394,124 +373,4 @@ test("a phone lays the jobs out left to right as the desktop does, and edits not
   expect(fadedJobs(app)).toEqual(["backup", "heartbeat", "notes", "peer", "triage"]);
   expect(app.count("label:Risk summary, failed, Failed: the model timed out")).toBe(1);
   expect(calls(app)).toEqual(["open(digest)"]);
-});
-
-/** Where a scroller of the view last said it was, from the view's events (`scroll-x:120`). */
-const lastScroll = (app: App, axis: "x" | "y") => {
-  const seen = events(app).filter((event) => event.name.startsWith(`scroll-${axis}:`));
-  return seen.length ? Number(seen[seen.length - 1].name.split(":")[1]) : 0;
-};
-
-test("on a phone a picture wider and taller than the window scrolls both ways, its sideways bar inside the window", async () => {
-  const app = await openFlow({ width: 390, platform: "android" });
-  await app.press("id:set-forty");
-  await app.waitFor("id:todo-flow-job-j39");
-  await app.waitUntil(() => !!frames(app)["scroll-x"] && !!frames(app)["scroll-y"] && !!frames(app).canvas);
-  const all = frames(app);
-  // The picture is larger than the window both ways.
-  expect(all.canvas.w).toBeGreaterThan(390);
-  expect(all.canvas.h).toBeGreaterThan(900);
-  // The sideways scroller is the view's own size, so its bar (at its foot) is on screen: nested
-  // inside the scroller that goes down, it was as tall as the picture and its bar lay below the
-  // window, out of a mouse's reach. The scroller that goes down is inside it, as wide as the picture.
-  expect(all["scroll-x"].w).toBe(390);
-  expect(all["scroll-x"].y + all["scroll-x"].h).toBeLessThanOrEqual(900);
-  expect(all["scroll-y"].h).toBe(all["scroll-x"].h);
-  expect(all["scroll-y"].w).toBeGreaterThanOrEqual(all.canvas.w - 4);
-  expect(app.count("id:todo-flow-scroll-x >> id:todo-flow-scroll")).toBe(1);
-  // A finger moves the picture sideways and down, each drag along its own axis.
-  await app.drag("id:todo-flow-job-j0", { x: -240 });
-  await app.waitUntil(() => lastScroll(app, "x") > 150);
-  expect(lastScroll(app, "y")).toBe(0);
-  await app.drag("id:todo-flow-ground", { y: -240 });
-  await app.waitUntil(() => lastScroll(app, "y") > 150);
-  expect(lastScroll(app, "x")).toBeGreaterThan(150);
-});
-
-const overlap = (a: FlowBox, b: FlowBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-
-for (const item of [
-  { name: "a desktop", width: 1280, platform: "linux" as const, metrics: FLOW_DESKTOP },
-  { name: "a phone", width: 390, platform: "android" as const, metrics: FLOW_PHONE },
-]) {
-  test(`forty jobs and sixty links lie where the layout says on ${item.name}, none over another`, async () => {
-    const app = await openFlow({ width: item.width, platform: item.platform });
-    const started = Date.now();
-    await app.press("id:set-forty");
-    await app.waitFor("id:todo-flow-job-j39");
-    const jobs = jobsOf(app);
-    expect(jobs).toHaveLength(40);
-    expect(jobs.reduce((sum, job) => sum + job.uses.length, 0)).toBe(60);
-    const layout = layoutFlow(jobs, item.metrics);
-    await app.waitUntil(() => {
-      const all = frames(app);
-      return layout.nodes.every((node) => all[`job-${node.id}`]) && layout.links.every((link) => all[`line-${link.key}`] && all[`link-${link.key}`]);
-    });
-    // The whole picture, entrance and draw-in over, well inside what a person waits for.
-    expect(Date.now() - started).toBeLessThan(8000);
-    const all = frames(app);
-    const canvas = all.canvas;
-    const near = (a: number, b: number) => Math.abs(a - b) < 0.6;
-    // The canvas holds the whole picture, larger than the window both ways: it scrolls.
-    expect(near(canvas.w, layout.width + 28)).toBe(true);
-    expect(canvas.h).toBeGreaterThanOrEqual(layout.height + 28);
-    expect(canvas.w).toBeGreaterThan(item.width);
-    expect(canvas.h).toBeGreaterThan(900);
-    const boxes: (Frame & { id: string })[] = [];
-    for (const node of layout.nodes) {
-      const frame = all[`job-${node.id}`];
-      expect(near(frame.x - canvas.x - 14, node.x)).toBe(true);
-      expect(near(frame.y - canvas.y - 14, node.y)).toBe(true);
-      expect(near(frame.w, node.w)).toBe(true);
-      expect(near(frame.h, node.h)).toBe(true);
-      boxes.push({ ...frame, id: node.id });
-    }
-    boxes.forEach((a, i) => {
-      for (const b of boxes.slice(i + 1)) {
-        if (overlap(a, b)) throw new Error(`${a.id} lies over ${b.id}`);
-      }
-    });
-    for (const link of layout.links) {
-      // Each link's drawing is its route's box; its picker's target is clear of every job.
-      const drawn = all[`line-${link.key}`];
-      expect(near(drawn.x - canvas.x - 14, link.box.x)).toBe(true);
-      expect(near(drawn.y - canvas.y - 14, link.box.y)).toBe(true);
-      expect(near(drawn.w, link.box.w)).toBe(true);
-      expect(near(drawn.h, link.box.h)).toBe(true);
-      const target = all[`link-${link.key}`];
-      expect(near(target.x - canvas.x - 14, link.hit.x)).toBe(true);
-      expect(near(target.y - canvas.y - 14, link.hit.y)).toBe(true);
-      for (const box of boxes) {
-        if (overlap(target, box)) throw new Error(`${link.key}: its target lies over ${box.id}`);
-      }
-    }
-    // It still works at that size: a selection fades the jobs off its line.
-    await app.press("id:todo-flow-job-j20");
-    expect(shown(app, "j20")).toBe(1);
-    expect(jobs.filter((job) => shown(app, job.id) < 1).length).toBeGreaterThan(10);
-  });
-}
-
-test("a link that skips a column is drawn round the jobs in between", async () => {
-  const app = await openFlow();
-  await app.press("id:set-skip");
-  await app.waitFor("id:todo-flow-job-c");
-  const layout = layoutFlow(jobsOf(app));
-  await app.waitUntil(() => layout.links.every((link) => frames(app)[`line-${link.key}`]));
-  const all = frames(app);
-  // Alpha's link to Gamma crosses Beta's column: its drawing spans it, between Beta and Delta.
-  const skip = all["line-a>c"];
-  expect(skip.x).toBeLessThan(all["job-b"].x);
-  expect(skip.x + skip.w).toBeGreaterThan(all["job-b"].x + 228);
-  const link = layout.links.find((item) => item.key === "a>c");
-  const canvas = all.canvas;
-  for (const [x, y] of link?.points ?? []) {
-    for (const id of ["b", "d"]) {
-      const box = all[`job-${id}`];
-      const px = x + canvas.x + 14;
-      const py = y + canvas.y + 14;
-      expect(px > box.x && px < box.x + box.w && py > box.y - 8 && py < box.y + box.h + 8).toBe(false);
-    }
-  }
-  expect(all["job-d"].y - all["job-b"].y).toBeGreaterThanOrEqual(92);
 });

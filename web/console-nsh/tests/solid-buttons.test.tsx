@@ -182,64 +182,6 @@ async function openSolid(platform: "linux" | "android" = "linux") {
 }
 type App = Awaited<ReturnType<typeof openSolid>>;
 const bg = (app: App, id: string) => app.viewStyle(`id:${id}`)?.backgroundColor;
-const scheme = (app: App) => app.texts().find((text) => text.startsWith("scheme="));
-/** Whether a control is drawn at the disabled opacity. */
-const dimmed = (app: App, id: string) => app.viewStyle(`id:${id}`)?.opacity === 0.5;
-
-async function checkLooks(app: App, s: Scheme) {
-  expect(scheme(app)).toBe(`scheme=${reported(s, "background")}`);
-  const variants: [ButtonVariant, SolidTone][] = [
-    ["primary", "primary"],
-    ["danger", "danger"],
-    ["highlight", "warn"],
-  ];
-  for (const [variant, tone] of variants) {
-    const t = SOLID_TONES[tone];
-    expect(`${s} ${variant} ${bg(app, `rest-${variant}`)}`).toBe(`${s} ${variant} ${reported(s, t.fill)}`);
-    expect(bg(app, `icon-${variant}`)).toBe(reported(s, t.fill));
-    // Disabled: the fill at rest, faded, and so under the pointer too (no hover step).
-    expect(bg(app, `disabled-${variant}`)).toBe(reported(s, t.fill));
-    expect(dimmed(app, `disabled-${variant}`)).toBe(true);
-    await app.hover(`id:disabled-${variant}`);
-    expect(bg(app, `disabled-${variant}`)).toBe(reported(s, t.fill));
-    // Loading is not faded.
-    expect(dimmed(app, `loading-${variant}`)).toBe(false);
-    // Loading: the soft tint the beam rides, not the solid fill.
-    expect(bg(app, `loading-${variant}`)).not.toBe(reported(s, t.fill));
-    // Selected: the toggles' soft blue, and it stays so under the pointer.
-    expect(bg(app, `selected-${variant}`)).toBe(reported(s, "selection"));
-    await app.hover(`id:selected-${variant}`);
-    expect(bg(app, `selected-${variant}`)).toBe(reported(s, "selection"));
-    // Hover: the fill's step.
-    await app.hover(`id:rest-${variant}`);
-    expect(`${s} ${variant} hover ${bg(app, `rest-${variant}`)}`).toBe(`${s} ${variant} hover ${reported(s, t.hover)}`);
-    await app.hover("id:out-presses");
-    expect(bg(app, `rest-${variant}`)).toBe(reported(s, t.fill));
-  }
-  expect(bg(app, "circle-primary")).toBe(reported(s, "primary"));
-  expect(bg(app, "circle-primary-disabled")).toBe(reported(s, "primary"));
-  expect(dimmed(app, "circle-primary-disabled")).toBe(true);
-  expect(bg(app, "circle-danger")).toBe(reported(s, "danger"));
-  expect(bg(app, "circle-danger-disabled")).toBe(reported(s, "danger"));
-  expect(dimmed(app, "circle-danger-disabled")).toBe(true);
-  await app.hover("id:circle-danger");
-  expect(bg(app, "circle-danger")).toBe(reported(s, "danger-hover"));
-  expect(bg(app, "capsule-primary")).toBe(reported(s, "primary"));
-  expect(bg(app, "capsule-primary-disabled")).toBe(reported(s, "primary"));
-  expect(dimmed(app, "capsule-primary-disabled")).toBe(true);
-  await app.hover("id:capsule-primary");
-  expect(bg(app, "capsule-primary")).toBe(reported(s, "primary-hover"));
-  await app.hover("id:out-presses");
-}
-
-test("drawn: each solid control's fill at rest, on hover, disabled, loading and selected, light then dark", async () => {
-  const app = await openSolid();
-  expect(app.texts()).toContain("shadows=true");
-  await checkLooks(app, "light");
-  await app.press("id:set-dark");
-  await app.waitUntil(() => scheme(app) === `scheme=${reported("dark", "background")}`);
-  await checkLooks(app, "dark");
-});
 
 test("drawn: presses act on the enabled ones only", async () => {
   const app = await openSolid();

@@ -52,20 +52,21 @@ func fakeGrok() {
 	update := func(session string, u map[string]any) {
 		notify("session/update", map[string]any{"sessionId": session, "update": u})
 	}
+	sessionID := "s1"
 	say := func(text string) {
-		update("s1", map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}})
+		update(sessionID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}})
 	}
 	tool := func(name, title string) {
 		meta := map[string]any{"x.ai/tool": map[string]any{"version": 1, "name": name}}
-		update("s1", map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": name, "rawInput": map[string]any{}, "_meta": meta})
-		update("s1", map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "kind": "execute", "title": title, "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "x"}}}, "_meta": meta})
-		update("s1", map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "in_progress"})
-		update("s1", map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed"})
+		update(sessionID, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": name, "rawInput": map[string]any{}, "_meta": meta})
+		update(sessionID, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "kind": "execute", "title": title, "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "x"}}}, "_meta": meta})
+		update(sessionID, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "in_progress"})
+		update(sessionID, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed"})
 	}
 	counts := map[string]any{"inputTokens": 100, "outputTokens": 10, "totalTokens": 110, "cachedReadTokens": 20, "cacheCreationTokens": 0, "reasoningTokens": 3, "modelCalls": 1}
 	usage := map[string]any{"inputTokens": 100, "outputTokens": 10, "totalTokens": 110, "cachedReadTokens": 20, "cacheCreationTokens": 0, "reasoningTokens": 3, "modelUsage": map[string]any{"grok-test-build": counts}, "numTurns": 1}
 	end := func(id json.RawMessage, stop string, extra map[string]any) {
-		meta := map[string]any{"sessionId": "s1", "modelId": "grok-test", "usage": usage}
+		meta := map[string]any{"sessionId": sessionID, "modelId": "grok-test", "usage": usage}
 		for k, v := range extra {
 			if v == nil {
 				delete(meta, k)
@@ -73,7 +74,7 @@ func fakeGrok() {
 				meta[k] = v
 			}
 		}
-		notify("_x.ai/session/prompt_complete", map[string]any{"sessionId": "s1", "stopReason": stop})
+		notify("_x.ai/session/prompt_complete", map[string]any{"sessionId": sessionID, "stopReason": stop})
 		reply(id, map[string]any{"stopReason": stop, "_meta": meta})
 	}
 	var (
@@ -157,19 +158,33 @@ func fakeGrok() {
 			}
 			result := map[string]any{"models": map[string]any{"currentModelId": "grok-test"}, "_meta": map[string]any{}}
 			if m.Method == "session/new" {
-				result["sessionId"] = "s1"
-			} else if os.Getenv("MM_GROK_SESSION") == "missing" {
+				if fresh := os.Getenv("MM_CODER_FRESH_ID"); fresh != "" {
+					sessionID = fresh
+				}
+				result["sessionId"] = sessionID
+			} else if os.Getenv("MM_GROK_SESSION") == "missing" || os.Getenv("MM_CODER_SESSION") == "missing" {
 				fail(m.ID, -32603, "Path not found.", map[string]any{"detail": "No such file or directory (os error 2)", "code": "FS_NOT_FOUND"})
 				continue
+			} else {
+				var p struct {
+					SessionID string `json:"sessionId"`
+				}
+				_ = json.Unmarshal(m.Params, &p)
+				if p.SessionID != "" {
+					sessionID = p.SessionID
+				}
 			}
 			if m.Method == "session/load" {
 				// The earlier conversation, replayed before the answer.
-				update("s1", map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "earlier task"}})
-				update("s1", map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "EARLIER ANSWER"}})
+				update(sessionID, map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "earlier task"}})
+				update(sessionID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "EARLIER ANSWER"}})
 				tool("run_terminal_command", "Execute `earlier`")
 			}
 			reply(m.ID, result)
 		case "session/cancel":
+			if os.Getenv("MM_GROK_IGNORE_CANCEL") == "1" {
+				continue
+			}
 			stopHelper()
 			if prompt != nil {
 				id := prompt
@@ -187,6 +202,7 @@ func fakeGrok() {
 			if len(p.Prompt) > 0 {
 				task = p.Prompt[0].Text
 			}
+			appendPromptLog(task)
 			id := m.ID
 			prompt = id
 			done := func(stop string, extra map[string]any) {
@@ -198,6 +214,23 @@ func fakeGrok() {
 			case task == "ok":
 				tool("run_terminal_command", "Execute `ls -la`")
 				say("done")
+				done("end_turn", nil)
+			case task == "echo-env":
+				say("ovr=" + os.Getenv("OVR_VAR"))
+				done("end_turn", nil)
+			case task == "stream-rich":
+				update(sessionID, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "Checking repo"}})
+				say("First ")
+				say("part.")
+				update(sessionID, map[string]any{"sessionUpdate": "plan", "entries": []any{map[string]any{"content": "Inspect files", "status": "in_progress"}}})
+				tool("run_terminal_command", "Execute `ls -la`")
+				update(sessionID, map[string]any{"sessionUpdate": "unknown_event_kind", "foo": "bar"})
+				say("Second part.")
+				done("end_turn", nil)
+			case task == "newline-gap":
+				say("First\n")
+				tool("run_terminal_command", "Execute `ls -la`")
+				say("Second")
 				done("end_turn", nil)
 			case task == "text":
 				update("s1", map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "THOUGHT"}})
@@ -748,6 +781,7 @@ func TestGrokCancelWithAPendingRequest(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the cancelled task did not end")
 	}
+	g.sessions.Close()
 	text := g.logText(t)
 	answer := strings.Index(text, `"outcome":{"outcome":"cancelled"}`)
 	told := strings.Index(text, `"method":"session/cancel"`)
@@ -776,6 +810,7 @@ func TestGrokCancelDuringATask(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the cancelled task did not end")
 	}
+	g.sessions.Close()
 	if !strings.Contains(g.logText(t), `"method":"session/cancel"`) {
 		t.Fatalf("log = %s", g.logText(t))
 	}

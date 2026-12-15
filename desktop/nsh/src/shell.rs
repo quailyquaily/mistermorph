@@ -96,15 +96,10 @@ pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<
             (window_state::MIN_WIDTH, window_state::MIN_HEIGHT),
         ),
     };
-    let options = AppOptions {
-        app_id: APP_ID.to_owned(),
-        title: TITLE.to_owned(),
-        size: (f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32),
-        asset_base: assets.map(AssetBase::Directory),
-        data_dir: crate::paths::nsh_data_dir(),
-        limits: vm_limits(),
-        ..Default::default()
-    };
+    let options = app_options(
+        (f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32),
+        assets,
+    );
     let window_options = gpui::WindowOptions {
         window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
         titlebar: Some(titlebar_options(TITLE)),
@@ -136,6 +131,21 @@ pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<
         cx.new(|cx| Shell::new(app, desktop, bundle, window, cx))
     })?;
     Ok(handle)
+}
+
+fn app_options(size: (i32, i32), assets: Option<PathBuf>) -> AppOptions {
+    AppOptions {
+        app_id: APP_ID.to_owned(),
+        title: TITLE.to_owned(),
+        size,
+        asset_base: assets.map(AssetBase::Directory),
+        data_dir: crate::paths::nsh_data_dir(),
+        limits: vm_limits(),
+        // Mount the Console directly in Shell's window: nsh 0.8's default (`false`) leaves this
+        // AppView empty and opens an implicit second GPUI window for the root view.
+        inline_root: true,
+        ..Default::default()
+    }
 }
 
 /// The window icon: the 256 Linux icon, the tile filling its canvas (packaging/icons).
@@ -219,7 +229,8 @@ impl Shell {
         }
     }
 
-    /// Restarts the backend, then the app: from the console after setup, or the error view.
+    /// Restarts the backend, then the app: from the console after setup, the error view, or going
+    /// back to the local core from a remote server (`Ui::UseLocal`).
     fn restart(&mut self, cx: &mut Context<Self>) {
         // A restart starts the backend with the launch's state again; a blocked start has none.
         if matches!(self.state, State::Starting | State::Blocked) {
@@ -275,12 +286,20 @@ impl Shell {
             Ui::Save { name, bytes, reply } => self.save(name, bytes, reply, cx),
             Ui::BackendReady(addr) => {
                 self.desktop.set_origin(format!("http://{addr}"));
-                self.app.read(cx).load(NshApp::Js(self.bundle.clone()));
-                self.state = State::Running;
-                let focus = self.app.read(cx).focus_handle(cx);
-                window.focus(&focus, cx);
-                self.send_visibility(window);
-                cx.notify();
+                self.open_console(window, cx);
+            }
+            // Only from the start: no local core, the Console talks to the remote server it saved.
+            Ui::OpenRemote => {
+                if matches!(self.state, State::Starting) {
+                    self.desktop.log.line("desktop_window opens on the remote server; the local core is not started");
+                    self.open_console(window, cx);
+                }
+            }
+            // The local core starts as after a restart, and the Console opens again on it.
+            Ui::UseLocal => {
+                if self.desktop.origin().is_empty() {
+                    self.restart(cx);
+                }
             }
             Ui::BackendFailed(detail) => {
                 // The diagnostics go through the log's filter too.
@@ -297,6 +316,16 @@ impl Shell {
                 self.app.read(cx).set_perf_monitor(monitor);
             }
         }
+    }
+
+    /// Loads the Console (its boot data says which server it talks to) and shows it.
+    fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.app.read(cx).load(NshApp::Js(self.bundle.clone()));
+        self.state = State::Running;
+        let focus = self.app.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.send_visibility(window);
+        cx.notify();
     }
 
     fn pick_files(&self, multiple: bool, accept: String, reply: HostReply, cx: &mut Context<Self>) {
@@ -619,5 +648,83 @@ mod tests {
                 ..defaults
             }
         );
+    }
+
+    #[test]
+    fn app_options_mount_the_console_inline_without_an_implicit_second_window() {
+        use std::sync::mpsc;
+
+        use nsh_core::{
+            ApproxTextEngine, Command, MountBatch, MountItem, ROOT_ID,
+            desktop::DesktopCommand,
+            platform::{Environment, Idiom, Os},
+        };
+        use nsh_engine::{Engine, EngineConfig, MountSink};
+
+        let options = app_options((1280, 820), None);
+        assert!(options.inline_root);
+        assert_eq!(options.app_id, APP_ID);
+        assert_eq!(options.title, TITLE);
+        assert_eq!(options.size, (1280, 820));
+        assert_eq!(options.limits, vm_limits());
+
+        struct BatchSink(mpsc::Sender<Result<MountBatch, String>>);
+
+        impl MountSink for BatchSink {
+            fn submit(&self, batch: MountBatch) {
+                let _ = self.0.send(Ok(batch));
+            }
+
+            fn report_error(&self, message: &str) {
+                let _ = self.0.send(Err(message.to_owned()));
+            }
+        }
+
+        let bundle = Bundle::source(
+            r#"
+            import { mount } from "nsh";
+            import { element, insert } from "nsh:rt";
+            mount(() => {
+                const text = element("text");
+                insert(text, "Console ready");
+                return text;
+            });
+            "#
+            .to_owned(),
+        );
+        let mut config = EngineConfig::new(bundle);
+        config.environment = Environment {
+            os: Os::Linux,
+            idiom: Idiom::Desktop,
+            ..Environment::default()
+        };
+        if options.inline_root {
+            config.context = nsh_engine::with_inline_root(config.context);
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let _engine = Engine::start(config, || ApproxTextEngine, BatchSink(tx)).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut mounted_in_root = false;
+        while !mounted_in_root {
+            let batch = rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("the desktop engine did not mount the root view")
+                .expect("JavaScript runtime error");
+            for item in &batch.items {
+                if let MountItem::Command {
+                    command: Command::Desktop(cmd),
+                    ..
+                } = item
+                    && matches!(cmd.as_ref(), DesktopCommand::OpenWindow(_))
+                {
+                    panic!("the embedded Console opened an implicit second desktop window");
+                }
+                if let MountItem::Insert { parent: ROOT_ID, .. } = item {
+                    mounted_in_root = true;
+                }
+            }
+        }
     }
 }

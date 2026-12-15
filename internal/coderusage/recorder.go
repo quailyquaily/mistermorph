@@ -156,6 +156,14 @@ func (r *Recorder) SaveQuota(ctx context.Context, q Quota) {
 	r.sink.PutCoderQuota(ctx, q.Backend, observed, data)
 }
 
+// Close releases the recorder's handle on usage.db.
+func (r *Recorder) Close() error {
+	if r == nil || r.sink == nil {
+		return nil
+	}
+	return r.sink.Close()
+}
+
 // StoreQuota keeps q as its coder's last quota in an open usage store, unless a newer one is saved.
 func StoreQuota(ctx context.Context, store *llmstats.UsageStore, q Quota) error {
 	data, err := json.Marshal(q)

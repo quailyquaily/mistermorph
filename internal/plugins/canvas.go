@@ -40,8 +40,9 @@ import (
 const (
 	// CanvasStateFile is the JSON file a plugin's canvas shows.
 	CanvasStateFile = "state.json"
-	// One page, and one state, at most.
-	maxCanvasBytes = 256 * 1024
+	// One page (at most 1 MB) and one state file (at most 256 KB).
+	maxCanvasHTMLBytes  = 1024 * 1024
+	maxCanvasStateBytes = 256 * 1024
 	// CanvasSource is the "source" a plugin's canvas is served with.
 	CanvasSource = "plugin"
 	// CanvasTriggerSource and CanvasTriggerEvent mark a task an action started; CanvasRefPrefix
@@ -70,10 +71,24 @@ type Canvas struct {
 	// Entry is the page's path under the plugin's folder, with forward slashes.
 	Entry string `json:"entry"`
 	// Title names the page in the Console; the plugin's name when the manifest gives none.
-	Title   string         `json:"title"`
-	Actions []CanvasAction `json:"actions,omitempty"`
+	Title        string         `json:"title"`
+	Capabilities []string       `json:"capabilities,omitempty"`
+	Actions      []CanvasAction `json:"actions,omitempty"`
 	// Instructions say how a task carries out the actions that have no command.
 	Instructions string `json:"-"`
+}
+
+// HasCapability reports whether the canvas declares the named host capability.
+func (c *Canvas) HasCapability(name string) bool {
+	if c == nil {
+		return false
+	}
+	for _, item := range c.Capabilities {
+		if item == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Action finds a declared action by its exact name.
@@ -108,7 +123,7 @@ func (p *Plugin) readCanvas(m manifest) {
 		return
 	}
 	p.sources = append(p.sources, file)
-	if _, err := readCanvasFile(p.Root, file); err != nil {
+	if _, err := readCanvasFile(p.Root, file, maxCanvasHTMLBytes); err != nil {
 		p.CanvasProblem = "canvas.entry " + claim.Entry + " " + err.Error()
 		return
 	}
@@ -120,14 +135,14 @@ func (p *Plugin) readCanvas(m manifest) {
 	if title == "" || len(title) > 64 || strings.ContainsAny(title, "\r\n") {
 		title = p.Name
 	}
-	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Instructions: claim.Instructions, Actions: claim.Actions}
+	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Capabilities: claim.Capabilities, Instructions: claim.Instructions, Actions: claim.Actions}
 }
 
 var errCanvasFileMissing = errors.New("is not there")
 
 // readCanvasFile reads one file of a canvas: a regular file under dir, links followed only while
-// they stay there, of at most maxCanvasBytes.
-func readCanvasFile(dir, file string) ([]byte, error) {
+// they stay there, of at most maxBytes.
+func readCanvasFile(dir, file string, maxBytes int64) ([]byte, error) {
 	real, err := filepath.EvalSymlinks(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errCanvasFileMissing
@@ -146,8 +161,8 @@ func readCanvasFile(dir, file string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxCanvasBytes {
-		return nil, fmt.Errorf("must be a file of at most %d KB", maxCanvasBytes/1024)
+	if !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return nil, fmt.Errorf("must be a file of at most %d KB", maxBytes/1024)
 	}
 	data, err := os.ReadFile(real)
 	if err != nil {
@@ -175,10 +190,11 @@ type CanvasView struct {
 	Entry  string `json:"entry"`
 	Source string `json:"source"`
 	// HTML is the page with the canvas policy written in as its first element.
-	HTML     string         `json:"html"`
-	CSP      string         `json:"csp"`
-	Revision string         `json:"revision"`
-	Actions  []CanvasAction `json:"actions"`
+	HTML         string         `json:"html"`
+	CSP          string         `json:"csp"`
+	Revision     string         `json:"revision"`
+	Capabilities []string       `json:"capabilities,omitempty"`
+	Actions      []CanvasAction `json:"actions"`
 	CanvasState
 }
 
@@ -238,20 +254,21 @@ func (s *Store) Canvas(name string) (CanvasView, error) {
 	if err != nil {
 		return CanvasView{}, err
 	}
-	page, err := readCanvasFile(p.Root, filepath.Join(p.Root, filepath.FromSlash(p.Canvas.Entry)))
+	page, err := readCanvasFile(p.Root, filepath.Join(p.Root, filepath.FromSlash(p.Canvas.Entry)), maxCanvasHTMLBytes)
 	if err != nil {
 		return CanvasView{}, &canvasError{status: http.StatusUnprocessableEntity, message: "this plugin's canvas does not read: " + p.Canvas.Entry + " " + err.Error()}
 	}
 	return CanvasView{
-		ID:          p.Name,
-		Name:        p.Canvas.Title,
-		Entry:       p.Canvas.Entry,
-		Source:      CanvasSource,
-		HTML:        canvasDocument(string(page)),
-		CSP:         CanvasContentSecurityPolicy(),
-		Revision:    canvasRevision(page),
-		Actions:     append([]CanvasAction{}, p.Canvas.Actions...),
-		CanvasState: p.canvasState(),
+		ID:           p.Name,
+		Name:         p.Canvas.Title,
+		Entry:        p.Canvas.Entry,
+		Source:       CanvasSource,
+		HTML:         canvasDocument(string(page)),
+		CSP:          CanvasContentSecurityPolicy(),
+		Revision:     canvasRevision(page),
+		Capabilities: append([]string{}, p.Canvas.Capabilities...),
+		Actions:      append([]CanvasAction{}, p.Canvas.Actions...),
+		CanvasState:  p.canvasState(),
 	}, nil
 }
 
@@ -270,11 +287,11 @@ func (p *Plugin) canvasState() CanvasState {
 	var data []byte
 	err := errCanvasFileMissing
 	if p.DataDir != "" {
-		data, err = readCanvasFile(p.DataDir, filepath.Join(p.DataDir, CanvasStateFile))
+		data, err = readCanvasFile(p.DataDir, filepath.Join(p.DataDir, CanvasStateFile), maxCanvasStateBytes)
 	}
 	if errors.Is(err, errCanvasFileMissing) {
 		seed := filepath.Join(p.Root, filepath.FromSlash(path.Dir(p.Canvas.Entry)), CanvasStateFile)
-		data, err = readCanvasFile(p.Root, seed)
+		data, err = readCanvasFile(p.Root, seed, maxCanvasStateBytes)
 	}
 	if errors.Is(err, errCanvasFileMissing) {
 		return none
@@ -307,7 +324,7 @@ func (p *Plugin) prepareCanvasState() error {
 	if _, err := os.Lstat(p.canvasStatePath()); err == nil {
 		return nil
 	}
-	seed, err := readCanvasFile(p.Root, filepath.Join(p.Root, filepath.FromSlash(path.Dir(p.Canvas.Entry)), CanvasStateFile))
+	seed, err := readCanvasFile(p.Root, filepath.Join(p.Root, filepath.FromSlash(path.Dir(p.Canvas.Entry)), CanvasStateFile), maxCanvasStateBytes)
 	if err != nil {
 		return nil
 	}

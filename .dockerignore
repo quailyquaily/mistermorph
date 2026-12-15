@@ -14,7 +14,6 @@
 !providers/**
 !secrets/**
 !skills/**
-!third_party/ultraviolet/**
 !tools/**
 !web/console-nsh/**
 !deploy/cloudflare/Dockerfile

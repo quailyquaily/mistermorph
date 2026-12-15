@@ -16,6 +16,13 @@ test("a browser has no shell; the desktop and phone apps are theirs, with the ho
     build: "7",
   });
   expect(shellFromBoot({ runtime: "mobile", os: "android", shell: { version: "0.3.80", build: "3080" } })).toEqual({ kind: "android", version: "0.3.80", build: "3080" });
+  // The store that installed it, when the native part names one.
+  expect(shellFromBoot({ runtime: "mobile", os: "android", shell: { version: "0.3.80", build: "3080", store: " play " } })).toEqual({
+    kind: "android",
+    version: "0.3.80",
+    build: "3080",
+    store: "play",
+  });
   // Without the native part's answer the version is unknown: "".
   expect(shellFromBoot({ runtime: "mobile", os: "android", shell: null, desktopVersion: "" })).toEqual({ kind: "android", version: "", build: "" });
   expect(shellFromBoot({ runtime: "mobile", os: "ios" })).toEqual({ kind: "ios", version: "", build: "" });
@@ -27,6 +34,8 @@ test("each shell's update check, or why there is none", () => {
   expect(shellCheck(desktop, { checkUpdate: false })).toEqual({ mode: "unavailable", reason: "unsupported" });
   expect(shellCheck({ kind: "android", version: "0.3.80", build: "3080" }, { checkUpdate: false })).toEqual({ mode: "release", os: "android" });
   expect(shellCheck({ kind: "android", version: "", build: "" }, { checkUpdate: false })).toEqual({ mode: "unavailable", reason: "unknown_version" });
+  // Google Play updates what it installed, and allows no other way: no APK is looked up.
+  expect(shellCheck({ kind: "android", version: "0.3.80", build: "3080", store: "play" }, { checkUpdate: false })).toEqual({ mode: "unavailable", reason: "store" });
   expect(shellCheck({ kind: "ios", version: "1.0.0", build: "1" }, { checkUpdate: true })).toEqual({ mode: "unavailable", reason: "unsupported" });
 });
 

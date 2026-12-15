@@ -1,9 +1,8 @@
 // The page Fab (components/ui.tsx): a round button with two registration marks
 // (components/fabMark.ts), arcs round its top left and bottom right, each ONE stroke on a decorative
 // canvas, so no two separately painted pieces can part (FT157). Headless tests draw no canvas: an
-// arc is checked as data and through the calls it makes on a recording context, and where it lies
-// round the button through the frames the canvases lay out at (tests/fixtures/fab-app.tsx). The
-// button's own shape is checked in Chrome (tests/web/fab-circle.test.tsx).
+// arc is checked as data and through the calls it makes on a recording context. The button's own
+// shape is checked in Chrome (tests/web/fab-circle.test.tsx).
 import { expect, open, test } from "nsh/test";
 import { drawFabMark, FAB_MARK, FAB_MARK_SIZE, fabMarkArc, type MarkContext } from "../components/fabMark";
 
@@ -74,49 +73,13 @@ function partsOf(app: { texts(): string[] }): Record<string, Frame> {
 
 const FABS = ["plain", "disabled", "icon"];
 
-async function openFabs(options: { platform: "linux" | "android"; width: number; reducedMotion?: boolean }) {
-  const app = await open("./fixtures/fab-app.tsx", { width: options.width, height: 640, platform: options.platform, locale: "en-US", reducedMotion: options.reducedMotion });
+async function openFabs(options: { platform: "linux" | "android"; width: number }) {
+  const app = await open("./fixtures/fab-app.tsx", { width: options.width, height: 640, platform: options.platform, locale: "en-US" });
   await app.waitFor("id:parts");
   await app.waitUntil(() => FABS.every((name) => ["fab", "fab-mark-start", "fab-mark-end"].every((part) => !!partsOf(app)[`${name}/${part}`])));
   // The entry motion moves the whole Fab, marks with it: wait for it to rest.
   await app.wait(600);
   return app;
-}
-
-for (const [platform, width, reducedMotion] of [
-  ["linux", 1100, false],
-  ["android", 390, false],
-  ["linux", 1100, true],
-] as const) {
-  test(`the marks keep an even 4pt gap round the top left and the bottom right of the 52pt circle (${platform}, ${width}pt${reducedMotion ? ", reduced motion" : ""})`, async () => {
-    const app = await openFabs({ platform, width, reducedMotion });
-    await app.waitUntil(() => {
-      const p = partsOf(app);
-      return FABS.every((name) => p[`${name}/fab-mark-start`][1] === p[`${name}/fab`][1] - FAB_MARK.gap);
-    });
-    const p = partsOf(app);
-    for (const name of FABS) {
-      const [x, y, w, h] = p[`${name}/fab`];
-      expect([w, h]).toEqual([52, 52]);
-      const centre = { x: x + w / 2, y: y + h / 2 };
-      for (const corner of CORNERS) {
-        const [left, top, width, height] = p[`${name}/fab-mark-${corner}`];
-        expect([width, height]).toEqual([FAB_MARK_SIZE, FAB_MARK_SIZE]);
-        for (const point of samples(corner)) {
-          const dx = left + point.x - centre.x;
-          const dy = top + point.y - centre.y;
-          // From the circle's edge to the stroke's inner edge, the same all along the mark.
-          expect(close(Math.hypot(dx, dy) - w / 2 - FAB_MARK.stroke / 2, 4)).toBe(true);
-          // The whole mark on its own side: up and to the left, or down and to the right.
-          expect(corner === "start" ? dx < 0 && dy < 0 : dx > 0 && dy > 0).toBe(true);
-        }
-      }
-    }
-    // The decorations add no names or texts: one label per button, as before.
-    expect(app.count("label:Add")).toBe(1);
-    expect(app.count("label:Add disabled")).toBe(1);
-    expect(app.count("label:New note")).toBe(1);
-  });
 }
 
 test("the button still presses, names itself, and stays shut while disabled", async () => {

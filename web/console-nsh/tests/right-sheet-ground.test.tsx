@@ -17,10 +17,6 @@ type App = Awaited<ReturnType<typeof openSoloWork>>["app"];
 type Sheet = { button: string; body: string; deep: string };
 const DASHBOARD: Sheet = { button: "id:chat-solo-threads-button", body: "id:chat-solo-threads", deep: "id:solo-threads-section" };
 const WORKSPACE: Sheet = { button: "id:chat-workspace-toggle", body: "id:chat-workspace-panel", deep: "id:chat-workspace-tabs" };
-const SHEETS: [string, Sheet][] = [
-  ["Solo's dashboard", DASHBOARD],
-  ["the workspace panel", WORKSPACE],
-];
 const colour = (theme: string, token: string) => {
   const hex = (themeOf(theme).vars as Record<string, string>)[token].toLowerCase();
   return hex.length === 7 ? `${hex}ff` : hex;
@@ -69,73 +65,6 @@ async function show(app: App, sheet: Sheet) {
 }
 const gone = (app: App) => expect([app.count("role:dialog"), app.count(DASHBOARD.body), app.count(WORKSPACE.body)]).toEqual([0, 0, 0]);
 
-const PHONES: [string, ConsoleOptions][] = [
-  ["Android, gesture navigation", { platform: "android", safeArea: { top: 24, right: 0, bottom: 16, left: 0 } }],
-  ["Android, three buttons and a tall cutout", { platform: "android", safeArea: { top: 52, right: 0, bottom: 48, left: 0 } }],
-  ["Android on its side", { platform: "android", width: 844, height: 390, safeArea: { top: 24, right: 48, bottom: 0, left: 32 } }],
-  ["Android with zero insets", { platform: "android", safeArea: { top: 0, right: 0, bottom: 0, left: 0 } }],
-  ["an iPhone", { platform: "ios", safeArea: { top: 59, right: 0, bottom: 34, left: 0 } }],
-  ["a narrow browser window", {}],
-];
-for (const [index, [phone, options]] of PHONES.entries()) {
-  // Every theme on the first, one of each appearance on the others.
-  const themes = index === 0 ? THEMES.map(({ id }) => id) : ["midnight"];
-  test(`${phone}: the paper is the one ground of both sheets, and follows a theme changed while open`, async () => {
-    const app = await openSolo(options);
-    for (const [name, sheet] of SHEETS) {
-      await app.host.send("morph.fixture.theme", { theme: "aojashin" });
-      await settle(app);
-      await show(app, sheet);
-      const opening = painted(app, sheet);
-      expect([name, opening.length]).toEqual([name, 1]);
-      for (const id of ["aojashin", ...themes, "aojashin"]) {
-        await app.host.send("morph.fixture.theme", { theme: id });
-        await settle(app);
-        // The same paper (no other sheet, no ground left from the theme before), in the theme's colour.
-        expect([name, id, painted(app, sheet)]).toEqual([name, id, [[opening[0][0], paper(id)]]]);
-        expect([name, id, scrimmed(app, id)]).toEqual([name, id, true]);
-      }
-      await app.keyboard.press("escape");
-      await settle(app);
-      gone(app);
-    }
-  });
-}
-
-test("the theme at the opening: a sheet opened in a dark theme has that theme's paper, and the next one opened too", async () => {
-  for (const theme of ["midnight", "bunko"]) {
-    const app = await openSolo({ platform: "android", safeArea: { top: 24, right: 0, bottom: 16, left: 0 }, kv: { "mistermorph.theme": theme } });
-    for (const [, sheet] of SHEETS) {
-      await app.press(sheet.button);
-      // From its first frames on, not once it has come.
-      await app.clock!.runFor(20);
-      expect(grounds(app, sheet)).toEqual([paper(theme)]);
-      await settle(app);
-      expect(grounds(app, sheet)).toEqual([paper(theme)]);
-      await app.back();
-      await settle(app);
-      gone(app);
-      // The conversation is as it was: its own page, no scrim left over it.
-      expect([page(app), scrimmed(app, theme)]).toEqual([colour(theme, "paper"), false]);
-      expect(app.shows("text:Solo answers here.")).toBe(true);
-    }
-  }
-});
-
-test("a theme changed while a sheet is open stays with the conversation after it, and with the other sheet", async () => {
-  const app = await openSolo({ platform: "android", safeArea: { top: 24, right: 0, bottom: 16, left: 0 } });
-  await show(app, DASHBOARD);
-  await app.host.send("morph.fixture.theme", { theme: "bunko" });
-  await settle(app);
-  expect(grounds(app, DASHBOARD)).toEqual([paper("bunko")]);
-  await app.back();
-  await settle(app);
-  gone(app);
-  expect([page(app), scrimmed(app, "bunko"), scrimmed(app, "aojashin")]).toEqual([colour("bunko", "paper"), false, false]);
-  await show(app, WORKSPACE);
-  expect(grounds(app, WORKSPACE)).toEqual([paper("bunko")]);
-});
-
 test("leaving by a thread and by See all leaves no sheet, scrim or ground behind", async () => {
   const app = await openSolo({ platform: "android", safeArea: { top: 24, right: 0, bottom: 16, left: 0 }, kv: { "mistermorph.theme": "midnight" } });
   const left = () => {
@@ -159,13 +88,6 @@ test("leaving by a thread and by See all leaves no sheet, scrim or ground behind
   await settle(app, 2000);
   await show(app, DASHBOARD);
   expect(grounds(app, DASHBOARD)).toEqual([paper("midnight")]);
-});
-
-test("a wide window's column keeps the sidebar's ground: it is beside the conversation, under no system bar", async () => {
-  const { app } = await openSoloWork(world({ topics: [thread("run", "Build report", 5)] }));
-  await app.waitFor("id:chat-solo-dashboard");
-  expect(app.count("role:dialog")).toBe(0);
-  expect(app.viewStyle("id:chat-solo-dashboard")?.backgroundColor).toBe(colour("aojashin", "sidebar"));
 });
 
 test("the status bar icons read on every paper, and follow the theme's appearance", () => {

@@ -28,7 +28,8 @@ import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../frame/glassB
 import { gutterX, gutterY, listTitleSize } from "../frame/metrics";
 import { createArrivalTint, createScrollEdges, SCROLLBAR } from "../motion";
 import { withAlpha } from "../motion/color";
-import { Button, DISABLED_OPACITY, Icon, type IconName, StatusMark, Tip, TipButton } from "../ui";
+import { HeadButton } from "../knowledge/parts";
+import { DISABLED_OPACITY, Icon, type IconName, StatusMark, Tip, TipButton } from "../ui";
 import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import type { TodoRun, TodoState, TodoTask } from "./todo-state";
 import { TodoViewRule, todoViewRuleColor, todoViewSagCenter, TodoViewTabs } from "./TodoViewTabs";
@@ -443,32 +444,30 @@ export function TodoIndex(props: {
           >
             {t("todo_title")}
           </Text>
-          {/* A desktop: the search, then Add (an empty form), between the title and the views'
-              tabs. A phone has the search under the head and the floating Add. */}
+          {/* A desktop: the search, then the round Add icon button flush beside the views' tabs.
+              A phone has the search under the head and the floating Add. */}
           <If when={!props.mobile}>
-            <View class="min-w-0 shrink flex-row items-center gap-3">
-              {search()}
-              <Button
-                variant="primary"
-                size="sm"
-                align="center"
+            <View class="min-w-0 shrink">{search()}</View>
+          </If>
+          <View class="flex-row items-center">
+            <If when={!props.mobile}>
+              <HeadButton
                 icon="PhPlus"
-                label={t("todo_action_add")}
+                title={t("todo_action_add")}
                 disabled={state.loading()}
                 onPress={() => state.addTask()}
-                class="shrink-0"
                 testID="todo-add"
               />
-            </View>
-          </If>
-          {/* The page's views, as tabs (the flow only where the runtime knows which job uses which). */}
-          <TodoViewTabs
-            value="list"
-            flow={flow()}
-            mobile={props.mobile}
-            onChange={(view) => state.setTodoView(view)}
-            onPartLayout={props.onPartLayout}
-          />
+            </If>
+            {/* The page's views, as tabs (the flow only where the runtime knows which job uses which). */}
+            <TodoViewTabs
+              value="list"
+              flow={flow()}
+              mobile={props.mobile}
+              onChange={(view) => state.setTodoView(view)}
+              onPartLayout={props.onPartLayout}
+            />
+          </View>
         </View>
         <TodoViewRule
           center={() => todoViewSagCenter("list", flow(), !!props.mobile, headWidth(), gutterX())}

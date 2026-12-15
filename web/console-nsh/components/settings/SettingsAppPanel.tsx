@@ -17,6 +17,7 @@ import {
   downloadTarget,
   installDesktopUpdate,
   isDesktop,
+  onRemoteServer,
   openExternal,
   origin,
   shellInfo,
@@ -356,7 +357,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
   }
 
   function setEnabled(value: boolean) {
-    if (value === untracked(enabled)) return;
+    if (onRemoteServer() || value === untracked(enabled)) return;
     enabled.set(value);
     void save({ enabled: value });
   }
@@ -435,6 +436,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
   const stateText = (which: UpdateTarget) => {
     const check = checks[which];
     if (which === "shell" && shellMode?.mode === "unavailable") {
+      if (shellMode.reason === "store") return t("settings_update_shell_store");
       return shellMode.reason === "unknown_version" ? t("settings_update_shell_unknown_version") : t("settings_update_shell_unsupported");
     }
     const current = check.result();
@@ -581,7 +583,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
             </Each>
           </View>
         </If>
-        <If when={isDesktop()}>
+        <If when={isDesktop() && !onRemoteServer()}>
           <Row inline title={t("settings_update_auto_title")} note={t("settings_update_auto_hint")}>
             <SettingSwitch
               checked={enabled()}

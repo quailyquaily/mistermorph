@@ -109,9 +109,16 @@ fn main() -> ExitCode {
     let desktop =
         Arc::new(host::Desktop::new(log.clone(), started_at, config_path, auto_update, supervisor, launch.clone(), ui_tx));
     // The backend starts while the window opens; not at all while the saved proxy blocks the
-    // start (the window shows why, src/shell.rs).
+    // start (the window shows why, src/shell.rs), nor when the Console chose a remote server on its
+    // login page: the window then opens the Console on that server at once, and the local core
+    // starts only when the user goes back to it (`morph.desktop.useLocal`).
+    let remote = launch.blocked().is_none() && desktop.remote_server().is_some();
     if launch.blocked().is_none() {
-        shell::start_backend(&desktop);
+        if remote {
+            desktop.ui(host::Ui::OpenRemote);
+        } else {
+            shell::start_backend(&desktop);
+        }
     }
     let assets = extract_assets(&log);
     // nsh-extra: the Console's bundle imports its Speech (Cargo.toml).
@@ -141,7 +148,12 @@ fn main() -> ExitCode {
         };
         let desktop = desktop.clone();
         cx.spawn(async move |cx| {
-            let mut checked = false;
+            // On a remote server no local core reports ready: the update check starts now, with the
+            // launch's settings (a `--config` file's, or the defaults).
+            let mut checked = remote;
+            if remote {
+                update::start_auto_check(desktop.auto_update.clone(), desktop.log.clone());
+            }
             while let Some(command) = ui_rx.next().await {
                 if let host::Ui::BackendReady(addr) = &command {
                     if !checked {

@@ -11,7 +11,7 @@ import { endpointState, runtimeEndpointByRef, translate } from "../../lib/core/c
 import { isDesktopRuntime } from "../../lib/core/desktop-runtime.js";
 import { textEnlarged } from "../../lib/stores/index.js";
 import { insecureHops } from "../../lib/core/endpoints.js";
-import { origin, secureContext } from "../../lib/platform";
+import { onRemoteServer, origin, secureContext } from "../../lib/platform";
 import { isMobile } from "../../lib/shell";
 import { Button } from "../ui";
 
@@ -43,7 +43,7 @@ export function InsecureBanner() {
     const selected = runtimeEndpointByRef(endpointState.selectedRef);
     const submit = runtimeEndpointByRef(String(selected?.submit_endpoint_ref || ""));
     return (insecureHops as (options: Record<string, unknown>) => { page: boolean; endpoint: string })({
-      desktop: isDesktopRuntime(),
+      desktop: isDesktopRuntime() && !onRemoteServer(),
       secureContext: secureContext() ?? pageIsSecureContext(origin()),
       endpointURLs: [selected?.url, submit?.url],
     });

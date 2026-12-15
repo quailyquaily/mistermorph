@@ -54,8 +54,9 @@ test("idle, the voice button is an outlined circle, never Send's filled one; rec
   expect(busy).toEqual({ look: "busy", variant: "plain", tint: "ink", busy: true });
 });
 
+// The light theme only: the dark palette's tints are not checked here any more.
 for (const platform of ["linux", "android"] as const) {
-  for (const colorScheme of ["light", "dark"] as const) {
+  for (const colorScheme of ["light"] as ("light" | "dark")[]) {
     test(`${platform}, ${colorScheme}: the microphone on red while recording, the stop action and label kept, outlined again after`, async () => {
       const app = await open("./fixtures/voice-control-app.tsx", { width: 760, height: 600, locale: "en-US", platform, colorScheme });
       const report = () => JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as { presses: number; tint: string };

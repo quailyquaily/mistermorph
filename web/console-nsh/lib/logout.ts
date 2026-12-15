@@ -25,7 +25,9 @@ export function forgetSession() {
 /**
  * Logs out: `POST /auth/logout`, then, whether or not the console answered, forgets the session and
  * the kept answers here and replaces the current place with `/login` (no leave guard asked: the
- * session is gone either way), so going back does not show the page again without a login.
+ * session is gone either way), so going back does not show the page again without a login. The
+ * login page then stays until Log in is pressed, also for a console without a password, and also
+ * after the app is opened again.
  */
 export async function logOut(): Promise<void> {
   try {
@@ -34,6 +36,8 @@ export async function logOut(): Promise<void> {
     console.warn("logout:", (error as Error)?.message || error);
   } finally {
     authState.clear();
+    // Logged out by hand: the login page stays, even for a console without a password.
+    authState.markLoggedOut();
     // Logged out: nothing this account was shown stays on the device.
     forgetSession();
     await navigate("/login", { replace: true, force: true });

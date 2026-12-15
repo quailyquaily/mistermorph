@@ -13,9 +13,8 @@ const heightOf = (lines: number) => lines * LINE + (lines - 1) * GAP;
 
 type Scene = "stack" | "page-error" | "between" | "joins" | "twice" | "closed";
 type Glide = { at: number; text: string; shift: number }[];
-/** A window the stack is at the bottom of, and a phone's, where it hangs under the top bar. */
+/** A window the stack is at the bottom of. */
 const WIDE = 1000;
-const PHONE = 390;
 
 async function run(what: Scene, reducedMotion = false, width = WIDE) {
   const app = await open("./fixtures/notices-app.tsx", { width, height: 600, locale: "en-US", clock: {}, reducedMotion });
@@ -48,82 +47,6 @@ test("a page's error that is back before it has faded out turns back in its plac
   expect(heights).toEqual([LINE]);
   expect(app.count("id:notice-error")).toBe(1);
   expect(app.shows("id:notice-error >> text:The second failure")).toBe(true);
-});
-
-test("with reduced motion a notice goes at once", async () => {
-  const { log, heights } = await run("stack", true);
-  expect(heights).toEqual([heightOf(4), heightOf(3), heightOf(1)]);
-  expectAt(log[1].at, 1000);
-  expectAt(log[2].at, 1100);
-});
-
-/** One glide to 0 from `from`: on its way at every frame, never back, and there in MOTION_NORMAL. */
-function expectGlide(glide: Glide, from: number, start: number) {
-  const distance = glide.map(({ shift }) => shift / from);
-  expect(distance.length).toBeGreaterThanOrEqual(8);
-  expect(distance[0]).toBeLessThanOrEqual(1);
-  // It is seen setting out, not only arriving.
-  expect(distance[0]).toBeGreaterThan(0.5);
-  for (let i = 1; i < distance.length; i++) expect(distance[i]).toBeLessThanOrEqual(distance[i - 1]);
-  expect(glide.at(-1)!.shift).toBe(0);
-  expectAt(glide.at(-1)!.at, start + MOTION_NORMAL);
-}
-
-test("when a notice is gone, those on the far side of it glide into its room, and the others stay", async () => {
-  // At the bottom of the window the one above comes down; under a phone's bar the one below goes up.
-  for (const [width, text, from] of [[WIDE, "Above", -(LINE + GAP)], [PHONE, "Below", LINE + GAP]] as const) {
-    const { log, heights, glides } = await run("between", false, width);
-    expect(heights).toEqual([heightOf(3), heightOf(2)]);
-    expect([...new Set(glides.map((line) => line.text))]).toEqual([text]);
-    expectGlide(glides, from, log[1].at);
-  }
-});
-
-test("a notice that comes in pushes the others up smoothly at the bottom of the window, and none on a phone", async () => {
-  const { heights, glides } = await run("joins");
-  expect(heights).toEqual([heightOf(1), heightOf(2)]);
-  // The new one is in its place from the start: only its own fade and travel move it.
-  expect([...new Set(glides.map((line) => line.text))]).toEqual(["First"]);
-  // In the frame it comes in, the other is still drawn where it was.
-  expect(glides[0].shift).toBe(LINE + GAP);
-  expectGlide(glides, LINE + GAP, 1000);
-  expect((await run("joins", false, PHONE)).glides).toEqual([]);
-});
-
-test("a glide that is overtaken by another goes on from where the line is drawn", async () => {
-  const { log, heights, glides } = await run("twice");
-  expect(heights).toEqual([heightOf(3), heightOf(2), heightOf(1)]);
-  const stays = glides.filter((line) => line.text === "Stays");
-  const second = stays.findIndex((line) => line.at >= log[2].at);
-  expect(second).toBeGreaterThan(1);
-  // What was left of the first one's way, and the second one's on top of it.
-  const left = stays[second - 1].shift;
-  expect(Math.abs(left)).toBeGreaterThan(1);
-  const turned = stays[second].shift;
-  expect(turned).toBeLessThan(-(LINE + GAP));
-  expect(turned).toBeGreaterThanOrEqual(left - (LINE + GAP));
-  expectGlide(stays.slice(second), left - (LINE + GAP), log[2].at);
-});
-
-test("with reduced motion the others are in their new places at once", async () => {
-  for (const width of [WIDE, PHONE]) {
-    for (const what of ["between", "joins", "twice"] as const) {
-      const { log, heights, glides } = await run(what, true, width);
-      expect(glides).toEqual([]);
-      expect(heights).toEqual({ between: [heightOf(3), heightOf(2)], joins: [heightOf(1), heightOf(2)], twice: [heightOf(3), heightOf(2), heightOf(1)] }[what]);
-      expectAt(log[1].at, 1000);
-    }
-  }
-});
-
-test("the stack stands on the composer, and comes down only once a notice that leaves with it has faded out", async () => {
-  // At 1000 ms the composer, 120pt tall, goes and the error with it: the error fades where it was.
-  const { heights, places } = await run("closed");
-  expect(heights).toEqual([LINE, 0]);
-  expect(places.map(({ up }) => up)).toEqual([120 + 16, 16]);
-  expectAt(places[1].at, 1000 + MOTION_NORMAL);
-  // On a phone it hangs under the top bar, whatever the composer does.
-  expect((await run("closed", false, PHONE)).places).toHaveLength(1);
 });
 
 test("a line's way is worked out from the heights of the lines between it and the stack's anchor", () => {

@@ -11,6 +11,7 @@
 // (PORTING.md).
 import { batch, cleanup, computed, effect, signal, Text, token, untracked, View, windowSize } from "nsh";
 import { Bar, Grid, Plot, PlotAxis } from "nsh/base/plot";
+import "../../lib/pageFrame";
 import { endpointState, runtimeApiFetch } from "../../lib/core/context.js";
 import { prefersReducedMotion, tweenValue } from "../../lib/core/tween.js";
 import {
@@ -237,16 +238,21 @@ export function DailyUsagePanel() {
   cleanup(() => cancelAnimationFrame(rollFrame));
   effect(() => {
     const targets = figureTargets();
+    const hasPayload = Boolean(payload());
     untracked(() => {
       cancelAnimationFrame(rollFrame);
+      if (!hasPayload) {
+        rolled.set({});
+        return;
+      }
       const from = { ...rolled() };
       if (prefersReducedMotion() || Object.keys(from).length === 0) {
         rolled.set({ ...targets });
         return;
       }
       const start = performance.now();
-      const step = (now: number) => {
-        const elapsed = now - start;
+      const step = () => {
+        const elapsed = performance.now() - start;
         const next: Record<string, number | null> = {};
         for (const [key, value] of Object.entries(targets)) next[key] = tweenValue(from[key], value, elapsed, ROLL_MS);
         rolled.set(next);

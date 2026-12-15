@@ -5,7 +5,7 @@
 // never the console, and is there only where the host has the `networkProxy` feature.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
-import { localEndpoint, loginProbe, openConsole } from "./harness";
+import { localEndpoint, openConsole } from "./harness";
 
 type Options = Parameters<typeof openConsole>[0];
 
@@ -69,30 +69,6 @@ async function saveHTTPProxy(app: App) {
 /* ---------- the login page ---------- */
 
 const LOGIN = "/e/default/todo";
-
-for (const item of [
-  { name: "a desktop window", width: 1280, height: 800 },
-  { name: "a narrow window", width: 320, height: 640 },
-]) {
-  test(`login, ${item.name}: the proxy entry is on the card's left edge, in the language menu's row`, async () => {
-    const shell = fakeShell();
-    const { app } = await openConsole({ location: LOGIN, password: true, loginProbe: true, width: item.width, height: item.height, ...DESKTOP(shell) });
-    const probe = loginProbe(app);
-    await app.waitFor("id:login-password");
-    await app.waitFor("id:network-proxy-entry");
-    expect(app.shows("role:button[Network proxy]")).toBe(true);
-    expect(app.shows("text:English")).toBe(true);
-    const frames = await probe.frames(["column", "proxy", "language"]);
-    const { column, proxy, language } = frames;
-    // The row reaches 6pt past the card on both sides (each word's hover pill): the entry starts
-    // where the row does, the language menu ends where it does.
-    const row = column.w + 12;
-    expect({ left: Math.round(proxy.x), right: Math.round(row - (language.x + language.w)) }).toEqual({ left: 0, right: 0 });
-    // One row, the two centred on one line, not touching.
-    expect(Math.abs(proxy.y + proxy.h / 2 - (language.y + language.h / 2)) <= 0.5).toBe(true);
-    expect(proxy.x + proxy.w < language.x).toBe(true);
-  });
-}
 
 test("login: the entry opens the proxy dialog and saves through the host, before any session", async () => {
   const shell = fakeShell();

@@ -22,6 +22,8 @@
 // from another) has one, also when the app opened on it. So a page that shows a back arrow
 // registers the same action here with the same `when`. A navigation page's list registers
 // nothing: from there Back goes to the chat page by the rule above, and from the chat page out.
+// The overview (`/overview`) is the one exception: it sits outside the page hierarchy and can be
+// opened from anywhere, so it registers Back only when this run has a previous page to return to.
 //
 // iOS has no system Back: there the swipe in from the left edge of the screen is the app's own
 // (`edgeSwipeBack`), and runs the same action, so it goes back wherever a back arrow shows. Other

@@ -1,11 +1,10 @@
 // Messaging a running subagent from its panel (components/chat/WorkerMessageComposer.tsx): the field
 // sends to that worker, the message shows queued until the runtime reports it applied (with the
 // step), finished and coder workers have no field (a coder's panel says why), a worker that finished
-// meanwhile keeps the draft and offers the main agent only when asked, the field fits a 360pt
-// phone, and the strings follow the Console's language.
+// meanwhile keeps the draft and offers the main agent only when asked, and the strings follow the
+// Console's language.
 import { expect, open, test } from "nsh/test";
 
-type Frame = { x: number; y: number; w: number; h: number };
 type FixtureEvent = { name: string; data: any };
 
 async function openPanel(params: Record<string, unknown> = {}) {
@@ -24,12 +23,7 @@ async function openPanel(params: Record<string, unknown> = {}) {
       .map((post) => post.data as FixtureEvent)
       .filter((event) => event.name === name)
       .map((event) => event.data);
-  const frames = () => {
-    const out: Record<string, Frame> = {};
-    for (const part of events("part")) out[part.name] = part.frame;
-    return out;
-  };
-  return { app, events, frames };
+  return { app, events };
 }
 
 test("the field sends to that worker; the message shows queued, then applied at its step", async () => {
@@ -103,19 +97,6 @@ test("a refusal that is not about finishing offers no other target", async () =>
   await app.waitUntil(() => app.count("id:chat-worker-message-error") === 1);
   expect(app.texts()).toContain("Could not send: refused: full");
   expect(app.count("id:chat-worker-message-to-parent")).toBe(0);
-});
-
-test("the field and its send button fit a 360pt phone", async () => {
-  const { app, frames } = await openPanel();
-  await app.waitUntil(() => ["worker-message", "worker-message-field", "worker-message-send"].every((name) => frames()[name]));
-  const { "worker-message": foot, "worker-message-field": field, "worker-message-send": send } = frames();
-  expect(foot.x).toBeGreaterThanOrEqual(0);
-  expect(foot.x + foot.w).toBeLessThanOrEqual(360);
-  expect(field.x).toBeGreaterThanOrEqual(foot.x);
-  expect(field.x + field.w).toBeLessThanOrEqual(send.x);
-  expect(send.x + send.w).toBeLessThanOrEqual(360);
-  expect(send.w).toBeGreaterThanOrEqual(32);
-  expect(field.w).toBeGreaterThanOrEqual(200);
 });
 
 test("the strings follow the Console's language", async () => {

@@ -61,13 +61,21 @@ func (p grokPending) cancelled() any {
 	return map[string]any{"outcome": "cancelled"}
 }
 
-func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run, error) {
+func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run, bool, error) {
 	run := coderusage.Run{Backend: coderusage.BackendGrok}
 	var answer strings.Builder
+	var textOut textStream
+	var tools acpToolTracker
 	noted := 0     // how much of the answer was handed over as notes
 	gap := false   // a tool call came after the text so far: what follows is a new paragraph
 	lastStep := "" // the last progress line, not to repeat it
 	var pending *grokPending
+	replyText := func() string {
+		if req.Stream != nil {
+			return textOut.buf.String()
+		}
+		return answer.String()
+	}
 	handle := func(m message) error {
 		if m.Method == "session/update" {
 			var p struct {
@@ -75,9 +83,15 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 				Update    struct {
 					Kind string `json:"sessionUpdate"`
 					// A message chunk's content is one block; a tool call's is a list of them.
-					Content json.RawMessage `json:"content"`
-					Title   string          `json:"title"`
-					Meta    struct {
+					Content    json.RawMessage `json:"content"`
+					ToolCallID string          `json:"toolCallId"`
+					Title      string          `json:"title"`
+					KindTool   string          `json:"kind"`
+					Status     string          `json:"status"`
+					RawInput   json.RawMessage `json:"rawInput"`
+					RawOutput  json.RawMessage `json:"rawOutput"`
+					Entries    []acpPlanEntry  `json:"entries"`
+					Meta       struct {
 						Tool struct {
 							Name string `json:"name"`
 						} `json:"x.ai/tool"`
@@ -91,11 +105,12 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 			switch p.Update.Kind {
 			case "agent_message_chunk":
 				var block struct {
+					Type string `json:"type"`
 					Text string `json:"text"`
 				}
 				// A block that is not text (an image, a resource) has nothing to show here.
 				_ = json.Unmarshal(p.Update.Content, &block)
-				if block.Text == "" {
+				if block.Text == "" || (block.Type != "" && block.Type != "text") {
 					break
 				}
 				if gap {
@@ -103,12 +118,23 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 					gap = false
 				}
 				answer.WriteString(block.Text)
+				textOut.write(req, block.Text)
+			case "agent_thought_chunk":
+				var block struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				_ = json.Unmarshal(p.Update.Content, &block)
+				if block.Text != "" && (block.Type == "" || block.Type == "text") {
+					emitStream(req, Event{Kind: EventThinkingDelta, Text: block.Text})
+				}
 			case "tool_call", "tool_call_update":
 				// What grok wrote before it went on working is a note of its own, whole, not the
 				// chunks it arrived in.
 				note(req, strings.TrimSpace(answer.String()[noted:]))
 				noted = answer.Len()
 				gap = noted > 0
+				textOut.onTool()
 				// A call starts under its tool's bare name ("run_terminal_command") and is then
 				// updated with a title that says what it does ("Execute `go test`"): that one is
 				// the line. An update without a title says nothing new.
@@ -117,8 +143,11 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 					lastStep = step
 					progress(req, step)
 				}
+				name := firstNonEmptyString(p.Update.Meta.Tool.Name, p.Update.KindTool)
+				tools.emit(req, p.Update.Kind, p.Update.ToolCallID, name, p.Update.Title, p.Update.Status, p.Update.RawInput, p.Update.RawOutput, p.Update.Content)
 			case "plan":
 				progress(req, "planning")
+				emitStream(req, Event{Kind: EventPlan, Plan: acpPlanSteps(p.Update.Entries)})
 			}
 			return nil
 		}
@@ -145,14 +174,17 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 			// Never a success for a request this host does not know (grok's fs, terminal and
 			// other extensions): grok is told so, and the task says which one it was.
 			pending = nil
-			_ = s.rpc.replyError(m.ID, -32601, "Method not found")
+			_ = s.rpc.replyError(ctx, m.ID, -32601, "Method not found")
 			return fmt.Errorf("grok sent a request this host does not answer: %s", m.Method)
 		}
 		if err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		pending = nil
-		return s.rpc.reply(m.ID, result)
+		return s.rpc.reply(ctx, m.ID, result)
 	}
 	if s.rpc == nil {
 		// Agent options go before the mode. --no-leader: the agent, and what it runs, belong to
@@ -163,7 +195,7 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 		}
 		r, err := startRPC(req, append(args, "stdio")...)
 		if err != nil {
-			return "", run, err
+			return "", run, false, err
 		}
 		r.grace = grokExitGrace
 		s.rpc = r
@@ -172,32 +204,52 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 		if err := s.grokOpen(initCtx, req); err != nil {
 			if grokAuthError(err) {
 				run.NotSignedIn = true
-				return "", run, errors.New(grokSignIn)
+				return "", run, false, errors.New(grokSignIn)
 			}
-			return "", run, grokError(err)
+			return "", run, false, grokError(err)
 		}
 	}
+	reportSession(req, s.id)
 	if req.Process != nil {
 		req.Process(s.rpc.cmd.Process.Pid)
 	}
+	if err := ctx.Err(); err != nil {
+		return replyText(), run, false, err
+	}
 	raw, err := s.rpc.call(ctx, "session/prompt", map[string]any{"sessionId": s.id, "prompt": []any{map[string]any{"type": "text", "text": req.Task}}}, handle)
 	if err != nil {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), cancelGraceWindow)
+		defer stopCancel()
 		// A request left without an answer (the task was cancelled while the user was asked, or
 		// the run cannot ask) is answered as cancelled, never left open and never granted.
 		if pending != nil {
-			_ = s.rpc.reply(pending.id, pending.cancelled())
+			_ = s.rpc.reply(stopCtx, pending.id, pending.cancelled())
 		}
 		if ctx.Err() != nil {
-			// grok stops the commands it started when it is told; Sessions.Run closes it next.
-			_ = s.rpc.notify("session/cancel", map[string]any{"sessionId": s.id})
-			s.grokAwaitCancelled()
-			return answer.String(), run, ctx.Err()
+			// grok stops the commands it started when it is told; keep warm if it settles cleanly.
+			_ = s.rpc.notify(stopCtx, "session/cancel", map[string]any{"sessionId": s.id})
+			cancelRaw, settled := s.acpAwaitCancelled(stopCtx)
+			if len(cancelRaw) > 0 {
+				var cancelRes struct {
+					Meta struct {
+						ModelID string          `json:"modelId"`
+						Usage   json.RawMessage `json:"usage"`
+					} `json:"_meta"`
+				}
+				if json.Unmarshal(cancelRaw, &cancelRes) == nil {
+					if models := grokUsage(cancelRes.Meta.Usage, firstNonEmptyString(cancelRes.Meta.ModelID, s.model)); len(models) > 0 {
+						run.Turns = 1
+						run.Models = models
+					}
+				}
+			}
+			return replyText(), run, settled && !s.rpc.ended(), ctx.Err()
 		}
 		if grokAuthError(err) {
 			run.NotSignedIn = true
-			return answer.String(), run, errors.New(grokSignIn)
+			return replyText(), run, false, errors.New(grokSignIn)
 		}
-		return answer.String(), run, grokError(err)
+		return replyText(), run, false, grokError(err)
 	}
 	var result struct {
 		Stop string `json:"stopReason"`
@@ -208,7 +260,7 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 		} `json:"_meta"`
 	}
 	if err = json.Unmarshal(raw, &result); err != nil {
-		return answer.String(), run, fmt.Errorf("grok answered the prompt with a result this host cannot read: %w", err)
+		return replyText(), run, false, fmt.Errorf("grok answered the prompt with a result this host cannot read: %w", err)
 	}
 	if models := grokUsage(result.Meta.Usage, firstNonEmptyString(result.Meta.ModelID, s.model)); len(models) > 0 {
 		run.Turns = 1
@@ -218,16 +270,20 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 	case result.Stop == "end_turn":
 	case result.Stop == "cancelled" && result.Meta.Category == "PermissionRejected":
 		// grok ends the turn when an approval is rejected.
-		return answer.String(), run, fmt.Errorf("grok ended the task: the approval it asked for was rejected")
+		return replyText(), run, false, fmt.Errorf("grok ended the task: the approval it asked for was rejected")
 	case result.Stop == "":
-		return answer.String(), run, fmt.Errorf("grok prompt ended without a stop reason")
+		return replyText(), run, false, fmt.Errorf("grok prompt ended without a stop reason")
 	default:
-		return answer.String(), run, fmt.Errorf("grok prompt ended: %s", result.Stop)
+		return replyText(), run, false, fmt.Errorf("grok prompt ended: %s", result.Stop)
 	}
-	if strings.TrimSpace(answer.String()) == "" {
-		return grokNoTextReply, run, nil
+	if strings.TrimSpace(replyText()) == "" {
+		if req.Stream != nil {
+			textOut.write(req, grokNoTextReply)
+			return textOut.buf.String(), run, false, nil
+		}
+		return grokNoTextReply, run, false, nil
 	}
-	return answer.String(), run, nil
+	return replyText(), run, false, nil
 }
 
 // grokOpen does the handshake and opens the session: the one the scope had, reopened by what the
@@ -258,7 +314,11 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 		}
 		return s.rpc.call(ctx, method, params, nil)
 	}
-	if s.id != "" {
+	resumeID := s.id
+	if resumeID == "" {
+		resumeID = strings.TrimSpace(req.SessionID)
+	}
+	if resumeID != "" {
 		method := ""
 		if _, ok := capabilities.AgentCapabilities.SessionCapabilities["resume"]; ok {
 			method = "session/resume"
@@ -266,8 +326,17 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 			method = "session/load"
 		}
 		if method != "" {
-			raw, err = open(method, map[string]any{"sessionId": s.id, "cwd": req.CWD, "mcpServers": []any{}})
+			raw, err = open(method, map[string]any{"sessionId": resumeID, "cwd": req.CWD, "mcpServers": []any{}})
 			if err == nil {
+				var result struct {
+					SessionID string `json:"sessionId"`
+				}
+				_ = json.Unmarshal(raw, &result)
+				if result.SessionID != "" {
+					s.setID(result.SessionID)
+				} else {
+					s.setID(resumeID)
+				}
 				s.grokModel(raw)
 				return nil
 			}
@@ -276,7 +345,8 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 			}
 		}
 		// The earlier session is gone, or cannot be reopened: the task is not failed for it.
-		s.id = ""
+		s.setID("")
+		s.model = ""
 		note(req, grokNewSessionNote)
 	}
 	raw, err = open("session/new", map[string]any{"cwd": req.CWD, "mcpServers": []any{}})
@@ -290,7 +360,7 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 	if result.SessionID == "" {
 		return fmt.Errorf("grok returned no session id")
 	}
-	s.id = result.SessionID
+	s.setID(result.SessionID)
 	s.grokModel(raw)
 	return nil
 }
@@ -304,29 +374,6 @@ func (s *session) grokModel(raw json.RawMessage) {
 	}
 	if json.Unmarshal(raw, &result) == nil && result.Models.Current != "" {
 		s.model = result.Models.Current
-	}
-}
-
-// grokAwaitCancelled reads what grok still sends after session/cancel, until it answers the
-// prompt or grokCancelWait passes. A request it still makes is answered as cancelled.
-func (s *session) grokAwaitCancelled() {
-	ctx, cancel := context.WithTimeout(context.Background(), grokCancelWait)
-	defer cancel()
-	id := fmt.Sprint(s.rpc.next)
-	for {
-		m, err := s.rpc.read(ctx)
-		if err != nil {
-			return
-		}
-		if m.Method == "" {
-			if string(m.ID) == id {
-				return
-			}
-			continue
-		}
-		if len(m.ID) > 0 {
-			_ = s.rpc.reply(m.ID, grokPending{method: strings.TrimPrefix(m.Method, "_")}.cancelled())
-		}
 	}
 }
 
@@ -445,8 +492,17 @@ func (s *session) grokPlan(ctx context.Context, req Request, params json.RawMess
 		return nil, fmt.Errorf("grok put up a plan this host cannot read: %w", err)
 	}
 	plan := strings.TrimSpace(p.Plan)
+	if plan != "" {
+		emitStream(req, Event{Kind: EventPlan, Text: plan, Plan: codexPlanSteps(plan)})
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if req.BypassApprovals {
 		note(req, strings.TrimSpace("Grok Build's plan, approved without asking:\n\n"+plan))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return map[string]any{"outcome": "approved"}, nil
 	}
 	a, err := ask(ctx, req, Question{Text: strings.TrimSpace("Grok Build's plan:\n\n" + plan), Options: []string{"Approve", "Reject"}})

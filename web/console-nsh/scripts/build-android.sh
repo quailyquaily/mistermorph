@@ -10,9 +10,16 @@
 # (scripts/android-host.sh). nsh-extra (nsh.json) is left out of Android: the app records with its
 # native part, so the prebuilt runtime is all it needs.
 #
-#   scripts/build-android.sh [--out FILE] [--abi ABI]... [--format apk|aab] [--run]
+#   scripts/build-android.sh [--out FILE] [--abi ABI]... [--format apk|aab] [--store play|none] [--run]
 #                            [--keystore FILE --key-alias ALIAS]   (password: NSH_KEYSTORE_PASSWORD)
 #
+# `--store play` builds the Google Play compliant flavor (no in-app APK update checks or downloads;
+# `--format aab` enables `--store play` by default). Standalone APK builds default to `--store none`
+# so users who install the APK keep in-app APK updates.
+# When `--keystore` also contains `<ALIAS>-hybrid-rsa4096` and `<ALIAS>-hybrid-mldsa65`, APK builds
+# are re-signed with APK Signature Scheme v3.2 hybrid PQC (`RSA 4096 + ML-DSA-65`, chained from
+# `<ALIAS>` via deterministic SigningCertificateLineage so existing installs upgrade in place), and
+# AAB builds sign with `<ALIAS>-hybrid-rsa4096` as Play's 4096-bit upload key.
 # Without --keystore the APK is signed with the debug key. VERSION (0.3.80) sets the version name
 # and the version code (3080).
 set -euo pipefail
@@ -20,19 +27,39 @@ set -euo pipefail
 app=$(cd "$(dirname "$0")/.." && pwd)
 out="$app/dist-android/MrMorph.apk"
 format=apk
+store_flag=""
+keystore=""
+key_alias=""
 args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out="${2:?--out needs a file}"; shift 2 ;;
     --abi) args+=(--abi "${2:?--abi needs a value}"); shift 2 ;;
     --format) format="${2:?--format needs apk or aab}"; args+=(--format "$format"); shift 2 ;;
+    --store) store_flag="${2:?--store needs play or none}"; shift 2 ;;
     --run) args+=(--run); shift ;;
-    --keystore) args+=(--keystore "${2:?--keystore needs a file}"); shift 2 ;;
-    --key-alias) args+=(--key-alias "${2:?--key-alias needs a value}"); shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --keystore) keystore="${2:?--keystore needs a file}"; shift 2 ;;
+    --key-alias) key_alias="${2:?--key-alias needs a value}"; shift 2 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
+if [[ -n "$keystore" && ! -f "$keystore" ]]; then
+  echo "keystore not found: $keystore" >&2
+  exit 1
+fi
+case "$store_flag" in
+  "")
+    if [[ "$format" == aab ]]; then
+      store="play"
+    else
+      store=""
+    fi
+    ;;
+  play) store="play" ;;
+  none|standalone) store="" ;;
+  *) echo "unknown --store '$store_flag': expected 'play' or 'none'" >&2; exit 1 ;;
+esac
 if [[ -n "${VERSION:-}" ]]; then
   version="${VERSION#v}"
   args+=(--app-version "$version")
@@ -99,10 +126,14 @@ trap 'rm -rf "$shim"' EXIT
 
 # nsh packages the runtime's classes.dex as it is, so it runs with a copy of the runtime
 # (NSH_RUNTIME) whose classes.dex also holds the app's Java; the native libraries are the runtime's.
+android_jar="$sdk/platforms/android-36/android.jar"
+if [[ ! -f "$android_jar" ]]; then
+  android_jar="$sdk/platforms/android-35/android.jar"
+fi
 mkdir -p "$shim/nsh-runtime/android/release"
 ln -s "$runtime/lib" "$shim/nsh-runtime/android/release/lib"
-"$app/scripts/android-host.sh" dex "$runtime/classes.dex" "$aar" "$sdk/platforms/android-35/android.jar" \
-  "$build_tools" "$shim/nsh-runtime/android/release" "$nsh_version"
+"$app/scripts/android-host.sh" dex "$runtime/classes.dex" "$aar" "$android_jar" \
+  "$build_tools" "$shim/nsh-runtime/android/release" "$nsh_version" "$store"
 
 # The manifest nsh links lacks what the app adds (scripts/android-manifest.mjs): cleartext HTTP (the
 # console server is usually plain http:// on the local network, nsh's Android runtime fetches through
@@ -149,11 +180,93 @@ rm -f "$built"
 # (which takes the NDK), and the prebuilt one only without Cargo or when that build fails. The app's
 # Java is merged into the prebuilt runtime's classes.dex above, so nsh is shown no Cargo here: it
 # packages the prebuilt runtime, as on a machine without Rust ("no cargo here").
+# Pick a Java 24+ runtime for ML-DSA keystore operations when JAVA_HOME points to an older JDK (e.g.
+# JDK 21 for javac alongside a system OpenJDK 25 JRE).
+java_major() {
+  "$1" -version 2>&1 | sed -n 's/.*version "\(1\.\)\?\([0-9][0-9]*\).*/\2/p' | head -n 1
+}
+pqc_java_home="${JAVA_HOME:-}"
+active_java="${pqc_java_home:+$pqc_java_home/bin/}java"
+if ! command -v "$active_java" >/dev/null 2>&1 || [[ "$(java_major "$active_java")" -lt 24 ]]; then
+  if [[ -x /usr/bin/java && "$(java_major /usr/bin/java)" -ge 24 ]]; then
+    pqc_java_home=$(dirname "$(dirname "$(readlink -f /usr/bin/java)")")
+  fi
+fi
+pqc_keytool="${pqc_java_home:+$pqc_java_home/bin/}keytool"
+command -v "$pqc_keytool" >/dev/null 2>&1 || pqc_keytool="keytool"
+
+hybrid_classical="${key_alias:+$key_alias-hybrid-rsa4096}"
+hybrid_pqc="${key_alias:+$key_alias-hybrid-mldsa65}"
+has_hybrid_classical=0
+has_hybrid_pqc=0
+if [[ -n "$keystore" && -n "$key_alias" && -n "${NSH_KEYSTORE_PASSWORD:-}" ]]; then
+  if "$pqc_keytool" -list -keystore "$keystore" -alias "$hybrid_classical" -storepass:env NSH_KEYSTORE_PASSWORD >/dev/null 2>&1; then
+    has_hybrid_classical=1
+  fi
+  if "$pqc_keytool" -list -keystore "$keystore" -alias "$hybrid_pqc" -storepass:env NSH_KEYSTORE_PASSWORD >/dev/null 2>&1; then
+    has_hybrid_pqc=1
+  fi
+fi
+
+nsh_sign_args=()
+if [[ -n "$keystore" ]]; then
+  nsh_sign_args+=(--keystore "$keystore")
+  if [[ "$format" == aab && "$has_hybrid_classical" -eq 1 ]]; then
+    # Sign Play App Bundles with the 4096-bit RSA upload key when available.
+    nsh_sign_args+=(--key-alias "$hybrid_classical")
+  elif [[ -n "$key_alias" ]]; then
+    nsh_sign_args+=(--key-alias "$key_alias")
+  fi
+elif [[ -n "$key_alias" ]]; then
+  nsh_sign_args+=(--key-alias "$key_alias")
+fi
+
 mkdir -p "$shim/no-cargo"
 printf '#!/bin/sh\necho "build-android.sh packages the prebuilt runtime: no cargo" >&2\nexit 1\n' >"$shim/no-cargo/cargo"
 chmod +x "$shim/no-cargo/cargo"
 (cd "$app" && PATH="$shim/no-cargo:$PATH" ANDROID_HOME="$shim/sdk" ANDROID_SDK_ROOT="$shim/sdk" \
-  NSH_RUNTIME="$shim/nsh-runtime" nsh package App.tsx --target android ${args[@]+"${args[@]}"})
+  NSH_RUNTIME="$shim/nsh-runtime" nsh package App.tsx --target android \
+  ${args[@]+"${args[@]}"} ${nsh_sign_args[@]+"${nsh_sign_args[@]}"})
+
+if [[ "$format" == apk && "$has_hybrid_classical" -eq 1 && "$has_hybrid_pqc" -eq 1 ]]; then
+  if ! "$build_tools/apksigner" sign --help 2>&1 | grep -q -- "--hybrid-signer-role"; then
+    echo "hybrid PQC signing requires Android SDK build-tools 37.0.0 or newer (found $(basename "$build_tools"))" >&2
+    exit 1
+  fi
+  active_pqc_java="${pqc_java_home:+$pqc_java_home/bin/}java"
+  if ! command -v "$active_pqc_java" >/dev/null 2>&1 || [[ "$(java_major "$active_pqc_java")" -lt 24 ]]; then
+    echo "hybrid PQC signing (ML-DSA-65) requires Java 24 or newer" >&2
+    exit 1
+  fi
+  lin_classical="$shim/lineage-classical.bin"
+  lin_pqc="$shim/lineage-pqc.bin"
+  signed_apk="$shim/hybrid-signed.apk"
+  JAVA_HOME="$pqc_java_home" PATH="${pqc_java_home:+$pqc_java_home/bin:}$PATH" \
+    "$build_tools/apksigner" rotate --out "$lin_classical" \
+    --old-signer --ks "$keystore" --ks-key-alias "$key_alias" --ks-pass env:NSH_KEYSTORE_PASSWORD --key-pass env:NSH_KEYSTORE_PASSWORD \
+    --new-signer --ks "$keystore" --ks-key-alias "$hybrid_classical" --ks-pass env:NSH_KEYSTORE_PASSWORD --key-pass env:NSH_KEYSTORE_PASSWORD
+  JAVA_HOME="$pqc_java_home" PATH="${pqc_java_home:+$pqc_java_home/bin:}$PATH" \
+    "$build_tools/apksigner" rotate --out "$lin_pqc" \
+    --old-signer --ks "$keystore" --ks-key-alias "$key_alias" --ks-pass env:NSH_KEYSTORE_PASSWORD --key-pass env:NSH_KEYSTORE_PASSWORD \
+    --new-signer --ks "$keystore" --ks-key-alias "$hybrid_pqc" --ks-pass env:NSH_KEYSTORE_PASSWORD --key-pass env:NSH_KEYSTORE_PASSWORD
+  JAVA_HOME="$pqc_java_home" PATH="${pqc_java_home:+$pqc_java_home/bin:}$PATH" \
+    "$build_tools/apksigner" sign \
+    --ks "$keystore" --ks-key-alias "$key_alias" --ks-pass env:NSH_KEYSTORE_PASSWORD --key-pass env:NSH_KEYSTORE_PASSWORD \
+    --next-signer --hybrid-signer-role classical --signer-lineage "$lin_classical" \
+      --ks "$keystore" --ks-key-alias "$hybrid_classical" --ks-pass env:NSH_KEYSTORE_PASSWORD --key-pass env:NSH_KEYSTORE_PASSWORD \
+    --next-signer --hybrid-signer-role pqc --signer-lineage "$lin_pqc" \
+      --ks "$keystore" --ks-key-alias "$hybrid_pqc" --ks-pass env:NSH_KEYSTORE_PASSWORD --key-pass env:NSH_KEYSTORE_PASSWORD \
+    --in "$built" --out "$signed_apk"
+  verify_out=$(JAVA_HOME="$pqc_java_home" PATH="${pqc_java_home:+$pqc_java_home/bin:}$PATH" \
+    "$build_tools/apksigner" verify -v "$signed_apk")
+  if ! grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" <<<"$verify_out" ||
+     ! grep -q "Verified using v3.2 scheme (APK Signature Scheme v3.2): true" <<<"$verify_out"; then
+    echo "APK hybrid v3.2 signature verification failed:" >&2
+    echo "$verify_out" >&2
+    exit 1
+  fi
+  mv "$signed_apk" "$built"
+fi
 
 if [[ "$format" == apk ]]; then
   manifest=$("$build_tools/aapt2" dump xmltree --file AndroidManifest.xml "$built")
@@ -186,11 +299,12 @@ if [[ "$format" == apk ]]; then
     fi
   done
   classes=$("$build_tools/dexdump" "$built" 2>/dev/null | grep "Class descriptor")
-  if ! grep -q "Lcom/mistermorph/console/MorphApplication;" <<<"$classes"; then
+  if ! grep -q "Lcom/mistermorph/console/MorphApplication;" <<<"$classes" ||
+    ! grep -q "Lcom/mistermorph/console/BuildDistribution;" <<<"$classes"; then
     echo "the APK's classes.dex lacks the app's Java: did nsh stop packaging NSH_RUNTIME's classes.dex?" >&2
     exit 1
   fi
 fi
 mkdir -p "$(dirname "$out")"
 cp "$built" "$out"
-echo "phone app: $out"
+echo "phone app (${store:-standalone}): $out"

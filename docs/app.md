@@ -84,6 +84,39 @@ incomplete config
 A restart stops the backend, starts it again on a new port and reloads the Console. The
 startup error view offers Restart, Open Log, Copy Diagnostics and Quit.
 
+### A remote server instead of the local core
+
+The login page's **Server** row shows **This computer** while the Console uses the bundled
+backend (the local core). **Change server** opens a dialog with two tabs:
+
+- **This computer**: the local core.
+- **Remote server**: the address of a `morph console serve` running elsewhere, typed as on the phone
+  (`192.168.1.20:9080`, `https://morph.example.com/console`). Save checks that a console answers
+  there (`GET <address>/api/auth/config`), then saves it and logs out of the previous server.
+
+The address is a saved value (`mistermorph_console_server_v1`, the phone app's key). While it is
+set, the shell starts no backend: it opens the Console at once on the remote server
+(`Desktop::remote_server`, `Ui::OpenRemote`), and the update check uses the launch's settings, since
+no local backend can be read. Choosing **This computer** again forgets the address. If the local core
+already runs in this session, the Console switches to it at once; otherwise the Console calls
+`morph.desktop.useLocal`, and the shell starts the backend and reloads the Console, as a restart does.
+
+On a remote server the Console treats the server as any other remote one:
+
+- Settings' restart asks that server (`POST /system/restart`), not the shell.
+- Folders of this computer are never offered to its agents: no folder picker, and no dropped or
+  pasted directories as workspaces.
+
+The host offers this as the `remoteServer` feature; a host without it shows its own address and no
+choice.
+
+### Logging out
+
+After **Log out**, the login page stays, also for a console without a password, which otherwise
+logs in by itself, and also after the app is opened again. Pressing **Log in** with an empty password
+logs in to such a console; the next login ends the hold (`mistermorph_console_logged_out_v1`,
+`lib/stores/authStore.js`).
+
 ## Paths and Configuration
 
 - The shell embeds the Console it draws; the bundled backend serves only the API.
@@ -192,10 +225,12 @@ NSH_KEYSTORE_PASSWORD=… web/console-nsh/scripts/build-android.sh --keystore re
 
 It needs nsh 0.8.0 (`nsh` on `PATH`; the build adds its Android runtime component when missing and
 fetches that release's `nsh.aar`), Node, a JDK (`javac`; `JAVA_HOME` is honoured) and the Android
-SDK (`ANDROID_HOME`, with `platforms;android-35` and build tools); no NDK and no Gradle. The native
+SDK (`ANDROID_HOME`, with `platforms;android-35`, `platforms;android-36` and build tools); no NDK and no Gradle. The native
 part's tests run on the JDK alone: `web/console-nsh/scripts/android-host.sh test`. Tagged releases publish `MrMorph-android.apk` when the repository has the
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` secrets: Android only
 updates an app signed with the same key, so releases are never signed with a runner's debug key.
+Putting the app on Google Play (a dedicated Play-compliant App Bundle built with `--format aab --store play`, and what Play asks of the app first)
+is in [Android Release](android_release.md).
 
 Wide tables and code blocks in replies scroll sideways inside the chat, and the Jobs graph scrolls
 both ways when it is larger than the screen. nsh 0.6.0's Android scroll view cancelled such a drag
@@ -259,7 +294,8 @@ routes stay on the server, where the desktop app reads them.
   host reports it in its boot data (`lib/platform.ts` `shellInfo()`): the desktop app as
   `desktopVersion` (`MISTERMORPH_DESKTOP_VERSION` at build time, `dev` otherwise), the Android app
   through its native part (`morph.shell.info`: Android's version name and version code of the
-  installed package, which `build-android.sh` sets from `VERSION`). A browser has no shell, so the
+  installed package, which `build-android.sh` sets from `VERSION`, and `store: "play"` in the
+  dedicated Google Play build `--store play` / `--format aab` or when Google Play installed it). A browser has no shell, so the
   row is not shown there.
 - **Server version**: the console server the Console is connected to, from that server's
   `GET /settings/auto-update` (`current_version`). Each load starts over, so connecting to another
@@ -271,6 +307,7 @@ The checks follow the same split:
 | --- | --- | --- |
 | Desktop app | The desktop app's own check (`morph.desktop.checkUpdate`, its version against the release manifest) and the file for this machine | The server's check (`POST /settings/auto-update/check`), no download for this device |
 | Android app | The release's Android app (`POST /settings/auto-update/check?download_os=android`, which reads the release feed) compared with the installed version; the APK download | The server's check, no download for this device |
+| Android app from Google Play | None: "Google Play updates this app.", no APK looked up or offered (Play's policy allows no other update) | The server's check, no download for this device |
 | iOS app | Not available: no iOS app is published and nsh has no store lookup; the version is Unknown unless a host answers `morph.shell.info` | The server's check, no download for this device |
 | Browser | None (no shell) | The server's check with the download for this device (`download_os`, `download_arch`) |
 

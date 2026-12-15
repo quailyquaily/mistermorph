@@ -367,9 +367,19 @@ jobs:
           gpui: "false"
           components: web android
 
+      - name: Setup JDK 25 for hybrid PQC signing
+        if: steps.keystore.outputs.ready == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
       - name: Install the Android platform
         if: steps.keystore.outputs.ready == 'true'
-        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" >/dev/null
+        # android-36: the app targets API 36 (nsh.json `android.targetSdk`), as Google Play requires;
+        # android-35: build-android.sh compiles the app's own Java against it;
+        # build-tools;37.0.0: apksigner with APK Signature Scheme v3.2 hybrid PQC (ML-DSA-65) support.
+        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" "build-tools;37.0.0" >/dev/null
 
       # The phone app (web/console-nsh as a client of a console server elsewhere), for phones'
       # arm64-v8a and armeabi-v7a.
@@ -400,6 +410,18 @@ jobs:
         shell: bash
         run: |
           gh release upload "${GITHUB_REF_NAME}" dist/release-upload/* --clobber
+
+  # The same app as an App Bundle for Google Play's internal testing track, in its own job so that a
+  # Play failure never holds back the APK above. Without PLAY_SERVICE_ACCOUNT_JSON the bundle is
+  # built and nothing is uploaded (docs/android_release.md, Part 10).
+  android-play:
+    name: Build Android App for Google Play
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: goreleaser
+    uses: ./.github/workflows/build_android_play.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets: inherit
 
   # The iPhone app goes to TestFlight, not into the release: an App Store-signed .ipa installs only
   # through Apple. Without the IOS_* secrets the job warns and builds nothing.

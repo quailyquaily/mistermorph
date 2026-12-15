@@ -170,6 +170,31 @@ test("without the native part the app's version is unknown, never the server's, 
   expect(calls.filter((call) => call.path === "/settings/auto-update/check").every((call) => !call.query.has("download_os"))).toBe(true);
 });
 
+test("an app Google Play installed is updated by Play: its version shows, no APK is looked up or offered", async () => {
+  const { app, calls } = await openConsole({
+    platform: "android",
+    location: "/e/default/settings/system",
+    host: { "morph.file.pick": [], "morph.shell.info": { ...SHELL, store: "play" } },
+    api: {
+      ...QUIET,
+      "GET /settings/auto-update": { body: AUTO_UPDATE },
+      "POST /settings/auto-update/check": (request) =>
+        request.query.get("download_os") === "android" ? { body: { ...RELEASE, ...SERVER_ASSET, download: APK_DOWNLOAD } } : { body: { ...RELEASE, ...SERVER_ASSET } },
+    },
+  });
+  await app.waitFor("Installed: v0.9.0");
+  expect(app.texts()).toContain("Installed: v0.8.0 · Android app");
+  expect(says(app, "shell", "Google Play updates this app.")).toBe(true);
+  expect(app.shows("id:settings-update-shell-check")).toBe(false);
+  // The one button checks the server alone, naming no device: the release's APK is never asked for.
+  await app.press("id:settings-update-check");
+  await app.waitUntil(() => says(app, "server", "Available: v1.0.0"));
+  expect(says(app, "shell", "Google Play updates this app.")).toBe(true);
+  expect(calls.filter((call) => call.path === "/settings/auto-update/check").every((call) => !call.query.has("download_os"))).toBe(true);
+  expect(app.shows("id:settings-update-shell-download")).toBe(false);
+  expect(app.texts().some((text) => text.includes("Download for Android"))).toBe(false);
+});
+
 test("an unreachable server is an unknown server version; the app's own version stays", async () => {
   const { app } = await openConsole({
     platform: "android",

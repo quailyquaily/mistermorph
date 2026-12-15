@@ -9,7 +9,7 @@
 // none, and keep the versions, the notes and their own download.
 import { expect, test } from "nsh/test";
 import { openFixture } from "./fixtures/integrations-harness";
-import { openConsole } from "./harness";
+import { MOBILE_SERVER_KEY, openConsole } from "./harness";
 
 const AUTO_UPDATE = {
   auto_update: { enabled: true, channel: "community" },
@@ -221,4 +221,23 @@ test("the phone app has no automatic-updates switch, and keeps the versions, the
   expect(app.count("id:settings-update-notes")).toBe(1);
   await app.press("id:settings-update-shell-download");
   expect(app.openedUrls()).toEqual([apk]);
+});
+
+test("on a remote server the desktop app hides its automatic-updates switch", async () => {
+  const { app, calls } = await openConsole({
+    runtime: "desktop",
+    features: [...FEATURES, "remoteServer"],
+    kv: { [MOBILE_SERVER_KEY]: "https://morph.example.com" },
+    location: "/e/default/settings/system",
+    api: {
+      "GET /proxy:/todo/tasks": { body: { items: [] } },
+      "GET /proxy:/tasks": { body: { items: [] } },
+      "GET /proxy:/topics": { body: { items: [] } },
+      "GET /settings/auto-update": { body: AUTO_UPDATE },
+    },
+  });
+  await app.waitFor("Installed: v0.9.0");
+  expect(app.count("id:settings-update-auto")).toBe(0);
+  expect(app.texts()).not.toContain("Automatic updates");
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });

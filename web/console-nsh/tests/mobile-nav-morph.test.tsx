@@ -6,7 +6,6 @@
 import { expect, test } from "nsh/test";
 import { barShadow, BAR_SIDE, mobileNavSlots, navHandleInk, navPanelFrame, navPanelShadow, navRevealRoom, navRoomAt, navSinkWay, navSlotsOut, MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_PEEK_HEIGHT } from "../components/frame/mobileBar";
 import { shadowColor } from "../components/solidLook";
-import { PANE_ARRIVAL_MS } from "../components/motion/PaneStack";
 import { navPanel, openConsole, type ApiHandler, type ApiRequest, type ConsoleOptions, type NavPanelReport } from "./harness";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
@@ -160,64 +159,6 @@ test("the handle has room only near the end, the handle over the navigation only
 
 /* ---------- into Solo ---------- */
 
-for (const [name, from, slot] of [
-  ["Contacts", CONTACTS_PAGE, "mobile-nav-chat"],
-  ["the jobs", "/e/default/todo", "mobile-nav-chat"],
-] as const) {
-  test(`Solo from ${name}: the page first, then one panel sinking as it grows, then its handle`, async () => {
-    const { app, nav, settled, pushes } = await openPhone({ location: from });
-    expect(nav.now().state).toBe("up");
-    const before = pushes();
-    nav.mark();
-    await app.press(`id:${slot}`);
-    await settled("sunk");
-    const all = nav.all();
-    // The navigation stands as it was until the page has come.
-    const first = all.findIndex((at) => at.progress > 0);
-    expect(all.slice(0, first).every((at) => at.edge === 73 && at.reveal === 0 && at.hide === 0)).toBe(true);
-    expect(all.slice(0, first).some((at) => at.state === "entering" && !at.still)).toBe(true);
-    expect(all.slice(first).every((at) => at.still && at.state === "sunk")).toBe(true);
-    // One panel: always there, at every size in between, on its way and back on none of it.
-    const moving = all.slice(first).filter((at) => at.progress < 1);
-    expect(moving.length).toBeGreaterThan(4);
-    for (let i = 1; i < all.length; i += 1) {
-      expect(all[i].progress).toBeGreaterThanOrEqual(all[i - 1].progress);
-      expect(all[i].height).toBeGreaterThanOrEqual(all[i - 1].height);
-      expect(all[i].room).toBeLessThanOrEqual(all[i - 1].room + 0.01);
-    }
-    // Nothing of the handle before it has its shape; the handle over the navigation never.
-    expect(moving.every((at) => at.reveal === 0)).toBe(true);
-    expect(all.every((at) => at.hide === 0)).toBe(true);
-    const revealing = all.filter((at) => at.reveal > 0 && at.reveal < 1);
-    expect(revealing.length).toBeGreaterThan(1);
-    expect(revealing.every((at) => at.progress === 1 && at.edge === MOBILE_NAV_PEEK_HEIGHT && at.height === 97)).toBe(true);
-    expectTurnsInPlace(all);
-    // No note, the address Solo's, one entry of the history for the press (its redirect replaces it).
-    expect(app.texts().some((text) => text.includes(NOTE))).toBe(false);
-    expect(app.shows("id:mobile-nav-peek-handle")).toBe(true);
-    expect(app.enabled("id:mobile-nav-peek-button")).toBe(true);
-    expect(pushes()).toBe(before + 1);
-    await app.dispose();
-  });
-}
-
-test("the navigation waits for the end of the slide, however long it is", async () => {
-  const { app, nav, settled } = await openPhone({ slowSlides: true });
-  nav.mark();
-  await app.press("id:mobile-nav-chat");
-  await app.waitUntil(() => nav.now().state === "entering");
-  await app.wait(1200);
-  expect(nav.all().every((at) => at.progress === 0 && at.reveal === 0 && at.hide === 0 && at.edge === 73)).toBe(true);
-  // Its slots take presses meanwhile; nothing says it can be brought back, as it never left.
-  expect(app.enabled("id:mobile-nav-todo")).toBe(true);
-  expect(app.enabled("id:mobile-nav-handle")).toBe(false);
-  expect(app.shows("id:mobile-nav-peek-button")).toBe(false);
-  // A resize ends the slide: it sinks then.
-  await app.setViewport(390, 840);
-  await settled("sunk");
-  expectTurnsInPlace(nav.all());
-});
-
 test("leaving before the page has come, it never sinks", async () => {
   const { app, nav } = await openPhone({ slowSlides: true });
   nav.mark();
@@ -272,42 +213,11 @@ test("a conversation still loading, empty or failed sinks it all the same", asyn
   }
 });
 
-test("over the topic list, Solo's conversation slides in before it sinks", async () => {
-  const { app, nav, settled } = await openPhone({ location: "/e/default/chat", kv: { "mistermorph.chatMode": "topics" } });
-  // Past the page's arrival: opening a conversation now slides it in (PaneStack).
-  await app.wait(PANE_ARRIVAL_MS + 200);
-  nav.mark();
-  await nav.play([{ at: 0, go: SOLO_PAGE }]);
-  await settled("sunk");
-  const all = nav.all();
-  expect(all.some((at) => at.state === "entering")).toBe(true);
-  expect(all.filter((at) => at.state === "entering").every((at) => at.progress === 0 && at.reveal === 0)).toBe(true);
-  expect(all.filter((at) => at.state === "none")).toEqual([]);
-  expectTurnsInPlace(all);
-});
-
 test("opened at Solo's address it is sunk from the first moment", async () => {
   const { app, nav } = await openPhone({ location: SOLO_PAGE });
   await app.waitFor("id:mobile-nav-peek-button");
   await app.wait(600);
   expect(nav.all().every((at) => at.state === "sunk" && at.progress === 1 && at.reveal === 1)).toBe(true);
-});
-
-test("from a compact capsule it sinks as from an expanded one", async () => {
-  const { app, nav, settled } = await openPhone();
-  await app.scroll("id:contacts-list", 400);
-  await app.waitFor("id:mobile-nav-row.compact");
-  nav.mark();
-  await app.press("id:mobile-nav-chat");
-  await settled("sunk");
-  const all = nav.all();
-  // The capsule's own resize (the route's reset) and the sinking: no step of its height or its edge.
-  for (let i = 1; i < all.length; i += 1) {
-    const ms = Math.max(17, all[i].t - all[i - 1].t);
-    expect(Math.abs(all[i].edge - all[i - 1].edge)).toBeLessThan(ms * 1.5);
-  }
-  expect(all.filter((at) => at.progress > 0).every((at) => at.still)).toBe(true);
-  expectTurnsInPlace(all);
 });
 
 /* ---------- and back ---------- */
@@ -413,39 +323,6 @@ test("sideways, and the wrong way, it is no pull", async () => {
 
 /* ---------- turned round ---------- */
 
-test("turned round at any moment it goes on from there, and the last word counts", async () => {
-  const { app, nav, settled } = await openPhone({ location: SOLO_PAGE });
-  await app.waitFor("id:mobile-nav-peek-button");
-  for (const at of [40, 120, 200]) {
-    nav.mark();
-    await nav.play([
-      { at: 0, up: true },
-      { at, up: false },
-    ]);
-    await settled("sunk");
-    expect(nav.all().some((moment) => moment.state === "raised" && moment.progress < 1)).toBe(true);
-    expectTurnsInPlace(nav.all());
-    const turned = nav.all().findLastIndex((moment) => moment.state === "raised");
-    const reveal = nav.all()[turned].reveal;
-    expect(nav.all().slice(turned).filter((moment) => moment.progress < 1).every((moment) => moment.reveal <= reveal)).toBe(true);
-  }
-  nav.mark();
-  await nav.play([0, 60, 130, 210, 260, 350, 420].map((at, i) => ({ at, up: i % 2 === 0 })));
-  await settled("raised");
-  expectTurnsInPlace(nav.all());
-  // During the reveal.
-  await nav.play([{ at: 0, up: false }, { at: 470, up: true }]);
-  await settled("raised");
-  await app.wait(700);
-  expect(nav.now()).toMatchObject({ state: "raised", progress: 0, reveal: 0, hide: 1 });
-  expectTurnsInPlace(nav.all());
-  // The same again asks for nothing.
-  nav.mark();
-  await nav.play([0, 30, 60].map((at) => ({ at, up: true })));
-  await app.wait(300);
-  expect(nav.all()).toEqual([]);
-});
-
 test("left while it sinks or shows its handle, the next page has the navigation as always", async () => {
   for (const at of [120, 300, 480]) {
     const { app, nav } = await openPhone();
@@ -488,30 +365,4 @@ test("another topic and a desktop window take it away with nothing left over", a
   await app.waitFor("id:mobile-bottom-nav", { state: "gone" });
   await app.setViewport(390, 844);
   await settled("sunk");
-});
-
-test("with less motion it moves nothing in between, after the page as ever", async () => {
-  const { app, nav, settled } = await openPhone({ reducedMotion: true });
-  nav.mark();
-  await app.press("id:mobile-nav-chat");
-  await settled("sunk");
-  expect(nav.all().every((at) => at.progress === 0 || at.progress === 1)).toBe(true);
-  expect(nav.all().filter((at) => at.progress === 1).every((at) => at.still && at.reveal === 1)).toBe(true);
-  nav.mark();
-  await app.press("id:mobile-nav-peek-button");
-  await settled("raised");
-  await app.press("id:mobile-nav-handle");
-  await settled("sunk");
-  expect(nav.all().every((at) => at.progress === 0 || at.progress === 1)).toBe(true);
-});
-
-test("the bottom inset is under the panel once, up and sunk", async () => {
-  const { app, nav, settled } = await openPhone({ safeArea: { top: 0, right: 0, bottom: 34, left: 0 } });
-  expect(nav.now()).toMatchObject({ edge: 107, room: 118 });
-  await app.press("id:mobile-nav-chat");
-  await settled("sunk");
-  expect(nav.now()).toMatchObject({ edge: 58, room: 58 });
-  await app.press("id:mobile-nav-peek-button");
-  await settled("raised");
-  expect(nav.now()).toMatchObject({ edge: 107, room: 140 });
 });

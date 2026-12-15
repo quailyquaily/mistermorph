@@ -818,7 +818,7 @@ export function ChatPage() {
             list does not show through it as it slides in or out (a new topic is mostly empty).
             The test id says so (`chat-conversation-pane.paper`). */}
         <View
-          class={`flex-1 ${panes.paper(slot)}`}
+          class={`${c.desktopCanvasMaximized() ? "hidden" : "flex-1"} ${panes.paper(slot)}`}
           style={
             soloWide()
               ? { transform: [{ translateX: mainX }], opacity: mainInk }
@@ -885,7 +885,7 @@ export function ChatPage() {
               Solo's own, and before it (at its left) beside a topic: the row is then laid out from
               its end, which moves the dashboard without making it anew. */}
           <View
-            class={`min-w-0 flex-1 ${soloAtLeft() ? "flex-row-reverse" : "flex-row"}`}
+            class={`min-w-0 ${c.desktopCanvasMaximized() ? "" : "flex-1"} ${soloAtLeft() ? "flex-row-reverse" : "flex-row"}`}
             focusable={false}
             onLayout={({ bounds }) => rowWidth.set(bounds.size.width)}
             testID="chat-columns"
@@ -923,8 +923,8 @@ export function ChatPage() {
             {/* A canvas is a page of its own: the panel is wider while it shows one, and as wide
                 as its edge was dragged to, up to the conversation's own width. */}
             <View
-              class="relative pl-1"
-              style={{ width: c.desktopCanvasSidebarVisible() ? canvasPaneWidth(canvasRoom()) : SIDE_WIDTH }}
+              class={`relative pl-1 ${c.desktopCanvasMaximized() ? "flex-1" : ""}`}
+              style={c.desktopCanvasMaximized() ? undefined : { width: c.desktopCanvasSidebarVisible() ? canvasPaneWidth(canvasRoom()) : SIDE_WIDTH }}
               testID="chat-right-panel"
             >
               {/* The toolbar pill lies over the tab row's end: its room is kept there. */}
@@ -934,7 +934,7 @@ export function ChatPage() {
               >
                 <CanvasPanel c={c} class="flex-1" trailing={<View style={{ width: chatToolbarWidth(toolbarCount()) }} />} />
               </If>
-              <If when={c.desktopCanvasSidebarVisible()}>
+              <If when={c.desktopCanvasSidebarVisible() && !c.desktopCanvasMaximized()}>
                 <CanvasPaneResizer room={canvasRoom} offset={4} />
               </If>
             </View>
@@ -993,7 +993,7 @@ export function ChatPage() {
         <WorkspaceSheet open={c.mobileWorkspaceSidebarVisible()} onClose={() => c.closeMobileWorkspaceSidebar()}>
           <WorkspacePanel c={c} class="flex-1" phone />
         </WorkspaceSheet>
-        <WorkspaceSheet open={c.mobileCanvasSidebarVisible()} onClose={() => c.shutCanvasSidebar()}>
+        <WorkspaceSheet open={c.mobileCanvasSidebarVisible()} onClose={() => c.shutCanvasSidebar()} wide>
           <CanvasPanel c={c} class="flex-1" phone />
         </WorkspaceSheet>
         <WorkspaceDirPickerDialog

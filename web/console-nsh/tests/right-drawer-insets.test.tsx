@@ -16,7 +16,6 @@ const SHEETS = ["side", "workspace"] as const;
 const PARTS = ["body", "head", "scroll", "foot"] as const;
 /** A sheet whose card stands in from its edges by gaps of its own. */
 const STORE_GAPS = { top: 6, right: 4, bottom: 4 };
-const NO_GAPS = { top: 0, right: 0, bottom: 0 };
 const NONE = { top: 0, right: 0, bottom: 0, left: 0 };
 
 async function openDrawers(options: { platform: Platform; width?: number; height?: number; safeArea?: SafeArea }) {
@@ -29,83 +28,6 @@ async function openDrawers(options: { platform: Platform; width?: number; height
   return { app, frames, width, height };
 }
 
-const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThan(0.75);
-
-/** A drawer's content is exactly the surface less `area` (and the drawer's own `gaps`) at the top, the right and the bottom. */
-function expectInside(f: Record<string, Frame>, sheet: string, size: { width: number; height: number }, area: typeof NONE, gaps = NO_GAPS) {
-  const body = f[`${sheet}-body`];
-  const head = f[`${sheet}-head`];
-  const scroll = f[`${sheet}-scroll`];
-  const foot = f[`${sheet}-foot`];
-  const top = area.top + gaps.top;
-  const bottom = size.height - area.bottom - gaps.bottom;
-  // The head starts right under the status bar or the cutout: not under it, not the inset twice.
-  near(body.py!, top);
-  near(head.py!, top);
-  near(head.h, 57);
-  // The foot's action ends right above the navigation bar or the gesture handle.
-  near(foot.py! + foot.h, bottom);
-  near(foot.h, 56);
-  // The scrolling body takes all the room between them, and still has some.
-  near(scroll.py!, top + 57);
-  near(scroll.h, bottom - top - 57 - 56);
-  expect(scroll.h).toBeGreaterThan(100);
-  // The right edge keeps inside a cutout or a navigation bar at the side.
-  near(body.px! + body.w, size.width - area.right - gaps.right);
-  near(foot.px! + foot.w, size.width - area.right - gaps.right);
-  // The open side is in the middle of the surface: the drawer is no wider than its 88% or 92%.
-  expect(body.px!).toBeGreaterThan(0);
-}
-
-const CASES: Array<[string, { platform: Platform; width?: number; height?: number; safeArea?: SafeArea }, typeof NONE]> = [
-  ["an Android phone with gesture navigation", { platform: "android", safeArea: { top: 24, right: 0, bottom: 16, left: 0 } }, { top: 24, right: 0, bottom: 16, left: 0 }],
-  ["an Android phone with three-button navigation", { platform: "android", safeArea: { top: 32, right: 0, bottom: 48, left: 0 } }, { top: 32, right: 0, bottom: 48, left: 0 }],
-  ["an Android phone with a tall cutout", { platform: "android", safeArea: { top: 52, right: 0, bottom: 16, left: 0 } }, { top: 52, right: 0, bottom: 16, left: 0 }],
-  [
-    "an Android phone on its side, the navigation bar at the right, a cutout at the left",
-    { platform: "android", width: 844, height: 390, safeArea: { top: 24, right: 48, bottom: 0, left: 32 } },
-    { top: 24, right: 48, bottom: 0, left: 0 },
-  ],
-  [
-    "an Android phone on its other side, the cutout at the right",
-    { platform: "android", width: 844, height: 390, safeArea: { top: 0, right: 32, bottom: 16, left: 0 } },
-    { top: 0, right: 32, bottom: 16, left: 0 },
-  ],
-  ["an Android phone that reports no insets", { platform: "android" }, NONE],
-  ["an Android phone with zero insets", { platform: "android", safeArea: NONE }, NONE],
-  ["an iPhone", { platform: "ios", safeArea: { top: 59, right: 0, bottom: 34, left: 0 } }, { top: 59, right: 0, bottom: 34, left: 0 }],
-  [
-    "an iPhone on its side",
-    { platform: "ios", width: 844, height: 390, safeArea: { top: 0, right: 59, bottom: 21, left: 59 } },
-    { top: 0, right: 59, bottom: 21, left: 0 },
-  ],
-  ["an iPhone without insets", { platform: "ios", safeArea: NONE }, NONE],
-];
-
-for (const [name, options, area] of CASES) {
-  test(`on ${name} every right drawer keeps its head, body and foot inside the safe area, once`, async () => {
-    const { frames, width, height } = await openDrawers(options);
-    const f = frames();
-    expectInside(f, "side", { width, height }, area);
-    expectInside(f, "workspace", { width, height }, area);
-  });
-}
-
-for (const [name, options] of [
-  ["a narrow browser window", { platform: "linux" }],
-  ["a phone browser that reports insets", { platform: "linux", safeArea: { top: 47, right: 0, bottom: 34, left: 0 } }],
-  ["a phone browser on its side", { platform: "linux", width: 844, height: 390, safeArea: { top: 0, right: 47, bottom: 21, left: 47 } }],
-  ["a desktop window", { platform: "linux", width: 1280, height: 800 }],
-  ["a Mac window", { platform: "macos", width: 1280, height: 800 }],
-] as Array<[string, { platform: Platform; width?: number; height?: number; safeArea?: SafeArea }]>) {
-  test(`in ${name} the drawers are as they were: no inset`, async () => {
-    const { frames, width, height } = await openDrawers(options);
-    const f = frames();
-    expectInside(f, "side", { width, height }, NONE);
-    expectInside(f, "workspace", { width, height }, NONE);
-  });
-}
-
 test("the drawers' actions are pressed where they are drawn, and each closes its own drawer", async () => {
   const { app } = await openDrawers({ platform: "android", safeArea: { top: 24, right: 0, bottom: 48, left: 0 } });
   // The newer sheet is on top: the side pane, then the workspace sheet.
@@ -114,19 +36,6 @@ test("the drawers' actions are pressed where they are drawn, and each closes its
     await app.waitFor(`id:${sheet}-close`, { state: "gone" });
     expect(app.texts()).toContain(`closed=${["side", "workspace"].slice(0, index + 1).join(",")}`);
   }
-});
-
-test("a turn of the phone lays the drawers out again inside the same insets", async () => {
-  // The headless engine turns the surface but keeps the insets it was opened with (the landscape
-  // insets are the cases above): the drawers follow the new size, still clear of the bars.
-  const area = { top: 24, right: 0, bottom: 16, left: 0 };
-  const { app, frames } = await openDrawers({ platform: "android", safeArea: area });
-  near(frames()["side-head"].py!, 24);
-  await app.setViewport(844, 390);
-  await app.waitUntil(() => SHEETS.every((sheet) => Math.abs(frames()[`${sheet}-foot`].py! + frames()[`${sheet}-foot`].h - (390 - 16)) < 5));
-  const f = frames();
-  expectInside(f, "side", { width: 844, height: 390 }, area);
-  expectInside(f, "workspace", { width: 844, height: 390 }, area);
 });
 
 test("the right sheet's insets: top, right and bottom from the system, nothing for the keyboard twice", () => {

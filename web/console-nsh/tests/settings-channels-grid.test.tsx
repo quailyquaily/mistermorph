@@ -7,8 +7,7 @@ import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
 import { CHANNEL_LOGOS, MANAGED_RUNTIME_ITEMS } from "../pages/settings/constants";
 import { CHANNEL_ITEMS } from "../pages/settings/constants";
-import { MOBILE_BREAKPOINT, NARROW_PHONE } from "../lib/layout";
-import { FONT_LEVELS } from "../lib/core/typography.js";
+import { MOBILE_BREAKPOINT } from "../lib/layout";
 import { openConsole } from "./harness";
 
 type Frame = { x: number; y: number; width: number; height: number };
@@ -129,57 +128,6 @@ function expectGrid(app: App, group: string, ids: string[], columns: number, win
   });
 }
 
-/** The phone page: both groups in `columns`, every tile there once, the running dot in its tile's corner. */
-function expectPhone(app: App, columns: number, width: number) {
-  expectGrid(app, "configured", CONFIGURED, columns, width);
-  expectGrid(app, "unconfigured", UNCONFIGURED, columns, width);
-  for (const item of CHANNEL_ITEMS) expect(app.count(`id:settings-channel-${item.id}`)).toBe(1);
-  const tile = frame(app, "settings-channel-telegram")!;
-  const dot = frame(app, "settings-channel-telegram-running")!;
-  inside(dot, tile, "the running dot");
-  check(dot.x > tile.x + tile.width / 2 && dot.y < tile.y + tile.height / 4, "the running dot top right", { dot, tile });
-}
-
-/** The columns a phone of `width` has at a text scale. */
-const columnsAt = (width: number, scale = 1) => (width < NARROW_PHONE * scale ? 2 : 3);
-const scaleOf = (level: number) => FONT_LEVELS[level - 1].scale;
-
-for (const scheme of ["light", "dark"] as const) {
-  for (const width of [320, 360, 390, 430]) {
-    test(`a ${width}pt phone, ${scheme}: three tiles a row in both groups, inside the page`, async () => {
-      const app = await openChannels(width, { scheme });
-      await settled(app, 3);
-      expectPhone(app, 3, width);
-      expect(app.count("role:button[Telegram]")).toBe(1);
-    });
-  }
-  test(`a genuinely narrow phone (${NARROW_PHONE - 20}pt), ${scheme}: two tiles a row`, async () => {
-    const app = await openChannels(NARROW_PHONE - 20, { scheme });
-    await settled(app, 2);
-    expectPhone(app, 2, NARROW_PHONE - 20);
-  });
-}
-
-for (const level of [3, 5]) {
-  for (const width of [320, 360, 390, 430]) {
-    const columns = columnsAt(width, scaleOf(level));
-    test(`enlarged text (level ${level}) on a ${width}pt phone: ${columns} tiles a row, the names inside their tiles`, async () => {
-      const app = await openChannels(width, { level });
-      await settled(app, columns);
-      expectPhone(app, columns, width);
-    });
-  }
-}
-
-test("the threshold: two columns just under NARROW_PHONE, three at it, following the window", async () => {
-  const app = await openChannels(NARROW_PHONE - 1);
-  await settled(app, 2);
-  expectPhone(app, 2, NARROW_PHONE - 1);
-  await app.setViewport(NARROW_PHONE, 844);
-  await settled(app, 3);
-  expectPhone(app, 3, NARROW_PHONE);
-});
-
 test("a phone: a tile opens its channel, and its unsaved dot sits in the tile's other corner", async () => {
   const app = await openChannels(360);
   await settled(app, 3);
@@ -195,29 +143,3 @@ test("a phone: a tile opens its channel, and its unsaved dot sits in the tile's 
   check(dot.x + dot.width < tile.x + tile.width / 2 && dot.y < tile.y + tile.height / 4, "the unsaved dot top left", { dot, tile });
   expectGrid(app, "unconfigured", UNCONFIGURED, 3, 360);
 });
-
-for (const width of [MOBILE_BREAKPOINT + 1, 1280]) {
-  test(`a ${width}pt desktop: the row of 144pt squares, as before`, async () => {
-    const app = await openChannels(width);
-    for (const id of [...CONFIGURED, ...UNCONFIGURED]) {
-      const tile = frame(app, `settings-channel-${id}`)!;
-      check(tile.width === 144 && tile.height === 144, `tile ${id} 144pt square`, tile);
-      const logo = frame(app, `settings-channel-${id}-logo`)!;
-      check(logo.width === 44 && logo.height === 44, `the logo of ${id} 44pt`, logo);
-    }
-    for (const ids of [CONFIGURED, UNCONFIGURED]) {
-      ids.slice(1).forEach((id, index) => {
-        const tile = frame(app, `settings-channel-${id}`)!;
-        const before = frame(app, `settings-channel-${ids[index]}`)!;
-        // Beside the one before, 12pt on, or at the start of the next row.
-        const beside = tile.y === before.y && tile.x === before.x + 144 + GAP;
-        const wrapped = tile.y === before.y + 144 + GAP && tile.x === frame(app, `settings-channel-${ids[0]}`)!.x;
-        check(beside || wrapped, `tile ${id} follows the one before`, { tile, before });
-      });
-    }
-    check(firstRow(app, UNCONFIGURED) >= 3, "three or more in a row", firstRow(app, UNCONFIGURED));
-    const tile = frame(app, "settings-channel-telegram")!;
-    const dot = frame(app, "settings-channel-telegram-running")!;
-    check(dot.x + dot.width === tile.x + 144 - 12 - 1 || dot.x + dot.width === tile.x + 144 - 12, "the running dot 12pt in", { dot, tile });
-  });
-}

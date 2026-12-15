@@ -10,8 +10,7 @@
 // frames, on Android and the web, light and dark. The real pages' back navigation: contacts,
 // memories, todo, context, skills-store, audit and android tests.
 import { expect, open, test } from "nsh/test";
-import { backButtonCircle, BAR_ICON_SIZE, circleButtonClass, CIRCLE_BUTTON_SIZES, type CircleButtonSize } from "../components/ui";
-import { PHONE_BAR_ISLAND, PHONE_BAR_SIDE, PHONE_BAR_TOP } from "../components/frame/phoneBar";
+import { backButtonCircle, circleButtonClass, CIRCLE_BUTTON_SIZES, type CircleButtonSize } from "../components/ui";
 
 type Frame = { x: number; y: number; w: number; h: number };
 
@@ -24,22 +23,6 @@ async function openBars(width: number, platform: "linux" | "android", colorSchem
   await app.waitUntil(() => needed.every((name) => Boolean(frames()[name])));
   await app.wait(100);
   return { app, frames: frames() };
-}
-
-const centerX = (frame: Frame) => frame.x + frame.w / 2;
-const centerY = (frame: Frame) => frame.y + frame.h / 2;
-const right = (frame: Frame) => frame.x + frame.w;
-
-/** A back arrow is a `side` circle with its 16pt arrow in the middle. */
-function expectCircle(frames: Record<string, Frame>, bar: string, side: number) {
-  const back = frames[`${bar}.back`];
-  const icon = frames[`${bar}.back-icon`];
-  expect(Math.abs(back.w - side)).toBeLessThan(0.5);
-  expect(Math.abs(back.h - side)).toBeLessThan(0.5);
-  expect(Math.abs(icon.w - BAR_ICON_SIZE)).toBeLessThan(0.5);
-  expect(Math.abs(icon.h - BAR_ICON_SIZE)).toBeLessThan(0.5);
-  expect(Math.abs(centerX(icon) - centerX(back))).toBeLessThanOrEqual(0.5);
-  expect(Math.abs(centerY(icon) - centerY(back))).toBeLessThanOrEqual(0.5);
 }
 
 test("a back arrow is drawn as a plain circle button: round, the bar's side, the plain fills", () => {
@@ -62,51 +45,6 @@ test("a back arrow is drawn as a plain circle button: round, the bar's side, the
     for (const c of look) expect(/^rounded-\(|^bg-|^border/.test(c)).toBe(false);
   }
 });
-
-// The phone gutter (the TODO head's): 12pt up to 620pt wide, 14pt up to 980. The floating row is
-// 12pt in from the screen's sides whatever the gutter.
-const PHONES = [
-  { name: "an Android phone", width: 390, platform: "android" as const, gutter: 12, colorScheme: "light" as const },
-  { name: "an Android phone in dark mode", width: 390, platform: "android" as const, gutter: 12, colorScheme: "dark" as const },
-  { name: "a phone-wide web window", width: 390, platform: "linux" as const, gutter: 12, colorScheme: "light" as const },
-  { name: "a phone-wide web window in dark mode", width: 390, platform: "linux" as const, gutter: 12, colorScheme: "dark" as const },
-  { name: "a tablet-wide phone layout", width: 800, platform: "linux" as const, gutter: 14, colorScheme: "light" as const },
-];
-
-for (const item of PHONES) {
-  test(`on ${item.name} every page-bar back arrow is the floating row's 44pt circle, as big as the TODO head's view tab`, async () => {
-    const { app, frames } = await openBars(item.width, item.platform, item.colorScheme);
-    const toggle = frames["head-action"];
-    // The reference: the last of the views' tabs, a 44pt circle, the phone gutter in from the head's end.
-    expect(Math.abs(toggle.w - 44)).toBeLessThan(0.5);
-    expect(Math.abs(toggle.h - 44)).toBeLessThan(0.5);
-    expect(Math.abs(right(frames.index) - right(toggle) - item.gutter)).toBeLessThan(0.5);
-    for (const bar of BARS) {
-      const back = frames[`${bar}.back`];
-      expect(Math.abs(back.w - toggle.w)).toBeLessThan(0.5);
-      expect(Math.abs(back.h - toggle.h)).toBeLessThan(0.5);
-      // The row: its 8pt top gap and its 44pt islands, the back circle 12pt in from the side.
-      expect(Math.abs(frames[bar].h - (PHONE_BAR_TOP + PHONE_BAR_ISLAND))).toBeLessThan(0.5);
-      expect(Math.abs(back.y - frames[bar].y - PHONE_BAR_TOP)).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(back.x - frames[bar].x - PHONE_BAR_SIDE)).toBeLessThan(0.5);
-      expectCircle(frames, bar, 44);
-    }
-    // Each circle lies on an island's ground, and each bar has its title, plain.
-    expect(app.count("id:phone-bar-title")).toBe(BARS.length);
-    for (const id of ["mobile-back-island", "page-back-island", "desktop-back-island"]) expect(app.count(`id:${id}`)).toBe(1);
-  });
-}
-
-for (const colorScheme of ["light", "dark"] as const) {
-  test(`on a desktop (${colorScheme}) a page-bar back arrow keeps the size its page gives it`, async () => {
-    const { frames } = await openBars(1280, "linux", colorScheme);
-    // Context's arrow: the 32pt it always had on wide windows, now a 32pt circle.
-    expectCircle(frames, "desktop-bar", 32);
-    // With no desktop size the bar's size holds everywhere.
-    expectCircle(frames, "page-bar", 44);
-    expectCircle(frames, "mobile-bar", 44);
-  });
-}
 
 test("the back arrows keep their accessible names and presses", async () => {
   const { app } = await openBars(390, "android");

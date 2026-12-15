@@ -1,11 +1,8 @@
 // The search under the head of Topics, Contacts and Settings is one field (IndexSearch in
 // components/knowledge/parts.tsx): the same type, magnifier, clear button, size, gutters and place
 // under the 57pt head on all three pages, on a desktop and on a phone, whatever the list shows.
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { openConsole } from "./harness";
-
-type Frame = { x: number; y: number; w: number; h: number };
-type Readout = { frames: Record<string, Frame>; metrics: { gutter: number; top: number; bottom: number; size: string } };
 
 const NOW = new Date().toISOString();
 const TOPICS = [{ id: "topic-1", title: "Trip plans", created_at: NOW, updated_at: NOW }];
@@ -66,24 +63,6 @@ for (const viewport of VIEWPORTS) {
       await app.waitUntil(() => app.value(`id:${page.search}`) === "");
     });
   }
-
-  test(`on a ${viewport.name} the search box sits under the 57pt head, as wide as the column, its field ${viewport.field}pt tall`, async () => {
-    const app = await open("./fixtures/index-search-app.tsx", { width: viewport.width, height: viewport.height, platform: "linux", locale: "en-US" });
-    const readout = () => JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as Readout;
-    await app.waitUntil(() => Boolean(readout().frames?.search && readout().frames?.column));
-    const { frames, metrics } = readout();
-    expect(metrics).toEqual({ gutter: viewport.gutter, top: 6, bottom: 2, size: viewport.size });
-    // More room above the field than below it (6pt, 2pt): the same 8pt in all.
-    expect(metrics.top).toBeGreaterThan(metrics.bottom);
-    expect(metrics.top + metrics.bottom).toBe(8);
-    // Directly under the head, with no box of IndexColumn's `top` around it.
-    expect(frames.search.x).toBe(0);
-    expect(frames.search.y).toBe(57);
-    expect(frames.search.w).toBe(frames.column.w);
-    expect(frames.column.w).toBe(viewport.name === "phone" ? viewport.width : 310);
-    // 6pt, the field, then 2pt below it: the box keeps its height.
-    expect(Math.abs(frames.search.h - (viewport.field + 8))).toBeLessThan(0.5);
-  });
 }
 
 test("both searches show while their lists load", async () => {

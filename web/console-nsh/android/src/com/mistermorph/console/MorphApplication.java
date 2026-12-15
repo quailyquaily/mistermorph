@@ -165,15 +165,27 @@ public final class MorphApplication extends Application implements Application.A
         return result;
     }
 
-    /** This package's version name and code as installed; empty when the package manager cannot tell. */
+    /** This package's version name and code as installed, and its build/install store; empty when the package manager cannot tell. */
     @SuppressWarnings("deprecation")
     private java.util.Map<String, Object> shellInfo() {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
             long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
-            return ShellInfo.describe(info.versionName, code);
+            return ShellInfo.describe(info.versionName, code, BuildDistribution.STORE, installer());
         } catch (PackageManager.NameNotFoundException | RuntimeException error) {
-            return ShellInfo.describe("", 0);
+            return ShellInfo.describe("", 0, BuildDistribution.STORE, null);
+        }
+    }
+
+    /** The package that installed this app (Google Play's is `com.android.vending`), or null when Android cannot tell. */
+    @SuppressWarnings("deprecation")
+    private String installer() {
+        try {
+            PackageManager packages = getPackageManager();
+            if (Build.VERSION.SDK_INT >= 30) return packages.getInstallSourceInfo(getPackageName()).getInstallingPackageName();
+            return packages.getInstallerPackageName(getPackageName());
+        } catch (PackageManager.NameNotFoundException | RuntimeException error) {
+            return null;
         }
     }
 

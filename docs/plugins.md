@@ -106,7 +106,8 @@ it read first. It has two tools for this, in the Console only:
 - `plugin_install_preview` takes `source` (an `https` git URL, or the github.com link of the
   repository or of the plugin's folder in it; never a local folder). It fetches the plugin
   into `<state>/plugins/.staging`, pins the commit, and returns the name, version, skills, every
-  hook command, the environment it sets and the parts not used. Nothing is installed.
+  hook command, the environment it sets, any canvas page and capabilities it claims, and the parts
+  not used. Nothing is installed.
 - `plugin_install` takes the preview's `preview_id`, `name`, `source` and `commit`. It always asks
   for approval, whatever the guard's settings. The approval card shows the preview; approving
   installs those very files (no second fetch) and switches the plugin on. A call whose values
@@ -198,6 +199,7 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 "canvas": {
   "entry": "canvas/index.html",
   "title": "Reading list",
+  "capabilities": ["voice"],
   "instructions": "ask {id}: tell the person in two sentences what the article with that id is about.",
   "actions": [
     {
@@ -211,8 +213,13 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 }
 ```
 
-- `entry` is an HTML file inside the plugin's folder, of at most 256 KB. `title` names it in the
-  Console; without one the plugin's name does.
+- `entry` is an HTML file inside the plugin's folder, of at most 1 MB (`1024 KB`). `title` names it in the
+  Console; without one the plugin's name does. (The `state.json` file it reads stays at most 256 KB.)
+- `capabilities` is an optional list of host bridges the page may use. Currently `"voice"` is
+  supported: when declared and the page is open on a conversation, the Console proxies button-driven
+  voice turns (host microphone recording, `/voice/transcribe`, task submission, and streaming
+  `/voice/speech` playback with real-time level events) over the web view's message bridge without
+  exposing tokens or network access to the page.
 - `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
   digits and underscores, starting with a letter), a JSON Schema for its arguments (`schema`;
   without one any object is taken), and `confirm` (default true: the Console asks the person
@@ -221,8 +228,8 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
   `entry` and `title`.
 - `instructions` say how a task carries out the actions that have no command, in at most 8 KB.
 - Without the claim there is no page: a plugin's folder is never searched for one. A claim that
-  does not read (a path outside the plugin, a missing file, not an HTML file, a bad action) leaves
-  the plugin working without a page, and the Plugins page says why.
+  does not read (a path outside the plugin, a missing file, not an HTML file, an unknown capability,
+  a bad action) leaves the plugin working without a page, and the Plugins page says why.
 - Only the morph manifest can claim a page. A plugin with only a Claude Code manifest has none.
 
 **What the page shows.** The plugin keeps a `state.json` in its data folder (`MORPH_PLUGIN_DATA`).
@@ -279,17 +286,42 @@ It talks to the Console through the web view's messages, as JSON:
 | `{"type":"watch","sessions":[keys]}` | `sessions` (up to 32 `MISTERMORPH_SESSION_ID` keys) |
 | `{"type":"open_session","session":"…"}` | none: opens that session beside the page when the host shows it |
 | `{"action":"mark_read","args":{…}}` | `action` |
+| `{"type":"voice_start"}` | starts host recording (`"voice"` capability, beside a chat); streams `voice` |
+| `{"type":"voice_stop","send"?:true}` | stops recording, transcribes, and submits the turn (`send: false` returns `user_text` without starting a task) |
+| `{"type":"voice_cancel"}` | drops an active recording and returns to `idle` |
+| `{"type":"voice_speak","text":"…"}` | reads one short line (at most 600 characters) aloud through the host speech route with `speaking` levels |
+| `{"type":"voice_shush"}` | stops active host speech playback |
 
 | Console → page (a `message` event on `window`, `event.data` a JSON string) | |
 | --- | --- |
-| `{"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}` | once, after `ready` |
+| `{"type":"init","actions":[names],"capabilities"?:[names],"state":…,"ui_state":…,"chat":true,"voice"?:{…}}` | once, after `ready` (`capabilities` and `voice` are present when capabilities are declared) |
 | `{"type":"state","state":…}` | after `refresh`, and whenever the state file changed |
 | `{"type":"sessions","sessions":{key:"running"\|"waiting"}}` | after `watch`, and whenever a watched session changes between running, waiting and idle (idle and unknown keys are omitted) |
 | `{"type":"action","action":…,"ok":true,"task_id":…,"session":…}` | the action's command ran (`task_id` is empty), or its task was started in `session` |
 | `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `failed` (`error` says why) |
+| `{"type":"voice","state":"idle"\|"recording"\|"transcribing"\|"thinking"\|"speaking","level":0..1,…}` | voice state, level, and turn transcripts (see **Voice turns** below) |
+| `{"type":"voice_error","code":…,"error"?:…}` | `capability_not_declared`, `no_topic`, `busy`, `unsupported`, `permission`, `transcribe_failed`, `send_failed`, `speech_failed` |
 
 `chat` in `init` is false when the page is open on its own. An action without a command fails
-there, so a page hides the buttons that need the agent.
+there, and so do `voice_*` messages (`no_topic`), so a page hides or disables the controls that
+need a conversation.
+
+**Voice turns (`"capabilities": ["voice"]`).** A page that declares `"voice"` can run button-driven
+spoken turns through the Console without ever holding an API key or opening the microphone inside
+its own web view:
+
+- `init.voice` is `{"available": bool, "can_record": bool, "can_speak": bool, "state": "idle"}`.
+  `can_record` requires a host recorder and the agent's `llm.routes.transcription` route;
+  `can_speak` requires host audio playback and `llm.routes.speech` (see
+  [Voice conversation](console/voice-conversation.md)). When that route check finishes after
+  `init`, a `voice` event brings the updated `can_record` and `can_speak` flags.
+- Each `voice` event carries `state` and `level` (`0..1`: microphone loudness while `recording`,
+  WAV clip loudness every ~60 ms while `speaking`, `0` otherwise), plus optional fields as a turn
+  progresses: `turn` (1-based counter), `user_text` (transcribed speech), `task_id` (the submitted
+  chat task), `agent_text` (spoken reply text so far, Markdown stripped), and `empty: true` when a
+  recording transcribed to no words.
+- Closing or unloading the canvas, switching topics or agents, or starting the Console's own
+  dictation or full-window voice mode cancels any active canvas recording and stops playback.
 
 **Following live conversations.** Every hook and every shell command of a conversation (including a
 scheduled job recorded under a topic) gets `MISTERMORPH_SESSION_ID`. A plugin whose page shows work
@@ -328,7 +360,9 @@ screen) has **Remove from this topic**; the composer's switch does the same. A t
 the list shows the pages its loaded messages used until the list is first changed.
 
 On a wide window the sidebar's left edge is dragged to widen it, from 440 points up to the
-conversation's own width; the width is kept for every conversation.
+conversation's own width (kept across conversations), and the expand button in its tab bar
+stretches the canvas across the whole conversation column without reloading the web view. On a
+phone the canvas sheet takes the full width of the screen.
 
 The page is served only while the plugin is switched on.
 

@@ -108,7 +108,20 @@ func startRPC(req Request, args ...string) (*rpc, error) {
 func startProcess(req Request, lines bool, args ...string) (*rpc, error) {
 	cmd := exec.Command(req.Command, args...)
 	configureCoderProcess(cmd)
-	cmd.Dir = req.CWD
+	var cleanupCWD func()
+	if req.CWD != "" && req.CWDInfo != nil {
+		dir, cleanup, err := bindProcessCWD(cmd, req.CWD, req.CWDInfo)
+		if err != nil {
+			return nil, err
+		}
+		cleanupCWD = cleanup
+		cmd.Dir = dir
+	} else {
+		cmd.Dir = req.CWD
+	}
+	if cleanupCWD != nil {
+		defer cleanupCWD()
+	}
 	// The server outlives the run that starts it: it carries its own tag, not the run's, so a run
 	// can tell what the server left behind from what it keeps (internal/proctrack).
 	cmd.Env = append(proctrack.WithoutTags(envOrProcess(req.Env)), proctrack.EnvCoder+"="+uuid.NewString())
@@ -258,27 +271,37 @@ func (r *rpc) send(v any) error {
 	return err
 }
 
-// sendCtx is send for a line that can be large (a task): closing stdin interrupts a write that
-// blocks because the server stopped reading.
+// sendCtx marshals and writes v as a JSON line bound to ctx: it refuses to write if ctx is
+// already cancelled, and closes stdin if ctx cancels while Write blocks on a non-reading child.
 func (r *rpc) sendCtx(ctx context.Context, v any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	stop := context.AfterFunc(ctx, func() { _ = r.in.Close() })
+	if err := ctx.Err(); err != nil {
+		stop()
+		return err
+	}
 	err := r.send(v)
 	stop()
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
 	return err
 }
-func (r *rpc) notify(method string, params any) error {
-	return r.send(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+func (r *rpc) notify(ctx context.Context, method string, params any) error {
+	return r.sendCtx(ctx, map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 }
-func (r *rpc) reply(id json.RawMessage, result any) error {
-	return r.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+func (r *rpc) reply(ctx context.Context, id json.RawMessage, result any) error {
+	return r.sendCtx(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 }
-func (r *rpc) replyError(id json.RawMessage, code int, message string) error {
-	return r.send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
+func (r *rpc) replyError(ctx context.Context, id json.RawMessage, code int, message string) error {
+	return r.sendCtx(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
 }
 func (r *rpc) read(ctx context.Context) (message, error) {
+	if err := ctx.Err(); err != nil {
+		return message{}, err
+	}
 	select {
 	case <-ctx.Done():
 		return message{}, ctx.Err()
@@ -306,6 +329,9 @@ func (r *rpc) read(ctx context.Context) (message, error) {
 	}
 }
 func (r *rpc) call(ctx context.Context, method string, params any, handle func(message) error) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	r.next++
 	id := fmt.Sprint(r.next)
 	if err := r.sendCtx(ctx, map[string]any{"jsonrpc": "2.0", "id": r.next, "method": method, "params": params}); err != nil {

@@ -1,0 +1,133 @@
+name: Build Android App for Google Play
+
+# The Android app as an App Bundle (web/console-nsh/scripts/build-android.sh --format aab), signed
+# with the release keystore and uploaded to a Google Play testing track (internal by default). Run by
+# hand (Actions → Build Android App for Google Play → Run workflow) or by release.yml on each tag,
+# beside the release's own APK job: a Play failure never holds back the APK on GitHub and R2.
+#
+# Secrets: the release keystore the APK uses (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS), which is also Play's upload key, and PLAY_SERVICE_ACCOUNT_JSON (a Google Cloud
+# service account's JSON key, invited in Play Console with release rights for this app;
+# docs/android_release.md, Part 10). Without the key the bundle is still built and kept as the run's
+# artifact, and nothing is uploaded.
+#
+# Play takes uploads from the API only for an app whose first bundle was uploaded by hand
+# (Part 7). Production stays a press in the Play Console.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, e.g. 0.3.188 (version code 3188; Play takes each version code once)
+        required: true
+      upload:
+        description: Upload to Google Play
+        type: boolean
+        default: true
+      track:
+        description: Play track (internal, alpha, beta or a closed track's name)
+        default: internal
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      upload:
+        type: boolean
+        default: true
+      track:
+        type: string
+        default: internal
+
+permissions:
+  contents: read
+
+jobs:
+  android-play:
+    name: Build Android App for Google Play
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+
+    steps:
+      # Play App Signing re-signs what users get, but each upload must be signed with the upload key
+      # registered with Play: the release keystore. A runner's debug key would be refused.
+      - name: Check the secrets
+        id: secrets
+        shell: bash
+        run: |
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_KEYSTORE_PASSWORD}" || -z "${ANDROID_KEY_ALIAS}" ]]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD or ANDROID_KEY_ALIAS is not set: no App Bundle"
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "ready=true" >> "${GITHUB_OUTPUT}"
+          if [[ -z "${PLAY_SERVICE_ACCOUNT_JSON}" ]]; then
+            echo "::warning::PLAY_SERVICE_ACCOUNT_JSON is not set: the App Bundle is built, not uploaded to Google Play"
+            echo "play=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "play=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Checkout
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@v5
+
+      - name: Set up the console build
+        if: steps.secrets.outputs.ready == 'true'
+        uses: ./.github/actions/setup-desktop-build
+        with:
+          gpui: "false"
+          components: web android
+
+      - name: Setup JDK 25
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      # android-36: the app targets API 36 (nsh.json `android.targetSdk`), which Play requires;
+      # android-35: build-android.sh compiles the app's own Java against it.
+      - name: Install the Android platforms
+        if: steps.secrets.outputs.ready == 'true'
+        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" "build-tools;37.0.0" >/dev/null
+
+      - name: Build MrMorph.aab
+        if: steps.secrets.outputs.ready == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          keystore="${RUNNER_TEMP}/release.keystore"
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+          web/console-nsh/scripts/build-android.sh --format aab --store play \
+            --keystore "${keystore}" --key-alias "${ANDROID_KEY_ALIAS}" --out dist/MrMorph.aab
+          rm -f "${keystore}"
+          (cd dist && shasum -a 256 MrMorph.aab > MrMorph.aab.sha256)
+
+      - name: Upload the App Bundle artifact
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: MrMorph-aab
+          path: |
+            dist/MrMorph.aab
+            dist/MrMorph.aab.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      # One edit: the bundle, a release of it on the track with notes linking the GitHub release, and
+      # the commit. A version code Play already has (a rerun) only warns.
+      - name: Upload to Google Play
+        if: steps.secrets.outputs.ready == 'true' && steps.secrets.outputs.play == 'true' && inputs.upload
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          PLAY_BUNDLE: dist/MrMorph.aab
+          PLAY_TRACK: ${{ inputs.track }}
+        run: node web/console-nsh/scripts/play-upload.mjs
