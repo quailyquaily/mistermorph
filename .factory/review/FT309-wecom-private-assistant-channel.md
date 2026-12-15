@@ -1,5 +1,7 @@
 ---
 source: pr #102
+branch: factory/FT309-wecom-private-assistant-channel
+round: 1
 ---
 # WeCom: paired private assistant channel in the Console
 
@@ -45,3 +47,44 @@ Rework `WeComPanel` in `web/console-nsh/pages/settings/sections/ChannelsSection.
 - **`ConfigSettingsPanel` props:** Pass `saving={s.consoleSaving() && s.consoleSavingTarget() === "config"}` (matching `ChannelPaneBody`) so saving WeCom settings shows loading feedback and prevents concurrent saves.
 - **Error handling & polling (`PORTING.md` Rule 10):** Do not swallow errors with empty `catch {}` blocks—log via `console.warn` and surface clear error feedback. Scope status polling cleanly to when the WeCom channel pane is open and dispose timers on cleanup.
 - **Translations:** Remove unused pilot/shortcut keys and keep all remaining `settings_wecom_*` keys consistent across all 7 language tables in `web/console-nsh/lib/i18n/index.js`.
+
+## factory · plan · 2026-12-16 00:03
+**Behaviour**
+- WeCom stays a paired private Console channel: outbound Intelligent Robot WebSocket in `internal/wecom/`, one-time `/pair <code>` pairing confirmed from a signed-in Console, replay/receipt protection, revocation on disconnect or policy change, private chat and owner turns routed through Morph's standard runtime and Guard.
+- After this rework, WeCom config is only general channel settings (`bot_id`, `bot_secret`, plus essential pairing/access-mode keys), consistent with other Console-managed channels.
+- Shared packages stay channel-agnostic; the Console `WeComPanel` matches Settings › Channels and `web/console-nsh/PORTING.md`.
+
+**Scope**
+- In: the three requirements (delete personal shortcut files/fixtures; collapse `wecom.*` config; revert WeCom intrusions in core shared packages; rework `WeComPanel`), and merging `origin/master` into the branch first.
+- Out on purpose: the core WeCom pairing/protocol/runtime/outbox/continuity code, and channel-enum registrations (kept symmetric with wechat/lark/telegram).
+
+**Decisions**
+- Start point: PR #102 head `c157efd9`; merge `origin/master` into the branch (never rebase).
+- Keep `/pair <code>` pairing, signed Console confirmation, dedup and the owner check.
+- `wecom.json` stays in `protected_paths.go`; `wecom.revision*` sidecars folded into it.
+
+**Checking**
+- `test` (gofmt + `go vet ./...` + `go test ./...`), `nsh check`, `web/console-nsh/scripts/test.sh`, `node --test scripts/type-scale.test.mjs`.
+- Manual: UI not looked at.
+
+## factory · 2026-12-16 00:12
+Built on `factory/FT309-wecom-private-assistant-channel` from PR #102 head `c157efd9`, merging `origin/master` (`5378c800`) first.
+
+Commits: `e72514ec` merge master; `f3d15037` strip pilot shortcuts, config sprawl and core-package intrusions; `2ef87b82` docs(wecom); `e112f663` align WeCom settings panel with the design system and i18n. Head `e112f663`.
+
+What was done:
+- Deleted the personal macOS/web/file shortcut, release-scrape, hands-free and peer-ask pilot files under `cmd/mistermorph/consolecmd/` and `internal/wecom/`; removed their fixtures and `docs/wecom-v1-pilot.md` (replaced by `docs/wecom.md`).
+- Collapsed `wecom.*` config in `config.example.yaml`, `internal/configdefaults` and `internal/configsettings`: dropped `hands_free`, `web_shortcuts`, `hands_free_time_verified`, `hands_free_files`, `hands_free_text_shares`, `verified_proactive_limit`, `freshness_verified`, `allowed_peers`; kept `bot_id`, `bot_secret`, `confirmed_chat`, `confirmed_owner`, `owner_workspace`, `host_actions`, `heartbeat`.
+- Reverted WeCom intrusions in shared packages: `internal/agentdb/schema.go`, `internal/cron/{store.go,jobs_import_test.go}` (deleted `internal/cron/wecom.go`), `internal/agentlink/node.go` (deleted `wecom_reply_test.go`), `tools/builtin/shell_runner.go`, `internal/memories/reader.go`; job-target/revision state moved into `internal/wecom/{state.go,jobs.go}`; `wecom.revision*` sidecars folded into `wecom.json`.
+- Reworked `WeComPanel` (`web/console-nsh/pages/settings/sections/ChannelsSection.tsx`): explicit type-scale/colour tokens on every `<Text>`, Settings card/field/toggle layout, copyable `/pair <code>` field, `saving` wired to `consoleSavingTarget() === "config"`, no empty `catch {}`, polling scoped to the open WeCom pane; removed 24 unused `settings_wecom_*` keys and kept the rest identical across all 7 language tables; updated WeCom UI tests.
+
+Decisions taken where the request was open:
+- Proactive byte limit: `wecom.Config.ProactiveLimit` defaults to `wecom.DefaultProactiveLimit` (20480) outside `confirmed_chat`.
+- Direct Console session (`persistent_console`) detached from macOS-only hands-free and the deleted memory reader; now all-platform in `confirmed_owner` mode, `Direct` consent persisted in `wecom.json`.
+- Pilot peer-ask shortcut dropped (no custom Agent Link branch).
+
+Installs: none.
+
+Tests (manager-verified): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (exit 0). `nsh check` clean; `node --test scripts/type-scale.test.mjs` 4/4. Full Console suite `web/console-nsh/scripts/test.sh` reported 244 files, 0 failed.
+
+Not checked: live WeCom WebSocket against the cloud endpoint and the UI in a browser (no live credentials / display here) — UI not looked at.
