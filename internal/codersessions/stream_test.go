@@ -603,7 +603,7 @@ func TestClaudeStreamReconcilesResult(t *testing.T) {
 		}
 	})
 
-	t.Run("failed result does not emit error text as text_delta", func(t *testing.T) {
+	t.Run("failed result does not emit error text as text_delta or output", func(t *testing.T) {
 		var sessions Sessions
 		defer sessions.Close()
 		req, _ := claudeRequest(t, "fail")
@@ -613,11 +613,41 @@ func TestClaudeStreamReconcilesResult(t *testing.T) {
 				deltas.WriteString(ev.Text)
 			}
 		}
-		if _, err := sessions.Run(context.Background(), "claude-fail-stream", req); err == nil {
-			t.Fatal("expected failure")
+		out, err := sessions.Run(context.Background(), "claude-fail-stream", req)
+		if err == nil || !strings.Contains(err.Error(), "API Error: overloaded") {
+			t.Fatalf("err = %v, want claude failure", err)
 		}
 		if deltas.Len() != 0 {
 			t.Fatalf("unexpected text_delta on error: %q", deltas.String())
+		}
+		if out != "" {
+			t.Fatalf("output on failed turn = %q, want empty string matching streamed deltas", out)
+		}
+
+		// Non-streaming failed turn also must not return error text as Output.
+		nonStreamReq, _ := claudeRequest(t, "fail")
+		nonStreamOut, nonStreamErr := sessions.Run(context.Background(), "claude-fail-nostream", nonStreamReq)
+		if nonStreamErr == nil || !strings.Contains(nonStreamErr.Error(), "API Error: overloaded") {
+			t.Fatalf("non-stream err = %v, want claude failure", nonStreamErr)
+		}
+		if nonStreamOut != "" {
+			t.Fatalf("non-stream output on failed turn = %q, want empty", nonStreamOut)
+		}
+
+		// Assistant text emitted before a failed result stays in output/deltas, without appending error text.
+		afterReq, _ := claudeRequest(t, "fail-after-text")
+		var afterDeltas strings.Builder
+		afterReq.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				afterDeltas.WriteString(ev.Text)
+			}
+		}
+		afterOut, afterErr := sessions.Run(context.Background(), "claude-fail-after-text", afterReq)
+		if afterErr == nil || !strings.Contains(afterErr.Error(), "API Error: overloaded") {
+			t.Fatalf("after-text err = %v, want claude failure", afterErr)
+		}
+		if afterOut != "Partial progress." || afterDeltas.String() != "Partial progress." {
+			t.Fatalf("after-text out=%q deltas=%q, want both %q", afterOut, afterDeltas.String(), "Partial progress.")
 		}
 	})
 

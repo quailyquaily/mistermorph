@@ -295,6 +295,9 @@ func fakeClaude() {
 			os.Exit(7)
 		case "fail":
 			result("API Error: overloaded", true)
+		case "fail-after-text":
+			say("Partial progress.")
+			result("API Error: overloaded", true)
 		default:
 			os.Exit(4)
 		}

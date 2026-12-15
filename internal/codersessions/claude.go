@@ -193,10 +193,10 @@ type claudeTask struct {
 }
 
 func (t *claudeTask) answer() string {
-	if t.req.Stream != nil && t.streamed.buf.Len() > 0 {
+	if t.req.Stream != nil {
 		return t.streamed.buf.String()
 	}
-	if t.result != "" {
+	if t.failure == nil && t.result != "" {
 		return t.result
 	}
 	return t.text
@@ -585,12 +585,12 @@ func (t *claudeTask) finish(p map[string]any) {
 	}
 	t.s.resumable = true
 	rawResult, _ := p["result"].(string)
-	t.result = strings.TrimSpace(rawResult)
 	if failed, _ := p["is_error"].(bool); !failed {
+		t.result = strings.TrimSpace(rawResult)
 		t.streamed.reconcile(t.req, rawResult)
 		return
 	}
-	detail := t.result
+	detail := strings.TrimSpace(rawResult)
 	if detail == "" {
 		detail = claudeString(p, "error")
 	}

@@ -150,7 +150,7 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 					if suffix := codexMissingSuffix(streamedText, p.Item.ID, p.Item.Text); suffix != "" {
 						textOut.write(req, suffix)
 					}
-					delete(streamedText, p.Item.ID)
+					codexClearStreamed(streamedText, p.Item.ID)
 					textOut.onTool()
 				}
 			case "reasoning":
@@ -166,7 +166,7 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 					if suffix := codexMissingSuffix(streamedThinking, p.Item.ID, reasoningText); suffix != "" {
 						emitStream(req, Event{Kind: EventThinkingDelta, Text: suffix})
 					}
-					delete(streamedThinking, p.Item.ID)
+					codexClearStreamed(streamedThinking, p.Item.ID)
 				}
 			case "plan":
 				if m.Method == "item/completed" {
@@ -645,6 +645,18 @@ func codexMissingSuffix(streamed map[string]*strings.Builder, id, whole string) 
 		return whole[len(sent):]
 	default:
 		return whole
+	}
+}
+
+// codexClearStreamed removes the streamed buffer consumed by an item completion, including
+// the id-less fallback bucket when no per-id buffer existed.
+func codexClearStreamed(streamed map[string]*strings.Builder, id string) {
+	if streamed[id] != nil {
+		delete(streamed, id)
+		return
+	}
+	if id != "" {
+		delete(streamed, "")
 	}
 }
 
