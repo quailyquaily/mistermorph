@@ -83,11 +83,18 @@ jobs:
           gpui: "false"
           components: web android
 
+      - name: Setup JDK 25
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
       # android-36: the app targets API 36 (nsh.json `android.targetSdk`), which Play requires;
       # android-35: build-android.sh compiles the app's own Java against it.
       - name: Install the Android platforms
         if: steps.secrets.outputs.ready == 'true'
-        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" "build-tools;37.0.0" >/dev/null
 
       - name: Build MrMorph.aab
         if: steps.secrets.outputs.ready == 'true'

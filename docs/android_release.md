@@ -53,24 +53,16 @@ Two more settings live in the account, not in the app:
 - **Trader status** for the EU's Digital Services Act: a company is a trader. Play shows a trader's contact details to users in the EU, so use business ones.
 - **Android developer verification**: from 2027 Android lets users install only apps registered to a verified developer, on certified devices worldwide (it began in Brazil, Indonesia, Singapore and Thailand in September 2026). Play registers apps it distributes by itself once the account is verified. Check in the Play Console that the app's package name and its signing key are registered, so that the APK from GitHub, signed with the same key, keeps installing.
 
-## Part 3: Choose the signing key
+## Part 3: Choose the signing keys (quantum-ready hybrid v3.2)
 
-This choice can't be undone: once the first bundle is uploaded, the app's signing key on Play is fixed.
+Google Play App Signing separates the **app signing key** (which Play holds in cloud HSMs to sign what users install) from your **upload key** (which signs `MrMorph.aab` on upload):
 
-Google Play signs what it delivers with an **app signing key** it keeps (Play App Signing). You sign each upload with an **upload key**, which Play checks and can replace if you lose it. Android installs an update only when it is signed with the same key as the installed app. People have been installing `MrMorph-android.apk` since November 2026, signed with the release keystore. If Play makes a new key, their copies and the Play copy can't update one to the other; to move to Play, they would uninstall and lose their saved servers.
+1. **Google Play channel (App Bundle):** When you upload the first bundle in **Internal testing** (Part 7), keep the default **Use Google-generated key**. Google Play automatically provisions a quantum-ready **APK Signature Scheme v3.2** hybrid signing key (`RSA 4096 + ML-DSA-65`) for Play installs.
+2. **GitHub standalone channel (`MrMorph-android.apk`):** The standalone APK keeps in-app APK updates (whereas the Play bundle sets `BuildDistribution.STORE = "play"`), so the two channels are already distinct. To sign the GitHub APK with quantum-ready **v3.2 hybrid PQC (`RSA 4096 + ML-DSA-65`)** while allowing existing `RSA 2048` APK installs to upgrade in place without uninstalling, append two companion entries to `release.keystore` with a JDK 24+ `keytool`:
+   - `<ANDROID_KEY_ALIAS>-hybrid-rsa4096` (`RSA`, `4096` bits) — also used automatically by `build-android.sh --format aab` as Play's 4096-bit upload key
+   - `<ANDROID_KEY_ALIAS>-hybrid-mldsa65` (`ML-DSA-65`, FIPS 204)
 
-So give Play the release key as the app signing key, and keep signing uploads with it too:
-
-1. Check the key. Play takes RSA keys of 2048 bits or more.
-
-   ```bash
-   keytool -list -v -keystore release.keystore -alias "<ANDROID_KEY_ALIAS>"
-   ```
-
-   Look for `Signature algorithm name` and `Subject Public Key Algorithm: 2048-bit RSA key` (or larger).
-
-2. When you upload the first bundle (Part 7), the Play Console asks how to sign the app. Choose to **use your own key** and the option to **export and upload a key from a Java keystore**. It gives you `pepk.jar`, Google's encryption key and the exact command. Run that command with the release keystore and its alias; it writes an encrypted file, which you upload on the same page.
-3. When it offers an upload key, use the same release key. Google suggests a separate upload key, but the release key has to stay in the repository's secrets anyway to sign the GitHub APK, so a second key would add a secret without making the first one safer.
+   When both companion aliases are present in `release.keystore`, `build-android.sh` (using JDK 25 and Android SDK `build-tools;37.0.0`) deterministically generates the `SigningCertificateLineage` proofs from `<ANDROID_KEY_ALIAS>` via `apksigner rotate`, signs the APK with `v2` + `v3` + `v3.2` hybrid (`RSA 4096 + ML-DSA-65`), and verifies both `v3` and `v3.2` signatures. Only `ANDROID_KEYSTORE_BASE64` needs to be updated when adding the two companion entries; `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD` stay unchanged.
 
 ## Part 4: Build the App Bundle
 
