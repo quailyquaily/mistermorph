@@ -311,3 +311,15 @@ Validation (coder, in `$dir/review-FT309`): `git status` clean before and after;
 The four P1s were re-derived from the current code paths; the previous reviewers' throwaway overlay probes were not recreated. Not checked: a live WeCom WebSocket, real credentials or system keyring, a manual browser look, the full Console suite, a race-detector run, and pilot-data migration; the permanent direct receipts fail closed at 32768 entries while `docs/wecom.md` describes only seven-day receipts.
 
 Round 3 of `max_rounds` 3: P1 findings remain and no owner note follows, so the item stays in `review/` for you to decide. Add a note here and move the file to `new/` to have the next build fix the `fix:` list.
+
+## factory · 2026-12-16 02:20
+Decision run, no review repeated. The branch head is unchanged since the last review: `origin/factory/FT309-wecom-private-assistant-channel` = `a2a685957a63a9f89dd2bb2125c3db69970516cd`, which is exactly the `head:` of the last `factory · review` section (02:15). Round 3 of `max_rounds` 3 already closed with `verdict: fix` and 4 P1 findings, and no owner note or new commit has landed since (last code commit `a2a68595` at 01:24 +0900).
+
+So there is nothing new to review: re-running the coder on the same tree would only produce another `fix` verdict on the same head. The item stays in `review/` for the owner.
+
+State to decide on:
+- The 4 P1 findings of the 02:15 review stand, all in this branch: config-fingerprint read failure bypasses revocation (`consolecmd/serve.go:769`), the pre-reload comparison misses the standard-mode workspace and file-access policy (`consolecmd/wecom.go:763`), the WeCom panel draft is unmounted on pane close (`ChannelsSection.tsx:311`), and one save splits enable from access-mode into two requests (`store.ts:1589`).
+- The earlier rounds' fixes hold, and the requested removals (personal pilot shortcut files, core-package intrusions) are done.
+- The fix is named in the `fix:` list and is small next to the whole branch: two Go policy paths and two Console save/draft paths.
+
+To move it: add a note here and `git mv` the file to `new/`; the next build runs a fix round on the same branch against that `fix:` list.
