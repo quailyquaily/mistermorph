@@ -595,9 +595,25 @@ var ErrTaskChanged = errors.New("the matched TODO task changed; nothing was dele
 // sameTaskDefinition reports whether a and b are the same task as clients wrote it. The last run,
 // which the scheduler records on its own, does not count.
 func sameTaskDefinition(a, b Task) bool {
-	a.LastRunAt, a.LastRunStatus = "", ""
-	b.LastRunAt, b.LastRunStatus = "", ""
-	return reflect.DeepEqual(a, b)
+	normalize := func(t Task) Task {
+		t.LastRunAt, t.LastRunStatus = "", ""
+		enabled := TaskEnabled(t)
+		t.Enabled = &enabled
+		triggers := TriggersForTask(t)
+		if len(triggers) == 0 {
+			t.Triggers = nil
+		} else {
+			t.Triggers = triggers
+		}
+		if len(t.BashEnv) == 0 {
+			t.BashEnv = nil
+		}
+		if len(t.Uses) == 0 {
+			t.Uses = nil
+		}
+		return t
+	}
+	return reflect.DeepEqual(normalize(a), normalize(b))
 }
 
 func (s *Store) DeleteByID(id string) (DeleteResult, error) {
@@ -671,6 +687,63 @@ func (s *Store) ConsumeOnceTrigger(ctx context.Context, id, triggerID string) (d
 		deleted = false
 	}
 	return deleted, err
+}
+
+// ConsumeOnceTriggerIfMatching retires the one-time ("at") trigger only when the stored job still
+// matches expected (ignoring last_run_at and last_run_status) and still carries the exact
+// expectedTrigger. When the job was deleted, edited, or rescheduled, nothing is changed and
+// matched is false. When the trigger is removed from a job that keeps other triggers or
+// dependents, after holds the updated job definition.
+func (s *Store) ConsumeOnceTriggerIfMatching(ctx context.Context, expected Task, expectedTrigger Trigger) (deleted bool, matched bool, after *Task, err error) {
+	id := strings.TrimSpace(expected.ID)
+	triggerID := strings.TrimSpace(expectedTrigger.ID)
+	if id == "" || triggerID == "" {
+		return false, false, nil, nil
+	}
+	err = s.mutate(ctx, func(ctx context.Context, tx *sql.Tx, tasks []Task) error {
+		idx := -1
+		for i, task := range tasks {
+			if strings.TrimSpace(task.ID) == id {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil
+		}
+		if !sameTaskDefinition(tasks[idx], expected) {
+			return nil
+		}
+		trigger, ok := FindTrigger(tasks[idx], triggerID)
+		if !ok || trigger != expectedTrigger || trigger.Kind != TriggerSchedule || strings.TrimSpace(trigger.At) == "" {
+			return nil
+		}
+		matched = true
+		if len(tasks[idx].Triggers) == 1 && len(dependentsOf(tasks, id)) == 0 {
+			deleted = true
+			tasks = append(tasks[:idx], tasks[idx+1:]...)
+		} else {
+			kept := make([]Trigger, 0, len(tasks[idx].Triggers))
+			for _, other := range tasks[idx].Triggers {
+				if other.ID != triggerID {
+					kept = append(kept, other)
+				}
+			}
+			tasks[idx].Triggers = kept
+		}
+		if err := writeTasks(ctx, tx, File{Version: Version, Tasks: tasks}); err != nil {
+			return err
+		}
+		if !deleted {
+			updated := tasks[idx]
+			after = &updated
+		}
+		return nil
+	})
+	if err != nil {
+		return false, false, nil, err
+	}
+	return deleted, matched, after, nil
 }
 
 func (s *Store) FindByID(id string) (Task, bool, error) {

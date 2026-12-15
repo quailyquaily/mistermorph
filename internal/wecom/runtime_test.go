@@ -190,6 +190,7 @@ func scopedFixture(t *testing.T) (*Runtime, task, time.Time) {
 	if err := r.store.startTask(ctx, info.ID, now, func(task) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	r.status, r.generation = connected, "generation"
 	return r, info, now
 }
 
@@ -377,5 +378,225 @@ func TestWeComSingleStateFileAndCorruptFailClosed(t *testing.T) {
 	}
 	if err := reopened.view(ctx, func(*installationState) error { return nil }); !errors.Is(err, errState) {
 		t.Fatalf("failed store reopened: %v", err)
+	}
+}
+
+func TestOutboxHeadOfLineInvalidAndTransientDeliveriesDoNotBlockRest(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r, _, now := scopedFixture(t)
+	r.lifetime = ctx
+	r.config.Heartbeat = false
+	store := cron.NewStore(filepath.Join(t.TempDir(), "cron.yaml"))
+	t.Cleanup(store.Close)
+	job, err := store.AddRecurring(cron.Task{
+		ID: "deleted-job", Title: "Deleted", Content: "stale reminder", Cron: "0 9 * * *", TZ: "UTC",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetJobOptions(JobOptions{Store: store, Answer: func(_ context.Context, task cron.Task) (string, error) {
+		return task.Content, nil
+	}})
+	b := loadState(t, r.store).Binding
+	if err := r.SelectJob(ctx, job.Task.ID, "wecom:"+b.Handle); err != nil {
+		t.Fatal(err)
+	}
+	selected, _, err := store.FindByID(job.Task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RunJob(ctx, cron.DueTask{
+		Task: selected, ScheduledAtUTC: now, RunID: "run-del",
+		Cause: cron.RunCause{Kind: cron.CauseSchedule, TriggerID: selected.Triggers[0].ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Delete the job so its pending delivery becomes invalid at the head of the queue.
+	if _, err := store.DeleteByID(job.Task.ID); err != nil {
+		t.Fatal(err)
+	}
+	var deletedRunID string
+	for _, run := range loadState(t, r.store).Jobs {
+		deletedRunID = run.ID
+	}
+
+	// Queue an even earlier closed-heartbeat delivery, a transient-error delivery, and a valid delivery behind them.
+	if err := r.store.update(ctx, func(s *installationState) error {
+		scope := authorization{Binding: s.Binding.Handle, Epoch: s.Epoch}
+		// Earliest: heartbeat while r.config.Heartbeat is false.
+		s.Deliveries["hb-closed"] = delivery{
+			Scope: scope, Final: randomToken(), Content: "hb", State: "pending",
+			Parts: []string{"hb"}, Expires: now.Add(time.Hour), Purpose: "heartbeat", NoHistory: true,
+		}
+		// Make deleted job second earliest.
+		d := s.Deliveries[deletedRunID]
+		d.Expires = now.Add(2 * time.Hour)
+		s.Deliveries[deletedRunID] = d
+		// Third: transient write failure (errNotWritten) that should back off.
+		s.Deliveries["transient-msg"] = delivery{
+			Scope: scope, Final: randomToken(), Content: "retry me", State: "pending",
+			Parts: []string{"retry me"}, Expires: now.Add(3 * time.Hour), NoHistory: true,
+		}
+		// Fourth: valid proactive message that must not be blocked.
+		s.Deliveries["valid-msg"] = delivery{
+			Scope: scope, Final: randomToken(), Content: "good message", State: "pending",
+			Parts: []string{"good message"}, Expires: now.Add(4 * time.Hour), NoHistory: true,
+		}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	var sent []string
+	r.tick(ctx, "generation", func(f frame) error {
+		if strings.Contains(string(f.Body), "retry me") {
+			return errNotWritten
+		}
+		sent = append(sent, string(f.Body))
+		return nil
+	})
+	if len(sent) != 1 || !strings.Contains(sent[0], "good message") {
+		t.Fatalf("expected valid message to send despite invalid/transient head entries, got %v", sent)
+	}
+	state := loadState(t, r.store)
+	if state.Deliveries["hb-closed"].State != "expired" {
+		t.Fatalf("closed heartbeat was not terminated: %+v", state.Deliveries["hb-closed"])
+	}
+	if state.Deliveries[deletedRunID].State != "expired" {
+		t.Fatalf("deleted job delivery was not terminated: %+v", state.Deliveries[deletedRunID])
+	}
+	if !state.Deliveries["transient-msg"].NextAttempt.After(now) {
+		t.Fatalf("transient delivery did not back off: %+v", state.Deliveries["transient-msg"])
+	}
+}
+
+func TestStandardModeDisconnectRevokesExecutionAndKeepsFinishedProactiveDelivery(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	started := make(chan Request, 2)
+	canceled := make(chan struct{}, 2)
+	var starts atomic.Int32
+	r := NewRuntime(root, Config{
+		Bot: "fixture-bot", Secret: "placeholder", Enabled: true, ProactiveLimit: 512,
+	}, func(taskCtx context.Context, req Request) (string, error) {
+		starts.Add(1)
+		started <- req
+		<-taskCtx.Done()
+		canceled <- struct{}{}
+		return "", taskCtx.Err()
+	})
+	now := time.Now().Truncate(time.Second)
+	if err := r.initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.bind(ctx, candidate{Bot: "fixture-bot", User: "owner"}, now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	r.status, r.generation = connected, "gen-1"
+
+	// 1) A completed task with a delayed proactive delivery must survive disconnect.
+	doneMsg := chatMessage(t, "done-1", "already finished")
+	doneTask, err := r.store.admit(ctx, doneMsg, "gen-1", now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.startTaskForGeneration(ctx, doneTask.ID, "gen-1", now, func(task) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.complete(ctx, doneTask.ID, "finished proactive result", now.Add(3*time.Second), 512); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) An active running task, a pending task, and an approval_ready task from gen-1.
+	runMsg := chatMessage(t, "run-1", "running work")
+	if _, err := r.store.admit(ctx, runMsg, "gen-1", now, now); err != nil {
+		t.Fatal(err)
+	}
+	r.work(ctx)
+	var activeReq Request
+	select {
+	case activeReq = <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("standard task did not start")
+	}
+	// Verify StartAction works while connected on gen-1.
+	if err := r.StartAction(ctx, activeReq, func() error { return nil }); err != nil {
+		t.Fatalf("StartAction failed while connected: %v", err)
+	}
+
+	// Queue another pending task and an approval_ready task on gen-1.
+	pendMsg := chatMessage(t, "pend-1", "pending work")
+	pendTask, err := r.store.admit(ctx, pendMsg, "gen-1", now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apprMsg := chatMessage(t, "appr-1", "approval work")
+	apprTask, err := r.store.admit(ctx, apprMsg, "gen-1", now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.update(ctx, func(s *installationState) error {
+		t := s.Tasks[apprTask.ID]
+		t.State = "approval_ready"
+		s.Tasks[apprTask.ID] = t
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Displace / disconnect gen-1!
+	r.reportConnection(displaced)
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("running standard-mode task was not canceled on disconnect")
+	}
+	r.workers.Wait()
+
+	// StartAction must be refused offline.
+	if err := r.StartAction(ctx, activeReq, func() error { t.Error("offline action executed"); return nil }); err == nil {
+		t.Fatal("StartAction succeeded after disconnect")
+	}
+
+	// work() while disconnected must not start pending or approval_ready tasks.
+	r.work(ctx)
+	r.workers.Wait()
+	if starts.Load() != 1 {
+		t.Fatalf("work started tasks while disconnected: starts=%d", starts.Load())
+	}
+
+	// Even if a stale task were still pending/approval_ready after reconnect on gen-2,
+	// work() and StartAction must refuse old-generation tasks.
+	r.reportConnection(connected)
+	r.mu.Lock()
+	r.generation = "gen-2"
+	r.mu.Unlock()
+	if err := r.store.update(ctx, func(s *installationState) error {
+		// Force a stale gen-1 pending task to test generation check in work() and StartAction.
+		t := s.Tasks[pendTask.ID]
+		t.State, t.Text = "pending", "stale gen-1"
+		s.Tasks[pendTask.ID] = t
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.work(ctx)
+	r.workers.Wait()
+	if starts.Load() != 1 {
+		t.Fatalf("work started stale gen-1 task on gen-2: starts=%d", starts.Load())
+	}
+	if err := r.StartAction(ctx, activeReq, func() error { t.Error("stale generation action executed"); return nil }); err == nil {
+		t.Fatal("StartAction succeeded for stale generation")
+	}
+
+	// Meanwhile, the already-finished proactive delivery from gen-1 MUST still deliver on gen-2!
+	var delivered frame
+	r.tick(ctx, "gen-2", func(f frame) error {
+		delivered = f
+		return nil
+	})
+	if delivered.Command != send || !strings.Contains(string(delivered.Body), "finished proactive result") {
+		t.Fatalf("finished proactive delivery did not survive disconnect: %+v", delivered)
 	}
 }

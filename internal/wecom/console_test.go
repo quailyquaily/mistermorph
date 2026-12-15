@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -473,5 +474,210 @@ func TestConsolePolicyPause(t *testing.T) {
 				t.Fatal("revoked grant came back")
 			}
 		})
+	}
+}
+
+func TestConsoleDirectSlowReplyUsesProactiveDelivery(t *testing.T) {
+	ctx := context.Background()
+	r := ownerFixture(t, DefaultProactiveLimit)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	r.config.Console = &ConsoleBridge{
+		Valid: func(string) bool { return true },
+		Run: func(ctx context.Context, ch *Runtime, q Request) (string, error) {
+			if err := ch.StartConsole(ctx, q, func(string) error { return nil }); err != nil {
+				return "", err
+			}
+			if err := ch.CheckConsole(ctx, q, false); err != nil {
+				return "", err
+			}
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+			return "slow direct final answer", nil
+		},
+	}
+	if err := r.SetConsole(ctx, consoleAccessForTest(t, r, false), true); err != nil {
+		t.Fatal(err)
+	}
+	q := chatMessage(t, "slow", "Run a long check")
+	r.receive(ctx, "session", q)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("direct task did not start")
+	}
+
+	// Simulate the task running past 2s so maintain emits a passive progress notice on req-slow.
+	if err := r.store.maintain(ctx, "session", time.Now().Add(3*time.Second), r.proactiveLimit() > 0); err != nil {
+		t.Fatal(err)
+	}
+	var statusFrame frame
+	r.tick(ctx, "session", func(f frame) error {
+		statusFrame = f
+		return nil
+	})
+	if statusFrame.Command != respond || statusFrame.Headers.RequestID != "req-slow" || !strings.Contains(string(statusFrame.Body), "Working on ") {
+		t.Fatalf("expected passive progress notice on original req_id, got %+v", statusFrame)
+	}
+	code := 0
+	statusAck := command("", statusFrame.Headers.RequestID, nil)
+	statusAck.Code = &code
+	if err := r.store.settle(ctx, "session", statusAck, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Finish the slow task and confirm the final answer is sent proactively with a distinct req_id.
+	close(release)
+	r.workers.Wait()
+	var finalFrame frame
+	r.tick(ctx, "session", func(f frame) error {
+		finalFrame = f
+		return nil
+	})
+	if finalFrame.Command != send || finalFrame.Headers.RequestID == "" || finalFrame.Headers.RequestID == "req-slow" ||
+		!strings.Contains(string(finalFrame.Body), `"chatid":"owner"`) ||
+		!strings.Contains(string(finalFrame.Body), "slow direct final answer") {
+		t.Fatalf("expected proactive final delivery with distinct req_id, got %+v", finalFrame)
+	}
+	finalAck := command("", finalFrame.Headers.RequestID, nil)
+	finalAck.Code = &code
+	if err := r.store.settle(ctx, "session", finalAck, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	state := loadState(t, r.store)
+	if len(state.Turns) != 0 {
+		t.Fatalf("direct console reply leaked into WeCom turn history: %+v", state.Turns)
+	}
+
+	// A fast direct reply with non-zero ProactiveLimit still replies passively on its req_id.
+	r.config.Console.Run = func(ctx context.Context, ch *Runtime, q Request) (string, error) {
+		if err := ch.StartConsole(ctx, q, func(string) error { return nil }); err != nil {
+			return "", err
+		}
+		if err := ch.CheckConsole(ctx, q, false); err != nil {
+			return "", err
+		}
+		return "fast direct reply", nil
+	}
+	r.receive(ctx, "session", chatMessage(t, "fast", "Quick check"))
+	r.workers.Wait()
+	var fastFrame frame
+	r.tick(ctx, "session", func(f frame) error {
+		fastFrame = f
+		return nil
+	})
+	if fastFrame.Command != respond || fastFrame.Headers.RequestID != "req-fast" || !strings.Contains(string(fastFrame.Body), "fast direct reply") {
+		t.Fatalf("expected passive fast reply on req-fast, got %+v", fastFrame)
+	}
+}
+
+func TestConsoleDirectReceiptsSeparatedFromConfirmedQuotaAndClearedOnRePair(t *testing.T) {
+	ctx := context.Background()
+	r := consoleFixture(t)
+	directRuns := 0
+	r.config.Console.Run = func(ctx context.Context, ch *Runtime, q Request) (string, error) {
+		if err := ch.StartConsole(ctx, q, func(string) error { return nil }); err != nil {
+			return "", err
+		}
+		if err := ch.CheckConsole(ctx, q, false); err != nil {
+			return "", err
+		}
+		directRuns++
+		return "ok", nil
+	}
+
+	// Admit one real direct message so we can verify replay protection later.
+	firstDirect := chatMessage(t, "direct-first", "first direct question")
+	r.receive(ctx, "session", firstDirect)
+	r.workers.Wait()
+	if directRuns != 1 {
+		t.Fatalf("expected first direct message to run, got %d", directRuns)
+	}
+
+	// Cross the confirmed-mode cap (maxChatReceipts = 8192) with permanent direct receipts
+	// (including one legacy year-9999 entry in state.Receipts to verify migration).
+	if err := r.store.update(ctx, func(s *installationState) error {
+		if s.DirectReceipts == nil {
+			s.DirectReceipts = make(map[string]time.Time, maxChatReceipts+10)
+		}
+		now := time.Now().UTC()
+		for i := 0; i < maxChatReceipts; i++ {
+			s.DirectReceipts["direct-"+strconv.Itoa(i)] = now
+		}
+		s.Receipts[messageReceipt(s.Key, chatMessage(t, "legacy-9999", "old"))] = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) After crossing 8192 direct receipts, direct mode still accepts new messages and
+	// still rejects replays of both new-style and migrated legacy receipts.
+	r.receive(ctx, "session", firstDirect)
+	r.receive(ctx, "session", chatMessage(t, "legacy-9999", "old"))
+	r.workers.Wait()
+	if directRuns != 1 {
+		t.Fatalf("replayed direct receipt ran: directRuns=%d", directRuns)
+	}
+	r.receive(ctx, "session", chatMessage(t, "direct-after-8192", "after confirmed cap"))
+	r.workers.Wait()
+	if directRuns != 2 {
+		t.Fatalf("direct message after crossing 8192 cap was rejected: directRuns=%d", directRuns)
+	}
+	state := loadState(t, r.store)
+	if len(state.Receipts) != 0 || len(state.DirectReceipts) <= maxChatReceipts {
+		t.Fatalf("direct receipts were not separated from short-lived quota: receipts=%d direct=%d", len(state.Receipts), len(state.DirectReceipts))
+	}
+
+	// 2) Fill DirectReceipts all the way to maxDirectReceipts.
+	if err := r.store.update(ctx, func(s *installationState) error {
+		now := time.Now().UTC()
+		for len(s.DirectReceipts) < maxDirectReceipts {
+			s.DirectReceipts["fill-"+strconv.Itoa(len(s.DirectReceipts))] = now
+		}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Direct mode fails closed at its own cap rather than evicting receipts.
+	r.receive(ctx, "session", chatMessage(t, "direct-over-cap", "over direct cap"))
+	r.workers.Wait()
+	if directRuns != 2 {
+		t.Fatalf("direct mode evicted or bypassed its own cap: directRuns=%d", directRuns)
+	}
+
+	// 3) Confirmed mode still accepts new messages even when DirectReceipts is at its cap,
+	// while still rejecting replays of direct message IDs.
+	if err := r.SetConsole(ctx, consoleAccessForTest(t, r, true), false); err != nil {
+		t.Fatal(err)
+	}
+	r.receive(ctx, "session", firstDirect)
+	if r.chat != nil {
+		t.Fatal("confirmed mode accepted replayed direct message ID")
+	}
+	r.receive(ctx, "session", chatMessage(t, "confirmed-new", "fresh confirmed question"))
+	if r.chat == nil || r.chat.request != "req-confirmed-new" {
+		t.Fatal("confirmed mode blocked by full DirectReceipts")
+	}
+
+	// 4) Re-pairing clears DirectReceipts so direct mode accepts new messages again.
+	if err := r.Control(ctx, "unpair", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(loadState(t, r.store).DirectReceipts) != 0 {
+		t.Fatal("unpair did not clear DirectReceipts")
+	}
+	if err := r.store.bind(ctx, candidate{Bot: "fixture-bot", User: "owner"}, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetConsole(ctx, consoleAccessForTest(t, r, false), true); err != nil {
+		t.Fatal(err)
+	}
+	r.receive(ctx, "session", chatMessage(t, "direct-after-repair", "after re-pair"))
+	r.workers.Wait()
+	if directRuns != 3 {
+		t.Fatalf("direct mode did not accept new message after re-pairing: directRuns=%d", directRuns)
 	}
 }

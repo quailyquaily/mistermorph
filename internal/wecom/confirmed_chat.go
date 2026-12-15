@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	chatWindow      = time.Minute
-	chatTextLimit   = 8192
-	maxChatReceipts = 8192
+	chatWindow        = time.Minute
+	chatTextLimit     = 8192
+	maxChatReceipts   = 8192
+	maxDirectReceipts = 32768
 )
 
 // One volatile request per connection. No unconfirmed text, bearer code or
@@ -110,22 +111,26 @@ func (r *Runtime) receiveChat(ctx context.Context, generation string, c callback
 				return errScope
 			}
 		}
-		if err := state.reserveMessage(c, now); err != nil {
-			return err
-		}
 		if full {
-			// Direct owner IDs may reappear even after a long disconnect. Never
-			// expire them or evict an older receipt just to admit new work.
-			state.Receipts[messageReceipt(state.Key, c)] = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
-		}
-		if confirm {
-			// Correct fresh proof: invalidate even on capacity or storage
-			// failure. An error below rolls back the entire durable change.
-			r.chat = nil
-		}
-		// Never evict an unexpired receipt to make room for another one.
-		if len(state.Receipts) > maxChatReceipts {
-			return errScope
+			// Direct owner IDs may reappear even after a long disconnect. Keep
+			// them in their own permanent dedup store separate from confirmed
+			// mode's short-lived quota.
+			if err := state.reserveDirectMessage(c, now); err != nil {
+				return err
+			}
+		} else {
+			if err := state.reserveMessage(c, now); err != nil {
+				return err
+			}
+			if confirm {
+				// Correct fresh proof: invalidate even on capacity or storage
+				// failure. An error below rolls back the entire durable change.
+				r.chat = nil
+			}
+			// Never evict an unexpired receipt to make room for another one.
+			if len(state.Receipts) > maxChatReceipts {
+				return errScope
+			}
 		}
 		// A pause may have started while validation or the store lock was
 		// pending. Consume the receipt so a retry after restore is inert.
@@ -163,6 +168,10 @@ func (r *Runtime) receiveChat(ctx context.Context, generation string, c callback
 				if full {
 					deadline = received.Add(time.Hour)
 					request.console = true
+					if r.DelayedDeliveryAvailable() {
+						// Only this verified private binding may receive a delayed final.
+						state.Binding.Eligible = true
+					}
 				} else if r.DelayedDeliveryAvailable() {
 					deadline = received.Add(time.Hour)
 					// Only this verified private binding may receive a delayed final.

@@ -34,14 +34,15 @@ type delivery struct {
 	NoHistory                  bool
 	Job                        string
 	Purpose                    string
+	TransientFailures          int
 }
 
 func (s *store) completePassive(ctx context.Context, id, content string, now time.Time) error {
 	return s.completeResult(ctx, id, content, now, 0, false, false)
 }
 
-func (s *store) completeConsole(ctx context.Context, id, content string, now time.Time) error {
-	return s.completeResult(ctx, id, content, now, 0, false, true)
+func (s *store) completeConsole(ctx context.Context, id, content string, now time.Time, proactiveLimit int) error {
+	return s.completeResult(ctx, id, content, now, proactiveLimit, false, true)
 }
 
 func (s *store) complete(ctx context.Context, id, content string, now time.Time, proactiveLimit int) error {
@@ -64,7 +65,7 @@ func (s *store) completeResult(ctx context.Context, id, content string, now time
 			d.Wire = taskLabel(id) + content
 			d.SendBy = t.Created.Add(ackBudget)
 		}
-		if label && proactiveLimit == 0 && now.Sub(t.Created) >= ackBudget {
+		if (t.Delayed || (label && now.Sub(t.Created) >= ackBudget)) && proactiveLimit == 0 {
 			return errFrame
 		}
 		if _, err := finishedReply(t.Request, d.Final, d.Wire); err != nil && proactiveLimit == 0 {
@@ -347,11 +348,52 @@ func (s *store) reconcileDeliveries(ctx context.Context, liveGeneration string, 
 	}, nil)
 }
 
+func (s *store) terminateDelivery(ctx context.Context, id string, pendingOnly bool) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackBudget)
+	defer cancel()
+	_ = s.update(cleanup, func(state *installationState) error {
+		d, ok := state.Deliveries[id]
+		if !ok || d.State == "accepted" || d.State == "expired" {
+			return errNoChange
+		}
+		if pendingOnly && d.State != "pending" {
+			return errNoChange
+		}
+		d.State = "expired"
+		d.Content, d.Wire, d.Parts = "", "", nil
+		state.Deliveries[id] = d
+		return nil
+	}, nil)
+}
+
+func (s *store) backoffDelivery(ctx context.Context, id string, now time.Time, minDelay time.Duration) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackBudget)
+	defer cancel()
+	_ = s.update(cleanup, func(state *installationState) error {
+		d, ok := state.Deliveries[id]
+		if !ok || d.State != "pending" {
+			return errNoChange
+		}
+		d.TransientFailures++
+		delays := [...]time.Duration{2 * time.Second, 10 * time.Second, time.Minute}
+		idx := min(d.TransientFailures-1, len(delays)-1)
+		delay := max(delays[idx], minDelay)
+		d.NextAttempt = now.Add(delay + rand.N(delay/4+1))
+		state.Deliveries[id] = d
+		return nil
+	}, nil)
+}
+
 func pendingDeliveries(state *installationState, generation string, now time.Time, proactive bool) []string {
 	var ids []string
 	for id, d := range state.Deliveries {
 		if d.State == "pending" && now.Before(d.Expires) && !now.Before(d.NextAttempt) &&
 			(d.Generation == generation || (proactive && len(d.Parts) > 0)) {
+			if d.Job != "" {
+				if run, ok := state.Jobs[d.Job]; ok && run.Once && !run.Retired {
+					continue
+				}
+			}
 			ids = append(ids, id)
 		}
 	}

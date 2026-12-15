@@ -28,11 +28,18 @@ func (r *Runtime) Approvals(request Request) guard.ApprovalStore {
 }
 
 func (a approvalStore) Create(ctx context.Context, rec guard.ApprovalRecord) (string, error) {
+	if a.runtime != nil {
+		a.runtime.mu.Lock()
+		defer a.runtime.mu.Unlock()
+	}
 	id := "wcom_" + randomToken()
 	err := a.store.update(ctx, func(state *installationState) error {
 		t, ok := state.Tasks[a.task]
 		if !ok || t.State != "running" || !state.authorized(t.Scope) || rec.ActionHash == "" ||
 			a.conversation != state.conversation(t) || len(rec.ResumeState) > 2<<20 {
+			return errScope
+		}
+		if a.runtime != nil && (a.runtime.blocked || a.runtime.status != connected || a.runtime.generation == "" || t.Generation != a.runtime.generation) {
 			return errScope
 		}
 		owner := a.runtime != nil && a.runtime.ConfirmedOwner()
@@ -109,12 +116,19 @@ func (a approvalStore) Resolve(ctx context.Context, id string, status guard.Appr
 }
 
 func (a approvalStore) ConsumeApproved(ctx context.Context, id string) (guard.ApprovalRecord, error) {
+	if a.runtime != nil {
+		a.runtime.mu.Lock()
+		defer a.runtime.mu.Unlock()
+	}
 	var result guard.ApprovalRecord
 	err := a.store.update(ctx, func(state *installationState) error {
 		p, t, ok := state.matchApproval(id)
 		now := time.Now()
 		if !ok || t.State != "running" || p.Task != a.task || p.Conversation != a.conversation ||
 			p.Record.Status != guard.ApprovalApproved || p.Record.ConsumedAt != nil || !now.Before(p.Record.ExpiresAt) {
+			return errScope
+		}
+		if a.runtime != nil && (a.runtime.blocked || a.runtime.status != connected || a.runtime.generation == "" || t.Generation != a.runtime.generation) {
 			return errScope
 		}
 		if a.runtime != nil && a.runtime.ConfirmedOwner() && (p.ConsoleActor == "" || !a.runtime.ownerRequest(state, t, a.request)) {
@@ -164,10 +178,15 @@ func (r *Runtime) Decide(ctx context.Context, id string, approved bool, actor st
 	if approved {
 		status = guard.ApprovalApproved
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.store.update(ctx, func(state *installationState) error {
-		if approved && r.ConfirmedOwner() {
+		if approved {
 			_, t, ok := state.matchApproval(id)
-			if !ok || !r.ownerLive(t) {
+			if !ok || r.blocked || r.status != connected || r.generation == "" || t.Generation != r.generation {
+				return errScope
+			}
+			if r.ConfirmedOwner() && !r.ownerLive(t) {
 				return errScope
 			}
 		}
