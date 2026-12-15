@@ -545,6 +545,24 @@ function endBackStep() {
   backStep = undefined;
 }
 
+/** The location before the current one in this run's history, or "" when there is none. */
+export function previousHistoryLocation(): string {
+  navigation();
+  return motionHistory.previous();
+}
+
+/**
+ * Steps the browser tab's history back once when this run has no previous entry of its own (after
+ * a reload). A second press while the step is on its way is ignored; does nothing outside a browser.
+ */
+export function stepBackInBrowser() {
+  if (!isBrowser() || backStep !== undefined) return;
+  backStep = setTimeout(() => {
+    backStep = undefined;
+  }, BACK_STEP_WAIT_MS);
+  stepHistoryBack();
+}
+
 /**
  * Goes back to `to`, the page this one was opened from. Where that is the entry before in the history
  * this run wrote, a browser steps back to it, as its own back button would: the entry is there once,
