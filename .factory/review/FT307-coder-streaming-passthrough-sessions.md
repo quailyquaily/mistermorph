@@ -1,7 +1,7 @@
 ---
 source: issue #101
 branch: factory/FT307-coder-streaming-passthrough-sessions
-round: 4
+round: 5
 ---
 # Coder & integration: live streaming deltas and direct passthrough coder sessions
 
@@ -398,3 +398,23 @@ Round 4 fix landed ahead of the build, so the build is a review-and-verify pass 
 - The P2s at this head that the previous review still lists (per-content-block claude parity, codex per-message text, plan events for codex/agy/grok, `blockStreamedText`, cold-start `SessionID` pending-vs-confirmed, `stream.go` `needBreak`, terminal-state `tool_result`) — read each at `17184d03` and fix the ones that are still present; note in the board section which already hold. Do not expand scope beyond the review's list.
 
 **Checking**: the repository gate `test = test -z "$(gofmt -l .)" && go vet ./... && go test ./...` (run with `TMPDIR` under the worktree and `umask 0022`), plus `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...`; one new regression test for the sub-agent `result` fix; the round-4 tests (`TestRuntimeCloseConcurrentWithCallbackCloseDoesNotDeadlock`, `TestRunCoderTurnRejectsCWDSymlinkSwapBetweenValidationAndStart`, `TestRunCoderTurnRestartsWarmSessionWhenCWDMovedAndRecreated`, the `sendCtx`-after-cancel test) kept and passing. Existing `coder` sub-agent `SubtaskResult` tests unchanged. By hand: nothing UI-side is in scope.
+
+## factory · 2026-12-15 09:12
+Built on branch `factory/FT307-coder-streaming-passthrough-sessions` (head `decdeaae`), from the owner's round-4 head `17184d03`. One commit: `decdeaae` `fix(codersessions): ignore sub-agent result lines, keep unconfirmed cold-start session IDs out of session state, and finish stream/plan parity`.
+
+What was built:
+- **[P1, the one the round-4 commits missed] `internal/codersessions/claude.go`:** the `result` case in `claudeTask.line` now returns `done=false` for a line whose `parent_tool_use_id` is non-empty, so a sub-agent's own result no longer ends the turn, overwrites `t.result`/`Output`, leaks into the top-level `text_delta` stream via `reconcile`, or hijacks the session id / `resumable`. Top-level `result` handling is unchanged. Same "top-level means empty `parent_tool_use_id`" rule the file already used in `tool_progress`, `streamEvent` and `message`.
+- **Cold-start `SessionID` (P2):** `sessions.go` no longer stores an unconfirmed `req.SessionID` into the session before the backend starts (the `seeded` flag is gone); `claude`, `codex`, `agy` and `grok` pass it as a launch/resume candidate and only set `s.id` after the backend confirms it, so a failed start never persists or reports an unconfirmed id.
+- **`agy.go` (P2):** `session/request_permission` payloads now yield their plan content (`planContent`/`plan`/`entries`, `toolCall.rawInput`, or plan-kind `toolCall.content`/`rawOutput`) as `EventPlan`, before asking or bypassing; regular tool approvals still do not emit a false plan.
+- **`stream.go` (P2):** `reconcile` keeps the `\n\n` paragraph boundary after a tool call when the terminal `finalText` shares a prefix with the pre-tool text (guarded by `needBreak`); an initial `tool_call` that already carries a terminal status (`completed`/`failed`/`cancelled`/`error`) emits `EventToolCall` (with its `Input`) followed by `EventToolResult` (`IsError` + output).
+- **Tests:** new regression tests for the sub-agent `result` isolation, `TodoWrite`/grok `exit_plan_mode`/agy permission plan events, the terminal first `tool_call`, the post-tool prefix `reconcile`, and the failed cold-start `SessionID` case.
+
+Round-4 fixes verified against this head, kept unchanged: the `Close`/reap deadlock fix in `integration/runtime.go` (`TestRuntimeCloseConcurrentWithCallbackCloseDoesNotDeadlock`), the `sendCtx` `ctx.Err()` guard after cancel, and the identity-bound CWD start (`cwd_bind_unix.go`/`cwd_bind_other.go`, `os.SameFile`, `/proc/self/fd`), with `TestRunCoderTurnRejectsCWDSymlinkSwapBetweenValidationAndStart` and `TestRunCoderTurnRestartsWarmSessionWhenCWDMovedAndRecreated`. P2s already fixed in `a4aafa0c` were also confirmed still in place and left alone: `claude.go` per-content-block tracking, `codex.go` `codexMissingSuffix` + `plan` item `EventPlan`, `grok.go` `grokPlan` before the bypass branch.
+
+Decisions: cold-start `SessionID` is kept as a launch candidate rather than a second flag on `session`, so neither `Sessions.SessionID()` nor `reportSession` can ever observe an unconfirmed seed; a single terminal `tool_call` emits `EventToolCall` before `EventToolResult` so callers keep the tool `Input`; `reconcile` guards only the `full`/`trimmedFull` prefix branches with `needBreak`, leaving `seg` handling as it was. No new `integration` API surface; no Console change; no `never` path changed.
+
+Installs: none.
+
+Test result: `umask 0022 && test -z "$(gofmt -l .)" && go vet ./... && go test ./...` → **PASS** (exit 0, manager re-run). The coder also ran `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` → PASS. The manager checked the P1 fix is load-bearing: removing the new `parent_tool_use_id` guard makes `TestClaudeSubagentResultDoesNotLeakOrEndTurn` fail with `out = "Top level.\n\nSECRET", want "Top level. Done."`, exactly the reported defect; the guard was restored and the worktree is clean at `decdeaae`.
+
+Not checked: live opt-in tests against the four real installed CLIs (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=…`) were not run, as in CI; the protocol paths use the repository's stand-in CLI harnesses. `cwd_bind_other.go` (non-Linux) was not exercised. No UI changed, so nothing to look at.
