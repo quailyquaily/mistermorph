@@ -41,7 +41,7 @@ func prepareWeCom(reader *viper.Viper, enabled bool) *wecom.Runtime {
 	return prepareWeComBridge(reader, enabled, nil)
 }
 
-func prepareWeComBridge(reader *viper.Viper, enabled bool, bridge *wecom.ConsoleBridge) *wecom.Runtime {
+func wecomConfigFromReader(reader *viper.Viper, enabled bool, bridge *wecom.ConsoleBridge) (runtimepaths.Paths, wecom.Config) {
 	paths := runtimepaths.FromReader(reader)
 	confirmedChat := reader.GetBool("wecom.confirmed_chat")
 	confirmedOwner := reader.GetBool("wecom.confirmed_owner")
@@ -80,6 +80,11 @@ func prepareWeComBridge(reader *viper.Viper, enabled bool, bridge *wecom.Console
 			}
 		}
 	}
+	return paths, config
+}
+
+func prepareWeComBridge(reader *viper.Viper, enabled bool, bridge *wecom.ConsoleBridge) *wecom.Runtime {
+	paths, config := wecomConfigFromReader(reader, enabled, bridge)
 	if !enabled && !wecom.HasState(paths.StateDir) {
 		return nil
 	}
@@ -699,6 +704,75 @@ func (s *server) applyWeComRevocation(ctx context.Context, before, after []byte)
 		s.suspendWeComOwnerLocked(channel)
 	}
 	return nil
+}
+
+// Caller holds settingsWriteMu. Compare the effective reload configuration
+// against the live WeCom runtime and stop/revoke any affected authority before
+// preparing other runtimes, whose preparation can fail.
+func (s *server) revokeWeComForReload(ctx context.Context, reader *viper.Viper) {
+	if s.managed == nil || reader == nil {
+		return
+	}
+	s.managed.transitionMu.Lock()
+	defer s.managed.transitionMu.Unlock()
+	s.managed.mu.Lock()
+	channel := s.managed.wecom
+	oldReader := s.managed.configReader
+	s.managed.mu.Unlock()
+	if channel == nil {
+		return
+	}
+	enabled := false
+	if kinds, err := managedRuntimeKindsFromReader(reader); err == nil {
+		enabled = slices.Contains(kinds, "wecom")
+	} else {
+		for _, raw := range reader.GetStringSlice("console.managed_runtimes") {
+			if strings.EqualFold(strings.TrimSpace(raw), "wecom") {
+				enabled = true
+				break
+			}
+		}
+	}
+	nextPaths, nextCfg := wecomConfigFromReader(reader, enabled, nil)
+	disable, unpair, suspendOwner := channel.RevocationFor(nextCfg)
+	if !consoleBridgeAllowed(reader) {
+		suspendOwner = true
+	}
+	if oldReader != nil {
+		oldPaths := runtimepaths.FromReader(oldReader)
+		if oldPaths.StateDir != nextPaths.StateDir {
+			disable = true
+		}
+		if oldReader.GetBool("wecom.host_actions") && !reader.GetBool("wecom.host_actions") {
+			disable = true
+		}
+		if oldReader.GetBool("tools.bash.enabled") && !reader.GetBool("tools.bash.enabled") {
+			disable = true
+		}
+		if oldReader.GetBool("guard.approvals.enabled") && !reader.GetBool("guard.approvals.enabled") {
+			disable = true
+		}
+		if (oldReader.GetBool("guard.enabled") && !reader.GetBool("guard.enabled")) ||
+			(oldReader.GetBool("guard.redaction.enabled") && !reader.GetBool("guard.redaction.enabled")) {
+			if channel.ConfirmedOwner() {
+				suspendOwner = true
+			} else {
+				disable = true
+			}
+		}
+		if channel.ConfirmedOwner() &&
+			strings.TrimSpace(oldReader.GetString("wecom.owner_workspace")) != strings.TrimSpace(reader.GetString("wecom.owner_workspace")) {
+			suspendOwner = true
+		}
+	}
+	if disable {
+		s.wecomPolicyPending = true
+		_ = channel.Disable(ctx, unpair)
+		return
+	}
+	if suspendOwner {
+		s.suspendWeComOwnerLocked(channel)
+	}
 }
 
 // Caller holds settingsWriteMu. Do not wait for a successful reload to stop

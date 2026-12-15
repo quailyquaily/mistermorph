@@ -810,9 +810,7 @@ func (s *server) reloadRuntimeConfig() error {
 	}
 	// Also fence file edits and resolved secret changes *before* preparing
 	// other runtimes. Any of those preparations can fail.
-	if !consoleBridgeAllowed(reader) {
-		s.suspendWeComOwner()
-	}
+	s.revokeWeComForReload(context.Background(), reader)
 	var preparedLocal *consoleLocalRuntimeGeneration
 	if s.localRuntime != nil {
 		preparedLocal, err = s.localRuntime.prepareGeneration(reader)

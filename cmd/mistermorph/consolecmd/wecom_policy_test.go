@@ -115,3 +115,86 @@ func TestWeComConsoleRequiresLiveAuthentication(t *testing.T) {
 		v.Set(k, old)
 	}
 }
+
+func TestWeComFileReloadRevokesBeforeOtherRuntimePrepareFails(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		initialConfig  wecom.Config
+		updatedYAML    string
+		wantDisabled   bool
+		wantPending    bool
+		wantKeepActive bool
+	}{
+		{
+			name:          "remove wecom while another runtime fails prepare",
+			initialConfig: wecom.Config{Enabled: true, Bot: "", Secret: "", Heartbeat: true},
+			updatedYAML:   "console:\n  managed_runtimes: [unsupported_channel]\n  password: fixture\nwecom:\n  heartbeat: true\n",
+			wantDisabled:  true,
+			wantPending:   true,
+		},
+		{
+			name:          "rotate secret while another runtime fails prepare",
+			initialConfig: wecom.Config{Enabled: true, Bot: "", Secret: ""},
+			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nwecom:\n  bot_secret: rotated-secret\n",
+			wantDisabled:  true,
+			wantPending:   true,
+		},
+		{
+			name:          "switch standard to chat-only while another runtime fails prepare",
+			initialConfig: wecom.Config{Enabled: true, Bot: "", Secret: ""},
+			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nwecom:\n  confirmed_chat: true\n",
+			wantDisabled:  true,
+			wantPending:   true,
+		},
+		{
+			name:          "switch confirmed_owner to chat-only while another runtime fails prepare",
+			initialConfig: wecom.Config{Enabled: true, ConfirmedOwner: true, Bot: "", Secret: ""},
+			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nwecom:\n  confirmed_owner: true\n  confirmed_chat: true\n",
+			wantDisabled:  true,
+			wantPending:   true,
+		},
+		{
+			name:          "disable heartbeat while another runtime fails prepare",
+			initialConfig: wecom.Config{Enabled: true, Heartbeat: true, Bot: "", Secret: ""},
+			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nwecom:\n  heartbeat: false\n",
+			wantDisabled:  true,
+			wantPending:   true,
+		},
+		{
+			name:           "unchanged wecom when another runtime fails prepare",
+			initialConfig:  wecom.Config{Enabled: true, Bot: "", Secret: ""},
+			updatedYAML:    "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\n",
+			wantDisabled:   false,
+			wantPending:    false,
+			wantKeepActive: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			path := consoleUserYAMLConfig(t, tc.updatedYAML)
+			ch := wecom.NewRuntime(t.TempDir(), tc.initialConfig, nil)
+			if err := ch.Run(ctx); err != nil {
+				t.Fatal(err)
+			}
+			vBefore, err := ch.View(ctx)
+			if err != nil || vBefore.Connection == "disabled" {
+				t.Fatalf("expected active initial runtime, got status=%s err=%v", vBefore.Connection, err)
+			}
+			srv := &server{
+				cfg:     serveConfig{configPath: path, password: "fixture"},
+				managed: &managedRuntimeSupervisor{wecom: ch},
+			}
+			if err := srv.reloadRuntimeConfig(); err == nil {
+				t.Fatal("expected reloadRuntimeConfig to fail on unsupported_channel")
+			}
+			vAfter, err := ch.View(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (vAfter.Connection == "disabled") != tc.wantDisabled || srv.wecomPolicyPending != tc.wantPending {
+				t.Fatalf("after failed reload: status=%s pending=%v, want disabled=%v pending=%v",
+					vAfter.Connection, srv.wecomPolicyPending, tc.wantDisabled, tc.wantPending)
+			}
+		})
+	}
+}
