@@ -421,3 +421,30 @@ Not checked: live opt-in tests against the four real installed CLIs (`MISTERMORP
 
 ## factory · 2026-12-15 09:20
 Moved review → new for the owner's round-4 verify pass: the owner's note of 2026-12-15 08:10 asked for a `new/` move, and the plan of 08:53 is already on the file. Round 4 of 3 by the owner's call.
+
+
+## factory · 2026-12-15 09:40
+Built on branch `factory/FT307-coder-streaming-passthrough-sessions` (head `b447ed46`), from the owner's round-4 head `17184d03` (which was already on the branch). Round 4 of 3 on the owner's call. Two commits:
+- `35d21d2b` `fix(codersessions): omit failed claude result text from output and clear consumed codex fallback deltas`
+- `b447ed46` `fix(integration): read agy quota on passthrough turns and match PATH case by OS`
+
+Verified against `17184d03` (read the code, ran the named tests; the round-4 commits were not relitigated):
+- `integration/runtime.go`: the `coderSessions.Close()` reap wait is out of `rt.closeOnce.Do` — `TestRuntimeCloseConcurrentWithCallbackCloseDoesNotDeadlock` passes.
+- `internal/codersessions/rpc.go`: `sendCtx` checks `ctx.Err()` before the write — `TestSendCtxDoesNotWriteAfterCancel` passes.
+- `internal/codersessions/sessions.go` + `cwd_bind_unix.go`/`cwd_bind_other.go`: the started directory is bound to the validated identity (`os.SameFile`, `/proc/self/fd` on Linux) — `TestRunCoderTurnRejectsCWDSymlinkSwapBetweenValidationAndStart`, `TestRunCoderTurnRestartsWarmSessionWhenCWDMovedAndRecreated` pass.
+- `decdeaae` holds: claude per-content-block stream tracking, codex per-message text + plan `item/completed`, grok `_x.ai/exit_plan_mode` plan, agy permission plan, cold-start `SessionID` kept out of session state, `stream.go` post-tool paragraph break and terminal first `tool_call`, and the sub-agent `result` guard.
+
+What was built (the still-open findings at this head):
+- `claude.go`: `answer()` returns the streamed buffer on a streaming turn and only falls back to `t.result` when `failure == nil`; `finish` no longer stores `is_error` result text, so a failed turn no longer surfaces error text as streamed/returned output (kept: pre-failure assistant text is) — review P2.
+- `codex.go`: the id-less `agentMessage` fallback buffer is cleared when `item/completed` consumes it, so stale deltas cannot leak into a later message.
+- `integration/coder_passthrough.go`: an agy passthrough turn now reads subscription quota via `coderusage.ReadAgyQuota` (skipped when not signed in, busy, or the turn was cancelled/timed out) and persists it to `usage.db`, as `agent/coder_tool.go` does — review P2/P3.
+- `integration/coder_passthrough.go`: `resolveCoderCommandForOS` normalizes `PATH`/`PATHEXT` case-insensitively on Windows only, matching `mergeCoderEnv` — review P2/P3.
+- Tests added: `TestClaudeStreamReconcilesResult` extensions for failed streaming/non-streaming output, `TestRunCoderTurnAgyReadsAndPersistsQuota`, `TestResolveCoderCommandEnvCaseSensitivity`, plus the `decdeaae` parity tests.
+
+Decisions: on a failed claude turn the error stays in `err` and is not returned as output; an agy quota read is skipped on cancel/timeout so runtime shutdown never blocks up to `AgyReadTimeout`; Windows-only case folding for `PATH`.
+
+Installs: none (only already-pinned Go modules).
+
+Test result: `umask 0022 && test -z "$(gofmt -l .)" && go vet ./... && go test ./...` → **PASS** (exit 0, re-run by the manager in the worktree); `go test -race -count=1 ./internal/codersessions/... ./integration/... ./agent/...` → **PASS** (exit 0, no data race). The manager checked the sub-agent `result` guard is load-bearing: removing it makes `TestClaudeSubagentResultDoesNotLeakOrEndTurn` fail with `out = "Top level.\n\nSECRET", want "Top level. Done."`; the guard was restored and the worktree is clean at `b447ed46`.
+
+Not checked: live opt-in tests against the four real installed CLIs (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=…`) were not run, as in CI; the protocol paths use the repository's stand-in CLI harnesses, and `cwd_bind_other.go` (non-Linux) was not exercised. No UI changed, so nothing to look at.
