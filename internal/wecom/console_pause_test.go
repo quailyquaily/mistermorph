@@ -50,7 +50,7 @@ func TestConsolePauseDuringReceive(t *testing.T) {
 			<-paused
 			r.workers.Wait()
 			state := loadState(t, r.store)
-			if ctx.Err() != nil || !r.blocked || r.quickReply != nil || state.Receipts[messageReceipt(state.Key, q)].IsZero() {
+			if ctx.Err() != nil || !r.blocked || hasPendingDelivery(t, r) || state.Receipts[messageReceipt(state.Key, q)].IsZero() {
 				t.Fatal("pause did not fence receipt")
 			}
 			if stage == "validation" && len(state.Tasks) != 0 {

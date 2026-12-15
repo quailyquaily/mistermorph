@@ -75,27 +75,7 @@ type SendResult struct {
 
 // Node is a runtime's end of Agent Link. Every Console connected to the runtime serves through
 // Serve; Send queues a message until one of them delivers it.
-// WeComAskPrefix reserves the IDs of private WeCom peer consultations.
-const WeComAskPrefix = "wecom_ask_"
-
-type WeComRoutes struct {
-	Receive func(context.Context, Message) string
-	// Dispatch must validate the exact queued message and serialize start with revocation.
-	Dispatch func(Message, func() bool) bool
-	Failed   func(string)
-}
-
-// SetWeComRoutes replaces the current managed consumer. The reserved namespace
-// remains enforced when the consumer is absent.
-func (n *Node) SetWeComRoutes(routes WeComRoutes) {
-	n.mu.Lock()
-	n.wecom = routes
-	n.mu.Unlock()
-	n.wake()
-}
-
 type Node struct {
-	wecom  WeComRoutes
 	id     string
 	dir    string
 	opts   Options
@@ -647,23 +627,6 @@ func (n *Node) Serve(ctx context.Context, conn Conn) error {
 			case <-ctx.Done():
 				return
 			case frame := <-c.out:
-				if frame.Type == FrameSend && frame.Message != nil && strings.HasPrefix(frame.MessageID, WeComAskPrefix) {
-					n.mu.Lock()
-					dispatch := n.wecom.Dispatch
-					n.mu.Unlock()
-					if dispatch != nil {
-						dispatch(*frame.Message, func() bool {
-							writeCtx, writeCancel := context.WithTimeout(ctx, handlerTimeout)
-							defer writeCancel()
-							if err := conn.WriteFrame(writeCtx, frame); err != nil {
-								cancel()
-								return false
-							}
-							return true
-						})
-					}
-					continue
-				}
 				if err := conn.WriteFrame(ctx, frame); err != nil {
 					cancel()
 					return
@@ -837,33 +800,11 @@ func (n *Node) backoffLocked(entry *outboxEntry) {
 	entry.notBefore = n.opts.Now().Add(delay)
 }
 
-func (n *Node) PendingWeComAsks() []string {
-	n.mu.Lock()
-	var retired []string
-	for id := range n.outbox {
-		if strings.HasPrefix(id, WeComAskPrefix) {
-			retired = append(retired, id)
-		}
-	}
-	n.mu.Unlock()
-	return retired
-}
-
-// RetireWeComAsks removes only previously captured requests.
-func (n *Node) RetireWeComAsks(candidates []string, active map[string]bool) {
-	for _, id := range candidates {
-		if strings.HasPrefix(id, WeComAskPrefix) && !active[id] {
-			n.finish(id, SendResult{MessageID: id, Status: StatusExpired})
-		}
-	}
-}
-
 func (n *Node) finish(id string, result SendResult) {
 	n.mu.Lock()
 	entry := n.outbox[id]
 	delete(n.outbox, id)
 	waiters := n.waiters[id]
-	wecomFailed := n.wecom.Failed
 	delete(n.waiters, id)
 	if entry != nil {
 		n.queuedFileBytes -= attachmentBytes(entry.Message.Attachments)
@@ -874,11 +815,7 @@ func (n *Node) finish(id string, result SendResult) {
 		return
 	}
 	if err := os.Remove(n.entryPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		if strings.HasPrefix(id, WeComAskPrefix) {
-			n.logger.Warn("wecom_peer_queue_cleanup_failed")
-		} else {
-			n.logger.Warn("agentlink_outbox_remove_error", "message_id", id, "error", err.Error())
-		}
+		n.logger.Warn("agentlink_outbox_remove_error", "message_id", id, "error", err.Error())
 	}
 	if streamed(entry.Message.Attachments) {
 		if err := os.RemoveAll(n.filesDir(id)); err != nil {
@@ -889,13 +826,7 @@ func (n *Node) finish(id string, result SendResult) {
 	if result.Status != StatusDelivered {
 		level = slog.LevelWarn
 	}
-	if strings.HasPrefix(id, WeComAskPrefix) {
-		if result.Status == StatusRejected && wecomFailed != nil {
-			wecomFailed(id)
-		}
-	} else {
-		n.logger.Log(context.Background(), level, "agentlink_send_finished", "message_id", id, "to", entry.Message.To, "status", result.Status, "reason", result.Reason)
-	}
+	n.logger.Log(context.Background(), level, "agentlink_send_finished", "message_id", id, "to", entry.Message.To, "status", result.Status, "reason", result.Reason)
 	for _, waiter := range waiters {
 		waiter <- result
 	}
@@ -913,25 +844,6 @@ func (n *Node) handleDeliver(c *nodeConn, frame Frame) {
 	frame.MessageID = msg.MessageID
 	if err := msg.Validate(); err != nil || msg.To != n.id {
 		reply(StatusRejected, ReasonInvalid)
-		return
-	}
-	// Reserved WeCom replies must never become generic tasks or satisfy a
-	// generic reply waiter, including while the channel runtime is absent.
-	if strings.HasPrefix(msg.Envelope.ReplyTo, WeComAskPrefix) {
-		if len(msg.Attachments) != 0 {
-			reply(StatusRejected, ReasonFilesUnsupported)
-			return
-		}
-		n.mu.Lock()
-		receive := n.wecom.Receive
-		n.mu.Unlock()
-		if receive == nil {
-			reply(StatusUnreachable, "")
-			return
-		}
-		ctx, cancel := context.WithTimeout(c.ctx, handlerTimeout)
-		defer cancel()
-		reply(receive(ctx, msg), "")
 		return
 	}
 	if streamed(msg.Attachments) {
@@ -1188,14 +1100,7 @@ func (n *Node) dispatch() {
 			}
 			msg, loaded = inlined, fileBytes
 		}
-		start := func() bool {
-			return c.send(Frame{Type: FrameSend, LeaseID: leaseID, Attempt: attempt, MessageID: msg.MessageID, Message: &msg})
-		}
-		if strings.HasPrefix(msg.MessageID, WeComAskPrefix) {
-			if withFiles || n.wecom.Dispatch == nil || !n.wecom.Dispatch(msg, start) {
-				continue
-			}
-		} else if !start() {
+		if !c.send(Frame{Type: FrameSend, LeaseID: leaseID, Attempt: attempt, MessageID: msg.MessageID, Message: &msg}) {
 			continue
 		}
 		entry.lease = c

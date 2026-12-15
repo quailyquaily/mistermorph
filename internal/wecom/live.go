@@ -72,10 +72,10 @@ func (r *Runtime) captureSend(ctx context.Context, source, operation, target str
 		if lifetime.Err() != nil || !now.Before(expiry) || (source == "heartbeat" && !r.config.Heartbeat) {
 			return errScope
 		}
-		if r.peer.CheckOutput == nil {
+		if r.config.CheckOutput == nil {
 			return errScope
 		}
-		text, err := r.peer.CheckOutput(ctx, text)
+		text, err := r.config.CheckOutput(ctx, text)
 		if err != nil {
 			return err
 		}

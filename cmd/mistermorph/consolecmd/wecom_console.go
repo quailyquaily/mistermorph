@@ -3,6 +3,7 @@ package consolecmd
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -28,8 +29,21 @@ const consoleOnlyReply = "Please open the WeCom conversation in Morph to see my 
 
 var errWeComSession = errors.New("private Console session unavailable")
 
+var (
+	privateProof = regexp.MustCompile(`(?i)/(?:confirm|pair|approve)(?:\s|$)|(?:^|\s)[a-zA-Z0-9_-]{21}[AQgw](?:$|\s)`)
+	savedRecord  = regexp.MustCompile(`(?i)"(?:summary|detail)"\s*:`)
+)
+
+func usableContext(g *guard.Guard, text string) bool {
+	if g == nil || !g.Enabled() || privateProof.MatchString(text) {
+		return false
+	}
+	_, sensitive := g.RedactString(text)
+	return !sensitive
+}
+
 func consoleBridgeAllowed(v *viper.Viper) bool {
-	return v != nil && weComMacSupported && v.GetBool("guard.enabled") && v.GetBool("guard.redaction.enabled") && v.GetBool("memories.enabled") && consolePasswordConfigured(v.GetString("console.password"), v.GetString("console.password_hash"))
+	return v != nil && v.GetBool("guard.enabled") && v.GetBool("guard.redaction.enabled") && consolePasswordConfigured(v.GetString("console.password"), v.GetString("console.password_hash"))
 }
 
 func (r *consoleLocalRuntime) weComBridge(reader *viper.Viper) *wecom.ConsoleBridge {

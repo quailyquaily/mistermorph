@@ -3,10 +3,16 @@ package wecom
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/cron"
 )
+
+type jobTarget struct {
+	Target   string
+	Revision string
+}
 
 type jobRun struct {
 	ID, Job, Target, Revision, State string
@@ -28,11 +34,11 @@ func (r *Runtime) SetJobOptions(options JobOptions) {
 }
 
 func (r *Runtime) SelectJob(ctx context.Context, id, expectedTarget string) error {
-	if r.ConfirmedOwner() || r.jobs.Store == nil || r.proactiveLimit() == 0 || id == "" {
+	if r.ConfirmedOwner() || r.ConfirmedChat() || r.jobs.Store == nil || r.proactiveLimit() == 0 || strings.TrimSpace(id) == "" {
 		return errScope
 	}
 	var target string
-	return r.store.access(ctx, func(state *installationState) error {
+	if err := r.store.view(ctx, func(state *installationState) error {
 		if !state.Enabled || state.Binding == nil || !state.Binding.Eligible {
 			return errScope
 		}
@@ -41,13 +47,30 @@ func (r *Runtime) SelectJob(ctx context.Context, id, expectedTarget string) erro
 			return errScope
 		}
 		return nil
-	}, func() error {
-		return r.jobs.Store.SelectWeComTarget(ctx, id, target)
-	}, false)
+	}); err != nil {
+		return err
+	}
+	task, found, err := r.jobs.Store.FindByID(id)
+	if err != nil || !found || !cron.TaskEnabled(task) {
+		return errScope
+	}
+	if _, err := r.jobs.Store.Update(ctx, id, cron.TaskPatch{ChatID: &target}); err != nil {
+		return err
+	}
+	return r.store.update(ctx, func(state *installationState) error {
+		if !state.Enabled || state.Binding == nil || !state.Binding.Eligible || "wecom:"+state.Binding.Handle != target {
+			return errScope
+		}
+		if state.JobTargets == nil {
+			state.JobTargets = make(map[string]jobTarget)
+		}
+		state.JobTargets[id] = jobTarget{Target: target, Revision: randomToken()}
+		return nil
+	}, nil)
 }
 
 func (r *Runtime) RunJob(ctx context.Context, due cron.DueTask) error {
-	if r.ConfirmedOwner() || r.jobs.Store == nil || r.jobs.Answer == nil || r.proactiveLimit() == 0 ||
+	if r.ConfirmedOwner() || r.ConfirmedChat() || r.jobs.Store == nil || r.jobs.Answer == nil || r.proactiveLimit() == 0 ||
 		(due.Cause.Kind != cron.CauseSchedule && due.Cause.Kind != "" && due.Cause.Kind != cron.CauseManual) {
 		return errScope
 	}
@@ -70,56 +93,49 @@ func (r *Runtime) RunJob(ctx context.Context, due cron.DueTask) error {
 	stop := context.AfterFunc(lifetime, cancel)
 	defer stop()
 
+	current, exists, err := r.jobs.Store.FindByID(due.Task.ID)
+	if err != nil || !exists || !cron.TaskEnabled(current) || current.ChatID != due.Task.ChatID || current.Content != due.Task.Content {
+		return errors.New("WeCom reminder suppressed or already reserved")
+	}
+
 	var run jobRun
 	var occurrence string
-	err := r.store.update(runCtx, func(state *installationState) error {
+	err = r.store.update(runCtx, func(state *installationState) error {
 		if !state.Enabled || state.Binding == nil || !state.Binding.Eligible || due.Task.ChatID != "wecom:"+state.Binding.Handle {
 			return errScope
 		}
-		return r.jobs.Store.WithWeComTarget(runCtx, due.Task.ID, due.Task.ChatID, "", func(revision string, current *cron.Task) error {
-			if current == nil || !cron.TaskEnabled(*current) || !cron.SameDefinition(*current, due.Task) {
-				return errScope
-			}
-			key := due.Task.ID + "\x00" + trigger.ID + "\x00" + revision + "\x00" + due.ScheduledAtUTC.UTC().Format(time.RFC3339Nano)
-			if isManual {
-				key = due.Task.ID + "\x00manual\x00" + due.RunID
-			}
-			occurrence = fingerprint(state.Key, key)
-			if _, exists := state.Jobs[occurrence]; exists || len(state.Jobs) >= 4096 {
-				return errScope
-			}
-			if state.Jobs == nil {
-				state.Jobs = make(map[string]jobRun)
-			}
-			run = jobRun{
-				ID: "wcom-" + randomToken(), Job: due.Task.ID, Target: due.Task.ChatID, Revision: revision,
-				Scope: authorization{Binding: state.Binding.Handle, Epoch: state.Epoch},
-				State: "running", Created: time.Now(), Scheduled: due.ScheduledAtUTC,
-			}
-			if !isManual && trigger.At != "" {
-				run.Trigger = trigger
-			}
-			state.Jobs[occurrence] = run
-			return nil
-		})
+		jt, ok := state.JobTargets[due.Task.ID]
+		if !ok || jt.Target != due.Task.ChatID || jt.Revision == "" {
+			return errScope
+		}
+		key := due.Task.ID + "\x00" + trigger.ID + "\x00" + jt.Revision + "\x00" + due.ScheduledAtUTC.UTC().Format(time.RFC3339Nano)
+		if isManual {
+			key = due.Task.ID + "\x00manual\x00" + due.RunID
+		}
+		occurrence = fingerprint(state.Key, key)
+		if _, exists := state.Jobs[occurrence]; exists || len(state.Jobs) >= 4096 {
+			return errScope
+		}
+		if state.Jobs == nil {
+			state.Jobs = make(map[string]jobRun)
+		}
+		run = jobRun{
+			ID: "wcom-" + randomToken(), Job: due.Task.ID, Target: due.Task.ChatID, Revision: jt.Revision,
+			Scope: authorization{Binding: state.Binding.Handle, Epoch: state.Epoch},
+			State: "running", Created: time.Now(), Scheduled: due.ScheduledAtUTC,
+		}
+		if !isManual && trigger.At != "" {
+			run.Trigger = trigger
+		}
+		state.Jobs[occurrence] = run
+		return nil
 	}, nil)
 	if err != nil {
 		return errors.New("WeCom reminder suppressed or already reserved")
 	}
 
-	// The reserve is never retried, even if cancellation or a crash occurs
-	// before this isolated inference returns.
-	if err := r.store.view(runCtx, func(state *installationState) error {
-		if !state.authorized(run.Scope) || state.Jobs[occurrence].State != "running" {
-			return errScope
-		}
-		return r.jobs.Store.WithWeComTarget(runCtx, run.Job, run.Target, run.Revision, func(_ string, current *cron.Task) error {
-			if current == nil {
-				return errScope
-			}
-			return nil
-		})
-	}); err != nil {
+	// Re-verify before running the answer function.
+	if err := r.verifyJobTarget(runCtx, run, occurrence, true); err != nil {
 		return errScope
 	}
 	content, runErr := r.jobs.Answer(runCtx, due.Task)
@@ -127,6 +143,7 @@ func (r *Runtime) RunJob(ctx context.Context, due cron.DueTask) error {
 	now := time.Now()
 	commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(runCtx), ackBudget)
 	defer cancelCommit()
+	stillValid := r.verifyJobExists(run)
 	err = r.store.update(commitCtx, func(state *installationState) error {
 		current := state.Jobs[occurrence]
 		if !state.authorized(run.Scope) || current.State != "running" {
@@ -136,15 +153,10 @@ func (r *Runtime) RunJob(ctx context.Context, due cron.DueTask) error {
 		if runCtx.Err() != nil {
 			current.State = "stopped"
 		}
-		if runErr == nil && planErr == nil && runCtx.Err() == nil {
-			err := r.jobs.Store.WithWeComTarget(commitCtx, run.Job, run.Target, run.Revision, func(_ string, task *cron.Task) error {
-				if task == nil {
-					return errScope
-				}
-				return nil
-			})
-			if err != nil {
-				return err
+		if runErr == nil && planErr == nil && runCtx.Err() == nil && stillValid {
+			jt, ok := state.JobTargets[run.Job]
+			if !ok || jt.Target != run.Target || jt.Revision != run.Revision {
+				return errScope
 			}
 			state.Deliveries[run.ID] = delivery{
 				Scope: run.Scope, Final: randomToken(), Content: content, State: "pending",
@@ -167,18 +179,61 @@ func (r *Runtime) RunJob(ctx context.Context, due cron.DueTask) error {
 	return nil
 }
 
+func (r *Runtime) verifyJobExists(run jobRun) bool {
+	if r.jobs.Store == nil {
+		return false
+	}
+	task, found, err := r.jobs.Store.FindByID(run.Job)
+	return err == nil && found && cron.TaskEnabled(task) && task.ChatID == run.Target
+}
+
+func (r *Runtime) verifyJobTarget(ctx context.Context, run jobRun, occurrence string, requireRunning bool) error {
+	if err := r.store.view(ctx, func(state *installationState) error {
+		if !state.authorized(run.Scope) {
+			return errScope
+		}
+		if requireRunning && state.Jobs[occurrence].State != "running" {
+			return errScope
+		}
+		jt, ok := state.JobTargets[run.Job]
+		if !ok || jt.Target != run.Target || jt.Revision != run.Revision {
+			return errScope
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !r.verifyJobExists(run) {
+		return errScope
+	}
+	return nil
+}
+
 func (r *Runtime) retireJob(ctx context.Context, occurrence string) error {
-	return r.store.update(ctx, func(state *installationState) error {
-		run := state.Jobs[occurrence]
+	var run jobRun
+	if err := r.store.view(ctx, func(state *installationState) error {
+		run = state.Jobs[occurrence]
 		if run.Retired || run.Trigger.ID == "" || !state.authorized(run.Scope) ||
 			(run.State != "completed" && run.State != "failed" && run.State != "stopped") {
 			return errNoChange
 		}
-		if err := r.jobs.Store.ConsumeWeComTrigger(ctx, run.Job, run.Target, run.Revision, run.Trigger); err != nil {
-			return err
+		return nil
+	}); err != nil {
+		return err
+	}
+	if run.Retired || run.Trigger.ID == "" {
+		return nil
+	}
+	if _, err := r.jobs.Store.ConsumeOnceTrigger(ctx, run.Job, run.Trigger.ID); err != nil {
+		return err
+	}
+	return r.store.update(ctx, func(state *installationState) error {
+		cur := state.Jobs[occurrence]
+		if cur.Retired || cur.Trigger.ID == "" || !state.authorized(cur.Scope) {
+			return errNoChange
 		}
-		run.Retired = true
-		state.Jobs[occurrence] = run
+		cur.Retired = true
+		state.Jobs[occurrence] = cur
 		return nil
 	}, nil)
 }
@@ -223,7 +278,9 @@ func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now 
 		if key := d.Job; key != "" {
 			isJob = true
 			run = state.Jobs[key]
-			if run.ID != id || run.State != "completed" || (run.Trigger.ID != "" && !run.Retired) || r.jobs.Store == nil {
+			jt, ok := state.JobTargets[run.Job]
+			if !ok || jt.Target != run.Target || jt.Revision != run.Revision ||
+				run.ID != id || run.State != "completed" || (run.Trigger.ID != "" && !run.Retired) || r.jobs.Store == nil {
 				return errScope
 			}
 		}
@@ -235,17 +292,9 @@ func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now 
 	if !isJob {
 		return r.store.writeDelivery(ctx, id, generation, now, r.proactiveLimit(), retry, write)
 	}
-	// Avoid spending a manual confirmation against a known stale revision.
-	if retry != nil {
-		if err := r.jobs.Store.WithWeComTarget(ctx, run.Job, run.Target, run.Revision, func(string, *cron.Task) error { return nil }); err != nil {
-			return err
-		}
+	// For recurring jobs (not retired one-time reminders), verify the job still targets this WeCom binding.
+	if run.Trigger.ID == "" && !r.verifyJobExists(run) {
+		return errScope
 	}
-	// Acquire locks in the same order as explicit target selection. The
-	// outbox attempt is already durable when this gate starts the wire write.
-	return r.store.writeDelivery(ctx, id, generation, now, r.proactiveLimit(), retry, func(f frame) error {
-		return r.jobs.Store.WithWeComTarget(ctx, run.Job, run.Target, run.Revision, func(_ string, _ *cron.Task) error {
-			return write(f)
-		})
-	})
+	return r.store.writeDelivery(ctx, id, generation, now, r.proactiveLimit(), retry, write)
 }

@@ -22,6 +22,9 @@ const (
 	passiveLimit    = 20480
 )
 
+// DefaultProactiveLimit is the default WeCom Markdown byte limit for proactive delivery.
+const DefaultProactiveLimit = passiveLimit
+
 var errFrame = errors.New("invalid WeCom frame")
 
 type frame struct {

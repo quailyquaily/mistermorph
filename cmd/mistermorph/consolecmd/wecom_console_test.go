@@ -45,7 +45,7 @@ func TestWeComConsoleFinalOnly(t *testing.T) {
 func TestWeComConsoleTopicAndOwner(t *testing.T) {
 	r, store, model, other, _ := newConsoleLifecyclePersistenceTestRuntime(t)
 	gen := r.generation
-	ch := wecom.NewRuntime(t.TempDir(), wecom.Config{ConfirmedOwner: true, HandsFree: true}, nil)
+	ch := wecom.NewRuntime(t.TempDir(), wecom.Config{ConfirmedOwner: true}, nil)
 	r.wecomRuntime.Store(ch)
 	defer r.consoleExecutionState.close()
 	gen.reader.Set("timeout", time.Hour)

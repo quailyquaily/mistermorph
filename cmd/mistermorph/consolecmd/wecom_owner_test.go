@@ -46,23 +46,19 @@ func TestWeComOwnerModeOptIn(t *testing.T) {
 
 func TestWeComOwnerToolPolicy(t *testing.T) {
 	root, workspace := t.TempDir(), t.TempDir()
-	for _, name := range []string{"chat", "missing-guard", "missing-redaction", "no-delivery", "no-approval", "no-host", "no-shell", "overlap", "enabled"} {
+	for _, name := range []string{"chat", "missing-guard", "missing-redaction", "no-approval", "no-host", "no-shell", "overlap", "enabled"} {
 		t.Run(name, func(t *testing.T) {
 			v := viper.New()
 			v.Set("file_state_dir", root)
 			v.Set("wecom.confirmed_owner", true)
 			v.Set("wecom.confirmed_chat", name == "chat")
-			v.Set("wecom.freshness_verified", true)
 			v.Set("guard.enabled", name != "missing-guard")
 			v.Set("guard.redaction.enabled", name != "missing-redaction")
 			v.Set("guard.approvals.enabled", name != "no-approval")
 			v.Set("wecom.host_actions", name != "no-host")
 			v.Set("tools.bash.enabled", name != "no-shell")
 			v.Set("tools.bash.elevation.enabled", true)
-			if name != "no-delivery" {
-				v.Set("wecom.verified_proactive_limit", 512)
-			}
-			r := prepareWeCom(v, true, nil)
+			r := prepareWeCom(v, true)
 			if r.ConfirmedOwner() != (name != "chat") {
 				t.Fatal("effective owner mode")
 			}

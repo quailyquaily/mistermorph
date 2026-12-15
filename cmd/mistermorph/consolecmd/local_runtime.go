@@ -3613,7 +3613,7 @@ func (r *consoleLocalRuntime) reloadAwarenessLoop() {
 			WeComRun: func(ctx context.Context, due cronstore.DueTask) error {
 				channel := r.wecomRuntime.Load()
 				if channel == nil {
-					return cronstore.ErrWeComTarget
+					return errors.New("wecom reminder target unavailable")
 				}
 				return channel.RunJob(ctx, due)
 			},

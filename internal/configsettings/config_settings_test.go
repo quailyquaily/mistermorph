@@ -262,33 +262,3 @@ func TestRejectRuntimeOverrideUpdate(t *testing.T) {
 }
 
 func number(value float64) *float64 { return &value }
-
-func TestWeComWebRequiresHandsFreeOwner(t *testing.T) {
-	fields := ConsoleFields()
-	const valid = "wecom: {confirmed_owner: true, hands_free: true, web_shortcuts: true}\n"
-	for _, tc := range []struct {
-		before, changes, reset string
-		wantOK                 bool
-	}{
-		{"", `{"wecom.web_shortcuts":true}`, "", false},
-		{"", `{"wecom.confirmed_owner":true,"wecom.web_shortcuts":true}`, "", false},
-		{"", `{"wecom.hands_free":true,"wecom.web_shortcuts":true}`, "", false},
-		{"", `{"wecom.hands_free":true,"wecom.confirmed_owner":true,"wecom.web_shortcuts":true}`, "", true},
-		{valid, `{"wecom.hands_free":false}`, "", false},
-		{valid, `{"wecom.confirmed_chat":true}`, "", false},
-		{valid, `{}`, "wecom.confirmed_owner", false},
-		{valid, `{}`, "wecom.hands_free", false},
-		{valid, `{"wecom.hands_free":false}`, "wecom.web_shortcuts", true},
-	} {
-		var u Update
-		if err := json.Unmarshal([]byte(tc.changes), &u.Changes); err != nil {
-			t.Fatal(err)
-		}
-		if tc.reset != "" {
-			u.Reset = []string{tc.reset}
-		}
-		if _, err := Apply([]byte(tc.before), u, fields); (err == nil) != tc.wantOK {
-			t.Errorf("changes %s reset %s: %v", tc.changes, tc.reset, err)
-		}
-	}
-}

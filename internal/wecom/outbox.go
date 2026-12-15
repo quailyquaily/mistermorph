@@ -37,14 +37,18 @@ type delivery struct {
 }
 
 func (s *store) completePassive(ctx context.Context, id, content string, now time.Time) error {
-	return s.completeResult(ctx, id, content, now, 0, false)
+	return s.completeResult(ctx, id, content, now, 0, false, false)
+}
+
+func (s *store) completeConsole(ctx context.Context, id, content string, now time.Time) error {
+	return s.completeResult(ctx, id, content, now, 0, false, true)
 }
 
 func (s *store) complete(ctx context.Context, id, content string, now time.Time, proactiveLimit int) error {
-	return s.completeResult(ctx, id, content, now, proactiveLimit, true)
+	return s.completeResult(ctx, id, content, now, proactiveLimit, true, false)
 }
 
-func (s *store) completeResult(ctx context.Context, id, content string, now time.Time, proactiveLimit int, label bool) error {
+func (s *store) completeResult(ctx context.Context, id, content string, now time.Time, proactiveLimit int, label, noHistory bool) error {
 	return s.update(ctx, func(state *installationState) error {
 		t, ok := state.Tasks[id]
 		if !ok || t.State != "running" || !state.authorized(t.Scope) || !now.Before(t.Created.Add(time.Hour)) {
@@ -53,6 +57,7 @@ func (s *store) completeResult(ctx context.Context, id, content string, now time
 		d := delivery{
 			Scope: t.Scope, Final: randomToken(), Content: content, State: "pending",
 			Generation: t.Generation, Request: t.Request, Expires: now.Add(24 * time.Hour),
+			NoHistory: noHistory,
 		}
 		d.Wire = content
 		if label {

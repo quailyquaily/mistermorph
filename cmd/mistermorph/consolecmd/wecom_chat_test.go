@@ -35,9 +35,7 @@ func TestWeComChatSettingsDoNotAttestToTimestamps(t *testing.T) {
 	reader := viper.New()
 	reader.Set("wecom.confirmed_chat", true)
 	reader.Set("wecom.host_actions", true)
-	reader.Set("wecom.freshness_verified", true)
-	reader.Set("wecom.verified_proactive_limit", 512)
-	r := prepareWeCom(reader, true, nil)
+	r := prepareWeCom(reader, true)
 	if !r.ConfirmedChat() || r.DelayedDeliveryAvailable() {
 		t.Fatal("wrong effective mode")
 	}

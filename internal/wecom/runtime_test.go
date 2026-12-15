@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/guard"
-	"github.com/quailyquaily/mistermorph/internal/agentlink"
-	"github.com/quailyquaily/mistermorph/internal/bus"
 	"github.com/quailyquaily/mistermorph/internal/cron"
 )
 
@@ -54,7 +52,7 @@ func TestManagedPrivateRuntimePairAnswerHistoryAndRevoke(t *testing.T) {
 	defer cancel()
 	var starts atomic.Int32
 	requests := make(chan Request, 4)
-	config := Config{Bot: "fixture-bot", Secret: "placeholder", Enabled: true, FreshnessVerified: true}
+	config := Config{Bot: "fixture-bot", Secret: "placeholder", Enabled: true}
 	run := func() (*Runtime, *fakeSocket, context.CancelFunc) {
 		r := NewRuntime(root, config, func(_ context.Context, req Request) (string, error) {
 			starts.Add(1)
@@ -95,10 +93,10 @@ func TestManagedPrivateRuntimePairAnswerHistoryAndRevoke(t *testing.T) {
 	})
 	other := owner
 	other.User = "outsider"
-	if r.Confirm(ctx, other, false) == nil {
+	if r.Confirm(ctx, other) == nil {
 		t.Fatal("confirmed a different candidate")
 	}
-	if err := r.Confirm(ctx, owner, false); err != nil {
+	if err := r.Confirm(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
 	waitFreshSecond := func() {
@@ -175,7 +173,7 @@ func scopedFixture(t *testing.T) (*Runtime, task, time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	r := NewRuntime(t.TempDir(), Config{
-		Bot: "fixture-bot", Secret: "placeholder", Enabled: true, FreshnessVerified: true, ProactiveLimit: 100,
+		Bot: "fixture-bot", Secret: "placeholder", Enabled: true, ProactiveLimit: 100,
 	}, nil)
 	now := time.Now().Truncate(time.Second)
 	if err := r.initialize(ctx); err != nil {
@@ -312,65 +310,6 @@ func TestApprovalBoundToTaskAndConsumedOnce(t *testing.T) {
 	}
 }
 
-func TestReservedPeerCommitDuplicateAndRestartRecovery(t *testing.T) {
-	ctx := context.Background()
-	r, info, now := scopedFixture(t)
-	id := agentlink.WeComAskPrefix + randomToken()
-	const peer = "inst_1234567890abcdef1234567890abcdef"
-	const local = "inst_abc4567890abcdef1234567890abcdef"
-	var conversation string
-	if err := r.store.update(ctx, func(state *installationState) error {
-		t := state.Tasks[info.ID]
-		t.State = "peer_wait"
-		state.Tasks[t.ID] = t
-		conversation = state.conversation(t)
-		state.Asks = map[string]peerAsk{id: {Task: t.ID, Scope: t.Scope, Peer: peer, Local: local, Conversation: conversation, Session: conversation,
-			State: "open", Deadline: now.Add(45 * time.Minute), Prompt: "request", Findings: "checked locally",
-		}}
-		return nil
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
-	message := agentlink.Message{MessageID: "reply", From: peer, To: local, Hop: 1,
-		Envelope: bus.MessageEnvelope{MessageID: "reply", ReplyTo: id, Text: "unverified", SessionID: conversation}}
-	wrong := message
-	wrong.From = local
-	if r.receivePeer(ctx, wrong) != agentlink.StatusRejected || r.receivePeer(ctx, message) != agentlink.StatusAccepted ||
-		r.receivePeer(ctx, message) != agentlink.StatusAccepted {
-		t.Fatal("peer authorization or replay handling failed")
-	}
-	wrong = message
-	wrong.Envelope.Text = "collision"
-	if r.receivePeer(ctx, wrong) != agentlink.StatusRejected {
-		t.Fatal("colliding peer reply accepted")
-	}
-	if err := r.store.update(ctx, func(state *installationState) error {
-		ask := state.Asks[id]
-		ask.State, ask.Lease = "synthesizing", "dead-lease"
-		state.Asks[id] = ask
-		return nil
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.initialize(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.SetPeerOptions(PeerOptions{
-		CheckOutput: func(_ context.Context, output string) (string, error) { return output, nil },
-		Synthesize: func(context.Context, PeerResult) (string, error) {
-			t.Error("recovery ran a second synthesis")
-			return "", nil
-		},
-	})
-	r.advancePeer(ctx, now)
-	r.workers.Wait()
-	state := loadState(t, r.store)
-	if d := state.Deliveries[info.ID]; d.State != "pending" || !strings.Contains(d.Content, "Synthesis was interrupted") ||
-		!strings.Contains(d.Content, "Unverified peer response") || state.Asks[id].Answer != "" {
-		t.Fatal("recovery failed to save one labeled final and purge continuation content")
-	}
-}
-
 func TestPrivateOneTimeReminderSaveBeforeRetirement(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -419,18 +358,24 @@ func TestPrivateOneTimeReminderSaveBeforeRetirement(t *testing.T) {
 	}
 }
 
-func TestWeComRestoredStateCannotRollBackRevocation(t *testing.T) {
+func TestWeComSingleStateFileAndCorruptFailClosed(t *testing.T) {
 	ctx := context.Background()
 	r, _, _ := scopedFixture(t)
-	old := loadState(t, r.store)
+	dir := filepath.Dir(r.store.path)
 	if err := r.Disable(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.save(r.store.path, old); err != nil {
-		t.Fatal(err)
+	for _, sidecar := range []string{"wecom.revision", "wecom.revision.memory"} {
+		if HasState(filepath.Join(dir, sidecar)) {
+			t.Fatalf("unexpected sidecar %s", sidecar)
+		}
 	}
-	reopened := newStore(filepath.Dir(r.store.path))
+	reopened := newStore(dir)
+	reopened.save = func(string, installationState) error { return errors.New("disk full") }
+	if err := reopened.setEnabled(ctx, true, false); !errors.Is(err, errState) {
+		t.Fatalf("write error did not fail closed: %v", err)
+	}
 	if err := reopened.view(ctx, func(*installationState) error { return nil }); !errors.Is(err, errState) {
-		t.Fatalf("restored state passed revision gate: %v", err)
+		t.Fatalf("failed store reopened: %v", err)
 	}
 }

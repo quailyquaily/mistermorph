@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/quailyquaily/mistermorph/internal/agentlink"
 	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
 	"github.com/quailyquaily/mistermorph/internal/wecom"
 	"log/slog"
@@ -57,7 +56,6 @@ const (
 )
 
 type managedRuntimeSupervisor struct {
-	agentLink       *agentlink.Node
 	transitionMu    sync.Mutex
 	wecom           *wecom.Runtime
 	mu              sync.Mutex
@@ -271,7 +269,7 @@ func (s *managedRuntimeSupervisor) applyPrepared(prepared *managedRuntimePrepare
 	s.mu.Lock()
 	s.configReader = prepared.reader
 	s.kinds = append([]string(nil), prepared.kinds...)
-	s.wecom = prepareWeComBridge(prepared.reader, slices.Contains(prepared.kinds, "wecom"), s.agentLink, localRuntime.weComBridge(prepared.reader))
+	s.wecom = prepareWeComBridge(prepared.reader, slices.Contains(prepared.kinds, "wecom"), localRuntime.weComBridge(prepared.reader))
 	children := append([]managedPreparedRuntime(nil), prepared.children...)
 	if channel := s.wecom; channel != nil {
 		if localRuntime != nil {

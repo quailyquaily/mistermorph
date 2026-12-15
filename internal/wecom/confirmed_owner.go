@@ -3,34 +3,23 @@ package wecom
 import (
 	"context"
 	"crypto/hmac"
-	"strings"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/guard"
 )
 
-// Only one outstanding owner request, including any wait for approval or a
-// peer. The grant is never serialized. Access r.owner only inside store.access
-// (including its change/start callbacks), or under store.mu. In particular an
-// Agent Link dispatch may already hold the node lock and must not take r.mu.
+// Only one outstanding owner request, including any wait for approval.
+// The grant is never serialized. Access r.owner only inside store.access
+// (including its change/start callbacks), or under store.mu.
 type ownerGrant struct {
 	console                *consoleConsent
 	consoleStart           time.Time
 	consoleRunning         bool
-	memory                 string
-	conversational         bool
-	exchange               *Exchange
 	id, generation, digest string
 	scope                  authorization
 	deadline               time.Time
-	releaseTopic           string // Volatile, only for the next private question.
 	startedApproval        string
-	shortcutStarted        bool
-	privateReplyClaimed    bool
-	releaseStarted         bool
-	priorRelease           string
-	chromeIssued           time.Time // only a consumed live Chrome proof; never a send timestamp
-	shortcutSent           time.Time // never supplied by a Request or derived from receipt time
+	consoleStarted         bool
 }
 
 func (r *Runtime) ConfirmedOwner() bool { return r.config.ConfirmedOwner }
@@ -44,7 +33,7 @@ func (r *Runtime) ownerLive(t task) bool {
 }
 
 func (r *Runtime) ownerRequest(state *installationState, t task, req Request) bool {
-	return r.ownerLive(t) && state.authorized(t.Scope) && (r.owner.console == nil || r.owner.console.matches(state)) && (r.owner.memory == "" || state.Binding.memoryConsent == r.owner.memory) && req.ID == t.ID && req.Approval == t.Approval &&
+	return r.ownerLive(t) && state.authorized(t.Scope) && (r.owner.console == nil || r.owner.console.matches(state)) && req.ID == t.ID && req.Approval == t.Approval &&
 		req.Conversation == state.conversation(t) && hmac.Equal([]byte(r.owner.digest), []byte(fingerprint(state.Key, req.Text)))
 }
 
@@ -53,7 +42,7 @@ func (r *Runtime) ownerBusy(state *installationState) bool {
 		t := state.Tasks[r.owner.id]
 		if state.authorized(t.Scope) && r.ownerLive(t) {
 			switch t.State {
-			case "running", "reply_pending", "approval_wait", "approval_ready", "peer_wait":
+			case "running", "approval_wait", "approval_ready":
 				return true
 			}
 		}
@@ -91,11 +80,10 @@ func (r *Runtime) interruptOwner() {
 			return errNoChange
 		}
 		switch t.State {
-		case "running", "reply_pending", "approval_wait", "approval_ready", "peer_wait":
+		case "running", "approval_wait", "approval_ready":
 			delete(s.Approvals, t.Approval)
 			delete(s.Deliveries, t.ID+":approval")
 			delete(s.Deliveries, t.ID+":status")
-			s.purgeAsks(t.ID)
 			t.State, t.Text = "interrupted", ""
 			s.Tasks[t.ID] = t
 			return nil
@@ -104,27 +92,13 @@ func (r *Runtime) interruptOwner() {
 	}, nil)
 }
 
-// A name mentioned incidentally is not permission to send model-generated
-// text to a peer. Only the owner's exact, explicitly addressed question goes
-// out, never inferred findings, other turns or workspace contents.
-func (r *Runtime) PeerQuestion(req Request, name, proposed string) (string, error) {
-	if !r.ConfirmedOwner() {
-		return proposed, nil
-	}
-	q, ok := strings.CutPrefix(req.Text, "@"+name+" ")
-	if !ok || !identifier(name) || strings.TrimSpace(q) == "" || len(q) > peerTextLimit {
-		return "", errScope
-	}
-	return q, nil
-}
-
-// StartCommand adds a one-use fence at process creation, in addition to the
+// StartCommand adds a one-use fence before command execution, in addition to the
 // engine's action hash validation and approval consumption on resume.
 func (r *Runtime) StartCommand(ctx context.Context, req Request, preview string, start func() error) error {
 	if !r.ConfirmedOwner() {
 		return r.StartAction(ctx, req, start)
 	}
-	if r.HandsFree() || req.Approval == "" || preview == "" || start == nil {
+	if req.Approval == "" || preview == "" || start == nil {
 		return errScope
 	}
 	r.mu.Lock()

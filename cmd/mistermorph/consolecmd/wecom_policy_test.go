@@ -32,8 +32,8 @@ func TestWeComSignedInPolicySave(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			path := consoleUserYAMLConfig(t, "console:\n  managed_runtimes: [wecom]\n  "+tc.auth+"\nwecom: {confirmed_owner: true, hands_free: true}\n")
-			ch := wecom.NewRuntime(t.TempDir(), wecom.Config{Enabled: true, ConfirmedOwner: true, HandsFree: true}, nil)
+			path := consoleUserYAMLConfig(t, "console:\n  managed_runtimes: [wecom]\n  "+tc.auth+"\nwecom: {confirmed_owner: true}\n")
+			ch := wecom.NewRuntime(t.TempDir(), wecom.Config{Enabled: true, ConfirmedOwner: true}, nil)
 			if err := ch.Run(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -91,15 +91,12 @@ func TestWeComSignedInPolicySave(t *testing.T) {
 }
 
 func TestWeComConsoleRequiresLiveAuthentication(t *testing.T) {
-	if !weComMacSupported {
-		t.Skip("Mac bridge")
-	}
 	r, _, _, _, _ := newConsoleLifecyclePersistenceTestRuntime(t)
 	defer r.consoleExecutionState.close()
 	r.runner = runtimecore.NewConversationRunner(r.workersCtx, make(chan struct{}, 1), 1, func(context.Context, string, consoleLocalTaskJob) { t.Error("unexpected launch") }, runtimecore.ConversationRunnerOptions[string, consoleLocalTaskJob]{})
 	v := r.generation.reader
 	v.Set("console.password", "fixture")
-	for _, k := range []string{"guard.enabled", "guard.redaction.enabled", "memories.enabled"} {
+	for _, k := range []string{"guard.enabled", "guard.redaction.enabled"} {
 		v.Set(k, true)
 	}
 	if r.weComBridge(v) != nil {
@@ -109,7 +106,7 @@ func TestWeComConsoleRequiresLiveAuthentication(t *testing.T) {
 	if r.weComBridge(v) == nil {
 		t.Fatal("protected bridge unavailable")
 	}
-	for _, k := range []string{"guard.enabled", "guard.redaction.enabled", "memories.enabled", "console.password"} {
+	for _, k := range []string{"guard.enabled", "guard.redaction.enabled", "console.password"} {
 		old := v.Get(k)
 		v.Set(k, "")
 		if r.weComBridge(v) != nil {

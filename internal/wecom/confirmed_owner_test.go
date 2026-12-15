@@ -12,16 +12,14 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/guard"
-	"github.com/quailyquaily/mistermorph/internal/agentlink"
-	"github.com/quailyquaily/mistermorph/internal/bus"
 )
 
 func ownerFixture(t *testing.T, limit int) *Runtime {
 	t.Helper()
 	ctx := context.Background()
 	r := NewRuntime(t.TempDir(), Config{
-		Enabled: true, ConfirmedOwner: true, FreshnessVerified: true, ProactiveLimit: limit, Heartbeat: true, Bot: "fixture-bot", Secret: "placeholder",
-		OwnerAccess: func(*Runtime) *OwnerAccess { return &OwnerAccess{Peers: []string{}} },
+		Enabled: true, ConfirmedOwner: true, ProactiveLimit: limit, Heartbeat: true, Bot: "fixture-bot", Secret: "placeholder",
+		OwnerAccess: func(*Runtime) *OwnerAccess { return &OwnerAccess{} },
 	}, func(context.Context, Request) (string, error) { t.Error("unexpected launch"); return "", errScope })
 	if err := r.initialize(ctx); err != nil {
 		t.Fatal(err)
@@ -33,13 +31,10 @@ func ownerFixture(t *testing.T, limit int) *Runtime {
 	}
 	r.receive(ctx, "session", chatMessage(t, "pair", "/pair "+code))
 	v, err := r.View(ctx)
-	if err != nil || v.Candidate == nil || v.Candidate.User != "owner" || v.ConfirmedChat || !v.ConfirmedOwner || v.FreshnessVerified || v.Bound {
+	if err != nil || v.Candidate == nil || v.Candidate.User != "owner" || v.ConfirmedChat || !v.ConfirmedOwner || v.Bound {
 		t.Fatal("bad candidate", err)
 	}
-	if r.Confirm(ctx, *v.Candidate, true) == nil {
-		t.Fatal("hands-free consent applied to a different mode")
-	}
-	if err := r.Confirm(ctx, *v.Candidate, false); err != nil {
+	if err := r.Confirm(ctx, *v.Candidate); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -54,7 +49,7 @@ func TestOwnerPairingRequiresKnownAccess(t *testing.T) {
 			if !known {
 				return nil
 			}
-			return &OwnerAccess{Peers: []string{}}
+			return &OwnerAccess{}
 		},
 	}, nil)
 	if err := r.initialize(ctx); err != nil {
@@ -75,7 +70,7 @@ func TestOwnerPairingRequiresKnownAccess(t *testing.T) {
 	if err != nil || view.Candidate == nil || view.OwnerAccess != nil {
 		t.Fatal("expected candidate with unknown access", err)
 	}
-	if r.Confirm(ctx, *view.Candidate, false) == nil || loadState(t, r.store).Binding != nil {
+	if r.Confirm(ctx, *view.Candidate) == nil || loadState(t, r.store).Binding != nil {
 		t.Fatal("confirmed owner without known grants")
 	}
 }
@@ -272,7 +267,6 @@ func TestOwnerProofNeverSurvivesModeChanges(t *testing.T) {
 	}
 	cfg := r.config
 	cfg.ConfirmedChat = true
-	cfg.FreshnessVerified = true
 	next := NewRuntime(filepath.Dir(r.store.path), cfg, r.answer)
 	if err := next.initialize(ctx); err != nil {
 		t.Fatal(err)
@@ -354,52 +348,5 @@ func TestOwnerDoesNotRunWithoutLiveProof(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestOwnerPeerRequiresExactAddressAndRevokesDispatch(t *testing.T) {
-	ctx := context.Background()
-	r := ownerFixture(t, 512)
-	node, err := agentlink.NewNode(agentlink.Options{StateDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer node.Close()
-	const peer = "inst_1234567890abcdef1234567890abcdef"
-	r.SetPeerOptions(PeerOptions{Node: node, Allowed: map[string]string{"Sam": peer}})
-	if _, err := r.PeerQuestion(Request{Text: "do not send to Sam"}, "Sam", "x"); err == nil {
-		t.Fatal("incidental mention")
-	}
-	r.answer = func(ctx context.Context, q Request) (string, error) {
-		text, err := r.PeerQuestion(q, "Sam", "model text")
-		if err != nil || text != "review this" {
-			t.Error("question not bound")
-		}
-		bad := q
-		bad.Text = "@Sam other"
-		if r.Consult(ctx, bad, "Sam", "other", "") == nil || r.Consult(ctx, q, "Sam", "other", "") == nil || r.Consult(ctx, q, "unknown", text, "") == nil {
-			t.Error("unconfirmed peer text")
-		}
-		if err := r.Consult(ctx, q, "Sam", text, "local"); err != nil {
-			t.Error(err)
-		}
-		return "", nil
-	}
-	proof := promptChat(t, r, "q", "@Sam review this")
-	r.receive(ctx, "session", chatMessage(t, "ok", proof))
-	r.workers.Wait()
-	s := loadState(t, r.store)
-	if len(s.Asks) != 1 {
-		t.Fatal("missing peer question")
-	}
-	for id, ask := range s.Asks {
-		msg := agentlink.Message{From: node.InstanceID(), To: peer, MessageID: id, Envelope: bus.MessageEnvelope{MessageID: id, Text: "review this", SessionID: ask.Session}}
-		if !r.dispatchPeer(msg, func() bool { return true }) {
-			t.Fatal("live dispatch refused")
-		}
-		r.reportConnection(reconnecting)
-		if r.dispatchPeer(msg, func() bool { t.Error("dispatched after disconnect"); return true }) {
-			t.Fatal("stale dispatch")
-		}
 	}
 }

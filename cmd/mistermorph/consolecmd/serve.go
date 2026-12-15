@@ -428,9 +428,6 @@ func newServer(cfg serveConfig) (*server, error) {
 	localRuntime.skillEnabler = srv.enableSkill
 	localRuntime.configSaved = srv.noteConfigSaved
 	srv.agentLink = newAgentLinkSupervisor(srv)
-	if srv.agentLink != nil && srv.managed != nil {
-		srv.managed.agentLink = srv.agentLink.node
-	}
 	srv.ensureEndpointStates()
 	return srv, nil
 }

@@ -19,7 +19,7 @@ func TestWeComQueuePause(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			r, _, model, _, _ := newConsoleLifecyclePersistenceTestRuntime(t)
 			defer r.consoleExecutionState.close()
-			ch := wecom.NewRuntime(t.TempDir(), wecom.Config{ConfirmedOwner: true, HandsFree: true}, nil)
+			ch := wecom.NewRuntime(t.TempDir(), wecom.Config{ConfirmedOwner: true}, nil)
 			r.wecomRuntime.Store(ch)
 			var queued, handedOff atomic.Int32
 			root := t.TempDir()

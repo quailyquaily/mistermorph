@@ -79,7 +79,7 @@ func TestConfirmedChatSocketPairConfirmAnswer(t *testing.T) {
 	defer stop()
 	var starts atomic.Int32
 	var r *Runtime
-	r = NewRuntime(t.TempDir(), Config{Bot: "fixture-bot", Secret: "placeholder", Enabled: true, ConfirmedChat: true, FreshnessVerified: true, ProactiveLimit: 512, Heartbeat: true}, func(ctx context.Context, req Request) (string, error) {
+	r = NewRuntime(t.TempDir(), Config{Bot: "fixture-bot", Secret: "placeholder", Enabled: true, ConfirmedChat: true, ProactiveLimit: 512, Heartbeat: true}, func(ctx context.Context, req Request) (string, error) {
 		starts.Add(1)
 		if req.Text != "Hi 你好" || req.Approval != "" || len(req.History) != 0 || r.CheckChat(ctx, req) != nil {
 			t.Error("wrong model input")
@@ -115,12 +115,12 @@ func TestConfirmedChatSocketPairConfirmAnswer(t *testing.T) {
 	})
 	wrong := owner
 	wrong.Bot = "other"
-	if r.Confirm(ctx, wrong, false) == nil || r.Confirm(ctx, owner, false) != nil || r.Confirm(ctx, owner, false) == nil {
+	if r.Confirm(ctx, wrong) == nil || r.Confirm(ctx, owner) != nil || r.Confirm(ctx, owner) == nil {
 		t.Fatal("candidate substitution or replay")
 	}
 	v, err := r.View(ctx)
-	if err != nil || !v.ConfirmedChat || v.FreshnessVerified || v.Connection != "ready" || v.JobTarget != "" || r.DelayedDeliveryAvailable() || len(r.Owners()) != 0 {
-		t.Fatal("chat inherited pilot permissions")
+	if err != nil || !v.ConfirmedChat || v.Connection != "ready" || v.JobTarget != "" || r.DelayedDeliveryAvailable() || len(r.Owners()) != 0 {
+		t.Fatal("chat inherited non-chat permissions")
 	}
 	pushFrame(t, ws, pair)
 	pushFrame(t, ws, undated("q", "Hi 你好"))
@@ -236,7 +236,6 @@ func TestConfirmedChatRevocationAndRecovery(t *testing.T) {
 				}
 				if name == "mode" {
 					config.ConfirmedChat = false
-					config.FreshnessVerified = true
 				}
 				r = NewRuntime(filepath.Dir(r.store.path), config, r.answer)
 				err = r.initialize(ctx)
@@ -298,29 +297,7 @@ func TestConfirmedChatFailureIsClosed(t *testing.T) {
 	}
 }
 
-func TestConfirmedChatNoImplicitFallback(t *testing.T) {
-	ctx := context.Background()
-	for _, verified := range []bool{false, true} {
-		r := chatRuntime(t)
-		config := r.config
-		config.ConfirmedChat = false
-		config.FreshnessVerified = verified
-		other := NewRuntime(t.TempDir(), config, r.answer)
-		if err := other.initialize(ctx); err != nil {
-			t.Fatal(err)
-		}
-		other.status, other.generation = connected, "session"
-		if _, err := other.BeginPairing(ctx); (err == nil) != verified {
-			t.Fatal("default pairing gate changed")
-		}
-		if err := other.store.bind(ctx, candidate{Bot: "fixture-bot", User: "owner"}, time.Now().Add(-time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		other.receive(ctx, "session", chatMessage(t, "test", "undated"))
-		if other.chat != nil || len(loadState(t, other.store).Tasks) != 0 {
-			t.Fatal("silent downgrade to chat")
-		}
-	}
+func TestConfirmedChatRejectsInvalidTimestamps(t *testing.T) {
 	for _, invalid := range []any{0, -1, "yesterday"} {
 		f := undated("q", "hi")
 		var body map[string]any

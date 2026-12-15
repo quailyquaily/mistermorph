@@ -22,7 +22,6 @@ func migrations() []sqlitedb.Migration {
 		{Name: "create role sets and roles", SQL: roleSetsSQL},
 		{Name: "give the models last set per inference provider their API base", SQL: providerAPIBasesSQL},
 		{Name: "let the route table hold every route purpose", SQL: openRoutePurposesSQL},
-		{Name: "record WeCom job target revisions", SQL: wecomJobTargetsSQL},
 	}
 }
 
@@ -464,12 +463,4 @@ DROP TABLE llm_route_candidates;
 DROP TABLE llm_routes;
 ALTER TABLE llm_routes_open RENAME TO llm_routes;
 ALTER TABLE llm_route_candidates_open RENAME TO llm_route_candidates;
-`
-
-const wecomJobTargetsSQL = `
-CREATE TABLE IF NOT EXISTS job_wecom_targets (
-	job_id TEXT PRIMARY KEY,
-	target TEXT NOT NULL,
-	revision TEXT NOT NULL
-);
 `

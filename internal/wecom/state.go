@@ -20,8 +20,7 @@ var (
 )
 
 type binding struct {
-	direct                          *consoleConsent // authenticated with the memory seal, never serialized in the pairing
-	memoryConsent                   string          // transient, never change the strict pairing format
+	Direct                          *consoleConsent `json:"direct,omitempty"`
 	Handle, Bot, User, Organization string
 	Activated                       time.Time
 	Eligible                        bool
@@ -56,30 +55,24 @@ type installationState struct {
 	Receipts                 map[string]time.Time
 	Tasks                    map[string]task
 	Deliveries               map[string]delivery
-	Asks                     map[string]peerAsk
 	Approvals                map[string]pendingApproval
+	JobTargets               map[string]jobTarget
 	Jobs                     map[string]jobRun
 	Sends                    map[string]time.Time
 }
 
-type revisionFence struct {
-	Current, Pending string
-}
-
 type store struct {
-	mu           sync.Mutex
-	path         string
-	lockPath     string
-	revisionPath string
-	save         func(string, installationState) error
-	failed       bool
+	mu       sync.Mutex
+	path     string
+	lockPath string
+	save     func(string, installationState) error
+	failed   bool
 }
 
 func newStore(root string) *store {
 	return &store{
-		path:         filepath.Join(root, "wecom.json"),
-		revisionPath: filepath.Join(root, "wecom.revision"),
-		lockPath:     filepath.Join(root, "wecom.lock"),
+		path:     filepath.Join(root, "wecom.json"),
+		lockPath: filepath.Join(root, "wecom.lock"),
 		save: func(path string, state installationState) error {
 			return fsstore.WriteJSONAtomic(path, state, fsstore.FileOptions{})
 		},
@@ -109,13 +102,6 @@ func (s *store) access(ctx context.Context, change func(*installationState) erro
 			s.failed = true
 			return errState
 		}
-		var fence revisionFence
-		fenced, err := fsstore.ReadJSONStrict(s.revisionPath, &fence)
-		if err != nil || (!fenced && state.Revision != "") ||
-			(fenced && state.Revision != fence.Current && (fence.Pending == "" || state.Revision != fence.Pending)) {
-			s.failed = true
-			return errState
-		}
 		if !found {
 			state = installationState{
 				Key: randomToken(), Installation: randomToken(), Epoch: randomToken(),
@@ -129,7 +115,6 @@ func (s *store) access(ctx context.Context, change func(*installationState) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		s.readMemoryConsent(&state)
 		if err := change(&state); err != nil {
 			if errors.Is(err, errNoChange) {
 				return nil
@@ -152,33 +137,9 @@ func (s *store) access(ctx context.Context, change func(*installationState) erro
 	})
 }
 
-// Advance the independent revision fence before starting an external
-// operation. A crash between state replacement and fence promotion still
-// permits recovery of exactly the prepared revision.
 func (s *store) commit(state installationState) error {
-	sharing := state.Enabled && state.Binding != nil && state.Binding.memoryConsent != ""
-	if !sharing {
-		if err := s.removeMemoryConsent(); err != nil {
-			return err
-		}
-	}
-	next := randomToken()
-	if err := fsstore.WriteJSONAtomic(s.revisionPath, revisionFence{
-		Current: state.Revision, Pending: next,
-	}, fsstore.FileOptions{}); err != nil {
-		return err
-	}
-	state.Revision = next
-	if err := s.save(s.path, state); err != nil {
-		return err
-	}
-	if err := fsstore.WriteJSONAtomic(s.revisionPath, revisionFence{Current: next}, fsstore.FileOptions{}); err != nil {
-		return err
-	}
-	if sharing {
-		return s.writeMemoryConsent(&state)
-	}
-	return nil
+	state.Revision = randomToken()
+	return s.save(s.path, state)
 }
 
 func (state *installationState) authorized(scope authorization) bool {
@@ -192,15 +153,12 @@ func (s *store) setEnabled(ctx context.Context, enabled, unpair bool) error {
 			state.Epoch = randomToken()
 			clear(state.Tasks)
 			clear(state.Deliveries)
-			state.purgeAsks("")
 			clear(state.Approvals)
-		}
-		if !enabled && state.Binding != nil {
-			state.Binding.memoryConsent = ""
 		}
 		if unpair {
 			state.Binding = nil
 			state.Turns = nil
+			clear(state.JobTargets)
 		}
 		state.Enabled = enabled
 		return nil
@@ -268,8 +226,11 @@ func (s *store) admit(ctx context.Context, c callback, generation string, now, v
 	var result task
 	err := s.update(ctx, func(state *installationState) error {
 		scope, err := state.ownerScope(c)
-		if err != nil || generation == "" || !verifiedCreated.After(state.Binding.Activated) || verifiedCreated.After(now) ||
-			now.Sub(verifiedCreated) > 5*time.Minute {
+		if err != nil || generation == "" {
+			return errScope
+		}
+		if !verifiedCreated.IsZero() && (!verifiedCreated.After(state.Binding.Activated) || verifiedCreated.After(now) ||
+			now.Sub(verifiedCreated) > 5*time.Minute) {
 			return errScope
 		}
 		if err := state.reserveMessage(c, now); err != nil {
@@ -290,7 +251,6 @@ func (s *store) admit(ctx context.Context, c callback, generation string, now, v
 			state.Turns = nil
 			clear(state.Tasks)
 			clear(state.Deliveries)
-			state.purgeAsks("")
 			clear(state.Approvals)
 			result.State = "clear"
 			return nil
@@ -392,20 +352,4 @@ func (s *store) maintain(ctx context.Context, generation string, now time.Time, 
 		}
 		return nil
 	}, nil)
-}
-
-// Keep only committed replay markers when the owner invalidates private work.
-func (state *installationState) purgeAsks(task string) {
-	for id, ask := range state.Asks {
-		if task != "" && ask.Task != task {
-			continue
-		}
-		if ask.ReplyID == "" {
-			delete(state.Asks, id)
-			continue
-		}
-		ask.Prompt, ask.Findings, ask.Question, ask.Answer = "", "", "", ""
-		ask.State = "closed"
-		state.Asks[id] = ask
-	}
 }

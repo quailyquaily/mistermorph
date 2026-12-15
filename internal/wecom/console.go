@@ -8,7 +8,7 @@ import (
 )
 
 // ConsoleBridge is installed only by the authenticated local Console. Validation
-// is local, not inference. The bridge receives only the paired owner’s text.
+// is local, not inference. The bridge receives only the paired owner's text.
 type ConsoleBridge struct {
 	Valid func(string) bool
 	Run   func(context.Context, *Runtime, Request) (string, error)
@@ -20,33 +20,34 @@ type ConsoleAccess struct {
 	Paused   bool   `json:"paused,omitempty"`
 }
 
-// Only these two values persist with consent. They cannot start or replay a
-// task. Socket generations, running grants, deadlines and replies stay volatile.
+// Only these two values persist with consent inside wecom.json. They cannot
+// start or replay a task. Socket generations, running grants, deadlines and
+// replies stay volatile.
 type consoleConsent struct {
-	Topic string
-	Since time.Time
+	Topic string    `json:"topic"`
+	Since time.Time `json:"since"`
 }
 
 func (c *consoleConsent) matches(state *installationState) bool {
 	if c == nil || state.Binding == nil {
 		return false
 	}
-	d := state.Binding.direct
-	return d != nil && c.Topic == d.Topic && c.Since.Equal(d.Since) && state.Binding.memoryConsent != ""
+	d := state.Binding.Direct
+	return d != nil && c.Topic == d.Topic && c.Since.Equal(d.Since)
 }
 
 func (r *Runtime) bridgeAvailable() bool {
 	b := r.config.Console
-	return r.HandsFree() && r.config.MemoryAvailable && b != nil && b.Valid != nil && b.Run != nil
+	return r.ConfirmedOwner() && b != nil && b.Valid != nil && b.Run != nil
 }
 
-// Revocation remains available while disconnected. A stale browser that
-// disclosed only per-request or connection-scoped access cannot enable this.
+// Revocation remains available while disconnected. A stale browser cannot
+// enable a direct Console session.
 func (r *Runtime) consoleAccess(s *installationState) *ConsoleAccess {
-	if !s.Enabled || s.Binding == nil || s.Binding.memoryConsent == "" {
+	if !r.ConfirmedOwner() || !s.Enabled || s.Binding == nil {
 		return nil
 	}
-	d := s.Binding.direct
+	d := s.Binding.Direct
 	if d == nil && (r.OwnerSuspended() || r.blocked || !r.bridgeAvailable() || r.status != connected || r.generation == "") {
 		return nil
 	}
@@ -57,8 +58,12 @@ func (r *Runtime) consoleAccess(s *installationState) *ConsoleAccess {
 	if d != nil {
 		topic = d.Topic
 	}
-	rev := fingerprint(s.Key, "wecom:persistent-console:v1\x00"+r.consoleNonce+"\x00"+s.memoryAccess().Revision+"\x00"+r.generation+"\x00"+topic)
-	return &ConsoleAccess{Enabled: d != nil, Revision: rev, Paused: d != nil && (r.OwnerSuspended() || r.blocked || !r.bridgeAvailable() || !r.console.matches(s))}
+	rev := fingerprint(s.Key, "wecom:persistent-console:v1\x00"+r.consoleNonce+"\x00"+s.Revision+"\x00"+r.generation+"\x00"+topic)
+	return &ConsoleAccess{
+		Enabled:  d != nil,
+		Revision: rev,
+		Paused:   d != nil && (r.OwnerSuspended() || r.blocked || !r.bridgeAvailable() || !r.console.matches(s)),
+	}
 }
 
 // SetConsole is exposed only in signed-in Console settings, never as a tool,
@@ -76,38 +81,30 @@ func (r *Runtime) SetConsole(ctx context.Context, revision string, enable bool) 
 			return errScope
 		}
 		if enable {
-			if len(r.active) != 0 || r.quickReply != nil || r.chat.current(r.generation, time.Now()) {
+			if len(r.active) != 0 || r.chat.current(r.generation, time.Now()) {
 				return errScope
 			}
 			next = &consoleConsent{Since: time.Now().UTC(), Topic: randomToken()}
 		}
-		s.Binding.direct = next
-		// Strip the permission under lock before advancing the revision so a
-		// failed state write during revocation cannot restore it on restart.
-		if !enable {
-			return r.store.writeMemoryConsent(s)
-		}
+		s.Binding.Direct = next
 		return nil
 	}, nil)
 	if err != nil {
 		slog.Warn("wecom_direct_access_change_denied", "enable", enable)
 		return err
 	}
-	r.chat, r.dialog, r.console, r.consoleNonce = nil, dialog{}, next, ""
+	r.chat, r.console, r.consoleNonce = nil, next, ""
 	if !enable && r.owner != nil && r.owner.console != nil {
 		if stop := r.active[r.owner.id]; stop != nil {
 			stop()
 		}
-		r.quickReply = nil
 		r.interruptOwner()
 	}
 	slog.Info("wecom_direct_access_changed", "enabled", enable, "actor", "console:owner")
 	return nil
 }
 
-// Bound local handoff, not proof of sender time. The owner has explicitly
-// accepted undated deliveries for the paired private account. Never upgrade such
-// a delivery to a verified timestamp for the shortcut path.
+// Bound local handoff, not proof of sender time.
 func (g *ownerGrant) canStartConsole(now time.Time) bool {
 	start := g.consoleStart
 	return !start.IsZero() && !now.Before(start) && now.Sub(start) < ackBudget &&
@@ -118,15 +115,15 @@ func (g *ownerGrant) canStartConsole(now time.Time) bool {
 // The callback only admits a job to the local queue; never wait for inference
 // while holding channel locks. The topic is server generated, never user input.
 func (r *Runtime) StartConsole(ctx context.Context, q Request, admit func(string) error) error {
-	if !q.console || !r.HandsFree() || q.Approval != "" || len(q.History) != 0 || q.PreviousRelease != "" || admit == nil {
+	if !q.console || !r.ConfirmedOwner() || q.Approval != "" || len(q.History) != 0 || admit == nil {
 		return errScope
 	}
 	return r.checkOwnerRun(ctx, q, func() error {
 		g := r.owner
-		if r.OwnerSuspended() || g.console == nil || g.console != r.console || g.shortcutStarted || !g.canStartConsole(time.Now()) {
+		if r.OwnerSuspended() || g.console == nil || g.console != r.console || g.consoleStarted || !g.canStartConsole(time.Now()) {
 			return errScope
 		}
-		g.shortcutStarted = true
+		g.consoleStarted = true
 		return admit(g.console.Topic)
 	})
 }
@@ -134,12 +131,12 @@ func (r *Runtime) StartConsole(ctx context.Context, q Request, admit func(string
 // Recheck the actual worker start (including after a queue wait), not just
 // receipt. A signed-in approval resumes the same already-started run only.
 func (r *Runtime) CheckConsole(ctx context.Context, q Request, resume bool) error {
-	if !q.console || !r.HandsFree() {
+	if !q.console || !r.ConfirmedOwner() {
 		return errScope
 	}
 	return r.checkOwnerRun(ctx, q, func() error {
 		g := r.owner
-		if r.OwnerSuspended() || g.console == nil || g.console != r.console || !g.shortcutStarted || g.consoleRunning != resume || (!resume && !g.canStartConsole(time.Now())) {
+		if r.OwnerSuspended() || g.console == nil || g.console != r.console || !g.consoleStarted || g.consoleRunning != resume || (!resume && !g.canStartConsole(time.Now())) {
 			return errScope
 		}
 		g.consoleRunning = true

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,21 +22,27 @@ func consoleAccessForTest(t *testing.T, r *Runtime, want bool) string {
 
 func consoleFixture(t *testing.T) *Runtime {
 	t.Helper()
-	r := memoryFixture(t)
+	r := ownerFixture(t, 0)
 	ctx := context.Background()
 	r.config.Console = &ConsoleBridge{Valid: func(s string) bool { return s != "unsafe" }, Run: func(context.Context, *Runtime, Request) (string, error) {
 		t.Error("unexpected Console launch")
 		return "", errScope
 	}}
-	if v, e := r.View(ctx); e != nil || v.Console != nil {
-		t.Fatal("offered full access without memory consent")
-	}
-	enableMemory(t, r)
 	rev := consoleAccessForTest(t, r, false)
 	if r.Control(ctx, "enable_persistent_console", rev) == nil || r.Control(ctx, "enable_console", rev) == nil || r.SetConsole(ctx, "stale", true) == nil || r.SetConsole(ctx, rev, true) != nil || r.SetConsole(ctx, rev, false) == nil {
 		t.Fatal("bad access transition")
 	}
 	return r
+}
+
+func hasPendingDelivery(t *testing.T, r *Runtime) bool {
+	t.Helper()
+	for _, d := range loadState(t, newStore(filepath.Dir(r.store.path))).Deliveries {
+		if d.State == "pending" {
+			return true
+		}
+	}
+	return false
 }
 
 func TestConsoleDirectTopic(t *testing.T) {
@@ -48,13 +53,13 @@ func TestConsoleDirectTopic(t *testing.T) {
 	r.config.Console.Run = func(ctx context.Context, r *Runtime, q Request) (string, error) {
 		count++
 		deadline, _ := ctx.Deadline()
-		if time.Until(deadline) < 59*time.Minute || time.Until(deadline) > time.Hour || len(q.History) != 0 || q.PreviousRelease != "" || q.Approval != "" || strings.Contains(q.Text, "/confirm") {
+		if time.Until(deadline) < 59*time.Minute || time.Until(deadline) > time.Hour || len(q.History) != 0 || q.Approval != "" || strings.Contains(q.Text, "/confirm") {
 			t.Error("wrong envelope")
 		}
 		deny := func(string) error { t.Error("forged or repeated task"); return nil }
 		altered := q
 		altered.Text += "!"
-		if r.StartConsole(ctx, altered, deny) == nil || r.StartPrivateReply(ctx, q) == nil || r.StartChrome(ctx, q, deny) == nil || r.StartAction(ctx, q, nil) == nil || r.CheckConsole(ctx, q, false) == nil {
+		if r.StartConsole(ctx, altered, deny) == nil || r.CheckConsole(ctx, q, false) == nil {
 			t.Error("grant mix-up")
 		}
 		if err := r.StartConsole(ctx, q, func(id string) error {
@@ -71,12 +76,12 @@ func TestConsoleDirectTopic(t *testing.T) {
 		}
 		return "guarded final", nil
 	}
-	for i, s := range []string{"What is in the new/ queue?", "Please check the next queue too.", "Thank you.\nWhat preferences have I saved?", "open morph releases", "check morph release", "Post this on X: Hello!", "Create a folder called Drafts", "Schedule a recurring job every Monday at 9"} {
+	for i, s := range []string{"What is in the new/ queue?", "Please check the next queue too.", "Thank you.\nWhat preferences have I saved?", "Schedule a recurring job every Monday at 9"} {
 		id := string(rune('a' + i))
 		q := chatMessage(t, id, s)
 		r.receive(ctx, "session", q)
 		r.workers.Wait()
-		if r.chat != nil || count != i+1 || r.quickReply == nil || len(r.dialog.pairs) != 0 {
+		if r.chat != nil || count != i+1 || !hasPendingDelivery(t, r) {
 			t.Fatal("missing reply or transcript mix-up")
 		}
 		n := 0
@@ -110,7 +115,7 @@ func TestConsoleDirectTopic(t *testing.T) {
 }
 
 func TestConsolePrivateGate(t *testing.T) {
-	for _, m := range []string{"wrong user", "group", "organization", "wrong bot", "quote", "chat id", "no id", "no request", "unsafe", "too long", "command", "old confirmation", "pre-session", "future", "disable", "unpair", "lost consent", "generation", "write failure"} {
+	for _, m := range []string{"wrong user", "group", "organization", "wrong bot", "quote", "chat id", "no id", "no request", "unsafe", "too long", "command", "old confirmation", "pre-session", "future", "disable", "unpair", "generation", "write failure"} {
 		t.Run(m, func(t *testing.T) {
 			ctx := context.Background()
 			r := consoleFixture(t)
@@ -154,25 +159,26 @@ func TestConsolePrivateGate(t *testing.T) {
 				if r.SetConsole(ctx, rev, false) != nil {
 					t.Fatal("disable")
 				}
-			case "lost consent":
-				if r.store.removeMemoryConsent() != nil {
-					t.Fatal("revoke")
-				}
 			case "generation":
 				r.generation = "other"
 			case "write failure":
 				r.store.save = func(string, installationState) error { return errors.New("failed") }
 			}
-			// After revocation normal text can go back to limited chat, never to Console.
+			// After disabling the direct session, owner mode falls back to /confirm challenges.
 			if m == "disable" {
 				if r.console != nil {
 					t.Fatal("session survived revocation")
 				}
-				r.answer = func(context.Context, Request) (string, error) { return "", errScope }
+				r.receive(ctx, "session", q)
+				r.workers.Wait()
+				if r.chat == nil || hasPendingDelivery(t, r) || r.SetConsole(ctx, rev, true) == nil {
+					t.Fatal("expected confirmation challenge after disable")
+				}
+				return
 			}
 			r.receive(ctx, "session", q)
 			r.workers.Wait()
-			if r.chat != nil || r.quickReply != nil || r.SetConsole(ctx, rev, true) == nil {
+			if r.chat != nil || hasPendingDelivery(t, r) || r.SetConsole(ctx, rev, true) == nil {
 				t.Fatal("challenge, unexpected reply or stale switch")
 			}
 		})
@@ -222,7 +228,7 @@ func TestConsoleRevocation(t *testing.T) {
 				}
 				return "must not deliver", nil
 			}
-			r.receive(ctx, "session", chatMessage(t, "ask", "Read our Factory board"))
+			r.receive(ctx, "session", chatMessage(t, "ask", "Read our board"))
 			if m != "expired queue" && m != "policy queued" {
 				var id string
 				select {
@@ -252,7 +258,9 @@ func TestConsoleRevocation(t *testing.T) {
 				}
 			}
 			r.workers.Wait()
-			if r.quickReply != nil {
+			written := false
+			r.tick(ctx, "session", func(frame) error { written = true; return nil })
+			if written && m != "pending write" {
 				t.Fatal("late write")
 			}
 		})
@@ -303,15 +311,12 @@ func TestConsolePersistentPairing(t *testing.T) {
 		t.Helper()
 		r.receive(ctx, r.generation, chatMessage(t, id, "sensitive test request"))
 		r.workers.Wait()
-		if turns != want || r.chat != nil || (r.quickReply != nil) != reply {
+		if turns != want || r.chat != nil || hasPendingDelivery(t, r) != reply {
 			t.Fatalf("wrong number of admissions: %d (want %d)", turns, want)
 		}
 		r.tick(ctx, r.generation, func(frame) error { return nil })
 	}
 	rev := consoleAccessForTest(t, r, true)
-	if r.SetMemory(ctx, memoryRevision(t, r, true), false) == nil {
-		t.Fatal("indirectly changed full permission")
-	}
 	deliver("private-id-1", 1, true)
 	r.reportConnection(reconnecting)
 	consoleAccessForTest(t, r, true)
@@ -342,7 +347,7 @@ func TestConsolePersistentPairing(t *testing.T) {
 	}
 	r = restartDirect(t, r)
 	consoleAccessForTest(t, r, false)
-	if r.console != nil || loadState(t, r.store).Binding.direct != nil {
+	if r.console != nil || loadState(t, r.store).Binding.Direct != nil {
 		t.Fatal("revocation lost")
 	}
 	if !strings.Contains(logs.String(), "wecom_direct_access_changed") || !strings.Contains(logs.String(), "wecom_direct_admitted") || !strings.Contains(logs.String(), "wecom_direct_access_restored") {
@@ -355,24 +360,12 @@ func TestConsolePersistentPairing(t *testing.T) {
 	}
 }
 
-func TestConsolePersistentSeal(t *testing.T) {
-	for _, mode := range []string{"altered", "stale", "unpair", "credentials", "failed revoke", "failed enable"} {
+func TestConsolePersistentRevocation(t *testing.T) {
+	for _, mode := range []string{"unpair", "credentials", "failed enable"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			r := consoleFixture(t)
-			path := r.store.revisionPath + ".memory"
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
 			switch mode {
-			case "altered":
-				if !bytes.Contains(data, []byte(r.console.Topic)) {
-					t.Fatal("missing consent")
-				}
-				if err = os.WriteFile(path, bytes.ReplaceAll(data, []byte(r.console.Topic), []byte(randomToken())), 0600); err != nil {
-					t.Fatal(err)
-				}
 			case "unpair":
 				if err := r.Control(ctx, "unpair", ""); err != nil {
 					t.Fatal(err)
@@ -380,27 +373,15 @@ func TestConsolePersistentSeal(t *testing.T) {
 				if err := r.store.bind(ctx, candidate{Bot: "fixture-bot", User: "owner"}, time.Now()); err != nil {
 					t.Fatal(err)
 				}
-				enableMemory(t, r)
 			case "credentials":
 				r.config.Secret = "another-fixture"
-			case "failed revoke":
-				r.store.save = func(string, installationState) error { return errState }
-				if r.SetConsole(ctx, consoleAccessForTest(t, r, true), false) == nil {
-					t.Fatal("ambiguous revoke reported success")
-				}
-			case "stale", "failed enable":
+			case "failed enable":
 				if err := r.SetConsole(ctx, consoleAccessForTest(t, r, true), false); err != nil {
 					t.Fatal(err)
 				}
-				if mode == "stale" {
-					if err := os.WriteFile(path, data, 0600); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					r.store.save = func(string, installationState) error { return errState }
-					if r.SetConsole(ctx, consoleAccessForTest(t, r, false), true) == nil {
-						t.Fatal("ambiguous enable reported success")
-					}
+				r.store.save = func(string, installationState) error { return errState }
+				if r.SetConsole(ctx, consoleAccessForTest(t, r, false), true) == nil {
+					t.Fatal("ambiguous enable reported success")
 				}
 			}
 			r = restartDirect(t, r)
@@ -446,7 +427,7 @@ func TestConsolePolicyPause(t *testing.T) {
 				r.reportConnection(connected)
 				r.receive(ctx, "session", chatMessage(t, "paused", "Do not start"))
 				r.workers.Wait()
-				if len(loadState(t, r.store).Tasks) != 0 || r.quickReply != nil || r.status != disabled || r.SetConsole(ctx, revision, false) == nil {
+				if len(loadState(t, r.store).Tasks) != 0 || hasPendingDelivery(t, r) || r.status != disabled || r.SetConsole(ctx, revision, false) == nil {
 					t.Fatal("reconnect, stale switch or callback escaped pause")
 				}
 				if consoleAccessForTest(t, r, true) != v.Console.Revision {
@@ -457,7 +438,7 @@ func TestConsolePolicyPause(t *testing.T) {
 			r.SuspendOwner()
 			assertPaused()
 			// A rebuild without a bridge (password removed), then one with
-			// Guard off. Neither can consume or drop the sealed preference.
+			// Guard off. Neither can consume or drop the saved preference.
 			r.config.Console = nil
 			r = restartDirect(t, r)
 			assertPaused()
