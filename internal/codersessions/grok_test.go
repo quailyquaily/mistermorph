@@ -781,6 +781,7 @@ func TestGrokCancelWithAPendingRequest(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the cancelled task did not end")
 	}
+	g.sessions.Close()
 	text := g.logText(t)
 	answer := strings.Index(text, `"outcome":{"outcome":"cancelled"}`)
 	told := strings.Index(text, `"method":"session/cancel"`)
@@ -809,6 +810,7 @@ func TestGrokCancelDuringATask(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the cancelled task did not end")
 	}
+	g.sessions.Close()
 	if !strings.Contains(g.logText(t), `"method":"session/cancel"`) {
 		t.Fatalf("log = %s", g.logText(t))
 	}
