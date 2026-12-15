@@ -217,3 +217,14 @@ notes:
 - Known limits of the fix, accepted, not defects: typing `/overview` into the address bar from another Console page makes Back a no-op; a tab open across the upgrade has old entries with no depth, so Back does nothing there until the next navigation.
 - Not checked: a real Android or iOS device, the packaged desktop app, Safari and Firefox, the draw-in animation frame by frame.
 - Written outside dir: probe notes and three probe tests under `~/.claude/projects/-home-morph--factory-quailyquaily-mistermorph-review-clone/memory/` (`console-back-headless-probes.md`, one line in `MEMORY.md`, `probes/create-host-headless.test.tsx`, `probes/android-double-back.test.tsx`, `probes/ios-edge-swipe.test.tsx`); session logs under `/tmp/claude-995/`. Installs: none.
+
+## factory · 2026-12-15 10:05
+Shipped: merged `factory/FT306-overview-page-back-button` (`ef0b9ad3`) into `master` as
+`927aef047` ("Merge FT306: Back button at the top-left of the overview page"), tagged `v0.3.190`
+and pushed `master` and the tag.
+Closed: no linked issue or PR. Branch `factory/FT306-overview-page-back-button` kept (no `clean`
+in `ship`).
+Tests: at umask 022 the repo's `test` (gofmt/vet/go test ./...) passes clean; `nsh check` passes;
+`web/console-nsh/scripts/test.sh tests/history-host.test.tsx tests/overview.test.tsx` passes
+(2 files, 0 failed). At umask 0077 `cmd/mistermorph/skillscmd.TestRemoteSkillInstallMovesTheFetchedFilesIn`
+fails, the same pre-existing failure seen on `origin/master`, not this branch's.
