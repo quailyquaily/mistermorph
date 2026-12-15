@@ -323,6 +323,13 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 		backendSessionID = rt.coderSessions.SessionID(scope, backend)
 	}
 	usageRun.Backend = backend
+	if usageQuota == nil && backend == coderusage.BackendAgy && !usageRun.NotSignedIn &&
+		ctx.Err() == nil && !errors.Is(runErr, context.Canceled) &&
+		!errors.Is(runErr, context.DeadlineExceeded) && !errors.Is(runErr, codersessions.ErrScopeBusy) {
+		if read, err := coderusage.ReadAgyQuota(context.WithoutCancel(ctx), command, env); err == nil {
+			usageQuota = &read
+		}
+	}
 	result.Output = output
 	result.BackendSessionID = backendSessionID
 	result.Usage = mapCoderUsage(usageRun)
@@ -762,6 +769,10 @@ func mergeCoderEnv(base []string, layers ...map[string]string) []string {
 }
 
 func resolveCoderCommand(name string, env []string) (string, error) {
+	return resolveCoderCommandForOS(name, env, runtime.GOOS)
+}
+
+func resolveCoderCommandForOS(name string, env []string, goos string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", fmt.Errorf("coder command is empty")
@@ -772,10 +783,13 @@ func resolveCoderCommand(name string, env []string) (string, error) {
 	values := map[string]string{}
 	for _, entry := range env {
 		if k, v, ok := strings.Cut(entry, "="); ok {
-			values[strings.ToUpper(k)] = v
+			if goos == "windows" {
+				k = strings.ToUpper(k)
+			}
+			values[k] = v
 		}
 	}
-	names := coderExecutableNames(name, runtime.GOOS, values["PATHEXT"])
+	names := coderExecutableNames(name, goos, values["PATHEXT"])
 	for _, dir := range filepath.SplitList(values["PATH"]) {
 		if dir = strings.TrimSpace(dir); !filepath.IsAbs(dir) {
 			continue
@@ -786,7 +800,7 @@ func resolveCoderCommand(name string, env []string) (string, error) {
 			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
-			if runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0 {
+			if goos == "windows" || info.Mode().Perm()&0o111 != 0 {
 				return path, nil
 			}
 		}

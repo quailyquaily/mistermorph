@@ -44,7 +44,7 @@ func TestHelperCoderCLI(t *testing.T) {
 	case "codex":
 		runFakeIntegrationCodex()
 	case "agy":
-		runFakeIntegrationAgy()
+		runFakeIntegrationAgy(cliArgs)
 	case "grok":
 		runFakeIntegrationGrok()
 	default:
@@ -284,7 +284,41 @@ func runFakeIntegrationCodex() {
 	}
 }
 
-func runFakeIntegrationAgy() {
+func runFakeIntegrationAgy(args []string) {
+	if slices.Contains(args, "/usage") {
+		if logPath := os.Getenv("MM_AGY_QUOTA_LOG"); logPath != "" {
+			_ = os.WriteFile(logPath, []byte("called\n"), 0o600)
+		}
+		if os.Getenv("MM_AGY_AUTH") == "missing" {
+			fmt.Fprintln(os.Stderr, "Authentication required. Please visit the URL to log in:")
+			os.Exit(1)
+		}
+		b, _ := json.Marshal(map[string]any{
+			"status": "SUCCESS",
+			"command": map[string]any{
+				"name": "/usage",
+				"data": map[string]any{
+					"groups": []any{
+						map[string]any{
+							"name":        "Gemini",
+							"description": "Models within this group: Gemini 3.8 Flash, Gemini 3.8 Pro.",
+							"buckets": []any{
+								map[string]any{
+									"id":                 "gemini_weekly",
+									"name":               "Weekly",
+									"window":             "weekly",
+									"remaining_fraction": 0.7,
+									"reset_time":         "2026-12-20T00:00:00Z",
+								},
+							},
+						},
+					},
+				},
+			},
+		})
+		fmt.Println(string(b))
+		return
+	}
 	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
 	reply := func(id json.RawMessage, v any) { write(map[string]any{"id": id, "result": v}) }
 	event := func(method string, p any) { write(map[string]any{"method": method, "params": p}) }
@@ -320,6 +354,10 @@ func runFakeIntegrationAgy() {
 		case "initialize":
 			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}})
 		case "session/new", "session/resume":
+			if os.Getenv("MM_AGY_AUTH") == "missing" {
+				write(map[string]any{"id": m.ID, "error": map[string]any{"code": -32000, "message": "Authentication required"}})
+				continue
+			}
 			reply(m.ID, map[string]any{"sessionId": sessionID, "models": map[string]any{"currentModelId": "gemini-3.8-flash-high"}})
 		case "session/prompt":
 			var p struct {
@@ -1828,4 +1866,124 @@ func TestRunCoderTurnRestartsWarmSessionWhenCWDMovedAndRecreated(t *testing.T) {
 		t.Fatalf("turn 2 pwd = %q, want %q", res2.Output, wantProjReal)
 	}
 	assertIntegrationProcessReaped(t, pid1)
+}
+
+func TestRunCoderTurnAgyReadsAndPersistsQuota(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "agy",
+		Prompt:          "hello",
+		TopicID:         "topic-agy-quota",
+		BypassApprovals: true,
+	})
+	if err != nil {
+		t.Fatalf("RunCoderTurn(agy) error = %v", err)
+	}
+	if res.Output != "agy:hello" {
+		t.Fatalf("output = %q, want agy:hello", res.Output)
+	}
+	if res.Quota == nil {
+		t.Fatal("res.Quota = nil, want agy subscription quota read from /usage")
+	}
+	if res.Quota.Backend != coderusage.BackendAgy || res.Quota.Source != coderusage.SourceRead {
+		t.Fatalf("res.Quota = %+v, want backend=agy source=read", res.Quota)
+	}
+	if len(res.Quota.Windows) != 1 || res.Quota.Windows[0].UsedPercent == nil || *res.Quota.Windows[0].UsedPercent != 30 {
+		t.Fatalf("res.Quota.Windows = %+v, want 1 window with 30%% used", res.Quota.Windows)
+	}
+	if len(res.Quota.Groups) != 1 || res.Quota.Groups[0].Name != "Gemini" {
+		t.Fatalf("res.Quota.Groups = %+v, want Gemini group", res.Quota.Groups)
+	}
+
+	// Verify quota was also saved to usage.db.
+	usageDBPath := rt.snapshot().Paths.UsageDBPath
+	store, err := llmstats.OpenUsageStore(context.Background(), usageDBPath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatalf("OpenUsageStore() error = %v", err)
+	}
+	defer store.Close()
+	quotas, err := coderusage.LoadQuotas(context.Background(), store)
+	if err != nil {
+		t.Fatalf("LoadQuotas() error = %v", err)
+	}
+	if len(quotas) != 1 || quotas[0].Backend != coderusage.BackendAgy || len(quotas[0].Windows) != 1 || *quotas[0].Windows[0].UsedPercent != 30 {
+		t.Fatalf("saved quotas = %+v, want agy 30%% used", quotas)
+	}
+
+	// When agy is not signed in, skip reading /usage quota.
+	quotaLog := filepath.Join(t.TempDir(), "quota.log")
+	unauthRes, unauthErr := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "agy",
+		Prompt:          "hello",
+		TopicID:         "topic-agy-unauth",
+		BypassApprovals: true,
+		Env: map[string]string{
+			"MM_AGY_AUTH":      "missing",
+			"MM_AGY_QUOTA_LOG": quotaLog,
+		},
+	})
+	if unauthErr == nil || !unauthRes.Usage.NotSignedIn {
+		t.Fatalf("unauth turn: res=%+v err=%v, want NotSignedIn error", unauthRes, unauthErr)
+	}
+	if unauthRes.Quota != nil {
+		t.Fatalf("unauth res.Quota = %+v, want nil", unauthRes.Quota)
+	}
+	if _, statErr := os.Stat(quotaLog); !os.IsNotExist(statErr) {
+		t.Fatalf("agy /usage was unexpectedly invoked for NotSignedIn run (statErr=%v)", statErr)
+	}
+}
+
+func TestResolveCoderCommandEnvCaseSensitivity(t *testing.T) {
+	realDir := t.TempDir()
+	shadowDir := t.TempDir()
+	realBin := filepath.Join(realDir, "codex")
+	shadowBin := filepath.Join(shadowDir, "codex")
+	if err := os.WriteFile(realBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shadowBin, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// On Unix, lower-case "path" must not override "PATH" when resolving the command.
+	gotUnix, err := resolveCoderCommandForOS("codex", []string{"PATH=" + realDir, "path=" + shadowDir}, "linux")
+	if err != nil {
+		t.Fatalf("resolveCoderCommandForOS(linux) error = %v", err)
+	}
+	if gotUnix != realBin {
+		t.Fatalf("resolveCoderCommandForOS(linux) = %q, want %q (lower-case path must be ignored on Unix)", gotUnix, realBin)
+	}
+
+	// On Windows, PATH and PATHEXT matching is case-insensitive.
+	winDir := t.TempDir()
+	winBin := filepath.Join(winDir, "codex.CMD")
+	if err := os.WriteFile(winBin, []byte("@echo off\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gotWin, err := resolveCoderCommandForOS("codex", []string{"Path=" + winDir, "pathext=.CMD"}, "windows")
+	if err != nil {
+		t.Fatalf("resolveCoderCommandForOS(windows) error = %v", err)
+	}
+	if gotWin != winBin {
+		t.Fatalf("resolveCoderCommandForOS(windows) = %q, want %q", gotWin, winBin)
+	}
+
+	if runtime.GOOS != "windows" {
+		// End-to-end: passing lower-case "path" in RunCoderTurn.Env on Unix must not hijack PATH resolution.
+		rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+		res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "codex",
+			Prompt:          "hello",
+			TopicID:         "topic-unix-path-case",
+			BypassApprovals: true,
+			Env:             map[string]string{"path": shadowDir},
+		})
+		if err != nil {
+			t.Fatalf("RunCoderTurn() with lowercase path env error = %v", err)
+		}
+		if res.Output != "codex:1:hello" {
+			t.Fatalf("output = %q, want codex:1:hello", res.Output)
+		}
+	}
 }
