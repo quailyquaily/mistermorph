@@ -209,3 +209,24 @@ Installs: none.
 Tests (manager-verified): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (exit 0). Coder also ran `-race` on `internal/wecom` and the `consolecmd` WeCom tests: no failures.
 
 Not checked: live WeCom WebSocket against the cloud endpoint (no live credentials here); the Console UI (no UI change this round) was not looked at. Written outside dir: none.
+
+## factory · review · 2026-12-16 01:33
+head: a2a685957a63a9f89dd2bb2125c3db69970516cd
+verdict: fix
+fix:
+- [P1] cmd/mistermorph/consolecmd/serve.go:769: when the config file cannot be read, the poller skips the reload and bypasses the new revocation path. Reproduced: with the config path turned into a directory, the poll ended at `credentials_missing, pending=false`, while a direct reload gave `disabled, pending=true`. Disable every mode when reading the config version fails, and re-validate once reading recovers.
+- [P1] cmd/mistermorph/consolecmd/wecom.go:763: the pre-reload comparison checks only the confirmed-owner workspace dir and misses the `/home/morph/morta/Codework` standard mode uses. Reproduced: with the default workspace dir cleared and an invalid channel added, the reload failed yet the old runtime kept `read_file` and `wecomPolicyPending=false`. Check standard-mode workspace and file-access policy changes before preparing the other runtimes.
+- [P1] web/console-nsh/pages/settings/sections/ChannelsSection.tsx:311: the WeCom config form unmounts when the pane closes, so unsaved access-mode edits are lost. Reproduced: with "Run in Console" and confirmed chat both on, closing the pane then saving sent only `managed_runtimes`. A paired bot can start under the old permissions. Keep the draft mounted; scope only the status polling to the open pane.
+- [P1] web/console-nsh/pages/settings/store.ts:1589: one save splits channel enable and access mode into two requests, enabling the channel first. Reproduced: when the second request returned 503 the first had already committed. Send `managed_runtimes` and `config_changes` together in one request.
+notes:
+- [P2] cmd/mistermorph/consolecmd/managed_runtime.go:272: with WeCom disabled but a corrupt leftover `wecom.json`, the runtime still starts and exits the whole Console (`fatal managed runtime wecom failed: WeCom state unavailable`). Isolate a disabled channel's state-init error and let the Console start.
+- [P2] cmd/mistermorph/consolecmd/wecom.go:145: the WeCom Guard is built with an empty audit logger, so tool calls and approvals in standard and confirmed-owner modes never reach the configured Guard audit log. Use the normal Guard audit init and keep the channel's own approval store.
+- [P2] web/console-nsh/pages/settings/sections/ChannelsSection.tsx:572: a request every 2.5s with all stale responses dropped. Reproduced: with 3s latency, four polls showed no status or pairing button. Schedule the next request only after the previous one finishes.
+- [P2] internal/wecom/jobs.go:191: (from round 3) the definition digest cannot tell apart two job instances with identical definitions; check a durable job-instance id too.
+- [P2] internal/wecom/jobs.go:474: (from round 3) recovery invalidates every delivery of a job when one stale result is found, dropping valid newer results; invalidate only the affected run.
+- [P3] web/console-nsh/pages/settings/sections/ChannelsSection.tsx:434: (from round 3) a failed clipboard write only logs a warning; surface it through the existing error area.
+
+Fix round 3 verified: the permanent direct-message receipts now survive unpair/re-pair/credential change with a stable key (`TestConsoleDirectReplayBlockedAcrossUnpairAndRePair`), so a replayed message is not executed twice. The config-load-failure revocation is only partly fixed: the direct reload path disables every mode, but the poller's read-failure path and the standard-mode workspace check still leave stale authority.
+
+What was reviewed: `origin/master...HEAD` (`5378c800`..`a2a68595`), 63 changed files. Validation: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0; the two named regression tests pass at `-count=1`; `nsh check` passed; the two changed Console test files 38 passed / 0 failed; `git diff --check` clean; the 7 language tables hold the same 67 `settings_wecom_*` keys. Two P1s were reproduced with throwaway tests; the two Console P1s come from code-path analysis. Workspace clean, no files changed, no push/fetch/gh. Installs: none.
+Not checked: a live WeCom WebSocket, real credentials, and any manual UI look.
