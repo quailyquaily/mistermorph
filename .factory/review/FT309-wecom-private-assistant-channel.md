@@ -1,7 +1,7 @@
 ---
 source: pr #102
 branch: factory/FT309-wecom-private-assistant-channel
-round: 1
+round: 2
 ---
 # WeCom: paired private assistant channel in the Console
 
@@ -133,3 +133,28 @@ notes:
 
 **Checking**
 - `test` (gofmt + `go vet ./...` + `go test ./...`); add/adjust unit tests for each fix. UI unchanged in this round (no UI finding in `fix:`).
+
+## factory · 2026-12-16 00:55
+Fix round 2 on `factory/FT309-wecom-private-assistant-channel` (start point `e112f663`; `origin/master` `5378c800` already merged). Head `a35ebc5a`.
+
+Commits: `72992222` harden outbox delivery, job snapshots, disconnect revocation and direct receipts; `0d499d06` revoke changed WeCom config before preparing other runtimes; `a35ebc5a` set explicit directory mode in the remote-skill-install fixture.
+
+All 8 P1 findings from the last review are fixed, each with a test:
+- outbox.go:44 — a slow (>2s) direct-Console reply now goes out proactively with a distinct `req_id` instead of colliding with outbound dedup; `ProactiveLimit` is enforced for it. `TestConsoleDirectSlowReplyUsesProactiveDelivery`.
+- jobs.go:187 — WeCom records a normalized job definition digest and trigger snapshot, checked before execution, before commit, on recovery, and before every delivery; stale results are invalidated on change or ID+target reuse.
+- jobs.go:227 — `cron.Store.ConsumeOnceTriggerIfMatching` compares the full task definition and exact trigger inside one transaction; a rescheduled job keeps its trigger ID and is left alone.
+- runtime.go:351 — `tick` walks past ready deliveries; permanently invalid ones are terminated and transient failures back off, so one dead reminder no longer head-blocks the queue. `TestOutboxHeadOfLineInvalidAndTransientDeliveriesDoNotBlockRest`.
+- runtime.go:281 — disconnect now revokes execution authority in every mode, including standard, forbidding offline start/resume of tool actions while keeping finished proactive deliveries. `TestStandardModeDisconnectRevokesExecutionAndKeepsFinishedProactiveDelivery`.
+- serve.go:813 — `Runtime.RevocationFor` / `server.revokeWeComForReload` stop and revoke the old WeCom runtime before preparing other runtimes on a file reload. `TestWeComFileReloadRevokesBeforeOtherRuntimePrepareFails`.
+- confirmed_chat.go:127 — permanent direct receipts moved to `installationState.DirectReceipts` (own cap 32768), separate from confirmed mode's 8192 quota; cleared on unpair/re-pair, legacy entries migrated. `TestConsoleDirectReceiptsSeparatedFromConfirmedQuotaAndClearedOnRePair`.
+- insight_remote_skill_install_test.go:190 — the fixture sets `0o755` explicitly, so `TestRemoteSkillInstallMovesTheFetchedFilesIn` passes under umask 0077 (the runner's default) as well as 0022.
+
+Decisions: WeCom-side JSON snapshots for revision checks plus a generic `ConsumeOnceTriggerIfMatching` helper, instead of new WeCom-specific hooks in `internal/cron`; `DirectReceipts` kept fail-closed at 32768 and cleared on re-pair.
+
+Installs: none.
+
+Tests (manager-verified): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (exit 0); `go test ./internal/wecom/ -count=1` and `go test ./cmd/mistermorph/skillscmd/ -run TestRemoteSkillInstallMovesTheFetchedFilesIn -count=1` pass under umask 0077. Coder also ran `-race` on the touched packages: no races.
+
+Not checked: live WeCom WebSocket against the cloud endpoint (no live credentials here); the Console UI (no UI change this round) was not looked at.
+
+Written outside dir: `/tmp/tmp.KpfD97YqT2` (a `mktemp` dir agy made; not named after the item).
