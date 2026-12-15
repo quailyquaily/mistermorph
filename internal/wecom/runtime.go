@@ -134,6 +134,7 @@ func NewRuntime(root string, config Config, answer func(context.Context, Request
 	}
 }
 
+func (r *Runtime) Enabled() bool       { return r.config.Enabled }
 func (r *Runtime) ConfirmedChat() bool { return r.config.ConfirmedChat }
 
 // RevocationFor compares this runtime's effective configuration against a
