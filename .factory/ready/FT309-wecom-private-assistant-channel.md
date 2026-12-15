@@ -471,3 +471,23 @@ notes:
 What was reviewed: `origin/master...HEAD` (`5378c800`..`a2a68595`), 63 changed files, +10232/-34, against the owner's request of 2026-12-15 23:58 and the plans and build reports in this thread. The branch head is unchanged since 01:24 and no owner note follows the latest review. The merge base equals `origin/master` and the branch merges cleanly into it, so no conflict step ran. Findings were re-derived from today's code at this head; the nil audit sink and the workspace/file comparison gap were confirmed both from the code and with probes (`guard` sinks and the `revokeWeComForReload` comparison), the disabled-channel fatal exit and the Console draft/save pair from the code paths named above. Confirmed still done from the owner's request: the personal macOS/web/file shortcut files are gone, no WeCom names remain in `internal/channelruntime/awareness` outside the two callbacks and the branch above, `assets/config/config.example.yaml` has the `wecom.*` keys, and all seven language tables carry the same 67 `settings_wecom_*` keys.
 Validation (manager): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0 (all packages pass; `internal/wecom` ok). `git status --porcelain` empty before and after; the review range holds only this item's commits (two master merges, eight work commits). No commits, push, fetch or `gh` from the review worktree.
 Not checked: the live WeCom Intelligent Robot WebSocket endpoint, real credentials or the system keyring, a manual browser look at the Console pane, the desktop and Android builds, the pilot database migration path, and a race-detector run.
+
+## owner · 2026-12-16 07:56
+
+head: 4e0afbef5e1022e1f2944f655b50b150df09c57f
+decision: ready
+
+Four of the five P1 findings from the 07:40 review are fixed on the branch (`factory/FT309-wecom-private-assistant-channel`, head `4e0afbef5`, pushed):
+
+- nil guard audit sink — wired to the real JSONL sink the way `NewChecked` does, closed on stop.
+- reload comparison missing standard-mode workspace dir and `tools.read_file.*` — now compared; a change disables the runtime.
+- disabled WeCom taking down the Console via `onFatal` — a disabled channel no longer starts its runtime; reports through channel status/503 instead.
+- Console draft drop + split save — draft hoisted to `ChannelPane`, `managed_runtimes` merged with the config save into one version-stamped request.
+
+Fixes were verified independently against the code (old code reproduces the failure, new code passes), not taken from the coder's own claim.
+
+The fifth P1 (confirmed-chat not entering the standard agent runtime) is judged **not a finding**: `docs/wecom.md:37-39` documents confirmed chat as a text-only private chat with no tools, and only standard paired mode / confirmed owner mode route through `agent.New`. The review read the owner's "owner turns route through the standard runtime" wider than the requirement. Owner decision: ship it.
+
+The P2/P3 notes (awareness package channel-agnosticism, standard-mode bash workspace, receipt ledger docs, unrelated test fixture) are not part of this item; track them separately.
+
+Moving to `ready/` for ship.
