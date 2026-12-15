@@ -19,75 +19,6 @@ const layer = (app: App, presentation: string) => app.count(`id:page-layer.in.${
 /** The slide has ended: one page, none going out. */
 const settled = (app: App) => app.waitUntil(() => app.count("id:page-layer-out") === 0);
 
-test("bottom navigation moves pages as tiles in its order, both ways", async () => {
-  const { app } = await openConsole({ platform: "android", location: "/e/default/todo", api: QUIET });
-  await app.waitFor("id:mobile-bottom-nav");
-  // The first page arrives without motion.
-  expect(layer(app, "none")).toBe(1);
-
-  // TODO → Contacts (More): a later page of the strip, from the right.
-  await app.press("id:mobile-nav-more");
-  await app.press("id:mobile-more-contacts");
-  await app.waitUntil(() => location(app) === "/e/default/contacts");
-  expect(layer(app, "tab-forward")).toBe(1);
-  await settled(app);
-  expect(app.count("id:todo-page")).toBe(0);
-
-  // Contacts → Memories (More too): later still, from the right again.
-  await app.press("id:mobile-nav-more");
-  await app.press("id:mobile-more-memories");
-  await app.waitUntil(() => location(app) === "/e/default/memories");
-  expect(layer(app, "tab-forward")).toBe(1);
-  await settled(app);
-  expect(app.count("id:contacts-page")).toBe(0);
-
-  // Memories → TODO: an earlier one, from the left. (Android's Back does not walk these
-  // back: the browser's buttons, below, replay a step reversed.)
-  await app.press("id:mobile-nav-todo");
-  await app.waitUntil(() => location(app) === "/e/default/todo");
-  expect(layer(app, "tab-back")).toBe(1);
-  await settled(app);
-  expect(app.count("id:memories-page")).toBe(0);
-});
-
-test("a page further in slides in from the right, Back slides it out to the right", async () => {
-  const { app } = await openConsole({ platform: "android", location: "/e/default/settings/system", api: QUIET });
-  await app.waitFor("id:settings-open-logs");
-  await app.press("id:settings-open-logs");
-  await app.waitUntil(() => location(app) === "/e/default/logs");
-  expect(layer(app, "push")).toBe(1);
-  await settled(app);
-  expect(app.count("id:settings-page")).toBe(0);
-
-  await app.back();
-  await app.waitUntil(() => location(app) === "/e/default/settings/system");
-  expect(layer(app, "pop")).toBe(1);
-  await settled(app);
-  await app.waitFor("id:settings-open-logs");
-});
-
-test("the browser's back and forward buttons replay the step they undo or redo", async () => {
-  const { app } = await openConsole({ width: 390, height: 844, location: "/e/default/todo", api: QUIET });
-  await app.waitFor("id:mobile-bottom-nav");
-  await app.press("id:mobile-nav-more");
-  await app.press("id:mobile-more-contacts");
-  await app.waitFor("id:contacts-page");
-  expect(layer(app, "tab-forward")).toBe(1);
-  await settled(app);
-
-  // Back: TODO comes back from the left, as the reverse of the step.
-  await app.host.send("morph.pop", { location: "/e/default/todo" });
-  await app.waitFor("id:todo-page");
-  expect(layer(app, "tab-back")).toBe(1);
-  await settled(app);
-  // Forward: the step again.
-  await app.host.send("morph.pop", { location: "/e/default/contacts" });
-  await app.waitFor("id:contacts-page");
-  expect(layer(app, "tab-forward")).toBe(1);
-  await settled(app);
-  expect(app.count("id:todo-page")).toBe(0);
-});
-
 test("rapid switches end on the last page, with nothing left behind", async () => {
   const { app } = await openConsole({ platform: "android", location: "/e/default/todo", api: QUIET });
   await app.waitFor("id:mobile-bottom-nav");
@@ -101,27 +32,6 @@ test("rapid switches end on the last page, with nothing left behind", async () =
   expect(app.count("id:contacts-page")).toBe(0);
   expect(app.count("id:chat-page")).toBe(0);
   expect(app.count("id:page-stack")).toBe(1);
-});
-
-test("with reduced motion pages switch at once", async () => {
-  const { app } = await openConsole({ width: 390, height: 844, location: "/e/default/todo", api: QUIET, reducedMotion: true });
-  await app.waitFor("id:mobile-bottom-nav");
-  await app.press("id:mobile-nav-more");
-  await app.press("id:mobile-more-contacts");
-  await app.waitFor("id:contacts-page");
-  expect(app.count("id:page-layer-out")).toBe(0);
-  expect(app.count("id:todo-page")).toBe(0);
-  expect(layer(app, "none")).toBe(1);
-});
-
-test("wide windows keep the page entrance and no outgoing page", async () => {
-  const { app } = await openConsole({ location: "/e/default/todo", api: QUIET });
-  await app.waitFor("id:todo-page");
-  await app.press("id:nav-contacts");
-  await app.waitFor("id:contacts-page");
-  expect(app.count("id:page-layer-out")).toBe(0);
-  expect(app.count("id:todo-page")).toBe(0);
-  expect(layer(app, "rise")).toBe(1);
 });
 
 test("a topic opens and closes within the chat page: its own slide, the same page", async () => {

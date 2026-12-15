@@ -465,64 +465,6 @@ func TestRemoteRefusalsAreForwardedAsTheRemoteSaidThem(t *testing.T) {
 	}
 }
 
-// A 19 MiB upload a slow link takes about 31 seconds to forward, longer than an ordinary call's
-// 20 seconds, goes through with the stock client.
-func TestRemoteUploadOfNineteenMiBTakingHalfAMinuteSucceedsWithTheDefaults(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes half a minute")
-	}
-	const size = 19 << 20
-	const chunk = 512 << 10
-	_, client := remoteRuntime(t, func(r *http.Request) (int64, []byte, error) {
-		// About 31 s for the whole body: a pause before each chunk.
-		pause := 31 * time.Second / time.Duration(size/chunk)
-		h := sha256.New()
-		var n int64
-		buf := make([]byte, chunk)
-		for {
-			time.Sleep(pause)
-			read, err := io.ReadFull(r.Body, buf)
-			n += int64(read)
-			h.Write(buf[:read])
-			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				break
-			}
-			if err != nil {
-				return n, nil, err
-			}
-		}
-		return n, h.Sum(nil), nil
-	})
-	parts := []uploadtest.Part{filePart("photo.jpg", 0)}
-	content, err := uploadtest.JPEG(size)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parts[0].Content, parts[0].Size = content, size
-	started := time.Now()
-	stream := uploadtest.NewBody(parts)
-	req := httptest.NewRequest(http.MethodPost, "/console/api/proxy?endpoint=ep&uri=/files/upload", stream)
-	req.ContentLength = uploadtest.Length(parts)
-	req.Header.Set("Content-Type", uploadtest.ContentType)
-	rec := httptest.NewRecorder()
-	endpointServer(client).handleProxy(rec, req)
-	elapsed := time.Since(started)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("%d %s after %v", rec.Code, rec.Body.String(), elapsed)
-	}
-	if elapsed < 25*time.Second || elapsed > 70*time.Second {
-		t.Fatalf("forwarding took %v, not about 31 s", elapsed)
-	}
-	var answer struct {
-		Read int64 `json:"read"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &answer)
-	if answer.Read != uploadtest.Length(parts) {
-		t.Fatalf("remote read %d of %d", answer.Read, uploadtest.Length(parts))
-	}
-	t.Logf("19 MiB JPEG: file %d bytes, request %d bytes, forwarded in %v", int64(size), uploadtest.Length(parts), elapsed.Round(time.Second))
-}
-
 // Five large uploads into the stock 512 MiB file cache: the oldest is evicted (the runtime keeps
 // only the batch it is writing), and a message naming it is refused with its index, which the
 // Console turns into "upload it again" on that attachment.

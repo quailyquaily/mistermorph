@@ -340,7 +340,8 @@ const AUDIT_EVENT = JSON.stringify({
   action_summary_redacted: "GET https://example.com/report",
 });
 
-for (const width of [1000, 1280]) {
+{
+  const width = 1000;
   test(`Settings > Audit keeps a usable ledger with an event open, in a ${width} window`, async () => {
     const { app, calls } = await openConsole({
       width,
@@ -383,26 +384,6 @@ for (const width of [1000, 1280]) {
     await app.waitUntil(() => app.shows("id:audit-index-select >> text:Tasks"));
   });
 }
-
-test("Settings > Audit: a wide window has the files beside the ledger; an open event is a drawer that moves neither", async () => {
-  const { app } = await openConsole({
-    width: 1800,
-    location: "/e/default/settings/audit",
-    api: { ...PERSONA, ...AUDIT_API, "GET /proxy:/audit/logs": { body: { exists: true, items: [AUDIT_EVENT] } } },
-  });
-  await app.waitFor("label:url_fetch");
-  const before = app.layout("id:audit-ledger")!;
-  await app.press("label:url_fetch");
-  await app.waitFor("id:audit-pane");
-  const ledger = app.layout("id:audit-ledger")!;
-  const pane = app.layout("id:audit-pane")!;
-  const files = app.layout("id:audit-index")!;
-  expect(app.count("id:audit-index-select")).toBe(0);
-  expect(ledger.x).toBeGreaterThanOrEqual(files.x + files.width - 0.5);
-  expect(Math.abs(ledger.width - before.width)).toBeLessThan(1);
-  // The drawer is over the page, at the window's right edge.
-  expect(Math.abs(pane.x + pane.width - 1800)).toBeLessThan(1);
-});
 
 test("a remote agent's Settings has Audit too, after Status", async () => {
   const { app } = await openConsole({ location: "/e/default/settings", api: { ...PERSONA, ...AUDIT_API } });

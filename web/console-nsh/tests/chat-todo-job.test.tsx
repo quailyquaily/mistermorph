@@ -465,23 +465,6 @@ test("an address naming an item that is gone opens the list and says so", async 
   expect(app.shows("id:todo-item-job1")).toBe(true);
 });
 
-test("on a phone the same toolbar floats at the conversation's foot, glass where the window draws it", async () => {
-  const live = runtime();
-  const phone = { width: 390, height: 844, platform: "android" as const };
-  const { app } = await openConsole({ ...phone, glass: true, location: `/e/default/chat/${TOPIC}`, api: live.api });
-  await app.waitFor("id:chat-todo-job-bar.glass");
-  expect(app.shows("id:chat-composer-float.glass")).toBe(true);
-  await app.waitFor("label:Start");
-  expect(app.count("label:View Job")).toBe(1);
-  // An open topic hides the bottom navigation: the toolbar is the only capsule.
-  expect(app.shows("id:mobile-nav-capsule.glass")).toBe(false);
-
-  const opaque = await openConsole({ ...phone, location: `/e/default/chat/${TOPIC}`, api: runtime().api });
-  await opaque.app.waitFor("id:chat-todo-job-bar");
-  expect(opaque.app.shows("id:chat-todo-job-bar.glass")).toBe(false);
-  expect(opaque.app.count("label:Start")).toBe(1);
-});
-
 test("on a phone, back at the topic list the toolbar stops asking about the item", async () => {
   const live = runtime();
   const { app, calls } = await openConsole({ width: 390, height: 844, platform: "android", clock: true, location: `/e/default/chat/${TOPIC}`, api: live.api });

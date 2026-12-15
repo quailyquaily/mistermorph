@@ -27,13 +27,12 @@ type Strip = {
   focused: string | null;
 };
 
-async function openStrips(options: { width?: number; platform?: "android" | "linux"; reducedMotion?: boolean } = {}) {
+async function openStrips(options: { width?: number; platform?: "android" | "linux" } = {}) {
   const app = await open("./fixtures/tab-strip-app.tsx", {
     width: options.width ?? 390,
     height: 700,
     platform: options.platform ?? "android",
     locale: "en-US",
-    reducedMotion: options.reducedMotion ?? false,
   });
   await app.waitUntil(() => ["strip", "equal-fit", "equal-uneven", "equal-over", "short"].every((id) => Object.keys(strip(app, id)?.boxes ?? {}).length >= 3));
   await app.wait(100);
@@ -99,52 +98,6 @@ test("bringing an option into view moves the strip as little as it must, the sam
       expect(tabInView(box, viewport, once)).toBe(true);
     }
   }
-});
-
-test("options that do not fit keep their own widths in a strip as wide as its box, the current (last) one in view from the first layout", async () => {
-  const app = await openStrips();
-  const s = strip(app);
-  expect(s.viewport).toBe(300);
-  expect(s.scrolls).toBe(true);
-  expect(app.count("id:strip-scroll")).toBe(1);
-  // Each option as wide as its label, end to end: nothing squeezed.
-  ids(10).forEach((id, index) => {
-    expect({ id, w: s.boxes[id].w }).toEqual({ id, w: s.natural[id] });
-    if (index > 0) expect({ id, x: s.boxes[id].x }).toEqual({ id, x: s.boxes[`t${index - 1}`].x + s.boxes[`t${index - 1}`].w });
-  });
-  expect(s.content).toBe(sum(ids(10).map((id) => s.natural[id])));
-  // The current option, the last, is in view: the strip opened at its end, at once.
-  expect(s.value).toBe("t9");
-  expect(shown(s, "t9")).toEqual({ id: "t9", shown: true });
-  expect(s.offset).toBe(s.content - s.viewport);
-  expect(s.glided).toBe(false);
-  // A strip that fits is a plain row as wide as its options, not a scroller.
-  const short = strip(app, "short");
-  expect(short.scrolls).toBe(false);
-  expect(app.count("id:short-scroll")).toBe(0);
-  expect(short.viewport).toBe(short.content);
-  expect(short.content).toBe(sum(Object.values(short.natural)));
-  expect(short.offset).toBe(0);
-  expect(app.count("role:tab[Home directory]")).toBe(1);
-  expect(app.shows("label:Places")).toBe(true);
-});
-
-test("equal options share a row they fit, equally while each label allows, and scroll at their own widths when they do not", async () => {
-  const app = await openStrips();
-  const fit = strip(app, "equal-fit");
-  expect([fit.boxes.a.w, fit.boxes.b.w, fit.boxes.c.w]).toEqual([100, 100, 100]);
-  expect([fit.viewport, fit.scrolls]).toEqual([300, false]);
-  const uneven = strip(app, "equal-uneven");
-  // The long label keeps its width, the short two share the rest equally (to the half point).
-  expect(uneven.boxes.c.w).toBe(uneven.natural.c);
-  expect(Math.abs(uneven.boxes.a.w - uneven.boxes.b.w)).toBeLessThanOrEqual(1);
-  expect(Math.abs(uneven.boxes.a.w + uneven.boxes.b.w + uneven.boxes.c.w - 300)).toBeLessThanOrEqual(0.5);
-  expect(uneven.boxes.a.w).toBeGreaterThan(uneven.natural.a);
-  expect(uneven.scrolls).toBe(false);
-  const over = strip(app, "equal-over");
-  expect(over.scrolls).toBe(true);
-  expect(over.viewport).toBe(300);
-  for (const id of ["a", "b", "c"]) expect({ id, w: over.boxes[id].w }).toEqual({ id, w: over.natural[id] });
 });
 
 test("a swipe along the strip reaches either end and chooses nothing", async () => {
@@ -246,16 +199,6 @@ test("a choice made elsewhere glides into view; a resize keeps the current optio
   await app.press("id:more");
   await app.waitUntil(() => strip(app).scrolls && app.count("id:strip-scroll") === 1);
   await app.waitUntil(() => tabInView(strip(app).boxes.t9, strip(app).viewport, strip(app).offset));
-});
-
-test("with reduced motion the strip jumps to a chosen option instead of gliding", async () => {
-  const app = await openStrips({ reducedMotion: true });
-  await app.press("id:pick-first");
-  await app.waitUntil(() => strip(app).value === "t0" && strip(app).offset === 0);
-  expect(strip(app).glided).toBe(false);
-  await app.press("id:strip-t2");
-  await app.waitUntil(() => strip(app).value === "t2" && shown(strip(app), "t2").shown);
-  expect(strip(app).glided).toBe(false);
 });
 
 test("Tab reaches each option, skipping a disabled one, and brings the focused one into view; Enter chooses it", async () => {

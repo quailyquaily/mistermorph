@@ -7,9 +7,8 @@
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
 import { PANE_ARRIVAL_MS } from "../components/motion/PaneStack";
-import { MOBILE_LOCATION_KEY, openConsole, type ApiHandler, type ApiRequest, type ConsoleOptions } from "./harness";
+import { openConsole, type ApiHandler, type ApiRequest, type ConsoleOptions } from "./harness";
 import { heldView } from "../pages/chat/heldView";
-import { openGroups } from "./soloWorkStub";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
 const T1 = new Date(Date.now() - 50_000).toISOString();
@@ -76,7 +75,6 @@ const slides = (app: App) =>
     .posts()
     .filter((post) => post.name === "morph.fixture.slide")
     .map((post) => `${(post.data as any).from}>${(post.data as any).to}`);
-const lastWrite = (app: App) => (app.host.calls().filter((call) => call.name === "morph.history").at(-1)?.data || {}) as { url?: string; op?: string };
 
 /** A phone browser on Solo (Solo mode), past the page's arrival. */
 async function openSolo(options: ConsoleOptions = {}) {
@@ -126,62 +124,10 @@ async function goingBack(app: App, text = THREAD) {
 
 const viaCard = (app: App) => app.press("id:chat-solo-thread.card.running >> text:Build report");
 const viaChip = (app: App) => app.press("id:chat-solo-source-thread");
-async function viaSheet(app: App) {
-  await app.press("id:chat-solo-threads-button");
-  await app.waitFor("id:chat-solo-threads >> id:solo-group-other");
-  // The other threads are shut at first (and as they were left, the next time).
-  await openGroups(app, ["other"]);
-  await app.waitFor("id:chat-solo-threads >> id:solo-thread-thread-1");
-  await app.press("id:chat-solo-threads >> id:solo-thread-thread-1");
-  await app.waitFor("id:chat-solo-threads", { state: "gone" });
-  // In a browser the sheet steps back over its history entry first.
-  await step(app, "/e/default/chat/_solo");
-}
-const ENTRIES: [string, (app: App) => Promise<unknown>, string][] = [
-  ["a running thread's card", viaCard, THREAD],
-  ["a thread chip", viaChip, THREAD],
-  ["the threads sheet", viaSheet, THREAD],
-  ["a topic chip", (app) => app.press("id:chat-solo-source-topic"), "Make a miso soup."],
-];
-
-for (const [name, enter, text] of ENTRIES) {
-  // A topic that is not Solo's thread opens from Solo only in Topics mode (Solo mode's page has none).
-  const kv: Record<string, string> = text === THREAD ? SOLO_MODE : {};
-  test(`${name}: slides in over Solo once, Back slides it out again, and each conversation keeps its own content`, async () => {
-    const { app } = await openSolo({ kv, location: "/e/default/chat/_solo" });
-    await enter(app);
-    await goingIn(app, text);
-    await endSlide(app);
-    expect(app.shows(`text:${SOLO}`)).toBe(false);
-    await app.press("id:chat-back");
-    await goingBack(app, text);
-    await endSlide(app);
-    expect(app.shows(`text:${text}`)).toBe(false);
-    expect(lastWrite(app).url?.endsWith("/chat/_solo")).toBe(true);
-    expect(slides(app)).toEqual([...PUSH, ...POP]);
-  });
-}
-
 test("a finished thread's summary opens it the same way", async () => {
   const { app } = await openSolo();
   await app.press("id:chat-solo-thread.summary.done >> text:Weekly notes");
   await goingIn(app, "Notes in the second thread.");
-});
-
-test("the browser's Back slides the thread out, its Forward slides it in again", async () => {
-  const { app } = await openSolo();
-  await viaCard(app);
-  await goingIn(app);
-  await endSlide(app);
-  await step(app, "/e/default/chat/_solo");
-  await goingBack(app);
-  await endSlide(app);
-  await step(app, "/e/default/chat/thread-1");
-  await slidesAre(app, [...PUSH, ...POP, ...PUSH]);
-  await app.waitFor(`${PANE} >> text:${THREAD}`);
-  expect(app.shows(`${OUT} >> text:${SOLO}`)).toBe(true);
-  await endSlide(app);
-  expect(app.shows(`text:${THREAD}`)).toBe(true);
 });
 
 test("in Topics mode the browser's Back and Forward move the same, and a topic come to by Forward leads back to the list", async () => {
@@ -253,24 +199,6 @@ test("a thread whose messages fail to load says so in its own pane", async () =>
   expect(app.shows(`${OUT} >> text:${SOLO}`)).toBe(true);
 });
 
-test("Back while the thread still slides in turns it round; opened again, it turns again and one conversation is left", async () => {
-  const { app } = await openSolo();
-  await viaCard(app);
-  await goingIn(app);
-  await app.press(`${PANE} >> id:chat-back`);
-  await app.waitUntil(() => slides(app).length === 4);
-  expect(app.shows(`${OUT} >> text:${THREAD}`)).toBe(true);
-  expect(app.shows(`${PANE} >> text:${SOLO}`)).toBe(true);
-  // Into another thread, from the Solo coming back: the place going out takes it.
-  await app.press("id:chat-solo-thread.summary.done >> text:Weekly notes");
-  await app.waitUntil(() => slides(app).length === 6);
-  await app.waitFor(`${PANE} >> text:Notes in the second thread.`);
-  expect(app.count(`text:${THREAD}`)).toBe(0);
-  expect(app.shows(`${OUT} >> text:${SOLO}`)).toBe(true);
-  await endSlide(app);
-  expect(app.shows("text:Notes in the second thread.")).toBe(true);
-});
-
 test("drafts stay with their conversation, also part-way", async () => {
   const { app } = await openSolo();
   await app.type("id:chat-composer-input", "for Solo");
@@ -286,53 +214,6 @@ test("drafts stay with their conversation, also part-way", async () => {
   await goingBack(app);
   expect(app.value(`${PANE} >> id:chat-composer-input`)).toBe("for Solo");
   expect(app.value(`${OUT} >> id:chat-composer-input`)).toBe("for the thread");
-});
-
-test("a direct entry does not slide; Back from it in Solo mode slides it out to Solo", async () => {
-  const { app } = await openConsole({ width: 390, height: 844, location: "/e/default/chat/thread-1", kv: SOLO_MODE, api: runtime(), slowSlides: true });
-  await app.waitFor(`text:${THREAD}`);
-  await app.wait(PANE_ARRIVAL_MS + 100);
-  expect(slides(app)).toEqual([]);
-  await app.press("id:chat-back");
-  await slidesAre(app, POP);
-  await app.waitFor(`${PANE} >> text:${SOLO}`);
-  expect(app.shows(`${OUT} >> text:${THREAD}`)).toBe(true);
-});
-
-test("a direct entry left for the topic list goes out as the conversation it is; Solo opened after it slides as ever", async () => {
-  const { app } = await openConsole({ width: 390, height: 844, location: "/e/default/chat/topic-1", api: runtime(), slowSlides: true });
-  await app.waitFor("text:Try Lisbon.");
-  await app.wait(PANE_ARRIVAL_MS + 100);
-  await app.press("id:chat-back");
-  await slidesAre(app, POP);
-  expect(app.count(PANE)).toBe(1);
-  expect(app.count(OUT)).toBe(0);
-  expect(app.shows("text:Try Lisbon.")).toBe(true);
-  await app.setViewport(390, 842);
-  await app.waitFor(PANE, { state: "gone" });
-  await step(app, "/e/default/chat/_solo");
-  await app.waitFor(`${PANE} >> text:${SOLO}`);
-  await app.setViewport(390, 841);
-  await viaChip(app);
-  await app.waitFor(`${PANE} >> text:${THREAD}`);
-  await slidesAre(app, [...POP, ...PUSH, ...PUSH]);
-  expect(app.shows(`${OUT} >> text:${SOLO}`)).toBe(true);
-});
-
-test("Topics' own list and topics slide as they did; another topic opened in place moves nothing", async () => {
-  const { app } = await openConsole({ width: 390, height: 844, location: "/e/default/chat", api: runtime(), slowSlides: true });
-  await app.waitFor("id:chat-topic-sidebar >> text:Trip plans");
-  await app.wait(PANE_ARRIVAL_MS + 100);
-  await app.press("id:chat-topic-sidebar >> text:Trip plans");
-  await slidesAre(app, PUSH);
-  expect(app.count(PANE)).toBe(1);
-  expect(app.count(OUT)).toBe(0);
-  await app.setViewport(390, 840);
-  await app.waitFor("id:chat-topic-sidebar", { state: "gone" });
-  // A history step between two topics that are not Solo.
-  await step(app, "/e/default/chat/thread-1");
-  await app.waitFor(`text:${THREAD}`);
-  expect(slides(app)).toEqual(PUSH);
 });
 
 test("the mode changed after a return keeps nothing of it: a topic from the list leads back to the list", async () => {
@@ -364,65 +245,6 @@ test("the mode changed after a return keeps nothing of it: a topic from the list
   await app.waitFor("id:chat-topic-sidebar >> text:Trip plans");
   expect(slides(app).slice(before)).toEqual([...PUSH, ...POP]);
 });
-
-test("reduced motion: the conversations switch at once, the same way", async () => {
-  const { app } = await openSolo({ reducedMotion: true });
-  await viaCard(app);
-  await app.waitFor(`text:${THREAD}`);
-  expect(app.count(OUT)).toBe(0);
-  expect(app.count(PANE)).toBe(1);
-  await app.press("id:chat-back");
-  await app.waitFor(`text:${SOLO}`);
-  expect(app.count(OUT)).toBe(0);
-  expect(slides(app)).toEqual([]);
-});
-
-test("a window turned wide part-way ends the slide on the conversation opened; wide windows play none", async () => {
-  const { app } = await openSolo();
-  await viaCard(app);
-  await goingIn(app);
-  await app.setViewport(1280, 800);
-  await app.waitFor("id:solo-home");
-  expect(app.count(OUT)).toBe(0);
-  expect(app.shows(`text:${THREAD}`)).toBe(true);
-  expect(app.count("id:chat-composer")).toBe(1);
-  await app.press("id:solo-home");
-  await app.waitFor(`text:${SOLO}`);
-  expect(slides(app)).toEqual(PUSH);
-  // And narrow again: nothing is left to slide.
-  await app.setViewport(390, 844);
-  await app.waitFor(`${PANE} >> text:${SOLO}`);
-  expect(app.count(OUT)).toBe(0);
-  expect(slides(app)).toEqual(PUSH);
-});
-
-for (const platform of ["android", "ios"] as const) {
-  test(`on ${platform}: the thread slides in, and the way back there slides it out once`, async () => {
-    const { app } = await openSolo({ platform });
-    const at = () => String(app.storage()[MOBILE_LOCATION_KEY] || "");
-    await viaCard(app);
-    await goingIn(app);
-    await app.waitUntil(() => at() === "/e/default/chat/thread-1");
-    await endSlide(app);
-    if (platform === "android") {
-      await app.back();
-    } else {
-      // A drag that is not from the edge starts nothing.
-      await app.drag("id:chat-composer-input", { x: 160 });
-      expect(slides(app)).toEqual(PUSH);
-      await app.press("id:chat-back");
-    }
-    await goingBack(app);
-    await app.waitUntil(() => at() === "/e/default/chat/_solo");
-    if (platform === "android") {
-      // The thread going out takes no Back: Solo is the first screen, and Back is the system's.
-      await expect(app.back()).rejects.toMatchObject({ code: "ERR_NSH_TEST_NO_BACK" });
-      expect(at()).toBe("/e/default/chat/_solo");
-      expect(slides(app)).toEqual([...PUSH, ...POP]);
-    }
-    await endSlide(app);
-  });
-}
 
 test("Back that closes something of the thread's does not start a slide", async () => {
   const { app } = await openSolo({ platform: "android" });

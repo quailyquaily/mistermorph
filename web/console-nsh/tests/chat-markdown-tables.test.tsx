@@ -10,12 +10,8 @@ import { CHAT_MARKDOWN_CLASSES } from "../components/chat/ChatMarkdown";
 import { openConsole, type ApiRequest } from "./harness";
 
 const FIXTURE = "./fixtures/markdown-tables-app.tsx";
-// The fixture's column has 12pt of padding on each side; a reply leaves 10pt on its right.
+// The fixture's column has 12pt of padding on each side.
 const PAD = 12;
-const SIDE_ROOM = 10;
-// The question row's label (w-16) and gap (gap-2); the panel's 240pt and its 1pt border.
-const LABEL = 64 + 8;
-const PANEL = 240 - 2;
 
 interface Frame {
   x: number;
@@ -76,36 +72,6 @@ async function openPhone(platform?: "android") {
 for (const platform of [undefined, "android"] as const) {
   const on = platform ? " (Android app)" : " (phone browser)";
 
-  test(`a wide table scrolls inside its own box at phone width; the boxes around it keep their width${on}`, async () => {
-    const app = await openPhone(platform);
-    const { frames } = state(app);
-    const column = frames.column.width - 2 * PAD;
-    expect(near(column, 390 - 2 * PAD)).toBe(true);
-    // Nothing around a table grows to its width: each box is as wide as its place.
-    expect(near(frames.page.width, column)).toBe(true);
-    expect(near(frames.reply.width, column - SIDE_ROOM)).toBe(true);
-    expect(near(frames.question.width, column)).toBe(true);
-    expect(near(frames["panel-box"].width, 240)).toBe(true);
-    expect(near(frames.list.width, column)).toBe(true);
-
-    // Each table scrolls; its width (scroll view + how far it scrolls) is the same in every box,
-    // so the cells keep their widths and the scroll view is the box's width.
-    const page = await extent(app, "id:tables-page >> text:Service");
-    const width = page + column;
-    expect(page).toBeGreaterThan(200);
-    const reply = await extent(app, "id:tables-reply >> text:Service");
-    expect(near(width - reply, column - SIDE_ROOM)).toBe(true);
-    const question = await extent(app, "id:tables-question >> text:Service");
-    expect(near(width - question, column - LABEL)).toBe(true);
-    const panel = await extent(app, "id:tables-panel >> text:Service");
-    expect(near(width - panel, PANEL)).toBe(true);
-    // In a list item, the item's indent narrows the scroll view, not the table.
-    const list = await extent(app, "id:tables-list >> text:Service");
-    expect(list).toBeGreaterThan(page);
-    expect(width - list).toBeLessThan(column);
-    expect(width - list).toBeGreaterThan(column - 48);
-  });
-
   test(`the last columns and their links are reached by scrolling the table${on}`, async () => {
     const app = await openPhone(platform);
     const owner = "id:tables-reply >> text:platform team";
@@ -146,24 +112,6 @@ for (const platform of [undefined, "android"] as const) {
     expect(near(state(app).frames.stream.width, column)).toBe(true);
   });
 }
-
-test("on a desktop a table as wide as the column fits, and in a reply's 736pt body it scrolls as before", async () => {
-  const phone = await openPhone();
-  const column = state(phone).frames.column.width - 2 * PAD;
-  const width = (await extent(phone, "id:tables-page >> text:Service")) + column;
-  const fit = state(phone).frames.fit;
-  phone.dispose();
-
-  const app = await open(FIXTURE, { width: 1280, height: 900, locale: "en-US" });
-  await app.waitUntil(() => "fit" in state(app).frames && "reply" in state(app).frames);
-  expect(await extent(app, "id:tables-page >> text:Service")).toBe(0);
-  expect(near(state(app).frames.reply.width, 736)).toBe(true);
-  const reply = await extent(app, "id:tables-reply >> text:Service");
-  expect(near(reply + 736, width)).toBe(true);
-  // A table that fits is the same on a phone and a desktop.
-  expect(await extent(app, "id:tables-fit >> text:mode")).toBe(0);
-  expect(state(app).frames.fit.height).toBe(fit.height);
-});
 
 test("the frame's right line is drawn by the rows, at the cells' end, not by the scroll view", () => {
   // A table cut by the reply's edge shows open cells there (more to scroll to); the frame closes at

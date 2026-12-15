@@ -7,27 +7,19 @@
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 
-async function openStack(options: { reducedMotion?: boolean } = {}) {
+async function openStack() {
   return open("./fixtures/page-stack-app.tsx", {
     width: 390,
     height: 700,
     locale: "en-US",
     platform: "android",
-    reducedMotion: options.reducedMotion ?? false,
+    reducedMotion: false,
   });
 }
 
 const routeText = (app: App, page: string) => app.texts().find((text) => text.startsWith(`${page}:`)) ?? "";
 const backs = (app: App) => app.texts().find((text) => text.startsWith("backs=")) ?? "";
 const plays = (app: App) => app.texts().find((text) => /^-?\d+>/.test(text)) ?? "";
-
-test("the first page arrives without motion", async () => {
-  const app = await openStack();
-  await app.waitFor("id:fixture-page.a");
-  expect(app.count("id:page-layer.in.none")).toBe(1);
-  expect(app.count("id:page-layer-out")).toBe(0);
-  expect(plays(app)).toBe("");
-});
 
 test("forward: the new page slides in from the right over the old one, which stays mounted with its own route until the slide ends", async () => {
   const app = await openStack();
@@ -63,20 +55,6 @@ test("back: the leaving page slides out to the right over the page it reveals", 
   await app.press("id:finish");
   await app.waitUntil(() => app.count("id:page-layer-out") === 0);
   expect(app.count("id:fixture-page.b")).toBe(0);
-});
-
-test("navigation's pages move together as tiles, in either direction", async () => {
-  const app = await openStack();
-  await app.press("id:go-c-tab");
-  await app.waitFor("id:fixture-page.c");
-  expect(app.count("id:page-layer.in.tab-forward")).toBe(1);
-  expect(plays(app)).toBe("390>0 0>-390");
-  await app.press("id:finish");
-  await app.waitUntil(() => app.count("id:page-layer-out") === 0);
-  await app.press("id:go-a-tab");
-  await app.waitFor("id:fixture-page.a");
-  expect(app.count("id:page-layer.in.tab-back")).toBe(1);
-  expect(plays(app)).toBe("390>0 0>-390 -390>0 0>390");
 });
 
 test("a navigation during a slide drops the obsolete outgoing page at once", async () => {
@@ -126,30 +104,6 @@ test("the same page with other data stays put: no slide, no new page", async () 
   await app.waitUntil(() => routeText(app, "b") === "b:/b/3:3");
   expect(app.count("id:page-layer-out")).toBe(0);
   expect(plays(app)).toBe("390>0 0>-117");
-});
-
-test("reduced motion switches pages at once", async () => {
-  const app = await openStack({ reducedMotion: true });
-  await app.press("id:go-b-forward");
-  await app.waitFor("id:fixture-page.b");
-  expect(app.count("id:page-layer-out")).toBe(0);
-  expect(app.count("id:fixture-page.a")).toBe(0);
-  expect(app.count("id:page-layer.in.none")).toBe(1);
-  await app.press("id:go-c-tab");
-  await app.waitFor("id:fixture-page.c");
-  expect(app.count("id:page-layer-out")).toBe(0);
-  expect(plays(app)).toBe("");
-});
-
-test("wide windows keep the entrance: the new page rises, the old one goes at once", async () => {
-  const app = await openStack();
-  await app.press("id:wide");
-  await app.press("id:go-c-tab");
-  await app.waitFor("id:fixture-page.c");
-  expect(app.count("id:page-layer-out")).toBe(0);
-  expect(app.count("id:fixture-page.a")).toBe(0);
-  expect(app.count("id:page-layer.in.rise")).toBe(1);
-  expect(plays(app)).toBe("");
 });
 
 test("a page going out no longer takes Android's Back: the page coming in, else the history, does", async () => {

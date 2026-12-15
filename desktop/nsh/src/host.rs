@@ -40,8 +40,10 @@ use crate::{
 /// says how loud the microphone is (`morph.voice.level`, src/voice.rs), and the app plays the
 /// replies' sound on the system's player (`morph.audio.play`, src/speaker.rs). Both are named
 /// wherever the app runs, as `voiceRecord` is: without a recorder program the microphone says so
-/// when it is asked for (`morph.voice.support`).
-pub const FEATURES: [&str; 17] = [
+/// when it is asked for (`morph.voice.support`). `remoteServer`: the login page may choose a
+/// remote console server instead of the local core; the app then opens on it without starting the
+/// local core, and `morph.desktop.useLocal` goes back (`Desktop::remote_server`).
+pub const FEATURES: [&str; 18] = [
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -59,7 +61,12 @@ pub const FEATURES: [&str; 17] = [
     "windowAttention",
     "voiceLevel",
     "audioPlay",
+    "remoteServer",
 ];
+
+/// The saved value that names the remote console server the Console talks to instead of the
+/// local core (`SERVER_KEY` in web/console-nsh/lib/mobileHost.ts, which the phone app uses too).
+pub const REMOTE_SERVER_KEY: &str = "mistermorph_console_server_v1";
 
 /// Work for the main thread, where the window and GPUI's dialogs are.
 pub enum Ui {
@@ -75,6 +82,11 @@ pub enum Ui {
     Save { name: String, bytes: Vec<u8>, reply: HostReply },
     BackendReady(String),
     BackendFailed(String),
+    /// The Console opens on the remote server it saved, without the local core.
+    OpenRemote,
+    /// Back to the local core from a run that opened on a remote server: start it, then open the
+    /// Console on it again.
+    UseLocal,
     /// Installs a performance monitor in the app's engine (`true`) or takes it out: Settings ›
     /// Runtime watches the VM only while it is open, as a monitor wakes the engine every second.
     VmWatch(bool),
@@ -123,6 +135,30 @@ impl Desktop {
         proxy: Arc<crate::proxy::Launch>,
         ui: UnboundedSender<Ui>,
     ) -> Desktop {
+        Desktop::with_stores(
+            log,
+            started_at,
+            config_path,
+            auto_update,
+            supervisor,
+            proxy,
+            ui,
+            KvStore::load(crate::paths::kv_file()),
+            AppState::load(crate::paths::app_state_file().as_deref()),
+        )
+    }
+
+    fn with_stores(
+        log: Arc<DesktopLog>,
+        started_at: Instant,
+        config_path: Option<PathBuf>,
+        auto_update: AutoUpdate,
+        supervisor: Supervisor,
+        proxy: Arc<crate::proxy::Launch>,
+        ui: UnboundedSender<Ui>,
+        kv: KvStore,
+        app_state: AppState,
+    ) -> Desktop {
         Desktop {
             log,
             started_at,
@@ -132,10 +168,10 @@ impl Desktop {
             proxy,
             ui,
             origin: Mutex::new(String::new()),
-            kv: Mutex::new(KvStore::load(crate::paths::kv_file())),
+            kv: Mutex::new(kv),
             kv_changed: Condvar::new(),
             session: Mutex::new(BTreeMap::new()),
-            app_state: Mutex::new(AppState::load(crate::paths::app_state_file().as_deref())),
+            app_state: Mutex::new(app_state),
             files: Mutex::new(Registry::default()),
             voice: crate::voice::Recorder::new(crate::voice::Recorder::default_parent()),
             speaker: Arc::new(crate::speaker::Speaker::new(crate::voice::Recorder::default_parent())),
@@ -214,6 +250,12 @@ impl Desktop {
         let saved = lock(&self.kv).set(key, value);
         self.kv_changed.notify_all();
         saved
+    }
+
+    /// The remote console server the Console chose on its login page instead of the local core, as
+    /// it saved it; none on the local core.
+    pub fn remote_server(&self) -> Option<String> {
+        lock(&self.kv).values().get(REMOTE_SERVER_KEY).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
     }
 
     /// The Console's session token, saved in the local store when the user logs in.
@@ -667,6 +709,23 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         d.ui(Ui::Restart);
     });
 
+    // Back to the local core: the remote server is forgotten here too, so that the Console the
+    // app opens on the started core does not read it again. `true`: the core is starting, and the
+    // app opens again; `false`: it runs already, and the Console only points at it.
+    let d = desktop.clone();
+    host.handle("morph.desktop.useLocal", move |call| {
+        if let Err(err) = d.set_value("local", REMOTE_SERVER_KEY, None) {
+            d.log.line(&format!("desktop_window forget remote server failed: {err}"));
+            return call.reject(err);
+        }
+        let starting = d.origin().is_empty();
+        d.log.line(&format!("desktop_window use local core starting={starting}"));
+        call.resolve(json!(starting));
+        if starting {
+            d.ui(Ui::UseLocal);
+        }
+    });
+
     let d = desktop.clone();
     host.handle("morph.desktop.quit", move |call| {
         call.resolve(Value::Null);
@@ -738,7 +797,30 @@ mod tests {
         let log = Arc::new(DesktopLog::none());
         let supervisor = Supervisor::spawn(crate::backend::BackendConfig::new(None), log.clone());
         let proxy = Arc::new(crate::proxy::Launch::new(Vec::new(), None, Arc::new(crate::proxy_secret::MemoryStore::default())));
-        Arc::new(Desktop::new(log, Instant::now(), None, AutoUpdate::default(), supervisor, proxy, ui))
+        Arc::new(Desktop::with_stores(
+            log,
+            Instant::now(),
+            None,
+            AutoUpdate::default(),
+            supervisor,
+            proxy,
+            ui,
+            KvStore::default(),
+            AppState::default(),
+        ))
+    }
+
+    #[test]
+    fn a_saved_remote_server_is_read_as_saved() {
+        let desktop = test_desktop();
+        desktop.set_value("local", REMOTE_SERVER_KEY, None).unwrap();
+        assert_eq!(desktop.remote_server(), None);
+        desktop.set_value("local", REMOTE_SERVER_KEY, Some(" https://morph.example.com/console ".into())).unwrap();
+        assert_eq!(desktop.remote_server(), Some("https://morph.example.com/console".to_owned()));
+        // A blank value is the local core.
+        desktop.set_value("local", REMOTE_SERVER_KEY, Some("  ".into())).unwrap();
+        assert_eq!(desktop.remote_server(), None);
+        desktop.set_value("local", REMOTE_SERVER_KEY, None).unwrap();
     }
 
     #[test]
@@ -832,6 +914,7 @@ mod tests {
             "installUpdate",
             "voiceLevel",
             "audioPlay",
+            "remoteServer",
         ] {
             assert!(FEATURES.contains(&feature));
         }

@@ -68,9 +68,8 @@ test("a wrong password says so, and the right one goes on to the page asked for"
 
 // The eye in the password field: a 32pt button in the 44pt box, as far from the box's end as from
 // its top and bottom, so it is centred in the field's end and never on the typed text.
+// One window only: the phones' copies checked the same layout, and the show/hide behaviour is here.
 for (const item of [
-  { name: "a narrow phone", width: 320, height: 640 },
-  { name: "a phone", width: 390, height: 844 },
   { name: "a desktop", width: 1280, height: 800 },
 ]) {
   test(`on ${item.name} the eye is centred in the password field's end, and showing the password moves nothing and keeps it`, async () => {

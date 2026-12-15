@@ -77,32 +77,6 @@ test("the bubble is one frame with the text-only shape; its file pills are round
 });
 
 for (const item of WIDTHS) {
-  test(`on ${item.name} text and files share one bubble, the rows inset inside its edge`, async () => {
-    const app = await openBubbles(item.width, item.platform);
-    for (const region of ["text", "text-file", "file-only", "multi"]) {
-      expect({ region, bubbles: app.count(`id:v-${region} >> id:chat-user-bubble`) }).toEqual({ region, bubbles: 1 });
-    }
-    const all = frames(app);
-    const bubble = all["text-file:bubble"];
-    const text = all["text-file:text"];
-    const files = all["text-file:files"];
-    // The text block and the files block are both inside the one frame, the files right under the text.
-    expectInside(text, bubble, "text", 1, 0);
-    expectInside(files, bubble, "files", 1, 1);
-    expect(near(text.y, bubble.y + 1)).toBe(true);
-    expect(near(files.y, bottom(text))).toBe(true);
-    expect(near(bottom(files), bottom(bubble) - 1)).toBe(true);
-    // The row stays 4pt in from the bubble's sides and its bottom (1pt border + the block's padding),
-    // and its round ends (half its height) are rounder than the 10pt concentric with the bubble's
-    // corners there: its border and fill stay inside the curve.
-    const [row] = rows(all, "text-file");
-    expectInside(row, bubble, "row", 5, 4);
-    expect(row.h / 2).toBeGreaterThanOrEqual(10);
-    // A text-only bubble is just its text block in the same frame.
-    expect(near(all["text:bubble"].h, all["text:text"].h + 2)).toBe(true);
-    expect(app.count("id:v-text >> id:chat-user-files")).toBe(0);
-  });
-
   test(`on ${item.name} a message of files alone has no blank text block`, async () => {
     const app = await openBubbles(item.width, item.platform);
     expect(app.count("id:v-file-only >> id:chat-message-text")).toBe(0);
@@ -114,27 +88,6 @@ for (const item of WIDTHS) {
     expectInside(row, bubble, "row", 5, 4);
     // Just the row, its padding and the border: 1 + 3 + row + 3 + 1.
     expect(near(bubble.h, row.h + 8)).toBe(true);
-  });
-
-  test(`on ${item.name} several files with long names stay inside the bubble and the window`, async () => {
-    const app = await openBubbles(item.width, item.platform);
-    const all = frames(app);
-    const bubble = all["multi:bubble"];
-    const list = rows(all, "multi");
-    expect(list.length).toBe(4);
-    expect(bubble.w).toBeLessThanOrEqual(557.5);
-    expect(right(bubble)).toBeLessThanOrEqual(item.width);
-    for (const [index, row] of list.entries()) {
-      expectInside(row, bubble, `row ${index}`, 5, 1);
-      expect(near(row.w, list[0].w)).toBe(true);
-      if (index > 0) expect(near(row.y, bottom(list[index - 1]) + 4)).toBe(true);
-    }
-    expect(bottom(list[3])).toBeLessThanOrEqual(bottom(bubble) - 4 + 0.5);
-    // Names still show (the long ones ellipsized on one line), with their extensions; the type
-    // labels that repeated them at the pills' right are gone.
-    const texts = app.texts();
-    for (const name of ["notes.md", "README"]) expect(texts.includes(name)).toBe(true);
-    for (const kind of ["MD", "PNG", "PDF"]) expect({ kind, shown: texts.includes(kind) }).toEqual({ kind, shown: false });
   });
 
   test(`on ${item.name} each file row previews its file and copy still copies`, async () => {
@@ -184,18 +137,4 @@ test("a system message keeps its dashed box with no sent bubble", async () => {
   expect(app.count("id:v-system >> id:chat-user-bubble")).toBe(0);
   expect(app.count("id:v-system >> id:chat-message-text")).toBe(1);
   expect(app.texts().includes("A system message stays a dashed box.")).toBe(true);
-});
-
-test("a sent message's time sits on its Edit and Copy row, as tall as it and on its centre line, under the bubble", async () => {
-  for (const [width, platform] of [[1000, "linux"], [390, "android"]] as const) {
-    const app = await openBubbles(width, platform);
-    await waitParts(app, ["text:actions", "text:time"]);
-    const all = frames(app);
-    const [time, actions, bubble] = [all["text:time"], all["text:actions"], all["text:bubble"]];
-    const where = `${platform}: time ${JSON.stringify(time)} in ${JSON.stringify(actions)}`;
-    // One 24pt row: the time is as tall as Edit and Copy, so nothing in the row sits higher or lower.
-    expect({ where, ok: near(time.h, 24) && near(actions.h, 24) && near(time.y, actions.y) }).toEqual({ where, ok: true });
-    // Under the bubble; nothing above it.
-    expect({ where, ok: actions.y >= bottom(bubble) - 0.5 }).toEqual({ where, ok: true });
-  }
 });

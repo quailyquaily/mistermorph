@@ -219,7 +219,8 @@ impl Shell {
         }
     }
 
-    /// Restarts the backend, then the app: from the console after setup, or the error view.
+    /// Restarts the backend, then the app: from the console after setup, the error view, or going
+    /// back to the local core from a remote server (`Ui::UseLocal`).
     fn restart(&mut self, cx: &mut Context<Self>) {
         // A restart starts the backend with the launch's state again; a blocked start has none.
         if matches!(self.state, State::Starting | State::Blocked) {
@@ -275,12 +276,20 @@ impl Shell {
             Ui::Save { name, bytes, reply } => self.save(name, bytes, reply, cx),
             Ui::BackendReady(addr) => {
                 self.desktop.set_origin(format!("http://{addr}"));
-                self.app.read(cx).load(NshApp::Js(self.bundle.clone()));
-                self.state = State::Running;
-                let focus = self.app.read(cx).focus_handle(cx);
-                window.focus(&focus, cx);
-                self.send_visibility(window);
-                cx.notify();
+                self.open_console(window, cx);
+            }
+            // Only from the start: no local core, the Console talks to the remote server it saved.
+            Ui::OpenRemote => {
+                if matches!(self.state, State::Starting) {
+                    self.desktop.log.line("desktop_window opens on the remote server; the local core is not started");
+                    self.open_console(window, cx);
+                }
+            }
+            // The local core starts as after a restart, and the Console opens again on it.
+            Ui::UseLocal => {
+                if self.desktop.origin().is_empty() {
+                    self.restart(cx);
+                }
             }
             Ui::BackendFailed(detail) => {
                 // The diagnostics go through the log's filter too.
@@ -297,6 +306,16 @@ impl Shell {
                 self.app.read(cx).set_perf_monitor(monitor);
             }
         }
+    }
+
+    /// Loads the Console (its boot data says which server it talks to) and shows it.
+    fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.app.read(cx).load(NshApp::Js(self.bundle.clone()));
+        self.state = State::Running;
+        let focus = self.app.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.send_visibility(window);
+        cx.notify();
     }
 
     fn pick_files(&self, multiple: bool, accept: String, reply: HostReply, cx: &mut Context<Self>) {

@@ -1,5 +1,5 @@
 // An opt-in layout probe for tests: a list hears where its parts lie on the page (`onPartLayout`),
-// so a fixture can check their geometry (tests/topic-status-alignment.test.tsx). With no listener
+// so a fixture can check their geometry (tests/fixtures/topic-head-icons-app.tsx). With no listener
 // it adds nothing to the views. Buttons that take no ref (nsh/base `Button`, `TipButton`) are
 // placed from their `onLayout` bounds inside a parent that is measured (`report` with `inner`).
 import type { ViewRef } from "nsh";

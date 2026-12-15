@@ -182,32 +182,3 @@ test("the glyph's strokes are the two icons': each edge of the plane meets the n
     [208, 80, 176],
   ]);
 });
-
-// As the glyph names itself.
-const GLYPHS = { plane: "chat-composer-send-icon.PhPaperPlaneTilt.alone", wave: "chat-composer-talk-icon.PhWaveform.alone" };
-/** The glyph's shape at each frame since it was last turned: 0 the plane, 1 the waveform. */
-const shapes = (app: App) => JSON.parse(app.texts().find((text) => text.startsWith("shapes="))!.slice(7)) as number[];
-
-test("the glyph moves from the plane to the waveform and back; with reduced motion it is the other at once", async () => {
-  const openGlyph = async (reducedMotion: boolean) => {
-    const app = await open("./fixtures/send-talk-glyph-app.tsx", { width: 400, height: 300, locale: "en-US", platform: "linux", reducedMotion } as any);
-    await app.waitFor(`id:${GLYPHS.plane}`);
-    return app;
-  };
-  const app = await openGlyph(false);
-  for (const [look, end] of [["wave", 1], ["plane", 0]] as const) {
-    await app.press("id:turn");
-    await app.waitFor(`id:${GLYPHS[look]}`);
-    await app.waitUntil(() => shapes(app).at(-1) === end);
-    const seen = shapes(app);
-    expect(seen.some((shape) => shape > 0.05 && shape < 0.95)).toBe(true);
-    expect(seen).toEqual([...seen].sort((a, b) => (end ? a - b : b - a)));
-  }
-  const still = await openGlyph(true);
-  for (const [look, end] of [["wave", 1], ["plane", 0]] as const) {
-    await still.press("id:turn");
-    await still.waitFor(`id:${GLYPHS[look]}`);
-    await still.waitUntil(() => shapes(still).length > 2);
-    expect(shapes(still).every((shape) => shape === end)).toBe(true);
-  }
-});

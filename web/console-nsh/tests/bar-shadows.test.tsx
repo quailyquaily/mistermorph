@@ -1,8 +1,6 @@
 // The phone's floating bars cast the same soft shadow on every platform, Android included (its
 // runtime draws a shadow by the box's corners), and take their presses with it. Headless nsh has no
-// query for a shadow: an island's is read from the style it draws with, and the shadows mounted for
-// the bars opened here are checked by scripts/bar-shadows.test.mjs, from this file's `--trace`.
-// What only a device shows (the pixels, Android's own touch dispatch) is not.
+// query for a shadow: an island's is read from the style it draws with. What only a device shows (the pixels, Android's own touch dispatch) is not.
 import { expect, open, test } from "nsh/test";
 
 for (const platform of ["android", "ios", "linux"] as const) {

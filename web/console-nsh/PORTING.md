@@ -104,7 +104,7 @@ Headless tests prove behaviour, not the look.
 - `leading-[1.4]` (a unitless line height) does not render as size × 1.4: write points, `leading-[19.6px]`.
 - A class's token (`text-(--text-sm)`) follows `setTheme` at run time; Tailwind's named sizes
   (`text-sm`) and arbitrary ones do not. Headless runs measure no line heights: check those with
-  `nsh test --target web` (`tests/web/font-size.test.tsx`).
+  `nsh test --target web`.
 - `nsh/test` `spanStyle` takes `text:` selectors (below an `id:`), not a text's own test id, and its
   sizes are 32-bit floats.
 - (Up to an earlier nsh; 0.6.0 applies them on web, desktop and Android.) Opacity modifiers on

@@ -1,5 +1,6 @@
 // The login page: the console's password, then on to setup or the page that sent us here.
-// Without a password the console logs in by itself and this page only passes through.
+// Without a password the console logs in by itself and this page only passes through, except after
+// the user logged out by hand: then it stays until Log in is pressed, which needs no password there.
 import type { InputRef } from "nsh";
 import { effect, Image, signal, Text, untracked, View, windowSize } from "nsh";
 // The brand's 128px drawing (design/brand/icons/aojashin/icon-circle-128.svg): the logo here is
@@ -20,7 +21,7 @@ import {
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { rootEntryEndpoint } from "../../lib/core/endpoints.js";
 import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
-import { isMobile, origin, serverAddress } from "../../lib/platform";
+import { canChooseServer, isMobile, origin, serverAddress } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { ServerDialog } from "./ServerDialog";
 
@@ -54,11 +55,14 @@ export function LoginPage() {
     }
   };
   // The console's address as the page shows it: the phone app's as saved (its path too), the
-  // browser's and the desktop app's own origin.
-  const serverOf = () => (isMobile() ? serverAddress() : origin() || hostOf());
+  // browser's own origin, and in the desktop app the remote server's as saved, or "" for its own
+  // local core (shown as This computer).
+  const serverOf = () => (isMobile() || canChooseServer() ? serverAddress() : origin() || hostOf());
   const server = signal(serverOf());
-  // The phone app has no server of its own: the user enters the console's address in a dialog.
+  // The phone app has no server of its own, and the desktop app may use a remote one instead of its
+  // own: the user chooses it in a dialog.
   const serverOpen = signal(false);
+  const localCore = () => !isMobile() && canChooseServer() && !server();
   // /login?stay skips the automatic session check and redirect, e.g. to preview this page.
   const stay = () => {
     const value = currentRoute().query.stay;
@@ -92,27 +96,25 @@ export function LoginPage() {
 
   async function submit() {
     if (busy()) return;
-    if (isMobile()) {
-      if (!serverAddress()) {
-        serverOpen.set(true);
-        return;
-      }
-      if (!password().trim()) {
-        // A console without a password logs in by itself.
-        busy.set(true);
-        err.set("");
-        try {
-          if (await ensureConsoleSession()) {
-            await finishLogin();
-            return;
-          }
-        } catch (e) {
-          err.set((e as Error)?.message || t("login_failed"));
-          busy.set(false);
+    if (isMobile() && !serverAddress()) {
+      serverOpen.set(true);
+      return;
+    }
+    if (!password().trim()) {
+      // A console without a password needs none: pressing Log in is enough, also after a logout.
+      busy.set(true);
+      err.set("");
+      try {
+        if (await ensureConsoleSession({ manual: true })) {
+          await finishLogin();
           return;
-        } finally {
-          busy.set(false);
         }
+      } catch (e) {
+        err.set((e as Error)?.message || t("login_failed"));
+        busy.set(false);
+        return;
+      } finally {
+        busy.set(false);
       }
     }
     if (!password().trim()) {
@@ -188,22 +190,23 @@ export function LoginPage() {
           {/* The section's own 16pt padding, no more: the labels start on the title's edge, and the
               body has as much room under it as above. */}
           <View class="gap-4">
-            {/* The console this password is for: its address in full, and in the phone app, which
-                has no console of its own, the button that sets or changes it, named for what it does. */}
+            {/* The console this password is for: its address in full (This computer for the desktop
+                app's own local core), and where it can be chosen (the phone app, which has no
+                console of its own, and the desktop app) the button that sets or changes it. */}
             <View class="gap-2" testID="login-server" onLayout={probe ? (event) => probe("server", event.bounds) : undefined}>
               <Text class={FIELD_LABEL}>{t("login_server_label")}</Text>
               <View class="flex-row items-center gap-3">
                 <Text
-                  class={`min-w-0 flex-1 font-mono text-xs text-(--text-xs) leading-(--leading-17-4) line-clamp-3 ${server() ? "text-foreground" : "text-muted-foreground"}`}
+                  class={`min-w-0 flex-1 text-xs text-(--text-xs) leading-(--leading-17-4) line-clamp-3 ${localCore() ? "" : "font-mono"} ${server() || localCore() ? "text-foreground" : "text-muted-foreground"}`}
                   testID="login-server-address"
                 >
-                  {server() || t("login_server_none")}
+                  {localCore() ? t("login_server_local") : server() || t("login_server_none")}
                 </Text>
-                <If when={isMobile()}>
+                <If when={canChooseServer()}>
                   <Button
                     variant="outlined"
                     size="xs"
-                    label={t(server() ? "login_server_change" : "login_server_set")}
+                    label={t(server() || localCore() ? "login_server_change" : "login_server_set")}
                     disabled={busy()}
                     hitSlop={6}
                     class="shrink-0"
@@ -276,7 +279,7 @@ export function LoginPage() {
           </View>
         </View>
       </View>
-      <If when={isMobile()}>
+      <If when={canChooseServer()}>
         <ServerDialog
           open={serverOpen()}
           onClose={() => serverOpen.set(false)}

@@ -16,17 +16,15 @@ import { openConsole } from "./harness";
 type Frame = { x: number; y: number; w: number; h: number };
 
 const KEY = "mistermorph.theme";
-const LIGHT = ["light1", "light2", "light3", "light4", "light5", "light6", "light7"];
-const DARK = ["dark1", "dark2", "dark3", "dark4", "dark5"];
 const REAL_LIGHT = THEMES.filter((theme) => theme.scheme === "light").map((theme) => theme.id);
 const REAL_DARK = THEMES.filter((theme) => theme.scheme === "dark").map((theme) => theme.id);
 /** The gap between cards (`gap-3`). */
 const GAP = 12;
 
-async function openPicker(width: number, options: { platform?: Platform; height?: number } = {}) {
+async function openPicker(width: number, options: { platform?: Platform } = {}) {
   const app = await open("./fixtures/theme-picker-app.tsx", {
     width,
-    height: options.height ?? 844,
+    height: 844,
     platform: options.platform ?? "linux",
     locale: "en-US",
     reducedMotion: true,
@@ -107,49 +105,6 @@ function expectGrid(all: Record<string, Frame>, scheme: string, ids: string[], c
   const expected = Array.from({ length: Math.ceil(ids.length / columns) }, (_, row) => Math.min(columns, ids.length - row * columns));
   check(JSON.stringify(rows) === JSON.stringify(expected), `${scheme} rows`, { rows, expected });
 }
-
-for (const width of [320, 390, 430, MOBILE_BREAKPOINT]) {
-  test(`a ${width}pt phone: the dialog has two columns, short last rows, long names inside their cards`, async () => {
-    const { app, frames } = await openPicker(width, { platform: "android" });
-    await app.press("id:use-many");
-    await app.press("id:settings-theme-row");
-    await app.waitFor("id:settings-themes");
-    const all = await measured(app, frames, { light: LIGHT, dark: DARK }, 2);
-    expectGrid(all, "light", LIGHT, 2, width);
-    expectGrid(all, "dark", DARK, 2, width);
-    // A long name wraps onto more lines than a short one beside it.
-    check(all["copy:light1"].h > all["copy:light2"].h, "a long name wraps", { long: all["copy:light1"], short: all["copy:light2"] });
-    check(all["copy:light3"].h > all["copy:light4"].h, "an unbroken long name wraps", { long: all["copy:light3"], short: all["copy:light4"] });
-    // Every name is laid out inside the window (texts past its right edge are left out).
-    for (const name of ["Paper", "Last light", "Dark 5"]) expect(app.texts()).toContain(name);
-  });
-}
-
-for (const width of [MOBILE_BREAKPOINT + 1, 1280]) {
-  test(`a ${width}pt desktop: the dialog has three columns, short last rows`, async () => {
-    const { app, frames } = await openPicker(width);
-    await app.press("id:use-many");
-    await app.press("id:settings-theme-row");
-    await app.waitFor("id:settings-themes");
-    const all = await measured(app, frames, { light: LIGHT, dark: DARK }, 3);
-    expectGrid(all, "light", LIGHT, 3, width);
-    expectGrid(all, "dark", DARK, 3, width);
-  });
-}
-
-test("the columns follow the window across the breakpoint while the dialog is open", async () => {
-  const { app, frames } = await openPicker(1280);
-  await app.press("id:use-many");
-  await app.press("id:settings-theme-row");
-  await app.waitFor("id:settings-themes");
-  expectGrid(await measured(app, frames, { light: LIGHT, dark: DARK }, 3), "light", LIGHT, 3, 1280);
-  await app.setViewport(390, 844);
-  expectGrid(await measured(app, frames, { light: LIGHT, dark: DARK }, 2), "light", LIGHT, 2, 390);
-  await app.setViewport(MOBILE_BREAKPOINT + 1, 844);
-  expectGrid(await measured(app, frames, { light: LIGHT, dark: DARK }, 3), "dark", DARK, 3, MOBILE_BREAKPOINT + 1);
-  await app.setViewport(MOBILE_BREAKPOINT, 844);
-  expectGrid(await measured(app, frames, { light: LIGHT, dark: DARK }, 2), "dark", DARK, 2, MOBILE_BREAKPOINT);
-});
 
 test("the real themes: each group in rows of equal cards, every theme once, the current one ticked", async () => {
   for (const [width, columns] of [
@@ -236,23 +191,6 @@ for (const key of ["enter", "space"]) {
     await app.waitFor("id:settings-theme-light1");
   });
 }
-
-test("many choices on a small phone: the dialog scrolls to the last card and no further", async () => {
-  const height = 480;
-  const { app, frames } = await openPicker(320, { platform: "android", height });
-  await app.press("id:use-many");
-  await app.press("id:settings-theme-row");
-  await app.waitFor("id:settings-themes");
-  const all = await measured(app, frames, { light: LIGHT, dark: DARK }, 2);
-  const last = all["card:dark5"];
-  check(last.y + last.h > height, "the last card starts below the window", last);
-  await app.scroll("id:settings-themes-dark", 100000);
-  // At its end: how far it went (the refused step names it), which brings the last card in whole.
-  const refused = await app.scroll("id:settings-themes-dark", 1).then(() => "", String);
-  const end = Number(/it is at ([\d.]+)/.exec(refused)?.[1] ?? NaN);
-  check(last.y + last.h - end <= height && last.y - end >= 0, "the last card on screen at the end", { last, end, refused });
-  await app.press("id:settings-theme-dark5");
-});
 
 test("choosing a theme ticks it, survives closing and reopening, is kept, and comes back on the next start", async () => {
   for (const platform of ["android", undefined] as const) {

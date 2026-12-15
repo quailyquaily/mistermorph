@@ -84,6 +84,39 @@ incomplete config
 A restart stops the backend, starts it again on a new port and reloads the Console. The
 startup error view offers Restart, Open Log, Copy Diagnostics and Quit.
 
+### A remote server instead of the local core
+
+The login page's **Server** row shows **This computer** while the Console uses the bundled
+backend (the local core). **Change server** opens a dialog with two tabs:
+
+- **This computer**: the local core.
+- **Remote server**: the address of a `morph console serve` running elsewhere, typed as on the phone
+  (`192.168.1.20:9080`, `https://morph.example.com/console`). Save checks that a console answers
+  there (`GET <address>/api/auth/config`), then saves it and logs out of the previous server.
+
+The address is a saved value (`mistermorph_console_server_v1`, the phone app's key). While it is
+set, the shell starts no backend: it opens the Console at once on the remote server
+(`Desktop::remote_server`, `Ui::OpenRemote`), and the update check uses the launch's settings, since
+no local backend can be read. Choosing **This computer** again forgets the address. If the local core
+already runs in this session, the Console switches to it at once; otherwise the Console calls
+`morph.desktop.useLocal`, and the shell starts the backend and reloads the Console, as a restart does.
+
+On a remote server the Console treats the server as any other remote one:
+
+- Settings' restart asks that server (`POST /system/restart`), not the shell.
+- Folders of this computer are never offered to its agents: no folder picker, and no dropped or
+  pasted directories as workspaces.
+
+The host offers this as the `remoteServer` feature; a host without it shows its own address and no
+choice.
+
+### Logging out
+
+After **Log out**, the login page stays, also for a console without a password, which otherwise
+logs in by itself, and also after the app is opened again. Pressing **Log in** with an empty password
+logs in to such a console; the next login ends the hold (`mistermorph_console_logged_out_v1`,
+`lib/stores/authStore.js`).
+
 ## Paths and Configuration
 
 - The shell embeds the Console it draws; the bundled backend serves only the API.

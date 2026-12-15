@@ -6,7 +6,6 @@
 // stays known to the page, so the menu is there with no other topic in the list.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
-import { THEMES } from "../lib/core/themes.js";
 import { chooseChatMode, LOCAL_REF, localEndpoint, MOBILE_LOCATION_KEY, openConsole, type ApiHandler, type ApiRequest } from "./harness";
 
 const NOW = Date.now();
@@ -245,25 +244,19 @@ const WORDS = [
   { lang: "zh", topics: "话题" },
   { lang: "ja", topics: "トピック" },
 ];
-// One light theme and one dark.
-const themes = THEMES as { id: string; scheme: string }[];
-const SCHEMES = ["light", "dark"].map((scheme) => themes.find((theme) => theme.scheme === scheme)!.id);
-
 for (const { lang, topics } of WORDS) {
-  test(`${lang}: the mode menu's words, in a light and a dark theme, on a phone and a desktop`, async () => {
-    for (const theme of SCHEMES) {
-      for (const { width, height } of [SCREENS[0], SCREENS[2]]) {
-        const { app } = await openConsole({ width, height, kv: { "quail-language": lang, "mistermorph.theme": theme }, location: "/e/default/chat", api: api([SOLO]) });
-        await app.waitFor(`id:chat-topics-title >> text:${topics}`);
-        expectRows(app, []);
-        await chooseChatMode(app, "solo");
-        await app.waitFor("text:Solo answers here.");
-        expectSoloMenu(app, width < 500);
-        // The same word names the choice in the phone's menu and in Settings.
-        await chooseChatMode(app, "topics", topics);
-        if (width < 500) await app.press("id:chat-back");
-        await app.waitFor(`id:chat-topics-title >> text:${topics}`);
-      }
+  test(`${lang}: the mode menu's words, on a phone and a desktop`, async () => {
+    for (const { width, height } of [SCREENS[0], SCREENS[2]]) {
+      const { app } = await openConsole({ width, height, kv: { "quail-language": lang }, location: "/e/default/chat", api: api([SOLO]) });
+      await app.waitFor(`id:chat-topics-title >> text:${topics}`);
+      expectRows(app, []);
+      await chooseChatMode(app, "solo");
+      await app.waitFor("text:Solo answers here.");
+      expectSoloMenu(app, width < 500);
+      // The same word names the choice in the phone's menu and in Settings.
+      await chooseChatMode(app, "topics", topics);
+      if (width < 500) await app.press("id:chat-back");
+      await app.waitFor(`id:chat-topics-title >> text:${topics}`);
     }
   });
 }

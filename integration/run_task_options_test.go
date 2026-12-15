@@ -152,8 +152,10 @@ func TestRunTaskWithOptionsInjectsMetaAndPersistsTaskJournal(t *testing.T) {
 }
 
 func TestRunTaskWithOptionsPersistsFailedTaskOnRunError(t *testing.T) {
+	// A refusal the client does not retry: a retried one waits out the real backoff, up to 31 s
+	// (internal/llmutil tests the retries).
 	chat := func(ctx context.Context, req llm.Request) (llm.Result, error) {
-		return llm.Result{}, errors.New("model failed")
+		return llm.Result{}, errors.New("openai API request failed with status 401: model failed")
 	}
 
 	stateDir := t.TempDir()

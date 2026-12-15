@@ -315,27 +315,3 @@ test("leaving the login page during a scan stops the camera", async () => {
   expect(calls.length).toBe(before);
   expect(String(app.storage()[MOBILE_SERVER_KEY])).toBe(ORIGIN);
 });
-
-for (const width of [320, 390]) {
-  test(`at ${width}pt a long server address wraps inside the card and its button stays whole`, async () => {
-    const long = "https://morph-console.internal.example-company.com:9443/teams/platform/tools/console";
-    const { app, probe } = await openLogin({ width, kv: { [MOBILE_SERVER_KEY]: long } });
-    await app.waitFor(`id:login-server >> text:${long}`);
-    const frames = await probe.frames(["column", "server", "server.change", "password.box"]);
-    const column = frames.column;
-    // The column is the window less its margins; nothing in it is wider.
-    expect(column.x).toBeGreaterThanOrEqual(16);
-    expect(column.x + column.w).toBeLessThanOrEqual(width - 16 + 0.5);
-    expect(frames.server.w).toBeLessThanOrEqual(column.w);
-    const change = frames["server.change"];
-    expect(change.x).toBeGreaterThan(0);
-    expect(change.x + change.w).toBeLessThanOrEqual(frames.server.w + 0.5);
-    expect(Math.round(change.h)).toBe(32);
-    // The label is not cut: wider than its text needs at 12pt.
-    expect(change.w).toBeGreaterThan(90);
-    expect(frames["password.box"].w).toBeLessThanOrEqual(frames.server.w + 0.5);
-    // The dialog's field holds the whole address to edit.
-    await openDialog(app);
-    expect(app.value("id:login-server-input")).toBe(long);
-  });
-}

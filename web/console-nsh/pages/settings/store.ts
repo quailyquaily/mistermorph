@@ -77,7 +77,7 @@ function normalizeAvatarNameSet(value: unknown) {
   const set = String(value ?? "").trim().toLowerCase();
   return (WORKER_NAME_SETS as readonly string[]).includes(set) ? set : DEFAULT_AVATAR_NAME_SET;
 }
-import { hasFeature, isDesktop, restartDesktopApp } from "../../lib/platform";
+import { hasFeature, isDesktop, onRemoteServer, restartDesktopApp } from "../../lib/platform";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { createLogout } from "../../lib/logout";
 import { createDeviceAuthFlow } from "./device-auth";
@@ -675,8 +675,9 @@ export function createSettingsStore() {
       restartState.error = "";
     });
     try {
-      if (isDesktop() && hasFeature("restart")) {
-        // The desktop app restarts the backend it runs; it does not ask about running tasks.
+      if (isDesktop() && hasFeature("restart") && !onRemoteServer()) {
+        // The desktop app restarts the backend it runs; it does not ask about running tasks. On a
+        // remote server it asks that server, as a browser does.
         await restartDesktopApp();
       } else {
         await apiFetch("/system/restart", { method: "POST", body: { force } });
@@ -1104,7 +1105,10 @@ export function createSettingsStore() {
       consoleFieldStates()?.["console.password"]?.configured === true,
   );
   // Browse only makes sense for this machine's settings: a picked folder is a local path.
-  const canBrowsePaths = computed(() => settingsEndpointRef() === LOCAL_CONSOLE_ENDPOINT_REF && isDesktop() && hasFeature("pickDirectory"));
+  // A folder of this computer: only for the desktop app's own agent on its local core.
+  const canBrowsePaths = computed(
+    () => settingsEndpointRef() === LOCAL_CONSOLE_ENDPOINT_REF && isDesktop() && !onRemoteServer() && hasFeature("pickDirectory"),
+  );
 
   /* --- the save registry (ConfigSettingsPanel with a saveScope) --- */
   const saveRegistryEntries = signal<Map<string, SaveRegistryEntry>>(new Map());

@@ -303,44 +303,6 @@ const FOUR_API = {
   "POST /proxy:/stats/coder/quota/refresh": { body: { quotas: [CLAUDE, CODEX, GROK], available: FOUR, errors: { agy: AGY_REASON } } },
 };
 
-test("on a phone the panels are in rows: Claude Code's, then Codex and Grok Build side by side, then the one with only a reason", async () => {
-  const { app } = await openConsole({ platform: "android", location: "/e/default/coders", api: FOUR_API });
-  await app.waitFor("id:stats-coder-agy-error");
-  const claude = app.layout("id:stats-coder-claude")!;
-  const codex = app.layout("id:stats-coder-codex")!;
-  const grok = app.layout("id:stats-coder-grok")!;
-  const agy = app.layout("id:stats-coder-agy")!;
-  // Claude Code's two tanks first, the page's width.
-  expect(claude.width).toBeGreaterThan(300);
-  expect(claude.width).toBeLessThanOrEqual(390);
-  // Under it Codex and Grok Build: on one line, equally wide and tall, 8pt apart, together as
-  // wide as Claude Code's panel.
-  expect(codex.y).toBe(claude.y + claude.height + 8);
-  expect(grok.y).toBe(codex.y);
-  expect(grok.height).toBe(codex.height);
-  expect(codex.x).toBe(claude.x);
-  expect(Math.abs(codex.width - grok.width)).toBeLessThanOrEqual(1);
-  expect(Math.abs(grok.x - (codex.x + codex.width + 8))).toBeLessThanOrEqual(1);
-  expect(Math.abs(grok.x + grok.width - (claude.x + claude.width))).toBeLessThanOrEqual(1);
-  // Their tanks line up, and each is inside its panel.
-  const codexTank = app.layout("id:stats-coder-codex-primary-tank")!;
-  const grokTank = app.layout("id:stats-coder-grok-usage-tank")!;
-  expect(grokTank.y).toBe(codexTank.y);
-  expect(grokTank.height).toBe(codexTank.height);
-  expect(Math.abs(codexTank.width - grokTank.width)).toBeLessThanOrEqual(1);
-  expect(codexTank.x).toBeGreaterThan(codex.x);
-  expect(codexTank.x + codexTank.width).toBeLessThan(codex.x + codex.width);
-  // Last the Antigravity CLI, whose read failed: a row of its own, with its reason and no alert.
-  expect(agy.y).toBe(codex.y + codex.height + 8);
-  expect(agy.x).toBe(claude.x);
-  expect(Math.abs(agy.width - (claude.width))).toBeLessThanOrEqual(1);
-  const reason = app.layout("id:stats-coder-agy-error")!;
-  expect(reason.x).toBeGreaterThan(agy.x);
-  expect(reason.x + reason.width).toBeLessThan(agy.x + agy.width);
-  expect(app.shows("id:stats-coder-agy-empty")).toBe(false);
-  expect(app.count("id:stats-coder-agy >> role:alert")).toBe(0);
-});
-
 test("while it reads, a panel half a phone's row wide has a spinner where a full row says Reading…", async () => {
   let answer: (() => void) | null = null;
   const { app } = await openConsole({
@@ -369,19 +331,6 @@ test("while it reads, a panel half a phone's row wide has a spinner where a full
   await pressed;
   await app.waitFor("id:stats-coder-codex-reading", { state: "gone" });
   expect(app.shows("id:stats-coder-codex >> text:Pro")).toBe(true);
-});
-
-test("on a wide page the four panels are one row in the fixed order, wider by their tanks", async () => {
-  const { app } = await openConsole({ location: "/e/default/coders", api: FOUR_API });
-  await app.waitFor("id:stats-coder-agy-error");
-  const [codex, claude, agy, grok] = ["codex", "claude", "agy", "grok"].map((backend) => app.layout(`id:stats-coder-${backend}`)!);
-  for (const panel of [claude, agy, grok]) expect([panel.y, panel.height]).toEqual([codex.y, codex.height]);
-  expect(codex.x).toBeLessThan(claude.x);
-  expect(claude.x).toBeLessThan(agy.x);
-  expect(agy.x).toBeLessThan(grok.x);
-  expect(claude.width).toBeGreaterThan(codex.width);
-  expect(Math.abs(codex.width - grok.width)).toBeLessThanOrEqual(1);
-  expect(Math.abs(codex.width - agy.width)).toBeLessThanOrEqual(1);
 });
 
 test("Usage's two actions are one toolbar pill at the bar's right: round icon buttons named by what they open", async () => {

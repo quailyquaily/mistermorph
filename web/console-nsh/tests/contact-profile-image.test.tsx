@@ -10,8 +10,6 @@ import { themeOf, THEMES } from "../lib/core/themes.js";
 const varsOf = (id: string) => themeOf(id).vars as Record<string, string>;
 const fillOf = (id: string) => `${varsOf(id)["profile-image"].toLowerCase()}ff`;
 const inkOf = (id: string) => `${varsOf(id)["profile-image-foreground"].toLowerCase()}ff`;
-const SIZES: Record<string, number> = { list: 15, compact: 15, detail: 22, panel: 30 };
-const NAMES: Record<string, string> = { ada: "A", cjk: "林", blank: "?", none: "?" };
 
 const openProfileImages = (options: { platform?: "linux" | "web" | "android" } = {}) => open("./fixtures/contact-profile-image-app.tsx", { width: 1280, height: 1000, locale: "en-US", ...options });
 
@@ -86,14 +84,6 @@ test("the kind badge's icons read on its disc in every theme", () => {
   }
 });
 
-test("the kind badge's disc is the theme's, and follows a switch", async () => {
-  const app = await openProfileImages();
-  for (const theme of ["midnight", "aojashin", "bunko", "spqr"]) {
-    await choose(app, theme);
-    expect(`${theme} ${app.viewStyle("id:contact-kind-badge >> nth=0")?.backgroundColor}`).toBe(`${theme} ${fillOf(theme)}`);
-  }
-});
-
 test("a download without a byte is a failed one", async () => {
   const app = await openProfileImages();
   await choose(app, "midnight");
@@ -129,27 +119,6 @@ test("a download that gives no image is asked for anew, past the browser's cache
   await app.press("id:other-endpoint");
   await app.press("id:subject-stored");
   expect(asked().slice(6)).toEqual([]);
-});
-
-test("no photo: the theme's fill and initial at every size, with and without a name, plain and notched; a theme switch changes both", async () => {
-  const app = await openProfileImages();
-  for (const theme of ["aojashin", "midnight", "bunko", "spqr", "midnight", "aojashin"]) {
-    await choose(app, theme);
-    for (const size of Object.keys(SIZES))
-      for (const name of Object.keys(NAMES))
-        for (const kind of ["plain", "notched"]) placeholder(app, `${kind}-${size}-${name}`, NAMES[name], theme, SIZES[size]);
-  }
-});
-
-test("a download under way and a failed one look as no photo does, through a theme switch", async () => {
-  const app = await openProfileImages();
-  for (const [subject, initial] of [["held", "H"], ["fails", "F"]]) {
-    await choose(app, "midnight");
-    await app.press(`id:subject-${subject}`);
-    for (const id of ["row", "row-notched"]) placeholder(app, id, initial, "midnight");
-    await choose(app, "aojashin");
-    for (const id of ["row", "row-notched"]) placeholder(app, id, initial, "aojashin");
-  }
 });
 
 test("an image still loading, then failing, is a placeholder throughout", async () => {

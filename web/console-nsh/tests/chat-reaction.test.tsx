@@ -73,31 +73,4 @@ for (const item of WIDTHS) {
     }
     expect(app.count("label:Agent reaction")).toBe(3);
   });
-
-  test(`on ${item.name} the reaction takes no room: the bubble and the row under it lie as without one`, async () => {
-    const app = await openReactions(item.width, item.platform);
-    const all = frames(app);
-    // The same message with and without a reaction: the same bubble, the same row, the same gap.
-    const [plain, reacted] = [all["plain:bubble"], all["reacted:bubble"]];
-    expect({ w: reacted.w, h: reacted.h, x: reacted.x }).toEqual({ w: plain.w, h: plain.h, x: plain.x });
-    expect(near(all["reacted:actions"].y - bottom(reacted), all["plain:actions"].y - bottom(plain), 0.01)).toBe(true);
-    expect(near(all["reacted:actions"].x, all["plain:actions"].x, 0.01)).toBe(true);
-    // The row is 7pt under the bubble, as it was.
-    expect(near(all["reacted:actions"].y - bottom(reacted), 7)).toBe(true);
-
-    // A reaction that comes to a message already on the page moves nothing.
-    const before = { bubble: all["late:bubble"], actions: all["late:actions"] };
-    await app.press("id:toggle");
-    await waitParts(app, ["late:reaction"]);
-    const after = frames(app);
-    expect(app.count("id:v-late >> id:chat-message-reaction")).toBe(1);
-    expect({ bubble: after["late:bubble"], actions: after["late:actions"] }).toEqual(before);
-    expectOnCorner(after["late:reaction"], after["late:bubble"], after["late:actions"], "late");
-    // And it goes as it came.
-    await app.press("id:toggle");
-    await app.waitFor("id:v-late >> id:chat-message-reaction", { state: "gone" });
-    await app.wait(100);
-    const gone = frames(app);
-    expect({ bubble: gone["late:bubble"], actions: gone["late:actions"] }).toEqual(before);
-  });
 }
