@@ -160,7 +160,6 @@ func (s *store) setEnabled(ctx context.Context, enabled, unpair bool) error {
 			state.Binding = nil
 			state.Turns = nil
 			clear(state.JobTargets)
-			clear(state.DirectReceipts)
 		}
 		state.Enabled = enabled
 		return nil
@@ -173,7 +172,6 @@ func (s *store) bind(ctx context.Context, owner candidate, now time.Time) error 
 			return errScope
 		}
 		state.Binding = &binding{Handle: randomToken(), Bot: owner.Bot, User: owner.User, Organization: owner.Organization, Activated: now}
-		clear(state.DirectReceipts)
 		return nil
 	}, nil)
 }
@@ -231,8 +229,8 @@ func (state *installationState) reserveMessage(c callback, now time.Time) error 
 }
 
 // Permanent direct-Console dedup records stay in their own store and quota so
-// they never exhaust confirmed-mode short-lived receipts, and are cleared on
-// re-pairing.
+// they never exhaust confirmed-mode short-lived receipts, and persist across
+// restarts, re-pairing, and policy changes.
 func (state *installationState) reserveDirectMessage(c callback, now time.Time) error {
 	state.pruneReceipts(now)
 	receipt := messageReceipt(state.Key, c)

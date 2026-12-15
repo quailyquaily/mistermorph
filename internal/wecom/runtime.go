@@ -186,7 +186,6 @@ func (r *Runtime) initialize(ctx context.Context) error {
 			clear(state.Deliveries)
 			clear(state.Approvals)
 			clear(state.JobTargets)
-			clear(state.DirectReceipts)
 		}
 		if state.Binding != nil && r.ConfirmedOwner() && state.Binding.Direct != nil {
 			saved = state.Binding.Direct
@@ -670,7 +669,6 @@ func (r *Runtime) Control(ctx context.Context, action, id string) error {
 			state.Binding = nil
 			state.Epoch = randomToken()
 			clear(state.JobTargets)
-			clear(state.DirectReceipts)
 			fallthrough
 		case "clear":
 			// Start a clean conversation without altering owner permissions.
