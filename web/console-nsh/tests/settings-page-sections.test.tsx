@@ -154,7 +154,7 @@ test("Channels: WeCom's Run in Console switch alone saves, survives reload and c
   ]);
 });
 
-test("Channels: WeCom confirmed chat is opt-in and pairing follows runtime status, not the draft", async () => {
+test("Channels: WeCom confirmed chat saves and reflects active runtime status", async () => {
   let saved: any = null;
   let active = false;
   const settings = () => consoleSettings({
@@ -166,7 +166,7 @@ test("Channels: WeCom confirmed chat is opt-in and pairing follows runtime statu
     location: "/e/default/settings/channels",
     api: {
       "GET /settings/console": () => ({ body: settings() }),
-      "GET /settings/wecom": () => ({ body: { connection: "unpaired", freshness_verified: false, confirmed_chat: active } }),
+      "GET /settings/wecom": () => ({ body: { connection: "unpaired", confirmed_chat: active } }),
       "PUT /settings/console": (request) => {
         saved = request.json;
         active = saved.config_changes["wecom.confirmed_chat"];
@@ -177,10 +177,10 @@ test("Channels: WeCom confirmed chat is opt-in and pairing follows runtime statu
   await app.waitFor("id:settings-channel-wecom");
   await app.press("id:settings-channel-wecom");
   await app.waitFor("id:setting-wecom.confirmed_chat-switch");
-  expect(app.shows("id:settings-wecom-pair")).toBe(false);
+  expect(app.shows("id:settings-wecom-chat-active")).toBe(false);
   await app.press("id:setting-wecom.confirmed_chat-switch");
   await app.waitFor("id:settings-save-bar");
-  expect(app.shows("id:settings-wecom-pair")).toBe(false);
+  expect(app.shows("id:settings-wecom-chat-active")).toBe(false);
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => saved !== null);
   expect(saved.config_changes).toEqual({ "wecom.confirmed_chat": true });
@@ -201,8 +201,8 @@ test("Channels: WeCom owner tasks are opt-in and pairing follows runtime status,
     api: {
       "GET /settings/console": () => ({ body: settings() }),
       "GET /settings/wecom": () => ({ body: {
-        connection: "unpaired", freshness_verified: false, confirmed_owner: active,
-        delayed_delivery: false, owner_access: active ? { workspace: "", commands: false, peers: [] } : undefined,
+        connection: "unpaired", confirmed_owner: active,
+        delayed_delivery: false, owner_access: active ? { workspace: "", commands: false } : undefined,
       } }),
       "PUT /settings/console": (request) => {
         saved = request.json;
@@ -214,10 +214,10 @@ test("Channels: WeCom owner tasks are opt-in and pairing follows runtime status,
   await app.waitFor("id:settings-channel-wecom");
   await app.press("id:settings-channel-wecom");
   await app.waitFor("id:setting-wecom.confirmed_owner-switch");
-  expect(app.shows("id:settings-wecom-pair")).toBe(false);
+  expect(app.shows("id:settings-wecom-owner-active")).toBe(false);
   await app.press("id:setting-wecom.confirmed_owner-switch");
   await app.waitFor("id:settings-save-bar");
-  expect(app.shows("id:settings-wecom-pair")).toBe(false);
+  expect(app.shows("id:settings-wecom-owner-active")).toBe(false);
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => saved !== null);
   expect(saved.config_changes).toEqual({ "wecom.confirmed_owner": true });
@@ -225,21 +225,22 @@ test("Channels: WeCom owner tasks are opt-in and pairing follows runtime status,
   await app.waitFor("id:settings-wecom-owner-passive");
   await app.waitFor("text:File reads off");
   expect(app.shows("text:Commands off")).toBe(true);
-  expect(app.shows("text:Agent requests off")).toBe(true);
   expect(app.shows("id:settings-wecom-chat-active")).toBe(false);
   await app.waitFor("id:settings-wecom-pair");
 });
 
-async function openWeComOwner(status: () => any) {
+async function openWeComOwner(status: () => any, post?: ApiHandler) {
+  const api: Record<string, ApiHandler> = {
+    "GET /settings/console": { body: consoleSettings({
+      managed_runtimes: ["wecom"], config_values: { "wecom.confirmed_owner": true },
+      field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
+    }) },
+    "GET /settings/wecom": () => status(),
+  };
+  if (post) api["POST /settings/wecom"] = post;
   const { app } = await openConsole({
     location: "/e/default/settings/channels",
-    api: {
-      "GET /settings/console": { body: consoleSettings({
-        managed_runtimes: ["wecom"], config_values: { "wecom.confirmed_owner": true },
-        field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
-      }) },
-      "GET /settings/wecom": () => status(),
-    },
+    api,
   });
   await app.waitFor("id:settings-channel-wecom");
   await app.press("id:settings-channel-wecom");
@@ -247,132 +248,45 @@ async function openWeComOwner(status: () => any) {
   return app;
 }
 
-test("Channels: WeCom hands-free consent starts off and only applies to the displayed pairing", async () => {
-  let candidate = { id: "a", bot: "robot", organization: "org", user: "one" };
+test("Channels: WeCom pairing generates a copyable /pair code and confirms candidate", async () => {
   const posted: unknown[] = [];
-  const { app } = await openConsole({
-    location: "/e/default/settings/channels",
-    api: {
-      "GET /settings/console": { body: consoleSettings({
-        managed_runtimes: ["wecom"], config_values: { "wecom.confirmed_owner": true, "wecom.hands_free": true },
-        field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
-      }) },
-      "GET /settings/wecom": () => ({ body: {
-        connection: "awaiting_confirmation", candidate, confirmed_owner: true,
-        hands_free: true, hands_free_mac: false, hands_free_files: false,
-        delayed_delivery: false, owner_access: { workspace: "", commands: false, peers: [] },
-      } }),
-      "POST /settings/wecom": (request) => {
-        posted.push(request.json);
-        return { status: 409, body: { error: "expired" } };
-      },
-    },
+  let state: any = {
+    connection: "unpaired", confirmed_owner: true, delayed_delivery: true,
+    owner_access: { workspace: "", commands: false },
+  };
+  const app = await openWeComOwner(() => ({ body: state }), (request) => {
+    posted.push(request.json);
+    if (request.json.action === "pair") return { body: { ok: true, code: "PAIRCODE12345678901234" } };
+    return { body: { ok: true } };
   });
-  await app.waitFor("id:settings-channel-wecom");
-  await app.press("id:settings-channel-wecom");
-  const toggle = "id:settings-wecom-accept-undated-switch";
-  const confirm = "id:settings-wecom-confirm";
-  await app.waitFor(toggle);
-  await app.waitFor("text:Private messages without a send time can reach the AI model even if sent before pairing. They cannot run Mac actions.");
-  expect(app.enabled(confirm)).toBe(false);
-  await app.press(toggle);
-  await app.waitUntil(() => app.enabled(confirm));
-  candidate = { ...candidate, id: "b", user: "two" };
-  await app.waitUntil(() => !app.enabled(confirm), { timeout: 5500 });
-  expect(posted.length).toBe(0);
-  await app.press(toggle);
-  await app.waitUntil(() => app.enabled(confirm));
-  await app.press(confirm);
-  await app.waitFor("id:settings-wecom-error");
-  expect(posted).toEqual([{ action: "confirm", candidate, accept_undated_chat: true }]);
-  expect(app.enabled(confirm)).toBe(false);
-});
-
-test("Channels: WeCom web permissions require current web-specific consent", async () => {
-  const candidate = { id: "a", bot: "robot", organization: "org", user: "one" };
-  const posted: unknown[] = [];
-  let web = false;
-  const { app } = await openConsole({
-    location: "/e/default/settings/channels",
-    api: {
-      "GET /settings/console": { body: consoleSettings({
-        managed_runtimes: ["wecom"], config_values: { "wecom.confirmed_owner": true, "wecom.hands_free": true, "wecom.web_shortcuts": true },
-        field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
-      }) },
-      "GET /settings/wecom": () => ({ body: {
-        connection: "awaiting_confirmation", candidate, confirmed_owner: true,
-        hands_free: true, hands_free_mac: false, hands_free_files: false, web_shortcuts: web,
-        delayed_delivery: false, owner_access: { workspace: "", commands: false, peers: [] },
-      } }),
-      "POST /settings/wecom": (request) => { posted.push(request.json); return { status: 409, body: { error: "expired" } }; },
-    },
-  });
-  await app.waitFor("id:settings-channel-wecom");
-  await app.press("id:settings-channel-wecom");
-  const toggle = "id:settings-wecom-accept-undated-switch";
-  const confirm = "id:settings-wecom-confirm";
-  await app.waitFor(toggle);
-  await app.press(toggle);
-  await app.waitUntil(() => app.enabled(confirm));
-  const allowWeb = "id:settings-wecom-accept-web-switch";
-  expect(app.shows(allowWeb)).toBe(false);
-  web = true;
-  await app.waitFor(allowWeb);
-  expect(app.enabled(confirm)).toBe(false);
-  expect(app.shows("id:settings-wecom-shortcuts-chat-only")).toBe(false);
-  await app.waitFor("text:Undated messages, even from before pairing, can reach the AI or trigger a public GitHub check. Only a fresh confirmation can open a GitHub page in your Chrome. Other Mac shortcuts still require verified times.");
-  await app.press(toggle);
-  expect(app.enabled(confirm)).toBe(false);
-  expect(posted.length).toBe(0);
-  await app.press(allowWeb);
-  await app.waitUntil(() => app.enabled(confirm));
-  await app.press(toggle);
-  await app.waitUntil(() => !app.enabled(confirm));
-  await app.press(toggle);
-  await app.waitUntil(() => app.enabled(confirm));
-  await app.press(confirm);
-  await app.waitFor("id:settings-wecom-error");
-  expect(posted).toEqual([{ action: "confirm", candidate, accept_undated_chat: true, accept_web_shortcuts: true }]);
-  expect(app.enabled(confirm)).toBe(false);
-  await app.press(toggle);
-  expect(app.enabled(confirm)).toBe(false);
-});
-
-test("Channels: WeCom cannot arm web shortcuts while hands-free chat is off", async () => {
-  const app = await openWeComOwner(() => ({ body: {
-    connection: "unpaired", confirmed_owner: true, delayed_delivery: false,
-    owner_access: { workspace: "", commands: false, peers: [] },
-  } }));
-  const web = "id:setting-wecom.web_shortcuts-switch";
-  await app.waitFor(web);
-  expect(app.enabled(web)).toBe(false);
-  await app.press("id:setting-wecom.hands_free-switch");
-  await app.waitUntil(() => app.enabled(web));
-});
-
-test("Channels: WeCom standard pairing needs no hands-free consent", async () => {
-  const app = await openWeComOwner(() => ({ body: {
-    connection: "awaiting_confirmation", confirmed_owner: true, delayed_delivery: false,
-    candidate: { id: "c", bot: "robot", organization: "org", user: "one" },
-    owner_access: { workspace: "", commands: false, peers: [] },
-  } }));
-  await app.waitFor("id:settings-wecom-confirm");
+  await app.waitFor("id:settings-wecom-pair");
+  await app.press("id:settings-wecom-pair");
+  await app.waitFor("id:settings-wecom-pair-code");
+  expect(app.value("id:settings-wecom-pair-code")).toBe("/pair PAIRCODE12345678901234");
+  expect(app.shows("id:settings-wecom-pair-copy")).toBe(true);
+  const candidate = { id: "c", bot: "robot", organization: "org", user: "one" };
+  state = { ...state, connection: "awaiting_confirmation", candidate };
+  await app.waitFor("id:settings-wecom-confirm", { timeout: 5500 });
   expect(app.texts()).toContain("Confirm this owner");
   expect(app.enabled("id:settings-wecom-confirm")).toBe(true);
-  expect(app.shows("id:settings-wecom-accept-undated-switch")).toBe(false);
+  await app.press("id:settings-wecom-confirm");
+  await app.waitUntil(() => posted.length === 2);
+  expect(posted[1]).toEqual({ action: "confirm", candidate });
 });
 
-test("Channels: WeCom draws the action labels, including the resend confirmation", async () => {
+test("Channels: WeCom draws the action labels, including approvals, resend confirmation, and reconnect", async () => {
   const app = await openWeComOwner(() => ({ body: {
     connection: "ready", bound: true, confirmed_owner: true, delayed_delivery: true,
-    owner_access: { workspace: "/trial", commands: true, peers: [] }, job_target: "wecom:owner",
+    owner_access: { workspace: "/trial", commands: true }, job_target: "wecom:owner",
+    persistent_console: { enabled: false, revision: "rev-console" },
     approvals: [{ id: "a", tool: "example", summary: "Review request" }],
     tasks: [
       { id: "a", state: "running" },
       { id: "b", state: "completed", resend: { final: "r", destination: "owner", part: 1 } },
     ],
   } }));
-  for (const label of ["Approve action", "Deny action", "Send this job’s reminders to my WeCom", "Stop task", "Review resend"]) {
+  await app.waitFor("id:settings-wecom-console");
+  for (const label of ["Approve action", "Deny action", "Send this job’s reminders to my WeCom", "Stop task", "Review resend", "Clear conversation", "Revoke pairing"]) {
     expect(app.texts()).toContain(label);
   }
   await app.press("Review resend");
@@ -381,84 +295,36 @@ test("Channels: WeCom draws the action labels, including the resend confirmation
 
   const displaced = await openWeComOwner(() => ({ body: {
     connection: "displaced", confirmed_owner: true, delayed_delivery: false,
-    owner_access: { workspace: "", commands: false, peers: [] },
+    owner_access: { workspace: "", commands: false },
   } }));
   expect(displaced.texts()).toContain("Reconnect");
 });
 
-test("Channels: WeCom distinguishes a pending reply from a write without delivery proof", async () => {
-  const app = await openWeComOwner(() => ({ body: {
-    connection: "ready", bound: true, confirmed_owner: true, delayed_delivery: false,
-    hands_free: true, hands_free_mac: false, hands_free_files: false,
-    owner_access: { workspace: "", commands: false, peers: [] },
-    tasks: [{ id: "a", state: "reply_pending" }, { id: "b", state: "sent_unverified" }],
-  } }));
-  await app.waitFor("text:a · Reply waiting to be sent");
-  expect(app.shows("text:b · Reply sent · Delivery not verified")).toBe(true);
-  expect(app.shows("id:settings-wecom-accept-undated-switch")).toBe(false);
-});
-
-test("Channels: WeCom hands-free access is distinct from approved shell commands", async () => {
-  const state = {
-    connection: "unpaired", confirmed_owner: true, hands_free: true, hands_free_mac: true, hands_free_files: true,
-    delayed_delivery: false, owner_access: { workspace: "", commands: false, peers: [] },
-  };
-  const app = await openWeComOwner(() => ({ body: state }));
-  await app.waitFor("id:settings-wecom-shortcuts-files");
-  expect(app.shows("id:settings-wecom-shortcuts-mac")).toBe(true);
-  expect(app.shows("id:settings-wecom-owner-passive")).toBe(false);
-  expect(app.shows("id:settings-wecom-files")).toBe(false);
-  expect(app.shows("id:settings-wecom-pair")).toBe(true);
-  expect(app.texts()).toContain("Create pairing code");
-  const invalid = await openWeComOwner(() => ({ body: { ...state, hands_free_files: undefined } }));
-  await invalid.waitFor("id:settings-wecom-access-unknown");
-  expect(invalid.shows("id:settings-wecom-pair")).toBe(false);
-});
-
-test("Channels: WeCom distinguishes private chat from verified shortcuts and rejects ambiguous grants", async () => {
-  const state = {
-    connection: "unpaired", confirmed_owner: true, hands_free: true, hands_free_mac: false, hands_free_files: false,
-    delayed_delivery: false, owner_access: { workspace: "", commands: false, peers: [] },
-  };
-  const app = await openWeComOwner(() => ({ body: state }));
-  await app.waitFor("id:settings-wecom-shortcuts-chat-only");
-  expect(app.shows("id:settings-wecom-shortcuts-mac")).toBe(false);
-  expect(app.shows("id:settings-wecom-pair")).toBe(true);
-  for (const override of [{ hands_free_mac: undefined }, { hands_free_files: true }, { hands_free_mac: "true" }, { web_shortcuts: "true" }, { hands_free: false, web_shortcuts: true }]) {
-    const invalid = await openWeComOwner(() => ({ body: { ...state, ...override } }));
-    await invalid.waitFor("id:settings-wecom-access-unknown");
-    expect(invalid.shows("id:settings-wecom-pair")).toBe(false);
-  }
-});
-
-test("Channels: WeCom shows file reads even on the five-second reply path", async () => {
+test("Channels: WeCom shows file reads on the five-second reply path", async () => {
   const app = await openWeComOwner(() => ({ body: {
     connection: "unpaired", confirmed_owner: true, delayed_delivery: false,
-    owner_access: { workspace: "/trial/notes", commands: false, peers: [] },
+    owner_access: { workspace: "/trial/notes", commands: false },
   } }));
   await app.waitFor("id:settings-wecom-owner-passive");
   await app.waitFor("text:File reads on · /trial/notes");
   expect(app.shows("text:Commands off")).toBe(true);
-  expect(app.shows("text:Agent requests off")).toBe(true);
   expect(app.shows("id:settings-wecom-pair")).toBe(true);
 });
 
-test("Channels: WeCom shows command scope and named agents, then drops stale grants on failure", async () => {
+test("Channels: WeCom shows command scope, then drops stale grants and surfaces error on failure", async () => {
   let offline = false;
   const app = await openWeComOwner(() => offline ? { status: 503, body: { error: "offline" } } : { body: {
     connection: "unpaired", confirmed_owner: true, delayed_delivery: true,
-    owner_access: { workspace: "/trial/notes", commands: true, peers: ["Ada", "Sam"] },
+    owner_access: { workspace: "/trial/notes", commands: true },
   } });
   await app.waitFor("id:settings-wecom-owner-delayed");
   expect(app.shows("id:settings-wecom-owner-passive")).toBe(false);
   await app.waitFor("text:Commands require approval and run as the host account, not in a sandbox.");
-  expect(app.shows("text:Allowed agents · @Ada, @Sam")).toBe(true);
   expect(app.shows("id:settings-wecom-pair")).toBe(true);
   offline = true;
   await app.waitFor("id:settings-wecom-error");
   expect(app.shows("id:settings-wecom-pair")).toBe(false);
   expect(app.shows("id:settings-wecom-files")).toBe(false);
-  expect(app.shows("id:settings-wecom-peers")).toBe(false);
 });
 
 test("Channels: WeCom never treats missing or inconsistent owner grants as all off", async () => {
@@ -471,7 +337,7 @@ test("Channels: WeCom never treats missing or inconsistent owner grants as all o
   const candidate = { id: "c", bot: "bot", user: "user", organization: "" };
   const pending = await openWeComOwner(() => ({ body: {
     connection: "awaiting_confirmation", candidate, confirmed_owner: true, delayed_delivery: false,
-    owner_access: { workspace: "/trial", commands: true, peers: [] },
+    owner_access: { workspace: "/trial", commands: true },
   } }));
   await pending.waitFor("id:settings-wecom-access-unknown");
   expect(pending.shows("id:settings-wecom-confirm")).toBe(false);
@@ -1101,50 +967,6 @@ test("System: Advanced is a rounded bar that still opens and closes its config g
   await app.waitFor("id:setting-logging.file.dir", { state: "gone" });
 });
 
-test("Channels: WeCom memory requires a separate click on the current private binding", async () => {
-  let enabled = false;
-  const posted: any[] = [];
-  const { app } = await openConsole({
-    location: "/e/default/settings/channels",
-    api: {
-      "GET /settings/console": { body: consoleSettings({
-        managed_runtimes: ["wecom"], config_values: { "wecom.confirmed_owner": true, "wecom.hands_free": true },
-        field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
-      }) },
-      "GET /settings/wecom": () => ({ body: {
-        connection: "ready", bound: true, confirmed_owner: true, hands_free: true, hands_free_mac: false, hands_free_files: false,
-        delayed_delivery: false, owner_access: { workspace: "", commands: false, peers: [] },
-        memory: { bot: "robot", user: "private-user", organization: "org", enabled, revision: enabled ? "second" : "first" },
-      } }),
-      "POST /settings/wecom": (request) => {
-        posted.push(request.json);
-        enabled = request.json.action === "enable_memory";
-        return { body: { ok: true } };
-      },
-    },
-  });
-  await app.waitFor("id:settings-channel-wecom");
-  await app.press("id:settings-channel-wecom");
-  const toggle = "id:settings-wecom-memory-switch";
-  await app.waitFor(toggle);
-  expect(app.texts().some((text) => text.startsWith("This switch saves automatically."))).toBe(true);
-  // Check drawn text, not just a press target or its accessible name.
-  for (const label of ["Clear conversation", "Revoke pairing"]) {
-    expect(app.texts()).toContain(label);
-    expect(app.shows(`label:${label}`)).toBe(true);
-  }
-  expect(posted.length).toBe(0);
-  await app.press(toggle);
-  await app.waitUntil(() => posted.length === 1 && app.enabled(toggle));
-  expect(posted[0]).toEqual({ action: "enable_memory", memory_revision: "first" });
-  expect(app.texts()).toContain("Clear conversation");
-  expect(app.texts()).toContain("Revoke pairing");
-  expect(app.shows("id:settings-save-bar")).toBe(false);
-  await app.press(toggle);
-  await app.waitUntil(() => posted.length === 2);
-  expect(posted[1]).toEqual({ action: "disable_memory", memory_revision: "second" });
-});
-
 test("WeCom persistent access discloses delayed actions, survives reconnect and allows offline revocation", async () => {
   let full = false;
   let connection = "ready";
@@ -1153,13 +975,12 @@ test("WeCom persistent access discloses delayed actions, survives reconnect and 
     location: "/e/default/settings/channels",
     api: {
       "GET /settings/console": { body: consoleSettings({
-        managed_runtimes: ["wecom"], config_values: { "wecom.confirmed_owner": true, "wecom.hands_free": true },
+        managed_runtimes: ["wecom"], config_values: { "wecom.confirmed_owner": true },
         field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
       }) },
       "GET /settings/wecom": () => ({ body: {
-        connection, bound: true, confirmed_owner: true, hands_free: true, hands_free_mac: false, hands_free_files: false,
-        delayed_delivery: false, owner_access: connection === "disabled" ? undefined : { workspace: "", commands: false, peers: [] },
-        memory: { bot: "robot", user: "private-user", organization: "org", enabled: true, revision: "memory" },
+        connection, bound: true, confirmed_owner: true,
+        delayed_delivery: true, owner_access: connection === "disabled" ? undefined : { workspace: "", commands: false },
         persistent_console: { enabled: full, revision: full ? connection : "inactive", paused: connection === "disabled" },
       } }),
       "POST /settings/wecom": (request) => {
@@ -1180,12 +1001,8 @@ test("WeCom persistent access discloses delayed actions, survives reconnect and 
   await app.press(toggle);
   await app.waitUntil(() => posted.length === 1 && app.enabled(toggle));
   expect(posted[0]).toEqual({ action: "enable_persistent_console", console_revision: "inactive" });
-  expect(app.texts().some((text) => text.includes("Full Console access is on"))).toBe(true);
   expect(app.shows("id:settings-wecom-owner-active")).toBe(false);
-  expect(app.texts().some((text) => text.includes("They cannot run Mac actions"))).toBe(false);
   expect(app.shows("id:settings-save-bar")).toBe(false);
-  expect(app.enabled("id:settings-wecom-memory-switch")).toBe(false);
-  expect(app.texts().some((text) => text.includes("delayed messages without a send time"))).toBe(true);
   connection = "reconnecting";
   await app.waitFor("text:Reconnecting");
   expect(app.enabled(toggle)).toBe(true);
@@ -1196,8 +1013,6 @@ test("WeCom persistent access discloses delayed actions, survives reconnect and 
   full = true;
   connection = "disabled";
   await app.waitUntil(() => app.texts().some((text) => text.includes("Full access is paused")));
-  expect(app.texts().some((text) => text.includes("delayed messages without a send time"))).toBe(true);
-  expect(app.texts().some((text) => text.includes("Full Console access is on"))).toBe(false);
   expect(app.enabled(toggle)).toBe(true);
   await app.press(toggle);
   await app.waitUntil(() => posted.length === 3);
