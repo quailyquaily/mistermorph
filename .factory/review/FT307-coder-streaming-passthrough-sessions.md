@@ -1,7 +1,7 @@
 ---
 source: issue #101
 branch: factory/FT307-coder-streaming-passthrough-sessions
-round: 5
+round: 6
 ---
 # Coder & integration: live streaming deltas and direct passthrough coder sessions
 
@@ -473,3 +473,13 @@ notes:
 
 ## factory · 2026-12-15 10:30
 Parked in stop/ on the owner's word to finish the architectural cleanup directly and merge into master.
+
+
+## factory · 2026-12-15 11:10
+Owner call: unpark from `stop/` back into `review/` on the owner's word (2026-12-15). The architectural cleanup is
+to be finished directly on branch `factory/FT307-coder-streaming-passthrough-sessions` (branch head `17184d03`,
+unchanged from the round-4 push) and reviewed here. The open findings to close are the round-5 review list:
+- [P1] `internal/codersessions/sessions.go:259`: two callbacks on two different sessions that each call `Close()` deadlock; a re-entrant close should only request cancellation and leave the reap to the external caller.
+- [P1] `internal/codersessions/rpc.go:296`: an interactive answer goes through an uncancellable blocking write, so cancel/reap cannot enter their grace window; give answers and cancel messages a context-bound write.
+- [P1] `internal/codersessions/agy.go:136` / `grok.go:477`: when the `EventPlan` callback cancels the turn, the auto-approval branch still sends the permission; re-check cancellation after the callback and before the approval.
+- P2: claude cold-start resume re-sends on any abnormal exit before the first line; claude `resumable` stays false when cancelled after the first delta; claude first-line confirmation accepts an unparseable line; agy/grok `acpAwaitCancelled` drops usage; codex `lastMsgID` not cleared on `item/completed`; claude multi-block partial-delta parity uses the whole paragraph; agy quota read runs even after `Runtime.Close()`.
