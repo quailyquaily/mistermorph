@@ -4,7 +4,7 @@
 // Console wrote the entry before this one. A stand-in for the tab's history, since headless runs
 // have none.
 import { expect, test } from "nsh/test";
-import { stepHistoryBack, writeHistoryEntry } from "../host.js";
+import { createHost, stepHistoryBack, writeHistoryEntry } from "../host.js";
 
 function tab(state: unknown, before: Array<{ state: unknown; url: string }> = []) {
   const entries = [...before, { state, url: "/console/" }];
@@ -104,4 +104,95 @@ test("stepping back steps at depth 1 and deeper, and stops once back at depth 0"
   expect(stepHistoryBack(history as any)).toBe(false);
   expect(history.backs).toBe(2);
   expect(history.url).toBe("/console/");
+});
+
+function withBrowserGlobals<T>(overrides: Record<string, unknown>, run: () => Promise<T>): Promise<T> {
+  const saved = Object.keys(overrides).map((key) => ({
+    key,
+    had: Object.prototype.hasOwnProperty.call(globalThis, key),
+    descriptor: Object.getOwnPropertyDescriptor(globalThis, key),
+  }));
+  for (const [key, value] of Object.entries(overrides)) {
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  return run().finally(() => {
+    for (const entry of saved) {
+      if (entry.had && entry.descriptor) Object.defineProperty(globalThis, entry.key, entry.descriptor);
+      else delete (globalThis as Record<string, unknown>)[entry.key];
+    }
+  });
+}
+
+test("createHost's morph.history.back handler steps only while morphDepth is above 0", async () => {
+  const history = tab({ nsh: 0, nshSession: "s", nshIndex: 0 }, [{ state: null, url: "https://example.com" }]);
+  const currentUrl = () => new URL(history.url, "https://console.example");
+  const fakeLocation = {
+    origin: "https://console.example",
+    get pathname() {
+      return currentUrl().pathname;
+    },
+    get search() {
+      return currentUrl().search;
+    },
+    get hash() {
+      return currentUrl().hash;
+    },
+  };
+  const fakeDocument = {
+    visibilityState: "visible",
+    hasFocus: () => true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    querySelector: () => null,
+  };
+  const fakeWindow = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  await withBrowserGlobals(
+    {
+      history,
+      location: fakeLocation,
+      document: fakeDocument,
+      window: fakeWindow,
+      addEventListener: () => {},
+    },
+    async () => {
+      const events: Array<{ name: string; data: unknown }> = [];
+      const host = createHost({ hostEvent: (name: string, data: unknown) => events.push({ name, data }) });
+
+      // Direct open (depth 0) with an earlier external tab entry: must not call history.back().
+      const atZero = host.call("morph.history.back");
+      expect(history.backs).toBe(0);
+      expect(history.url).toBe("/console/");
+      expect(atZero).toBe(false);
+
+      // A replace at depth 0 keeps depth 0: still must not step back.
+      host.call("morph.history", { op: "replace", url: "/overview" });
+      expect(history.url).toBe("/overview");
+      const afterReplace = host.call("morph.history.back");
+      expect(history.backs).toBe(0);
+      expect(history.url).toBe("/overview");
+      expect(afterReplace).toBe(false);
+
+      // Pushing an entry bumps morphDepth to 1: morph.history.back steps back once and then stops.
+      host.call("morph.history", { op: "push", url: "/e/default/todo" });
+      expect(history.url).toBe("/e/default/todo");
+      const atOne = host.call("morph.history.back");
+      expect(history.backs).toBe(1);
+      expect(history.url).toBe("/overview");
+      expect(atOne).toBe(true);
+
+      // Back at depth 0: must not leave the Console for https://example.com.
+      const backAtZero = host.call("morph.history.back");
+      expect(history.backs).toBe(1);
+      expect(history.url).toBe("/overview");
+      expect(backAtZero).toBe(false);
+
+      // Let createHost's queued visibility microtask finish before restoring globals.
+      await Promise.resolve();
+      expect(events.some((event) => event.name === "morph.visibility")).toBe(true);
+    },
+  );
 });
