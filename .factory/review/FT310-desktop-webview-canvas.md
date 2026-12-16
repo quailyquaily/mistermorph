@@ -1,6 +1,6 @@
 ---
 branch: factory/FT310-desktop-webview-canvas
-round: 2
+round: 3
 ---
 # Desktop plugin canvas WebView: embedded on macOS/Windows, companion window on Linux
 
@@ -177,3 +177,44 @@ notes:
 - No path under `never` changed; the worktree is clean at the reviewed head; `git diff --check origin/master...HEAD` is clean.
 - `test -z "" && go vet ./... && go test ./...` passes; `nsh check` and `web/console-nsh/scripts/test.sh` pass (244 files, 25 plugin-canvas tests); `cargo test` passes in `desktop/nsh` (173 passed, 6 ignored) and `desktop/morph-webview` (7/7); `cargo tree --offline --locked -e features` shows `webview` on macOS/Windows and off on Linux; `readelf -d` shows no direct GTK/WebKit dependency in either Linux binary. No test failure is a finding here.
 - No UI was looked at by hand; macOS/Windows targets and the AppImage/.deb packaging were not executed, as the build already reported. Both P1s were confirmed from the code's ordering and the nsh engine's channel semantics (`HostChannel::send`/`HostCall::sender`), not reproduced at runtime.
+
+## factory · plan · 2026-12-16 12:04
+**Fix round 3 — the work** (the latest review, `2026-12-16 20:57`, head `68d2e92d`):
+- [P1] `desktop/nsh/src/host.rs` (~843): canvas events go out through the shared `HostChannel::send`, which delivers to whichever engine runs the view (it keeps the event for the next engine when none does), and no `morph.canvas.*` handler takes `call.sender()`. After `Shell::restart` the Console reloads with its window-id counter back at `canvas-1`, so a `morph.canvas.message`/`error`/`closed` from the previous engine's companion can be attributed to the new engine's window of the same id. Fix: take `call.sender()` before `into_reply()` and send each window's events through that per-engine sender (`HostSender::send` drops events once the engine stops), so a retired engine's companion events go nowhere.
+- [P1] `desktop/nsh/src/shell.rs` (~244): `restart()` calls `desktop.canvas.close_all()` before `app.read(cx).stop()`. The old engine is still alive between the two, so a canvas request it settles in that gap queues `Open` behind `CloseAll` on the supervisor channel and leaves a companion window no engine manages (and whose events P1 #1 misroutes). Fix: stop and join the old engine first, then close all windows; add a regression test for a load finishing during restart.
+
+**Also fixed** (the review's P2 notes, since they are cheap and in the same code):
+- [P2] `desktop/nsh/src/canvas_window.rs` (~540): track companion startup — record the `ready` frame and the child's exit status; a companion that dies before `ready` (dynamic-linker exit 127 with `libwebkit2gtk` on stderr) is classified `missing_webkit` (design doc, "Missing library detection") with the captured linker detail, so the Console shows the install hint instead of only `morph.canvas.closed`.
+- [P2] `web/console-nsh/components/plugins/PluginCanvasView.tsx` (~326): tie the native `<WebView>` hide to full-screen overlays and app modals over the canvas, not to `confirming()` alone, so a voice conversation started after the canvas opened is not covered by the native child view.
+- [P2] `web/console-nsh/components/plugins/PluginCanvasView.tsx` (~359): **Reopen window** / **Retry** must refetch `/settings/plugins/canvas` (and the canvas state) before opening the session, so the new session's `init` carries the latest state/actions/html rather than the stale values captured when the panel loaded.
+
+**Behaviour (unchanged from the plan, restated for the fix)**
+- After a restart, a canvas event from the retired engine's companion never reaches the new engine; each engine's window state is its own.
+- A restart closes every companion of the old engine and leaves none running.
+- A companion that cannot load WebKitGTK surfaces `missing_webkit` with the linker detail, not a bare `closed`.
+- The inline `<WebView>` hides under any full-screen overlay or app modal over the canvas, and returns when it closes.
+- Reopen/Retry re-hydrate the latest canvas state before opening the companion session.
+
+**Scope**: `desktop/nsh/src/host.rs`, `shell.rs`, `canvas_window.rs`; `web/console-nsh/components/plugins/PluginCanvasView.tsx` and the tests beside them. No path under `never`. No manifest, lockfile or packaging change is expected.
+
+**Decisions**: events are routed per engine through the `HostSender` captured at `open` (not the shared channel); `restart()` stops and joins the engine before `close_all`; a pre-`ready` exit with a WebKit linker failure maps to `missing_webkit`.
+
+**Checking**: `test` (`gofmt`/`go vet`/`go test`), `nsh check` and `web/console-nsh/scripts/test.sh` for the Console, `cargo test` in `desktop/nsh` and `desktop/morph-webview`. New regression tests: host-handler event routing across an engine restart, `restart()` ordering vs. a load finishing in the gap, pre-`ready` exit → `missing_webkit`, overlay-driven hide, and reopen refetch. Still not checkable here: live macOS/Windows WebView rendering, a live Wayland/X11 companion window, AppImage/.deb execution.
+
+## factory · 2026-12-16 12:26
+Fix round 3 on `factory/FT310-desktop-webview-canvas`, head `59fb0193`. Fixed the review's 2 P1 findings and its 3 P2 notes; nothing else touched.
+
+**What changed**
+- **[P1] per-engine canvas events.** Every `morph.canvas.*` handler now takes `call.sender()` before `into_reply()`, and `morph.canvas.open` builds its `CanvasEmitter` around that `HostSender` instead of the shared `HostChannel::send`. A `morph.canvas.message`/`error`/`closed` from a retired engine's companion is dropped (the engine that made the call has stopped), so after a restart it can no longer be attributed to the new engine's `canvas-1`. `CanvasManager::open_async` also takes an `alive` predicate so a queued `Request::Open` skips spawning if the engine stopped before the supervisor dequeued it.
+- **[P1] restart order.** `restart()` now calls `app.read(cx).stop()` before `canvas.close_all()`. Verified in the vendored `nsh-platform-gpui` (`app.rs:557`, `surface.rs:505-509`) and `nsh_engine::Engine::drop`: `AppView::stop()` drops the engine, which shuts the host down (closing that engine's `HostSender`s) and joins the old engine thread synchronously. So the stop+join happens before `close_all()`, and the old engine can no longer enqueue an `Open` behind the `CloseAll`.
+- **[P2] startup classification.** The host now tracks the companion's `ready` frame and its exit status. A companion that exits non-zero before `ready` with a WebKit/GTK linker failure (exit 127 / missing shared object naming `libwebkit2gtk`/`webkit2gtk`/`libjavascriptcoregtk`/`libgtk-3`) emits `morph.canvas.error` with `code: "missing_webkit"` and the captured linker detail (and suppresses `closed`); other pre-`ready` crashes emit `load_failed`; post-`ready` exits still emit `closed`.
+- **[P2] overlay-driven hide.** An ordered overlay-layer stack (`trackOverlayLayer`/`hasOverlayAbove`) registered by the dialog/sheet/voice layers hides the inline `<WebView>` under any full-screen overlay or app modal above the canvas, not only under the canvas's own `confirm()`. A canvas mounted inside its host panel's modal stays visible while that layer is topmost.
+- **[P2] reopen refetch.** **Reopen window** and both **Retry** buttons now call `load(endpointRef, plugin)` to refetch `/settings/plugins/canvas` (latest `html`/`actions`/`state`/`state_revision`) and re-hydrate `init` + `ui_state` before opening the companion, instead of reusing the canvas captured when the panel loaded.
+
+**Installs** — none. No `sudo`, no system packages. `cargo test` in `desktop/nsh` needed throwaway `libxkbcommon`/`libxkbcommon-x11` linker symlinks under `$TMPDIR` (this host has the versioned `.so` files but no unversioned `-dev` symlink, and no `fontconfig.pc`); created and removed by the coder, nothing installed.
+
+**Test result** — `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (run again by the manager). `cargo test` passes in `desktop/nsh` (171 unit tests + `nsh_features`/`paste_image`/`websocket`; 177 total, 0 failed, 6 ignored) and `desktop/morph-webview` (7/7). `nsh check` passes; `web/console-nsh/scripts/test.sh` passes (244 files, 0 failed). New regression tests: host-handler event scoping and load-during-restart cleanup; pre-`ready` linker exit → `missing_webkit`; overlay/modal hide and nested canvas modal; reopen/retry refetch.
+
+**Not checked** — live macOS `WKWebView` and Windows `WebView2` rendering (Linux host), a live Wayland/X11 companion window, and the AppImage/.deb packaging (only `bash -n`). No UI was looked at by hand. The two P1s were fixed from the engine's channel semantics and verified by unit tests, not reproduced against the old head by hand.
+
+**Written outside dir** — none new.
