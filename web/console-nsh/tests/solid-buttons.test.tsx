@@ -8,7 +8,7 @@
 // checked on the classes and the helper's strings (and in Chrome, see the build's notes).
 import { expect, open, test } from "nsh/test";
 import theme from "../theme.json";
-import { SOLID_FOCUS_RING, SOLID_HAIRLINE_COVER, SOLID_SHEEN, SOLID_TONES, solidBox, solidShadow, type SolidTone } from "../components/solidLook";
+import { SOLID_FOCUS_RING, SOLID_HAIRLINE_COVER, SOLID_SHEEN, SOLID_TONES, solidBox, solidShadow, type solidStateStyles, type SolidTone } from "../components/solidLook";
 import { buttonVariantFinish, circleButtonClass, circleIconColor, DISABLED_OPACITY, type ButtonVariant } from "../components/ui";
 import { CAPSULE_FOCUS_RING, capsuleButtonLook } from "../components/shared/CapsuleBar";
 
@@ -182,6 +182,11 @@ async function openSolid(platform: "linux" | "android" = "linux") {
 }
 type App = Awaited<ReturnType<typeof openSolid>>;
 const bg = (app: App, id: string) => app.viewStyle(`id:${id}`)?.backgroundColor;
+const finish = (app: App) =>
+  JSON.parse(app.texts().find((text) => text.startsWith('{"primary"')) ?? "{}") as Record<
+    SolidTone,
+    ReturnType<typeof solidStateStyles>
+  >;
 
 test("drawn: presses act on the enabled ones only", async () => {
   const app = await openSolid();
@@ -194,11 +199,22 @@ test("drawn: presses act on the enabled ones only", async () => {
   expect(app.texts()).toContain("presses=7");
 });
 
-test("Android draws the fills and hairlines without the shadows, and its solid buttons still take presses", async () => {
-  const app = await openSolid("android");
-  expect(app.texts()).toContain("shadows=false");
-  expect(bg(app, "rest-primary")).toBe(reported("light", "primary"));
-  expect(bg(app, "circle-danger")).toBe(reported("light", "danger"));
-  for (const id of ["rest-primary", "rest-danger", "rest-highlight", "circle-primary", "capsule-primary"]) await app.press(`id:${id}`);
-  expect(app.texts()).toContain("presses=5");
+test("Android draws the full solid finish (same as linux), and its solid buttons still take presses", async () => {
+  const linux = await openSolid("linux");
+  const android = await openSolid("android");
+  const linuxFinish = finish(linux);
+  const androidFinish = finish(android);
+  expect(androidFinish).toEqual(linuxFinish);
+  const readLight = (name: string) => reported("light", name);
+  for (const tone of TONES) {
+    expect(androidFinish[tone].style?.boxShadow).toBe(solidShadow(tone, "rest", readLight as any));
+    expect(androidFinish[tone].hoverStyle?.boxShadow).toBe(solidShadow(tone, "hover", readLight as any));
+    expect(androidFinish[tone].focusVisibleStyle?.boxShadow).toBe(solidShadow(tone, "focus", readLight as any));
+    expect(androidFinish[tone].activeStyle?.boxShadow).toBe("none");
+    expect(androidFinish[tone].disabledStyle?.boxShadow).toBe("none");
+  }
+  expect(bg(android, "rest-primary")).toBe(reported("light", "primary"));
+  expect(bg(android, "circle-danger")).toBe(reported("light", "danger"));
+  for (const id of ["rest-primary", "rest-danger", "rest-highlight", "circle-primary", "capsule-primary"]) await android.press(`id:${id}`);
+  expect(android.texts()).toContain("presses=5");
 });

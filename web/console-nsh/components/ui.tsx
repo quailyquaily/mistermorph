@@ -29,7 +29,7 @@ import { FILLED_ICONS, ICONS, type IconName } from "./icons";
 import { PickerList, type PickerItem, type PickerProbe, type PickerTab } from "./shared/PickerList";
 import { withAlpha } from "./motion/color";
 import { elev1, elev3 } from "./elevation";
-import { cachedToken, outlinedShadow, solidBox, SOLID_SHADOWS, solidStateStyles, type SolidTone } from "./solidLook";
+import { cachedToken, outlinedShadow, solidBox, solidStateStyles, type SolidTone } from "./solidLook";
 import { BorderBeam, type BeamTone } from "./motion/BorderBeam";
 import { RunningMark } from "./motion/RunningMark";
 import { sagHalf, SagRule } from "./motion/Sag";
@@ -682,15 +682,10 @@ export function busyLook(variant: ButtonVariant = "primary"): { box: string; tex
   return { box: v.loadingBox ?? "", text: v.loadingText };
 }
 
-/** The console's button: one command, any input. */
-// nsh 0.4.0 on Android: a box that clips (`overflow-hidden`, which rounds the press layer) and casts
-// an outer shadow moves its children into an inner box that takes the presses, and the button
-// never gets them. Android buttons go without the shadow (SOLID_SHADOWS, for the solid ones too).
-const BUTTON_SHADOWS = SOLID_SHADOWS;
-
 /** A selected solid button: the toggles' soft blue under ink (`bg-selection`), with none of the solid fills. */
 const SELECTED_SOLID_BOX = "border-[0.5px] border-transparent";
 
+/** The console's button: one command, any input. */
 export function Button(props: ButtonProps) {
   // In a dialog's actions row it counts itself, and shares the row's width when it is one of two
   // on a sheet (DialogActions).
@@ -699,7 +694,7 @@ export function Button(props: ButtonProps) {
   const variant = () => BUTTON_VARIANTS[props.variant ?? "primary"];
   // A selected solid button is a soft toggle, not a raised fill: no solid finish then.
   const solid = () => (props.selected ? undefined : variant().solid);
-  const shadow = () => (BUTTON_SHADOWS && !variant().solid ? variant().shadow?.() : undefined);
+  const shadow = () => (!variant().solid ? variant().shadow?.() : undefined);
   const states = () => solidStateStyles(solid());
   const size = () => BUTTON_SIZES[props.size ?? "md"];
   const enabled = () => !props.disabled && !props.loading;
@@ -2600,9 +2595,7 @@ export function DialogLayer(props: {
         ...(props.panelStyle ?? {}),
         ...(narrow() ? { maxHeight: popupFrame().maxHeight } : raisedPanel()),
         borderRadius: POPUP_RADIUS,
-        // Not on Android, as the bottom bar: a shadow there would not follow the corners, and
-        // a view that clips and casts one moves its children into a box of their own (PORTING.md).
-        boxShadow: platform.os === "android" ? undefined : narrow() ? MENU_POPUP_STYLE.boxShadow : elev3(),
+        boxShadow: narrow() ? MENU_POPUP_STYLE.boxShadow : elev3(),
         transformOrigin: origin() ?? "center",
         ...panel.style,
       }}

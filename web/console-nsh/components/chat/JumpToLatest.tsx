@@ -8,7 +8,6 @@
 import { signal, untracked, View } from "nsh";
 import { MOTION_EASE_CSS, motionMs } from "../motion/tokens";
 import { elev1 } from "../elevation";
-import { SOLID_SHADOWS } from "../solidLook";
 import { Icon } from "../ui";
 import { chatGutter } from "./ChatHistoryList";
 
@@ -51,7 +50,7 @@ export function JumpToLatest(props: {
               transitionProperty: "opacity",
               transitionDuration: motionMs(JUMP_FADE_MS),
               transitionTimingFunction: MOTION_EASE_CSS,
-              ...(SOLID_SHADOWS ? { boxShadow: elev1() } : {}),
+              boxShadow: elev1(),
             }}
             testID={`chat-jump-latest-face.${props.shown ? "shown" : "hidden"}`}
           >

@@ -17,7 +17,7 @@
 // The wall's order is the reader's choice, kept on the device: most requests first (the default),
 // by name, or by when a person's first request was accepted, oldest or newest first.
 import type { JSX } from "nsh";
-import { batch, computed, createMotion, effect, LayoutAnimation, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, computed, createMotion, effect, LayoutAnimation, Scroll, signal, Text, untracked, View } from "nsh";
 import { apiFetch, endpointState } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { localStore, openExternal } from "../../lib/platform";
@@ -608,7 +608,7 @@ export function CoContributorPanel() {
           style={{ width: PANEL_WIDTH + PANEL_INSET, paddingTop: PANEL_INSET, paddingBottom: PANEL_INSET, paddingRight: PANEL_INSET, ...motion.style }}
           testID="co-contributor-panel"
         >
-          <View class={`flex-1 overflow-hidden ${CONTINUOUS} border border-line-faint bg-dialog`} style={{ borderRadius: POPUP_RADIUS, boxShadow: platform.os === "android" ? undefined : elev3() }}>
+          <View class={`flex-1 overflow-hidden ${CONTINUOUS} border border-line-faint bg-dialog`} style={{ borderRadius: POPUP_RADIUS, boxShadow: elev3() }}>
             <Scroll class="flex-1" scrollbar={SCROLLBAR} contentClass="grow">
               <View class="grow" style={bodyMotion.style}>
                 <CoContributorBody person={person()} onClose={() => void closeCoPerson()} />

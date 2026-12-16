@@ -20,8 +20,9 @@ type BarShadowsReport = {
 };
 
 test("the E1–E3 elevation scale has two layers per level and monotonic ambient blur/offset", () => {
+  const vars = theme.cssVars as Record<"light" | "dark", Record<string, string>>;
   for (const scheme of ["light", "dark"] as const) {
-    const read = (name: keyof typeof theme.cssVars.light) => theme.cssVars[scheme][name];
+    const read = (name: string) => vars[scheme][name];
     const s1 = elev1(read);
     const s2 = elev2(read);
     const s3 = elev3(read);
@@ -39,7 +40,7 @@ test("the E1–E3 elevation scale has two layers per level and monotonic ambient
     expect(Boolean(e1Ambient && e2Ambient && e3Ambient)).toBe(true);
   }
   // Light and dark palettes derive different colours from `solid-shadow`.
-  expect(elev1((n) => theme.cssVars.light[n])).not.toBe(elev1((n) => theme.cssVars.dark[n]));
+  expect(elev1((n) => vars.light[n])).not.toBe(elev1((n) => vars.dark[n]));
 });
 
 for (const platform of ["android", "ios", "linux"] as const) {

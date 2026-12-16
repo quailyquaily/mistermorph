@@ -23,7 +23,7 @@
 // topic (contacts_send, word for word, as the Skill Store's Install is a task), and opens that topic.
 // Keys (desktops): the arrows walk the grid (opening the contact they land on while the panel is
 // open), Enter opens the selected card, Escape closes the panel.
-import { batch, cleanup, computed, createAnimatedValue, createMotion, effect, keymap, List, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, createMotion, effect, keymap, List, Scroll, signal, Text, untracked, View } from "nsh";
 import type { JSX, ListRef } from "nsh";
 import { elev3 } from "../../components/elevation";
 import {
@@ -1170,7 +1170,7 @@ export function ContactsPage(props: {
             >
               <View
                 class={`flex-1 overflow-hidden ${CONTINUOUS} border border-line-faint bg-dialog`}
-                style={{ borderRadius: POPUP_RADIUS, boxShadow: platform.os === "android" ? undefined : elev3() }}
+                style={{ borderRadius: POPUP_RADIUS, boxShadow: elev3() }}
               >
                 <Scroll class="flex-1" scrollbar={SCROLLBAR} contentClass="grow" ref={contactMemory.ref} onScroll={contactMemory.onScroll}>
                   <View class="grow" style={bodyMotion.style}>

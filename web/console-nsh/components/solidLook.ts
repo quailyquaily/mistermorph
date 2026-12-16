@@ -21,11 +21,7 @@
 // not in it and change at once, so nothing but colours, opacity and transforms animate, and nsh
 // zeroes those under reduced motion. Disabled and loading controls keep their own pale or soft
 // looks and lose the shadows (`disabledStyle` wins over every state).
-//
-// Android: nsh's Android runtime moves the children of a box that clips and casts an outer shadow
-// into an inner box that takes the presses, and the button never gets them; Android solid controls
-// go without the shadows (fill, hairline and press only).
-import { computed, platform, token } from "nsh";
+import { computed, token } from "nsh";
 import theme from "../theme.json";
 import { withAlpha } from "./motion/color";
 
@@ -122,9 +118,6 @@ export function outlinedShadow(read: (name: TokenName) => unknown = cachedToken)
   ];
 }
 
-/** False on Android (see above): its solid controls draw no shadows. */
-export const SOLID_SHADOWS = platform.os !== "android";
-
 function buildSolidStateStyles(tone: SolidTone) {
   return {
     style: { boxShadow: solidShadow(tone, "rest") },
@@ -143,7 +136,7 @@ const SOLID_STATE_STYLES: Record<SolidTone, () => ReturnType<typeof buildSolidSt
 
 const EMPTY_SOLID_STYLES = Object.freeze({});
 
-/** The state styles a solid control of `tone` passes to its pressable (none for no tone, or on Android). */
+/** The state styles a solid control of `tone` passes to its pressable (none for no tone). */
 export function solidStateStyles(tone: SolidTone | undefined): {
   style?: { boxShadow: string };
   hoverStyle?: { boxShadow: string };
@@ -151,6 +144,6 @@ export function solidStateStyles(tone: SolidTone | undefined): {
   activeStyle?: { boxShadow: string };
   disabledStyle?: { boxShadow: string };
 } {
-  if (!tone || !SOLID_SHADOWS) return EMPTY_SOLID_STYLES;
+  if (!tone) return EMPTY_SOLID_STYLES;
   return SOLID_STATE_STYLES[tone]();
 }

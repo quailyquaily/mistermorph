@@ -13,7 +13,7 @@
 // (AgentSwitcher's `AgentList`, the sidebar switcher's rows). Escape, Android's Back or a press
 // outside closes either.
 import type { JSX, ViewRef } from "nsh";
-import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, platform, reduceMotion, safeArea, Scroll, signal, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, reduceMotion, safeArea, Scroll, signal, untracked, View, windowSize } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import {
   closeMobileMore,
@@ -255,8 +255,7 @@ function SheetLayer(props: {
           maxWidth: frame().maxWidth,
           maxHeight: sheetMax(),
           borderRadius: POPUP_RADIUS,
-          // As the bar: no outer shadow on Android, where it would not follow the corners.
-          boxShadow: platform.os === "android" ? undefined : MENU_POPUP_STYLE.boxShadow,
+          boxShadow: MENU_POPUP_STYLE.boxShadow,
           transform: [
             {
               translateY: props.progress.interpolate({
