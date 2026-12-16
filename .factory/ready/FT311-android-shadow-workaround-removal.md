@@ -172,3 +172,13 @@ Test result
 
 Not checked
 - No Android device: an on-device check is left for the owner — button presses still register, and no flicker on the overflow-hidden + active clip switch.
+
+## factory · review · 2026-12-16 23:45
+head: d6b8a5acec75…
+verdict: pass
+notes:
+- [P2] web/console-nsh/components/frame/MobileBottomNav.tsx:255: the `SheetLayer` gate that came off is the one that mattered on Android: `MENU_POPUP_STYLE.boxShadow` is `inset 0 1px 0 ${token("sheen")}, ${elev3()}`, so the phone popup sheet now casts an outer E3 shadow while it is `overflow-hidden`, and its children are pressed (`mobile-nav-more`, `mobile-nav-agent`). The nsh 0.4.0 measurement shield existed exactly for that combination on Android (PORTING.md, `### Android (nsh 0.4.0)`), and FT296's own review note (2026-12-13) flagged this sheet as still unverified before FT296 left it out of scope. Nothing in this item re-verifies it: no Android device, and headless press tests do not exercise Android's touch dispatch. Settle it on a device (or with nsh's Android build) and record the result, or keep the sheet's gate and lift it in the item that verifies it.
+- [P2] web/console-nsh/components/ui.tsx:2628: same question in the `DialogLayer` narrow branch: the phone popup's box is `overflow-hidden` (ui.tsx:2623) and now draws `MENU_POPUP_STYLE.boxShadow` on Android, with presses inside it (the scrim's own comment, ui.tsx:2604, says Android hands an untaken touch to the views behind).
+- [P2] web/console-nsh/components/chat/JumpToLatest.tsx:53 and the `Fab` (ui.tsx:3510): the E1 shadows the item asks for are correct, but that box is `overflow-hidden` and pressable, so if the old Android reparenting bug still has any reach past the nsh 0.6.0 fix the press goes, not the shadow. A device check covers both this and the two above in one pass.
+- [P3] the Android coverage the tests now give is headless: `probeButtonShadows` reads the `boxShadow` props `Button`/`CircleButton`/`CapsuleButton` pass, and the Android runs use the Android host (`tests/solid-buttons.test.tsx:202`, `tests/bar-shadows.test.tsx:70`), so real touch dispatch stays uncovered. Same gap as the item's own "not checked" note.
+- [P3] web/console-nsh/PORTING.md:464: the `### Android (nsh 0.4.0)` heading still says 0.4.0 while paragraph 2 under it now reads as resolved (`…used to lose its presses… now keep their shadows on Android too`). The heading is a catalog of that version's quirks, so this is wording only.
