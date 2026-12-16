@@ -23,7 +23,7 @@
 import { cleanup, createAnimatedValue, effect, safeArea, signal, Text, untracked, View } from "nsh";
 import { voiceVisualState } from "../../lib/stores/index.js";
 import { MOTION_EASE, MOTION_EXIT_EASE, motionMs } from "../motion";
-import { CircleButton } from "../ui";
+import { CircleButton, trackOverlayLayer } from "../ui";
 import { VISUAL_CENTRE_Y, VoiceVisual } from "./VoiceVisuals";
 import { NO_WORDS, VoiceWords, type VoiceModeWords } from "./VoiceWords";
 
@@ -99,6 +99,7 @@ export function VoiceMode() {
   // far in it is: 0 out, 1 in. A conversation that starts again on the way out turns it back from
   // where it is.
   const drawn = signal(untracked(shown) !== null);
+  trackOverlayLayer(drawn);
   const leaving = signal(false);
   const inness = createAnimatedValue(untracked(shown) !== null ? 1 : 0);
   let was = untracked(shown) !== null;

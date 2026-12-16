@@ -6,7 +6,7 @@
 // a command runs at once, one without starts a task in the chat (`topicId`).
 import type { WebViewRef } from "nsh";
 import { cleanup, effect, signal, untracked, View, WebView, Text } from "nsh";
-import { Button, confirm, Spinner, type ConfirmRow } from "../ui";
+import { Button, confirm, currentOverlayLayer, hasOverlayAbove, Spinner, type ConfirmRow } from "../ui";
 import { t } from "../knowledge/parts";
 import { endpointApiFetch } from "../../lib/core/context.js";
 import { activateWindow, externalCanvas, hasExternalCanvas, localStore } from "../../lib/platform";
@@ -80,9 +80,12 @@ export function PluginCanvasView(props: {
   const canvas = signal<Canvas | null>(null);
   const loading = signal(false);
   const err = signal("");
-  // Active confirm() dialogs triggered by this canvas: while > 0, native WKWebView / WebView2
-  // child views are hidden (`display: none`) so GPUI confirmation modals render unobstructed.
+  // Active confirm() dialogs triggered by this canvas plus any app modal or full-screen overlay
+  // sitting above this view's host layer: while occluded, native WKWebView / WebView2 child views
+  // are hidden (`display: none`) so GPUI dialogs and overlays (e.g. VoiceMode) render unobstructed.
   const confirming = signal(0);
+  const hostOverlay = currentOverlayLayer();
+  const occluded = () => confirming() > 0 || hasOverlayAbove(hostOverlay);
   const externalMode = signal(false);
   const externalStatus = signal<"open" | "closed" | "missing_webkit" | "error">("open");
   const externalError = signal("");
@@ -323,7 +326,7 @@ export function PluginCanvasView(props: {
                 onMessage={(event) => session?.receive(event.data)}
                 onError={(event) => err.set(event.message || t("chat_canvas_load_failed"))}
                 accessibilityLabel={shown().name}
-                class={confirming() > 0 ? "hidden h-full w-full bg-card" : "h-full w-full bg-card"}
+                class={occluded() ? "hidden h-full w-full bg-card" : "h-full w-full bg-card"}
                 testID="plugin-canvas-web"
               />
             }
@@ -356,7 +359,7 @@ export function PluginCanvasView(props: {
                   size="sm"
                   align="center"
                   label={t("chat_canvas_external_reopen")}
-                  onPress={() => openExternalWindow(props.endpointRef, props.plugin, shown())}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
                   testID="plugin-canvas-external-reopen"
                 />
               </If>
@@ -372,7 +375,7 @@ export function PluginCanvasView(props: {
                   size="sm"
                   align="center"
                   label={t("artifact_preview_action_retry")}
-                  onPress={() => openExternalWindow(props.endpointRef, props.plugin, shown())}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
                   testID="plugin-canvas-external-retry"
                 />
               </If>
@@ -385,7 +388,7 @@ export function PluginCanvasView(props: {
                   size="sm"
                   align="center"
                   label={t("artifact_preview_action_retry")}
-                  onPress={() => openExternalWindow(props.endpointRef, props.plugin, shown())}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
                   testID="plugin-canvas-external-retry"
                 />
               </If>

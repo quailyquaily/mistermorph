@@ -1089,3 +1089,218 @@ test("remounting PluginCanvasView assigns a distinct window id, ignores late eve
   expect(thirdId).not.toBe(secondId);
   await app.waitFor("id:plugin-canvas-external-focus");
 });
+
+test("inline WebView hides beneath full-screen overlays (VoiceMode) and app modals, and stays visible inside its own Settings modal", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    runtime: "desktop",
+    os: "macos",
+    reducedMotion: true,
+    features: ["pickFile", "saveFile", "voiceRecord", "voiceLevel", "audioPlay"],
+    host: {
+      "morph.voice.support": "",
+      "morph.voice.start": { ok: true, echoCancelled: true },
+      "morph.voice.stop": { id: "rec-1", name: "voice.webm", size: 1200, type: "audio/webm", preview: "" },
+      "morph.voice.cancel": null,
+      "morph.audio.play": { ok: true },
+      "morph.audio.stop": null,
+    },
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /proxy:/voice/transcribe": { body: { available: true, profile: "ears", model: "hears" } },
+      "GET /proxy:/voice/speech": { body: { available: true, profile: "voice", model: "speaks" } },
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+
+  // Starting a full-screen voice conversation hides the native inline <WebView>, and ending it
+  // restores <WebView> visibility.
+  await app.waitFor("id:chat-composer-talk");
+  await app.press("id:chat-composer-talk");
+  await app.waitFor("id:voice-mode");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
+
+  await app.press("id:voice-mode-end");
+  await app.waitFor("id:voice-mode", { state: "gone" });
+  await app.waitFor("id:plugin-canvas-web");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+
+  // Opening an unrelated app modal over the chat workspace (e.g. TopicPluginsDialog) also hides
+  // the inline <WebView>, and closing the modal restores it.
+  await app.press("id:chat-composer-add");
+  await app.press("Plugins");
+  await app.waitFor("id:chat-topic-plugins-close");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
+
+  await app.press("id:chat-topic-plugins-close");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+});
+
+test("inline WebView inside Settings plugin canvas Modal stays visible until another modal opens above it", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/settings/plugins",
+    runtime: "desktop",
+    os: "macos",
+    reducedMotion: true,
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /settings/plugins": plugins(
+        plugin("board", "Board", { version: "1.0.0", description: "A board", source: "github:me/board", skills: [], hooks: [] }),
+      ),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+
+  await app.waitFor("label:board");
+  await app.press("label:board");
+  await app.waitFor("id:plugins-canvas-open");
+  await app.press("id:plugins-canvas-open");
+  await app.waitFor("id:plugins-canvas-dialog");
+  await app.waitFor("id:plugin-canvas-web");
+  // Mounted inside its own enclosing Modal: must stay visible.
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+
+  // Opening confirm() on top of the canvas Modal must hide the <WebView> until dismissed.
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { action: "move_item", args: { id: "FT1", to: "done" } },
+  });
+  await app.waitFor("text:Run “move_item”?");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
+
+  await app.press("text:Cancel");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+});
+
+test("external canvas Reopen window and Retry refetch /settings/plugins/canvas so init carries latest html, actions, state and ui_state", async () => {
+  let version = 1;
+  let canvasFetches = 0;
+  const currentCanvas = () => ({
+    ...CANVAS,
+    name: `Board v${version}`,
+    html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'">\n<p>Board v${version}</p>`,
+    actions:
+      version === 1
+        ? [
+            { name: "move_item", confirm: true },
+            { name: "refresh", confirm: false },
+          ]
+        : [
+            { name: "move_item", confirm: true },
+            { name: "archive_item", confirm: false },
+          ],
+    state: { items: [`FT${version}`], version },
+    state_revision: `s${version}`,
+  });
+
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    runtime: "desktop",
+    os: "linux",
+    features: ["pickFile", "saveFile", "externalCanvas"],
+    modules: {
+      nsh: {
+        "WebView.available": () => false,
+      },
+    },
+    host: {
+      "morph.canvas.open": null,
+      "morph.canvas.post": null,
+      "morph.canvas.focus": null,
+      "morph.canvas.close": null,
+    },
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": () => {
+        canvasFetches += 1;
+        return { body: currentCanvas() };
+      },
+      "GET /settings/plugins/canvas/state": () => ({
+        body: { state: { items: [`FT${version}`], version }, state_revision: `s${version}` },
+      }),
+    },
+  });
+
+  const hostCalls = (name: string) => app.host.calls().filter((call) => call.name === name);
+
+  // Initial load fetches v1.
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 1);
+  expect(canvasFetches).toBe(1);
+  const firstOpen = hostCalls("morph.canvas.open")[0].data as { id: string; html: string; title: string };
+  expect(firstOpen.html).toContain("Board v1");
+
+  // Companion becomes ready and saves ui_state before closing.
+  await app.host.send("morph.canvas.message", { id: firstOpen.id, data: '{"type":"ready"}' });
+  await app.waitUntil(() => hostCalls("morph.canvas.post").length === 1);
+  expect(JSON.parse((hostCalls("morph.canvas.post")[0].data as { data: string }).data)).toMatchObject({
+    type: "init",
+    actions: ["move_item", "refresh"],
+    state: { items: ["FT1"], version: 1 },
+    ui_state: null,
+  });
+  await app.host.send("morph.canvas.message", { id: firstOpen.id, data: '{"type":"ui_state","value":{"tab":"active"}}' });
+  await tick(20);
+
+  // User closes the window, backend advances to v2, then user presses Reopen window.
+  await app.host.send("morph.canvas.closed", { id: firstOpen.id });
+  await app.waitFor("id:plugin-canvas-external-reopen");
+  version = 2;
+
+  await app.press("id:plugin-canvas-external-reopen");
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 2);
+  expect(canvasFetches).toBe(2);
+  const secondOpen = hostCalls("morph.canvas.open")[1].data as { id: string; html: string; title: string };
+  expect(secondOpen.title).toBe("Board v2");
+  expect(secondOpen.html).toContain("Board v2");
+
+  const postsBeforeV2Ready = hostCalls("morph.canvas.post").length;
+  await app.host.send("morph.canvas.message", { id: secondOpen.id, data: '{"type":"ready"}' });
+  await app.waitUntil(() => hostCalls("morph.canvas.post").length > postsBeforeV2Ready);
+  const v2Init = JSON.parse((hostCalls("morph.canvas.post")[postsBeforeV2Ready].data as { data: string }).data);
+  expect(v2Init).toMatchObject({
+    type: "init",
+    actions: ["move_item", "archive_item"],
+    state: { items: ["FT2"], version: 2 },
+    ui_state: { tab: "active" },
+  });
+
+  // Companion hits missing_webkit, backend advances to v3, then user presses Retry.
+  await app.host.send("morph.canvas.error", {
+    id: secondOpen.id,
+    code: "missing_webkit",
+    message: "libwebkit2gtk-4.1.so.0 not found",
+  });
+  await app.waitFor("id:plugin-canvas-external-retry");
+  version = 3;
+
+  await app.press("id:plugin-canvas-external-retry");
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 3);
+  expect(canvasFetches).toBe(3);
+  const thirdOpen = hostCalls("morph.canvas.open")[2].data as { id: string; html: string; title: string };
+  expect(thirdOpen.title).toBe("Board v3");
+  expect(thirdOpen.html).toContain("Board v3");
+
+  const postsBeforeV3Ready = hostCalls("morph.canvas.post").length;
+  await app.host.send("morph.canvas.message", { id: thirdOpen.id, data: '{"type":"ready"}' });
+  await app.waitUntil(() => hostCalls("morph.canvas.post").length > postsBeforeV3Ready);
+  const v3Init = JSON.parse((hostCalls("morph.canvas.post")[postsBeforeV3Ready].data as { data: string }).data);
+  expect(v3Init).toMatchObject({
+    type: "init",
+    actions: ["move_item", "archive_item"],
+    state: { items: ["FT3"], version: 3 },
+    ui_state: { tab: "active" },
+  });
+});

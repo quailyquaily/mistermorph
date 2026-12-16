@@ -1053,6 +1053,54 @@ export function trackPopup(open: () => boolean) {
   });
 }
 
+/* ---------- full-screen overlays and modals over native views ---------- */
+
+// Native child views (`<WebView>` on macOS WKWebView / Windows WebView2) paint above GPUI layers
+// in the same rectangle. Every modal dialog, side sheet, mobile bottom sheet and full-screen
+// overlay registers its active layer here in stack order and provides its layer id to descendants
+// so an inline `<WebView>` hides itself whenever any overlay sits above its own host layer.
+let nextOverlayLayerId = 0;
+const activeOverlayLayers = signal<number[]>([]);
+const OverlayLayerContext = context<number>(0);
+
+/** Allocates a unique overlay layer id (for sharing between a wrapper like `Modal` and `DialogLayer`). */
+export function allocateOverlayLayerId(): number {
+  return ++nextOverlayLayerId;
+}
+
+/** Registers a modal or full-screen overlay layer while `active()` holds; returns its layer id. */
+export function trackOverlayLayer(active: () => boolean, layerId?: number): number {
+  const id = layerId ?? allocateOverlayLayerId();
+  const isActive = computed(() => !!active());
+  effect(() => {
+    if (!isActive()) return;
+    untracked(() => {
+      activeOverlayLayers.set([...untracked(activeOverlayLayers).filter((entry) => entry !== id), id]);
+    });
+    cleanup(() => {
+      activeOverlayLayers.set(untracked(activeOverlayLayers).filter((entry) => entry !== id));
+    });
+  });
+  return id;
+}
+
+/** The enclosing modal/sheet overlay layer id (0 when mounted on the base page). */
+export const currentOverlayLayer = () => OverlayLayerContext();
+
+/** Wraps an overlay layer's body so descendants know which layer hosts them. */
+export function OverlayLayerProvider(props: { layerId: number; children?: JSX.Element }) {
+  return <OverlayLayerContext.Provider value={props.layerId}>{props.children}</OverlayLayerContext.Provider>;
+}
+
+/** Whether any registered modal or full-screen overlay currently sits above `hostLayerId`. */
+export function hasOverlayAbove(hostLayerId = 0): boolean {
+  const stack = activeOverlayLayers();
+  if (stack.length === 0) return false;
+  if (hostLayerId <= 0) return true;
+  const index = stack.indexOf(hostLayerId);
+  return index >= 0 ? index < stack.length - 1 : true;
+}
+
 // What else Escape is for while it is there, beside the popups: a layer over the page (a sheet, the
 // phone navigation's sheet, a picker's list, a drag under way), or a panel beside the content that
 // Escape closes. The chat's own Escape (components/chat/composerStop.ts: stopping the running
@@ -2388,10 +2436,13 @@ export function DialogLayer(props: {
   label?: string;
   /** For tests: the panel's frame and motion. */
   probe?: DialogProbe;
+  /** Optional pre-allocated overlay layer id so wrappers like `Modal` can expose it inside `<If>`. */
+  overlayId?: number;
   children?: JSX.Element;
 }) {
   const shown = signal(untracked(() => props.open));
   trackPopup(() => props.open);
+  const overlayId = trackOverlayLayer(shown, untracked(() => props.overlayId));
   let wasShown = untracked(shown);
   effect(() => {
     const now = shown();
@@ -2556,7 +2607,7 @@ export function DialogLayer(props: {
         ...panel.style,
       }}
     >
-      {props.children}
+      <OverlayLayerProvider layerId={overlayId}>{props.children}</OverlayLayerProvider>
     </View>,
   ];
   const layerClass = () =>
@@ -2696,6 +2747,7 @@ export function Modal(props: {
   /** For tests: the panel's frame and motion. */
   probe?: DialogProbe;
 }) {
+  const overlayId = allocateOverlayLayerId();
   return (
     <DialogLayer
       open={props.open}
@@ -2706,6 +2758,7 @@ export function Modal(props: {
       panelClass={props.width ? "w-full" : MODAL_WIDTHS[props.size ?? "md"]}
       panelStyle={props.width ? { maxWidth: props.width } : undefined}
       probe={props.probe}
+      overlayId={overlayId}
     >
       <View class="min-h-11 flex-row items-stretch border-b border-line">
         <View class="flex-1 justify-center gap-0.5 py-2 pl-3 pr-2">
@@ -2734,9 +2787,16 @@ export function Modal(props: {
           />
         </View>
       </View>
-      <If when={props.scroll !== false} else={<View class={props.flush ? "flex-1" : "flex-1 p-4"}>{props.children}</View>}>
+      <If
+        when={props.scroll !== false}
+        else={
+          <View class={props.flush ? "flex-1" : "flex-1 p-4"}>
+            <OverlayLayerProvider layerId={overlayId}>{props.children}</OverlayLayerProvider>
+          </View>
+        }
+      >
         <EdgeScroll class="shrink" contentClass={props.flush ? "gap-3" : "p-4 gap-3"}>
-          {props.children}
+          <OverlayLayerProvider layerId={overlayId}>{props.children}</OverlayLayerProvider>
         </EdgeScroll>
       </If>
       <If when={props.footer}>
@@ -3354,6 +3414,7 @@ export function SidePane(props: {
   class?: string;
   children?: JSX.Element;
 }) {
+  const overlayId = trackOverlayLayer(() => props.open);
   return (
     <Sheet
       open={props.open}
@@ -3365,8 +3426,10 @@ export function SidePane(props: {
       popupClass={`relative h-full border-l border-line bg-card ${props.class ?? ""}`}
       popupStyle={{ ...rightSheetPopupStyle(), width: sidePaneWidth() }}
     >
-      {props.children}
-      <SidePaneResizer />
+      <OverlayLayerProvider layerId={overlayId}>
+        {props.children}
+        <SidePaneResizer />
+      </OverlayLayerProvider>
     </Sheet>
   );
 }
