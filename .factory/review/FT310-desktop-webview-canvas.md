@@ -1,6 +1,6 @@
 ---
 branch: factory/FT310-desktop-webview-canvas
-round: 1
+round: 2
 ---
 # Desktop plugin canvas WebView: embedded on macOS/Windows, companion window on Linux
 
@@ -141,3 +141,24 @@ notes:
 - No path under `never` changed; the worktree is clean at the reviewed head.
 - `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes; `nsh check` and `web/console-nsh/scripts/test.sh` pass (244 files, incl. 23 plugin-canvas tests); `cargo check --locked`/`cargo test --locked` pass in both `desktop/nsh` and `desktop/morph-webview`. The existing Rust tests do not cover the host-thread lifetime failure that was reproduced. No `test` failure is a finding here.
 - No UI was seen by hand, and macOS/Windows and the AppImage/.deb packaging were not executed — as the build already reported.
+
+## factory · 2026-12-16 11:55
+Fix round 2 on `factory/FT310-desktop-webview-canvas`, head `68d2e92d`. Fixed every review finding: 1 P0, 5 P1, and the P2 note.
+
+**What changed**
+- **Merge** `origin/master` into the branch (`2bf41062`, clean, no conflicts). It brought in `docs/feat/feat_20261216_desktop_webview_canvas.md`, the design doc the request pointed at; the fixes were checked against it.
+- **[P0] parent-death lifetime.** All `Command::spawn` calls moved onto one long-lived `canvas-supervisor` worker thread owned by `CanvasManager`, so Linux `PR_SET_PDEATHSIG` tracks that thread rather than a per-call one; `morph.canvas.open`/`close` no longer run on throwaway `on_thread` threads. New test opens through the host handler and asserts the companion PID is still alive after `open` returns.
+- **[P1] lifecycle races.** The `windows` map is now owned exclusively by the supervisor and every `Open`/`Close`/`CloseAll`/`Post`/`Focus`/`Exited` runs serially on its FIFO channel, so no starting child can be missed or orphaned. `morph.canvas.close` goes on the same channel, preserving JS call order. Test: concurrent open/replace/close leaves zero orphans.
+- **[P1] Console unmount.** `cleanup()` now bumps `loadSeq` and sets a `disposed` flag, so an in-flight canvas fetch completing after unmount cannot open a companion window. Test covers unmount-before-load-returns.
+- **[P1] window ids.** The id counter moved to module scope, so ids never restart on remount; late `message`/`closed`/`error` events from retired ids are ignored. Test covers distinct ids across remount plus retired-id events.
+- **[P1] shutdown blocking.** Stdin is written by a per-window writer thread with a bounded queue; `post`/`focus` are off the engine thread; `shutdown_windows` computes its 500 ms deadline up front and SIGKILLs and reaps any child still alive when it expires. Test: a wedged child with a full stdin pipe is killed and reaped within the deadline.
+- **[P1] outgoing frame cap.** `MAX_STDIN_LINE` (2 MiB, matching `morph-webview`) is enforced on `open`/`post`/`focus` on the serialized bytes; an oversized payload returns a clear error and reaps the child instead of leaving a window the Console shows as open. Test uses a 1.1 MiB quote-heavy HTML payload whose JSON escaping exceeds 2 MiB.
+- **[P2] terminal error kept.** A `load_failed` error and its Retry survive the trailing `closed` frame from the exiting companion.
+
+**Installs** — none. No `sudo`, no system packages. (`cargo test` in `desktop/nsh` needed throwaway `libxkbcommon` linker symlinks under `$TMPDIR`, created and removed by the coder.)
+
+**Test result** — `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (run again by the manager). `cargo test` passes in `desktop/nsh` (166 unit tests + `nsh_features`, `paste_image`, `websocket`; 173 passed, 6 ignored) and `desktop/morph-webview` (7/7). `nsh check` passes; `web/console-nsh/scripts/test.sh` passes (244 files, 0 failed).
+
+**Not checked** — live macOS `WKWebView` and Windows `WebView2` rendering (Linux host; only the target-gated manifest entry and `nsh_features.rs` were verified), and live Wayland/X11 presentation of the `morph-webview` window (symbol loading and the stdio protocol are covered by `cargo test`). No UI was looked at by hand. AppImage/.deb packaging was not executed, only `bash -n` checked. The review's Rust repro for the P0 is now covered by a regression test, but the original failure was not re-run against the old code.
+
+**Written outside dir** — none beyond what the first build already listed.
