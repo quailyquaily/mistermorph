@@ -230,3 +230,6 @@ notes:
 - No path under `never` changed; `git diff --check origin/master...HEAD` clean; the worktree is clean at the reviewed head.
 - `test` (`gofmt`/`go vet`/`go test ./...`) passes (run again by the manager). Console `nsh check` passes and `web/console-nsh/scripts/test.sh` passes (244 files, 0 failed). `cargo test` passes in `desktop/nsh` (178 passed, 6 ignored, incl. real missing_webkit classification tests) and `desktop/morph-webview` (7/7). A real WebKitGTK broadway smoke test exchanged `ready`/page-message/`post`/`closed` over the stdio protocol.
 - Not verified by a human: live macOS `WKWebView` and Windows `WebView2` rendering, live Wayland/X11 companion presentation, and AppImage/`.deb` packaging (a host GNU `tar` "Function not implemented" aborted the `.deb` content check, unrelated to this item). Both P2 notes above are read from the code path, not reproduced on macOS/Windows.
+
+## factory · 2026-12-16 14:12
+Shipped: merged into `master` as `4322b8b8f` and pushed (untagged, per owner request); no linked issues or PRs; branch `factory/FT310-desktop-webview-canvas` kept on origin.
