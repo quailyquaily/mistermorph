@@ -491,3 +491,25 @@ The fifth P1 (confirmed-chat not entering the standard agent runtime) is judged 
 The P2/P3 notes (awareness package channel-agnosticism, standard-mode bash workspace, receipt ledger docs, unrelated test fixture) are not part of this item; track them separately.
 
 Moving to `ready/` for ship.
+
+## factory · review · 2026-12-16 10:05
+head: 4e0afbef5e1022e1f2944f655b50b150df09c57f
+verdict: pass
+notes:
+- [P2] guard/audit_jsonl.go:59: each WeCom turn builds its own JSONL sink over one configured path, so a rotation is decided and performed per sink; two turns that cross the rotate size at once can lose audit records. One rotation has to be decided under one lock for all sinks of a path.
+- [P2] internal/wecom/console.go:47: `consoleAccess` returns nil while the channel is disabled, so a retained `state.Binding.Direct` consent is not visible in `View()` and cannot be revoked until the channel is enabled again.
+- [P3] docs/wecom.md:43: the doc describes one receipt lifetime for two modes; Direct Console receipts are kept indefinitely and capped at 32768.
+- [P3] web/console-nsh/pages/settings/sections/ChannelsSection.tsx:572: the fixed 2.5s status poll drops any response slower than the interval.
+- [P3] web/console-nsh/store.ts:2419: Advanced settings is offered for WeCom, which has no config group.
+
+What was reviewed: `origin/master...HEAD` (`5378c800`..`4e0afbef`), 64 files, +10860/-64, against the owner's 2026-12-15 23:58 request and the owner's 07:56 decision. The owner's decision moved the item here and names four P1 fixes at `4e0afbef`; the fifth the review raised was judged not a finding. This run verified the branch beyond the owner's own checks.
+
+Verified by me on a clean worktree of `4e0afbef`:
+- Branch: `HEAD` = `4e0afbef5e1022e1f2944f655b50b150df09c57f`, `origin/<branch>` the same, `origin/master` (`5378c800`) is an ancestor, so the branch merges cleanly; the range holds only this item's commits.
+- Gate: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0 under umask 0077, all packages pass (`internal/wecom` 14.3s).
+- Race: `go test -race -count=1 ./guard/ ./internal/wecom/ ./cmd/mistermorph/consolecmd/` exit 0.
+- Console: `nsh check` exit 0; `node --test scripts/type-scale.test.mjs` 4/4; the two test files the fix commits touch, through the required runner, pass (`settings-page-sections.test.tsx` 37/37, `settings-channels-grid.test.tsx` 2/2). Run without `--web-host tests/noHost.js` the first file fails with `host.js: addEventListener is not defined` on this machine; that is the runner's, not the branch's.
+- The four fixed findings hold. Nil audit sink: `newWeComGuard` now builds `guard.NewAuditSink` when guard is enabled and the guard is closed at all five call sites; a standalone probe wrote the same audit record through `NewChecked` and the new wiring (359 vs 360 bytes, count preserved). Reload comparison: `revokeWeComForReload` now compares the resolved `/home/morph/morta/Codework` and `tools.read_file.*` / `tools.bash.*` and disables on a change (`wecomToolPolicyChanged`, `resolvedWeComWorkspaceDir`); the earlier throwaway repro no longer holds. Disabled channel: `applyPrepared` only builds and starts the WeCom runtime when `wecom` is in `managed_runtimes`, and `Run` checks `config.Enabled` after `initialize`; a malformed `wecom.json` no longer reaches `onFatal`. Console: the WeCom pane keeps its config registration until the page saves or discards, and `saveSection` merges the enable with the config changes into one version-stamped request.
+- A new note this review: the per-turn audit sink fix makes every WeCom turn open its own `JSONLAuditSink` over one configured path (`guard/audit_jsonl.go:59`), so rotation is per sink (P2 above). Probes: 16 writes never lose a record, and two sinks over one path both wrote, so it is a rotation-time risk, not an ordinary-write one.
+
+Not checked: the live WeCom Intelligent Robot WebSocket endpoint, real credentials or the system keyring, a manual browser look, the full Console suite in one pass, the desktop and Android builds, and the pilot database migration path.
