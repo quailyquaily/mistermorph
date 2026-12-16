@@ -11,6 +11,7 @@ import { Button, DropdownMenu, Icon, type MenuEntry, MenuIconTrigger, MessageDia
 import { PluginCanvasView } from "../plugins/PluginCanvasView";
 import { ChatPluginInstallPreview } from "../chat/ChatPluginInstallPreview";
 import { pluginInstallApproval } from "../../lib/core/chat-approvals.js";
+import { WorkspaceDirPickerDialog } from "../shared/WorkspaceDirPickerDialog";
 import { SettingSwitch, SettingsCard } from "../settings-page/parts";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
@@ -72,6 +73,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
   const paneError = signal("");
   // The plugin whose page is open in the dialog, "" when it is shut.
   const pageOf = signal("");
+  const dirPickerOpen = signal(false);
 
   const busy = () => loading() || working() !== "";
   const opened = () => items().find((item) => item.name === paneFor());
@@ -145,7 +147,12 @@ export function PluginsPanel(props: PluginsPanelProps) {
     const fetched = preview();
     if (!fetched) return null;
     const from = fetched.source || {};
-    return pluginInstallApproval({ toolName: "plugin_install", pluginPreview: fetched, toolParams: { name: fetched.name, source: from.url, commit: from.commit } });
+    const replace = fetched.installed === true && fetched.builtin !== true;
+    return pluginInstallApproval({
+      toolName: "plugin_install",
+      pluginPreview: fetched,
+      toolParams: { name: fetched.name, source: from.url, commit: from.commit, replace },
+    });
   };
 
   /** The first step: the agent fetches the plugin and reads it. Nothing is installed. */
@@ -172,17 +179,52 @@ export function PluginsPanel(props: PluginsPanelProps) {
     }
   }
 
+  /** Previews the latest commit of an installed git plugin before replacing it. */
+  async function previewUpdate(name: string) {
+    if (untracked(busy)) return;
+    const ref = props.endpointRef;
+    batch(() => {
+      working.set("preview");
+      paneError.set("");
+    });
+    try {
+      const payload = await endpointApiFetch(ref, "/settings/plugins/preview", { method: "POST", body: { name } });
+      if (untracked(paneFor) === name) preview.set(payload?.preview ?? null);
+    } catch (err: any) {
+      const message = String(err?.message || err);
+      // An older agent whose /settings/plugins/preview expects `source` still has /settings/plugins/update.
+      if (message.includes("no plugin source given")) {
+        working.set("");
+        await change("update", "/settings/plugins/update", { name });
+        return;
+      }
+      if (untracked(paneFor) === name) paneError.set(message);
+    } finally {
+      working.set("");
+    }
+  }
+
   /** The second step: the person saw the plugin and said yes. */
-  async function install() {
+  async function install(keepEnabled = false) {
     const fetched = untracked(preview);
     if (!fetched) return;
     const before = new Set(untracked(items).map((item) => item.name));
-    const body = { preview_id: fetched.preview_id, name: fetched.name, source: fetched.source?.url, commit: fetched.source?.commit };
+    const replace = fetched.installed === true && fetched.builtin !== true;
+    const body: Record<string, unknown> = {
+      preview_id: fetched.preview_id,
+      name: fetched.name,
+      source: fetched.source?.url,
+      commit: fetched.source?.commit,
+    };
+    if (replace) body.replace = true;
+    if (keepEnabled) body.keep_enabled = true;
     if (!(await change("install", "/settings/plugins/install", body))) return;
-    // The pane goes on to the plugin just installed.
+    // The pane goes on to the plugin just installed or updated.
     batch(() => {
       preview.set(null);
-      paneFor.set(untracked(items).find((item) => !before.has(item.name))?.name ?? "");
+      paneFor.set(
+        untracked(items).find((item) => item.name === fetched.name || !before.has(item.name))?.name ?? "",
+      );
     });
   }
 
@@ -206,16 +248,16 @@ export function PluginsPanel(props: PluginsPanelProps) {
 
   const menuItems = (): MenuEntry[] => {
     const item = opened();
-    if (!item || item.builtin) return [];
+    if (!item || item.builtin || preview()) return [];
     const name = item.name;
     const items: MenuEntry[] = [];
     if (!item.linked) {
-      items.push({ id: "update", label: t("settings_plugins_update"), icon: "PhArrowClockwise", onSelect: () => void change("update", "/settings/plugins/update", { name }) });
+      items.push({ id: "update", label: t("settings_plugins_update"), icon: "PhArrowClockwise", onSelect: () => void previewUpdate(name) });
     }
     return items;
   };
   // A plugin that was installed can be removed; one that comes inside the program cannot.
-  const removable = () => paneFor() !== ADD && Boolean(opened()) && !opened()?.builtin;
+  const removable = () => paneFor() !== ADD && !preview() && Boolean(opened()) && !opened()?.builtin;
 
   const inTarget = () => !!props.paneTarget && !props.mobile;
 
@@ -242,25 +284,25 @@ export function PluginsPanel(props: PluginsPanelProps) {
       // it, here in a dialog (the primary action) or beside a chat. Removing starts the row, as
       // it does in the MCP server's and the skill's pane.
       primary={
-        paneFor() === ADD
-          ? preview()
-            ? {
-                label: t("settings_plugins_install"),
-                loading: working() === "install",
-                disabled: busy() || !previewCard()?.canApprove,
-                onPress: () => void install(),
-                testID: "plugins-install",
-              }
-            : { label: t("settings_plugins_preview"), loading: working() === "preview", disabled: busy(), onPress: () => void previewSource(), testID: "plugins-preview" }
-          : hasPage()
-            ? { label: t("chat_workspace_action_open"), disabled: busy(), onPress: () => pageOf.set(untracked(paneFor)), testID: "plugins-canvas-open" }
-            : undefined
+        preview()
+          ? {
+              label: preview()?.installed ? t("settings_plugins_update") : t("settings_plugins_install"),
+              loading: working() === "install",
+              disabled: busy() || !previewCard()?.canApprove,
+              onPress: () => void install(untracked(paneFor) !== ADD),
+              testID: "plugins-install",
+            }
+          : paneFor() === ADD
+            ? { label: t("settings_plugins_preview"), loading: working() === "preview", disabled: busy(), onPress: () => void previewSource(), testID: "plugins-preview" }
+            : hasPage()
+              ? { label: t("chat_workspace_action_open"), disabled: busy(), onPress: () => pageOf.set(untracked(paneFor)), testID: "plugins-canvas-open" }
+              : undefined
       }
       foot={
-        paneError() || hasPage() || removable() || (paneFor() === ADD && preview()) ? (
+        paneError() || (!preview() && hasPage()) || removable() || preview() ? (
           <>
-            {/* Back to the source, from the plugin it named. */}
-            <If when={paneFor() === ADD && preview()}>
+            {/* Back to the source or the installed plugin, from the preview it showed. */}
+            <If when={preview()}>
               <Button variant="outlined" label={t("action_back")} disabled={busy()} onPress={() => preview.set(null)} testID="plugins-preview-back" />
             </If>
             <If when={removable()}>
@@ -272,7 +314,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                 testID="plugins-remove"
               />
             </If>
-            <If when={hasPage()}>
+            <If when={!preview() && hasPage()}>
               <Button
                 variant="outlined"
                 label={t("chat_canvas_open_in_chat")}
@@ -291,7 +333,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
       }
     >
       <If
-        when={paneFor() !== ADD}
+        when={paneFor() !== ADD && !previewCard()}
         else={
           <If
             when={previewCard()}
@@ -309,6 +351,19 @@ export function PluginsPanel(props: PluginsPanelProps) {
                     source.set(value);
                     paneError.set("");
                   }}
+                  trailing={
+                    <Button
+                      variant="plain"
+                      size="sm"
+                      iconOnly
+                      icon="PhFolderOpen"
+                      title={t("todo_workspace_dir_browse")}
+                      disabled={busy()}
+                      testID="plugins-source-browse"
+                      onPress={() => dirPickerOpen.set(true)}
+                      class="mr-1"
+                    />
+                  }
                   testID="plugins-source"
                 />
                 <View class={`${CARD_CORNERS} border border-warn bg-card px-3 py-2.5`}>
@@ -429,6 +484,21 @@ export function PluginsPanel(props: PluginsPanelProps) {
             style={{ height: Math.min(windowSize().height * 0.72, 680) }}
           />
         </Modal>
+        <WorkspaceDirPickerDialog
+          open={dirPickerOpen()}
+          endpointRef={props.endpointRef}
+          initialDir={source().startsWith("/") || source().startsWith("~") ? source() : ""}
+          title={t("settings_plugins_source")}
+          confirmLabel={t("todo_workspace_dir_choose")}
+          onClose={() => dirPickerOpen.set(false)}
+          onConfirm={(dir) => {
+            batch(() => {
+              source.set(dir);
+              paneError.set("");
+              dirPickerOpen.set(false);
+            });
+          }}
+        />
     </SettingsPane>
   );
 

@@ -217,11 +217,19 @@ function pluginInstallApproval(approval) {
     String(params.source ?? "").trim() !== String(source.url ?? "").trim() ||
     String(params.commit ?? "").trim() !== commit;
   const installed = preview.installed === true;
+  const builtin = preview.builtin === true;
+  const replace = params.replace === true;
+  const installedSource = String(preview.installed_source || "").trim();
+  const installedVersion = String(preview.installed_version || "").trim();
   return {
     expired: false,
     mismatch,
     installed,
-    canApprove: !mismatch && !installed,
+    builtin,
+    replace,
+    installedSource,
+    installedVersion,
+    canApprove: !mismatch && !builtin && (!installed || replace),
     name: String(preview.name || "").trim(),
     version: String(preview.version || "").trim(),
     description: String(preview.description || "").trim(),

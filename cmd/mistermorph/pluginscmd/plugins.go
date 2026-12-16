@@ -124,6 +124,7 @@ func newInstallCmd() *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			yes, _ := cmd.Flags().GetBool("yes")
+			replaceFlag, _ := cmd.Flags().GetBool("replace")
 			store := plugins.NewStore(stateDir())
 			ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 			defer cancel()
@@ -133,11 +134,15 @@ func newInstallCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			printPreview(out, preview)
-			if preview.Installed {
-				return fmt.Errorf("plugin %q is already installed (update or remove it first)", preview.Name)
+			if preview.Builtin {
+				return fmt.Errorf("plugin %q comes with the program and cannot be replaced", preview.Name)
 			}
 			if !yes {
-				ok, err := confirmInstall(cmd.InOrStdin(), out)
+				prompt := "Install this plugin? [y/N] "
+				if preview.Installed {
+					prompt = fmt.Sprintf("Replace installed plugin %q (keeping its data)? [y/N] ", preview.Name)
+				}
+				ok, err := confirmInstallPrompt(cmd.InOrStdin(), out, prompt)
 				if err != nil {
 					return err
 				}
@@ -145,18 +150,30 @@ func newInstallCmd() *cobra.Command {
 					fmt.Fprintln(out, "Not installed.")
 					return nil
 				}
+			} else if preview.Installed && !replaceFlag {
+				// --yes upgrades an installed plugin when --replace is given, or directly at the CLI.
+				replaceFlag = true
 			}
 			record, err := store.InstallPreviewed(plugins.PreviewedInstall{
-				PreviewID: preview.ID, Name: preview.Name, Source: preview.Source.URL, Commit: preview.Source.Commit,
+				PreviewID: preview.ID,
+				Name:      preview.Name,
+				Source:    preview.Source.URL,
+				Commit:    preview.Source.Commit,
+				Replace:   preview.Installed || replaceFlag,
 			})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "Installed %s: %s\nConversations use it from their next message.\n", record.Name, describe(store, record))
+			verb := "Installed"
+			if preview.Installed {
+				verb = "Updated"
+			}
+			fmt.Fprintf(out, "%s %s: %s\nConversations use it from their next message.\n", verb, record.Name, describe(store, record))
 			return nil
 		},
 	}
-	cmd.Flags().BoolP("yes", "y", false, "Install without asking, after showing the plugin.")
+	cmd.Flags().BoolP("yes", "y", false, "Install (or replace an installed plugin) without asking, after showing the plugin.")
+	cmd.Flags().Bool("replace", false, "Replace an already installed plugin of the same name, keeping its data.")
 	return cmd
 }
 
@@ -178,6 +195,16 @@ func printPreview(out io.Writer, p plugins.Preview) {
 		fmt.Fprintf(out, "  From: %s, folder %s, commit %s\n", p.Source.URL, p.Source.Subdir, shortCommit(p.Source.Commit))
 	default:
 		fmt.Fprintf(out, "  From: %s, commit %s\n", p.Source.URL, shortCommit(p.Source.Commit))
+	}
+	if p.Installed && !p.Builtin {
+		prev := p.Name
+		if p.InstalledVersion != "" {
+			prev += " " + p.InstalledVersion
+		}
+		if p.InstalledSource != "" {
+			prev += " (" + p.InstalledSource + ")"
+		}
+		fmt.Fprintf(out, "  Replaces: %s — its data is kept\n", prev)
 	}
 	if len(p.Skills) > 0 {
 		fmt.Fprintf(out, "\n  Skills (%d):\n", len(p.Skills))
@@ -243,14 +270,14 @@ func clip(text string, max int) string {
 	return text
 }
 
-// confirmInstall asks whether to install the plugin just shown. Anything but y or yes is no.
-// Without a terminal to ask on there is no one to say yes: the command is refused, and --yes is
-// how a script says it.
-func confirmInstall(in io.Reader, out io.Writer) (bool, error) {
+// confirmInstallPrompt asks whether to install or replace the plugin just shown. Anything but y or
+// yes is no. Without a terminal to ask on there is no one to say yes: the command is refused, and
+// --yes is how a script says it.
+func confirmInstallPrompt(in io.Reader, out io.Writer, prompt string) (bool, error) {
 	if file, ok := in.(*os.File); ok && !term.IsTerminal(int(file.Fd())) {
 		return false, errors.New("not installed: there is no terminal to confirm on; pass --yes to install without the question")
 	}
-	fmt.Fprint(out, "Install this plugin? [y/N] ")
+	fmt.Fprint(out, prompt)
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && line == "" {
 		fmt.Fprintln(out)

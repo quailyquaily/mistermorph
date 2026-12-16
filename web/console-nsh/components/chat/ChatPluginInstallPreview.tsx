@@ -38,13 +38,23 @@ function Code(props: { text: string }) {
 /** `note` replaces the closing line, which speaks of the approval card's Approve button. */
 export function ChatPluginInstallPreview(props: { preview: any; note?: string }) {
   const p = () => props.preview;
+  const replaceTarget = () => {
+    const cur = p();
+    let label = String(cur.name || "").trim();
+    if (cur.installedVersion) label += ` ${cur.installedVersion}`;
+    if (cur.installedSource) label += ` (${cur.installedSource})`;
+    return label;
+  };
   return (
     <View class="gap-3" testID="chat-plugin-preview">
       <If when={!p().expired} else={<ErrorLine text={t("chat_plugin_preview_expired")} />}>
         <If when={p().mismatch}>
           <ErrorLine text={t("chat_plugin_preview_mismatch")} />
         </If>
-        <If when={p().installed}>
+        <If when={p().builtin}>
+          <ErrorLine text={t("chat_plugin_preview_builtin", { name: p().name })} />
+        </If>
+        <If when={p().installed && !p().builtin && !p().replace}>
           <ErrorLine text={t("chat_plugin_preview_installed", { name: p().name })} />
         </If>
         <View class="gap-0.5">
@@ -73,6 +83,11 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
               <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().folder}</Text>
             </If>
           </Param>
+          <If when={p().installed && !p().builtin && p().replace}>
+            <Param name={t("chat_skill_preview_replaces")}>
+              <Text class="text-xs text-(--text-xs) text-foreground">{t("chat_plugin_preview_replaces_yes", { target: replaceTarget() })}</Text>
+            </Param>
+          </If>
           <If when={p().skills.length}>
             <Param name={t("settings_plugins_skills")}>
               <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().skills.map((skill: any) => skill.name).join("\n")}</Text>

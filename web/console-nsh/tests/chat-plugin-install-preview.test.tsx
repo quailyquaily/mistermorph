@@ -27,12 +27,19 @@ test("plugin_install: the card lists the source, skills, environment and every h
   expect(texts).not.toContain("preview_id");
   await app.press("Approve");
   await app.waitFor("text:approved:1");
+
+  // With replace: true, upgrading an installed plugin explains what it replaces and can be approved.
+  await app.press("id:case-replace");
+  await app.waitFor("text:Replaces the installed plugin adeck 1.135.0 (https://github.com/Innei/artideck.git) (keeps its data).");
+  await app.press("Approve");
+  await app.waitFor("text:approved:2");
 });
 
 test("plugin_install: an install that would fail says why and cannot be approved", async () => {
   const app = await openCard();
   for (const [name, message] of [
     ["installed", "A plugin named adeck is installed already. Update or remove it in Settings › Plugins."],
+    ["builtin", "Plugin adeck comes with the program and cannot be replaced."],
     ["mismatch", "This install does not match its preview (name, source or commit differ), so approving would fail. Deny, then ask again."],
     ["expired", "This plugin's preview has expired or was already used, so approving would fail. Deny, then ask again to preview it."],
   ]) {

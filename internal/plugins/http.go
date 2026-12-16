@@ -141,9 +141,9 @@ func (h *HTTPHandler) change(w http.ResponseWriter, r *http.Request, req any, fn
 	h.writeList(w, http.StatusOK)
 }
 
-// Preview serves POST /settings/plugins/preview with {"source": "..."}: the plugin fetched and
-// read, for the person to look at. It installs nothing. The source is the person's own, typed in
-// the Console's settings: a git URL, or a folder on the agent's machine, as at the command line.
+// Preview serves POST /settings/plugins/preview with {"source": "..."} (or {"name": "..."} to
+// preview an update of an installed git plugin): the plugin fetched and read, for the person to
+// look at. It installs nothing.
 func (h *HTTPHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -151,6 +151,7 @@ func (h *HTTPHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Source string `json:"source"`
+		Name   string `json:"name"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeHTTPError(w, http.StatusBadRequest, "invalid json")
@@ -158,7 +159,7 @@ func (h *HTTPHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), installTimeout)
 	defer cancel()
-	preview, err := h.store.Preview(ctx, InstallOptions{Source: req.Source, FromPerson: true})
+	preview, err := h.store.Preview(ctx, InstallOptions{Source: req.Source, UpdateName: req.Name, FromPerson: true})
 	if err != nil {
 		writeHTTPError(w, http.StatusBadRequest, err.Error())
 		return
@@ -167,17 +168,26 @@ func (h *HTTPHandler) Preview(w http.ResponseWriter, r *http.Request) {
 }
 
 // Install serves POST /settings/plugins/install with a preview the person said yes to:
-// {"preview_id", "name", "source", "commit"}, as /settings/plugins/preview gave them. Nothing is
-// installed from a source alone.
+// {"preview_id", "name", "source", "commit", "replace"?, "keep_enabled"?}, as
+// /settings/plugins/preview gave them. Nothing is installed from a source alone.
 func (h *HTTPHandler) Install(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PreviewID string `json:"preview_id"`
-		Name      string `json:"name"`
-		Source    string `json:"source"`
-		Commit    string `json:"commit"`
+		PreviewID   string `json:"preview_id"`
+		Name        string `json:"name"`
+		Source      string `json:"source"`
+		Commit      string `json:"commit"`
+		Replace     bool   `json:"replace"`
+		KeepEnabled bool   `json:"keep_enabled"`
 	}
 	h.change(w, r, &req, func(context.Context) error {
-		_, err := h.store.InstallPreviewed(PreviewedInstall{PreviewID: req.PreviewID, Name: req.Name, Source: req.Source, Commit: req.Commit})
+		_, err := h.store.InstallPreviewed(PreviewedInstall{
+			PreviewID:   req.PreviewID,
+			Name:        req.Name,
+			Source:      req.Source,
+			Commit:      req.Commit,
+			Replace:     req.Replace,
+			KeepEnabled: req.KeepEnabled,
+		})
 		return err
 	})
 }

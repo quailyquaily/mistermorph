@@ -30,7 +30,12 @@ mistermorph plugins remove <name>
   for a tag, a branch or a commit. To stay on one version, check it out yourself and install
   that folder; `update` leaves a linked folder alone.
 - A local folder is linked, not copied: it is read in place, changes to it apply at once, and
-  `remove` leaves the folder alone.
+  `remove` leaves the folder alone. Home-relative paths (`~/...`) and `file://` URLs are accepted
+  alongside absolute and relative paths.
+- Installing a plugin whose name is already installed offers to replace it in place (keeping its
+  data folder `file_state_dir/plugins/.data/<name>`), including when switching between a local
+  folder and a git URL (`--yes` or `--replace` skips the question; built-in plugins cannot be
+  replaced).
 - A source is a local folder or a git URL, nothing else: there is no list of plugins to pick one
   from by name, and a Claude Code marketplace file (`.claude-plugin/marketplace.json`) is not read.
 - A plugin kept in a folder of a repository is named by the link to that folder on GitHub
@@ -85,16 +90,16 @@ mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/mas
 ### In the Console
 
 **Settings › Plugins** does the same for the selected agent: the list with a switch per plugin,
-`+` to install from a git URL or a folder on the agent's machine, and a plugin's skills, hooks and unused parts with **Update** and
+`+` to install (or upgrade an existing plugin in place, keeping its data) from a git URL or a folder on the agent's machine (typed, with `~/...` or `file://`, or picked with the folder browser), and a plugin's skills, hooks and unused parts with **Update** and
 **Remove** when it is opened. `+` asks for the source, then **Preview** has the agent fetch the
 plugin and shows it as a conversation's install card does, with every command its hooks run;
-**Install** installs exactly what was shown. A plugin that
+**Install** (or **Update**, when a plugin of that name is already installed) installs exactly what was shown. Choosing **Update** on an installed git plugin previews the new commit and its hooks the same way before replacing it. A plugin that
 has a [page](#a-page-in-the-console) names it there, with **Open** and **Open in chat**. Each change is
 sent as it is made. An agent that is older than this page, or reached through one, answers with an
 error there.
 
-The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/preview` (a source;
-answers with the preview), `/install` (a preview's `preview_id`, `name`, `source` and `commit`:
+The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/preview` (a `source`, or `name` to preview an update of an installed git plugin;
+answers with the preview), `/install` (a preview's `preview_id`, `name`, `source` and `commit`, plus optional `replace` and `keep_enabled`:
 nothing is installed from a source alone), `/update`, `/remove` and `/enable`, and for a plugin's page `GET /settings/plugins/canvas` and
 `/canvas/state` and `POST /settings/plugins/canvas/action`, on the Console's API and on each runtime's.
 
@@ -108,11 +113,13 @@ it read first. It has two tools for this, in the Console only:
   into `<state>/plugins/.staging`, pins the commit, and returns the name, version, skills, every
   hook command, the environment it sets, any canvas page and capabilities it claims, and the parts
   not used. Nothing is installed.
-- `plugin_install` takes the preview's `preview_id`, `name`, `source` and `commit`. It always asks
+- `plugin_install` takes the preview's `preview_id`, `name`, `source` and `commit`, plus optional
+  `replace: true` when upgrading an already installed plugin (keeping its data). It always asks
   for approval, whatever the guard's settings. The approval card shows the preview; approving
   installs those very files (no second fetch) and switches the plugin on. A call whose values
-  differ from the preview, a preview older than 30 minutes, and a name that is already installed
-  are refused, and the card says so and cannot be approved.
+  differ from the preview, a preview older than 30 minutes, a built-in plugin name, and a name that
+  is already installed without `replace: true` are refused, and the card says so and cannot be
+  approved.
 
 A message that names the tools gets them, and that run has no other tools, so the plugin cannot
 be installed around the approval:

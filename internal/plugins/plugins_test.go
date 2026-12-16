@@ -124,9 +124,22 @@ func TestInstallListRemove(t *testing.T) {
 }
 
 func TestParseSource(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	homePlugin := filepath.Join(home, "my-plugins", "demo")
+	if err := os.MkdirAll(homePlugin, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	folder := t.TempDir()
+	fileURI := "file://" + filepath.ToSlash(folder)
+	if !strings.HasPrefix(filepath.ToSlash(folder), "/") {
+		fileURI = "file:///" + filepath.ToSlash(folder)
+	}
 	for source, want := range map[string]Source{
 		folder:                              {Local: folder},
+		"~/my-plugins/demo":                 {Local: homePlugin},
+		fileURI:                             {Local: folder},
 		"https://github.com/Innei/artideck": {URL: "https://github.com/Innei/artideck.git"},
 		"https://github.com/Innei/artideck/tree/dev?x=1#a":                           {URL: "https://github.com/Innei/artideck.git"},
 		"https://github.com/quailyquaily/mistermorph/tree/master/plugins/take-care/": {URL: "https://github.com/quailyquaily/mistermorph.git", Subdir: "plugins/take-care"},
@@ -140,7 +153,7 @@ func TestParseSource(t *testing.T) {
 		}
 	}
 	// A GitHub owner/repo is not a source any more, and a folder that is not there is not a URL.
-	for _, source := range []string{"", "a/b", "demo", "./missing", "/no/such/folder", "~/x", "https://github.com/a"} {
+	for _, source := range []string{"", "a/b", "demo", "./missing", "/no/such/folder", "~/x", "file:///no/such/folder", "https://github.com/a"} {
 		if got, err := ParseSource(source); err == nil {
 			t.Errorf("ParseSource(%q) = %+v, want an error", source, got)
 		}
@@ -419,8 +432,13 @@ func TestPreviewThenInstall(t *testing.T) {
 		}
 	}
 	old := clonePreview
+	oldPerson := clonePerson
 	clonePreview = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", origin, dir) }
-	t.Cleanup(func() { clonePreview = old })
+	clonePerson = clonePreview
+	t.Cleanup(func() {
+		clonePreview = old
+		clonePerson = oldPerson
+	})
 
 	ctx := context.Background()
 	store := NewStore(t.TempDir())
@@ -471,8 +489,88 @@ func TestPreviewThenInstall(t *testing.T) {
 		t.Fatalf("staging left behind: %v", entries)
 	}
 	again, err := store.Preview(ctx, InstallOptions{Source: "https://github.com/acme/demo"})
-	if err != nil || !again.Installed {
+	if err != nil || !again.Installed || again.Builtin || again.InstalledVersion != "2.0.0" || again.InstalledSource != "https://github.com/acme/demo.git" {
 		t.Fatalf("second preview = %+v, %v", again, err)
+	}
+	// Without Replace, installing over an installed plugin is still refused.
+	if _, err := store.InstallPreviewed(PreviewedInstall{PreviewID: again.ID, Name: "demo", Source: again.Source.URL, Commit: again.Source.Commit}); err == nil {
+		t.Fatal("replacing an installed plugin without Replace was accepted")
+	}
+
+	// Write plugin state data and bump the upstream repo to 2.1.0; replacing upgrades the plugin
+	// and keeps its data folder intact.
+	dataFile := filepath.Join(store.DataDir("demo"), "state.json")
+	writeFile(t, dataFile, `{"calls":3}`)
+	writeFile(t, filepath.Join(origin, NativeManifest), `{"name":"demo","version":"2.1.0","hooks":"./hooks.json","env":{"DEMO":"2"}}`)
+	for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "two"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = origin
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if err := store.SetEnabled("demo", false); err != nil {
+		t.Fatal(err)
+	}
+	updPreview, err := store.Preview(ctx, InstallOptions{UpdateName: "demo", FromPerson: true})
+	if err != nil || !updPreview.Installed || updPreview.Version != "2.1.0" || updPreview.InstalledVersion != "2.0.0" {
+		t.Fatalf("Preview(UpdateName) = %+v, %v", updPreview, err)
+	}
+	updated, err := store.InstallPreviewed(PreviewedInstall{
+		PreviewID:   updPreview.ID,
+		Name:        updPreview.Name,
+		Source:      updPreview.Source.URL,
+		Commit:      updPreview.Source.Commit,
+		Replace:     true,
+		KeepEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Enabled || updated.InstalledAt != record.InstalledAt || updated.UpdatedAt == "" {
+		t.Fatalf("updated record = %+v (was %+v)", updated, record)
+	}
+	if p, err := store.Load(updated); err != nil || p.Version != "2.1.0" || p.Env["DEMO"] != "2" {
+		t.Fatalf("loaded updated plugin = %+v, %v", p, err)
+	}
+	if kept, err := os.ReadFile(dataFile); err != nil || string(kept) != `{"calls":3}` {
+		t.Fatalf("plugin data after upgrade = %q, %v", kept, err)
+	}
+
+	// Switching from a git clone to a linked local folder removes the old clone folder and keeps data.
+	localDir := filepath.Join(t.TempDir(), "local-demo")
+	writeFile(t, filepath.Join(localDir, NativeManifest), `{"name":"demo","version":"2.2.0-local"}`)
+	localPreview, err := store.Preview(ctx, InstallOptions{Source: localDir, FromPerson: true})
+	if err != nil || !localPreview.Installed || !localPreview.Source.Linked {
+		t.Fatalf("local replace preview = %+v, %v", localPreview, err)
+	}
+	linkedRec, err := store.InstallPreviewed(PreviewedInstall{
+		PreviewID: localPreview.ID,
+		Name:      localPreview.Name,
+		Source:    localPreview.Source.URL,
+		Commit:    localPreview.Source.Commit,
+		Replace:   true,
+	})
+	if err != nil || !linkedRec.Linked || !linkedRec.Enabled {
+		t.Fatalf("linked replace = %+v, %v", linkedRec, err)
+	}
+	if _, err := os.Stat(filepath.Join(store.dir, "demo")); !os.IsNotExist(err) {
+		t.Fatalf("old clone folder still exists after switching to linked: %v", err)
+	}
+	if kept, err := os.ReadFile(dataFile); err != nil || string(kept) != `{"calls":3}` {
+		t.Fatalf("plugin data after switching to linked = %q, %v", kept, err)
+	}
+
+	// Built-in plugins report Builtin on preview and refuse replacement.
+	withBuiltinPlugins(t)
+	builtinSrc := filepath.Join(t.TempDir(), "ach")
+	writeFile(t, filepath.Join(builtinSrc, NativeManifest), `{"name":"achievements","version":"9.9.9"}`)
+	bp, err := store.Preview(ctx, InstallOptions{Source: builtinSrc, FromPerson: true})
+	if err != nil || !bp.Installed || !bp.Builtin {
+		t.Fatalf("builtin preview = %+v, %v", bp, err)
+	}
+	if _, err := store.InstallPreviewed(PreviewedInstall{PreviewID: bp.ID, Name: bp.Name, Source: bp.Source.URL, Commit: bp.Source.Commit, Replace: true}); err == nil {
+		t.Fatal("replacing a built-in plugin was accepted")
 	}
 }
 
@@ -490,8 +588,13 @@ func TestPreviewOfAFolderInARepository(t *testing.T) {
 		}
 	}
 	old := clonePreview
+	oldPerson := clonePerson
 	clonePreview = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", origin, dir) }
-	t.Cleanup(func() { clonePreview = old })
+	clonePerson = clonePreview
+	t.Cleanup(func() {
+		clonePreview = old
+		clonePerson = oldPerson
+	})
 
 	ctx := context.Background()
 	store := NewStore(t.TempDir())

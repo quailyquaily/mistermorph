@@ -74,6 +74,96 @@ test("Plugins: an empty list says so; a source is previewed first, and Install i
   expect(app.shows("role:menuitem[Remove]")).toBe(false);
 });
 
+test("Plugins: browsing a local folder, upgrading an installed plugin, and previewing Update from the menu", async () => {
+  const UPGRADED = { ...ADECK, version: "0.5.0" };
+  const UPGRADE_PREVIEW = {
+    ...PREVIEW,
+    preview_id: "pp_2",
+    version: "0.5.0",
+    source: { url: "https://github.com/acme/adeck.git", commit: "fedcba9876543210fedcba9876543210fedcba98", subdir: "plugins/adeck" },
+    installed: true,
+    installed_source: "https://github.com/acme/adeck.git",
+    installed_version: "0.4.1",
+  };
+  const LOCAL_PREVIEW = {
+    preview_id: "pp_local",
+    name: "adeck",
+    version: "0.6.0-local",
+    description: "Local dev checkout.",
+    source: { url: "/home/u/morph-plugins/adeck", commit: "", linked: true },
+    skills: [{ name: "adeck:deck" }],
+    hooks: [],
+    installed: true,
+    installed_source: "https://github.com/acme/adeck.git",
+    installed_version: "0.5.0",
+    expires_at: "2099-01-01T00:00:00Z",
+  };
+  let current: Record<string, unknown> = ADECK;
+  const { app, calls } = await openFixture({
+    view: "plugins",
+    api: {
+      "GET /settings/plugins": () => list(current),
+      "GET /proxy": () => ({
+        status: 200,
+        body: { items: [{ name: "adeck", path: "/home/u/morph-plugins/adeck", is_dir: true, has_children: false }] },
+      }),
+      "POST /settings/plugins/preview": (req) => {
+        if (req.json?.name === "adeck") return { status: 200, body: { ok: true, preview: UPGRADE_PREVIEW } };
+        if (req.json?.source === "/home/u/morph-plugins/adeck") return { status: 200, body: { ok: true, preview: LOCAL_PREVIEW } };
+        return { status: 400, body: { ok: false, error: "unexpected preview" } };
+      },
+      "POST /settings/plugins/install": (req) => {
+        current = req.json?.preview_id === "pp_local"
+          ? { ...ADECK, source: "/home/u/morph-plugins/adeck", linked: true, version: "0.6.0-local" }
+          : UPGRADED;
+        return list(current);
+      },
+    },
+  });
+
+  // 1) Previewing Update from the installed plugin's menu shows the new commit and replaces with keep_enabled.
+  await app.waitFor("label:adeck");
+  await app.press("label:adeck");
+  await app.waitFor("id:plugins-menu");
+  await app.press("id:plugins-menu");
+  await app.waitFor("role:menuitem[Update]");
+  await app.press("role:menuitem[Update]");
+  await app.waitFor("text:Replaces the installed plugin adeck 0.4.1 (https://github.com/acme/adeck.git) (keeps its data).");
+  expect(calls.filter((c) => c.path === "/settings/plugins/preview").at(-1)?.json).toEqual({ name: "adeck" });
+  await app.press("id:plugins-install");
+  await app.waitFor("text:0.5.0");
+  expect(calls.filter((c) => c.path === "/settings/plugins/install").at(-1)?.json).toEqual({
+    preview_id: "pp_2",
+    name: "adeck",
+    source: UPGRADE_PREVIEW.source.url,
+    commit: UPGRADE_PREVIEW.source.commit,
+    replace: true,
+    keep_enabled: true,
+  });
+
+  // 2) Picking a local folder via the folder picker button and replacing an already-installed plugin from `+`.
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
+  await app.press("id:plugins-add");
+  await app.waitFor("id:plugins-source-browse");
+  await app.press("id:plugins-source-browse");
+  await app.waitFor("id:workspace-row-/home/u/morph-plugins/adeck");
+  await app.press("id:workspace-row-/home/u/morph-plugins/adeck");
+  await app.press("id:workspace-confirm");
+  await app.waitFor("id:plugins-preview");
+  await app.press("id:plugins-preview");
+  await app.waitFor("text:Replaces the installed plugin adeck 0.5.0 (https://github.com/acme/adeck.git) (keeps its data).");
+  await app.press("id:plugins-install");
+  await app.waitFor("text:0.6.0-local");
+  expect(calls.filter((c) => c.path === "/settings/plugins/install").at(-1)?.json).toEqual({
+    preview_id: "pp_local",
+    name: "adeck",
+    source: "/home/u/morph-plugins/adeck",
+    commit: "",
+    replace: true,
+  });
+});
+
 test("Plugins: the switch sends at once; a linked folder has no Update; Remove closes the pane", async () => {
   const { app, calls } = await openFixture({
     view: "plugins",
