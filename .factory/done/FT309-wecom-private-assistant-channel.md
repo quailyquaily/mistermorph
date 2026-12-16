@@ -513,3 +513,6 @@ Verified by me on a clean worktree of `4e0afbef`:
 - A new note this review: the per-turn audit sink fix makes every WeCom turn open its own `JSONLAuditSink` over one configured path (`guard/audit_jsonl.go:59`), so rotation is per sink (P2 above). Probes: 16 writes never lose a record, and two sinks over one path both wrote, so it is a rotation-time risk, not an ordinary-write one.
 
 Not checked: the live WeCom Intelligent Robot WebSocket endpoint, real credentials or the system keyring, a manual browser look, the full Console suite in one pass, the desktop and Android builds, and the pilot database migration path.
+
+## factory · 2026-12-16 10:03
+Shipped: merged into `master` as `b3bf7527a`, tagged `v0.3.193`, pushed. Linked PR #102 was already merged, so it was left closed; its branch `factory/FT309-wecom-private-assistant-channel` was deleted after the merge (head `4e0afbef5` is in `master`).
