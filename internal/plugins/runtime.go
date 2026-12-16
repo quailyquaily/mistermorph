@@ -226,19 +226,53 @@ func (r *Run) PromptBlock(ctx context.Context) string {
 	}
 	notes := append([]string(nil), state.context...)
 	state.mu.Unlock()
+	return renderPluginsPromptBlock(r.plugins, notes, true)
+}
+
+// SkillsPrompt returns the skills of all enabled plugins and the prompt block that explains how
+// to read `<plugin>:<skill>` entries and where each plugin's folder lives, without running any
+// session or turn hooks (used by background awareness and scheduled runs).
+func (rt *Runtime) SkillsPrompt(log *slog.Logger) ([]Skill, string) {
+	if rt == nil {
+		return nil, ""
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	enabled, _ := rt.current(log)
+	var skills []Skill
+	var withSkills []*Plugin
+	for _, p := range enabled {
+		if len(p.Skills) == 0 {
+			continue
+		}
+		skills = append(skills, p.Skills...)
+		withSkills = append(withSkills, p)
+	}
+	if len(skills) == 0 {
+		return nil, ""
+	}
+	return skills, renderPluginsPromptBlock(withSkills, nil, false)
+}
+
+func renderPluginsPromptBlock(plugins []*Plugin, notes []string, includeHookNotesIntro bool) string {
 	var b strings.Builder
 	b.WriteString("## Plugins\n")
-	b.WriteString("Installed plugins add the skills named `<plugin>:<skill>` under Available Skills, and the notes below.\n")
-	b.WriteString("- To load or invoke a plugin's skill, read that skill's `file_path` with `read_file` and follow it. Files a skill mentions are relative to its own folder.\n")
+	if includeHookNotesIntro {
+		b.WriteString("Installed plugins add the skills named `<plugin>:<skill>` under Available Skills, and the notes below.\n")
+	} else {
+		b.WriteString("Installed plugins add the skills named `<plugin>:<skill>` under Available Skills.\n")
+	}
+	b.WriteString("- To load or invoke a plugin's skill (including when referenced as `$<plugin>:<skill>`), read that skill's `file_path` with `read_file` and follow it. Files a skill mentions are relative to its own folder.\n")
 	// A plugin with a manifest for this runtime brings its own tool names.
-	for _, p := range r.plugins {
+	for _, p := range plugins {
 		if !p.Native {
 			b.WriteString("- Plugins written for Claude Code name its tools: `Skill` is the step above, `Bash` is `bash`, `Read` is `read_file`, `Write` and `Edit` are `write_file`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task`/`Agent` (a subagent) is `spawn`. A tool you do not have: do that step yourself, do not invent a call.\n")
 			break
 		}
 	}
 	b.WriteString("- A command whose program must stay up after your reply (a plugin's local server, a watcher, a page it opens) needs `keep_running: true` on the `bash` call; without it the program is stopped when the task ends.\n")
-	for _, p := range r.plugins {
+	for _, p := range plugins {
 		fmt.Fprintf(&b, "- Plugin `%s`: its folder is `%s`.\n", p.Name, p.Root)
 	}
 	for _, text := range notes {

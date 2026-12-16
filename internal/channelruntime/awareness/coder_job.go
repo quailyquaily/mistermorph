@@ -295,10 +295,7 @@ func runDirectCoderAwarenessTask(ctx context.Context, d Dependencies, opts aware
 			}
 		}
 	}
-	var toolEnv map[string]string
-	if opts.ToolEnv != nil {
-		toolEnv = opts.ToolEnv(opts.ContextScope)
-	}
+	toolEnv := awarenessToolEnv(d, opts)
 
 	command, baseEnv, err := resolveAwarenessCoderCommand(opts.EngineToolsConfig.CoderEnv, backend)
 	if err != nil {

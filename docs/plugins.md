@@ -233,9 +233,10 @@ A native manifest can declare a `config` array of settings that the person fills
   - Any field that also declares `"env": "<VAR_NAME>"` (subject to the same reserved-variable rules as top-level `env`) sets `<VAR_NAME>` both in the plugin's hooks/Canvas commands and in the conversation's shell tools (`bash`), so helper scripts invoked by a plugin's skills can read it without exposing secrets in prompts.
   - Saving a plugin's configuration refreshes the plugin runtime stamp so active conversations re-run `SessionStart` hooks with the new values on their next message.
 
-Plugins apply to the run that answers the person. Subtasks (`spawn`) and awareness runs do not
-get their skills or hooks; a scheduled job recorded under a topic still gives its shell tools
-`MISTERMORPH_SESSION_ID`, `MISTERMORPH_STATE_DIR` and the enabled plugins' `env`.
+Plugin hooks apply to the run that answers the person: subtasks (`spawn`) get neither plugin
+skills nor hooks, while awareness runs (heartbeat, `/poke` and scheduled jobs) get enabled
+plugins' skills (`$<plugin>:<skill>`), `MISTERMORPH_STATE_DIR` and `env` without running hooks
+(and `MISTERMORPH_SESSION_ID` when recorded under a topic).
 
 ### A page in the Console
 

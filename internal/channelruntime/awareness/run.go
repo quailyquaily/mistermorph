@@ -29,6 +29,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/memories"
 	"github.com/quailyquaily/mistermorph/internal/outputfmt"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
@@ -843,6 +844,7 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	taskruntime.AppendMemoriesPrompt(memoryStore, &promptSpec, audience.Owner(), true)
 	promptprofile.AppendAwarenessPromptPatch(&promptSpec)
 	promptprofile.AppendModelPromptPatches(&promptSpec, taskModel)
+	appendAwarenessPluginSkills(d, opts.Logger, &promptSpec)
 	engineToolsConfig := opts.EngineToolsConfig
 	engineToolsConfig.ToolTriggers = toolTriggers
 	engineToolsConfig.PathRoots = pathroots.New(
@@ -876,10 +878,8 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	if progress != nil {
 		engineOptions = append(engineOptions, agent.WithPlanStepUpdate(progress.PlanStepUpdate))
 	}
-	if opts.ToolEnv != nil {
-		if env := opts.ToolEnv(opts.ContextScope); len(env) > 0 {
-			engineOptions = append(engineOptions, agent.WithToolEnv(env))
-		}
+	if env := awarenessToolEnv(d, opts); len(env) > 0 {
+		engineOptions = append(engineOptions, agent.WithToolEnv(env))
 	}
 	engine := agent.New(taskClient, reg, opts.Config, promptSpec, engineOptions...)
 	runOpts := agent.RunOptions{
@@ -1023,6 +1023,66 @@ func jobInputs(ctx context.Context, opts awarenessTaskOptions) []jobrefs.Use {
 		uses = append(uses, jobrefs.Use{JobID: id, RunRecordID: chainRecords[id]})
 	}
 	return uses
+}
+
+func appendAwarenessPluginSkills(d Dependencies, logger *slog.Logger, promptSpec *agent.PromptSpec) {
+	if promptSpec == nil {
+		return
+	}
+	stateDir := strings.TrimSpace(d.RuntimePaths.StateDir)
+	if stateDir == "" || strings.TrimSpace(d.RuntimePaths.PluginsDir) == "" {
+		return
+	}
+	pluginSkills, pluginBlock := plugins.For(stateDir).SkillsPrompt(logger)
+	if len(pluginSkills) == 0 {
+		return
+	}
+	existing := make(map[string]bool, len(promptSpec.Skills))
+	for _, sk := range promptSpec.Skills {
+		if key := strings.ToLower(strings.TrimSpace(sk.Name)); key != "" {
+			existing[key] = true
+		}
+	}
+	for _, skill := range pluginSkills {
+		key := strings.ToLower(strings.TrimSpace(skill.Name))
+		if key == "" || existing[key] {
+			continue
+		}
+		existing[key] = true
+		desc := strings.TrimSpace(skill.Description)
+		if desc == "" {
+			desc = "(not provided)"
+		}
+		promptSpec.Skills = append(promptSpec.Skills, agent.PromptSkill{
+			Name:        skill.Name,
+			FilePath:    skill.File,
+			Description: desc,
+		})
+	}
+	if pluginBlock != "" {
+		promptSpec.Blocks = append(promptSpec.Blocks, agent.PromptBlock{Content: pluginBlock})
+	}
+}
+
+func awarenessToolEnv(d Dependencies, opts awarenessTaskOptions) map[string]string {
+	var out map[string]string
+	if stateDir := strings.TrimSpace(d.RuntimePaths.StateDir); stateDir != "" && strings.TrimSpace(d.RuntimePaths.PluginsDir) != "" {
+		if env := plugins.For(stateDir).ToolEnv(opts.Logger, opts.ContextScope.ConversationKey); len(env) > 0 {
+			out = make(map[string]string, len(env))
+			for k, v := range env {
+				out[k] = v
+			}
+		}
+	}
+	if opts.ToolEnv != nil {
+		for k, v := range opts.ToolEnv(opts.ContextScope) {
+			if out == nil {
+				out = make(map[string]string)
+			}
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func closeAwarenessTaskClient(logger *slog.Logger, client llm.Client) {
