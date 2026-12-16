@@ -1,3 +1,7 @@
+---
+branch: factory/FT311-android-shadow-workaround-removal
+round: 1
+---
 # Remove the outdated Android solid-shadow workaround
 
 ## lyric · 2026-12-16 19:52
@@ -97,3 +101,34 @@ Document in `design/DESIGN.md` how the spec is enforced automatically in CI / lo
 3. Zero stale "Android disables shadows" / `SOLID_SHADOWS = platform.os !== "android"` wording remains in `design/DESIGN.md`, `design/mobile-popups.md`, or `web/console-nsh/PORTING.md`.
 4. `design/DESIGN.md` documents the automated enforcement (`scripts/elevation.test.mjs` via `scripts/test.sh`, plus `tests/bar-shadows.test.tsx`) and the requirement that new floating components import recipes from `components/elevation.ts`.
 5. `node --test scripts/elevation.test.mjs` and `web/console-nsh/scripts/test.sh` pass cleanly.
+
+## factory · 2026-12-16 20:45
+Built (fix round 1). Branch `factory/FT311-android-shadow-workaround-removal` at `745c4156`, based on `origin/elevation-scale` (`00fd7ab2`).
+
+What was built
+- `components/solidLook.ts`: `SOLID_SHADOWS` and its `platform` import are gone; `solidStateStyles` (inset sheen, keyboard-focus ring, rest/hover/pressed shadows) now applies on Android too.
+- `components/ui.tsx`: `BUTTON_SHADOWS` removed, so outlined buttons draw `outlinedShadow` on Android; the `platform.os === "android" ? undefined :` gate and stale workaround comment on `DialogLayer` are gone.
+- `components/chat/JumpToLatest.tsx`: `boxShadow: elev1()` applied unconditionally.
+- `components/frame/MobileBottomNav.tsx` (`SheetLayer` `MENU_POPUP_STYLE`), `components/settings/CoContributors.tsx` and `pages/contacts/ContactsPage.tsx` (E3 `elev3()` panels): the remaining Android shadow conditionals removed, with their now-unused `platform` imports.
+- Tests: `tests/fixtures/solid-buttons-app.tsx` and `tests/solid-buttons.test.tsx` — the `out-shadows` flag assertion replaced by `out-finish`, which checks full `solidStateStyles` parity between Android and Linux; `tests/bar-shadows.test.tsx` typing tightened for `nsh check`.
+- Docs: `design/DESIGN.md` `### Elevation` promoted to the mandatory site-wide spec (E0–E3 1:1 with `components/elevation.ts`, `solid-shadow` colour source, the no-direct-`shadowColor(` hard rule, control-state vs elevation boundary, cross-platform parity, automated enforcement); the stale Android note removed. `design/mobile-popups.md` "none on Android" removed. `web/console-nsh/PORTING.md` nsh 0.4.0 bullet marked resolved in nsh 0.6.0.
+- `web/console-nsh/nsh.lock`: `nsh-extra` 0.8.0 → 0.9.0, its own commit: the installed toolchain (`nsh 0.9.0`) rewrites the lock on `nsh check`.
+
+Decisions
+- All four remaining Android E3 overlay conditionals removed (`SheetLayer`, `DialogLayer`, `CoContributors`, `ContactsPage`): each existed only for the pre-0.6.0 clipping/press reparenting and pre-0.8.0 non-rounded-corner Android bugs. Note 2 requires cross-platform parity for elevation shadows too, so removing them follows the owner's words; the plan's "keep surface-elevation gates" line does not survive Note 2. The review should judge this.
+- Non-shadow Android gates kept untouched: safe-area, keyboard, `ArtifactPreviewCard` `IN_WINDOW`, `corners.ts` WebView clip guard.
+- Kept `nsh.lock` in its own commit, separate from code and docs.
+
+Installs
+- None.
+
+Test result
+- `node --test scripts/elevation.test.mjs`: pass (1/1).
+- `nsh check` in `web/console-nsh`: pass, 0 errors.
+- `nsh test --web-host tests/noHost.js tests/solid-buttons.test.tsx`: pass (9/9), including "Android draws the full solid finish (same as linux), and its solid buttons still take presses".
+- `nsh test --web-host tests/noHost.js tests/bar-shadows.test.tsx`: pass (4/4).
+- `web/console-nsh/scripts/test.sh`: 245 files, 17 failed. The failing set is byte-identical to the same run on the unmodified start point `00fd7ab2` (verified by running the suite in a separate worktree at that commit): all 17 fail as pre-existing `nsh 0.9.0` headless hit-test errors (`is covered: a press there reaches …`). None is a shadow, dialog, sheet, nav or contacts test this item touches.
+- `test = gofmt/vet/go test`: gofmt clean, `go vet ./...` clean, `go test ./...` green except one pre-existing failure in `internal/rolesets` (`TestMigrationAddsTheTables`: `migration 15 (give jobs a direct coder): SQL logic error: duplicate column name: coder`), reproduced identically on the unmodified start point.
+
+Not checked
+- No Android device: an on-device check is left for the owner — button presses still register, and no flicker on the overflow-hidden + active clip switch.
