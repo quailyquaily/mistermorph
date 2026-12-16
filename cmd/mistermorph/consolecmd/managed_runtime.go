@@ -270,11 +270,7 @@ func (s *managedRuntimeSupervisor) applyPrepared(prepared *managedRuntimePrepare
 	s.configReader = prepared.reader
 	s.kinds = append([]string(nil), prepared.kinds...)
 	wecomEnabled := slices.Contains(prepared.kinds, "wecom")
-	var wecomBridge *wecom.ConsoleBridge
-	if wecomEnabled {
-		wecomBridge = localRuntime.weComBridge(prepared.reader)
-	}
-	s.wecom = prepareWeComBridge(prepared.reader, wecomEnabled, wecomBridge)
+	s.wecom = prepareWeCom(prepared.reader, wecomEnabled)
 	children := append([]managedPreparedRuntime(nil), prepared.children...)
 	if channel := s.wecom; channel != nil && wecomEnabled {
 		if localRuntime != nil {

@@ -41,10 +41,6 @@ func (s *store) completePassive(ctx context.Context, id, content string, now tim
 	return s.completeResult(ctx, id, content, now, 0, false, false)
 }
 
-func (s *store) completeConsole(ctx context.Context, id, content string, now time.Time, proactiveLimit int) error {
-	return s.completeResult(ctx, id, content, now, proactiveLimit, false, true)
-}
-
 func (s *store) complete(ctx context.Context, id, content string, now time.Time, proactiveLimit int) error {
 	return s.completeResult(ctx, id, content, now, proactiveLimit, true, false)
 }

@@ -79,7 +79,7 @@ func TestConfirmedChatSocketPairConfirmAnswer(t *testing.T) {
 	defer stop()
 	var starts atomic.Int32
 	var r *Runtime
-	r = NewRuntime(t.TempDir(), Config{Bot: "fixture-bot", Secret: "placeholder", Enabled: true, ConfirmedChat: true, ProactiveLimit: 512, Heartbeat: true}, func(ctx context.Context, req Request) (string, error) {
+	r = NewRuntime(t.TempDir(), Config{Bot: "fixture-bot", Secret: "placeholder", Enabled: true, ConfirmedChat: true, ProactiveLimit: 512}, func(ctx context.Context, req Request) (string, error) {
 		starts.Add(1)
 		if req.Text != "Hi 你好" || req.Approval != "" || len(req.History) != 0 || r.CheckChat(ctx, req) != nil {
 			t.Error("wrong model input")
@@ -119,7 +119,7 @@ func TestConfirmedChatSocketPairConfirmAnswer(t *testing.T) {
 		t.Fatal("candidate substitution or replay")
 	}
 	v, err := r.View(ctx)
-	if err != nil || !v.ConfirmedChat || v.Connection != "ready" || v.JobTarget != "" || r.DelayedDeliveryAvailable() || len(r.Owners()) != 0 {
+	if err != nil || !v.ConfirmedChat || v.Connection != "ready" || v.JobTarget != "" || r.DelayedDeliveryAvailable() {
 		t.Fatal("chat inherited non-chat permissions")
 	}
 	pushFrame(t, ws, pair)

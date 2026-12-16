@@ -14,6 +14,8 @@ import (
 
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/configsettings"
+	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/wecom"
 	"github.com/spf13/viper"
 )
 
@@ -166,7 +168,7 @@ func TestWeComGuardAuditSinkAndApprovals(t *testing.T) {
 	// CheckOutput closure also wires and closes the configured audit sink.
 	checkPath := filepath.Join(t.TempDir(), "wecom_check_output.jsonl")
 	reader.Set("guard.audit.jsonl_path", checkPath)
-	_, cfg := wecomConfigFromReader(reader, true, nil)
+	_, cfg := wecomConfigFromReader(reader, true)
 	if out, err := cfg.CheckOutput(ctx, "clean text"); err != nil || out != "clean text" {
 		t.Fatalf("CheckOutput = %q, %v", out, err)
 	}
@@ -246,5 +248,78 @@ func TestDisabledWeComWithBrokenStateDoesNotCrashConsole(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("enabled WeCom with broken state did not report fatal init error")
+	}
+}
+
+func TestWeComStandardToolPolicyAndWorkspaceIsolation(t *testing.T) {
+	root, workspaceDir := t.TempDir(), t.TempDir()
+	child := filepath.Join(root, "child")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{root, root}, {root, child}, {child, root}, {alias, root}, {alias, child}, {root, filepath.Join(root, "missing")}} {
+		if wecomSeparateDirs(pair[0], pair[1]) {
+			t.Fatal("overlapping folders accepted", pair)
+		}
+	}
+	if !wecomSeparateDirs(root, workspaceDir) {
+		t.Fatal("separate workspace rejected")
+	}
+
+	for _, name := range []string{"chat", "empty-workspace", "overlap", "no-guard", "no-approval", "no-shell", "enabled"} {
+		t.Run(name, func(t *testing.T) {
+			v := viper.New()
+			v.Set("file_state_dir", root)
+			v.Set("wecom.confirmed_chat", name == "chat")
+			v.Set("guard.enabled", name != "no-guard")
+			v.Set("guard.approvals.enabled", name != "no-approval")
+			v.Set("tools.bash.enabled", name != "no-shell")
+			r := prepareWeCom(v, true)
+			dir := workspaceDir
+			switch name {
+			case "empty-workspace":
+				dir = ""
+			case "overlap":
+				dir = root
+			}
+			reg, err := wecomTools(v, runtimepaths.Paths{StateDir: root}, dir, r, wecom.Request{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "chat" || name == "empty-workspace" || name == "overlap" {
+				if len(reg.All()) != 0 {
+					t.Fatalf("unexpected tools registered for %s: %d", name, len(reg.All()))
+				}
+				return
+			}
+			read, ok := reg.Get("read_file")
+			if !ok {
+				t.Fatal("missing workspace read_file")
+			}
+			if _, err := read.Execute(context.Background(), map[string]any{"path": "../other"}); err == nil {
+				t.Fatal("read outside workspace succeeded")
+			}
+			shell, ok := reg.Get("bash")
+			if ok != (name == "enabled") {
+				t.Fatalf("bash presence = %v, want %v", ok, name == "enabled")
+			}
+			if !ok {
+				return
+			}
+			scoped := shell.(scopedWeComBash)
+			if len(scoped.tool.InjectedEnvVars) != 0 {
+				t.Fatal("unexpected injected env vars on WeCom bash")
+			}
+			if _, err := shell.Execute(context.Background(), map[string]any{"cmd": "pwd"}); err == nil {
+				t.Fatal("unapproved command executed")
+			}
+			if _, err := scoped.ApprovalPreview(context.Background(), map[string]any{"cmd": "pwd", "keep_running": true}); err == nil {
+				t.Fatal("unexpected command parameters accepted")
+			}
+		})
 	}
 }

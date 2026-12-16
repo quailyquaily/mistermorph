@@ -121,7 +121,7 @@ func (r *Runtime) invalidateJobDeliveries(ctx context.Context, jobID, keepRevisi
 }
 
 func (r *Runtime) SelectJob(ctx context.Context, id, expectedTarget string) error {
-	if r.ConfirmedOwner() || r.ConfirmedChat() || r.jobs.Store == nil || r.proactiveLimit() == 0 || strings.TrimSpace(id) == "" {
+	if r.ConfirmedChat() || r.jobs.Store == nil || r.proactiveLimit() == 0 || strings.TrimSpace(id) == "" {
 		return errScope
 	}
 	var target string
@@ -198,7 +198,7 @@ func (r *Runtime) checkJobLive(run jobRun, key string) jobLiveStatus {
 }
 
 func (r *Runtime) RunJob(ctx context.Context, due cron.DueTask) error {
-	if r.ConfirmedOwner() || r.ConfirmedChat() || r.jobs.Store == nil || r.jobs.Answer == nil || r.proactiveLimit() == 0 ||
+	if r.ConfirmedChat() || r.jobs.Store == nil || r.jobs.Answer == nil || r.proactiveLimit() == 0 ||
 		(due.Cause.Kind != cron.CauseSchedule && due.Cause.Kind != "" && due.Cause.Kind != cron.CauseManual) {
 		return errScope
 	}
@@ -495,7 +495,7 @@ func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now 
 		if !ok {
 			return errScope
 		}
-		if d.Purpose == "heartbeat" && !r.config.Heartbeat {
+		if d.Purpose == "heartbeat" {
 			permanentInvalid = true
 			return errScope
 		}

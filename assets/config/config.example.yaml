@@ -996,14 +996,6 @@ wecom:
   bot_secret: ""
   # Private text-only chat mode: confirm each request within 60s, no tools. Changing mode revokes pairing.
   confirmed_chat: false
-  # Owner task mode: confirm each request within 60s (or enable the signed-in Console session). Changing mode revokes pairing.
-  confirmed_owner: false
-  # Optional existing absolute folder separate from private state and cache; empty disables workspace file and shell tools.
-  owner_workspace: ""
-  # Offer approved foreground shell commands in the configured owner workspace (requires Guard and Guard approvals).
-  host_actions: false
-  # Opt in to text summaries from the Console heartbeat.
-  heartbeat: false
 
 # WeChat bot mode (`morph wechat`, Tencent iLink protocol, private chats only).
 # Run `morph wechat login` (or connect in Console) to scan the QR code; it fills these in.

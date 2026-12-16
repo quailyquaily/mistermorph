@@ -12,7 +12,6 @@ type pendingApproval struct {
 	Scope              authorization
 	Task, Conversation string
 	Prompt             string
-	ConsoleActor       string
 	Record             guard.ApprovalRecord
 }
 
@@ -42,10 +41,6 @@ func (a approvalStore) Create(ctx context.Context, rec guard.ApprovalRecord) (st
 		if a.runtime != nil && (a.runtime.blocked || a.runtime.status != connected || a.runtime.generation == "" || t.Generation != a.runtime.generation) {
 			return errScope
 		}
-		owner := a.runtime != nil && a.runtime.ConfirmedOwner()
-		if owner && (!a.runtime.DelayedDeliveryAvailable() || !a.runtime.ownerRequest(state, t, a.request) || rec.ToolName != "bash" || rec.Status != guard.ApprovalPending || strings.TrimSpace(rec.ActionSummaryRedacted) == "" || !time.Now().Before(rec.ExpiresAt)) {
-			return errScope
-		}
 		if state.Approvals == nil {
 			state.Approvals = make(map[string]pendingApproval)
 		}
@@ -56,9 +51,7 @@ func (a approvalStore) Create(ctx context.Context, rec guard.ApprovalRecord) (st
 		t.Approval = id
 		t.State = "approval_wait"
 		state.Tasks[t.ID] = t
-		if !t.Delayed && owner {
-			state.Deliveries[t.ID+":approval"] = delivery{Scope: t.Scope, Final: randomToken(), Content: "Review the exact command in Morph → Settings → Channels → WeCom. Approve or deny it there.", State: "pending", Request: t.Request, Generation: t.Generation, Expires: t.Created.Add(ackBudget), SendBy: t.Created.Add(ackBudget), Notice: true}
-		} else if !t.Delayed {
+		if !t.Delayed {
 			state.Deliveries[t.ID+":approval"] = delivery{
 				Scope: t.Scope, Final: randomToken(), Content: "Approval required for " + rec.ToolName + ". Review the action in Console.\n\n/approve " + id + "\n/deny " + id,
 				State: "pending", Request: t.Request, Generation: t.Generation,
@@ -131,9 +124,6 @@ func (a approvalStore) ConsumeApproved(ctx context.Context, id string) (guard.Ap
 		if a.runtime != nil && (a.runtime.blocked || a.runtime.status != connected || a.runtime.generation == "" || t.Generation != a.runtime.generation) {
 			return errScope
 		}
-		if a.runtime != nil && a.runtime.ConfirmedOwner() && (p.ConsoleActor == "" || !a.runtime.ownerRequest(state, t, a.request)) {
-			return errScope
-		}
 		result = p.Record
 		p.Record.ConsumedAt = &now
 		p.Record.ResumeState, p.Record.FinishedState = nil, nil
@@ -143,14 +133,13 @@ func (a approvalStore) ConsumeApproved(ctx context.Context, id string) (guard.Ap
 	return result, err
 }
 
-func (state *installationState) decideApproval(id string, decision guard.ApprovalStatus, consoleActor string, now time.Time) error {
+func (state *installationState) decideApproval(id string, decision guard.ApprovalStatus, _ string, now time.Time) error {
 	p, t, ok := state.matchApproval(id)
 	if !ok || t.State != "approval_wait" || p.Record.Status != guard.ApprovalPending ||
 		(decision != guard.ApprovalExpired && !now.Before(p.Record.ExpiresAt)) {
 		return guard.ErrApprovalNotPending
 	}
 	p.Record.Actor = "wecom_user:" + p.Scope.Binding
-	p.ConsoleActor = consoleActor
 	p.Record.Status, p.Record.ResolvedAt = decision, &now
 	switch decision {
 	case guard.ApprovalApproved:
@@ -184,9 +173,6 @@ func (r *Runtime) Decide(ctx context.Context, id string, approved bool, actor st
 		if approved {
 			_, t, ok := state.matchApproval(id)
 			if !ok || r.blocked || r.status != connected || r.generation == "" || t.Generation != r.generation {
-				return errScope
-			}
-			if r.ConfirmedOwner() && !r.ownerLive(t) {
 				return errScope
 			}
 		}
