@@ -3,36 +3,25 @@ package wecom
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com/quailyquaily/mistermorph/internal/livesend"
 )
 
 // Config is supplied by the managed server.
 type Config struct {
-	Console        *ConsoleBridge `json:"-"`
-	OwnerSuspended bool           // Missing security policy: keep the binding but never open a socket.
 	Bot, Secret    string
 	Enabled        bool
 	ConfirmedChat  bool                                          // Opt-in challenge/response with no tools or proactive sends.
-	ConfirmedOwner bool                                          // Per-request proof or signed-in Console bridge.
 	ProactiveLimit int                                           // Byte limit for proactive delivery (64..20480; 0 disables proactive sends).
-	Heartbeat      bool                                          // Opt in to Console heartbeat summaries.
 	CheckOutput    func(context.Context, string) (string, error) `json:"-"`
-	// Managed owner tasks supply a read-only probe of their actual tool registry.
-	OwnerAccess func(*Runtime) *OwnerAccess `json:"-"`
 }
 
 type Request struct {
-	console                bool
 	ID, Conversation, Text string
 	Approval               string
 	History                []Turn
@@ -59,24 +48,13 @@ type ResendView struct {
 	Destination string `json:"destination"`
 }
 
-// OwnerAccess describes the tools offered after confirmation, not permission to
-// execute a command. Empty workspace means no reads. A nil view is unknown,
-// never an assertion that all tools are off.
-type OwnerAccess struct {
-	Workspace string `json:"workspace"`
-	Commands  bool   `json:"commands"`
-}
-
 type Status struct {
-	Console         *ConsoleAccess `json:"persistent_console,omitempty"`
 	Connection      string         `json:"connection"`
 	Candidate       *Candidate     `json:"candidate,omitempty"`
 	Approvals       []ApprovalView `json:"approvals,omitempty"`
 	Tasks           []TaskStatus   `json:"tasks,omitempty"`
 	ConfirmedChat   bool           `json:"confirmed_chat"`
-	ConfirmedOwner  bool           `json:"confirmed_owner"`
 	DelayedDelivery bool           `json:"delayed_delivery"`
-	OwnerAccess     *OwnerAccess   `json:"owner_access,omitempty"`
 	JobTarget       string         `json:"job_target,omitempty"`
 	Bound           bool           `json:"bound"`
 }
@@ -89,11 +67,6 @@ type resendRequest struct {
 }
 
 type Runtime struct {
-	// Admission closes before acquiring mu. Only a new runtime can reopen it.
-	ownerSuspended atomic.Bool
-
-	console      *consoleConsent
-	consoleNonce string
 	blocked      bool // Teardown completed under mu.
 	stopSession  context.CancelFunc
 	reconnect    chan struct{}
@@ -109,7 +82,6 @@ type Runtime struct {
 	connectedAt  time.Time
 	pairing      *challenge
 	chat         *chatChallenge
-	owner        *ownerGrant // volatile; guarded by store.mu
 	active       map[string]context.CancelFunc
 	workers      sync.WaitGroup
 	answer       func(context.Context, Request) (string, error)
@@ -117,11 +89,8 @@ type Runtime struct {
 }
 
 func NewRuntime(root string, config Config, answer func(context.Context, Request) (string, error)) *Runtime {
-	// The restrictive chat-only mode always wins if both flags are set.
 	if config.ConfirmedChat {
-		config.ConfirmedOwner = false
 		config.ProactiveLimit = 0
-		config.Heartbeat = false
 	}
 	return &Runtime{
 		store:     newStore(root),
@@ -139,45 +108,32 @@ func (r *Runtime) ConfirmedChat() bool { return r.config.ConfirmedChat }
 
 // RevocationFor compares this runtime's effective configuration against a
 // candidate reload configuration and reports whether the old runtime must be
-// disabled (and optionally unpaired) or owner-suspended before other runtimes
-// are prepared.
-func (r *Runtime) RevocationFor(next Config) (disable, unpair, suspendOwner bool) {
+// disabled (and optionally unpaired) before other runtimes are prepared.
+func (r *Runtime) RevocationFor(next Config) (disable, unpair bool) {
 	if next.ConfirmedChat {
-		next.ConfirmedOwner = false
 		next.ProactiveLimit = 0
-		next.Heartbeat = false
 	}
 	r.mu.Lock()
 	cur := r.config
 	r.mu.Unlock()
-	if cur.Bot != next.Bot || cur.Secret != next.Secret ||
-		cur.ConfirmedChat != next.ConfirmedChat || cur.ConfirmedOwner != next.ConfirmedOwner {
-		return true, true, false
+	if cur.Bot != next.Bot || cur.Secret != next.Secret || cur.ConfirmedChat != next.ConfirmedChat {
+		return true, true
 	}
 	if cur.Enabled && !next.Enabled {
-		return true, false, false
+		return true, false
 	}
-	if cur.Heartbeat && !next.Heartbeat {
-		return true, false, false
-	}
-	if cur.ConfirmedOwner && next.OwnerSuspended {
-		return false, false, true
-	}
-	return false, false, false
+	return false, false
 }
 
-func (r *Runtime) canPair() bool { return r.config.Enabled && !r.OwnerSuspended() }
+func (r *Runtime) canPair() bool { return r.config.Enabled }
 
 func (r *Runtime) initialize(ctx context.Context) error {
-	var saved *consoleConsent
-	err := r.store.update(ctx, func(state *installationState) error {
+	return r.store.update(ctx, func(state *installationState) error {
 		credential := fingerprint(state.Key, r.config.Bot+"\x00"+r.config.Secret)
 		// Domain-separate the binding across privilege levels so switching
 		// modes always revokes the previous binding and pending work.
 		if r.ConfirmedChat() {
 			credential = fingerprint(credential, "wecom:confirmed-chat:v1")
-		} else if r.ConfirmedOwner() {
-			credential = fingerprint(credential, "wecom:confirmed-owner:v1")
 		}
 		if credential != state.Credential {
 			state.Binding, state.Turns = nil, nil
@@ -187,9 +143,6 @@ func (r *Runtime) initialize(ctx context.Context) error {
 			clear(state.Deliveries)
 			clear(state.Approvals)
 			clear(state.JobTargets)
-		}
-		if state.Binding != nil && r.ConfirmedOwner() && state.Binding.Direct != nil {
-			saved = state.Binding.Direct
 		}
 		if !r.config.Enabled {
 			state.Epoch = randomToken()
@@ -207,10 +160,6 @@ func (r *Runtime) initialize(ctx context.Context) error {
 		for id, t := range state.Tasks {
 			if t.State == "running" || t.State == "pending" || t.State == "approval_wait" || t.State == "approval_ready" {
 				delete(state.Approvals, t.Approval)
-				if r.ConfirmedOwner() {
-					delete(state.Deliveries, id+":approval")
-					delete(state.Deliveries, id+":status")
-				}
 				if r.ConfirmedChat() {
 					// The old callback is gone, even if a claim was committed
 					// just before a crash. Retain its replay receipt only.
@@ -225,23 +174,11 @@ func (r *Runtime) initialize(ctx context.Context) error {
 		}
 		return nil
 	}, nil)
-	if err == nil {
-		// A preference is not a live grant. Do not downgrade a saved direct
-		// session when the Console cannot run it safely.
-		r.console, r.consoleNonce = nil, ""
-		if r.config.OwnerSuspended || (saved != nil && !r.bridgeAvailable()) {
-			r.suspendOwnerLocked()
-		} else if saved != nil {
-			r.console = saved
-			slog.Info("wecom_direct_access_restored")
-		}
-	}
-	return err
 }
 
 func (r *Runtime) Run(ctx context.Context) error {
 	r.mu.Lock()
-	if r.blocked || r.OwnerSuspended() {
+	if r.blocked {
 		r.mu.Unlock()
 		return nil
 	}
@@ -249,7 +186,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		r.mu.Unlock()
 		return err
 	}
-	if !r.config.Enabled || r.blocked || r.OwnerSuspended() {
+	if !r.config.Enabled || r.blocked {
 		r.mu.Unlock()
 		return nil
 	}
@@ -257,7 +194,6 @@ func (r *Runtime) Run(ctx context.Context) error {
 	defer stop()
 	r.lifetime, r.stopSession = ctx, stop
 	r.mu.Unlock()
-	defer livesend.Register("wecom", r)()
 	if !identifier(r.config.Bot) || r.config.Secret == "" {
 		r.mu.Lock()
 		if !r.blocked {
@@ -298,22 +234,19 @@ func (r *Runtime) Run(ctx context.Context) error {
 func (r *Runtime) reportConnection(status connectionStatus) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.blocked || r.OwnerSuspended() {
-		return // A late connection report must not undo a stop or rotate the switch.
+	if r.blocked {
+		return // A late connection report must not undo a stop.
 	}
 	r.status = status
 	if status == connected {
 		r.connectedAt = time.Now()
 	} else {
 		r.connectedAt = time.Time{}
-		r.consoleNonce = "" // never reuse a browser decision or task across connections
 		r.generation, r.pairing, r.chat = "", nil, nil
 		for _, cancel := range r.active {
 			cancel()
 		}
-		if r.ConfirmedOwner() {
-			r.interruptOwner()
-		} else if !r.ConfirmedChat() {
+		if !r.ConfirmedChat() {
 			r.interruptDisconnectedTasks()
 		}
 	}
@@ -347,7 +280,7 @@ func (r *Runtime) interruptDisconnectedTasks() {
 func (r *Runtime) receive(ctx context.Context, generation string, incoming callback) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.blocked || r.OwnerSuspended() || r.status != connected || generation == "" || ctx.Err() != nil ||
+	if r.blocked || r.status != connected || generation == "" || ctx.Err() != nil ||
 		(r.generation != "" && r.generation != generation) {
 		return
 	}
@@ -359,7 +292,7 @@ func (r *Runtime) receive(ctx context.Context, generation string, incoming callb
 	if !r.canPair() || r.answer == nil {
 		return
 	}
-	if r.liveOnly() {
+	if r.ConfirmedChat() {
 		r.receiveChat(ctx, generation, incoming, now)
 		return
 	}
@@ -378,7 +311,7 @@ func (r *Runtime) receive(ctx context.Context, generation string, incoming callb
 func (r *Runtime) tick(ctx context.Context, generation string, write func(frame) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.blocked || r.OwnerSuspended() {
+	if r.blocked {
 		return
 	}
 	r.generation = generation
@@ -442,9 +375,6 @@ func (r *Runtime) work(ctx context.Context) {
 			if t.Generation != generation {
 				continue
 			}
-			if r.ConfirmedOwner() && !r.canResumeOwner(state, t, now) {
-				continue
-			}
 			if (t.State == "pending" || t.State == "approval_ready") && state.authorized(t.Scope) &&
 				(pendingTask.ID == "" || t.Created.Before(pendingTask.Created)) {
 				pendingTask = t
@@ -452,9 +382,6 @@ func (r *Runtime) work(ctx context.Context) {
 		}
 		if pendingTask.ID != "" {
 			request = state.requestFor(pendingTask, now)
-			if r.ConfirmedOwner() {
-				request.History = nil
-			}
 		}
 		return nil
 	})
@@ -503,23 +430,12 @@ func (r *Runtime) runTask(ctx context.Context, id string, request Request, cance
 	}
 	if err == nil && !r.ConfirmedChat() {
 		err = r.checkOwnerRun(ctx, request, nil)
-		if err == nil && r.ConfirmedOwner() && r.OwnerSuspended() {
-			err = errScope
-		}
 	}
 	if err == nil {
-		if request.console {
-			answer, err = r.config.Console.Run(ctx, r, request)
-		} else {
-			answer, err = r.answer(ctx, request)
-		}
+		answer, err = r.answer(ctx, request)
 	}
 	if err == nil && strings.TrimSpace(answer) != "" {
-		if request.console {
-			err = r.store.completeConsole(ctx, id, answer, time.Now(), r.proactiveLimit())
-		} else {
-			err = r.store.complete(ctx, id, answer, time.Now(), r.proactiveLimit())
-		}
+		err = r.store.complete(ctx, id, answer, time.Now(), r.proactiveLimit())
 		if err == nil {
 			return
 		}
@@ -532,42 +448,22 @@ func (r *Runtime) runTask(ctx context.Context, id string, request Request, cance
 		t, ok := state.Tasks[id]
 		if ok && t.State == "running" {
 			t.State = "failed"
-			if r.OwnerSuspended() {
-				t.State = "interrupted"
-			}
 			state.Tasks[id] = t
 		}
 		return nil
 	}, nil)
 }
 
-// Resolve outside the session and store locks: a workspace may need filesystem
-// checks. The probe uses the same reader and paths as this runtime's tasks.
-func (r *Runtime) ownerAccess() *OwnerAccess {
-	if !r.ConfirmedOwner() || !r.config.Enabled || r.config.OwnerAccess == nil {
-		return nil
-	}
-	return r.config.OwnerAccess(r)
-}
-
 func (r *Runtime) View(ctx context.Context) (Status, error) {
-	access := r.ownerAccess()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	result := Status{
 		Connection:      string(r.status),
 		ConfirmedChat:   r.ConfirmedChat(),
-		ConfirmedOwner:  r.ConfirmedOwner(),
 		DelayedDelivery: r.DelayedDeliveryAvailable(),
-		OwnerAccess:     access,
 	}
 	err := r.store.view(ctx, func(state *installationState) error {
 		result.Bound = state.Binding != nil
-		// Even without a working owner policy the signed-in owner can revoke
-		// an existing direct session. Never offer a new grant in that state.
-		if result.Bound && r.ConfirmedOwner() && (access != nil || state.Binding.Direct != nil) {
-			result.Console = r.consoleAccess(state)
-		}
 		if r.status == connected && state.Enabled {
 			result.Connection = "unpaired"
 			if state.Binding != nil && r.canPair() {
@@ -579,7 +475,7 @@ func (r *Runtime) View(ctx context.Context) (Status, error) {
 			result.Candidate = &Candidate{ID: c.ID, Bot: c.Bot, User: c.User, Organization: c.Organization}
 			result.Connection = "awaiting_confirmation"
 		}
-		if !r.ConfirmedOwner() && !r.ConfirmedChat() && state.Enabled && state.Binding != nil && state.Binding.Eligible && r.proactiveLimit() > 0 {
+		if !r.ConfirmedChat() && state.Enabled && state.Binding != nil && state.Binding.Eligible && r.proactiveLimit() > 0 {
 			result.JobTarget = "wecom:" + state.Binding.Handle
 		}
 		for _, run := range state.Jobs {
@@ -616,9 +512,6 @@ func (r *Runtime) describeDelivery(state *installationState, id, status string, 
 }
 
 func (r *Runtime) BeginPairing(ctx context.Context) (string, error) {
-	if r.ConfirmedOwner() && r.ownerAccess() == nil {
-		return "", errPairing
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.status != connected || r.generation == "" || !r.canPair() {
@@ -640,9 +533,6 @@ func (r *Runtime) BeginPairing(ctx context.Context) (string, error) {
 
 // Confirm binds consent to this exact candidate.
 func (r *Runtime) Confirm(ctx context.Context, expected Candidate) error {
-	if r.ConfirmedOwner() && r.ownerAccess() == nil {
-		return errPairing
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.pairing == nil || r.status != connected {
@@ -663,7 +553,6 @@ func (r *Runtime) Confirm(ctx context.Context, expected Candidate) error {
 func (r *Runtime) Control(ctx context.Context, action, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var retained *consoleConsent
 	err := r.store.update(ctx, func(state *installationState) error {
 		switch action {
 		case "unpair":
@@ -672,11 +561,6 @@ func (r *Runtime) Control(ctx context.Context, action, id string) error {
 			clear(state.JobTargets)
 			fallthrough
 		case "clear":
-			// Start a clean conversation without altering owner permissions.
-			if state.Binding != nil && state.Binding.Direct != nil {
-				state.Binding.Direct.Topic = randomToken()
-				retained = state.Binding.Direct
-			}
 			state.Turns = nil
 			clear(state.Tasks)
 			clear(state.Deliveries)
@@ -709,18 +593,6 @@ func (r *Runtime) Control(ctx context.Context, action, id string) error {
 		return err
 	}
 	r.pairing, r.chat = nil, nil
-	if action == "clear" || action == "unpair" {
-		if r.console != nil || r.blocked {
-			slog.Info("wecom_direct_control", "action", action)
-		}
-		if !r.blocked {
-			r.console = retained
-		}
-		r.consoleNonce = ""
-	}
-	if r.ConfirmedOwner() && r.owner != nil && (action != "stop" || id == r.owner.id) {
-		r.interruptOwner()
-	}
 	for taskID, cancel := range r.active {
 		if action != "stop" || id == taskID {
 			cancel()
@@ -782,9 +654,6 @@ func (r *Runtime) checkRunning(ctx context.Context, request Request, start func(
 		if r.blocked || r.status != connected || r.generation == "" || !ok || t.Generation != r.generation {
 			return errScope
 		}
-		if r.ConfirmedOwner() && (r.active[request.ID] == nil || !r.ownerRequest(state, t, request)) {
-			return errScope
-		}
 		if !r.ConfirmedChat() && r.active[request.ID] == nil {
 			return errScope
 		}
@@ -816,54 +685,18 @@ func (r *Runtime) Reconnect(ctx context.Context) error {
 }
 
 func (r *Runtime) Disable(ctx context.Context, unpair bool) error {
-	if r.ConfirmedOwner() {
-		r.ownerSuspended.Store(true)
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.store.setEnabled(ctx, false, unpair); err != nil {
-		if r.ConfirmedOwner() {
-			r.suspendOwnerLocked()
-		} else {
-			r.stopLocked()
-		}
+		r.stopLocked()
 		return err
-	}
-	if r.console != nil {
-		slog.Info("wecom_direct_control", "action", "disable_channel")
 	}
 	r.stopLocked()
 	return nil
 }
 
-// OwnerSuspended is a lock-free veto, not a grant. Console also checks it
-// under its own store lock, where taking the channel locks would deadlock.
-func (r *Runtime) OwnerSuspended() bool { return r.ownerSuspended.Load() }
-
-// SuspendOwner fences this runtime permanently, without deleting the saved
-// direct session. Only a freshly validated runtime may use it again.
-func (r *Runtime) SuspendOwner() {
-	if !r.ConfirmedOwner() {
-		return
-	}
-	// receive and StartConsole may already hold mu while waiting for I/O.
-	r.ownerSuspended.Store(true)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.suspendOwnerLocked()
-}
-
-func (r *Runtime) suspendOwnerLocked() {
-	r.ownerSuspended.Store(true) // also called during initialization
-	if !r.blocked {
-		slog.Info("wecom_owner_suspended", "reason", "security_policy")
-		r.stopLocked()
-	}
-}
-
 func (r *Runtime) stopLocked() {
 	r.blocked = true
-	r.console, r.consoleNonce = nil, ""
 	r.status, r.generation, r.pairing, r.chat = disabled, "", nil, nil
 	r.connectedAt = time.Time{}
 	if r.stopSession != nil {
@@ -871,8 +704,5 @@ func (r *Runtime) stopLocked() {
 	}
 	for _, cancel := range r.active {
 		cancel()
-	}
-	if r.ConfirmedOwner() {
-		r.interruptOwner()
 	}
 }

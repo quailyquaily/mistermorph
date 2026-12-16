@@ -4,35 +4,11 @@ import (
 	"context"
 	"strings"
 	"time"
-
-	"github.com/quailyquaily/mistermorph/internal/livesend"
 )
 
-func (r *Runtime) Owners() []string {
-	if r.ConfirmedOwner() || !r.config.Heartbeat || r.proactiveLimit() == 0 {
-		return nil
-	}
-	var owners []string
-	_ = r.store.view(context.Background(), func(state *installationState) error {
-		if state.Enabled && state.Binding != nil && state.Binding.Eligible {
-			owners = []string{state.Binding.Handle}
-		}
-		return nil
-	})
-	return owners
-}
-
-func (r *Runtime) NotifyTargets() []string { return r.Owners() }
-
-func (r *Runtime) SendText(context.Context, string, string) error                 { return errScope }
-func (r *Runtime) SendFile(context.Context, string, string, string, string) error { return errScope }
-
-func (r *Runtime) Capture(ctx context.Context, source, operation string) (livesend.ScopedSend, error) {
-	if source != "heartbeat" || !r.config.Heartbeat {
-		return nil, errScope
-	}
-	return r.captureSend(ctx, source, operation, "")
-}
+// ScopedSend carries the original recipient and operation authorization
+// captured before producing a message.
+type ScopedSend func(context.Context, string) error
 
 func (r *Runtime) Direct(ctx context.Context, operation, target, text string) error {
 	if !strings.HasPrefix(target, "wecom:") {
@@ -45,11 +21,11 @@ func (r *Runtime) Direct(ctx context.Context, operation, target, text string) er
 	return deliver(ctx, text)
 }
 
-func (r *Runtime) captureSend(ctx context.Context, source, operation, target string) (livesend.ScopedSend, error) {
+func (r *Runtime) captureSend(ctx context.Context, source, operation, target string) (ScopedSend, error) {
 	r.mu.Lock()
 	lifetime := r.lifetime
 	r.mu.Unlock()
-	if r.ConfirmedOwner() || lifetime == nil || lifetime.Err() != nil || r.proactiveLimit() == 0 || !identifier(operation) {
+	if lifetime == nil || lifetime.Err() != nil || r.proactiveLimit() == 0 || !identifier(operation) {
 		return nil, errScope
 	}
 	var scope authorization
@@ -69,7 +45,7 @@ func (r *Runtime) captureSend(ctx context.Context, source, operation, target str
 	expiry := time.Now().Add(time.Hour)
 	return func(ctx context.Context, text string) error {
 		now := time.Now()
-		if lifetime.Err() != nil || !now.Before(expiry) || (source == "heartbeat" && !r.config.Heartbeat) {
+		if lifetime.Err() != nil || !now.Before(expiry) {
 			return errScope
 		}
 		if r.config.CheckOutput == nil {
@@ -109,7 +85,7 @@ func (r *Runtime) captureSend(ctx context.Context, source, operation, target str
 
 // CaptureContactSend accepts an explicit, canonical contact and conversation
 // copied from the authenticated owner's current binding.
-func (r *Runtime) CaptureContactSend(ctx context.Context, operation, contact, target string) (livesend.ScopedSend, error) {
+func (r *Runtime) CaptureContactSend(ctx context.Context, operation, contact, target string) (ScopedSend, error) {
 	handle, ok := strings.CutPrefix(target, "wecom:")
 	if !ok || handle == "" || contact != "wecom_user:"+handle {
 		return nil, errScope

@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-func TestWeComChatSettingsDoNotAttestToTimestamps(t *testing.T) {
+func TestWeComChatSettingsAndNoRedundantFlags(t *testing.T) {
 	fields := configsettings.ConsoleFields()
 	set := func(path string) ([]byte, error) {
 		return configsettings.Apply(nil, configsettings.Update{Changes: map[string]json.RawMessage{path: json.RawMessage("true")}}, fields)
@@ -27,19 +27,30 @@ func TestWeComChatSettingsDoNotAttestToTimestamps(t *testing.T) {
 	if err != nil || view.Values["wecom.confirmed_chat"] != true {
 		t.Fatal("chat opt-in missing", err)
 	}
-	for _, key := range []string{"wecom.freshness_verified", "wecom.host_actions"} {
+	for _, key := range []string{
+		"wecom.confirmed_owner",
+		"wecom.owner_workspace",
+		"wecom.host_actions",
+		"wecom.heartbeat",
+		"wecom.freshness_verified",
+	} {
 		if _, err := set(key); err == nil {
-			t.Fatal("exposed pilot flag", key)
+			t.Fatal("exposed removed flag", key)
+		}
+		if _, ok := view.Values[key]; ok {
+			t.Fatal("view exposed removed flag", key)
 		}
 	}
 	reader := viper.New()
 	reader.Set("wecom.confirmed_chat", true)
-	reader.Set("wecom.host_actions", true)
+	reader.Set("tools.bash.enabled", true)
+	reader.Set("guard.enabled", true)
+	reader.Set("guard.approvals.enabled", true)
 	r := prepareWeCom(reader, true)
 	if !r.ConfirmedChat() || r.DelayedDeliveryAvailable() {
 		t.Fatal("wrong effective mode")
 	}
-	reg, err := wecomTools(reader, runtimepaths.Paths{}, t.TempDir(), r, wecom.Request{})
+	reg, err := wecomTools(reader, runtimepaths.Paths{StateDir: t.TempDir()}, t.TempDir(), r, wecom.Request{})
 	if err != nil || len(reg.All()) != 0 {
 		t.Fatal("tool registered in confirmed chat")
 	}

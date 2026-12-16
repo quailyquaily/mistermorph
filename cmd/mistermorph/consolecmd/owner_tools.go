@@ -15,11 +15,11 @@ import (
 )
 
 // consoleOwnerChatRun reports whether a Console task is the owner's own chat run: sent from the
-// Console chat (or chat), or the live, owner-enabled private WeCom bridge. Only such runs get the tools that reach
+// Console chat (or chat), in one of the owner's topics. Only such runs get the tools that reach
 // other topics and workspaces (internal/ownertools). TODO items' runs, the Awareness topic, what
 // an Agent Link agent sends and wake-ups do not, nor do the subtasks of any run.
 func consoleOwnerChatRun(job consoleLocalTaskJob) bool {
-	if (!consoleAsksUser(job.Trigger) && job.weCom == nil) || !job.WakeSignal.IsZero() {
+	if !consoleAsksUser(job.Trigger) || !job.WakeSignal.IsZero() {
 		return false
 	}
 	topicID := strings.TrimSpace(job.TopicID)

@@ -386,7 +386,6 @@ func TestOutboxHeadOfLineInvalidAndTransientDeliveriesDoNotBlockRest(t *testing.
 	defer cancel()
 	r, _, now := scopedFixture(t)
 	r.lifetime = ctx
-	r.config.Heartbeat = false
 	store := cron.NewStore(filepath.Join(t.TempDir(), "cron.yaml"))
 	t.Cleanup(store.Close)
 	job, err := store.AddRecurring(cron.Task{

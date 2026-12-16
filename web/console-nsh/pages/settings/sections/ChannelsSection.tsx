@@ -364,11 +364,8 @@ type WeComCandidate = { id: string; bot: string; organization: string; user: str
 type WeComStatus = {
   connection: string;
   candidate?: WeComCandidate;
-  persistent_console?: { enabled: boolean; revision: string; paused?: boolean };
   confirmed_chat?: boolean;
-  confirmed_owner?: boolean;
   delayed_delivery?: boolean;
-  owner_access?: { workspace: string; commands: boolean };
   job_target?: string;
   bound?: boolean;
   approvals?: { id: string; tool: string; summary: string }[];
@@ -380,23 +377,6 @@ type WeComStatus = {
     resend?: { final: string; part: number; destination: string };
   }[];
 };
-
-// An old server, partial response or unresolved policy is not an all-off policy.
-function ownerAccess(view: WeComStatus) {
-  const a = view.owner_access;
-  if (
-    !view.confirmed_owner ||
-    !a ||
-    typeof view.delayed_delivery !== "boolean" ||
-    typeof a.workspace !== "string" ||
-    typeof a.commands !== "boolean" ||
-    (a.commands && !a.workspace) ||
-    (!view.delayed_delivery && a.commands)
-  ) {
-    return undefined;
-  }
-  return a;
-}
 
 function WeComDetailRow(props: { label: string; value: string; mono?: boolean; testID?: string }) {
   return (
@@ -420,7 +400,6 @@ function createWeComConfigState(s: SettingsStore): WeComConfigState {
       title: t("settings_wecom_title"),
       fields: [
         { path: "wecom.confirmed_chat", type: "bool", label: t("settings_wecom_confirmed_chat"), note: t("settings_wecom_confirmed_note") },
-        { path: "wecom.confirmed_owner", type: "bool", label: t("settings_wecom_owner"), note: t("settings_wecom_owner_note") },
         { path: "wecom.bot_id", type: "string", label: t("settings_wecom_bot_id"), placeholder: "BOT_ID" },
         { path: "wecom.bot_secret", type: "string", label: t("settings_wecom_bot_secret"), secret: true, writeOnly: true },
       ],
@@ -509,8 +488,6 @@ function WeComConfigPanel(props: { s: SettingsStore; state: WeComConfigState }) 
 function WeComPanel(props: { s: SettingsStore }) {
   const s = props.s;
   const status = signal<WeComStatus>({ connection: "disabled" });
-  const direct = () => status().persistent_console?.enabled === true;
-  const grantsKnown = () => (!status().confirmed_owner ? true : !!ownerAccess(status()));
   const statusFailed = signal(false);
   const code = signal("");
   const copied = signal(false);
@@ -539,12 +516,12 @@ function WeComPanel(props: { s: SettingsStore }) {
       });
   }
 
-  // Remount the form whenever a candidate, grant, or endpoint changes.
+  // Remount the form whenever a candidate, mode, or endpoint changes.
   const pairingKey = () => {
     const view = status();
     const c = view.candidate;
-    if (view.connection !== "awaiting_confirmation" || !c?.id || !grantsKnown() || statusFailed()) return "";
-    return JSON.stringify([s.settingsEndpointRef(), c.id, c.bot, c.organization, c.user, view.confirmed_owner, view.confirmed_chat]);
+    if (view.connection !== "awaiting_confirmation" || !c?.id || statusFailed()) return "";
+    return JSON.stringify([s.settingsEndpointRef(), c.id, c.bot, c.organization, c.user, view.confirmed_chat]);
   };
 
   function PairingForm(props: { identity: string }) {
@@ -581,47 +558,6 @@ function WeComPanel(props: { s: SettingsStore }) {
     );
   }
 
-  // A refreshed or replaced binding must not inherit a click on a stale row.
-  const consoleKey = () => {
-    const view = status();
-    const session = view.persistent_console;
-    const paused = session?.paused === true && session.enabled === true;
-    if (
-      statusFailed() ||
-      !view.bound ||
-      !view.confirmed_owner ||
-      (!paused && !ownerAccess(view)) ||
-      !session ||
-      typeof session.enabled !== "boolean" ||
-      !session.revision ||
-      (!session.enabled && view.connection !== "ready")
-    ) {
-      return "";
-    }
-    return JSON.stringify([s.settingsEndpointRef(), session]);
-  };
-
-  function ConsoleAccessForm(props: { identity: string }) {
-    const identity = untracked(() => props.identity);
-    const session = untracked(status).persistent_console!;
-    const full = session.enabled === true;
-    return (
-      <SettingToggleRow
-        first
-        testID="settings-wecom-console"
-        title={t("settings_wecom_console")}
-        note={t(full && session.paused ? "settings_wecom_console_paused" : "settings_wecom_console_note")}
-        checked={full}
-        disabled={busy() || identity !== consoleKey() || (!full && status().connection !== "ready")}
-        onChange={(checked) => {
-          if (identity === consoleKey() && checked !== full && (!checked || status().connection === "ready")) {
-            void control(checked ? "enable_persistent_console" : "disable_console", { console_revision: session.revision });
-          }
-        }}
-      />
-    );
-  }
-
   let refreshVersion = 0;
 
   async function refresh() {
@@ -633,7 +569,7 @@ function WeComPanel(props: { s: SettingsStore }) {
       if (!view || typeof view.connection !== "string") throw new Error("missing WeCom status");
       status.set(view);
       statusFailed.set(false);
-      if (view.connection !== "unpaired" || !grantsKnown()) {
+      if (view.connection !== "unpaired") {
         code.set("");
         copied.set(false);
       }
@@ -649,7 +585,7 @@ function WeComPanel(props: { s: SettingsStore }) {
 
   async function control(action: string, fields: Record<string, unknown> = {}) {
     if (busy()) return;
-    if ((statusFailed() || !grantsKnown()) && ["pair", "confirm", "approve", "enable_persistent_console"].includes(action)) return;
+    if (statusFailed() && ["pair", "confirm", "approve"].includes(action)) return;
     busy.set(true);
     code.set("");
     copied.set(false);
@@ -680,7 +616,7 @@ function WeComPanel(props: { s: SettingsStore }) {
     });
   });
 
-  const canPair = () => status().connection === "unpaired" && !status().bound && grantsKnown() && !statusFailed();
+  const canPair = () => status().connection === "unpaired" && !status().bound && !statusFailed();
   const showError = () => statusFailed() || Boolean(errorText());
 
   return (
@@ -715,44 +651,6 @@ function WeComPanel(props: { s: SettingsStore }) {
               {t("settings_wecom_confirmed_active")}
             </Text>
           </If>
-          <If when={status().confirmed_owner && !direct()}>
-            <View class="gap-1.5">
-              <Text class="text-xs text-(--text-xs) text-subtle" testID="settings-wecom-owner-active">
-                {t("settings_wecom_owner_active")}
-              </Text>
-              <If
-                when={ownerAccess(status())}
-                else={
-                  <Text class="text-xs text-(--text-xs) text-danger" role="alert" testID="settings-wecom-access-unknown">
-                    {t("settings_wecom_access_unknown")}
-                  </Text>
-                }
-              >
-                {(access) => (
-                  <View class="gap-1">
-                    <If
-                      when={status().delayed_delivery}
-                      else={
-                        <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="settings-wecom-owner-passive">
-                          {t("settings_wecom_owner_passive")}
-                        </Text>
-                      }
-                    >
-                      <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="settings-wecom-owner-delayed">
-                        {t("settings_wecom_owner_delayed")}
-                      </Text>
-                    </If>
-                    <Text class="text-xs text-(--text-xs) text-subtle" testID="settings-wecom-files">
-                      {access().workspace ? t("settings_wecom_files_on") + " · " + access().workspace : t("settings_wecom_files_off")}
-                    </Text>
-                    <Text class="text-xs text-(--text-xs) text-subtle" testID="settings-wecom-commands">
-                      {t(access().commands ? "settings_wecom_commands_on" : "settings_wecom_commands_off")}
-                    </Text>
-                  </View>
-                )}
-              </If>
-            </View>
-          </If>
           <If when={canPair()}>
             <View class="flex-row flex-wrap items-center gap-2 pt-1">
               <Button
@@ -766,7 +664,7 @@ function WeComPanel(props: { s: SettingsStore }) {
               />
             </View>
           </If>
-          <If when={code() && grantsKnown() && status().connection === "unpaired"}>
+          <If when={code() && status().connection === "unpaired"}>
             <SettingField label={t("settings_wecom_pair")} note={t("settings_wecom_pair_instruction")}>
               <View class="flex-row items-center gap-2">
                 <TextField
@@ -813,14 +711,6 @@ function WeComPanel(props: { s: SettingsStore }) {
         {(identity) => <PairingForm identity={identity()} />}
       </Each>
 
-      <Each of={consoleKey() ? [consoleKey()] : []} key={(identity) => identity}>
-        {(identity) => (
-          <SettingsCard list>
-            <ConsoleAccessForm identity={identity()} />
-          </SettingsCard>
-        )}
-      </Each>
-
       <Each of={status().approvals || []} key={(approval) => approval.id}>
         {(approval) => (
           <SettingsCard title={t("settings_wecom_approval") + " · " + approval().tool}>
@@ -833,7 +723,7 @@ function WeComPanel(props: { s: SettingsStore }) {
                   variant="primary"
                   size="xs"
                   label={t("settings_wecom_approve")}
-                  disabled={busy() || !grantsKnown()}
+                  disabled={busy()}
                   onPress={() => void control("approve", { approval: approval().id })}
                 />
                 <Button

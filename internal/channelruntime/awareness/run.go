@@ -52,7 +52,6 @@ type RunOptions struct {
 	Notifier          Notifier
 	CronNotify        CronNotifyFunc
 	WeComRun          func(context.Context, cronstore.DueTask) error
-	WeComHeartbeat    func(context.Context, string) func(context.Context, string) error
 	PokeRequests      <-chan PokeRequest
 	CronRequests      <-chan CronRequest
 	CronEnabled       bool
@@ -368,10 +367,6 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 							return nil
 						}
 						taskRunID := awarenessTaskRunID(awarenessutil.BehaviorHeartbeat, time.Now().UTC())
-						var wecomHeartbeat func(context.Context, string) error
-						if opts.WeComHeartbeat != nil {
-							wecomHeartbeat = opts.WeComHeartbeat(ctx, taskRunID)
-						}
 						meta := awarenessutil.BuildAwarenessMeta(awarenessutil.BehaviorHeartbeat, opts.Source, opts.Interval, opts.ChecklistPath, false, awarenessdomain.PokeInput{}, map[string]any{
 							"task_run_id":           taskRunID,
 							"cron_task_id":          cronstore.HeartbeatTaskID,
@@ -382,11 +377,6 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 						summary, err := runTask(ctx, awarenessutil.BehaviorHeartbeat, strings.TrimSpace(taskText), meta, taskRunID)
 						if err != nil {
 							return err
-						}
-						if wecomHeartbeat != nil && strings.TrimSpace(summary) != "" {
-							if err := wecomHeartbeat(ctx, summary); err != nil {
-								logger.Warn("wecom_heartbeat_suppressed")
-							}
 						}
 						if summary == "" {
 							summary = "empty"

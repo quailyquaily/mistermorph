@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	runtimecore "github.com/quailyquaily/mistermorph/internal/channelruntime/core"
 	"github.com/quailyquaily/mistermorph/internal/wecom"
 )
 
@@ -19,7 +18,7 @@ import (
 func TestWeComSignedInPolicySave(t *testing.T) {
 	for _, tc := range []struct {
 		name, auth, body string
-		pause            bool
+		disable          bool
 	}{
 		{"clear", "password: fixture", `{"clear_password":true}`, true},
 		{"clear hash", "password_hash: fixture", `{"clear_password":true}`, true},
@@ -33,8 +32,8 @@ func TestWeComSignedInPolicySave(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			path := consoleUserYAMLConfig(t, "console:\n  managed_runtimes: [wecom]\n  "+tc.auth+"\nwecom: {confirmed_owner: true}\n")
-			ch := wecom.NewRuntime(t.TempDir(), wecom.Config{Enabled: true, ConfirmedOwner: true}, nil)
+			path := consoleUserYAMLConfig(t, "console:\n  managed_runtimes: [wecom]\n  "+tc.auth+"\n")
+			ch := wecom.NewRuntime(t.TempDir(), wecom.Config{Enabled: true}, nil)
 			if err := ch.Run(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -54,10 +53,10 @@ func TestWeComSignedInPolicySave(t *testing.T) {
 				srv.withAuth(srv.handleConsoleSettings)(w, req)
 				return w.Code
 			}
-			check := func(paused bool) {
+			check := func(disabled bool) {
 				t.Helper()
 				v, e := ch.View(ctx)
-				if e != nil || (v.Connection == "disabled") != paused || srv.wecomPolicyPending != paused {
+				if e != nil || (v.Connection == "disabled") != disabled || srv.wecomPolicyPending != disabled {
 					t.Fatalf("unexpected fence: status=%s pending=%v err=%v", v.Connection, srv.wecomPolicyPending, e)
 				}
 			}
@@ -68,8 +67,8 @@ func TestWeComSignedInPolicySave(t *testing.T) {
 			if code := put(true); code != http.StatusOK {
 				t.Fatalf("settings save failed: %d", code)
 			}
-			check(tc.pause) // No poller; this must already have happened.
-			if !tc.pause {
+			check(tc.disable) // No poller; this must already have happened.
+			if !tc.disable {
 				return
 			}
 			data, err := os.ReadFile(path)
@@ -91,32 +90,6 @@ func TestWeComSignedInPolicySave(t *testing.T) {
 	}
 }
 
-func TestWeComConsoleRequiresLiveAuthentication(t *testing.T) {
-	r, _, _, _, _ := newConsoleLifecyclePersistenceTestRuntime(t)
-	defer r.consoleExecutionState.close()
-	r.runner = runtimecore.NewConversationRunner(r.workersCtx, make(chan struct{}, 1), 1, func(context.Context, string, consoleLocalTaskJob) { t.Error("unexpected launch") }, runtimecore.ConversationRunnerOptions[string, consoleLocalTaskJob]{})
-	v := r.generation.reader
-	v.Set("console.password", "fixture")
-	for _, k := range []string{"guard.enabled", "guard.redaction.enabled"} {
-		v.Set(k, true)
-	}
-	if r.weComBridge(v) != nil {
-		t.Fatal("saved password alone enabled an unauthenticated process")
-	}
-	r.wecomAuthActive = true
-	if r.weComBridge(v) == nil {
-		t.Fatal("protected bridge unavailable")
-	}
-	for _, k := range []string{"guard.enabled", "guard.redaction.enabled", "console.password"} {
-		old := v.Get(k)
-		v.Set(k, "")
-		if r.weComBridge(v) != nil {
-			t.Fatalf("bridge without %s", k)
-		}
-		v.Set(k, old)
-	}
-}
-
 func TestWeComFileReloadRevokesBeforeOtherRuntimePrepareFails(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -128,8 +101,8 @@ func TestWeComFileReloadRevokesBeforeOtherRuntimePrepareFails(t *testing.T) {
 	}{
 		{
 			name:          "remove wecom while another runtime fails prepare",
-			initialConfig: wecom.Config{Enabled: true, Bot: "", Secret: "", Heartbeat: true},
-			updatedYAML:   "console:\n  managed_runtimes: [unsupported_channel]\n  password: fixture\nwecom:\n  heartbeat: true\n",
+			initialConfig: wecom.Config{Enabled: true, Bot: "", Secret: ""},
+			updatedYAML:   "console:\n  managed_runtimes: [unsupported_channel]\n  password: fixture\n",
 			wantDisabled:  true,
 			wantPending:   true,
 		},
@@ -144,20 +117,6 @@ func TestWeComFileReloadRevokesBeforeOtherRuntimePrepareFails(t *testing.T) {
 			name:          "switch standard to chat-only while another runtime fails prepare",
 			initialConfig: wecom.Config{Enabled: true, Bot: "", Secret: ""},
 			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nwecom:\n  confirmed_chat: true\n",
-			wantDisabled:  true,
-			wantPending:   true,
-		},
-		{
-			name:          "switch confirmed_owner to chat-only while another runtime fails prepare",
-			initialConfig: wecom.Config{Enabled: true, ConfirmedOwner: true, Bot: "", Secret: ""},
-			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nwecom:\n  confirmed_owner: true\n  confirmed_chat: true\n",
-			wantDisabled:  true,
-			wantPending:   true,
-		},
-		{
-			name:          "disable heartbeat while another runtime fails prepare",
-			initialConfig: wecom.Config{Enabled: true, Heartbeat: true, Bot: "", Secret: ""},
-			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nwecom:\n  heartbeat: false\n",
 			wantDisabled:  true,
 			wantPending:   true,
 		},
@@ -205,7 +164,6 @@ func TestWeComConfigLoadFailureDisablesAllModes(t *testing.T) {
 		name               string
 		initialConfig      wecom.Config
 		yamlForNonexistent func(missingWorkspace string) string
-		wantOwnerSuspended bool
 	}{
 		{
 			name:          "standard mode with wecom removed and nonexistent workspace",
@@ -227,14 +185,6 @@ func TestWeComConfigLoadFailureDisablesAllModes(t *testing.T) {
 			yamlForNonexistent: func(missing string) string {
 				return "console:\n  managed_runtimes: []\n  password: fixture\nworkspace_dir: " + missing + "\n"
 			},
-		},
-		{
-			name:          "confirmed_owner mode with nonexistent workspace",
-			initialConfig: wecom.Config{Enabled: true, ConfirmedOwner: true},
-			yamlForNonexistent: func(missing string) string {
-				return "console:\n  managed_runtimes: []\n  password: fixture\nworkspace_dir: " + missing + "\n"
-			},
-			wantOwnerSuspended: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -263,9 +213,6 @@ func TestWeComConfigLoadFailureDisablesAllModes(t *testing.T) {
 			if vAfter.Connection != "disabled" || !srv.wecomPolicyPending {
 				t.Fatalf("after config load failure: status=%s pending=%v, want disabled and pending=true",
 					vAfter.Connection, srv.wecomPolicyPending)
-			}
-			if ch.OwnerSuspended() != tc.wantOwnerSuspended {
-				t.Fatalf("OwnerSuspended()=%v, want %v", ch.OwnerSuspended(), tc.wantOwnerSuspended)
 			}
 			srv.reloadManagedRuntimesForLogin()
 			if srv.managed.pendingPrepared != nil {
@@ -323,14 +270,6 @@ func TestWeComFileReloadRevokesWorkspaceAndReadFilePolicyChanges(t *testing.T) {
 			initialConfig: wecom.Config{Enabled: true},
 			initialYAML:   "console:\n  managed_runtimes: [wecom]\n  password: fixture\nworkspace_dir: " + wsA + "\n",
 			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nworkspace_dir: " + wsA + "\ntools:\n  bash:\n    deny_paths: [/etc/shadow]\n",
-			wantDisabled:  true,
-			wantPending:   true,
-		},
-		{
-			name:          "confirmed_owner mode read_file deny_paths narrowed",
-			initialConfig: wecom.Config{Enabled: true, ConfirmedOwner: true},
-			initialYAML:   "console:\n  managed_runtimes: [wecom]\n  password: fixture\nwecom:\n  confirmed_owner: true\n",
-			updatedYAML:   "console:\n  managed_runtimes: [wecom, unsupported_channel]\n  password: fixture\nwecom:\n  confirmed_owner: true\ntools:\n  read_file:\n    deny_paths: [config.yaml, secrets]\n",
 			wantDisabled:  true,
 			wantPending:   true,
 		},

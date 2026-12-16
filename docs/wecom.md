@@ -26,17 +26,12 @@ wecom:
   bot_id: ""            # or MISTER_MORPH_WECOM_BOT_ID
   bot_secret: ""        # Console secret store or MISTER_MORPH_WECOM_BOT_SECRET
   confirmed_chat: false # private text-only chat; confirm each request within 60s, no tools
-  confirmed_owner: false # owner mode; per-request confirmation or signed-in Console session
-  owner_workspace: ""   # optional absolute folder separate from state/cache for workspace tools
-  host_actions: false   # allow Guard-approved foreground shell commands in owner_workspace
-  heartbeat: false      # opt in to Console heartbeat text summaries
 ```
 
 ## Access modes
 
-- **Standard paired mode** (`confirmed_chat: false`, `confirmed_owner: false`): accepts private text messages from the paired owner with replay/receipt deduplication, routes turns through Morph's agent loop and Guard, and supports passive replies, multi-part proactive delivery, Console-approved tool actions, reminders, and optional heartbeat summaries.
-- **Confirmed chat mode** (`confirmed_chat: true`): text-only private chat with no tools, no proactive delivery, no reminders, and no heartbeat. Each message receives a 60-second `/confirm <code>` challenge that must be echoed with the exact original text before reaching the model. Takes precedence if both `confirmed_chat` and `confirmed_owner` are enabled.
-- **Confirmed owner mode** (`confirmed_owner: true`): requires `guard.enabled` and `guard.redaction.enabled`. Each request requires a 60-second `/confirm <code>` confirmation and uses only the optional `wecom.owner_workspace` (and `wecom.host_actions` with Guard approvals). When Console authentication is active, the signed-in owner can also enable a **Direct Console session** from the WeCom panel to route private turns into a dedicated Morph Console topic using Morph's standard runtime, memory, skills, tools, and Guard.
+- **Standard paired mode** (`confirmed_chat: false`): accepts private text messages from the paired owner with replay/receipt deduplication, routes turns through Morph's agent loop using the configured workspace (`workspace_dir` / workspace attachments), tools (`tools.read_file`, `tools.bash`), and Guard, and supports passive replies, multi-part proactive delivery, Console-approved tool actions, and scheduled reminders.
+- **Confirmed chat mode** (`confirmed_chat: true`): text-only private chat with no tools, no proactive delivery, and no reminders. Each message receives a 60-second `/confirm <code>` challenge that must be echoed with the exact original text before reaching the model.
 
 ## Behavior and controls
 

@@ -20,7 +20,6 @@ var (
 )
 
 type binding struct {
-	Direct                          *consoleConsent `json:"direct,omitempty"`
 	Handle, Bot, User, Organization string
 	Activated                       time.Time
 	Eligible                        bool
@@ -53,7 +52,6 @@ type installationState struct {
 	Credential               string
 	Turns                    []Turn
 	Receipts                 map[string]time.Time
-	DirectReceipts           map[string]time.Time `json:"DirectReceipts,omitempty"`
 	Tasks                    map[string]task
 	Deliveries               map[string]delivery
 	Approvals                map[string]pendingApproval
@@ -192,28 +190,10 @@ func messageReceipt(key string, c callback) string { return fingerprint(key, c.B
 
 func (state *installationState) pruneReceipts(now time.Time) {
 	for id, expiry := range state.Receipts {
-		if expiry.Year() >= 9999 {
-			if state.DirectReceipts == nil {
-				state.DirectReceipts = make(map[string]time.Time)
-			}
-			state.DirectReceipts[id] = expiry
-			delete(state.Receipts, id)
-			continue
-		}
 		if !now.Before(expiry) {
 			delete(state.Receipts, id)
 		}
 	}
-}
-
-func (state *installationState) hasReceipt(receipt string) bool {
-	if _, exists := state.Receipts[receipt]; exists {
-		return true
-	}
-	if _, exists := state.DirectReceipts[receipt]; exists {
-		return true
-	}
-	return false
 }
 
 // Keep the original bot-scoped receipt namespace across restarts, re-pairing
@@ -221,29 +201,10 @@ func (state *installationState) hasReceipt(receipt string) bool {
 func (state *installationState) reserveMessage(c callback, now time.Time) error {
 	state.pruneReceipts(now)
 	receipt := messageReceipt(state.Key, c)
-	if state.hasReceipt(receipt) {
+	if _, exists := state.Receipts[receipt]; exists {
 		return errNoChange
 	}
 	state.Receipts[receipt] = now.Add(7 * 24 * time.Hour)
-	return nil
-}
-
-// Permanent direct-Console dedup records stay in their own store and quota so
-// they never exhaust confirmed-mode short-lived receipts, and persist across
-// restarts, re-pairing, and policy changes.
-func (state *installationState) reserveDirectMessage(c callback, now time.Time) error {
-	state.pruneReceipts(now)
-	receipt := messageReceipt(state.Key, c)
-	if state.hasReceipt(receipt) {
-		return errNoChange
-	}
-	if state.DirectReceipts == nil {
-		state.DirectReceipts = make(map[string]time.Time)
-	}
-	if len(state.DirectReceipts) >= maxDirectReceipts {
-		return errScope
-	}
-	state.DirectReceipts[receipt] = now.UTC()
 	return nil
 }
 
