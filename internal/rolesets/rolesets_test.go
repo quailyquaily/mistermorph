@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/internal/agentdb"
+	"github.com/quailyquaily/mistermorph/internal/sqlitedb"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
 )
 
@@ -253,35 +253,27 @@ func TestMigrationAddsTheTables(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	path := filepath.Join(dir, statepaths.AgentDBFilename)
-	db, err := agentdb.OpenWithoutImports(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var version int
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO workspace_uses (workspace_dir, used_at) VALUES ('/kept', '2026-01-01T00:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
 
-	// What the version before left: no role tables, and none of the steps after them (the API base
-	// beside the models last set per provider; the route table made again, which changes nothing
-	// when it runs a second time).
-	raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, stmt := range []string{
-		`DROP TABLE roles`, `DROP TABLE role_sets`, `ALTER TABLE llm_provider_models DROP COLUMN api_base`,
-		`PRAGMA user_version = ` + strconv.Itoa(version-3),
-	} {
-		if _, err := raw.Exec(stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
+	all := agentdb.Migrations()
+	step := -1
+	for i, m := range all {
+		if m.Name == "create role sets and roles" {
+			step = i
+			break
 		}
 	}
-	_ = raw.Close()
+	if step <= 0 {
+		t.Fatalf("role sets migration step = %d, want > 0", step)
+	}
+
+	old, err := sqlitedb.Open(ctx, path, all[:step])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.ExecContext(ctx, `INSERT INTO workspace_uses (workspace_dir, used_at) VALUES ('/kept', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = old.Close()
 
 	store := ForStateDir(dir)
 	saved, err := store.Replace(ctx, append(Templates(), Set{Name: "Mine", Roles: []Role{{Name: "Doer"}}}))
@@ -297,8 +289,8 @@ func TestMigrationAddsTheTables(t *testing.T) {
 	}
 	defer func() { _ = check.Close() }()
 	var got, kept int
-	if err := check.QueryRow(`PRAGMA user_version`).Scan(&got); err != nil || got != version {
-		t.Fatalf("user_version = %d, want %d (%v)", got, version, err)
+	if err := check.QueryRow(`PRAGMA user_version`).Scan(&got); err != nil || got != len(all) {
+		t.Fatalf("user_version = %d, want %d (%v)", got, len(all), err)
 	}
 	if err := check.QueryRow(`SELECT count(*) FROM workspace_uses WHERE workspace_dir = '/kept'`).Scan(&kept); err != nil || kept != 1 {
 		t.Fatalf("kept rows = %d, %v", kept, err)

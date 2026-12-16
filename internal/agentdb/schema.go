@@ -5,6 +5,11 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/stateimport"
 )
 
+// Migrations returns a copy of agent.db's ordered schema migrations.
+func Migrations() []sqlitedb.Migration {
+	return migrations()
+}
+
 // The schema of agent.db, in the order it was added. A released step never changes: add a new one.
 func migrations() []sqlitedb.Migration {
 	return []sqlitedb.Migration{
