@@ -285,9 +285,39 @@ function splitButtonClass(cls: string | undefined): [string, string] {
   return [outer.join(" "), inner.join(" ")];
 }
 
+/** The box-shadow props a button passes to nsh/base's Button (for tests: `probeButtonShadows`). */
+export interface ButtonShadowSnapshot {
+  rest?: string;
+  hover?: string;
+  focusVisible?: string;
+  active?: string;
+  disabled?: string;
+}
+
+let buttonShadowListener: ((testID: string, shadows: ButtonShadowSnapshot) => void) | null = null;
+/** Hears the box-shadow props each `TipButton` with a `testID` draws with; `null` stops it (for tests). */
+export function probeButtonShadows(listener: ((testID: string, shadows: ButtonShadowSnapshot) => void) | null) {
+  buttonShadowListener = listener;
+}
+
 /** nsh/base's Button with a `tooltip` that shows (see above). Same props. */
 export function TipButton(props: BaseButtonProps) {
   const split = () => splitButtonClass(props.class ?? undefined);
+  if (buttonShadowListener) {
+    effect(() => {
+      if (!buttonShadowListener || !props.testID) return;
+      const read = (style: BaseButtonProps["style"]) =>
+        style && typeof style === "object" && "boxShadow" in style ? (style.boxShadow as string | undefined) : undefined;
+      const snapshot: ButtonShadowSnapshot = {
+        rest: read(props.style),
+        hover: read(props.hoverStyle),
+        focusVisible: read(props.focusVisibleStyle),
+        active: read(props.activeStyle),
+        disabled: read(props.disabledStyle),
+      };
+      untracked(() => buttonShadowListener?.(props.testID!, snapshot));
+    });
+  }
   return (
     // The wrapper is what sits in the parent, so it reports the layout (a sliding selection places
     // its highlight from these frames, which are relative to the parent).

@@ -38,6 +38,7 @@ mount(() => (
         e2: elev2(),
         e3: elev3(),
         press0: elevPress(0),
+        pressHalf: elevPress(0.5),
         press1: elevPress(1),
         menu: MENU_POPUP_STYLE.boxShadow,
         presses: presses(),
