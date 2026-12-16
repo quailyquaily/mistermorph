@@ -780,6 +780,12 @@ test("the desktop canvas panel expands over the conversation and restores withou
   await app.press("id:chat-canvas-toggle");
   await app.waitFor("id:chat-canvas-maximize");
 
+  // Expand button sits on the exact same 28pt centre line and 38pt circle height as the toolbar pill toggles.
+  const expandBox = app.layout("id:chat-canvas-maximize")!;
+  const toggleBox = app.layout("id:chat-canvas-toggle")!;
+  expect(expandBox.height).toBe(toggleBox.height);
+  expect(Math.abs(expandBox.y + expandBox.height / 2 - (toggleBox.y + toggleBox.height / 2))).toBeLessThan(0.5);
+
   const sidebarWidth = app.layout("id:chat-right-panel")!.width;
   expect(Math.abs(sidebarWidth - 440)).toBeLessThan(2);
 

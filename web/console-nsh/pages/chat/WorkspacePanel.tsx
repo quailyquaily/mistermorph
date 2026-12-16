@@ -8,7 +8,7 @@
 // actions as 32pt squares.
 import { effect, Image, List, Scroll, signal, Text, token, untracked, View } from "nsh";
 import { Sheet } from "nsh/base";
-import { Button, DropdownMenu, holdEscape, Icon, type IconName, Kicker, type MenuEntry, OverlayLayerProvider, Tip, TipButton, Toggle, trackOverlayLayer } from "../../components/ui";
+import { BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CircleButton, DropdownMenu, holdEscape, Icon, type IconName, Kicker, type MenuEntry, OverlayLayerProvider, Tip, TipButton, Toggle, trackOverlayLayer } from "../../components/ui";
 import { WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { TOPIC_ACTIVITY_PENDING, TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_WAITING } from "../../lib/core/topic-activity.js";
@@ -649,14 +649,16 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         onChange={(id) => c.canvas.choose(id)}
         phone={props.phone}
         trailing={
-          <View class="flex-row items-center">
+          <View class="flex-row items-center" style={props.phone ? undefined : { height: HEAD_TAB_SIZE }}>
             <If when={!props.phone}>
-              <View class="pr-1">
-                <Button
-                  variant="plain"
-                  size="xs"
-                  iconOnly
+              <View class="pr-1.5">
+                <CircleButton
+                  size="md"
                   icon={c.canvasMaximized() ? "PhSidebarSimple" : "PhCornersOut"}
+                  iconSize={BAR_ICON_SIZE}
+                  iconColor={c.canvasMaximized() ? "blue" : "subtle"}
+                  selected={c.canvasMaximized()}
+                  class={`selected:${CIRCLE_BUTTON_ON_FILL}`}
                   title={t(c.canvasMaximized() ? "chat_canvas_restore" : "chat_canvas_maximize")}
                   onPress={() => c.toggleCanvasMaximized()}
                   testID="chat-canvas-maximize"
