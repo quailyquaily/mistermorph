@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-1 at your gates | 0 with the agent | 298 done | 51 sent back
-Drawn Dec 16, 21:15 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 299 done | 52 sent back
+Drawn Dec 17, 00:04 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
@@ -12,19 +12,17 @@ NEW (0)                                     avg stay 2h
 REVIEW (0)                                  avg stay 36m
     Nothing here
 
-READY (1) [!]                               avg stay 5h
-  * FT311    1m  Remove the outdated Android solid-shadow workaround
-                 > Check, then ship
+READY (0)                                   avg stay 5h
+    Nothing here
 
-DONE (298)
-    FT308    6h  Console: dedicated direct-coder topics without outer LLM turns
-    FT310    7h  Desktop plugin canvas WebView: embedded on macOS/Windows,
+DONE (299)
+    FT311    1m  Remove the outdated Android solid-shadow workaround (round 2)
+    FT308    9h  Console: dedicated direct-coder topics without outer LLM turns
+    FT310    9h  Desktop plugin canvas WebView: embedded on macOS/Windows,
                  companion window on Linux (round 3)
-    FT309   11h  WeCom: paired private assistant channel in the Console
+    FT309   14h  WeCom: paired private assistant channel in the Console
                  (round 3)
-    FT307    1d  Coder & integration: live streaming deltas and direct
-                 passthrough coder sessions (round 6)
-    ... 294 more in .factory/done/
+    ... 295 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
