@@ -1,20 +1,29 @@
 // The Plugins section of Settings: the agent's installed plugins (Claude Code-format, docs/plugins.md)
-// with an on/off switch each, and a side pane that installs one or shows one's skills and hooks with
-// Update and Remove. Built as the MCP servers list is (MCPSettingsPanel.tsx); unlike it, each change
-// is its own request to the agent (/settings/plugins…), which answers with the new list.
-import { batch, effect, signal, Text, untracked, View, windowSize } from "nsh";
+// with an on/off switch each, and an editorial side drawer that installs one or inspects/configures one.
+//
+// Layout of the drawer:
+// - An integrated header (no empty top bar void): the plugin's 17pt title and quiet version on the
+//   first line, its description below, and the close button anchored at top-right.
+// - Auto-saved configuration fields below the header's hairline, with symmetrical vertical rhythm.
+// - One unified two-column specification sheet (88pt label spine + aligned value spine) for Skills,
+//   Canvas, Hooks, Not used and Source so every metadata row shares a single vertical axis.
+// - Standard bottom action row: secondary/destructive actions (Remove, Update, Back) on the left
+//   and the primary action (Open, Preview, Install/Update) on the right.
+import type { JSX } from "nsh";
+import { batch, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { endpointApiFetch } from "../../lib/core/context.js";
-import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
-import { navigate } from "../../lib/router";
-import { canvasIntent } from "../../lib/pluginCanvas";
-import { Button, DropdownMenu, Icon, type MenuEntry, MenuIconTrigger, MessageDialog, Modal, Skeleton, TextField } from "../ui";
+import { Button, Icon, MessageDialog, Modal, SidePane, Skeleton, TextField } from "../ui";
+import { SCROLLBAR } from "../motion";
 import { PluginCanvasView } from "../plugins/PluginCanvasView";
 import { ChatPluginInstallPreview } from "../chat/ChatPluginInstallPreview";
 import { pluginInstallApproval } from "../../lib/core/chat-approvals.js";
 import { WorkspaceDirPickerDialog } from "../shared/WorkspaceDirPickerDialog";
 import { SettingSwitch, SettingsCard } from "../settings-page/parts";
+import { InSidePane } from "./SettingFields";
+import { PluginConfigSection, type PluginConfigField, type PluginConfigSavePayload } from "./PluginConfigSection";
+import type { SecretStatus } from "./SecretInput";
 import { t } from "./DialogShell";
-import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
+import { type PaneTarget, usePaneTarget } from "./PaneTarget";
 import { CARD_CORNERS } from "../corners";
 
 /** An installed plugin as GET /settings/plugins lists it (internal/plugins/http.go View). */
@@ -33,6 +42,11 @@ export interface PluginItem {
   /** The page the plugin's manifest claims; `canvas_problem` says why a claim does not read. */
   canvas?: { entry: string; title: string; capabilities?: string[]; actions?: { name: string; command?: string }[] };
   canvas_problem?: string;
+  config_fields?: PluginConfigField[];
+  config?: Record<string, unknown>;
+  config_secrets?: Record<string, SecretStatus>;
+  config_missing?: string[];
+  config_problem?: string;
   error?: string;
 }
 
@@ -53,8 +67,16 @@ function sourceText(item: PluginItem | null | undefined): string {
   return item.builtin ? t("settings_plugins_builtin") : item.source;
 }
 
-function Label(props: { text: string }) {
-  return <Text class="text-xs text-(--text-xs) font-medium text-subtle">{props.text}</Text>;
+/** One specification row on the drawer's unified 88pt label spine. */
+function SpecRow(props: { label: string; children?: JSX.Element; testID?: string }) {
+  return (
+    <View class="flex-row items-start gap-3 py-1.5" testID={props.testID}>
+      <Text class="w-(--col-88) shrink-0 text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+        {props.label}
+      </Text>
+      <View class="min-w-0 flex-1">{props.children}</View>
+    </View>
+  );
 }
 
 export function PluginsPanel(props: PluginsPanelProps) {
@@ -62,18 +84,19 @@ export function PluginsPanel(props: PluginsPanelProps) {
   const active = signal(true);
   const loading = signal(true);
   const listError = signal("");
-  // A change is running: nothing else can start until the agent answers.
+  // A structural lifecycle change is running (preview, install, update, remove, enable).
   const working = signal("");
+  const configError = signal("");
   // The open pane: a plugin's name, ADD for the install form, "" when closed.
   const paneFor = signal("");
   const source = signal("");
   // The plugin the agent fetched from the source and read, as it answered: what Install installs.
-  // null while the pane still asks for the source.
   const preview = signal<any>(null);
   const paneError = signal("");
   // The plugin whose page is open in the dialog, "" when it is shut.
   const pageOf = signal("");
   const dirPickerOpen = signal(false);
+  const dirPickerTarget = signal<{ initial: string; apply: (dir: string) => void } | null>(null);
 
   const busy = () => loading() || working() !== "";
   const opened = () => items().find((item) => item.name === paneFor());
@@ -112,7 +135,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
     untracked(() => void load(ref));
   });
 
-  /** One change; true when the agent took it. Its error shows in the pane when one is open. */
+  /** One structural change; true when the agent took it. Its error shows in the pane when one is open. */
   async function change(kind: string, path: string, body: Record<string, unknown>) {
     if (untracked(busy)) return false;
     batch(() => {
@@ -133,16 +156,44 @@ export function PluginsPanel(props: PluginsPanelProps) {
     }
   }
 
+  // Serialized, non-blocking auto-save queue so typing / toggling config fields never disables inputs.
+  let configChain: Promise<unknown> = Promise.resolve();
+  function savePluginConfig(pluginName: string, payload: PluginConfigSavePayload): Promise<boolean> {
+    if (Object.keys(payload.values).length === 0 && Object.keys(payload.secrets).length === 0) {
+      return Promise.resolve(true);
+    }
+    const ref = props.endpointRef;
+    configError.set("");
+
+    const run = configChain.then(async () => {
+      try {
+        const res = await endpointApiFetch(ref, "/settings/plugins/config", {
+          method: "POST",
+          body: { name: pluginName, values: payload.values, secrets: payload.secrets },
+        });
+        apply(res);
+        return true;
+      } catch (err: any) {
+        if (untracked(paneFor) === pluginName) {
+          configError.set(String(err?.message || err));
+        }
+        return false;
+      }
+    });
+    configChain = run.catch(() => false);
+    return run;
+  }
+
   function open(name: string) {
     batch(() => {
       paneFor.set(untracked(paneFor) === name ? "" : name);
       paneError.set("");
+      configError.set("");
       preview.set(null);
       if (name === ADD) source.set("");
     });
   }
 
-  // The preview as the install card shows one (ChatPluginInstallPreview).
   const previewCard = () => {
     const fetched = preview();
     if (!fetched) return null;
@@ -155,7 +206,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
     });
   };
 
-  /** The first step: the agent fetches the plugin and reads it. Nothing is installed. */
   async function previewSource() {
     const from = untracked(source).trim();
     if (!from) {
@@ -170,7 +220,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
     });
     try {
       const payload = await endpointApiFetch(ref, "/settings/plugins/preview", { method: "POST", body: { source: from } });
-      // Still the same form: not closed, and the source not changed, while the agent fetched.
       if (untracked(paneFor) === ADD && untracked(source).trim() === from) preview.set(payload?.preview ?? null);
     } catch (err: any) {
       if (untracked(paneFor) === ADD) paneError.set(String(err?.message || err));
@@ -179,7 +228,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
     }
   }
 
-  /** Previews the latest commit of an installed git plugin before replacing it. */
   async function previewUpdate(name: string) {
     if (untracked(busy)) return;
     const ref = props.endpointRef;
@@ -192,7 +240,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
       if (untracked(paneFor) === name) preview.set(payload?.preview ?? null);
     } catch (err: any) {
       const message = String(err?.message || err);
-      // An older agent whose /settings/plugins/preview expects `source` still has /settings/plugins/update.
       if (message.includes("no plugin source given")) {
         working.set("");
         await change("update", "/settings/plugins/update", { name });
@@ -204,7 +251,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
     }
   }
 
-  /** The second step: the person saw the plugin and said yes. */
   async function install(keepEnabled = false) {
     const fetched = untracked(preview);
     if (!fetched) return;
@@ -219,7 +265,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
     if (replace) body.replace = true;
     if (keepEnabled) body.keep_enabled = true;
     if (!(await change("install", "/settings/plugins/install", body))) return;
-    // The pane goes on to the plugin just installed or updated.
     batch(() => {
       preview.set(null);
       paneFor.set(
@@ -228,7 +273,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
     });
   }
 
-  // Removing asks first: an installed plugin's copy is deleted.
   const removeOpen = signal(false);
   async function remove(name: string) {
     const done = await change("remove", "/settings/plugins/remove", { name });
@@ -236,270 +280,396 @@ export function PluginsPanel(props: PluginsPanelProps) {
     if (done) paneFor.set("");
   }
 
-  // A plugin's page opens here, in a dialog, or beside a chat: the chat page opens it there
-  // (pages/chat/topicCanvas.ts). An action that runs as a task needs the chat.
-  function openCanvasInChat(name: string) {
-    canvasIntent.set({ endpointRef: props.endpointRef, plugin: name });
-    void navigate(endpointRoutePath(props.endpointRef, "/chat"));
-  }
-
-  // The opened plugin has a page that is served: it claims one, it is on, and plugins are on.
   const hasPage = () => paneFor() !== ADD && Boolean(opened()?.canvas && opened()?.enabled && active());
-
-  const menuItems = (): MenuEntry[] => {
-    const item = opened();
-    if (!item || item.builtin || preview()) return [];
-    const name = item.name;
-    const items: MenuEntry[] = [];
-    if (!item.linked) {
-      items.push({ id: "update", label: t("settings_plugins_update"), icon: "PhArrowClockwise", onSelect: () => void previewUpdate(name) });
-    }
-    return items;
-  };
-  // A plugin that was installed can be removed; one that comes inside the program cannot.
   const removable = () => paneFor() !== ADD && !preview() && Boolean(opened()) && !opened()?.builtin;
+  const updatable = () => removable() && !opened()?.linked;
+  const hasSpecs = () =>
+    Boolean(
+      opened()?.skills.length ||
+        opened()?.canvas ||
+        opened()?.hooks.length ||
+        opened()?.skipped?.length ||
+        !opened()?.builtin,
+    );
+  const hasProblems = () => Boolean(opened()?.error || opened()?.config_problem || opened()?.canvas_problem);
 
+  const primaryAction = () => {
+    if (preview()) {
+      return {
+        label: preview()?.installed ? t("settings_plugins_update") : t("settings_plugins_install"),
+        loading: working() === "install",
+        disabled: busy() || !previewCard()?.canApprove,
+        onPress: () => void install(untracked(paneFor) !== ADD),
+        testID: "plugins-install",
+      };
+    }
+    if (paneFor() === ADD) {
+      return {
+        label: t("settings_plugins_preview"),
+        loading: working() === "preview",
+        disabled: busy(),
+        onPress: () => void previewSource(),
+        testID: "plugins-preview",
+      };
+    }
+    if (hasPage()) {
+      return {
+        label: t("chat_workspace_action_open"),
+        loading: false,
+        disabled: busy(),
+        onPress: () => pageOf.set(untracked(paneFor)),
+        testID: "plugins-canvas-open",
+      };
+    }
+    return undefined;
+  };
+
+  const hasFoot = () => Boolean(paneError() || removable() || updatable() || preview() || primaryAction());
   const inTarget = () => !!props.paneTarget && !props.mobile;
 
   const pane = () => (
-    <SettingsPane
+    <SidePane
       open={paneOpen()}
-      title={paneFor() === ADD ? t("settings_plugins_add") : paneFor()}
-      closeLabel={t("settings_channel_close")}
       onClose={() => open(untracked(paneFor))}
-      testID="plugins-pane"
-      // Update is in the head's menu. A linked folder is read in place, so it has none, and so
-      // has a built-in plugin, which comes with the program: then there is no menu.
-      actions={
-        menuItems().length ? (
-          <DropdownMenu
-            disabled={busy()}
-            trigger={<MenuIconTrigger label={t("todo_action_more")} testID="plugins-menu" />}
-            items={menuItems()}
-            testID="plugins-menu"
-          />
-        ) : undefined
-      }
-      // The action row: installing, in the pane that adds one; for a plugin with a page, opening
-      // it, here in a dialog (the primary action) or beside a chat. Removing starts the row, as
-      // it does in the MCP server's and the skill's pane.
-      primary={
-        preview()
-          ? {
-              label: preview()?.installed ? t("settings_plugins_update") : t("settings_plugins_install"),
-              loading: working() === "install",
-              disabled: busy() || !previewCard()?.canApprove,
-              onPress: () => void install(untracked(paneFor) !== ADD),
-              testID: "plugins-install",
-            }
-          : paneFor() === ADD
-            ? { label: t("settings_plugins_preview"), loading: working() === "preview", disabled: busy(), onPress: () => void previewSource(), testID: "plugins-preview" }
-            : hasPage()
-              ? { label: t("chat_workspace_action_open"), disabled: busy(), onPress: () => pageOf.set(untracked(paneFor)), testID: "plugins-canvas-open" }
-              : undefined
-      }
-      foot={
-        paneError() || (!preview() && hasPage()) || removable() || preview() ? (
-          <>
-            {/* Back to the source or the installed plugin, from the preview it showed. */}
-            <If when={preview()}>
-              <Button variant="outlined" label={t("action_back")} disabled={busy()} onPress={() => preview.set(null)} testID="plugins-preview-back" />
-            </If>
-            <If when={removable()}>
-              <Button
-                variant="outlined-danger"
-                label={t("action_remove")}
-                disabled={busy()}
-                onPress={() => removeOpen.set(true)}
-                testID="plugins-remove"
-              />
-            </If>
-            <If when={!preview() && hasPage()}>
-              <Button
-                variant="outlined"
-                label={t("chat_canvas_open_in_chat")}
-                disabled={busy()}
-                onPress={() => openCanvasInChat(untracked(paneFor))}
-                testID="plugins-canvas-open-chat"
-              />
-            </If>
-            <If when={paneError()}>
-              <Text class="flex-1 text-xs text-(--text-xs) text-danger" testID="plugins-pane-error">
-                {paneError()}
-              </Text>
-            </If>
-          </>
-        ) : undefined
-      }
+      label={paneFor() === ADD ? t("settings_plugins_add") : paneFor()}
     >
-      <If
-        when={paneFor() !== ADD && !previewCard()}
-        else={
-          <If
-            when={previewCard()}
-            else={
-              <>
-                <TextField
-                  label={t("settings_plugins_source")}
-                  hint={t("settings_plugins_source_note")}
-                  value={source()}
-                  clearable={Boolean(source())}
-                  placeholder="https://github.com/owner/repo"
-                  disabled={busy()}
-                  mono
-                  onChange={(value) => {
-                    source.set(value);
-                    paneError.set("");
-                  }}
-                  trailing={
-                    <Button
-                      variant="plain"
-                      size="sm"
-                      iconOnly
-                      icon="PhFolderOpen"
-                      title={t("todo_workspace_dir_browse")}
-                      disabled={busy()}
-                      testID="plugins-source-browse"
-                      onPress={() => dirPickerOpen.set(true)}
-                      class="mr-1"
-                    />
-                  }
-                  testID="plugins-source"
-                />
-                <View class={`${CARD_CORNERS} border border-warn bg-card px-3 py-2.5`}>
-                  <Text class="text-xs text-(--text-xs) text-foreground">{t("settings_plugins_trust_note")}</Text>
+      <InSidePane.Provider value={true}>
+        <View class="flex-1" testID="plugins-pane">
+          {/* Integrated header: title, quiet version and description on the left, close button at top-right. */}
+          <View class="flex-row items-start justify-between gap-3 border-b border-line-soft px-5 pb-4 pt-5">
+            <If
+              when={paneFor() !== ADD && !previewCard()}
+              else={
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="text-(--text-17) font-semibold leading-(--leading-22) tracking-[-0.01em] text-foreground">
+                    {preview()
+                      ? preview()?.installed
+                        ? t("settings_plugins_update")
+                        : t("settings_plugins_install")
+                      : t("settings_plugins_add")}
+                  </Text>
+                  <If when={!preview()}>
+                    <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">
+                      {t("settings_plugins_source_note")}
+                    </Text>
+                  </If>
                 </View>
-              </>
-            }
-          >
-            {/* The plugin the source names, as a conversation's install card shows it: Install
-                installs exactly this. */}
-            {(card) => <ChatPluginInstallPreview preview={card()} note={t("settings_plugins_trust_note")} />}
-          </If>
-        }
-      >
-        <If when={opened()?.error}>
-          <View class={`${CARD_CORNERS} border border-danger bg-card px-3 py-2.5`}>
-            <Text class="text-xs text-(--text-xs) text-danger">{opened()?.error ?? ""}</Text>
-          </View>
-        </If>
-        {/* The pane's head has no title, so the body opens with the plugin, set as the install
-            card sets it (ChatPluginInstallPreview): the name, its version beside it, what it is for. */}
-        <View class="gap-1">
-          <View class="flex-row flex-wrap items-baseline gap-1.5">
-            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{opened()?.name ?? ""}</Text>
-            <If when={opened()?.version}>
-              <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground" testID="plugins-version">{opened()?.version ?? ""}</Text>
-            </If>
-          </View>
-          <If when={opened()?.description}>
-            <Text class="text-xs text-(--text-xs) text-subtle">{opened()?.description ?? ""}</Text>
-          </If>
-        </View>
-        <If when={opened()?.canvas_problem}>
-          <View class="gap-1" testID="plugins-canvas-problem">
-            <Label text={t("chat_canvas_label")} />
-            <Text class="text-xs text-(--text-xs) text-danger">{opened()?.canvas_problem ?? ""}</Text>
-          </View>
-        </If>
-        <If when={opened()?.canvas?.capabilities?.length}>
-          <View class="gap-1" testID="plugins-canvas-capabilities">
-            <Label text={t("chat_canvas_label")} />
-            <Text class="font-mono text-xs text-(--text-xs) text-foreground">{(opened()?.canvas?.capabilities ?? []).join(", ")}</Text>
-          </View>
-        </If>
-        <If when={opened()?.skills.length}>
-          <View class="gap-1" testID="plugins-skills">
-            <Label text={t("settings_plugins_skills")} />
-            {/* The label is as near its first skill as every other label is to its value. */}
-            <View class="gap-2">
-              <Each of={opened()?.skills ?? []} key={(skill) => skill.name}>
-                {(skill) => (
-                  <View class="gap-0.5">
-                    <Text class="font-mono text-xs text-(--text-xs) text-foreground">{skill().name}</Text>
-                    <If when={skill().description}>
-                      <Text class="text-xs text-(--text-xs) text-muted-foreground line-clamp-2">{skill().description ?? ""}</Text>
-                    </If>
+              }
+            >
+              <View class="min-w-0 flex-1 gap-1.5">
+                <View class="flex-row flex-wrap items-baseline gap-2">
+                  <Text class="text-(--text-17) font-semibold leading-(--leading-22) tracking-[-0.01em] text-foreground">
+                    {opened()?.name ?? ""}
+                  </Text>
+                  <If when={opened()?.version}>
+                    <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="plugins-version">
+                      {opened()?.version ?? ""}
+                    </Text>
+                  </If>
+                </View>
+                <If when={opened()?.description}>
+                  <View selectable>
+                    <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">
+                      {opened()?.description ?? ""}
+                    </Text>
                   </View>
+                </If>
+              </View>
+            </If>
+
+            <View class="-mr-2 -mt-1.5 shrink-0 flex-row items-center">
+              <Button
+                variant="plain"
+                size="xs"
+                iconOnly
+                icon="PhX"
+                title={t("settings_channel_close")}
+                onPress={() => open(untracked(paneFor))}
+                testID="plugins-pane-close"
+              />
+            </View>
+          </View>
+
+          {/* Scrolling body */}
+          <Scroll class="flex-1" contentClass="px-5 pb-6" scrollbar={SCROLLBAR}>
+            <If
+              when={paneFor() !== ADD && !previewCard()}
+              else={
+                <View class="py-4">
+                  <If
+                    when={previewCard()}
+                    else={
+                      <View class="gap-3.5">
+                        <TextField
+                          label={t("settings_plugins_source")}
+                          value={source()}
+                          clearable={Boolean(source())}
+                          placeholder="https://github.com/owner/repo"
+                          disabled={busy()}
+                          onChange={(value) => {
+                            source.set(value);
+                            paneError.set("");
+                          }}
+                          onSubmit={() => void previewSource()}
+                          trailing={
+                            <Button
+                              variant="plain"
+                              size="sm"
+                              iconOnly
+                              icon="PhFolderOpen"
+                              title={t("todo_workspace_dir_browse")}
+                              disabled={busy()}
+                              testID="plugins-source-browse"
+                              onPress={() => {
+                                const cur = untracked(source);
+                                batch(() => {
+                                  dirPickerTarget.set({
+                                    initial: cur.startsWith("/") || cur.startsWith("~") ? cur : "",
+                                    apply: (dir) => {
+                                      source.set(dir);
+                                      paneError.set("");
+                                    },
+                                  });
+                                  dirPickerOpen.set(true);
+                                });
+                              }}
+                              class="mr-1"
+                            />
+                          }
+                          testID="plugins-source"
+                        />
+                        <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">
+                          {t("settings_plugins_trust_note")}
+                        </Text>
+                      </View>
+                    }
+                  >
+                    {(card) => <ChatPluginInstallPreview preview={card()} note={t("settings_plugins_trust_note")} />}
+                  </If>
+                </View>
+              }
+            >
+              <If when={hasProblems()}>
+                <View class="gap-1.5 border-b border-line-faint py-3.5">
+                  <If when={opened()?.error}>
+                    <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger">
+                      {opened()?.error ?? ""}
+                    </Text>
+                  </If>
+                  <If when={opened()?.config_problem}>
+                    <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger" testID="plugins-config-problem">
+                      {opened()?.config_problem ?? ""}
+                    </Text>
+                  </If>
+                  <If when={opened()?.canvas_problem}>
+                    <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger" testID="plugins-canvas-problem">
+                      {opened()?.canvas_problem ?? ""}
+                    </Text>
+                  </If>
+                </View>
+              </If>
+
+              {/* Auto-saved configuration section */}
+              <If when={opened()?.config_fields?.length}>
+                <View class={`py-4 ${hasSpecs() ? "border-b border-line-faint" : ""}`}>
+                  <PluginConfigSection
+                    pluginName={opened()?.name ?? ""}
+                    fields={opened()?.config_fields ?? []}
+                    values={opened()?.config}
+                    secrets={opened()?.config_secrets}
+                    disabled={busy()}
+                    error={configError()}
+                    onBrowsePath={(_key, current, applyDir) => {
+                      batch(() => {
+                        dirPickerTarget.set({
+                          initial: current.startsWith("/") || current.startsWith("~") ? current : "",
+                          apply: applyDir,
+                        });
+                        dirPickerOpen.set(true);
+                      });
+                    }}
+                    onSave={(pluginName, payload) => savePluginConfig(pluginName, payload)}
+                  />
+                </View>
+              </If>
+
+              {/* Unified two-column specification sheet: every label shares the 88pt left column,
+                  every value aligns on a single vertical spine. */}
+              <If when={hasSpecs()}>
+                <View class="gap-1 py-3">
+                  <If when={opened()?.skills.length}>
+                    <SpecRow label={t("settings_plugins_skills")} testID="plugins-skills">
+                      <View class="gap-2">
+                        <Each of={opened()?.skills ?? []} key={(skill) => skill.name}>
+                          {(skill) => (
+                            <View class="gap-0.5">
+                              <View selectable>
+                                <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-20) text-subtle">
+                                  {skill().name}
+                                </Text>
+                              </View>
+                              <If when={skill().description}>
+                                <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground line-clamp-2">
+                                  {skill().description ?? ""}
+                                </Text>
+                              </If>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                    </SpecRow>
+                  </If>
+
+                  <If when={opened()?.canvas}>
+                    <SpecRow label={t("chat_canvas_label")}>
+                      <View class="flex-row flex-wrap items-start gap-1.5">
+                        <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-subtle">
+                          {opened()?.canvas?.title || opened()?.canvas?.entry || ""}
+                        </Text>
+                        <If when={opened()?.canvas?.capabilities?.length}>
+                          <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground" testID="plugins-canvas-capabilities">
+                            {(opened()?.canvas?.capabilities ?? []).join(", ")}
+                          </Text>
+                        </If>
+                      </View>
+                    </SpecRow>
+                  </If>
+
+                  <If when={opened()?.hooks.length}>
+                    <SpecRow label={t("settings_plugins_hooks")} testID="plugins-hooks">
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                        {(opened()?.hooks ?? []).join(", ")}
+                      </Text>
+                    </SpecRow>
+                  </If>
+
+                  <If when={opened()?.skipped?.length}>
+                    <SpecRow label={t("settings_plugins_skipped")} testID="plugins-skipped">
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                        {(opened()?.skipped ?? []).join(", ")}
+                      </Text>
+                    </SpecRow>
+                  </If>
+
+                  <If when={!opened()?.builtin}>
+                    <SpecRow label={t("settings_plugins_source")}>
+                      <View selectable>
+                        <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                          {sourceText(opened())}
+                        </Text>
+                      </View>
+                    </SpecRow>
+                  </If>
+                </View>
+              </If>
+            </If>
+          </Scroll>
+
+          {/* Standard bottom action row: Remove / Update / Back on the left, primary action
+              (Open / Preview / Install / Update) on the right. */}
+          <If when={hasFoot()}>
+            <View class="flex-row items-center gap-3 border-t border-line-soft px-5 pb-4 pt-3">
+              <View class="min-w-0 flex-1 flex-row flex-wrap items-center justify-start gap-3">
+                <If when={preview()}>
+                  <Button variant="outlined" label={t("action_back")} disabled={busy()} onPress={() => preview.set(null)} testID="plugins-preview-back" />
+                </If>
+                <If when={removable()}>
+                  <Button
+                    variant="outlined-danger"
+                    label={t("action_remove")}
+                    disabled={busy()}
+                    onPress={() => removeOpen.set(true)}
+                    testID="plugins-remove"
+                  />
+                </If>
+                <If when={updatable()}>
+                  <Button
+                    variant="outlined"
+                    label={t("settings_plugins_update")}
+                    loading={working() === "preview" || working() === "update"}
+                    disabled={busy()}
+                    onPress={() => void previewUpdate(untracked(paneFor))}
+                    testID="plugins-update"
+                  />
+                </If>
+                <If when={paneError()}>
+                  <Text class="flex-1 text-xs text-(--text-xs) text-danger" testID="plugins-pane-error">
+                    {paneError()}
+                  </Text>
+                </If>
+              </View>
+              <If when={primaryAction()}>
+                {(primary) => (
+                  <Button
+                    variant="primary"
+                    label={primary().label}
+                    loading={primary().loading}
+                    disabled={primary().disabled}
+                    onPress={() => primary().onPress()}
+                    testID={primary().testID}
+                  />
                 )}
-              </Each>
+              </If>
             </View>
-          </View>
-        </If>
-        <If when={opened()?.hooks.length}>
-          <View class="gap-1" testID="plugins-hooks">
-            <Label text={t("settings_plugins_hooks")} />
-            <Text class="font-mono text-xs text-(--text-xs) text-foreground">{(opened()?.hooks ?? []).join("\n")}</Text>
-          </View>
-        </If>
-        <If when={opened()?.skipped?.length}>
-          <View class="gap-1" testID="plugins-skipped">
-            <Label text={t("settings_plugins_skipped")} />
-            <Text class="text-xs text-(--text-xs) text-muted-foreground">{(opened()?.skipped ?? []).join("\n")}</Text>
-          </View>
-        </If>
-        {/* Where it came from, to read whole and copy: the list cuts a long address. A built-in
-            plugin's row has already said all there is. */}
-        <If when={!opened()?.builtin}>
-          <View class="gap-1">
-            <Label text={t("settings_plugins_source")} />
-            <View selectable>
-              <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{sourceText(opened())}</Text>
-            </View>
-          </View>
-        </If>
-      </If>
-        <MessageDialog
-          open={removeOpen()}
-          onClose={() => {
-            if (working() !== "remove") removeOpen.set(false);
-          }}
-          icon="PhTrash"
-          tone="danger"
-          title={t("action_remove_title", { name: opened()?.name ?? "" })}
-          text={opened()?.linked ? t("settings_plugins_remove_body_linked") : t("settings_plugins_remove_body")}
-          testID="plugins-remove-dialog"
-          actions={[
-            { id: "cancel", label: t("action_cancel"), variant: "outlined", disabled: working() === "remove", onPress: () => removeOpen.set(false) },
-            { id: "remove", label: t("action_remove"), variant: "danger", loading: working() === "remove", onPress: () => void remove(untracked(paneFor)) },
-          ]}
-        />
-        {/* The page in a dialog of its own: beside no chat, so only its actions that run a command
-            work. It is the pane's child, so it opens over the pane's drawer, not under it. */}
-        <Modal
-          open={Boolean(pageOf())}
-          onClose={() => pageOf.set("")}
-          title={items().find((item) => item.name === pageOf())?.canvas?.title || pageOf()}
-          size="lg"
-          scroll={false}
-          flush
-          closeLabel={t("settings_channel_close")}
-          testID="plugins-canvas-dialog"
-        >
-          <PluginCanvasView
-            endpointRef={props.endpointRef}
-            plugin={pageOf()}
-            topicId=""
-            class="w-full"
-            style={{ height: Math.min(windowSize().height * 0.72, 680) }}
+          </If>
+
+          <MessageDialog
+            open={removeOpen()}
+            onClose={() => {
+              if (working() !== "remove") removeOpen.set(false);
+            }}
+            icon="PhTrash"
+            tone="danger"
+            title={t("action_remove_title", { name: opened()?.name ?? "" })}
+            text={opened()?.linked ? t("settings_plugins_remove_body_linked") : t("settings_plugins_remove_body")}
+            testID="plugins-remove-dialog"
+            actions={[
+              { id: "cancel", label: t("action_cancel"), variant: "outlined", disabled: working() === "remove", onPress: () => removeOpen.set(false) },
+              { id: "remove", label: t("action_remove"), variant: "danger", loading: working() === "remove", onPress: () => void remove(untracked(paneFor)) },
+            ]}
           />
-        </Modal>
-        <WorkspaceDirPickerDialog
-          open={dirPickerOpen()}
-          endpointRef={props.endpointRef}
-          initialDir={source().startsWith("/") || source().startsWith("~") ? source() : ""}
-          title={t("settings_plugins_source")}
-          confirmLabel={t("todo_workspace_dir_choose")}
-          onClose={() => dirPickerOpen.set(false)}
-          onConfirm={(dir) => {
-            batch(() => {
-              source.set(dir);
-              paneError.set("");
-              dirPickerOpen.set(false);
-            });
-          }}
-        />
-    </SettingsPane>
+          <Modal
+            open={Boolean(pageOf())}
+            onClose={() => pageOf.set("")}
+            title={items().find((item) => item.name === pageOf())?.canvas?.title || pageOf()}
+            size="lg"
+            scroll={false}
+            flush
+            closeLabel={t("settings_channel_close")}
+            testID="plugins-canvas-dialog"
+          >
+            <PluginCanvasView
+              endpointRef={props.endpointRef}
+              plugin={pageOf()}
+              topicId=""
+              class="w-full"
+              style={{ height: Math.min(windowSize().height * 0.72, 680) }}
+            />
+          </Modal>
+          <WorkspaceDirPickerDialog
+            open={dirPickerOpen()}
+            endpointRef={props.endpointRef}
+            initialDir={dirPickerTarget()?.initial ?? ""}
+            title={t("settings_plugins_source")}
+            confirmLabel={t("todo_workspace_dir_choose")}
+            onClose={() => {
+              batch(() => {
+                dirPickerOpen.set(false);
+                dirPickerTarget.set(null);
+              });
+            }}
+            onConfirm={(dir) => {
+              const target = untracked(dirPickerTarget);
+              batch(() => {
+                target?.apply(dir);
+                dirPickerOpen.set(false);
+                dirPickerTarget.set(null);
+              });
+            }}
+          />
+        </View>
+      </InSidePane.Provider>
+    </SidePane>
   );
 
   usePaneTarget(() => (inTarget() ? props.paneTarget : undefined), paneOpen, paneFor, pane);
@@ -560,14 +730,21 @@ export function PluginsPanel(props: PluginsPanelProps) {
                         onPress={() => open(item().name)}
                         class="group flex-1 gap-1 py-3"
                       >
-                        <Text
-                          class={`text-sm text-(--text-sm) font-medium leading-(--leading-18-9) ${
-                            paneFor() === item().name ? "text-blue" : "text-foreground group-hover:text-blue"
-                          }`}
-                        >
-                          {item().name}
-                        </Text>
-                        <Text class={`font-mono text-xs text-(--text-xs) line-clamp-1 ${item().error ? "text-danger" : "text-muted-foreground"}`}>
+                        <View class="flex-row flex-wrap items-baseline gap-2">
+                          <Text
+                            class={`text-sm text-(--text-sm) font-medium leading-(--leading-18-9) ${
+                              paneFor() === item().name ? "text-blue" : "text-foreground group-hover:text-blue"
+                            }`}
+                          >
+                            {item().name}
+                          </Text>
+                          <If when={item().enabled && (item().config_missing?.length ?? 0) > 0}>
+                            <Text class="text-xs text-(--text-xs) text-muted-foreground">
+                              {t("settings_plugins_needs_setup")}
+                            </Text>
+                          </If>
+                        </View>
+                        <Text class={`text-xs text-(--text-xs) line-clamp-1 ${item().error ? "text-danger" : "text-muted-foreground"}`}>
                           {item().error || sourceText(item())}
                         </Text>
                       </View>

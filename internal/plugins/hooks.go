@@ -131,6 +131,9 @@ func (p *Plugin) env(session Session) []string {
 	for name, value := range p.ownEnv() {
 		env = append(env, name+"="+value)
 	}
+	for name, value := range p.configHookEnv {
+		env = append(env, name+"="+value)
+	}
 	// The plugin's folder under this runtime's names and under Claude Code's: a plugin written for
 	// Claude Code reads the second, and one that also knows this runtime tells them apart by the first.
 	env = append(env,
@@ -154,15 +157,21 @@ func (p *Plugin) env(session Session) []string {
 	return env
 }
 
-// ownEnv is the manifest's env with the plugin's folders filled in.
+// ownEnv is the manifest's env (with the plugin's folders filled in) plus any user-configured
+// settings that explicitly declare an environment variable name.
 func (p *Plugin) ownEnv() map[string]string {
-	if len(p.Env) == 0 {
+	if len(p.Env) == 0 && len(p.configSharedEnv) == 0 {
 		return nil
 	}
-	fill := strings.NewReplacer("${MORPH_PLUGIN_ROOT}", p.Root, "${MORPH_PLUGIN_DATA}", p.DataDir)
-	out := make(map[string]string, len(p.Env))
-	for name, value := range p.Env {
-		out[name] = fill.Replace(value)
+	out := make(map[string]string, len(p.Env)+len(p.configSharedEnv))
+	if len(p.Env) > 0 {
+		fill := strings.NewReplacer("${MORPH_PLUGIN_ROOT}", p.Root, "${MORPH_PLUGIN_DATA}", p.DataDir)
+		for name, value := range p.Env {
+			out[name] = fill.Replace(value)
+		}
+	}
+	for name, value := range p.configSharedEnv {
+		out[name] = value
 	}
 	return out
 }

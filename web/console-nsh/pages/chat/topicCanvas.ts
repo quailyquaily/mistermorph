@@ -1,12 +1,12 @@
 // The canvases of a conversation (docs/plugins.md): which plugins' pages its canvas sidebar offers,
 // a tab each, and which one it shows. They are the plugins loaded in the topic, which the runtime
 // keeps with the topic as it keeps its tags. A plugin is loaded by the person (the composer's
-// Plugins entry, "Open in chat"), by a reply that opens its page with a `canvas` block, and by a
-// message that names one of its skills (`$plugin:skill`); it stays until the person unloads it.
-// A topic the runtime keeps no list for yet shows what its loaded messages used, as before.
-import { cleanup, computed, effect, signal, untracked } from "nsh";
+// Plugins entry), by a reply that opens its page with a `canvas` block, and by a message that names
+// one of its skills (`$plugin:skill`); it stays until the person unloads it. A topic the runtime
+// keeps no list for yet shows what its loaded messages used, as before.
+import { computed, effect, signal, untracked } from "nsh";
 import { endpointApiFetch } from "../../lib/core/context.js";
-import { canvasBlockPlugins, canvasIntent, pluginReferences } from "../../lib/pluginCanvas";
+import { canvasBlockPlugins, pluginReferences } from "../../lib/pluginCanvas";
 
 export interface CanvasPlugin {
   /** The plugin's name. */
@@ -15,10 +15,16 @@ export interface CanvasPlugin {
   title: string;
 }
 
+const DRAFT_SCOPE = "\u0001new";
+
 export function createTopicCanvas(options: {
   endpointRef: () => string;
-  /** The conversation a canvas can stand beside, "" when there is none. */
+  /** The conversation a canvas can stand beside, "" when there is none yet. */
   topicID: () => string;
+  /** Whether a new draft conversation (before its first message creates a topic) may hold canvases. */
+  draftAllowed?: () => boolean;
+  /** Called when a canvas opens beside a new draft conversation so mobile views show the chat pane. */
+  onOpenDraft?: () => void;
   items: () => any[];
   /**
    * The plugins the runtime keeps as loaded in the conversation's topic; null when it keeps no list
@@ -58,7 +64,9 @@ export function createTopicCanvas(options: {
   });
   const known = () => (catalog().endpointRef === String(options.endpointRef() || "").trim() ? catalog().plugins : []);
 
-  const key = () => `${String(options.endpointRef() || "").trim()}\n${options.topicID()}`;
+  const scopeID = () => options.topicID() || (options.draftAllowed?.() ? DRAFT_SCOPE : "");
+  const keyOf = (scope: string) => `${String(options.endpointRef() || "").trim()}\n${scope}`;
+  const key = () => keyOf(scopeID());
   const clean = (names: readonly unknown[]) => {
     const out: string[] = [];
     for (const item of names) {
@@ -95,9 +103,11 @@ export function createTopicCanvas(options: {
   });
   /** The plugins loaded in the conversation, in the order they were loaded. */
   const loaded = computed(() => {
-    if (!options.topicID()) return [];
-    const mine = changed()[key()];
+    const scope = scopeID();
+    if (!scope) return [];
+    const mine = changed()[keyOf(scope)];
     if (mine) return mine;
+    if (scope === DRAFT_SCOPE) return [];
     const stored = options.stored();
     return stored ? clean(stored) : mentioned();
   });
@@ -110,10 +120,11 @@ export function createTopicCanvas(options: {
   });
   const has = (name: string) => untracked(loaded).some((item) => item.toLowerCase() === name.toLowerCase());
   function setLoaded(names: string[], asked: boolean) {
+    const scope = untracked(scopeID);
+    if (!scope) return;
+    changed.set({ ...untracked(changed), [untracked(() => keyOf(scope))]: names });
     const topicID = untracked(options.topicID);
-    if (!topicID) return;
-    changed.set({ ...untracked(changed), [untracked(key)]: names });
-    options.save(topicID, names, asked);
+    if (topicID) options.save(topicID, names, asked);
   }
   /** Loads plugin `name` in the conversation: its page gets a tab. */
   function load(name: string, asked = true) {
@@ -135,7 +146,7 @@ export function createTopicCanvas(options: {
   // What the person or a reply chose, by conversation.
   const chosen = signal<Record<string, string>>({});
   const plugin = computed(() => {
-    if (!options.topicID()) return "";
+    if (!scopeID()) return "";
     const list = used();
     const picked = chosen()[key()] || "";
     return list.find((name) => name === picked) || list[list.length - 1] || "";
@@ -146,15 +157,58 @@ export function createTopicCanvas(options: {
   const plugins = computed(() => used().map((name) => ({ name, title: titleOf(name) })));
   function choose(name: string) {
     const next = String(name || "").trim();
-    if (next && untracked(options.topicID)) chosen.set({ ...untracked(chosen), [untracked(key)]: next });
+    if (next && untracked(scopeID)) chosen.set({ ...untracked(chosen), [untracked(key)]: next });
   }
 
   function open(name: string, asked = true) {
     const next = String(name || "").trim();
-    if (!next || !untracked(options.topicID)) return;
+    const scope = untracked(scopeID);
+    if (!next || !scope) return;
+    if (scope === DRAFT_SCOPE) options.onOpenDraft?.();
     load(next, asked);
     choose(untracked(loaded).find((item) => item.toLowerCase() === next.toLowerCase()) || next);
     options.show();
+  }
+
+  /** Transfers plugins loaded in a draft conversation to `topicID` once its first task creates the topic. */
+  function adoptDraft(topicID: string) {
+    const target = String(topicID || "").trim();
+    if (!target) return;
+    const draftKey = untracked(() => keyOf(DRAFT_SCOPE));
+    const targetKey = untracked(() => keyOf(target));
+    const draftLoaded = untracked(changed)[draftKey];
+    if (!draftLoaded) return;
+    const nextChanged = { ...untracked(changed) };
+    delete nextChanged[draftKey];
+    if (draftLoaded.length > 0) {
+      const merged = clean([...(nextChanged[targetKey] || []), ...draftLoaded]);
+      nextChanged[targetKey] = merged;
+      changed.set(nextChanged);
+      const draftChosen = untracked(chosen)[draftKey];
+      if (draftChosen) {
+        const nextChosen = { ...untracked(chosen), [targetKey]: draftChosen };
+        delete nextChosen[draftKey];
+        chosen.set(nextChosen);
+      }
+      options.save(target, merged, false);
+    } else {
+      changed.set(nextChanged);
+    }
+  }
+
+  /** Clears any plugins loaded on the unsaved draft conversation when starting a fresh chat. */
+  function clearDraft() {
+    const draftKey = untracked(() => keyOf(DRAFT_SCOPE));
+    if (draftKey in untracked(changed)) {
+      const nextChanged = { ...untracked(changed) };
+      delete nextChanged[draftKey];
+      changed.set(nextChanged);
+    }
+    if (draftKey in untracked(chosen)) {
+      const nextChosen = { ...untracked(chosen) };
+      delete nextChosen[draftKey];
+      chosen.set(nextChosen);
+    }
   }
 
   // A reply written while the page watched opens its canvas as it ends; one read from the history
@@ -191,24 +245,6 @@ export function createTopicCanvas(options: {
     });
   });
 
-  // Sent here from the Plugins page ("Open in chat"): the canvas opens beside the conversation the
-  // page shows.
-  effect(() => {
-    const intent = canvasIntent();
-    const endpointRef = String(options.endpointRef() || "").trim();
-    const topicID = options.topicID();
-    if (!intent || intent.endpointRef !== endpointRef || !topicID) return;
-    untracked(() => {
-      canvasIntent.set(null);
-      open(intent.plugin);
-    });
-  });
-  cleanup(() => {
-    // An intent the page never spent does not wait for a later visit.
-    const intent = untracked(canvasIntent);
-    if (intent && intent.endpointRef === String(untracked(options.endpointRef) || "").trim()) canvasIntent.set(null);
-  });
-
   return {
     /** The plugin whose canvas the conversation shows, "" when it has none. */
     plugin,
@@ -229,5 +265,7 @@ export function createTopicCanvas(options: {
     loaded: (name: string) => loaded().some((item) => item.toLowerCase() === String(name || "").trim().toLowerCase()),
     load,
     unload,
+    adoptDraft,
+    clearDraft,
   };
 }

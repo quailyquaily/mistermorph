@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/fsstore"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/secref"
 )
 
 // DirName is the plugins folder under the state folder.
@@ -47,11 +49,52 @@ type index struct {
 type Store struct {
 	stateDir string
 	dir      string
+
+	secretOnce   sync.Once
+	osStore      secref.OSStore
+	secretSource secref.Source
+	customSecret bool
 }
 
 // NewStore is the store under stateDir.
 func NewStore(stateDir string) *Store {
 	return &Store{stateDir: stateDir, dir: filepath.Join(stateDir, DirName)}
+}
+
+// WithSecretStore overrides the OS secret store and secret resolver source used for plugin secret
+// fields (primarily for tests or custom host wiring).
+func (s *Store) WithSecretStore(osStore secref.OSStore, source secref.Source) *Store {
+	s.osStore = osStore
+	s.secretSource = source
+	s.customSecret = true
+	return s
+}
+
+func (s *Store) initDefaultSecrets() {
+	s.secretOnce.Do(func() {
+		if s.customSecret {
+			return
+		}
+		s.osStore = secref.NewOSStore()
+		s.secretSource = secref.NewDefaultSourceWithOSStore(secref.AWSSecretsManagerConfig{}, s.osStore)
+	})
+}
+
+func (s *Store) effectiveOSStore() secref.OSStore {
+	if !s.customSecret {
+		s.initDefaultSecrets()
+	}
+	return s.osStore
+}
+
+func (s *Store) effectiveSecretSource() secref.Source {
+	if !s.customSecret {
+		s.initDefaultSecrets()
+	}
+	if s.secretSource != nil {
+		return s.secretSource
+	}
+	return secref.NewDefaultSourceWithOSStore(secref.AWSSecretsManagerConfig{}, s.osStore)
 }
 
 // indexName is the index of installed plugins, a file beside their folders: no plugin is named so.
@@ -92,13 +135,14 @@ func (s *Store) Root(r Record) string {
 	return base
 }
 
-// Stamp changes whenever the index is written; "" without an index.
+// Stamp changes whenever the index or a plugin's saved configuration is written; "" when neither exists.
 func (s *Store) Stamp() string {
+	cfg := s.configStamp()
 	info, err := os.Stat(s.indexPath())
 	if err != nil {
-		return ""
+		return cfg
 	}
-	return fmt.Sprintf("%d/%d", info.ModTime().UnixNano(), info.Size())
+	return fmt.Sprintf("%d/%d%s", info.ModTime().UnixNano(), info.Size(), cfg)
 }
 
 // List returns the installed plugins by name.
@@ -119,14 +163,19 @@ func (s *Store) save(records []Record) error {
 	return fsstore.WriteJSONAtomic(s.indexPath(), index{Plugins: records}, fsstore.FileOptions{})
 }
 
-// Load reads a record's plugin from its folder.
+// Load reads a record's plugin from its folder and resolves any saved configuration for it.
 func (s *Store) Load(r Record) (*Plugin, error) {
 	if r.Builtin {
 		if err := s.unpackBuiltin(r.Name); err != nil {
 			return nil, err
 		}
 	}
-	return Load(s.Root(r), LoadOptions{Name: r.Name, SkillDirs: r.Skills, DataDir: s.DataDir(r.Name), StateDir: s.stateDir})
+	p, err := Load(s.Root(r), LoadOptions{Name: r.Name, SkillDirs: r.Skills, DataDir: s.DataDir(r.Name), StateDir: s.stateDir})
+	if err != nil {
+		return nil, err
+	}
+	s.populatePluginConfigEnv(p)
+	return p, nil
 }
 
 // InstallOptions say what to install.
@@ -469,6 +518,7 @@ func (s *Store) Remove(name string) error {
 			}
 		}
 		_ = os.RemoveAll(s.DataDir(r.Name))
+		s.deleteStoredPluginConfig(context.Background(), r.Name)
 		return append(records[:i], records[i+1:]...), nil
 	})
 }

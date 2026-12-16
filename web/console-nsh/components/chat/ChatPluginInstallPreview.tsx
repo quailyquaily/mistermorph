@@ -108,6 +108,18 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
               </If>
             </Param>
           </If>
+          <If when={p().configFields?.length}>
+            <Param name={t("settings_plugins_config")}>
+              <Text class="text-xs text-(--text-xs) text-subtle">
+                {p().configFields
+                  .map((f: any) => {
+                    const tags = [f.type, f.required ? "required" : "", f.env ? `env=${f.env}` : ""].filter(Boolean).join(", ");
+                    return `${f.key} (${tags})`;
+                  })
+                  .join("\n")}
+              </Text>
+            </Param>
+          </If>
           <If when={p().skipped.length}>
             <Param name={t("settings_plugins_skipped")}>
               <Text class="text-xs text-(--text-xs) text-subtle">{p().skipped.join(", ")}</Text>

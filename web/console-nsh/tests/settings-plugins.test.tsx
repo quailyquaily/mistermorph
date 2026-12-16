@@ -64,17 +64,15 @@ test("Plugins: an empty list says so; a source is previewed first, and Install i
   await app.waitFor("Builds a deck.");
   expect(installs().at(-1)?.json).toEqual({ preview_id: "pp_1", name: "adeck", source: PREVIEW.source.url, commit: PREVIEW.source.commit });
   const texts = app.texts();
-  for (const want of ["0.4.1", "adeck:deck", "Builds a deck.", "SessionStart\nStop", "monitors"]) {
+  for (const want of ["0.4.1", "adeck:deck", "Builds a deck.", "SessionStart, Stop", "monitors"]) {
     expect(texts).toContain(want);
   }
-  // Update is in the head's menu; Remove starts the pane's action row.
+  // Remove and Update sit together in the pane's bottom action row.
   expect(app.shows("id:plugins-remove")).toBe(true);
-  await app.press("id:plugins-menu");
-  await app.waitFor("role:menuitem[Update]");
-  expect(app.shows("role:menuitem[Remove]")).toBe(false);
+  expect(app.shows("id:plugins-update")).toBe(true);
 });
 
-test("Plugins: browsing a local folder, upgrading an installed plugin, and previewing Update from the menu", async () => {
+test("Plugins: browsing a local folder, upgrading an installed plugin, and previewing Update from the action row", async () => {
   const UPGRADED = { ...ADECK, version: "0.5.0" };
   const UPGRADE_PREVIEW = {
     ...PREVIEW,
@@ -121,13 +119,11 @@ test("Plugins: browsing a local folder, upgrading an installed plugin, and previ
     },
   });
 
-  // 1) Previewing Update from the installed plugin's menu shows the new commit and replaces with keep_enabled.
+  // 1) Previewing Update from the installed plugin's bottom action row shows the new commit and replaces with keep_enabled.
   await app.waitFor("label:adeck");
   await app.press("label:adeck");
-  await app.waitFor("id:plugins-menu");
-  await app.press("id:plugins-menu");
-  await app.waitFor("role:menuitem[Update]");
-  await app.press("role:menuitem[Update]");
+  await app.waitFor("id:plugins-update");
+  await app.press("id:plugins-update");
   await app.waitFor("text:Replaces the installed plugin adeck 0.4.1 (https://github.com/acme/adeck.git) (keeps its data).");
   expect(calls.filter((c) => c.path === "/settings/plugins/preview").at(-1)?.json).toEqual({ name: "adeck" });
   await app.press("id:plugins-install");
@@ -178,8 +174,9 @@ test("Plugins: the switch sends at once; a linked folder has no Update; Remove c
   await app.waitUntil(() => calls.some((call) => call.path === "/settings/plugins/enable"));
   expect(calls.find((call) => call.path === "/settings/plugins/enable")?.json).toEqual({ name: "notes", enabled: true });
   await app.press("label:notes");
-  // A linked folder has nothing in a menu, so it has none.
-  expect(app.shows("id:plugins-menu")).toBe(false);
+  // A linked folder has Remove in the bottom action row, but no Update.
+  await app.waitFor("id:plugins-remove");
+  expect(app.shows("id:plugins-update")).toBe(false);
   // Removing asks first; Cancel leaves the plugin.
   await app.press("id:plugins-remove");
   await app.waitFor("text:Remove notes?");
@@ -225,12 +222,12 @@ test("Plugins: a built-in plugin says so in place of a source, and has a switch 
   expect(calls.find((call) => call.path === "/settings/plugins/enable")?.json).toEqual({ name: "achievements", enabled: false });
   await app.press("label:achievements");
   await app.waitFor("id:plugins-skills");
-  expect(app.shows("id:plugins-menu")).toBe(false);
-  // It comes inside the program: nothing removes it.
+  // It comes inside the program: neither Update nor Remove.
+  expect(app.shows("id:plugins-update")).toBe(false);
   expect(app.shows("id:plugins-remove")).toBe(false);
 });
 
-test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugin is on", async () => {
+test("Plugins: a plugin's page opens in a dialog while the plugin is on", async () => {
   const PAGE = { ...ADECK, canvas: { entry: "canvas/index.html", title: "Deck" } };
   const BROKEN = { ...LOCAL, enabled: true, canvas_problem: "canvas entry must be an HTML file" };
   const { app, calls } = await openFixture({
@@ -247,8 +244,7 @@ test("Plugins: a plugin's page opens in a dialog or in the chat, while the plugi
   });
   await app.press("label:adeck");
   await app.waitFor("id:plugins-canvas-open");
-  await app.waitFor("id:plugins-canvas-open");
-  await app.waitFor("id:plugins-canvas-open-chat");
+  expect(app.shows("id:plugins-canvas-open-chat")).toBe(false);
   // Open shows the page here, in a dialog named as the page is.
   expect(calls.some((call) => call.path === "/settings/plugins/canvas")).toBe(false);
   await app.press("id:plugins-canvas-open");
@@ -300,4 +296,103 @@ test("a pane's left edge is dragged to set its width, within what the window all
   await app.press("label:notes");
   await app.waitFor("id:plugins-pane");
   expect(Math.abs(width() - 599)).toBeLessThan(1.5);
+});
+
+test("Plugins: configuration fields render, flag missing required fields, save values and secrets, and clear secrets", async () => {
+  let configuredPlugin: Record<string, unknown> = {
+    name: "lingo",
+    source: "https://github.com/acme/lingo.git",
+    enabled: true,
+    version: "1.0.0",
+    description: "Voice practice.",
+    skills: [],
+    hooks: ["SessionStart"],
+    config_fields: [
+      {
+        key: "target_language",
+        type: "select",
+        label: "Target language",
+        default: "ja",
+        required: true,
+        options: [
+          { value: "ja", label: "Japanese" },
+          { value: "de", label: "German" },
+        ],
+      },
+      { key: "max_seconds", type: "number", label: "Max seconds", default: 180, min: 60, max: 600, integer: true },
+      { key: "strict_mode", type: "boolean", label: "Strict mode", default: false },
+      { key: "vocab_dir", type: "path", label: "Vocab folder" },
+      { key: "api_key", type: "secret", label: "API Key", required: true, env: "LINGO_API_KEY" },
+    ],
+    config: { target_language: "ja", max_seconds: 180, strict_mode: false },
+    config_secrets: { api_key: { configured: false } },
+    config_missing: ["api_key"],
+  };
+
+  const { app, calls } = await openFixture({
+    view: "plugins",
+    api: {
+      "GET /settings/plugins": () => list(configuredPlugin),
+      "GET /secrets/info": { status: 200, body: { reveal: false, store: "keychain" } },
+      "GET /proxy": () => ({
+        status: 200,
+        body: { items: [{ name: "vocab", path: "/home/u/vocab", is_dir: true, has_children: false }] },
+      }),
+      "POST /settings/plugins/config": (req) => {
+        const nextValues = { ...(configuredPlugin.config as Record<string, unknown>), ...(req.json?.values || {}) };
+        const secReq = req.json?.secrets || {};
+        const prevSec = (configuredPlugin.config_secrets as Record<string, any>)?.api_key;
+        const nextSec =
+          "api_key" in secReq
+            ? secReq.api_key
+              ? { configured: true, source: "os" }
+              : { configured: false }
+            : prevSec;
+        configuredPlugin = {
+          ...configuredPlugin,
+          config: nextValues,
+          config_secrets: { api_key: nextSec },
+          config_missing: nextSec?.configured ? [] : ["api_key"],
+        };
+        return list(configuredPlugin);
+      },
+    },
+  });
+
+  // Missing required field shows "Needs setup" on the enabled plugin row; there are no Save/Discard buttons.
+  await app.waitFor("text:Needs setup");
+  await app.press("label:lingo");
+  await app.waitFor("id:plugins-config-section");
+  expect(app.shows("id:plugin-config-save")).toBe(false);
+
+  // Switch, folder picker, and debounced text/secret inputs each auto-save without a Save button.
+  await app.press("id:plugin-config-strict_mode >> role:switch");
+  await app.waitUntil(() => calls.some((c) => c.path === "/settings/plugins/config" && c.json?.values?.strict_mode === true));
+
+  await app.press("id:plugin-config-vocab_dir-browse");
+  await app.waitFor("id:workspace-row-/home/u/vocab");
+  await app.press("id:workspace-row-/home/u/vocab");
+  await app.press("id:workspace-confirm");
+  await app.waitUntil(() => calls.some((c) => c.path === "/settings/plugins/config" && c.json?.values?.vocab_dir === "/home/u/vocab"));
+
+  await app.type("id:plugin-config-max_seconds", "0");
+  await app.type("id:plugin-config-api_key", "sk-secret-123");
+  await app.waitUntil(
+    () =>
+      calls.some((c) => c.path === "/settings/plugins/config" && c.json?.values?.max_seconds === "1800") &&
+      calls.some((c) => c.path === "/settings/plugins/config" && c.json?.secrets?.api_key === "sk-secret-123") &&
+      !app.texts().includes("Needs setup"),
+    { timeout: 3000 },
+  );
+  expect(app.texts()).not.toContain("Saved");
+
+  // Clearing a stored secret clears it immediately without needing a Save button.
+  await app.waitFor("id:plugin-config-api_key-clear");
+  await app.press("id:plugin-config-api_key-clear");
+  await app.waitFor("text:Needs setup");
+  expect(calls.filter((c) => c.path === "/settings/plugins/config").at(-1)?.json).toEqual({
+    name: "lingo",
+    values: {},
+    secrets: { api_key: "" },
+  });
 });

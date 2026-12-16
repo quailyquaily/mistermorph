@@ -251,6 +251,12 @@ function pluginInstallApproval(approval) {
     // The page the plugin brings to the Console, by its path in the plugin.
     canvas: isPlainObject(preview.canvas) ? String(preview.canvas.entry || "").trim() : "",
     canvasCapabilities: isPlainObject(preview.canvas) ? textList(preview.canvas.capabilities) : [],
+    configFields: (Array.isArray(preview.config) ? preview.config : []).filter(isPlainObject).map((field) => ({
+      key: String(field.key || "").trim(),
+      type: String(field.type || "").trim(),
+      required: field.required === true,
+      env: String(field.env || "").trim(),
+    })),
     // The shell commands its page's actions run, as the hooks' are listed.
     canvasCommands: (isPlainObject(preview.canvas) && Array.isArray(preview.canvas.actions) ? preview.canvas.actions : [])
       .filter((action) => isPlainObject(action) && String(action.command || "").trim())

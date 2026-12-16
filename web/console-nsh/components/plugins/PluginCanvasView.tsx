@@ -68,8 +68,10 @@ export function PluginCanvasView(props: {
   /** The plugin's name. */
   plugin: string;
   topicId: string;
-  /** An action's task was started in the chat: the conversation has a new message to show. */
-  onTaskStarted?: (taskId: string) => void;
+  /** True when mounted beside a chat conversation (even a new draft before its first message creates `topicId`). */
+  inChat?: boolean;
+  /** An action's task was started in the chat: the conversation has a new message (and possibly a newly created `topicId`) to show. */
+  onTaskStarted?: (taskId: string, topicId?: string) => void;
   /** Optional host adapter for watching and opening opaque conversation sessions. */
   sessions?: CanvasSessionHost;
   /** Optional host adapter for proxying button-driven voice turns when `"voice"` is declared. */
@@ -136,7 +138,7 @@ export function PluginCanvasView(props: {
       canvas: next,
       uiState: canvasUIStateStore(localStore, endpointRef, plugin),
       confirm: ask,
-      chat: Boolean(untracked(() => props.topicId)),
+      chat: props.inChat ?? Boolean(untracked(() => props.topicId)),
       sessions: props.sessions,
       voice: props.voice,
       readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", plugin))),
@@ -152,7 +154,7 @@ export function PluginCanvasView(props: {
         const taskId = String(started?.task_id || "");
         const startedTopic = String(started?.topic_id || topic_id || "");
         const sessionKey = startedTopic ? props.sessions?.sessionOf?.(startedTopic) || "" : "";
-        props.onTaskStarted?.(taskId);
+        props.onTaskStarted?.(taskId, startedTopic);
         return { taskId, ...(sessionKey ? { session: sessionKey } : {}) };
       },
     });

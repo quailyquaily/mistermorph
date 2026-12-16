@@ -1094,6 +1094,12 @@ export function createChatController() {
     return !id || id === AWARENESS_TOPIC_ID ? "" : id;
   });
   const workspaceSidebarAvailable = () => Boolean(workspaceTopicID());
+  const draftCanvasAvailable = () =>
+    consoleTopicsEnabled() &&
+    !workspaceTopicID() &&
+    !directCoderActive() &&
+    normalizeTopicID(selectedTopicID()) !== AWARENESS_TOPIC_ID;
+  const canvasSidebarAvailable = () => (workspaceSidebarAvailable() && !selectedTopicCoder()) || draftCanvasAvailable();
   const desktopWorkspaceSidebarVisible = () => workspaceSidebarAvailable() && !mobileMode() && showChatPane() && workspaceSidebarOpen();
   const mobileWorkspaceSidebarVisible = () => workspaceSidebarAvailable() && mobileMode() && showChatPane() && workspaceSidebarOpen();
   /** Whether the details show (in the frame's workbench, on every screen). */
@@ -1536,7 +1542,14 @@ export function createChatController() {
   // The conversation's canvas (topicCanvas.ts): the page of a plugin it used, in a tab of the panel.
   const canvas = createTopicCanvas({
     endpointRef: () => submitEndpointRef(),
-    topicID: () => workspaceTopicID(),
+    topicID: () => (selectedTopicCoder() ? "" : workspaceTopicID()),
+    draftAllowed: () => draftCanvasAvailable(),
+    onOpenDraft: () => {
+      if (!untracked(workspaceTopicID) && !untracked(creatingTopic)) {
+        creatingTopic.set(true);
+        syncMobileTopicView({ preferChat: true });
+      }
+    },
     items: () => chatHistoryItems(),
     stored: () => (Array.isArray((selectedTopic() as any)?.plugins) ? (selectedTopic() as any).plugins : null),
     save: (topicID, names, asked) => void saveTopicPlugins(topicID, names, asked),
@@ -1560,12 +1573,13 @@ export function createChatController() {
       const saved = Array.isArray(updated?.plugins) ? updated.plugins.map((name: unknown) => String(name || "").trim()).filter(Boolean) : names;
       topics.update((list) => list.map((item) => (normalizeTopicID(item?.id) === topicID ? { ...item, plugins: saved } : item)));
     } catch (error) {
+      if (isSoloTopicID(topicID) && (error as { status?: number })?.status === 404) return;
       if (asked && untracked(submitEndpointRef) === endpointRef) pushNotice({ type: "error", text: errorMessage(error, t("chat_topic_plugins_failed")) });
     }
   }
   /** The composer's Plugins entry: the dialog that loads the agent's plugins in the conversation. */
   const topicPluginsOpen = signal(false);
-  const topicPluginsAvailable = () => !selectedTopicCoder() && workspaceSidebarAvailable() && canvas.catalog().length > 0;
+  const topicPluginsAvailable = () => canvasSidebarAvailable() && canvas.catalog().length > 0;
   const topicCoderSaving = () => topicCoderSaves().has(normalizeTopicID(workspaceTopicID()));
 
   async function updateSelectedTopicCoder(body: { bypass_approvals?: boolean; reset_session?: boolean }) {
@@ -1601,7 +1615,7 @@ export function createChatController() {
   const setSelectedTopicCoderBypass = (bypass: boolean) => updateSelectedTopicCoder({ bypass_approvals: bypass });
   const resetSelectedTopicCoderSession = () => updateSelectedTopicCoder({ reset_session: true });
   function openTopicPlugins() {
-    if (!untracked(workspaceSidebarAvailable)) return;
+    if (!untracked(canvasSidebarAvailable)) return;
     canvas.refresh();
     topicPluginsOpen.set(true);
   }
@@ -1612,7 +1626,7 @@ export function createChatController() {
   }
   /** The canvas sidebar is there: asked for, beside a conversation that has a canvas. */
   function canvasSidebarOpen() {
-    return canvasSidebarWanted() && workspaceSidebarAvailable() && canvas.available();
+    return canvasSidebarWanted() && canvasSidebarAvailable() && canvas.available();
   }
   const canvasMaximized = signal(false);
   const desktopCanvasMaximized = () => desktopCanvasSidebarVisible() && canvasMaximized();
@@ -1628,7 +1642,7 @@ export function createChatController() {
   });
   const canvasToggleLabel = () => t(canvasSidebarOpen() ? "chat_canvas_close" : "chat_canvas_open", { name: canvas.title() });
   function showCanvasSidebar() {
-    if (!untracked(workspaceSidebarAvailable)) return;
+    if (!untracked(canvasSidebarAvailable)) return;
     batch(() => {
       if (!untracked(canvasSidebarWanted)) setRightPanel(RIGHT_PANEL_CANVAS);
       // Opened over Solo's dashboard, it takes its place, as the workspace panel does.
@@ -1642,7 +1656,19 @@ export function createChatController() {
    * A canvas action started a task in this conversation, from the agent's side: the history is
    * read again, which brings the action's message and follows its reply as it is written.
    */
-  function showCanvasTask() {
+  function showCanvasTask(startedTopicID = "") {
+    const promoted = normalizeTopicID(startedTopicID);
+    if (!untracked(workspaceTopicID) && promoted && untracked(consoleTopicsEnabled)) {
+      const endpointRef = untracked(submitEndpointRef);
+      batch(() => {
+        canvas.adoptDraft(promoted);
+        creatingTopic.set(false);
+        selectedTopicID.set(promoted);
+      });
+      rememberTopicSelection(endpointRef, promoted);
+      void loadTopics({ preferredTopicID: promoted, preserveSelection: true });
+      void syncChatRoute(promoted, { replace: true });
+    }
     void refreshHistory().then(() => {
       if (viewActive) scrollHistoryToBottom({ smooth: true });
     });
@@ -2628,8 +2654,8 @@ export function createChatController() {
     const visible = (panel: RightPanel) =>
       !untracked(mobileMode) &&
       untracked(showChatPane) &&
-      untracked(workspaceSidebarAvailable) &&
-      (panel.kind === "workspace" || (panel.kind === "canvas" && untracked(() => canvas.available())));
+      ((panel.kind === "workspace" && untracked(workspaceSidebarAvailable)) ||
+        (panel.kind === "canvas" && untracked(canvasSidebarAvailable) && untracked(() => canvas.available())));
     if (visible(untracked(rightPanel)) !== visible(next)) easeRightColumns();
     rightPanel.set(next);
   }
@@ -3723,7 +3749,7 @@ export function createChatController() {
         syncMobileTopicView({ preferChat: true });
         return true;
       }
-      if (currentID === AWARENESS_TOPIC_ID && untracked(showSystemTopics)) {
+      if ((currentID === AWARENESS_TOPIC_ID && untracked(showSystemTopics)) || (isSoloTopicID(currentID) && untracked(soloMode))) {
         creatingTopic.set(false);
         syncMobileTopicView({ preferChat: true });
         return true;
@@ -4470,6 +4496,7 @@ export function createChatController() {
 
   function startNewTopic() {
     batch(() => {
+      canvas.clearDraft();
       soloReturn.set(null);
       incognitoDraft.set(false);
       startedFromSoloDraft.set(false);
@@ -4495,6 +4522,7 @@ export function createChatController() {
     const fromSoloMobile =
       untracked(mobileTopicSplitEnabled) && !untracked(creatingTopic) && isSoloTopicID(normalizeTopicID(untracked(selectedTopicID)));
     batch(() => {
+      canvas.clearDraft();
       soloReturn.set(null);
       incognitoDraft.set(false);
       startedFromSoloDraft.set(true);
@@ -4678,7 +4706,10 @@ export function createChatController() {
       }
       if (usesTopics) {
         const topicID = submittedTopicID;
+        const soloCreatedFirstTime =
+          isSoloTopicID(topicID) && !untracked(topics).some((item) => normalizeTopicID(item?.id) === topicID);
         batch(() => {
+          if (!targetTopicID) canvas.adoptDraft(topicID);
           if (startsIncognito) {
             incognitoStarted.set(new Set([...untracked(incognitoStarted), topicID]));
             incognitoDraft.set(false);
@@ -4691,6 +4722,10 @@ export function createChatController() {
           // The thread on screen is this topic's: its first exchange.
           historyItemsScope.set(historyScope());
         });
+        if (soloCreatedFirstTime) {
+          const soloPlugins = untracked(() => canvas.plugins()).map((item) => item.name);
+          if (soloPlugins.length > 0) void saveTopicPlugins(topicID, soloPlugins, false);
+        }
         if (String(requestBody.workspace_dir || "").trim()) {
           pendingWorkspaceDir.set("");
           applyWorkspacePayload({ topic_id: topicID, workspace_dir: requestBody.workspace_dir, source: "attachment" });
@@ -5170,12 +5205,17 @@ export function createChatController() {
       untracked(() => canvasVoice.cancel());
     }
   });
-  let lastCanvasVoiceScope = "";
+  let lastCanvasVoiceTopic = "";
+  let lastCanvasVoiceRest = "";
   effect(() => {
-    const scope = `${submitEndpointRef()}\n${workspaceTopicID()}\n${canvas.plugin()}\n${canvasSidebarOpen() ? "1" : "0"}`;
+    const topic = workspaceTopicID();
+    const rest = `${submitEndpointRef()}\n${canvas.plugin()}\n${canvasSidebarOpen() ? "1" : "0"}`;
     untracked(() => {
-      if (scope === lastCanvasVoiceScope) return;
-      lastCanvasVoiceScope = scope;
+      const promotedFromDraft = lastCanvasVoiceTopic === "" && Boolean(topic) && rest === lastCanvasVoiceRest;
+      if (topic === lastCanvasVoiceTopic && rest === lastCanvasVoiceRest) return;
+      lastCanvasVoiceTopic = topic;
+      lastCanvasVoiceRest = rest;
+      if (promotedFromDraft) return;
       canvasVoice.cancel();
       canvasVoice.shush();
     });
@@ -5335,7 +5375,7 @@ export function createChatController() {
   effect(() => {
     const entered = soloEntry() !== "";
     untracked(() => {
-      if (entered && mobileMode()) shutWorkspaceSidebar();
+      if (entered && mobileMode() && workspaceSidebarOpen()) shutWorkspaceSidebar();
     });
   });
 
@@ -5637,6 +5677,7 @@ export function createChatController() {
     openTopicPlugins,
     closeTopicPlugins: () => topicPluginsOpen.set(false),
     setTopicPlugin,
+    canvasSidebarAvailable,
     canvasSidebarOpen,
     desktopCanvasSidebarVisible,
     canvasMaximized,

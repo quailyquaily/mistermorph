@@ -653,13 +653,19 @@ export function ChatPage() {
   });
   const soloWide = () => c.soloMode() && !c.mobileTopicSplitEnabled();
   const soloAtLeft = () => soloWide() && !c.soloThreadsAtRight();
-  // The panel toggle shows on a wide window beside an open conversation, and while the panel is open.
+  // The panel toggle shows on a wide window beside an open conversation, and while the workspace panel is open.
   const workspaceToggleShown = () =>
     !c.mobileMode() &&
+    c.workspaceSidebarAvailable() &&
     (c.desktopRightPanelVisible() ||
-      (c.consoleTopicsEnabled() && c.workspaceSidebarAvailable() && c.showChatPane() && !(c.showChatPlaceholder() && !c.chatLoadErrorFull())));
-  // The canvas toggle stands beside the panel toggle once the conversation has a canvas.
-  const canvasToggleShown = () => workspaceToggleShown() && c.canvas.available();
+      (c.consoleTopicsEnabled() && c.showChatPane() && !(c.showChatPlaceholder() && !c.chatLoadErrorFull())));
+  // The canvas toggle stands beside the panel toggle once the conversation (or draft) has a canvas.
+  const canvasToggleShown = () =>
+    !c.mobileMode() &&
+    c.canvasSidebarAvailable() &&
+    c.canvas.available() &&
+    (c.desktopRightPanelVisible() ||
+      (c.consoleTopicsEnabled() && c.showChatPane() && !(c.showChatPlaceholder() && !c.chatLoadErrorFull())));
   // The incognito button: on the new-topic page it turns the mode on for the topic to come; in an
   // incognito topic it is on, and a press leaves the topic (which erases it). On a phone it is in the bar.
   const incognitoToggleShown = () => !c.mobileMode() && c.incognitoButtonShown();
@@ -696,6 +702,7 @@ export function ChatPage() {
     backTitle: panes.held(slot, () => view.mobileBackTitle()),
     title: panes.held(slot, () => (view.mobileTopicSplitEnabled() ? view.mobileBarTitle() : t("chat_title"))),
     workspace: panes.held(slot, () => view.mobileTopicSplitEnabled() && view.showChatPane() && view.workspaceSidebarAvailable()),
+    canvas: panes.held(slot, () => view.mobileTopicSplitEnabled() && view.showChatPane() && view.canvasSidebarAvailable() && view.canvas.available()),
     avatar: panes.held(slot, () => view.mobileBarAvatar()),
     coder: panes.held(slot, () => view.mobileBarCoder()),
   });
@@ -740,7 +747,7 @@ export function ChatPage() {
   // The bar ends in the toolbar pill, as the wide window's top right corner does: in Solo mode
   // Solo's dashboard (a sheet here) and the workspace panel, else the workspace panel alone.
   const mobileActions = (view: ChatController, bar: ReturnType<typeof barOf>) =>
-    (view.soloMode() && hasThreadsButton(view)) || bar.workspace() || view.incognitoButtonShown() ? (
+    (view.soloMode() && hasThreadsButton(view)) || bar.workspace() || bar.canvas() || view.incognitoButtonShown() ? (
       <ToolbarPill glass testID={view.soloMode() ? "chat-toolbar" : "chat-bar-pill"}>
         <If when={view.incognitoButtonShown()}>
           <ToolbarPillToggle
@@ -770,7 +777,7 @@ export function ChatPage() {
             testID="chat-solo-threads-button"
           />
         </If>
-        <If when={bar.workspace() && view.canvas.available()}>
+        <If when={bar.canvas()}>
           <ToolbarPillToggle
             icon="PhAppWindow"
             plain

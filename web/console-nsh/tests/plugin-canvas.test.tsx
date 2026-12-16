@@ -539,24 +539,21 @@ test("a canvas the agent cannot give says why, with a retry", async () => {
   await app.waitFor("id:plugin-canvas-web");
 });
 
-test("a plugin's pane in Settings leads to the chat, with its page beside the conversation", async () => {
+test("the composer's Plugins entry opens a canvas beside a brand-new draft conversation", async () => {
   const { app, calls } = await openConsole({
-    location: "/e/default/settings/plugins",
+    location: "/e/default/chat",
     api: {
       ...CHAT_API,
-      "GET /proxy:/tasks": chatTasks(reply("t1", "Hello", "Hi.")),
       "GET /settings/plugins": plugins(plugin("board", "Board", { version: "1.0.0", description: "A board", source: "github:me/board", skills: [], hooks: [] })),
       "GET /settings/plugins/canvas": { body: CANVAS },
     },
   });
-  await app.waitFor("label:board");
-  await app.press("label:board");
-  await app.waitFor("id:plugins-canvas-open-chat");
-  await app.press("id:plugins-canvas-open-chat");
-  await app.waitFor("id:chat-page");
-  // The page stands beside a conversation: it opens once the chat page shows one.
-  expect(app.shows("id:chat-canvas-panel")).toBe(false);
-  await app.press("text:Ops");
+  await app.waitFor("id:chat-composer-add");
+  await app.press("id:chat-composer-add");
+  await app.press("Plugins");
+  await app.waitFor("id:chat-topic-plugin-switch-board");
+  await app.press("id:chat-topic-plugin-switch-board");
+  await app.press("id:chat-topic-plugins-close");
   await app.waitFor("id:chat-canvas-panel >> id:plugin-canvas-web");
   expect(page(calls, "board")).toBe(true);
 });

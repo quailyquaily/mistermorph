@@ -701,6 +701,31 @@ func TestAchievementsHook(t *testing.T) {
 	if !strings.Contains(text, "62 more are not earned yet") || strings.Contains(text, "[ ]") || strings.Contains(text, "Century") {
 		t.Fatalf("show tells of badges not yet earned: %q", text)
 	}
+
+	// Turning `announce` off keeps counting and unlocking badges silently without adding chat notes.
+	quietStore := NewStore(t.TempDir())
+	if err := quietStore.SetConfig(context.Background(), "achievements", ConfigUpdate{
+		Values: map[string]any{"announce": false},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if quietStore.Stamp() == "" {
+		t.Fatal("expected non-empty Stamp after configuring a built-in plugin without plugins.json")
+	}
+	qp, err := quietStore.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quietFirst := qp.run(context.Background(), slog.Default(), EventUserPromptSubmit, session, nil, map[string]any{"prompt": "hello"})
+	if len(quietFirst.Context) != 0 {
+		t.Fatalf("expected silent unlock when announce=false, got %+v", quietFirst)
+	}
+	quietShow := exec.Command("bash", filepath.Join(qp.Root, "hooks", "achievements.sh"), "show")
+	quietShow.Env = append(os.Environ(), "ACHIEVEMENTS_DATA="+qp.DataDir)
+	quietOut, err := quietShow.CombinedOutput()
+	if err != nil || !strings.Contains(string(quietOut), "[x] First words") {
+		t.Fatalf("expected First words still earned silently, got %q, %v", string(quietOut), err)
+	}
 }
 
 // The badges are told from the plugin's logs: each case is a set of logs, then one file written

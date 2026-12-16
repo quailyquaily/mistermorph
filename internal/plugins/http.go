@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/secref"
 )
 
 // installTimeout bounds an install or update asked for over HTTP (a git clone or fetch).
@@ -20,7 +22,9 @@ type HTTPHandlerOptions struct {
 	// Active reports whether runs use plugins (the plugins.enabled setting); nil means they do.
 	Active func() bool
 	// StartTask starts the task of a canvas action that has no command; nil where no task can be started.
-	StartTask CanvasTaskFunc
+	StartTask    CanvasTaskFunc
+	OSStore      secref.OSStore
+	SecretSource secref.Source
 }
 
 // HTTPHandler serves the installed plugins of one state folder.
@@ -34,7 +38,11 @@ type HTTPHandler struct {
 
 // NewHTTPHandler is the handler for opts.StateDir.
 func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
-	return &HTTPHandler{store: NewStore(strings.TrimSpace(opts.StateDir)), active: opts.Active, start: opts.StartTask}
+	store := NewStore(strings.TrimSpace(opts.StateDir))
+	if opts.OSStore != nil || opts.SecretSource != nil {
+		store.WithSecretStore(opts.OSStore, opts.SecretSource)
+	}
+	return &HTTPHandler{store: store, active: opts.Active, start: opts.StartTask}
 }
 
 // Routes are the paths under a settings prefix, for the servers that register them.
@@ -46,6 +54,7 @@ func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 		"/settings/plugins/update":        h.Update,
 		"/settings/plugins/remove":        h.Remove,
 		"/settings/plugins/enable":        h.Enable,
+		"/settings/plugins/config":        h.Config,
 		"/settings/plugins/canvas":        h.Canvas,
 		"/settings/plugins/canvas/state":  h.CanvasState,
 		"/settings/plugins/canvas/action": h.CanvasAction,
@@ -69,8 +78,13 @@ type View struct {
 	// Skipped names what the plugin has that is not read.
 	Skipped []string `json:"skipped,omitempty"`
 	// Canvas is the page the plugin's manifest claims; CanvasProblem says why a claim does not read.
-	Canvas        *Canvas `json:"canvas,omitempty"`
-	CanvasProblem string  `json:"canvas_problem,omitempty"`
+	Canvas        *Canvas                      `json:"canvas,omitempty"`
+	CanvasProblem string                       `json:"canvas_problem,omitempty"`
+	ConfigFields  []ConfigField                `json:"config_fields,omitempty"`
+	Config        map[string]any               `json:"config,omitempty"`
+	ConfigSecrets map[string]SecretFieldStatus `json:"config_secrets,omitempty"`
+	ConfigMissing []string                     `json:"config_missing,omitempty"`
+	ConfigProblem string                       `json:"config_problem,omitempty"`
 	// Error says why the plugin's folder could not be read; such a plugin does nothing.
 	Error string `json:"error,omitempty"`
 }
@@ -86,6 +100,13 @@ func (h *HTTPHandler) view(r Record) View {
 	}
 	v.Version, v.Description, v.Skipped = p.Version, p.Description, p.Skipped
 	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
+	v.ConfigFields, v.ConfigProblem = p.Config, p.ConfigProblem
+	if len(p.Config) > 0 {
+		snap := h.store.ConfigSnapshotOf(p)
+		v.Config = snap.Values
+		v.ConfigSecrets = snap.Secrets
+		v.ConfigMissing = snap.Missing
+	}
 	for _, s := range p.Skills {
 		v.Skills = append(v.Skills, SkillView{Name: s.Name, Description: s.Description})
 	}
@@ -215,6 +236,39 @@ func (h *HTTPHandler) Enable(w http.ResponseWriter, r *http.Request) {
 		Enabled bool   `json:"enabled"`
 	}
 	h.change(w, r, &req, func(context.Context) error { return h.store.SetEnabled(req.Name, req.Enabled) })
+}
+
+// Config serves POST /settings/plugins/config with {"name", "values"?, "secrets"?, "unset"?}.
+func (h *HTTPHandler) Config(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		Name    string            `json:"name"`
+		Values  map[string]any    `json:"values"`
+		Secrets map[string]string `json:"secrets"`
+		Unset   []string          `json:"unset"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	dec.UseNumber()
+	if err := dec.Decode(&req); err != nil {
+		writeHTTPError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), installTimeout)
+	defer cancel()
+	if err := h.store.SetConfig(ctx, req.Name, ConfigUpdate{
+		Values:  req.Values,
+		Secrets: req.Secrets,
+		Unset:   req.Unset,
+	}); err != nil {
+		writeHTTPError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.writeList(w, http.StatusOK)
 }
 
 // canvas runs one GET route of a plugin's canvas (?name=<plugin>).

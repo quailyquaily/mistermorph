@@ -21,6 +21,7 @@ mistermorph plugins list
 mistermorph plugins update <name>
 mistermorph plugins disable <name>                   # keep it, stop using it
 mistermorph plugins enable <name>
+mistermorph plugins config <name>                    # view or edit plugin settings
 mistermorph plugins remove <name>
 ```
 
@@ -65,7 +66,7 @@ One plugin comes inside the program and is on from the start:
 
 | Plugin | What it does |
 | --- | --- |
-| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one; ask it for your achievements to see them all. There are 64; one you have not earned yet is a secret, and the agent is not told what it is either. It has a [page](#a-page-in-the-console): a wall of paper medals you move by dragging, where pressing a medal brings it forward to be turned by hand, and one not yet earned is only its outline. The page shows and does nothing else: it declares no action. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
+| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one (switch off its `announce` setting in **Settings › Plugins** to keep collecting badges silently); ask it for your achievements to see them all. There are 64; one you have not earned yet is a secret, and the agent is not told what it is either. It has a [page](#a-page-in-the-console): a wall of paper medals you move by dragging, where pressing a medal brings it forward to be turned by hand, and one not yet earned is only its outline. The page shows and does nothing else: it declares no action. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
 
 A built-in plugin is listed with the others, with `built in` as its source. It can be switched
 off (`mistermorph plugins disable achievements`, or its switch in the Console) but not updated or
@@ -94,13 +95,13 @@ mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/mas
 **Remove** when it is opened. `+` asks for the source, then **Preview** has the agent fetch the
 plugin and shows it as a conversation's install card does, with every command its hooks run;
 **Install** (or **Update**, when a plugin of that name is already installed) installs exactly what was shown. Choosing **Update** on an installed git plugin previews the new commit and its hooks the same way before replacing it. A plugin that
-has a [page](#a-page-in-the-console) names it there, with **Open** and **Open in chat**. Each change is
+has a [page](#a-page-in-the-console) names it there, with **Open** to preview it. Each change is
 sent as it is made. An agent that is older than this page, or reached through one, answers with an
 error there.
 
 The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/preview` (a `source`, or `name` to preview an update of an installed git plugin;
 answers with the preview), `/install` (a preview's `preview_id`, `name`, `source` and `commit`, plus optional `replace` and `keep_enabled`:
-nothing is installed from a source alone), `/update`, `/remove` and `/enable`, and for a plugin's page `GET /settings/plugins/canvas` and
+nothing is installed from a source alone), `/update`, `/remove`, `/enable` and `/config` (`{"name", "values"?, "secrets"?, "unset"?}`), and for a plugin's page `GET /settings/plugins/canvas` and
 `/canvas/state` and `POST /settings/plugins/canvas/action`, on the Console's API and on each runtime's.
 
 ### In a conversation
@@ -162,7 +163,8 @@ as written, and the scripts they call are not shown. Approve a plugin only from 
 
 | Part | Where | Here |
 | --- | --- | --- |
-| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | `name`, `version`, `description`, `skills`, `hooks`; in the first also `env` and `canvas`. Optional: without either the folder's name is the plugin's. |
+| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | `name`, `version`, `description`, `skills`, `hooks`; in the first also `env`, `config` and `canvas`. Optional: without either the folder's name is the plugin's. |
+| Configuration | The `config` list in `.morph-plugin/plugin.json` | User settings shown in **Settings › Plugins** and `mistermorph plugins config`. See [Plugin configuration](#plugin-configuration). |
 | Skills | `skills/<skill>/SKILL.md`, plus the manifest's `skills` paths | Listed with the agent's other skills as `<plugin>:<skill>`. |
 | Hooks | `hooks/hooks.json`, plus the manifest's `hooks` | Command hooks for the events below. |
 | Page | The file the morph manifest's `canvas` names | Shown in the Console beside a chat. See [A page in the Console](#a-page-in-the-console). |
@@ -188,10 +190,48 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
   it is set, `hooks/hooks.json` is not read, so each agent keeps its own file.
 - `env` adds variables to the plugin's hooks and to the commands the agent runs with its shell
   tools. `${MORPH_PLUGIN_ROOT}` and `${MORPH_PLUGIN_DATA}` are filled in. A plugin cannot set
-  `PATH`, `HOME`, `LD_*`, or the `MISTERMORPH_*`, `MORPH_PLUGIN_*` and `CLAUDE_*` variables.
+  `PATH`, `HOME`, `LD_*`, or the `MISTERMORPH_*`, `MORPH_PLUGIN_*`, `MORPH_CANVAS_*` and `CLAUDE_*` variables.
+- `config` declares user-editable settings (up to 32 fields): see [Plugin configuration](#plugin-configuration).
 - `canvas` claims the plugin's page: see [A page in the Console](#a-page-in-the-console).
 - Such a plugin is expected to bring its own tool names; the note that maps Claude Code's tool
   names is added to the prompt only for plugins without this manifest.
+
+### Plugin configuration
+
+A native manifest can declare a `config` array of settings that the person fills in under
+**Settings › Plugins** (or via `mistermorph plugins config <name> set <key>=<value>`):
+
+```json
+"config": [
+  {
+    "key": "target_language",
+    "type": "select",
+    "label": "Target language",
+    "default": "ja",
+    "required": true,
+    "options": [{ "value": "ja", "label": "Japanese" }, { "value": "en", "label": "English" }],
+    "env": "LINGO_TARGET_LANG"
+  },
+  { "key": "max_seconds", "type": "number", "default": 180, "min": 60, "max": 600, "integer": true },
+  { "key": "strict_mode", "type": "boolean", "default": false },
+  { "key": "vocab_dir", "type": "path", "default": "~/vocab" },
+  { "key": "api_key", "type": "secret", "label": "Dictionary API Key", "required": true, "env": "LINGO_API_KEY" }
+]
+```
+
+- **Supported types (`type`)**:
+  - `string` (single-line text), `text` (multi-line text), `path` (folder path on the agent's machine, `~` expanded at runtime, with a folder picker in the Console).
+  - `number` (optional `min`, `max`, `integer`, `default`).
+  - `boolean` (`default`: `true` or `false`).
+  - `select` (non-empty `options: [{"value", "label"}]`, optional `default`).
+  - `secret` (sensitive credential; cannot declare a `default`).
+- **Where values and secrets live**:
+  - Configuration is stored in `file_state_dir/plugins/.config/<plugin>.json` (mode `0600`), separate from `MORPH_PLUGIN_DATA` so Canvas `state.json` and plugin files do not touch it. It is kept across plugin updates/replacements and deleted when the plugin is removed.
+  - `secret` fields use Mister Morph's secret store (`internal/secref`): when the system keyring (macOS Keychain, Windows Credential Manager, Linux Secret Service) is available, the secret is kept there and the JSON file holds only an opaque `${secret:...}` reference (cleaned up automatically when replaced, cleared or removed). `${ENV_VAR}` and `${aws-sm:...}` references are resolved dynamically, and headless hosts without a keyring fall back to the `0600` file. `GET /settings/plugins` and the Canvas never receive secret values, only `{ "configured": true, "source": "os" | "env" | "aws-sm" | "file" }`.
+- **How plugin commands read them**:
+  - Every hook and every Canvas action `command` of the plugin receives `MORPH_PLUGIN_CONFIG_<UPPER_KEY>=<value>` for each configured field (or its `default`).
+  - Any field that also declares `"env": "<VAR_NAME>"` (subject to the same reserved-variable rules as top-level `env`) sets `<VAR_NAME>` both in the plugin's hooks/Canvas commands and in the conversation's shell tools (`bash`), so helper scripts invoked by a plugin's skills can read it without exposing secrets in prompts.
+  - Saving a plugin's configuration refreshes the plugin runtime stamp so active conversations re-run `SessionStart` hooks with the new values on their next message.
 
 Plugins apply to the run that answers the person. Subtasks (`spawn`) and awareness runs do not
 get their skills or hooks; a scheduled job recorded under a topic still gives its shell tools
@@ -343,7 +383,6 @@ true and the conversation exists.
 **Opening it.**
 
 - **Settings › Plugins**, the plugin, **Open**: the page in a dialog, beside no chat.
-- **Open in chat**, in the same place: the chat page, with the page beside the conversation.
 - A reply opens it with a block. A plugin's skill tells the agent to end its reply with one:
 
   ````
@@ -360,7 +399,7 @@ true and the conversation exists.
 **Loaded in a topic.** A plugin whose page a conversation opened is loaded in that topic, and the
 topic keeps the list as it keeps its tags (`PUT /topics/<id>/plugins` with `{"plugins": [...]}`,
 and `plugins` in what the topic routes answer). A reply's block, a message naming one of the
-plugin's skills (`$achievements:show`), **Open in chat** and the composer's switch all load one.
+plugin's skills (`$achievements:show`) and the composer's switch all load one.
 While a topic has plugins loaded, the chat's toolbar has the canvas toggle and the sidebar a tab
 for each, however long the conversation grows. A right click on a tab (a long press on a touch
 screen) has **Remove from this topic**; the composer's switch does the same. A topic from before

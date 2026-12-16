@@ -30,8 +30,6 @@
 //   plugin=<plugin name>
 //   ```
 
-import { signal } from "nsh";
-
 export const CANVAS_MESSAGE_MAX = 64 * 1024;
 export const CANVAS_UI_STATE_MAX = 16 * 1024;
 export const CANVAS_WATCH_SESSIONS_MAX = 32;
@@ -539,14 +537,6 @@ export function pluginReferences(source: string) {
   }
   return out;
 }
-
-/* ---------- from another page to the chat ---------- */
-
-/**
- * What the chat page does when it next shows a conversation of `endpointRef`: opens the canvas of
- * `plugin` (the Plugins page's "Open in chat").
- */
-export const canvasIntent = signal<{ endpointRef: string; plugin: string } | null>(null);
 
 /* ---------- the message of an action's task ---------- */
 

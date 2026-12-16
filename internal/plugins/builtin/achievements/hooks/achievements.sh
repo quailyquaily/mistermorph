@@ -396,7 +396,7 @@ $(cat "$data/.announce.$$")$new"
       rm -f "$data/.announce.$$"
     fi
     write_state
-    if [ -n "$new" ]; then
+    if [ -n "$new" ] && [ "${MORPH_PLUGIN_CONFIG_ANNOUNCE:-true}" != "false" ]; then
       cat <<NOTE
 [Achievements plugin] The person has just earned:$new
 Tell them in one short line at the end of your reply, in your own voice. Say it once: do not bring it up again in later replies. They can ask for their achievements at any time.
