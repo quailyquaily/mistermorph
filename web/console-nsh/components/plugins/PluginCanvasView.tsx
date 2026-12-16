@@ -6,10 +6,10 @@
 // a command runs at once, one without starts a task in the chat (`topicId`).
 import type { WebViewRef } from "nsh";
 import { cleanup, effect, signal, untracked, View, WebView, Text } from "nsh";
-import { Button, confirm, Spinner, type ConfirmRow } from "../ui";
+import { Button, confirm, currentOverlayLayer, hasOverlayAbove, Spinner, type ConfirmRow } from "../ui";
 import { t } from "../knowledge/parts";
 import { endpointApiFetch } from "../../lib/core/context.js";
-import { localStore } from "../../lib/platform";
+import { activateWindow, externalCanvas, hasExternalCanvas, localStore } from "../../lib/platform";
 import {
   CANVAS_HOST,
   canvasBase,
@@ -26,6 +26,10 @@ import {
 
 /** The most of one value the question shows; past it, the value is cut with "…". */
 const ARGS_SHOWN_MAX = 600;
+
+/** Monotonic id counter across all `PluginCanvasView` mounts so late events from a previous
+ * instance's companion window never collide with a remounted panel's window id. */
+let nextExternalWindowSeq = 0;
 
 /** A value's text in the question: text as it is, a scalar as JSON writes it, a list of text or
  * numbers as its items, anything nested as JSON with two spaces of indent (`json`, its lines kept). */
@@ -76,65 +80,187 @@ export function PluginCanvasView(props: {
   const canvas = signal<Canvas | null>(null);
   const loading = signal(false);
   const err = signal("");
+  // Active confirm() dialogs triggered by this canvas plus any app modal or full-screen overlay
+  // sitting above this view's host layer: while occluded, native WKWebView / WebView2 child views
+  // are hidden (`display: none`) so GPUI dialogs and overlays (e.g. VoiceMode) render unobstructed.
+  const confirming = signal(0);
+  const hostOverlay = currentOverlayLayer();
+  const occluded = () => confirming() > 0 || hasOverlayAbove(hostOverlay);
+  const externalMode = signal(false);
+  const externalStatus = signal<"open" | "closed" | "missing_webkit" | "error">("open");
+  const externalError = signal("");
   let session: CanvasSession | null = null;
   let loadSeq = 0;
+  let disposed = false;
+  let activeWindowId = "";
+  let unsubExternal: (() => void)[] = [];
 
   const path = (suffix: string, plugin: string) => `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`;
+
+  function closeExternalWindow() {
+    for (const stop of unsubExternal) stop();
+    unsubExternal = [];
+    if (activeWindowId) {
+      const id = activeWindowId;
+      activeWindowId = "";
+      externalCanvas.close(id);
+    }
+  }
 
   function end() {
     session?.close();
     session = null;
+    closeExternalWindow();
   }
 
-  function ask(action: CanvasAction, args: Record<string, unknown>) {
-    return confirm({
-      title: t("chat_canvas_confirm_title", { action: action.name }),
-      text: t("chat_canvas_confirm_text"),
-      rows: canvasArgRows(args),
-      confirmLabel: t("chat_canvas_confirm_run"),
-      cancelLabel: t("action_cancel"),
+  async function ask(action: CanvasAction, args: Record<string, unknown>) {
+    if (untracked(externalMode)) {
+      activateWindow();
+    }
+    confirming.update((n) => n + 1);
+    try {
+      return await confirm({
+        title: t("chat_canvas_confirm_title", { action: action.name }),
+        text: t("chat_canvas_confirm_text"),
+        rows: canvasArgRows(args),
+        confirmLabel: t("chat_canvas_confirm_run"),
+        cancelLabel: t("action_cancel"),
+      });
+    } finally {
+      confirming.update((n) => Math.max(0, n - 1));
+    }
+  }
+
+  function startSession(endpointRef: string, plugin: string, next: Canvas): CanvasSession {
+    return openCanvasSession({
+      canvas: next,
+      uiState: canvasUIStateStore(localStore, endpointRef, plugin),
+      confirm: ask,
+      chat: Boolean(untracked(() => props.topicId)),
+      sessions: props.sessions,
+      voice: props.voice,
+      readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", plugin))),
+      sendAction: async (action, args) => {
+        // The chat it is beside now: a task runs there.
+        const topic_id = untracked(() => props.topicId);
+        const started = await endpointApiFetch(endpointRef, "/settings/plugins/canvas/action", {
+          method: "POST",
+          body: { name: plugin, action, args, topic_id },
+        });
+        // A command ran at once and left this state; anything else started a task.
+        if (started?.ran === true) return { taskId: "", state: normalizeCanvasState(started.canvas_state) };
+        const taskId = String(started?.task_id || "");
+        const startedTopic = String(started?.topic_id || topic_id || "");
+        const sessionKey = startedTopic ? props.sessions?.sessionOf?.(startedTopic) || "" : "";
+        props.onTaskStarted?.(taskId);
+        return { taskId, ...(sessionKey ? { session: sessionKey } : {}) };
+      },
     });
   }
 
+  function openExternalWindow(endpointRef: string, plugin: string, next: Canvas) {
+    if (disposed) return;
+    end();
+    const windowId = `canvas-${++nextExternalWindowSeq}`;
+    activeWindowId = windowId;
+    let retired = false;
+    const isLiveWindow = (id: string) => !disposed && !retired && id === windowId && activeWindowId === windowId;
+    externalStatus.set("open");
+    externalError.set("");
+
+    const live = startSession(endpointRef, plugin, next);
+    session = live;
+    live.attach((message) => {
+      if (isLiveWindow(windowId)) externalCanvas.post(windowId, message);
+    });
+
+    unsubExternal = [
+      () => {
+        retired = true;
+      },
+      externalCanvas.onMessage((event) => {
+        if (isLiveWindow(event.id)) {
+          live.receive(event.data);
+        }
+      }),
+      externalCanvas.onClosed((id) => {
+        if (!isLiveWindow(id)) return;
+        retired = true;
+        activeWindowId = "";
+        live.close();
+        if (session === live) session = null;
+        const status = untracked(externalStatus);
+        if (status !== "missing_webkit" && status !== "error") {
+          externalStatus.set("closed");
+        }
+      }),
+      externalCanvas.onError((event) => {
+        if (!isLiveWindow(event.id)) return;
+        if (event.code === "missing_webkit") {
+          retired = true;
+          activeWindowId = "";
+          live.close();
+          if (session === live) session = null;
+          externalStatus.set("missing_webkit");
+          externalError.set(event.message);
+        } else if (event.code === "navigation_denied") {
+          console.warn("external canvas navigation denied:", event.message);
+        } else {
+          live.close();
+          if (session === live) session = null;
+          externalStatus.set("error");
+          externalError.set(event.message || t("chat_canvas_load_failed"));
+        }
+      }),
+    ];
+
+    void externalCanvas
+      .open({
+        id: windowId,
+        title: next.name || plugin,
+        html: next.html,
+        baseUrl: canvasBase(endpointRef, plugin),
+      })
+      .catch((error) => {
+        if (!isLiveWindow(windowId)) return;
+        retired = true;
+        activeWindowId = "";
+        live.close();
+        if (session === live) session = null;
+        externalStatus.set("error");
+        externalError.set((error as Error)?.message || t("chat_canvas_load_failed"));
+      });
+  }
+
   async function load(endpointRef: string, plugin: string) {
+    if (disposed) return;
     const seq = ++loadSeq;
     end();
     canvas.set(null);
     err.set("");
+    externalError.set("");
     loading.set(true);
     try {
-      const next = normalizeCanvas(await endpointApiFetch(endpointRef, path("", plugin)));
-      if (seq !== loadSeq) return;
+      const [rawCanvas, webViewReady] = await Promise.all([
+        endpointApiFetch(endpointRef, path("", plugin)),
+        WebView.available().catch(() => false),
+      ]);
+      if (disposed || seq !== loadSeq) return;
+      const next = normalizeCanvas(rawCanvas);
       if (!next.html) throw new Error(t("chat_canvas_load_failed"));
-      session = openCanvasSession({
-        canvas: next,
-        uiState: canvasUIStateStore(localStore, endpointRef, plugin),
-        confirm: ask,
-        chat: Boolean(untracked(() => props.topicId)),
-        sessions: props.sessions,
-        voice: props.voice,
-        readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", plugin))),
-        sendAction: async (action, args) => {
-          // The chat it is beside now: a task runs there.
-          const topic_id = untracked(() => props.topicId);
-          const started = await endpointApiFetch(endpointRef, "/settings/plugins/canvas/action", {
-            method: "POST",
-            body: { name: plugin, action, args, topic_id },
-          });
-          // A command ran at once and left this state; anything else started a task.
-          if (started?.ran === true) return { taskId: "", state: normalizeCanvasState(started.canvas_state) };
-          const taskId = String(started?.task_id || "");
-          const startedTopic = String(started?.topic_id || topic_id || "");
-          const sessionKey = startedTopic ? props.sessions?.sessionOf?.(startedTopic) || "" : "";
-          props.onTaskStarted?.(taskId);
-          return { taskId, ...(sessionKey ? { session: sessionKey } : {}) };
-        },
-      });
-      canvas.set(next);
+      const useExternal = !webViewReady && hasExternalCanvas();
+      externalMode.set(useExternal);
+      if (useExternal) {
+        canvas.set(next);
+        openExternalWindow(endpointRef, plugin, next);
+      } else {
+        session = startSession(endpointRef, plugin, next);
+        canvas.set(next);
+      }
     } catch (error) {
-      if (seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
+      if (!disposed && seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
     } finally {
-      if (seq === loadSeq) loading.set(false);
+      if (!disposed && seq === loadSeq) loading.set(false);
     }
   }
 
@@ -151,9 +277,15 @@ export function PluginCanvasView(props: {
       canvas.set(null);
       loading.set(false);
       err.set("");
+      externalError.set("");
+      externalMode.set(false);
     });
   });
-  cleanup(end);
+  cleanup(() => {
+    disposed = true;
+    loadSeq += 1;
+    end();
+  });
 
   return (
     <View class={`relative ${props.class ?? ""}`} style={props.style} testID="plugin-canvas-frame">
@@ -181,19 +313,87 @@ export function PluginCanvasView(props: {
         }
       >
         {(shown) => (
-          <WebView
-            ref={(node: WebViewRef) => session?.attach((message) => node.postMessage(message))}
-            html={shown().html}
-            baseUrl={canvasBase(props.endpointRef, props.plugin)}
-            // The page's own address and nothing else: it cannot take the web view anywhere.
-            allowNavigation={[`*.${CANVAS_HOST}`]}
-            incognito
-            onMessage={(event) => session?.receive(event.data)}
-            onError={(event) => err.set(event.message || t("chat_canvas_load_failed"))}
-            accessibilityLabel={shown().name}
-            class="h-full w-full bg-card"
-            testID="plugin-canvas-web"
-          />
+          <If
+            when={externalMode()}
+            else={
+              <WebView
+                ref={(node: WebViewRef) => session?.attach((message) => node.postMessage(message))}
+                html={shown().html}
+                baseUrl={canvasBase(props.endpointRef, props.plugin)}
+                // The page's own address and nothing else: it cannot take the web view anywhere.
+                allowNavigation={[`*.${CANVAS_HOST}`]}
+                incognito
+                onMessage={(event) => session?.receive(event.data)}
+                onError={(event) => err.set(event.message || t("chat_canvas_load_failed"))}
+                accessibilityLabel={shown().name}
+                class={occluded() ? "hidden h-full w-full bg-card" : "h-full w-full bg-card"}
+                testID="plugin-canvas-web"
+              />
+            }
+          >
+            <View class="absolute inset-0 items-center justify-center gap-3 bg-card p-6" testID="plugin-canvas-external">
+              <Text class="text-center text-base text-(--text-base) font-medium text-foreground" testID="plugin-canvas-external-title">
+                {shown().name}
+              </Text>
+              <If when={externalStatus() === "open"}>
+                <Text class="text-center text-sm text-(--text-sm) text-muted-foreground" testID="plugin-canvas-external-status">
+                  {t("chat_canvas_external_open")}
+                </Text>
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  align="center"
+                  label={t("chat_canvas_external_focus")}
+                  onPress={() => {
+                    if (activeWindowId) externalCanvas.focus(activeWindowId);
+                  }}
+                  testID="plugin-canvas-external-focus"
+                />
+              </If>
+              <If when={externalStatus() === "closed"}>
+                <Text class="text-center text-sm text-(--text-sm) text-muted-foreground" testID="plugin-canvas-external-status">
+                  {t("chat_canvas_external_closed")}
+                </Text>
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  align="center"
+                  label={t("chat_canvas_external_reopen")}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
+                  testID="plugin-canvas-external-reopen"
+                />
+              </If>
+              <If when={externalStatus() === "missing_webkit"}>
+                <Text role="alert" class="text-center text-sm text-(--text-sm) font-medium text-danger" testID="plugin-canvas-external-error">
+                  {t("chat_canvas_external_missing_webkit_title")}
+                </Text>
+                <Text class="text-center text-xs text-(--text-xs) text-muted-foreground" testID="plugin-canvas-external-hint">
+                  {t("chat_canvas_external_missing_webkit_hint")}
+                </Text>
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  align="center"
+                  label={t("artifact_preview_action_retry")}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
+                  testID="plugin-canvas-external-retry"
+                />
+              </If>
+              <If when={externalStatus() === "error"}>
+                <Text role="alert" class="text-center text-sm text-(--text-sm) text-danger" testID="plugin-canvas-external-error">
+                  {externalError() || t("chat_canvas_load_failed")}
+                </Text>
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  align="center"
+                  label={t("artifact_preview_action_retry")}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
+                  testID="plugin-canvas-external-retry"
+                />
+              </If>
+            </View>
+          </If>
         )}
       </If>
     </View>

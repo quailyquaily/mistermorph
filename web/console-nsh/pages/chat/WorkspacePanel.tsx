@@ -8,7 +8,7 @@
 // actions as 32pt squares.
 import { effect, Image, List, Scroll, signal, Text, token, untracked, View } from "nsh";
 import { Sheet } from "nsh/base";
-import { Button, DropdownMenu, holdEscape, Icon, type IconName, Kicker, type MenuEntry, Tip, TipButton, Toggle } from "../../components/ui";
+import { Button, DropdownMenu, holdEscape, Icon, type IconName, Kicker, type MenuEntry, OverlayLayerProvider, Tip, TipButton, Toggle, trackOverlayLayer } from "../../components/ui";
 import { WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { TOPIC_ACTIVITY_PENDING, TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_WAITING } from "../../lib/core/topic-activity.js";
@@ -489,6 +489,7 @@ export function WorkspacePanelTabs(props: {
  */
 export function WorkspaceSheet(props: { open: boolean; onClose: () => void; wide?: boolean; children?: any }) {
   holdEscape(() => props.open);
+  const overlayId = trackOverlayLayer(() => props.open);
   return (
     <Sheet
       open={props.open}
@@ -502,7 +503,7 @@ export function WorkspaceSheet(props: { open: boolean; onClose: () => void; wide
       popupClass={props.wide ? "h-full w-full bg-card" : "h-full w-[88%] max-w-md border-l border-line bg-card"}
       popupStyle={rightSheetPopupStyle()}
     >
-      {props.children}
+      <OverlayLayerProvider layerId={overlayId}>{props.children}</OverlayLayerProvider>
     </Sheet>
   );
 }

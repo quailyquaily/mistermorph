@@ -17,6 +17,8 @@ ARCH="${ARCH:-amd64}"
 DESKTOP_BIN="${DESKTOP_BIN:-${ROOT_DIR}/dist/MrMorph}"
 BACKEND_BIN="${BACKEND_BIN:-${ROOT_DIR}/dist/morph}"
 BUNDLED_BACKEND_NAME="${BUNDLED_BACKEND_NAME:-morph}"
+WEBVIEW_BIN="${WEBVIEW_BIN:-$(dirname "${DESKTOP_BIN}")/morph-webview}"
+BUNDLED_WEBVIEW_NAME="${BUNDLED_WEBVIEW_NAME:-morph-webview}"
 # The icon theme: every freedesktop size drawn for that size, plus a scalable SVG
 # (design/brand/generator/platforms.py).
 ICON_THEME_SOURCE="${ICON_THEME_SOURCE:-${ROOT_DIR}/desktop/nsh/packaging/icons/linux/hicolor}"
@@ -67,10 +69,12 @@ done
 
 require_file "${DESKTOP_BIN}"
 require_file "${BACKEND_BIN}"
+require_file "${WEBVIEW_BIN}"
 require_file "${ICON_THEME_SOURCE}/256x256/apps/icon.png"
 
 DESKTOP_BIN="$(abspath "${DESKTOP_BIN}")"
 BACKEND_BIN="$(abspath "${BACKEND_BIN}")"
+WEBVIEW_BIN="$(abspath "${WEBVIEW_BIN}")"
 ICON_THEME_SOURCE="$(abspath "${ICON_THEME_SOURCE}")"
 OUT_DIR="$(abspath "${OUT_DIR}")"
 WORK_ROOT="$(abspath "${WORK_ROOT}")"
@@ -133,6 +137,9 @@ PATH="${TOOLS_DIR}:${PATH}" \
 
 cp "${BACKEND_BIN}" "${APPDIR}/usr/bin/${BUNDLED_BACKEND_NAME}"
 chmod +x "${APPDIR}/usr/bin/${BUNDLED_BACKEND_NAME}"
+# Copied after linuxdeploy's --executable pass so zero GTK/WebKit shared libraries are bundled.
+cp "${WEBVIEW_BIN}" "${APPDIR}/usr/bin/${BUNDLED_WEBVIEW_NAME}"
+chmod +x "${APPDIR}/usr/bin/${BUNDLED_WEBVIEW_NAME}"
 
 PATH="${TOOLS_DIR}:${PATH}" \
   "${LINUXDEPLOY}" --appimage-extract-and-run --appdir "${APPDIR}" --output appimage
