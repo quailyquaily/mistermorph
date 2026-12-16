@@ -216,7 +216,7 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 	}
 
 	// runCtx is the run's own context: a cron item's execution context, so stopping it ends the run.
-	runAwarenessTaskWithOpts := func(runCtx context.Context, behavior awarenessutil.Behavior, task string, meta map[string]any, taskRunID, llmProfile, workspaceDir string, bashEnv []cronstore.BashEnvRef, topicID, topicTitle string, cronManual bool, sourceData awarenessdomain.PokeInput, job *cronstore.Task, jobRun cronstore.DueTask) (string, error) {
+	runAwarenessTaskWithOpts := func(runCtx context.Context, behavior awarenessutil.Behavior, task string, meta map[string]any, taskRunID, llmProfile, coder, workspaceDir string, bashEnv []cronstore.BashEnvRef, topicID, topicTitle string, cronManual bool, sourceData awarenessdomain.PokeInput, job *cronstore.Task, jobRun cronstore.DueTask) (string, error) {
 		var contextScope topiccontext.Scope
 		if topicID != "" && opts.TopicContextScope != nil {
 			contextScope = opts.TopicContextScope(topicID)
@@ -232,6 +232,7 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 			Meta:                     meta,
 			TaskRunID:                taskRunID,
 			LLMProfile:               llmProfile,
+			Coder:                    coder,
 			WorkspaceDir:             workspaceDir,
 			BaseRegistry:             baseReg,
 			SharedGuard:              sharedGuard,
@@ -261,7 +262,7 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 		})
 	}
 	runTask := func(runCtx context.Context, behavior awarenessutil.Behavior, task string, meta map[string]any, taskRunID string) (string, error) {
-		return runAwarenessTaskWithOpts(runCtx, behavior, task, meta, taskRunID, "", "", nil, "", "", false, awarenessdomain.PokeInput{}, nil, cronstore.DueTask{})
+		return runAwarenessTaskWithOpts(runCtx, behavior, task, meta, taskRunID, "", "", "", nil, "", "", false, awarenessdomain.PokeInput{}, nil, cronstore.DueTask{})
 	}
 
 	runTaskAsync := func(behavior awarenessutil.Behavior, task string, taskEmpty bool, wakeSignal awarenessdomain.PokeInput) string {
@@ -397,6 +398,9 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 					if profile := strings.TrimSpace(task.LLMProfile); profile != "" {
 						extra["llm_profile"] = profile
 					}
+					if coder := strings.TrimSpace(task.Coder); coder != "" {
+						extra["coder"] = coder
+					}
 					if dir := strings.TrimSpace(task.WorkspaceDir); dir != "" {
 						extra["workspace_dir"] = dir
 					}
@@ -416,7 +420,7 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 						extra["started_by_job_id"] = strings.TrimSpace(due.Cause.FromJobID)
 					}
 					meta := awarenessutil.BuildCronMeta("cron", strings.TrimSpace(task.ID), due.ScheduledAtUTC, cronstore.ScheduleForTask(task), strings.TrimSpace(task.TZ), strings.TrimSpace(task.ChatID), extra)
-					summary, err := runAwarenessTaskWithOpts(ctx, awarenessutil.BehaviorCron, strings.TrimSpace(task.Content), meta, taskRunID, task.LLMProfile, task.WorkspaceDir, task.BashEnv,
+					summary, err := runAwarenessTaskWithOpts(ctx, awarenessutil.BehaviorCron, strings.TrimSpace(task.Content), meta, taskRunID, task.LLMProfile, task.Coder, task.WorkspaceDir, task.BashEnv,
 						daemonruntime.CronTopicID(task.ID), cronTopicTitle(task), due.Manual, due.Input, &task, due)
 					if err != nil {
 						if errors.Is(context.Cause(ctx), cronstore.ErrRunStopped) {
@@ -462,6 +466,7 @@ type awarenessTaskOptions struct {
 	Meta       map[string]any
 	TaskRunID  string
 	LLMProfile string
+	Coder      string
 	// WorkspaceDir, when set, replaces the default workspace for this run.
 	WorkspaceDir             string
 	BaseRegistry             *tools.Registry
@@ -515,9 +520,13 @@ type TopicRun struct {
 	WorkspaceDir string
 	Provider     string
 	Model        string
+	Coder        string
 }
 
 func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOptions) (summary string, runErr error) {
+	if strings.TrimSpace(opts.Coder) != "" {
+		return runDirectCoderAwarenessTask(ctx, d, opts)
+	}
 	task := strings.TrimSpace(opts.Task)
 	if task == "" {
 		return "", fmt.Errorf("awareness task is empty")

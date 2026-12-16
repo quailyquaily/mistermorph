@@ -14,6 +14,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/consoleuser"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/idempotency"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 )
@@ -26,10 +28,47 @@ const (
 	consoleDisplayName    = consoleuser.DefaultDisplayName
 )
 
+type acceptTaskOptions struct {
+	coder                string
+	coderBypassApprovals *bool
+	startedFrom          string
+	replaceTaskID        string
+}
+
 func (r *consoleLocalRuntime) submitTaskViaBus(ctx context.Context, generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger) (daemonruntime.SubmitTaskResponse, bool, error) {
-	job, resp, err := r.acceptTask(generation, task, model, llmProfile, timeout, topicID, topicTitle, workspaceDir, fileReferences, trigger)
+	return r.submitTaskViaBusWithOptions(ctx, generation, task, model, llmProfile, timeout, topicID, topicTitle, workspaceDir, fileReferences, trigger, acceptTaskOptions{})
+}
+
+func (r *consoleLocalRuntime) submitTaskViaBusWithOptions(ctx context.Context, generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger, opts acceptTaskOptions) (daemonruntime.SubmitTaskResponse, bool, error) {
+	job, resp, _, err := r.acceptTaskWithOptions(generation, task, model, llmProfile, timeout, topicID, topicTitle, workspaceDir, fileReferences, trigger, opts)
 	if err != nil {
 		return daemonruntime.SubmitTaskResponse{}, false, err
+	}
+	if strings.TrimSpace(opts.startedFrom) != "" && daemonruntime.IsSoloTopicID(opts.startedFrom) {
+		cardTitle := ""
+		var avatar *daemonruntime.TopicAvatar
+		if topic, ok := r.store.GetTopic(job.TopicID); ok && topic != nil {
+			cardTitle = strings.TrimSpace(topic.Title)
+			avatar = topic.Avatar
+		}
+		if cardTitle == "" {
+			cardTitle = seedConsoleTopicTitle(task, topicTitle)
+		}
+		display := ownertools.DisplayPath(job.WorkspaceDir, workspace.HostHomeDir())
+		if cardErr := r.writeSoloThreadCard(daemonruntime.SoloThread{
+			Kind:         daemonruntime.SoloRecordCard,
+			TopicID:      job.TopicID,
+			TaskID:       job.TaskID,
+			Title:        cardTitle,
+			Workspace:    display,
+			WorkspaceDir: job.WorkspaceDir,
+			State:        daemonruntime.SoloThreadRunning,
+			StartedAt:    job.CreatedAt.UTC().Format(time.RFC3339),
+			Avatar:       avatar,
+		}); cardErr != nil {
+			_ = runtimecore.MarkTaskFailed(r.store, job.TaskID, "Solo could not record the thread: "+cardErr.Error(), false)
+			return daemonruntime.SubmitTaskResponse{}, false, cardErr
+		}
 	}
 	return r.publishAcceptedTask(ctx, job, resp)
 }
@@ -66,7 +105,7 @@ func (r *consoleLocalRuntime) publishAcceptedTask(ctx context.Context, job conso
 }
 
 func (r *consoleLocalRuntime) acceptTask(generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger) (consoleLocalTaskJob, daemonruntime.SubmitTaskResponse, error) {
-	job, resp, _, err := r.acceptTaskReplacing(generation, task, model, llmProfile, timeout, topicID, topicTitle, workspaceDir, fileReferences, trigger, "")
+	job, resp, _, err := r.acceptTaskWithOptions(generation, task, model, llmProfile, timeout, topicID, topicTitle, workspaceDir, fileReferences, trigger, acceptTaskOptions{})
 	return job, resp, err
 }
 
@@ -74,6 +113,10 @@ func (r *consoleLocalRuntime) acceptTask(generation *consoleLocalRuntimeGenerati
 // of that message of the topic and every task after it (ConsoleFileStore.ReplaceTopicTasks), and
 // returns the dropped tasks' IDs.
 func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger, replaceTaskID string) (consoleLocalTaskJob, daemonruntime.SubmitTaskResponse, []string, error) {
+	return r.acceptTaskWithOptions(generation, task, model, llmProfile, timeout, topicID, topicTitle, workspaceDir, fileReferences, trigger, acceptTaskOptions{replaceTaskID: replaceTaskID})
+}
+
+func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger, opts acceptTaskOptions) (consoleLocalTaskJob, daemonruntime.SubmitTaskResponse, []string, error) {
 	if r == nil || r.store == nil {
 		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, fmt.Errorf("console runtime is not initialized")
 	}
@@ -83,28 +126,41 @@ func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntim
 	now := time.Now().UTC()
 	seq := r.seq.Add(1)
 	taskID := daemonruntime.BuildTaskID("console", now.UnixNano(), seq, rand.Uint64())
-	// A work thread's task that names no model profile runs on its avatar's role's.
-	if strings.TrimSpace(llmProfile) == "" {
-		llmProfile = r.threadRoleModelProfile(generation, topicID)
+	topicID = strings.TrimSpace(topicID)
+	directCoderBackend := strings.ToLower(strings.TrimSpace(opts.coder))
+	if existingCoder := r.topicCoderOf(topicID); existingCoder != nil {
+		directCoderBackend = existingCoder.Backend
 	}
-	resolvedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, model, llmProfile, taskID, r.store.TopicIncognito(topicID))
-	if err != nil {
-		if strings.TrimSpace(llmProfile) != "" {
-			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, daemonruntime.BadRequest(strings.TrimSpace(err.Error()))
+	var (
+		resolvedRoute *llmutil.ResolvedRoute
+	)
+	if directCoderBackend != "" {
+		model = directCoderBackend
+		llmProfile = ""
+	} else {
+		// A work thread's task that names no model profile runs on its avatar's role's.
+		if strings.TrimSpace(llmProfile) == "" {
+			llmProfile = r.threadRoleModelProfile(generation, topicID)
 		}
-		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+		admittedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, model, llmProfile, taskID, r.store.TopicIncognito(topicID))
+		if err != nil {
+			if strings.TrimSpace(llmProfile) != "" {
+				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, daemonruntime.BadRequest(strings.TrimSpace(err.Error()))
+			}
+			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+		}
+		resolvedRoute = &admittedRoute
+		model = resolvedModel
 	}
-	model = resolvedModel
 	trigger = normalizeConsoleTrigger(&trigger, daemonruntime.TaskTrigger{})
 	if strings.TrimSpace(trigger.TraceID) == "" {
 		trigger.TraceID = taskID
 	}
-	topicID = strings.TrimSpace(topicID)
 	explicitTopicTitle := strings.TrimSpace(topicTitle)
 	requestedWorkspaceDir := strings.TrimSpace(workspaceDir)
 	validatedWorkspaceDir := ""
 	workspaceStore := r.currentWorkspaceStore()
-	if requestedWorkspaceDir != "" {
+	if directCoderBackend == "" && requestedWorkspaceDir != "" {
 		if workspaceStore == nil {
 			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, fmt.Errorf("workspace store is not configured")
 		}
@@ -116,33 +172,79 @@ func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntim
 	}
 	// A new topic is named after its first task; so is an existing one still without a title,
 	// such as one made empty with POST /topics. maybeRefreshTopicTitle leaves named topics alone.
-	autoRenameTopic := explicitTopicTitle == "" && (topicID == "" || r.topicAwaitsTitle(topicID))
+	// Direct-coder topics keep their seed title without calling an outer LLM.
+	autoRenameTopic := directCoderBackend == "" && explicitTopicTitle == "" && (topicID == "" || r.topicAwaitsTitle(topicID))
 	topicTitle = explicitTopicTitle
+	resolvedWorkspaceDir := ""
+	createdTopic := false
+	startedFrom := strings.TrimSpace(opts.startedFrom)
+	if directCoderBackend != "" {
+		dir, _, err := r.resolveDirectCoderWorkspaceDir(generation, topicID, requestedWorkspaceDir)
+		if err != nil {
+			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+		}
+		resolvedWorkspaceDir = dir
+	}
 	if topicID == "" {
 		topicTitle = seedConsoleTopicTitle(task, explicitTopicTitle)
-		id, err := uuid.NewV7()
-		if err != nil {
-			id = uuid.New()
+		if directCoderBackend != "" {
+			if startedFrom != "" {
+				r.ensureSoloTopic()
+			}
+			bypass := consoleDefaultCoderBypassApprovals(generation.reader, directCoderBackend)
+			if opts.coderBypassApprovals != nil {
+				bypass = *opts.coderBypassApprovals
+			}
+			created, err := r.store.CreateCoderTopic(topicTitle, startedFrom, "", daemonruntime.TopicCoder{
+				Backend:         directCoderBackend,
+				WorkspaceDir:    resolvedWorkspaceDir,
+				BypassApprovals: bypass,
+			})
+			if err != nil {
+				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+			}
+			topicID = created.ID
+			createdTopic = true
+		} else if startedFrom != "" {
+			r.ensureSoloTopic()
+			created, err := r.store.CreateThreadTopicWithRole(topicTitle, startedFrom, "")
+			if err != nil {
+				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+			}
+			topicID = created.ID
+			createdTopic = true
+		} else {
+			id, err := uuid.NewV7()
+			if err != nil {
+				id = uuid.New()
+			}
+			topicID = id.String()
 		}
-		topicID = id.String()
 	}
 	conversationKey := buildConsoleConversationKey(topicID)
-	resolvedWorkspaceDir := ""
-	if validatedWorkspaceDir != "" {
-		if _, _, err := workspaceStore.Set(conversationKey, workspace.Attachment{WorkspaceDir: validatedWorkspaceDir}); err != nil {
-			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+	if directCoderBackend == "" {
+		if validatedWorkspaceDir != "" {
+			if _, _, err := workspaceStore.Set(conversationKey, workspace.Attachment{WorkspaceDir: validatedWorkspaceDir}); err != nil {
+				if createdTopic {
+					_, _ = r.deleteTopic(topicID)
+				}
+				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+			}
+			resolvedWorkspaceDir = validatedWorkspaceDir
+		} else if workspaceStore != nil {
+			defaultWorkspaceDir := ""
+			if generation != nil && generation.reader != nil {
+				defaultWorkspaceDir = generation.reader.GetString("workspace_dir")
+			}
+			resolution, err := workspace.Resolve(workspaceStore, conversationKey, defaultWorkspaceDir)
+			if err != nil {
+				if createdTopic {
+					_, _ = r.deleteTopic(topicID)
+				}
+				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+			}
+			resolvedWorkspaceDir = resolution.WorkspaceDir
 		}
-		resolvedWorkspaceDir = validatedWorkspaceDir
-	} else if workspaceStore != nil {
-		defaultWorkspaceDir := ""
-		if generation != nil && generation.reader != nil {
-			defaultWorkspaceDir = generation.reader.GetString("workspace_dir")
-		}
-		resolution, err := workspace.Resolve(workspaceStore, conversationKey, defaultWorkspaceDir)
-		if err != nil {
-			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
-		}
-		resolvedWorkspaceDir = resolution.WorkspaceDir
 	}
 	validatedFileReferences, err := validateConsoleFileReferences(
 		fileReferences,
@@ -150,6 +252,9 @@ func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntim
 		consoleFileCacheDir(generation.reader),
 	)
 	if err != nil {
+		if createdTopic {
+			_, _ = r.deleteTopic(topicID)
+		}
 		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
 	}
 	// The name is recorded with the task: a later change of console.user_name does not rename it.
@@ -175,12 +280,15 @@ func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntim
 		), audience.Owner()),
 	}
 	var removed []string
-	if replaceTaskID == "" {
+	if opts.replaceTaskID == "" {
 		err = r.store.UpsertWithTrigger(info, trigger, topicTitle)
 	} else {
-		removed, err = r.store.ReplaceTopicTasks(replaceTaskID, info, trigger)
+		removed, err = r.store.ReplaceTopicTasks(opts.replaceTaskID, info, trigger)
 	}
 	if err != nil {
+		if createdTopic {
+			_, _ = r.deleteTopic(topicID)
+		}
 		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
 	}
 	job := consoleLocalTaskJob{
@@ -191,7 +299,7 @@ func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntim
 		WorkspaceDir:    resolvedWorkspaceDir,
 		Task:            strings.TrimSpace(task),
 		Model:           model,
-		Route:           &resolvedRoute,
+		Route:           resolvedRoute,
 		LLMProfile:      strings.TrimSpace(llmProfile),
 		FileReferences:  validatedFileReferences,
 		Timeout:         timeout,
@@ -330,7 +438,7 @@ func (r *consoleLocalRuntime) handleConsoleBusInbound(ctx context.Context, msg b
 			}
 		}
 		autoRename := false
-		if topic, ok := r.store.GetTopic(stored.TopicID); ok && topic != nil {
+		if topic, ok := r.store.GetTopic(stored.TopicID); ok && topic != nil && topic.Coder == nil {
 			autoRename = shouldAutoRenameConsoleTopic(stored.TopicID, strings.TrimSpace(stored.Task), strings.TrimSpace(topic.Title))
 		}
 		job = consoleLocalTaskJob{

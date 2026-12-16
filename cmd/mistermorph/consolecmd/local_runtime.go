@@ -33,6 +33,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/chatinfo"
 	"github.com/quailyquaily/mistermorph/internal/chattrace"
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/codexauth"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/configtools"
@@ -191,9 +192,10 @@ type consoleLocalRuntime struct {
 	taskLimiter *runtimecore.ResizableLimiter
 	// soloMu keeps Solo's thread records (cards and summaries) written one at a time; soloSyncs
 	// counts the card updates under way (solo.go).
-	soloMu    sync.Mutex
-	soloSyncs sync.WaitGroup
-	soloReady atomic.Bool
+	soloMu        sync.Mutex
+	soloSyncs     sync.WaitGroup
+	soloReady     atomic.Bool
+	coderSessions codersessions.Sessions
 }
 
 type topicDeleterFunc func(id string) (bool, error)
@@ -940,6 +942,7 @@ func (r *consoleLocalRuntime) Close() {
 	}
 	r.stopAwarenessLoop()
 	r.stopAgentLinkRunner()
+	r.coderSessions.Close()
 	if r.bus != nil {
 		_ = r.bus.Close()
 	}
@@ -1077,6 +1080,12 @@ func (r *consoleLocalRuntime) workspaceForTopic(_ context.Context, topicID strin
 	}
 	if daemonruntime.IsCronTopicID(topicID) {
 		return r.workspaceForCronTopic(topicID, defaultWorkspaceDir)
+	}
+	if coder := r.topicCoderOf(topicID); coder != nil && strings.TrimSpace(coder.WorkspaceDir) != "" {
+		return daemonruntime.WorkspaceResolution{
+			WorkspaceDir: strings.TrimSpace(coder.WorkspaceDir),
+			Source:       consoleWorkspaceSourceCoder,
+		}, nil
 	}
 	store := r.currentWorkspaceStore()
 	if store == nil {
@@ -1263,6 +1272,9 @@ func (r *consoleLocalRuntime) setWorkspaceForTopic(_ context.Context, topicID st
 	if daemonruntime.IsCronTopicID(topicID) {
 		return daemonruntime.WorkspaceResolution{}, daemonruntime.BadRequest(consoleCronTopicWorkspaceFixed)
 	}
+	if r.isDirectCoderTopic(topicID) {
+		return daemonruntime.WorkspaceResolution{}, daemonruntime.BadRequest(consoleCoderTopicWorkspaceFixed)
+	}
 	store := r.currentWorkspaceStore()
 	if store == nil {
 		return daemonruntime.WorkspaceResolution{}, fmt.Errorf("workspace store is not configured")
@@ -1284,6 +1296,9 @@ func (r *consoleLocalRuntime) deleteWorkspaceForTopic(_ context.Context, topicID
 	}
 	if daemonruntime.IsCronTopicID(topicID) {
 		return daemonruntime.WorkspaceResolution{}, daemonruntime.BadRequest(consoleCronTopicWorkspaceFixed)
+	}
+	if r.isDirectCoderTopic(topicID) {
+		return daemonruntime.WorkspaceResolution{}, daemonruntime.BadRequest(consoleCoderTopicWorkspaceFixed)
 	}
 	store := r.currentWorkspaceStore()
 	if store == nil {
@@ -1386,6 +1401,7 @@ func (r *consoleLocalRuntime) forgetTopicState(id string) {
 	if r.runControl != nil {
 		r.runControl.Stop("console", conversationKey, "topic_deleted")
 	}
+	r.coderSessions.Reset(directCoderTopicScope(id))
 	checkpointRoot := r.runtimePaths.CheckpointRoot
 	logger := slog.Default()
 	if generation := r.currentGeneration(); generation != nil {
@@ -1446,8 +1462,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			CreateTopic: func(title string) (daemonruntime.TopicInfo, error) {
 				return r.store.CreateNamedTopic(sanitizeConsoleTopicTitle(title))
 			},
-			SetTopicTags:    r.store.SetTopicTags,
-			SetTopicPlugins: r.store.SetTopicPlugins,
+			SetTopicTags:     r.store.SetTopicTags,
+			SetTopicPlugins:  r.store.SetTopicPlugins,
+			UpdateTopicCoder: r.updateTopicCoder,
 			TopicLayout: func() (topicstate.Layout, error) {
 				return topicstate.LoadLayout(paths.StateDir)
 			},
@@ -1709,6 +1726,39 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("topic not found")
 		}
 	}
+	reqCoder := strings.ToLower(strings.TrimSpace(req.Coder))
+	reqStartedFrom := strings.TrimSpace(req.StartedFrom)
+	topicID := strings.TrimSpace(req.TopicID)
+	if reqCoder != "" {
+		normalizedCoder, ok := taskdomain.ValidTopicCoderBackend(reqCoder)
+		if !ok {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("unsupported coder backend")
+		}
+		reqCoder = normalizedCoder
+	}
+	if reqStartedFrom != "" {
+		if !daemonruntime.IsSoloTopicID(reqStartedFrom) {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("invalid started_from")
+		}
+		if topicID != "" {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("started_from is only valid when creating a new topic")
+		}
+	}
+	if reqCoder != "" {
+		if req.Incognito {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("an incognito topic cannot use a direct coder")
+		}
+		if daemonruntime.IsSoloTopicID(topicID) || daemonruntime.IsReservedTopicID(topicID) {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("this topic cannot use a direct coder")
+		}
+		if topicID != "" {
+			existing := r.topicCoderOf(topicID)
+			if existing == nil || existing.Backend != reqCoder {
+				return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("topic coder cannot be changed")
+			}
+		}
+	}
+	isDirectCoder := reqCoder != "" || r.isDirectCoderTopic(topicID)
 	timeout := consoleDefaultTimeoutFromReader(generation.reader)
 	if strings.TrimSpace(req.Timeout) != "" {
 		d, err := time.ParseDuration(strings.TrimSpace(req.Timeout))
@@ -1730,7 +1780,18 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	command, _ := chatcommands.ParseCommand(task)
 	command = chatcommands.NormalizeCommand(command)
 	contextCompactionOnly := chatcommands.IsContextCompactCommand(task)
-	if len(req.FileReferences) == 0 {
+	if isDirectCoder {
+		if normalized := command; normalized == "/workspace" {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest(consoleCoderTopicWorkspaceFixed)
+		} else if contextCompactionOnly {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("context compaction is managed by the coding CLI in a direct coder topic")
+		}
+	}
+	if len(req.FileReferences) == 0 && !isDirectCoder {
+		if resp, handled, err := r.handleConsoleRuntimeCommand(generation, req, timeout, trigger); handled {
+			return resp, err
+		}
+	} else if len(req.FileReferences) == 0 && isDirectCoder && command == "/stop" {
 		if resp, handled, err := r.handleConsoleRuntimeCommand(generation, req, timeout, trigger); handled {
 			return resp, err
 		}
@@ -1761,7 +1822,7 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	// A canvas action is a task of its own, with its own prompt: it is never added to a run in
 	// progress, where it would arrive as the person's words.
 	canvasAction := trigger.Source == plugins.CanvasTriggerSource
-	if !canvasAction && !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
+	if !isDirectCoder && !canvasAction && !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
 		if result := r.trySteerConsoleRun(task, strings.TrimSpace(req.TopicID)); result.Found {
 			resp, err := r.submitSteerTask(
 				generation,
@@ -1776,7 +1837,10 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 			return resp, err
 		}
 	}
-	resp, ownershipTransferred, err := r.submitTaskViaBus(
+	if reqStartedFrom != "" {
+		trigger.Event = daemonruntime.SoloThreadTriggerEvent
+	}
+	resp, ownershipTransferred, err := r.submitTaskViaBusWithOptions(
 		ctx,
 		generation,
 		task,
@@ -1788,6 +1852,11 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 		strings.TrimSpace(req.WorkspaceDir),
 		req.FileReferences,
 		trigger,
+		acceptTaskOptions{
+			coder:                reqCoder,
+			coderBypassApprovals: req.CoderBypassApprovals,
+			startedFrom:          reqStartedFrom,
+		},
 	)
 	if ownershipTransferred {
 		releaseGeneration = false
@@ -2565,6 +2634,11 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 		)
 	}
 
+	directCoder := r.topicCoderOf(job.TopicID)
+	traceWorkspaceDir := job.WorkspaceDir
+	if directCoder != nil && strings.TrimSpace(traceWorkspaceDir) == "" {
+		traceWorkspaceDir = directCoder.WorkspaceDir
+	}
 	outputGuard := approvalGuardForGeneration(job.Generation)
 	replySink := newConsoleReplySink(r.streamHub, job.TaskID, logger, outputGuard)
 	reasoningSink := newConsoleReasoningSink(r.streamHub, job.TaskID, outputGuard)
@@ -2572,7 +2646,7 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	var latestPlan *consolePlanProgress
 	var latestActivity *consoleActivityProgress
 	previewSink := newConsoleEventPreviewSink(r.streamHub, job.TaskID, logger, outputGuard)
-	trace := newConsoleChatTrace(job.TaskID, pathroots.New(job.WorkspaceDir, consoleFileCacheDir(job.Generation.reader), job.Generation.paths.StateDir), outputGuard, r.streamHub)
+	trace := newConsoleChatTrace(job.TaskID, pathroots.New(traceWorkspaceDir, consoleFileCacheDir(job.Generation.reader), job.Generation.paths.StateDir), outputGuard, r.streamHub)
 	if task, ok := r.store.Get(job.TaskID); ok && task.Result != nil {
 		raw, _ := json.Marshal(task.Result)
 		var previous struct {
@@ -2600,7 +2674,7 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 		progressMu.Unlock()
 		soloParticipants.activityUpdated(progress)
 	}
-	if bundle := job.Generation.bundle; bundle != nil {
+	if bundle := job.Generation.bundle; bundle != nil && directCoder == nil {
 		previewSink.observer = newConsoleLLMObserver(bundle.taskRuntime, job.Model, logger)
 	}
 	// The console draws the reply as it grows, so it takes snapshots more often than the
@@ -2699,9 +2773,11 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	})
 	// Questions show as cards in the chat; the run waits on the lease for the answer.
 	var questions *consoleTaskQuestions
+	var askUser taskruntime.AskUserFunc
 	if lease != nil && consoleAsksUser(job.Trigger) {
 		questions = &consoleTaskQuestions{taskID: job.TaskID, hub: r.streamHub}
-		runCtx = taskruntime.WithUserQuestions(runCtx, taskruntime.LeaseUserQuestions(lease, logger, questions.show))
+		askUser = taskruntime.LeaseUserQuestions(lease, logger, questions.show)
+		runCtx = taskruntime.WithUserQuestions(runCtx, askUser)
 	}
 	// Elevated commands of a chat task ask for the password on approval cards in the chat.
 	var elevations *consoleTaskElevations
@@ -2714,7 +2790,16 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 		previewSink.HandleRetry(ctx, event)
 	})
 
-	final, agentCtx, runErr := r.runTask(runCtx, conversationKey, job, onStream, steerSource, planStepUpdate)
+	var (
+		final    *agent.Final
+		agentCtx *agent.Context
+		runErr   error
+	)
+	if directCoder != nil {
+		final, agentCtx, runErr = r.runDirectCoderTask(runCtx, job, *directCoder, replySink, onStream, askUser, planStepUpdate)
+	} else {
+		final, agentCtx, runErr = r.runTask(runCtx, conversationKey, job, onStream, steerSource, planStepUpdate)
+	}
 	contextCanceled := taskdomain.EndedByCancellation(runCtx, runErr)
 	userStopped := false
 	if lease != nil {
@@ -3304,7 +3389,7 @@ func (r *consoleLocalRuntime) maybeRefreshTopicTitle(job consoleLocalTaskJob) {
 	if !ok || topic == nil {
 		return
 	}
-	if topic.LLMTitleGeneratedAt != nil || topic.TitleCustomized || topic.TitleRevision != 0 || topic.DeletedAt != nil {
+	if topic.Coder != nil || topic.LLMTitleGeneratedAt != nil || topic.TitleCustomized || topic.TitleRevision != 0 || topic.DeletedAt != nil {
 		return
 	}
 	ctx := context.Background()

@@ -57,7 +57,7 @@ func jobManageAddOutput(result cronstore.AddResult) jobManageOutput {
 // jobManagePatchFields are the parameters update accepts besides action and id.
 var jobManagePatchFields = map[string]bool{
 	"title": true, "content": true, "at": true, "cron": true, "tz": true,
-	"chat_id": true, "workspace_dir": true, "bash_env": true,
+	"chat_id": true, "workspace_dir": true, "coder": true, "bash_env": true,
 	"add_triggers": true, "remove_triggers": true, "uses": true, "join": true,
 }
 
@@ -140,6 +140,9 @@ func parseJobManagePatch(ctx context.Context, params map[string]any) (cronstore.
 			patch.Join = &value
 		case "chat_id":
 			patch.ChatID = &value
+		case "coder":
+			lower := strings.ToLower(value)
+			patch.Coder = &lower
 		case "workspace_dir":
 			if value != "" {
 				resolved, err := resolveJobManageWorkspaceDir(ctx, value)
@@ -152,7 +155,7 @@ func parseJobManagePatch(ctx context.Context, params map[string]any) (cronstore.
 		}
 	}
 	if patch.IsEmpty() {
-		return cronstore.TaskPatch{}, fmt.Errorf("update needs at least one field to change: title, content, at, cron, tz, chat_id, workspace_dir, bash_env, add_triggers, remove_triggers, uses or join")
+		return cronstore.TaskPatch{}, fmt.Errorf("update needs at least one field to change: title, content, at, cron, tz, chat_id, workspace_dir, coder, bash_env, add_triggers, remove_triggers, uses or join")
 	}
 	return patch, nil
 }
@@ -222,6 +225,7 @@ type jobManageAddLinks struct {
 	Triggers []cronstore.Trigger
 	Uses     []cronstore.Use
 	Join     string
+	Coder    string
 }
 
 // parseJobManageAddLinks reads add_triggers, uses and join for an add: absent or null is none.
@@ -252,6 +256,11 @@ func parseJobManageAddLinks(params map[string]any) (jobManageAddLinks, error) {
 		return links, err
 	}
 	links.Join = join
+	coder, err := parseJobManageOptionalString(params, "coder")
+	if err != nil {
+		return links, err
+	}
+	links.Coder = strings.ToLower(coder)
 	return links, nil
 }
 

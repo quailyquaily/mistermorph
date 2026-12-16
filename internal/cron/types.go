@@ -36,6 +36,9 @@ type Task struct {
 	ChatID     string `yaml:"chat_id,omitempty" json:"chat_id,omitempty"`
 	Mention    string `yaml:"mention,omitempty" json:"mention,omitempty"`
 	LLMProfile string `yaml:"llm_profile,omitempty" json:"llm_profile,omitempty"`
+	// Coder, when set ("codex", "claude", "agy" or "grok"), runs the job directly on that local
+	// coding CLI instead of Morph's LLM engine; mutually exclusive with LLMProfile.
+	Coder string `yaml:"coder,omitempty" json:"coder,omitempty"`
 	// WorkspaceDir, when set, is the workspace attached to this task's runs instead of the
 	// runtime default.
 	WorkspaceDir string       `yaml:"workspace_dir,omitempty" json:"workspace_dir,omitempty"`

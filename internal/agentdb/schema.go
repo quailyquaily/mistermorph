@@ -22,6 +22,7 @@ func migrations() []sqlitedb.Migration {
 		{Name: "create role sets and roles", SQL: roleSetsSQL},
 		{Name: "give the models last set per inference provider their API base", SQL: providerAPIBasesSQL},
 		{Name: "let the route table hold every route purpose", SQL: openRoutePurposesSQL},
+		{Name: "give jobs a direct coder", SQL: jobCoderSQL},
 	}
 }
 
@@ -463,4 +464,10 @@ DROP TABLE llm_route_candidates;
 DROP TABLE llm_routes;
 ALTER TABLE llm_routes_open RENAME TO llm_routes;
 ALTER TABLE llm_route_candidates_open RENAME TO llm_route_candidates;
+`
+
+// jobCoderSQL: the direct coding CLI (codex, claude, agy or grok) a job runs against instead of an
+// outer Morph LLM loop; empty when the job runs on Morph's LLM routes as usual.
+const jobCoderSQL = `
+ALTER TABLE jobs ADD COLUMN coder TEXT NOT NULL DEFAULT '';
 `

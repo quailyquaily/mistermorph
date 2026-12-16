@@ -936,3 +936,54 @@ test("a runtime without the run history shows no Today and keeps the last-run li
   await app.waitFor("id:todo-last-run");
   expect(app.shows("id:todo-runs")).toBe(false);
 });
+
+test("a job can pick an installed direct coding CLI and switch back to an LLM profile", async () => {
+  const initialBody = tasksBody({
+    llm_profiles: [{ name: "fast", inference_provider: "openai", model: "gpt-5.2" }],
+    available_coders: { claude: true, codex: true, agy: false, grok: false },
+  });
+  const { app, calls } = await openTodo({
+    "GET /proxy:/todo/tasks": { body: initialBody },
+    "PUT /proxy:/todo/tasks": (request: ApiRequest) => ({
+      body: { ...initialBody, tasks: request.json?.tasks },
+    }),
+  });
+  await app.press("id:todo-item-task-1");
+  await app.waitFor("id:todo-task-editor");
+
+  await app.press("id:todo-llm-profile");
+  await app.waitFor("id:todo-llm-profile-tabs");
+  expect(app.shows("text:Models")).toBe(true);
+  expect(app.shows("text:Coding agents")).toBe(true);
+  expect(app.shows("text:fast")).toBe(true);
+  expect(app.shows("text:Claude Code")).toBe(false);
+
+  await app.press("text:Coding agents");
+  await app.waitFor("text:Claude Code");
+  expect(app.shows("text:Codex")).toBe(true);
+  expect(app.shows("text:Antigravity CLI")).toBe(false);
+  expect(app.shows("text:Grok Build")).toBe(false);
+  expect(app.shows("text:fast")).toBe(false);
+
+  await app.press("text:Claude Code");
+  const sentCoder = await saved(app, calls, 1);
+  expect(sentCoder.tasks[0].coder).toBe("claude");
+  expect(sentCoder.tasks[0].llm_profile).toBeUndefined();
+  expect(app.shows("id:todo-profile-logo-coder:claude.circle")).toBe(true);
+
+  // Back on the index, the job row shows the direct coder's circular logo mark.
+  await app.press("id:todo-back");
+  await app.waitFor("id:todo-item-task-1-coder.circle");
+
+  // Re-opening the picker starts on the Coding agents tab; switching to Models picks an LLM profile.
+  await app.press("id:todo-item-task-1");
+  await app.waitFor("id:todo-task-editor");
+  await app.press("id:todo-llm-profile");
+  await app.waitFor("text:Codex");
+  await app.press("text:Models");
+  await app.waitFor("text:fast");
+  await app.press("text:fast");
+  const sentProfile = await saved(app, calls, 2);
+  expect(sentProfile.tasks[0].coder).toBeUndefined();
+  expect(sentProfile.tasks[0].llm_profile).toBe("fast");
+});

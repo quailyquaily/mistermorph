@@ -63,6 +63,7 @@ export interface TodoTask {
   content: string;
   chat_id: string;
   llm_profile: string;
+  coder: string;
   workspace_dir: string;
   bash_env: { name: string; value: string }[];
   last_run_at: string;
@@ -145,6 +146,7 @@ export interface TodoMenuItem {
   subtitle?: string;
   image?: string;
   icon?: string;
+  group?: string;
   /** An LLM profile: its mark sits in the profiles' filled circle. */
   llmProfile?: boolean;
 }
@@ -248,6 +250,7 @@ export function createTodoState() {
   const chatOptions = signal<any[]>([]);
   const llmJobsDefaultRouteModel = signal("");
   const llmProfiles = signal<any[]>([]);
+  const availableCoders = signal<Record<string, boolean>>({});
   const selectedTaskKey = signal("");
   const selectedTaskDraft = signal<TodoTask | null>(null);
   const draftDirty = signal(false);
@@ -359,7 +362,7 @@ export function createTodoState() {
 
   const chatMenuItems = computed<TodoMenuItem[]>(() => model.chatMenuItems(chatOptions()));
   const llmProfileMenuItems = computed<TodoMenuItem[]>(() =>
-    model.llmProfileMenuItems(llmJobsDefaultRouteModel(), llmProfiles(), modelVendorMeta),
+    model.llmProfileMenuItems(llmJobsDefaultRouteModel(), llmProfiles(), modelVendorMeta, availableCoders()),
   );
   const heartbeatIndexMeta = computed(() => {
     if (loading() || heartbeatLoading()) {
@@ -891,6 +894,14 @@ export function createTodoState() {
       trimText(data?.jobs_default_route?.model) || trimText(data?.llm_default_route?.model),
     );
     llmProfiles.set(model.normalizeLLMProfiles(data?.llm_profiles) as any[]);
+    const rawCoders = data?.available_coders;
+    const nextCoders: Record<string, boolean> = {};
+    if (rawCoders && typeof rawCoders === "object") {
+      for (const [k, v] of Object.entries(rawCoders)) {
+        if (v === true) nextCoders[String(k).trim().toLowerCase()] = true;
+      }
+    }
+    availableCoders.set(nextCoders);
   }
 
   // The list's revision as the agent last reported it (GET and PUT /todo/tasks), sent with each save
@@ -1179,7 +1190,7 @@ export function createTodoState() {
       editTask(task, (copy) => model.toggleRepeatWeekday(copy, weekday)),
     timezone: (task: TodoTask, value: string) => editTask(task, (copy) => model.updateTaskField(copy, "tz", value)),
     llmProfile: (task: TodoTask, value: string) =>
-      editTask(task, (copy) => model.updateTaskField(copy, "llm_profile", value)),
+      editTask(task, (copy) => model.updateTaskModelOrCoder(copy, value)),
     workspaceDir: (task: TodoTask, value: string) =>
       editTask(task, (copy) => model.updateTaskField(copy, "workspace_dir", value)),
     clearWorkspaceDir: (task: TodoTask) => editTask(task, (copy) => model.updateTaskField(copy, "workspace_dir", "")),

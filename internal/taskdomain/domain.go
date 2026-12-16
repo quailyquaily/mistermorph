@@ -117,9 +117,11 @@ type TopicInfo struct {
 	// ones whose pages the Console offers beside the conversation (topic_plugins.go). A topic whose
 	// list was never set has none (nil, left out); one whose plugins were all unloaded has an
 	// empty list, so a reader can tell the two apart.
-	Plugins             []string   `json:"plugins,omitzero"`
-	TitleRevision       uint64     `json:"title_revision,omitempty"`
-	LLMTitleGeneratedAt *time.Time `json:"llm_title_generated_at,omitempty"`
+	Plugins []string `json:"plugins,omitzero"`
+	// Coder binds the topic to a direct coding-CLI session (codex, claude, agy, grok) when non-nil.
+	Coder               *TopicCoder `json:"coder,omitempty"`
+	TitleRevision       uint64      `json:"title_revision,omitempty"`
+	LLMTitleGeneratedAt *time.Time  `json:"llm_title_generated_at,omitempty"`
 	// LLMProvider and LLMModel are what a TODO item's latest run used, kept here because a one-time
 	// item is gone once it has run.
 	LLMProvider string     `json:"llm_provider,omitempty"`

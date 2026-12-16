@@ -40,6 +40,8 @@ import {
   composerTriggerContext,
   replaceComposerSuggestionToken,
 } from "../../lib/core/chat-composer-suggestions.js";
+import { translate } from "../../lib/core/context.js";
+import { coderBackendOfProfileValue } from "../../lib/coderTopics";
 import { glassEnabled, glassStyle } from "../../lib/glass";
 import { isMobile } from "../../lib/shell";
 import { SystemBackScope } from "../../lib/systemBack";
@@ -92,8 +94,9 @@ export interface ComposerProfileItem {
   title: string;
   subtitle?: string;
   value: string;
-  image?: string;
+  image?: any;
   icon?: string;
+  group?: string;
 }
 
 export interface ComposerHandle {
@@ -148,6 +151,8 @@ export interface ChatComposerProps {
   llmProfileValue?: string;
   llmProfileLabel?: string;
   onLLMProfileChange?: (value: string) => void;
+  /** Fixed badge shown in place of the LLM profile picker for a topic bound to a direct coding CLI. */
+  profileBadge?: { title: string; image?: any; label?: string } | null;
   landing?: boolean;
   /** Hears the height of what lies under the frame (the padding): the room the conversation's fade
    *  keeps solid under a glass frame (pages/chat/ChatPage.tsx). */
@@ -1046,14 +1051,29 @@ export function ChatComposer(props: ChatComposerProps) {
   // frame above the picker (below it where the room above is short), its tail to the pill. Phones
   // and touch screens: the same rows on the shared floating paper.
   function ProfilePopover() {
+    const groupOf = (item: ComposerProfileItem) =>
+      item.group || (coderBackendOfProfileValue(item.value) ? "coders" : "models");
+    const tabs = () => {
+      const list = profiles();
+      const hasCoders = list.some((item) => groupOf(item) === "coders");
+      const hasModels = list.some((item) => groupOf(item) === "models");
+      return hasCoders && hasModels
+        ? [
+            { id: "models", label: String(translate("models_title") || "Models") },
+            { id: "coders", label: String(translate("stats_coders_title") || "Coding agents") },
+          ]
+        : undefined;
+    };
     return (
       <PopoverPicker
         items={profiles().map((item) => ({
           value: String(item.value ?? ""),
           title: item.title,
           subtitle: item.subtitle,
+          group: groupOf(item),
           icon: profileGlyph(item, `chat-composer-profile-logo-${item.value || "default"}`),
         }))}
+        tabs={tabs()}
         value={String(selectedProfile()?.value ?? "")}
         onChange={(next) => props.onLLMProfileChange?.(next.trim())}
         trigger={() => profilePill()}
@@ -1073,13 +1093,32 @@ export function ChatComposer(props: ChatComposerProps) {
     );
   }
 
+  const coderBadgePill = () => {
+    const badge = props.profileBadge;
+    if (!badge) return null;
+    const tipText = badge.label ? `${badge.label}: ${badge.title}` : badge.title;
+    return (
+      <View
+        role="text"
+        accessibilityLabel={tipText}
+        tooltip={<Tip text={tipText} />}
+        class="h-[38px] flex-row items-center gap-1.5 rounded-full pl-2 pr-3"
+        testID="chat-composer-coder-badge"
+      >
+        <LogoMark src={badge.image} shape="circle" size={22} testID="chat-composer-coder-badge-logo" />
+        <If when={!isMobile() && trimmedEmpty()}>
+          <Text testID="chat-composer-coder-badge-name" class="max-w-40 text-xs text-(--text-xs) text-subtle line-clamp-1">
+            {badge.title}
+          </Text>
+        </If>
+      </View>
+    );
+  };
+
   const actions = () => (
     <View class={composerActionsClass(multiRow(), held())}>
-            <If when={profiles().length > 1}>
-              {/* The profile picker: a 38pt pill as tall as the buttons beside it, the plain button's
-                  hover and press, the whole of it the trigger. On desktops its list opens beyond the
-                  composer; on phones and touch screens on the shared floating paper. */}
-              <ProfilePopover />
+            <If when={Boolean(props.profileBadge)} else={<If when={profiles().length > 1}><ProfilePopover /></If>}>
+              {coderBadgePill()}
             </If>
             {/* Voice, while there is voice input and no conversation, whatever the draft; beside it the
                 button that is Send or the way into a conversation, always there. */}

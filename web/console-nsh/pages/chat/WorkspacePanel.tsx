@@ -19,8 +19,11 @@ import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
 import { TopicTagsEditor } from "../../components/chat/TopicTagsEditor";
 import { WorkspacePathLine } from "../../components/chat/WorkspacePathLine";
+import { LogoMark } from "../../components/shared/LogoMark";
 import { t } from "../../components/chat/i18n";
+import { coderMeta } from "../../lib/coderTopics";
 import { formatBytes } from "../../lib/core/context.js";
+import { copyText } from "../../lib/platform";
 import { workspaceTreeIcon } from "../../lib/core/workspace-icons.js";
 import { rightSheetPopupStyle } from "../../lib/shell";
 import type { ChatController } from "./chatController";
@@ -114,8 +117,8 @@ function TopicTab(props: { c: ChatController }) {
   const c = props.c;
   return (
     <View class="gap-2 px-4 pb-4 pt-3" testID="chat-topic-panel">
-      <If when={c.topicDeleteError() || c.topicRegenerateError()}>
-        <ErrorNote text={c.topicDeleteError() || c.topicRegenerateError()} />
+      <If when={c.topicDeleteError() || c.topicRegenerateError() || c.topicCoderError?.()}>
+        <ErrorNote text={c.topicDeleteError() || c.topicRegenerateError() || c.topicCoderError?.() || ""} />
       </If>
       <View class="min-h-8 flex-row items-center gap-2">
         <Text class="flex-1 text-(--text-15) font-semibold leading-(--leading-22) text-foreground line-clamp-2" role="header" testID="chat-topic-panel-title">
@@ -189,6 +192,67 @@ function TopicTab(props: { c: ChatController }) {
             </If>
           </PropertyRow>
         </If>
+        <If when={c.selectedTopicCoder?.()}>
+          {(coder) => (
+            <>
+              <PropertyRow label={t("chat_topic_coder_label")} testID="chat-topic-coder">
+                <View class="min-h-5 flex-row items-center gap-1.5">
+                  <LogoMark src={coderMeta(coder().backend)?.logo} shape="circle" size={18} testID="chat-topic-coder-logo" />
+                  <Text class="text-sm text-(--text-sm) leading-(--leading-20) text-foreground" testID="chat-topic-coder-name">
+                    {coderMeta(coder().backend)?.title || coder().backend}
+                  </Text>
+                </View>
+              </PropertyRow>
+              <PropertyRow label={t("chat_topic_coder_session_label")} title={coder().sessionID || undefined} testID="chat-topic-coder-session">
+                <View class="min-h-5 flex-row items-center gap-1">
+                  <If
+                    when={Boolean(coder().sessionID)}
+                    else={
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground" testID="chat-topic-coder-session-empty">
+                        {t("chat_topic_coder_session_none")}
+                      </Text>
+                    }
+                  >
+                    <Text
+                      class="min-w-0 flex-1 font-mono text-xs text-(--text-xs) leading-(--leading-20) text-foreground line-clamp-1"
+                      testID="chat-topic-coder-session-id"
+                    >
+                      {coder().sessionID}
+                    </Text>
+                    <Button
+                      variant="plain"
+                      size="xxs"
+                      iconOnly
+                      icon="PhCopy"
+                      title={t("action_copy")}
+                      onPress={() => void copyText(coder().sessionID)}
+                      testID="chat-topic-coder-session-copy"
+                    />
+                  </If>
+                  <Button
+                    variant="plain"
+                    size="xxs"
+                    iconOnly
+                    icon="PhArrowClockwise"
+                    title={t("chat_topic_coder_reset_action")}
+                    loading={c.topicCoderSaving()}
+                    disabled={c.topicCoderSaving() || c.composerRunning() || !coder().sessionID}
+                    onPress={() => void c.resetSelectedTopicCoderSession()}
+                    testID="chat-topic-coder-reset"
+                  />
+                </View>
+              </PropertyRow>
+              <PropertyRow label={t("chat_topic_coder_bypass_label")} testID="chat-topic-coder-bypass-row">
+                <Toggle
+                  checked={coder().bypassApprovals}
+                  disabled={c.topicCoderSaving() || c.composerRunning()}
+                  onChange={(next) => void c.setSelectedTopicCoderBypass(next)}
+                  testID="chat-topic-coder-bypass"
+                />
+              </PropertyRow>
+            </>
+          )}
+        </If>
         <ContextMeter c={c} />
         <Each of={c.topicPropertyRows()} key={(row) => row.key}>
           {(row) => (
@@ -227,7 +291,7 @@ function WorkspaceTab(props: { c: ChatController }) {
             <View class="min-h-8 justify-center">
               <Text class="text-(--text-15) font-semibold leading-(--leading-22) text-foreground">{t("chat_workspace_empty_title")}</Text>
             </View>
-            <If when={!c.selectedTopicIsCron()}>
+            <If when={!c.selectedTopicIsCron() && !c.selectedTopicCoder()}>
               <Button
                 variant="outlined"
                 size="xs"
@@ -259,7 +323,7 @@ function WorkspaceTab(props: { c: ChatController }) {
                 <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">{c.workspaceHintText()}</Text>
               </If>
             </View>
-            <If when={!c.selectedTopicIsCron()}>
+            <If when={!c.selectedTopicIsCron() && !c.selectedTopicCoder()}>
               <View class="-mr-2 flex-row items-center">
                 <Button
                   variant="plain"

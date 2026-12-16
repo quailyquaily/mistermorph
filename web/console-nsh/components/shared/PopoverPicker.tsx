@@ -38,11 +38,11 @@
 import type { JSX, ViewRef } from "nsh";
 import { Canvas, effect, signal, token, untracked, View, windowSize } from "nsh";
 import { Popover } from "nsh/base";
-import { holdEscape, MENU_POPUP_STYLE, mobilePopups, PopupList, Tip } from "../ui";
+import { holdEscape, MENU_POPUP_STYLE, mobilePopups, PopupList, Tabs, Tip } from "../ui";
 import { cornerReach, nestedRadius, POPOVER_CORNERS, RADIUS } from "../corners";
 
-export { PickerList, type PickerItem, type PickerProbe } from "./PickerList";
-import { PickerList, type PickerItem, type PickerProbe } from "./PickerList";
+export { PickerList, type PickerItem, type PickerProbe, type PickerTab } from "./PickerList";
+import { PickerList, type PickerItem, type PickerProbe, type PickerTab } from "./PickerList";
 
 export type PickerSide = "top" | "bottom";
 
@@ -169,6 +169,8 @@ export function PopoverPicker(props: {
   accessibilityLabel: string;
   /** The section label over the rows, in spaced mono capitals. */
   label?: string;
+  /** Optional tab groups over the rows when 2+ tabs are provided. */
+  tabs?: PickerTab[];
   /** A filter field over the rows, with this placeholder. */
   filterPlaceholder?: string;
   /** Shown while the filter matches nothing. */
@@ -309,6 +311,7 @@ export function PopoverPicker(props: {
         onClose={() => setOpen(false)}
         label={props.label || props.accessibilityLabel}
         items={props.items}
+        tabs={props.tabs}
         footer={props.footer}
         value={props.value}
         role={role()}
@@ -369,6 +372,10 @@ export function PopoverPicker(props: {
           open={open()}
           accessibilityLabel={props.accessibilityLabel}
           label={props.label}
+          tabs={props.tabs}
+          renderTabs={(state) => (
+            <Tabs equal narrow items={state.items} value={state.value} onChange={state.onChange} testID={state.testID} />
+          )}
           filterPlaceholder={props.filterPlaceholder}
           filterAutoFocus={props.filterAutoFocus}
           emptyText={props.emptyText}

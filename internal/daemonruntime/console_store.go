@@ -238,6 +238,25 @@ func (s *ConsoleFileStore) CreateThreadTopicWithRole(title, startedFrom, roleID 
 	}, roleID)
 }
 
+// CreateCoderTopic creates a topic bound to a direct coding-CLI session (codex, claude, agy, grok).
+func (s *ConsoleFileStore) CreateCoderTopic(title, startedFrom, roleID string, coder TopicCoder) (TopicInfo, error) {
+	norm, err := taskdomain.NormalizeTopicCoder(&coder)
+	if err != nil {
+		return TopicInfo{}, BadRequest(err.Error())
+	}
+	startedFrom = strings.TrimSpace(startedFrom)
+	if startedFrom != "" && !IsSoloTopicID(startedFrom) {
+		return TopicInfo{}, BadRequest("invalid started_from topic")
+	}
+	return s.createTopicInfoWithRole(TopicInfo{
+		Title:           strings.TrimSpace(title),
+		Icon:            "code",
+		TitleCustomized: strings.TrimSpace(title) != "",
+		StartedFrom:     startedFrom,
+		Coder:           norm,
+	}, roleID)
+}
+
 // EnsureSoloTopic returns the Solo conversation, creating it on first use: one per agent, kept in
 // the agent's own store. Calling it again changes nothing.
 func (s *ConsoleFileStore) EnsureSoloTopic() (TopicInfo, error) {
@@ -694,6 +713,7 @@ func (s *ConsoleFileStore) GetTopic(id string) (*TopicInfo, bool) {
 		return nil, false
 	}
 	cp := topic
+	cp.Coder = taskdomain.CloneTopicCoder(topic.Coder)
 	return &cp, true
 }
 
@@ -834,6 +854,7 @@ func (s *ConsoleFileStore) ListTopicsPage(opts TopicListOptions) []TopicInfo {
 		if !ok || topicDeleted(topic) || (!opts.IncludeIncognito && s.incognitoLocked(id)) {
 			continue
 		}
+		topic.Coder = taskdomain.CloneTopicCoder(topic.Coder)
 		out = append(out, topic)
 		if len(out) >= limit {
 			break
@@ -1189,6 +1210,62 @@ func (s *ConsoleFileStore) SetTopicPlugins(id string, plugins []string) (TopicIn
 	return topic, nil
 }
 
+// UpdateTopicCoder mutates the direct-coder metadata of an existing coder topic and records
+// a topic_coder_updated journal event without altering updated_at ordering.
+func (s *ConsoleFileStore) UpdateTopicCoder(id string, fn func(*TopicCoder) error) (TopicInfo, error) {
+	if s == nil {
+		return TopicInfo{}, fmt.Errorf("console task store is nil")
+	}
+	if fn == nil {
+		return TopicInfo{}, fmt.Errorf("coder update callback is required")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" || IsReservedTopicID(id) {
+		return TopicInfo{}, BadRequest("topic does not support direct coder settings")
+	}
+	unlock, err := s.lockShared()
+	if err != nil {
+		return TopicInfo{}, err
+	}
+	defer unlock()
+	topic, ok := s.topics[id]
+	if !ok || topicDeleted(topic) {
+		return TopicInfo{}, ErrTopicNotFound
+	}
+	if topic.Coder == nil {
+		return TopicInfo{}, BadRequest("topic is not a direct coder topic")
+	}
+	nextCoder := *topic.Coder
+	if err := fn(&nextCoder); err != nil {
+		return TopicInfo{}, err
+	}
+	norm, err := taskdomain.NormalizeTopicCoder(&nextCoder)
+	if err != nil {
+		return TopicInfo{}, BadRequest(err.Error())
+	}
+	if *norm == *topic.Coder {
+		cp := topic
+		cp.Coder = taskdomain.CloneTopicCoder(topic.Coder)
+		return cp, nil
+	}
+	topic.Coder = norm
+	if !s.incognitoLocked(id) {
+		now := time.Now().UTC()
+		cursor, err := s.appendTopicEventLocked(taskdomain.JournalTypeTopicCoderUpdated, topic, now, TaskTrigger{})
+		if err != nil {
+			return TopicInfo{}, err
+		}
+		s.projectionCursor = cursor
+		s.topics[id] = topic
+		s.persistTopicsProjectionLocked(now)
+	} else {
+		s.topics[id] = topic
+	}
+	cp := topic
+	cp.Coder = taskdomain.CloneTopicCoder(topic.Coder)
+	return cp, nil
+}
+
 func (s *ConsoleFileStore) saveTopicTitleLocked(topic TopicInfo, now time.Time) error {
 	topic = normalizeTopicInfo(topic)
 	cursor, err := s.appendTopicEventLocked(taskdomain.JournalTypeTopicTitleUpdated, topic, now, TaskTrigger{})
@@ -1450,7 +1527,7 @@ func (s *ConsoleFileStore) replayJournalLocked(cursor domainjournal.Cursor) erro
 			return nil
 		}
 		switch rec.Event.Type {
-		case taskdomain.JournalTypeTopicUpsert, taskdomain.JournalTypeTopicTitleUpdated, taskdomain.JournalTypeTopicTagsUpdated, taskdomain.JournalTypeTopicPluginsUpdated, taskdomain.JournalTypeTopicDeleted:
+		case taskdomain.JournalTypeTopicUpsert, taskdomain.JournalTypeTopicTitleUpdated, taskdomain.JournalTypeTopicTagsUpdated, taskdomain.JournalTypeTopicPluginsUpdated, taskdomain.JournalTypeTopicCoderUpdated, taskdomain.JournalTypeTopicDeleted:
 			if payload.Topic == nil {
 				return nil
 			}
@@ -1923,6 +2000,13 @@ func normalizeTopicInfo(topic TopicInfo) TopicInfo {
 		topic.Title = ConsoleSoloTopicTitle
 	}
 	topic.StartedFrom = strings.TrimSpace(topic.StartedFrom)
+	if IsReservedTopicID(topic.ID) {
+		topic.Coder = nil
+	} else if norm, err := taskdomain.NormalizeTopicCoder(topic.Coder); err == nil {
+		topic.Coder = norm
+	} else {
+		topic.Coder = nil
+	}
 	topic.Avatar = taskdomain.NormalizeTopicAvatar(topic.ID, topic.Avatar)
 	if topic.LLMTitleGeneratedAt != nil {
 		generatedAt := topic.LLMTitleGeneratedAt.UTC()

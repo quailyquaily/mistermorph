@@ -307,3 +307,57 @@ tasks:
 		t.Fatalf("standup = %#v", standup)
 	}
 }
+
+func TestStoreDirectCoderRoundTripAndPatch(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "cron.yaml"))
+	added, err := store.AddRecurring(Task{
+		ID:      "job-coder-1",
+		Title:   "Nightly refactor",
+		Cron:    "0 2 * * *",
+		Content: "Run tests and fix lints",
+		Coder:   " CLAUDE ",
+	})
+	if err != nil {
+		t.Fatalf("AddRecurring(Coder) error = %v", err)
+	}
+	if added.Task == nil || added.Task.Coder != "claude" {
+		t.Fatalf("added.Task = %+v, want coder=claude", added.Task)
+	}
+
+	store = reloadStore(t, store)
+	got, ok, err := store.FindByID("job-coder-1")
+	if err != nil || !ok || got.Coder != "claude" {
+		t.Fatalf("reloaded task = %+v, ok=%v, err=%v", got, ok, err)
+	}
+
+	// Patching Coder on a task that had LLMProfile clears LLMProfile so the task stays valid.
+	if err := store.Write(File{Tasks: []Task{
+		{ID: "job-profile", Title: "Review", Cron: "0 9 * * *", Content: "Review PRs", LLMProfile: "fast"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := store.Update(context.Background(), "job-profile", TaskPatch{Coder: strPtr("Codex")})
+	if err != nil {
+		t.Fatalf("Update(Coder) error = %v", err)
+	}
+	if res.Task == nil || res.Task.Coder != "codex" || res.Task.LLMProfile != "" {
+		t.Fatalf("updated task = %+v, want coder=codex and empty llm_profile", res.Task)
+	}
+
+	// Clearing Coder works and keeps other fields intact.
+	res, err = store.Update(context.Background(), "job-profile", TaskPatch{Coder: strPtr("")})
+	if err != nil {
+		t.Fatalf("Update(clear Coder) error = %v", err)
+	}
+	if res.Task == nil || res.Task.Coder != "" {
+		t.Fatalf("cleared task = %+v, want empty coder", res.Task)
+	}
+
+	// Unknown coder and dual coder+llm_profile are rejected.
+	if _, err := store.Update(context.Background(), "job-profile", TaskPatch{Coder: strPtr("vim")}); err == nil {
+		t.Fatal("expected invalid coder to be rejected")
+	}
+	if err := ValidateTask(Task{ID: "dual", Cron: "0 9 * * *", Content: "x", Coder: "claude", LLMProfile: "fast"}); err == nil {
+		t.Fatal("expected dual coder and llm_profile to be rejected")
+	}
+}

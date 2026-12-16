@@ -19,6 +19,7 @@ type TaskPatch struct {
 	TZ           *string
 	ChatID       *string
 	WorkspaceDir *string
+	Coder        *string
 	BashEnv      *[]BashEnvRef
 
 	RemoveTriggers []string
@@ -40,7 +41,7 @@ type UpdateResult struct {
 // IsEmpty reports whether the patch sets no field.
 func (p TaskPatch) IsEmpty() bool {
 	return p.Title == nil && p.Content == nil && p.At == nil && p.Cron == nil && p.TZ == nil &&
-		p.ChatID == nil && p.WorkspaceDir == nil && p.BashEnv == nil &&
+		p.ChatID == nil && p.WorkspaceDir == nil && p.Coder == nil && p.BashEnv == nil &&
 		len(p.RemoveTriggers) == 0 && len(p.AddTriggers) == 0 && p.Uses == nil && p.Join == nil
 }
 
@@ -76,6 +77,13 @@ func (p TaskPatch) apply(task Task) (Task, []string, error) {
 	}
 	set("chat_id", p.ChatID, &task.ChatID)
 	set("workspace_dir", p.WorkspaceDir, &task.WorkspaceDir)
+	if p.Coder != nil {
+		task.Coder = strings.ToLower(strings.TrimSpace(*p.Coder))
+		if task.Coder != "" {
+			task.LLMProfile = ""
+		}
+		fields = append(fields, "coder")
+	}
 	if p.BashEnv != nil {
 		task.BashEnv = normalizeBashEnvRefs(*p.BashEnv)
 		fields = append(fields, "bash_env")

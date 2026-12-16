@@ -101,6 +101,15 @@ func (r *consoleLocalRuntime) replaceTaskWithGeneration(ctx context.Context, gen
 	if bundle := generation.bundle; bundle != nil && bundle.taskRuntime != nil {
 		bundle.taskRuntime.CoderSessions.Reset(job.ConversationKey)
 	}
+	if coder := r.topicCoderOf(topicID); coder != nil {
+		r.coderSessions.Reset(directCoderTopicScope(topicID))
+		if coder.SessionID != "" {
+			_, _ = r.store.UpdateTopicCoder(topicID, func(c *daemonruntime.TopicCoder) error {
+				c.SessionID = ""
+				return nil
+			})
+		}
+	}
 	resp, ownershipTransferred, err := r.publishAcceptedTask(ctx, job, resp)
 	if ownershipTransferred {
 		releaseGeneration = false

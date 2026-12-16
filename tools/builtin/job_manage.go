@@ -207,6 +207,11 @@ func (t *JobManageTool) ParameterSchema() string {
 				"type":        "string",
 				"description": "Optional workspace directory for the task's runs (absolute path or ~/...). Pass `workspace_dir` to use the workspace attached to the current conversation. Omit to use the runtime default workspace. For update, \"\" clears it back to the runtime default.",
 			},
+			"coder": map[string]any{
+				"type":        "string",
+				"enum":        []string{"", "codex", "claude", "agy", "grok"},
+				"description": "Optional direct coding CLI to run this job unattended instead of Morph's LLM engine: codex, claude, agy, or grok. Omit or pass \"\" to run on Morph's LLM routes as usual. For update, \"\" clears it back to Morph's LLM routes.",
+			},
 			"chat_id": map[string]any{
 				"type":        "string",
 				"description": "Optional task notification chat id (for example tg:-1001234567890). Defaults to " + cronstore.ConsoleNotificationChatID + " in Console runtime on add. For update, \"\" clears it; there is no default.",
@@ -307,7 +312,7 @@ func (t *JobManageTool) Execute(ctx context.Context, params map[string]any) (str
 		if linksErr != nil {
 			return "", linksErr
 		}
-		addResult, addErr := store.AddOnce(cronstore.Task{Title: title, Content: rewritten, At: at, TZ: tz, ID: cronstore.NewJobID(), ChatID: chatID, WorkspaceDir: workspaceDir, BashEnv: bashEnv,
+		addResult, addErr := store.AddOnce(cronstore.Task{Title: title, Content: rewritten, At: at, TZ: tz, ID: cronstore.NewJobID(), ChatID: chatID, WorkspaceDir: workspaceDir, Coder: links.Coder, BashEnv: bashEnv,
 			Triggers: links.Triggers, Uses: links.Uses, Join: links.Join})
 		addResult.Warnings = append(append(addResult.Warnings, warnings...), idWarnings...)
 		result, err = jobManageAddOutput(addResult), addErr
@@ -361,7 +366,7 @@ func (t *JobManageTool) Execute(ctx context.Context, params map[string]any) (str
 		if linksErr != nil {
 			return "", linksErr
 		}
-		addResult, addErr := store.AddRecurring(cronstore.Task{Title: title, Content: rewritten, Cron: cronExpr, TZ: tz, ID: cronstore.NewJobID(), ChatID: chatID, WorkspaceDir: workspaceDir, BashEnv: bashEnv,
+		addResult, addErr := store.AddRecurring(cronstore.Task{Title: title, Content: rewritten, Cron: cronExpr, TZ: tz, ID: cronstore.NewJobID(), ChatID: chatID, WorkspaceDir: workspaceDir, Coder: links.Coder, BashEnv: bashEnv,
 			Triggers: links.Triggers, Uses: links.Uses, Join: links.Join})
 		addResult.Warnings = append(append(addResult.Warnings, warnings...), idWarnings...)
 		result, err = jobManageAddOutput(addResult), addErr

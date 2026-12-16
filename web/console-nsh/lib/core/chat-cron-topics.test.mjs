@@ -66,3 +66,17 @@ test("jobs_default_route wins over llm_default_route for jobs without a configur
   const gone = { id: "_cron_task-9", job_id: "task-9", llm_provider: "openai", llm_model: "gpt-4o" };
   assert.equal(cronTopicModelText(models, gone), "openai · gpt-4o");
 });
+
+test("direct-coder jobs display the coding CLI name on active and gone cron topics", () => {
+  const models = cronTopicModels({
+    llm_default_route: { inference_provider: "openai", model: "gpt-5.2" },
+    tasks: [
+      { id: "job-claude", coder: "claude" },
+      { id: "job-codex", coder: "CODEX" },
+    ],
+  });
+  assert.equal(cronTopicModelText(models, { id: "_cron_job-claude", job_id: "job-claude" }), "Claude Code");
+  assert.equal(cronTopicModelText(models, { id: "_cron_job-codex", job_id: "job-codex" }), "Codex");
+  const goneCoder = { id: "_cron_job-once", job_id: "job-once", llm_provider: "", llm_model: "Claude Code" };
+  assert.equal(cronTopicModelText(models, goneCoder), "Claude Code");
+});

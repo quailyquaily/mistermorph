@@ -476,16 +476,28 @@ export function TodoTaskEditor(props: { state: TodoState; panel?: boolean }) {
             </View>
     </>
   );
+  const llmTabs = () => {
+    const items = state.llmProfileMenuItems();
+    const hasCoders = items.some((item) => item.group === "coders");
+    const hasModels = items.some((item) => item.group !== "coders");
+    return hasCoders && hasModels
+      ? [
+          { id: "models", label: t("models_title") },
+          { id: "coders", label: t("stats_coders_title") },
+        ]
+      : undefined;
+  };
   const llmPicker = (fill?: boolean) => (
     <>
             <View class={fill ? "min-w-0 flex-1" : ""} style={fill ? undefined : pickerStyle()}>
               <TodoSelect
                 label={t("todo_field_llm_profile")}
                 items={state.llmProfileMenuItems()}
+                tabs={llmTabs()}
                 current={model.llmProfileItem(state.llmProfileMenuItems(), task())}
                 placeholder={t("todo_llm_profile_placeholder")}
                 searchable
-                hideSelectedMedia
+                hideSelectedMedia={!task().coder}
                 disabled={busy()}
                 testID="todo-llm-profile"
                 onChange={(value) => state.edits.llmProfile(task(), value)}

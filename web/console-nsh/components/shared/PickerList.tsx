@@ -35,8 +35,15 @@ export interface PickerItem {
   separated?: boolean;
   /** More text the filter matches, not shown (an id). */
   keywords?: string;
+  /** Optional tab group id when `tabs` is provided to `PickerList`. */
+  group?: string;
   /** The row's test id (default `<partID>-option-<value>`). */
   testID?: string;
+}
+
+export interface PickerTab {
+  id: string;
+  label: string;
 }
 
 /** For tests: a PickerList's scroll view, and what it reports as it scrolls. */
@@ -79,6 +86,10 @@ export function PickerList(props: {
   role?: "listbox" | "menu";
   /** The section label over the rows, in spaced mono capitals. */
   label?: string;
+  /** Optional tab groups over the rows when not filtering; shown only when 2+ tabs are given. */
+  tabs?: PickerTab[];
+  /** Renders the tab strip (passed by callers in `ui.tsx` / `PopoverPicker` so `PickerList` stays independent of `ui.tsx`). */
+  renderTabs?: (state: { items: PickerTab[]; value: string; onChange: (id: string) => void; testID?: string }) => JSX.Element;
   /** A filter field over the rows, with this placeholder. */
   filterPlaceholder?: string;
   /** The filter takes the focus as the list opens (default: on desktop windows, not with the
@@ -112,15 +123,36 @@ export function PickerList(props: {
   // The rows: filtered, then the footer's; one highlighted (never a disabled one; -1: none).
   const query = signal("");
   const active = signal(0);
+  const tab = signal("");
   const footer = () => props.footer ?? [];
+  const activeTabs = () => {
+    const list = props.tabs ?? [];
+    return list.length > 1 ? list : [];
+  };
+  const tabForValue = () => {
+    const list = activeTabs();
+    if (list.length === 0) return "";
+    const current = props.items.find((item) => item.value === props.value);
+    if (current?.group && list.some((entry) => entry.id === current.group)) {
+      return current.group;
+    }
+    return list[0].id;
+  };
   /** A menu of actions: nothing in it is chosen, so nothing is highlighted until asked. */
   const actions = () => props.value === undefined;
   const shown = () => {
     const text = query().trim().toLowerCase();
-    if (!text) return props.items;
-    return props.items.filter((item) =>
-      `${item.title} ${item.subtitle ?? ""} ${item.note ?? ""} ${item.keywords ?? ""}`.toLowerCase().includes(text),
-    );
+    if (text) {
+      return props.items.filter((item) =>
+        `${item.title} ${item.subtitle ?? ""} ${item.note ?? ""} ${item.keywords ?? ""}`.toLowerCase().includes(text),
+      );
+    }
+    const list = activeTabs();
+    if (list.length > 0) {
+      const current = tab() || list[0].id;
+      return props.items.filter((item) => !item.group || item.group === current);
+    }
+    return props.items;
   };
   const rows = () => [...shown(), ...footer()];
   /** The next row from `from` by `by` (1 or -1, round the ends) that is not disabled; `from` if none. */
@@ -138,6 +170,13 @@ export function PickerList(props: {
     if (!item || item.disabled) return;
     props.onChoose(item.value);
   }
+  function selectTab(id: string) {
+    tab.set(id);
+    untracked(() => {
+      const chosen = rows().findIndex((item) => item.value === props.value && !item.disabled);
+      active.set(chosen);
+    });
+  }
   // Only an opening, not a change of what the caller's `open` reads: that would clear the filter
   // being typed and the row highlighted.
   const isOpen = computed(() => !!props.open);
@@ -145,6 +184,7 @@ export function PickerList(props: {
     if (!isOpen()) return;
     untracked(() => {
       query.set("");
+      tab.set(tabForValue());
       const chosen = rows().findIndex((item) => item.value === props.value && !item.disabled);
       // No chosen row (a menu of actions, or a value that is none of the rows): none highlighted.
       active.set(chosen);
@@ -217,7 +257,17 @@ export function PickerList(props: {
           class="mb-1 rounded-full border border-input px-3 py-1.5 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder"
         />
       </If>
-      <If when={props.label}>
+      <If when={!query().trim() && activeTabs().length > 0 && Boolean(props.renderTabs)}>
+        <View class="pb-1" style={{ paddingHorizontal: (props.inset ?? 0) + 8 }}>
+          {props.renderTabs?.({
+            items: activeTabs(),
+            value: tab() || activeTabs()[0]?.id || "",
+            onChange: selectTab,
+            testID: props.part("tabs"),
+          })}
+        </View>
+      </If>
+      <If when={props.label && activeTabs().length === 0}>
         {/* Spaced capitals, upper-cased here: text is measured as written. */}
         <Text class="px-3 pb-1 pt-1.5 font-mono text-(--text-11) tracking-[0.16em] text-muted-foreground" style={{ marginHorizontal: props.inset ?? 0 }}>
           {String(props.label ?? "").toLocaleUpperCase()}

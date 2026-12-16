@@ -26,7 +26,9 @@ const (
 	// JournalTypeTopicPluginsUpdated records the plugins loaded in a topic. A reader that does
 	// not know the type skips the event.
 	JournalTypeTopicPluginsUpdated = "topic_plugins_updated"
-	JournalTypeTopicDeleted        = "topic_deleted"
+	// JournalTypeTopicCoderUpdated records direct-coder session state updates for a topic.
+	JournalTypeTopicCoderUpdated = "topic_coder_updated"
+	JournalTypeTopicDeleted      = "topic_deleted"
 )
 
 type JournalPayload struct {
@@ -153,6 +155,11 @@ func normalizeJournalTopic(topic TopicInfo) TopicInfo {
 	topic.ID = strings.TrimSpace(topic.ID)
 	topic.JobID = strings.TrimSpace(topic.JobID)
 	topic.Title = strings.TrimSpace(topic.Title)
+	if norm, err := NormalizeTopicCoder(topic.Coder); err == nil {
+		topic.Coder = norm
+	} else {
+		topic.Coder = nil
+	}
 	if !topic.CreatedAt.IsZero() {
 		topic.CreatedAt = topic.CreatedAt.UTC()
 	}

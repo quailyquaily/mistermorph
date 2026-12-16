@@ -55,8 +55,15 @@ export function cronTopicJobGone(models, topic) {
   return jobID !== "" && !models.has(jobID);
 }
 
+const CODER_TITLES = {
+  codex: "Codex",
+  claude: "Claude Code",
+  agy: "Antigravity CLI",
+  grok: "Grok Build",
+};
+
 // The model each TODO item runs with, by its job ID, from GET /todo/tasks: the item's own
-// LLM profile, or the jobs default route (`jobs_default_route`, falling back to
+// direct coder or LLM profile, or the jobs default route (`jobs_default_route`, falling back to
 // `llm_default_route` when absent) when it names none or names one that is no longer configured,
 // which is what the runtime falls back to. A topic that is not in the map has no item any more:
 // a one-time item is gone once it has run, and an item can be deleted.
@@ -83,6 +90,11 @@ export function cronTopicModels(data) {
   for (const task of Array.isArray(data?.tasks) ? data.tasks : []) {
     const id = text(task?.id);
     if (!id) continue;
+    const coder = text(task?.coder).toLowerCase();
+    if (coder && CODER_TITLES[coder]) {
+      models.set(id, { provider: "", model: CODER_TITLES[coder], coder });
+      continue;
+    }
     const profile = text(task?.llm_profile);
     models.set(id, profiles.get(profile) || fallback);
   }

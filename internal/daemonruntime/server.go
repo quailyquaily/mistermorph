@@ -33,6 +33,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	awarenessdomain "github.com/quailyquaily/mistermorph/internal/awareness"
 	"github.com/quailyquaily/mistermorph/internal/chatinfo"
+	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	cronstore "github.com/quailyquaily/mistermorph/internal/cron"
 	"github.com/quailyquaily/mistermorph/internal/filecache"
@@ -230,6 +231,8 @@ type TaskTopicRoutes struct {
 	SetTopicTags func(topicID string, tags []string) (TopicInfo, error)
 	// SetTopicPlugins replaces the plugins loaded in a topic; nil when the runtime keeps none.
 	SetTopicPlugins func(topicID string, plugins []string) (TopicInfo, error)
+	// UpdateTopicCoder updates direct-coder session options (approval policy or session reset) on a coder topic.
+	UpdateTopicCoder func(topicID string, req UpdateTopicCoderRequest) (TopicInfo, error)
 	// TopicLayout and SetTopicLayout read and replace how the tag view is arranged; nil when the
 	// runtime keeps no layout.
 	TopicLayout    func() (topicstate.Layout, error)
@@ -1649,6 +1652,7 @@ func handleTodoTasks(w http.ResponseWriter, r *http.Request, cronPath string, st
 			"heartbeat_enabled": todoRuntimeSettings(settingsReader).GetBool("heartbeat.enabled"),
 			"llm_default_route": defaultRoute,
 			"llm_profiles":      profiles,
+			"available_coders":  todoAvailableCoders(settingsReader),
 			"chat_options":      todoChatOptions(r.Context(), stateDir, contactsDir, mode),
 			"runs":              cronstore.Runs(cronPath),
 		}
@@ -1714,6 +1718,7 @@ func handleTodoTasks(w http.ResponseWriter, r *http.Request, cronPath string, st
 			"heartbeat_enabled": todoRuntimeSettings(settingsReader).GetBool("heartbeat.enabled"),
 			"llm_default_route": defaultRoute,
 			"llm_profiles":      profiles,
+			"available_coders":  todoAvailableCoders(settingsReader),
 			"chat_options":      todoChatOptions(r.Context(), stateDir, contactsDir, mode),
 			"runs":              cronstore.Runs(cronPath),
 		}
@@ -1739,6 +1744,16 @@ func todoStoreErrorStatus(err error, fallback int) int {
 		return http.StatusConflict
 	}
 	return fallback
+}
+
+func todoAvailableCoders(settingsReader agentsettings.Reader) map[string]bool {
+	coderEnv := coderEnvFromSettings(settingsReader)
+	out := make(map[string]bool, len(coderusage.Backends))
+	for _, backend := range coderusage.Backends {
+		_, _, err := findCoderCommand(backend, coderEnv)
+		out[backend] = err == nil
+	}
+	return out
 }
 
 func todoChatOptions(ctx context.Context, stateDir string, contactsDir string, mode string) []todoChatOption {

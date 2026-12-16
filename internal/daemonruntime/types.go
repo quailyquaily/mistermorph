@@ -39,6 +39,13 @@ type SubmitTaskRequest struct {
 	// one: kept in memory only, out of the journal and the memories, on the `privacy` route's
 	// model, and gone with its history when it is left. It changes nothing in an existing topic.
 	Incognito bool `json:"incognito,omitempty"`
+	// Coder starts a new topic (when TopicID is empty) as a direct coding-CLI session
+	// ("codex", "claude", "agy", or "grok") without outer LLM turns.
+	Coder string `json:"coder,omitempty"`
+	// CoderBypassApprovals optionally overrides the initial approval policy of a new direct-coder topic.
+	CoderBypassApprovals *bool `json:"coder_bypass_approvals,omitempty"`
+	// StartedFrom marks a new topic (when TopicID is empty) as started from Solo ("_solo").
+	StartedFrom string `json:"started_from,omitempty"`
 }
 
 type FileReference = taskdomain.FileReference
@@ -101,6 +108,11 @@ type ReplaceTaskResponse struct {
 
 type CreateTopicRequest struct {
 	Title string `json:"title,omitempty"`
+}
+
+type UpdateTopicCoderRequest struct {
+	BypassApprovals *bool `json:"bypass_approvals,omitempty"`
+	ResetSession    bool  `json:"reset_session,omitempty"`
 }
 
 type StopTaskRequest struct {
@@ -211,6 +223,9 @@ type TopicInfo = taskdomain.TopicInfo
 
 // TopicAvatar is who works in a topic (taskdomain.TopicAvatar).
 type TopicAvatar = taskdomain.TopicAvatar
+
+// TopicCoder binds a topic directly to a coding CLI session (taskdomain.TopicCoder).
+type TopicCoder = taskdomain.TopicCoder
 
 const (
 	ConsoleDefaultTopicID      = "default"

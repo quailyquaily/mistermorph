@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 )
 
@@ -32,6 +33,8 @@ type ThreadRequest struct {
 	// Role is the ID of the role a new thread's avatar takes, with the avatars on a role set; ""
 	// otherwise, and for an existing thread, which keeps who it is.
 	Role string
+	// Coder optionally starts a new thread directly as a coding-CLI session ("codex", "claude", "agy", "grok").
+	Coder string
 }
 
 // ThreadStarted is the thread's task as it was submitted.
@@ -87,11 +90,16 @@ func (t *WorkThreadTool) ParameterSchema() string {
 		"task":      prop("string", "What the thread should do, complete and self-contained: the goal, what to look at, what to report back."),
 		"workspace": prop("string", "The thread's workspace folder: an absolute path or one starting with ~/."),
 		"topic_id":  prop("string", "An existing thread's topic ID, to give it more work instead of starting a new one."),
+		"coder": map[string]any{
+			"type":        "string",
+			"enum":        []string{taskdomain.TopicCoderCodex, taskdomain.TopicCoderClaude, taskdomain.TopicCoderAgy, taskdomain.TopicCoderGrok},
+			"description": "Optional direct coding CLI ('codex', 'claude', 'agy', or 'grok') for a new thread when the user explicitly asks to run a dedicated coding-CLI session.",
+		},
 	}
-	// With the avatars on a role set, a new thread takes a role. It is offered only then.
+	// With the avatars on a role set, a new non-coder thread takes a role. It is offered only then.
 	if roles := t.deps.threadRoles(); len(roles) > 0 {
 		role := agent.RoleParamSchema("a new thread", roles)
-		role["description"] = role["description"].(string) + " Required for a new thread; a thread continued with topic_id keeps the role it has."
+		role["description"] = role["description"].(string) + " Required for a new thread unless coder is set; a thread continued with topic_id keeps the role it has."
 		properties["role"] = role
 	}
 	return schema(properties, "task", "workspace")
@@ -101,7 +109,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	if err := checkCall(ctx, t.Name(), t.deps); err != nil {
 		return "", err
 	}
-	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id", "role"); err != nil {
+	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id", "role", "coder"); err != nil {
 		return "", err
 	}
 	if t.start == nil {
@@ -122,11 +130,20 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	if topicID == "" && title == "" {
 		return "", fmt.Errorf("title is required for a new thread")
 	}
+	coder := ""
+	if rawCoder := stringParam(params, "coder"); rawCoder != "" {
+		validCoder, ok := taskdomain.ValidTopicCoderBackend(rawCoder)
+		if !ok {
+			return "", fmt.Errorf("unsupported coder %q (must be codex, claude, agy, or grok)", rawCoder)
+		}
+		coder = validCoder
+	}
 	// A new thread's avatar takes a role while the avatars are on a role set: a call without one,
 	// or with one the set does not have, fails and is told the roles. An existing thread keeps
-	// who it is, and with the avatars on a name set a role is not used.
+	// who it is, with the avatars on a name set a role is not used, and a direct coder thread does
+	// not require an outer avatar role.
 	roleID := ""
-	if roles := t.deps.threadRoles(); len(roles) > 0 && topicID == "" {
+	if roles := t.deps.threadRoles(); len(roles) > 0 && topicID == "" && (coder == "" || stringParam(params, "role") != "") {
 		role, err := agent.PickRole(params, roles)
 		if err != nil {
 			return "", err
@@ -138,7 +155,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		return "", err
 	}
 	if topicID != "" {
-		if err := t.deps.checkThreadTopic(ctx, topicID, dir); err != nil {
+		if err := t.deps.checkThreadTopic(ctx, topicID, dir, coder); err != nil {
 			return "", err
 		}
 	}
@@ -149,6 +166,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		WorkspaceDir: dir,
 		OriginTaskID: strings.TrimSpace(t.deps.RunID),
 		Role:         roleID,
+		Coder:        coder,
 	})
 	if err != nil {
 		return "", err
@@ -203,7 +221,7 @@ func (d *Deps) threadWorkspace(raw string) (string, error) {
 // checkThreadTopic refuses an existing topic Solo may not give work to: one that is gone, one the
 // runtime keeps for itself (Solo, Awareness, TODO items', agents'), or one that works in another
 // workspace than the one asked for.
-func (d *Deps) checkThreadTopic(ctx context.Context, topicID, dir string) error {
+func (d *Deps) checkThreadTopic(ctx context.Context, topicID, dir, coder string) error {
 	if daemonruntime.IsReservedTopicID(topicID) {
 		return fmt.Errorf("%s is not a topic a work thread can run in; start a new thread instead", topicID)
 	}
@@ -213,6 +231,14 @@ func (d *Deps) checkThreadTopic(ctx context.Context, topicID, dir string) error 
 	topic, ok := d.Topics.GetTopic(topicID)
 	if !ok || topic == nil || topic.DeletedAt != nil || topic.ID != topicID {
 		return fmt.Errorf("no topic %s", topicID)
+	}
+	if coder != "" {
+		if topic.Coder == nil {
+			return fmt.Errorf("topic %s is not a direct coder thread; omit coder to continue it, or start a new thread", topicID)
+		}
+		if topic.Coder.Backend != coder {
+			return fmt.Errorf("topic %s runs %s, not %s; omit coder to continue it, or start a new thread", topicID, topic.Coder.Backend, coder)
+		}
 	}
 	if d.TopicWorkspace == nil {
 		return nil

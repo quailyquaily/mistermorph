@@ -15,6 +15,7 @@
 import { cleanup, computed, Image, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
 import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
 import { ContactProfileImage } from "../../components/shared/ContactProfileImage";
+import { LogoMark } from "../../components/shared/LogoMark";
 import { gutterX, IndexSearch } from "../../components/knowledge/parts";
 import { FadeText } from "../../components/motion/FadeText";
 import { AdjustingClock, type ClockProbe } from "../../components/motion/AdjustingClock";
@@ -359,18 +360,36 @@ export function TopicSidebar(props: {
           <If
             when={view() === "agents"}
             else={
-              <If
-                when={c.isCronTopicID(topic()?.id) && !topic()?.icon}
-                else={
-                  <Image class="overflow-hidden"
-                    src={c.topicIcon(topic())}
-                    accessibilityElementsHidden
-                    style={{ width: 20, height: 20, tintColor: subtleTint() }}
-                  />
-                }
-              >
-                <Icon name="PhAlarm" size={20} color="subtle" />
-              </If>
+              <View class="relative size-5 items-center justify-center" accessibilityElementsHidden>
+                <View class="size-5 items-center justify-center overflow-hidden">
+                  <If
+                    when={c.isCronTopicID(topic()?.id) && !topic()?.icon}
+                    else={
+                      <Image
+                        class="overflow-hidden"
+                        src={c.topicIcon(topic())}
+                        accessibilityElementsHidden
+                        testID={`chat-topic-icon-${topicID()}`}
+                        style={{ width: 20, height: 20, tintColor: subtleTint() }}
+                      />
+                    }
+                  >
+                    <Icon name="PhAlarm" size={20} color="subtle" testID={`chat-topic-icon-${topicID()}`} />
+                  </If>
+                </View>
+                <If when={c.topicCoderMeta?.(topic())}>
+                  {(meta) => (
+                    <View class="absolute -bottom-0.5 -right-1">
+                      <LogoMark
+                        src={meta().logo}
+                        shape="circle"
+                        size={12}
+                        testID={`chat-topic-coder-logo-${topicID()}`}
+                      />
+                    </View>
+                  )}
+                </If>
+              </View>
             }
           >
             <ContactProfileImage

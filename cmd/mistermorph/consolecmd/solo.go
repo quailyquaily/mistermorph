@@ -127,10 +127,11 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 			generation.release()
 		}
 	}()
-	if !canSubmitGeneration(generation) {
+	reqCoder := strings.ToLower(strings.TrimSpace(req.Coder))
+	topicID := strings.TrimSpace(req.TopicID)
+	if !canSubmitGeneration(generation) && reqCoder == "" && !r.isDirectCoderTopic(topicID) {
 		return ownertools.ThreadStarted{}, fmt.Errorf("the runtime cannot run tasks now")
 	}
-	topicID := strings.TrimSpace(req.TopicID)
 	title := strings.TrimSpace(req.Title)
 	continued := topicID != ""
 	createdTopic := false
@@ -143,6 +144,23 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		if strings.TrimSpace(topic.Title) != "" {
 			title = strings.TrimSpace(topic.Title)
 		}
+		avatar = topic.Avatar
+	} else if reqCoder != "" {
+		resolvedDir, _, dirErr := r.resolveDirectCoderWorkspaceDir(generation, "", req.WorkspaceDir)
+		if dirErr != nil {
+			return ownertools.ThreadStarted{}, dirErr
+		}
+		req.WorkspaceDir = resolvedDir
+		topic, err := r.store.CreateCoderTopic(title, daemonruntime.ConsoleSoloTopicID, req.Role, daemonruntime.TopicCoder{
+			Backend:         reqCoder,
+			WorkspaceDir:    resolvedDir,
+			BypassApprovals: consoleDefaultCoderBypassApprovals(generation.reader, reqCoder),
+		})
+		if err != nil {
+			return ownertools.ThreadStarted{}, err
+		}
+		topicID = topic.ID
+		createdTopic = true
 		avatar = topic.Avatar
 	} else {
 		topic, err := r.store.CreateThreadTopicWithRole(title, daemonruntime.ConsoleSoloTopicID, req.Role)

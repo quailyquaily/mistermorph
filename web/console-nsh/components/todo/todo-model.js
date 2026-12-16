@@ -4,6 +4,8 @@
 import { consoleUserLabel } from "../../lib/core/console-user.js";
 import { currentLocale, translate } from "../../lib/core/context.js";
 import { isValidCronExpression } from "../../lib/core/cron.js";
+import { coderBackendOfProfileValue, coderMeta, coderProfileValue } from "../../lib/coderTopics";
+import { CODERS } from "../observe/coder-quota";
 import channelDiscordLogoURL from "../../assets/images/channels/discord.svg";
 import channelWeChatLogoURL from "../../assets/images/channels/wechat.svg";
 import channelWhatsAppLogoURL from "../../assets/images/channels/whatsapp.svg";
@@ -531,6 +533,7 @@ function normalizeTask(item = {}, fallbackTitle = DEFAULT_TODO_TITLE) {
   const cron = trimText(item.cron);
   const recurring = inferRecurringState(cron);
   const triggers = normalizeTriggers(item.triggers);
+  const coder = coderMeta(item.coder)?.backend || "";
   return {
     _key: nextTaskKey(),
     id: trimText(item.id),
@@ -541,7 +544,8 @@ function normalizeTask(item = {}, fallbackTitle = DEFAULT_TODO_TITLE) {
     tz: trimText(item.tz),
     content: trimText(item.content),
     chat_id: trimText(item.chat_id),
-    llm_profile: trimText(item.llm_profile),
+    llm_profile: coder ? "" : trimText(item.llm_profile),
+    coder,
     workspace_dir: trimText(item.workspace_dir),
     bash_env: normalizeBashEnv(item.bash_env),
     // Kept by the runtime's store, never sent back: when the scheduler last started the task and
@@ -801,9 +805,14 @@ function serializeTask(task, fallbackTitle = DEFAULT_TODO_TITLE) {
   if (chatID) {
     out.chat_id = chatID;
   }
-  const llmProfile = trimText(task?.llm_profile);
-  if (llmProfile) {
-    out.llm_profile = llmProfile;
+  const coder = coderMeta(task?.coder)?.backend || "";
+  if (coder) {
+    out.coder = coder;
+  } else {
+    const llmProfile = trimText(task?.llm_profile);
+    if (llmProfile) {
+      out.llm_profile = llmProfile;
+    }
   }
   const workspaceDir = trimText(task?.workspace_dir);
   if (workspaceDir) {
@@ -1868,6 +1877,27 @@ function updateTaskField(task, field, value) {
   task[field] = String(value || "");
 }
 
+function updateTaskModelOrCoder(task, value) {
+  if (!task) {
+    return EDIT_NONE;
+  }
+  const coder = coderBackendOfProfileValue(value);
+  if (coder) {
+    if (task.coder === coder && !trimText(task.llm_profile)) {
+      return EDIT_NONE;
+    }
+    task.coder = coder;
+    task.llm_profile = "";
+    return;
+  }
+  const nextProfile = trimText(value);
+  if (!trimText(task.coder) && trimText(task.llm_profile) === nextProfile) {
+    return EDIT_NONE;
+  }
+  task.coder = "";
+  task.llm_profile = nextProfile;
+}
+
 function updateTaskEnabled(task, value) {
   if (!task) {
     return EDIT_NONE;
@@ -1936,14 +1966,34 @@ function chatItem(items, task) {
   );
 }
 
-function llmProfileMenuItems(jobsDefaultRouteModel, profiles, vendorMeta) {
+function llmProfileMenuItems(jobsDefaultRouteModel, profiles, vendorMeta, availableCoders = {}) {
   const defaultVendor = vendorMeta(jobsDefaultRouteModel);
+  const avail = availableCoders && typeof availableCoders === "object" ? availableCoders : {};
+  const coderItems = [];
+  for (const entry of CODERS) {
+    if (!avail[entry.backend]) {
+      continue;
+    }
+    const meta = coderMeta(entry.backend);
+    if (!meta) {
+      continue;
+    }
+    coderItems.push({
+      id: `llm-coder-${meta.backend}`,
+      title: meta.title,
+      value: coderProfileValue(meta.backend),
+      group: "coders",
+      llmProfile: true,
+      image: meta.logo,
+    });
+  }
   return [
     {
       id: "llm-profile-none",
       title: t("todo_llm_profile_none"),
       subtitle: jobsDefaultRouteModel,
       value: "",
+      group: "models",
       llmProfile: true,
       image: defaultVendor.icon || undefined,
       icon: defaultVendor.icon ? undefined : "PhCpu",
@@ -1955,15 +2005,30 @@ function llmProfileMenuItems(jobsDefaultRouteModel, profiles, vendorMeta) {
         title: profile.name,
         subtitle: profile.modelName,
         value: profile.name,
+        group: "models",
         llmProfile: true,
         image: vendor.icon || undefined,
         icon: vendor.icon ? undefined : "PhCpu",
       };
     }),
+    ...coderItems,
   ];
 }
 
 function llmProfileItem(items, task) {
+  const coder = coderMeta(task?.coder);
+  if (coder) {
+    const value = coderProfileValue(coder.backend);
+    return (
+      items.find((item) => item.value === value) || {
+        id: `llm-coder-current-${coder.backend}`,
+        title: coder.title,
+        value,
+        llmProfile: true,
+        image: coder.logo,
+      }
+    );
+  }
   const profile = trimText(task?.llm_profile);
   if (!profile) {
     return items[0];
@@ -2006,6 +2071,7 @@ export {
   normalizeTaskBeforeSave,
   taskTitle,
   updateTaskField,
+  updateTaskModelOrCoder,
   updateTaskEnabled,
   updateScheduleMode,
   updateAtInput,

@@ -8,6 +8,8 @@
 import type { JSX } from "nsh";
 import { cleanup, effect, Image, signal, Text, token, untracked, View } from "nsh";
 import { WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
+import { LogoMark } from "../../components/shared/LogoMark";
+import { coderMeta, coderMetaByTitleOrBackend, topicCoder, type CoderMeta } from "../../lib/coderTopics";
 import { t } from "../../components/chat/i18n";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { FadeText } from "../../components/motion/FadeText";
@@ -125,6 +127,8 @@ function Row(props: {
   icon: JSX.Element;
   /** Who works in the topic: its logo leads the row in place of `icon`, its name opens the note. */
   avatar?: RowAvatar | null;
+  /** Direct coding CLI bound to the topic or job: shown as a small badge at the icon's bottom-right corner. */
+  coder?: CoderMeta | null;
   mobile: boolean;
   /** Its topic is the one open beside the list. */
   selected?: boolean;
@@ -139,9 +143,18 @@ function Row(props: {
   const name = () => [props.title, note()].filter(Boolean).join(", ");
   const content = () => (
     <>
-      <View class="size-5 items-center justify-center overflow-hidden" accessibilityElementsHidden>
-        <If when={props.avatar} else={props.icon}>
-          <WorkerProfileImage profileImageStyle={props.avatar?.style ?? ""} size={20} testID={`${props.testID}-avatar`} />
+      <View class="relative size-5 items-center justify-center" accessibilityElementsHidden>
+        <View class="size-5 items-center justify-center overflow-hidden">
+          <If when={props.avatar} else={props.icon}>
+            <WorkerProfileImage profileImageStyle={props.avatar?.style ?? ""} size={20} testID={`${props.testID}-avatar`} />
+          </If>
+        </View>
+        <If when={props.coder}>
+          {(meta) => (
+            <View class="absolute -bottom-0.5 -right-1">
+              <LogoMark src={meta().logo} shape="circle" size={12} testID={`${props.testID}-coder-logo`} />
+            </View>
+          )}
         </If>
       </View>
       <View class="min-w-0 flex-1 gap-px">
@@ -187,6 +200,17 @@ function Row(props: {
   );
 }
 
+function coderOfTopic(topic: any): CoderMeta | null {
+  const coder = topicCoder(topic);
+  if (coder) return coderMeta(coder.backend);
+  if (!topic?.llm_provider && topic?.llm_model) return coderMetaByTitleOrBackend(topic.llm_model);
+  return null;
+}
+
+function rowTopicIcon(topic: any): JSX.Element {
+  return <Image class="overflow-hidden" src={topicIcon(topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />;
+}
+
 export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; selected?: boolean; onOpen: (row: SoloThreadRow) => void; focus?: AccordionFocus }) {
   return (
     <Row
@@ -195,8 +219,9 @@ export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; 
       dot={threadDot(props.row.state)}
       mobile={props.mobile}
       selected={props.selected}
-      icon={<Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />}
+      icon={rowTopicIcon(props.row.topic)}
       avatar={avatarOf(props.row.topic)}
+      coder={coderOfTopic(props.row.topic)}
       onPress={() => props.onOpen(props.row)}
       focus={props.focus}
       testID={`solo-thread-${props.row.id}`}
@@ -213,8 +238,9 @@ export function SoloPinnedRowView(props: { row: SoloThreadRow; mobile: boolean; 
       dot={threadDot(props.row.state)}
       mobile={props.mobile}
       selected={props.selected}
-      icon={<Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />}
+      icon={rowTopicIcon(props.row.topic)}
       avatar={avatarOf(props.row.topic)}
+      coder={coderOfTopic(props.row.topic)}
       onPress={() => props.onOpen(props.row)}
       testID={`solo-pinned-${props.row.id}`}
     />
@@ -235,6 +261,7 @@ export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; select
         </If>
       }
       avatar={avatarOf(props.row.topic)}
+      coder={coderOfTopic(props.row.topic)}
       onPress={props.row.topicID ? () => props.onOpen(props.row) : undefined}
       testID={`solo-job-${props.row.jobID}`}
     />

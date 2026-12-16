@@ -213,6 +213,8 @@ func normalizeTask(task Task, stored *Task) Task {
 	}
 	task.Uses = normalizeUses(task.Uses)
 	task.Join = strings.ToLower(strings.TrimSpace(task.Join))
+	task.LLMProfile = strings.TrimSpace(task.LLMProfile)
+	task.Coder = strings.ToLower(strings.TrimSpace(task.Coder))
 	return task
 }
 

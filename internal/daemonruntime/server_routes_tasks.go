@@ -645,6 +645,47 @@ func (routes *routeRegistration) registerTaskRoutes() {
 			_ = json.NewEncoder(w).Encode(loaded)
 			return
 		}
+		if strings.HasSuffix(suffix, "/coder") {
+			if r.Method != http.MethodPut {
+				w.Header().Set("Allow", "PUT")
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			id := strings.TrimSuffix(suffix, "/coder")
+			if id == "" || strings.Contains(id, "/") {
+				http.Error(w, "missing topic_id", http.StatusBadRequest)
+				return
+			}
+			if opts.UpdateTopicCoder == nil {
+				http.Error(w, "topic coder settings are unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			var req UpdateTopicCoderRequest
+			if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+			updated, err := opts.UpdateTopicCoder(id, req)
+			if err != nil {
+				if errors.Is(err, ErrTopicNotFound) {
+					http.NotFound(w, r)
+					return
+				}
+				if errors.Is(err, ErrTopicBusy) || errors.Is(err, ErrTopicRunning) {
+					http.Error(w, strings.TrimSpace(err.Error()), http.StatusConflict)
+					return
+				}
+				if msg, ok := badRequestMessage(err); ok {
+					http.Error(w, msg, http.StatusBadRequest)
+					return
+				}
+				http.Error(w, strings.TrimSpace(err.Error()), http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(updated)
+			return
+		}
 		if strings.HasSuffix(suffix, "/stop") {
 			if r.Method != http.MethodPost {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

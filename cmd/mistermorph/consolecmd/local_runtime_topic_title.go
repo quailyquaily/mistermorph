@@ -24,6 +24,9 @@ func (r *consoleLocalRuntime) regenerateTopicTitle(ctx context.Context, generati
 	if r.store.TopicIncognito(topicID) {
 		return daemonruntime.TopicInfo{}, daemonruntime.BadRequest("an incognito topic is not named by a model")
 	}
+	if r.isDirectCoderTopic(topicID) {
+		return daemonruntime.TopicInfo{}, daemonruntime.BadRequest("a direct coder topic is not named by an outer model")
+	}
 	if _, busy := r.topicTitleRegenerations.LoadOrStore(topicID, struct{}{}); busy {
 		return daemonruntime.TopicInfo{}, daemonruntime.ErrTopicTitleBusy
 	}
@@ -73,6 +76,9 @@ func (r *consoleLocalRuntime) suggestTopicTitle(ctx context.Context, generation 
 	if r.store.TopicIncognito(topicID) {
 		return daemonruntime.TopicTitleSuggestion{}, daemonruntime.BadRequest("an incognito topic is not named by a model")
 	}
+	if r.isDirectCoderTopic(topicID) {
+		return daemonruntime.TopicTitleSuggestion{}, daemonruntime.BadRequest("a direct coder topic is not named by an outer model")
+	}
 	input := consoleTopicTitleInput(r.store.TopicTitleTasks(topicID, 6))
 	if input == "" {
 		return daemonruntime.TopicTitleSuggestion{}, daemonruntime.BadRequest("topic has no conversation to name")
@@ -119,6 +125,12 @@ func (r *consoleLocalRuntime) recordCronTopicRun(generation *consoleLocalRuntime
 		if err != nil {
 			logger.Debug("console_cron_topic_workspace_update_failed", "topic_id", run.TopicID, "error", err.Error())
 		}
+	}
+	if run.Coder != "" {
+		if topic, ok := r.store.GetTopic(run.TopicID); ok && topic != nil && topic.DeletedAt == nil && topic.LLMTitleGeneratedAt == nil {
+			_ = r.store.SetCronTopicIconFromLLM(run.TopicID, "code")
+		}
+		return
 	}
 	r.maybeGenerateCronTopicIcon(generation, run.TopicID, run.Task)
 }

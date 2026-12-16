@@ -97,6 +97,10 @@ func (p *consoleAwarenessProgress) OnStream(event llm.StreamEvent) error {
 	return p.tracker.Handle(event, p.streamer.Handle)
 }
 
+func (p *consoleAwarenessProgress) DirectTextSnapshot(text string) {
+	_ = p.replySink.Update(context.Background(), text)
+}
+
 func (p *consoleAwarenessProgress) PlanStepUpdate(runCtx *agent.Context, _ agent.PlanStepUpdate) {
 	plan := consoleTaskPlan(nil, runCtx)
 	p.trace.RecordPlan(plan)

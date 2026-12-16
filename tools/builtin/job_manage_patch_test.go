@@ -555,3 +555,32 @@ func TestJobManageRejectsInvalidTriggersAndUses(t *testing.T) {
 		})
 	}
 }
+
+func TestJobManageDirectCoderAddGetAndUpdate(t *testing.T) {
+	d := newTodoDispatch(t)
+	added := d.mustCall(`{"action":"add_recurring","title":"Factory sweep","content":"Build pending items","cron":"0 3 * * *","coder":"claude"}`)
+	task := added["task"].(map[string]any)
+	id := stringOr(task["id"])
+	if id == "" || task["coder"] != "claude" {
+		t.Fatalf("added task = %+v, want coder=claude", task)
+	}
+
+	fetched := d.mustCall(`{"action":"get","id":"` + id + `"}`)
+	if got := fetched["task"].(map[string]any); got["coder"] != "claude" {
+		t.Fatalf("get task = %+v, want coder=claude", got)
+	}
+
+	updated := d.mustCall(`{"action":"update","id":"` + id + `","coder":"CODEX"}`)
+	if got := updated["task"].(map[string]any); got["coder"] != "codex" {
+		t.Fatalf("updated task = %+v, want coder=codex", got)
+	}
+
+	cleared := d.mustCall(`{"action":"update","id":"` + id + `","coder":""}`)
+	if got := cleared["task"].(map[string]any); got["coder"] != nil && got["coder"] != "" {
+		t.Fatalf("cleared task = %+v, want empty coder", got)
+	}
+
+	if _, err := d.call(context.Background(), `{"action":"update","id":"`+id+`","coder":"vim"}`); err == nil || !strings.Contains(err.Error(), "unsupported coder") {
+		t.Fatalf("expected unsupported coder error, got %v", err)
+	}
+}

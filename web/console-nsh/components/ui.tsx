@@ -26,7 +26,7 @@ import { dismissNotice, isNetworkErrorMessage, noticeState, pushNotice } from ".
 import { CARD_CORNERS, CONTINUOUS, CONTROL_CORNERS, cornersClass, fittingRadius, nestedRadius, POPOVER_CORNERS, RADIUS, TRACK_CORNERS, WEB_SAFE_CONTINUOUS } from "./corners";
 import { drawFabMark, FAB_MARK, FAB_MARK_SIZE, type FabMarkCorner } from "./fabMark";
 import { FILLED_ICONS, ICONS, type IconName } from "./icons";
-import { PickerList, type PickerItem, type PickerProbe } from "./shared/PickerList";
+import { PickerList, type PickerItem, type PickerProbe, type PickerTab } from "./shared/PickerList";
 import { withAlpha } from "./motion/color";
 import { cachedToken, shadowColor, solidBox, SOLID_SHADOWS, solidStateStyles, type SolidTone } from "./solidLook";
 import { BorderBeam, type BeamTone } from "./motion/BorderBeam";
@@ -1553,6 +1553,8 @@ export function PopupList(props: {
   onClose: () => void;
   label?: string;
   items: PickerItem[];
+  /** Optional tab groups over the rows when 2+ tabs are provided. */
+  tabs?: PickerTab[];
   /** The chosen item's value, marked in the list; none for a menu of commands. */
   value?: string;
   onChoose: (value: string) => void;
@@ -1608,6 +1610,10 @@ export function PopupList(props: {
             open={props.open}
             accessibilityLabel={props.label ?? ""}
             role={props.role}
+            tabs={props.tabs}
+            renderTabs={(state) => (
+              <Tabs equal narrow items={state.items} value={state.value} onChange={state.onChange} testID={state.testID} />
+            )}
             filterPlaceholder={props.filterPlaceholder}
             filterAutoFocus={false}
             emptyText={props.emptyText}

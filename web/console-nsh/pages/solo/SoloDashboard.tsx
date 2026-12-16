@@ -21,7 +21,7 @@ import { computed, Scroll, Text, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { Accordion, ACCORDION_TITLE_INSET, type AccordionFocus } from "../../components/shared/Accordion";
-import { BackButton, TipButton, Tip } from "../../components/ui";
+import { BackButton, BAR_ICON_SIZE, circleButtonClass, Icon, TipButton, Tip } from "../../components/ui";
 import { SOLO_PREVIEW_ROWS } from "../../lib/core/solo-overview.js";
 import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
 import { soloJobs, soloJobsError, soloJobsStatus, soloThreadsError, soloThreadsStatus, useSoloPinnedOrder, useSoloWork, type SoloThreadGroup } from "./soloWork";
@@ -81,6 +81,7 @@ export function SoloDashboard(props: {
   onOpenChange: (open: SoloThreadGroup[]) => void;
   onOpenTopic: (id: string, topic: any) => void;
   onSeeAll: (page: "threads" | "jobs") => void;
+  onNewThread?: () => void;
   mobile: boolean;
   /**
    * The wide window's column only. `selected`: the topic open beside it, whose rows are the selected
@@ -145,6 +146,18 @@ export function SoloDashboard(props: {
           {/* The way back from a thread: the regular back button. On Solo itself there is none, and the head keeps its height. */}
           <If when={!props.home?.selected}>
             <BackButton title={t("chat_back_to_solo")} onPress={() => props.home?.onPress()} testID="solo-home" />
+          </If>
+          <View class="flex-1" />
+          <If when={Boolean(props.onNewThread)}>
+            <TipButton
+              onPress={() => props.onNewThread?.()}
+              accessibilityLabel={t("solo_thread_new")}
+              tooltip={<Tip text={t("solo_thread_new")} />}
+              testID="solo-threads-new"
+              class={circleButtonClass()}
+            >
+              <Icon name="PhPlus" size={BAR_ICON_SIZE} color="subtle" />
+            </TipButton>
           </If>
         </View>
       </If>

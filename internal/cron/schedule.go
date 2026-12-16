@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/todo"
 )
 
@@ -270,6 +271,14 @@ func ValidateTask(task Task) error {
 	}
 	if err := validateTaskWorkspaceDir(task.WorkspaceDir); err != nil {
 		return fmt.Errorf("task %s: %w", id, err)
+	}
+	if rawCoder := strings.TrimSpace(task.Coder); rawCoder != "" {
+		if _, ok := taskdomain.ValidTopicCoderBackend(rawCoder); !ok {
+			return fmt.Errorf("task %s: unsupported coder %q (must be codex, claude, agy or grok)", id, rawCoder)
+		}
+		if strings.TrimSpace(task.LLMProfile) != "" {
+			return fmt.Errorf("task %s: coder and llm_profile cannot both be set", id)
+		}
 	}
 	return nil
 }
