@@ -241,8 +241,12 @@ impl Shell {
         self.state = State::Starting;
         // The app's next engine starts without the monitor: no sample of this one is shown as its.
         self.desktop.set_vm_monitor(None);
-        self.desktop.canvas.close_all();
+        // Stop and synchronously join the old engine thread first (`AppView::stop` ->
+        // `Surface::stop` -> `Engine::drop` closes its `HostSender`s and joins the thread) so no
+        // settling canvas load can queue `morph.canvas.open` behind `close_all`, then tear down
+        // every companion window it opened.
         self.app.read(cx).stop();
+        self.desktop.canvas.close_all();
         cx.notify();
         let desktop = self.desktop.clone();
         std::thread::spawn(move || {

@@ -12,7 +12,7 @@ use std::{
     ffi::OsStr,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -39,6 +39,10 @@ pub const MAX_STDOUT_LINE: usize = 128 * 1024;
 const MAX_QUEUED_STDIN_BYTES: usize = 8 * MAX_STDIN_LINE;
 /// Total deadline for graceful `close` + EOF before `SIGKILL` and reaping.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
+/// Maximum startup stderr bytes retained in memory for failure classification (8 KiB).
+const MAX_STARTUP_STDERR: usize = 8 * 1024;
+/// Bounded wait for `canvas-stderr` to reach EOF after a companion exits before `ready`.
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 const WEBVIEW_BIN_NAME: &str = "morph-webview";
 const PROXY_ENV_NAMES: [&str; 9] = [
@@ -61,12 +65,56 @@ enum WriteCmd {
     Close(Vec<u8>),
 }
 
+struct ChildState {
+    proc: Option<Child>,
+    exit_status: Option<ExitStatus>,
+}
+
+impl ChildState {
+    fn new(proc: Child) -> Self {
+        Self {
+            proc: Some(proc),
+            exit_status: None,
+        }
+    }
+
+    fn try_reap(&mut self) -> Option<ExitStatus> {
+        if let Some(proc) = self.proc.as_mut() {
+            match proc.try_wait() {
+                Ok(Some(status)) => {
+                    self.exit_status = Some(status);
+                    self.proc = None;
+                }
+                Ok(None) => return None,
+                Err(_) => {
+                    self.proc = None;
+                }
+            }
+        }
+        self.exit_status
+    }
+
+    fn has_exited(&mut self) -> bool {
+        self.try_reap().is_some() || self.proc.is_none()
+    }
+
+    fn kill_and_wait(&mut self) -> Option<ExitStatus> {
+        if let Some(mut proc) = self.proc.take() {
+            let _ = proc.kill();
+            if let Ok(status) = proc.wait() {
+                self.exit_status = Some(status);
+            }
+        }
+        self.exit_status
+    }
+}
+
 struct CanvasWindow {
     generation: u64,
     writer: Option<mpsc::Sender<WriteCmd>>,
     queued_bytes: Arc<AtomicUsize>,
     writer_closed: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<ChildState>>,
     closing: Arc<AtomicBool>,
 }
 
@@ -77,6 +125,7 @@ enum Request {
         html: String,
         base_url: String,
         emit: CanvasEmitter,
+        alive: Option<Box<dyn Fn() -> bool + Send>>,
         reply: Box<dyn FnOnce(Result<(), String>) + Send>,
     },
     Post {
@@ -321,34 +370,19 @@ fn enqueue_frame(window: &CanvasWindow, bytes: Vec<u8>) -> Result<(), String> {
     Ok(())
 }
 
-fn child_has_exited(child: &Mutex<Option<Child>>) -> bool {
-    let mut guard = lock(child);
-    let Some(proc) = guard.as_mut() else {
-        return true;
-    };
-    if let Ok(Some(_)) = proc.try_wait() {
-        *guard = None;
-        return true;
-    }
-    false
+fn child_has_exited(child: &Mutex<ChildState>) -> bool {
+    lock(child).has_exited()
 }
 
-fn reap_with_deadline(child: &Mutex<Option<Child>>, deadline: Instant) {
+fn reap_with_deadline(child: &Mutex<ChildState>, deadline: Instant) -> Option<ExitStatus> {
     loop {
         {
             let mut guard = lock(child);
-            let Some(proc) = guard.as_mut() else {
-                return;
-            };
-            if let Ok(Some(_)) = proc.try_wait() {
-                *guard = None;
-                return;
+            if guard.has_exited() {
+                return guard.exit_status;
             }
             if Instant::now() >= deadline {
-                let _ = proc.kill();
-                let _ = proc.wait();
-                *guard = None;
-                return;
+                return guard.kill_and_wait();
             }
         }
         std::thread::sleep(Duration::from_millis(15));
@@ -379,17 +413,11 @@ fn shutdown_windows(mut windows: Vec<CanvasWindow>) {
         let expired = Instant::now() >= deadline;
         for window in &windows {
             let mut guard = lock(&window.child);
-            let Some(proc) = guard.as_mut() else {
-                continue;
-            };
-            if let Ok(Some(_)) = proc.try_wait() {
-                *guard = None;
+            if guard.has_exited() {
                 continue;
             }
             if expired {
-                let _ = proc.kill();
-                let _ = proc.wait();
-                *guard = None;
+                let _ = guard.kill_and_wait();
             } else {
                 any_alive = true;
             }
@@ -401,11 +429,31 @@ fn shutdown_windows(mut windows: Vec<CanvasWindow>) {
     }
 }
 
-fn pipe_stderr(stream: Option<impl Read + Send + 'static>, log: &Arc<DesktopLog>) {
+struct StderrCapture {
+    buf: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Receiver<()>,
+}
+
+impl StderrCapture {
+    fn collect(self, log: &DesktopLog) -> String {
+        let _ = self.done.recv_timeout(STDERR_DRAIN_TIMEOUT);
+        let raw = String::from_utf8_lossy(&lock(&self.buf)).into_owned();
+        log.redactor().text(raw.trim())
+    }
+}
+
+fn pipe_stderr(stream: Option<impl Read + Send + 'static>, log: &Arc<DesktopLog>) -> StderrCapture {
+    let capture = Arc::new(Mutex::new(Vec::new()));
+    let (done_tx, done_rx) = mpsc::channel();
     let Some(mut stream) = stream else {
-        return;
+        let _ = done_tx.send(());
+        return StderrCapture {
+            buf: capture,
+            done: done_rx,
+        };
     };
     let log = log.clone();
+    let capture_writer = capture.clone();
     let _ = std::thread::Builder::new().name("canvas-stderr".into()).spawn(move || {
         let mut lines = log.redactor().lines();
         let mut buf = [0u8; 4096];
@@ -413,6 +461,13 @@ fn pipe_stderr(stream: Option<impl Read + Send + 'static>, log: &Arc<DesktopLog>
             match stream.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    {
+                        let mut captured = lock(&capture_writer);
+                        if captured.len() < MAX_STARTUP_STDERR {
+                            let take = (MAX_STARTUP_STDERR - captured.len()).min(n);
+                            captured.extend_from_slice(&buf[..take]);
+                        }
+                    }
                     let ready = lines.push(&buf[..n]);
                     if !ready.is_empty() {
                         log.output(&ready, true);
@@ -424,7 +479,56 @@ fn pipe_stderr(stream: Option<impl Read + Send + 'static>, log: &Arc<DesktopLog>
         if !rest.is_empty() {
             log.output(&rest, true);
         }
+        let _ = done_tx.send(());
     });
+    StderrCapture {
+        buf: capture,
+        done: done_rx,
+    }
+}
+
+/// Classifies a companion process that exited before emitting `{"type":"ready"}` or a structured
+/// `{"type":"error"}` frame. Dynamic-linker failures (`exit 127` with `libwebkit2gtk` / GTK on
+/// `stderr`) map to `missing_webkit`; other non-zero startup exits map to `load_failed`.
+fn classify_startup_failure(status: Option<ExitStatus>, stderr: &str) -> Option<(&'static str, String)> {
+    let detail = crate::desktop_log::compact(stderr, 1000);
+    let lower = detail.to_ascii_lowercase();
+    let code = status.and_then(|s| s.code());
+    let mentions_webkit = lower.contains("libwebkit2gtk")
+        || lower.contains("webkit2gtk")
+        || lower.contains("libjavascriptcoregtk")
+        || lower.contains("libgtk-3");
+    let mentions_missing_lib = lower.contains("cannot open shared object")
+        || lower.contains("error while loading shared libraries")
+        || lower.contains("no such file")
+        || lower.contains("not found");
+
+    if (code == Some(127) && mentions_webkit)
+        || (code.is_some_and(|c| c != 0) && mentions_webkit && mentions_missing_lib)
+    {
+        let message = if detail.is_empty() {
+            "libwebkit2gtk-4.1.so.0 not found".to_owned()
+        } else {
+            detail
+        };
+        return Some(("missing_webkit", message));
+    }
+
+    if let Some(st) = status
+        && !st.success()
+    {
+        let message = if detail.is_empty() {
+            match st.code() {
+                Some(c) => format!("morph-webview exited before ready (exit code {c})"),
+                None => format!("morph-webview exited before ready ({st})"),
+            }
+        } else {
+            detail
+        };
+        return Some(("load_failed", message));
+    }
+
+    None
 }
 
 struct SupervisorWorker {
@@ -449,7 +553,18 @@ impl SupervisorWorker {
         resolve_webview_bin_from(&exe, explicit.as_deref())
     }
 
-    fn handle_open(&mut self, id: &str, title: &str, html: &str, base_url: &str, emit: CanvasEmitter) -> Result<(), String> {
+    fn handle_open(
+        &mut self,
+        id: &str,
+        title: &str,
+        html: &str,
+        base_url: &str,
+        emit: CanvasEmitter,
+        alive: Option<&(dyn Fn() -> bool + Send)>,
+    ) -> Result<(), String> {
+        if alive.is_some_and(|check| !check()) {
+            return Err("canvas caller stopped".to_owned());
+        }
         let id = id.trim();
         if id.is_empty() {
             return Err("morph.canvas.open: id is required".to_owned());
@@ -489,14 +604,14 @@ impl SupervisorWorker {
             let _ = child.wait();
             return Err("failed to open morph-webview stdout".to_owned());
         };
-        pipe_stderr(child.stderr.take(), &self.log);
+        let stderr_capture = pipe_stderr(child.stderr.take(), &self.log);
 
         let generation = self.next_gen;
         self.next_gen += 1;
         let queued_bytes = Arc::new(AtomicUsize::new(0));
         let writer_closed = Arc::new(AtomicBool::new(false));
         let closing = Arc::new(AtomicBool::new(false));
-        let child = Arc::new(Mutex::new(Some(child)));
+        let child = Arc::new(Mutex::new(ChildState::new(child)));
         let writer = spawn_stdin_writer(stdin, queued_bytes.clone(), writer_closed.clone(), closing.clone());
 
         let window = CanvasWindow {
@@ -510,8 +625,8 @@ impl SupervisorWorker {
 
         if let Err(err) = enqueue_frame(&window, open_bytes) {
             // If `morph-webview` exited immediately (e.g. after writing a `missing_webkit` error
-            // frame before reading stdin), let the stdout reader deliver that error cleanly;
-            // otherwise reap the failed child right away.
+            // frame or failing dynamic linking before reading stdin), let the stdout reader
+            // classify and deliver that error cleanly; otherwise reap the failed child right away.
             if !child_has_exited(&window.child) {
                 shutdown_windows(vec![window]);
                 return Err(format!("send open to morph-webview: {err}"));
@@ -523,7 +638,9 @@ impl SupervisorWorker {
         let notify_tx = self.self_tx.clone();
         let _ = std::thread::Builder::new().name("canvas-stdout".into()).spawn(move || {
             let mut reader = BufReader::new(stdout);
+            let mut saw_ready = false;
             let mut closed_emitted = false;
+            let mut error_emitted = false;
             let mut missing_webkit = false;
 
             loop {
@@ -537,7 +654,9 @@ impl SupervisorWorker {
                             continue;
                         };
                         match frame.get("type").and_then(Value::as_str) {
-                            Some("ready") => {}
+                            Some("ready") => {
+                                saw_ready = true;
+                            }
                             Some("message") => {
                                 if let Some(data) = frame.get("data").and_then(Value::as_str)
                                     && data.len() <= CANVAS_MESSAGE_MAX
@@ -548,6 +667,7 @@ impl SupervisorWorker {
                             Some("error") => {
                                 let code = frame.get("code").and_then(Value::as_str).unwrap_or("load_failed");
                                 let message = frame.get("message").and_then(Value::as_str).unwrap_or("");
+                                error_emitted = true;
                                 if code == "missing_webkit" {
                                     missing_webkit = true;
                                 }
@@ -572,12 +692,26 @@ impl SupervisorWorker {
             }
 
             // Reap the child within a bounded deadline if explicit shutdown hasn't already done so.
-            reap_with_deadline(&child, Instant::now() + SHUTDOWN_TIMEOUT);
+            let exit_status = reap_with_deadline(&child, Instant::now() + SHUTDOWN_TIMEOUT);
             let _ = notify_tx.send(Request::Exited {
                 id: canvas_id.clone(),
                 generation,
             });
-            if !closed_emitted && !missing_webkit && !closing.load(Ordering::SeqCst) {
+            if closing.load(Ordering::SeqCst) || closed_emitted {
+                return;
+            }
+            if !saw_ready && !error_emitted {
+                let stderr_detail = stderr_capture.collect(&log);
+                if let Some((code, message)) = classify_startup_failure(exit_status, &stderr_detail) {
+                    log.line(&format!("desktop_canvas error id={canvas_id} code={code} message={message}"));
+                    emit(
+                        "morph.canvas.error",
+                        json!({ "id": canvas_id, "code": code, "message": message }),
+                    );
+                    return;
+                }
+            }
+            if !missing_webkit && (saw_ready || !error_emitted) {
                 emit("morph.canvas.closed", json!({ "id": canvas_id }));
             }
         });
@@ -627,9 +761,10 @@ impl SupervisorWorker {
                     html,
                     base_url,
                     emit,
+                    alive,
                     reply,
                 } => {
-                    reply(self.handle_open(&id, &title, &html, &base_url, emit));
+                    reply(self.handle_open(&id, &title, &html, &base_url, emit, alive.as_deref()));
                 }
                 Request::Post { id, data, reply } => {
                     reply(self.handle_send("post", &id, json!({ "type": "post", "data": data })));
@@ -708,7 +843,8 @@ impl CanvasManager {
     }
 
     /// Asynchronously opens (or replaces) a companion WebView window for `id` without blocking
-    /// the calling thread.
+    /// the calling thread. If `alive` returns `false` by the time the supervisor thread dequeues
+    /// the request (e.g. the requesting engine already stopped), no child process is spawned.
     pub fn open_async(
         &self,
         id: String,
@@ -716,6 +852,7 @@ impl CanvasManager {
         html: String,
         base_url: String,
         emit: CanvasEmitter,
+        alive: impl Fn() -> bool + Send + 'static,
         reply: impl FnOnce(Result<(), String>) + Send + 'static,
     ) {
         let reply = Arc::new(Mutex::new(Some(reply)));
@@ -726,6 +863,7 @@ impl CanvasManager {
             html,
             base_url,
             emit,
+            alive: Some(Box::new(alive)),
             reply: Box::new(move |r| {
                 if let Some(cb) = lock(&reply).take() {
                     cb(r);
@@ -747,6 +885,7 @@ impl CanvasManager {
             html: html.to_owned(),
             base_url: base_url.to_owned(),
             emit,
+            alive: None,
             reply: Box::new(move |res| {
                 let _ = tx.send(res);
             }),
@@ -1328,5 +1467,89 @@ done
         assert_eq!(ev, "morph.canvas.message");
         assert_eq!(payload["data"], "post-ok");
         mgr.close("c-post");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_webkit_linker_exit_127_before_ready_emits_error_with_stderr_detail() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = write_script(
+            dir.path(),
+            "ld-missing-webkit",
+            r#"#!/bin/sh
+echo 'morph-webview: error while loading shared libraries: libwebkit2gtk-4.1.so.0: cannot open shared object file: No such file or directory' >&2
+exit 127
+"#,
+        );
+
+        let mgr = CanvasManager::with_bin(Arc::new(DesktopLog::none()), std::env::vars_os().collect(), script);
+        let (emit, rx) = collector();
+        mgr.open("c-ld127", "Board", "<p/>", "https://c1.plugin-canvas.invalid/", emit)
+            .unwrap();
+
+        let (ev, payload) = recv_event(&rx);
+        assert_eq!(ev, "morph.canvas.error");
+        assert_eq!(payload["id"], "c-ld127");
+        assert_eq!(payload["code"], "missing_webkit");
+        let msg = payload["message"].as_str().unwrap_or("");
+        assert!(msg.contains("libwebkit2gtk-4.1.so.0"), "expected linker detail, got {msg:?}");
+        assert!(msg.contains("cannot open shared object file"), "expected linker detail, got {msg:?}");
+
+        // Must not overwrite `missing_webkit` with a trailing `morph.canvas.closed`.
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        assert_eq!(mgr.active_count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn crash_before_ready_emits_load_failed_with_stderr_instead_of_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = write_script(
+            dir.path(),
+            "crash-before-ready",
+            r#"#!/bin/sh
+echo 'cannot open display: :99' >&2
+exit 1
+"#,
+        );
+
+        let mgr = CanvasManager::with_bin(Arc::new(DesktopLog::none()), std::env::vars_os().collect(), script);
+        let (emit, rx) = collector();
+        mgr.open("c-crash", "Board", "<p/>", "https://c1.plugin-canvas.invalid/", emit)
+            .unwrap();
+
+        let (ev, payload) = recv_event(&rx);
+        assert_eq!(ev, "morph.canvas.error");
+        assert_eq!(payload["id"], "c-crash");
+        assert_eq!(payload["code"], "load_failed");
+        let msg = payload["message"].as_str().unwrap_or("");
+        assert!(msg.contains("cannot open display"), "expected stderr detail, got {msg:?}");
+
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        assert_eq!(mgr.active_count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_after_ready_without_closed_frame_still_emits_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = write_script(
+            dir.path(),
+            "ready-then-exit",
+            r#"#!/bin/sh
+echo '{"type":"ready"}'
+exit 0
+"#,
+        );
+
+        let mgr = CanvasManager::with_bin(Arc::new(DesktopLog::none()), std::env::vars_os().collect(), script);
+        let (emit, rx) = collector();
+        mgr.open("c-ready-exit", "Board", "<p/>", "https://c1.plugin-canvas.invalid/", emit)
+            .unwrap();
+
+        let (ev, payload) = recv_event(&rx);
+        assert_eq!(ev, "morph.canvas.closed");
+        assert_eq!(payload["id"], "c-ready-exit");
+        assert_eq!(mgr.active_count(), 0);
     }
 }
