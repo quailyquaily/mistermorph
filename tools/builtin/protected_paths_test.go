@@ -21,6 +21,7 @@ var oldExplicitDenyLists = map[string][]string{
 }
 
 var protectedNames = []string{
+	"wecom.json",
 	"agent.db", "agent.db-wal", "agent.db-shm", "agent.db-journal",
 	"jobs.db", "jobs.db-wal", "jobs.db-shm", "jobs.db-journal",
 	"config.yaml.imported", "config.yaml.imported-wal",

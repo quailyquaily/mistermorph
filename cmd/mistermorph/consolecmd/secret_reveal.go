@@ -26,7 +26,7 @@ import (
 // revealableSecretPath reports whether path is a secret field that may be revealed: one the
 // settings mark sensitive, or an LLM profile's credential.
 func revealableSecretPath(path string) bool {
-	return secretkeys.IsSecretPath(path)
+	return path != "wecom.bot_secret" && secretkeys.IsSecretPath(path)
 }
 
 // yamlScalarAtPath returns the scalar value at a dotted path in a YAML document.

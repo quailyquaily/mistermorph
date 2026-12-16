@@ -9,6 +9,7 @@ import lineLogo from "../../assets/images/channels/line.svg";
 import mixinLogo from "../../assets/images/channels/mixin.svg";
 import slackLogo from "../../assets/images/channels/slack.svg";
 import telegramLogo from "../../assets/images/channels/telegram.svg";
+import wecomLogo from "../../assets/images/channels/wecom.svg";
 import wechatLogo from "../../assets/images/channels/wechat.svg";
 import whatsappLogo from "../../assets/images/channels/whatsapp.svg";
 import xLogo from "../../assets/images/channels/x.svg";
@@ -19,6 +20,7 @@ export const CHANNEL_LOGOS: Record<string, ImageAsset> = {
   lark: larkLogo,
   discord: discordLogo,
   mixin: mixinLogo,
+  wecom: wecomLogo,
   wechat: wechatLogo,
   whatsapp: whatsappLogo,
   bluesky: blueskyLogo,
@@ -131,6 +133,7 @@ export const MANAGED_RUNTIME_ITEMS = [
   { id: "lark", titleKey: "settings_console_runtime_lark", noteKey: "settings_console_runtime_note_lark" },
   { id: "mixin", titleKey: "settings_console_runtime_mixin", noteKey: "settings_console_runtime_note_mixin" },
   { id: "discord", titleKey: "settings_console_runtime_discord", noteKey: "settings_console_runtime_note_discord" },
+  { id: "wecom", titleKey: "settings_wecom_title", noteKey: "settings_wecom_note" },
   { id: "wechat", titleKey: "settings_console_runtime_wechat", noteKey: "settings_console_runtime_note_wechat" },
   { id: "whatsapp", titleKey: "settings_console_runtime_whatsapp", noteKey: "settings_console_runtime_note_whatsapp" },
   { id: "bluesky", titleKey: "settings_console_runtime_bluesky", noteKey: "settings_console_runtime_note_bluesky" },
@@ -143,6 +146,7 @@ export const CHANNEL_ITEMS = [
   { id: "telegram", titleKey: "settings_console_telegram_title", required: ["bot_token"] },
   { id: "slack", titleKey: "settings_console_slack_title", required: ["bot_token", "app_token"] },
   { id: "discord", titleKey: "settings_console_discord_title", required: ["bot_token"] },
+  { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
   { id: "wechat", titleKey: "settings_console_wechat_title", required: ["bot_token"] },
   { id: "whatsapp", titleKey: "settings_console_whatsapp_title", required: ["api_token"] },
   { id: "bluesky", titleKey: "settings_console_bluesky_title", required: ["identifier", "app_password"] },

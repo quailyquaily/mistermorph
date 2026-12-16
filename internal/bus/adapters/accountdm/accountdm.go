@@ -17,10 +17,10 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/idempotency"
 )
 
-// IsAccountDMChannel reports a channel whose private messages go through this adapter.
+// IsAccountDMChannel reports a private account channel. WeCom uses a scoped runtime.
 func IsAccountDMChannel(channel busruntime.Channel) bool {
 	switch channel {
-	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelBluesky, busruntime.ChannelX:
+	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelBluesky, busruntime.ChannelX, busruntime.ChannelWeCom:
 		return true
 	}
 	return false
@@ -55,7 +55,7 @@ type InboundAdapter struct {
 }
 
 func NewInboundAdapter(opts InboundAdapterOptions) (*InboundAdapter, error) {
-	if !IsAccountDMChannel(opts.Channel) {
+	if !IsAccountDMChannel(opts.Channel) || opts.Channel == busruntime.ChannelWeCom {
 		return nil, fmt.Errorf("channel %q is not a private-message channel", opts.Channel)
 	}
 	flow, err := baseadapters.NewInboundFlow(baseadapters.InboundFlowOptions{Bus: opts.Bus, Store: opts.Store, Channel: string(opts.Channel), Now: opts.Now})
@@ -195,6 +195,9 @@ type DeliveryAdapter struct {
 }
 
 func NewDeliveryAdapter(channel busruntime.Channel, sendText SendTextFunc) (*DeliveryAdapter, error) {
+	if channel == busruntime.ChannelWeCom {
+		return nil, fmt.Errorf("WeCom delivery requires a scoped operation")
+	}
 	if sendText == nil {
 		return nil, fmt.Errorf("send text func is required")
 	}

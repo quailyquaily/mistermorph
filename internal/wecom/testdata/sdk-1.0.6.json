@@ -1,0 +1,9 @@
+{
+  "integrity": "sha512-WZJN3Q+s+94Qjc0VW8d5W1cVkA3emYxiqf+mNRO9UEHoF40puHvizreNMtudjFhm7mmkYiK5ue/QzNiCk+xwLA==",
+  "subscribe": {"cmd":"aibot_subscribe","headers":{"req_id":"subscription"},"body":{"bot_id":"fixture-bot","secret":"placeholder"}},
+  "ack": {"headers":{"req_id":"subscription"},"errcode":0,"errmsg":"ok"},
+  "text": {"cmd":"aibot_msg_callback","headers":{"req_id":"callback"},"body":{"aibotid":"fixture-bot","chattype":"single","from":{"userid":"fixture-user"},"msgid":"message","msgtype":"text","text":{"content":"你好"}}},
+  "voice": {"cmd":"aibot_msg_callback","headers":{"req_id":"voice"},"body":{"aibotid":"fixture-bot","chattype":"single","from":{"userid":"fixture-user"},"msgid":"voice","msgtype":"voice","voice":{"content":"/approve fixture"},"quote":{"msgtype":"text","text":{"content":"/pair fixture"}}}},
+  "passive": {"cmd":"aibot_respond_msg","headers":{"req_id":"callback"},"body":{"msgtype":"stream","stream":{"id":"final","finish":true,"content":"你好"}}},
+  "proactive": {"cmd":"aibot_send_msg","headers":{"req_id":"send"},"body":{"chatid":"fixture-user","msgtype":"markdown","markdown":{"content":"你好"}}}
+}

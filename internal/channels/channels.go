@@ -9,6 +9,7 @@ const (
 	Discord  = "discord"
 	Mixin    = "mixin"
 	WeChat   = "wechat"
+	WeCom    = "wecom"
 	WhatsApp = "whatsapp"
 	Bluesky  = "bluesky"
 	X        = "x"

@@ -427,6 +427,7 @@ export interface SaveUnit {
   save?: () => Promise<boolean>;
   scope?: string;
   panels?: SaveRegistryEntry[];
+  consoleTargets?: string[];
 }
 
 /** What a config panel registers so the section save bar saves it (ConfigSettingsPanel's saveScope). */
@@ -788,10 +789,7 @@ export function createSettingsStore() {
   }
 
   const CONSOLE_SNAPSHOTS: Record<string, () => string> = {
-    runtimes: () =>
-      JSON.stringify(
-        Object.fromEntries(["telegram", "slack", "lark", "mixin", "discord", "wechat", "whatsapp"].map((id) => [id, !!state.managedRuntimes[id]])),
-      ),
+    runtimes: () => JSON.stringify(enabledManagedRuntimes()),
     telegram: () =>
       JSON.stringify({
         bot_token: trimText(state.telegram.bot_token),
@@ -1198,6 +1196,10 @@ export function createSettingsStore() {
   }
 
   function channelFieldSet(kind: string, field: string): boolean {
+    if (kind === "wecom") {
+      const path = `wecom.${field}`;
+      return !!consoleFieldStates()[path]?.configured || trimText(consoleConfigValues()[path]) !== "";
+    }
     if (kind === "x" && field === "login") {
       return state.x.login?.logged_in === true || channelFieldSet("x", "refresh_token");
     }
@@ -1535,6 +1537,7 @@ export function createSettingsStore() {
       units.push({
         key: `console:${targets.join(",")}`,
         label: dirtyTargets.map(([, labelKey]) => (labelKey ? t(labelKey) : title)).join(", "),
+        consoleTargets: targets,
         // One request for all of the section's console targets.
         save: () => saveConsoleSettings(targets, { notify: false }),
       });
@@ -1585,7 +1588,19 @@ export function createSettingsStore() {
           return;
         }
       }
+      // Merge console targets (e.g. managed_runtimes) with console config_changes/reset into one
+      // revision-checked PUT /settings/console so enabling a channel cannot commit without its config.
+      const consoleUnit = units.find((item) => item.consoleTargets?.length);
+      const consoleConfigIdx = consoleUnit ? configSaves.findIndex(({ unit }) => unit.scope === "console") : -1;
+      const mergedConsoleConfig = consoleConfigIdx >= 0 ? configSaves.splice(consoleConfigIdx, 1)[0] : null;
       for (const unit of units.filter((item) => !item.panels)) {
+        if (unit === consoleUnit && mergedConsoleConfig) {
+          if (!(await saveConsoleSettings(unit.consoleTargets!, { notify: false, configUpdate: mergedConsoleConfig.update }))) {
+            sectionSaveFailed.set([unit.label, mergedConsoleConfig.unit.label].filter(Boolean).join(", "));
+            return;
+          }
+          continue;
+        }
         if (!(await unit.save!())) {
           sectionSaveFailed.set(unit.label);
           return;
@@ -3182,13 +3197,17 @@ export function createSettingsStore() {
     state.managedRuntimes[id] = !!value;
   }
 
+  function enabledManagedRuntimes() {
+    return MANAGED_RUNTIME_ITEMS.filter((item) => state.managedRuntimes[item.id]).map((item) => item.id);
+  }
+
   function buildConsoleSavePayload(target = "all") {
     const env = untracked(consoleEnvManaged);
     const envOf = (kind: string) => obj(env?.[kind]);
     const secret = (kind: string, field: string) =>
       pickedReference(consoleFieldRawValue(envOf(kind), field), channelState(kind)?.[field]) ||
       includeConsoleSecretValue(kind, field, channelState(kind)?.[field]);
-    const managed_runtimes = MANAGED_RUNTIME_ITEMS.filter((item) => state.managedRuntimes[item.id]).map((item) => item.id);
+    const managed_runtimes = enabledManagedRuntimes();
     const telegram: Record<string, any> = {
       allowed_chat_ids: parseConfigListText(state.telegram.allowed_chat_ids_text),
       group_trigger_mode: normalizeConsoleGroupTriggerMode(state.telegram.group_trigger_mode),
@@ -3253,7 +3272,10 @@ export function createSettingsStore() {
     return all;
   }
 
-  async function saveConsoleSettings(target: string | string[] = "all", { notify = true } = {}) {
+  async function saveConsoleSettings(
+    target: string | string[] = "all",
+    { notify = true, configUpdate = null as ConfigUpdate | null } = {},
+  ) {
     const known = ["runtimes", "telegram", "slack", "line", "lark", "mixin", "discord", "whatsapp", "bluesky", "x", "guard"];
     const requested = Array.isArray(target) ? target.map(String) : [String(target)];
     const targets = requested.includes("all") ? ["all"] : requested.filter((item) => known.includes(item));
@@ -3262,7 +3284,7 @@ export function createSettingsStore() {
     if (targets[0] !== "all" && targets.some((item) => untracked(() => consoleTargetSaveDisabled(item)))) return false;
     batch(() => {
       consoleSaving.set(true);
-      consoleSavingTarget.set(targets.length === 1 ? targets[0] : "multiple");
+      consoleSavingTarget.set(configUpdate || targets.length > 1 ? "multiple" : targets[0]);
     });
     const requestSeq = ++consoleSettingsRequestSeq;
     const ref = currentRef();
@@ -3272,6 +3294,7 @@ export function createSettingsStore() {
       untracked(() => {
         for (const item of targets) Object.assign(body, buildConsoleSavePayload(item));
       });
+      if (configUpdate) Object.assign(body, configUpdate);
       const payload: any = await endpointApiFetch(ref, "/settings/console", { method: "PUT", body });
       if (!isCurrentConsole(requestSeq, ref)) return false;
       batch(() => {

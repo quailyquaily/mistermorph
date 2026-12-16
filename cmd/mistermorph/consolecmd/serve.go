@@ -151,6 +151,9 @@ type server struct {
 	webSockets      consoleWebSocketHandlers
 	secretStore     secref.OSStore
 	settingsWriteMu sync.Mutex
+	// Protected by settingsWriteMu. A login restart must not reuse the last
+	// good config between a policy change and a successful full reload.
+	wecomPolicyPending bool
 	// staticETags caches the ETags of embedded Console files (static_assets.go).
 	staticETags sync.Map
 	// stopServing ends serve as SIGTERM would; set while serve runs.
@@ -617,6 +620,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/auth/logout", s.withAuth(s.handleLogout))
 	mux.HandleFunc(apiPrefix+"/auth/me", s.withAuth(s.handleAuthMe))
 	registerConsoleOwnedSettings(mux, apiPrefix, s.withAuth)
+	mux.HandleFunc(apiPrefix+"/settings/wecom", s.withAuth(s.handleWeCom))
 	mux.HandleFunc(apiPrefix+"/secrets/info", s.withAuth(s.handleSecretsInfo))
 	mux.HandleFunc(apiPrefix+"/secrets/reveal", s.withAuth(s.handleSecretReveal))
 	mux.HandleFunc(apiPrefix+"/secrets/keys", s.withAuth(s.handleSecretKeys))
@@ -796,10 +800,17 @@ func (s *server) reloadRuntimeConfig() error {
 	if s == nil {
 		return nil
 	}
+	// Do not publish a snapshot read before a concurrent security settings save.
+	s.settingsWriteMu.Lock()
+	defer s.settingsWriteMu.Unlock()
 	reader, err := loadConsoleRuntimeConfig(s.cfg.configPath, s.cfg.runtimeOverrides)
 	if err != nil {
+		s.disableWeComForReloadFailure(context.Background())
 		return err
 	}
+	// Also fence file edits and resolved secret changes *before* preparing
+	// other runtimes. Any of those preparations can fail.
+	s.revokeWeComForReload(context.Background(), reader)
 	var preparedLocal *consoleLocalRuntimeGeneration
 	if s.localRuntime != nil {
 		preparedLocal, err = s.localRuntime.prepareGeneration(reader)
@@ -830,6 +841,7 @@ func (s *server) reloadRuntimeConfig() error {
 		if err := s.managed.ApplyPrepared(preparedManaged); err != nil {
 			return err
 		}
+		s.wecomPolicyPending = false
 	}
 	return nil
 }

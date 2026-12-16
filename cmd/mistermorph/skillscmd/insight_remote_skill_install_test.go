@@ -116,7 +116,14 @@ func insightSkillServer(t *testing.T, v string) *httptest.Server {
 func insightInstalledSkill(t *testing.T, dest string) string {
 	t.Helper()
 	skillDir := filepath.Join(dest, "insight-skill")
-	if err := os.MkdirAll(filepath.Join(skillDir, "scripts"), 0o755); err != nil {
+	scriptsDir := filepath.Join(skillDir, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(scriptsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{

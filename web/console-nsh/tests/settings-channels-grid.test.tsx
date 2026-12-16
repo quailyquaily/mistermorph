@@ -5,6 +5,7 @@
 // stay inside the page and inside each other. Desktops keep the row of 144pt squares.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
+import { CHANNEL_LOGOS, MANAGED_RUNTIME_ITEMS } from "../pages/settings/constants";
 import { CHANNEL_ITEMS } from "../pages/settings/constants";
 import { MOBILE_BREAKPOINT } from "../lib/layout";
 import { openConsole } from "./harness";
@@ -17,6 +18,13 @@ const SIDE = 12;
 const CONFIGURED = ["telegram", "slack"];
 const UNCONFIGURED = CHANNEL_ITEMS.map((item) => item.id).filter((id) => !CONFIGURED.includes(id));
 const THEME = { light: "aojashin", dark: "bunko" };
+
+test("channel tiles and runtime rows have logos, with a distinct WeCom mark", () => {
+  for (const { id } of [...CHANNEL_ITEMS, ...MANAGED_RUNTIME_ITEMS]) {
+    expect(Boolean(CHANNEL_LOGOS[id])).toBe(true);
+  }
+  expect(CHANNEL_LOGOS.wecom === CHANNEL_LOGOS.wechat).toBe(false);
+});
 
 function consoleSettings() {
   return {

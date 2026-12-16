@@ -66,14 +66,18 @@ func (r *consoleLocalRuntime) publishAcceptedTask(ctx context.Context, job conso
 }
 
 func (r *consoleLocalRuntime) acceptTask(generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger) (consoleLocalTaskJob, daemonruntime.SubmitTaskResponse, error) {
-	job, resp, _, err := r.acceptTaskReplacing(generation, task, model, llmProfile, timeout, topicID, topicTitle, workspaceDir, fileReferences, trigger, "")
+	job, resp, _, err := r.acceptTaskWithOptions(generation, task, model, llmProfile, timeout, topicID, topicTitle, workspaceDir, fileReferences, trigger, consoleAdmissionOptions{})
 	return job, resp, err
 }
 
-// acceptTaskReplacing records a task as acceptTask does; with replaceTaskID it records it in place
-// of that message of the topic and every task after it (ConsoleFileStore.ReplaceTopicTasks), and
-// returns the dropped tasks' IDs.
-func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger, replaceTaskID string) (consoleLocalTaskJob, daemonruntime.SubmitTaskResponse, []string, error) {
+type consoleAdmissionOptions struct {
+	// Edits replace the target and later messages, returning the dropped IDs.
+	replaceTaskID string
+	// New tasks may have a final nonblocking veto under the Console store lock.
+	beforeCommit func() error
+}
+
+func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger, opts consoleAdmissionOptions) (consoleLocalTaskJob, daemonruntime.SubmitTaskResponse, []string, error) {
 	if r == nil || r.store == nil {
 		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, fmt.Errorf("console runtime is not initialized")
 	}
@@ -175,10 +179,10 @@ func (r *consoleLocalRuntime) acceptTaskReplacing(generation *consoleLocalRuntim
 		), audience.Owner()),
 	}
 	var removed []string
-	if replaceTaskID == "" {
-		err = r.store.UpsertWithTrigger(info, trigger, topicTitle)
+	if opts.replaceTaskID == "" {
+		err = r.store.UpsertWithTriggerIf(info, trigger, topicTitle, opts.beforeCommit)
 	} else {
-		removed, err = r.store.ReplaceTopicTasks(replaceTaskID, info, trigger)
+		removed, err = r.store.ReplaceTopicTasks(opts.replaceTaskID, info, trigger)
 	}
 	if err != nil {
 		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err

@@ -66,6 +66,41 @@ func SnapshotFromReader(reader ConfigReader) (Snapshot, error) {
 	}, nil
 }
 
+func resolveGuardPaths(snapshot Snapshot) (guardDir, lockRoot, jsonlPath string, err error) {
+	guardDir = strings.TrimSpace(snapshot.Dir)
+	if guardDir == "" {
+		guardDir = pathutil.ResolveStateChildDir("", "", "guard")
+	}
+	if err = os.MkdirAll(guardDir, 0o700); err != nil {
+		return "", "", "", fmt.Errorf("initialize guard directory: %w", err)
+	}
+	lockRoot = filepath.Join(guardDir, ".fslocks")
+	if err = os.MkdirAll(lockRoot, 0o700); err != nil {
+		return "", "", "", fmt.Errorf("initialize guard lock directory: %w", err)
+	}
+
+	jsonlPath = strings.TrimSpace(snapshot.Config.Audit.JSONLPath)
+	if jsonlPath == "" {
+		jsonlPath = filepath.Join(guardDir, "audit", "guard_audit.jsonl")
+	}
+	jsonlPath = pathutil.ExpandHomePath(jsonlPath)
+	return guardDir, lockRoot, jsonlPath, nil
+}
+
+// NewAuditSink builds the configured JSONL audit sink for snapshot using the
+// same path and lock resolution as NewChecked.
+func NewAuditSink(snapshot Snapshot) (*JSONLAuditSink, error) {
+	_, lockRoot, jsonlPath, err := resolveGuardPaths(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	configuredSink, err := NewJSONLAuditSink(jsonlPath, snapshot.Config.Audit.RotateMaxBytes, lockRoot)
+	if err != nil {
+		return nil, fmt.Errorf("initialize guard audit sink: %w", err)
+	}
+	return configuredSink, nil
+}
+
 // NewChecked builds the guard. With guard.enabled false it still builds an approvals-only guard:
 // every policy stays off (Enabled() is false), but the approval store exists so forced-approval
 // tools (see RequiresForcedApproval) can ask the user.
@@ -73,23 +108,10 @@ func NewChecked(snapshot Snapshot, logger *slog.Logger) (*Guard, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	guardDir := strings.TrimSpace(snapshot.Dir)
-	if guardDir == "" {
-		guardDir = pathutil.ResolveStateChildDir("", "", "guard")
+	guardDir, lockRoot, jsonlPath, err := resolveGuardPaths(snapshot)
+	if err != nil {
+		return nil, err
 	}
-	if err := os.MkdirAll(guardDir, 0o700); err != nil {
-		return nil, fmt.Errorf("initialize guard directory: %w", err)
-	}
-	lockRoot := filepath.Join(guardDir, ".fslocks")
-	if err := os.MkdirAll(lockRoot, 0o700); err != nil {
-		return nil, fmt.Errorf("initialize guard lock directory: %w", err)
-	}
-
-	jsonlPath := strings.TrimSpace(snapshot.Config.Audit.JSONLPath)
-	if jsonlPath == "" {
-		jsonlPath = filepath.Join(guardDir, "audit", "guard_audit.jsonl")
-	}
-	jsonlPath = pathutil.ExpandHomePath(jsonlPath)
 
 	configuredSink, err := NewJSONLAuditSink(jsonlPath, snapshot.Config.Audit.RotateMaxBytes, lockRoot)
 	if err != nil {

@@ -98,3 +98,23 @@ func Notify(ctx context.Context, channel, text string) error {
 	}
 	return first
 }
+
+// ScopedSend carries the original recipient and operation authorization
+// captured before producing a message.
+type ScopedSend func(context.Context, string) error
+
+type scopedSender interface {
+	Capture(context.Context, string, string) (ScopedSend, error)
+}
+
+func Capture(ctx context.Context, channel, source, operation string) (ScopedSend, error) {
+	sender, err := lookup(channel)
+	if err != nil {
+		return nil, err
+	}
+	scoped, ok := sender.(scopedSender)
+	if !ok {
+		return nil, fmt.Errorf("%s: scoped delivery unavailable", channel)
+	}
+	return scoped.Capture(ctx, source, operation)
+}

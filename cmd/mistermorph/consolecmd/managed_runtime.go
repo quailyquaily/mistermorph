@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
+	"github.com/quailyquaily/mistermorph/internal/wecom"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -55,6 +57,7 @@ const (
 
 type managedRuntimeSupervisor struct {
 	transitionMu    sync.Mutex
+	wecom           *wecom.Runtime
 	mu              sync.Mutex
 	kinds           []string
 	configReader    *viper.Viper
@@ -99,7 +102,7 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 			continue
 		}
 		switch kind {
-		case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeDiscord, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, managedRuntimeX:
+		case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeDiscord, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, managedRuntimeX, "wecom":
 		default:
 			return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
 		}
@@ -177,6 +180,10 @@ func (s *managedRuntimeSupervisor) prepareReloadLocked(reader *viper.Viper) (*ma
 		reader: reader,
 	}
 	for _, kind := range kinds {
+		if kind == "wecom" {
+			prepared.kinds = append(prepared.kinds, kind)
+			continue
+		}
 		if field, hint, missing := managedRuntimeMissingCredential(kind, reader); missing {
 			s.logger().Warn("managed_runtime_channel_disabled", "channel", kind, "missing", field, "hint", hint)
 			continue
@@ -254,22 +261,37 @@ func (s *managedRuntimeSupervisor) applyPrepared(prepared *managedRuntimePrepare
 	if replacedPending != nil {
 		replacedPending.cleanup()
 	}
+	if localRuntime != nil {
+		localRuntime.wecomRuntime.Store(nil)
+	}
 	stopManagedRuntimeExecution(active, localRuntime, oldKinds)
 
 	s.mu.Lock()
 	s.configReader = prepared.reader
 	s.kinds = append([]string(nil), prepared.kinds...)
-	if len(prepared.children) == 0 {
+	wecomEnabled := slices.Contains(prepared.kinds, "wecom")
+	var wecomBridge *wecom.ConsoleBridge
+	if wecomEnabled {
+		wecomBridge = localRuntime.weComBridge(prepared.reader)
+	}
+	s.wecom = prepareWeComBridge(prepared.reader, wecomEnabled, wecomBridge)
+	children := append([]managedPreparedRuntime(nil), prepared.children...)
+	if channel := s.wecom; channel != nil && wecomEnabled {
+		if localRuntime != nil {
+			localRuntime.wecomRuntime.Store(channel)
+		}
+		children = append(children, managedPreparedRuntime{kind: "wecom", run: channel.Run})
+	}
+	if len(children) == 0 {
 		s.mu.Unlock()
 		return nil
 	}
 	runCtx, cancel := context.WithCancel(parentCtx)
 	active = &managedRuntimeExecution{cancel: cancel}
-	active.wg.Add(len(prepared.children))
+	active.wg.Add(len(children))
 	s.active = active
 	s.generation++
 	generation := s.generation
-	children := append([]managedPreparedRuntime(nil), prepared.children...)
 	s.mu.Unlock()
 	for _, child := range children {
 		if localRuntime != nil {
