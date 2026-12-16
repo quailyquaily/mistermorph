@@ -42,8 +42,10 @@ use crate::{
 /// wherever the app runs, as `voiceRecord` is: without a recorder program the microphone says so
 /// when it is asked for (`morph.voice.support`). `remoteServer`: the login page may choose a
 /// remote console server instead of the local core; the app then opens on it without starting the
-/// local core, and `morph.desktop.useLocal` goes back (`Desktop::remote_server`).
-pub const FEATURES: [&str; 18] = [
+/// local core, and `morph.desktop.useLocal` goes back (`Desktop::remote_server`). `externalCanvas`
+/// (Linux only): plugin canvases open in the standalone `morph-webview` companion window driven
+/// over `morph.canvas.*` so `MrMorph` stays free of GTK/WebKit dependencies.
+pub const FEATURES: &[&str] = &[
     "notifications",
     "pickDirectory",
     "checkUpdate",
@@ -62,6 +64,8 @@ pub const FEATURES: [&str; 18] = [
     "voiceLevel",
     "audioPlay",
     "remoteServer",
+    #[cfg(target_os = "linux")]
+    "externalCanvas",
 ];
 
 /// The saved value that names the remote console server the Console talks to instead of the
@@ -111,6 +115,7 @@ pub struct Desktop {
     files: Mutex<Registry>,
     pub voice: crate::voice::Recorder,
     pub speaker: Arc<crate::speaker::Speaker>,
+    pub canvas: Arc<crate::canvas_window::CanvasManager>,
     ready: AtomicBool,
     /// The monitor installed in the app's engine while Settings › Status watches it.
     vm: Mutex<Option<Arc<PerfMonitor>>>,
@@ -159,6 +164,7 @@ impl Desktop {
         kv: KvStore,
         app_state: AppState,
     ) -> Desktop {
+        let canvas = Arc::new(crate::canvas_window::CanvasManager::new(log.clone(), proxy.inherited_env()));
         Desktop {
             log,
             started_at,
@@ -175,6 +181,7 @@ impl Desktop {
             files: Mutex::new(Registry::default()),
             voice: crate::voice::Recorder::new(crate::voice::Recorder::default_parent()),
             speaker: Arc::new(crate::speaker::Speaker::new(crate::voice::Recorder::default_parent())),
+            canvas,
             ready: AtomicBool::new(false),
             vm: Mutex::new(None),
             update: Mutex::new(None),
@@ -778,6 +785,66 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         d.frontend_ready();
         call.resolve(Value::Null);
     });
+
+    let d = desktop.clone();
+    host.handle("morph.desktop.activate", move |call| {
+        d.ui(Ui::Activate);
+        call.resolve(Value::Null);
+    });
+
+    // External plugin canvas companion windows (`morph-webview` on Linux).
+    let d = desktop.clone();
+    let channel = host.clone();
+    host.handle("morph.canvas.open", move |call| {
+        let canvas = d.canvas.clone();
+        let channel = channel.clone();
+        on_thread(call, move |data| {
+            let id = text(&data, "id");
+            let title = text(&data, "title");
+            let html = text(&data, "html");
+            let base_url = data
+                .get("baseUrl")
+                .or_else(|| data.get("base_url"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let emit: crate::canvas_window::CanvasEmitter = Arc::new(move |event, payload| {
+                let _ = channel.send(event, payload);
+            });
+            canvas.open(&id, &title, &html, &base_url, emit)?;
+            Ok(Value::Null)
+        });
+    });
+
+    let d = desktop.clone();
+    host.handle("morph.canvas.post", move |call| {
+        let data = call.data();
+        let id = text(data, "id");
+        let payload = text(data, "data");
+        match d.canvas.post(&id, &payload) {
+            Ok(()) => call.resolve(Value::Null),
+            Err(err) => call.reject(err),
+        }
+    });
+
+    let d = desktop.clone();
+    host.handle("morph.canvas.focus", move |call| {
+        let id = text(call.data(), "id");
+        match d.canvas.focus(&id) {
+            Ok(()) => call.resolve(Value::Null),
+            Err(err) => call.reject(err),
+        }
+    });
+
+    let d = desktop.clone();
+    host.handle("morph.canvas.close", move |call| {
+        let canvas = d.canvas.clone();
+        on_thread(call, move |data| {
+            let id = text(&data, "id");
+            canvas.close(&id);
+            Ok(Value::Null)
+        });
+    });
 }
 
 #[cfg(test)]
@@ -918,5 +985,6 @@ mod tests {
         ] {
             assert!(FEATURES.contains(&feature));
         }
+        assert_eq!(FEATURES.contains(&"externalCanvas"), cfg!(target_os = "linux"));
     }
 }

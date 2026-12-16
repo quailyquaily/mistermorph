@@ -71,5 +71,17 @@ version="$(desktop_version)"
 (cd desktop/nsh && MISTERMORPH_DESKTOP_VERSION="${version}" cargo "${cargo_args[@]}")
 cp "desktop/nsh/target/${PROFILE}/MrMorph${exe}" "${OUTPUT_DIR}/MrMorph${exe}"
 
-echo
-echo "Built ${OUTPUT_DIR}/MrMorph${exe} (version $(desktop_version)) and ${OUTPUT_DIR}/morph${exe}"
+if [[ "$(uname -s)" == "Linux" ]]; then
+  echo "==> Building the Linux WebView companion (${PROFILE})"
+  webview_args=(build)
+  if [[ "${PROFILE}" == "release" ]]; then
+    webview_args+=(--release)
+  fi
+  (cd desktop/morph-webview && cargo "${webview_args[@]}")
+  cp "desktop/morph-webview/target/${PROFILE}/morph-webview" "${OUTPUT_DIR}/morph-webview"
+  echo
+  echo "Built ${OUTPUT_DIR}/MrMorph${exe} (version ${version}), ${OUTPUT_DIR}/morph${exe}, and ${OUTPUT_DIR}/morph-webview"
+else
+  echo
+  echo "Built ${OUTPUT_DIR}/MrMorph${exe} (version ${version}) and ${OUTPUT_DIR}/morph${exe}"
+fi

@@ -241,6 +241,7 @@ impl Shell {
         self.state = State::Starting;
         // The app's next engine starts without the monitor: no sample of this one is shown as its.
         self.desktop.set_vm_monitor(None);
+        self.desktop.canvas.close_all();
         self.app.read(cx).stop();
         cx.notify();
         let desktop = self.desktop.clone();

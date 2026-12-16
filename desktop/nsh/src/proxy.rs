@@ -518,6 +518,11 @@ impl Launch {
         }
     }
 
+    /// The untouched environment snapshot inherited at launch.
+    pub fn inherited_env(&self) -> Env {
+        self.inherited.clone()
+    }
+
     /// The environment of every backend this run starts; none while blocked.
     pub fn backend_env(&self) -> Option<Env> {
         backend_env(&self.state, &self.inherited)
