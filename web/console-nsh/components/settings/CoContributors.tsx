@@ -27,7 +27,7 @@ import { CARD_CORNERS, CONTINUOUS } from "../corners";
 import { MOTION_EASE, MOTION_EXIT_EASE, MOTION_SLOW, motionMs, SCROLLBAR } from "../motion";
 import { SettingsCard } from "../settings-page/parts";
 import { createImageUse, ImageOf } from "../shared/usableImage";
-import { shadowColor } from "../solidLook";
+import { elev3 } from "../elevation";
 import { bindPaneEscape, Button, Icon, POPUP_RADIUS, SelectField } from "../ui";
 import { t } from "./DialogShell";
 
@@ -518,7 +518,6 @@ export function CoContributorBody(props: { person: CoContributor; onClose?: () =
 
 const PANEL_WIDTH = 372;
 const PANEL_INSET = 12;
-const panelShadow = () => `0 1px 2px ${shadowColor(0.05)}, 0 18px 40px ${shadowColor(0.1)}`;
 
 /**
  * The person's panel at the right of the wall (wide windows): floating paper with the popups'
@@ -609,7 +608,7 @@ export function CoContributorPanel() {
           style={{ width: PANEL_WIDTH + PANEL_INSET, paddingTop: PANEL_INSET, paddingBottom: PANEL_INSET, paddingRight: PANEL_INSET, ...motion.style }}
           testID="co-contributor-panel"
         >
-          <View class={`flex-1 overflow-hidden ${CONTINUOUS} border border-line-faint bg-dialog`} style={{ borderRadius: POPUP_RADIUS, boxShadow: platform.os === "android" ? undefined : panelShadow() }}>
+          <View class={`flex-1 overflow-hidden ${CONTINUOUS} border border-line-faint bg-dialog`} style={{ borderRadius: POPUP_RADIUS, boxShadow: platform.os === "android" ? undefined : elev3() }}>
             <Scroll class="flex-1" scrollbar={SCROLLBAR} contentClass="grow">
               <View class="grow" style={bodyMotion.style}>
                 <CoContributorBody person={person()} onClose={() => void closeCoPerson()} />

@@ -176,6 +176,22 @@ ground (page, panel and card; sidebar and its active row).
 Washi's sidebar is ink on a paper theme, so the indigo accent can't mark the active item there; `sbaccent` is a pale
 indigo that can. Aojashin's sidebar is light, so its active item is marked in blueprint blue.
 
+### Elevation
+
+**Shadow = floats.** A drop shadow carries one meaning alone: the surface floats above the content at height *N*. Anything seated in the flow takes no shadow and separates with a hairline instead — for example, `CapsuleToolbar` without `floating` is E0 (hairline only), and `floating` adds its shadow; `TodoCard` panels sit in flow at E0 with a hairline.
+
+Every floating level pairs a tight contact shadow with a wider ambient shadow, coloured from the theme's `solid-shadow` token via `shadowColor(alpha)` inside `web/console-nsh/components/elevation.ts` (soft navy on light palettes, deeper black on dark palettes). No component may invent ad-hoc `shadowColor(` recipes outside `elevation.ts`.
+
+| Level | Meaning | Recipe (`shadowColor(alpha)`) | Consumers |
+|---|---|---|---|
+| **E0** | In flow | None (hairline only) | In-page bars, non-floating `CapsuleToolbar`, `TodoCard` |
+| **E1** | Low floating controls | `0 1px 3px @0.08, 0 4px 14px @0.10` | `JumpToLatest`, `Tip`, `SettingsSaveBar`, `SettingsRestartBanner`, `Fab`, inactive `SoulStage` cards |
+| **E2** | Floating bars | `0 6px 20px @0.10, 0 1px 3px @0.06` | `PhoneBar`, `GlassCapsule` / `mobileBar`, floating `CapsuleToolbar`, `MobileBottomNav`, active `SoulStage` card |
+| **E3** | Overlays | `0 1px 2px @0.05, 0 12px 28px @0.14` | Menu popups (keeping their `inset 0 1px 0 sheen`), dialogs, floating side panels (`CoContributorPanel`, `ContactsPage`) |
+
+- **Sinking transitions:** floating bars that settle closer to the page interpolate from E2 down to E1 through `elevPress(progress)` (`progress` 0 → 1).
+- **Control-state shadows and Android:** solid and outlined buttons keep their own tactile rest/hover/press shadows in `components/solidLook.ts` — those express press feedback rather than surface elevation and stay separate from E0–E3. On Android, solid and outlined controls draw no outer shadows (`SOLID_SHADOWS = platform.os !== "android"`), because nsh's Android runtime reparents children of a clipping view with an outer shadow and swallows presses.
+
 ### Patterns
 
 - **Ground texture.** The main area carries the icon's field: a 3 × 1.5 px run every 6 px, rows every 26 px, in the

@@ -4,8 +4,8 @@
 // pixels, a touch the system takes away, reduced motion switched on part-way) is listed in
 // docs/console/mobile-bottom-nav.md.
 import { expect, test } from "nsh/test";
+import { elev2, elevPress } from "../components/elevation";
 import { barShadow, BAR_SIDE, mobileNavSlots, navHandleInk, navPanelFrame, navPanelShadow, navRevealRoom, navRoomAt, navSinkWay, navSlotsOut, MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_PEEK_HEIGHT } from "../components/frame/mobileBar";
-import { shadowColor } from "../components/solidLook";
 import { navPanel, openConsole, type ApiHandler, type ApiRequest, type ConsoleOptions, type NavPanelReport } from "./harness";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
@@ -127,13 +127,15 @@ test("the panel's outline goes from the capsule round its slots to the sunk pane
   expect(navPanelFrame(0, { width: 320, rowWidth: 300, rowHeight: 56, below: 0 })).toMatchObject({ left: 16, width: 288 });
 });
 
-test("the panel's shadow is the capsule's while it is up, and lighter and closer as it sinks", () => {
+test("the panel's shadow is E2 while it is up, and settles to E1 as it sinks", () => {
   expect(navPanelShadow(0)).toBe(barShadow());
-  expect(navPanelShadow(1)).toBe(`0 2px 8px ${shadowColor(0.035)}, 0 1px 3px ${shadowColor(0.025)}`);
+  expect(navPanelShadow(0)).toBe(elev2());
+  expect(navPanelShadow(1)).toBe(elevPress(1));
+  expect(navPanelShadow(1)).toMatch(/^0 4px 14px .+, 0 1px 3px .+$/);
   // Past the ends it stays at them.
   expect(navPanelShadow(-0.5)).toBe(navPanelShadow(0));
   expect(navPanelShadow(1.5)).toBe(navPanelShadow(1));
-  // On the way: its offset and blur only shrink, never below the sunk panel's.
+  // On the way: its offset and blur only shrink, never below E1's.
   const size = (progress: number) => (/^0 ([\d.]+)px ([\d.]+)px /.exec(navPanelShadow(progress)) || []).slice(1).map(Number);
   let before = size(0);
   expect(before).toEqual([6, 20]);
@@ -143,7 +145,7 @@ test("the panel's shadow is the capsule's while it is up, and lighter and closer
     expect(now[1]).toBeLessThan(before[1]);
     before = now;
   }
-  expect(before).toEqual([2, 8]);
+  expect(before).toEqual([4, 14]);
   expect(new Set(Array.from({ length: 21 }, (_, step) => navPanelShadow(step / 20))).size).toBe(21);
 });
 

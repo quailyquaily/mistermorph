@@ -2,7 +2,7 @@
 // or what a save could not save, with Discard and Save. A section and its side pane both save here.
 import { createMotion, effect, signal, Text, untracked, View, token, windowSize } from "nsh";
 import { sidePaneWidth } from "../shared/sidePaneWidth";
-import { shadowColor } from "../solidLook";
+import { elev1 } from "../elevation";
 import { Button, Icon } from "../ui";
 import { MOTION_EASE, MOTION_NORMAL, motionMs } from "../motion";
 import { t } from "../../pages/settings/i18n";
@@ -71,7 +71,7 @@ export function SettingsSaveBar(props: {
           accessibilityLabel={t("settings_save_bar_label")}
           testID="settings-save-bar"
           class={`w-full max-w-160 flex-row items-center gap-3 ${CARD_CORNERS} border border-line bg-card px-3.5 py-2.5`}
-          style={{ ...motion.style, boxShadow: `0 6px 24px ${shadowColor(0.1)}` }}
+          style={{ ...motion.style, boxShadow: elev1() }}
         >
           <View class={`size-[7px] rounded-[1px] ${props.failed ? "bg-danger" : "bg-status-pending"}`} accessibilityElementsHidden />
           <View class="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-3 gap-y-0.5">
@@ -127,7 +127,7 @@ export function SettingsRestartBanner(props: {
       <View
         testID="settings-restart-banner"
         class={`${CARD_CORNERS} flex-row flex-wrap items-center gap-3 border border-warn/45 px-3.5 py-2.5`}
-        style={{ boxShadow: `0 2px 8px ${shadowColor(0.08)}`, position: "sticky", top: 8 + (props.topInset ?? 0), zIndex: 5, backgroundColor: `color-mix(in srgb, ${token("warn")} 10%, ${token("paper")})` }}
+        style={{ boxShadow: elev1(), position: "sticky", top: 8 + (props.topInset ?? 0), zIndex: 5, backgroundColor: `color-mix(in srgb, ${token("warn")} 10%, ${token("paper")})` }}
       >
         <View class={props.restarting ? "animate-spin" : ""} style={{ animationDuration: 800 }}>
           <Icon name="PhArrowClockwise" size={18} color="warn" />

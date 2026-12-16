@@ -3,12 +3,13 @@
 // toolbar's capsule and the bottom navigation. Read out as JSON: the shadow an island draws with
 // on this platform, the capsule's, and the presses each control got.
 import { mount, signal, Text, View } from "nsh";
+import { elev1, elev2, elev3, elevPress } from "../../components/elevation";
 import { MobileBottomMenus, MobileBottomNav } from "../../components/frame/MobileBottomNav";
 import { barShadow } from "../../components/frame/mobileBar";
 import { islandStyle, PhoneBar, PhoneBarIsland } from "../../components/frame/phoneBar";
 import { CapsuleButton, capsuleButtonLook, CapsuleToolbar } from "../../components/shared/CapsuleBar";
 import { ToolbarPill, ToolbarPillButton } from "../../components/shared/ToolbarPill";
-import { BackButton } from "../../components/ui";
+import { BackButton, MENU_POPUP_STYLE } from "../../components/ui";
 
 const presses = signal<string[]>([]);
 const press = (name: string) => presses.update((all) => [...all, name]);
@@ -29,7 +30,19 @@ mount(() => (
         <CapsuleButton testID="bars-start" look={capsuleButtonLook("primary", "PhPlay")} label="Start" onPress={() => press("start")} />
       </CapsuleToolbar>
     </View>
-    <Text>{JSON.stringify({ island: islandStyle().boxShadow ?? null, bar: barShadow(), presses: presses() })}</Text>
+    <Text>
+      {JSON.stringify({
+        island: islandStyle().boxShadow ?? null,
+        bar: barShadow(),
+        e1: elev1(),
+        e2: elev2(),
+        e3: elev3(),
+        press0: elevPress(0),
+        press1: elevPress(1),
+        menu: MENU_POPUP_STYLE.boxShadow,
+        presses: presses(),
+      })}
+    </Text>
     <MobileBottomMenus />
     <MobileBottomNav />
   </View>

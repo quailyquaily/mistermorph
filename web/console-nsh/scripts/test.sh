@@ -69,11 +69,12 @@ node scripts/make-paste-fixtures.mjs
 #   lib/core/avatar-identity: the avatars' names, put together from their parts in each language;
 #   lib/core/models-library: the Models page's arithmetic, what a request costs on each model;
 #   scripts/intl-new: every Intl formatter made with `new`, which the apps' engine needs;
+#   scripts/elevation: every elevation drop shadow goes through components/elevation.ts (no stray shadowColor());
 #   scripts/dev-proxy: the dev proxy's WebSocket forwarding, for hot reload and the task streams;
 #   lib/core/stream-smoother: the stream pacer's Unicode and Markdown fence boundaries.
 checks="scripts/ui-components-inventory scripts/color-steps scripts/type-scale scripts/testflight-submit
   scripts/play-upload scripts/image-clip lib/qrScannerPage scripts/logo-marks lib/core/solo-overview
-  lib/core/avatar-identity lib/core/models-library scripts/intl-new scripts/dev-proxy
+  lib/core/avatar-identity lib/core/models-library scripts/intl-new scripts/elevation scripts/dev-proxy
   lib/core/stream-smoother"
 background=""
 if [ "$all" -eq 1 ]; then

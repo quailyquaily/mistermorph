@@ -4,7 +4,7 @@
 import type { JSX } from "nsh";
 import { safeArea, signal, untracked, View } from "nsh";
 import { textPoints } from "../../lib/stores/index.js";
-import { shadowColor } from "../solidLook";
+import { elev2, elevPress } from "../elevation";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
 import { mobileBottomNavVisible, mobileNavState, mobileNavSunk, phoneWorkbenchOpen, systemInsets } from "../../lib/shell";
 import { mobilePopupFrame, type MobilePopupFrame } from "../../lib/mobilePopup";
@@ -55,17 +55,14 @@ const mobileNavUpRoom = () => mobileNavExpandedHeight() + BAR_BELOW + BAR_CLEARA
 export const BAR_SIDE = 16;
 export const BAR_INSET = 4;
 const BAR_BORDER = 0.5;
-/** The capsule's outer shadow, the same on every platform: it follows the corners on Android too. */
-export const barShadow = () => `0 6px 20px ${shadowColor(0.1)}, 0 1px 3px ${shadowColor(0.06)}`;
+/** The capsule's outer shadow (E2), the same on every platform: it follows the corners on Android too. */
+export const barShadow = () => elev2();
 /**
- * The navigation panel's shadow at `progress` (0 up, 1 sunk): the capsule's own while it floats over
- * the page, and lighter and closer as it sinks to the strip at the window's foot, which lies almost
- * on the page.
+ * The navigation panel's shadow at `progress` (0 up, 1 sunk): interpolates from E2 down to E1
+ * (`elevPress`) as the capsule sinks closer to the window's foot.
  */
 export function navPanelShadow(progress: number) {
-  const p = Math.max(0, Math.min(1, progress));
-  const round = (value: number) => Math.round(value * 1000) / 1000;
-  return `0 ${round(6 - 4 * p)}px ${round(20 - 12 * p)}px ${shadowColor(round(0.1 - 0.065 * p))}, 0 1px 3px ${shadowColor(round(0.06 - 0.035 * p))}`;
+  return elevPress(progress);
 }
 /** A slot's width where the window has room for it (the compact capsule). */
 export const NAV_SLOT_MAX = 60;
@@ -235,7 +232,7 @@ export function GlassCapsule(props: {
       style={{
         padding: BAR_INSET,
         ...glassStyle(),
-        boxShadow: barShadow(),
+        boxShadow: elev2(),
         ...props.style,
       }}
     >

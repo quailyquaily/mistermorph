@@ -101,13 +101,25 @@ export function solidShadow(tone: SolidTone, state: SolidState, read: (name: Tok
 // black on the dark one, where a light share would vanish against the paper.
 const LIGHT_SHADOW_ALPHA = parseInt(theme.cssVars.light["solid-shadow"].slice(7, 9), 16) / 255;
 
+function scaledShadow(alpha: number, read: (name: TokenName) => unknown = cachedToken): string {
+  return withAlpha(String(read("solid-shadow")), alpha / LIGHT_SHADOW_ALPHA);
+}
+
 /**
  * A drop shadow's colour: `alpha` is its share on the light palette; the dark palette's is as much
  * deeper as its `solid-shadow` is (`read`: a stand-in for `token` in tests). Read it while drawing,
- * so it follows the appearance.
+ * so it follows the appearance. Elevation surfaces consume this through `components/elevation.ts`.
  */
 export function shadowColor(alpha: number, read: (name: TokenName) => unknown = cachedToken): string {
-  return withAlpha(String(read("solid-shadow")), alpha / LIGHT_SHADOW_ALPHA);
+  return scaledShadow(alpha, read);
+}
+
+/** The outlined boxes' shadow (outlined, outlined-danger): a lit top edge and a soft fall, at rest and on hover. */
+export function outlinedShadow(read: (name: TokenName) => unknown = cachedToken): [string, string] {
+  return [
+    `inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 4px ${scaledShadow(0.05, read)}`,
+    `inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 3px ${scaledShadow(0.1, read)}`,
+  ];
 }
 
 /** False on Android (see above): its solid controls draw no shadows. */

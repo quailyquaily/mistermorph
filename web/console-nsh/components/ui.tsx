@@ -28,7 +28,8 @@ import { drawFabMark, FAB_MARK, FAB_MARK_SIZE, type FabMarkCorner } from "./fabM
 import { FILLED_ICONS, ICONS, type IconName } from "./icons";
 import { PickerList, type PickerItem, type PickerProbe, type PickerTab } from "./shared/PickerList";
 import { withAlpha } from "./motion/color";
-import { cachedToken, shadowColor, solidBox, SOLID_SHADOWS, solidStateStyles, type SolidTone } from "./solidLook";
+import { elev1, elev3 } from "./elevation";
+import { cachedToken, outlinedShadow, solidBox, SOLID_SHADOWS, solidStateStyles, type SolidTone } from "./solidLook";
 import { BorderBeam, type BeamTone } from "./motion/BorderBeam";
 import { RunningMark } from "./motion/RunningMark";
 import { sagHalf, SagRule } from "./motion/Sag";
@@ -236,7 +237,7 @@ export function Markdown(props: {
 
 // The console's tooltip (the Vue console's .app-tooltip, core/tooltips.js): a small paper card
 // with a hairline, rising 3pt into place after a short pause, in place of a grey box.
-const tipShadow = computed(() => `0 4px 14px ${shadowColor(0.1)}`);
+const tipShadow = computed(() => elev1());
 
 /** A tooltip: `tooltip={<Tip text="…" />}` on any view. */
 /** A tooltip; `shortcut` is the keyboard shortcut of what it names, shown after it (`⇧⌘O`). */
@@ -312,11 +313,6 @@ export type ButtonSize = "md" | "sm" | "xs" | "xxs";
 // Disabled is one rule for every variant and control: the look at rest at DISABLED_OPACITY, so a
 // disabled button reads as the same button, unavailable (loading, also unpressable, keeps its own
 // look). Each box's `disabled:` classes only hold it at rest: nsh's `hover:` reaches disabled controls.
-/** The outlined boxes' shadow (outlined, outlined-danger): a lit top edge and a soft fall, at rest and on hover. */
-const outlinedShadow = (): [string, string] => [
-  `inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 4px ${shadowColor(0.05)}`,
-  `inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 3px ${shadowColor(0.1)}`,
-];
 
 const BUTTON_VARIANTS: Record<
   ButtonVariant,
@@ -1330,7 +1326,7 @@ export const MENU_ITEM_BOX = `mx-2 px-2 ${MENU_ITEM_CORNERS}`;
 export const MENU_POPUP_STYLE = {
   // The lit top edge is the theme's (`sheen`): bright on a light popup, faint on a dark one.
   get boxShadow() {
-    return `inset 0 1px 0 ${token("sheen")}, 0 10px 24px ${shadowColor(0.12)}`;
+    return `inset 0 1px 0 ${token("sheen")}, ${elev3()}`;
   },
   transitionTimingFunction: MOTION_EASE_CSS,
 };
@@ -2328,8 +2324,6 @@ export function Tabs(props: {
 // backdrop
 // and the panel are drawn here (the base Dialog is only the layer), so both can move, natively, on
 // opacity and transform alone; the panel stays drawn until it is out.
-const dialogShadow = () => `0 12px 24px ${shadowColor(0.14)}`;
-
 // The phone-popup predicates live in lib/layout.ts, beside the layout's breakpoint, so the shared
 // parts below this file (PickerList) can read them; handed on here for the pages.
 export { DIALOG_SHEET_WIDTH, dialogIsSheet, mobilePopups, popupSheets };
@@ -2608,7 +2602,7 @@ export function DialogLayer(props: {
         borderRadius: POPUP_RADIUS,
         // Not on Android, as the bottom bar: a shadow there would not follow the corners, and
         // a view that clips and casts one moves its children into a box of their own (PORTING.md).
-        boxShadow: platform.os === "android" ? undefined : narrow() ? MENU_POPUP_STYLE.boxShadow : dialogShadow(),
+        boxShadow: platform.os === "android" ? undefined : narrow() ? MENU_POPUP_STYLE.boxShadow : elev3(),
         transformOrigin: origin() ?? "center",
         ...panel.style,
       }}
@@ -3490,8 +3484,8 @@ export function Fab(props: {
         testID={props.testID}
         tooltip={<Tip text={props.label} placement="left" />}
         class="size-13 items-center justify-center rounded-full border border-primary-line bg-primary transition duration-120 active:translate-y-px disabled:opacity-50"
-        style={{ boxShadow: `0 6px 16px ${shadowColor(0.2)}, 0 1px 3px ${shadowColor(0.12)}`, transitionTimingFunction: MOTION_EASE_CSS }}
-        activeStyle={{ boxShadow: `0 2px 6px ${shadowColor(0.18)}` }}
+        style={{ boxShadow: elev1(), transitionTimingFunction: MOTION_EASE_CSS }}
+        activeStyle={{ boxShadow: "none" }}
       >
         <Icon name={props.icon ?? "PhPlus"} size={22} color="primary-foreground" />
       </TipButton>
