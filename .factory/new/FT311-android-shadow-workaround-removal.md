@@ -138,3 +138,12 @@ head: 745c4156a3d7…
 verdict: pass
 notes:
 - [P3] design/DESIGN.md:202: the new spec says the bar tests verify the E1–E3 formulas and `elevPress`; they only sample layer geometry, endpoints/clamping, E1 palette split and per-platform consistency, and the E3 regex would accept a fully transparent ambient alpha (`0 12px 28px …00`). Weaken the wording, or assert an intermediate progress value and the ambient alphas.
+
+## factory · review · 2026-12-16 22:27
+head: 745c4156eea72…
+verdict: fix
+fix:
+- [P2] web/console-nsh/nsh.lock:6: the lock now pins `nsh-extra 0.9.0`, but the console's `nsh.json` declares `"nsh-extra": "^0.8.0"`, `desktop/nsh/Cargo.toml` pins `nsh-extra = "=0.8.0"` and `desktop/nsh/Cargo.lock` holds 0.8.0, and CI installs nsh `v0.8.0` (the `setup-desktop-build` action's default, which no workflow overrides). The lock commit `745c4156` rides an unrelated toolchain bump on a shadow-removal item and leaves the console lock inconsistent with the version the repository declares and CI installs. Drop the lock commit and keep `nsh.lock` at 0.8.0; if a bump is genuinely wanted, it goes in its own item together with `nsh.json`, `desktop/nsh/Cargo.toml` and `Cargo.lock`.
+notes:
+- [P3] web/console-nsh/tests/solid-buttons.test.tsx:202: the test is named "Android draws the full solid finish", but the fixture's `out-finish` reads `solidStateStyles()` directly (`tests/fixtures/solid-buttons-app.tsx:24`), never through `Button`/`CircleButton`. It therefore proves the style function is platform-independent, not that the controls draw it: re-adding a `platform.os === "android"` override inside `Button` would leave it green. Read the drawn `boxShadow` off the rendered controls (as `bar-shadows.test.tsx` does for its bars), or narrow the name.
+- [P3] design/DESIGN.md:202: this line, added with the spec, still overstates the automated coverage: `bar-shadows.test.tsx` samples layer geometry, the `elevPress` endpoints and clamping, the E1 palette split and per-platform equality, but asserts no intermediate `elevPress` value, and its E3 regex would accept a fully transparent ambient alpha. Same note as the previous review, carried forward: weaken the wording, or assert an intermediate progress value and the ambient alphas.
