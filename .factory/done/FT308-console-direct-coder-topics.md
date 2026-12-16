@@ -11,3 +11,6 @@ Allow creating or binding a Console topic as a direct coding-CLI session (`codex
   - Wire `/clear` and message stop/cancel to reset or interrupt the topic's coder session cleanly.
 - **Console UI (`web/console-nsh`):**
   - Let the user start a direct coder topic (choosing among installed/enabled coding CLIs and a workspace directory) and clearly indicate the bound coder CLI in the topic header/composer (hiding irrelevant outer-LLM profile selectors while keeping approval cards, file/path paste, workspace indicator, and streaming smooth reveal).
+
+## factory · 2026-12-16 14:04
+Done: implemented directly on `master` in `aa329fa3` — direct-coder Console topics, Solo work threads (`work_thread` tool + Solo dashboard `+`), unattended direct-coder Jobs (`jobs.coder` + `job_manage` + `awareness` runner), `Tabs`-grouped Models / Coding agents pickers, and bottom-right corner coder logo badges on Topic and Solo rows.
