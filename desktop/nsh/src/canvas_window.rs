@@ -1,8 +1,11 @@
 //! Linux standalone companion WebView manager (`morph-webview`).
 //!
-//! Spawns a `morph-webview` child process per plugin canvas, drives it over stdio JSON-lines IPC,
-//! strips AppImage loader state and all proxy environment variables from the child, enforces the
-//! 64 KiB page-message cap, and tears down all active windows on quit or restart.
+//! Spawns and supervises `morph-webview` child processes from a single long-lived worker thread
+//! (so Linux `PR_SET_PDEATHSIG` tracks the application lifetime rather than a transient request
+//! thread), serializes window lifecycle transitions (`open`/`replace`/`close`/`close_all`), moves
+//! all pipe writes onto dedicated per-window writer threads so a full pipe never stalls the JS
+//! engine or shutdown, enforces outgoing (2 MiB) and incoming (128 KiB / 64 KiB) framing caps, and
+//! strips AppImage loader state and proxy environment variables from the renderer process.
 
 use std::{
     collections::HashMap,
@@ -12,8 +15,10 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -25,8 +30,15 @@ use crate::desktop_log::DesktopLog;
 pub const WEBVIEW_BIN_ENV: &str = "MISTERMORPH_DESKTOP_WEBVIEW_BIN";
 /// Maximum incoming page message payload (`CANVAS_MESSAGE_MAX`, 64 KiB).
 pub const CANVAS_MESSAGE_MAX: usize = 64 * 1024;
+/// Maximum outgoing stdin JSON line sent to `morph-webview` (2 MiB, matching `morph-webview`'s cap).
+pub const MAX_STDIN_LINE: usize = 2 * 1024 * 1024;
 /// Maximum stdout JSON line read from `morph-webview` (128 KiB).
 pub const MAX_STDOUT_LINE: usize = 128 * 1024;
+
+/// Maximum buffered stdin bytes queued in userspace per window when a child falls behind.
+const MAX_QUEUED_STDIN_BYTES: usize = 8 * MAX_STDIN_LINE;
+/// Total deadline for graceful `close` + EOF before `SIGKILL` and reaping.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 
 const WEBVIEW_BIN_NAME: &str = "morph-webview";
 const PROXY_ENV_NAMES: [&str; 9] = [
@@ -44,20 +56,63 @@ const PROXY_ENV_NAMES: [&str; 9] = [
 /// Callback that delivers `morph.canvas.*` host events to the Console.
 pub type CanvasEmitter = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
+enum WriteCmd {
+    Data(Vec<u8>),
+    Close(Vec<u8>),
+}
+
 struct CanvasWindow {
     generation: u64,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    writer: Option<mpsc::Sender<WriteCmd>>,
+    queued_bytes: Arc<AtomicUsize>,
+    writer_closed: Arc<AtomicBool>,
     child: Arc<Mutex<Option<Child>>>,
     closing: Arc<AtomicBool>,
 }
 
-/// Manages active external canvas companion processes (`morph-webview`).
+enum Request {
+    Open {
+        id: String,
+        title: String,
+        html: String,
+        base_url: String,
+        emit: CanvasEmitter,
+        reply: Box<dyn FnOnce(Result<(), String>) + Send>,
+    },
+    Post {
+        id: String,
+        data: String,
+        reply: Box<dyn FnOnce(Result<(), String>) + Send>,
+    },
+    Focus {
+        id: String,
+        reply: Box<dyn FnOnce(Result<(), String>) + Send>,
+    },
+    Close {
+        id: String,
+        reply: Box<dyn FnOnce() + Send>,
+    },
+    CloseAll {
+        reply: mpsc::Sender<()>,
+    },
+    Exited {
+        id: String,
+        generation: u64,
+    },
+    #[cfg(test)]
+    ActiveCount {
+        reply: mpsc::Sender<usize>,
+    },
+    Shutdown {
+        reply: mpsc::Sender<()>,
+    },
+}
+
+/// Manages active external canvas companion processes (`morph-webview`) on a long-lived worker
+/// thread that serializes window lifecycle and owns child processes for `PR_SET_PDEATHSIG`.
 pub struct CanvasManager {
-    windows: Arc<Mutex<HashMap<String, CanvasWindow>>>,
-    next_gen: AtomicU64,
-    log: Arc<DesktopLog>,
-    base_env: crate::proxy::Env,
-    bin_override: Option<PathBuf>,
+    tx: Mutex<Option<mpsc::Sender<Request>>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -124,6 +179,8 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(target_os = "linux")]
 fn apply_child_attrs(command: &mut Command) {
     use std::os::unix::process::CommandExt;
+    // `PR_SET_PDEATHSIG` tracks the calling OS thread, so children must only be spawned from the
+    // long-lived `canvas-supervisor` thread (never a transient per-call thread).
     unsafe {
         command.pre_exec(|| {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
@@ -194,39 +251,154 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> std::io::R
     }
 }
 
-fn write_json_line(stdin: &Mutex<Option<ChildStdin>>, value: &Value) -> std::io::Result<()> {
-    let mut guard = lock(stdin);
-    let Some(writer) = guard.as_mut() else {
-        return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "canvas window is closed"));
-    };
-    let line = serde_json::to_string(value)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    writer.write_all(line.as_bytes())?;
-    writer.write_all(b"\n")?;
-    writer.flush()
+/// Serializes one outgoing JSON command line and verifies its UTF-8 byte length (before `\n`)
+/// fits within [`MAX_STDIN_LINE`] (`morph-webview`'s 2 MiB stdin line limit).
+pub fn encode_stdin_frame(action: &str, value: &Value) -> Result<Vec<u8>, String> {
+    let mut line = serde_json::to_string(value).map_err(|e| format!("morph.canvas.{action}: serialize frame: {e}"))?;
+    if line.len() > MAX_STDIN_LINE {
+        return Err(format!(
+            "morph.canvas.{action}: frame exceeds maximum size ({} bytes > {MAX_STDIN_LINE} bytes)",
+            line.len()
+        ));
+    }
+    line.push('\n');
+    Ok(line.into_bytes())
 }
 
-fn shutdown_window(window: CanvasWindow) {
-    window.closing.store(true, Ordering::SeqCst);
-    let _ = write_json_line(&window.stdin, &json!({ "type": "close" }));
-    // Drop stdin so EOF also triggers exit if the process missed the command.
-    *lock(&window.stdin) = None;
-
-    let mut child_guard = lock(&window.child);
-    let Some(mut child) = child_guard.take() else {
-        return;
-    };
-    drop(child_guard);
-
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline {
-        if let Ok(Some(_)) = child.try_wait() {
-            return;
+fn spawn_stdin_writer(
+    mut stdin: ChildStdin,
+    queued_bytes: Arc<AtomicUsize>,
+    writer_closed: Arc<AtomicBool>,
+    closing: Arc<AtomicBool>,
+) -> mpsc::Sender<WriteCmd> {
+    let (tx, rx) = mpsc::channel::<WriteCmd>();
+    let _ = std::thread::Builder::new().name("canvas-stdin".into()).spawn(move || {
+        while let Ok(cmd) = rx.recv() {
+            match cmd {
+                WriteCmd::Data(bytes) => {
+                    let len = bytes.len();
+                    if closing.load(Ordering::SeqCst) {
+                        queued_bytes.fetch_sub(len, Ordering::SeqCst);
+                        continue;
+                    }
+                    let res = stdin.write_all(&bytes).and_then(|()| stdin.flush());
+                    queued_bytes.fetch_sub(len, Ordering::SeqCst);
+                    if res.is_err() {
+                        writer_closed.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                }
+                WriteCmd::Close(bytes) => {
+                    let _ = stdin.write_all(&bytes).and_then(|()| stdin.flush());
+                    break;
+                }
+            }
         }
-        std::thread::sleep(Duration::from_millis(20));
+        writer_closed.store(true, Ordering::SeqCst);
+        drop(stdin);
+    });
+    tx
+}
+
+fn enqueue_frame(window: &CanvasWindow, bytes: Vec<u8>) -> Result<(), String> {
+    if window.closing.load(Ordering::SeqCst) || window.writer_closed.load(Ordering::SeqCst) {
+        return Err("canvas window is closed".to_owned());
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    let Some(tx) = &window.writer else {
+        return Err("canvas window is closed".to_owned());
+    };
+    let len = bytes.len();
+    let prev = window.queued_bytes.fetch_add(len, Ordering::SeqCst);
+    if prev.saturating_add(len) > MAX_QUEUED_STDIN_BYTES {
+        window.queued_bytes.fetch_sub(len, Ordering::SeqCst);
+        return Err("canvas window stdin queue is full".to_owned());
+    }
+    if tx.send(WriteCmd::Data(bytes)).is_err() {
+        window.queued_bytes.fetch_sub(len, Ordering::SeqCst);
+        window.writer_closed.store(true, Ordering::SeqCst);
+        return Err("canvas window is closed".to_owned());
+    }
+    Ok(())
+}
+
+fn child_has_exited(child: &Mutex<Option<Child>>) -> bool {
+    let mut guard = lock(child);
+    let Some(proc) = guard.as_mut() else {
+        return true;
+    };
+    if let Ok(Some(_)) = proc.try_wait() {
+        *guard = None;
+        return true;
+    }
+    false
+}
+
+fn reap_with_deadline(child: &Mutex<Option<Child>>, deadline: Instant) {
+    loop {
+        {
+            let mut guard = lock(child);
+            let Some(proc) = guard.as_mut() else {
+                return;
+            };
+            if let Ok(Some(_)) = proc.try_wait() {
+                *guard = None;
+                return;
+            }
+            if Instant::now() >= deadline {
+                let _ = proc.kill();
+                let _ = proc.wait();
+                *guard = None;
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// Gracefully closes and reaps `windows` within a single shared [`SHUTDOWN_TIMEOUT`] budget that
+/// covers queueing `close`, dropping `stdin`, and waiting for exit (falling back to `SIGKILL` +
+/// `wait` when a wedged child has stopped reading a full pipe).
+fn shutdown_windows(mut windows: Vec<CanvasWindow>) {
+    if windows.is_empty() {
+        return;
+    }
+    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+    let close_frame = encode_stdin_frame("close", &json!({ "type": "close" })).ok();
+    for window in &mut windows {
+        window.closing.store(true, Ordering::SeqCst);
+        if let Some(tx) = window.writer.take() {
+            if let Some(bytes) = &close_frame {
+                let _ = tx.send(WriteCmd::Close(bytes.clone()));
+            }
+            drop(tx);
+        }
+    }
+
+    loop {
+        let mut any_alive = false;
+        let expired = Instant::now() >= deadline;
+        for window in &windows {
+            let mut guard = lock(&window.child);
+            let Some(proc) = guard.as_mut() else {
+                continue;
+            };
+            if let Ok(Some(_)) = proc.try_wait() {
+                *guard = None;
+                continue;
+            }
+            if expired {
+                let _ = proc.kill();
+                let _ = proc.wait();
+                *guard = None;
+            } else {
+                any_alive = true;
+            }
+        }
+        if !any_alive {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
 }
 
 fn pipe_stderr(stream: Option<impl Read + Send + 'static>, log: &Arc<DesktopLog>) {
@@ -234,7 +406,7 @@ fn pipe_stderr(stream: Option<impl Read + Send + 'static>, log: &Arc<DesktopLog>
         return;
     };
     let log = log.clone();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("canvas-stderr".into()).spawn(move || {
         let mut lines = log.redactor().lines();
         let mut buf = [0u8; 4096];
         loop {
@@ -255,28 +427,16 @@ fn pipe_stderr(stream: Option<impl Read + Send + 'static>, log: &Arc<DesktopLog>
     });
 }
 
-impl CanvasManager {
-    pub fn new(log: Arc<DesktopLog>, base_env: crate::proxy::Env) -> Self {
-        CanvasManager {
-            windows: Arc::new(Mutex::new(HashMap::new())),
-            next_gen: AtomicU64::new(1),
-            log,
-            base_env,
-            bin_override: None,
-        }
-    }
+struct SupervisorWorker {
+    windows: HashMap<String, CanvasWindow>,
+    next_gen: u64,
+    log: Arc<DesktopLog>,
+    base_env: crate::proxy::Env,
+    bin_override: Option<PathBuf>,
+    self_tx: mpsc::Sender<Request>,
+}
 
-    #[cfg(test)]
-    pub fn with_bin(log: Arc<DesktopLog>, base_env: crate::proxy::Env, bin: PathBuf) -> Self {
-        CanvasManager {
-            windows: Arc::new(Mutex::new(HashMap::new())),
-            next_gen: AtomicU64::new(1),
-            log,
-            base_env,
-            bin_override: Some(bin),
-        }
-    }
-
+impl SupervisorWorker {
     fn resolve_bin(&self) -> Result<PathBuf, String> {
         if let Some(bin) = &self.bin_override {
             if is_executable(bin) {
@@ -289,15 +449,22 @@ impl CanvasManager {
         resolve_webview_bin_from(&exe, explicit.as_deref())
     }
 
-    /// Opens (or replaces) a companion WebView window for `id`.
-    pub fn open(&self, id: &str, title: &str, html: &str, base_url: &str, emit: CanvasEmitter) -> Result<(), String> {
+    fn handle_open(&mut self, id: &str, title: &str, html: &str, base_url: &str, emit: CanvasEmitter) -> Result<(), String> {
         let id = id.trim();
         if id.is_empty() {
             return Err("morph.canvas.open: id is required".to_owned());
         }
-        if let Some(existing) = lock(&self.windows).remove(id) {
-            shutdown_window(existing);
+        if let Some(existing) = self.windows.remove(id) {
+            shutdown_windows(vec![existing]);
         }
+
+        let open_frame = json!({
+            "type": "open",
+            "title": title,
+            "html": html,
+            "base_url": base_url,
+        });
+        let open_bytes = encode_stdin_frame("open", &open_frame)?;
 
         let bin = self.resolve_bin()?;
         let mut command = Command::new(&bin);
@@ -312,29 +479,49 @@ impl CanvasManager {
         let mut child = command
             .spawn()
             .map_err(|e| format!("spawn {}: {e}", bin.display()))?;
-        let stdin = child.stdin.take().ok_or("failed to open morph-webview stdin")?;
-        let stdout = child.stdout.take().ok_or("failed to open morph-webview stdout")?;
+        let Some(stdin) = child.stdin.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("failed to open morph-webview stdin".to_owned());
+        };
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("failed to open morph-webview stdout".to_owned());
+        };
         pipe_stderr(child.stderr.take(), &self.log);
 
-        let generation = self.next_gen.fetch_add(1, Ordering::SeqCst);
-        let stdin = Arc::new(Mutex::new(Some(stdin)));
-        let child = Arc::new(Mutex::new(Some(child)));
+        let generation = self.next_gen;
+        self.next_gen += 1;
+        let queued_bytes = Arc::new(AtomicUsize::new(0));
+        let writer_closed = Arc::new(AtomicBool::new(false));
         let closing = Arc::new(AtomicBool::new(false));
+        let child = Arc::new(Mutex::new(Some(child)));
+        let writer = spawn_stdin_writer(stdin, queued_bytes.clone(), writer_closed.clone(), closing.clone());
 
-        lock(&self.windows).insert(
-            id.to_owned(),
-            CanvasWindow {
-                generation,
-                stdin: stdin.clone(),
-                child: child.clone(),
-                closing: closing.clone(),
-            },
-        );
+        let window = CanvasWindow {
+            generation,
+            writer: Some(writer),
+            queued_bytes,
+            writer_closed,
+            child: child.clone(),
+            closing: closing.clone(),
+        };
 
-        let windows = self.windows.clone();
+        if let Err(err) = enqueue_frame(&window, open_bytes) {
+            // If `morph-webview` exited immediately (e.g. after writing a `missing_webkit` error
+            // frame before reading stdin), let the stdout reader deliver that error cleanly;
+            // otherwise reap the failed child right away.
+            if !child_has_exited(&window.child) {
+                shutdown_windows(vec![window]);
+                return Err(format!("send open to morph-webview: {err}"));
+            }
+        }
+
         let canvas_id = id.to_owned();
         let log = self.log.clone();
-        std::thread::spawn(move || {
+        let notify_tx = self.self_tx.clone();
+        let _ = std::thread::Builder::new().name("canvas-stdout".into()).spawn(move || {
             let mut reader = BufReader::new(stdout);
             let mut closed_emitted = false;
             let mut missing_webkit = false;
@@ -384,86 +571,307 @@ impl CanvasManager {
                 }
             }
 
-            // Reap the child if it hasn't been taken by explicit shutdown.
-            if let Some(mut proc) = lock(&child).take() {
-                let _ = proc.wait();
-            }
-            {
-                let mut map = lock(&windows);
-                if map.get(&canvas_id).is_some_and(|w| w.generation == generation) {
-                    map.remove(&canvas_id);
-                }
-            }
+            // Reap the child within a bounded deadline if explicit shutdown hasn't already done so.
+            reap_with_deadline(&child, Instant::now() + SHUTDOWN_TIMEOUT);
+            let _ = notify_tx.send(Request::Exited {
+                id: canvas_id.clone(),
+                generation,
+            });
             if !closed_emitted && !missing_webkit && !closing.load(Ordering::SeqCst) {
                 emit("morph.canvas.closed", json!({ "id": canvas_id }));
             }
         });
 
-        let open_frame = json!({
-            "type": "open",
-            "title": title,
-            "html": html,
-            "base_url": base_url,
-        });
-        if let Err(err) = write_json_line(&stdin, &open_frame) {
-            // If `morph-webview` exited immediately (e.g. after writing a `missing_webkit` error
-            // frame before reading stdin), let the stdout reader thread deliver that error cleanly.
-            if err.kind() != std::io::ErrorKind::BrokenPipe {
-                if let Some(window) = lock(&self.windows).remove(id) {
-                    shutdown_window(window);
-                }
-                return Err(format!("send open to morph-webview: {err}"));
-            }
-        }
-
+        self.windows.insert(id.to_owned(), window);
         Ok(())
     }
 
-    /// Posts a raw JSON string to the canvas page's `window` `message` event.
-    pub fn post(&self, id: &str, data: &str) -> Result<(), String> {
-        let stdin = {
-            let map = lock(&self.windows);
-            map.get(id).map(|w| w.stdin.clone())
-        };
-        let Some(stdin) = stdin else {
+    fn handle_send(&mut self, action: &str, id: &str, payload: Value) -> Result<(), String> {
+        let bytes = encode_stdin_frame(action, &payload)?;
+        let Some(window) = self.windows.get(id) else {
             return Err(format!("canvas window not open: {id}"));
         };
-        write_json_line(&stdin, &json!({ "type": "post", "data": data })).map_err(|e| e.to_string())
+        if child_has_exited(&window.child) {
+            self.windows.remove(id);
+            return Err(format!("canvas window not open: {id}"));
+        }
+        match enqueue_frame(window, bytes) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                if child_has_exited(&window.child) || window.writer_closed.load(Ordering::SeqCst) {
+                    self.windows.remove(id);
+                    return Err(format!("canvas window not open: {id}"));
+                }
+                Err(err)
+            }
+        }
+    }
+
+    fn handle_close(&mut self, id: &str) {
+        if let Some(window) = self.windows.remove(id) {
+            shutdown_windows(vec![window]);
+        }
+    }
+
+    fn handle_close_all(&mut self) {
+        let drained: Vec<CanvasWindow> = self.windows.drain().map(|(_, w)| w).collect();
+        shutdown_windows(drained);
+    }
+
+    fn run(mut self, rx: mpsc::Receiver<Request>) {
+        while let Ok(request) = rx.recv() {
+            match request {
+                Request::Open {
+                    id,
+                    title,
+                    html,
+                    base_url,
+                    emit,
+                    reply,
+                } => {
+                    reply(self.handle_open(&id, &title, &html, &base_url, emit));
+                }
+                Request::Post { id, data, reply } => {
+                    reply(self.handle_send("post", &id, json!({ "type": "post", "data": data })));
+                }
+                Request::Focus { id, reply } => {
+                    reply(self.handle_send("focus", &id, json!({ "type": "focus" })));
+                }
+                Request::Close { id, reply } => {
+                    self.handle_close(&id);
+                    reply();
+                }
+                Request::CloseAll { reply } => {
+                    self.handle_close_all();
+                    let _ = reply.send(());
+                }
+                Request::Exited { id, generation } => {
+                    if self.windows.get(&id).is_some_and(|w| w.generation == generation) {
+                        self.windows.remove(&id);
+                    }
+                }
+                #[cfg(test)]
+                Request::ActiveCount { reply } => {
+                    self.windows.retain(|_, w| !child_has_exited(&w.child));
+                    let _ = reply.send(self.windows.len());
+                }
+                Request::Shutdown { reply } => {
+                    self.handle_close_all();
+                    let _ = reply.send(());
+                    break;
+                }
+            }
+        }
+        self.handle_close_all();
+    }
+}
+
+impl CanvasManager {
+    pub fn new(log: Arc<DesktopLog>, base_env: crate::proxy::Env) -> Self {
+        Self::spawn_worker(log, base_env, None)
+    }
+
+    #[cfg(test)]
+    pub fn with_bin(log: Arc<DesktopLog>, base_env: crate::proxy::Env, bin: PathBuf) -> Self {
+        Self::spawn_worker(log, base_env, Some(bin))
+    }
+
+    fn spawn_worker(log: Arc<DesktopLog>, base_env: crate::proxy::Env, bin_override: Option<PathBuf>) -> Self {
+        let (tx, rx) = mpsc::channel::<Request>();
+        let worker_tx = tx.clone();
+        let handle = std::thread::Builder::new()
+            .name("canvas-supervisor".into())
+            .spawn(move || {
+                let worker = SupervisorWorker {
+                    windows: HashMap::new(),
+                    next_gen: 1,
+                    log,
+                    base_env,
+                    bin_override,
+                    self_tx: worker_tx,
+                };
+                worker.run(rx);
+            })
+            .expect("spawn canvas-supervisor thread");
+        CanvasManager {
+            tx: Mutex::new(Some(tx)),
+            worker: Mutex::new(Some(handle)),
+        }
+    }
+
+    fn send(&self, req: Request) -> Result<(), String> {
+        let guard = lock(&self.tx);
+        let Some(tx) = guard.as_ref() else {
+            return Err("canvas supervisor stopped".to_owned());
+        };
+        tx.send(req).map_err(|_| "canvas supervisor stopped".to_owned())
+    }
+
+    /// Asynchronously opens (or replaces) a companion WebView window for `id` without blocking
+    /// the calling thread.
+    pub fn open_async(
+        &self,
+        id: String,
+        title: String,
+        html: String,
+        base_url: String,
+        emit: CanvasEmitter,
+        reply: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) {
+        let reply = Arc::new(Mutex::new(Some(reply)));
+        let reply_err = reply.clone();
+        if let Err(err) = self.send(Request::Open {
+            id,
+            title,
+            html,
+            base_url,
+            emit,
+            reply: Box::new(move |r| {
+                if let Some(cb) = lock(&reply).take() {
+                    cb(r);
+                }
+            }),
+        }) && let Some(cb) = lock(&reply_err).take()
+        {
+            cb(Err(err));
+        }
+    }
+
+    /// Opens (or replaces) a companion WebView window for `id` and waits for the result.
+    #[cfg(test)]
+    pub fn open(&self, id: &str, title: &str, html: &str, base_url: &str, emit: CanvasEmitter) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Request::Open {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            html: html.to_owned(),
+            base_url: base_url.to_owned(),
+            emit,
+            reply: Box::new(move |res| {
+                let _ = tx.send(res);
+            }),
+        })?;
+        rx.recv().map_err(|_| "canvas supervisor stopped".to_owned())?
+    }
+
+    /// Asynchronously posts a raw JSON string to the canvas page's `window` `message` event off
+    /// the calling thread.
+    pub fn post_async(&self, id: String, data: String, reply: impl FnOnce(Result<(), String>) + Send + 'static) {
+        let reply = Arc::new(Mutex::new(Some(reply)));
+        let reply_err = reply.clone();
+        if let Err(err) = self.send(Request::Post {
+            id,
+            data,
+            reply: Box::new(move |res| {
+                if let Some(cb) = lock(&reply).take() {
+                    cb(res);
+                }
+            }),
+        }) && let Some(cb) = lock(&reply_err).take()
+        {
+            cb(Err(err));
+        }
+    }
+
+    /// Posts a raw JSON string to the canvas page's `window` `message` event.
+    #[cfg(test)]
+    pub fn post(&self, id: &str, data: &str) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.post_async(id.to_owned(), data.to_owned(), move |res| {
+            let _ = tx.send(res);
+        });
+        rx.recv().map_err(|_| "canvas supervisor stopped".to_owned())?
+    }
+
+    /// Asynchronously brings the companion window to the front off the calling thread.
+    pub fn focus_async(&self, id: String, reply: impl FnOnce(Result<(), String>) + Send + 'static) {
+        let reply = Arc::new(Mutex::new(Some(reply)));
+        let reply_err = reply.clone();
+        if let Err(err) = self.send(Request::Focus {
+            id,
+            reply: Box::new(move |res| {
+                if let Some(cb) = lock(&reply).take() {
+                    cb(res);
+                }
+            }),
+        }) && let Some(cb) = lock(&reply_err).take()
+        {
+            cb(Err(err));
+        }
     }
 
     /// Brings the companion window to the front.
+    #[cfg(test)]
     pub fn focus(&self, id: &str) -> Result<(), String> {
-        let stdin = {
-            let map = lock(&self.windows);
-            map.get(id).map(|w| w.stdin.clone())
-        };
-        let Some(stdin) = stdin else {
-            return Err(format!("canvas window not open: {id}"));
-        };
-        write_json_line(&stdin, &json!({ "type": "focus" })).map_err(|e| e.to_string())
+        let (tx, rx) = mpsc::channel();
+        self.focus_async(id.to_owned(), move |res| {
+            let _ = tx.send(res);
+        });
+        rx.recv().map_err(|_| "canvas supervisor stopped".to_owned())?
+    }
+
+    /// Asynchronously closes a single companion window off the calling thread.
+    pub fn close_async(&self, id: String, reply: impl FnOnce() + Send + 'static) {
+        let reply = Arc::new(Mutex::new(Some(reply)));
+        let reply_err = reply.clone();
+        if self
+            .send(Request::Close {
+                id,
+                reply: Box::new(move || {
+                    if let Some(cb) = lock(&reply).take() {
+                        cb();
+                    }
+                }),
+            })
+            .is_err()
+            && let Some(cb) = lock(&reply_err).take()
+        {
+            cb();
+        }
     }
 
     /// Closes a single companion window cleanly.
+    #[cfg(test)]
     pub fn close(&self, id: &str) {
-        if let Some(window) = lock(&self.windows).remove(id) {
-            shutdown_window(window);
-        }
+        let (tx, rx) = mpsc::channel();
+        self.close_async(id.to_owned(), move || {
+            let _ = tx.send(());
+        });
+        let _ = rx.recv();
     }
 
     /// Closes and reaps every open companion window (called on app quit and `Shell::restart`).
     pub fn close_all(&self) {
-        let drained: Vec<CanvasWindow> = {
-            let mut map = lock(&self.windows);
-            map.drain().map(|(_, w)| w).collect()
-        };
-        for window in drained {
-            shutdown_window(window);
+        let (tx, rx) = mpsc::channel();
+        if self.send(Request::CloseAll { reply: tx }).is_ok() {
+            let _ = rx.recv();
         }
     }
 
     #[cfg(test)]
     pub fn active_count(&self) -> usize {
-        lock(&self.windows).len()
+        let (tx, rx) = mpsc::channel();
+        if self.send(Request::ActiveCount { reply: tx }).is_ok() {
+            rx.recv().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+}
+
+impl Drop for CanvasManager {
+    fn drop(&mut self) {
+        let tx = lock(&self.tx).take();
+        if let Some(tx) = tx {
+            let (done_tx, done_rx) = mpsc::channel();
+            if tx.send(Request::Shutdown { reply: done_tx }).is_ok() {
+                let _ = done_rx.recv();
+            }
+            drop(tx);
+        }
+        if let Some(handle) = lock(&self.worker).take() {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -496,6 +904,11 @@ mod tests {
 
     fn recv_event(rx: &mpsc::Receiver<(String, Value)>) -> (String, Value) {
         rx.recv_timeout(Duration::from_secs(5)).expect("timed out waiting for canvas event")
+    }
+
+    #[cfg(unix)]
+    fn pid_is_alive(pid: i32) -> bool {
+        unsafe { libc::kill(pid, 0) == 0 }
     }
 
     #[test]
@@ -728,5 +1141,192 @@ done
         assert_eq!(mgr.active_count(), 0);
         assert!(mgr.post("w1", "{}").is_err());
         assert!(mgr.focus("w2").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_open_replace_and_close_leave_zero_orphaned_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let pids_file = dir.path().join("spawned.pids");
+        let script = write_script(
+            dir.path(),
+            "race-webview",
+            &format!(
+                r#"#!/bin/sh
+printf '%s\n' "$$" >> "{pids}"
+echo '{{"type":"ready"}}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"close"'*)
+      exit 0
+      ;;
+  esac
+done
+"#,
+                pids = pids_file.display()
+            ),
+        );
+
+        let mgr = Arc::new(CanvasManager::with_bin(
+            Arc::new(DesktopLog::none()),
+            std::env::vars_os().collect(),
+            script,
+        ));
+
+        let mut threads = Vec::new();
+        for i in 0..8 {
+            let mgr = mgr.clone();
+            threads.push(std::thread::spawn(move || {
+                let (emit, _rx) = collector();
+                let _ = mgr.open("same-id", &format!("Win {i}"), "<p>race</p>", "https://c1.plugin-canvas.invalid/", emit);
+                if i % 2 == 1 {
+                    mgr.close("same-id");
+                }
+            }));
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+
+        mgr.close_all();
+        assert_eq!(mgr.active_count(), 0);
+
+        let pids_raw = std::fs::read_to_string(&pids_file).unwrap_or_default();
+        let pids: Vec<i32> = pids_raw.lines().filter_map(|l| l.trim().parse::<i32>().ok()).collect();
+        assert!(!pids.is_empty(), "expected at least one child process to have spawned");
+        for pid in pids {
+            assert!(!pid_is_alive(pid), "spawned child pid {pid} leaked as an orphan");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_kills_and_reaps_wedged_child_with_full_stdin_pipe_within_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("wedged.pid");
+        // Ignore SIGTERM and never read stdin so the OS pipe buffer fills completely.
+        let script = write_script(
+            dir.path(),
+            "wedged-webview",
+            &format!(
+                r#"#!/bin/sh
+trap '' TERM
+printf '%s\n' "$$" > "{pid}"
+echo '{{"type":"ready"}}'
+while :; do
+  sleep 1
+done
+"#,
+                pid = pid_file.display()
+            ),
+        );
+
+        let mgr = CanvasManager::with_bin(Arc::new(DesktopLog::none()), std::env::vars_os().collect(), script);
+        let (emit, _rx) = collector();
+        mgr.open("wedged", "Wedged", "<p>Hi</p>", "https://c1.plugin-canvas.invalid/", emit)
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let pid: i32 = loop {
+            if let Ok(raw) = std::fs::read_to_string(&pid_file)
+                && let Ok(parsed) = raw.trim().parse::<i32>()
+            {
+                break parsed;
+            }
+            assert!(Instant::now() < deadline, "wedged script never wrote pid");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(pid_is_alive(pid));
+
+        // Flood more than 2 MiB into stdin so the kernel pipe buffer is 100% full and the writer
+        // thread blocks inside `write_all`.
+        let chunk = "x".repeat(128 * 1024);
+        for _ in 0..20 {
+            let _ = mgr.post("wedged", &chunk);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+
+        let started = Instant::now();
+        mgr.close_all();
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "close_all took {elapsed:?}; expected bounded ~500ms shutdown"
+        );
+        assert_eq!(mgr.active_count(), 0);
+        assert!(!pid_is_alive(pid), "wedged child pid {pid} must be killed and reaped");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_outgoing_frames_past_2mib_cap_and_reaps_existing_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("first.pid");
+        let script = write_script(
+            dir.path(),
+            "size-webview",
+            &format!(
+                r#"#!/bin/sh
+printf '%s\n' "$$" >> "{pid}"
+echo '{{"type":"ready"}}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"post"'*)
+      echo '{{"type":"message","data":"post-ok"}}'
+      ;;
+    *'"type":"close"'*)
+      exit 0
+      ;;
+  esac
+done
+"#,
+                pid = pid_file.display()
+            ),
+        );
+
+        let mgr = CanvasManager::with_bin(Arc::new(DesktopLog::none()), std::env::vars_os().collect(), script);
+        let (emit1, _rx1) = collector();
+        mgr.open("c-size", "Small", "<p>ok</p>", "https://c1.plugin-canvas.invalid/", emit1)
+            .unwrap();
+        assert_eq!(mgr.active_count(), 1);
+
+        let wait_pid = Instant::now() + Duration::from_secs(3);
+        let first_pid: i32 = loop {
+            if let Ok(raw) = std::fs::read_to_string(&pid_file)
+                && let Some(parsed) = raw.lines().next().and_then(|l| l.trim().parse::<i32>().ok())
+            {
+                break parsed;
+            }
+            assert!(Instant::now() < wait_pid, "first window never wrote pid");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+
+        // 1.1 MiB raw HTML containing quotes escapes past 2.2 MiB in JSON (> MAX_STDIN_LINE = 2 MiB).
+        let escaped_heavy_html = "\"".repeat(1_100_000);
+        assert_eq!(escaped_heavy_html.len(), 1_100_000);
+        let (emit2, _rx2) = collector();
+        let open_err = mgr
+            .open("c-size", "TooBig", &escaped_heavy_html, "https://c1.plugin-canvas.invalid/", emit2)
+            .expect_err("expected oversized JSON open frame to be rejected");
+        assert!(open_err.contains("exceeds maximum size"), "unexpected error: {open_err}");
+        assert_eq!(mgr.active_count(), 0);
+        assert!(!pid_is_alive(first_pid), "previous process must be reaped when replacement open fails");
+
+        // Open a fresh valid window and verify oversized `post` is rejected cleanly without
+        // breaking subsequent valid `post` frames.
+        let (emit3, rx3) = collector();
+        mgr.open("c-post", "Valid", "<p>ok</p>", "https://c1.plugin-canvas.invalid/", emit3)
+            .unwrap();
+        let post_err = mgr
+            .post("c-post", &"\"".repeat(1_100_000))
+            .expect_err("expected oversized JSON post frame to be rejected");
+        assert!(post_err.contains("exceeds maximum size"), "unexpected error: {post_err}");
+
+        mgr.post("c-post", r#"{"type":"init"}"#).unwrap();
+        let (ev, payload) = recv_event(&rx3);
+        assert_eq!(ev, "morph.canvas.message");
+        assert_eq!(payload["data"], "post-ok");
+        mgr.close("c-post");
     }
 }

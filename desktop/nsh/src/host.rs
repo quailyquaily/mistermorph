@@ -165,6 +165,32 @@ impl Desktop {
         app_state: AppState,
     ) -> Desktop {
         let canvas = Arc::new(crate::canvas_window::CanvasManager::new(log.clone(), proxy.inherited_env()));
+        Self::with_stores_and_canvas(
+            log,
+            started_at,
+            config_path,
+            auto_update,
+            supervisor,
+            proxy,
+            ui,
+            kv,
+            app_state,
+            canvas,
+        )
+    }
+
+    fn with_stores_and_canvas(
+        log: Arc<DesktopLog>,
+        started_at: Instant,
+        config_path: Option<PathBuf>,
+        auto_update: AutoUpdate,
+        supervisor: Supervisor,
+        proxy: Arc<crate::proxy::Launch>,
+        ui: UnboundedSender<Ui>,
+        kv: KvStore,
+        app_state: AppState,
+        canvas: Arc<crate::canvas_window::CanvasManager>,
+    ) -> Desktop {
         Desktop {
             log,
             started_at,
@@ -792,57 +818,69 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         call.resolve(Value::Null);
     });
 
-    // External plugin canvas companion windows (`morph-webview` on Linux).
+    // External plugin canvas companion windows (`morph-webview` on Linux). All four methods queue
+    // directly onto `CanvasManager`'s long-lived supervisor thread so child processes stay owned
+    // by a long-lived thread (`PR_SET_PDEATHSIG`), lifecycle operations stay strictly ordered, and
+    // pipe writes never run on the JS engine thread.
     let d = desktop.clone();
     let channel = host.clone();
-    host.handle("morph.canvas.open", move |call| {
-        let canvas = d.canvas.clone();
+    host.handle("morph.canvas.open", move |mut call| {
+        let data = call.take_data();
+        let Some(reply) = call.into_reply() else {
+            return;
+        };
+        let id = text(&data, "id");
+        let title = text(&data, "title");
+        let html = text(&data, "html");
+        let base_url = data
+            .get("baseUrl")
+            .or_else(|| data.get("base_url"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
         let channel = channel.clone();
-        on_thread(call, move |data| {
-            let id = text(&data, "id");
-            let title = text(&data, "title");
-            let html = text(&data, "html");
-            let base_url = data
-                .get("baseUrl")
-                .or_else(|| data.get("base_url"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-            let emit: crate::canvas_window::CanvasEmitter = Arc::new(move |event, payload| {
-                let _ = channel.send(event, payload);
-            });
-            canvas.open(&id, &title, &html, &base_url, emit)?;
-            Ok(Value::Null)
+        let emit: crate::canvas_window::CanvasEmitter = Arc::new(move |event, payload| {
+            let _ = channel.send(event, payload);
+        });
+        d.canvas.open_async(id, title, html, base_url, emit, move |res| {
+            reply.reply(res.map(|()| Value::Null));
         });
     });
 
     let d = desktop.clone();
-    host.handle("morph.canvas.post", move |call| {
-        let data = call.data();
-        let id = text(data, "id");
-        let payload = text(data, "data");
-        match d.canvas.post(&id, &payload) {
-            Ok(()) => call.resolve(Value::Null),
-            Err(err) => call.reject(err),
-        }
+    host.handle("morph.canvas.post", move |mut call| {
+        let data = call.take_data();
+        let Some(reply) = call.into_reply() else {
+            return;
+        };
+        let id = text(&data, "id");
+        let payload = text(&data, "data");
+        d.canvas.post_async(id, payload, move |res| {
+            reply.reply(res.map(|()| Value::Null));
+        });
     });
 
     let d = desktop.clone();
-    host.handle("morph.canvas.focus", move |call| {
-        let id = text(call.data(), "id");
-        match d.canvas.focus(&id) {
-            Ok(()) => call.resolve(Value::Null),
-            Err(err) => call.reject(err),
-        }
+    host.handle("morph.canvas.focus", move |mut call| {
+        let data = call.take_data();
+        let Some(reply) = call.into_reply() else {
+            return;
+        };
+        let id = text(&data, "id");
+        d.canvas.focus_async(id, move |res| {
+            reply.reply(res.map(|()| Value::Null));
+        });
     });
 
     let d = desktop.clone();
-    host.handle("morph.canvas.close", move |call| {
-        let canvas = d.canvas.clone();
-        on_thread(call, move |data| {
-            let id = text(&data, "id");
-            canvas.close(&id);
-            Ok(Value::Null)
+    host.handle("morph.canvas.close", move |mut call| {
+        let data = call.take_data();
+        let Some(reply) = call.into_reply() else {
+            return;
+        };
+        let id = text(&data, "id");
+        d.canvas.close_async(id, move || {
+            reply.resolve(Value::Null);
         });
     });
 }
@@ -986,5 +1024,172 @@ mod tests {
             assert!(FEATURES.contains(&feature));
         }
         assert_eq!(FEATURES.contains(&"externalCanvas"), cfg!(target_os = "linux"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canvas_opened_through_host_handler_survives_after_open_returns() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::mpsc;
+
+        use nsh_core::{ApproxTextEngine, MountBatch, MountItem};
+        use nsh_engine::{Bundle, Engine, EngineConfig, MountSink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("companion.pid");
+        let script = dir.path().join("fake-webview");
+        std::fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+printf '%s\n' "$$" > "{pid}"
+echo '{{"type":"ready"}}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"post"'*)
+      echo '{{"type":"message","data":"pong-from-companion"}}'
+      ;;
+    *'"type":"focus"'*)
+      echo '{{"type":"message","data":"focused-companion"}}'
+      ;;
+    *'"type":"close"'*)
+      echo '{{"type":"closed"}}'
+      exit 0
+      ;;
+  esac
+done
+"#,
+                pid = pid_file.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (ui, _ui_rx) = futures::channel::mpsc::unbounded();
+        let log = Arc::new(DesktopLog::none());
+        let supervisor = Supervisor::spawn(crate::backend::BackendConfig::new(None), log.clone());
+        let proxy = Arc::new(crate::proxy::Launch::new(
+            std::env::vars_os().collect(),
+            None,
+            Arc::new(crate::proxy_secret::MemoryStore::default()),
+        ));
+        let canvas = Arc::new(crate::canvas_window::CanvasManager::with_bin(
+            log.clone(),
+            proxy.inherited_env(),
+            script,
+        ));
+        let desktop = Arc::new(Desktop::with_stores_and_canvas(
+            log,
+            Instant::now(),
+            None,
+            AutoUpdate::default(),
+            supervisor,
+            proxy,
+            ui,
+            KvStore::default(),
+            AppState::default(),
+            canvas,
+        ));
+
+        let host = HostChannel::default();
+        install(&host, &desktop);
+
+        struct TextSink(mpsc::Sender<Result<String, String>>);
+        impl MountSink for TextSink {
+            fn submit(&self, batch: MountBatch) {
+                for item in batch.items {
+                    if let MountItem::Text { text, .. } = item {
+                        let _ = self.0.send(Ok(text.text.clone()));
+                    }
+                }
+            }
+            fn report_error(&self, message: &str) {
+                let _ = self.0.send(Err(message.to_owned()));
+            }
+        }
+
+        let code = r#"
+            import { host, mount, signal } from "nsh";
+            import { element, insert } from "nsh:rt";
+
+            const status = signal("init");
+            mount(() => {
+                const row = element("text");
+                insert(row, () => status());
+                return row;
+            });
+
+            host.on("morph.canvas.message", (ev) => {
+                status.set("msg:" + ev.data);
+            });
+            host.on("morph.canvas.TriggerPost", () => {
+                host.call("morph.canvas.post", { id: "host-c1", data: "{\"type\":\"init\"}" })
+                    .catch((e) => status.set("err:" + e));
+            });
+            host.on("morph.canvas.TriggerClose", () => {
+                host.call("morph.canvas.close", { id: "host-c1" })
+                    .then(() => status.set("closed-ok"))
+                    .catch((e) => status.set("err:" + e));
+            });
+
+            host.call("morph.canvas.open", {
+                id: "host-c1",
+                title: "Host Canvas",
+                html: "<p>Hello</p>",
+                baseUrl: "https://c1.plugin-canvas.invalid/",
+            })
+            .then(() => status.set("opened"))
+            .catch((e) => status.set("err:" + e));
+        "#;
+
+        let bundle = Bundle::source(code.to_owned())
+            .with_capabilities_json(Some(r#"{"host":["morph.*"]}"#))
+            .unwrap();
+        let mut cfg = EngineConfig::new(bundle);
+        cfg.host = host.clone();
+
+        let (tx, rx) = mpsc::channel();
+        let _engine = Engine::start(cfg, || ApproxTextEngine, TextSink(tx)).unwrap();
+
+        let wait_text = |expected: &str| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let got = rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|_| panic!("timed out waiting for status {expected:?}"))
+                    .expect("JS runtime error");
+                if got.starts_with("err:") {
+                    panic!("unexpected JS host error while waiting for {expected:?}: {got}");
+                }
+                if got == expected {
+                    return;
+                }
+            }
+        };
+
+        wait_text("opened");
+
+        // Wait well past when a short-lived `on_thread` handler would have exited and triggered
+        // `PR_SET_PDEATHSIG` (`SIGTERM`) on Linux.
+        std::thread::sleep(Duration::from_millis(200));
+
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .expect("companion pid file should exist")
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "companion process {pid} died prematurely after open returned");
+        assert_eq!(desktop.canvas.active_count(), 1);
+
+        // Verify live bidirectional IPC through the host handlers while the companion stays alive.
+        host.send("morph.canvas.TriggerPost", Value::Null).unwrap();
+        wait_text("msg:pong-from-companion");
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+
+        // Closing via `morph.canvas.close` terminates and reaps the companion cleanly.
+        host.send("morph.canvas.TriggerClose", Value::Null).unwrap();
+        wait_text("closed-ok");
+        assert_eq!(desktop.canvas.active_count(), 0);
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "companion process {pid} should be terminated and reaped");
     }
 }
