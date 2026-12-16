@@ -949,3 +949,143 @@ test("external companion canvas window drives morph.canvas.* lifecycle, activate
   await app.waitUntil(() => !app.shows("id:chat-canvas-panel"));
   await app.waitUntil(() => hostCalls("morph.canvas.close").some((call) => (call.data as { id: string }).id === thirdOpen.id));
 });
+
+test("unmounting PluginCanvasView before canvas fetch resolves does not open an orphaned companion window", async () => {
+  let resolveFetch: ((value: { body: typeof CANVAS }) => void) | null = null;
+  let stateReads = 0;
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    runtime: "desktop",
+    os: "linux",
+    features: ["pickFile", "saveFile", "externalCanvas"],
+    modules: {
+      nsh: {
+        "WebView.available": () => false,
+      },
+    },
+    host: {
+      "morph.canvas.open": null,
+      "morph.canvas.post": null,
+      "morph.canvas.focus": null,
+      "morph.canvas.close": null,
+    },
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+      "GET /settings/plugins/canvas/state": () => {
+        stateReads += 1;
+        return { body: { state: CANVAS.state, state_revision: CANVAS.state_revision } };
+      },
+    },
+  });
+
+  const hostCalls = (name: string) => app.host.calls().filter((call) => call.name === name);
+
+  // `app.press` waits for network idle before resolving, so keep the pending press promises and
+  // watch the screen with `tick()` while `GET /settings/plugins/canvas` is held open.
+  await app.waitFor("id:chat-canvas-toggle");
+  const openPress = app.press("id:chat-canvas-toggle");
+  for (let i = 0; i < 200 && (resolveFetch === null || !app.shows("id:chat-canvas-panel")); i += 1) {
+    await tick(10);
+  }
+  expect(resolveFetch).not.toBeNull();
+  expect(app.shows("id:chat-canvas-panel")).toBe(true);
+
+  // Close the sidebar (unmounting PluginCanvasView) while load() is still awaiting the fetch.
+  const closePress = app.press("id:chat-canvas-toggle");
+  for (let i = 0; i < 200 && app.shows("id:chat-canvas-panel"); i += 1) {
+    await tick(10);
+  }
+  expect(app.shows("id:chat-canvas-panel")).toBe(false);
+
+  resolveFetch!({ body: CANVAS });
+  await Promise.all([openPress, closePress]);
+  await tick(50);
+
+  expect(hostCalls("morph.canvas.open")).toHaveLength(0);
+  expect(stateReads).toBe(0);
+});
+
+test("remounting PluginCanvasView assigns a distinct window id, ignores late events from retired ids, and preserves load_failed past exit", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    runtime: "desktop",
+    os: "linux",
+    features: ["pickFile", "saveFile", "externalCanvas"],
+    modules: {
+      nsh: {
+        "WebView.available": () => false,
+      },
+    },
+    host: {
+      "morph.canvas.open": null,
+      "morph.canvas.post": null,
+      "morph.canvas.focus": null,
+      "morph.canvas.close": null,
+    },
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+
+  const hostCalls = (name: string) => app.host.calls().filter((call) => call.name === name);
+
+  // First mount opens window #1.
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 1);
+  const firstId = (hostCalls("morph.canvas.open")[0].data as { id: string }).id;
+
+  // Unmount by closing the canvas sidebar, then remount by opening it again.
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => !app.shows("id:chat-canvas-panel"));
+  await app.waitUntil(() => hostCalls("morph.canvas.close").some((c) => (c.data as { id: string }).id === firstId));
+
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 2);
+  const secondId = (hostCalls("morph.canvas.open")[1].data as { id: string }).id;
+  expect(secondId).not.toBe(firstId);
+  await app.waitFor("id:plugin-canvas-external-focus");
+
+  // Late message, error, and closed events carrying the retired `firstId` must be ignored.
+  const postsBefore = hostCalls("morph.canvas.post").length;
+  await app.host.send("morph.canvas.message", { id: firstId, data: '{"type":"ready"}' });
+  await app.host.send("morph.canvas.error", { id: firstId, code: "load_failed", message: "stale failure" });
+  await app.host.send("morph.canvas.closed", { id: firstId });
+  await tick(30);
+
+  expect(hostCalls("morph.canvas.post").length).toBe(postsBefore);
+  expect(app.shows("id:plugin-canvas-external-focus")).toBe(true);
+  expect(app.shows("id:plugin-canvas-external >> text:Opened in a separate window")).toBe(true);
+
+  // Terminal `load_failed` on the active window followed by process-exit `closed` keeps the
+  // concrete error reason and Retry button instead of reverting to "Canvas window closed".
+  await app.host.send("morph.canvas.error", {
+    id: secondId,
+    code: "load_failed",
+    message: "could not initialize GTK display (check WAYLAND_DISPLAY / DISPLAY)",
+  });
+  await app.waitFor("id:plugin-canvas-external-error");
+  await app.host.send("morph.canvas.closed", { id: secondId });
+  await tick(30);
+
+  expect(app.shows("id:plugin-canvas-external-error")).toBe(true);
+  expect(app.shows("id:plugin-canvas-external >> text:could not initialize GTK display (check WAYLAND_DISPLAY / DISPLAY)")).toBe(true);
+  expect(app.shows("id:plugin-canvas-external-retry")).toBe(true);
+  expect(app.shows("id:plugin-canvas-external-reopen")).toBe(false);
+
+  // Pressing Retry opens a new companion window and restores the open state.
+  await app.press("id:plugin-canvas-external-retry");
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 3);
+  const thirdId = (hostCalls("morph.canvas.open")[2].data as { id: string }).id;
+  expect(thirdId).not.toBe(secondId);
+  await app.waitFor("id:plugin-canvas-external-focus");
+});

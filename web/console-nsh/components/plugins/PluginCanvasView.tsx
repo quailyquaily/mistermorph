@@ -27,6 +27,10 @@ import {
 /** The most of one value the question shows; past it, the value is cut with "…". */
 const ARGS_SHOWN_MAX = 600;
 
+/** Monotonic id counter across all `PluginCanvasView` mounts so late events from a previous
+ * instance's companion window never collide with a remounted panel's window id. */
+let nextExternalWindowSeq = 0;
+
 /** A value's text in the question: text as it is, a scalar as JSON writes it, a list of text or
  * numbers as its items, anything nested as JSON with two spaces of indent (`json`, its lines kept). */
 function argValue(value: unknown): { value: string; json?: boolean } {
@@ -84,7 +88,7 @@ export function PluginCanvasView(props: {
   const externalError = signal("");
   let session: CanvasSession | null = null;
   let loadSeq = 0;
-  let externalWindowSeq = 0;
+  let disposed = false;
   let activeWindowId = "";
   let unsubExternal: (() => void)[] = [];
 
@@ -152,36 +156,45 @@ export function PluginCanvasView(props: {
   }
 
   function openExternalWindow(endpointRef: string, plugin: string, next: Canvas) {
+    if (disposed) return;
     end();
-    const windowId = `canvas-${++externalWindowSeq}`;
+    const windowId = `canvas-${++nextExternalWindowSeq}`;
     activeWindowId = windowId;
+    let retired = false;
+    const isLiveWindow = (id: string) => !disposed && !retired && id === windowId && activeWindowId === windowId;
     externalStatus.set("open");
     externalError.set("");
 
     const live = startSession(endpointRef, plugin, next);
     session = live;
     live.attach((message) => {
-      if (activeWindowId === windowId) externalCanvas.post(windowId, message);
+      if (isLiveWindow(windowId)) externalCanvas.post(windowId, message);
     });
 
     unsubExternal = [
+      () => {
+        retired = true;
+      },
       externalCanvas.onMessage((event) => {
-        if (event.id === windowId && activeWindowId === windowId) {
+        if (isLiveWindow(event.id)) {
           live.receive(event.data);
         }
       }),
       externalCanvas.onClosed((id) => {
-        if (id !== windowId || activeWindowId !== windowId) return;
+        if (!isLiveWindow(id)) return;
+        retired = true;
         activeWindowId = "";
-        if (untracked(externalStatus) !== "missing_webkit") {
-          live.close();
-          if (session === live) session = null;
+        live.close();
+        if (session === live) session = null;
+        const status = untracked(externalStatus);
+        if (status !== "missing_webkit" && status !== "error") {
           externalStatus.set("closed");
         }
       }),
       externalCanvas.onError((event) => {
-        if (event.id !== windowId || activeWindowId !== windowId) return;
+        if (!isLiveWindow(event.id)) return;
         if (event.code === "missing_webkit") {
+          retired = true;
           activeWindowId = "";
           live.close();
           if (session === live) session = null;
@@ -190,6 +203,8 @@ export function PluginCanvasView(props: {
         } else if (event.code === "navigation_denied") {
           console.warn("external canvas navigation denied:", event.message);
         } else {
+          live.close();
+          if (session === live) session = null;
           externalStatus.set("error");
           externalError.set(event.message || t("chat_canvas_load_failed"));
         }
@@ -204,7 +219,8 @@ export function PluginCanvasView(props: {
         baseUrl: canvasBase(endpointRef, plugin),
       })
       .catch((error) => {
-        if (activeWindowId !== windowId) return;
+        if (!isLiveWindow(windowId)) return;
+        retired = true;
         activeWindowId = "";
         live.close();
         if (session === live) session = null;
@@ -214,6 +230,7 @@ export function PluginCanvasView(props: {
   }
 
   async function load(endpointRef: string, plugin: string) {
+    if (disposed) return;
     const seq = ++loadSeq;
     end();
     canvas.set(null);
@@ -225,7 +242,7 @@ export function PluginCanvasView(props: {
         endpointApiFetch(endpointRef, path("", plugin)),
         WebView.available().catch(() => false),
       ]);
-      if (seq !== loadSeq) return;
+      if (disposed || seq !== loadSeq) return;
       const next = normalizeCanvas(rawCanvas);
       if (!next.html) throw new Error(t("chat_canvas_load_failed"));
       const useExternal = !webViewReady && hasExternalCanvas();
@@ -238,9 +255,9 @@ export function PluginCanvasView(props: {
         canvas.set(next);
       }
     } catch (error) {
-      if (seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
+      if (!disposed && seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
     } finally {
-      if (seq === loadSeq) loading.set(false);
+      if (!disposed && seq === loadSeq) loading.set(false);
     }
   }
 
@@ -261,7 +278,11 @@ export function PluginCanvasView(props: {
       externalMode.set(false);
     });
   });
-  cleanup(end);
+  cleanup(() => {
+    disposed = true;
+    loadSeq += 1;
+    end();
+  });
 
   return (
     <View class={`relative ${props.class ?? ""}`} style={props.style} testID="plugin-canvas-frame">
