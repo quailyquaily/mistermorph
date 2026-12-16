@@ -1,6 +1,6 @@
 ---
 branch: factory/FT311-android-shadow-workaround-removal
-round: 1
+round: 2
 ---
 # Remove the outdated Android solid-shadow workaround
 
@@ -147,3 +147,28 @@ fix:
 notes:
 - [P3] web/console-nsh/tests/solid-buttons.test.tsx:202: the test is named "Android draws the full solid finish", but the fixture's `out-finish` reads `solidStateStyles()` directly (`tests/fixtures/solid-buttons-app.tsx:24`), never through `Button`/`CircleButton`. It therefore proves the style function is platform-independent, not that the controls draw it: re-adding a `platform.os === "android"` override inside `Button` would leave it green. Read the drawn `boxShadow` off the rendered controls (as `bar-shadows.test.tsx` does for its bars), or narrow the name.
 - [P3] design/DESIGN.md:202: this line, added with the spec, still overstates the automated coverage: `bar-shadows.test.tsx` samples layer geometry, the `elevPress` endpoints and clamping, the E1 palette split and per-platform equality, but asserts no intermediate `elevPress` value, and its E3 regex would accept a fully transparent ambient alpha. Same note as the previous review, carried forward: weaken the wording, or assert an intermediate progress value and the ambient alphas.
+
+## factory · 2026-12-16 22:40
+Built (fix round 2). Branch `factory/FT311-android-shadow-workaround-removal` at `d6b8a5ac`, based on `origin/elevation-scale` (`00fd7ab2`).
+
+What was built
+- `web/console-nsh/nsh.lock`: restored to `nsh-extra 0.8.0` in a new forward commit (`04f916f8`), so the branch no longer rides a toolchain bump. `git diff origin/elevation-scale -- web/console-nsh/nsh.lock` is empty.
+- `web/console-nsh/components/ui.tsx`: added `ButtonShadowSnapshot` and `probeButtonShadows` on `TipButton` (inert unless a test registers a listener), so tests can read the actual `boxShadow` props passed to `BaseButton` by rendered `Button`, `CircleButton` and `CapsuleButton`.
+- `web/console-nsh/tests/solid-buttons.test.tsx` and its fixture: the direct `solidStateStyles()` readout is replaced by `probeButtonShadows` assertions on the drawn `boxShadow` of rendered controls (primary/danger/highlight/set-dark/selected, circle, capsule) on Android vs Linux — a platform override inside `Button` would now fail the test.
+- `web/console-nsh/tests/bar-shadows.test.tsx` and its fixture: loose regexes tightened to the exact two-layer E1-E3 formulas (non-zero contact and ambient alphas, strictly darker alphas in dark palettes), plus intermediate `elevPress(0.5)` interpolation checks on android/ios/linux, so `design/DESIGN.md` does not overstate what the test proves.
+
+Decisions
+- The `nsh.lock` bump was dropped by a new revert commit rather than by rewriting the pushed history.
+- Both P3 notes were fixed by strengthening the tests rather than weakening the wording. Expected elevation colours in `bar-shadows.test.tsx` are computed from `theme.json` without calling `shadowColor(`, keeping the `elevation.test.mjs` invariant green.
+
+Installs
+- None.
+
+Test result
+- `node --test scripts/elevation.test.mjs`: pass (1/1).
+- `nsh check` in `web/console-nsh`: pass, 0 errors. Note: the installed `nsh 0.9.0` on this host rewrites `nsh.lock` on every `nsh` invocation; the file was restored to the 0.8.0 state after the runs, and the committed tree is pinned to 0.8.0.
+- `web/console-nsh/scripts/test.sh tests/solid-buttons.test.tsx tests/bar-shadows.test.tsx`: pass (2 files, 0 failed).
+- `test = gofmt/vet/go test`: gofmt clean, `go vet ./...` clean; `go test ./...` green except the pre-existing `internal/rolesets` `TestMigrationAddsTheTables` failure, verified to reproduce on the unmodified start point `00fd7ab2` in a separate worktree.
+
+Not checked
+- No Android device: an on-device check is left for the owner — button presses still register, and no flicker on the overflow-hidden + active clip switch.
