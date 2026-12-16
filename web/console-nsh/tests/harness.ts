@@ -115,6 +115,13 @@ export interface ConsoleOptions {
    * `popupMoves(app, name)`.
    */
   popupProbe?: boolean;
+  /**
+   * The console forwards `morph.fixture.canvas.say` to the newest `PluginCanvasView` session so
+   * headless tests can drive an inline `<WebView>`'s page messages (tests/canvasProbeConsole.tsx).
+   */
+  canvasProbe?: boolean;
+  /** Stand-ins for native module exports (`open`'s `modules` option, e.g. `{ nsh: { "WebView.available": () => false } }`). */
+  modules?: Record<string, Record<string, {} | null | ((...args: any[]) => unknown)>>;
 }
 
 /** Where the phone app keeps the console server's address and its last location (lib/mobileHost.ts). */
@@ -215,7 +222,9 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
   const routes = { ...defaults(options), ...(options.api || {}) };
   // A bare "*" is a GET of any URL; each method needs its own catch-all.
   const network = Object.fromEntries(["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => [`${method} *`, answer]));
-  const entry = options.popupProbe
+  const entry = options.canvasProbe
+    ? "./canvasProbeConsole.tsx"
+    : options.popupProbe
     ? "./popupProbeConsole.tsx"
     : options.loginProbe
     ? "./loginProbeConsole.tsx"
@@ -282,6 +291,7 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
     safeArea: options.safeArea ?? null,
     reducedMotion: options.reducedMotion ?? false,
     clock: options.clock ? {} : null,
+    modules: options.modules ?? null,
     host: {
       handlers: {
         "morph.boot": {
@@ -305,6 +315,7 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         "morph.language": null,
         "morph.notify.state": "default",
         "morph.desktop.ready": null,
+        "morph.desktop.activate": null,
         ...probe,
         ...(options.host || {}),
       },

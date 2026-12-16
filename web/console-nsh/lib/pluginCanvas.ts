@@ -276,6 +276,13 @@ export interface CanvasSessionOptions {
   chat?: boolean;
 }
 
+let canvasSessionWatcher: ((session: CanvasSession) => void) | null = null;
+
+/** For tests: told of every canvas session as it opens (to speak as its page would). null stops it. */
+export function watchCanvasSessions(watcher: ((session: CanvasSession) => void) | null) {
+  canvasSessionWatcher = watcher;
+}
+
 /** One opening of a canvas, from its page's first message to its closing. */
 export function openCanvasSession(options: CanvasSessionOptions) {
   const { canvas } = options;
@@ -372,7 +379,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     }
   }
 
-  return {
+  const session = {
     /** The web view is there: `post` sends one message to its page. */
     attach(next: (message: string) => void) {
       post = next;
@@ -466,6 +473,8 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       timer = null;
     },
   };
+  canvasSessionWatcher?.(session);
+  return session;
 }
 
 export type CanvasSession = ReturnType<typeof openCanvasSession>;

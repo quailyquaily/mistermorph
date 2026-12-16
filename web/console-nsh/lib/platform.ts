@@ -145,7 +145,7 @@ export const secureContext = (): boolean | null => {
   void serverSeq();
   return typeof config.secureContext === "boolean" ? config.secureContext : null;
 };
-/** Whether the host offers an optional feature: `remoteServer` (the desktop app can open on a remote server), `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
+/** Whether the host offers an optional feature: `remoteServer` (the desktop app can open on a remote server), `externalCanvas` (Linux desktop companion WebView window), `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
 export const hasFeature = (name: string) => config.features.includes(name);
 
 /* ---------- the hardware keyboard (phone app) ---------- */
@@ -981,3 +981,68 @@ export async function vmStats(): Promise<VmStats | null> {
 export function reportFrontendReady() {
   if (hosted) void hostChannel.call("morph.desktop.ready").catch(() => {});
 }
+
+/** Brings the desktop app's main window to the front (e.g. before showing a canvas confirmation modal). */
+export function activateWindow() {
+  if (hosted && isDesktop()) void hostChannel.call("morph.desktop.activate").catch(() => {});
+}
+
+/* ---------- external companion canvas window (Linux desktop: `hasFeature("externalCanvas")`) ---------- */
+
+/** Whether the desktop host opens plugin canvases in a standalone companion window. */
+export const hasExternalCanvas = () => isDesktop() && hasFeature("externalCanvas");
+
+export interface ExternalCanvasOpen {
+  id: string;
+  title: string;
+  html: string;
+  baseUrl: string;
+}
+
+export const externalCanvas = {
+  available: () => hosted && hasExternalCanvas(),
+  async open(options: ExternalCanvasOpen): Promise<void> {
+    await hostChannel.call("morph.canvas.open", options, { timeout: 0 });
+  },
+  post(id: string, data: string) {
+    if (!hosted) return;
+    void hostChannel.call("morph.canvas.post", { id, data }).catch(() => {});
+  },
+  focus(id: string) {
+    if (!hosted) return;
+    void hostChannel.call("morph.canvas.focus", { id }).catch(() => {});
+  },
+  close(id: string) {
+    if (!hosted) return;
+    void hostChannel.call("morph.canvas.close", { id }).catch(() => {});
+  },
+  onMessage(listener: (event: { id: string; data: string }) => void) {
+    if (!hosted) return () => {};
+    return hostChannel.on("morph.canvas.message", (data: unknown) => {
+      const msg = (data || {}) as { id?: unknown; data?: unknown };
+      if (typeof msg.id === "string" && typeof msg.data === "string") {
+        listener({ id: msg.id, data: msg.data });
+      }
+    });
+  },
+  onClosed(listener: (id: string) => void) {
+    if (!hosted) return () => {};
+    return hostChannel.on("morph.canvas.closed", (data: unknown) => {
+      const id = (data as { id?: unknown } | null)?.id;
+      if (typeof id === "string" && id) listener(id);
+    });
+  },
+  onError(listener: (event: { id: string; code: string; message: string }) => void) {
+    if (!hosted) return () => {};
+    return hostChannel.on("morph.canvas.error", (data: unknown) => {
+      const err = (data || {}) as { id?: unknown; code?: unknown; message?: unknown };
+      if (typeof err.id === "string" && err.id) {
+        listener({
+          id: err.id,
+          code: String(err.code || ""),
+          message: String(err.message || ""),
+        });
+      }
+    });
+  },
+};

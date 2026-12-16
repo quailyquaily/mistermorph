@@ -793,3 +793,159 @@ test("the desktop canvas panel expands over the conversation and restores withou
   expect(app.shows("id:plugin-canvas-web")).toBe(true);
   expect(app.shows("id:chat-canvas-edge")).toBe(true);
 });
+
+test("inline WebView hides while an action confirmation modal is open and restores immediately when it resolves", async () => {
+  const ran: unknown[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    runtime: "desktop",
+    os: "macos",
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+      "POST /settings/plugins/canvas/action": (request: any) => {
+        ran.push(request.json);
+        return { body: { task_id: "task_confirm_1", topic_id: "topic-1" } };
+      },
+    },
+  });
+
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+
+  // Trigger a confirmed action from the inline canvas page: <WebView> must hide so the GPUI modal
+  // is not occluded by the native WKWebView/WebView2 child view.
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { action: "move_item", args: { id: "FT1", to: "done" } },
+  });
+  await app.waitFor("text:Run “move_item”?");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
+
+  // Confirming resolves the modal and immediately restores <WebView> visibility.
+  await app.press("text:Run");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+  expect(ran).toEqual([{ name: "board", action: "move_item", args: { id: "FT1", to: "done" }, topic_id: "topic-1" }]);
+
+  // Cancelling also restores visibility.
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { action: "move_item", args: { id: "FT2", to: "stop" } },
+  });
+  await app.waitFor("text:Run “move_item”?");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
+  await app.press("text:Cancel");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+});
+
+test("external companion canvas window drives morph.canvas.* lifecycle, activates on confirm, and handles closed and missing_webkit", async () => {
+  const ran: unknown[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    runtime: "desktop",
+    os: "linux",
+    features: ["pickFile", "saveFile", "externalCanvas"],
+    modules: {
+      nsh: {
+        "WebView.available": () => false,
+      },
+    },
+    host: {
+      "morph.canvas.open": null,
+      "morph.canvas.post": null,
+      "morph.canvas.focus": null,
+      "morph.canvas.close": null,
+    },
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+      "POST /settings/plugins/canvas/action": (request: any) => {
+        ran.push(request.json);
+        return { body: { task_id: "task_ext_1", topic_id: "topic-1" } };
+      },
+    },
+  });
+
+  const hostCalls = (name: string) => app.host.calls().filter((call) => call.name === name);
+
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:plugin-canvas-external");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
+  expect(app.shows("id:plugin-canvas-external >> text:Board")).toBe(true);
+  expect(app.shows("id:plugin-canvas-external >> text:Opened in a separate window")).toBe(true);
+
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 1);
+  const firstOpen = hostCalls("morph.canvas.open")[0].data as { id: string; title: string; html: string; baseUrl: string };
+  expect(firstOpen.title).toBe("Board");
+  expect(firstOpen.html).toBe(CANVAS.html);
+  expect(firstOpen.baseUrl).toMatch(/^https:\/\/c[0-9a-f]{16}\.plugin-canvas\.invalid\/$/);
+
+  // Focus button forwards to morph.canvas.focus.
+  await app.press("id:plugin-canvas-external-focus");
+  await app.waitUntil(() => hostCalls("morph.canvas.focus").length === 1);
+  expect(hostCalls("morph.canvas.focus")[0].data).toEqual({ id: firstOpen.id });
+
+  // Page ready -> Console posts init over morph.canvas.post.
+  await app.host.send("morph.canvas.message", { id: firstOpen.id, data: '{"type":"ready"}' });
+  await app.waitUntil(() => hostCalls("morph.canvas.post").length >= 1);
+  const initPost = hostCalls("morph.canvas.post")[0].data as { id: string; data: string };
+  expect(initPost.id).toBe(firstOpen.id);
+  expect(JSON.parse(initPost.data)).toMatchObject({ type: "init", actions: ["move_item", "refresh"], chat: true });
+
+  // Action requiring confirmation activates the main window before showing confirm().
+  const activatesBefore = hostCalls("morph.desktop.activate").length;
+  await app.host.send("morph.canvas.message", {
+    id: firstOpen.id,
+    data: '{"action":"move_item","args":{"id":"FT1","to":"done"}}',
+  });
+  await app.waitFor("text:Run “move_item”?");
+  expect(hostCalls("morph.desktop.activate").length).toBeGreaterThan(activatesBefore);
+  await app.press("text:Run");
+  await app.waitUntil(() => ran.length === 1);
+  await app.waitUntil(() =>
+    hostCalls("morph.canvas.post").some((call) => {
+      const msg = JSON.parse((call.data as { data: string }).data);
+      return msg.type === "action" && msg.action === "move_item" && msg.ok === true;
+    }),
+  );
+
+  // Companion window closed by user -> shows closed state and Reopen button.
+  await app.host.send("morph.canvas.closed", { id: firstOpen.id });
+  await app.waitFor("id:plugin-canvas-external-reopen");
+  expect(app.shows("id:plugin-canvas-external >> text:Canvas window closed")).toBe(true);
+
+  await app.press("id:plugin-canvas-external-reopen");
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 2);
+  await app.waitFor("id:plugin-canvas-external-focus");
+  const secondOpen = hostCalls("morph.canvas.open")[1].data as { id: string };
+  expect(secondOpen.id).not.toBe(firstOpen.id);
+
+  // missing_webkit error -> shows package install hint and Retry button.
+  await app.host.send("morph.canvas.error", {
+    id: secondOpen.id,
+    code: "missing_webkit",
+    message: "could not load libwebkit2gtk-4.1.so.0",
+  });
+  await app.waitFor("id:plugin-canvas-external-retry");
+  const hintTexts = app.texts().join(" ");
+  expect(hintTexts).toContain("libwebkit2gtk-4.1-0");
+  expect(hintTexts).toContain("webkit2gtk4.1");
+  expect(hintTexts).toContain("webkit2gtk-4.1");
+
+  // Retry opens a fresh window; closing the sidebar closes the companion window on cleanup.
+  await app.press("id:plugin-canvas-external-retry");
+  await app.waitUntil(() => hostCalls("morph.canvas.open").length === 3);
+  const thirdOpen = hostCalls("morph.canvas.open")[2].data as { id: string };
+
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => !app.shows("id:chat-canvas-panel"));
+  await app.waitUntil(() => hostCalls("morph.canvas.close").some((call) => (call.data as { id: string }).id === thirdOpen.id));
+});
