@@ -132,3 +132,9 @@ Test result
 
 Not checked
 - No Android device: an on-device check is left for the owner — button presses still register, and no flicker on the overflow-hidden + active clip switch.
+
+## factory · review · 2026-12-16 21:20
+head: 745c4156a3d7…
+verdict: pass
+notes:
+- [P3] design/DESIGN.md:202: the new spec says the bar tests verify the E1–E3 formulas and `elevPress`; they only sample layer geometry, endpoints/clamping, E1 palette split and per-platform consistency, and the E3 regex would accept a fully transparent ambient alpha (`0 12px 28px …00`). Weaken the wording, or assert an intermediate progress value and the ambient alphas.
