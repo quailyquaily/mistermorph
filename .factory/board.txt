@@ -1,32 +1,30 @@
 mistermorph - factory board
 ===========================
-1 at your gates | 0 with the agent | 295 done | 49 sent back
-Drawn Dec 16, 06:54 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 0 with the agent | 298 done | 51 sent back
+Drawn Dec 16, 21:15 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (1)                                 never built
-    FT308    1d  Console: dedicated direct-coder topics without outer LLM turns
+BACKLOG (0)                                 never built
+    Nothing here
 
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (1) [!]                              avg stay 35m
-  * FT309    1m  WeCom: paired private assistant channel in the Console
-                 (round 3)
-                 > Decide: fix or take it
-
-READY (0)                                   avg stay 5h
+REVIEW (0)                                  avg stay 36m
     Nothing here
 
-DONE (295)
-    FT307   19h  Coder & integration: live streaming deltas and direct
+READY (1) [!]                               avg stay 5h
+  * FT311    1m  Remove the outdated Android solid-shadow workaround
+                 > Check, then ship
+
+DONE (298)
+    FT308    6h  Console: dedicated direct-coder topics without outer LLM turns
+    FT310    7h  Desktop plugin canvas WebView: embedded on macOS/Windows,
+                 companion window on Linux (round 3)
+    FT309   11h  WeCom: paired private assistant channel in the Console
+                 (round 3)
+    FT307    1d  Coder & integration: live streaming deltas and direct
                  passthrough coder sessions (round 6)
-    FT306   20h  Back button at the top-left of the overview page (round 3)
-    FT305    1d  Journal: drop dead `tasks.rotate_max_bytes` surface and compact
-                 single-file SQLite journal in place (round 3)
-                 ! Check the file: a section heading not in the form ## name ·
-                   YYYY-MM-DD HH:MM
-    FT302    1d  Drop the description under the plugins dialog title
-    ... 291 more in .factory/done/
+    ... 294 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
