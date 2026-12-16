@@ -2,19 +2,16 @@
 // `.app-section.is-boxed`) as the TODO page uses it, with a lead slot (the task editor's switch)
 // that ui.tsx's Section does not have. A hairline frame on the paper; the head is the frame's top
 // strip, 48pt, on its own hairline: a mono caps label, the meta on one line, the actions at the far
-// end one control high. As a `panel` it has no frame (TodoView.css: a white
-// card with 8pt corners and a soft shadow, without the frame), as Chat's right pane is.
+// end one control high. As a `panel` it sits in flow (E0: hairline frame, no shadow) on a card
+// ground, as Chat's right pane is.
 import type { JSX } from "nsh";
 import { Text, View, windowSize } from "nsh";
-import { shadowColor } from "../solidLook";
 import { FadeText } from "../motion";
 import { CARD_CORNERS } from "../corners";
 import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 
 /** AppSection's padding: 16, 12 under a 720 window. */
 export const cardPadding = () => (windowSize().width <= 720 ? 12 : 16);
-
-const panelShadow = () => `0 1px 4px ${shadowColor(0.07)}`;
 
 export function TodoCard(props: {
   title?: string;
@@ -23,7 +20,7 @@ export function TodoCard(props: {
   lead?: JSX.Element;
   /** The right end of the head: plain xs buttons and menus, one control (32pt) high. */
   actions?: JSX.Element;
-  /** panel: a side column's card (white, rounded, shadowed, unframed). */
+  /** panel: a side column's card (white, rounded, hairline framed, E0). */
   panel?: boolean;
   /** is-list: the body is a list of padded rows, so it keeps only 4pt above and below. */
   list?: boolean;
@@ -40,10 +37,9 @@ export function TodoCard(props: {
     <View
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
-      class={`${props.panel ? `${CARD_CORNERS} bg-card` : `${CARD_CORNERS} border border-line-soft bg-paper/70`} ${
+      class={`${props.panel ? `${CARD_CORNERS} border border-line-soft bg-card` : `${CARD_CORNERS} border border-line-soft bg-paper/70`} ${
         props.fill ? "flex-1" : ""
       } ${props.class ?? ""}`}
-      style={props.panel ? { boxShadow: panelShadow() } : undefined}
     >
       <If when={hasHead()}>
         <View

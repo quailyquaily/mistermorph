@@ -8,8 +8,8 @@
 // checked on the classes and the helper's strings (and in Chrome, see the build's notes).
 import { expect, open, test } from "nsh/test";
 import theme from "../theme.json";
-import { SOLID_FOCUS_RING, SOLID_HAIRLINE_COVER, SOLID_SHEEN, SOLID_TONES, solidBox, solidShadow, type SolidTone } from "../components/solidLook";
-import { buttonVariantFinish, circleButtonClass, circleIconColor, DISABLED_OPACITY, type ButtonVariant } from "../components/ui";
+import { outlinedShadow, SOLID_FOCUS_RING, SOLID_HAIRLINE_COVER, SOLID_SHEEN, SOLID_TONES, solidBox, solidShadow, type SolidTone } from "../components/solidLook";
+import { buttonVariantFinish, circleButtonClass, circleIconColor, DISABLED_OPACITY, type ButtonShadowSnapshot, type ButtonVariant } from "../components/ui";
 import { CAPSULE_FOCUS_RING, capsuleButtonLook } from "../components/shared/CapsuleBar";
 
 type Scheme = "light" | "dark";
@@ -182,6 +182,11 @@ async function openSolid(platform: "linux" | "android" = "linux") {
 }
 type App = Awaited<ReturnType<typeof openSolid>>;
 const bg = (app: App, id: string) => app.viewStyle(`id:${id}`)?.backgroundColor;
+const finish = (app: App) =>
+  JSON.parse(app.texts().find((text) => text.startsWith("finish="))?.slice("finish=".length) ?? "{}") as Record<
+    string,
+    ButtonShadowSnapshot
+  >;
 
 test("drawn: presses act on the enabled ones only", async () => {
   const app = await openSolid();
@@ -194,11 +199,43 @@ test("drawn: presses act on the enabled ones only", async () => {
   expect(app.texts()).toContain("presses=7");
 });
 
-test("Android draws the fills and hairlines without the shadows, and its solid buttons still take presses", async () => {
-  const app = await openSolid("android");
-  expect(app.texts()).toContain("shadows=false");
-  expect(bg(app, "rest-primary")).toBe(reported("light", "primary"));
-  expect(bg(app, "circle-danger")).toBe(reported("light", "danger"));
-  for (const id of ["rest-primary", "rest-danger", "rest-highlight", "circle-primary", "capsule-primary"]) await app.press(`id:${id}`);
-  expect(app.texts()).toContain("presses=5");
+test("Android draws the full solid finish (same as linux), and its solid buttons still take presses", async () => {
+  const linux = await openSolid("linux");
+  const android = await openSolid("android");
+  const linuxFinish = finish(linux);
+  const androidFinish = finish(android);
+  expect(androidFinish).toEqual(linuxFinish);
+  const readLight = (name: string) => reported("light", name);
+  const fullControls: Array<[string, SolidTone]> = [
+    ["rest-primary", "primary"],
+    ["rest-danger", "danger"],
+    ["rest-highlight", "warn"],
+    ["circle-primary", "primary"],
+    ["circle-danger", "danger"],
+  ];
+  for (const [id, tone] of fullControls) {
+    expect(androidFinish[id]).toEqual({
+      rest: solidShadow(tone, "rest", readLight as any),
+      hover: solidShadow(tone, "hover", readLight as any),
+      focusVisible: solidShadow(tone, "focus", readLight as any),
+      active: "none",
+      disabled: "none",
+    });
+  }
+  // CapsuleButton draws its focus ring with a child View rather than focusVisibleStyle.
+  expect(androidFinish["capsule-primary"]).toEqual({
+    rest: solidShadow("primary", "rest", readLight as any),
+    hover: solidShadow("primary", "hover", readLight as any),
+    active: "none",
+    disabled: "none",
+  });
+  // Outlined Button also keeps its rest/hover shadows on Android, while selected and pale controls keep none.
+  const [outlinedRest, outlinedHover] = outlinedShadow(readLight as any);
+  expect(androidFinish["set-dark"]).toEqual({ rest: outlinedRest, hover: outlinedHover, disabled: "none" });
+  expect(androidFinish["selected-primary"]).toEqual({});
+  expect(androidFinish["capsule-danger"]).toEqual({});
+  expect(bg(android, "rest-primary")).toBe(reported("light", "primary"));
+  expect(bg(android, "circle-danger")).toBe(reported("light", "danger"));
+  for (const id of ["rest-primary", "rest-danger", "rest-highlight", "circle-primary", "capsule-primary"]) await android.press(`id:${id}`);
+  expect(android.texts()).toContain("presses=5");
 });

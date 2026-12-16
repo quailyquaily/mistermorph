@@ -58,7 +58,7 @@ One floating paper serves every popup on phones. Its numbers are pure functions 
 | Corners | 18pt continuous on all four (`POPUP_RADIUS`, the dialogs' radius; rows nested at 9pt), see `docs/console/corners.md` | `components/ui.tsx`, `components/corners.ts` |
 | Gap at the left, right and bottom | 12pt (`POPUP_GAP`, the bottom bar's side margin) | `lib/mobilePopup.ts` |
 | Widest | 560pt (`POPUP_MAX_WIDTH`), centred in a wider window; a dialog keeps its own width class | `lib/mobilePopup.ts` |
-| Surface | `bg-dialog`, a `border-line-faint` hairline, the menus' soft shadow (none on Android, where it would not follow the corners) | `DialogLayer`, `MobileBottomNav` |
+| Surface | `bg-dialog`, a `border-line-faint` hairline, the menus' soft shadow | `DialogLayer`, `MobileBottomNav` |
 | Backdrop | `bg-scrim`, fading with the paper; a press on it closes | `DialogLayer`, `MobileBottomNav` |
 | Title row | A square mark and the name in spaced mono capitals over a hairline (`PopupTitle`), where the popup has a name | `components/ui.tsx` |
 | Rows | The agent switcher's rows (`PickerList`): rounded, 44pt tall for a finger | `components/shared/PickerList.tsx` |

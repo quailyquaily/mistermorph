@@ -21,11 +21,7 @@
 // not in it and change at once, so nothing but colours, opacity and transforms animate, and nsh
 // zeroes those under reduced motion. Disabled and loading controls keep their own pale or soft
 // looks and lose the shadows (`disabledStyle` wins over every state).
-//
-// Android: nsh's Android runtime moves the children of a box that clips and casts an outer shadow
-// into an inner box that takes the presses, and the button never gets them; Android solid controls
-// go without the shadows (fill, hairline and press only).
-import { computed, platform, token } from "nsh";
+import { computed, token } from "nsh";
 import theme from "../theme.json";
 import { withAlpha } from "./motion/color";
 
@@ -101,17 +97,26 @@ export function solidShadow(tone: SolidTone, state: SolidState, read: (name: Tok
 // black on the dark one, where a light share would vanish against the paper.
 const LIGHT_SHADOW_ALPHA = parseInt(theme.cssVars.light["solid-shadow"].slice(7, 9), 16) / 255;
 
-/**
- * A drop shadow's colour: `alpha` is its share on the light palette; the dark palette's is as much
- * deeper as its `solid-shadow` is (`read`: a stand-in for `token` in tests). Read it while drawing,
- * so it follows the appearance.
- */
-export function shadowColor(alpha: number, read: (name: TokenName) => unknown = cachedToken): string {
+function scaledShadow(alpha: number, read: (name: TokenName) => unknown = cachedToken): string {
   return withAlpha(String(read("solid-shadow")), alpha / LIGHT_SHADOW_ALPHA);
 }
 
-/** False on Android (see above): its solid controls draw no shadows. */
-export const SOLID_SHADOWS = platform.os !== "android";
+/**
+ * A drop shadow's colour: `alpha` is its share on the light palette; the dark palette's is as much
+ * deeper as its `solid-shadow` is (`read`: a stand-in for `token` in tests). Read it while drawing,
+ * so it follows the appearance. Elevation surfaces consume this through `components/elevation.ts`.
+ */
+export function shadowColor(alpha: number, read: (name: TokenName) => unknown = cachedToken): string {
+  return scaledShadow(alpha, read);
+}
+
+/** The outlined boxes' shadow (outlined, outlined-danger): a lit top edge and a soft fall, at rest and on hover. */
+export function outlinedShadow(read: (name: TokenName) => unknown = cachedToken): [string, string] {
+  return [
+    `inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 4px ${scaledShadow(0.05, read)}`,
+    `inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 3px ${scaledShadow(0.1, read)}`,
+  ];
+}
 
 function buildSolidStateStyles(tone: SolidTone) {
   return {
@@ -131,7 +136,7 @@ const SOLID_STATE_STYLES: Record<SolidTone, () => ReturnType<typeof buildSolidSt
 
 const EMPTY_SOLID_STYLES = Object.freeze({});
 
-/** The state styles a solid control of `tone` passes to its pressable (none for no tone, or on Android). */
+/** The state styles a solid control of `tone` passes to its pressable (none for no tone). */
 export function solidStateStyles(tone: SolidTone | undefined): {
   style?: { boxShadow: string };
   hoverStyle?: { boxShadow: string };
@@ -139,6 +144,6 @@ export function solidStateStyles(tone: SolidTone | undefined): {
   activeStyle?: { boxShadow: string };
   disabledStyle?: { boxShadow: string };
 } {
-  if (!tone || !SOLID_SHADOWS) return EMPTY_SOLID_STYLES;
+  if (!tone) return EMPTY_SOLID_STYLES;
   return SOLID_STATE_STYLES[tone]();
 }

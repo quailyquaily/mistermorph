@@ -7,7 +7,7 @@
 // hides nothing of it is in the way, fade or not.
 import { signal, untracked, View } from "nsh";
 import { MOTION_EASE_CSS, motionMs } from "../motion/tokens";
-import { shadowColor, SOLID_SHADOWS } from "../solidLook";
+import { elev1 } from "../elevation";
 import { Icon } from "../ui";
 import { chatGutter } from "./ChatHistoryList";
 
@@ -50,7 +50,7 @@ export function JumpToLatest(props: {
               transitionProperty: "opacity",
               transitionDuration: motionMs(JUMP_FADE_MS),
               transitionTimingFunction: MOTION_EASE_CSS,
-              ...(SOLID_SHADOWS ? { boxShadow: `0 4px 14px ${shadowColor(0.12)}, 0 1px 3px ${shadowColor(0.08)}` } : {}),
+              boxShadow: elev1(),
             }}
             testID={`chat-jump-latest-face.${props.shown ? "shown" : "hidden"}`}
           >

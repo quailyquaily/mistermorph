@@ -2,14 +2,15 @@
 // highlight; CircleButton primary and danger; the capsule toolbar's primary and its pale danger
 // stop) at rest, disabled, loading and selected, and a switch to the dark palette (the Console
 // sets its own scheme: `setColorScheme`, as themeStore does). `out-scheme` reads a token back, so
-// a test knows which palette is shown before it trusts a colour; `out-shadows` says whether this
-// platform draws the solid shadows (not on Android).
+// a test knows which palette is shown before it trusts a colour; `out-finish` reports the actual
+// box-shadow state styles each rendered button passes to nsh/base's Button (`probeButtonShadows`).
 import { mount, setColorScheme, signal, Text, token, View } from "nsh";
-import { Button, CircleButton, type ButtonVariant } from "../../components/ui";
+import { Button, CircleButton, probeButtonShadows, type ButtonShadowSnapshot, type ButtonVariant } from "../../components/ui";
 import { CapsuleButton, capsuleButtonLook } from "../../components/shared/CapsuleBar";
-import { SOLID_SHADOWS } from "../../components/solidLook";
 
 const SOLID: ButtonVariant[] = ["primary", "danger", "highlight"];
+const drawnShadows = signal<Record<string, ButtonShadowSnapshot>>({});
+probeButtonShadows((id, shadows) => drawnShadows.update((all) => ({ ...all, [id]: shadows })));
 
 function Gallery() {
   const presses = signal(0);
@@ -21,7 +22,7 @@ function Gallery() {
         <Button testID="set-light" variant="outlined" size="xs" label="Light" onPress={() => setColorScheme("light")} />
         <Text testID="out-scheme">scheme={String(token("background"))}</Text>
         <Text testID="out-presses">presses={presses()}</Text>
-        <Text testID="out-shadows">shadows={String(SOLID_SHADOWS)}</Text>
+        <Text testID="out-finish">finish={JSON.stringify(drawnShadows())}</Text>
       </View>
       {SOLID.map((variant) => (
         <View class="flex-row gap-2">

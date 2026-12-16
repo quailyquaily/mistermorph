@@ -29,8 +29,8 @@ import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
 import { isMobile } from "../../lib/layout";
 import { textPoints } from "../../lib/stores/index.js";
 import { FadeText } from "../motion/FadeText";
+import { elev2 } from "../elevation";
 import { BarRoom, barRoom } from "./glassBar";
-import { barShadow } from "./mobileBar";
 
 /** An island's height: the back circle's side, the pill's height, the middle island's. */
 export const PHONE_BAR_ISLAND = 44;
@@ -83,7 +83,7 @@ export function islandClass(): string {
   return `rounded-full border border-line-faint ${glassClass("nav")}`;
 }
 export function islandStyle(): Record<string, unknown> {
-  return { ...glassStyle(), boxShadow: barShadow() };
+  return { ...glassStyle(), boxShadow: elev2() };
 }
 /** What an island's test id ends with while it is glass (as the capsule's does). */
 export const islandMark = () => (glassEnabled() ? ".glass" : "");

@@ -176,6 +176,32 @@ ground (page, panel and card; sidebar and its active row).
 Washi's sidebar is ink on a paper theme, so the indigo accent can't mark the active item there; `sbaccent` is a pale
 indigo that can. Aojashin's sidebar is light, so its active item is marked in blueprint blue.
 
+### Elevation
+
+This section is the **mandatory site-wide elevation and shadow specification** for Mister Morph (not merely an internal `console-nsh` convention). Every surface across web, desktop, iOS, and Android must conform to it.
+
+**Core principle — Shadow = floats.** A drop shadow carries one meaning alone: the surface floats above content at height *N*. Anything seated in document or layout flow takes **E0** (no shadow; hairline border only) — for example, in-page bars, non-floating `CapsuleToolbar` (adding `floating` elevates it to E2), and `TodoCard` panels.
+
+**Shadow colour source.** Every floating level pairs a tight contact layer with a wider ambient layer, derived exclusively from the active theme's `solid-shadow` token via `shadowColor(alpha)` (`web/console-nsh/components/solidLook.ts`) — soft navy on light palettes, deeper black on dark palettes.
+
+**Canonical elevation scale** (1:1 with `web/console-nsh/components/elevation.ts`):
+
+| Level | Helper | Meaning | Recipe (`shadowColor(alpha)`) | Consumers |
+|---|---|---|---|---|
+| **E0** | — | In flow | None (hairline only) | In-page bars, non-floating `CapsuleToolbar`, `TodoCard` |
+| **E1** | `elev1()` | Low floating controls | `0 1px 3px @0.08, 0 4px 14px @0.10` | `JumpToLatest`, `Tip`, `SettingsSaveBar`, `SettingsRestartBanner`, `Fab`, inactive `SoulStage` cards |
+| **E2** | `elev2()` | Floating bars | `0 6px 20px @0.10, 0 1px 3px @0.06` | `PhoneBar`, `GlassCapsule` / `mobileBar`, floating `CapsuleToolbar`, `MobileBottomNav`, active `SoulStage` card |
+| **E3** | `elev3()` | Overlays | `0 1px 2px @0.05, 0 12px 28px @0.14` | Menu popups (preserving their `inset 0 1px 0 ${token("sheen")}` top highlight), dialogs (`DialogLayer`), floating side panels (`CoContributorPanel` / `CoContributors`, `ContactsPage`) |
+
+- **Sinking transitions (`elevPress(progress)`):** interpolates smoothly from E2 (`progress = 0`) down to E1 (`progress = 1`), clamped to `[0, 1]`, for floating bars settling closer to the page (`MobileBottomNav`).
+- **Hard constraint:** No component, page, or test anywhere in the codebase may call `shadowColor(` directly or invent ad-hoc elevation drop shadows outside `web/console-nsh/components/elevation.ts`. All new floating surfaces must import `elev1`, `elev2`, `elev3`, or `elevPress` from `components/elevation.ts`.
+- **Control-state shadows (not elevation):** Inset top highlight (`sheen`) and keyboard focus rings are **not** elevation. Alongside tactile rest, hover, and pressed button shadows, they are **control-state feedback** owned by `web/console-nsh/components/solidLook.ts` (`solidShadow`, `outlinedShadow`, `solidStateStyles`), intentionally separate from E0–E3.
+- **Cross-platform parity:** Both control-state shadows (inset top sheen, keyboard focus ring, and rest/hover/pressed shadows) and E1–E3 elevation shadows **must not be disabled on Android**. They apply consistently across all platforms (web, desktop, iOS, and Android).
+- **Automated enforcement:**
+  - `web/console-nsh/scripts/elevation.test.mjs` (run by `web/console-nsh/scripts/test.sh` as part of `checks`) scans `components/`, `pages/`, `lib/`, `tests/`, `App.tsx`, and `host.js` and fails if any `shadowColor(` call exists outside `components/elevation.ts` (other than its `export function shadowColor(` definition in `components/solidLook.ts`).
+  - `web/console-nsh/tests/bar-shadows.test.tsx` verifies the two-layer E1–E3 formulas, `elevPress` interpolation and clamping, light/dark token differentiation, and cross-platform (`android`, `ios`, `linux`) shadow parity.
+  - New floating components must consume `components/elevation.ts` directly so every check stays green without exceptions.
+
 ### Patterns
 
 - **Ground texture.** The main area carries the icon's field: a 3 × 1.5 px run every 6 px, rows every 26 px, in the
