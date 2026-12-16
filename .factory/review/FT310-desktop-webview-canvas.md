@@ -1,3 +1,7 @@
+---
+branch: factory/FT310-desktop-webview-canvas
+round: 1
+---
 # Desktop plugin canvas WebView: embedded on macOS/Windows, companion window on Linux
 
 ## lyric · 2026-12-16 10:19
@@ -96,3 +100,27 @@ Do **not** modify any file under `.github/workflows/` (`never` in `factory.toml`
 - `nsh check` in `web/console-nsh` for the Console sources; Console tests via `web/console-nsh/scripts/test.sh`.
 - `cargo test` in `desktop/nsh` and `desktop/morph-webview`; `cargo build` for both.
 - No UI was looked at by hand (headless build host): say so explicitly in the build report.
+
+## factory · 2026-12-16 10:58
+Built on `factory/FT310-desktop-webview-canvas` at `ffda98b9`, 1 round, 3 commits.
+
+**What was built**
+- `nsh-platform-gpui`'s `webview` feature is target-gated: shared `[dependencies]` stays without it (Linux keeps a GTK/WebKit-free GPUI window), and a `[target.'cfg(any(target_os = "macos", windows))'.dependencies]` entry adds it for macOS/Windows. `tests/nsh_features.rs` is target-aware: `webview` required there, allowed out on Linux.
+- New standalone crate `desktop/morph-webview/` (own workspace root; `libc`, `libloading`, `serde`, `serde_json`; `lto`/`strip`/`opt-level="s"`). Pure-Rust protocol in `src/protocol.rs` (stdio JSON-lines, 2 MiB stdin / 128 KiB stdout caps, 64 KiB `CANVAS_MESSAGE_MAX`, navigation/popup policy, bridge escaping) and a thin `libloading` layer over `libgtk-3.so.0`, `libgobject-2.0.so.0`, `libglib-2.0.so.0`, `libjavascriptcoregtk-4.1.so.0`, `libwebkit2gtk-4.1.so.0`. Ephemeral `WebKitWebContext`, document-start `window.nsh` bridge, popup/context-menu lockdown, `PR_SET_PDEATHSIG`, exit 0 on missing WebKit with a `missing_webkit` frame.
+- `desktop/nsh`: new `src/canvas_window.rs` spawns and manages the companion (resolved beside `current_exe()` or `MISTERMORPH_DESKTOP_WEBVIEW_BIN`), strips AppImage and proxy vars via `child_env` plus a proxy sweep, caps incoming messages, and closes all windows on quit/restart. `FEATURES` became a slice advertising `externalCanvas` on Linux; `morph.canvas.{open,post,focus,close}` handlers emit `morph.canvas.{message,closed,error}`.
+- `web/console-nsh`: `hasExternalCanvas()` and `activateWindow()` in `lib/platform.ts`; `PluginCanvasView.tsx` hides the inline `<WebView>` while a canvas `confirm()` is open (counter-based) and renders the external companion mode with the `plugin-canvas-external` status card (open/focus, closed/reopen, `missing_webkit` install hint + retry); strings added to all 7 locales in `lib/i18n/index.js`.
+- `desktop/nsh/build.sh` builds and copies `morph-webview` on Linux; the AppImage packaging copies it after the `linuxdeploy` pass (no GTK/WebKit `.so` bundled); the deb installs it and adds `Recommends: libwebkit2gtk-4.1-0, libgtk-3-0`.
+
+**Decisions**
+- The design doc `docs/feat/feat_20261216_desktop_webview_canvas.md` named by the item does not exist; the item sections were used as the spec.
+- Added `morph.desktop.activate` (bridging to the existing `Ui::Activate`) to keep `activateWindow()` behind the `lib/platform.ts` host boundary.
+- No synthetic `closed` is emitted after `missing_webkit`, so the install hint is not overwritten.
+- `webkit_web_view_evaluate_javascript` is tried first (WebKitGTK >= 2.40) with a fallback to `run_javascript`.
+
+**Installs** — none. No `sudo`, no system packages.
+
+**Test result** — `test -z "" && go vet ./... && go test ./...` passes (run again by the manager). Console: `nsh check` and `scripts/test.sh` pass (244 files, 0 failed, incl. 23 in `tests/plugin-canvas.test.tsx`). `cargo test`/`cargo build` pass in both `desktop/nsh` (162 unit tests + `nsh_features.rs`, `paste_image.rs`, `websocket.rs`) and `desktop/morph-webview` (7/7).
+
+**Not checked** — no UI was looked at by hand (neither the inline GPUI `<WebView>` nor a live GTK3/WebKitGTK companion window); macOS/Windows targets were not compiled (Linux host) — only their manifest entry and lockfile resolution were verified; AppImage `linuxdeploy` and `.deb` packaging were not executed, only `bash -n` checked.
+
+**Written outside dir** — `/tmp/morph-files-*`, `/tmp/morph-paste-dirs-*`, `/tmp/tmp.LRULw4HEG6` (the repository's own tests make these; they are in the run's `outside` list).
