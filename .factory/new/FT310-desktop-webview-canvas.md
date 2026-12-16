@@ -68,3 +68,31 @@ Do **not** modify any file under `.github/workflows/` (`never` in `factory.toml`
 - `desktop/nsh/packaging/package-linux-appimage.sh`: default `WEBVIEW_BIN="${WEBVIEW_BIN:-$(dirname "${DESKTOP_BIN}")/morph-webview}"` and copy it to `${APPDIR}/usr/bin/morph-webview` (`chmod +x`) **after** the `linuxdeploy --executable .../MrMorph` pass (beside `morph`, so `linuxdeploy` bundles zero GTK/WebKit `.so` files).
 - `desktop/nsh/packaging/package-linux-deb.sh`: install `${WEBVIEW_BIN:-$(dirname "${DESKTOP_BIN}")/morph-webview}` into `${INSTALL_DIR}/morph-webview` and add `Recommends: libwebkit2gtk-4.1-0, libgtk-3-0` to `DEBIAN/control`.
 - Add unit tests in `desktop/nsh` (with a fake `MISTERMORPH_DESKTOP_WEBVIEW_BIN` script covering IPC round-trip, 64 KB cap, AppImage/proxy env stripping, `missing_webkit` handling, and quit/restart cleanup), tests in `desktop/morph-webview`, and Console tests in `web/console-nsh/tests/plugin-canvas.test.tsx` covering inline z-order hiding and external companion-window lifecycle.
+
+## factory · plan · 2026-12-16 10:35
+**Behaviour**
+- macOS/Windows: `nsh-platform-gpui`'s `webview` feature builds there (target-gated dependency), so `<WebView>` renders inline in the workspace panel and the maximized view; the runtime's feature-completeness test requires `webview` under `cfg(any(target_os="macos", windows))` and allows it on Linux.
+- While a canvas confirmation (`confirm()`) is open over an inline `<WebView>`, the native child view would sit above the GPUI modal: the view hides (`display: none`) for the modal's lifetime and is restored as soon as `confirm()` resolves.
+- Linux: `MrMorph` keeps a pure Wayland GPUI window with no GTK/WebKit load-time dependency; a standalone `morph-webview` binary (GTK3 + WebKitGTK 4.1, resolved through `dlopen`) shows the canvas in a top-level window driven over stdio JSON-lines. Missing WebKitGTK writes one `missing_webkit` error frame and exits 0; the window closes and exits 0 on destroy, `close`, stdin EOF or parent death.
+- Console: with `WebView.available()` render inline (with the modal hide toggle); with `!WebView.available() && hasExternalCanvas()` drive `morph.canvas.*`, activate the main window before a canvas `confirm()`, and render `testID="plugin-canvas-external"` (open: title + "Opened in a separate window" + Focus window; closed: "Canvas window closed" + Reopen window; `missing_webkit`: install hint + Retry), localized.
+- Packaging: Linux build/packaging place `morph-webview` beside `morph`/`MrMorph` (AppImage after the linuxdeploy pass, so no GTK/WebKit libs are bundled; deb installs it and recommends `libwebkit2gtk-4.1-0, libgtk-3-0`).
+
+**Scope**
+- `desktop/nsh/Cargo.toml` (target-gated `webview`), `desktop/nsh/tests/nsh_features.rs`.
+- New crate `desktop/morph-webview/` (libc, libloading, serde, serde_json; lto/strip/opt-level="s").
+- `desktop/nsh/src/`: new `canvas_window.rs`; `host.rs` (`externalCanvas` feature, `morph.canvas.*` handlers, events), `shell.rs`/`main.rs` (launch, quit/restart cleanup), `backend.rs` reuse of `child_env` + proxy stripping.
+- `web/console-nsh/lib/platform.ts` (`hasExternalCanvas`), `components/plugins/PluginCanvasView.tsx` (modal hide toggle, external status card), `lib/i18n/index.js` (new strings).
+- `desktop/nsh/build.sh`, `desktop/nsh/packaging/package-linux-appimage.sh`, `desktop/nsh/packaging/package-linux-deb.sh`.
+- Tests: `desktop/nsh` unit tests (fake `MISTERMORPH_DESKTOP_WEBVIEW_BIN`), `desktop/morph-webview` tests, `web/console-nsh/tests/plugin-canvas.test.tsx`.
+- Out of scope on purpose: any file under `.github/workflows/` (`never`); the design doc `docs/feat/feat_20261216_desktop_webview_canvas.md` does not exist in the tree, so the coder follows the item text as the spec.
+
+**Decisions**
+- The design doc named by the item is absent; the item's own sections are treated as the specification, and the missing doc is recorded rather than invented.
+- `morph-webview` resolves GTK/WebKit symbols at runtime via `libloading` on versioned SONAMEs, so any Linux build host compiles it with no `-dev` headers or `pkg-config`.
+- `webview` stays enabled on macOS and Windows only; Linux uses the companion binary, matching the item.
+
+**Checking**
+- `test` command (`gofmt -l . && go vet ./... && go test ./...`) must pass.
+- `nsh check` in `web/console-nsh` for the Console sources; Console tests via `web/console-nsh/scripts/test.sh`.
+- `cargo test` in `desktop/nsh` and `desktop/morph-webview`; `cargo build` for both.
+- No UI was looked at by hand (headless build host): say so explicitly in the build report.
