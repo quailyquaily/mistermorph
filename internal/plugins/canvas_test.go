@@ -35,6 +35,7 @@ func TestCanvasClaim(t *testing.T) {
 		{name: "capabilities not a list", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","capabilities":"voice"}`, problem: "capabilities must be a list"},
 		{name: "unknown capability", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","capabilities":["camera"]}`, problem: "unknown capability"},
 		{name: "duplicate capability", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","capabilities":["voice","voice"]}`, problem: "declared twice"},
+		{name: "start_expanded that is no switch", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","start_expanded":"yes"}`, problem: "canvas.start_expanded must be true or false"},
 		{name: "a bad action", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":[{"name":"Bad Name"}]}`, problem: "actions[0]"},
 		{name: "actions that are no list", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":"go"}`, problem: "must be a list"},
 		{name: "an action declared twice", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":[{"name":"go"},{"name":"go"}]}`, problem: "declared twice"},
@@ -78,6 +79,40 @@ func TestCanvasClaim(t *testing.T) {
 			}
 			if p.Canvas == nil || p.Canvas.Entry != tc.entry || p.Canvas.Title != tc.title {
 				t.Fatalf("canvas = %+v", p.Canvas)
+			}
+		})
+	}
+}
+
+func TestCanvasStartExpanded(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field string // added to the claim
+		want  bool
+	}{
+		{name: "true", field: `,"start_expanded":true`, want: true},
+		{name: "false", field: `,"start_expanded":false`},
+		{name: "null", field: `,"start_expanded":null`},
+		{name: "left out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "demo")
+			writeFile(t, filepath.Join(root, filepath.FromSlash(NativeManifest)), `{"name":"demo","canvas":{"entry":"canvas/index.html"`+tc.field+`}}`)
+			writeFile(t, filepath.Join(root, "canvas", "index.html"), "<p>page</p>")
+			p, err := Load(root, LoadOptions{})
+			if err != nil || p.Canvas == nil {
+				t.Fatalf("Load = %+v, %v", p, err)
+			}
+			if p.Canvas.StartExpanded != tc.want {
+				t.Fatalf("StartExpanded = %v, want %v", p.Canvas.StartExpanded, tc.want)
+			}
+			// The Console reads it from the plugin list, where a canvas is this JSON.
+			data, err := json.Marshal(p.Canvas)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if has := strings.Contains(string(data), `"start_expanded":true`); has != tc.want {
+				t.Fatalf("canvas JSON = %s", data)
 			}
 		})
 	}
