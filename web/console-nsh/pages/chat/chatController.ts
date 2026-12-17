@@ -114,6 +114,7 @@ import { pushNotice } from "../../lib/core/notices.js";
 import { createTopicRename, type TopicRenameSession } from "./topicRename";
 import {
   copyText,
+  hasExternalCanvas,
   isVisible,
   localStore,
   onPasteMade,
@@ -1559,7 +1560,8 @@ export function createChatController() {
     save: (topicID, names, asked) => void saveTopicPlugins(topicID, names, asked),
     replyDone: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && normalizeTaskStatus(item?.status) === "done",
     replyRunning: (item) => String(item?.role || "").trim().toLowerCase() === "agent" && !isTerminalStatus(normalizeTaskStatus(item?.status)),
-    show: () => showCanvasSidebar(),
+    shown: () => canvasSidebarOpen(),
+    show: (expand) => showCanvasSidebar(expand),
   });
   // Keeps the plugins loaded in a topic with the topic (PUT /topics/<id>/plugins), as its tags are
   // kept. The canvases show the new list at once and keep it while the page is open; a save that
@@ -1645,9 +1647,18 @@ export function createChatController() {
     }
   });
   const canvasToggleLabel = () => t(canvasSidebarOpen() ? "chat_canvas_close" : "chat_canvas_open", { name: canvas.title() });
-  function showCanvasSidebar() {
+  /**
+   * `expand`: the page asks to start expanded (`canvas.start_expanded`). Not followed in the phone
+   * layout, whose sheet is full width already, nor where the page is in a window of its own (the
+   * Linux desktop app): only its status card would grow, over the conversation.
+   */
+  function showCanvasSidebar(expand = false) {
     if (!untracked(canvasSidebarAvailable)) return;
     batch(() => {
+      if (expand && !untracked(mobileMode) && !hasExternalCanvas() && !untracked(canvasMaximized)) {
+        easeRightColumns();
+        canvasMaximized.set(true);
+      }
       if (!untracked(canvasSidebarWanted)) setRightPanel(RIGHT_PANEL_CANVAS);
       // Opened over Solo's dashboard, it takes its place, as the workspace panel does.
       if (untracked(soloThreadsAtRight) && untracked(soloDashboardWanted)) setSoloDashboardWanted(false);
@@ -1680,7 +1691,7 @@ export function createChatController() {
   /** The toolbar's canvas toggle. */
   function toggleCanvas() {
     if (untracked(canvasSidebarOpen)) shutCanvasSidebar();
-    else showCanvasSidebar();
+    else showCanvasSidebar(untracked(canvas.startExpanded));
   }
   const workspacePanelTabs = () => [
     { id: TOPIC_TAB_ID, label: t("chat_topic_kicker"), icon: "PhChats" as const },

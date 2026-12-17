@@ -13,6 +13,8 @@ export interface CanvasPlugin {
   name: string;
   /** The title its manifest gives the page. */
   title: string;
+  /** Its manifest asks for the page to open expanded (`canvas.start_expanded`). */
+  startExpanded: boolean;
 }
 
 const DRAFT_SCOPE = "\u0001new";
@@ -36,8 +38,10 @@ export function createTopicCanvas(options: {
   /** Whether an item is a reply that has ended well, and whether it is still being written. */
   replyDone: (item: any) => boolean;
   replyRunning: (item: any) => boolean;
-  /** Shows the canvas sidebar. */
-  show: () => void;
+  /** Whether the canvas sidebar is on screen now. */
+  shown: () => boolean;
+  /** Shows the canvas sidebar; `expand` when the page that opens asks to start expanded. */
+  show: (expand: boolean) => void;
 }) {
   // The agent's switched-on plugins that have a page, by endpoint.
   // `listed`: the agent answered with its list, so a plugin that is not in it has no page to show.
@@ -51,7 +55,7 @@ export function createTopicCanvas(options: {
     const plugins: CanvasPlugin[] = [];
     for (const item of listed?.active !== false && Array.isArray(listed?.items) ? listed.items : []) {
       const name = String(item?.name || "").trim();
-      if (name && item?.enabled === true && item?.canvas) plugins.push({ name, title: String(item.canvas.title || "").trim() || name });
+      if (name && item?.enabled === true && item?.canvas) plugins.push({ name, title: String(item.canvas.title || "").trim() || name, startExpanded: item.canvas.start_expanded === true });
     }
     catalog.set({ endpointRef, plugins, listed: listed?.active !== false && Array.isArray(listed?.items) });
   }
@@ -160,14 +164,21 @@ export function createTopicCanvas(options: {
     if (next && untracked(scopeID)) chosen.set({ ...untracked(chosen), [untracked(key)]: next });
   }
 
-  function open(name: string, asked = true) {
+  /** Whether the plugin whose canvas shows asks to start expanded. */
+  const startExpanded = () => known().find((item) => item.name.toLowerCase() === plugin().toLowerCase())?.startExpanded === true;
+
+  /** `expand: false` opens the page beside the conversation, whatever its manifest asks for. */
+  function open(name: string, asked = true, { expand = true }: { expand?: boolean } = {}) {
     const next = String(name || "").trim();
     const scope = untracked(scopeID);
     if (!next || !scope) return;
     if (scope === DRAFT_SCOPE) options.onOpenDraft?.();
+    // Read before the plugin is loaded, which may itself bring its page to the sidebar. The page
+    // that is already there keeps the layout the person gave it.
+    const before = untracked(options.shown) ? untracked(plugin) : "";
     load(next, asked);
     choose(untracked(loaded).find((item) => item.toLowerCase() === next.toLowerCase()) || next);
-    options.show();
+    options.show(expand && before.toLowerCase() !== next.toLowerCase() && untracked(startExpanded));
   }
 
   /** Transfers plugins loaded in a draft conversation to `topicID` once its first task creates the topic. */
@@ -253,6 +264,7 @@ export function createTopicCanvas(options: {
     /** Shows another of the conversation's canvases (a tab of the sidebar). */
     choose,
     available: () => Boolean(plugin()),
+    startExpanded,
     open,
     /** The agent's switched-on plugins that have a page: what can be loaded. */
     catalog: known,

@@ -825,6 +825,185 @@ test("the desktop canvas panel expands over the conversation and restores withou
   expect(Math.abs(panelRestored.width - frameRestored.width - 24)).toBeLessThan(0.5);
 });
 
+/* ---------- `canvas.start_expanded` ---------- */
+
+const expandedPlugin = (name: string, title: string) => plugin(name, title, { canvas: { entry: "canvas/index.html", title, start_expanded: true } });
+/** The topic list with the plugins each topic has loaded. */
+const loadedTopics = (loaded: Record<string, string[]>) => ({
+  body: { items: Object.entries(loaded).map(([id, names]) => ({ id, title: id, created_at: NOW, updated_at: NOW, plugins: names })) },
+});
+type ConsoleApp = Awaited<ReturnType<typeof openConsole>>["app"];
+/** Beside the conversation the panel has its edge to drag; expanded it has none. */
+const beside = (app: ConsoleApp) => app.shows("id:chat-canvas-panel") && app.shows("id:chat-canvas-edge");
+const expanded = (app: ConsoleApp) => app.shows("id:chat-canvas-panel") && !app.shows("id:chat-canvas-edge") && app.layout("id:chat-right-panel")!.width > 800;
+
+test("start_expanded: the toolbar opens the page expanded, a restored page stays restored through tabs, and a new opening expands again", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": loadedTopics({ "topic-1": ["notes", "board"] }),
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Show my board", "Here it is.\n\n```canvas\nplugin=board\n```")),
+      "GET /settings/plugins": plugins(expandedPlugin("board", "Board"), plugin("notes", "Notes")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.waitFor("id:chat-canvas-open");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => expanded(app));
+  expect(app.shows("id:chat-canvas-open")).toBe(false);
+
+  // Restored by the person: the reply's button for the page that is there, and the tabs, leave it so.
+  await app.press("id:chat-canvas-maximize");
+  await app.waitUntil(() => beside(app));
+  await app.press("id:chat-canvas-open");
+  await app.wait(400);
+  expect(beside(app)).toBe(true);
+  await app.press("id:chat-canvas-tab-notes");
+  await app.press("id:chat-canvas-tab-board");
+  await app.wait(400);
+  expect(beside(app)).toBe(true);
+
+  // From another plugin's page the button changes the page: it opens as its manifest asks.
+  await app.press("id:chat-canvas-tab-notes");
+  await app.press("id:chat-canvas-open");
+  await app.waitUntil(() => expanded(app));
+
+  // Shut and opened again is a new opening; one whose page does not ask stays beside.
+  await app.press("id:chat-canvas-maximize");
+  await app.waitUntil(() => beside(app));
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => !app.shows("id:chat-canvas-panel"));
+  await app.press("id:chat-canvas-open");
+  await app.waitUntil(() => expanded(app));
+  await app.press("id:chat-canvas-tab-notes");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => !app.shows("id:chat-canvas-panel"));
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => beside(app));
+});
+
+test("start_expanded: a reply that ends with the plugin's block, and the Plugins switch, open the page expanded", async () => {
+  let done = false;
+  const running = { id: "t1", task: "Show my board", topic_id: "topic-1", created_at: NOW, started_at: NOW, status: "running" };
+  const ended = reply("t1", "Show my board", "Here it is.\n\n```canvas\nplugin=board\n```");
+  const api = {
+    ...CHAT_API,
+    "GET /settings/plugins": plugins(expandedPlugin("board", "Board")),
+    "GET /settings/plugins/canvas": { body: CANVAS },
+  };
+  const replied = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    api: {
+      ...api,
+      "GET /proxy:/tasks": (request: any) => chatTasks(done ? ended : running)(request),
+      "GET /proxy:/tasks/t1": () => ({ body: done ? ended : running }),
+    },
+  });
+  await replied.app.waitFor("text:Show my board");
+  expect(replied.app.shows("id:chat-canvas-panel")).toBe(false);
+  done = true;
+  await replied.app.waitFor("id:plugin-canvas-web", { timeout: 15000 });
+  await replied.app.waitUntil(() => expanded(replied.app));
+
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    api: { ...api, "GET /proxy:/tasks": chatTasks(reply("t1", "Hello", "Hi.")) },
+  });
+  await app.waitFor("text:Hi.");
+  await app.press("id:chat-composer-add");
+  await app.press("Plugins");
+  await app.waitFor("id:chat-topic-plugin-switch-board");
+  await app.press("id:chat-topic-plugin-switch-board");
+  await app.press("id:chat-topic-plugins-close");
+  await app.waitUntil(() => expanded(app));
+});
+
+test("start_expanded is not followed at the phone layout's width, and is one point above it", async () => {
+  for (const width of [390, 980, 981]) {
+    const { app } = await openConsole({
+      location: "/e/default/chat/topic-1",
+      width,
+      height: 844,
+      api: {
+        ...CHAT_API,
+        "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+        "GET /settings/plugins": plugins(expandedPlugin("board", "Board")),
+        "GET /settings/plugins/canvas": { body: CANVAS },
+      },
+    });
+    await app.waitFor("id:chat-canvas-toggle");
+    await app.press("id:chat-canvas-toggle");
+    await app.waitFor("id:plugin-canvas-web");
+    if (width <= 980) {
+      // The full-width sheet, as without the field.
+      await app.waitUntil(() => Math.abs(app.layout("id:chat-canvas-panel")!.width - width) < 1);
+      expect(app.shows("id:chat-canvas-close")).toBe(true);
+      expect(app.shows("id:chat-right-panel")).toBe(false);
+    } else {
+      expect(app.shows("id:chat-right-panel")).toBe(true);
+      expect(app.shows("id:chat-canvas-edge")).toBe(false);
+    }
+  }
+});
+
+test("start_expanded is not followed where the page has a window of its own (Linux desktop), and is in a browser on Linux", async () => {
+  const api = {
+    ...CHAT_API,
+    "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+    "GET /settings/plugins": plugins(expandedPlugin("board", "Board")),
+    "GET /settings/plugins/canvas": { body: CANVAS },
+  };
+  const desktop = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    runtime: "desktop",
+    os: "linux",
+    features: ["pickFile", "saveFile", "externalCanvas"],
+    modules: { nsh: { "WebView.available": () => false } },
+    host: { "morph.canvas.open": null, "morph.canvas.post": null, "morph.canvas.focus": null, "morph.canvas.close": null },
+    api,
+  });
+  await desktop.app.waitFor("id:chat-canvas-toggle");
+  await desktop.app.press("id:chat-canvas-toggle");
+  await desktop.app.waitFor("id:plugin-canvas-external");
+  expect(beside(desktop.app)).toBe(true);
+  expect(desktop.app.shows("text:Ready.")).toBe(true);
+
+  const browser = await openConsole({ location: "/e/default/chat/topic-1", width: 1800, os: "linux", api });
+  await browser.app.waitFor("id:chat-canvas-toggle");
+  await browser.app.press("id:chat-canvas-toggle");
+  await browser.app.waitUntil(() => expanded(browser.app));
+});
+
+test("start_expanded: a page that opens another conversation is beside it, not over it", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": loadedTopics({ "topic-1": ["board"], "topic-2": [] }),
+      "GET /proxy:/tasks": (request: any) =>
+        request.uri?.includes("topic_id=topic-2")
+          ? { body: { items: [{ ...reply("t2", "Build it", "Built."), topic_id: "topic-2" }] } }
+          : chatTasks(reply("t1", "Hello", "Hi."))(request),
+      "GET /settings/plugins": plugins(expandedPlugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => expanded(app));
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "open_session", session: "console:topic-2" } });
+  await app.waitFor("text:Built.");
+  await app.waitUntil(() => beside(app));
+});
+
 test("at mobile width the canvas sheet has an aligned close button, renders flush edge-to-edge, and closes on press", async () => {
   const { app } = await openConsole({
     location: "/e/default/chat/topic-1",

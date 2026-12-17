@@ -33,6 +33,8 @@ type canvasClaim struct {
 	Instructions string
 	Capabilities []string
 	Actions      []CanvasAction
+	// StartExpanded is `start_expanded`; false when the manifest leaves it out.
+	StartExpanded bool
 }
 
 // parseCanvasClaim reads the decoded `canvas` value of a manifest. A value that does not read is
@@ -60,6 +62,11 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 			return canvasClaim{}, err
 		}
 		claim.Capabilities = caps
+	}
+	if value, ok := fields["start_expanded"].(bool); ok {
+		claim.StartExpanded = value
+	} else if fields["start_expanded"] != nil {
+		return canvasClaim{}, fmt.Errorf("canvas.start_expanded must be true or false")
 	}
 	rawActions, _ := fields["actions"].([]any)
 	if fields["actions"] != nil && rawActions == nil {

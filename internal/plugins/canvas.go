@@ -76,6 +76,9 @@ type Canvas struct {
 	// legacy canvas.capabilities); JSON views serialize capabilities at the plugin root instead.
 	Capabilities []string       `json:"-"`
 	Actions      []CanvasAction `json:"actions,omitempty"`
+	// StartExpanded asks the Console to open the page over the conversation column instead of beside
+	// it. A preference: phone layouts and the Linux desktop app do not follow it.
+	StartExpanded bool `json:"start_expanded,omitempty"`
 	// Instructions say how a task carries out the actions that have no command.
 	Instructions string `json:"-"`
 }
@@ -138,7 +141,7 @@ func (p *Plugin) readCanvas(m manifest) {
 		title = p.Name
 	}
 	p.Capabilities = mergeCapabilities(p.Capabilities, claim.Capabilities)
-	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions}
+	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, StartExpanded: claim.StartExpanded}
 }
 
 var errCanvasFileMissing = errors.New("is not there")
