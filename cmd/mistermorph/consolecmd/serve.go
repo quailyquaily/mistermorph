@@ -87,6 +87,10 @@ type runtimeEndpointClient interface {
 	Download(ctx context.Context, endpointPath string) (runtimeEndpointDownload, error)
 }
 
+type runtimeEndpointHeaderProxy interface {
+	ProxyWithHeaders(ctx context.Context, method, endpointPath string, body []byte, header http.Header) (int, []byte, error)
+}
+
 type runtimeEndpointHealth struct {
 	Mode            string
 	AgentName       string
@@ -1322,7 +1326,7 @@ func (s *server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && parsedURI.Path == coderusage.QuotaRefreshPath && (parsedURI.RawQuery == grokShareQuery || parsedURI.RawQuery == grokShareOnlyQuery) && len(body) == 0:
 		status, raw, err = s.refreshSharedGrok(proxyCtx, endpoint, parsedURI.RawQuery == grokShareOnlyQuery)
 	default:
-		status, raw, err = endpoint.Client.Proxy(proxyCtx, r.Method, parsedURI.RequestURI(), body, r.Header.Get("Content-Type"))
+		status, raw, err = proxyEndpointRequest(proxyCtx, endpoint.Client, r, parsedURI.RequestURI(), body)
 	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
@@ -1340,6 +1344,24 @@ func (s *server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set(proxyUpstreamResponseHeader, "1")
 	writeJSONProxyResponse(w, status, raw)
+}
+
+func forwardedProxyRequestHeaders(r *http.Request) http.Header {
+	out := make(http.Header)
+	for _, key := range []string{"Content-Type", "Content-Disposition", "X-Filename"} {
+		if v := strings.TrimSpace(r.Header.Get(key)); v != "" {
+			out.Set(key, v)
+		}
+	}
+	return out
+}
+
+func proxyEndpointRequest(ctx context.Context, client runtimeEndpointClient, r *http.Request, targetURI string, body []byte) (int, []byte, error) {
+	hdr := forwardedProxyRequestHeaders(r)
+	if withHeaders, ok := client.(runtimeEndpointHeaderProxy); ok {
+		return withHeaders.ProxyWithHeaders(ctx, r.Method, targetURI, body, hdr)
+	}
+	return client.Proxy(ctx, r.Method, targetURI, body, hdr.Get("Content-Type"))
 }
 
 func (s *server) handleProxyDownload(w http.ResponseWriter, r *http.Request) {

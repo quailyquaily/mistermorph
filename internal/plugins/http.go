@@ -283,6 +283,9 @@ func readArchiveUpload(w http.ResponseWriter, r *http.Request) ([]byte, string, 
 	if filename == "" {
 		filename = strings.TrimSpace(r.Header.Get("X-Filename"))
 	}
+	if filename == "" {
+		filename = strings.TrimSpace(r.URL.Query().Get("filename"))
+	}
 	return data, filename, http.StatusOK, nil
 }
 

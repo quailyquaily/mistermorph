@@ -180,4 +180,72 @@ func TestPluginPreviewArchiveDirectAndThroughProxy(t *testing.T) {
 	if !directResp.OK || directResp.Preview.Name != "proxy-zip" || !strings.HasPrefix(directResp.Preview.Source.Commit, "sha256:") {
 		t.Fatalf("direct preview = %+v", directResp.Preview)
 	}
+
+	// Raw application/zip uploads through /api/proxy must preserve the uploaded filename
+	// (from Content-Disposition or X-Filename) across both in-process and remote daemon clients.
+	remoteDaemon := httptest.NewServer(mux)
+	t.Cleanup(remoteDaemon.Close)
+	remoteSrv := endpointServer(newDaemonTaskClient(remoteDaemon.URL, "token"))
+
+	rawCases := []struct {
+		name       string
+		srv        *server
+		headers    map[string]string
+		wantSource string
+	}{
+		{
+			name:       "in-process proxy Content-Disposition filename",
+			srv:        srv,
+			headers:    map[string]string{"Content-Disposition": `attachment; filename="raw-dispo.zip"`},
+			wantSource: "raw-dispo.zip",
+		},
+		{
+			name:       "in-process proxy X-Filename",
+			srv:        srv,
+			headers:    map[string]string{"X-Filename": "raw-xfile.zip"},
+			wantSource: "raw-xfile.zip",
+		},
+		{
+			name:       "in-process proxy fallback without filename",
+			srv:        srv,
+			headers:    nil,
+			wantSource: "uploaded.zip",
+		},
+		{
+			name:       "remote daemon proxy Content-Disposition filename",
+			srv:        remoteSrv,
+			headers:    map[string]string{"Content-Disposition": `attachment; filename="remote-dispo.zip"`},
+			wantSource: "remote-dispo.zip",
+		},
+		{
+			name:       "remote daemon proxy X-Filename",
+			srv:        remoteSrv,
+			headers:    map[string]string{"X-Filename": "remote-xfile.zip"},
+			wantSource: "remote-xfile.zip",
+		},
+	}
+	for _, tc := range rawCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rawReq := httptest.NewRequest(http.MethodPost, "/api/proxy?endpoint=ep&uri=/settings/plugins/preview-archive", bytes.NewReader(smallZip))
+			rawReq.Header.Set("Content-Type", "application/zip")
+			for k, v := range tc.headers {
+				rawReq.Header.Set(k, v)
+			}
+			rawRec := httptest.NewRecorder()
+			tc.srv.handleProxy(rawRec, rawReq)
+			if rawRec.Code != http.StatusOK {
+				t.Fatalf("proxied raw preview-archive = %d: %s", rawRec.Code, rawRec.Body.String())
+			}
+			var rawResp struct {
+				OK      bool            `json:"ok"`
+				Preview plugins.Preview `json:"preview"`
+			}
+			if err := json.Unmarshal(rawRec.Body.Bytes(), &rawResp); err != nil {
+				t.Fatalf("decode raw proxy response: %v: %s", err, rawRec.Body.String())
+			}
+			if !rawResp.OK || rawResp.Preview.Source.URL != tc.wantSource {
+				t.Fatalf("raw proxy preview source = %q, want %q (preview=%+v)", rawResp.Preview.Source.URL, tc.wantSource, rawResp.Preview)
+			}
+		})
+	}
 }
