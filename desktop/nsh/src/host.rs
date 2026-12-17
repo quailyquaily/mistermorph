@@ -60,6 +60,7 @@ pub const FEATURES: &[&str] = &[
     "pasteIntent",
     "vmStats",
     "installUpdate",
+    "desktopAutoUpdate",
     "windowAttention",
     "voiceLevel",
     "audioPlay",
@@ -101,7 +102,9 @@ pub struct Desktop {
     pub log: Arc<DesktopLog>,
     pub started_at: Instant,
     pub config_path: Option<PathBuf>,
-    pub auto_update: AutoUpdate,
+    auto_update: Mutex<AutoUpdate>,
+    auto_update_local: AtomicBool,
+    auto_update_file: Mutex<Option<PathBuf>>,
     pub supervisor: Supervisor,
     /// The network proxy this run launched with, and its saved setting.
     pub proxy: Arc<crate::proxy::Launch>,
@@ -140,17 +143,22 @@ impl Desktop {
         proxy: Arc<crate::proxy::Launch>,
         ui: UnboundedSender<Ui>,
     ) -> Desktop {
-        Desktop::with_stores(
+        let local_file = crate::paths::auto_update_file();
+        let local_cfg = crate::config::load_local_auto_update(local_file.as_deref());
+        let has_local = local_cfg.is_some();
+        let desktop = Desktop::with_stores(
             log,
             started_at,
             config_path,
-            auto_update,
+            local_cfg.unwrap_or(auto_update),
             supervisor,
             proxy,
             ui,
             KvStore::load(crate::paths::kv_file()),
             AppState::load(crate::paths::app_state_file().as_deref()),
-        )
+        );
+        desktop.set_auto_update_file(local_file, has_local);
+        desktop
     }
 
     fn with_stores(
@@ -195,7 +203,9 @@ impl Desktop {
             log,
             started_at,
             config_path,
-            auto_update,
+            auto_update: Mutex::new(auto_update),
+            auto_update_local: AtomicBool::new(false),
+            auto_update_file: Mutex::new(None),
             supervisor,
             proxy,
             ui,
@@ -221,6 +231,79 @@ impl Desktop {
 
     pub fn set_origin(&self, origin: String) {
         *lock(&self.origin) = origin;
+    }
+
+    pub fn set_auto_update_file(&self, path: Option<PathBuf>, has_local: bool) {
+        *lock(&self.auto_update_file) = path;
+        self.auto_update_local.store(has_local, Ordering::SeqCst);
+    }
+
+    pub fn auto_update(&self) -> AutoUpdate {
+        lock(&self.auto_update).clone()
+    }
+
+    pub fn has_local_auto_update(&self) -> bool {
+        self.auto_update_local.load(Ordering::SeqCst)
+    }
+
+    pub fn seed_auto_update(&self, cfg: AutoUpdate) {
+        if !self.has_local_auto_update() {
+            *lock(&self.auto_update) = cfg;
+        }
+    }
+
+    /// Resolves the desktop shell's `auto_update` preference: the shell's own `auto-update.json`
+    /// comes first (whether connected to the local core or a remote server), falling back to the
+    /// local backend or `--config` YAML before a local preference is saved.
+    pub fn resolve_auto_update(&self) -> AutoUpdate {
+        if let Some(path) = lock(&self.auto_update_file).clone()
+            && let Some(cfg) = crate::config::load_local_auto_update(Some(&path))
+        {
+            *lock(&self.auto_update) = cfg.clone();
+            self.auto_update_local.store(true, Ordering::SeqCst);
+            return cfg;
+        }
+        if self.has_local_auto_update() {
+            return self.auto_update();
+        }
+        let addr = self.origin().trim_start_matches("http://").to_owned();
+        if !addr.is_empty()
+            && let Ok(cfg) = crate::config::fetch_backend_auto_update(
+                &addr,
+                crate::backend::DEFAULT_BASE_PATH,
+                self.console_token().as_deref(),
+            )
+        {
+            return cfg;
+        }
+        if let Some(path) = self.config_path.as_deref()
+            && let Ok(cfg) = crate::config::load_auto_update(Some(path))
+        {
+            return cfg;
+        }
+        self.auto_update()
+    }
+
+    /// Saves the desktop shell's local `auto_update` preference (`auto-update.json`).
+    pub fn save_auto_update(&self, enabled: Option<bool>, channel: Option<&str>) -> Result<AutoUpdate, String> {
+        let mut next = self.resolve_auto_update();
+        if let Some(enabled) = enabled {
+            next.enabled = enabled;
+        }
+        if let Some(channel) = channel {
+            let trimmed = channel.trim();
+            next.channel = if trimmed.is_empty() {
+                String::new()
+            } else {
+                crate::update::normalize_channel(trimmed)?
+            };
+        }
+        if let Some(path) = lock(&self.auto_update_file).clone() {
+            crate::config::save_local_auto_update(Some(&path), &next)?;
+        }
+        *lock(&self.auto_update) = next.clone();
+        self.auto_update_local.store(true, Ordering::SeqCst);
+        Ok(next)
     }
 
     /// The monitor the app's engine records into now (`None`: none, as after a restart).
@@ -706,23 +789,46 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
     });
 
     let d = desktop.clone();
+    host.handle("morph.desktop.getAutoUpdate", move |call| {
+        let d = d.clone();
+        on_thread(call, move |_| {
+            let cfg = d.resolve_auto_update();
+            let channel = crate::update::normalize_channel(&cfg.channel)
+                .unwrap_or_else(|_| crate::update::BUILD_CHANNEL.to_owned());
+            Ok(json!({
+                "enabled": cfg.enabled,
+                "channel": channel,
+            }))
+        });
+    });
+
+    let d = desktop.clone();
+    host.handle("morph.desktop.setAutoUpdate", move |call| {
+        let d = d.clone();
+        on_thread(call, move |data| {
+            let enabled = data.get("enabled").and_then(Value::as_bool);
+            let channel = data.get("channel").and_then(Value::as_str);
+            let saved = d.save_auto_update(enabled, channel)?;
+            let resolved_channel = crate::update::normalize_channel(&saved.channel)
+                .unwrap_or_else(|_| crate::update::BUILD_CHANNEL.to_owned());
+            d.log.line(&format!(
+                "desktop_update saved_local_auto_update enabled={} channel={resolved_channel:?}",
+                saved.enabled
+            ));
+            Ok(json!({
+                "enabled": saved.enabled,
+                "channel": resolved_channel,
+            }))
+        });
+    });
+
+    let d = desktop.clone();
     host.handle("morph.desktop.checkUpdate", move |call| {
         let d = d.clone();
         on_thread(call, move |data| {
             let channel = data.get("channel").and_then(Value::as_str).map(str::to_owned);
-            // The saved settings come from the backend, which reads the config wherever it is: a
-            // `--config` file, or agent.db, where the file read below can no longer look. Without
-            // the backend (not up yet, or refusing), the file and the launch-time value still do.
-            let addr = d.origin().trim_start_matches("http://").to_owned();
-            let saved = if addr.is_empty() {
-                None
-            } else {
-                crate::config::fetch_backend_auto_update(&addr, crate::backend::DEFAULT_BASE_PATH, d.console_token().as_deref()).ok()
-            };
-            let result = match saved {
-                Some(saved) => crate::update::desktop_check(None, &saved, channel, &d.log)?,
-                None => crate::update::desktop_check(d.config_path.as_deref(), &d.auto_update, channel, &d.log)?,
-            };
+            let saved = d.resolve_auto_update();
+            let result = crate::update::desktop_check(None, &saved, channel, &d.log)?;
             *lock(&d.update) = result.verified_download();
             serde_json::to_value(result).map_err(|e| e.to_string())
         });
@@ -958,6 +1064,62 @@ mod tests {
     }
 
     #[test]
+    fn local_auto_update_persists_and_overrides_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let yaml = dir.path().join("config.yaml");
+        std::fs::write(&yaml, "auto_update:\n  enabled: false\n  channel: community\n").unwrap();
+        let local_json = dir.path().join("auto-update.json");
+
+        let (ui, _rx) = futures::channel::mpsc::unbounded();
+        let log = Arc::new(DesktopLog::none());
+        let supervisor = Supervisor::spawn(crate::backend::BackendConfig::new(None), log.clone());
+        let proxy = Arc::new(crate::proxy::Launch::new(
+            Vec::new(),
+            None,
+            Arc::new(crate::proxy_secret::MemoryStore::default()),
+        ));
+        let desktop = Desktop::with_stores(
+            log,
+            Instant::now(),
+            Some(yaml),
+            AutoUpdate::default(),
+            supervisor,
+            proxy,
+            ui,
+            KvStore::default(),
+            AppState::default(),
+        );
+        desktop.set_auto_update_file(Some(local_json.clone()), false);
+
+        assert!(!desktop.has_local_auto_update());
+        assert_eq!(
+            desktop.resolve_auto_update(),
+            AutoUpdate {
+                enabled: false,
+                channel: "community".into(),
+            }
+        );
+
+        let saved = desktop.save_auto_update(Some(true), Some("community")).unwrap();
+        assert!(saved.enabled);
+        assert!(desktop.has_local_auto_update());
+        assert_eq!(
+            crate::config::load_local_auto_update(Some(&local_json)),
+            Some(AutoUpdate {
+                enabled: true,
+                channel: "community".into(),
+            })
+        );
+
+        // Backend seeding does not clobber an explicit desktop preference.
+        desktop.seed_auto_update(AutoUpdate {
+            enabled: false,
+            channel: "pro".into(),
+        });
+        assert!(desktop.resolve_auto_update().enabled);
+    }
+
+    #[test]
     fn waits_for_a_console_login() {
         let desktop = test_desktop();
         let key = crate::config::CONSOLE_AUTH_KEY;
@@ -1046,6 +1208,7 @@ mod tests {
             "pasteIntent",
             "vmStats",
             "installUpdate",
+            "desktopAutoUpdate",
             "voiceLevel",
             "audioPlay",
             "remoteServer",

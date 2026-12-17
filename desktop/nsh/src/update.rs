@@ -110,6 +110,10 @@ pub fn manifest_url(base_url: &str, channel: &str) -> String {
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub auto_download: bool,
+    /// Download and verify the release package on an interactive UI check even when background
+    /// `auto_download` is off, provided the manifest signature is valid and this running package
+    /// can install it (`Restart to update`).
+    pub download_if_installable: bool,
     pub cache_dir: Option<PathBuf>,
     pub current_version: String,
     pub channel: String,
@@ -125,7 +129,22 @@ impl Options {
     pub fn desktop(cfg: &AutoUpdate) -> Options {
         Options {
             auto_download: cfg.enabled,
+            download_if_installable: false,
             cache_dir: if cfg.enabled { crate::paths::update_cache_dir() } else { None },
+            current_version: DESKTOP_VERSION.to_owned(),
+            channel: cfg.channel.clone(),
+            package: Package::running(),
+            ..Default::default()
+        }
+    }
+
+    /// Options for an interactive check triggered from Settings › System (`morph.desktop.checkUpdate`):
+    /// downloads a signed, installable package even when background startup `auto_update` is off.
+    pub fn desktop_interactive(cfg: &AutoUpdate) -> Options {
+        Options {
+            auto_download: cfg.enabled,
+            download_if_installable: true,
+            cache_dir: crate::paths::update_cache_dir(),
             current_version: DESKTOP_VERSION.to_owned(),
             channel: cfg.channel.clone(),
             package: Package::running(),
@@ -292,7 +311,24 @@ pub fn signature_url(manifest_url: &str) -> String {
 /// The check after the manifest is fetched and its signature looked at.
 fn evaluate(opts: &Options, channel: &str, manifest: Manifest, signature: Signature) -> Result<CheckResult, String> {
     let goos = if opts.goos.trim().is_empty() { go_os() } else { opts.goos.trim().to_owned() };
-    let mut result = evaluate_release(opts, channel, manifest)?;
+    let mut result = evaluate_release(opts, channel, &manifest)?;
+    if !result.downloaded
+        && result.update_available
+        && opts.download_if_installable
+        && (goos == "linux" || goos == "darwin")
+        && signature == Signature::Good
+        && opts
+            .package
+            .block(&goos, &asset_name(&result.asset_url, &result.latest_version, &result.platform))
+            .is_none()
+        && let Some(platform) = manifest.platforms.get(&result.platform)
+    {
+        let (path, status) = download_asset(opts, channel, &result.latest_version, &result.platform, platform)?;
+        result.status = "downloaded".to_owned();
+        result.downloaded = true;
+        result.download_status = status.to_owned();
+        result.download_path = path.display().to_string();
+    }
     let block = install_block(&goos, signature, &result, &opts.package);
     result.installable = block.is_none();
     result.install_reason = block.unwrap_or_default().to_owned();
@@ -300,7 +336,7 @@ fn evaluate(opts: &Options, channel: &str, manifest: Manifest, signature: Signat
 }
 
 /// The release against this app: what the Go check answers.
-fn evaluate_release(opts: &Options, channel: &str, manifest: Manifest) -> Result<CheckResult, String> {
+fn evaluate_release(opts: &Options, channel: &str, manifest: &Manifest) -> Result<CheckResult, String> {
     let goos = if opts.goos.trim().is_empty() { go_os() } else { opts.goos.trim().to_owned() };
     let goarch = if opts.goarch.trim().is_empty() { go_arch() } else { opts.goarch.trim().to_owned() };
     let key = platform_key(&goos, &goarch);
@@ -593,7 +629,7 @@ pub fn desktop_check(config_path: Option<&Path>, fallback: &AutoUpdate, channel:
     if let Some(channel) = channel {
         cfg.channel = channel.trim().to_owned();
     }
-    let opts = Options::desktop(&cfg);
+    let opts = Options::desktop_interactive(&cfg);
     let resolved = normalize_channel(&opts.channel).unwrap_or_default();
     let url = resolve_manifest_url(&opts).unwrap_or_default();
     log.line(&format!("desktop_update check_update channel={resolved:?} manifest_url={url:?}"));
@@ -967,6 +1003,67 @@ mod tests {
         assert_eq!((r.installable, r.install_reason.as_str()), (false, "bad_signature"));
         let r = check_release(dir.path(), &front, None);
         assert_eq!((r.downloaded, r.installable, r.install_reason.as_str()), (true, false, "no_key"));
+    }
+
+    #[test]
+    fn interactive_check_downloads_when_installable_even_if_auto_download_is_off() {
+        use base64::Engine;
+        use sha2::Digest;
+        let dir = tempfile::tempdir().unwrap();
+        let package = b"\x7fELF interactive update".to_vec();
+        let base = serve(vec![("/v1.2.4/MrMorph-linux-amd64.AppImage", package.clone())]);
+        let manifest = format!(
+            "{{\"version\":\"1.2.4\",\"platforms\":{{\"linux-amd64\":{{\"url\":\"{base}/v1.2.4/MrMorph-linux-amd64.AppImage\",\"size\":{},\"checksum\":\"sha256:{}\"}}}}}}\n",
+            package.len(),
+            hex::encode(Sha256::digest(&package))
+        )
+        .into_bytes();
+        let seed = [9u8; 32];
+        let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let public = parse_public_key(&base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().to_bytes())).unwrap();
+        let signature = {
+            use ed25519_dalek::Signer;
+            base64::engine::general_purpose::STANDARD.encode(signing.sign(&[SIGNATURE_CONTEXT, &manifest].concat()).to_bytes())
+        };
+        let signed_front = serve(vec![
+            ("/community/latest/update.json", manifest.clone()),
+            ("/community/latest/update.json.sig", format!("{signature}\n").into_bytes()),
+        ]);
+
+        // Signed + installable AppImage downloads even when background `auto_download` is false.
+        let opts = Options {
+            auto_download: false,
+            download_if_installable: true,
+            cache_dir: Some(dir.path().join("cache-signed")),
+            current_version: "1.2.2".into(),
+            manifest_url: format!("{signed_front}/community/latest/update.json"),
+            goos: "linux".into(),
+            goarch: "amd64".into(),
+            package: Package::AppImage(dir.path().join("MrMorph.AppImage")),
+            ..Default::default()
+        };
+        let r = check_with_key(&opts, Some(public)).unwrap();
+        assert_eq!((r.status.as_str(), r.downloaded, r.installable, r.install_reason.as_str()), ("downloaded", true, true, ""));
+        assert!(r.verified_download().is_some());
+
+        // Non-installable package (`Package::Other`) does not download when `auto_download` is false.
+        let non_pkg = Options {
+            cache_dir: Some(dir.path().join("cache-other")),
+            package: Package::Other,
+            ..opts.clone()
+        };
+        let r = check_with_key(&non_pkg, Some(public)).unwrap();
+        assert_eq!((r.status.as_str(), r.downloaded, r.installable, r.install_reason.as_str()), ("update_available", false, false, "package_format"));
+
+        // Unsigned manifest does not download when `auto_download` is false.
+        let unsigned_front = serve(vec![("/community/latest/update.json", manifest)]);
+        let unsigned_opts = Options {
+            cache_dir: Some(dir.path().join("cache-unsigned")),
+            manifest_url: format!("{unsigned_front}/community/latest/update.json"),
+            ..opts
+        };
+        let r = check_with_key(&unsigned_opts, Some(public)).unwrap();
+        assert_eq!((r.status.as_str(), r.downloaded, r.installable, r.install_reason.as_str()), ("update_available", false, false, "unsigned"));
     }
 
     #[test]
