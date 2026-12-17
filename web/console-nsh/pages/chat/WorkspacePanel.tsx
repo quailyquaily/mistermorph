@@ -641,6 +641,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
       if (activePlugin && !c.mobileMode()) c.canvas.open(activePlugin, false);
     },
   };
+  const framed = () => !props.phone && !c.desktopCanvasMaximized();
   return (
     <View class={props.class ?? ""} accessibilityLabel={t("chat_canvas_label")} testID="chat-canvas-panel">
       <WorkspacePanelTabs
@@ -650,20 +651,34 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         phone={props.phone}
         trailing={
           <View class="flex-row items-center" style={props.phone ? undefined : { height: HEAD_TAB_SIZE }}>
-            <If when={!props.phone}>
-              <View class="pr-1.5">
-                <CircleButton
-                  size="md"
-                  icon={c.canvasMaximized() ? "PhSidebarSimple" : "PhCornersOut"}
-                  iconSize={BAR_ICON_SIZE}
-                  iconColor={c.canvasMaximized() ? "blue" : "subtle"}
-                  selected={c.canvasMaximized()}
-                  class={`selected:${CIRCLE_BUTTON_ON_FILL}`}
-                  title={t(c.canvasMaximized() ? "chat_canvas_restore" : "chat_canvas_maximize")}
-                  onPress={() => c.toggleCanvasMaximized()}
-                  testID="chat-canvas-maximize"
-                />
-              </View>
+            <If
+              when={props.phone}
+              else={
+                <View class="pr-1.5">
+                  <CircleButton
+                    size="md"
+                    icon={c.canvasMaximized() ? "PhSidebarSimple" : "PhCornersOut"}
+                    iconSize={BAR_ICON_SIZE}
+                    iconColor={c.canvasMaximized() ? "blue" : "subtle"}
+                    selected={c.canvasMaximized()}
+                    class={`selected:${CIRCLE_BUTTON_ON_FILL}`}
+                    title={t(c.canvasMaximized() ? "chat_canvas_restore" : "chat_canvas_maximize")}
+                    onPress={() => c.toggleCanvasMaximized()}
+                    testID="chat-canvas-maximize"
+                  />
+                </View>
+              }
+            >
+              <CircleButton
+                variant="plain"
+                size="lg"
+                icon="PhX"
+                iconSize={BAR_ICON_SIZE}
+                iconColor="subtle"
+                title={t("chat_canvas_close", { name: c.canvas.title() })}
+                onPress={() => c.shutCanvasSidebar()}
+                testID="chat-canvas-close"
+              />
             </If>
             {untracked(() => props.trailing)}
           </View>
@@ -672,7 +687,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         name="chat-canvas-tab"
         menu={(id) => [{ id: "unload", label: t("chat_canvas_unload"), icon: "PhX", onSelect: () => c.canvas.unload(id) }]}
       />
-      {/* The page is another's: a hairline frame sets it apart from the Console around it. */}
+      {/* Beside the conversation a hairline frame sets the page apart; on phone or when expanded it runs flush. */}
       <PluginCanvasView
         endpointRef={c.submitEndpointRef()}
         plugin={c.canvas.plugin()}
@@ -684,7 +699,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         }}
         sessions={sessions}
         voice={c.canvasVoice}
-        class={`m-3 flex-1 overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-soft`}
+        class={framed() ? `m-3 flex-1 overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-soft` : "flex-1 overflow-hidden"}
       />
     </View>
   );

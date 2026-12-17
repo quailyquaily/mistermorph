@@ -776,25 +776,107 @@ test("the desktop canvas panel expands over the conversation and restores withou
   await app.waitFor("id:chat-canvas-toggle");
   await app.press("id:chat-canvas-toggle");
   await app.waitFor("id:chat-canvas-maximize");
+  await app.waitFor("id:plugin-canvas-web");
 
   // Expand button sits on the exact same 28pt centre line and 38pt circle height as the toolbar pill toggles.
   const expandBox = app.layout("id:chat-canvas-maximize")!;
   const toggleBox = app.layout("id:chat-canvas-toggle")!;
   expect(expandBox.height).toBe(toggleBox.height);
   expect(Math.abs(expandBox.y + expandBox.height / 2 - (toggleBox.y + toggleBox.height / 2))).toBeLessThan(0.5);
+  expect(app.shows("id:chat-canvas-close")).toBe(false);
 
-  const sidebarWidth = app.layout("id:chat-right-panel")!.width;
-  expect(Math.abs(sidebarWidth - 440)).toBeLessThan(2);
+  // Beside the conversation, the right panel keeps the 4pt resizer gutter and the canvas sits in its 12pt framed inset.
+  const rightBefore = app.layout("id:chat-right-panel")!;
+  const panelBefore = app.layout("id:chat-canvas-panel")!;
+  const frameBefore = app.layout("id:plugin-canvas-frame")!;
+  expect(Math.abs(rightBefore.width - 440)).toBeLessThan(2);
+  expect(Math.abs(panelBefore.x - rightBefore.x - 4)).toBeLessThan(0.5);
+  expect(Math.abs(frameBefore.x - panelBefore.x - 12)).toBeLessThan(0.5);
+  expect(Math.abs(panelBefore.width - frameBefore.width - 24)).toBeLessThan(0.5);
+  expect(app.shows("id:chat-canvas-edge")).toBe(true);
 
   await app.press("id:chat-canvas-maximize");
   await app.waitUntil(() => app.layout("id:chat-right-panel")!.width > 800);
   expect(app.shows("id:plugin-canvas-web")).toBe(true);
   expect(app.shows("id:chat-canvas-edge")).toBe(false);
+  expect(app.shows("id:chat-canvas-close")).toBe(false);
+
+  // Expanded, both the resizer gutter and the outer card margin are gone so the canvas runs flush.
+  const rightExpanded = app.layout("id:chat-right-panel")!;
+  const panelExpanded = app.layout("id:chat-canvas-panel")!;
+  const frameExpanded = app.layout("id:plugin-canvas-frame")!;
+  const webExpanded = app.layout("id:plugin-canvas-web")!;
+  expect(Math.abs(panelExpanded.x - rightExpanded.x)).toBeLessThan(0.5);
+  expect(Math.abs(panelExpanded.width - rightExpanded.width)).toBeLessThan(0.5);
+  expect(Math.abs(frameExpanded.x - panelExpanded.x)).toBeLessThan(0.5);
+  expect(Math.abs(frameExpanded.width - panelExpanded.width)).toBeLessThan(0.5);
+  expect(Math.abs(webExpanded.x - rightExpanded.x)).toBeLessThan(0.5);
+  expect(Math.abs(webExpanded.width - rightExpanded.width)).toBeLessThan(0.5);
 
   await app.press("id:chat-canvas-maximize");
   await app.waitUntil(() => Math.abs(app.layout("id:chat-right-panel")!.width - 440) < 2);
   expect(app.shows("id:plugin-canvas-web")).toBe(true);
   expect(app.shows("id:chat-canvas-edge")).toBe(true);
+  const rightRestored = app.layout("id:chat-right-panel")!;
+  const panelRestored = app.layout("id:chat-canvas-panel")!;
+  const frameRestored = app.layout("id:plugin-canvas-frame")!;
+  expect(Math.abs(panelRestored.x - rightRestored.x - 4)).toBeLessThan(0.5);
+  expect(Math.abs(frameRestored.x - panelRestored.x - 12)).toBeLessThan(0.5);
+  expect(Math.abs(panelRestored.width - frameRestored.width - 24)).toBeLessThan(0.5);
+});
+
+test("at mobile width the canvas sheet has an aligned close button, renders flush edge-to-edge, and closes on press", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 390,
+    height: 844,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:chat-canvas-close");
+  await app.waitFor("id:plugin-canvas-web");
+
+  expect(app.shows("id:chat-canvas-maximize")).toBe(false);
+  expect(app.shows("id:chat-canvas-edge")).toBe(false);
+
+  const panel = app.layout("id:chat-canvas-panel")!;
+  const tab = app.layout("id:chat-canvas-tab-board")!;
+  const title = app.layout("id:chat-canvas-title")!;
+  const close = app.layout("id:chat-canvas-close")!;
+  const frame = app.layout("id:plugin-canvas-frame")!;
+  const web = app.layout("id:plugin-canvas-web")!;
+
+  // Close button matches the 44pt HeadTabs circle height, shares the tab and title centre line,
+  // and mirrors the leading tab's 16pt left inset at the sheet's right edge.
+  expect(Math.abs(close.height - 44)).toBeLessThan(0.5);
+  expect(Math.abs(close.width - 44)).toBeLessThan(0.5);
+  const closeCenterY = close.y + close.height / 2;
+  const tabCenterY = tab.y + tab.height / 2;
+  const titleCenterY = title.y + title.height / 2;
+  expect(Math.abs(closeCenterY - tabCenterY)).toBeLessThan(0.5);
+  expect(Math.abs(closeCenterY - titleCenterY)).toBeLessThan(0.5);
+
+  const tabLeftInset = tab.x - panel.x;
+  const closeRightInset = panel.x + panel.width - (close.x + close.width);
+  expect(Math.abs(tabLeftInset - 16)).toBeLessThan(0.5);
+  expect(Math.abs(closeRightInset - 16)).toBeLessThan(0.5);
+  expect(Math.abs(closeRightInset - tabLeftInset)).toBeLessThan(0.5);
+
+  // Canvas view runs flush edge-to-edge with no 12pt outer margin.
+  expect(Math.abs(frame.x - panel.x)).toBeLessThan(0.5);
+  expect(Math.abs(frame.width - panel.width)).toBeLessThan(0.5);
+  expect(Math.abs(web.x - panel.x)).toBeLessThan(0.5);
+  expect(Math.abs(web.width - panel.width)).toBeLessThan(0.5);
+
+  await app.press("id:chat-canvas-close");
+  await app.waitUntil(() => !app.shows("id:chat-canvas-panel"));
+  expect(app.shows("id:chat-canvas-close")).toBe(false);
 });
 
 test("inline WebView hides while an action confirmation modal is open and restores immediately when it resolves", async () => {
