@@ -17,7 +17,9 @@ matching.
 Build on this PR's branch (`feat/factory-project-board`), not on master: fetch the branch and do the
 fix rounds there. The earlier findings below were verified against head `f49153cf3` in review.
 
-## lyric · 2026-12-18 07:20 · fix list from review of head f49153cf3
+## lyric · 2026-12-18 07:20
+
+Fix list from review of head f49153cf3:
 A1 [P1] `web/console-nsh/lib/pluginCanvas.ts`: `generation` is bumped in `changeContext` for every
 plugin (only early-returns when the topic is unchanged), but the two post-dispatch checks at ~438/439
 (and the pre-dispatch one at 421) test `request !== generation` without a `hasWorkspace` gate. A
