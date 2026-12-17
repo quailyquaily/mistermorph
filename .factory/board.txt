@@ -1,14 +1,16 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 1 with the agent | 299 done | 52 sent back
-Drawn Dec 17, 13:24 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 2 with the agent | 299 done | 52 sent back
+Drawn Dec 17, 13:43 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (1)                                     avg stay 2h
-    FT312    1m  Consolidate chat reply details entry into one DETAILS trigger
+NEW (2)                                     avg stay 2h
+    FT312   18m  Consolidate chat reply details entry into one DETAILS trigger
                  with dark Workbench header tabs
+    FT313    1m  Plugin canvas: aligned close button at mobile breakpoint and
+                 flush full-bleed frame when expanded
 
 REVIEW (0)                                  avg stay 36m
     Nothing here
@@ -18,7 +20,7 @@ READY (0)                                   avg stay 5h
 
 DONE (299)
     FT311   13h  Remove the outdated Android solid-shadow workaround (round 2)
-    FT308   22h  Console: dedicated direct-coder topics without outer LLM turns
+    FT308   23h  Console: dedicated direct-coder topics without outer LLM turns
     FT310   23h  Desktop plugin canvas WebView: embedded on macOS/Windows,
                  companion window on Linux (round 3)
     FT309    1d  WeCom: paired private assistant channel in the Console
