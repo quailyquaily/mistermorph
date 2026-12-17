@@ -1,16 +1,13 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 2 with the agent | 299 done | 52 sent back
-Drawn Dec 17, 13:43 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 301 done | 52 sent back
+Drawn Dec 17, 16:35 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (2)                                     avg stay 2h
-    FT312   18m  Consolidate chat reply details entry into one DETAILS trigger
-                 with dark Workbench header tabs
-    FT313    1m  Plugin canvas: aligned close button at mobile breakpoint and
-                 flush full-bleed frame when expanded
+NEW (0)                                     avg stay 2h
+    Nothing here
 
 REVIEW (0)                                  avg stay 36m
     Nothing here
@@ -18,14 +15,14 @@ REVIEW (0)                                  avg stay 36m
 READY (0)                                   avg stay 5h
     Nothing here
 
-DONE (299)
-    FT311   13h  Remove the outdated Android solid-shadow workaround (round 2)
-    FT308   23h  Console: dedicated direct-coder topics without outer LLM turns
-    FT310   23h  Desktop plugin canvas WebView: embedded on macOS/Windows,
-                 companion window on Linux (round 3)
-    FT309    1d  WeCom: paired private assistant channel in the Console
-                 (round 3)
-    ... 295 more in .factory/done/
+DONE (301)
+    FT312    1m  Consolidate chat reply details entry into one DETAILS trigger
+                 with dark Workbench header tabs
+    FT313    1m  Plugin canvas: aligned close button at mobile breakpoint and
+                 flush full-bleed frame when expanded
+    FT311   16h  Remove the outdated Android solid-shadow workaround (round 2)
+    FT308    1d  Console: dedicated direct-coder topics without outer LLM turns
+    ... 297 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
