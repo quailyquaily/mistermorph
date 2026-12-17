@@ -80,3 +80,12 @@ Test result: `gofmt`/`go vet ./...`/`go test ./...` pass; `nsh check` passes (0 
 Not checked: the full Console suite under `nsh 0.8.0` (only `0.9.0` is installed here); a live browser/desktop/Android look at the new button and flush frame.
 
 Not named after the item, written outside `dir` (owned by another run): `/tmp/ft312_review_section.md`.
+
+## factory · review · 2026-12-17 14:52
+head: 9704b5a3120058e47413d098263b64cc1ccc48ff
+verdict: pass
+notes:
+- [P3] `web/console-nsh/pages/chat/WorkspacePanel.tsx:654`: on phone the trailing wrapper drops `HEAD_TAB_SIZE`, so the close box is centred only by the bar's `items-center`; correct today (one child, no wrapping) but a second trailing child on phone would lose the shared centre line. No change needed for this item.
+- The reviewer could not resolve `nsh-extra` in its sandbox, so `nsh check` and the full Console suite (network) and 40 `go test` packages (loopback listen) fail: the same failures reproduce on `origin/master`, so they are pre-existing, not this branch's. Run on a throwaway copy of the tree, the canvas tests pass 29/29.
+- `git diff --check`, `gofmt`, `go vet ./...` clean; worktree left clean, no commits by the reviewer.
+- Not checked by the reviewer: `nsh 0.8.0` (only 0.9.0 on this host) and a live visual look at the button and flush frame.
