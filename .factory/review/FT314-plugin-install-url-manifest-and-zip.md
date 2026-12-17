@@ -1,3 +1,7 @@
+---
+branch: factory/FT314-plugin-install-url-manifest-and-zip
+round: 1
+---
 # Support git-free plugin installation from HTTP manifests and ZIP archives, and split local actions in Console Add Plugin UI
 
 ## lyric · 2026-12-17 20:40
@@ -61,3 +65,115 @@ Extend plugin installation (`internal/plugins`, CLI `morph plugins install`, cha
   - SSRF blocking of private/loopback IPs and redirects when `FromPerson: false`.
 - Update and add Console tests in `web/console-nsh/tests/settings-plugins.test.tsx` covering the clean URL `TextField` (no embedded folder icon), `"Upload ZIP file"` direct-to-preview upload flow, `"Load from folder"` direct-to-preview directory picker flow, and `Update` visibility for URL vs uploaded-archive plugins.
 - Run `gofmt`, `go vet ./...`, `go test ./...`, `nsh check`, and `web/console-nsh/scripts/test.sh`.
+
+## factory · plan · 2026-12-17 20:55
+**Behaviour.** A plugin can now be fetched and installed from four git-free transports, beside the
+existing git clone and local-folder paths:
+
+1. **Local `.zip`** (person only): `Preview` detects a `.zip` file behind a path / `file://` URL and
+   extracts it with `archive/zip` into staging. A single shared top-level wrapper folder is unwrapped
+   when the archive root itself has no manifest/skills/hooks. `Record.Kind` is `"zip"`; the plugin is
+   copied into `file_state_dir/plugins/<name>` (not linked).
+2. **Uploaded archive** (Console upload): `Store.PreviewArchive([]byte, filename)` stages a `.zip` from
+   bytes, same rules; `Record.Kind` is `"archive"`. `Update` on an archive refuses cleanly.
+3. **Remote `.zip` URL**: an `http(s)` URL whose path ends in `.zip`, or whose response is
+   `application/zip` / `PK\x03\x04`; fetched over `net/http` bounded to 32 MiB, extracted with the same
+   rules; `Kind: "zip"`, `Source` is the URL so `Update` re-fetches.
+4. **Remote HTTP(S) manifest/directory URL**: a direct `.../.morph-plugin/plugin.json` URL, or a base
+   URL where `<base>/.morph-plugin/plugin.json` answers 200 with a real manifest. The manifest must
+   declare a non-empty `"files"` array; the download pulls the manifest plus every listed path relative
+   to the plugin base URL, validating each. `Kind: "manifest"`, `Source` is the plugin base URL.
+
+The manifest gains an optional `"files"` list; `Load` verifies every listed path exists as a regular
+file inside the root whenever a native manifest declares `files`, so a typo fails fast across all
+transports. Entry validation rejects empty, leading `/`, `\`, `.`/`..` segments, control characters,
+duplicate normalized paths, and `.git/...`.
+
+For every non-git staged source the preview's `Preview.Source.Commit` becomes `sha256:<hex>` over the
+staged files, so `InstallPreviewed`'s existing name+source+commit check still guards exactly what was
+approved. HTTP fetches from a conversation (`FromPerson: false`) are `https://` only, and every
+connection and redirect hop is checked against private/loopback/link-local/CGNAT/ULA/multicast/
+unspecified targets (SSRF). A person's own source (`FromPerson: true`) may reach local `.zip` and
+folder paths and intranet URLs.
+
+`POST /settings/plugins/preview-archive` accepts `multipart/form-data` (field `"file"`) or a raw
+`application/zip` body up to 32 MiB, stages via `PreviewArchive`, and answers `{"ok":true,"preview":…}`.
+Installing it through the existing `/settings/plugins/install` moves the staged files with
+`Kind: "archive"`; `Enable`, `Config`, `Canvas`, `Remove` are unchanged. The Console's proxy and the
+runtime server give that path the upload body-size and read-timeout treatment the file uploads get.
+
+**Design.** A new `internal/plugins/archive.go` owns ZIP reading: `extractZip(data []byte, opts)` and
+`validateArchive(entries)` hold the safety invariants (no traversal, no absolute path, no symlink, no
+device file, ≤32 MiB archive, ≤64 MiB extracted, ≤500 entries, `.sh`/owner-exec files `0700`, others
+`0600`). A new `internal/plugins/source.go` owns transport detection and the git-free fetchers:
+`parseSource`-style classification (`zip` path, `zip` URL by path or probe, `manifest` URL, git URL),
+an HTTP client with an SSRF-checked dialer and redirect policy, and `downloadManifestTree`. `store.go`
+keeps `Record` plus a new `Kind` field; `preview.go` routes a `Source` to the right fetcher, computes
+the staged digest, and keeps the rest of the pipeline (Load → preview → InstallPreviewed) untouched.
+`plugin.go` adds manifest `Files` parsing, `validateManifestFiles`, and the `Load` existence check.
+The Console panel splits its `ADD` form into the URL field, an "or" divider, and two buttons whose
+upload/folder handlers transition straight to the preview card.
+
+**Scope.** In: `internal/plugins` (plugin.go, store.go, preview.go, http.go, new archive.go /
+source.go / ssrf.go), `cmd/mistermorph/consolecmd/serve.go`, `internal/daemonruntime/server.go`,
+`web/console-nsh/components/settings/PluginsPanel.tsx`, `web/console-nsh/lib/i18n/index.js`,
+`docs/plugins.md`, and the matching Go and Console tests. Out: any new plugin marketplace, any change
+to the guard or the approval model beyond the digest, and any signature verification beyond `sha256`.
+
+**Decisions.**
+- The staged digest is `sha256:` over sorted `path\0size\0content` records, so the same files always
+  give the same commit and the existing approval check keeps working.
+- A `.zip` URL is recognised by path suffix first, else by a ranged probe reading the first bytes and
+  the `Content-Type`; the probe is bounded and uses the same SSRF-checked client.
+- `PreviewArchive` is a distinct method rather than an overload of `Preview`: an upload has no path
+  and must never be re-fetched, so `Update` has nothing to do and refuses.
+- The manifest list is required for HTTP directory sources: without it there is no way to know what to
+  download, and the error names the two alternatives (a `.zip` or a git repository).
+- Single-top-level-folder unwrapping only happens when the archive root itself carries no plugin
+  files, so a real plugin at the root is never mis-unwrapped.
+
+**Checking.** `go test ./internal/plugins/... ./cmd/mistermorph/consolecmd/... ./internal/daemonruntime/...`,
+`gofmt -l .`, `go vet ./...`, `go test ./...`, then in `web/console-nsh` `nsh check` and
+`scripts/test.sh`. New Go tests cover: HTTP manifest preview/install/in-place update, missing `"files"`
+and missing listed file, path traversal, `.sh` permissions; local `.zip`, remote `.zip`, wrapper-folder
+stripping, zip-slip/symlink/size limits, uploaded archive (direct and through the proxy), the GitHub
+HTTPS `.zip` fallback when `git` is absent, and SSRF blocking of private/loopback IPs and redirects when
+`FromPerson:false`. Console tests cover the clean URL field, the upload flow, the folder flow, and
+`Update` visibility for URL vs archive plugins. The Console UI change is not looked at by a person here.
+
+## factory · 2026-12-17 21:20
+**Built.** Three commits on `factory/FT314-plugin-install-url-manifest-and-zip`:
+
+- `dd59b506` feat(plugins): git-free HTTP manifest and ZIP archive installation.
+  `Record.Kind` (`""`/`"git"`, `"zip"`, `"manifest"`, `"archive"`). New `archive.go` (pure-Go ZIP
+  extraction with the safety limits and single-wrapper unwrapping, plus the staged `sha256:` digest),
+  `ssrf.go` (private-target checks on every connection and redirect hop for `FromPerson:false`),
+  `source.go` (transport classification, HTTP fetching, HTTP manifest trees, GitHub `.zip` fallback).
+  Manifest `"files"` parsing, validation and `Load` existence check in `plugin.go`. `Preview`,
+  `PreviewArchive` and `Update` route the new kinds; `Preview` re-fetches `zip`/`manifest` and refuses
+  `archive` cleanly.
+- `f6fb1254` feat(console-nsh): split the `Add plugin` drawer into a clean URL field, a quiet "or"
+  divider and `Upload ZIP file` / `Load from folder` buttons, each going straight to the preview card;
+  `Update` hidden for `kind === "archive"`; new keys across all 7 locales.
+- `4bb6a562` docs(plugins): document `"files"`, the HTTP/ZIP transports, the SSRF rules,
+  `POST /settings/plugins/preview-archive` and the new Console flow.
+
+**Decisions.** The staged digest is `sha256:` over the sorted staged files, so the existing
+name+source+commit approval check keeps guarding exactly what was approved. GitHub `.zip` fallback
+installs are stored with `Kind: "zip"` and the resolved archive URL, so `Update` still works without a
+`.git` folder. `PreviewArchive` is a separate entry point rather than an overload of `Preview`: an
+upload has no URL to re-fetch, so `Update` has nothing to do and refuses.
+
+**Installs.** None.
+
+**Test result.** `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes.
+`nsh check` passes in `web/console-nsh`. `nsh test tests/settings-plugins.test.tsx` passes 9/9.
+`web/console-nsh/scripts/test.sh`: 245 files, 228 passed, **17 failed** — every one of them a file this
+branch does not touch, failing the same way on a clean `origin/master` worktree at `1ac3c8fc`
+(reproduced on `tests/settings-durations.test.tsx`), with nsh hit-testing errors
+(`is covered: a press there reaches …`). The installed nsh is 0.9.0; `AGENTS.md` documents 0.8.0. This
+is a pre-existing environment mismatch, not a regression from FT314. No `fix:` finding.
+
+**Not checked.** The redesigned Console `Add plugin` drawer was not looked at by a person in a live
+window, and no live `github.com` fetch was made (the tests use `httptest` servers and the existing
+`clonePreview`/`clonePerson` seams).
