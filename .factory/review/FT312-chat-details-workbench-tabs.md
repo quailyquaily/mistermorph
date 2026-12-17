@@ -1,3 +1,7 @@
+---
+branch: factory/FT312-chat-details-workbench-tabs
+round: 1
+---
 # Consolidate chat reply details entry into one DETAILS trigger with dark Workbench header tabs
 
 ## lyric · 2026-12-17 12:35
@@ -108,3 +112,34 @@ Panel header (`ActivityDetailPanel`):
 - Console tests updated/added: `chat-detail-panel.test.tsx`, `chat-cards.test.tsx`, `chat-status-line.test.tsx`, `chat-processes.test.tsx`, `terminal-text.test.tsx`, `workbench-safe-area.test.tsx`, and any other reference to the four removed testIDs; assert the DETAILS toggle, first-available ordering, single-tab title, `Plan` done/total count, no remount across tab switches, processes-end fallback and close.
 - `nsh check` in `web/console-nsh`, `web/console-nsh/scripts/test.sh`, Go `go test ./...` (plus `gofmt`/`go vet`, the repo `test`).
 - Manual note: the dark-surface look (contrast, count, `SagRule`) is unverified unless someone opens the panel.
+
+## factory · build · 2026-12-17 13:52
+Built on `factory/FT312-chat-details-workbench-tabs` (commits `ea53a24b`, `f8fc894e`, 2 commits).
+
+**What was built**
+
+- `lib/i18n/index.js`: `chat_details_title` in all seven locales (`Details`, `详情`, `詳細`, `詳情`, `Detalles`, `상세`, `Détails`).
+- `components/chat/activityDetail.ts`: canonical reply-detail presence helpers — `ReplyDetailKind`, `REPLY_DETAIL_KINDS`, `isReplyDetailKind`, `replyActivityEntries`, `availableReplyDetailKinds`, `firstReplyDetailKind` — in fixed priority order `activity → reasoning → processes → plan`, plus `activityDetailSheetKey` so the four reply kinds on one reply share a Workbench sheet key while another reply or a worker gets a different one.
+- `components/chat/ChatStatusCard.tsx`: the four columns (`chat-status-plan`, `chat-status-activity`, `chat-status-processes`, `chat-status-reasoning`) and their `PANEL_*` constants replaced by one `Column` (`testID="chat-status-details"`, label `t("chat_details_title")`, uppercase mono 11pt, no step count) after `summaryPrefix`.
+- `components/chat/ChatHistoryItem.tsx`: card renders on `availableReplyDetailKinds(item, { processesLive })`; `selected` when any of the four kinds is open for the reply; press opens the first available kind; `focusReturn` back on close from any of the four. Worker chips untouched.
+- `components/ui.tsx`: `Tabs` gained `dark?: boolean`; `TabItem.count` widened to `number | string`. Dark uses `text-[#e8eef5]` (selected), `text-[#d5e0ec8c] group-hover:text-[#e8eef5]` (unselected), `text-[#d5e0ecb2]` (mono `xs` count), a light-tinted icon, `focus-visible:bg-white/10`, and `SagRule` `rgba(232, 238, 245, 0.16)`; scroll, edge-fade, drag and `probeTabStrips` unchanged; light path unchanged.
+- `pages/ui-components/demos/controls.tsx`: dark `<Tabs dark …/>` demo inside a `bg-[#1b1f3b]` container (with `Plan count "2/4"`).
+- `pages/chat/ActivityDetailPanel.tsx`: for non-worker replies subscribes to `watchTaskProcesses` directly; one 46pt header with left `StatusMark` and live tabs `Progress → Reasoning → Processes → Plan` (`Plan` carries `count: planProgress(...)`); ≥2 tabs → `<Tabs dark narrow … testID="chat-detail-tabs">` with `chat-detail-tab-<id>`; exactly 1 → clean title (`chat-detail-title`, plus `chat-detail-figure` for a sole `plan`); `showContext` dropped for the four reply kinds.
+- `pages/chat/chatController.ts`, `pages/chat/ChatPage.tsx`: `detailSheetKey` uses `activityDetailSheetKey`; `openActivityDetail` toggles closed on the same sheet; `selectActivityDetailKind` added and passed as `onSelectKind`; `closeEndedProcesses` falls back to `firstReplyDetailKind(item, { processesLive: false })` (`activity → reasoning → plan`) and closes only when `processes` was the sole tab, moving focus back to the reply's `DETAILS` trigger when `byStop` and the composer is unfocused.
+- Tests: `chat-detail-panel`, `chat-processes`, `chat-status-line`, `chat-cards`, `chat-escape-stop`, `chat-terminal-output`, `chat-subtask-task-id`, `chat-activity-shell`, `terminal-text`, `chat-waiting-answer`, `workbench-safe-area` and their fixtures updated; every test covering the change passes.
+
+**Decisions**
+
+- `showReasoning` is an optional argument (default `true`) on `availableReplyDetailKinds`: the Console has no separate reasoning toggle today, so this matches `reasoningVisible()` while staying ready for one.
+- While `ChatProcessTree` shows a read error and stays open (`chat-process-error`), `processes` stays in the available set so the `Tabs` value always names a rendered tab.
+- `nsh.lock` was left at the repository's pinned `0.8.0`; the local host binary (`nsh 0.9.0`) had rewritten it, and that bump does not belong to this item.
+
+**Installs:** none.
+
+**Test result**
+
+- `gofmt -l .` clean; `go vet ./...` and `go test ./...` pass.
+- `nsh check` and `nsh build` (0 warnings), `scripts/*.test.mjs` (14/14), and the branch's own Console tests above pass.
+- `web/console-nsh/scripts/test.sh`: 245 files, 229 passed, 16 failed. All 16 failures reproduce on `origin/master` in this environment (e.g. `tests/audit.test.tsx`, `tests/settings-role-sets.test.tsx`, `tests/chat-file-drop.test.tsx`, `tests/page-transitions-back.test.tsx` checked on a clean `origin/master` worktree, same failures) and come from the host `nsh 0.9.0` headless hit-test enforcement against tests written for the pinned `nsh 0.8.0`; none touch this branch's files. Recorded as a base failure, not fixed here.
+
+**Not checked:** the look was not opened in a browser/desktop/Android window — the dark `Tabs` contrast on `#1b1f3b`, the `SagRule` hairline and glide, `Plan`'s mono count alignment, the 46pt header against the top-right close button, and the dark `TabsDemo` example.
