@@ -85,28 +85,23 @@ outside the bash tool's deny lists.** Install only plugins you trust, as you wou
 
 ### Built-in plugins
 
-One plugin comes inside the program and is on from the start:
-
-| Plugin | What it does |
-| --- | --- |
-| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one (switch off its `announce` setting in **Settings › Plugins** to keep collecting badges silently); ask it for your achievements to see them all. There are 64; one you have not earned yet is a secret, and the agent is not told what it is either. It has a [page](#a-page-in-the-console): a wall of paper medals you move by dragging, where pressing a medal brings it forward to be turned by hand, and one not yet earned is only its outline. The page shows and does nothing else: it declares no action. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
-
-A built-in plugin is listed with the others, with `built in` as its source. It can be switched
-off (`mistermorph plugins disable achievements`, or its switch in the Console) but not updated or
-removed: it changes with the program. Its files are written to `file_state_dir/plugins/.builtin`
-so its hooks can run. On a machine without `bash` there are no built-in plugins.
+No plugins come pre-installed by default. If a build embeds folders under
+`internal/plugins/builtin/`, each is listed with `built in` as its source (unpacked to
+`file_state_dir/plugins/.builtin` when `bash` is available) and can be switched off, but not
+updated or removed.
 
 ### Plugins in this repository
 
-The repository's `plugins/` folder keeps a few more, small enough to read in a minute and meant
-to be copied from. They are not installed by default:
+The repository's `plugins/` folder keeps example plugins, small enough to read quickly and meant to
+be installed on demand or copied from. None of them are installed by default:
 
 ```bash
-mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
+mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/achievements
 ```
 
 | Plugin | What it does |
 | --- | --- |
+| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one (switch off its `announce` setting in **Settings › Plugins** to keep collecting badges silently); ask it for your achievements to see them all. There are 64; one you have not earned yet is a secret, and the agent is not told what it is either. It has a [page](#a-page-in-the-console): a wall of paper medals you move by dragging, where pressing a medal brings it forward to be turned by hand, and one not yet earned is only its outline. The page shows and does nothing else: it declares no action. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
 | `fact-check` | When an answer states two or more figures (years, percentages, amounts) and the agent used no tool in that reply, the answer goes back once: check them or say which are unsure. Figures the person wrote themselves do not count. |
 | `daily-mood` | Gives the agent a mood for the day on top of its persona: the same in every conversation of a day, another one tomorrow. |
 | `take-care` | Tells the agent when it is between 1 and 5 at night on its machine, or when you have been talking for three hours without a pause, so it can suggest a break. Once a night, once a stretch. |
@@ -227,6 +222,7 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
     "skills/greet/SKILL.md",
     "canvas/index.html"
   ],
+  "capabilities": ["voice"],
   "skills": "./skills/",
   "hooks": "./hooks/hooks-morph.json",
   "env": { "DEMO_CONFIG": "${MORPH_PLUGIN_ROOT}/config.json" },
@@ -239,6 +235,13 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
   `.git/...` paths. Whenever a native manifest declares `files`, `mistermorph` verifies during
   loading that every listed file exists as a regular file inside the plugin root; HTTP-hosted
   plugin directories require a non-empty `files` array so the installer knows which files to fetch.
+- `capabilities` is an optional list of host bridges and context permissions the plugin requests at
+  the plugin root (legacy `canvas.capabilities` is still accepted for compatibility and merged into
+  the plugin's `capabilities`). Currently `"voice"` is supported: when declared and the plugin's
+  page is open on a conversation, the Console proxies button-driven voice turns (host microphone
+  recording, `/voice/transcribe`, task submission, and streaming `/voice/speech` playback with
+  real-time level events) over the web view's message bridge without exposing tokens or network
+  access to the page.
 - `hooks` names a hooks file in the same format as Claude Code's (or holds the hooks inline). When
   it is set, `hooks/hooks.json` is not read, so each agent keeps its own file.
 - `env` adds variables to the plugin's hooks and to the commands the agent runs with its shell
@@ -300,7 +303,6 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 "canvas": {
   "entry": "canvas/index.html",
   "title": "Reading list",
-  "capabilities": ["voice"],
   "instructions": "ask {id}: tell the person in two sentences what the article with that id is about.",
   "actions": [
     {
@@ -316,17 +318,14 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 
 - `entry` is an HTML file inside the plugin's folder, of at most 1 MB (`1024 KB`). `title` names it in the
   Console; without one the plugin's name does. (The `state.json` file it reads stays at most 256 KB.)
-- `capabilities` is an optional list of host bridges the page may use. Currently `"voice"` is
-  supported: when declared and the page is open on a conversation, the Console proxies button-driven
-  voice turns (host microphone recording, `/voice/transcribe`, task submission, and streaming
-  `/voice/speech` playback with real-time level events) over the web view's message bridge without
-  exposing tokens or network access to the page.
+- Host capabilities (such as `"voice"`) are declared at the manifest root under `"capabilities"`
+  rather than inside `canvas` (legacy `canvas.capabilities` remains accepted as a fallback).
 - `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
   digits and underscores, starting with a letter), a JSON Schema for its arguments (`schema`;
   without one any object is taken), and `confirm` (default true: the Console asks the person
   first). It may also have a `command`, and a `timeout` for it in seconds (default 30, at most
-  120). A page that only shows declares none: the built-in `achievements` plugin claims just
-  `entry` and `title`.
+  120). A page that only shows declares none: the `achievements` plugin in `plugins/achievements`
+  claims just `entry` and `title`.
 - `instructions` say how a task carries out the actions that have no command, in at most 8 KB.
 - Without the claim there is no page: a plugin's folder is never searched for one. A claim that
   does not read (a path outside the plugin, a missing file, not an HTML file, an unknown capability,

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -562,9 +563,9 @@ func TestPreviewThenInstall(t *testing.T) {
 	}
 
 	// Built-in plugins report Builtin on preview and refuse replacement.
-	withBuiltinPlugins(t)
-	builtinSrc := filepath.Join(t.TempDir(), "ach")
-	writeFile(t, filepath.Join(builtinSrc, NativeManifest), `{"name":"achievements","version":"9.9.9"}`)
+	withSyntheticBuiltin(t)
+	builtinSrc := filepath.Join(t.TempDir(), "bundled")
+	writeFile(t, filepath.Join(builtinSrc, NativeManifest), `{"name":"bundled","version":"9.9.9"}`)
 	bp, err := store.Preview(ctx, InstallOptions{Source: builtinSrc, FromPerson: true})
 	if err != nil || !bp.Installed || !bp.Builtin {
 		t.Fatalf("builtin preview = %+v, %v", bp, err)
@@ -619,39 +620,97 @@ func TestPreviewOfAFolderInARepository(t *testing.T) {
 	}
 }
 
-// withBuiltinPlugins turns the built-in plugins on for a test, with no program for their hooks
-// to call back (it would be this test binary).
-func withBuiltinPlugins(t *testing.T) {
+// withoutSelfCallback prevents plugin hooks from invoking the test binary via $MISTERMORPH_BIN.
+func withoutSelfCallback(t *testing.T) {
 	t.Helper()
 	oldSelf := selfPath
-	builtinsInTests, selfPath = true, func() string { return "" }
-	t.Cleanup(func() { builtinsInTests, selfPath = false, oldSelf })
+	selfPath = func() string { return "" }
+	t.Cleanup(func() { selfPath = oldSelf })
+}
+
+func achievementsDir(t *testing.T) string {
+	t.Helper()
+	abs, err := filepath.Abs(filepath.Join("..", "..", "plugins", "achievements"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return abs
+}
+
+// withSyntheticBuiltin turns on a synthetic built-in plugin ("bundled") so built-in store rules
+// remain covered while the real program ships no default-installed built-in plugins.
+func withSyntheticBuiltin(t *testing.T) {
+	t.Helper()
+	withoutSelfCallback(t)
+	oldFS := builtinFS
+	builtinsInTests = true
+	builtinFS = fstest.MapFS{
+		"builtin/bundled/.morph-plugin/plugin.json": &fstest.MapFile{
+			Data: []byte(`{"name":"bundled","version":"1.0.0","skills":"./skills/","hooks":"./hooks/hooks.json","env":{"BUNDLED_DATA":"${MORPH_PLUGIN_DATA}"}}`),
+		},
+		"builtin/bundled/hooks/hooks.json": &fstest.MapFile{
+			Data: []byte(`{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"bash \"${MORPH_PLUGIN_ROOT}/hooks/run.sh\""}]}]}}`),
+		},
+		"builtin/bundled/hooks/run.sh": &fstest.MapFile{
+			Data: []byte("#!/usr/bin/env bash\nexit 0\n"),
+		},
+		"builtin/bundled/skills/show/SKILL.md": &fstest.MapFile{
+			Data: []byte("---\ndescription: Show bundled status.\n---\nBundled skill.\n"),
+		},
+	}
+	t.Cleanup(func() {
+		builtinsInTests = false
+		builtinFS = oldFS
+	})
 }
 
 func TestBuiltinPlugin(t *testing.T) {
-	withBuiltinPlugins(t)
+	// By default the program ships no built-in plugins, and retired built-in records (such as
+	// earlier built-in achievements records) drop out cleanly so the user can install plugins/achievements.
+	func() {
+		old := builtinsInTests
+		builtinsInTests = true
+		defer func() { builtinsInTests = old }()
+
+		defaultStore := NewStore(t.TempDir())
+		if records, err := defaultStore.List(); err != nil || len(records) != 0 {
+			t.Fatalf("default built-in List = %+v, %v; want empty", records, err)
+		}
+		if err := defaultStore.save([]Record{{Name: "achievements", Source: BuiltinSource, Builtin: true, Enabled: true}}); err != nil {
+			t.Fatal(err)
+		}
+		if records, err := defaultStore.List(); err != nil || len(records) != 0 {
+			t.Fatalf("List with retired built-in achievements = %+v, %v; want empty", records, err)
+		}
+		rec, err := defaultStore.Install(context.Background(), InstallOptions{Source: achievementsDir(t), FromPerson: true})
+		if err != nil || rec.Builtin || !rec.Linked {
+			t.Fatalf("installing plugins/achievements over retired built-in = %+v, %v", rec, err)
+		}
+	}()
+
+	withSyntheticBuiltin(t)
 	store := NewStore(t.TempDir())
 	records, err := store.List()
-	if err != nil || len(records) != 1 || records[0].Name != "achievements" || !records[0].Builtin || !records[0].Enabled {
+	if err != nil || len(records) != 1 || records[0].Name != "bundled" || !records[0].Builtin || !records[0].Enabled {
 		t.Fatalf("List = %+v, %v", records, err)
 	}
 	p, err := store.Load(records[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.Native || len(p.Skills) != 1 || p.Skills[0].Name != "achievements:show" || len(p.Hooks[EventUserPromptSubmit]) != 1 || p.Env["ACHIEVEMENTS_DATA"] == "" {
+	if !p.Native || len(p.Skills) != 1 || p.Skills[0].Name != "bundled:show" || len(p.Hooks[EventUserPromptSubmit]) != 1 || p.Env["BUNDLED_DATA"] == "" {
 		t.Fatalf("plugin = %+v", p)
 	}
-	if _, err := os.Stat(filepath.Join(p.Root, "hooks", "achievements.sh")); err != nil {
+	if _, err := os.Stat(filepath.Join(p.Root, "hooks", "run.sh")); err != nil {
 		t.Fatalf("the plugin was not written out: %v", err)
 	}
-	if err := store.Remove("achievements"); err == nil {
+	if err := store.Remove("bundled"); err == nil {
 		t.Fatal("a built-in plugin was removed")
 	}
-	if err := store.Update(context.Background(), "achievements"); err == nil {
+	if err := store.Update(context.Background(), "bundled"); err == nil {
 		t.Fatal("a built-in plugin was updated")
 	}
-	if err := store.SetEnabled("achievements", false); err != nil {
+	if err := store.SetEnabled("bundled", false); err != nil {
 		t.Fatal(err)
 	}
 	if records, _ := store.List(); len(records) != 1 || records[0].Enabled {
@@ -659,7 +718,7 @@ func TestBuiltinPlugin(t *testing.T) {
 	}
 	// A built-in the program no longer has leaves the list; a plugin installed under a
 	// built-in's name stays the person's.
-	got := withBuiltins([]Record{{Name: "gone", Builtin: true, Enabled: true}, {Name: "achievements", Source: "/x", Linked: true}})
+	got := withBuiltins([]Record{{Name: "gone", Builtin: true, Enabled: true}, {Name: "bundled", Source: "/x", Linked: true}})
 	if len(got) != 1 || got[0].Builtin || got[0].Source != "/x" {
 		t.Fatalf("withBuiltins = %+v", got)
 	}
@@ -669,12 +728,17 @@ func TestAchievementsHook(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not installed")
 	}
-	withBuiltinPlugins(t)
+	withoutSelfCallback(t)
 	// Some badges go by the hour of the message (at night, early in the morning): the hooks run
 	// at noon here, whenever the test runs.
 	t.Setenv("TZ", fmt.Sprintf("NOON%+d", time.Now().UTC().Hour()-12))
+	achSrc := achievementsDir(t)
 	store := NewStore(t.TempDir())
-	p, err := store.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
+	rec, err := store.Install(context.Background(), InstallOptions{Source: achSrc, FromPerson: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Load(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -704,15 +768,19 @@ func TestAchievementsHook(t *testing.T) {
 
 	// Turning `announce` off keeps counting and unlocking badges silently without adding chat notes.
 	quietStore := NewStore(t.TempDir())
+	quietRec, err := quietStore.Install(context.Background(), InstallOptions{Source: achSrc, FromPerson: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := quietStore.SetConfig(context.Background(), "achievements", ConfigUpdate{
 		Values: map[string]any{"announce": false},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if quietStore.Stamp() == "" {
-		t.Fatal("expected non-empty Stamp after configuring a built-in plugin without plugins.json")
+		t.Fatal("expected non-empty Stamp after configuring plugin")
 	}
-	qp, err := quietStore.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
+	qp, err := quietStore.Load(quietRec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,7 +802,8 @@ func TestAchievementsBadges(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not installed")
 	}
-	withBuiltinPlugins(t)
+	withoutSelfCallback(t)
+	achSrc := achievementsDir(t)
 	// The hooks run at noon, as in TestAchievementsHook; `today` is the day it is there.
 	west := time.Now().UTC().Hour() - 12
 	t.Setenv("TZ", fmt.Sprintf("NOON%+d", west))
@@ -800,7 +869,7 @@ func TestAchievementsBadges(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			store := NewStore(t.TempDir())
-			p, err := store.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
+			p, err := store.Load(Record{Name: "achievements", Source: achSrc, Linked: true, Enabled: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -878,9 +947,10 @@ func TestAchievementsBadges(t *testing.T) {
 func TestRepositoryPlugins(t *testing.T) {
 	root := filepath.Join("..", "..")
 	for name, events := range map[string][]string{
-		"fact-check": {EventUserPromptSubmit, EventPostToolUse, EventStop},
-		"daily-mood": {EventSessionStart},
-		"take-care":  {EventUserPromptSubmit},
+		"achievements": {EventUserPromptSubmit, EventPostToolUse},
+		"fact-check":   {EventUserPromptSubmit, EventPostToolUse, EventStop},
+		"daily-mood":   {EventSessionStart},
+		"take-care":    {EventUserPromptSubmit},
 	} {
 		record := Record{Source: root, Subdir: "plugins/" + name}
 		if err := nameRecord(root, &record); err != nil || record.Name != name {

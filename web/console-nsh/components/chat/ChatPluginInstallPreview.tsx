@@ -100,12 +100,14 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
               </Text>
             </Param>
           </If>
+          <If when={p().capabilities?.length}>
+            <Param name={t("settings_group_capabilities")}>
+              <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().capabilities.join(", ")}</Text>
+            </Param>
+          </If>
           <If when={p().canvas}>
             <Param name={t("chat_canvas_label")}>
               <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().canvas}</Text>
-              <If when={p().canvasCapabilities?.length}>
-                <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{p().canvasCapabilities.join(", ")}</Text>
-              </If>
             </Param>
           </If>
           <If when={p().configFields?.length}>

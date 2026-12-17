@@ -19,8 +19,10 @@ const (
 	// canvasRunTask is the one value an action's `run` may have: a task in the chat the page is
 	// open beside, which is also what an action without a `command` does.
 	canvasRunTask = "task"
-	// CanvasCapabilityVoice lets a canvas use the Console's host-proxied voice turn bridge.
-	CanvasCapabilityVoice = "voice"
+	// CapabilityVoice lets a plugin (and its canvas) use the Console's host-proxied voice turn bridge.
+	CapabilityVoice = "voice"
+	// CanvasCapabilityVoice is kept as an alias for CapabilityVoice.
+	CanvasCapabilityVoice = CapabilityVoice
 )
 
 var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -53,26 +55,11 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 		claim.Instructions = strings.TrimSpace(text)
 	}
 	if fields["capabilities"] != nil {
-		rawCaps, ok := fields["capabilities"].([]any)
-		if !ok {
-			return canvasClaim{}, fmt.Errorf("canvas.capabilities must be a list")
+		caps, err := parseCapabilityList(fields["capabilities"], "canvas.capabilities")
+		if err != nil {
+			return canvasClaim{}, err
 		}
-		seenCaps := make(map[string]bool, len(rawCaps))
-		for i, item := range rawCaps {
-			capName, ok := item.(string)
-			capName = strings.TrimSpace(capName)
-			if !ok || capName == "" {
-				return canvasClaim{}, fmt.Errorf("canvas.capabilities[%d]: capability must be a non-empty string", i)
-			}
-			if capName != CanvasCapabilityVoice {
-				return canvasClaim{}, fmt.Errorf("canvas.capabilities[%d]: unknown capability %q", i, capName)
-			}
-			if seenCaps[capName] {
-				return canvasClaim{}, fmt.Errorf("canvas.capabilities[%d]: capability %q is declared twice", i, capName)
-			}
-			seenCaps[capName] = true
-			claim.Capabilities = append(claim.Capabilities, capName)
-		}
+		claim.Capabilities = caps
 	}
 	rawActions, _ := fields["actions"].([]any)
 	if fields["actions"] != nil && rawActions == nil {
@@ -94,6 +81,51 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 		claim.Actions = append(claim.Actions, action)
 	}
 	return claim, nil
+}
+
+func parseCapabilityList(raw any, field string) ([]string, error) {
+	rawCaps, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s must be a list", field)
+	}
+	seenCaps := make(map[string]bool, len(rawCaps))
+	var out []string
+	for i, item := range rawCaps {
+		capName, ok := item.(string)
+		capName = strings.TrimSpace(capName)
+		if !ok || capName == "" {
+			return nil, fmt.Errorf("%s[%d]: capability must be a non-empty string", field, i)
+		}
+		if capName != CapabilityVoice {
+			return nil, fmt.Errorf("%s[%d]: unknown capability %q", field, i, capName)
+		}
+		if seenCaps[capName] {
+			return nil, fmt.Errorf("%s[%d]: capability %q is declared twice", field, i, capName)
+		}
+		seenCaps[capName] = true
+		out = append(out, capName)
+	}
+	return out, nil
+}
+
+func mergeCapabilities(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := append([]string(nil), base...)
+	for _, capName := range extra {
+		found := false
+		for _, existing := range out {
+			if existing == capName {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, capName)
+		}
+	}
+	return out
 }
 
 func cleanCanvasEntry(raw any) (string, error) {

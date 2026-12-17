@@ -9,6 +9,7 @@ const ADECK = {
   enabled: true,
   version: "0.4.1",
   description: "Pages the agent can show.",
+  capabilities: ["voice"],
   skills: [{ name: "adeck:deck", description: "Builds a deck." }],
   hooks: ["SessionStart", "Stop"],
   skipped: ["monitors"],
@@ -22,6 +23,7 @@ const PREVIEW = {
   version: "0.4.1",
   description: "Pages the agent can show.",
   source: { url: "https://github.com/acme/adeck.git", commit: "0123456789abcdef0123456789abcdef01234567", subdir: "plugins/adeck" },
+  capabilities: ["voice"],
   skills: [{ name: "adeck:deck", description: "Builds a deck." }],
   hooks: [{ event: "Stop", command: "bash hooks/stop.sh" }],
   expires_at: "2099-01-01T00:00:00Z",
@@ -53,7 +55,7 @@ test("Plugins: an empty list says so; a source is previewed first, and Install i
   // The plugin is shown, with the command its hook runs, and nothing is installed yet.
   await app.waitFor("bash hooks/stop.sh");
   expect(calls.filter((call) => call.path === "/settings/plugins/preview").at(-1)?.json).toEqual({ source: "https://github.com/acme/adeck/tree/main/plugins/adeck" });
-  for (const want of ["adeck", "0.4.1", "plugins/adeck", "@0123456789ab"]) expect(app.texts()).toContain(want);
+  for (const want of ["adeck", "0.4.1", "plugins/adeck", "@0123456789ab", "voice"]) expect(app.texts()).toContain(want);
   expect(installs().length).toBe(0);
   // Back keeps the source; the preview is asked for again.
   await app.press("id:plugins-preview-back");
@@ -64,9 +66,10 @@ test("Plugins: an empty list says so; a source is previewed first, and Install i
   await app.waitFor("Builds a deck.");
   expect(installs().at(-1)?.json).toEqual({ preview_id: "pp_1", name: "adeck", source: PREVIEW.source.url, commit: PREVIEW.source.commit });
   const texts = app.texts();
-  for (const want of ["0.4.1", "adeck:deck", "Builds a deck.", "SessionStart, Stop", "monitors"]) {
+  for (const want of ["0.4.1", "voice", "adeck:deck", "Builds a deck.", "SessionStart, Stop", "monitors"]) {
     expect(texts).toContain(want);
   }
+  expect(app.shows("id:plugins-capabilities")).toBe(true);
   // Remove and Update sit together in the pane's bottom action row.
   expect(app.shows("id:plugins-remove")).toBe(true);
   expect(app.shows("id:plugins-update")).toBe(true);

@@ -91,6 +91,9 @@ type Plugin struct {
 	Skipped []string
 	// Native plugins have a manifest written for this runtime (.morph-plugin/plugin.json).
 	Native bool
+	// Capabilities are the host bridges and context permissions a native manifest declares at its
+	// root (with legacy canvas.capabilities merged in for compatibility).
+	Capabilities []string
 	// Env is what a native manifest adds to the environment of the plugin's hooks and of the
 	// shell tools' commands.
 	Env map[string]string
@@ -108,6 +111,19 @@ type Plugin struct {
 	// sources are the files and folders the plugin was read from, and the ones it would have been
 	// read from had they been there: a change of one of them is a change of the plugin.
 	sources []string
+}
+
+// HasCapability reports whether the plugin declares the named host capability.
+func (p *Plugin) HasCapability(name string) bool {
+	if p == nil {
+		return false
+	}
+	for _, item := range p.Capabilities {
+		if item == name {
+			return true
+		}
+	}
+	return false
 }
 
 // baseSources are the sources every plugin in root has: its folder, its manifests, its hooks file
@@ -130,6 +146,8 @@ type manifest struct {
 	Description string          `json:"description"`
 	Skills      json.RawMessage `json:"skills"`
 	Hooks       json.RawMessage `json:"hooks"`
+	// Capabilities is read from a native manifest only.
+	Capabilities json.RawMessage `json:"capabilities"`
 	// Env is read from a native manifest only.
 	Env map[string]string `json:"env"`
 	// Canvas is read from a native manifest only.
@@ -167,7 +185,7 @@ func readManifest(root string) (manifest, error) {
 		}
 		m.file, m.native = rel, rel == NativeManifest
 		if !m.native {
-			m.Env, m.Canvas, m.Config, m.Files = nil, nil, nil, nil
+			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files = nil, nil, nil, nil, nil
 		}
 		return m, nil
 	}
@@ -287,6 +305,21 @@ func verifyManifestFiles(root, manifestFile string, files []string) error {
 	return nil
 }
 
+func manifestCapabilities(m manifest) ([]string, error) {
+	if !m.native || len(m.Capabilities) == 0 || string(m.Capabilities) == "null" {
+		return nil, nil
+	}
+	var raw any
+	if err := json.Unmarshal(m.Capabilities, &raw); err != nil {
+		return nil, fmt.Errorf("%s: capabilities: %w", m.file, err)
+	}
+	caps, err := parseCapabilityList(raw, "capabilities")
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", m.file, err)
+	}
+	return caps, nil
+}
+
 // LoadOptions change how a folder is read as a plugin.
 type LoadOptions struct {
 	// Name replaces the manifest's name (the name the plugin is installed under).
@@ -338,6 +371,9 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		Hooks:       map[string][]HookGroup{},
 		Native:      m.native,
 		sources:     baseSources(root),
+	}
+	if p.Capabilities, err = manifestCapabilities(m); err != nil {
+		return nil, err
 	}
 	if p.Env, err = manifestEnv(m); err != nil {
 		return nil, err
