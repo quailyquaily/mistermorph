@@ -369,7 +369,7 @@ printf '{"n":1,"input":%s}' "$input" > "$MORPH_PLUGIN_DATA/state.json"
 
 func TestCanvasSizeLimitsAndCapabilities(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "rich")
-	writeFile(t, filepath.Join(source, filepath.FromSlash(NativeManifest)), `{"name":"rich","canvas":{"entry":"canvas/index.html","title":"Call","capabilities":["voice"]}}`)
+	writeFile(t, filepath.Join(source, filepath.FromSlash(NativeManifest)), `{"name":"rich","capabilities":["voice"],"canvas":{"entry":"canvas/index.html","title":"Call"}}`)
 	// A 512 KB HTML entry (> 256 KB, <= 1 MB) loads cleanly.
 	bigPage := "<p>" + strings.Repeat("a", 512*1024) + "</p>"
 	writeFile(t, filepath.Join(source, "canvas", "index.html"), bigPage)
@@ -377,6 +377,13 @@ func TestCanvasSizeLimitsAndCapabilities(t *testing.T) {
 
 	state := t.TempDir()
 	store := NewStore(state)
+	preview, err := store.Preview(context.Background(), InstallOptions{Source: source, FromPerson: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Capabilities) != 1 || preview.Capabilities[0] != CapabilityVoice {
+		t.Fatalf("preview capabilities = %v, want [voice]", preview.Capabilities)
+	}
 	if _, err := store.Install(context.Background(), InstallOptions{Source: source}); err != nil {
 		t.Fatal(err)
 	}
@@ -384,8 +391,36 @@ func TestCanvasSizeLimitsAndCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("512 KB canvas failed: %v", err)
 	}
-	if len(view.Capabilities) != 1 || view.Capabilities[0] != CanvasCapabilityVoice {
+	if len(view.Capabilities) != 1 || view.Capabilities[0] != CapabilityVoice {
 		t.Fatalf("capabilities = %v, want [voice]", view.Capabilities)
+	}
+
+	// Root capabilities also validate on plugins without a canvas, and reject unknown/duplicate entries.
+	noCanvas := filepath.Join(t.TempDir(), "voice-only")
+	writeFile(t, filepath.Join(noCanvas, filepath.FromSlash(NativeManifest)), `{"name":"voice-only","capabilities":["voice"]}`)
+	loaded, err := Load(noCanvas, LoadOptions{})
+	if err != nil || !loaded.HasCapability(CapabilityVoice) {
+		t.Fatalf("Load(root capabilities without canvas) = %+v, %v", loaded, err)
+	}
+	for _, bad := range []string{
+		`{"name":"bad","capabilities":"voice"}`,
+		`{"name":"bad","capabilities":["camera"]}`,
+		`{"name":"bad","capabilities":["voice","voice"]}`,
+	} {
+		badDir := t.TempDir()
+		writeFile(t, filepath.Join(badDir, filepath.FromSlash(NativeManifest)), bad)
+		if _, err := Load(badDir, LoadOptions{}); err == nil {
+			t.Fatalf("Load(%s) succeeded; want capability validation error", bad)
+		}
+	}
+
+	// Legacy canvas.capabilities continues to merge into root plugin Capabilities.
+	legacy := filepath.Join(t.TempDir(), "legacy-voice")
+	writeFile(t, filepath.Join(legacy, filepath.FromSlash(NativeManifest)), `{"name":"legacy-voice","canvas":{"entry":"canvas/index.html","capabilities":["voice"]}}`)
+	writeFile(t, filepath.Join(legacy, "canvas", "index.html"), "<p>Legacy</p>")
+	legacyLoaded, err := Load(legacy, LoadOptions{})
+	if err != nil || !legacyLoaded.HasCapability(CapabilityVoice) || !legacyLoaded.Canvas.HasCapability(CapabilityVoice) {
+		t.Fatalf("Load(legacy canvas.capabilities) = %+v, %v", legacyLoaded, err)
 	}
 
 	// state.json stays bounded at 256 KB.

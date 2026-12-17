@@ -36,6 +36,7 @@ export interface PluginItem {
   enabled: boolean;
   version?: string;
   description?: string;
+  capabilities?: string[];
   skills: { name: string; description?: string }[];
   hooks: string[];
   skipped?: string[];
@@ -283,9 +284,12 @@ export function PluginsPanel(props: PluginsPanelProps) {
   const hasPage = () => paneFor() !== ADD && Boolean(opened()?.canvas && opened()?.enabled && active());
   const removable = () => paneFor() !== ADD && !preview() && Boolean(opened()) && !opened()?.builtin;
   const updatable = () => removable() && !opened()?.linked;
+  const openedCapabilities = () =>
+    Array.from(new Set([...(opened()?.capabilities ?? []), ...(opened()?.canvas?.capabilities ?? [])].filter(Boolean)));
   const hasSpecs = () =>
     Boolean(
-      opened()?.skills.length ||
+      openedCapabilities().length ||
+        opened()?.skills.length ||
         opened()?.canvas ||
         opened()?.hooks.length ||
         opened()?.skipped?.length ||
@@ -520,18 +524,19 @@ export function PluginsPanel(props: PluginsPanelProps) {
                     </SpecRow>
                   </If>
 
+                  <If when={openedCapabilities().length}>
+                    <SpecRow label={t("settings_group_capabilities")} testID="plugins-capabilities">
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                        {openedCapabilities().join(", ")}
+                      </Text>
+                    </SpecRow>
+                  </If>
+
                   <If when={opened()?.canvas}>
                     <SpecRow label={t("chat_canvas_label")}>
-                      <View class="flex-row flex-wrap items-start gap-1.5">
-                        <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-subtle">
-                          {opened()?.canvas?.title || opened()?.canvas?.entry || ""}
-                        </Text>
-                        <If when={opened()?.canvas?.capabilities?.length}>
-                          <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground" testID="plugins-canvas-capabilities">
-                            {(opened()?.canvas?.capabilities ?? []).join(", ")}
-                          </Text>
-                        </If>
-                      </View>
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-subtle">
+                        {opened()?.canvas?.title || opened()?.canvas?.entry || ""}
+                      </Text>
                     </SpecRow>
                   </If>
 

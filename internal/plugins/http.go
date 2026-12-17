@@ -70,9 +70,10 @@ type SkillView struct {
 // View is an installed plugin as the page shows it.
 type View struct {
 	Record
-	Version     string      `json:"version,omitempty"`
-	Description string      `json:"description,omitempty"`
-	Skills      []SkillView `json:"skills"`
+	Version      string      `json:"version,omitempty"`
+	Description  string      `json:"description,omitempty"`
+	Capabilities []string    `json:"capabilities,omitempty"`
+	Skills       []SkillView `json:"skills"`
 	// Hooks are the events the plugin has commands for, by name.
 	Hooks []string `json:"hooks"`
 	// Skipped names what the plugin has that is not read.
@@ -99,6 +100,7 @@ func (h *HTTPHandler) view(r Record) View {
 		return v
 	}
 	v.Version, v.Description, v.Skipped = p.Version, p.Description, p.Skipped
+	v.Capabilities = append([]string(nil), p.Capabilities...)
 	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
 	v.ConfigFields, v.ConfigProblem = p.Config, p.ConfigProblem
 	if len(p.Config) > 0 {

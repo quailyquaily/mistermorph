@@ -174,6 +174,7 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
 {
   "name": "demo",
   "version": "1.0.0",
+  "capabilities": ["voice"],
   "skills": "./skills/",
   "hooks": "./hooks/hooks-morph.json",
   "env": { "DEMO_CONFIG": "${MORPH_PLUGIN_ROOT}/config.json" },
@@ -181,6 +182,13 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
 }
 ```
 
+- `capabilities` is an optional list of host bridges and context permissions the plugin requests at
+  the plugin root (legacy `canvas.capabilities` is still accepted for compatibility and merged into
+  the plugin's `capabilities`). Currently `"voice"` is supported: when declared and the plugin's
+  page is open on a conversation, the Console proxies button-driven voice turns (host microphone
+  recording, `/voice/transcribe`, task submission, and streaming `/voice/speech` playback with
+  real-time level events) over the web view's message bridge without exposing tokens or network
+  access to the page.
 - `hooks` names a hooks file in the same format as Claude Code's (or holds the hooks inline). When
   it is set, `hooks/hooks.json` is not read, so each agent keeps its own file.
 - `env` adds variables to the plugin's hooks and to the commands the agent runs with its shell
@@ -242,7 +250,6 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 "canvas": {
   "entry": "canvas/index.html",
   "title": "Reading list",
-  "capabilities": ["voice"],
   "instructions": "ask {id}: tell the person in two sentences what the article with that id is about.",
   "actions": [
     {
@@ -258,11 +265,8 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 
 - `entry` is an HTML file inside the plugin's folder, of at most 1 MB (`1024 KB`). `title` names it in the
   Console; without one the plugin's name does. (The `state.json` file it reads stays at most 256 KB.)
-- `capabilities` is an optional list of host bridges the page may use. Currently `"voice"` is
-  supported: when declared and the page is open on a conversation, the Console proxies button-driven
-  voice turns (host microphone recording, `/voice/transcribe`, task submission, and streaming
-  `/voice/speech` playback with real-time level events) over the web view's message bridge without
-  exposing tokens or network access to the page.
+- Host capabilities (such as `"voice"`) are declared at the manifest root under `"capabilities"`
+  rather than inside `canvas` (legacy `canvas.capabilities` remains accepted as a fallback).
 - `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
   digits and underscores, starting with a letter), a JSON Schema for its arguments (`schema`;
   without one any object is taken), and `confirm` (default true: the Console asks the person

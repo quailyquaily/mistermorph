@@ -246,11 +246,11 @@ func printPreview(out io.Writer, p plugins.Preview) {
 			fmt.Fprintf(out, "    %s=%s\n", name, p.Env[name])
 		}
 	}
+	if len(p.Capabilities) > 0 {
+		fmt.Fprintf(out, "\n  Capabilities: %s\n", strings.Join(p.Capabilities, ", "))
+	}
 	if p.Canvas != nil {
 		fmt.Fprintf(out, "\n  Adds a page to the Console: %s\n", p.Canvas.Title)
-		if len(p.Canvas.Capabilities) > 0 {
-			fmt.Fprintf(out, "    Capabilities: %s\n", strings.Join(p.Canvas.Capabilities, ", "))
-		}
 	}
 	if len(p.Config) > 0 {
 		fmt.Fprintf(out, "\n  Configuration (%d):\n", len(p.Config))

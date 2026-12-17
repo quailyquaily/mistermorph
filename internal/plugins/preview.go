@@ -40,12 +40,13 @@ type PreviewSource struct {
 // Preview is a plugin fetched and read, not yet installed: what the person approves. Installing
 // it installs these very files.
 type Preview struct {
-	ID          string        `json:"preview_id"`
-	Name        string        `json:"name"`
-	Version     string        `json:"version,omitempty"`
-	Description string        `json:"description,omitempty"`
-	Source      PreviewSource `json:"source"`
-	Skills      []SkillView   `json:"skills"`
+	ID           string        `json:"preview_id"`
+	Name         string        `json:"name"`
+	Version      string        `json:"version,omitempty"`
+	Description  string        `json:"description,omitempty"`
+	Source       PreviewSource `json:"source"`
+	Skills       []SkillView   `json:"skills"`
+	Capabilities []string      `json:"capabilities,omitempty"`
 	// Hooks are the shell commands the plugin runs by itself, outside the guard.
 	Hooks []HookView `json:"hooks"`
 	// Env is what the plugin adds to the environment of its hooks and of the shell tools.
@@ -205,6 +206,7 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 		Description:   p.Description,
 		Source:        PreviewSource{URL: record.Source, Commit: commit, Subdir: record.Subdir, Linked: record.Linked},
 		Skills:        []SkillView{},
+		Capabilities:  append([]string(nil), p.Capabilities...),
 		Hooks:         []HookView{},
 		Env:           p.Env,
 		Canvas:        p.Canvas,
