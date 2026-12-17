@@ -89,3 +89,9 @@ notes:
 - The reviewer could not resolve `nsh-extra` in its sandbox, so `nsh check` and the full Console suite (network) and 40 `go test` packages (loopback listen) fail: the same failures reproduce on `origin/master`, so they are pre-existing, not this branch's. Run on a throwaway copy of the tree, the canvas tests pass 29/29.
 - `git diff --check`, `gofmt`, `go vet ./...` clean; worktree left clean, no commits by the reviewer.
 - Not checked by the reviewer: `nsh 0.8.0` (only 0.9.0 on this host) and a live visual look at the button and flush frame.
+
+## factory · 2026-12-17 16:35
+Merge commit: 1ac3c8fc3 Merge FT313: Plugin canvas aligned close button at mobile breakpoint and flush full-bleed frame when expanded
+Tag: v0.3.198 (with FT312, pushed atomically to master 40dfaf5d1..1ac3c8fc3)
+No linked issue or PR to close. Branch factory/FT313-plugin-canvas-mobile-close-and-flush-expanded kept (no clean in ship).
+Tests on the merged base: gofmt/go vet/go test all pass; nsh check passes; console suite 245 files with the same 17 pre-existing failures recorded in the reviews (host nsh 0.9.0 vs pinned 0.8.0); the test files this branch touches pass (plugin-canvas 33.8s).

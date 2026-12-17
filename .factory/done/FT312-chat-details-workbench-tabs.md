@@ -160,3 +160,9 @@ notes:
 - [P3] web/console-nsh/tests/chat-processes.test.tsx:262: the branch deletes the pre-existing test "an open Processes panel closes when the last process exits on its own", and its replacement covers only the fallback-to-Progress case, so the sole-section close-on-its-own path lost its coverage; the Stop path still exercises the behaviour. Test-only follow-up.
 - Console suite: `web/console-nsh/scripts/test.sh` reports 17 failing files on this branch and the same 17, with the same cases, on a clean `origin/master` worktree (`tests/audit.test.tsx`, `tests/settings-role-sets.test.tsx` and 15 others, e.g. `id:settings-save-bar-save` is covered: a press there reaches `view:63`). The host runs `nsh 0.9.0` where the repository pins `0.8.0`, and the failures are headless hit-test enforcement against tests written for the pinned version. Pre-existing, not this branch's.
 - The 11 Console test files this branch touches pass in full (62s).
+
+## factory · 2026-12-17 16:35
+Merge commit: f5fffcffc Merge FT312: Consolidate chat reply details entry into one DETAILS trigger with dark Workbench header tabs
+Tag: v0.3.198 (with FT313, pushed atomically to master 40dfaf5d1..1ac3c8fc3)
+No linked issue or PR to close. Branch factory/FT312-chat-details-workbench-tabs kept (no clean in ship).
+Tests on the merged base: gofmt/go vet/go test all pass; nsh check passes; console suite 245 files with the same 17 pre-existing failures recorded in the 16:18 review (host nsh 0.9.0 vs pinned 0.8.0); the six test files this branch touches pass.
