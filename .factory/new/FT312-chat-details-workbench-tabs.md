@@ -56,3 +56,55 @@ Consolidate the four separate reply-footer columns (`PLAN`, `PROGRESS`, `PROCESS
   - Dynamic tab visibility and ordering (missing sections omitted, single available section rendered quietly without tab chrome, 2+ sections rendered as dark `Tabs` with `Plan` showing its `done/total` count, switching tabs updating the terminal body without re-mounting the Workbench sheet);
   - Live `Processes` ending while viewing `Processes`: falling back to the first remaining tab when `Progress` / `Reasoning` / `Plan` exists, and closing the panel when no other tab exists.
 - Follow `web/console-nsh/PORTING.md`, run `nsh check`, and pass `web/console-nsh/scripts/test.sh` as well as Go tests (`go test ./...`).
+
+## factory · plan · 2026-12-17 13:35
+**Behaviour**
+
+Reply footer (`ChatStatusCard`, drawn by `ChatHistoryItem`):
+1. Exactly one entry point, a `Column` labelled `t("chat_details_title")` rendered uppercase mono (`DETAILS`), `testID="chat-status-details"`, no step-count value, sitting after `summaryPrefix` inside `testID="chat-status-card"`. The four former columns (`chat-status-plan`, `chat-status-activity`, `chat-status-processes`, `chat-status-reasoning`) are gone.
+2. The card renders whenever at least one of {activity, reasoning, processes, plan} is present. Presence is decided by one canonical helper (in `activityDetail.ts`) shared by the footer card and the panel header: `activity` = non-retry activity entries exist (`taskActivity()` / `entries().length > 0`); `reasoning` = visible reasoning non-empty (`reasoningVisible()`, honouring `showReasoning`); `processes` = `watchTaskProcesses(...).live === true` (`processesLive()`); `plan` = `plan.steps` non-empty. Fixed priority `activity → reasoning → processes → plan`.
+3. Pressing `DETAILS`:
+   - Workbench open on any of the four reply kinds for this reply → close it.
+   - Else → open on the first available kind in priority order.
+4. `selected={true}` whenever the Workbench is open on any of the four kinds for this reply; takes `focusReturn` back on close from any of them (unless the composer holds focus). Worker chips in `ChatWorkerRoster` (`kind: "worker"`) stay independent entry points in the reply body.
+5. Empty / first-run: no reply detail data at all → card not rendered.
+
+Dark tabs (`components/ui.tsx` `Tabs` + `TabItem`):
+6. New `dark?: boolean`; `TabItem.count` widened to `number | string`. Labels always sans (mono `xs` only for `count`). Dark: selected `text-[#e8eef5]`, unselected `text-[#d5e0ec8c] group-hover:text-[#e8eef5]`, count `text-[#d5e0ecb2]`, optional icon light tint, focus fill `focus-visible:bg-white/10`, `SagRule` `rgba(232, 238, 245, 0.16)`. Overflow scroll, edge-fade mask, drag and `probeTabStrips` unchanged. Light behaviour unchanged.
+7. `TabsDemo` gains a dark `<Tabs dark …/>` inside a `bg-[#1b1f3b]` container.
+
+Panel header (`ActivityDetailPanel`):
+8. Header stays one 46pt bar (`CORNER * 2 + cornerClose(phone)`, `paddingRight` preserved when `dark`).
+   - `kind !== "worker"`: left `<StatusMark state={markState()} />`; middle (`min-w-0 flex-1`) live tabs `Progress → Reasoning → Processes → Plan`, `Plan` carrying `count: planProgress(plan)`, missing data omitted. The panel itself subscribes to `watchTaskProcesses` for the reply's `(endpointRef, taskID)` so `Processes` presence stays live when the row is scrolled off.
+     - 2+ tabs → `<Tabs dark={props.dark} narrow={props.phone} items={tabs()} value={kind()} onChange=… testID="chat-detail-tabs" />`, each tab `testID="chat-detail-tab-<id>"` (`chat-detail-tab-activity`, `chat-detail-tab-reasoning`, `chat-detail-tab-processes`, `chat-detail-tab-plan`).
+     - exactly 1 tab → no tab chrome; clean single title `testID="chat-detail-title"` (plus `testID="chat-detail-figure"` when it is `plan`); upgrade in place within the same 46pt when a second section appears during streaming.
+   - `showContext` omitted for all four reply kinds (no vertical shift when switching); kept for non-coder `worker`.
+   - `kind === "worker"`: header, context line and `WorkerMessageComposer` footer unchanged.
+9. Smooth switch: `detailSheetKey` (`chatController.ts`) must be identical when switching among `activity|reasoning|processes|plan` on the **same reply** (changes across replies / into a `worker`); `PinnedScroll` keeps `resetKey={activityDetailKey(props.detail)}` per tab. So the header and `SagRule` glide instead of replaying `Workbench`'s `Entrance`.
+10. `Processes` lifecycle: when live processes end while viewing `processes` (via `onProcessesEnded` or `processes().live` going false): if another tab remains, switch to the first available in `activity → reasoning → plan` order keeping the panel open (move focus cleanly when `byStop` and the composer is not focused); close only when `processes` was the sole tab.
+
+**Design**
+
+- **One presence model, one place.** `activityDetail.ts` gains pure helpers (available reply detail kinds, in fixed priority order) plus the priority constant. The footer card and the panel header both call it; neither re-derives presence. `watchTaskProcesses` is the single source of the live-processes fact; the panel is the second subscriber so the fact does not go stale when the message row is scrolled off.
+- **What the panel shows is not what the key is.** `activityDetail` (kind per reply) stays the source of truth for what is drawn; `detailSheetKey` is deliberately coarser: for the four reply kinds it drops the kind, so the key is stable while the content swaps inside the same sheet. Changing reply or entering a `worker` still changes the key, so those transitions still animate. Invariant: same reply + any of the four kinds ⇒ same key for the whole switch; different reply or `worker` ⇒ different key.
+- **Fallback owns its own state transition.** `onProcessesEnded` / live-drop is resolved in the page (which knows the full available set), not inside the tab strip: it picks the next kind and writes `activityDetail` once. No partial state where the panel shows a kind that is no longer available; the panel closes only when the remaining set is empty.
+- **Tabs stay one component.** The dark variant is a prop on the existing `Tabs`, not a second component; the light path is byte-identical, so the ui-components gallery keeps one entry.
+
+**Scope**
+
+- In: `components/chat/ChatStatusCard.tsx`, `components/chat/ChatHistoryItem.tsx`, `components/chat/activityDetail.ts`, `lib/i18n/index.js`, `components/ui.tsx`, `pages/ui-components/demos/controls.tsx`, `pages/chat/ActivityDetailPanel.tsx`, `pages/chat/chatController.ts`, their tests, and the ui-components inventory if `Tabs`'s exposure changes.
+- Out (deliberately): per-worker chips, `ChatWorkerRoster`, the workbench frame, the Vue `web/console`.
+
+**Decisions**
+
+- Both the footer and the header use the same fixed order `activity → reasoning → processes → plan`; the header shows it as `Progress → Reasoning → Processes → Plan`, per the request.
+- `DETAILS` carries no count (the request says "no trailing step count on the reply footer").
+- Reuse the existing single 46pt header instead of stacking a second tab row; the single-tab case renders a plain title, so the common one-section turn keeps no tab chrome.
+- The processes-end fallback restricts the same priority order to the remaining kinds.
+- `chat_details_title` added to all seven locales.
+
+**Checking**
+
+- Console tests updated/added: `chat-detail-panel.test.tsx`, `chat-cards.test.tsx`, `chat-status-line.test.tsx`, `chat-processes.test.tsx`, `terminal-text.test.tsx`, `workbench-safe-area.test.tsx`, and any other reference to the four removed testIDs; assert the DETAILS toggle, first-available ordering, single-tab title, `Plan` done/total count, no remount across tab switches, processes-end fallback and close.
+- `nsh check` in `web/console-nsh`, `web/console-nsh/scripts/test.sh`, Go `go test ./...` (plus `gofmt`/`go vet`, the repo `test`).
+- Manual note: the dark-surface look (contrast, count, `SagRule`) is unverified unless someone opens the panel.
