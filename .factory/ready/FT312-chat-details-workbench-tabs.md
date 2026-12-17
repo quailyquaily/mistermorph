@@ -143,3 +143,11 @@ Built on `factory/FT312-chat-details-workbench-tabs` (commits `ea53a24b`, `f8fc8
 - `web/console-nsh/scripts/test.sh`: 245 files, 229 passed, 16 failed. All 16 failures reproduce on `origin/master` in this environment (e.g. `tests/audit.test.tsx`, `tests/settings-role-sets.test.tsx`, `tests/chat-file-drop.test.tsx`, `tests/page-transitions-back.test.tsx` checked on a clean `origin/master` worktree, same failures) and come from the host `nsh 0.9.0` headless hit-test enforcement against tests written for the pinned `nsh 0.8.0`; none touch this branch's files. Recorded as a base failure, not fixed here.
 
 **Not checked:** the look was not opened in a browser/desktop/Android window — the dark `Tabs` contrast on `#1b1f3b`, the `SagRule` hairline and glide, `Plan`'s mono count alignment, the 46pt header against the top-right close button, and the dark `TabsDemo` example.
+
+## factory · review · 2026-12-17 14:30
+head: f8fc894e285f78369a4558ae58a129aae7aa9a05
+verdict: pass
+notes:
+- [P2] web/console-nsh/pages/chat/ActivityDetailPanel.tsx:166: while the Processes tab is the selected tab and its own `GET /tasks/{id}/processes` read has failed, the panel adds `processes` to `availableReplyDetailKinds` (`|| (kind() === "processes" && Boolean(processes().error))`) where the reply footer uses the bare reading, so the strip can list Processes while the reply's DETAILS trigger does not. Nothing is lost or stuck: the trigger still closes the panel on press (the four reply kinds share one sheet key) and the next successful poll clears it, so this is a cosmetic fix, not a blocker.
+- [P3] web/console-nsh/tests/chat-processes.test.tsx:203: the branch deletes the pre-existing test "an open Processes panel closes when the last process exits on its own" and its replacement covers only the fallback-to-Progress case, so the sole-section close-on-its-own path lost its coverage. The behaviour is still exercised through the Stop path; restoring the assertion is a test-only follow-up.
+
