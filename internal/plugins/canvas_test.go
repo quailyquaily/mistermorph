@@ -164,8 +164,12 @@ func TestAchievementsCanvas(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not installed")
 	}
-	withBuiltinPlugins(t)
+	withoutSelfCallback(t)
 	store := NewStore(t.TempDir())
+	rec, err := store.Install(context.Background(), InstallOptions{Source: achievementsDir(t), FromPerson: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	view, err := store.Canvas("achievements")
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +177,7 @@ func TestAchievementsCanvas(t *testing.T) {
 	if view.Name != "Achievements" || view.Problem != "" || !strings.Contains(view.HTML, `type: "ready"`) {
 		t.Fatalf("canvas = %+v", view)
 	}
-	p, err := store.Load(Record{Name: "achievements", Builtin: true, Enabled: true})
+	p, err := store.Load(rec)
 	if err != nil {
 		t.Fatal(err)
 	}

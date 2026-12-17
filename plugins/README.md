@@ -6,6 +6,7 @@ plugin system.
 
 | Plugin | What it does | Hooks it uses |
 | --- | --- | --- |
+| [`achievements`](achievements) | Unlocks 64 paper-medal badges for what happens in your conversations, with a Console canvas page and `announce` config switch. | `UserPromptSubmit`, `PostToolUse` |
 | [`fact-check`](fact-check) | Sends an answer back once when it states figures the agent never looked up. | `UserPromptSubmit`, `PostToolUse`, `Stop` |
 | [`daily-mood`](daily-mood) | Gives the agent a slightly different mood each day. | `SessionStart` |
 | [`take-care`](take-care) | Lets the agent know when it is very late or you have been at it for hours. | `UserPromptSubmit` |
@@ -26,9 +27,6 @@ Either way the plugin is shown first, with every command its hooks run, and inst
 say yes.
 
 In the Console: **Settings › Plugins › +**, with the link to the plugin's folder as the source.
-
-The `achievements` plugin, which comes inside the program, is in
-[`internal/plugins/builtin/achievements`](../internal/plugins/builtin/achievements).
 
 ## Writing your own
 

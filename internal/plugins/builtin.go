@@ -20,7 +20,9 @@ import (
 // store (unpackBuiltin) when it is first read and again whenever the program brings a changed one.
 //
 //go:embed all:builtin
-var builtinFS embed.FS
+var builtinEmbedFS embed.FS
+
+var builtinFS fs.FS = builtinEmbedFS
 
 var hasBash = sync.OnceValue(func() bool {
 	_, err := exec.LookPath("bash")
@@ -93,7 +95,7 @@ func (s *Store) unpackBuiltin(name string) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		data, err := builtinFS.ReadFile(p)
+		data, err := fs.ReadFile(builtinFS, p)
 		if err != nil {
 			return err
 		}
