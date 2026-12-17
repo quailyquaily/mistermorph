@@ -129,10 +129,8 @@ func cleanZipEntryPath(raw string) (string, bool, error) {
 	if raw == "" {
 		return "", false, errors.New("empty path")
 	}
-	for _, r := range raw {
-		if r < 0x20 || r == 0x7f {
-			return "", false, errors.New("contains control characters")
-		}
+	if hasControlChar(raw) {
+		return "", false, errors.New("contains control characters")
 	}
 	if strings.ContainsRune(raw, '\\') {
 		return "", false, errors.New("backslashes are not allowed")

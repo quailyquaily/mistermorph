@@ -177,6 +177,11 @@ func TestManifestFilesValidationAndLoad(t *testing.T) {
 		{"inner dotdot", `["hooks/../run.sh"]`},
 		{"control char newline", `["hooks/run\n.sh"]`},
 		{"control char nul", `["hooks/run\u0000.sh"]`},
+		{"control char del", `["hooks/run\u007f.sh"]`},
+		{"control char c1 start u0080", `["hooks/run\u0080.sh"]`},
+		{"control char c1 nel u0085", `["hooks/run\u0085.sh"]`},
+		{"control char c1 csi u009b", `["hooks/run\u009b.sh"]`},
+		{"control char c1 end u009f", `["hooks/run\u009f.sh"]`},
 		{"duplicate path", `["hooks/run.sh","hooks/run.sh"]`},
 		{"git dir", `[".git/config"]`},
 		{"git uppercase", `[".GIT/HEAD"]`},
@@ -191,6 +196,18 @@ func TestManifestFilesValidationAndLoad(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("non-ASCII printable Unicode path loads while C1 control is rejected", func(t *testing.T) {
+		if _, err := validateManifestFilePath("hooks/run\u009b.sh"); err == nil || !strings.Contains(err.Error(), "control characters") {
+			t.Fatalf("validateManifestFilePath(U+009B) err = %v, want control characters error", err)
+		}
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, NativeManifest), `{"name":"unicode-ok","files":["docs/日本語.md"]}`)
+		writeFile(t, filepath.Join(root, "docs", "日本語.md"), "# Guide\n")
+		if _, err := Load(root, LoadOptions{}); err != nil {
+			t.Fatalf("Load(printable Unicode path) error = %v", err)
+		}
+	})
 }
 
 func TestHTTPManifestPreviewInstallAndUpdate(t *testing.T) {
@@ -564,6 +581,12 @@ func TestZipLocalRemoteWrapperSafetyAndUpdate(t *testing.T) {
 					{Name: "data.txt", Content: "SECOND"},
 				}),
 			},
+			{
+				name: "c1 control character entry u009b",
+				data: makeTestZip(t, []zipSpecEntry{
+					{Name: "hooks/run\u009b.sh", Content: "x"},
+				}),
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -648,6 +671,60 @@ func TestZipLocalRemoteWrapperSafetyAndUpdate(t *testing.T) {
 				t.Fatal("extractZip accepted >64 MiB extracted payload")
 			}
 		})
+	})
+
+	t.Run("local directory named example.zip keeps .zip suffix while archives strip it", func(t *testing.T) {
+		parent := t.TempDir()
+		localDir := filepath.Join(parent, "example.zip")
+		writeFile(t, filepath.Join(localDir, "skills", "hi", "SKILL.md"), "---\nname: hi\ndescription: Hi\n---\nHello\n")
+
+		dirStore := NewStore(t.TempDir())
+		dirPreview, err := dirStore.Preview(ctx, InstallOptions{Source: localDir, FromPerson: true})
+		if err != nil {
+			t.Fatalf("Preview(local dir example.zip) error = %v", err)
+		}
+		if dirPreview.Name != "example.zip" || !dirPreview.Source.Linked {
+			t.Fatalf("Preview(local dir example.zip) = %+v, want Name=\"example.zip\" Linked=true", dirPreview)
+		}
+		dirRec, err := dirStore.InstallPreviewed(PreviewedInstall{
+			PreviewID: dirPreview.ID,
+			Name:      dirPreview.Name,
+			Source:    dirPreview.Source.URL,
+			Commit:    dirPreview.Source.Commit,
+		})
+		if err != nil {
+			t.Fatalf("InstallPreviewed(local dir example.zip) error = %v", err)
+		}
+		if dirRec.Name != "example.zip" || !dirRec.Linked {
+			t.Fatalf("installed dir record = %+v, want Name=\"example.zip\" Linked=true", dirRec)
+		}
+
+		// Direct Store.Install on the directory also preserves "example.zip".
+		directDirStore := NewStore(t.TempDir())
+		directRec, err := directDirStore.Install(ctx, InstallOptions{Source: localDir})
+		if err != nil {
+			t.Fatalf("Install(local dir example.zip) error = %v", err)
+		}
+		if directRec.Name != "example.zip" || !directRec.Linked {
+			t.Fatalf("direct Install(local dir example.zip) = %+v, want Name=\"example.zip\" Linked=true", directRec)
+		}
+
+		// A local .zip archive file with the same name strips the .zip suffix.
+		archivePath := filepath.Join(t.TempDir(), "example.zip")
+		archiveBytes := makeTestZip(t, []zipSpecEntry{
+			{Name: "skills/hi/SKILL.md", Content: "---\nname: hi\ndescription: Hi\n---\nHello\n"},
+		})
+		if err := os.WriteFile(archivePath, archiveBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		zipStore := NewStore(t.TempDir())
+		zipPreview, err := zipStore.Preview(ctx, InstallOptions{Source: archivePath, FromPerson: true})
+		if err != nil {
+			t.Fatalf("Preview(local file example.zip) error = %v", err)
+		}
+		if zipPreview.Name != "example" || zipPreview.Source.Linked {
+			t.Fatalf("Preview(local file example.zip) = %+v, want Name=\"example\" Linked=false", zipPreview)
+		}
 	})
 }
 
@@ -769,11 +846,14 @@ func TestGitHubZipFallbackWhenGitMissing(t *testing.T) {
 		t.Fatalf("githubArchiveURL(slash ref) = %q, want unescaped slash", got)
 	}
 
-	ghZip := makeTestZip(t, []zipSpecEntry{
-		{Name: "several-main/README.md", Content: "Several plugins"},
-		{Name: "several-main/plugins/mood/.morph-plugin/plugin.json", Content: `{"name":"daily-mood","version":"1.0.0","hooks":"./hooks.json"}`},
-		{Name: "several-main/plugins/mood/hooks.json", Content: `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo mood"}]}]}}`},
-	})
+	buildGHZip := func(readme string) []byte {
+		return makeTestZip(t, []zipSpecEntry{
+			{Name: "several-main/README.md", Content: readme},
+			{Name: "several-main/plugins/mood/.morph-plugin/plugin.json", Content: `{"name":"daily-mood","version":"1.0.0","hooks":"./hooks.json"}`},
+			{Name: "several-main/plugins/mood/hooks.json", Content: `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo mood"}]}]}}`},
+		})
+	}
+	ghZip := buildGHZip("Several plugins")
 	slashZip := makeTestZip(t, []zipSpecEntry{
 		{Name: "r-release-1.2/sub/.morph-plugin/plugin.json", Content: `{"name":"slash-plugin","version":"1.2.0"}`},
 		{Name: "r-release-1.2/sub/skills/hi/SKILL.md", Content: "---\nname: hi\ndescription: Hi\n---\nHi\n"},
@@ -784,11 +864,12 @@ func TestGitHubZipFallbackWhenGitMissing(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		gotArchivePaths = append(gotArchivePaths, r.URL.Path)
+		currentGHZip := ghZip
 		mu.Unlock()
 		switch r.URL.Path {
 		case "/acme/several/archive/main.zip":
 			w.Header().Set("Content-Type", "application/zip")
-			_, _ = w.Write(ghZip)
+			_, _ = w.Write(currentGHZip)
 		case "/o/r/archive/release/1.2.zip":
 			w.Header().Set("Content-Type", "application/zip")
 			_, _ = w.Write(slashZip)
@@ -816,7 +897,8 @@ func TestGitHubZipFallbackWhenGitMissing(t *testing.T) {
 	})
 
 	t.Run("single segment ref with subdir", func(t *testing.T) {
-		store := NewStore(t.TempDir())
+		stateDir := t.TempDir()
+		store := NewStore(stateDir)
 		p, err := store.Preview(context.Background(), InstallOptions{
 			Source:     "https://github.com/acme/several/tree/main/plugins/mood",
 			FromPerson: true,
@@ -845,6 +927,41 @@ func TestGitHubZipFallbackWhenGitMissing(t *testing.T) {
 		loaded, err := store.Load(rec)
 		if err != nil || loaded.Version != "1.0.0" || len(loaded.Hooks[EventSessionStart]) != 1 {
 			t.Fatalf("loaded = %+v, %v", loaded, err)
+		}
+
+		// The staged digest must cover every file kept on install (the whole extracted checkout),
+		// not just the plugin subdirectory, so editing a sibling file changes the approved commit.
+		installedCheckout := filepath.Join(stateDir, DirName, rec.Name)
+		wholeDigest, err := stagedDigest(installedCheckout)
+		if err != nil {
+			t.Fatalf("stagedDigest(installedCheckout) error = %v", err)
+		}
+		subdirDigest, err := stagedDigest(store.Root(rec))
+		if err != nil {
+			t.Fatalf("stagedDigest(subdir) error = %v", err)
+		}
+		if p.Source.Commit != wholeDigest || p.Source.Commit == subdirDigest {
+			t.Fatalf("commit = %q, want whole checkout digest %q (not subdir-only %q)", p.Source.Commit, wholeDigest, subdirDigest)
+		}
+
+		mu.Lock()
+		ghZip = buildGHZip("Several plugins (edited sibling file)")
+		mu.Unlock()
+		t.Cleanup(func() {
+			mu.Lock()
+			ghZip = buildGHZip("Several plugins")
+			mu.Unlock()
+		})
+
+		pEdited, err := store.Preview(context.Background(), InstallOptions{
+			Source:     "https://github.com/acme/several/tree/main/plugins/mood",
+			FromPerson: true,
+		})
+		if err != nil {
+			t.Fatalf("Preview(after sibling edit) error = %v", err)
+		}
+		if pEdited.Source.Commit == p.Source.Commit {
+			t.Fatalf("editing sibling file outside subdir left commit unchanged (%q)", pEdited.Source.Commit)
 		}
 	})
 

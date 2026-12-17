@@ -435,24 +435,47 @@ func nameRecord(checkout string, record *Record) error {
 	}
 	record.Name = strings.TrimSpace(m.Name)
 	if record.Name == "" {
-		named := record.Subdir
-		if named == "" {
-			named = record.Source
-			named, _, _ = strings.Cut(named, "?")
-			named, _, _ = strings.Cut(named, "#")
-			named = strings.TrimSuffix(named, "/")
-			if strings.HasSuffix(strings.ToLower(named), ".git") {
-				named = named[:len(named)-4]
-			} else if strings.HasSuffix(strings.ToLower(named), ".zip") {
-				named = named[:len(named)-4]
-			}
-		}
-		record.Name = filepath.Base(filepath.FromSlash(named))
+		record.Name = defaultRecordName(*record)
 	}
 	if !ValidName(record.Name) {
 		return fmt.Errorf("invalid plugin name %q", record.Name)
 	}
 	return nil
+}
+
+func defaultRecordName(record Record) string {
+	if record.Subdir != "" {
+		return filepath.Base(filepath.FromSlash(record.Subdir))
+	}
+	if record.Linked {
+		return filepath.Base(record.Source)
+	}
+	named := record.Source
+	isURL := strings.Contains(named, "://")
+	if isURL {
+		named, _, _ = strings.Cut(named, "?")
+		named, _, _ = strings.Cut(named, "#")
+	}
+	named = strings.TrimSuffix(named, "/")
+	switch record.Kind {
+	case KindZip, KindArchive:
+		if strings.HasSuffix(strings.ToLower(named), ".zip") {
+			named = named[:len(named)-4]
+		}
+	case "", KindGit:
+		if strings.HasSuffix(strings.ToLower(named), ".git") {
+			named = named[:len(named)-4]
+		}
+	}
+	if isURL || strings.HasPrefix(named, "git@") {
+		if strings.HasPrefix(named, "git@") {
+			if _, rest, ok := strings.Cut(named, ":"); ok && rest != "" {
+				named = rest
+			}
+		}
+		return filepath.Base(filepath.FromSlash(named))
+	}
+	return filepath.Base(named)
 }
 
 // hasPluginFiles reports whether root, a folder without a manifest, is still a plugin: one with a

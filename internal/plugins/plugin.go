@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/quailyquaily/mistermorph/skills"
 )
@@ -248,14 +249,21 @@ func validateManifestFiles(manifestFile string, raw []string) ([]string, error) 
 	return out, nil
 }
 
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
 func validateManifestFilePath(entry string) (string, error) {
 	if entry == "" || strings.TrimSpace(entry) == "" {
 		return "", fmt.Errorf("path cannot be empty")
 	}
-	for _, r := range entry {
-		if r < 0x20 || r == 0x7f {
-			return "", fmt.Errorf("path contains control characters")
-		}
+	if hasControlChar(entry) {
+		return "", fmt.Errorf("path contains control characters")
 	}
 	if strings.ContainsRune(entry, '\\') {
 		return "", fmt.Errorf("path must use forward slashes")

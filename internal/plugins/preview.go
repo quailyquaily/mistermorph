@@ -195,7 +195,7 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 	}
 	commit := fetched.commit
 	if !fetched.linked && commit == "" {
-		commit, err = stagedDigest(root)
+		commit, err = stagedDigest(fetched.checkout)
 		if err != nil {
 			return Preview{}, err
 		}
