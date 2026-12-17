@@ -137,17 +137,20 @@ test("Plugins: browsing a local folder, upgrading an installed plugin, and previ
     keep_enabled: true,
   });
 
-  // 2) Picking a local folder via the folder picker button and replacing an already-installed plugin from `+`.
+  // 2) Picking a local folder via "Load from folder" previews directly without a second Preview click, and replaces an already-installed plugin from `+`.
   await app.press("id:plugins-pane-close");
   await app.waitFor("id:plugins-pane", { state: "gone" });
   await app.press("id:plugins-add");
-  await app.waitFor("id:plugins-source-browse");
-  await app.press("id:plugins-source-browse");
+  await app.waitFor("id:plugins-load-folder");
+  // The URL field is clean: no embedded folder icon button.
+  expect(app.shows("id:plugins-source-browse")).toBe(false);
+  expect(app.shows("id:plugins-upload-zip")).toBe(true);
+  await app.press("id:plugins-load-folder");
   await app.waitFor("id:workspace-row-/home/u/morph-plugins/adeck");
   await app.press("id:workspace-row-/home/u/morph-plugins/adeck");
   await app.press("id:workspace-confirm");
-  await app.waitFor("id:plugins-preview");
-  await app.press("id:plugins-preview");
+  // Transitions straight to ChatPluginInstallPreview once the folder picker closes.
+  await app.waitFor("id:workspace-dir-picker-scrim", { state: "gone" });
   await app.waitFor("text:Replaces the installed plugin adeck 0.5.0 (https://github.com/acme/adeck.git) (keeps its data).");
   await app.press("id:plugins-install");
   await app.waitFor("text:0.6.0-local");
@@ -157,6 +160,140 @@ test("Plugins: browsing a local folder, upgrading an installed plugin, and previ
     source: "/home/u/morph-plugins/adeck",
     commit: "",
     replace: true,
+  });
+});
+
+test("Plugins: Upload ZIP file uploads directly to preview-archive (local and remote proxy), releases file handle, and archive plugins hide Update", async () => {
+  const ZIP_PREVIEW = {
+    preview_id: "pp_zip",
+    name: "zip-pack",
+    version: "1.0.0",
+    description: "Uploaded ZIP plugin.",
+    source: { url: "zip-pack.zip", commit: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
+    skills: [{ name: "zip-pack:hello", description: "Says hello." }],
+    hooks: [{ event: "Stop", command: "bash hooks/stop.sh" }],
+    expires_at: "2099-01-01T00:00:00Z",
+  };
+  const ARCHIVE_PLUGIN = {
+    name: "zip-pack",
+    source: "zip-pack.zip",
+    kind: "archive",
+    enabled: true,
+    version: "1.0.0",
+    description: "Uploaded ZIP plugin.",
+    skills: [{ name: "zip-pack:hello", description: "Says hello." }],
+    hooks: ["Stop"],
+  };
+  const ZIP_URL_PLUGIN = {
+    name: "remote-zip",
+    source: "https://example.test/remote-zip.zip",
+    kind: "zip",
+    enabled: true,
+    version: "1.0.0",
+    skills: [],
+    hooks: [],
+  };
+  const MANIFEST_PLUGIN = {
+    name: "web-manifest",
+    source: "https://example.test/web-manifest",
+    kind: "manifest",
+    enabled: true,
+    version: "1.0.0",
+    skills: [],
+    hooks: [],
+  };
+  const PICKED_ZIP = { id: "f-zip-1", name: "zip-pack.zip", size: 1024, type: "application/zip", preview: "" };
+
+  let uploadAttempt = 0;
+  const { app, calls } = await openFixture({
+    view: "plugins",
+    api: {
+      "GET /settings/plugins": list(ZIP_URL_PLUGIN, MANIFEST_PLUGIN),
+      "POST /settings/plugins/install": list(ARCHIVE_PLUGIN, ZIP_URL_PLUGIN, MANIFEST_PLUGIN),
+    },
+    host: {
+      "morph.file.pick": [PICKED_ZIP],
+      "morph.file.upload": () => {
+        uploadAttempt += 1;
+        if (uploadAttempt === 1) {
+          return { ok: false, status: 400, statusText: "Bad Request", body: JSON.stringify({ ok: false, error: "invalid zip archive" }) };
+        }
+        return { ok: true, status: 200, statusText: "OK", body: JSON.stringify({ ok: true, preview: ZIP_PREVIEW }) };
+      },
+      "morph.file.release": null,
+    },
+  });
+
+  await app.waitFor("label:remote-zip");
+  // Remote .zip and manifest URL plugins keep Update visible.
+  await app.press("label:remote-zip");
+  await app.waitFor("id:plugins-update");
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
+  await app.press("label:web-manifest");
+  await app.waitFor("id:plugins-update");
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
+
+  // Open `+`, try Upload ZIP file: first attempt surfaces error and still releases the picked file.
+  await app.press("id:plugins-add");
+  await app.waitFor("id:plugins-upload-zip");
+  await app.press("id:plugins-upload-zip");
+  await app.waitFor("text:invalid zip archive");
+  const pickCall = app.host.calls().find((c) => c.name === "morph.file.pick");
+  expect(pickCall?.data).toEqual({ accept: ".zip,application/zip", multiple: false });
+  const uploadCall = app.host.calls().find((c) => c.name === "morph.file.upload");
+  expect(uploadCall?.data).toEqual({
+    id: "f-zip-1",
+    url: "http://console.test/api/settings/plugins/preview-archive",
+    method: "POST",
+    headers: { Authorization: "Bearer token-1" },
+    field: "file",
+  });
+  expect(app.host.calls().filter((c) => c.name === "morph.file.release").length).toBe(1);
+
+  // Second attempt succeeds and transitions directly to the install preview card.
+  await app.press("id:plugins-upload-zip");
+  await app.waitFor("text:bash hooks/stop.sh");
+  expect(app.host.calls().filter((c) => c.name === "morph.file.release").length).toBe(2);
+
+  await app.press("id:plugins-install");
+  await app.waitFor("text:Uploaded ZIP plugin.");
+  expect(calls.filter((c) => c.path === "/settings/plugins/install").at(-1)?.json).toEqual({
+    preview_id: "pp_zip",
+    name: "zip-pack",
+    source: "zip-pack.zip",
+    commit: ZIP_PREVIEW.source.commit,
+  });
+  // Uploaded archive plugin has Remove, but hides Update.
+  expect(app.shows("id:plugins-remove")).toBe(true);
+  expect(app.shows("id:plugins-update")).toBe(false);
+
+  // Remote endpoint uploads go through /api/proxy?endpoint=<ref>&uri=/settings/plugins/preview-archive.
+  const remote = await openFixture({
+    view: "plugins",
+    params: { endpointRef: "ep_remote" },
+    api: {
+      "GET /proxy": list(),
+    },
+    host: {
+      "morph.file.pick": [PICKED_ZIP],
+      "morph.file.upload": { ok: true, status: 200, statusText: "OK", body: JSON.stringify({ ok: true, preview: ZIP_PREVIEW }) },
+      "morph.file.release": null,
+    },
+  });
+  await remote.app.waitFor("No plugins");
+  await remote.app.press("id:plugins-add");
+  await remote.app.waitFor("id:plugins-upload-zip");
+  await remote.app.press("id:plugins-upload-zip");
+  await remote.app.waitFor("text:bash hooks/stop.sh");
+  const remoteUpload = remote.app.host.calls().find((c) => c.name === "morph.file.upload");
+  expect(remoteUpload?.data).toEqual({
+    id: "f-zip-1",
+    url: "http://console.test/api/proxy?endpoint=ep_remote&uri=%2Fsettings%2Fplugins%2Fpreview-archive",
+    method: "POST",
+    headers: { Authorization: "Bearer token-1" },
+    field: "file",
   });
 });
 

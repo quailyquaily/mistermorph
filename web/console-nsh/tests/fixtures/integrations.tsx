@@ -298,7 +298,7 @@ function PluginsScenario() {
   return (
     <View class="flex-1 flex-row">
       <View class="flex-1 p-4">
-        <PluginsPanel endpointRef={LOCAL} paneTarget={pane} />
+        <PluginsPanel endpointRef={option("endpointRef", LOCAL)} paneTarget={pane} />
       </View>
       <PaneOutlet target={pane} />
     </View>
