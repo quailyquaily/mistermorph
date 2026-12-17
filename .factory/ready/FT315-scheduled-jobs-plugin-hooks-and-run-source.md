@@ -78,3 +78,11 @@ What was built:
 - `docs/plugins.md`: documents `MISTERMORPH_RUN_SOURCE` and the per-run-kind hook behaviour.
 
 Decisions: as the plan. Installs: none. Test result: `gofmt` clean, `go vet ./...` and `go test ./...` pass (verified by the manager on the pushed commit). Not checked: Windows-only paths (the hook tests skip there) and Console UI (no Console sources touched). No files written outside the worktree and `$TMPDIR`.
+
+## factory · review · 2026-12-18 00:33
+head: 9a63e4240a882aa6b53f3348dff65421bde7fa39
+verdict: pass
+notes:
+- [P2] internal/channelruntime/awareness/run.go:850: run entry points without a `TopicContextScope` (Telegram, Slack, …) pass an empty conversation key, so each run of the same scheduled job mints a fresh `run:<UUID>` and repeats `SessionStart`; "once per job topic" only holds for entries that supply a stable conversation key.
+- [P3] internal/plugins/runtime.go:196: with no enabled plugins but a conversation key present, `ToolEnvWithSource` still adds `MISTERMORPH_RUN_SOURCE`; this differs from the plan's "behaviour exactly as before" wording for the no-enabled-plugins case. Session vars are otherwise unchanged and no hooks run.
+- [P3] docs/plugins.md:242: the docs describe every scheduled job as running plugin hooks, but a job that specifies `coder` goes straight into `runDirectCoderAwarenessTask` and skips them; the exception should be noted.
