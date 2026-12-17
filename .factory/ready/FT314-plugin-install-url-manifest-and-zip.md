@@ -209,3 +209,13 @@ notes:
 **Test result.** `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes. Fresh (`-count=1`): `internal/plugins` 8.4s ok, `cmd/mistermorph/consolecmd` 69.1s ok. No Console frontend file changed this round, so `nsh check` / `scripts/test.sh` were not re-run; the 17 pre-existing `nsh 0.9.0` hit-testing failures in the round-1 record are unrelated to this branch.
 
 **Not checked.** No live `github.com` fetch, and no real remote `git clone`: the slash-ref fallback and the clone rebind/redirect paths run against local `httptest` / TLS servers.
+
+## factory · review · 2026-12-17 22:41
+head: 694a7fb50a1cb375acbca01625a80e6d75bc37eb
+verdict: pass
+notes:
+- [P2] internal/plugins/preview.go:198: when the GitHub ZIP fallback installs a subdirectory, the staged digest covers only the plugin subdirectory while the install keeps the whole repository, so editing a sibling file changes what is installed without changing the approved `commit`. The digest must cover every file the install actually keeps.
+- [P2] cmd/mistermorph/consolecmd/serve.go:1325: the proxy path forwarding a raw `application/zip` body drops the upload's filename, so the preview's `Source` becomes the fallback `uploaded.zip` instead of the uploaded name. The proxy must pass the filename through; the `multipart/form-data` path keeps it.
+- [P3] internal/plugins/store.go:446: a local plugin directory named `example.zip` is recorded as `example`; only archive sources should have the `.zip` suffix stripped, a directory link keeps its own name.
+- [P3] internal/plugins/plugin.go:256: the manifest path check rejects ASCII control characters but not Unicode C1 ones; a declared path containing U+009B is accepted. Declared file paths must reject control characters by Unicode category, not by byte range alone.
+- [P3] Console test baseline: with the installed nsh 0.9.0, `web/console-nsh/scripts/test.sh` fails 17 files / 32 cases (e.g. `tests/android.test.tsx:163`) on this branch and identically on a clean `origin/master` worktree; the FT314 plugin-panel cases pass 9/9. Pre-existing environment mismatch, not a regression.
