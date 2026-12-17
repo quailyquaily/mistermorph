@@ -1947,7 +1947,7 @@ export function ProgressBar(props: { value?: number; indeterminate?: boolean; to
 export interface TabItem {
   id: string;
   label: string;
-  count?: number;
+  count?: number | string;
   disabled?: boolean;
   icon?: IconName;
   /** The option's test id (its press target). */
@@ -2024,6 +2024,8 @@ export function Tabs(props: {
   iconOnly?: boolean;
   /** Tight options and 12pt labels (AppTabs under 380pt); on by itself in windows narrower than 380pt. */
   narrow?: boolean;
+  /** Rendered on the dark terminal surface (Workbench `#1b1f3b`), independent of the app theme. */
+  dark?: boolean;
   accessibilityLabel?: string;
   class?: string;
   /** The strip's test id; its scroller is `<testID>-scroll`. */
@@ -2228,7 +2230,7 @@ export function Tabs(props: {
               itemFrames[item().id] = event.bounds;
               tellItem(item().id);
             }}
-            class={`group h-9 shrink-0 flex-row items-center justify-center ${CONTROL_CORNERS} focus-visible:bg-hover disabled:opacity-50`}
+            class={`group h-9 shrink-0 flex-row items-center justify-center ${CONTROL_CORNERS} ${props.dark ? "focus-visible:bg-white/10" : "focus-visible:bg-hover"} disabled:opacity-50`}
             style={{ minWidth: shares()?.[item().id] ?? 0 }}
           >
             {/* The option's own content, at its own width whatever share it is given. */}
@@ -2239,20 +2241,38 @@ export function Tabs(props: {
               onLayout={(event) => setNatural(item().id, event.bounds.size.width)}
             >
               <If when={item().icon}>
-                <Icon name={item().icon!} size={16} color={props.value === item().id ? "ink" : "muted-foreground"} />
+                <If
+                  when={props.dark}
+                  else={<Icon name={item().icon!} size={16} color={props.value === item().id ? "ink" : "muted-foreground"} />}
+                >
+                  <Image
+                    src={ICONS[item().icon!]}
+                    class="overflow-hidden"
+                    accessibilityElementsHidden
+                    style={{ width: 16, height: 16, tintColor: props.value === item().id ? "#e8eef5" : "#d5e0ec8c" }}
+                  />
+                </If>
               </If>
               <If when={!(props.iconOnly && item().icon)}>
                 <Text
                   class={`${narrow() ? "text-xs text-(--text-xs) leading-(--leading-16-8)" : "text-sm text-(--text-sm) leading-(--leading-19-6)"} font-medium transition-colors duration-120 ${
-                    props.value === item().id ? "text-ink" : "text-muted-foreground group-hover:text-foreground"
+                    props.dark
+                      ? props.value === item().id
+                        ? "text-[#e8eef5]"
+                        : "text-[#d5e0ec8c] group-hover:text-[#e8eef5]"
+                      : props.value === item().id
+                        ? "text-ink"
+                        : "text-muted-foreground group-hover:text-foreground"
                   }`}
                   style={{ numberOfLines: 1 }}
                 >
                   {item().label}
                 </Text>
               </If>
-              <If when={item().count !== undefined}>
-                <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{String(item().count)}</Text>
+              <If when={item().count !== undefined && item().count !== ""}>
+                <Text class={`font-mono text-xs text-(--text-xs) ${props.dark ? "text-[#d5e0ecb2]" : "text-muted-foreground"}`}>
+                  {String(item().count)}
+                </Text>
               </If>
             </View>
           </View>
@@ -2261,7 +2281,7 @@ export function Tabs(props: {
       <SagRule
         center={() => (current() ? current()!.x + current()!.w / 2 : null)}
         half={sagHalf(Math.min(current()?.w ?? 38, 64))}
-        color={String(token("line-soft"))}
+        color={props.dark ? "rgba(232, 238, 245, 0.16)" : String(token("line-soft"))}
         class="absolute bottom-0 left-0 right-0 h-[7px]"
       />
     </View>
