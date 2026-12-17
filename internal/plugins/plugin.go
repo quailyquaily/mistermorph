@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -135,6 +136,8 @@ type manifest struct {
 	Canvas json.RawMessage `json:"canvas"`
 	// Config is read from a native manifest only.
 	Config json.RawMessage `json:"config"`
+	// Files is an optional list of relative POSIX file paths in a native manifest.
+	Files json.RawMessage `json:"files"`
 
 	// file is the manifest's path under the plugin's folder; "" when the plugin has none.
 	file   string
@@ -164,7 +167,7 @@ func readManifest(root string) (manifest, error) {
 		}
 		m.file, m.native = rel, rel == NativeManifest
 		if !m.native {
-			m.Env, m.Canvas, m.Config = nil, nil, nil
+			m.Env, m.Canvas, m.Config, m.Files = nil, nil, nil, nil
 		}
 		return m, nil
 	}
@@ -187,6 +190,101 @@ func manifestEnv(m manifest) (map[string]string, error) {
 		out[name] = value
 	}
 	return out, nil
+}
+
+// parseManifestFiles parses and validates the optional "files" array of a native manifest.
+// It returns (files, declared, err), where declared is true when "files" was set to a non-null value.
+func parseManifestFiles(m manifest) ([]string, bool, error) {
+	if !m.native || len(m.Files) == 0 {
+		return nil, false, nil
+	}
+	trimmed := strings.TrimSpace(string(m.Files))
+	if trimmed == "" || trimmed == "null" {
+		return nil, false, nil
+	}
+	var raw []string
+	if err := json.Unmarshal(m.Files, &raw); err != nil {
+		return nil, false, fmt.Errorf("%s: files must be an array of relative file paths: %w", m.file, err)
+	}
+	files, err := validateManifestFiles(m.file, raw)
+	if err != nil {
+		return nil, false, err
+	}
+	return files, true, nil
+}
+
+func validateManifestFiles(manifestFile string, raw []string) ([]string, error) {
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		norm, err := validateManifestFilePath(entry)
+		if err != nil {
+			return nil, fmt.Errorf("%s: files entry %q: %w", manifestFile, entry, err)
+		}
+		if seen[norm] {
+			return nil, fmt.Errorf("%s: files contains duplicate path %q", manifestFile, norm)
+		}
+		seen[norm] = true
+		out = append(out, norm)
+	}
+	return out, nil
+}
+
+func validateManifestFilePath(entry string) (string, error) {
+	if entry == "" || strings.TrimSpace(entry) == "" {
+		return "", fmt.Errorf("path cannot be empty")
+	}
+	for _, r := range entry {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("path contains control characters")
+		}
+	}
+	if strings.ContainsRune(entry, '\\') {
+		return "", fmt.Errorf("path must use forward slashes")
+	}
+	if strings.HasPrefix(entry, "/") {
+		return "", fmt.Errorf("path must be relative")
+	}
+	if strings.HasSuffix(entry, "/") {
+		return "", fmt.Errorf("path must name a file, not a directory")
+	}
+	parts := strings.Split(entry, "/")
+	for i, seg := range parts {
+		if seg == "" {
+			return "", fmt.Errorf("path contains empty segment")
+		}
+		if seg == "." || seg == ".." {
+			return "", fmt.Errorf("path cannot contain %q segments", seg)
+		}
+		if i == 0 && strings.EqualFold(seg, ".git") {
+			return "", fmt.Errorf("path cannot reference .git")
+		}
+	}
+	clean := path.Clean(entry)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", fmt.Errorf("path escapes plugin root")
+	}
+	return clean, nil
+}
+
+func verifyManifestFiles(root, manifestFile string, files []string) error {
+	for _, rel := range files {
+		full, ok := insideRoot(root, rel)
+		if !ok {
+			return fmt.Errorf("%s: listed file %q escapes plugin root", manifestFile, rel)
+		}
+		info, err := os.Lstat(full)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return fmt.Errorf("%s: listed file %q does not exist", manifestFile, rel)
+			}
+			return fmt.Errorf("%s: listed file %q: %w", manifestFile, rel, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s: listed file %q is not a regular file", manifestFile, rel)
+		}
+	}
+	return nil
 }
 
 // LoadOptions change how a folder is read as a plugin.
@@ -212,6 +310,13 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	m, err := readManifest(root)
 	if err != nil {
 		return nil, err
+	}
+	if files, hasFiles, err := parseManifestFiles(m); err != nil {
+		return nil, err
+	} else if hasFiles {
+		if err := verifyManifestFiles(root, m.file, files); err != nil {
+			return nil, err
+		}
 	}
 	name := strings.TrimSpace(opts.Name)
 	if name == "" {

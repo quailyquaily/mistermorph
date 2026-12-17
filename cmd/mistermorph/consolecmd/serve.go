@@ -700,13 +700,16 @@ func consoleBodyReadTimeout(r *http.Request, apiPrefix string) time.Duration {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return 0
 	}
+	if r.URL != nil && r.URL.Path == apiPrefix+"/settings/plugins/preview-archive" {
+		return serverpolicy.UploadBodyReadTimeout
+	}
 	if r.URL != nil && r.URL.Path == apiPrefix+"/proxy" {
-		if target, err := url.Parse(strings.TrimSpace(r.URL.Query().Get("uri"))); err == nil && (target.Path == "/files/upload" || target.Path == "/voice/transcribe") {
+		if target, err := url.Parse(strings.TrimSpace(r.URL.Query().Get("uri"))); err == nil && (target.Path == "/files/upload" || target.Path == "/voice/transcribe" || target.Path == "/settings/plugins/preview-archive") {
 			return serverpolicy.UploadBodyReadTimeout
 		}
 	}
 	basePath := strings.TrimSuffix(apiPrefix, "/api")
-	if r.URL != nil && (r.URL.Path == basePath+consoleRuntimeAPIPath+"/files/upload" || r.URL.Path == basePath+consoleRuntimeAPIPath+"/voice/transcribe") {
+	if r.URL != nil && (r.URL.Path == basePath+consoleRuntimeAPIPath+"/files/upload" || r.URL.Path == basePath+consoleRuntimeAPIPath+"/voice/transcribe" || r.URL.Path == basePath+consoleRuntimeAPIPath+"/settings/plugins/preview-archive") {
 		return serverpolicy.UploadBodyReadTimeout
 	}
 	return serverpolicy.BodyReadTimeout
@@ -1293,6 +1296,8 @@ func (s *server) handleProxy(w http.ResponseWriter, r *http.Request) {
 			maxBodyBytes = daemonruntime.FileUploadMaxRequestBytes
 		case "/voice/transcribe":
 			maxBodyBytes = 26 << 20
+		case "/settings/plugins/preview-archive":
+			maxBodyBytes = plugins.MaxArchiveUploadRequestBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		body, err = io.ReadAll(r.Body)

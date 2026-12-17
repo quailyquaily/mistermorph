@@ -24,9 +24,11 @@ const DirName = "plugins"
 // Record is an installed plugin as the index keeps it.
 type Record struct {
 	Name string `json:"name"`
-	// Source is what it was installed from: a git URL or a local folder.
+	// Source is what it was installed from: a git URL, an HTTP(S) URL, a local path, or an uploaded filename.
 	Source string `json:"source"`
-	// Linked plugins are read from Source in place; the others are clones under the store.
+	// Kind is the install transport: "" / "git", "zip", "manifest", or "archive".
+	Kind string `json:"kind,omitempty"`
+	// Linked plugins are read from Source in place; the others live under the store.
 	Linked bool `json:"linked,omitempty"`
 	// Builtin plugins come inside the program (builtin.go): they are not fetched, updated or
 	// removed, only switched on and off.
@@ -227,16 +229,17 @@ func resolveLocalCandidate(source string) (string, bool) {
 	return source, true
 }
 
-// ParseSource reads what a person gives as a plugin's source: a folder on this machine, or a git
-// URL. A link to a folder of a GitHub repository (.../tree/<branch>/<folder>) names the plugin in
-// that folder; the repository's default branch is the one taken, whatever branch the link names.
+// ParseSource reads what a person gives as a plugin's source: a folder or .zip archive on this
+// machine, an HTTP(S) manifest/zip URL, or a git URL. A link to a folder of a GitHub repository
+// (.../tree/<branch>/<folder>) names the plugin in that folder; the repository's default branch is
+// the one taken when cloned with git.
 func ParseSource(source string) (Source, error) {
 	source = strings.TrimSpace(source)
 	if source == "" {
 		return Source{}, errors.New("no plugin source given")
 	}
 	if candidate, ok := resolveLocalCandidate(source); ok && candidate != "" {
-		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+		if info, err := os.Stat(candidate); err == nil && (info.IsDir() || isLocalZipFile(candidate, info)) {
 			abs, err := filepath.Abs(candidate)
 			if err != nil {
 				return Source{}, err
@@ -245,37 +248,28 @@ func ParseSource(source string) (Source, error) {
 		}
 	}
 	if looksLikeLocalSource(source) {
-		return Source{}, fmt.Errorf("there is no folder at %s", source)
+		return Source{}, fmt.Errorf("there is no folder or .zip archive at %s", source)
 	}
-	for _, prefix := range []string{"https://github.com/", "http://github.com/", "github.com/"} {
-		rest, ok := strings.CutPrefix(source, prefix)
-		if !ok {
-			continue
+	if owner, repo, _, subdir, isGH, ghErr := parseGitHubRepoURL(source); isGH {
+		if ghErr != nil {
+			return Source{}, ghErr
 		}
-		rest, _, _ = strings.Cut(rest, "?")
-		rest, _, _ = strings.Cut(rest, "#")
-		parts := strings.Split(strings.Trim(rest, "/"), "/")
-		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-			return Source{}, fmt.Errorf("%s names no repository", source)
-		}
-		out := Source{URL: "https://github.com/" + parts[0] + "/" + strings.TrimSuffix(parts[1], ".git") + ".git"}
-		// owner/repo/tree/<branch>/<folder...>
-		if len(parts) > 4 && parts[2] == "tree" {
-			out.Subdir = strings.Join(parts[4:], "/")
-		}
-		return out, nil
+		return Source{
+			URL:    "https://github.com/" + owner + "/" + repo + ".git",
+			Subdir: subdir,
+		}, nil
 	}
 	if strings.Contains(source, "://") || strings.HasPrefix(source, "git@") {
 		return Source{URL: source}, nil
 	}
-	return Source{}, fmt.Errorf("%q is neither a folder on this machine nor a git URL", source)
+	return Source{}, fmt.Errorf("%q is neither a folder on this machine nor a valid URL", source)
 }
 
 // Install adds a plugin, enabled, without asking: the command line, the Console and a conversation
 // show a Preview first and install that. A local folder is linked: it is read in place and later
-// changes to it apply. Anything else is cloned with git.
+// changes to it apply. Archives, HTTP manifests, and git repositories are copied into the store.
 func (s *Store) Install(ctx context.Context, opts InstallOptions) (Record, error) {
-	from, err := ParseSource(opts.Source)
+	plan, err := classifySource(opts.Source, true)
 	if err != nil {
 		return Record{}, err
 	}
@@ -283,29 +277,33 @@ func (s *Store) Install(ctx context.Context, opts InstallOptions) (Record, error
 	if _, err := s.List(); err != nil {
 		return Record{}, err
 	}
-	record := Record{Enabled: true, InstalledAt: time.Now().UTC().Format(time.RFC3339)}
-	var checkout string
-	if from.Local != "" {
-		record.Source, record.Linked, checkout = from.Local, true, from.Local
-	} else {
-		record.Source, record.Subdir = from.URL, from.Subdir
+	var staging string
+	if plan.mode != sourceModeLocalDir {
 		if err := os.MkdirAll(s.dir, 0o700); err != nil {
 			return Record{}, err
 		}
-		staging, err := os.MkdirTemp(s.dir, ".install-")
+		staging, err = os.MkdirTemp(s.dir, ".install-")
 		if err != nil {
 			return Record{}, err
 		}
 		defer os.RemoveAll(staging)
-		checkout = filepath.Join(staging, "repo")
-		if err := git(ctx, "", "clone", "--depth", "1", "--", record.Source, checkout); err != nil {
-			return Record{}, err
-		}
 	}
-	if err := nameRecord(checkout, &record); err != nil {
+	fetched, err := fetchPluginSource(ctx, plan, staging, true)
+	if err != nil {
 		return Record{}, err
 	}
-	return s.adoptWith(record, checkout, adoptOptions{replace: opts.Replace})
+	record := Record{
+		Source:      fetched.sourceURL,
+		Kind:        fetched.kind,
+		Linked:      fetched.linked,
+		Subdir:      fetched.subdir,
+		Enabled:     true,
+		InstalledAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := nameRecord(fetched.checkout, &record); err != nil {
+		return Record{}, err
+	}
+	return s.adoptWith(record, fetched.checkout, adoptOptions{replace: opts.Replace})
 }
 
 type adoptOptions struct {
@@ -439,7 +437,15 @@ func nameRecord(checkout string, record *Record) error {
 	if record.Name == "" {
 		named := record.Subdir
 		if named == "" {
-			named = strings.TrimSuffix(strings.TrimSuffix(record.Source, "/"), ".git")
+			named = record.Source
+			named, _, _ = strings.Cut(named, "?")
+			named, _, _ = strings.Cut(named, "#")
+			named = strings.TrimSuffix(named, "/")
+			if strings.HasSuffix(strings.ToLower(named), ".git") {
+				named = named[:len(named)-4]
+			} else if strings.HasSuffix(strings.ToLower(named), ".zip") {
+				named = named[:len(named)-4]
+			}
 		}
 		record.Name = filepath.Base(filepath.FromSlash(named))
 	}
@@ -523,8 +529,8 @@ func (s *Store) Remove(name string) error {
 	})
 }
 
-// Update brings a cloned plugin to its source's latest commit. A linked plugin has nothing to
-// update: it is read in place.
+// Update brings an installed plugin up to date from its source. A linked plugin has nothing to
+// update (it is read in place); an uploaded archive has no remote source and is refused.
 func (s *Store) Update(ctx context.Context, name string) error {
 	records, err := s.List()
 	if err != nil {
@@ -541,6 +547,18 @@ func (s *Store) Update(ctx context.Context, name string) error {
 	if r.Linked {
 		return nil
 	}
+	if r.Kind == KindArchive {
+		return fmt.Errorf("plugin %q was installed from an uploaded archive and has no remote source to update from", r.Name)
+	}
+	if r.Kind == KindZip || r.Kind == KindManifest {
+		return s.updateByRefetch(ctx, r)
+	}
+	// Git plugin: if git is absent and this is a GitHub URL, fall back to re-fetching the archive.
+	if _, err := lookPathGit(); err != nil {
+		if _, _, _, _, isGH, ghErr := parseGitHubRepoURL(r.Source); isGH && ghErr == nil {
+			return s.updateByRefetch(ctx, r)
+		}
+	}
 	// The fetch can take minutes: the index is not held meanwhile, and is read again for the save,
 	// so what others changed in that time stays.
 	dir := filepath.Join(s.dir, r.Name)
@@ -554,4 +572,39 @@ func (s *Store) Update(ctx context.Context, name string) error {
 		records[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		return records, nil
 	})
+}
+
+func (s *Store) updateByRefetch(ctx context.Context, existing Record) error {
+	plan, err := planForExistingRecord(existing)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(s.dir, ".update-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+
+	fetched, err := fetchPluginSource(ctx, plan, staging, true)
+	if err != nil {
+		return err
+	}
+	updated := Record{
+		Name:        existing.Name,
+		Source:      fetched.sourceURL,
+		Kind:        fetched.kind,
+		Subdir:      fetched.subdir,
+		Enabled:     existing.Enabled,
+		InstalledAt: existing.InstalledAt,
+	}
+	if err := nameRecord(fetched.checkout, &updated); err != nil {
+		return err
+	}
+	// Preserve the installed plugin's registered name on in-place update.
+	updated.Name = existing.Name
+	_, err = s.adoptWith(updated, fetched.checkout, adoptOptions{replace: true, keepEnabled: true})
+	return err
 }
