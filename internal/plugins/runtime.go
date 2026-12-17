@@ -131,9 +131,16 @@ type Run struct {
 	plugins []*Plugin
 }
 
-// Begin returns the plugins for a run of the conversation key (with its workspace, if any), or
-// nil when none is installed and enabled.
+// Begin returns the plugins for an interactive chat run of the conversation key (with its
+// workspace, if any), or nil when none is installed and enabled.
 func (rt *Runtime) Begin(log *slog.Logger, key, projectDir string) *Run {
+	return rt.BeginWithSource(log, key, projectDir, RunSourceChat)
+}
+
+// BeginWithSource returns the plugins for a run of the conversation key with the given run source
+// ("chat", "cron", "poke", ...), or nil when none is installed and enabled. An empty runSource
+// defaults to RunSourceChat.
+func (rt *Runtime) BeginWithSource(log *slog.Logger, key, projectDir, runSource string) *Run {
 	if rt == nil {
 		return nil
 	}
@@ -152,7 +159,12 @@ func (rt *Runtime) Begin(log *slog.Logger, key, projectDir string) *Run {
 		rt:      rt,
 		log:     log,
 		plugins: plugins,
-		session: Session{ID: SessionID(key), Key: key, ProjectDir: strings.TrimSpace(projectDir)},
+		session: Session{
+			ID:         SessionID(key),
+			Key:        key,
+			ProjectDir: strings.TrimSpace(projectDir),
+			RunSource:  normalizeRunSource(runSource),
+		},
 	}
 }
 
@@ -165,7 +177,7 @@ func (r *Run) Skills() []Skill {
 	return out
 }
 
-func toolEnv(plugins []*Plugin, stateDir, key string) map[string]string {
+func toolEnv(plugins []*Plugin, stateDir, key, runSource string) map[string]string {
 	env := map[string]string{}
 	for _, p := range plugins {
 		for name, value := range p.ownEnv() {
@@ -181,13 +193,20 @@ func toolEnv(plugins []*Plugin, stateDir, key string) map[string]string {
 	if bin := selfPath(); bin != "" {
 		env[EnvBin] = bin
 	}
+	env[EnvRunSource] = normalizeRunSource(runSource)
 	return env
 }
 
 // ToolEnv is what the shell tools add to a command's environment for a run recorded under key
-// that does not run plugin hooks (such as a scheduled job's topic): the conversation's key, the
-// state folder and the enabled plugins' own env.
+// that does not run plugin hooks: the conversation's key, the state folder, the default run source
+// ("chat"), and the enabled plugins' own env.
 func (rt *Runtime) ToolEnv(log *slog.Logger, key string) map[string]string {
+	return rt.ToolEnvWithSource(log, key, RunSourceChat)
+}
+
+// ToolEnvWithSource is like ToolEnv with an explicit run source (such as "heartbeat"). An empty
+// runSource defaults to RunSourceChat.
+func (rt *Runtime) ToolEnvWithSource(log *slog.Logger, key, runSource string) map[string]string {
 	if rt == nil {
 		return nil
 	}
@@ -199,12 +218,20 @@ func (rt *Runtime) ToolEnv(log *slog.Logger, key string) map[string]string {
 	if len(plugins) == 0 && key == "" {
 		return nil
 	}
-	return toolEnv(plugins, rt.store.stateDir, key)
+	return toolEnv(plugins, rt.store.stateDir, key, runSource)
 }
 
 // Env is what the shell tools add to a command's environment in this run.
 func (r *Run) Env() map[string]string {
-	return toolEnv(r.plugins, r.rt.store.stateDir, r.session.Key)
+	return toolEnv(r.plugins, r.rt.store.stateDir, r.session.Key, r.session.RunSource)
+}
+
+func sessionStartSource(runSource string) string {
+	src := normalizeRunSource(runSource)
+	if src == RunSourceChat {
+		return "startup"
+	}
+	return src
 }
 
 // PromptBlock is the system prompt's part about plugins: how to read them here, and what their
@@ -214,9 +241,10 @@ func (r *Run) PromptBlock(ctx context.Context) string {
 	state := r.rt.session(r.session.Key)
 	state.mu.Lock()
 	if !state.started {
+		source := sessionStartSource(r.session.RunSource)
 		var added []string
 		for _, p := range r.plugins {
-			out := p.run(ctx, r.log, EventSessionStart, r.session, []string{"startup"}, map[string]any{"source": "startup"})
+			out := p.run(ctx, r.log, EventSessionStart, r.session, []string{source}, map[string]any{"source": source})
 			added = append(added, out.Context...)
 		}
 		// A run canceled meanwhile leaves the session to be started by the next one.
