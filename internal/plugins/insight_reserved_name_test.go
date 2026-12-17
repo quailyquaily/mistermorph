@@ -35,6 +35,7 @@ func TestInsight_PluginNamedLikeIndexDestroysIndex(t *testing.T) {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
+	stubPublicDNS(t)
 	old := clonePreview
 	clonePreview = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", origin, dir) }
 	t.Cleanup(func() { clonePreview = old })

@@ -404,9 +404,52 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
-// clonePreview fetches a preview's source over https and nothing else (tests replace it).
-var clonePreview = func(ctx context.Context, url, dir string) error {
-	return git(ctx, "", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "clone", "--depth", "1", "--", url, dir)
+// clonePreview fetches a preview's source over https through an SSRF-checked CONNECT proxy (tests replace it).
+var clonePreview = clonePreviewWithSSRFProxy
+
+func clonePreviewWithSSRFProxy(ctx context.Context, rawURL, dir string) error {
+	proxy, err := startSSRFConnectProxy(nil)
+	if err != nil {
+		return err
+	}
+	defer proxy.Close()
+
+	cmd := exec.CommandContext(ctx, "git",
+		"-c", "protocol.allow=never",
+		"-c", "protocol.https.allow=always",
+		"-c", "http.proxy="+proxy.proxyURL,
+		"-c", "http.noProxy=",
+		"clone", "--depth", "1", "--", rawURL, dir,
+	)
+	cmd.Env = filteredGitPreviewEnv(os.Environ())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if ssrfErr := proxy.ssrfErr(); ssrfErr != nil {
+			return ssrfErr
+		}
+		msg := strings.TrimSpace(string(out))
+		msg = strings.ReplaceAll(msg, proxy.proxyURL, "<ssrf-proxy>")
+		return fmt.Errorf("git clone: %w: %s", err, msg)
+	}
+	return nil
+}
+
+func filteredGitPreviewEnv(base []string) []string {
+	out := make([]string, 0, len(base)+4)
+	for _, entry := range base {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT":
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out,
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"NO_PROXY=",
+		"no_proxy=",
+	)
 }
 
 // clonePerson fetches a source the person typed themselves, as their own git would.

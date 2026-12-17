@@ -64,7 +64,7 @@ func extractZip(data []byte, destDir string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("zip entry %q: %w", f.Name, err)
 		}
-		target, ok := insideRoot(destDir, rel)
+		target, ok := insideRootExact(destDir, rel)
 		if !ok {
 			return "", fmt.Errorf("zip entry %q escapes extraction root", f.Name)
 		}
@@ -98,8 +98,10 @@ func extractZip(data []byte, destDir string) (string, error) {
 
 func validateArchive(files []*zip.File) error {
 	var declaredTotal uint64
+	seenFiles := make(map[string]bool, len(files))
 	for _, f := range files {
-		if _, _, err := cleanZipEntryPath(f.Name); err != nil {
+		rel, isDir, err := cleanZipEntryPath(f.Name)
+		if err != nil {
 			return fmt.Errorf("zip entry %q: %w", f.Name, err)
 		}
 		mode := f.Mode()
@@ -109,7 +111,11 @@ func validateArchive(files []*zip.File) error {
 		if mode.Type() != 0 && !mode.IsDir() {
 			return fmt.Errorf("zip entry %q is a special file, which is not allowed", f.Name)
 		}
-		if !f.FileInfo().IsDir() {
+		if !isDir && !f.FileInfo().IsDir() {
+			if seenFiles[rel] {
+				return fmt.Errorf("zip archive contains duplicate file %q", rel)
+			}
+			seenFiles[rel] = true
 			if f.UncompressedSize64 > uint64(maxExtractedBytes) || declaredTotal+f.UncompressedSize64 > uint64(maxExtractedBytes) {
 				return fmt.Errorf("zip archive exceeds maximum extracted size of %d MiB", maxExtractedBytes>>20)
 			}
@@ -143,6 +149,9 @@ func cleanZipEntryPath(raw string) (string, bool, error) {
 	for i, seg := range parts {
 		if seg == "" {
 			return "", false, errors.New("contains empty path segment")
+		}
+		if seg != strings.TrimSpace(seg) {
+			return "", false, fmt.Errorf("path segment %q cannot have leading or trailing whitespace", seg)
 		}
 		if seg == "." || seg == ".." {
 			return "", false, fmt.Errorf("contains %q segment", seg)

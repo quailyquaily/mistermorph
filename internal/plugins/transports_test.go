@@ -4,20 +4,32 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"io/fs"
+	"math/big"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type zipSpecEntry struct {
@@ -98,12 +110,65 @@ func TestManifestFilesValidationAndLoad(t *testing.T) {
 		}
 	})
 
+	t.Run("listed file through symlinked parent outside root fails Load", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks require elevated privileges on Windows")
+		}
+		outside := t.TempDir()
+		writeFile(t, filepath.Join(outside, "secret.txt"), "top-secret\n")
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, NativeManifest), `{"name":"sym-escape","files":["hooks/secret.txt"]}`)
+		if err := os.Symlink(outside, filepath.Join(root, "hooks")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(root, LoadOptions{}); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("Load() error = %v, want symlink rejection", err)
+		}
+	})
+
+	t.Run("listed file through symlinked parent inside root fails Load", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks require elevated privileges on Windows")
+		}
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, NativeManifest), `{"name":"sym-inner","files":["hooks/run.sh"]}`)
+		writeFile(t, filepath.Join(root, "real", "run.sh"), "#!/bin/sh\necho hi\n")
+		if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "hooks")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(root, LoadOptions{}); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("Load() error = %v, want symlink rejection", err)
+		}
+	})
+
+	t.Run("listed symlink file fails Load", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks require elevated privileges on Windows")
+		}
+		outside := t.TempDir()
+		writeFile(t, filepath.Join(outside, "secret.txt"), "top-secret\n")
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, NativeManifest), `{"name":"sym-file","files":["hooks/secret.txt"]}`)
+		if err := os.MkdirAll(filepath.Join(root, "hooks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "hooks", "secret.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(root, LoadOptions{}); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("Load() error = %v, want regular file error", err)
+		}
+	})
+
 	badCases := []struct {
 		name  string
 		files string
 	}{
 		{"empty entry", `[""]`},
 		{"whitespace entry", `["   "]`},
+		{"leading space", `[" data.txt"]`},
+		{"trailing space", `["data.txt "]`},
+		{"dir trailing space", `["hooks /run.sh"]`},
 		{"leading slash", `["/etc/passwd"]`},
 		{"trailing slash", `["hooks/"]`},
 		{"backslash", `["hooks\\run.sh"]`},
@@ -479,6 +544,26 @@ func TestZipLocalRemoteWrapperSafetyAndUpdate(t *testing.T) {
 					{Name: "devnull", Content: "", Mode: os.ModeDevice | os.ModeCharDevice | 0o600},
 				}),
 			},
+			{
+				name: "trailing space entry collision",
+				data: makeTestZip(t, []zipSpecEntry{
+					{Name: "data.txt", Content: "FIRST"},
+					{Name: "data.txt ", Content: "SECOND"},
+				}),
+			},
+			{
+				name: "leading space entry",
+				data: makeTestZip(t, []zipSpecEntry{
+					{Name: " data.txt", Content: "x"},
+				}),
+			},
+			{
+				name: "duplicate file entry",
+				data: makeTestZip(t, []zipSpecEntry{
+					{Name: "data.txt", Content: "FIRST"},
+					{Name: "data.txt", Content: "SECOND"},
+				}),
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -487,6 +572,20 @@ func TestZipLocalRemoteWrapperSafetyAndUpdate(t *testing.T) {
 				}
 			})
 		}
+
+		t.Run("internal space in filename is preserved", func(t *testing.T) {
+			data := makeTestZip(t, []zipSpecEntry{
+				{Name: ".morph-plugin/plugin.json", Content: `{"name":"spaced","files":["assets/my file.txt"]}`},
+				{Name: "assets/my file.txt", Content: "ok"},
+			})
+			out, err := extractZip(data, t.TempDir())
+			if err != nil {
+				t.Fatalf("extractZip(internal space) error = %v", err)
+			}
+			if _, err := Load(out, LoadOptions{}); err != nil {
+				t.Fatalf("Load(internal space) error = %v", err)
+			}
+		})
 
 		t.Run("too many entries", func(t *testing.T) {
 			entries := make([]zipSpecEntry, 0, maxArchiveEntries+1)
@@ -500,9 +599,38 @@ func TestZipLocalRemoteWrapperSafetyAndUpdate(t *testing.T) {
 		})
 
 		t.Run("archive larger than 32 MiB", func(t *testing.T) {
-			big := make([]byte, maxArchiveBytes+1)
-			if _, err := extractZip(big, t.TempDir()); err == nil {
-				t.Fatal("extractZip accepted >32 MiB archive")
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			mh := &zip.FileHeader{Name: ".morph-plugin/plugin.json", Method: zip.Store}
+			mh.SetMode(0o644)
+			mw, err := zw.CreateHeader(mh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mw.Write([]byte(`{"name":"oversize"}`)); err != nil {
+				t.Fatal(err)
+			}
+			bh := &zip.FileHeader{Name: "payload.bin", Method: zip.Store}
+			bh.SetMode(0o644)
+			bw, err := zw.CreateHeader(bh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := bw.Write(make([]byte, maxArchiveBytes)); err != nil {
+				t.Fatal(err)
+			}
+			if err := zw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			bigZip := buf.Bytes()
+			if len(bigZip) <= maxArchiveBytes {
+				t.Fatalf("test setup error: valid zip size = %d, want > %d", len(bigZip), maxArchiveBytes)
+			}
+			if _, err := zip.NewReader(bytes.NewReader(bigZip), int64(len(bigZip))); err != nil {
+				t.Fatalf("test setup error: generated archive is not a valid zip: %v", err)
+			}
+			if _, err := extractZip(bigZip, t.TempDir()); err == nil || !strings.Contains(err.Error(), "exceeds maximum size") {
+				t.Fatalf("extractZip(>32 MiB valid zip) error = %v, want maximum size error", err)
 			}
 		})
 
@@ -637,16 +765,39 @@ func TestHTTPPreviewArchiveAndUpdateRefusal(t *testing.T) {
 }
 
 func TestGitHubZipFallbackWhenGitMissing(t *testing.T) {
+	if got := githubArchiveURL("o", "r", "release/1.2"); got != "https://github.com/o/r/archive/release/1.2.zip" {
+		t.Fatalf("githubArchiveURL(slash ref) = %q, want unescaped slash", got)
+	}
+
 	ghZip := makeTestZip(t, []zipSpecEntry{
 		{Name: "several-main/README.md", Content: "Several plugins"},
 		{Name: "several-main/plugins/mood/.morph-plugin/plugin.json", Content: `{"name":"daily-mood","version":"1.0.0","hooks":"./hooks.json"}`},
 		{Name: "several-main/plugins/mood/hooks.json", Content: `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo mood"}]}]}}`},
 	})
-	var gotPath string
+	slashZip := makeTestZip(t, []zipSpecEntry{
+		{Name: "r-release-1.2/sub/.morph-plugin/plugin.json", Content: `{"name":"slash-plugin","version":"1.2.0"}`},
+		{Name: "r-release-1.2/sub/skills/hi/SKILL.md", Content: "---\nname: hi\ndescription: Hi\n---\nHi\n"},
+	})
+
+	var mu sync.Mutex
+	var gotArchivePaths []string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		w.Header().Set("Content-Type", "application/zip")
-		_, _ = w.Write(ghZip)
+		mu.Lock()
+		gotArchivePaths = append(gotArchivePaths, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/acme/several/archive/main.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(ghZip)
+		case "/o/r/archive/release/1.2.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(slashZip)
+		case "/ambig/r/archive/release.zip", "/ambig/r/archive/release/1.2.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(slashZip)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(ts.Close)
 
@@ -657,43 +808,83 @@ func TestGitHubZipFallbackWhenGitMissing(t *testing.T) {
 		if ref == "" {
 			ref = "HEAD"
 		}
-		return ts.URL + "/" + owner + "/" + repo + "/archive/" + ref + ".zip"
+		return ts.URL + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/archive/" + escapeURLPathSegments(ref) + ".zip"
 	}
 	t.Cleanup(func() {
 		lookPathGit = oldLookPath
 		githubArchiveURL = oldGHURL
 	})
 
-	store := NewStore(t.TempDir())
-	p, err := store.Preview(context.Background(), InstallOptions{
-		Source:     "https://github.com/acme/several/tree/main/plugins/mood",
-		FromPerson: true,
+	t.Run("single segment ref with subdir", func(t *testing.T) {
+		store := NewStore(t.TempDir())
+		p, err := store.Preview(context.Background(), InstallOptions{
+			Source:     "https://github.com/acme/several/tree/main/plugins/mood",
+			FromPerson: true,
+		})
+		if err != nil {
+			t.Fatalf("Preview(GitHub fallback) error = %v", err)
+		}
+		if p.Source.URL != ts.URL+"/acme/several/archive/main.zip" {
+			t.Fatalf("preview source = %q, want main.zip", p.Source.URL)
+		}
+		if p.Name != "daily-mood" || p.Source.Subdir != "plugins/mood" || !strings.HasPrefix(p.Source.Commit, "sha256:") || len(p.Hooks) != 1 {
+			t.Fatalf("preview = %+v", p)
+		}
+		rec, err := store.InstallPreviewed(PreviewedInstall{
+			PreviewID: p.ID,
+			Name:      p.Name,
+			Source:    p.Source.URL,
+			Commit:    p.Source.Commit,
+		})
+		if err != nil {
+			t.Fatalf("InstallPreviewed() error = %v", err)
+		}
+		if rec.Kind != KindZip || rec.Subdir != "plugins/mood" {
+			t.Fatalf("record = %+v", rec)
+		}
+		loaded, err := store.Load(rec)
+		if err != nil || loaded.Version != "1.0.0" || len(loaded.Hooks[EventSessionStart]) != 1 {
+			t.Fatalf("loaded = %+v, %v", loaded, err)
+		}
 	})
-	if err != nil {
-		t.Fatalf("Preview(GitHub fallback) error = %v", err)
-	}
-	if gotPath != "/acme/several/archive/main.zip" {
-		t.Fatalf("archive request path = %q, want /acme/several/archive/main.zip", gotPath)
-	}
-	if p.Name != "daily-mood" || p.Source.Subdir != "plugins/mood" || !strings.HasPrefix(p.Source.Commit, "sha256:") || len(p.Hooks) != 1 {
-		t.Fatalf("preview = %+v", p)
-	}
-	rec, err := store.InstallPreviewed(PreviewedInstall{
-		PreviewID: p.ID,
-		Name:      p.Name,
-		Source:    p.Source.URL,
-		Commit:    p.Source.Commit,
+
+	t.Run("branch or tag containing slash resolves exact ref and subdir", func(t *testing.T) {
+		store := NewStore(t.TempDir())
+		p, err := store.Preview(context.Background(), InstallOptions{
+			Source:     "https://github.com/o/r/tree/release/1.2/sub",
+			FromPerson: true,
+		})
+		if err != nil {
+			t.Fatalf("Preview(slash ref) error = %v", err)
+		}
+		if p.Name != "slash-plugin" || p.Version != "1.2.0" || p.Source.Subdir != "sub" || p.Source.URL != ts.URL+"/o/r/archive/release/1.2.zip" {
+			t.Fatalf("preview = %+v", p)
+		}
+		rec, err := store.InstallPreviewed(PreviewedInstall{
+			PreviewID: p.ID,
+			Name:      p.Name,
+			Source:    p.Source.URL,
+			Commit:    p.Source.Commit,
+		})
+		if err != nil {
+			t.Fatalf("InstallPreviewed(slash ref) error = %v", err)
+		}
+		loaded, err := store.Load(rec)
+		if err != nil || loaded.Version != "1.2.0" || len(loaded.Skills) != 1 {
+			t.Fatalf("loaded = %+v, %v", loaded, err)
+		}
 	})
-	if err != nil {
-		t.Fatalf("InstallPreviewed() error = %v", err)
-	}
-	if rec.Kind != KindZip || rec.Subdir != "plugins/mood" {
-		t.Fatalf("record = %+v", rec)
-	}
-	loaded, err := store.Load(rec)
-	if err != nil || loaded.Version != "1.0.0" || len(loaded.Hooks[EventSessionStart]) != 1 {
-		t.Fatalf("loaded = %+v, %v", loaded, err)
-	}
+
+	t.Run("ambiguous ref split is refused clearly", func(t *testing.T) {
+		store := NewStore(t.TempDir())
+		_, err := store.Preview(context.Background(), InstallOptions{
+			Source:     "https://github.com/ambig/r/tree/release/1.2/sub",
+			FromPerson: true,
+		})
+		if err == nil || !strings.Contains(err.Error(), "unambiguously") {
+			t.Fatalf("Preview(ambiguous ref) error = %v, want ambiguity error", err)
+		}
+	})
 }
 
 func TestSSRFProtection(t *testing.T) {
@@ -757,8 +948,8 @@ func TestSSRFProtection(t *testing.T) {
 		"https://100.64.0.1/plugin.zip",
 		"https://[fd00::1]/plugin.zip",
 	} {
-		if _, err := store.Preview(ctx, InstallOptions{Source: badURL, FromPerson: false}); err == nil {
-			t.Errorf("Preview(%q, FromPerson=false) succeeded, want SSRF error", badURL)
+		if _, err := store.Preview(ctx, InstallOptions{Source: badURL, FromPerson: false}); err == nil || !isSSRFError(err) {
+			t.Errorf("Preview(%q, FromPerson=false) err = %v, want ssrfError", badURL, err)
 		}
 	}
 
@@ -820,6 +1011,223 @@ func TestSSRFProtection(t *testing.T) {
 	}
 }
 
+func makeTestTLSCertForHost(t *testing.T, host string) (tls.Certificate, string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: host},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:              []string{host},
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	tlsCert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPath := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caPath, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return tlsCert, caPath
+}
+
+func TestSSRFProtectionGitTransport(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("chat-sourced git clone refuses host resolving to private/internal IP before clone seam", func(t *testing.T) {
+		oldLookup := lookupNetIP
+		oldClone := clonePreview
+		lookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+			switch host {
+			case "rebind.example":
+				return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+			case "rfc1918.example":
+				return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
+			case "linklocal.example":
+				return []netip.Addr{netip.MustParseAddr("169.254.169.254")}, nil
+			case "cgnat.example":
+				return []netip.Addr{netip.MustParseAddr("100.64.0.1")}, nil
+			default:
+				return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+			}
+		}
+		cloneCalled := false
+		clonePreview = func(_ context.Context, rawURL, _ string) error {
+			cloneCalled = true
+			t.Errorf("clonePreview should not have been called for blocked URL %q", rawURL)
+			return nil
+		}
+		t.Cleanup(func() {
+			lookupNetIP = oldLookup
+			clonePreview = oldClone
+		})
+
+		store := NewStore(t.TempDir())
+		for _, host := range []string{"rebind.example", "rfc1918.example", "linklocal.example", "cgnat.example"} {
+			_, err := store.Preview(ctx, InstallOptions{Source: "https://" + host + "/evil.git", FromPerson: false})
+			if err == nil || !isSSRFError(err) {
+				t.Errorf("Preview(https://%s/evil.git, FromPerson=false) err = %v, want ssrfError", host, err)
+			}
+		}
+		if cloneCalled {
+			t.Fatal("clonePreview was invoked for a blocked git host")
+		}
+	})
+
+	t.Run("real git clone through SSRF proxy blocks DNS rebinding on actual connection", func(t *testing.T) {
+		if _, err := exec.LookPath("git"); err != nil {
+			t.Skip("git is not installed")
+		}
+		var lookups atomic.Int32
+		oldLookup := lookupNetIP
+		lookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+			if host == "rebind-git.example" {
+				// First lookup (pre-clone check) returns a public IP; second lookup (git's actual CONNECT) rebinds to loopback.
+				if lookups.Add(1) == 1 {
+					return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+				}
+				return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+			}
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		}
+		t.Cleanup(func() { lookupNetIP = oldLookup })
+
+		store := NewStore(t.TempDir())
+		_, err := store.Preview(ctx, InstallOptions{Source: "https://rebind-git.example/evil.git", FromPerson: false})
+		if err == nil || !isSSRFError(err) {
+			t.Fatalf("Preview(rebind-git.example) err = %v, want ssrfError", err)
+		}
+		if lookups.Load() < 2 {
+			t.Fatalf("expected at least 2 DNS lookups (pre-clone + proxy CONNECT), got %d", lookups.Load())
+		}
+	})
+
+	t.Run("real git clone through SSRF proxy blocks redirect hop to private target", func(t *testing.T) {
+		if _, err := exec.LookPath("git"); err != nil {
+			t.Skip("git is not installed")
+		}
+		var internalHit atomic.Bool
+		internalSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			internalHit.Store(true)
+			http.Error(w, "internal reached", http.StatusOK)
+		}))
+		t.Cleanup(internalSrv.Close)
+
+		var redirectTarget atomic.Value
+		cert, caPath := makeTestTLSCertForHost(t, "public-git.example")
+		t.Setenv("GIT_SSL_CAINFO", caPath)
+		publicSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, redirectTarget.Load().(string), http.StatusFound)
+		}))
+		publicSrv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+		publicSrv.StartTLS()
+		t.Cleanup(publicSrv.Close)
+
+		_, pubPort, err := net.SplitHostPort(publicSrv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, internalPort, err := net.SplitHostPort(internalSrv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		oldLookup := lookupNetIP
+		oldRawDial := ssrfRawDialContext
+		lookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+			switch host {
+			case "public-git.example":
+				return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+			case "rebind-hop.example":
+				return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+			default:
+				return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+			}
+		}
+		ssrfRawDialContext = func(dialer *net.Dialer, dctx context.Context, network, addr string) (net.Conn, error) {
+			if addr == net.JoinHostPort("93.184.216.34", pubPort) {
+				return dialer.DialContext(dctx, network, publicSrv.Listener.Addr().String())
+			}
+			return dialer.DialContext(dctx, network, addr)
+		}
+		t.Cleanup(func() {
+			lookupNetIP = oldLookup
+			ssrfRawDialContext = oldRawDial
+		})
+
+		store := NewStore(t.TempDir())
+		for _, hop := range []string{
+			"https://127.0.0.1:" + internalPort + "/secret.git/info/refs?service=git-upload-pack",
+			"https://rebind-hop.example:" + internalPort + "/secret.git/info/refs?service=git-upload-pack",
+		} {
+			redirectTarget.Store(hop)
+			_, err := store.Preview(ctx, InstallOptions{
+				Source:     "https://public-git.example:" + pubPort + "/repo.git",
+				FromPerson: false,
+			})
+			if err == nil || !isSSRFError(err) {
+				t.Errorf("Preview(redirect -> %s) err = %v, want ssrfError", hop, err)
+			}
+		}
+		if internalHit.Load() {
+			t.Fatal("git clone redirect reached the blocked internal server")
+		}
+	})
+
+	t.Run("ssrfConnectProxy rejects unauthenticated and non-CONNECT requests", func(t *testing.T) {
+		proxy, err := startSSRFConnectProxy(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer proxy.Close()
+
+		// Missing auth -> 407.
+		req := httptest.NewRequest(http.MethodConnect, "https://example.com:443", nil)
+		req.Host = "example.com:443"
+		rec := httptest.NewRecorder()
+		proxy.ServeHTTP(rec, req)
+		if rec.Code != http.StatusProxyAuthRequired {
+			t.Fatalf("unauthenticated CONNECT = %d, want 407", rec.Code)
+		}
+
+		// Non-CONNECT plain HTTP with valid auth -> 403 + ssrfError.
+		req2 := httptest.NewRequest(http.MethodGet, "http://example.com/repo.git", nil)
+		req2.Header.Set("Proxy-Authorization", proxy.auth)
+		rec2 := httptest.NewRecorder()
+		proxy.ServeHTTP(rec2, req2)
+		if rec2.Code != http.StatusForbidden || !isSSRFError(proxy.ssrfErr()) {
+			t.Fatalf("non-CONNECT = %d, ssrfErr = %v, want 403 + ssrfError", rec2.Code, proxy.ssrfErr())
+		}
+	})
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func stubPublicDNS(t *testing.T) {
+	t.Helper()
+	old := lookupNetIP
+	lookupNetIP = func(_ context.Context, _, _ string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+	}
+	t.Cleanup(func() { lookupNetIP = old })
+}

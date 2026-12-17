@@ -432,6 +432,7 @@ func TestPreviewThenInstall(t *testing.T) {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
+	stubPublicDNS(t)
 	old := clonePreview
 	oldPerson := clonePerson
 	clonePreview = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", origin, dir) }
@@ -588,6 +589,7 @@ func TestPreviewOfAFolderInARepository(t *testing.T) {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
+	stubPublicDNS(t)
 	old := clonePreview
 	oldPerson := clonePerson
 	clonePreview = func(ctx context.Context, _, dir string) error { return git(ctx, "", "clone", "-q", "--", origin, dir) }

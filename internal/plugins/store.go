@@ -250,13 +250,13 @@ func ParseSource(source string) (Source, error) {
 	if looksLikeLocalSource(source) {
 		return Source{}, fmt.Errorf("there is no folder or .zip archive at %s", source)
 	}
-	if owner, repo, _, subdir, isGH, ghErr := parseGitHubRepoURL(source); isGH {
+	if gh, isGH, ghErr := parseGitHubRepoURL(source); isGH {
 		if ghErr != nil {
 			return Source{}, ghErr
 		}
 		return Source{
-			URL:    "https://github.com/" + owner + "/" + repo + ".git",
-			Subdir: subdir,
+			URL:    "https://github.com/" + gh.owner + "/" + gh.repo + ".git",
+			Subdir: gh.subdir,
 		}, nil
 	}
 	if strings.Contains(source, "://") || strings.HasPrefix(source, "git@") {
@@ -555,7 +555,7 @@ func (s *Store) Update(ctx context.Context, name string) error {
 	}
 	// Git plugin: if git is absent and this is a GitHub URL, fall back to re-fetching the archive.
 	if _, err := lookPathGit(); err != nil {
-		if _, _, _, _, isGH, ghErr := parseGitHubRepoURL(r.Source); isGH && ghErr == nil {
+		if _, isGH, ghErr := parseGitHubRepoURL(r.Source); isGH && ghErr == nil {
 			return s.updateByRefetch(ctx, r)
 		}
 	}

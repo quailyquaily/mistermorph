@@ -36,13 +36,20 @@ const (
 )
 
 type sourcePlan struct {
-	mode        sourceMode
-	localPath   string
-	url         string
-	subdir      string
-	githubOwner string
-	githubRepo  string
-	githubRef   string
+	mode            sourceMode
+	localPath       string
+	url             string
+	subdir          string
+	githubOwner     string
+	githubRepo      string
+	githubTreeParts []string
+}
+
+type githubRepoTarget struct {
+	owner     string
+	repo      string
+	treeParts []string
+	subdir    string
 }
 
 type fetchedSource struct {
@@ -59,6 +66,14 @@ var lookPathGit = func() (string, error) {
 	return exec.LookPath("git")
 }
 
+func escapeURLPathSegments(p string) string {
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return strings.Join(segs, "/")
+}
+
 // githubArchiveURL builds the HTTPS ZIP download URL for a GitHub repository ref (tests may replace it).
 var githubArchiveURL = func(owner, repo, ref string) string {
 	ref = strings.TrimSpace(ref)
@@ -66,7 +81,7 @@ var githubArchiveURL = func(owner, repo, ref string) string {
 		ref = "HEAD"
 	}
 	return fmt.Sprintf("https://github.com/%s/%s/archive/%s.zip",
-		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref))
+		url.PathEscape(owner), url.PathEscape(repo), escapeURLPathSegments(ref))
 }
 
 func isLocalZipFile(path string, info os.FileInfo) bool {
@@ -110,39 +125,41 @@ func joinURLPath(baseRaw, rel string) (string, error) {
 	return u.String(), nil
 }
 
-func parseGitHubRepoURL(raw string) (owner, repo, ref, subdir string, ok bool, err error) {
+func parseGitHubRepoURL(raw string) (githubRepoTarget, bool, error) {
 	candidate := raw
 	if strings.HasPrefix(candidate, "github.com/") {
 		candidate = "https://" + candidate
 	}
 	u, parseErr := url.Parse(candidate)
 	if parseErr != nil || !strings.EqualFold(u.Hostname(), "github.com") {
-		return "", "", "", "", false, nil
+		return githubRepoTarget{}, false, nil
 	}
 	if !strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http") {
-		return "", "", "", "", false, nil
+		return githubRepoTarget{}, false, nil
 	}
 	// Direct .zip or manifest paths on github.com are not git repo URLs.
 	if strings.HasSuffix(strings.ToLower(u.Path), ".zip") || isManifestURLPath(u.Path) {
-		return "", "", "", "", false, nil
+		return githubRepoTarget{}, false, nil
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", "", "", true, fmt.Errorf("%s names no repository", raw)
+		return githubRepoTarget{}, true, fmt.Errorf("%s names no repository", raw)
 	}
-	owner = parts[0]
-	repo = strings.TrimSuffix(parts[1], ".git")
+	target := githubRepoTarget{
+		owner: parts[0],
+		repo:  strings.TrimSuffix(parts[1], ".git"),
+	}
 	if len(parts) == 2 {
-		return owner, repo, "", "", true, nil
+		return target, true, nil
 	}
 	if len(parts) >= 4 && parts[2] == "tree" {
-		ref = parts[3]
+		target.treeParts = append([]string(nil), parts[3:]...)
 		if len(parts) > 4 {
-			subdir = strings.Join(parts[4:], "/")
+			target.subdir = strings.Join(parts[4:], "/")
 		}
-		return owner, repo, ref, subdir, true, nil
+		return target, true, nil
 	}
-	return "", "", "", "", false, nil
+	return githubRepoTarget{}, false, nil
 }
 
 func classifySource(source string, fromPerson bool) (sourcePlan, error) {
@@ -194,7 +211,7 @@ func classifySource(source string, fromPerson bool) (sourcePlan, error) {
 	scheme := strings.ToLower(u.Scheme)
 	if !fromPerson {
 		if scheme != "https" {
-			return sourcePlan{}, errors.New("a plugin is installed here from an https URL")
+			return sourcePlan{}, &ssrfError{msg: "a plugin is installed here from an https URL"}
 		}
 		if err := validateSSRFURL(u); err != nil {
 			return sourcePlan{}, err
@@ -210,17 +227,17 @@ func classifySource(source string, fromPerson bool) (sourcePlan, error) {
 	if isManifestURLPath(u.Path) {
 		return sourcePlan{mode: sourceModeManifest, url: manifestBaseURL(u)}, nil
 	}
-	if owner, repo, ref, subdir, isGH, ghErr := parseGitHubRepoURL(candidate); isGH {
+	if gh, isGH, ghErr := parseGitHubRepoURL(candidate); isGH {
 		if ghErr != nil {
 			return sourcePlan{}, ghErr
 		}
 		return sourcePlan{
-			mode:        sourceModeGit,
-			url:         "https://github.com/" + owner + "/" + repo + ".git",
-			subdir:      subdir,
-			githubOwner: owner,
-			githubRepo:  repo,
-			githubRef:   ref,
+			mode:            sourceModeGit,
+			url:             "https://github.com/" + gh.owner + "/" + gh.repo + ".git",
+			subdir:          gh.subdir,
+			githubOwner:     gh.owner,
+			githubRepo:      gh.repo,
+			githubTreeParts: gh.treeParts,
 		}, nil
 	}
 	if strings.HasSuffix(strings.ToLower(u.Path), ".git") {
@@ -246,8 +263,8 @@ func planForExistingRecord(existing Record) (sourcePlan, error) {
 		return sourcePlan{mode: sourceModeRemoteZip, url: existing.Source, subdir: existing.Subdir}, nil
 	default:
 		plan := sourcePlan{mode: sourceModeGit, url: existing.Source, subdir: existing.Subdir}
-		if owner, repo, ref, _, isGH, ghErr := parseGitHubRepoURL(existing.Source); isGH && ghErr == nil {
-			plan.githubOwner, plan.githubRepo, plan.githubRef = owner, repo, ref
+		if gh, isGH, ghErr := parseGitHubRepoURL(existing.Source); isGH && ghErr == nil {
+			plan.githubOwner, plan.githubRepo, plan.githubTreeParts = gh.owner, gh.repo, gh.treeParts
 		}
 		return plan, nil
 	}
@@ -332,28 +349,17 @@ func fetchPluginSource(ctx context.Context, plan sourcePlan, staging string, fro
 func fetchGitOrGitHubFallback(ctx context.Context, plan sourcePlan, staging string, fromPerson bool) (fetchedSource, error) {
 	if plan.githubOwner != "" {
 		if _, err := lookPathGit(); err != nil {
-			archiveURL := githubArchiveURL(plan.githubOwner, plan.githubRepo, plan.githubRef)
-			client := pluginHTTPClient(fromPerson)
-			data, fetchErr := fetchRemoteZip(ctx, client, archiveURL, fromPerson)
-			if fetchErr != nil {
-				return fetchedSource{}, fmt.Errorf("git is not installed and GitHub archive fallback failed: %w", fetchErr)
-			}
-			checkout, extractErr := extractZip(data, filepath.Join(staging, "zip"))
-			if extractErr != nil {
-				return fetchedSource{}, extractErr
-			}
-			return fetchedSource{
-				checkout:  checkout,
-				sourceURL: archiveURL,
-				kind:      KindZip,
-				subdir:    plan.subdir,
-			}, nil
+			return fetchGitHubArchiveFallback(ctx, plan, staging, fromPerson)
 		}
 	}
 	checkout := filepath.Join(staging, "repo")
 	clone := clonePreview
 	if fromPerson {
 		clone = clonePerson
+	} else {
+		if err := validateSSRFTarget(ctx, plan.url); err != nil {
+			return fetchedSource{}, err
+		}
 	}
 	if err := clone(ctx, plan.url, checkout); err != nil {
 		return fetchedSource{}, err
@@ -369,6 +375,122 @@ func fetchGitOrGitHubFallback(ctx context.Context, plan sourcePlan, staging stri
 		subdir:    plan.subdir,
 		commit:    commit,
 	}, nil
+}
+
+const maxGitHubTreeFallbackSegments = 16
+
+func fetchGitHubArchiveFallback(ctx context.Context, plan sourcePlan, staging string, fromPerson bool) (fetchedSource, error) {
+	client := pluginHTTPClient(fromPerson)
+	parts := plan.githubTreeParts
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return fetchedSource{}, fmt.Errorf("invalid GitHub /tree/ path segment %q", seg)
+		}
+	}
+
+	var archiveURL string
+	var subdir string
+	var data []byte
+
+	switch len(parts) {
+	case 0:
+		archiveURL = githubArchiveURL(plan.githubOwner, plan.githubRepo, "")
+		subdir = plan.subdir
+		var err error
+		data, err = fetchRemoteZip(ctx, client, archiveURL, fromPerson)
+		if err != nil {
+			if isSSRFError(err) {
+				return fetchedSource{}, err
+			}
+			return fetchedSource{}, fmt.Errorf("git is not installed and GitHub archive fallback failed: %w", err)
+		}
+	case 1:
+		archiveURL = githubArchiveURL(plan.githubOwner, plan.githubRepo, parts[0])
+		subdir = ""
+		var err error
+		data, err = fetchRemoteZip(ctx, client, archiveURL, fromPerson)
+		if err != nil {
+			if isSSRFError(err) {
+				return fetchedSource{}, err
+			}
+			return fetchedSource{}, fmt.Errorf("git is not installed and GitHub archive fallback failed: %w", err)
+		}
+	default:
+		if len(parts) > maxGitHubTreeFallbackSegments {
+			return fetchedSource{}, fmt.Errorf("git is not installed and GitHub /tree/ path %q has too many segments to resolve the revision safely; install git or provide a direct .zip archive URL", strings.Join(parts, "/"))
+		}
+		var matchedRef string
+		for i := 1; i <= len(parts); i++ {
+			candRef := strings.Join(parts[:i], "/")
+			candSubdir := strings.Join(parts[i:], "/")
+			candURL := githubArchiveURL(plan.githubOwner, plan.githubRepo, candRef)
+			if matchedRef == "" {
+				candData, status, _, err := fetchHTTPBytes(ctx, client, candURL, maxArchiveBytes, fromPerson)
+				if err != nil {
+					if isSSRFError(err) {
+						return fetchedSource{}, err
+					}
+					return fetchedSource{}, fmt.Errorf("git is not installed and GitHub archive fallback failed: %w", err)
+				}
+				if status == http.StatusNotFound {
+					continue
+				}
+				if status != http.StatusOK {
+					return fetchedSource{}, fmt.Errorf("git is not installed and GitHub archive fallback failed: fetch %s: HTTP %d", candURL, status)
+				}
+				matchedRef = candRef
+				archiveURL = candURL
+				subdir = candSubdir
+				data = candData
+				continue
+			}
+			exists, err := probeRemoteExists(ctx, client, candURL, fromPerson)
+			if err != nil {
+				if isSSRFError(err) {
+					return fetchedSource{}, err
+				}
+				return fetchedSource{}, fmt.Errorf("git is not installed and GitHub archive fallback failed while checking ref %q: %w", candRef, err)
+			}
+			if exists {
+				return fetchedSource{}, fmt.Errorf("git is not installed and cannot unambiguously determine where the GitHub ref ends in %q (both %q and %q exist); install git or provide a direct .zip archive URL", strings.Join(parts, "/"), matchedRef, candRef)
+			}
+		}
+		if matchedRef == "" {
+			return fetchedSource{}, fmt.Errorf("git is not installed and GitHub archive fallback failed: no matching ref found for %q", strings.Join(parts, "/"))
+		}
+	}
+
+	checkout, extractErr := extractZip(data, filepath.Join(staging, "zip"))
+	if extractErr != nil {
+		return fetchedSource{}, extractErr
+	}
+	return fetchedSource{
+		checkout:  checkout,
+		sourceURL: archiveURL,
+		kind:      KindZip,
+		subdir:    subdir,
+	}, nil
+}
+
+func probeRemoteExists(ctx context.Context, client *http.Client, rawURL string, fromPerson bool) (bool, error) {
+	req, err := newPluginHTTPRequest(ctx, rawURL, fromPerson)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Range", "bytes=0-0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusPartialContent:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	default:
+		return false, fmt.Errorf("fetch %s: HTTP %d", rawURL, resp.StatusCode)
+	}
 }
 
 func probeAndFetchHTTP(ctx context.Context, plan sourcePlan, staging string, fromPerson bool) (fetchedSource, error) {
@@ -597,7 +719,7 @@ func downloadManifestTree(ctx context.Context, client *http.Client, baseURL stri
 }
 
 func writeStagedFile(root, rel string, data []byte, perm os.FileMode) error {
-	target, ok := insideRoot(root, rel)
+	target, ok := insideRootExact(root, rel)
 	if !ok {
 		return fmt.Errorf("file %q escapes staging root", rel)
 	}
