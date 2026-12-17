@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
@@ -134,19 +135,49 @@ func TestPluginPreviewArchiveDirectAndThroughProxy(t *testing.T) {
 		t.Fatalf("items = %+v", listResp.Items)
 	}
 
-	// Also verify direct Console API handler registers /api/settings/plugins/preview-archive.
+	// Also verify direct Console API registration and auth middleware for /api/settings/plugins/preview-archive.
 	localState := t.TempDir()
-	directHandler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{StateDir: localState})
-	routes := directHandler.Routes()
-	if routes["/settings/plugins/preview-archive"] == nil {
-		t.Fatal("missing /settings/plugins/preview-archive route")
+	sessions := newSessionStore(localState)
+	t.Cleanup(func() { _ = sessions.Close() })
+	sessionToken, _, err := sessions.Create(time.Hour)
+	if err != nil {
+		t.Fatalf("create console session: %v", err)
 	}
+	directSrv := &server{
+		cfg: serveConfig{
+			basePath: "/",
+			stateDir: localState,
+			password: "configured",
+		},
+		sessions: sessions,
+	}
+	directHandler := directSrv.handler()
 	smallZip := buildPluginTestZip(t, 0)
-	directReq := httptest.NewRequest(http.MethodPost, "/settings/plugins/preview-archive", bytes.NewReader(smallZip))
+
+	unauthReq := httptest.NewRequest(http.MethodPost, "/api/settings/plugins/preview-archive", bytes.NewReader(smallZip))
+	unauthReq.Header.Set("Content-Type", "application/zip")
+	unauthRec := httptest.NewRecorder()
+	directHandler.ServeHTTP(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated direct preview-archive = %d, want 401 (%s)", unauthRec.Code, unauthRec.Body.String())
+	}
+
+	directReq := httptest.NewRequest(http.MethodPost, "/api/settings/plugins/preview-archive", bytes.NewReader(smallZip))
 	directReq.Header.Set("Content-Type", "application/zip")
+	directReq.Header.Set("Authorization", "Bearer "+sessionToken)
 	directRec := httptest.NewRecorder()
-	routes["/settings/plugins/preview-archive"](directRec, directReq)
+	directHandler.ServeHTTP(directRec, directReq)
 	if directRec.Code != http.StatusOK {
 		t.Fatalf("direct preview-archive = %d: %s", directRec.Code, directRec.Body.String())
+	}
+	var directResp struct {
+		OK      bool            `json:"ok"`
+		Preview plugins.Preview `json:"preview"`
+	}
+	if err := json.Unmarshal(directRec.Body.Bytes(), &directResp); err != nil {
+		t.Fatalf("decode direct response: %v: %s", err, directRec.Body.String())
+	}
+	if !directResp.OK || directResp.Preview.Name != "proxy-zip" || !strings.HasPrefix(directResp.Preview.Source.Commit, "sha256:") {
+		t.Fatalf("direct preview = %+v", directResp.Preview)
 	}
 }
