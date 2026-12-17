@@ -6,7 +6,12 @@
 // the message the reply answers at their top; the conversation keeps it.
 import { batch, effect, signal, untracked } from "nsh";
 import { expect, open, test, type App } from "nsh/test";
-import { createFocusReturn } from "../components/chat/activityDetail";
+import {
+  activityDetailSheetKey,
+  availableReplyDetailKinds,
+  createFocusReturn,
+  firstReplyDetailKind,
+} from "../components/chat/activityDetail";
 import { localEndpoint, openConsole, type ApiRequest } from "./harness";
 import { clampWorkbenchShare, workbenchHeight } from "../components/frame/Workbench";
 
@@ -80,43 +85,60 @@ async function openChat(options: { kv?: Record<string, string>; api?: Record<str
   return { app, calls };
 }
 
-test("plan, progress, reasoning and each worker open in the panel, never inside the conversation", async () => {
+test("DETAILS opens progress, reasoning and plan via header tabs, and workers open independently", async () => {
   const { app } = await openChat();
   expect(app.shows("id:chat-detail-panel")).toBe(false);
+  // Only the consolidated DETAILS trigger shows on the reply footer; the four old columns are gone.
+  expect(app.shows("id:chat-status-details")).toBe(true);
+  expect(app.shows("id:chat-status-plan")).toBe(false);
+  expect(app.shows("id:chat-status-activity")).toBe(false);
+  expect(app.shows("id:chat-status-processes")).toBe(false);
+  expect(app.shows("id:chat-status-reasoning")).toBe(false);
+  // No trailing step count on the reply footer.
+  expect(app.shows("id:chat-status-details >> text:2/2")).toBe(false);
 
-  await app.press("id:chat-status-plan");
-  await app.waitFor("id:chat-detail-plan");
-  expect(app.count("id:chat-detail-panel")).toBe(1);
-  expect(inPanel(app, "Look around")).toBe(true);
-  expect(inConversation(app, "Look around")).toBe(false);
-  // Its head: the panel's name, the steps done, and the message the reply answers.
-  expect(inPanel(app, "Plan")).toBe(true);
-  expect(inPanel(app, "2/2")).toBe(true);
-  expect(inPanel(app, "Clean the disk")).toBe(true);
-  expect(hasContext(app)).toBe(true);
-
-  // Progress: its head is the title, the mark and close, without the message it answers.
-  await app.press("id:chat-status-activity");
+  // DETAILS opens on the first available section in priority order (Progress → Reasoning → Processes → Plan).
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-activity");
+  expect(app.count("id:chat-detail-panel")).toBe(1);
+  expect(app.shows("id:chat-detail-tabs")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-activity")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-reasoning")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-plan")).toBe(true);
+  // No live processes for this reply: Processes tab is omitted.
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
+  // Plan tab carries its done/total count.
+  expect(app.shows("id:chat-detail-tab-plan >> text:2/2")).toBe(true);
   expect(inPanel(app, "du -sh")).toBe(true);
   expect(inConversation(app, "du -sh")).toBe(false);
-  expect(inPanel(app, "Progress")).toBe(true);
   expect(app.shows("id:chat-detail-panel >> id:chat-detail-close")).toBe(true);
   expect(hasContext(app)).toBe(false);
   expect(inPanel(app, "Clean the disk")).toBe(false);
   expect(userMessageShown(app)).toBe(true);
 
-  await app.press("id:chat-status-reasoning");
+  // Switch to Reasoning tab in the Workbench header.
+  await app.press("id:chat-detail-tab-reasoning");
   await app.waitFor("id:chat-detail-reasoning");
   expect(inPanel(app, "First I looked at the biggest folders.")).toBe(true);
   expect(inConversation(app, "First I looked at the biggest folders.")).toBe(false);
-  // Reasoning is the run's own, as progress is: the message it answers is not repeated above it.
   expect(hasContext(app)).toBe(false);
   expect(inPanel(app, "Clean the disk")).toBe(false);
 
-  // A coder's output: its name, profile image, output and close, without the message either.
+  // Switch to Plan tab: no context line above reply detail tabs so switching never shifts vertically.
+  await app.press("id:chat-detail-tab-plan");
+  await app.waitFor("id:chat-detail-plan");
+  expect(app.count("id:chat-detail-panel")).toBe(1);
+  expect(inPanel(app, "Look around")).toBe(true);
+  expect(inConversation(app, "Look around")).toBe(false);
+  expect(inPanel(app, "Plan")).toBe(true);
+  expect(inPanel(app, "2/2")).toBe(true);
+  expect(hasContext(app)).toBe(false);
+  expect(inPanel(app, "Clean the disk")).toBe(false);
+
+  // A coder's output: its name, profile image, output and close, without tabs or context.
   await app.press("label:Curie · Coder · Done");
   await app.waitFor("id:chat-detail-worker");
+  expect(app.shows("id:chat-detail-tabs")).toBe(false);
   expect(inPanel(app, "Curie")).toBe(true);
   expect(inPanel(app, "compiled 3 files")).toBe(true);
   expect(inConversation(app, "compiled 3 files")).toBe(false);
@@ -125,11 +147,18 @@ test("plan, progress, reasoning and each worker open in the panel, never inside 
   expect(inPanel(app, "Clean the disk")).toBe(false);
   expect(userMessageShown(app)).toBe(true);
 
-  // A subagent keeps it.
+  // Pressing DETAILS while a worker of the same reply is open opens the first reply detail tab.
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-activity");
+  expect(app.shows("id:chat-detail-tabs")).toBe(true);
+
+  // A subagent keeps its context line.
   await app.press("label:Noether · Subagent · Done");
   await app.waitUntil(() => inPanel(app, "Noether"));
+  expect(app.shows("id:chat-detail-tabs")).toBe(false);
   expect(inPanel(app, "found 2 caches")).toBe(true);
   expect(inPanel(app, "compiled 3 files")).toBe(false);
+  expect(hasContext(app)).toBe(true);
   expect(inPanel(app, "Clean the disk")).toBe(true);
   // Switching never adds a panel.
   expect(app.count("id:chat-detail-panel")).toBe(1);
@@ -138,14 +167,17 @@ test("plan, progress, reasoning and each worker open in the panel, never inside 
   expect(app.clipboard()).toBe("All **done**.");
 });
 
-test("an entry pressed again, the close button and Escape dismiss the panel", async () => {
+test("DETAILS toggles closed from any active reply detail tab, and close button / Escape dismiss", async () => {
   const { app } = await openChat();
-  await app.press("id:chat-status-plan");
-  await app.waitFor("id:chat-detail-panel");
-  await app.press("id:chat-status-plan");
+  // Open on Progress (first available), switch to Plan, then press DETAILS again -> closes.
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-activity");
+  await app.press("id:chat-detail-tab-plan");
+  await app.waitFor("id:chat-detail-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel", { state: "gone" });
 
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await app.press("id:chat-detail-close");
   await app.waitFor("id:chat-detail-panel", { state: "gone" });
@@ -154,14 +186,14 @@ test("an entry pressed again, the close button and Escape dismiss the panel", as
   await app.waitFor("id:chat-detail-panel");
   await app.keyboard.press("escape");
   await app.waitFor("id:chat-detail-panel", { state: "gone" });
-  // The conversation is still there, its reply and entries untouched.
+  // The conversation is still there, its reply and DETAILS trigger untouched.
   expect(app.shows("text:All done.")).toBe(true);
-  expect(app.shows("id:chat-status-plan")).toBe(true);
+  expect(app.shows("id:chat-status-details")).toBe(true);
 });
 
 test("while a dialog is over the page, Escape is not the panel's", async () => {
   const { app } = await openChat();
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   for (let i = 0; i < 5; i += 1) await app.press("id:chat-history-status");
   await app.waitFor("RAW JSON");
@@ -179,7 +211,7 @@ test("while a dialog is over the page, Escape is not the panel's", async () => {
 // suggestions, take it before the panel beside the conversation, whichever opened first.
 test("Escape closes the agent bubble opened over the panel before the panel", async () => {
   const { app } = await openChat();
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await app.press("id:agent-switcher-trigger");
   await app.waitFor("label:Overview");
@@ -201,7 +233,7 @@ test("Escape is the agent bubble's (with its filter), opened over the panel from
   }));
   const { app } = await openConsole({ location: CHAT, endpoints: [localEndpoint(), ...agents], api: API });
   await app.waitFor("id:chat-status-card");
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await app.press("id:agent-switcher-trigger");
   await app.waitFor("id:agent-switcher-filter");
@@ -216,7 +248,7 @@ test("Escape closes the composer's suggestions shown before the panel opened, th
   });
   await app.type("id:chat-composer-input", "/");
   await app.waitFor("id:chat-composer-suggestions");
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   expect(app.shows("id:chat-composer-suggestions")).toBe(true);
   await app.keyboard.press("escape");
@@ -232,7 +264,7 @@ test("a path in the composer shows no suggestions, so the first Escape closes th
     api: { "GET /commands": { body: { items: [{ value: "/alpha", title: "/alpha", description: "First" }] } } },
   });
   await app.type("id:chat-composer-input", "/home/x/y");
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   expect(app.shows("id:chat-composer-suggestions")).toBe(false);
   await app.press("id:chat-composer-input");
@@ -275,7 +307,7 @@ test("the focus-return request is seen by the entries as the panel closes, then 
 test("closing the panel leaves the focus in the composer that had it", async () => {
   const { app } = await openChat();
   await app.type("id:chat-composer-input", "half");
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await app.keyboard.press("escape");
   await app.waitFor("id:chat-detail-panel", { state: "gone" });
@@ -289,7 +321,7 @@ test("on a wide window the details open in the frame's workbench, beside the wor
   await app.waitFor("id:chat-workspace-panel");
   // The workbench is the frame's, docked under the window (not inside the chat page); the
   // workspace panel stays at the right.
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:workbench >> id:chat-detail-panel");
   expect(app.shows("id:chat-page >> id:workbench")).toBe(false);
   expect(app.shows("id:chat-workspace-panel")).toBe(true);
@@ -318,7 +350,7 @@ test("the workbench's edge resizes it by drag, within its room, and the height i
     return writes.length ? Number((writes.at(-1)!.data as any).value) : null;
   };
   const { app } = await openChat();
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:workbench");
   expect(kept(app)).toBe(null);
   // Dragged up, it grows from half, and is kept once the drag ends.
@@ -354,8 +386,12 @@ test("the workbench's height: its share of the room, at least its head and a few
 test("reasoning is plain mono text as written, not rendered markdown", async () => {
   const MARKED = task("t1", { status: "done", finished_at: NOW, result: { final: { output: "ok" }, reasoning: "**Check** the `du` output first." } });
   const { app } = await openChat({ api: { "GET /proxy:/tasks": listOf(MARKED) } });
-  await app.press("id:chat-status-reasoning");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-reasoning-text");
+  // Single available section renders quietly without tab chrome.
+  expect(app.shows("id:chat-detail-tabs")).toBe(false);
+  expect(app.shows("id:chat-detail-title")).toBe(true);
+  expect(inPanel(app, "Reasoning")).toBe(true);
   expect(app.texts()).toContain("**Check** the `du` output first.");
   expect(app.shows("id:chat-detail-panel >> id:chat-code-block")).toBe(false);
 });
@@ -504,7 +540,7 @@ test("a worker asked nothing shows no task", async () => {
 
 test("another topic or a new chat closes the panel", async () => {
   const { app } = await openChat();
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await app.press("id:chat-topic-topic-2");
   await app.waitFor("id:chat-detail-panel", { state: "gone" });
@@ -513,7 +549,7 @@ test("another topic or a new chat closes the panel", async () => {
   // Nothing stays selected for the topic left before.
   expect(app.shows("id:chat-detail-panel")).toBe(false);
 
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await app.press("id:chat-topic-new");
   await app.waitFor("id:chat-detail-panel", { state: "gone" });
@@ -522,7 +558,7 @@ test("another topic or a new chat closes the panel", async () => {
 test("opening and closing the panel keeps the draft", async () => {
   const { app } = await openChat();
   await app.type("id:chat-composer-input", "half a thought");
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   expect(app.value("id:chat-composer-input")).toBe("half a thought");
   await app.press("id:chat-detail-close");
@@ -552,7 +588,7 @@ test("a running task's progress and a worker's output keep growing in the open p
       "GET /proxy:/tasks/t1": () => ({ body: running() }),
     },
   });
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-activity");
   const before = polls;
   await app.waitUntil(() => polls > before + 1 && inPanel(app, `step-${Math.min(polls, 4)}`), { timeout: 8000 });
@@ -571,19 +607,18 @@ test("a running task's progress and a worker's output keep growing in the open p
 test("on a phone the details slide up in the workbench at the bottom, and Back closes it to the conversation", async () => {
   const { app } = await openConsole({ platform: "android", location: CHAT, api: API });
   await app.waitFor("id:chat-status-card");
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:workbench >> id:chat-detail-panel");
   // Its grab strip shows it can change height.
   expect(app.shows("id:workbench >> id:workbench-handle")).toBe(true);
-  expect(inPanel(app, "Look around")).toBe(true);
-  expect(hasContext(app)).toBe(true);
-  expect(app.shows("id:chat-workspace-panel")).toBe(false);
-  // Progress and a coder's output in the sheet: no message above them, the conversation keeps it.
-  await app.press("id:chat-detail-close");
-  await app.waitFor("id:chat-detail-panel", { state: "gone" });
-  await app.press("id:chat-status-activity");
-  await app.waitFor("id:chat-detail-activity");
+  expect(app.shows("id:chat-detail-tabs")).toBe(true);
   expect(inPanel(app, "du -sh")).toBe(true);
+  expect(hasContext(app)).toBe(false);
+  expect(app.shows("id:chat-workspace-panel")).toBe(false);
+  // Switch to Plan in the phone workbench tabs: still no context line.
+  await app.press("id:chat-detail-tab-plan");
+  await app.waitFor("id:chat-detail-plan");
+  expect(inPanel(app, "Look around")).toBe(true);
   expect(hasContext(app)).toBe(false);
   expect(inPanel(app, "Clean the disk")).toBe(false);
   await app.press("id:chat-detail-close");
@@ -597,7 +632,7 @@ test("on a phone the details slide up in the workbench at the bottom, and Back c
   expect(userMessageShown(app)).toBe(true);
   await app.press("id:chat-detail-close");
   await app.waitFor("id:chat-detail-panel", { state: "gone" });
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   // Back closes the workbench, not the topic.
   await app.back();
@@ -620,7 +655,7 @@ test("on a phone the details slide up in the workbench at the bottom, and Back c
 test("on a phone the closing workbench keeps the details, never showing the workspace panel", async () => {
   const { app } = await openConsole({ platform: "android", location: CHAT, api: API });
   await app.waitFor("id:chat-status-card");
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   let workspaceShown = false;
   const watch = setInterval(() => {
@@ -690,4 +725,139 @@ test("the open plan follows the reply as it changes, and says when there is noth
   // Escape closes it beside the conversation.
   await app.keyboard.press("escape");
   await app.waitFor("text:closed 2");
+});
+
+test("availableReplyDetailKinds, firstReplyDetailKind and activityDetailSheetKey follow the contract", () => {
+  const retryOnly = { activity: { history: [{ id: "r", kind: "retry", name: "retry" }] } };
+  expect(availableReplyDetailKinds(null)).toEqual([]);
+  expect(availableReplyDetailKinds({})).toEqual([]);
+  expect(availableReplyDetailKinds(retryOnly)).toEqual([]);
+  expect(availableReplyDetailKinds({ plan: { steps: [] }, reasoning: "   " })).toEqual([]);
+  expect(firstReplyDetailKind({})).toBe(null);
+
+  const all = {
+    plan: { steps: [{ step: "One", status: "pending" }] },
+    reasoning: "Thinking",
+    activity: { history: [{ id: "a1", kind: "tool", name: "bash", status: "done" }] },
+  };
+  expect(availableReplyDetailKinds(all, { processesLive: true })).toEqual(["activity", "reasoning", "processes", "plan"]);
+  expect(availableReplyDetailKinds(all, { processesLive: false })).toEqual(["activity", "reasoning", "plan"]);
+  expect(availableReplyDetailKinds(all, { processesLive: true, showReasoning: false })).toEqual(["activity", "processes", "plan"]);
+  expect(firstReplyDetailKind({ plan: all.plan, reasoning: all.reasoning }, { processesLive: true })).toBe("reasoning");
+  expect(firstReplyDetailKind({ plan: all.plan }, { processesLive: true })).toBe("processes");
+  expect(firstReplyDetailKind({ plan: all.plan })).toBe("plan");
+
+  // All four reply detail kinds on the same reply share one sheet key; another reply or worker differs.
+  const kActivity = activityDetailSheetKey({ itemID: "r1", kind: "activity" });
+  expect(activityDetailSheetKey({ itemID: "r1", kind: "reasoning" })).toBe(kActivity);
+  expect(activityDetailSheetKey({ itemID: "r1", kind: "processes" })).toBe(kActivity);
+  expect(activityDetailSheetKey({ itemID: "r1", kind: "plan" })).toBe(kActivity);
+  expect(activityDetailSheetKey({ itemID: "r2", kind: "activity" })).not.toBe(kActivity);
+  expect(activityDetailSheetKey({ itemID: "r1", kind: "worker", workerID: "w1" })).not.toBe(kActivity);
+  expect(activityDetailSheetKey({ itemID: "r1", kind: "worker", workerID: "w1" })).not.toBe(
+    activityDetailSheetKey({ itemID: "r1", kind: "worker", workerID: "w2" }),
+  );
+  expect(activityDetailSheetKey(null)).toBe("");
+});
+
+test("DETAILS opens first available tab in priority order, and hides when reply has no detail sections", async () => {
+  const planOnly = task("t1", {
+    status: "done",
+    finished_at: NOW,
+    result: { final: { output: "Plan only." }, plan: { steps: [{ step: "First step", status: "completed" }, { step: "Second", status: "pending" }] } },
+  });
+  const reasonAndPlan = task("t2", {
+    status: "done",
+    finished_at: NOW,
+    result: {
+      final: { output: "Reason and plan." },
+      reasoning: "Why we did this.",
+      plan: { steps: [{ step: "Step A", status: "completed" }] },
+    },
+  });
+  const emptyReply = task("t3", {
+    status: "done",
+    finished_at: NOW,
+    result: { final: { output: "Plain reply." } },
+  });
+  const { app } = await openConsole({
+    location: CHAT,
+    api: { ...API, "GET /proxy:/tasks": listOf(planOnly, reasonAndPlan, emptyReply) },
+  });
+  await app.waitFor("text:Plain reply.");
+  // Only the two replies with detail sections render chat-status-card / chat-status-details.
+  expect(app.count("id:chat-status-card")).toBe(2);
+  expect(app.count("id:chat-status-details")).toBe(2);
+
+  // Plan-only reply: opens Plan directly as a single quiet title + figure (no tabs chrome).
+  await app.press("id:chat-status-details >> nth=0");
+  await app.waitFor("id:chat-detail-plan");
+  expect(app.shows("id:chat-detail-tabs")).toBe(false);
+  expect(app.shows("id:chat-detail-title")).toBe(true);
+  expect(app.shows("id:chat-detail-figure")).toBe(true);
+  expect(inPanel(app, "Plan")).toBe(true);
+  expect(inPanel(app, "1/2")).toBe(true);
+
+  // Reasoning + Plan reply: opens Reasoning first (priority: activity → reasoning → processes → plan), with 2 tabs.
+  await app.press("id:chat-status-details >> nth=1");
+  await app.waitFor("id:chat-detail-reasoning");
+  expect(app.shows("id:chat-detail-tabs")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-reasoning")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-plan")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-plan >> text:1/1")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-activity")).toBe(false);
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
+});
+
+test("single-section header upgrades smoothly to tabs in place, and tab switches do not remount the Workbench sheet", async () => {
+  const app = await open("./fixtures/activity-detail-app.tsx", { width: 1000, height: 700, platform: "linux", locale: "en-US" });
+  await app.press("id:toggle-workbench");
+  await app.waitFor("id:workbench >> id:chat-detail-plan");
+  // Initially only Plan exists: clean single title + figure, no tab chrome, mounted once.
+  expect(app.shows("id:chat-detail-tabs")).toBe(false);
+  expect(app.shows("id:chat-detail-title")).toBe(true);
+  expect(app.shows("id:chat-detail-figure")).toBe(true);
+  expect(inPanel(app, "Plan")).toBe(true);
+  expect(inPanel(app, "0/1")).toBe(true);
+  expect(app.shows("text:mounts:1")).toBe(true);
+
+  // A second section (activity) arrives while open: upgrades in-place to tabs without remounting.
+  await app.press("id:add-activity");
+  await app.waitFor("id:chat-detail-tabs");
+  expect(app.shows("id:chat-detail-title")).toBe(false);
+  expect(app.shows("id:chat-detail-tab-activity")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-plan")).toBe(true);
+  expect(app.shows("text:mounts:1")).toBe(true);
+
+  // A third section (reasoning) arrives too; switching across tabs keeps the same sheet mount and Tabs strip.
+  await app.press("id:add-reasoning");
+  await app.waitFor("id:chat-detail-tab-reasoning");
+  const initialStrip = app.texts().find((text) => text.startsWith("strip:")) ?? "";
+  expect(initialStrip).not.toBe("strip:0");
+
+  await app.press("id:chat-detail-tab-activity");
+  await app.waitFor("id:chat-detail-activity");
+  expect(app.shows("text:ls -la")).toBe(true);
+  expect(app.shows("text:mounts:1")).toBe(true);
+  expect(app.texts()).toContain(initialStrip);
+
+  await app.press("id:chat-detail-tab-reasoning");
+  await app.waitFor("id:chat-detail-reasoning");
+  expect(app.shows("text:Thinking through the steps.")).toBe(true);
+  expect(app.shows("text:mounts:1")).toBe(true);
+  expect(app.texts()).toContain(initialStrip);
+
+  await app.press("id:chat-detail-tab-plan");
+  await app.waitFor("id:chat-detail-plan");
+  expect(app.shows("text:mounts:1")).toBe(true);
+  expect(app.texts()).toContain(initialStrip);
+
+  // Switching to a worker or another reply changes the sheet key and remounts the Workbench content.
+  await app.press("id:show-coder");
+  await app.waitFor("id:chat-detail-worker");
+  expect(app.shows("text:mounts:2")).toBe(true);
+
+  await app.press("id:show-reply-2");
+  await app.waitFor("id:chat-detail-activity");
+  expect(app.shows("text:mounts:3")).toBe(true);
 });

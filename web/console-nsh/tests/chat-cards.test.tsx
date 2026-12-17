@@ -173,9 +173,11 @@ test("the plan and progress open in the detail panel, the time shows the duratio
     api: { "GET /proxy:/topics": TOPICS, "GET /proxy:/tasks": listOf(done) },
   });
   await app.waitFor("id:chat-status-card");
-  await app.press("id:chat-status-plan");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-panel >> text:du -sh");
+  await app.press("id:chat-detail-tab-plan");
   await app.waitFor("id:chat-detail-panel >> text:Look around");
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-detail-tab-activity");
   await app.waitFor("id:chat-detail-panel >> text:du -sh");
   await app.waitFor("Look around", { state: "gone" });
   // The last reply shows how long it thought.

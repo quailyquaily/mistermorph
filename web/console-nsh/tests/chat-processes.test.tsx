@@ -1,14 +1,16 @@
-// A reply's processes: the Processes column beside Progress opens the task's process tree in the
-// detail panel (the workbench); it reads GET /tasks/{id}/processes, draws each call's processes as
-// a tree with what was left behind marked, lists what was stopped, and Stop ends a process
+// A reply's processes: the Processes tab in the Workbench header (opened via DETAILS) shows the
+// task's process tree; it reads GET /tasks/{id}/processes, draws each call's processes as a tree
+// with what was left behind marked, lists what was stopped, and Stop ends a process
 // (POST /tasks/{id}/processes/kill).
 //
-// The column shows only while the task has a process running, as that reading says
+// The Processes tab shows only while the task has a process running, as that reading says
 // (components/chat/taskProcesses.ts), whatever the reply called and whether the task still runs:
 // it comes when the first process starts, stays while any runs (a kept server, an orphan left
-// behind by a finished task), and goes with the last, closing the panel if it is open. What was
-// only stopped, a failed read, an agent that cannot track processes or does not know the task show
-// none. Each task (and endpoint) has its own reading, and a late answer never overwrites a newer.
+// behind by a finished task), and goes with the last. When live processes end while viewing
+// Processes, the Workbench switches automatically to the first remaining tab (activity → reasoning
+// → plan), and closes only when Processes was the sole available tab. What was only stopped, a
+// failed read, an agent that cannot track processes or does not know the task show none. Each
+// task (and endpoint) has its own reading, and a late answer never overwrites a newer.
 import { expect, test } from "nsh/test";
 import { effect, signal, untracked } from "nsh";
 import { openConsole, type ApiRequest, LOCAL_REF } from "./harness";
@@ -23,7 +25,7 @@ const POLL = { timeout: 12_000 };
 
 const BASH = [{ id: "a1", kind: "tool", name: "bash", status: "done", args: { cmd: "npm run dev &" } }];
 
-function task(id: string, history: unknown[], text = "Start the loop", status = "done") {
+function task(id: string, history: unknown[], text = "Start the loop", status = "done", extraResult: Record<string, unknown> = {}) {
   return {
     id,
     task: text,
@@ -32,7 +34,7 @@ function task(id: string, history: unknown[], text = "Start the loop", status = 
     started_at: NOW,
     finished_at: NOW,
     status,
-    result: { final: { output: `Done: ${text}.` }, activity: { history } },
+    result: { final: { output: `Done: ${text}.` }, ...(history.length ? { activity: { history } } : {}), ...extraResult },
   };
 }
 
@@ -103,7 +105,7 @@ function api(tasks: unknown[], routes: Record<string, unknown> = {}) {
   } as Record<string, any>;
 }
 
-test("the Processes column opens the task's process tree, and Stop ends a process", async () => {
+test("the Processes tab opens the task's process tree, and Stop ends a process", async () => {
   const kills: number[] = [];
   const { app } = await openConsole({
     location: CHAT,
@@ -115,8 +117,10 @@ test("the Processes column opens the task's process tree, and Stop ends a proces
       },
     }),
   });
-  await app.waitFor("id:chat-status-processes");
-  await app.press("id:chat-status-processes");
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-tab-processes");
+  await app.press("id:chat-detail-tab-processes");
   await app.waitFor("id:chat-process-tree");
   await app.waitUntil(() => app.shows("id:chat-detail-panel >> text:410 npm"));
   expect(app.shows("id:chat-detail-panel >> text:Processes")).toBe(true);
@@ -129,103 +133,158 @@ test("the Processes column opens the task's process tree, and Stop ends a proces
   await app.press("id:chat-process-stop >> nth=0");
   await app.waitUntil(() => kills.length > 0);
   expect(kills[0]).toBe(410);
-  // The server still answers with a running process: the panel and its column stay.
+  // The server still answers with a running process: the panel and its Processes tab stay.
   expect(app.shows("id:chat-process-tree")).toBe(true);
-  expect(app.shows("id:chat-status-processes")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(true);
 });
 
-test("a task whose processes have all exited has no Processes column, even while it runs", async () => {
+test("a task whose processes have all exited has no Processes tab, even while it runs", async () => {
   const { app, calls } = await openConsole({
     clock: true,
     location: CHAT,
     api: api([task("t1", BASH, "Start the loop", "running")], { "GET /proxy:/tasks/t1/processes": { body: EXITED } }),
   });
-  await app.waitFor("id:chat-status-activity");
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-activity");
   await app.waitUntil(() => processReads(calls, "t1").length >= 2, POLL);
-  expect(app.shows("id:chat-status-processes")).toBe(false);
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
+  expect(app.shows("id:chat-detail-tabs")).toBe(false);
 });
 
-test("a task with a live process shows the column whatever its reply called", async () => {
+test("a task with a live process shows the Processes tab whatever its reply called", async () => {
   const { app } = await openConsole({
     location: CHAT,
     api: api([task("t1", [{ id: "a1", kind: "tool", name: "web_search", status: "done", args: { q: "x" } }])], {
       "GET /proxy:/tasks/t1/processes": { body: treeOf([shellGroup(500, "watcher", false)]) },
     }),
   });
-  await app.waitFor("id:chat-status-processes");
-  expect(app.shows("id:chat-status-activity")).toBe(true);
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-tab-processes");
+  expect(app.shows("id:chat-detail-tab-activity")).toBe(true);
 });
 
-test("the column comes with the first process, stays while one of several runs, and goes with the last", async () => {
+test("the Processes tab comes with the first process, stays while one of several runs, and goes with the last", async () => {
   let tree: unknown = treeOf([]);
   const { app, calls } = await openConsole({
     clock: true,
     location: CHAT,
     api: api([task("t1", BASH)], { "GET /proxy:/tasks/t1/processes": () => ({ body: tree }) }),
   });
-  await app.waitFor("id:chat-status-activity");
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-activity");
   await app.waitUntil(() => processReads(calls, "t1").length >= 1);
-  expect(app.shows("id:chat-status-processes")).toBe(false);
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
 
-  // Two start: the column comes without a reload.
+  // Two start: the Processes tab comes without a reload.
   tree = treeOf([shellGroup(600, "server"), shellGroup(700, "watcher")]);
-  await app.waitFor("id:chat-status-processes", POLL);
+  await app.waitFor("id:chat-detail-tab-processes", POLL);
 
-  // One of them exits: the other still runs, so the column stays (two reads after the change, so
+  // One of them exits: the other still runs, so the tab stays (two reads after the change, so
   // at least one answered with it).
   tree = treeOf([shellGroup(700, "watcher")]);
   let mark = processReads(calls, "t1").length;
   await app.waitUntil(() => processReads(calls, "t1").length >= mark + 2, POLL);
-  expect(app.shows("id:chat-status-processes")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(true);
 
-  // The last one exits: only history is left, and the column goes.
+  // The last one exits: only history is left, and the Processes tab goes while Progress stays open.
   tree = treeOf([], { stopped: [{ pid: 700, name: "watcher", by: "sweep", at: NOW }] });
-  await app.waitFor("id:chat-status-processes", { state: "gone", ...POLL });
+  await app.waitFor("id:chat-detail-tab-processes", { state: "gone", ...POLL });
   mark = processReads(calls, "t1").length;
   await app.waitUntil(() => processReads(calls, "t1").length >= mark + 1, POLL);
-  expect(app.shows("id:chat-status-processes")).toBe(false);
-  expect(app.shows("id:chat-status-activity")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
+  expect(app.shows("id:chat-detail-activity")).toBe(true);
+  expect(app.shows("id:chat-detail-title")).toBe(true);
+  expect(app.shows("id:chat-detail-panel >> text:Progress")).toBe(true);
 });
 
-test("an open Processes panel closes when the last process exits on its own", async () => {
+test("when live processes exit on their own while viewing Processes, the panel falls back to Progress if present", async () => {
   let tree: unknown = TREE;
   const { app } = await openConsole({
     clock: true,
     location: CHAT,
     api: api([task("t1", BASH)], { "GET /proxy:/tasks/t1/processes": () => ({ body: tree }) }),
   });
-  await app.press("id:chat-status-processes");
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-tab-processes");
+  await app.press("id:chat-detail-tab-processes");
   await app.waitUntil(() => app.shows("id:chat-detail-panel >> text:410 npm"));
 
   tree = { ...EXITED, running: false };
-  await app.waitFor("id:chat-detail-panel", { state: "gone", ...POLL });
-  expect(app.shows("id:chat-status-processes")).toBe(false);
-  // The rest of the reply's entries are as they were, and open as before.
-  await app.press("id:chat-status-activity");
-  await app.waitFor("id:chat-detail-activity");
+  // Workbench stays open and automatically switches back to Progress.
+  await app.waitFor("id:chat-detail-activity", POLL);
+  expect(app.shows("id:chat-detail-panel")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
+  expect(app.shows("id:chat-detail-title")).toBe(true);
+  expect(app.shows("id:chat-detail-panel >> text:Progress")).toBe(true);
 });
 
-test("Stop on the last process closes the panel and the column", async () => {
+test("when live processes end via Stop while viewing Processes, the panel falls back in priority order", async () => {
   let tree: unknown = treeOf([shellGroup(800, "loop.sh", false)]);
   const kills: number[] = [];
   const { app } = await openConsole({
     location: CHAT,
-    api: api([task("t1", BASH)], {
+    api: api(
+      [
+        task("t1", [], "Run with reasoning and plan", "done", {
+          reasoning: "Kept a helper running.",
+          plan: { steps: [{ step: "Start server", status: "completed" }] },
+        }),
+      ],
+      {
+        "GET /proxy:/tasks/t1/processes": () => ({ body: tree }),
+        "POST /proxy:/tasks/t1/processes/kill": (request: ApiRequest) => {
+          kills.push(Number(request.json?.pid));
+          tree = treeOf([], { stopped: [{ pid: 800, name: "loop.sh", by: "user", at: NOW }] });
+          return { body: { stopped: [{ pid: 800, name: "loop.sh", by: "user", at: NOW }] } };
+        },
+      },
+    ),
+  });
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-tab-processes");
+  await app.press("id:chat-detail-tab-processes");
+  await app.waitUntil(() => app.shows("id:chat-detail-panel >> text:800 loop.sh"));
+  await app.press("id:chat-process-stop");
+  // No Progress exists; priority order picks Reasoning over Plan and keeps the Workbench open.
+  await app.waitFor("id:chat-detail-reasoning");
+  expect(kills).toEqual([800]);
+  expect(app.shows("id:chat-detail-panel")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
+  expect(app.shows("id:chat-detail-tab-reasoning")).toBe(true);
+  expect(app.shows("id:chat-detail-tab-plan")).toBe(true);
+});
+
+test("when Processes is the sole detail section, ending the last process closes the panel and hides DETAILS", async () => {
+  let tree: unknown = treeOf([shellGroup(801, "sole.sh", false)]);
+  const kills: number[] = [];
+  const { app } = await openConsole({
+    location: CHAT,
+    api: api([task("t1", [], "Only process")], {
       "GET /proxy:/tasks/t1/processes": () => ({ body: tree }),
       "POST /proxy:/tasks/t1/processes/kill": (request: ApiRequest) => {
         kills.push(Number(request.json?.pid));
-        tree = treeOf([], { stopped: [{ pid: 800, name: "loop.sh", by: "user", at: NOW }] });
-        return { body: { stopped: [{ pid: 800, name: "loop.sh", by: "user", at: NOW }] } };
+        tree = treeOf([], { stopped: [{ pid: 801, name: "sole.sh", by: "user", at: NOW }] });
+        return { body: { stopped: [{ pid: 801, name: "sole.sh", by: "user", at: NOW }] } };
       },
     }),
   });
-  await app.press("id:chat-status-processes");
-  await app.waitUntil(() => app.shows("id:chat-detail-panel >> text:800 loop.sh"));
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-process-tree");
+  // Sole section: clean Processes title, no tab strip.
+  expect(app.shows("id:chat-detail-tabs")).toBe(false);
+  expect(app.shows("id:chat-detail-title")).toBe(true);
+  expect(app.shows("id:chat-detail-panel >> text:Processes")).toBe(true);
+  await app.waitUntil(() => app.shows("id:chat-detail-panel >> text:801 sole.sh"));
   await app.press("id:chat-process-stop");
   await app.waitFor("id:chat-detail-panel", { state: "gone" });
-  expect(kills).toEqual([800]);
-  expect(app.shows("id:chat-status-processes")).toBe(false);
-  expect(app.shows("id:chat-status-activity")).toBe(true);
+  expect(kills).toEqual([801]);
+  expect(app.shows("id:chat-status-details")).toBe(false);
 });
 
 test("each task reads its own processes, and switching tasks shows that task's", async () => {
@@ -237,24 +296,31 @@ test("each task reads its own processes, and switching tasks shows that task's",
       "GET /proxy:/tasks/t3/processes": { body: EXITED },
     }),
   });
-  await app.waitUntil(() => app.count("id:chat-status-processes") === 2, POLL);
+  await app.waitUntil(() => app.count("id:chat-status-details") === 3, POLL);
   await app.waitUntil(() => processReads(calls, "t3").length >= 1);
   // Every read asks the reply's own endpoint.
   expect(calls.filter((call) => call.uri?.endsWith("/processes")).every((call) => call.endpoint === LOCAL_REF)).toBe(true);
 
-  await app.press("id:chat-status-processes >> nth=0");
+  await app.press("id:chat-status-details >> nth=0");
+  await app.waitFor("id:chat-detail-tab-processes");
+  await app.press("id:chat-detail-tab-processes");
   await app.waitUntil(() => app.shows("id:chat-detail-panel >> text:901 one-server"));
   expect(app.shows("id:chat-detail-panel >> text:902 two-orphan")).toBe(false);
 
-  await app.press("id:chat-status-processes >> nth=1");
+  await app.press("id:chat-status-details >> nth=1");
+  await app.waitFor("id:chat-detail-tab-processes");
+  await app.press("id:chat-detail-tab-processes");
   await app.waitUntil(() => app.shows("id:chat-detail-panel >> text:902 two-orphan"));
   expect(app.shows("id:chat-detail-panel >> text:901 one-server")).toBe(false);
   expect(app.shows("id:chat-process-orphan")).toBe(true);
-  // The other tasks' columns are as their own readings say.
-  expect(app.count("id:chat-status-processes")).toBe(2);
+
+  // Third task has no live processes: no Processes tab when opened.
+  await app.press("id:chat-status-details >> nth=2");
+  await app.waitFor("id:chat-detail-activity");
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
 });
 
-test("a failed, unsupported or unknown reading shows no column", async () => {
+test("a failed, unsupported or unknown reading shows no Processes tab", async () => {
   const { app, calls } = await openConsole({
     clock: true,
     location: CHAT,
@@ -265,16 +331,18 @@ test("a failed, unsupported or unknown reading shows no column", async () => {
       "GET /proxy:/tasks/t3/processes": { body: { ...TREE, known: false } },
     }),
   });
-  await app.waitFor("id:chat-status-activity >> nth=2");
+  await app.waitFor("id:chat-status-details >> nth=2");
   // A failed read is read again (it may answer next time); an agent that cannot track processes
   // is not asked again.
   await app.waitUntil(() => processReads(calls, "t1").length >= 3, { timeout: 20_000 });
   expect(processReads(calls, "t2").length).toBe(1);
   expect(processReads(calls, "t3").length).toBeGreaterThan(0);
-  expect(app.shows("id:chat-status-processes")).toBe(false);
+  await app.press("id:chat-status-details >> nth=0");
+  await app.waitFor("id:chat-detail-activity");
+  expect(app.shows("id:chat-detail-tab-processes")).toBe(false);
 });
 
-test("a live reading that then fails hides the column", async () => {
+test("a live reading that then fails hides the Processes tab", async () => {
   let fail = false;
   const { app } = await openConsole({
     clock: true,
@@ -283,9 +351,11 @@ test("a live reading that then fails hides the column", async () => {
       "GET /proxy:/tasks/t1/processes": () => (fail ? { status: 503, body: { error: "down" } } : { body: TREE }),
     }),
   });
-  await app.waitFor("id:chat-status-processes");
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
+  await app.waitFor("id:chat-detail-tab-processes");
   fail = true;
-  await app.waitFor("id:chat-status-processes", { state: "gone", ...POLL });
+  await app.waitFor("id:chat-detail-tab-processes", { state: "gone", ...POLL });
 });
 
 // The reading itself, on a fetch whose answers the test gives in any order.

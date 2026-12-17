@@ -159,10 +159,14 @@ import { keyedState } from "../../components/chat/rowState";
 import { workspacePathDisplay } from "../../components/chat/workspacePath";
 import {
   activityDetailKey,
+  activityDetailSheetKey,
   createFocusReturn,
   findActivityDetailItem,
+  firstReplyDetailKind,
+  isReplyDetailKind,
   normalizeActivityDetail,
   type ActivityDetailRef,
+  type ReplyDetailKind,
 } from "../../components/chat/activityDetail";
 import { fetchConsoleBlob, fetchEndpointBlob, saveEndpointFile, transcribeRecording, uploadPickedFile } from "../../components/chat/files";
 import {
@@ -1108,8 +1112,8 @@ export function createChatController() {
   const desktopCanvasSidebarVisible = () => !mobileMode() && showChatPane() && canvasSidebarOpen();
   const mobileCanvasSidebarVisible = () => mobileMode() && showChatPane() && canvasSidebarOpen();
   const desktopRightPanelVisible = () => desktopWorkspaceSidebarVisible() || desktopCanvasSidebarVisible();
-  /** What the workbench shows of the details, as a key that changes when it shows something else. */
-  const detailSheetKey = () => activityDetailKey(activityDetail());
+  /** What the workbench shows of the details, as a key that stays stable across reply detail tabs. */
+  const detailSheetKey = () => activityDetailSheetKey(activityDetail());
   /** Whether one of the page's dialogs is open (Escape is theirs then, not the detail panel's). */
   const pageDialogOpen = () =>
     rawDialogOpen() || filePreview().open || topicDeleteDialogOpen() || topicRename.open() || workspaceBrowserOpen();
@@ -2701,17 +2705,25 @@ export function createChatController() {
   }
 
   /**
-   * Opens an entry of a reply (its plan, progress, reasoning or a worker) in the detail panel (the
-   * frame's workbench); the entry already shown closes it again. The workspace panel stays as it is.
+   * Opens an entry of a reply (its DETAILS trigger or a worker chip) in the detail panel (the
+   * frame's workbench); pressing the same sheet's entry again (DETAILS while any reply detail tab
+   * of this reply is open, or the same worker chip) closes it. The workspace panel stays as it is.
    */
   function openActivityDetail(ref: ActivityDetailRef) {
     const next = normalizeActivityDetail(ref);
     if (!next) return;
-    if (activityDetailKey(untracked(activityDetail)) === activityDetailKey(next)) {
+    if (activityDetailSheetKey(untracked(activityDetail)) === activityDetailSheetKey(next)) {
       closeActivityDetail({ restoreFocus: false });
       return;
     }
     setActivityDetail(next);
+  }
+
+  /** Switches among the four reply detail tabs on the currently open reply without remounting. */
+  function selectActivityDetailKind(kind: ReplyDetailKind) {
+    const current = untracked(activityDetail);
+    if (!current || current.kind === kind || !isReplyDetailKind(current.kind)) return;
+    setActivityDetail({ itemID: current.itemID, taskID: current.taskID, kind });
   }
 
   /**
@@ -2728,17 +2740,25 @@ export function createChatController() {
   }
 
   /**
-   * Closes the Processes panel of `ref` once its task has no process running (its column has gone
-   * from the reply). When a Stop pressed in it ended the last one, the reply's Progress column
-   * takes the keyboard focus (the Stop and the Processes column are gone); a process that ended
-   * on its own leaves the focus where it is. Nothing happens if the panel shows something else.
+   * Resolves the Processes tab of `ref` once its task has no process running: falls back to the
+   * first remaining reply detail tab (`activity → reasoning → plan`) when another exists, keeping
+   * the workbench open, and closes the workbench only when `processes` was the sole tab. When a
+   * Stop pressed in it ended the last process (and the composer is not focused), moves keyboard
+   * focus cleanly to the reply's DETAILS trigger rather than stranding it on the unmounted Stop.
    */
   function closeEndedProcesses(ref: ActivityDetailRef, byStop: boolean) {
     const current = untracked(activityDetail);
     if (!current || current.kind !== "processes" || activityDetailKey(current) !== activityDetailKey(ref)) return;
+    const item = findActivityDetailItem(untracked(chatHistoryItems), current);
+    const fallback = firstReplyDetailKind(item, { processesLive: false });
+    if (fallback) {
+      setActivityDetail({ itemID: current.itemID, taskID: current.taskID, kind: fallback });
+      if (byStop && !composer?.focused()) detailFocusReturn.request(activityDetailKey({ ...current, kind: fallback }));
+      return;
+    }
     setActivityDetail(null);
     if (!byStop || composer?.focused()) return;
-    detailFocusReturn.request(activityDetailKey({ ...current, kind: "activity" }));
+    detailFocusReturn.request(activityDetailKey(current));
   }
 
   function onWorkspaceTabChange(id: string) {
@@ -5803,6 +5823,7 @@ export function createChatController() {
     toggleWorkspaceSidebar,
     closeMobileWorkspaceSidebar,
     openActivityDetail,
+    selectActivityDetailKind,
     closeActivityDetail,
     closeEndedProcesses,
     onWorkspaceTabChange,

@@ -336,6 +336,7 @@ function MenuDemo() {
 function TabsDemo() {
   const tab = signal("b");
   const icon = signal("list");
+  const darkTab = signal("activity");
   const items = () => [
     { id: "a", label: t("uig_fixture_option", { n: 1 }), count: 3 },
     { id: "b", label: t("uig_fixture_option", { n: 2 }), count: 128 },
@@ -377,6 +378,22 @@ function TabsDemo() {
           value={icon()}
           onChange={(id) => icon.set(id)}
         />
+      </V>
+      <V l="dark">
+        <View class="rounded-(--radius) bg-[#1b1f3b] px-3 py-1.5">
+          <Tabs
+            dark
+            items={[
+              { id: "activity", label: t("chat_activity_title") },
+              { id: "reasoning", label: t("chat_reasoning_title") },
+              { id: "processes", label: t("chat_processes_title") },
+              { id: "plan", label: t("chat_plan_title"), count: "2/4" },
+            ]}
+            value={darkTab()}
+            onChange={(id) => darkTab.set(id)}
+            testID="uig-tabs-dark"
+          />
+        </View>
       </V>
     </Col>
   );

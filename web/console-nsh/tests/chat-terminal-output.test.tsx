@@ -75,7 +75,7 @@ test("a coder's output, empty output and error are drawn on the progress termina
   await app.waitFor("id:chat-status-card");
 
   // Progress: the reference.
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-activity >> id:chat-terminal");
   const printed = style(app, "id:chat-terminal >> text:progress printed this");
   const failed = style(app, "id:chat-terminal >> text:progress failed here");

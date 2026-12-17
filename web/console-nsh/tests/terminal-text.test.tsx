@@ -70,7 +70,7 @@ test("in the panel, a pressed URL or number is copied whole (IDs inside output: 
     },
   });
   await app.waitFor("id:chat-status-card");
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-activity");
   // The value is the URL alone: pressing it copies it whole.
   await app.press("id:chat-detail-activity >> text:https://example.com/report?id=42");

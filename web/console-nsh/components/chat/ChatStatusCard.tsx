@@ -1,8 +1,8 @@
-// A running or finished task's plan, activity and reasoning as columns of one summary line (the
-// time or duration before them). A column opens its panel in the temporary detail panel beside the
-// conversation (pages/chat/ActivityDetailPanel.tsx), never inside the conversation: which one is
-// open is the page's state (activityDetail.ts). The plan's steps and the activity's entries are
-// drawn here, on its dark terminal (ChatTerminal.tsx), for that panel. Ported from
+// A running or finished task's summary line (the time or duration before one DETAILS trigger).
+// Pressing DETAILS opens the reply's details in the temporary detail panel beside the conversation
+// (pages/chat/ActivityDetailPanel.tsx), never inside the conversation: which section is open is the
+// page's state (activityDetail.ts). The plan's steps and the activity's entries are drawn here, on
+// its dark terminal (ChatTerminal.tsx), for that panel. Ported from
 // web/console/src/components/ChatStatusCard.js.
 import type { JSX, ViewRef } from "nsh";
 import { effect, Text, View } from "nsh";
@@ -16,11 +16,6 @@ import { KindChip, NEON, StatusTag, statusTag, TerminalText } from "./TerminalTe
 import { TreeBranch, treePart } from "./TreeBranch";
 import { activityWorkerLabel } from "../../lib/core/chat-task-history.js";
 import { TERMINAL_ERROR, TERMINAL_FG, TERMINAL_LABEL, TERMINAL_MUTED, TERMINAL_VALUE, terminalNoteClass } from "./ChatTerminal";
-
-export const PANEL_PLAN = "plan";
-export const PANEL_ACTIVITY = "activity";
-export const PANEL_REASONING = "reasoning";
-export const PANEL_PROCESSES = "processes";
 
 function cleanText(value: unknown) {
   return String(value ?? "").trim();
@@ -475,66 +470,23 @@ export function ActivityCallTree(props: { itemID: string; calls: any[]; omitted?
 }
 
 export function ChatStatusCard(props: {
-  itemID: string;
-  plan: any;
-  activity: any;
-  hasReasoning: boolean;
-  /** Whether a process of the reply's task runs now (its Processes column; taskProcesses.ts). */
-  hasProcesses?: boolean;
-  status: string;
-  /** The panel of this reply the detail panel shows ("" for none of them). */
-  selectedPanel: string;
-  /** The panel whose column takes the focus back now (its panel just closed). */
-  focusPanel?: string;
-  onOpen: (panel: string) => void;
+  /** Whether the detail panel is currently open on any of this reply's detail tabs. */
+  selected: boolean;
+  /** Takes the keyboard focus back now (its panel just closed). */
+  focus?: boolean;
+  onOpen: () => void;
   summaryPrefix?: JSX.Element;
 }) {
-  const panel = () => {
-    const value = cleanText(props.selectedPanel);
-    return value === PANEL_PLAN || value === PANEL_ACTIVITY || value === PANEL_REASONING || value === PANEL_PROCESSES ? value : "";
-  };
-  const focus = (name: string) => cleanText(props.focusPanel) === name;
-
   return (
     <View class="flex-row flex-wrap items-center gap-2" testID="chat-status-card">
       {props.summaryPrefix}
-      <If when={props.plan}>
-        <Column
-          label={t("chat_plan_title")}
-          value={planProgress(props.plan)}
-          selected={panel() === PANEL_PLAN}
-          focus={focus(PANEL_PLAN)}
-          onPress={() => props.onOpen(PANEL_PLAN)}
-          testID="chat-status-plan"
-        />
-      </If>
-      <If when={props.activity}>
-        <Column
-          label={t("chat_activity_title")}
-          selected={panel() === PANEL_ACTIVITY}
-          focus={focus(PANEL_ACTIVITY)}
-          onPress={() => props.onOpen(PANEL_ACTIVITY)}
-          testID="chat-status-activity"
-        />
-      </If>
-      <If when={props.hasProcesses}>
-        <Column
-          label={t("chat_processes_title")}
-          selected={panel() === PANEL_PROCESSES}
-          focus={focus(PANEL_PROCESSES)}
-          onPress={() => props.onOpen(PANEL_PROCESSES)}
-          testID="chat-status-processes"
-        />
-      </If>
-      <If when={props.hasReasoning}>
-        <Column
-          label={t("chat_reasoning_title")}
-          selected={panel() === PANEL_REASONING}
-          focus={focus(PANEL_REASONING)}
-          onPress={() => props.onOpen(PANEL_REASONING)}
-          testID="chat-status-reasoning"
-        />
-      </If>
+      <Column
+        label={t("chat_details_title")}
+        selected={props.selected}
+        focus={props.focus}
+        onPress={props.onOpen}
+        testID="chat-status-details"
+      />
     </View>
   );
 }

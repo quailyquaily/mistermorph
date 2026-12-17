@@ -48,7 +48,7 @@ test("an open question says the reply waits for the answer, and the answer sets 
   await app.waitFor("label:A task is waiting for your answer");
   expect(app.shows("id:chat-topic-status-running")).toBe(false);
   // Its progress panel waits too.
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-mark-pending");
 
   await app.press("label:Porto");
