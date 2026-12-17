@@ -400,8 +400,8 @@ test("a panel beside the conversation: Escape closes it from the field, the next
   const worker = { activity: { history: [{ id: "a1", kind: "tool", name: "bash", status: "running", args: { cmd: "du -sh" } }], workers: [] } };
   const rt = runtime({ "topic-1": [task("t1", { result: worker })] });
   const { app } = await openChat(rt);
-  await app.waitFor("id:chat-status-activity");
-  await app.press("id:chat-status-activity");
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await focus(app);
   await escape(app);
@@ -416,8 +416,8 @@ test("a panel on a phone layout has no Escape of its own, and Escape still does 
   const worker = { activity: { history: [{ id: "a1", kind: "tool", name: "bash", status: "running", args: { cmd: "du -sh" } }], workers: [] } };
   const rt = runtime({ "topic-1": [task("t1", { result: worker })] });
   const { app } = await openChat(rt, { runtime: "desktop", width: 520, height: 900 });
-  await app.waitFor("id:chat-status-activity");
-  await app.press("id:chat-status-activity");
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await focus(app);
   await escape(app);
@@ -721,12 +721,12 @@ test("changed keys stop instead of Escape, also while a panel is open", async ()
   const worker = { activity: { history: [{ id: "a1", kind: "tool", name: "bash", status: "running", args: { cmd: "du -sh" } }], workers: [] } };
   const rt = runtime({ "topic-1": [task("t1", { result: worker })] });
   const { app } = await openChat(rt, { kv: { [WEB_KEY]: JSON.stringify({ version: 1, bindings: { "chat.stopTask": "ctrl+." } }) } });
-  await app.waitFor("id:chat-status-activity");
+  await app.waitFor("id:chat-status-details");
   await focus(app);
   await escape(app);
   await app.wait(100);
   expect(rt.stops).toEqual([]);
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-panel");
   await focus(app);
   await app.keyboard.press("ctrl+.");

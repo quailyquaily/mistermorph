@@ -12,9 +12,10 @@ async function openGallery() {
   return { app, frames };
 }
 
-test("a reply with no time still shows its progress", async () => {
+test("a reply with no time still shows its details trigger", async () => {
   const { app, frames } = await openGallery();
   expect(frames()["timeless-mark"]).toBeUndefined();
-  expect(app.shows("id:line-timeless >> id:chat-status-plan")).toBe(true);
+  expect(app.shows("id:line-timeless >> id:chat-status-details")).toBe(true);
+  expect(app.shows("id:line-timeless >> id:chat-status-plan")).toBe(false);
   expect(app.count("id:line-timeless >> id:chat-history-status")).toBe(0);
 });

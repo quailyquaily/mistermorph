@@ -1,35 +1,45 @@
-// The temporary detail panel: a reply's plan, progress or reasoning, or one of its workers' output,
-// opened from the reply's compact entry points (ChatStatusCard's columns, ChatWorkerRoster's chips)
+// The temporary detail panel: a reply's progress, reasoning, processes or plan (switched via
+// single-row header tabs when 2+ sections exist), or one of its workers' output, opened from the
+// reply's compact entry points (ChatStatusCard's DETAILS trigger, ChatWorkerRoster's chips)
 // instead of unfolding inside the conversation. On wide windows it is in the frame's workbench,
 // docked under the window (components/frame/Workbench.tsx), and the topic and workspace panel stays;
-// on phones the right sheet, in the workspace panel's place.
+// on phones the same sheet slides up from the bottom.
 //
 // A plan, progress, reasoning and a worker's output are drawn on one dark terminal (ChatTerminal);
 // reasoning as plain mono text, as written (no markdown). Processes are there only while one runs:
-// once the last has gone, the page closes the panel (its column has gone too).
+// once the last has gone, the page falls back to the first remaining tab (or closes the panel if
+// Processes was the sole tab).
 //
 // It reads the reply from the live history by id (activityDetail.ts), so a plan, progress,
 // reasoning or output still streaming keeps growing here; its scroller follows the end of what
 // grows at the end (progress, output, reasoning being written) unless the reader scrolled up.
 //
-// Its head is its title (the panel's name, or the worker's), what it belongs to (the message the
-// reply answers; not for progress, reasoning or a coder's output, see `showContext`) and close;
-// Escape closes it, and on phones Android's Back does.
+// Its head is a single 46pt bar: for reply details, its status mark and dynamic header tabs
+// (or clean title when only 1 section exists); for a worker, its avatar and name (plus context
+// line for non-coder subagents) and close. Escape closes it, and on phones Android's Back does.
 //
 // A running subagent's panel has a message field at its foot (WorkerMessageComposer): what is sent
 // there goes to that worker alone, and its record shows it queued, then applied. A running coder's
 // foot says why it has none; a finished worker's panel has no foot.
 import { effect, Image, Text, View } from "nsh";
-import { bindPaneEscape, Icon, StatusMark, Tip, TipButton } from "../../components/ui";
+import { bindPaneEscape, Icon, StatusMark, Tabs, Tip, TipButton, type TabItem } from "../../components/ui";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
 import { ICONS } from "../../components/icons";
-import { activityDetailKey, type ActivityDetailRef } from "../../components/chat/activityDetail";
+import {
+  activityDetailKey,
+  availableReplyDetailKinds,
+  isReplyDetailKind,
+  replyActivityEntries,
+  type ActivityDetailRef,
+  type ReplyDetailKind,
+} from "../../components/chat/activityDetail";
 import type { ArtifactPreviews } from "../../components/chat/ArtifactPreviewCard";
 import type { HistoryItem } from "../../components/chat/ChatHistoryItem";
-import { activityEntries, ChatActivityEntries, ChatPlanSteps, planProgress } from "../../components/chat/ChatStatusCard";
+import { ChatActivityEntries, ChatPlanSteps, planProgress } from "../../components/chat/ChatStatusCard";
 import { ChatTerminal, TERMINAL_BG, TERMINAL_FG, TERMINAL_MUTED, TERMINAL_NOTE } from "../../components/chat/ChatTerminal";
 import { ChatWorkerOutput, replyWorkers, WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
 import { ChatProcessTree } from "../../components/chat/ChatProcessTree";
+import { watchTaskProcesses } from "../../components/chat/taskProcesses";
 import { OverflowWraps } from "../../components/chat/OverflowLine";
 import { t } from "../../components/chat/i18n";
 import { PinnedScroll } from "../../components/chat/PinnedScroll";
@@ -103,6 +113,8 @@ export function ActivityDetailPanel(props: {
   escape?: boolean;
   class?: string;
   onClose: () => void;
+  /** Switches between available reply detail tabs (`activity`, `reasoning`, `processes`, `plan`). */
+  onSelectKind?: (kind: ReplyDetailKind) => void;
   /**
    * The Processes panel's task has no process running any more (ChatProcessTree's `onEnded`):
    * `byStop` when a Stop pressed in it ended the last one.
@@ -135,9 +147,38 @@ export function ActivityDetailPanel(props: {
   const streaming = () => Boolean(item()) && String(item()?.taskId || "").trim() !== "" && !terminal(status());
   const worker = () => (kind() === "worker" ? (replyWorkers(item()?.activity, item()?.status ?? "").find((entry) => entry.id === props.detail.workerID) ?? null) : null);
   const steps = (): any[] => (Array.isArray(item()?.plan?.steps) ? item()!.plan.steps : []);
-  const entries = () => activityEntries(item()?.activity).filter((entry: any) => entry?.kind !== "retry");
+  const entries = () => replyActivityEntries(item()?.activity);
   const reasoning = () => String(item()?.reasoning ?? "").trim();
   const taskID = () => String(item()?.taskId || props.detail.taskID || "").trim();
+  const processEndpointRef = () => String(item()?.endpointRef || props.endpointRef || "").trim();
+  // Subscribe to task processes here too so the Processes tab stays live even if the message row
+  // scrolls off-screen (shares the single reading in taskProcesses.ts).
+  const processes = watchTaskProcesses(
+    () => (kind() === "worker" ? "" : processEndpointRef()),
+    () => (kind() === "worker" ? "" : taskID()),
+    { fast: () => kind() === "processes" || streaming() },
+  );
+  const processesLive = () => processes().live;
+  const availableKinds = () =>
+    kind() === "worker"
+      ? []
+      : availableReplyDetailKinds(item(), {
+          processesLive: processesLive() || (kind() === "processes" && Boolean(processes().error)),
+        });
+  const replyTabs = (): TabItem[] =>
+    availableKinds().map((id) => {
+      switch (id) {
+        case "activity":
+          return { id, label: t("chat_activity_title"), testID: "chat-detail-tab-activity" };
+        case "reasoning":
+          return { id, label: t("chat_reasoning_title"), testID: "chat-detail-tab-reasoning" };
+        case "processes":
+          return { id, label: t("chat_processes_title"), testID: "chat-detail-tab-processes" };
+        case "plan":
+          return { id, label: t("chat_plan_title"), count: planProgress(item()?.plan), testID: "chat-detail-tab-plan" };
+      }
+    });
+  const showTabs = () => kind() !== "worker" && replyTabs().length >= 2;
   // A running subagent takes messages from its panel's foot; a running coder's says why it cannot.
   const messageMode = () => (kind() === "worker" && worker() && props.onWorkerMessage ? workerMessageMode(worker()) : "closed");
   const messageKey = () => workerMessageKey(taskID() || props.detail.itemID, String(props.detail.workerID || ""));
@@ -186,13 +227,12 @@ export function ActivityDetailPanel(props: {
   // scroller starts there and follows until the reader scrolls up (PinnedScroll). A finished plan
   // reads from its first step.
   const startPinned = () => kind() === "activity" || kind() === "worker" || ((kind() === "reasoning" || kind() === "plan") && streaming());
-  // Progress, reasoning and a coder's output are the run itself, read beside the conversation that
-  // already shows the message they answer: their head is only the title, the mark and close. A plan
-  // and a subagent still name what they answer.
+  // Reply detail tabs omit the context line so switching tabs never shifts the terminal body
+  // vertically; only non-coder workers keep the message they answer in their header.
   const showContext = () => {
     if (!props.context) return false;
-    if (kind() === "activity" || kind() === "reasoning" || kind() === "processes") return false;
-    if (kind() === "worker" && worker()?.kind === "coder") return false;
+    if (kind() !== "worker") return false;
+    if (worker()?.kind === "coder") return false;
     return true;
   };
 
@@ -210,18 +250,39 @@ export function ActivityDetailPanel(props: {
               : undefined
         }
       >
-        <If when={item() && has()}>
+        <If when={item() && (has() || showTabs())}>
           <If when={kind() === "worker" && worker()} else={<StatusMark state={markState()} testID={`chat-detail-mark-${markState()}`} />}>
             <WorkerProfileImage profileImageStyle={worker()?.profileImageStyle ?? ""} />
           </If>
         </If>
-        <Text class={`min-w-0 flex-1 text-(--text-15) font-semibold leading-(--leading-22) line-clamp-1 ${props.dark ? TERMINAL_FG : "text-foreground"}`} role="header" testID="chat-detail-title">
-          {title()}
-        </Text>
-        <If when={figure()}>
-          <Text class={`font-mono text-xs text-(--text-xs) ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`} testID="chat-detail-figure">
-            {figure()}
-          </Text>
+        <If
+          when={showTabs()}
+          else={
+            <View class="min-w-0 flex-1 flex-row items-center gap-2">
+              <Text class={`min-w-0 flex-1 text-(--text-15) font-semibold leading-(--leading-22) line-clamp-1 ${props.dark ? TERMINAL_FG : "text-foreground"}`} role="header" testID="chat-detail-title">
+                {title()}
+              </Text>
+              <If when={figure()}>
+                <Text class={`font-mono text-xs text-(--text-xs) ${props.dark ? TERMINAL_MUTED : "text-muted-foreground"}`} testID="chat-detail-figure">
+                  {figure()}
+                </Text>
+              </If>
+            </View>
+          }
+        >
+          <View class="min-w-0 flex-1">
+            <Tabs
+              dark={props.dark}
+              narrow={props.phone}
+              items={replyTabs()}
+              value={kind()}
+              onChange={(next) => {
+                if (isReplyDetailKind(next)) props.onSelectKind?.(next);
+              }}
+              accessibilityLabel={t("chat_details_title")}
+              testID="chat-detail-tabs"
+            />
+          </View>
         </If>
         <If when={!props.dark}>
           <CloseButton phone={props.phone} onPress={() => props.onClose()} />

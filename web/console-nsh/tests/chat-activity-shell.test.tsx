@@ -98,7 +98,7 @@ const API = {
 async function openProgress() {
   const { app } = await openConsole({ location: "/e/default/chat/topic-1", api: API });
   await app.waitFor("id:chat-status-card");
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-activity >> id:chat-activity-shell");
   return app;
 }

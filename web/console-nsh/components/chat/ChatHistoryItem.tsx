@@ -31,7 +31,14 @@ import { Button, Icon, StatusMark, Tip, TipButton } from "../ui";
 import { approvalParameterEntries, pluginInstallApproval, skillInstallApproval } from "../../lib/core/chat-approvals.js";
 import { agentLinkMessages, insightMessages, planStepMessages, taskWaitingForAnswer } from "../../lib/core/chat-task-history.js";
 import { QUIET_RUNS_ROLE } from "../../lib/core/chat-quiet-runs.js";
-import { activityDetailKey, activityDetailWorkerID, type ActivityDetailRef } from "./activityDetail";
+import {
+  activityDetailKey,
+  activityDetailWorkerID,
+  availableReplyDetailKinds,
+  isReplyDetailKind,
+  REPLY_DETAIL_KINDS,
+  type ActivityDetailRef,
+} from "./activityDetail";
 import type { ArtifactPreviews } from "./ArtifactPreviewCard";
 import { ChatAgentLinkExchange } from "./ChatAgentLinkExchange";
 import { ChatNoticeLine } from "./ChatNoticeLine";
@@ -347,7 +354,6 @@ export function ChatHistoryItem(props: {
     waitingForAnswer() ||
     questions().some((question) => question.status === "open") ||
     elevations().some((elevation) => elevation.status === "open");
-  const reasoningVisible = () => String(item()?.reasoning || "").trim() !== "";
   const activityEntries = (): any[] => {
     const activity = item()?.activity;
     const entries = Array.isArray(activity?.history) ? activity.history.filter(Boolean) : [];
@@ -356,11 +362,6 @@ export function ChatHistoryItem(props: {
   };
   const agentLink = () => (isAgent() ? agentLinkMessages({ history: activityEntries() }) : []);
   const retryNotices = () => (isAgent() ? activityEntries().filter((entry) => entry.kind === "retry") : []);
-  const taskActivity = () => {
-    const history = activityEntries().filter((entry) => entry.kind !== "retry");
-    const current = item()?.activity?.current;
-    return history.length > 0 ? { history, current: current && current.kind !== "retry" ? current : history[history.length - 1] } : null;
-  };
   const userFiles = (): any[] => (role() === "user" && Array.isArray(item()?.files) ? item().files : []);
   // The bubble's text block: always, but for a message of files alone.
   // A canvas action's task (lib/pluginCanvas.ts): its message is drawn as the action it is.
@@ -426,16 +427,17 @@ export function ChatHistoryItem(props: {
     const detail = ctx.detail();
     return detail && detail.itemID === item()?.id ? detail : null;
   };
-  const selectedPanel = () => (shownDetail()?.kind === "worker" ? "" : (shownDetail()?.kind ?? ""));
+  const detailsSelected = () => shownDetail() !== null && isReplyDetailKind(shownDetail()?.kind);
   const selectedWorker = () => (shownDetail()?.kind === "worker" ? String(shownDetail()?.workerID || "") : "");
   const focusEntry = (kind: string, workerID = "") => {
     const key = ctx.focusReturn();
     return key !== "" && key === activityDetailKey({ itemID: item()?.id, kind: kind as ActivityDetailRef["kind"], workerID });
   };
-  const focusPanel = () => (["plan", "activity", "reasoning", "processes"].find((kind) => focusEntry(kind)) ?? "");
+  const focusDetails = () => REPLY_DETAIL_KINDS.some((kind) => focusEntry(kind));
   const focusWorker = () => activityDetailWorkerID(ctx.focusReturn(), item()?.id);
   const openDetail = (kind: ActivityDetailRef["kind"], workerID?: string) =>
     ctx.onOpenDetail({ itemID: item()?.id, taskID: String(item()?.taskId || "").trim() || undefined, kind, workerID });
+  const detailKinds = () => availableReplyDetailKinds(item(), { processesLive: processesLive() });
   const autoPreview = () => item()?.id !== "" && item()?.id === ctx.autoPreviewItemID();
   const copied = () => item()?.id !== "" && item()?.id === ctx.copiedItemID();
   const editingThis = () => item()?.id !== "" && item()?.id === ctx.editingItemID();
@@ -507,7 +509,7 @@ export function ChatHistoryItem(props: {
   });
 
   const author = () => ctx.replyAuthor?.() ?? null;
-  const statusCardShown = () => Boolean(item()?.plan || taskActivity() || reasoningVisible() || processesLive());
+  const statusCardShown = () => detailKinds().length > 0;
   const agentBody = () => (
     <View class="max-w-[736px] gap-[7px]">
       <If when={author()?.name}>
@@ -676,21 +678,18 @@ export function ChatHistoryItem(props: {
           </If>
         </View>
       </If>
-      {/* Under the reply: how it went (the time it took, or its plan, activity, reasoning and
-          processes, which open the detail panel), and Copy after it. */}
+      {/* Under the reply: how it went (the time it took, and DETAILS when it has progress,
+          reasoning, live processes or a plan to open in the workbench), and Copy after it. */}
       <If when={statusCardShown() || statusText() || copyAvailable()}>
         <View class="flex-row items-center gap-2" testID="chat-reply-footer">
           <If when={statusCardShown()} else={statusMark(true)}>
             <ChatStatusCard
-              itemID={item()?.id}
-              plan={item()?.plan}
-              activity={taskActivity()}
-              hasReasoning={reasoningVisible()}
-              hasProcesses={processesLive()}
-              status={item()?.status}
-              selectedPanel={selectedPanel()}
-              focusPanel={focusPanel()}
-              onOpen={(panel) => openDetail(panel as ActivityDetailRef["kind"])}
+              selected={detailsSelected()}
+              focus={focusDetails()}
+              onOpen={() => {
+                const first = detailKinds()[0];
+                if (first) openDetail(first);
+              }}
               summaryPrefix={statusMark(true)}
             />
           </If>

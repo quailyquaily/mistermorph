@@ -39,8 +39,8 @@ function shownTaskIDs(app: App) {
 }
 
 async function openProgress(app: App) {
-  await app.waitFor("id:chat-status-activity");
-  await app.press("id:chat-status-activity");
+  await app.waitFor("id:chat-status-details");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:chat-detail-activity");
 }
 
@@ -126,8 +126,8 @@ test("the next task's coder shows no task_id of the one before", async () => {
   });
   await app.waitUntil(() => polls >= 3, { timeout: 20000 });
   // The running reply's Progress: its own coder call only.
-  await app.waitFor("id:chat-item-agent >> nth=1 >> id:chat-status-activity");
-  await app.press("id:chat-item-agent >> nth=1 >> id:chat-status-activity");
+  await app.waitFor("id:chat-item-agent >> nth=1 >> id:chat-status-details");
+  await app.press("id:chat-item-agent >> nth=1 >> id:chat-status-details");
   await app.waitFor("id:chat-detail-activity");
   expect(app.shows("id:chat-detail-panel >> text:fix call-c")).toBe(true);
   expect(app.shows("id:chat-detail-panel >> text:fix call-a")).toBe(false);

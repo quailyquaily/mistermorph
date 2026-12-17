@@ -35,12 +35,7 @@ function Gallery() {
       {LINES.map((line) => (
         <View testID={`line-${line.name}`} onLayout={track(`${line.name}-card`)}>
           <ChatStatusCard
-            itemID={line.name}
-            plan={line.plan}
-            activity={line.activity}
-            hasReasoning={line.reasoning}
-            status={line.status}
-            selectedPanel=""
+            selected={false}
             onOpen={() => {}}
             summaryPrefix={
               line.mark ? (

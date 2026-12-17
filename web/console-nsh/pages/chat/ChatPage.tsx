@@ -299,6 +299,7 @@ function DetailPanel(props: { c: ChatController; phone?: boolean; class?: string
           escape={!c.pageDialogOpen() && c.activityDetail() !== null}
           class={props.class}
           onClose={() => c.closeActivityDetail()}
+          onSelectKind={(kind) => c.selectActivityDetailKind(kind)}
           onProcessesEnded={(byStop) => c.closeEndedProcesses(detail(), byStop)}
           onWorkerMessage={(workerID, text) => c.sendWorkerMessage(item(), workerID, text)}
           onSendToParent={(text) => c.sendToMainAgent(text)}

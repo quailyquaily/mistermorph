@@ -67,7 +67,7 @@ async function openChat(options: { android: boolean; safeArea: SafeArea; width?:
 
 /** Opens Progress in the workbench; it shows inside the sheet with the given padding. */
 async function openProgress(app: App, padding: string) {
-  await app.press("id:chat-status-activity");
+  await app.press("id:chat-status-details");
   await app.waitFor("id:workbench >> id:chat-detail-activity");
   expect(app.count(padding)).toBe(1);
   expect(app.shows(`id:workbench >> ${padding} >> id:chat-detail-panel`)).toBe(true);
