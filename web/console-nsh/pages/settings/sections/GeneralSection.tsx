@@ -1,5 +1,5 @@
 // General: this device's own settings, the same whichever agent is selected: the interface language,
-// the theme and the font size, notifications, the desktop app's network proxy, the console session,
+// the chat and composer modes, the theme and the font size, notifications, the desktop app's network proxy, the console session,
 // and, in a web browser, installing the selected agent as an app. Setup is opened again from here too:
 // its steps are this device's appearance and the selected agent's own.
 import { Text, untracked, View } from "nsh";
@@ -7,6 +7,7 @@ import { Button } from "../../../components/ui";
 import { localeState, voiceVisualState } from "../../../lib/stores/index.js";
 import { VOICE_VISUALS } from "../../../lib/stores/voiceVisualStore.js";
 import { ChatModeSetting } from "../../../components/settings/ChatModeSetting";
+import { ComposerModeSetting } from "../../../components/settings/ComposerModeSetting";
 import { SettingSelect } from "../../../components/settings/SettingFields";
 import { FontSizeSetting } from "../../../components/settings/FontSize";
 import { ThemeSetting } from "../../../components/settings/ThemePicker";
@@ -108,6 +109,7 @@ export function GeneralSection(props: { s: SettingsStore }) {
             </View>
           </SettingRow>
           <ChatModeSetting />
+          <ComposerModeSetting />
           <ThemeSetting />
           <FontSizeSetting />
           <SettingRow title={t("settings_voice_visual_title")} note={t("settings_voice_visual_hint")}>

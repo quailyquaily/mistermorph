@@ -1,7 +1,7 @@
 ---
 date: 2026-12-18
 title: "Console composer mode: Text | Voice"
-status: proposed
+status: implemented (headless and Chrome checked; no phone, tablet, iOS, macOS, Windows or desktop app run)
 ---
 
 # Console composer mode: Text | Voice
@@ -173,6 +173,34 @@ Wiring, not in the first file list:
    and a Linux one without them, must fall back to text.
 5. **Announcing the transcript.** Where the focus does not move, a screen reader needs a live region.
    The Console uses Android's `accessibilityLiveRegion`; an iOS equivalent is unconfirmed.
+
+## Build notes
+
+What the build found for the five points above. "Chrome" is headless Chrome on Linux through
+`nsh test --target web`; nothing was run on a phone, a tablet, iOS, macOS, Windows or the desktop app.
+
+1. **The hidden field.** Under the bar the field's slot is `visibility: hidden`, one point in the
+   row's corner, with no accessible name. In Chrome that takes it out of the Tab order
+   (`tests/web/chat-composer-speak.test.tsx`). A transparent field with `focusable={false}` did not:
+   Chrome still stopped at it. As the bar takes its place a focused field is blurred first, and the
+   focus goes to the bar. Not checked on Android, iOS or the desktop app, where a hidden view is
+   expected to take no touch, focus or screen reader, but was not seen to.
+2. **The keyboard button on mobile web.** nsh gives a view the focus with its next commit, never inside
+   the press that asked: `ref.focus()` called in the press leaves the focus where it was, for a field in
+   plain view too (seen in Chrome). So the button cannot focus "directly"; it shows the field at once
+   and focuses it a moment later, as a new topic's entry focus does on the web. In desktop Chrome the
+   field ends up focused. Whether a phone's browser raises its keyboard for it was not checked on a
+   device.
+3. **The iOS microphone wording.** Not checked: no iOS build was run, so the error code of a refusal in
+   the app is still unknown, and `chat_composer_voice_denied` is unchanged.
+4. **Desktop recording.** The gate reads `voice.unsupported()`: a desktop without a recorder program
+   reports `recorder` and gets the text composer (`tests/chat-voice-first.test.tsx`, with the host
+   played by the test). No desktop app was run, on Linux or elsewhere.
+5. **Announcing the transcript.** Words put into the draft without moving the focus are also the text
+   of a polite live region in the composer (`accessibilityLiveRegion`, with Android's). Not heard with
+   a screen reader on any platform; an iOS equivalent is still unconfirmed.
+
+The three defaults under "Still to decide" were built as written.
 
 ## Still to decide
 

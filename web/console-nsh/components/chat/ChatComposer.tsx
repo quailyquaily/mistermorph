@@ -7,7 +7,7 @@
 //
 // Not ported: the coloured overlay that marked command and skill tokens inside the text (a native
 // text field draws its own text; nothing can be laid exactly over it).
-import type { InputRef, JSX } from "nsh";
+import type { InputRef, JSX, ViewRef } from "nsh";
 import { batch, Canvas, cleanup, computed, createAnimatedValue, Easing, effect, Image, Keyboard, keymap, platform, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { BorderBeam } from "../motion/BorderBeam";
@@ -51,6 +51,7 @@ import { COMPOSER_LINE_HEIGHT, COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOS
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { COMPOSER_INPUT_CLASS, ComposerFieldSlot, composerPlaceholderShown } from "./ComposerFieldSlot";
 import { ComposerMeasure, INITIAL_MEASURES } from "./ComposerMeasure";
+import { ComposerSpeakBar } from "./ComposerSpeakBar";
 import { followComposerLayout, ONE_ROW, type ComposerHold, type ComposerLayout } from "./composerRows";
 import { provideComposerStop, type ComposerStop } from "./composerStop";
 import { AttachSourceSheet, type AttachSource, type AttachSourceLabels } from "./AttachSourceSheet";
@@ -80,6 +81,10 @@ const COLLAPSE_DELAY_MS = 100;
 const TALK_AFTER_SEND_MS = 500;
 let lastSendPress = -Infinity;
 
+/** How long the speak bar takes no press after it came, or was given the focus by the page: a tap
+ *  meant for the field it replaced, or the second Enter of two, records nothing. */
+export const SPEAK_GUARD_MS = 500;
+
 export interface ComposerFileItem {
   id: string;
   name: string;
@@ -100,11 +105,21 @@ export interface ComposerProfileItem {
 }
 
 export interface ComposerHandle {
-  focus: (options?: { preserveSelection?: boolean }) => void;
-  /** Whether the field has the focus now (untracked). */
+  /**
+   * Focuses the surface that shows: the field, or in Voice mode the speak bar of an empty composer
+   * (which surface is decided as the focus is applied, once the draft has settled). `typing`: the
+   * person asked to type, so the field shows and takes the focus whatever the mode (the keyboard
+   * button, the page's shortcut); the focus the page gives by itself never asks for it.
+   */
+  focus: (options?: { preserveSelection?: boolean; typing?: boolean }) => void;
+  /** Whether the field has the focus now (untracked): the text field, never the speak bar. */
   focused: () => boolean;
-  /** Puts text at the caret (at the end without the focus), spaced from the words beside it (insertSpaced). */
-  insertText: (text: string) => void;
+  /**
+   * Puts text at the caret (at the end without the focus), spaced from the words beside it
+   * (insertSpaced). `focus: false` leaves the focus where it is (dictated words on a touch screen,
+   * which would raise the keyboard); the field takes it otherwise.
+   */
+  insertText: (text: string, options?: { focus?: boolean }) => void;
   closeSuggestions: () => void;
 }
 
@@ -165,6 +180,19 @@ export interface ChatComposerProps {
   /** null when there is no live preview. */
   voicePreviewEnabled?: boolean | null;
   voiceLabels?: { recording: string; transcribing: string; discard: string; previewOn: string; previewOff: string };
+  /**
+   * Voice mode (Settings › General's Composer mode), where voice input is to be had: the page has
+   * checked both, and the composer reads no setting. An empty composer then shows the speak bar in
+   * the field's place (ComposerSpeakBar.tsx), unless the person asked to type; a draft never hides.
+   */
+  voiceFirst?: boolean;
+  /** The speak bar's words: idle, what a tap does while it records (and its short form), and the keyboard button's. */
+  speakLabels?: { idle: string; stop: string; stopShort: string; keyboard: string };
+  /**
+   * What the draft belongs to (the agent and the conversation): when it changes, the person's
+   * having asked to type ends with it.
+   */
+  draftScope?: string;
   /**
    * A voice conversation (components/chat/voiceConversation.ts): whether it is offered, its state
    * ("off" outside one), how loud the microphone is (0 to 1), and the words for its button and its
@@ -467,6 +495,15 @@ export function ChatComposer(props: ChatComposerProps) {
   };
   const suggestionTitle = () => (suggestionContext()?.type === "skill" ? labels().skills : labels().commands);
   const voiceActive = () => props.voiceState === "recording" || props.voiceState === "transcribing";
+  const speakLabels = () => props.speakLabels ?? { idle: "Tap to speak", stop: "Stop and transcribe", stopShort: "Stop", keyboard: "Type instead" };
+  // Voice mode. The person asked to type: the keyboard button or the page's shortcut
+  // (focus({ typing: true })), a press on the field, or input in it. The focus alone is not asking:
+  // the page gives it by itself after every send. Never stored; it ends with a send, with another
+  // conversation, and when the empty field is no longer in use (below).
+  const typing = signal(false);
+  // The speak bar shows in the field's place: Voice mode, nothing in the draft and nothing being
+  // composed, the person not typing, and no sent message being edited. A draft is never hidden.
+  const barShown = computed(() => !!props.voiceFirst && isEmpty() && !composing() && !typing() && props.editQuote === undefined);
   const voiceElapsedText = () => {
     const total = Math.max(0, Math.floor(Number(props.voiceElapsed) || 0));
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
@@ -504,6 +541,18 @@ export function ChatComposer(props: ChatComposerProps) {
     const timer = setTimeout(() => expanded.set(false), COLLAPSE_DELAY_MS);
     cleanup(() => clearTimeout(timer));
   });
+  // The empty field no longer in use: the person is not typing any more, and in Voice mode the bar
+  // is back.
+  effect(() => {
+    if (!expanded() && isEmpty()) typing.set(false);
+  });
+  effect(() => {
+    props.draftScope;
+    typing.set(false);
+  });
+  // The speak bar is one line in every state: while it shows, nothing expands the composer (not the
+  // recording it makes, which has its time and its discard in the bar, nor a menu opened beside it).
+  const rowsExpanded = () => expanded() && !barShown();
   // One row while the draft is empty and the composer is not in use; else the field goes above the
   // controls, across the whole row (composerRows.ts).
   const layout = signal<ComposerLayout>(ONE_ROW);
@@ -524,7 +573,7 @@ export function ChatComposer(props: ChatComposerProps) {
   // One line, cut with an ellipsis, over the field's first line (ComposerFieldSlot.tsx).
   const placeholderShown = computed(() => composerPlaceholderShown(props.placeholder, isEmpty() ? "" : "x", composing()));
   // The frame eases from one shape to the next, the field at one width; the history above moves with it.
-  followComposerLayout(layout, value, measures, () => textPoints(COMPOSER_LINE_HEIGHT), expanded, held);
+  followComposerLayout(layout, value, measures, () => textPoints(COMPOSER_LINE_HEIGHT), rowsExpanded, held);
   // Enter sends where application shortcuts are on (lib/shortcutPolicy.ts) and is a new line where
   // they are off; while suggestions show it picks one, everywhere (the list is a popup).
   const enterSends = () => props.submitOnEnter !== false && shortcutsEligible();
@@ -568,16 +617,67 @@ export function ChatComposer(props: ChatComposerProps) {
   cleanup(() => {
     gone = true;
   });
-  function focus(options: { preserveSelection?: boolean } = {}) {
+  // The speak bar's button, and whether the keyboard focus is in the bar.
+  let speakButton: ViewRef | undefined;
+  // The bar takes no press before this (SPEAK_GUARD_MS).
+  let speakGuardUntil = -Infinity;
+  const guardSpeak = () => {
+    speakGuardUntil = performance.now() + SPEAK_GUARD_MS;
+  };
+  function focusField(options: { preserveSelection?: boolean }) {
+    field?.focus();
+    if (!options.preserveSelection) {
+      const length = untracked(value).length;
+      field?.setSelection(length, length);
+    }
+  }
+  function focus(options: { preserveSelection?: boolean; typing?: boolean } = {}) {
     if (props.disabled) return;
+    // The field shows at once; its focus comes a moment later, as every focus here does (nsh gives
+    // a view the focus with its next commit, never inside the press that asked: checked in Chrome).
+    if (options.typing) typing.set(true);
     setTimeout(() => {
-      if (gone || props.disabled || untracked(leaving)) return;
-      field?.focus();
-      if (!options.preserveSelection) {
-        const length = untracked(value).length;
-        field?.setSelection(length, length);
+      if (gone || props.disabled || untracked(leaving)) {
+        if (options.typing && !untracked(inUse)) typing.set(false);
+        return;
+      }
+      // The surface that shows now, the draft settled: the bar's focus is the page's own, never a
+      // press, and the bar records nothing for a moment after it.
+      if (untracked(barShown)) {
+        guardSpeak();
+        speakButton?.focus();
+        return;
+      }
+      focusField(options);
+      // Asked to type and the field did not take the focus (no window focus, say): the empty
+      // field is not in use, and the bar comes back as after any field left alone.
+      if (options.typing) {
+        setTimeout(() => {
+          if (!gone && !untracked(inUse) && !untracked(expanded) && untracked(isEmpty)) typing.set(false);
+        }, COLLAPSE_DELAY_MS);
       }
     }, 0);
+  }
+  // The bar taking the field's place: it takes no press for a moment, and the focus the field had
+  // (the page's own, after a send or as the conversation opened) moves to it. The field under the
+  // bar holds no focus: its keyboard goes down, and a key typed lands nowhere unseen.
+  effect(() => {
+    if (!barShown()) return;
+    untracked(() => {
+      guardSpeak();
+      if (!focused()) return;
+      field?.blur();
+      setTimeout(() => {
+        if (gone || props.disabled || untracked(leaving) || !untracked(barShown)) return;
+        guardSpeak();
+        speakButton?.focus();
+      }, 0);
+    });
+  });
+  function speak() {
+    if (performance.now() < speakGuardUntil) return;
+    if (props.voiceState === "transcribing" || untracked(talkOn)) return;
+    props.onVoice?.();
   }
 
   // The pastes whose text waits for what they are found to be.
@@ -595,7 +695,12 @@ export function ChatComposer(props: ChatComposerProps) {
     if (!composing()) setTimeout(() => !untracked(composing) && heldPastes.composed(), 0);
   });
 
-  function insertText(raw: string) {
+  // Words put into the draft without the focus (dictated on a touch screen), for a screen reader.
+  const announced = signal("");
+  effect(() => {
+    if (isEmpty()) announced.set("");
+  });
+  function insertText(raw: string, options: { focus?: boolean } = {}) {
     const text = String(raw ?? "");
     if (!text) return;
     resetHistory();
@@ -609,6 +714,11 @@ export function ChatComposer(props: ChatComposerProps) {
     }
     const next = insertSpaced(current, start, end, text);
     props.onChange(next.value);
+    if (options.focus === false && !untracked(focused)) {
+      // The focus stays where it is, so a screen reader is told the words (the live region below).
+      announced.set(text);
+      return;
+    }
     setCaret(next.caret);
   }
 
@@ -741,6 +851,9 @@ export function ChatComposer(props: ChatComposerProps) {
     if (text === fieldText) return;
     fieldText = text;
     untracked(closeSuggestions);
+    // Emptied from elsewhere (a send, an edit ended): the person's typing ended with it. Not by a
+    // step through the sent messages back to the empty draft, which is typing still.
+    if (text === "" && !applyingHistory) typing.set(false);
   });
 
   props.onReady?.({ focus, focused: () => untracked(focused), insertText, closeSuggestions });
@@ -1013,6 +1126,21 @@ export function ChatComposer(props: ChatComposerProps) {
     </CircleButton>
   );
 
+  // In the mic's place while the speak bar shows: the way to the field, whose focus is made in the
+  // press itself (focus({ typing: true })).
+  const keyboardControl = () => (
+    <CircleButton
+      onPress={() => focus({ typing: true })}
+      disabled={props.disabled}
+      title={speakLabels().keyboard}
+      icon="PhKeyboard"
+      hitSlop={3}
+      size="md"
+      testID="chat-composer-keyboard"
+      variant="outlined"
+    />
+  );
+
   // The bar's dot: red while the person is heard, growing with their voice; the pending colour
   // while their words and the reply are on their way; the accent while the agent speaks.
   const talkDot = () => {
@@ -1117,12 +1245,20 @@ export function ChatComposer(props: ChatComposerProps) {
 
   const actions = () => (
     <View class={composerActionsClass(multiRow(), held())}>
-            <If when={Boolean(props.profileBadge)} else={<If when={profiles().length > 1}><ProfilePopover /></If>}>
-              {coderBadgePill()}
+            {/* On a narrow screen the speak bar takes the picker's room. */}
+            <If when={!(barShown() && isMobile())}>
+              <If when={Boolean(props.profileBadge)} else={<If when={profiles().length > 1}><ProfilePopover /></If>}>
+                {coderBadgePill()}
+              </If>
             </If>
             {/* Voice, while there is voice input and no conversation, whatever the draft; beside it the
-                button that is Send or the way into a conversation, always there. */}
-            <If when={props.voiceAvailable && !talkOn()}>{voiceControl()}</If>
+                button that is Send or the way into a conversation, always there. While the speak bar
+                shows, the bar is the mic, and the keyboard button has the mic's place. */}
+            <If when={props.voiceAvailable && !talkOn()}>
+              <If when={barShown()} else={voiceControl()}>
+                {keyboardControl()}
+              </If>
+            </If>
             {sendControl()}
             {props.actionsEnd}
     </View>
@@ -1157,7 +1293,13 @@ export function ChatComposer(props: ChatComposerProps) {
         style={glass() ? glassStyle() : undefined}
         testID={glass() ? "chat-composer-frame.glass" : "chat-composer-frame"}
         onLayout={({ bounds }) => frameHeight.set(bounds.size.height)}
-        onPress={() => focus({ preserveSelection: true })}
+        onPress={() => {
+          // A press on the field, or on the frame around it, is the person at the field (no key
+          // need follow): in Voice mode it stays the field. With the bar showing, the press is the
+          // bar's own, and one beside it only moves the focus to the bar.
+          if (!props.disabled && !untracked(barShown)) typing.set(true);
+          focus({ preserveSelection: true });
+        }}
         // A toolbar's: a press in the frame (its add button, the model picker, Send, a suggestion)
         // leaves the field the focus it has. Since nsh 0.7 a press elsewhere ends a field's
         // editing on the desktops and the web. The frame itself is no stop of Tab (a press on it
@@ -1331,7 +1473,8 @@ export function ChatComposer(props: ChatComposerProps) {
             <Text class="flex-1 py-1 text-sm text-(--text-sm) text-foreground line-clamp-1">{props.talkLabels?.status[props.talkState ?? ""] ?? ""}</Text>
           </View>
         </If>
-        <If when={voiceActive()}>
+        {/* Not with the speak bar, which has the time and the discard itself, on its one line. */}
+        <If when={voiceActive() && !barShown()}>
           <View role="text" class={COMPOSER_VOICE_BAR_CLASS} testID="chat-composer-voice-strip">
             <View class={`size-2 rounded-full ${props.voiceState === "recording" ? "bg-danger" : "bg-status-pending"}`} />
             <Text class="font-mono text-xs text-(--text-xs) text-subtle">{voiceElapsedText()}</Text>
@@ -1380,7 +1523,8 @@ export function ChatComposer(props: ChatComposerProps) {
           <ComposerFieldSlot
             rows={layout().rows}
             placeholder={props.placeholder}
-            shown={placeholderShown()}
+            shown={placeholderShown() && !barShown()}
+            hidden={barShown()}
             lineTop={fieldBox().paddingTop}
             held={heldShape()}
             testID="chat-composer-placeholder"
@@ -1392,7 +1536,8 @@ export function ChatComposer(props: ChatComposerProps) {
               submitBehavior={submitBehavior()}
               returnKeyType={enterSends() ? "send" : "default"}
               placeholder={props.placeholder}
-              accessibilityLabel={props.placeholder}
+              // Under the speak bar it has no name for a screen reader to find (its slot hides it).
+              accessibilityLabel={barShown() ? undefined : props.placeholder}
               readonly={props.disabled}
               autoCapitalize="sentences"
               testID="chat-composer-input"
@@ -1401,9 +1546,13 @@ export function ChatComposer(props: ChatComposerProps) {
                 focused.set(false);
                 composing.set(false);
               }}
-              onCompositionChange={({ composing: active, text }) => composing.set(active && text !== "")}
+              onCompositionChange={({ composing: active, text }) => {
+                composing.set(active && text !== "");
+                if (active && text !== "") typing.set(true);
+              }}
               onChange={({ value: next }) => {
                 fieldText = next;
+                typing.set(true);
                 resetHistory();
                 props.onChange(next);
                 const range = untracked(selection);
@@ -1424,7 +1573,38 @@ export function ChatComposer(props: ChatComposerProps) {
               style={fieldBox()}
             />
           </ComposerFieldSlot>
+          {/* Voice mode's empty composer: the speak bar in the field's place, on the one row. */}
+          <If when={barShown()}>
+            <ComposerSpeakBar
+              state={props.voiceState ?? "idle"}
+              elapsed={voiceElapsedText()}
+              preview={props.voicePreview}
+              labels={{ idle: speakLabels().idle, stop: speakLabels().stop, stopShort: speakLabels().stopShort, transcribing: voiceLabels().transcribing, discard: voiceLabels().discard }}
+              narrow={isMobile()}
+              // A voice conversation has the microphone: the bar takes no press meanwhile.
+              disabled={props.disabled || talkOn()}
+              onPress={speak}
+              onCancel={() => props.onVoiceCancel?.()}
+              onButton={(button) => {
+                speakButton = button;
+              }}
+            />
+          </If>
           {actions()}
+        </View>
+        {/* Dictated words that came without moving the focus, said by a screen reader as they come
+            (a polite live region, always there so that a change of its words is what is said; nothing
+            is drawn, the draft shows them). */}
+        <View
+          class="absolute size-px overflow-hidden opacity-0"
+          style={{ pointerEvents: "none" }}
+          accessibilityLiveRegion="polite"
+          android={{ accessibilityLiveRegion: "polite" }}
+          testID="chat-composer-announced"
+        >
+          <If when={announced() !== ""}>
+            <Text class="text-xs text-(--text-xs)">{announced()}</Text>
+          </If>
         </View>
         {/* While files are dragged over the frame: a ring on its border and one line saying a drop
             lands here. It takes no pointer, so the frame under it stays the target. */}
