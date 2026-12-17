@@ -1,6 +1,6 @@
 ---
 branch: factory/FT314-plugin-install-url-manifest-and-zip
-round: 1
+round: 2
 ---
 # Support git-free plugin installation from HTTP manifests and ZIP archives, and split local actions in Console Add Plugin UI
 
@@ -190,3 +190,22 @@ notes:
 - [P3] internal/plugins/transports_test.go:502: the "archive larger than 32 MiB" case feeds `maxArchiveBytes+1` zero bytes, which `extractZip` rejects for not being a zip at all; deleting the size check would leave the test green. The test should build a valid archive whose compressed size passes 32 MiB so it fails only on the size rule.
 - [P3] internal/plugins/transports_test.go:760: the blocked-source loop asserts only that `Preview` returns some error, so a network or TLS failure passes it too. It should assert the error is an `ssrfError` (or otherwise names the access policy), as the DNS and redirect cases below it already do.
 - [P3] cmd/mistermorph/consolecmd/plugin_archive_proxy_test.go:137: the part that claims to verify the Console's direct API registration for `/settings/plugins/preview-archive` calls the route function straight from `Routes()` and never goes through the Console's own registration or its auth middleware, so it does not test what it says it does. Exercise the real Console handler for that path.
+
+## factory · 2026-12-17 22:33
+**Fix round 2.** Two commits on `factory/FT314-plugin-install-url-manifest-and-zip` (branch head now `694a7fb5`), fixing every line of the review's `fix:` list plus its notes. No replan: the round-2 plan of 20:55 still holds, the findings were slips inside it.
+
+- `6992b5ee` fix(plugins): enforce SSRF on git clones, harden paths, and resolve slash refs.
+  - **[P1] git transport SSRF.** `classifySource` only name-checked a non-literal host, so a chat-sourced `https://…` git URL reached `git clone` unchecked. Shared `resolveSSRFHost` / `validateSSRFTarget` now back both the HTTP dialer and a pre-clone check, and `clonePreview` became `clonePreviewWithSSRFProxy`: an ephemeral localhost `CONNECT` proxy over `ssrfDialContext`, `NO_PROXY=` / `GIT_CONFIG_GLOBAL=os.DevNull` and `-c http.proxy=… -c http.noProxy=`, so every connection and redirect hop the clone actually makes is checked and refused with `*ssrfError`. This is the local design rework the finding asked for, not a guard bolted on: one rule now covers HTTP fetches and git clones.
+  - **[P2] manifest `"files"` symlink parents.** `verifyManifestFiles` resolves `root`, rejects any symlinked or non-directory intermediate segment, and checks `EvalSymlinks` of the containing directory stays inside the resolved root before `Lstat` of the final component.
+  - **[P2] ZIP path spelling.** New `insideRootExact` (no `TrimSpace`) is used by `extractZip`, `writeStagedFile` and `verifyManifestFiles`, so validation, deduplication, writing and the existence check share one spelling; `cleanZipEntryPath` / `validateManifestFilePath` reject leading/trailing whitespace per segment, and duplicate detection moved into `validateArchive` before extraction. `data.txt` + `data.txt ` no longer collapse onto one file.
+  - **[P2] GitHub fallback slash refs.** `parseGitHubRepoURL` keeps every `/tree/` segment and the fallback probes `(ref, subdir)` splits, escaping each ref segment separately, resolving `release/1.2` + `sub` and refusing clearly when the split is ambiguous (capped at 16 segments).
+- `694a7fb5` test(consolecmd): exercise Console handler and auth for preview-archive.
+  - **[P3]** the 32 MiB case now builds a real `zip.Store` archive past the limit and asserts the size rule; the blocked-source loop asserts `isSSRFError(err)`; new `TestSSRFProtectionGitTransport` covers pre-clone DNS, rebinding during a real `git clone`, 302 hops to loopback/private hosts, and proxy auth refusals; `TestPluginPreviewArchiveDirectAndThroughProxy` goes through the real `(*server).handler()` and asserts 401 without auth and 200 with a session token.
+
+**Decisions.** SSRF is enforced at both pre-clone and connection time rather than pre-clone alone, so the redirect hops `git` makes are covered; `clonePerson` is unchanged for person-initiated installs. Whitespace is rejected per path segment (internal spaces stay legal) so the same path cannot alias on Windows as well as POSIX. `ParseSource`'s single-segment `Subdir` for git default-branch installs is unchanged; only the git-free fallback resolves multi-segment refs.
+
+**Installs.** None.
+
+**Test result.** `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes. Fresh (`-count=1`): `internal/plugins` 8.4s ok, `cmd/mistermorph/consolecmd` 69.1s ok. No Console frontend file changed this round, so `nsh check` / `scripts/test.sh` were not re-run; the 17 pre-existing `nsh 0.9.0` hit-testing failures in the round-1 record are unrelated to this branch.
+
+**Not checked.** No live `github.com` fetch, and no real remote `git clone`: the slash-ref fallback and the clone rebind/redirect paths run against local `httptest` / TLS servers.
