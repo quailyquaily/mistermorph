@@ -195,6 +195,7 @@ type CanvasView struct {
 	Revision     string         `json:"revision"`
 	Capabilities []string       `json:"capabilities,omitempty"`
 	Actions      []CanvasAction `json:"actions"`
+	InitialRepo  string         `json:"initial_repo,omitempty"`
 	CanvasState
 }
 

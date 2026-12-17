@@ -11,10 +11,11 @@ import (
 
 // registerRuntimePluginRoutes serves the Console's Plugins page: the plugins installed in this
 // runtime's state folder.
-func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths runtimepaths.Paths, submit SubmitFunc) {
+func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths runtimepaths.Paths, submit SubmitFunc, workspaceGet WorkspaceGetFunc) {
 	handler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
-		StateDir: paths.StateDir,
-		Active:   func() bool { return paths.PluginsDir != "" },
+		StateDir:     paths.StateDir,
+		Active:       func() bool { return paths.PluginsDir != "" },
+		FactoryBoard: FactoryBoardForTopic(workspaceGet),
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)
 		},

@@ -1,7 +1,7 @@
 // A plugin's canvas: what of its page's messages is heard (lib/pluginCanvas.ts), one opening of
 // it from the page's first message to an action, and the chat's panel that shows it.
 import { expect, test } from "nsh/test";
-import { openConsole } from "./harness";
+import { localEndpoint, openConsole } from "./harness";
 import {
   CANVAS_MESSAGE_MAX,
   CANVAS_SESSION_MAX,
@@ -111,6 +111,64 @@ function session(overrides: Record<string, unknown> = {}) {
   return { live, posted, sent, asked, kept, setState: (next: typeof state) => void (state = next) };
 }
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const ALPHA = "Group/Alpha";
+const BETA = "Group/Beta";
+const FACTORY = { ...CANVAS, id: "factory", state: { repos: [{ repo: ALPHA }, { repo: BETA }] } };
+
+test("Factory opens on the thread's board in both directions without saving the default", async () => {
+  const writes: string[] = [];
+  const uiState = canvasUIStateStore({ getItem: () => writes.at(-1) ?? null, setItem: (_, value) => writes.push(value) }, "default", "factory");
+  const open = (initial_repo: string) => {
+    const s = session({ canvas: normalizeCanvas({ ...FACTORY, initial_repo }), uiState });
+    s.setState({ state: FACTORY.state, revision: "s1", problem: "" });
+    s.live.receive('{"type":"ready"}');
+    expect(s.posted[0].ui_state).toEqual({ repo: initial_repo });
+    return s;
+  };
+
+  const first = open(ALPHA);
+  expect(uiState.read()).toBeNull();
+  first.live.close();
+  for (const [saved, current] of [[ALPHA, BETA], [BETA, ALPHA]]) {
+    uiState.write({ repo: saved });
+    const before = writes.length;
+    const s = open(current);
+    expect(writes).toHaveLength(before);
+    s.live.receive(JSON.stringify({ type: "ui_state", value: { repo: saved } }));
+    expect(uiState.read()).toEqual({ repo: saved });
+    const updated = { ...FACTORY.state, changed: true };
+    s.setState({ state: updated, revision: "s2", problem: "" });
+    await tick(60);
+    expect(s.posted.slice(1)).toEqual([{ type: "state", state: updated }]);
+    s.live.receive('{"type":"refresh"}');
+    await tick();
+    expect(s.posted.slice(2)).toEqual([{ type: "state", state: updated }]);
+    s.live.receive('{"type":"ready"}');
+    expect(s.posted[3].ui_state).toEqual({ repo: saved });
+    expect(s.posted[3].state).toEqual(updated);
+    s.live.close();
+    open(current).live.close();
+    expect(writes).toHaveLength(before + 1);
+  }
+});
+
+test("standalone, unrelated and unmatched canvases keep their existing fallback", () => {
+  for (const { data, chat } of [
+    { data: { ...FACTORY, initial_repo: BETA }, chat: false },
+    { data: { ...FACTORY, id: "board", initial_repo: BETA }, chat: true },
+    { data: { ...FACTORY, initial_repo: "Other/Beta" }, chat: true },
+    { data: { ...FACTORY, initial_repo: BETA, state: null }, chat: true },
+    { data: FACTORY, chat: true },
+  ]) {
+    for (const saved of [null, { repo: ALPHA, open: "row" }]) {
+      const s = session({ canvas: normalizeCanvas(data), chat, uiState: { read: () => saved } });
+      s.live.receive('{"type":"ready"}');
+      expect(s.posted[0].ui_state).toEqual(saved);
+      s.live.close();
+    }
+  }
+});
 
 test("a canvas is given its state, and a confirmed action starts its task and brings the new state", async () => {
   const s = session();
@@ -359,6 +417,43 @@ function reply(id: string, task: string, output: string) {
 }
 const page = (calls: { path: string; query: URLSearchParams }[], name: string) => calls.some((call) => call.path === "/settings/plugins/canvas" && call.query.get("name") === name);
 
+test("opening Factory uses the current endpoint and topic, even after a late response from the previous thread", async () => {
+  const topics = ["topic-1", "topic-2"].map((id) => ({ id, title: id, created_at: NOW, updated_at: NOW, plugins: ["factory"] }));
+  const { app, calls } = await openConsole({
+    location: "/e/ep_remote/chat/topic-1",
+    endpoints: [localEndpoint(), localEndpoint({ endpoint_ref: "ep_remote", instance_id: "remote" })],
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": { body: { items: topics } },
+      "GET /proxy:/tasks": chatTasks(),
+      "GET /proxy:/settings/plugins": plugins(plugin("factory", "Factory")),
+      "GET /proxy:/settings/plugins/canvas": (request) => {
+        if (request.uri?.includes("topic_id=topic-1")) {
+          return { delay: 1500, body: { ...FACTORY, name: "Alpha page", initial_repo: ALPHA } };
+        }
+        return { body: { ...FACTORY, name: "Beta page", initial_repo: BETA } };
+      },
+    },
+  });
+  const loads = () => calls.filter((call) => call.uri?.startsWith("/settings/plugins/canvas?"));
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => loads().length === 1);
+  await app.press("id:chat-topic-topic-2");
+  await app.waitFor("id:plugin-canvas-web");
+  await app.wait(1600);
+  expect(app.shows("label:Beta page")).toBe(true);
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => !app.shows("id:chat-canvas-panel"));
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(loads().map((call) => [call.endpoint, call.uri])).toEqual([
+    ["ep_remote", "/settings/plugins/canvas?name=factory&topic_id=topic-1"],
+    ["ep_remote", "/settings/plugins/canvas?name=factory&topic_id=topic-2"],
+    ["ep_remote", "/settings/plugins/canvas?name=factory&topic_id=topic-2"],
+  ]);
+});
+
 test("a conversation that used a plugin with a page shows it in a sidebar of its own, by the reply's block or the toolbar", async () => {
   const { app, calls } = await openConsole({
     location: "/e/default/chat/topic-1",
@@ -382,6 +477,7 @@ test("a conversation that used a plugin with a page shows it in a sidebar of its
   await app.press("id:chat-canvas-open >> nth=0");
   await app.waitFor("id:plugin-canvas-web");
   expect(page(calls, "board")).toBe(true);
+  expect(calls.find((call) => call.path === "/settings/plugins/canvas")?.query.has("topic_id")).toBe(false);
   // A sidebar of its own, not a tab of the workspace panel; its tabs are the conversation's
   // canvases, each under the title the plugin gave its page.
   expect(app.shows("id:chat-canvas-panel") && !app.shows("id:chat-workspace-panel")).toBe(true);
