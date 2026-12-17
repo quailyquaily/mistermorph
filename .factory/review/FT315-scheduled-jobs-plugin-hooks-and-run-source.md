@@ -1,5 +1,7 @@
 ---
 source: issue #104
+branch: factory/FT315-scheduled-jobs-plugin-hooks-and-run-source
+round: 1
 ---
 # Plugins & awareness: run SessionStart, tool, and Stop hooks for scheduled jobs and /poke runs with MISTERMORPH_RUN_SOURCE
 
@@ -53,3 +55,26 @@ Enable `SessionStart`, `PreToolUse`, `PostToolUse` / `PostToolUseFailure`, and `
   - `BehaviorCron` and `BehaviorPoke` run un-matchered `SessionStart` with `source: "cron"` / `"poke"`, skip `"matcher": "startup"` `SessionStart` hooks, skip `UserPromptSubmit`, enforce `PreToolUse` blocks, execute `PostToolUse` / `PostToolUseFailure` with `MISTERMORPH_SESSION_ID` and `MISTERMORPH_RUN_SOURCE`, and execute `Stop` (including stop-hook continuation when blocked).
   - `plugins/achievements/hooks/achievements.sh` (`lookup` / `file`) and `plugins/fact-check/hooks/fact-check.sh` (`looked` / `stop`) exit `0` without mutating state when `MISTERMORPH_RUN_SOURCE=cron`.
 - Run `gofmt`, `go vet ./...`, and `go test ./...`.
+
+## factory · plan · 2026-12-18 00:31
+**Behaviour.** Chat runs are unchanged: `plugins.For(stateDir).Begin` still sources `chat`, and `SessionStart` still fires with `source: "startup"` under matcher `startup`. Heartbeat runs stay hook-free and keep their plugin skills and tool env, now with `MISTERMORPH_RUN_SOURCE=heartbeat`. Cron runs begin a `plugins.Run` with source `cron`: `SessionStart` fires un-matchered with `source: "cron"` (so `matcher: "startup"` hooks such as daily-mood are skipped), `PreToolUse` can block a call, `PostToolUse`/`PostToolUseFailure` run with `MISTERMORPH_SESSION_ID` (the conversation key) and `MISTERMORPH_RUN_SOURCE=cron`, `Stop` runs, and `UserPromptSubmit` is not run. Poke runs are the same with source `poke`. With no state dir, no plugins dir, or no enabled plugins, no `plugins.Run` is created and behaviour is exactly as before.
+
+**Design.** The run source lives on `plugins.Session`; `Runtime.BeginWithSource` threads it into `Run`, and both the hook subprocess env (`Plugin.env`) and the shell-tool env (`Run.Env` / `toolEnv`) read the same field, so the two can never disagree. `Begin` and `ToolEnv` stay the chat-default entry points; `ToolEnvWithSource` serves the heartbeat path without a `Run`. `Run.PromptBlock` picks the `SessionStart` matcher/source from the run source (`startup` for chat, the source otherwise), keeping the per-key "once per conversation" guard. In awareness, the source is derived from `Behavior`; the cron/poke path begins a `Run`, dedups skills case-insensitively, appends the plugin prompt block, merges env (`opts.ToolEnv` last), and attaches the tool and stop hooks — but not `PromptContext`.
+
+**Scope.** `internal/plugins/hooks.go`, `internal/plugins/runtime.go`, `internal/channelruntime/awareness/run.go`, `plugins/achievements/hooks/achievements.sh`, `plugins/fact-check/hooks/fact-check.sh`, `docs/plugins.md`, and the two named test files. Left out: taskruntime chat wiring, subtask exclusion, other plugins, and hook timeout/parsing semantics.
+
+**Decisions.** (1) Derive the run source from `Behavior` rather than adding a new `RunOptions` field. (2) Keep `Runtime.ToolEnv` chat-default for existing callers and add `ToolEnvWithSource` for heartbeat. (3) Reuse `plugins.Run`'s hook methods exactly as `taskruntime` does, merging `opts.ToolEnv` last, and force `MISTERMORPH_RUN_SOURCE` back to the awareness source when a chat-default `opts.ToolEnv` callback would otherwise downgrade it. (4) Sample hooks exit before creating any data directory so a non-chat run mutates nothing.
+
+**Checking.** Rewrote the awareness plugins test for heartbeat zero-hooks + run source, and cron/poke `SessionStart` source, startup-matcher skip, `UserPromptSubmit` skip, `PreToolUse` block, `PostToolUse`/`PostToolUseFailure` with session id + run source, and `Stop` continuation; added `BeginWithSource`/`ToolEnvWithSource`/`PromptBlock` tests in `internal/plugins`; added sample-plugin opt-out tests. `gofmt`, `go vet ./...`, `go test ./...`.
+
+## factory · 2026-12-18 00:34
+Built on `factory/FT315-scheduled-jobs-plugin-hooks-and-run-source` (commit 9a63e424), pushed; now in `review/`.
+
+What was built:
+- `internal/plugins/hooks.go`: `EnvRunSource = MISTERMORPH_RUN_SOURCE`, `RunSourceChat/Cron/Poke/Heartbeat`, `Session.RunSource`, and the variable set in `Plugin.env`.
+- `internal/plugins/runtime.go`: `Runtime.BeginWithSource` (`Begin` delegates with `chat`), `Runtime.ToolEnvWithSource` (`ToolEnv` delegates with `chat`), run source threaded through `toolEnv`/`Run.Env()`, and `PromptBlock` choosing the `SessionStart` matcher/source (`startup` for chat, else the run source).
+- `internal/channelruntime/awareness/run.go`: run source derived from `Behavior`; heartbeat keeps `SkillsPrompt` + `ToolEnvWithSource(heartbeat)` and runs no hooks; cron/poke begin a `plugins.Run`, dedup plugin skills, append the prompt block, merge env (`opts.ToolEnv` last, run source preserved), and attach `agent.WithToolHooks` + `agent.WithStopHook` (no `PromptContext`).
+- `plugins/achievements/hooks/achievements.sh` and `plugins/fact-check/hooks/fact-check.sh`: exit `0` without touching plugin data when `MISTERMORPH_RUN_SOURCE` is not `chat`.
+- `docs/plugins.md`: documents `MISTERMORPH_RUN_SOURCE` and the per-run-kind hook behaviour.
+
+Decisions: as the plan. Installs: none. Test result: `gofmt` clean, `go vet ./...` and `go test ./...` pass (verified by the manager on the pushed commit). Not checked: Windows-only paths (the hook tests skip there) and Console UI (no Console sources touched). No files written outside the worktree and `$TMPDIR`.
