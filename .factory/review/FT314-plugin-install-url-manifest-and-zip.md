@@ -1,6 +1,6 @@
 ---
 branch: factory/FT314-plugin-install-url-manifest-and-zip
-round: 2
+round: 3
 ---
 # Support git-free plugin installation from HTTP manifests and ZIP archives, and split local actions in Console Add Plugin UI
 
@@ -219,3 +219,22 @@ notes:
 - [P3] internal/plugins/store.go:446: a local plugin directory named `example.zip` is recorded as `example`; only archive sources should have the `.zip` suffix stripped, a directory link keeps its own name.
 - [P3] internal/plugins/plugin.go:256: the manifest path check rejects ASCII control characters but not Unicode C1 ones; a declared path containing U+009B is accepted. Declared file paths must reject control characters by Unicode category, not by byte range alone.
 - [P3] Console test baseline: with the installed nsh 0.9.0, `web/console-nsh/scripts/test.sh` fails 17 files / 32 cases (e.g. `tests/android.test.tsx:163`) on this branch and identically on a clean `origin/master` worktree; the FT314 plugin-panel cases pass 9/9. Pre-existing environment mismatch, not a regression.
+
+## factory · build · 2026-12-18 00:15
+**Fix round 3.** Two commits on `factory/FT314-plugin-install-url-manifest-and-zip` (branch head `885865fb`), fixing every note of the review of 22:41. No replan: the round-2 plan of 20:55 still holds, and each finding was a slip inside it, not a flawed local design.
+
+- `2aaf7d80` fix(plugins): hash full staged checkout, preserve dir .zip name, and reject C1 controls.
+  - **[P2] staged digest for subdirectory installs.** `Store.Preview` now digests `fetched.checkout`, the whole extracted tree that `adoptWith` moves into `file_state_dir/plugins/<name>`, not only the plugin root under `Subdir`. Editing a sibling file the install keeps now changes `Preview.Source.Commit`, so the `name` + `source` + `commit` approval still covers what is installed. This matches what `PreviewArchive` already did.
+  - **[P3] a linked local directory named `example.zip`.** New `defaultRecordName` keeps `filepath.Base(record.Source)` as-is for `record.Linked` (so a folder `example.zip` stays `example.zip`, and an OS path is not split at `?` or `#`), strips `.zip` only for the archive transports (`KindZip`, `KindArchive`) and `.git` only for git transports (`""`, `KindGit`).
+  - **[P3] control characters by Unicode category.** The ASCII byte-range test (`r < 0x20 || r == 0x7f`) is now `hasControlChar` over `unicode.IsControl`, shared by `validateManifestFilePath` and `cleanZipEntryPath`, so a declared path or ZIP entry holding `U+009B` is refused like one holding `\x1b` while printable non-ASCII names and format characters stay legal.
+- `885865fb` fix(consolecmd): preserve upload filename when proxying raw plugin archives.
+  - **[P2] uploaded filename lost through the proxy.** The raw `application/zip` preview path goes through a new `ProxyWithHeaders` on both the in-process and the daemon endpoint client, and `proxyEndpointRequest` forwards an allowlist of upload metadata (`Content-Type`, `Content-Disposition`, `X-Filename`) while upstream `Authorization` and `RemoteHeader` stay strictly the proxy's own. `readArchiveUpload` also accepts a `?filename=` fallback, and the daemon client sends that route through the upload client and its longer timeout, so the preview's `Source` keeps the uploaded file's name instead of the `uploaded.zip` fallback.
+- Tests: `internal/plugins/transports_test.go` and `cmd/mistermorph/consolecmd/plugin_archive_proxy_test.go` gained cases for a sibling-file edit in a GitHub ZIP subdirectory fallback, a local `example.zip` folder against a `example.zip` archive file, C1 control rejection next to printable non-ASCII paths, and raw ZIP uploads with `Content-Disposition` / `X-Filename` / no name across both endpoint clients.
+
+**Decisions.** `unicode.IsControl` (category `Cc`) guards both the manifest `"files"` list and ZIP entry paths, so one rule covers both and valid Unicode filenames still pass. Only an explicit allowlist of upload headers crosses the proxy, so a client cannot set `Authorization` or the runtime remote-address header.
+
+**Installs.** None.
+
+**Test result.** `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes. Targeted fresh run (`-count=1`): `internal/plugins` 8.65s ok, `cmd/mistermorph/consolecmd` 71.73s ok. Console: `nsh check` passes and `tests/settings-plugins.test.tsx` passes 9/9 (the 17-file / 32-case nsh 0.9.0 baseline the review named is unchanged and unrelated to this branch).
+
+**Not checked.** No live `github.com` fetch and no live remote `git clone`: the GitHub ZIP fallback and the proxy paths run against local `httptest` servers. No Console UI was opened in a browser or the desktop app.
