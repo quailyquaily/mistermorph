@@ -238,3 +238,9 @@ notes:
 **Test result.** `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes. Targeted fresh run (`-count=1`): `internal/plugins` 8.65s ok, `cmd/mistermorph/consolecmd` 71.73s ok. Console: `nsh check` passes and `tests/settings-plugins.test.tsx` passes 9/9 (the 17-file / 32-case nsh 0.9.0 baseline the review named is unchanged and unrelated to this branch).
 
 **Not checked.** No live `github.com` fetch and no live remote `git clone`: the GitHub ZIP fallback and the proxy paths run against local `httptest` servers. No Console UI was opened in a browser or the desktop app.
+
+## factory · review · 2026-12-18 00:22
+head: 885865fb6e29ef8ee96a8290547bb8db0227c727
+verdict: pass
+notes:
+- [P2] internal/plugins/source.go:469: with `git` absent, the GitHub archive fallback fetches `…/archive/HEAD.zip` for a repo URL with no `/tree/` ref, and `defaultRecordName` then derives the plugin name from that URL (`KindZip` strips only a `.zip` suffix), so two manifest-less repository-root plugins both install as `HEAD`; the second silently replaces the first (CLI `--yes` included). The install name should stay the repository's identity across transports — e.g. carry the repo name on the fallback's record rather than the short-lived archive URL.
