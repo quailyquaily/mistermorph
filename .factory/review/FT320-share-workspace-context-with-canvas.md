@@ -1,7 +1,7 @@
 ---
 source: pr #103
 branch: factory/FT320-share-workspace-context-with-canvas
-round: 1
+round: 2
 ---
 # Share opt-in workspace context with canvas pages and commands
 
@@ -76,3 +76,9 @@ notes:
 - [P2] web/console-nsh/lib/pluginCanvas.ts:486: workspace lookup failures reach the page as generic failed rather than the documented workspace_unavailable code.
 - [P2] internal/plugins/workspace.go:146: safe.directory values supplied through Git config includes are not preserved.
 - Go formatting, vet and tests pass. Console check passes; full console suite had 17 failing files whose 32 failures were also reproduced on master using nsh 0.9.0, not the repository-pinned version. No browser visual or real-plugin integration check. Temporary test environment installed nsh-extra 0.9.0.
+
+## factory · plan · 2026-12-18 18:30
+Replan: the earlier design did not bind the page's initialized context, dispatch target and returned action state to a single topic generation across asynchronous switches. This replaces the earlier console session Design and Checking. Design: bind each workspace-enabled canvas initialization, context read, action and result to one generation; suppress stale results and defer initialization until the current context is ready; preserve non-workspace behavior and draft promotion. Scope: the review finding and related workspace metadata/error correctness, not unrelated console behavior. Decisions: preserve workspace_unavailable explicitly; omit Git metadata for non-unique origins; include configured safe.directory through includes. Checking: exercise A→B→A, loading and action races, non-workspace compatibility and workspace metadata.
+
+## factory · 2026-12-18 18:30
+Fix round 2: bound initialization, actions and results to the same workspace generation, and added race regression tests. Added workspace name, corrected origin handling and safe.directory includes, and retained workspace_unavailable errors. Recovered and completed uncommitted work from the interrupted build. Installed nsh-extra 0.9.0 in shared cache via the available nsh 0.9.0; repository pins 0.8.0. Go formatting, vet and full Go tests passed after unsetting inherited MISTERMORPH_RUN_SOURCE; initial run failed TestAchievementsCanvas and TestAchievementsBadges because pre-existing achievement tests inherit cron run source. nsh check and targeted canvas tests passed. Full console suite: 231/248 files passed, with 17 failing files previously reproduced on master using nsh 0.9.0; pinned nsh 0.8.0 was not checked. No interactive browser, desktop or Android visual check, or live third-party plugin integration check.
