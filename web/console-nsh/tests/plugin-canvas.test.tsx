@@ -978,6 +978,40 @@ test("start_expanded is not followed where the page has a window of its own (Lin
   await browser.app.waitFor("id:chat-canvas-toggle");
   await browser.app.press("id:chat-canvas-toggle");
   await browser.app.waitUntil(() => expanded(browser.app));
+
+  const embeddedDesktop = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    runtime: "desktop",
+    os: "macos",
+    features: ["pickFile", "saveFile"],
+    api,
+  });
+  await embeddedDesktop.app.waitFor("id:chat-canvas-toggle");
+  await embeddedDesktop.app.press("id:chat-canvas-toggle");
+  await embeddedDesktop.app.waitUntil(() => expanded(embeddedDesktop.app));
+});
+
+test("start_expanded: opening an unavailable plugin does not re-expand a restored canvas", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": loadedTopics({ "topic-1": ["board"] }),
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open missing", "Try this.\n\n```canvas\nplugin=missing\n```")),
+      "GET /settings/plugins": plugins(expandedPlugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => expanded(app));
+  await app.press("id:chat-canvas-maximize");
+  await app.waitUntil(() => beside(app));
+  await app.press("id:chat-canvas-open");
+  await app.wait(400);
+  expect(beside(app)).toBe(true);
 });
 
 test("start_expanded: a page that opens another conversation is beside it, not over it", async () => {

@@ -36,6 +36,7 @@ func TestCanvasClaim(t *testing.T) {
 		{name: "unknown capability", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","capabilities":["camera"]}`, problem: "unknown capability"},
 		{name: "duplicate capability", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","capabilities":["voice","voice"]}`, problem: "declared twice"},
 		{name: "start_expanded that is no switch", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","start_expanded":"yes"}`, problem: "canvas.start_expanded must be true or false"},
+		{name: "start_expanded that is a number", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","start_expanded":1}`, problem: "canvas.start_expanded must be true or false"},
 		{name: "a bad action", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":[{"name":"Bad Name"}]}`, problem: "actions[0]"},
 		{name: "actions that are no list", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":"go"}`, problem: "must be a list"},
 		{name: "an action declared twice", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":[{"name":"go"},{"name":"go"}]}`, problem: "declared twice"},
@@ -113,6 +114,36 @@ func TestCanvasStartExpanded(t *testing.T) {
 			}
 			if has := strings.Contains(string(data), `"start_expanded":true`); has != tc.want {
 				t.Fatalf("canvas JSON = %s", data)
+			}
+
+			state := t.TempDir()
+			if _, err := NewStore(state).Install(context.Background(), InstallOptions{Source: root}); err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			NewHTTPHandler(HTTPHandlerOptions{StateDir: state}).Routes()["/settings/plugins"](rec, httptest.NewRequest(http.MethodGet, "/settings/plugins", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET /settings/plugins = %d %s", rec.Code, rec.Body.String())
+			}
+			var body struct {
+				Items []struct {
+					Name   string         `json:"name"`
+					Canvas map[string]any `json:"canvas"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if len(body.Items) != 1 || body.Items[0].Name != "demo" {
+				t.Fatalf("items = %+v", body.Items)
+			}
+			got, present := body.Items[0].Canvas["start_expanded"]
+			if tc.want {
+				if !present || got != true {
+					t.Fatalf("HTTP canvas.start_expanded = %v (present=%v), want true", got, present)
+				}
+			} else if present {
+				t.Fatalf("HTTP canvas.start_expanded = %v, want omitted", got)
 			}
 		})
 	}

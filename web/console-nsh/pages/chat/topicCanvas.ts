@@ -174,11 +174,13 @@ export function createTopicCanvas(options: {
     if (!next || !scope) return;
     if (scope === DRAFT_SCOPE) options.onOpenDraft?.();
     // Read before the plugin is loaded, which may itself bring its page to the sidebar. The page
-    // that is already there keeps the layout the person gave it.
+    // that is already there keeps the layout the person gave it, and a plugin that cannot show does
+    // not expand another one in its place.
     const before = untracked(options.shown) ? untracked(plugin) : "";
     load(next, asked);
     choose(untracked(loaded).find((item) => item.toLowerCase() === next.toLowerCase()) || next);
-    options.show(expand && before.toLowerCase() !== next.toLowerCase() && untracked(startExpanded));
+    const after = untracked(plugin);
+    options.show(expand && after.toLowerCase() === next.toLowerCase() && before.toLowerCase() !== after.toLowerCase() && untracked(startExpanded));
   }
 
   /** Transfers plugins loaded in a draft conversation to `topicID` once its first task creates the topic. */
