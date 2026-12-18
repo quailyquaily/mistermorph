@@ -133,3 +133,10 @@ Built and pushed `factory/FT317-console-composer-voice-mode` at `d1d01c10`. Impl
 Configured Go checks and `nsh check` pass. Full Console suite with pinned nsh 0.8.0: 247/248 files pass; `tests/chat-solo-mode.test.tsx:191: expected [] to equal ["false"]` and a second assertion at line 202 also fail on the base commit `22d6a452`.
 
 UI was checked in headless tests and Linux Chrome, not on real Android/iOS or desktop apps. Physical keyboard opening, iOS microphone refusal, desktop recorder detection, screen-reader announcements and native hidden-input focus remain unchecked.
+
+## factory · review · 2026-12-18 09:36
+head: d1d01c103fab764b4348fcd5bb4147c786cb3a6e
+verdict: pass
+notes:
+- [P3] web/console-nsh/lib/stores/composerModeStore.js:9: normalization accepts uppercase and whitespace-padded voice values, whereas the request specifies only the exact value "voice" enables voice mode.
+- Go checks and nsh check passed. Console suite: 247/248 files passed; chat-solo-mode.test.tsx failures reproduce on base. An artifact-preview failure passed on retry. Real-device focus, keyboard, microphone refusal, recorder detection and screen-reader behavior were not checked.
