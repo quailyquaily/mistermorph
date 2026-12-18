@@ -142,6 +142,41 @@ test("after a send on a desktop the bar is back with the focus, and the field do
   expect(posts(calls)).toHaveLength(1);
 });
 
+test("cancelling a sent-message edit returns to the focused speak bar, even after clearing the edit box", async () => {
+  const { app } = await openChat({
+    api: {
+      "GET /proxy:/tasks": {
+        body: {
+          items: [
+            {
+              id: "task-1",
+              topic_id: "topic-1",
+              status: "done",
+              task: "book a table",
+              created_at: NOW,
+              updated_at: NOW,
+              result: { final: { output: "Booked." } },
+            },
+          ],
+        },
+      },
+    },
+  });
+  await app.waitFor(BAR);
+  await app.waitFor("id:chat-edit");
+  await app.press("id:chat-edit");
+  await app.waitFor("id:chat-composer-edit-quote");
+  await app.waitFor(INPUT);
+  expect(app.value(INPUT)).toBe("book a table");
+  await app.clear(INPUT);
+  await app.press("id:chat-composer-edit-cancel");
+  await app.waitFor(BAR);
+  await app.waitUntil(() => barFocused(app));
+  expect([surface(app), barFocused(app)]).toEqual(["bar", true]);
+  expect(await keyLands(app)).toBe(false);
+  expect(named(app, "morph.voice.start")).toHaveLength(0);
+});
+
 test("the keyboard button and the composer shortcut open the field; left empty and alone, it gives way to the bar", async () => {
   const { app } = await openChat();
   await app.waitFor(BAR);

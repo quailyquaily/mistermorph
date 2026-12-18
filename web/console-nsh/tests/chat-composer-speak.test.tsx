@@ -82,12 +82,15 @@ test("the bar shows only for an empty composer in Voice mode: a draft, an edit, 
   await app.press("id:toggle-voice-first");
   await app.waitFor(BAR);
 
-  // A sent message being edited.
+  // A sent message being edited, even if the edit box is cleared before cancelling.
   await app.press("id:toggle-edit");
   await app.waitFor("id:chat-composer-edit-quote");
   expect(surface(app)).toBe("field");
+  await app.type(INPUT, "edited");
+  await app.clear(INPUT);
   await app.press("id:toggle-edit");
   await app.waitFor(BAR);
+  expect(surface(app)).toBe("bar");
 
   // A draft is never hidden: with words in it the field shows, the mic is back and Send is Send.
   await app.press("id:words-quiet");
@@ -344,9 +347,17 @@ test("a field the person typed in stays when Voice mode comes late; an untouched
   await app.wait(300);
   expect([surface(app), await fieldFocused(app)]).toEqual(["field", true]);
 
-  // Pressed: it stays too.
+  // Pressed on the frame: it stays too.
   app = await open();
   await app.press("id:chat-composer-frame");
+  await app.wait(50);
+  await app.press("id:toggle-voice-first");
+  await app.wait(300);
+  expect([surface(app), await fieldFocused(app)]).toEqual(["field", true]);
+
+  // Pressed directly on the input: it stays too.
+  app = await open();
+  await app.press(INPUT);
   await app.wait(50);
   await app.press("id:toggle-voice-first");
   await app.wait(300);

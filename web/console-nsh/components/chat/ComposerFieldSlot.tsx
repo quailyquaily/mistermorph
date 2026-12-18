@@ -53,6 +53,8 @@ export function ComposerFieldSlot(props: {
    *  no stop of Tab and nothing for a screen reader. Hidden so, a browser leaves it out of the Tab
    *  order (transparent and `focusable={false}`, Chrome still stopped at it). */
   hidden?: boolean;
+  /** The person touched or clicked inside the visible field slot. */
+  onFieldTouch?: () => void;
   /** Probes for tests: the slot's frame in the row, the placeholder's in the slot and its lines. */
   onLayout?: (bounds: Bounds) => void;
   onPlaceholderLayout?: (bounds: Bounds) => void;
@@ -73,6 +75,9 @@ export function ComposerFieldSlot(props: {
       accessibilityElementsHidden={!!props.hidden}
       importantForAccessibility={props.hidden ? "no-hide-descendants" : "auto"}
       testID={props.hidden ? "chat-composer-field-hidden" : undefined}
+      onTouchStartCapture={props.onFieldTouch ? () => {
+        if (!props.hidden) props.onFieldTouch?.();
+      } : undefined}
       onLayout={({ bounds }) => {
         // Not the point it is under the speak bar.
         if (!props.hidden) width = bounds.size.width;

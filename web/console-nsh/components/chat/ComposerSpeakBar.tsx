@@ -18,7 +18,7 @@
 // transcribed, as the mic is. The cross is a button of its own beside it (a button in a button is
 // none for a screen reader). The testID of what it draws names the state, for tests.
 import type { ViewRef } from "nsh";
-import { reduceMotion, signal, Text, View } from "nsh";
+import { cleanup, reduceMotion, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Button, Icon } from "../ui";
 import { COMPOSER_CONTROL_SIZE } from "./composerField";
@@ -67,6 +67,10 @@ export function ComposerSpeakBar(props: {
   onButton?: (button: ViewRef | undefined) => void;
 }) {
   let button: ViewRef | undefined;
+  cleanup(() => {
+    button = undefined;
+    props.onButton?.(undefined);
+  });
   // The keyboard focus is in the bar (its button, or the cross): a mark for tests, which cannot ask.
   const focused = signal(false);
   const recording = () => props.state === "recording";

@@ -550,6 +550,13 @@ export function ChatComposer(props: ChatComposerProps) {
     props.draftScope;
     typing.set(false);
   });
+  // Leaving an edit with an empty draft ends typing too, even if the edit box was cleared first.
+  let wasEditing = untracked(() => props.editQuote !== undefined);
+  effect(() => {
+    const editing = props.editQuote !== undefined;
+    if (wasEditing && !editing && untracked(isEmpty)) typing.set(false);
+    wasEditing = editing;
+  });
   // The speak bar is one line in every state: while it shows, nothing expands the composer (not the
   // recording it makes, which has its time and its discard in the bar, nor a menu opened beside it).
   const rowsExpanded = () => expanded() && !barShown();
@@ -676,7 +683,7 @@ export function ChatComposer(props: ChatComposerProps) {
   });
   function speak() {
     if (performance.now() < speakGuardUntil) return;
-    if (props.voiceState === "transcribing" || untracked(talkOn)) return;
+    if ((props.disabled && props.voiceState !== "recording") || props.voiceState === "transcribing" || untracked(talkOn)) return;
     props.onVoice?.();
   }
 
@@ -1525,6 +1532,9 @@ export function ChatComposer(props: ChatComposerProps) {
             placeholder={props.placeholder}
             shown={placeholderShown() && !barShown()}
             hidden={barShown()}
+            onFieldTouch={() => {
+              if (!props.disabled && !untracked(barShown)) typing.set(true);
+            }}
             lineTop={fieldBox().paddingTop}
             held={heldShape()}
             testID="chat-composer-placeholder"

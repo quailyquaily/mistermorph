@@ -86,3 +86,14 @@ test("the keyboard button ends with the focus in the field, and a send hands it 
   expect([app.count(BAR), app.count(INPUT)]).toEqual([1, 0]);
   expect(heard(app)).toBe("");
 });
+
+test("pressing directly on the field at startup keeps the field when Voice mode arrives", async () => {
+  const app = await openComposer();
+  await app.press("id:toggle-voice-first");
+  await app.waitFor(INPUT);
+  await app.press(INPUT);
+  await app.wait(50);
+  await app.press("id:toggle-voice-first");
+  await app.wait(300);
+  expect([app.count(BAR), app.count(INPUT), await fieldFocused(app)]).toEqual([0, 1, true]);
+});
