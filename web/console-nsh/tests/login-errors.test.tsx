@@ -170,16 +170,21 @@ test("a wrong password marks the password field alone, with one line", async () 
   expect(app.count("role:button[Show details]")).toBe(0);
   expect(app.value("id:login-password")).toBe("nope");
 
-  // No password at all, and too many wrong ones: the password field's as well.
+  // No password at all: the password field's as well.
   const empty = await openLogin();
   await logIn(empty.app, "");
   await empty.app.waitFor("id:login-password-error >> text:Please enter password");
   expect({ marked: passwordMarked(empty.app), server: empty.app.count("id:login-server-error") }).toEqual({ marked: true, server: 0 });
 
+  // Too many attempts (429) is the server taking no logins, not a rejected password: the server's,
+  // as anything not recognised, and the password field stays as it is.
   const locked = await openLogin({ api: { "POST /auth/login": { status: 429, body: { error: "too many failed attempts" } } } });
   await logIn(locked.app);
-  await locked.app.waitFor("id:login-password-error >> text:Too many attempts. Wait a moment, then try again.");
-  expect({ marked: passwordMarked(locked.app), server: locked.app.count("id:login-server-error") }).toEqual({ marked: true, server: 0 });
+  await locked.app.waitFor("id:login-server-error >> text:Couldn't log in");
+  expect({ marked: passwordMarked(locked.app), line: locked.app.count("id:login-password-error") }).toEqual({ marked: false, line: 0 });
+  expect(locked.app.value("id:login-password")).toBe("secret");
+  await locked.app.press("role:button[Show details]");
+  await locked.app.waitFor("id:login-server-error-raw >> text:HTTP 429: too many failed attempts");
 });
 
 test("without a password typed, a console that cannot be reached is still the server's failure", async () => {

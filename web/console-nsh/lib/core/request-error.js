@@ -65,12 +65,13 @@ function connectionDiagnosis(answer) {
 
 /**
  * Where a failed login belongs, and why:
- *   field "password"  the password itself: "required" (none typed), "rejected" (401) or "locked"
- *                     (429: too many wrong ones, the server takes none for a while);
+ *   field "password"  the password itself, and nothing else: "required" (none typed) or
+ *                     "rejected" (401);
  *   field "server"    everything else. "dns", "timeout", "refused" and "tls" as a host diagnosed
  *                     them, "unreachable" for a connection that failed some way no host told,
- *                     "server_error" for a 5xx, and "unknown" for what is not recognised: an
- *                     unexpected status, or an error that is no ApiError at all.
+ *                     "server_error" for a 5xx, and "unknown" for what is not recognised: any
+ *                     other status (a 429 too: the server takes no logins for a while, which
+ *                     says nothing of this password), or an error that is no ApiError at all.
  * `detail` is the raw error, for the collapsed details: never the message to show.
  *
  * @param {unknown} error
@@ -85,9 +86,6 @@ function classifyLoginFailure(error, diagnosis = null) {
     const detail = error.message === `HTTP ${error.status}` ? error.message : `HTTP ${error.status}: ${error.message}`;
     if (error.status === 401) {
       return { field: "password", reason: "rejected", status: 401, detail };
-    }
-    if (error.status === 429) {
-      return { field: "password", reason: "locked", status: 429, detail };
     }
     return { field: "server", reason: error.status >= 500 ? "server_error" : "unknown", status: error.status, detail };
   }

@@ -38,10 +38,11 @@ test("a host's diagnosis is one of the known kinds, or unknown", () => {
 test("only a password that is not taken belongs to the password field", () => {
   const at = (status) => classifyLoginFailure(httpFailure(status, { error: "said" }));
   assert.deepEqual([at(401).field, at(401).reason], ["password", "rejected"]);
-  assert.deepEqual([at(429).field, at(429).reason], ["password", "locked"]);
+  // Too many attempts is the server refusing logins, not this password rejected.
+  assert.deepEqual([at(429).field, at(429).reason, at(429).status], ["server", "unknown", 429]);
   for (const status of [500, 502, 503, 504, 599]) assert.deepEqual([at(status).field, at(status).reason, at(status).status], ["server", "server_error", status]);
   // Not a status a login gives: not recognised, so the server's.
-  for (const status of [400, 403, 404, 405, 418]) assert.deepEqual([at(status).field, at(status).reason], ["server", "unknown"]);
+  for (const status of [400, 403, 404, 405, 418, 429]) assert.deepEqual([at(status).field, at(status).reason], ["server", "unknown"]);
 });
 
 test("a connection that failed belongs to the server, named as the host diagnosed it", () => {

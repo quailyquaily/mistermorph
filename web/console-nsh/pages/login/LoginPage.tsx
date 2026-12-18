@@ -46,8 +46,8 @@ import { ServerDialog } from "./ServerDialog";
 /** A field's label on the card: mono caps, as the section's title. */
 const FIELD_LABEL = "font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[0.12em] text-muted-foreground";
 
-/** Why a login failed at the password: none typed, not taken (401), or none taken for a while (429). */
-type PasswordReason = "required" | "rejected" | "locked";
+/** Why a login failed at the password: none typed, or not taken (401). Nothing else marks the field. */
+type PasswordReason = "required" | "rejected";
 /** Why a login failed at the server (lib/core/request-error.js). */
 type ServerReason = "dns" | "timeout" | "refused" | "tls" | "unreachable" | "server_error" | "unknown";
 /** A failed login: the field its cause is at, why, and for the server the raw error (the details). */
@@ -58,7 +58,6 @@ export type LoginFault =
 const PASSWORD_LINES: Record<PasswordReason, string> = {
   required: "login_required_password",
   rejected: "login_password_rejected",
-  locked: "login_password_locked",
 };
 /** A server failure's title and the line that says what to do. */
 const SERVER_WORDS: Record<ServerReason, { title: string; hint: string }> = {
