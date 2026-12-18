@@ -41,3 +41,13 @@ Checking: classification and login tests, configured Go and Console gates; check
 Built typed request failures and Android network diagnosis, field-specific accessible localized errors, details and layout. HTTP 429 is treated as a server error. Three commits ending at 72fb29e8. No unpinned installs reported.
 Go format, vet and tests passed with MISTERMORPH_RUN_SOURCE unset; the inherited cron value causes existing achievements tests to fail. nsh check passed. Console test suite failed: `tests/chat-solo-mode.test.tsx: 2 failures`; both also reproduce on base.
 Not checked: Android device/emulator, true 200% font scale, and refreshed visual/greyscale screenshots after the final change.
+
+## factory · review · 2026-12-18 17:25
+head: 72fb29e8249d6bab94e6720b6f61eadeff733cd9
+verdict: pass
+notes:
+- [P2] web/console-nsh/lib/core/request-error.js:87: A 401 from auth configuration or a post-login endpoint is presented as a rejected password; only a credential rejection from the login request should mark the password field.
+- [P2] web/console-nsh/pages/login/LoginPage.tsx:413: On a small viewport with enlarged text, keyboard submission can leave the password error below the visible area; new field errors must be scrollable into view.
+- [P3] web/console-nsh/pages/login/LoginPage.tsx:73: TLS, 5xx and unknown errors for .ts.net hosts omit the requested Tailscale connection and address guidance.
+- Go formatting, vet and tests passed with inherited MISTERMORPH_RUN_SOURCE unset. Console checks passed; Console suite failures reproduced on base. Android device, 200% font scale, light/dark and greyscale visuals remain unverified; Android JVM tests were unavailable without a JDK.
+- nsh automatically installed nsh-extra 0.9.0; an existing Cargo cache was used to build nsh 0.8.0 temporarily for comparison.
