@@ -118,8 +118,8 @@ const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A plugin that declares the "workspace" capability, and the contexts an agent reads for it.
 const WORKSPACE_CANVAS = { ...CANVAS, capabilities: ["workspace"] };
-const ALPHA = { workspace: { dir: "/work/alpha", source: "attachment", git: { host: "github.com", repo: "Group/Alpha", branch: "main" } } };
-const BETA = { workspace: { dir: "/work/beta", source: "default", git: { host: "github.com", repo: "Group/Beta", branch: "" } } };
+const ALPHA = { workspace: { name: "alpha", dir: "/work/alpha", source: "attachment", git: { host: "github.com", repo: "Group/Alpha", branch: "main" } } };
+const BETA = { workspace: { name: "beta", dir: "/work/beta", source: "default", git: { host: "github.com", repo: "Group/Beta", branch: "" } } };
 const NONE = { workspace: null };
 const unavailable = (message = "the workspace could not be read: the store is locked") => Object.assign(new Error(message), { code: "workspace_unavailable" });
 
@@ -242,9 +242,11 @@ test("a workspace that could not be read is said to be that, never a chat withou
 test("a context reads as the agent wrote it: a detached checkout keeps its repository, and anything else is no context", () => {
   expect(normalizeCanvasContext(BETA)).toEqual(BETA);
   expect(normalizeCanvasContext({ workspace: { dir: "/w", git: { host: "github.com", repo: "g/r" } } })).toEqual({
-    workspace: { dir: "/w", source: "", git: { host: "github.com", repo: "g/r", branch: "" } },
+    workspace: { name: "", dir: "/w", source: "", git: { host: "github.com", repo: "g/r", branch: "" } },
   });
-  expect(normalizeCanvasContext({ workspace: { dir: "/w", source: "default", git: null } })).toEqual({ workspace: { dir: "/w", source: "default", git: null } });
+  expect(normalizeCanvasContext({ workspace: { name: "w", dir: "/w", source: "default", git: null } })).toEqual({
+    workspace: { name: "w", dir: "/w", source: "default", git: null },
+  });
   expect(normalizeCanvasContext(NONE)).toEqual(NONE);
   for (const bad of [null, undefined, {}, "x", [], { workspace: "x" }, { workspace: {} }, { workspace: { dir: "" } }]) {
     expect(() => normalizeCanvasContext(bad)).toThrow();
@@ -336,6 +338,280 @@ test("an action the person agreed to beside one chat is not sent beside another,
     expect(s.sent.at(-1)).toEqual({ action: "move_item", args: { id: "FT3" } });
     s.live.close();
   }
+});
+
+/** Holds every action of a session at the agent until `answer` (or `fail`); `went` is where each was sent. */
+function heldActions() {
+  const went: { action: string; topic: string | undefined; named: boolean }[] = [];
+  let settle: { resolve: (value: any) => void; reject: (error: Error) => void } | null = null;
+  return {
+    went,
+    // `named`: the session named the chat (a third argument), as it does for a "workspace" plugin only.
+    sendAction: (...sent: [string, Record<string, unknown>, string?]) => {
+      went.push({ action: sent[0], topic: sent[2], named: sent.length > 2 });
+      return new Promise((resolve, reject) => (settle = { resolve, reject }));
+    },
+    answer: (value: unknown = { taskId: "task_7" }) => settle?.resolve(value),
+    fail: (message: string) => settle?.reject(new Error(message)),
+  };
+}
+const actionAnswers = (s: { posted: any[] }) => s.posted.filter((m) => m.type === "action");
+const LEFT = { state: { items: ["FT1", "FT2"] }, revision: "s2", problem: "" };
+
+test("a workspace plugin's action that ends after the chat changed is not answered as the new chat's, and its state is not shown as its own", async () => {
+  // The chat changes while the action is with the agent; so does the workspace; and so does the
+  // chat when it comes back to the one it was (A→B→A is not A).
+  const changes: [string, (s: ReturnType<typeof workspaceSession>) => void][] = [
+    ["another chat", (s) => (s.answers.push(BETA), s.live.chatChanged("topic-2"))],
+    ["another workspace", (s) => (s.answers.push(BETA), s.live.workspaceChanged())],
+    ["there and back", (s) => (s.answers.push(BETA, ALPHA), s.live.chatChanged("topic-2"), s.live.chatChanged("topic-1"))],
+  ];
+  for (const [name, change] of changes) {
+    for (const ending of ["answer", "fail"] as const) {
+      const held = heldActions();
+      const s = workspaceSession({ context: ALPHA as CanvasContext }, { topic: "topic-1", sendAction: held.sendAction });
+      s.live.receive('{"type":"ready"}');
+      s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+      await tick();
+      // It went to the chat it was asked beside, by name.
+      expect({ name, went: held.went }).toEqual({ name, went: [{ action: "move_item", topic: "topic-1", named: true }] });
+      change(s);
+      await tick();
+      if (ending === "answer") held.answer({ taskId: "", state: LEFT });
+      else held.fail("the command failed");
+      await tick();
+      expect({ name, ending, answers: actionAnswers(s) }).toEqual({ name, ending, answers: [{ type: "action", action: "move_item", ok: false, code: "context_changed" }] });
+      // The state the old action left is not said as the answer to it.
+      expect(s.posted.filter((m) => m.type === "state")).toEqual([]);
+      // The next action is the new binding's, and goes where the page is now.
+      s.live.receive('{"action":"move_item","args":{"id":"FT2"}}');
+      await tick();
+      expect(held.went[1]).toEqual({ action: "move_item", topic: name === "another chat" ? "topic-2" : "topic-1", named: true });
+      held.answer({ taskId: "", state: LEFT });
+      await tick();
+      expect(actionAnswers(s).at(-1)).toEqual({ type: "action", action: "move_item", ok: true, task_id: "" });
+      expect(s.posted.filter((m) => m.type === "state")).toEqual([{ type: "state", state: LEFT.state }]);
+      s.live.close();
+    }
+  }
+});
+
+test("a plugin without the workspace capability gets its action's answer and state as ever when the chat changes under it", async () => {
+  for (const ending of ["answer", "fail"] as const) {
+    const held = heldActions();
+    const s = session({ topic: "topic-1", sendAction: held.sendAction });
+    s.live.receive('{"type":"ready"}');
+    s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+    await tick();
+    // No chat is named for it: it runs where the page's host says, as before.
+    expect(held.went).toEqual([{ action: "move_item", topic: undefined, named: false }]);
+    s.live.chatChanged("topic-2");
+    s.live.workspaceChanged();
+    s.live.chatChanged("topic-1");
+    // Asked at once after a change, it is busy and nothing else: no context is waited for.
+    s.live.receive('{"action":"refresh","args":{}}');
+    await tick();
+    expect(actionAnswers(s)).toEqual([{ type: "action", action: "refresh", ok: false, code: "busy" }]);
+    if (ending === "answer") held.answer({ taskId: "", state: LEFT });
+    else held.fail("the command failed");
+    await tick();
+    expect(actionAnswers(s).at(-1)).toEqual(
+      ending === "answer" ? { type: "action", action: "move_item", ok: true, task_id: "" } : { type: "action", action: "move_item", ok: false, code: "failed", error: "the command failed" },
+    );
+    expect(s.posted.filter((m) => m.type === "state")).toEqual(ending === "answer" ? [{ type: "state", state: LEFT.state }] : []);
+    // And right after a change its next action goes, with no chat named.
+    s.live.chatChanged("topic-3");
+    s.live.receive('{"action":"refresh","args":{}}');
+    await tick();
+    expect(held.went.at(-1)).toEqual({ action: "refresh", topic: undefined, named: false });
+    // Its `ready` is answered at once, whatever just changed.
+    s.live.chatChanged("topic-4");
+    s.live.receive('{"type":"ready"}');
+    expect(s.posted.at(-1).type).toBe("init");
+    s.live.close();
+  }
+});
+
+test("a workspace plugin's page that has not heard of the chat it is beside cannot act in it", async () => {
+  const held = heldActions();
+  const s = workspaceSession({ context: ALPHA as CanvasContext }, { topic: "topic-1", sendAction: held.sendAction });
+  s.live.receive('{"type":"ready"}');
+  let answerRead: (value: unknown) => void = () => {};
+  s.answers.push(new Promise((resolve) => (answerRead = resolve)));
+  s.live.chatChanged("topic-2");
+  // The page still has topic-1's context: what it asks now is about that chat, and is not sent to topic-2.
+  s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+  await tick();
+  expect(actionAnswers(s)).toEqual([{ type: "action", action: "move_item", ok: false, code: "context_changed" }]);
+  expect(s.asked).toEqual([]);
+  expect(held.went).toEqual([]);
+  answerRead(BETA);
+  await tick();
+  expect(s.posted.at(-1)).toEqual({ type: "context_changed", context: BETA });
+  s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+  await tick();
+  expect(held.went).toEqual([{ action: "move_item", topic: "topic-2", named: true }]);
+  held.answer();
+  await tick();
+  expect(actionAnswers(s).at(-1)).toEqual({ type: "action", action: "move_item", ok: true, task_id: "task_7" });
+
+  // The same when the read found the workspace as it was (nothing is said) or failed (an error is):
+  // the page is up to date either way, and may act.
+  s.answers.push(BETA);
+  s.live.workspaceChanged();
+  await tick();
+  s.live.receive('{"action":"move_item","args":{"id":"FT2"}}');
+  await tick();
+  expect(held.went).toHaveLength(2);
+  held.answer();
+  await tick();
+  s.answers.push(unavailable());
+  s.live.chatChanged("topic-3");
+  await tick();
+  expect(s.posted.at(-1).type).toBe("context_error");
+  s.live.receive('{"action":"move_item","args":{"id":"FT3"}}');
+  await tick();
+  expect(held.went.at(-1)).toEqual({ action: "move_item", topic: "topic-3", named: true });
+  s.live.close();
+});
+
+test("a workspace plugin's page that opens while the chat changes is given the context of the chat its actions run in", async () => {
+  // The context was read for topic-1; by the page's `ready` the chat is topic-2, then topic-1 again.
+  const held = heldActions();
+  const reads: string[] = [];
+  const answers: ((value: unknown) => void)[] = [];
+  const t = workspaceSession(
+    { context: ALPHA as CanvasContext },
+    {
+      topic: "topic-1",
+      sendAction: held.sendAction,
+      readContext: (topic: string) => {
+        reads.push(topic);
+        return new Promise((resolve) => answers.push(resolve));
+      },
+    },
+  );
+  t.live.chatChanged("topic-2");
+  t.live.receive('{"type":"ready"}');
+  // No `init` with topic-1's context while topic-2's is on its way.
+  expect(t.posted).toEqual([]);
+  t.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+  expect(actionAnswers(t)).toEqual([{ type: "action", action: "move_item", ok: false, code: "context_changed" }]);
+  t.live.chatChanged("topic-1");
+  // The answer about topic-2 comes late, after the chat is topic-1 again: it is no one's.
+  answers[0](BETA);
+  await tick();
+  expect(t.posted.filter((m) => m.type !== "action")).toEqual([]);
+  expect(reads).toEqual(["topic-2", "topic-1"]);
+  answers[1](NONE);
+  await tick();
+  // One `init`, with what topic-1 has now (not what it had when the page was fetched), and no
+  // `context_changed` after it.
+  const rest = t.posted.filter((m) => m.type !== "action");
+  expect(rest).toHaveLength(1);
+  expect(rest[0].type).toBe("init");
+  expect(rest[0].context).toEqual(NONE);
+  t.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+  await tick();
+  expect(held.went).toEqual([{ action: "move_item", topic: "topic-1", named: true }]);
+  t.live.close();
+
+  // A read that fails is an `init` with the error: the page still opens.
+  const f = workspaceSession({ context: ALPHA as CanvasContext }, { topic: "topic-1" });
+  f.answers.push(unavailable());
+  f.live.chatChanged("topic-2");
+  f.live.receive('{"type":"ready"}');
+  expect(f.posted).toEqual([]);
+  await tick();
+  expect(f.posted).toHaveLength(1);
+  expect("context" in f.posted[0]).toBe(false);
+  expect(f.posted[0].context_error.code).toBe("workspace_unavailable");
+  f.live.close();
+});
+
+test("a workspace plugin's page cannot act before init, and receives workspace_unavailable on workspace lookup failures", async () => {
+  const held = heldActions();
+  const s = workspaceSession({ context: ALPHA as CanvasContext }, { topic: "topic-1", sendAction: held.sendAction });
+  // Before `ready` / `init`, the page has not been told any context yet.
+  s.live.receive('{"action":"move_item","args":{"id":"FT0"}}');
+  await tick();
+  expect(actionAnswers(s)).toEqual([{ type: "action", action: "move_item", ok: false, code: "context_changed" }]);
+  expect(held.went).toEqual([]);
+
+  s.live.receive('{"type":"ready"}');
+  s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+  await tick();
+  expect(held.went).toEqual([{ action: "move_item", topic: "topic-1", named: true }]);
+  const err = unavailable("the workspace could not be read: store locked");
+  // Reject with a structured workspace_unavailable error: code is preserved.
+  const s2 = workspaceSession(
+    { context: ALPHA as CanvasContext },
+    {
+      topic: "topic-1",
+      sendAction: async () => {
+        throw err;
+      },
+    },
+  );
+  s2.live.receive('{"type":"ready"}');
+  s2.live.receive('{"action":"refresh","args":{}}');
+  await tick();
+  expect(actionAnswers(s2)).toEqual([
+    { type: "action", action: "refresh", ok: false, code: "workspace_unavailable", error: "the workspace could not be read: store locked" },
+  ]);
+  s2.live.close();
+
+  // Arbitrary runtime error codes (such as network errors) stay "failed".
+  const s3 = workspaceSession(
+    { context: ALPHA as CanvasContext },
+    {
+      topic: "topic-1",
+      sendAction: async () => {
+        throw Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+      },
+    },
+  );
+  s3.live.receive('{"type":"ready"}');
+  s3.live.receive('{"action":"refresh","args":{}}');
+  await tick();
+  expect(actionAnswers(s3)).toEqual([{ type: "action", action: "refresh", ok: false, code: "failed", error: "connection refused" }]);
+  s3.live.close();
+  s.live.close();
+});
+
+test("a draft that an action's own task made a topic is still the chat the action was sent beside", async () => {
+  for (const continues of [true, false]) {
+    const held = heldActions();
+    const s = workspaceSession({ context: NONE }, { topic: "", sendAction: held.sendAction });
+    s.live.receive('{"type":"ready"}');
+    s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+    await tick();
+    expect(held.went).toEqual([{ action: "move_item", topic: "", named: true }]);
+    s.answers.push(ALPHA);
+    s.live.chatChanged("topic-9", continues);
+    held.answer({ taskId: "task_9" });
+    await tick();
+    // Any other change from the draft is a change under the action.
+    expect(actionAnswers(s)).toEqual([
+      continues ? { type: "action", action: "move_item", ok: true, task_id: "task_9" } : { type: "action", action: "move_item", ok: false, code: "context_changed" },
+    ]);
+    // The topic's context is told all the same.
+    expect(s.posted.at(-1)).toEqual({ type: "context_changed", context: ALPHA });
+    s.live.close();
+  }
+  // A chat changing again after the draft became a topic is a change under it.
+  const held = heldActions();
+  const s = workspaceSession({ context: NONE }, { topic: "", sendAction: held.sendAction });
+  s.live.receive('{"type":"ready"}');
+  s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
+  await tick();
+  s.answers.push(ALPHA, BETA);
+  s.live.chatChanged("topic-9", true);
+  s.live.chatChanged("topic-2");
+  held.answer({ taskId: "task_9" });
+  await tick();
+  expect(actionAnswers(s)).toEqual([{ type: "action", action: "move_item", ok: false, code: "context_changed" }]);
+  s.live.close();
 });
 
 test("a canvas is given its state, and a confirmed action starts its task and brings the new state", async () => {
@@ -722,6 +998,185 @@ test("the canvas panel waits out a change of the workspace, then has the context
   await app.waitUntil(() => told(app).length === 1);
   expect(told(app)).toEqual([{ type: "context_changed", context: NONE }]);
   expect(app.shows("id:plugin-canvas-web")).toBe(true);
+});
+
+const QUIET_CANVAS = { ...CANVAS, actions: [{ name: "move_item", confirm: false }] };
+const acted = (app: any) => canvasPosts(app).filter((m) => m.type === "action");
+
+for (const workspace of [true, false]) {
+  test(`an action sent beside one topic and answered beside another: ${workspace ? "a workspace plugin's page is told the chat changed" : "a plugin without the capability gets its answer as ever"}`, async () => {
+    const ran: any[] = [];
+    const byTopic: Record<string, unknown> = { "topic-1": ALPHA, "topic-2": BETA };
+    const { app } = await openWorkspaceConsole("board", { ...QUIET_CANVAS, capabilities: workspace ? ["workspace"] : [] }, (topic) => ({ body: { ok: true, context: byTopic[topic] ?? NONE } }), {
+      // A command that takes its time, and leaves a state of its own.
+      "POST /settings/plugins/canvas/action": (request: any) => {
+        ran.push(request.json);
+        return { delay: 700, body: { ran: true, canvas_state: { state: { items: ["LEFT"] }, state_revision: "s9" } } };
+      },
+    });
+    await app.host.send("morph.fixture.canvas.say", { message: { action: "move_item", args: { id: "FT1" } } });
+    await app.waitUntil(() => ran.length === 1);
+    await app.press("id:chat-topic-topic-2");
+    if (workspace) await app.waitUntil(() => told(app).length === 1);
+    await app.waitUntil(() => acted(app).length === 1, { timeout: 5000 });
+    // It ran in the topic it was sent beside.
+    expect(ran).toEqual([{ name: "board", action: "move_item", args: { id: "FT1" }, topic_id: "topic-1" }]);
+    if (workspace) {
+      expect(told(app)).toEqual([{ type: "context_changed", context: BETA }]);
+      expect(acted(app)).toEqual([{ type: "action", action: "move_item", ok: false, code: "context_changed" }]);
+      expect(canvasPosts(app).some((m) => m.type === "state" && JSON.stringify(m.state).includes("LEFT"))).toBe(false);
+      // The page, told of topic-2, acts there.
+      await app.host.send("morph.fixture.canvas.say", { message: { action: "move_item", args: { id: "FT2" } } });
+      await app.waitUntil(() => acted(app).length === 2, { timeout: 5000 });
+      expect(ran[1].topic_id).toBe("topic-2");
+      expect(acted(app)[1]).toEqual({ type: "action", action: "move_item", ok: true, task_id: "" });
+    } else {
+      expect(acted(app)).toEqual([{ type: "action", action: "move_item", ok: true, task_id: "" }]);
+      expect(canvasPosts(app).some((m) => m.type === "state" && JSON.stringify(m.state).includes("LEFT"))).toBe(true);
+    }
+  });
+}
+
+test("a workspace plugin's page opened while the topic changes starts with the context of the topic its actions run in", async () => {
+  const ran: any[] = [];
+  const byTopic: Record<string, unknown> = { "topic-1": ALPHA, "topic-2": BETA };
+  const topics = ["topic-1", "topic-2"].map((id) => ({ id, title: id, created_at: NOW, updated_at: NOW, plugins: ["board"] }));
+  const { app, calls } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": { body: { items: topics } },
+      "GET /proxy:/topic/topic-2/metadata": { body: { workspace: { workspace_dir: "", source: "none" } } },
+      "GET /proxy:/tasks": chatTasks(),
+      "GET /settings/plugins": plugins(plugin("board", "Board", { capabilities: ["workspace"] })),
+      "GET /settings/plugins/canvas": { body: { ...QUIET_CANVAS, capabilities: ["workspace"], id: "board" } },
+      // Every read of a context takes a while: the topic changes under the first.
+      "GET /settings/plugins/canvas/context": (request: any) => ({ delay: 600, body: { ok: true, context: byTopic[request.query.get("topic_id") || ""] ?? NONE } }),
+      "POST /settings/plugins/canvas/action": (request: any) => {
+        ran.push(request.json);
+        return { body: { ran: true, canvas_state: { state: CANVAS.state, state_revision: CANVAS.state_revision } } };
+      },
+    },
+  });
+  const contexts = () => calls.filter((call) => call.path === "/settings/plugins/canvas/context").map((call) => call.query.get("topic_id"));
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => contexts().length === 1);
+  await app.press("id:chat-topic-topic-2");
+  await app.waitFor("id:plugin-canvas-web");
+  // The page is up before topic-2's context is known.
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  await app.host.send("morph.fixture.canvas.say", { message: { action: "move_item", args: { id: "FT1" } } });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "init"), { timeout: 5000 });
+  expect(contexts()).toEqual(["topic-1", "topic-2"]);
+  // What it was sent: a refusal for the action it asked knowing no context, then one `init`, topic-2's.
+  const sent = canvasPosts(app).filter((m) => m.type !== "state");
+  expect(sent.map((m) => m.type)).toEqual(["action", "init"]);
+  expect(sent[0]).toEqual({ type: "action", action: "move_item", ok: false, code: "context_changed" });
+  expect(sent[1].context).toEqual(BETA);
+  expect(ran).toEqual([]);
+  await app.host.send("morph.fixture.canvas.say", { message: { action: "move_item", args: { id: "FT1" } } });
+  await app.waitUntil(() => ran.length === 1);
+  expect(ran[0].topic_id).toBe("topic-2");
+  expect(told(app)).toEqual([]);
+});
+
+test("a workspace plugin's action whose task makes the draft a topic is answered: the topic is its own doing", async () => {
+  const ran: any[] = [];
+  const { app, calls } = await openConsole({
+    location: "/e/default/chat",
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topic/topic-new/metadata": { body: { workspace: { workspace_dir: "", source: "none" } } },
+      "GET /proxy:/tasks": chatTasks(),
+      "GET /settings/plugins": plugins(plugin("board", "Board", { capabilities: ["workspace"], version: "1.0.0", description: "A board", source: "github:me/board", skills: [], hooks: [] })),
+      "GET /settings/plugins/canvas": { body: { ...QUIET_CANVAS, capabilities: ["workspace"] } },
+      "GET /settings/plugins/canvas/context": (request: any) => ({ body: { ok: true, context: request.query.get("topic_id") === "topic-new" ? ALPHA : NONE } }),
+      "POST /settings/plugins/canvas/action": (request: any) => {
+        ran.push(request.json);
+        return { delay: 300, body: { task_id: "task_new", topic_id: "topic-new" } };
+      },
+    },
+  });
+  const contexts = () => calls.filter((call) => call.path === "/settings/plugins/canvas/context").map((call) => call.query.get("topic_id"));
+  await app.waitFor("id:chat-composer-add");
+  await app.press("id:chat-composer-add");
+  await app.press("Plugins");
+  await app.waitFor("id:chat-topic-plugin-switch-board");
+  await app.press("id:chat-topic-plugin-switch-board");
+  await app.press("id:chat-topic-plugins-close");
+  await app.waitFor("id:chat-canvas-panel >> id:plugin-canvas-web");
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  // A draft has no topic, so no workspace the agent knows of: nothing is asked of it.
+  expect(canvasPosts(app)[0].context).toEqual(NONE);
+  expect(contexts()).toEqual([]);
+  await app.host.send("morph.fixture.canvas.say", { message: { action: "move_item", args: { id: "FT1" } } });
+  await app.waitUntil(() => acted(app).length === 1, { timeout: 5000 });
+  expect(ran).toEqual([{ name: "board", action: "move_item", args: { id: "FT1" }, topic_id: "" }]);
+  expect(acted(app)[0].ok).toBe(true);
+  expect(acted(app)[0].task_id).toBe("task_new");
+  // And the page is told the context of the topic the draft became.
+  await app.waitUntil(() => told(app).length === 1);
+  expect(told(app)).toEqual([{ type: "context_changed", context: ALPHA }]);
+  expect(contexts()).toEqual(["topic-new"]);
+});
+
+test("a workspace plugin's action that fails with workspace_unavailable reports that code to the page", async () => {
+  const { app } = await openWorkspaceConsole(
+    "board",
+    { ...QUIET_CANVAS, capabilities: ["workspace"] },
+    () => ({ body: { ok: true, context: ALPHA } }),
+    {
+      "POST /settings/plugins/canvas/action": {
+        status: 503,
+        body: { ok: false, code: "workspace_unavailable", error: "the workspace could not be read: the store is locked" },
+      },
+    },
+  );
+  await app.host.send("morph.fixture.canvas.say", { message: { action: "move_item", args: { id: "FT1" } } });
+  await app.waitUntil(() => acted(app).length === 1, { timeout: 5000 });
+  expect(acted(app)).toEqual([
+    { type: "action", action: "move_item", ok: false, code: "workspace_unavailable", error: "the workspace could not be read: the store is locked" },
+  ]);
+});
+
+test("a workspace plugin's page opened across an A→B→A switch re-reads fresh context before init", async () => {
+  let reads = 0;
+  const topics = ["topic-1", "topic-2"].map((id) => ({ id, title: id, created_at: NOW, updated_at: NOW, plugins: ["board"] }));
+  const { app, calls } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": { body: { items: topics } },
+      "GET /proxy:/topic/topic-2/metadata": { body: { workspace: { workspace_dir: "", source: "none" } } },
+      "GET /proxy:/tasks": chatTasks(),
+      "GET /settings/plugins": plugins(plugin("board", "Board", { capabilities: ["workspace"] })),
+      "GET /settings/plugins/canvas": { body: { ...QUIET_CANVAS, capabilities: ["workspace"], id: "board" } },
+      "GET /settings/plugins/canvas/context": (request: any) => {
+        reads += 1;
+        const topic = request.query.get("topic_id") || "";
+        // First read of topic-1 is slow and stale (ALPHA); after A→B→A, topic-1 has NONE.
+        return { delay: reads === 1 ? 1500 : 50, body: { ok: true, context: topic === "topic-1" ? (reads === 1 ? ALPHA : NONE) : BETA } };
+      },
+    },
+  });
+  const contexts = () => calls.filter((call) => call.path === "/settings/plugins/canvas/context").map((call) => call.query.get("topic_id"));
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitUntil(() => contexts().length === 1);
+  // Switch A→B→A while the opening context read for topic-1 is still in flight.
+  await app.press("id:chat-topic-topic-2");
+  await app.press("id:chat-topic-topic-1");
+  await app.waitFor("id:plugin-canvas-web");
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "init"), { timeout: 5000 });
+  const inits = canvasPosts(app).filter((m) => m.type === "init");
+  expect(inits).toHaveLength(1);
+  expect(inits[0].context).toEqual(NONE);
+  expect(contexts()).toEqual(["topic-1", "topic-1"]);
 });
 
 test("a plugin without the workspace capability asks for no context and hears of none when topics switch", async () => {

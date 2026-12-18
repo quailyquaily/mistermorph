@@ -117,6 +117,13 @@ export function PluginCanvasView(props: {
   let sessionTopic = "";
   let sessionWorkspaceKey = "";
   let sessionSaving = false;
+  // Incremented on every host topic/workspace change so load() notices A→B→A transitions while
+  // reading the opening context, and sendAction() notices switches away and back to a new draft.
+  let hostRev = 0;
+  let hostTopicGen = 0;
+  // The topic an action's task just made of the draft it was sent from: the chat going from the
+  // draft to it is that action's doing, not a change under it.
+  let promoted = "";
   let loadSeq = 0;
   let disposed = false;
   let activeWindowId = "";
@@ -161,25 +168,31 @@ export function PluginCanvasView(props: {
   const besideChat = () => props.inChat ?? Boolean(props.topicId);
   const topicNow = () => (untracked(besideChat) ? String(untracked(() => props.topicId) || "").trim() : "");
 
-  /** Tells the session what changed beside it since it was last told. */
-  function syncHost() {
-    if (!session) return;
+  /** Tells the session what changed beside it since it was last told. Returns true if it notified the session. */
+  function syncHost(): boolean {
+    if (!session) return false;
     const topic = topicNow();
     const saving = untracked(() => props.workspaceSaving) === true;
     const saved = sessionSaving && !saving;
     sessionSaving = saving;
     const key = saving ? sessionWorkspaceKey : String(untracked(() => props.workspaceKey) ?? "");
     if (topic !== sessionTopic) {
+      const continues = !sessionTopic && topic === promoted;
+      promoted = "";
       sessionTopic = topic;
       sessionWorkspaceKey = key;
-      session.chatChanged();
+      hostTopicGen += 1;
+      session.chatChanged(topic, continues);
+      return true;
     } else if (key !== sessionWorkspaceKey || saved) {
       sessionWorkspaceKey = key;
       session.workspaceChanged();
+      return true;
     }
+    return false;
   }
 
-  /** The context of the chat the page is beside now: the agent's answer, or its refusal thrown. */
+  /** The context of the chat `topic`: the agent's answer, or its refusal thrown. */
   async function fetchContext(endpointRef: string, plugin: string, topic: string): Promise<CanvasContext> {
     // A draft that has no topic yet has no workspace the agent knows of.
     if (!topic) return { workspace: null };
@@ -191,7 +204,10 @@ export function PluginCanvasView(props: {
     sessionTopic = host.topic;
     sessionWorkspaceKey = host.workspaceKey;
     sessionSaving = host.saving;
+    promoted = "";
     return openCanvasSession({
+      // The chat the context was read for: the session takes both as one.
+      topic: host.topic,
       context: host.context,
       canvas: next,
       uiState: canvasUIStateStore(localStore, endpointRef, plugin),
@@ -200,10 +216,13 @@ export function PluginCanvasView(props: {
       sessions: props.sessions,
       voice: props.voice,
       readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", plugin))),
-      readContext: next.capabilities.includes(CANVAS_CAPABILITY_WORKSPACE) ? () => fetchContext(endpointRef, plugin, topicNow()) : undefined,
-      sendAction: async (action, args) => {
-        // The chat it is beside now: a task runs there.
-        const topic_id = untracked(() => props.topicId);
+      readContext: next.capabilities.includes(CANVAS_CAPABILITY_WORKSPACE) ? (topic) => fetchContext(endpointRef, plugin, topic) : undefined,
+      sendAction: async (action, args, bound) => {
+        // A "workspace" plugin's action names the chat it is bound to (`bound`); any other runs in
+        // the chat the page is beside now. A task runs there.
+        const topic_id = bound ?? untracked(() => props.topicId);
+        const startedTopicGen = hostTopicGen;
+        promoted = "";
         const started = await endpointApiFetch(endpointRef, "/settings/plugins/canvas/action", {
           method: "POST",
           body: { name: plugin, action, args, topic_id },
@@ -213,13 +232,18 @@ export function PluginCanvasView(props: {
         const taskId = String(started?.task_id || "");
         const startedTopic = String(started?.topic_id || topic_id || "");
         const sessionKey = startedTopic ? props.sessions?.sessionOf?.(startedTopic) || "" : "";
-        props.onTaskStarted?.(taskId, startedTopic);
+        // Only promote a draft or notify the chat view when this action still belongs to the chat
+        // the page is beside (or for non-workspace plugins, which keep their existing behavior).
+        if (bound === undefined || startedTopicGen === hostTopicGen) {
+          if (bound === "" && !sessionTopic && startedTopic) promoted = startedTopic;
+          props.onTaskStarted?.(taskId, startedTopic);
+        }
         return { taskId, ...(sessionKey ? { session: sessionKey } : {}) };
       },
     });
   }
 
-  function openExternalWindow(endpointRef: string, plugin: string, next: Canvas, beside: Parameters<typeof startSession>[3]) {
+  function openExternalWindow(endpointRef: string, plugin: string, next: Canvas, beside: Parameters<typeof startSession>[3], besideRev: number) {
     if (disposed) return;
     end();
     const windowId = `canvas-${++nextExternalWindowSeq}`;
@@ -231,6 +255,7 @@ export function PluginCanvasView(props: {
 
     const live = startSession(endpointRef, plugin, next, beside);
     session = live;
+    syncAfterLoad(next, besideRev);
     live.attach((message) => {
       if (isLiveWindow(windowId)) externalCanvas.post(windowId, message);
     });
@@ -293,6 +318,16 @@ export function PluginCanvasView(props: {
       });
   }
 
+  /** Syncs a freshly opened session if the host changed while load() was awaiting the opening context. */
+  function syncAfterLoad(next: Canvas, besideRev: number) {
+    const notified = syncHost();
+    // Even if the host switched A→B→A (or completed a workspace save) and landed back on the same
+    // topic/workspaceKey while the opening context was in flight, re-read before `init`.
+    if (!notified && besideRev !== hostRev && next.capabilities.includes(CANVAS_CAPABILITY_WORKSPACE) && untracked(besideChat)) {
+      session?.workspaceChanged();
+    }
+  }
+
   async function load(endpointRef: string, plugin: string) {
     if (disposed) return;
     const seq = ++loadSeq;
@@ -312,6 +347,7 @@ export function PluginCanvasView(props: {
       // Only a plugin that declares the capability has the chat's context read, before its page
       // opens so `init` brings it. A read that fails does not keep the page from opening: it is
       // told why, and never that the chat has no workspace.
+      const besideRev = hostRev;
       const beside: Parameters<typeof startSession>[3] = {
         topic: topicNow(),
         workspaceKey: String(untracked(() => props.workspaceKey) ?? ""),
@@ -325,13 +361,13 @@ export function PluginCanvasView(props: {
       externalMode.set(useExternal);
       if (useExternal) {
         canvas.set(next);
-        openExternalWindow(endpointRef, plugin, next, beside);
+        openExternalWindow(endpointRef, plugin, next, beside, besideRev);
       } else {
         session = startSession(endpointRef, plugin, next, beside);
+        // Sync before mounting WebView so `session` already knows the latest topic before `ready`.
+        syncAfterLoad(next, besideRev);
         canvas.set(next);
       }
-      // The chat may have changed while the page was on its way.
-      syncHost();
     } catch (error) {
       if (!disposed && seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
     } finally {
@@ -362,6 +398,7 @@ export function PluginCanvasView(props: {
     void props.inChat;
     void props.workspaceKey;
     void props.workspaceSaving;
+    hostRev += 1;
     untracked(syncHost);
   });
   cleanup(() => {

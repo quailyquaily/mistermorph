@@ -26,6 +26,9 @@
 //                                             when it could not be read: never a null then
 //     {"type":"context_changed","context":…}  the chat, or its workspace, changed
 //     {"type":"context_error","code":…,"error":…}
+//   The context such a page was told, the chat its action runs in and the answer it gets are of
+//   one chat: an action asked before the page heard of the chat it is beside now, or still on its
+//   way when the chat (or its workspace) changes, is answered `ok:false, code:"context_changed"`.
 //
 // An action is taken only when the manifest declares it; the agent checks it again, and its
 // arguments against the action's schema. One that has a command is run by the agent at once and
@@ -87,9 +90,10 @@ export interface CanvasGit {
 }
 
 export interface CanvasWorkspace {
+  name: string;
   dir: string;
   source: string;
-  /** null when the folder is in no checkout. */
+  /** null when the folder is in no checkout or has no unique hosted origin remote. */
   git: CanvasGit | null;
 }
 
@@ -211,7 +215,7 @@ export function normalizeCanvasContext(data: any): CanvasContext {
   if (raw === null) return { workspace: null };
   if (!isObject(raw) || !text(raw.dir)) throw new Error("the agent sent no workspace context");
   const git = isObject(raw.git) ? { host: text(raw.git.host), repo: text(raw.git.repo), branch: text(raw.git.branch) } : null;
-  return { workspace: { dir: text(raw.dir), source: text(raw.source), git } };
+  return { workspace: { name: text(raw.name), dir: text(raw.dir), source: text(raw.source), git } };
 }
 
 /** Why a context could not be read, from what was thrown (an agent's refusal has its `code`). */
@@ -322,15 +326,21 @@ export interface CanvasSessionOptions {
   /**
    * Asks the agent to carry the action out; rejects with an Error whose message says why not.
    * `state` is there when the action ran at once (it has a command): the state it left.
+   *
+   * `topic` is there only for a plugin with the "workspace" capability: the chat the action is
+   * bound to, the one whose context the page was told. It runs there and nowhere else, whatever
+   * chat is shown by the time it is sent. Any other plugin's action runs where it always did.
    */
-  sendAction: (action: string, args: Record<string, unknown>) => Promise<{ taskId: string; session?: string; state?: CanvasState }>;
+  sendAction: (action: string, args: Record<string, unknown>, topic?: string) => Promise<{ taskId: string; session?: string; state?: CanvasState }>;
   readState: () => Promise<CanvasState>;
   /**
-   * Reads the context of the chat the page is beside now, for a plugin with the "workspace"
-   * capability; rejects when it could not be read. Without it the context never changes.
+   * Reads the context of the chat `topic`, for a plugin with the "workspace" capability; rejects
+   * when it could not be read. Without it the context never changes.
    */
-  readContext?: () => Promise<CanvasContext>;
-  /** That context as it was read (or could not be) before the page opened. */
+  readContext?: (topic: string) => Promise<CanvasContext>;
+  /** The chat the page opens beside ("" for a draft, or none), as `chatChanged` names the later ones. */
+  topic?: string;
+  /** The context of that chat (`topic`) as it was read, or could not be, before the page opened. */
   context?: CanvasContextRead;
   /** Asks the person; false leaves the action unsent. */
   confirm: (action: CanvasAction, args: Record<string, unknown>) => Promise<boolean>;
@@ -367,10 +377,23 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   const noWorkspace: CanvasContextRead = { context: { workspace: null } };
   let context: CanvasContextRead =
     options.chat === false ? noWorkspace : (options.context ?? canvasContextFailure(new Error("the workspace context was not read")));
-  // Counts the changes of what the page is beside: an action asked for before one is not sent after it.
+  // What the page is beside is one binding: a chat (`topic`) and the count of the changes that led
+  // to it (`generation`: a chat come back to is not the chat it was, A→B→A is three). Everything
+  // that takes time is tied to the binding it started under, and dropped when that is no longer
+  // the one: a context read, a page's opening, a question to the person, an action on its way.
   let generation = 0;
+  let topic = options.chat === false ? "" : (options.topic ?? "");
+  // The binding `context` was read for, and the one whose context the page has been told (-1 until
+  // `init` sends the opening context). A "workspace" page acts only when all three are one.
+  let contextGeneration = 0;
+  let toldGeneration = -1;
+  // The binding the action now with the agent was sent under; null when none is.
+  let flight: number | null = null;
   let contextSeq = 0;
   let ready = false;
+  // The page said `ready` while the context of the chat it is beside was still being read: its
+  // `init` waits for that read, so it never opens with the context of the chat before.
+  let initWaiting = false;
   // The chat changed and the page was not yet told the context of the new one.
   let announce = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -432,16 +455,27 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     if (!hasWorkspace || closed) return;
     if (always) announce = true;
     const seq = ++contextSeq;
+    // The read is of this binding's chat, and its answer is this binding's alone.
+    const bound = generation;
+    const read = options.readContext;
+    const at = topic;
     let next: CanvasContextRead;
     if (options.chat === false) next = noWorkspace;
-    else if (!options.readContext) next = context;
-    else next = await readCanvasContext(options.readContext);
-    // A later read was started: its answer is the one that counts.
-    if (closed || seq !== contextSeq) return;
+    else if (!read) next = context;
+    else next = await readCanvasContext(() => read(at));
+    // A later read was started, or the page is beside something else: that answer is the one that counts.
+    if (closed || seq !== contextSeq || bound !== generation) return;
     const changed = JSON.stringify(next) !== JSON.stringify(context);
     context = next;
-    // Before its `ready` the page hears nothing: `init` brings what was read by then.
-    if (!ready || (!announce && !changed)) return;
+    contextGeneration = bound;
+    // Before its `ready` the page hears nothing: `init` brings what was read by then, and one
+    // that waited for this read goes now.
+    if (!ready) {
+      if (initWaiting) init();
+      return;
+    }
+    toldGeneration = bound;
+    if (!announce && !changed) return;
     announce = false;
     if ("context" in next) send({ type: "context_changed", context: next.context });
     else send({ type: "context_error", ...next.failed });
@@ -453,25 +487,39 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     if (closed) return;
     timer = setTimeout(() => {
       timer = null;
-      if ("failed" in context) void loadContext(false);
+      if (hasWorkspace && "failed" in context && contextGeneration === generation) void loadContext(false);
       void refresh(false).then(poll);
     }, pollMs);
   }
+
+  /** The action with the agent was sent under a binding that is no longer the page's ("workspace" plugins only). */
+  const flightMoved = () => hasWorkspace && flight !== null && flight !== generation;
 
   async function act(name: string, args: Record<string, unknown>) {
     const refuse = (code: string, error = "") => send({ type: "action", action: name, ok: false, code, ...(error ? { error } : {}) });
     const action = canvas.actions.find((item) => item.name === name);
     if (!action) return refuse("unknown_action");
     if (busy) return refuse("busy");
+    // A "workspace" page asks on the strength of the context it was told. It has not yet heard of
+    // the chat (or workspace) it is beside now: what it asks is about the one before.
+    if (hasWorkspace && toldGeneration !== generation) return refuse("context_changed");
     busy = true;
     try {
       const asked = generation;
+      const at = topic;
       if (action.confirm && !(await options.confirm(action, args))) return refuse("cancelled");
       if (closed) return;
       // The person said yes beside another chat (or, for a "workspace" plugin, another workspace)
       // than the one the action would now run in.
       if (asked !== generation) return refuse("context_changed");
-      const started = await options.sendAction(name, args);
+      flight = asked;
+      // A "workspace" plugin's action goes to the chat it was asked beside, by name.
+      const started = await (hasWorkspace ? options.sendAction(name, args, at) : options.sendAction(name, args));
+      if (closed) return;
+      // It ran, in the chat it was bound to, and the page is beside another now: neither its
+      // success nor the state it left is that page's to hear as its own. The state comes with the
+      // next read, as any change of it does.
+      if (flightMoved()) return refuse("context_changed");
       send({
         type: "action",
         action: name,
@@ -484,10 +532,50 @@ export function openCanvasSession(options: CanvasSessionOptions) {
         if (started.state.revision !== revision) showState(started.state);
       }
     } catch (error) {
-      refuse("failed", (error as Error)?.message || "");
+      if (closed) return;
+      if (flightMoved()) refuse("context_changed");
+      else {
+        const code = text((error as { code?: unknown })?.code);
+        refuse(code === CANVAS_WORKSPACE_UNAVAILABLE ? CANVAS_WORKSPACE_UNAVAILABLE : "failed", (error as Error)?.message || "");
+      }
     } finally {
       busy = false;
+      flight = null;
     }
+  }
+
+  function init() {
+    initWaiting = false;
+    send({
+      type: "init",
+      actions: canvas.actions.map((action) => action.name),
+      ...(canvas.capabilities.length ? { capabilities: canvas.capabilities } : {}),
+      state: canvas.state,
+      ui_state: options.uiState?.read() ?? null,
+      chat: options.chat !== false,
+      ...(hasWorkspace ? ("context" in context ? { context: context.context } : { context_error: context.failed }) : {}),
+      ...(hasVoice
+        ? {
+            voice:
+              options.chat !== false && options.voice
+                ? options.voice.snapshot()
+                : { available: false, can_record: false, can_speak: false, state: "idle" },
+          }
+        : {}),
+    });
+    if (hasVoice && options.chat !== false && options.voice?.subscribe) {
+      unsubscribeVoice?.();
+      unsubscribeVoice = options.voice.subscribe(
+        (event) => send({ type: "voice", ...event }),
+        (err) => send({ type: "voice_error", ...err }),
+      );
+    }
+    ready = true;
+    announce = false;
+    toldGeneration = contextGeneration;
+    // The plugin's hooks, and its actions' tasks, write the state when they get there: it
+    // is read again for as long as the page is open.
+    poll();
   }
 
   const session = {
@@ -502,35 +590,14 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       if (!message) return;
       switch (message.type) {
         case "ready":
-          send({
-            type: "init",
-            actions: canvas.actions.map((action) => action.name),
-            ...(canvas.capabilities.length ? { capabilities: canvas.capabilities } : {}),
-            state: canvas.state,
-            ui_state: options.uiState?.read() ?? null,
-            chat: options.chat !== false,
-            ...(hasWorkspace ? ("context" in context ? { context: context.context } : { context_error: context.failed }) : {}),
-            ...(hasVoice
-              ? {
-                  voice:
-                    options.chat !== false && options.voice
-                      ? options.voice.snapshot()
-                      : { available: false, can_record: false, can_speak: false, state: "idle" },
-                }
-              : {}),
-          });
-          if (hasVoice && options.chat !== false && options.voice?.subscribe) {
-            unsubscribeVoice?.();
-            unsubscribeVoice = options.voice.subscribe(
-              (event) => send({ type: "voice", ...event }),
-              (err) => send({ type: "voice_error", ...err }),
-            );
+          // The chat changed and its context is still being read (a "workspace" plugin's only):
+          // `init` goes when it is, with that chat's context and no other's.
+          if (hasWorkspace && contextGeneration !== generation) {
+            ready = false;
+            initWaiting = true;
+            return;
           }
-          ready = true;
-          announce = false;
-          // The plugin's hooks, and its actions' tasks, write the state when they get there: it
-          // is read again for as long as the page is open.
-          poll();
+          init();
           return;
         case "refresh":
           void refresh(true);
@@ -574,13 +641,19 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       pushSessions(false);
     },
     /**
-     * The page is beside another chat now. An action still being asked about is not sent (any
-     * plugin's); a "workspace" plugin's page is told the new chat's context, and no other page is
-     * told anything.
+     * The page is beside another chat now: `next`. An action still being asked about is not sent
+     * (any plugin's); a "workspace" plugin's page is told the new chat's context, hears nothing
+     * more of an action sent beside the chat before, and no other page is told anything.
+     *
+     * `continues`: the chat is the draft the page was beside, made a topic by the task of the
+     * action now on its way. That action's answer is still this page's.
      */
-    chatChanged() {
+    chatChanged(next = "", continues = false) {
       if (closed) return;
+      const before = generation;
       generation += 1;
+      topic = options.chat === false ? "" : next;
+      if (continues && flight === before) flight = generation;
       void loadContext(true);
     },
     /** The chat's workspace may have changed. Nothing to a plugin without the "workspace" capability. */
