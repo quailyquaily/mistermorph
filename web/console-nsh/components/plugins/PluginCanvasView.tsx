@@ -4,6 +4,11 @@
 // in by the agent) that lets it load and call nothing. It reaches the plugin only through the
 // actions the manifest declares, which lib/pluginCanvas.ts hears and a person confirms; one with
 // a command runs at once, one without starts a task in the chat (`topicId`).
+//
+// A plugin whose manifest declares the "workspace" capability is also told the workspace of the
+// chat the page is beside: the agent reads it (it alone knows the chat's workspace), this view
+// says when to read it again (the chat changed, or `workspaceKey` did), and the session keeps what
+// was read. No other plugin's page is told anything of it.
 import type { WebViewRef } from "nsh";
 import { cleanup, effect, signal, untracked, View, WebView, Text } from "nsh";
 import { Button, confirm, currentOverlayLayer, hasOverlayAbove, Spinner, type ConfirmRow } from "../ui";
@@ -11,14 +16,19 @@ import { t } from "../knowledge/parts";
 import { endpointApiFetch } from "../../lib/core/context.js";
 import { activateWindow, externalCanvas, hasExternalCanvas, localStore } from "../../lib/platform";
 import {
+  CANVAS_CAPABILITY_WORKSPACE,
   CANVAS_HOST,
   canvasBase,
   canvasUIStateStore,
   normalizeCanvas,
+  normalizeCanvasContext,
   normalizeCanvasState,
   openCanvasSession,
+  readCanvasContext,
   type Canvas,
   type CanvasAction,
+  type CanvasContext,
+  type CanvasContextRead,
   type CanvasSession,
   type CanvasSessionHost,
   type CanvasVoiceHost,
@@ -70,6 +80,17 @@ export function PluginCanvasView(props: {
   topicId: string;
   /** True when mounted beside a chat conversation (even a new draft before its first message creates `topicId`). */
   inChat?: boolean;
+  /**
+   * The chat's workspace as the host knows it (any text that differs when it does). When it
+   * changes, a plugin with the "workspace" capability has its context read again.
+   */
+  workspaceKey?: string;
+  /**
+   * The host is changing the chat's workspace. Nothing is read meanwhile; once it is done the
+   * context is read again whatever `workspaceKey` says, since a change that failed on the way back
+   * may still have been made.
+   */
+  workspaceSaving?: boolean;
   /** An action's task was started in the chat: the conversation has a new message (and possibly a newly created `topicId`) to show. */
   onTaskStarted?: (taskId: string, topicId?: string) => void;
   /** Optional host adapter for watching and opening opaque conversation sessions. */
@@ -92,6 +113,10 @@ export function PluginCanvasView(props: {
   const externalStatus = signal<"open" | "closed" | "missing_webkit" | "error">("open");
   const externalError = signal("");
   let session: CanvasSession | null = null;
+  // The chat and the workspace the session was last told of.
+  let sessionTopic = "";
+  let sessionWorkspaceKey = "";
+  let sessionSaving = false;
   let loadSeq = 0;
   let disposed = false;
   let activeWindowId = "";
@@ -133,8 +158,41 @@ export function PluginCanvasView(props: {
     }
   }
 
-  function startSession(endpointRef: string, plugin: string, next: Canvas, topic: string, seq: number): CanvasSession {
+  const besideChat = () => props.inChat ?? Boolean(props.topicId);
+  const topicNow = () => (untracked(besideChat) ? String(untracked(() => props.topicId) || "").trim() : "");
+
+  /** Tells the session what changed beside it since it was last told. */
+  function syncHost() {
+    if (!session) return;
+    const topic = topicNow();
+    const saving = untracked(() => props.workspaceSaving) === true;
+    const saved = sessionSaving && !saving;
+    sessionSaving = saving;
+    const key = saving ? sessionWorkspaceKey : String(untracked(() => props.workspaceKey) ?? "");
+    if (topic !== sessionTopic) {
+      sessionTopic = topic;
+      sessionWorkspaceKey = key;
+      session.chatChanged();
+    } else if (key !== sessionWorkspaceKey || saved) {
+      sessionWorkspaceKey = key;
+      session.workspaceChanged();
+    }
+  }
+
+  /** The context of the chat the page is beside now: the agent's answer, or its refusal thrown. */
+  async function fetchContext(endpointRef: string, plugin: string, topic: string): Promise<CanvasContext> {
+    // A draft that has no topic yet has no workspace the agent knows of.
+    if (!topic) return { workspace: null };
+    const read = await endpointApiFetch(endpointRef, `${path("/context", plugin)}&topic_id=${encodeURIComponent(topic)}`);
+    return normalizeCanvasContext(read?.context);
+  }
+
+  function startSession(endpointRef: string, plugin: string, next: Canvas, host: { topic: string; workspaceKey: string; saving: boolean; context?: CanvasContextRead }): CanvasSession {
+    sessionTopic = host.topic;
+    sessionWorkspaceKey = host.workspaceKey;
+    sessionSaving = host.saving;
     return openCanvasSession({
+      context: host.context,
       canvas: next,
       uiState: canvasUIStateStore(localStore, endpointRef, plugin),
       confirm: ask,
@@ -142,9 +200,10 @@ export function PluginCanvasView(props: {
       sessions: props.sessions,
       voice: props.voice,
       readState: async () => normalizeCanvasState(await endpointApiFetch(endpointRef, path("/state", plugin))),
+      readContext: next.capabilities.includes(CANVAS_CAPABILITY_WORKSPACE) ? () => fetchContext(endpointRef, plugin, topicNow()) : undefined,
       sendAction: async (action, args) => {
         // The chat it is beside now: a task runs there.
-        const topic_id = topic || untracked(() => props.topicId);
+        const topic_id = untracked(() => props.topicId);
         const started = await endpointApiFetch(endpointRef, "/settings/plugins/canvas/action", {
           method: "POST",
           body: { name: plugin, action, args, topic_id },
@@ -154,13 +213,13 @@ export function PluginCanvasView(props: {
         const taskId = String(started?.task_id || "");
         const startedTopic = String(started?.topic_id || topic_id || "");
         const sessionKey = startedTopic ? props.sessions?.sessionOf?.(startedTopic) || "" : "";
-        if (!topic || seq === loadSeq) props.onTaskStarted?.(taskId, startedTopic);
+        props.onTaskStarted?.(taskId, startedTopic);
         return { taskId, ...(sessionKey ? { session: sessionKey } : {}) };
       },
     });
   }
 
-  function openExternalWindow(endpointRef: string, plugin: string, next: Canvas, topic: string, seq: number) {
+  function openExternalWindow(endpointRef: string, plugin: string, next: Canvas, beside: Parameters<typeof startSession>[3]) {
     if (disposed) return;
     end();
     const windowId = `canvas-${++nextExternalWindowSeq}`;
@@ -170,7 +229,7 @@ export function PluginCanvasView(props: {
     externalStatus.set("open");
     externalError.set("");
 
-    const live = startSession(endpointRef, plugin, next, topic, seq);
+    const live = startSession(endpointRef, plugin, next, beside);
     session = live;
     live.attach((message) => {
       if (isLiveWindow(windowId)) externalCanvas.post(windowId, message);
@@ -234,7 +293,7 @@ export function PluginCanvasView(props: {
       });
   }
 
-  async function load(endpointRef: string, plugin: string, topic: string) {
+  async function load(endpointRef: string, plugin: string) {
     if (disposed) return;
     const seq = ++loadSeq;
     end();
@@ -244,21 +303,35 @@ export function PluginCanvasView(props: {
     loading.set(true);
     try {
       const [rawCanvas, webViewReady] = await Promise.all([
-        endpointApiFetch(endpointRef, path("", plugin) + (topic ? `&topic_id=${encodeURIComponent(topic)}` : "")),
+        endpointApiFetch(endpointRef, path("", plugin)),
         WebView.available().catch(() => false),
       ]);
       if (disposed || seq !== loadSeq) return;
       const next = normalizeCanvas(rawCanvas);
       if (!next.html) throw new Error(t("chat_canvas_load_failed"));
+      // Only a plugin that declares the capability has the chat's context read, before its page
+      // opens so `init` brings it. A read that fails does not keep the page from opening: it is
+      // told why, and never that the chat has no workspace.
+      const beside: Parameters<typeof startSession>[3] = {
+        topic: topicNow(),
+        workspaceKey: String(untracked(() => props.workspaceKey) ?? ""),
+        saving: untracked(() => props.workspaceSaving) === true,
+      };
+      if (next.capabilities.includes(CANVAS_CAPABILITY_WORKSPACE) && untracked(besideChat)) {
+        beside.context = await readCanvasContext(() => fetchContext(endpointRef, plugin, beside.topic));
+        if (disposed || seq !== loadSeq) return;
+      }
       const useExternal = !webViewReady && hasExternalCanvas();
       externalMode.set(useExternal);
       if (useExternal) {
         canvas.set(next);
-        openExternalWindow(endpointRef, plugin, next, topic, seq);
+        openExternalWindow(endpointRef, plugin, next, beside);
       } else {
-        session = startSession(endpointRef, plugin, next, topic, seq);
+        session = startSession(endpointRef, plugin, next, beside);
         canvas.set(next);
       }
+      // The chat may have changed while the page was on its way.
+      syncHost();
     } catch (error) {
       if (!disposed && seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
     } finally {
@@ -266,15 +339,12 @@ export function PluginCanvasView(props: {
     }
   }
 
-  // Only Factory's opening depends on the thread. State refreshes use the usual page URL.
-  const factoryTopic = () => (props.plugin === "factory" && props.inChat !== false ? props.topicId.trim() : "");
   effect(() => {
     const endpointRef = props.endpointRef;
     const plugin = props.plugin;
-    const topic = factoryTopic();
     untracked(() => {
       if (endpointRef && plugin) {
-        void load(endpointRef, plugin, topic);
+        void load(endpointRef, plugin);
         return;
       }
       loadSeq += 1;
@@ -285,6 +355,14 @@ export function PluginCanvasView(props: {
       externalError.set("");
       externalMode.set(false);
     });
+  });
+  // The page stays as it is when the chat or its workspace changes: the session is told.
+  effect(() => {
+    void props.topicId;
+    void props.inChat;
+    void props.workspaceKey;
+    void props.workspaceSaving;
+    untracked(syncHost);
   });
   cleanup(() => {
     disposed = true;
@@ -310,7 +388,7 @@ export function PluginCanvasView(props: {
                 size="sm"
                 align="center"
                 label={t("artifact_preview_action_retry")}
-                onPress={() => void load(props.endpointRef, props.plugin, factoryTopic())}
+                onPress={() => void load(props.endpointRef, props.plugin)}
                 testID="plugin-canvas-retry"
               />
             </If>
@@ -364,7 +442,7 @@ export function PluginCanvasView(props: {
                   size="sm"
                   align="center"
                   label={t("chat_canvas_external_reopen")}
-                  onPress={() => void load(props.endpointRef, props.plugin, factoryTopic())}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
                   testID="plugin-canvas-external-reopen"
                 />
               </If>
@@ -380,7 +458,7 @@ export function PluginCanvasView(props: {
                   size="sm"
                   align="center"
                   label={t("artifact_preview_action_retry")}
-                  onPress={() => void load(props.endpointRef, props.plugin, factoryTopic())}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
                   testID="plugin-canvas-external-retry"
                 />
               </If>
@@ -393,7 +471,7 @@ export function PluginCanvasView(props: {
                   size="sm"
                   align="center"
                   label={t("artifact_preview_action_retry")}
-                  onPress={() => void load(props.endpointRef, props.plugin, factoryTopic())}
+                  onPress={() => void load(props.endpointRef, props.plugin)}
                   testID="plugin-canvas-external-retry"
                 />
               </If>

@@ -6,6 +6,8 @@
 //   page → Console, as JSON through `window.nsh.postMessage`:
 //     {"type":"ready"}                        the page is up; answered with "init"
 //     {"type":"refresh"}                      read the plugin's state again; answered with "state"
+//                                             (and, with the "workspace" capability, the context:
+//                                             "context_changed" or "context_error" when it differs)
 //     {"type":"ui_state","value":…}           keep this for the page's next opening (this device)
 //     {"type":"watch","sessions":[keys]}      follow whether these sessions are running or waiting
 //     {"type":"open_session","session":"…"}   open this session in the host beside the page
@@ -18,6 +20,12 @@
 //     {"type":"sessions","sessions":{key:"running"|"waiting"}}
 //     {"type":"action","action":"<name>","ok":true,"task_id":…,"session":…}
 //     {"type":"action","action":"<name>","ok":false,"code":…,"error":…}
+//   and, only for a plugin whose manifest declares the "workspace" capability:
+//     "context":{"workspace":…} in "init"     the workspace of the chat beside the page (null
+//                                             when it has none), or "context_error":{code,error}
+//                                             when it could not be read: never a null then
+//     {"type":"context_changed","context":…}  the chat, or its workspace, changed
+//     {"type":"context_error","code":…,"error":…}
 //
 // An action is taken only when the manifest declares it; the agent checks it again, and its
 // arguments against the action's schema. One that has a command is run by the agent at once and
@@ -36,6 +44,9 @@ export const CANVAS_WATCH_SESSIONS_MAX = 32;
 export const CANVAS_SESSION_MAX = 160;
 export const CANVAS_SPEAK_MAX = 600;
 export const CANVAS_CAPABILITY_VOICE = "voice";
+export const CANVAS_CAPABILITY_WORKSPACE = "workspace";
+/** The code of a context that could not be read. */
+export const CANVAS_WORKSPACE_UNAVAILABLE = "workspace_unavailable";
 /** The host every canvas page's address is under: `.invalid` names no host, the page is the text it is given. */
 export const CANVAS_HOST = "plugin-canvas.invalid";
 
@@ -68,6 +79,33 @@ export interface CanvasState {
   problem: string;
 }
 
+/** The local Git identity of a workspace: `branch` is "" on a detached HEAD. */
+export interface CanvasGit {
+  host: string;
+  repo: string;
+  branch: string;
+}
+
+export interface CanvasWorkspace {
+  dir: string;
+  source: string;
+  /** null when the folder is in no checkout. */
+  git: CanvasGit | null;
+}
+
+/** What a plugin with the "workspace" capability is told: `workspace` is null when the chat has none. */
+export interface CanvasContext {
+  workspace: CanvasWorkspace | null;
+}
+
+export interface CanvasContextError {
+  code: string;
+  error: string;
+}
+
+/** A context as it was read, or why it could not be: a failure is never a context without a workspace. */
+export type CanvasContextRead = { context: CanvasContext } | { failed: CanvasContextError };
+
 export interface Canvas extends CanvasState {
   /** The plugin's name. */
   id: string;
@@ -77,8 +115,6 @@ export interface Canvas extends CanvasState {
   html: string;
   capabilities: string[];
   actions: CanvasAction[];
-  /** Factory's board for this opening, in the spelling used by its dropdown. */
-  initialRepo?: string;
 }
 
 export type CanvasSessionStatus = "running" | "waiting";
@@ -165,6 +201,33 @@ export function normalizeCanvasState(data: any): CanvasState {
   return { state: data?.state ?? null, revision: text(data?.state_revision), problem: text(data?.state_problem) };
 }
 
+/**
+ * The context in an agent's answer. An answer that is not one throws: a context that does not
+ * read is a failure, not a chat without a workspace.
+ */
+export function normalizeCanvasContext(data: any): CanvasContext {
+  if (!isObject(data) || !("workspace" in data)) throw new Error("the agent sent no workspace context");
+  const raw = data.workspace;
+  if (raw === null) return { workspace: null };
+  if (!isObject(raw) || !text(raw.dir)) throw new Error("the agent sent no workspace context");
+  const git = isObject(raw.git) ? { host: text(raw.git.host), repo: text(raw.git.repo), branch: text(raw.git.branch) } : null;
+  return { workspace: { dir: text(raw.dir), source: text(raw.source), git } };
+}
+
+/** Why a context could not be read, from what was thrown (an agent's refusal has its `code`). */
+export function canvasContextFailure(error: any): { failed: CanvasContextError } {
+  return { failed: { code: text(error?.code) || CANVAS_WORKSPACE_UNAVAILABLE, error: text(error?.message) } };
+}
+
+/** Reads a context with `read`: what it gave, or why it could not. */
+export async function readCanvasContext(read: () => Promise<CanvasContext>): Promise<CanvasContextRead> {
+  try {
+    return { context: await read() };
+  } catch (error) {
+    return canvasContextFailure(error);
+  }
+}
+
 export function normalizeCanvas(data: any): Canvas {
   const actions: CanvasAction[] = [];
   for (const item of Array.isArray(data?.actions) ? data.actions : []) {
@@ -183,7 +246,6 @@ export function normalizeCanvas(data: any): Canvas {
     html: typeof data?.html === "string" ? data.html : "",
     capabilities,
     actions,
-    initialRepo: typeof data?.initial_repo === "string" ? data.initial_repo : "",
     ...normalizeCanvasState(data),
   };
 }
@@ -263,6 +325,13 @@ export interface CanvasSessionOptions {
    */
   sendAction: (action: string, args: Record<string, unknown>) => Promise<{ taskId: string; session?: string; state?: CanvasState }>;
   readState: () => Promise<CanvasState>;
+  /**
+   * Reads the context of the chat the page is beside now, for a plugin with the "workspace"
+   * capability; rejects when it could not be read. Without it the context never changes.
+   */
+  readContext?: () => Promise<CanvasContext>;
+  /** That context as it was read (or could not be) before the page opened. */
+  context?: CanvasContextRead;
   /** Asks the person; false leaves the action unsent. */
   confirm: (action: CanvasAction, args: Record<string, unknown>) => Promise<boolean>;
   /** What the page kept for itself on this device (`ui_state`). */
@@ -293,9 +362,17 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   let closed = false;
   let busy = false;
   let revision = canvas.revision;
-  let state = canvas.state;
-  const factory = canvas.id === "factory" && options.chat !== false;
-  let repo = factory ? canvas.initialRepo : "";
+  // Only a plugin that declares the capability is ever told anything about the chat's workspace.
+  const hasWorkspace = canvas.capabilities.includes(CANVAS_CAPABILITY_WORKSPACE);
+  const noWorkspace: CanvasContextRead = { context: { workspace: null } };
+  let context: CanvasContextRead =
+    options.chat === false ? noWorkspace : (options.context ?? canvasContextFailure(new Error("the workspace context was not read")));
+  // Counts the changes of what the page is beside: an action asked for before one is not sent after it.
+  let generation = 0;
+  let contextSeq = 0;
+  let ready = false;
+  // The chat changed and the page was not yet told the context of the new one.
+  let announce = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let watchedSessions: string[] = [];
   let lastSessionsJSON = "";
@@ -333,14 +410,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
 
   function showState(next: CanvasState) {
     revision = next.revision;
-    if (factory) state = next.state;
     send({ type: "state", state: next.state });
-  }
-
-  function initUIState() {
-    const saved = options.uiState?.read() ?? null;
-    if (!repo || !isObject(state) || !Array.isArray(state.repos) || !state.repos.some((item) => item?.repo === repo)) return saved;
-    return { ...(isObject(saved) ? saved : {}), repo };
   }
 
   async function refresh(always: boolean) {
@@ -353,12 +423,37 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     }
   }
 
+  /**
+   * Reads the context again. The page is told when it differs from what it has (`always`: in any
+   * case, the chat itself changed). A read that failed is told as that, and tried again with the
+   * state: the page is never given a null workspace for it.
+   */
+  async function loadContext(always: boolean) {
+    if (!hasWorkspace || closed) return;
+    if (always) announce = true;
+    const seq = ++contextSeq;
+    let next: CanvasContextRead;
+    if (options.chat === false) next = noWorkspace;
+    else if (!options.readContext) next = context;
+    else next = await readCanvasContext(options.readContext);
+    // A later read was started: its answer is the one that counts.
+    if (closed || seq !== contextSeq) return;
+    const changed = JSON.stringify(next) !== JSON.stringify(context);
+    context = next;
+    // Before its `ready` the page hears nothing: `init` brings what was read by then.
+    if (!ready || (!announce && !changed)) return;
+    announce = false;
+    if ("context" in next) send({ type: "context_changed", context: next.context });
+    else send({ type: "context_error", ...next.failed });
+  }
+
   function poll() {
     if (timer) clearTimeout(timer);
     timer = null;
     if (closed) return;
     timer = setTimeout(() => {
       timer = null;
+      if ("failed" in context) void loadContext(false);
       void refresh(false).then(poll);
     }, pollMs);
   }
@@ -370,8 +465,12 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     if (busy) return refuse("busy");
     busy = true;
     try {
+      const asked = generation;
       if (action.confirm && !(await options.confirm(action, args))) return refuse("cancelled");
       if (closed) return;
+      // The person said yes beside another chat (or, for a "workspace" plugin, another workspace)
+      // than the one the action would now run in.
+      if (asked !== generation) return refuse("context_changed");
       const started = await options.sendAction(name, args);
       send({
         type: "action",
@@ -407,9 +506,10 @@ export function openCanvasSession(options: CanvasSessionOptions) {
             type: "init",
             actions: canvas.actions.map((action) => action.name),
             ...(canvas.capabilities.length ? { capabilities: canvas.capabilities } : {}),
-            state,
-            ui_state: initUIState(),
+            state: canvas.state,
+            ui_state: options.uiState?.read() ?? null,
             chat: options.chat !== false,
+            ...(hasWorkspace ? ("context" in context ? { context: context.context } : { context_error: context.failed }) : {}),
             ...(hasVoice
               ? {
                   voice:
@@ -426,16 +526,17 @@ export function openCanvasSession(options: CanvasSessionOptions) {
               (err) => send({ type: "voice_error", ...err }),
             );
           }
+          ready = true;
+          announce = false;
           // The plugin's hooks, and its actions' tasks, write the state when they get there: it
           // is read again for as long as the page is open.
           poll();
           return;
         case "refresh":
           void refresh(true);
+          void loadContext(false);
           return;
         case "ui_state":
-          // A second ready in this opening must respect a selection the person already made.
-          if (factory) repo = isObject(message.value) ? text(message.value.repo) : "";
           options.uiState?.write(message.value);
           return;
         case "watch":
@@ -471,6 +572,22 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     },
     notifySessions() {
       pushSessions(false);
+    },
+    /**
+     * The page is beside another chat now. An action still being asked about is not sent (any
+     * plugin's); a "workspace" plugin's page is told the new chat's context, and no other page is
+     * told anything.
+     */
+    chatChanged() {
+      if (closed) return;
+      generation += 1;
+      void loadContext(true);
+    },
+    /** The chat's workspace may have changed. Nothing to a plugin without the "workspace" capability. */
+    workspaceChanged() {
+      if (closed || !hasWorkspace) return;
+      generation += 1;
+      void loadContext(false);
     },
     close() {
       closed = true;
