@@ -571,9 +571,9 @@ func (s *server) handler() http.Handler {
 		StateDir:  s.cfg.stateDir,
 		Active:    func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
 		StartTask: s.startPluginCanvasTask,
-		FactoryBoard: daemonruntime.FactoryBoardForTopic(func(ctx context.Context, topicID string) (daemonruntime.WorkspaceResolution, error) {
+		Workspace: daemonruntime.PluginCanvasWorkspace(func(ctx context.Context, topicID string) (daemonruntime.WorkspaceResolution, error) {
 			if s.localRuntime == nil {
-				return daemonruntime.WorkspaceResolution{}, nil
+				return daemonruntime.WorkspaceResolution{}, errors.New("the console runtime is not running")
 			}
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),

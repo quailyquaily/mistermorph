@@ -13,9 +13,9 @@ import (
 // runtime's state folder.
 func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths runtimepaths.Paths, submit SubmitFunc, workspaceGet WorkspaceGetFunc) {
 	handler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
-		StateDir:     paths.StateDir,
-		Active:       func() bool { return paths.PluginsDir != "" },
-		FactoryBoard: FactoryBoardForTopic(workspaceGet),
+		StateDir:  paths.StateDir,
+		Active:    func() bool { return paths.PluginsDir != "" },
+		Workspace: PluginCanvasWorkspace(workspaceGet),
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)
 		},
@@ -55,4 +55,20 @@ func StartPluginCanvasTask(ctx context.Context, submit SubmitFunc, task plugins.
 		topicID = started
 	}
 	return plugins.CanvasTaskResult{TaskID: strings.TrimSpace(resp.ID), TopicID: topicID}, nil
+}
+
+// PluginCanvasWorkspace is a runtime's workspace lookup as the plugin routes take it, for the
+// plugins that declare the "workspace" capability. A lookup that fails stays a failure: a chat
+// whose workspace is not known is not a chat without one. nil where chats have no workspaces.
+func PluginCanvasWorkspace(get WorkspaceGetFunc) plugins.CanvasWorkspaceFunc {
+	if get == nil {
+		return nil
+	}
+	return func(ctx context.Context, topicID string) (string, string, error) {
+		resolution, err := get(ctx, topicID)
+		if err != nil {
+			return "", "", err
+		}
+		return resolution.WorkspaceDir, resolution.Source, nil
+	}
 }

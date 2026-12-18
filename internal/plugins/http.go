@@ -31,16 +31,17 @@ type HTTPHandlerOptions struct {
 	StartTask    CanvasTaskFunc
 	OSStore      secref.OSStore
 	SecretSource secref.Source
-	// FactoryBoard returns a board listed in the canvas state, or "" to keep the page's default.
-	FactoryBoard func(ctx context.Context, topicID string, state json.RawMessage) string
+	// Workspace finds a chat's workspace, for the plugins that declare the "workspace" capability;
+	// nil where chats have none.
+	Workspace CanvasWorkspaceFunc
 }
 
 // HTTPHandler serves the installed plugins of one state folder.
 type HTTPHandler struct {
-	store        *Store
-	active       func() bool
-	start        CanvasTaskFunc
-	factoryBoard func(context.Context, string, json.RawMessage) string
+	store     *Store
+	active    func() bool
+	start     CanvasTaskFunc
+	workspace CanvasWorkspaceFunc
 	// One change at a time: each rewrites the index.
 	mu sync.Mutex
 }
@@ -51,7 +52,7 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 	if opts.OSStore != nil || opts.SecretSource != nil {
 		store.WithSecretStore(opts.OSStore, opts.SecretSource)
 	}
-	return &HTTPHandler{store: store, active: opts.Active, start: opts.StartTask, factoryBoard: opts.FactoryBoard}
+	return &HTTPHandler{store: store, active: opts.Active, start: opts.StartTask, workspace: opts.Workspace}
 }
 
 // Routes are the paths under a settings prefix, for the servers that register them.
@@ -67,6 +68,7 @@ func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 		"/settings/plugins/config":          h.Config,
 		"/settings/plugins/canvas":          h.Canvas,
 		"/settings/plugins/canvas/state":    h.CanvasState,
+		"/settings/plugins/canvas/context":  h.CanvasContext,
 		"/settings/plugins/canvas/action":   h.CanvasAction,
 	}
 }
@@ -424,7 +426,7 @@ func (h *HTTPHandler) CanvasAction(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	result, err := h.store.CanvasAction(r.Context(), req, h.start)
+	result, err := h.store.CanvasActionIn(r.Context(), req, h.start, h.workspace)
 	if err != nil {
 		writeCanvasError(w, err)
 		return
@@ -441,14 +443,20 @@ func (h *HTTPHandler) CanvasAction(w http.ResponseWriter, r *http.Request) {
 
 // Canvas serves GET /settings/plugins/canvas?name=<plugin>: the page and its state.
 func (h *HTTPHandler) Canvas(w http.ResponseWriter, r *http.Request) {
+	h.canvas(w, r, func(name string) (any, error) { return h.store.Canvas(name) })
+}
+
+// CanvasContext serves GET /settings/plugins/canvas/context?name=<plugin>[&topic_id=<chat>], for a
+// plugin with the "workspace" capability: {"ok": true, "context": {"workspace": ...}}, the
+// workspace null when the chat has none. A workspace that could not be read is a 503 with the code
+// "workspace_unavailable", never a null.
+func (h *HTTPHandler) CanvasContext(w http.ResponseWriter, r *http.Request) {
 	h.canvas(w, r, func(name string) (any, error) {
-		view, err := h.store.Canvas(name)
-		if err == nil && view.ID == "factory" && h.factoryBoard != nil {
-			if topicID := strings.TrimSpace(r.URL.Query().Get("topic_id")); topicID != "" {
-				view.InitialRepo = h.factoryBoard(r.Context(), topicID, view.State)
-			}
+		read, err := h.store.CanvasContext(r.Context(), name, r.URL.Query().Get("topic_id"), h.workspace)
+		if err != nil {
+			return nil, err
 		}
-		return view, err
+		return map[string]any{"ok": true, "context": read}, nil
 	})
 }
 

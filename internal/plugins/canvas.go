@@ -198,7 +198,6 @@ type CanvasView struct {
 	Revision     string         `json:"revision"`
 	Capabilities []string       `json:"capabilities,omitempty"`
 	Actions      []CanvasAction `json:"actions"`
-	InitialRepo  string         `json:"initial_repo,omitempty"`
 	CanvasState
 }
 
@@ -424,12 +423,28 @@ func (s *Store) checkCanvasAction(req CanvasActionRequest) (*Plugin, CanvasActio
 // CanvasAction carries out one action of a plugin's page: it runs the action's command, or starts
 // its task with start.
 func (s *Store) CanvasAction(ctx context.Context, req CanvasActionRequest, start CanvasTaskFunc) (CanvasActionResult, error) {
+	return s.CanvasActionIn(ctx, req, start, nil)
+}
+
+// CanvasActionIn is CanvasAction where chats have workspaces: the command of a plugin with the
+// "workspace" capability is told the workspace of the chat the page is open beside. A workspace
+// that could not be read refuses the action: the command is never told there is none when that
+// is not known.
+func (s *Store) CanvasActionIn(ctx context.Context, req CanvasActionRequest, start CanvasTaskFunc, find CanvasWorkspaceFunc) (CanvasActionResult, error) {
 	p, action, args, err := s.checkCanvasAction(req)
 	if err != nil {
 		return CanvasActionResult{}, err
 	}
 	if action.Command != "" {
-		if err := p.runCanvasCommand(ctx, action, args); err != nil {
+		var beside *CanvasContext
+		if p.HasCapability(CapabilityWorkspace) {
+			read, err := canvasContext(ctx, find, req.TopicID)
+			if err != nil {
+				return CanvasActionResult{}, err
+			}
+			beside = &read
+		}
+		if err := p.runCanvasCommand(ctx, action, args, beside); err != nil {
 			return CanvasActionResult{}, err
 		}
 		state := p.canvasState()
@@ -466,9 +481,10 @@ func (s *Store) CanvasAction(ctx context.Context, req CanvasActionRequest, start
 var canvasCommands sync.Mutex
 
 // runCanvasCommand runs an action's command as a hook runs: with bash, in the plugin's
-// environment. Its input is {"plugin", "action", "args"} as JSON; MORPH_CANVAS_ACTION names the
+// environment. Its input is {"plugin", "action", "args"} as JSON, with "workspace" (the chat's
+// workspace, or null) for a plugin that declares that capability; MORPH_CANVAS_ACTION names the
 // action. A command that does not exit with 0 is a refusal, and what it wrote to stderr the reason.
-func (p *Plugin) runCanvasCommand(ctx context.Context, action CanvasAction, args []byte) error {
+func (p *Plugin) runCanvasCommand(ctx context.Context, action CanvasAction, args []byte, beside *CanvasContext) error {
 	if !hasBash() {
 		return &canvasError{http.StatusServiceUnavailable, "bash is not installed", "no_runner"}
 	}
@@ -478,7 +494,11 @@ func (p *Plugin) runCanvasCommand(ctx context.Context, action CanvasAction, args
 	if action.TimeoutSeconds > 0 {
 		timeout = time.Duration(action.TimeoutSeconds * float64(time.Second))
 	}
-	stdin, err := json.Marshal(map[string]any{"plugin": p.Name, "action": action.Name, "args": json.RawMessage(args)})
+	input := map[string]any{"plugin": p.Name, "action": action.Name, "args": json.RawMessage(args)}
+	if beside != nil {
+		input["workspace"] = beside.Workspace
+	}
+	stdin, err := json.Marshal(input)
 	if err != nil {
 		return err
 	}
