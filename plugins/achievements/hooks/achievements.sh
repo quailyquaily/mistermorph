@@ -26,6 +26,12 @@
 # how it is earned, and `show` only says how many there are.
 set -u
 
+case "${1:-}" in
+  message | lookup | file)
+    [ "${MISTERMORPH_RUN_SOURCE:-chat}" = "chat" ] || exit 0
+    ;;
+esac
+
 data="${MORPH_PLUGIN_DATA:-${ACHIEVEMENTS_DATA:-}}"
 [ -n "$data" ] || exit 0
 mkdir -p "$data" || exit 0

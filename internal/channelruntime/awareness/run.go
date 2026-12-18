@@ -844,7 +844,19 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	taskruntime.AppendMemoriesPrompt(memoryStore, &promptSpec, audience.Owner(), true)
 	promptprofile.AppendAwarenessPromptPatch(&promptSpec)
 	promptprofile.AppendModelPromptPatches(&promptSpec, taskModel)
-	appendAwarenessPluginSkills(d, opts.Logger, &promptSpec)
+	pluginRunSource := awarenessPluginRunSource(opts.Behavior)
+	var pluginRun *plugins.Run
+	if pluginRunSource == plugins.RunSourceCron || pluginRunSource == plugins.RunSourcePoke {
+		pluginRun = beginAwarenessPlugins(d, opts.Logger, opts.ContextScope.ConversationKey, workspaceDir, pluginRunSource)
+		if pluginRun != nil {
+			appendPluginSkills(&promptSpec, pluginRun.Skills())
+			if pluginBlock := pluginRun.PromptBlock(runCtx); strings.TrimSpace(pluginBlock) != "" {
+				promptSpec.Blocks = append(promptSpec.Blocks, agent.PromptBlock{Content: pluginBlock})
+			}
+		}
+	} else {
+		appendAwarenessPluginSkills(d, opts.Logger, &promptSpec)
+	}
 	engineToolsConfig := opts.EngineToolsConfig
 	engineToolsConfig.ToolTriggers = toolTriggers
 	engineToolsConfig.PathRoots = pathroots.New(
@@ -878,8 +890,11 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	if progress != nil {
 		engineOptions = append(engineOptions, agent.WithPlanStepUpdate(progress.PlanStepUpdate))
 	}
-	if env := awarenessToolEnv(d, opts); len(env) > 0 {
+	if env := awarenessToolEnvForRun(d, opts, pluginRun, pluginRunSource); len(env) > 0 {
 		engineOptions = append(engineOptions, agent.WithToolEnv(env))
+	}
+	if pluginRun != nil {
+		engineOptions = append(engineOptions, awarenessPluginEngineOptions(pluginRun)...)
 	}
 	engine := agent.New(taskClient, reg, opts.Config, promptSpec, engineOptions...)
 	runOpts := agent.RunOptions{
@@ -1025,16 +1040,44 @@ func jobInputs(ctx context.Context, opts awarenessTaskOptions) []jobrefs.Use {
 	return uses
 }
 
-func appendAwarenessPluginSkills(d Dependencies, logger *slog.Logger, promptSpec *agent.PromptSpec) {
-	if promptSpec == nil {
-		return
+func awarenessPluginRunSource(behavior awarenessutil.Behavior) string {
+	switch awarenessutil.NormalizeBehavior(string(behavior)) {
+	case awarenessutil.BehaviorCron:
+		return plugins.RunSourceCron
+	case awarenessutil.BehaviorPoke:
+		return plugins.RunSourcePoke
+	default:
+		return plugins.RunSourceHeartbeat
 	}
+}
+
+func beginAwarenessPlugins(d Dependencies, logger *slog.Logger, key, projectDir, runSource string) *plugins.Run {
 	stateDir := strings.TrimSpace(d.RuntimePaths.StateDir)
 	if stateDir == "" || strings.TrimSpace(d.RuntimePaths.PluginsDir) == "" {
-		return
+		return nil
 	}
-	pluginSkills, pluginBlock := plugins.For(stateDir).SkillsPrompt(logger)
-	if len(pluginSkills) == 0 {
+	return plugins.For(stateDir).BeginWithSource(logger, key, projectDir, runSource)
+}
+
+// awarenessPluginEngineOptions connects a cron or poke run to its plugins' tool and stop hooks.
+// UserPromptSubmit (PromptContext) is intentionally omitted: scheduled prompts and /poke payloads
+// are not human chat messages.
+func awarenessPluginEngineOptions(run *plugins.Run) []agent.Option {
+	return []agent.Option{
+		agent.WithToolHooks(agent.ToolHooks{
+			Before: func(ctx context.Context, tc agent.ToolCall) string {
+				return run.BeforeTool(ctx, tc.Name, tc.ID, tc.Params)
+			},
+			After: func(ctx context.Context, tc agent.ToolCall, observation string, err error) string {
+				return run.AfterTool(ctx, tc.Name, tc.ID, tc.Params, observation, err)
+			},
+		}),
+		agent.WithStopHook(run.Stop),
+	}
+}
+
+func appendPluginSkills(promptSpec *agent.PromptSpec, pluginSkills []plugins.Skill) {
+	if promptSpec == nil || len(pluginSkills) == 0 {
 		return
 	}
 	existing := make(map[string]bool, len(promptSpec.Skills))
@@ -1059,19 +1102,50 @@ func appendAwarenessPluginSkills(d Dependencies, logger *slog.Logger, promptSpec
 			Description: desc,
 		})
 	}
+}
+
+func appendAwarenessPluginSkills(d Dependencies, logger *slog.Logger, promptSpec *agent.PromptSpec) {
+	if promptSpec == nil {
+		return
+	}
+	stateDir := strings.TrimSpace(d.RuntimePaths.StateDir)
+	if stateDir == "" || strings.TrimSpace(d.RuntimePaths.PluginsDir) == "" {
+		return
+	}
+	pluginSkills, pluginBlock := plugins.For(stateDir).SkillsPrompt(logger)
+	if len(pluginSkills) == 0 {
+		return
+	}
+	appendPluginSkills(promptSpec, pluginSkills)
 	if pluginBlock != "" {
 		promptSpec.Blocks = append(promptSpec.Blocks, agent.PromptBlock{Content: pluginBlock})
 	}
 }
 
+func awarenessPluginToolEnv(d Dependencies, opts awarenessTaskOptions, runSource string) map[string]string {
+	stateDir := strings.TrimSpace(d.RuntimePaths.StateDir)
+	if stateDir == "" || strings.TrimSpace(d.RuntimePaths.PluginsDir) == "" {
+		return nil
+	}
+	return plugins.For(stateDir).ToolEnvWithSource(opts.Logger, opts.ContextScope.ConversationKey, runSource)
+}
+
 func awarenessToolEnv(d Dependencies, opts awarenessTaskOptions) map[string]string {
+	return awarenessToolEnvForRun(d, opts, nil, awarenessPluginRunSource(opts.Behavior))
+}
+
+func awarenessToolEnvForRun(d Dependencies, opts awarenessTaskOptions, pluginRun *plugins.Run, runSource string) map[string]string {
+	var base map[string]string
+	if pluginRun != nil {
+		base = pluginRun.Env()
+	} else {
+		base = awarenessPluginToolEnv(d, opts, runSource)
+	}
 	var out map[string]string
-	if stateDir := strings.TrimSpace(d.RuntimePaths.StateDir); stateDir != "" && strings.TrimSpace(d.RuntimePaths.PluginsDir) != "" {
-		if env := plugins.For(stateDir).ToolEnv(opts.Logger, opts.ContextScope.ConversationKey); len(env) > 0 {
-			out = make(map[string]string, len(env))
-			for k, v := range env {
-				out[k] = v
-			}
+	if len(base) > 0 {
+		out = make(map[string]string, len(base))
+		for k, v := range base {
+			out[k] = v
 		}
 	}
 	if opts.ToolEnv != nil {
@@ -1080,6 +1154,13 @@ func awarenessToolEnv(d Dependencies, opts awarenessTaskOptions) map[string]stri
 				out = make(map[string]string)
 			}
 			out[k] = v
+		}
+	}
+	// Preserve the awareness run source when opts.ToolEnv comes from a chat-default
+	// Runtime.ToolEnv callback (such as consolecmd/local_runtime.go).
+	if runSource != "" && out != nil {
+		if _, has := out[plugins.EnvRunSource]; has {
+			out[plugins.EnvRunSource] = runSource
 		}
 	}
 	return out

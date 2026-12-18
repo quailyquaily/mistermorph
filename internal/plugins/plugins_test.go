@@ -253,7 +253,7 @@ func TestRunHooks(t *testing.T) {
 		t.Fatalf("Stop input = %v", got)
 	}
 
-	if env := run.Env(); env[EnvSession] != "console:topic-1" || env[EnvStateDir] != state {
+	if env := run.Env(); env[EnvSession] != "console:topic-1" || env[EnvStateDir] != state || env[EnvRunSource] != RunSourceChat {
 		t.Fatalf("env = %v", env)
 	}
 }
@@ -990,17 +990,291 @@ func TestRuntimeToolEnvIncludesEnabledPluginEnvAndSessionKey(t *testing.T) {
 	}
 	rt := For(state)
 	env := rt.ToolEnv(slog.Default(), "console:_cron_job-1")
-	if env[EnvSession] != "console:_cron_job-1" || env[EnvStateDir] != state {
+	if env[EnvSession] != "console:_cron_job-1" || env[EnvStateDir] != state || env[EnvRunSource] != RunSourceChat {
 		t.Fatalf("env = %#v", env)
 	}
 	if env["BOARD_SCRIPT"] != filepath.Join(src, "scripts", "board.py") || env["BOARD_DATA"] != filepath.Join(state, "plugins", ".data", "board") {
 		t.Fatalf("plugin env = %#v", env)
 	}
+	hbEnv := rt.ToolEnvWithSource(slog.Default(), "", RunSourceHeartbeat)
+	if hbEnv[EnvRunSource] != RunSourceHeartbeat || hbEnv[EnvStateDir] != state || hbEnv["BOARD_SCRIPT"] != filepath.Join(src, "scripts", "board.py") {
+		t.Fatalf("heartbeat env = %#v", hbEnv)
+	}
+	if _, hasSession := hbEnv[EnvSession]; hasSession {
+		t.Fatalf("heartbeat env without key unexpectedly set session: %#v", hbEnv)
+	}
+	defaulted := rt.ToolEnvWithSource(slog.Default(), "console:t1", "")
+	if defaulted[EnvRunSource] != RunSourceChat {
+		t.Fatalf("empty source ToolEnvWithSource = %#v", defaulted)
+	}
 	if err := store.SetEnabled("board", false); err != nil {
 		t.Fatal(err)
 	}
 	withoutPlugin := rt.ToolEnv(slog.Default(), "console:_cron_job-1")
-	if withoutPlugin[EnvSession] != "console:_cron_job-1" || withoutPlugin["BOARD_SCRIPT"] != "" {
+	if withoutPlugin[EnvSession] != "console:_cron_job-1" || withoutPlugin["BOARD_SCRIPT"] != "" || withoutPlugin[EnvRunSource] != RunSourceChat {
 		t.Fatalf("disabled plugin env = %#v", withoutPlugin)
 	}
+}
+
+func TestBeginWithSourceAndSessionStartSelection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	root := filepath.Join(t.TempDir(), "src-plugin")
+	writeFile(t, filepath.Join(root, NativeManifest), `{"name":"src-demo","version":"1.0.0","hooks":"./hooks.json"}`)
+	writeFile(t, filepath.Join(root, "hooks.json"), `{
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "cat > \"$MORPH_PLUGIN_DATA/start-$MISTERMORPH_RUN_SOURCE.json\"; printf 'bootstrap:%s:%s' \"$MISTERMORPH_RUN_SOURCE\" \"$MISTERMORPH_SESSION_ID\""}]},
+      {"matcher": "startup", "hooks": [{"type": "command", "command": "printf 'startup-only'"}]},
+      {"matcher": "cron", "hooks": [{"type": "command", "command": "printf 'cron-only'"}]},
+      {"matcher": "poke", "hooks": [{"type": "command", "command": "printf 'poke-only'"}]}
+    ],
+    "PostToolUse": [
+      {"hooks": [{"type": "command", "command": "printf '{\"additionalContext\":\"post:%s:%s\"}' \"$MISTERMORPH_RUN_SOURCE\" \"$MISTERMORPH_SESSION_ID\""}]}
+    ]
+  }
+}`)
+
+	state := t.TempDir()
+	store := NewStore(state)
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root}); err != nil {
+		t.Fatal(err)
+	}
+	rt := For(state)
+	ctx := context.Background()
+
+	readStart := func(source string) map[string]any {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(store.DataDir("src-demo"), "start-"+source+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(data, &out); err != nil {
+			t.Fatalf("unmarshal start-%s.json: %v: %s", source, err, data)
+		}
+		return out
+	}
+
+	// Empty runSource normalizes to chat and uses SessionStart source/matcher "startup".
+	chatRun := rt.BeginWithSource(slog.Default(), "console:chat-1", "", "")
+	if chatRun == nil {
+		t.Fatal("chatRun is nil")
+	}
+	if env := chatRun.Env(); env[EnvRunSource] != RunSourceChat || env[EnvSession] != "console:chat-1" {
+		t.Fatalf("chat env = %#v", env)
+	}
+	chatBlock := chatRun.PromptBlock(ctx)
+	if !strings.Contains(chatBlock, "bootstrap:chat:console:chat-1") || !strings.Contains(chatBlock, "startup-only") {
+		t.Fatalf("chat prompt block missing expected hooks:\n%s", chatBlock)
+	}
+	if strings.Contains(chatBlock, "cron-only") || strings.Contains(chatBlock, "poke-only") {
+		t.Fatalf("chat prompt block matched non-startup hooks:\n%s", chatBlock)
+	}
+	if start := readStart("chat"); start["source"] != "startup" {
+		t.Fatalf("chat SessionStart payload = %#v", start)
+	}
+	if note := chatRun.AfterTool(ctx, "bash", "c1", nil, "ok", nil); !strings.Contains(note, "post:chat:console:chat-1") {
+		t.Fatalf("chat AfterTool note = %q", note)
+	}
+
+	// Cron runSource sets MISTERMORPH_RUN_SOURCE=cron, fires un-matchered + "cron" matcher, skips "startup", and caches per key.
+	cronRun := rt.BeginWithSource(slog.Default(), "console:_cron_job1", "", RunSourceCron)
+	if cronRun == nil {
+		t.Fatal("cronRun is nil")
+	}
+	if env := cronRun.Env(); env[EnvRunSource] != RunSourceCron || env[EnvSession] != "console:_cron_job1" {
+		t.Fatalf("cron env = %#v", env)
+	}
+	cronBlock := cronRun.PromptBlock(ctx)
+	if !strings.Contains(cronBlock, "bootstrap:cron:console:_cron_job1") || !strings.Contains(cronBlock, "cron-only") {
+		t.Fatalf("cron prompt block missing expected hooks:\n%s", cronBlock)
+	}
+	if strings.Contains(cronBlock, "startup-only") || strings.Contains(cronBlock, "poke-only") {
+		t.Fatalf("cron prompt block matched wrong SessionStart hooks:\n%s", cronBlock)
+	}
+	if start := readStart("cron"); start["source"] != "cron" {
+		t.Fatalf("cron SessionStart payload = %#v", start)
+	}
+	startFile := filepath.Join(store.DataDir("src-demo"), "start-cron.json")
+	if err := os.Remove(startFile); err != nil {
+		t.Fatal(err)
+	}
+	cronAgain := rt.BeginWithSource(slog.Default(), "console:_cron_job1", "", RunSourceCron)
+	if cronAgain.PromptBlock(ctx) != cronBlock {
+		t.Fatal("second cron run for same job key returned different prompt block")
+	}
+	if _, err := os.Stat(startFile); err == nil {
+		t.Fatal("SessionStart ran again for the same cron job session key")
+	}
+	if note := cronRun.AfterTool(ctx, "bash", "c2", nil, "ok", nil); !strings.Contains(note, "post:cron:console:_cron_job1") {
+		t.Fatalf("cron AfterTool note = %q", note)
+	}
+
+	// Poke runSource sets MISTERMORPH_RUN_SOURCE=poke, fires un-matchered + "poke" matcher, skips "startup".
+	pokeRun := rt.BeginWithSource(slog.Default(), "", "", RunSourcePoke)
+	if pokeRun == nil {
+		t.Fatal("pokeRun is nil")
+	}
+	if env := pokeRun.Env(); env[EnvRunSource] != RunSourcePoke || !strings.HasPrefix(env[EnvSession], "run:") {
+		t.Fatalf("poke env = %#v", env)
+	}
+	pokeBlock := pokeRun.PromptBlock(ctx)
+	if !strings.Contains(pokeBlock, "bootstrap:poke:"+pokeRun.session.Key) || !strings.Contains(pokeBlock, "poke-only") {
+		t.Fatalf("poke prompt block missing expected hooks:\n%s", pokeBlock)
+	}
+	if strings.Contains(pokeBlock, "startup-only") || strings.Contains(pokeBlock, "cron-only") {
+		t.Fatalf("poke prompt block matched wrong SessionStart hooks:\n%s", pokeBlock)
+	}
+	if start := readStart("poke"); start["source"] != "poke" {
+		t.Fatalf("poke SessionStart payload = %#v", start)
+	}
+	if note := pokeRun.AfterTool(ctx, "bash", "c3", nil, "ok", nil); !strings.Contains(note, "post:poke:"+pokeRun.session.Key) {
+		t.Fatalf("poke AfterTool note = %q", note)
+	}
+}
+
+func TestSamplePluginsOptOutOfNonChatRuns(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	withoutSelfCallback(t)
+
+	t.Run("achievements skips event mutations on cron while keeping show and state working", func(t *testing.T) {
+		script := filepath.Join(achievementsDir(t), "hooks", "achievements.sh")
+		freshData := filepath.Join(t.TempDir(), "ach-cron")
+		for _, action := range []string{"message", "lookup", "file"} {
+			cmd := exec.Command("bash", script, action)
+			cmd.Env = append(os.Environ(),
+				"MORPH_PLUGIN_DATA="+freshData,
+				"MISTERMORPH_SESSION_ID=console:_cron_job1",
+				EnvRunSource+"="+RunSourceCron,
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("achievements.sh %s under cron error = %v, out = %q", action, err, string(out))
+			}
+			if len(out) != 0 {
+				t.Fatalf("achievements.sh %s under cron printed %q, want empty", action, string(out))
+			}
+			if _, statErr := os.Stat(freshData); !os.IsNotExist(statErr) {
+				t.Fatalf("achievements.sh %s under cron mutated data dir %s (stat err = %v)", action, freshData, statErr)
+			}
+		}
+
+		// Record one chat message, then verify cron hooks leave counts unchanged while show/state still work.
+		seededData := filepath.Join(t.TempDir(), "ach-seeded")
+		chatCmd := exec.Command("bash", script, "message")
+		chatCmd.Env = append(os.Environ(),
+			"MORPH_PLUGIN_DATA="+seededData,
+			"MISTERMORPH_SESSION_ID=console:chat1",
+			EnvRunSource+"="+RunSourceChat,
+		)
+		if out, err := chatCmd.CombinedOutput(); err != nil {
+			t.Fatalf("chat message failed: %v: %s", err, out)
+		}
+		beforeState, err := os.ReadFile(filepath.Join(seededData, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, action := range []string{"message", "lookup", "file"} {
+			cmd := exec.Command("bash", script, action)
+			cmd.Env = append(os.Environ(),
+				"MORPH_PLUGIN_DATA="+seededData,
+				"MISTERMORPH_SESSION_ID=console:_cron_job1",
+				EnvRunSource+"="+RunSourceCron,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+				t.Fatalf("seeded cron %s = %q, %v", action, string(out), err)
+			}
+		}
+		afterState, err := os.ReadFile(filepath.Join(seededData, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(beforeState) != string(afterState) {
+			t.Fatalf("cron hooks mutated achievements state.json:\nbefore: %s\nafter:  %s", beforeState, afterState)
+		}
+		for _, readonly := range []string{"show", "state"} {
+			cmd := exec.Command("bash", script, readonly)
+			cmd.Env = append(os.Environ(),
+				"MORPH_PLUGIN_DATA="+seededData,
+				EnvRunSource+"="+RunSourceCron,
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "First words") {
+				t.Fatalf("achievements.sh %s under cron = %q, %v", readonly, string(out), err)
+			}
+		}
+	})
+
+	t.Run("fact-check exits 0 with no mutation on cron even when stop has figures", func(t *testing.T) {
+		factCheckScript, err := filepath.Abs(filepath.Join("..", "..", "plugins", "fact-check", "hooks", "fact-check.sh"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Minimal fake MISTERMORPH_BIN that extracts fields so chat mode would block with exit 2.
+		fakeBin := filepath.Join(t.TempDir(), "fake-morph")
+		writeFile(t, fakeBin, `#!/usr/bin/env bash
+if [ "$1" = "plugins" ] && [ "$2" = "field" ]; then
+  case "$3" in
+    stop_hook_active) echo "false" ;;
+    last_assistant_message) echo "Revenue rose 25% in 2025 to $500 million." ;;
+    prompt) echo "Summarize the numbers." ;;
+  esac
+fi
+`)
+		cronData := filepath.Join(t.TempDir(), "fc-cron")
+		for _, action := range []string{"start", "looked", "stop"} {
+			cmd := exec.Command("bash", factCheckScript, action)
+			cmd.Stdin = strings.NewReader(`{"stop_hook_active":false,"last_assistant_message":"Revenue rose 25% in 2025 to $500 million."}`)
+			cmd.Env = append(os.Environ(),
+				"MORPH_PLUGIN_DATA="+cronData,
+				"MISTERMORPH_BIN="+fakeBin,
+				"MISTERMORPH_SESSION_ID=console:_cron_job1",
+				EnvRunSource+"="+RunSourceCron,
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("fact-check.sh %s under cron error = %v, out = %q", action, err, string(out))
+			}
+			if len(out) != 0 {
+				t.Fatalf("fact-check.sh %s under cron output = %q, want empty", action, string(out))
+			}
+			if _, statErr := os.Stat(cronData); !os.IsNotExist(statErr) {
+				t.Fatalf("fact-check.sh %s under cron mutated data dir %s (stat err = %v)", action, cronData, statErr)
+			}
+		}
+
+		// Sanity-check that chat mode still blocks the same unverified stop payload with exit 2.
+		chatData := filepath.Join(t.TempDir(), "fc-chat")
+		chatStop := exec.Command("bash", factCheckScript, "stop")
+		chatStop.Stdin = strings.NewReader(`{"stop_hook_active":false,"last_assistant_message":"Revenue rose 25% in 2025 to $500 million."}`)
+		chatStop.Env = append(os.Environ(),
+			"MORPH_PLUGIN_DATA="+chatData,
+			"MISTERMORPH_BIN="+fakeBin,
+			"MISTERMORPH_SESSION_ID=console:chat1",
+			EnvRunSource+"="+RunSourceChat,
+		)
+		out, err := chatStop.CombinedOutput()
+		var exitErr *exec.ExitError
+		if err == nil || !strings.Contains(string(out), "[Fact check plugin]") {
+			t.Fatalf("expected chat stop to block, err = %v, out = %q", err, string(out))
+		}
+		if !errorAsExit(err, &exitErr) || exitErr.ExitCode() != 2 {
+			t.Fatalf("expected chat stop exit code 2, got %v", err)
+		}
+	})
+}
+
+func errorAsExit(err error, target **exec.ExitError) bool {
+	if err == nil {
+		return false
+	}
+	e, ok := err.(*exec.ExitError)
+	if ok {
+		*target = e
+	}
+	return ok
 }

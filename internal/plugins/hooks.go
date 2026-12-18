@@ -24,6 +24,14 @@ const (
 	// EnvBin is this program's own path, for a plugin's program that calls `mistermorph` back
 	// (plugins notify) where it is not on PATH.
 	EnvBin = "MISTERMORPH_BIN"
+	// EnvRunSource names the kind of run executing a hook or shell command ("chat", "cron", "poke",
+	// or "heartbeat").
+	EnvRunSource = "MISTERMORPH_RUN_SOURCE"
+
+	RunSourceChat      = "chat"
+	RunSourceCron      = "cron"
+	RunSourcePoke      = "poke"
+	RunSourceHeartbeat = "heartbeat"
 
 	defaultHookTimeout = 60 * time.Second
 	promptHookTimeout  = 30 * time.Second
@@ -41,6 +49,16 @@ type Session struct {
 	Key string
 	// ProjectDir is the conversation's workspace; empty without one.
 	ProjectDir string
+	// RunSource is the kind of run ("chat", "cron", "poke", ...); empty defaults to RunSourceChat.
+	RunSource string
+}
+
+func normalizeRunSource(source string) string {
+	source = strings.ToLower(strings.TrimSpace(source))
+	if source == "" {
+		return RunSourceChat
+	}
+	return source
 }
 
 // Outcome is what an event's hooks asked for.
@@ -154,6 +172,7 @@ func (p *Plugin) env(session Session) []string {
 	if session.Key != "" {
 		env = append(env, EnvSession+"="+session.Key)
 	}
+	env = append(env, EnvRunSource+"="+normalizeRunSource(session.RunSource))
 	return env
 }
 

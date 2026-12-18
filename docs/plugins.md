@@ -289,10 +289,12 @@ A native manifest can declare a `config` array of settings that the person fills
   - Any field that also declares `"env": "<VAR_NAME>"` (subject to the same reserved-variable rules as top-level `env`) sets `<VAR_NAME>` both in the plugin's hooks/Canvas commands and in the conversation's shell tools (`bash`), so helper scripts invoked by a plugin's skills can read it without exposing secrets in prompts.
   - Saving a plugin's configuration refreshes the plugin runtime stamp so active conversations re-run `SessionStart` hooks with the new values on their next message.
 
-Plugin hooks apply to the run that answers the person: subtasks (`spawn`) get neither plugin
-skills nor hooks, while awareness runs (heartbeat, `/poke` and scheduled jobs) get enabled
-plugins' skills (`$<plugin>:<skill>`), `MISTERMORPH_STATE_DIR` and `env` without running hooks
-(and `MISTERMORPH_SESSION_ID` when recorded under a topic).
+Plugin hooks and skills vary by run kind (`MISTERMORPH_RUN_SOURCE`):
+
+- **Interactive chat (`chat`)**: full plugin skills, tool `env`, and all hook events (`SessionStart` with `source: "startup"`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` / `PostToolUseFailure`, `Stop`).
+- **Scheduled jobs (`cron`) and `/poke` runs (`poke`)**: enabled plugins' skills (`$<plugin>:<skill>`), tool `env`, and `SessionStart` (`source: "cron"` or `"poke"` — un-matchered bootstrap hooks run once per job topic / poke session while `"matcher": "startup"` hooks are skipped), `PreToolUse`, `PostToolUse` / `PostToolUseFailure`, and `Stop` hooks. `UserPromptSubmit` is skipped because scheduled prompts and `/poke` payloads are not human chat messages.
+- **Heartbeat (`heartbeat`)**: stays hook-free — enabled plugins' skills (`$<plugin>:<skill>`), `MISTERMORPH_STATE_DIR`, plugin `env`, and `MISTERMORPH_RUN_SOURCE=heartbeat`, with zero hook subprocesses.
+- **Subtasks (`spawn`)**: neither plugin skills nor hooks.
 
 ### A page in the Console
 
@@ -534,9 +536,10 @@ without one). It gets a JSON object on standard input and these variables:
 | `CLAUDE_PLUGIN_ROOT` | The plugin's folder. Also replaced where a command writes `${CLAUDE_PLUGIN_ROOT}`. |
 | `CLAUDE_PLUGIN_DATA` | A folder the plugin may keep data in (`file_state_dir/plugins/.data/<name>`), kept across updates. |
 | `CLAUDE_PROJECT_DIR` | The conversation's workspace. |
-| `MISTERMORPH_SESSION_ID` | The conversation's key, such as `console:<topic id>`. |
+| `MISTERMORPH_SESSION_ID` | The conversation's key, such as `console:<topic id>` (or `console:_cron_<job id>` for a scheduled job topic). |
 | `MISTERMORPH_STATE_DIR` | The agent's state folder. |
 | `MISTERMORPH_BIN` | The running `mistermorph` program's own path, for a program that calls it back. |
+| `MISTERMORPH_RUN_SOURCE` | What kind of run started the hook or shell command: `chat` (interactive conversation), `cron` (scheduled job), `poke` (`/poke` run), or `heartbeat` (heartbeat shell tools; heartbeat runs no hooks). |
 
 The rest of the environment is the bash tool's (PATH, HOME and a short allowlist), not the
 agent's own.
@@ -554,8 +557,8 @@ Every input has `session_id` (a UUID that stays the same for the conversation), 
 
 | Event | When | Input | What its output does |
 | --- | --- | --- | --- |
-| `SessionStart` | The first message of a conversation since the agent started, or since the installed plugins changed. Matcher: `startup`. | `source: "startup"` | Its context is added to the system prompt of every run of the conversation. |
-| `UserPromptSubmit` | Each message that starts a run. | `prompt` | Its context is a note placed before the message. A block cannot stop the message here: its reason is given to the model as a note. |
+| `SessionStart` | The first run of a conversation (or scheduled job topic / `/poke` session) since the agent started, or since the installed plugins changed. Matcher: `startup` on interactive chats, `cron` on scheduled jobs, `poke` on `/poke` runs (an empty matcher matches all of them). | `source: "startup"`, `"cron"`, or `"poke"` | Its context is added to the system prompt of every run of the session. |
+| `UserPromptSubmit` | Each human message that starts an interactive chat run (skipped on scheduled jobs and `/poke` runs). | `prompt` | Its context is a note placed before the message. A block cannot stop the message here: its reason is given to the model as a note. |
 | `PreToolUse` | Before each tool call. Matcher: the tool's name. | `tool_name`, `tool_input`, `tool_use_id` | A block (`exit 2`, `decision: "block"`, or `permissionDecision: "deny"`) refuses the call; the model gets the reason. |
 | `PostToolUse`, `PostToolUseFailure` | After each tool call. Matcher: the tool's name. | the same, with `tool_response` or `error` | Context and a block's reason are added to what the model reads as the tool's result. |
 | `Stop` | When a run is about to end with its answer. | `stop_hook_active`, `last_assistant_message` | A block keeps the run going with the reason as a message, at most three times per run. |
