@@ -73,7 +73,7 @@ import { rememberRecentWorkspaceDir } from "../../lib/core/recent-workspace-dirs
 import { nextStreamPrefix, STREAM_TICK_MS } from "../../lib/core/stream-smoother.js";
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
 import { TOPIC_PAGE_LIMIT, topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
-import { chatModeState } from "../../lib/stores/index.js";
+import { chatModeState, composerModeState } from "../../lib/stores/index.js";
 import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
@@ -634,8 +634,10 @@ export function createChatController() {
   // whatever the task's polls and reloads make of its row meanwhile.
   const approvalDecisions = signal<ReadonlySet<string>>(new Set());
   let composer: ComposerHandle | null = null;
+  // Whether the empty composer is the speak bar (set with the voice input, below).
+  let voiceFirst: () => boolean = () => false;
   // The focus a new topic's composer asks for as it opens (focusComposerOnEntry).
-  const entryFocus = createEntryFocus(focusComposer);
+  const entryFocus = createEntryFocus(() => focusComposer());
   let historyList: ListRef | null = null;
   // Told before the page scrolls the history by itself (the list's jump button: not the reader's scrolling).
   let beforeHistoryScroll: (() => void) | null = null;
@@ -2124,10 +2126,13 @@ export function createChatController() {
 
   const clearComposerFileDraft = (scope = untracked(composerDraftScope)) => setComposerFileDraft(scope, []);
 
-  function focusComposer() {
+  // `typing`: the person asked for the field (the page's shortcut): in Voice mode it takes the speak
+  // bar's place. Without it the focus goes to whichever of the two shows, as the page's own focus
+  // after a send or on opening a topic must (ComposerHandle.focus).
+  function focusComposer(options: { typing?: boolean } = {}) {
     untracked(() => {
       if (chatReadonly() || (mobileTopicSplitEnabled() && !showChatPane())) return;
-      composer?.focus();
+      composer?.focus(options.typing ? { typing: true } : undefined);
     });
   }
 
@@ -4584,6 +4589,8 @@ export function createChatController() {
     entryFocus.cancel();
   }
   function focusComposerOnEntry() {
+    // Voice mode on a touch screen: nothing there is to type in, and the keyboard must not rise by itself.
+    if (!platform.desktop && untracked(voiceFirst)) return;
     const arrived = Promise.resolve().then(() => (platform.os === "web" ? null : conversationEntry?.()));
     entryFocus.request(arrived, () => viewActive && untracked(creatingTopic) && !untracked(popupOpen) && !composer?.focused());
   }
@@ -5073,7 +5080,9 @@ export function createChatController() {
     },
     onText(text) {
       if (composer) {
-        composer.insertText(text);
+        // Voice mode on a touch screen: the words wait in the draft to be read, and the keyboard
+        // stays down. Elsewhere the field takes the focus with them, so Enter sends.
+        composer.insertText(text, { focus: platform.desktop || !untracked(voiceFirst) });
         return;
       }
       const current = String(untracked(taskInput) || "").replace(/\s+$/, "");
@@ -5083,6 +5092,14 @@ export function createChatController() {
       pushNotice({ type: "error", text: t(voiceErrorKey(error), { message: String(error.message || "").trim() }) });
     },
   });
+
+  // Voice mode's composer (Settings › General's Composer mode, kept on this device): an empty
+  // composer shows the speak bar where the agent has a working transcription route and this device
+  // can record or recognize speech. It does not wait for a voice conversation to be on offer
+  // (`talk.available()`). Where either is missing the composer is the text one, and the stored
+  // choice is left alone: the bar is back when the agent and the device allow it. A route that goes
+  // away during a recording keeps `available()` until the recording has ended.
+  voiceFirst = computed(() => composerModeState.mode === "voice" && voice.available() && voice.unsupported() === "");
 
   /* ---------- voice conversation ---------- */
 
@@ -5612,6 +5629,8 @@ export function createChatController() {
     topicDeleteError,
     topicTagsError,
     voice,
+    voiceFirst: () => voiceFirst(),
+    composerDraftScope,
     talk,
     rowContext,
     // derived

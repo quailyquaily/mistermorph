@@ -48,6 +48,13 @@ export function ComposerFieldSlot(props: {
   /** The slot's place off its own while the rows are held in the shape they had (composerHeldShape):
    *  by then it is as wide as it stays, and the placeholder still as wide as it was. */
   held?: { left: number; top: number } | null;
+  /** The speak bar has the field's place (ChatComposer's `barShown`): the field stays the same
+   *  element, mounted, but hidden (`visibility`), a point in the row's corner: no room, no touch,
+   *  no stop of Tab and nothing for a screen reader. Hidden so, a browser leaves it out of the Tab
+   *  order (transparent and `focusable={false}`, Chrome still stopped at it). */
+  hidden?: boolean;
+  /** The person touched or clicked inside the visible field slot. */
+  onFieldTouch?: () => void;
   /** Probes for tests: the slot's frame in the row, the placeholder's in the slot and its lines. */
   onLayout?: (bounds: Bounds) => void;
   onPlaceholderLayout?: (bounds: Bounds) => void;
@@ -63,10 +70,17 @@ export function ComposerFieldSlot(props: {
     <View
       // Clipped: while its height eases, the field in it is as tall as it will be at once on some
       // platforms, and its lines would lie over the controls and out of the frame.
-      class={`relative overflow-hidden ${composerSlotClass(props.rows)}`}
-      style={props.held ? { left: props.held.left, top: props.held.top } : undefined}
+      class={props.hidden ? "absolute overflow-hidden opacity-0" : `relative overflow-hidden ${composerSlotClass(props.rows)}`}
+      style={props.hidden ? { left: 0, top: 0, width: 1, height: 1, pointerEvents: "none", visibility: "hidden" } : props.held ? { left: props.held.left, top: props.held.top } : undefined}
+      accessibilityElementsHidden={!!props.hidden}
+      importantForAccessibility={props.hidden ? "no-hide-descendants" : "auto"}
+      testID={props.hidden ? "chat-composer-field-hidden" : undefined}
+      onTouchStartCapture={props.onFieldTouch ? () => {
+        if (!props.hidden) props.onFieldTouch?.();
+      } : undefined}
       onLayout={({ bounds }) => {
-        width = bounds.size.width;
+        // Not the point it is under the speak bar.
+        if (!props.hidden) width = bounds.size.width;
         props.onLayout?.(bounds);
       }}
     >

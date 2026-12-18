@@ -159,6 +159,14 @@ function Composer(props: { conversation: Conversation; landing?: boolean; onFoot
             ? t("chat_composer_voice_stop")
             : t("chat_composer_voice")
       }
+      voiceFirst={c.voiceFirst()}
+      speakLabels={{
+        idle: t("chat_composer_speak"),
+        stop: t("chat_composer_voice_stop"),
+        stopShort: t("chat_composer_speak_stop_short"),
+        keyboard: t("chat_composer_type_instead"),
+      }}
+      draftScope={`${c.composerDraftScope().endpointRef}\n${c.composerDraftScope().topicID}`}
       talkAvailable={c.directCoderActive() ? false : c.talk.available()}
       talkState={c.talk.state()}
       talkLevel={c.talk.level()}
@@ -590,7 +598,8 @@ export function ChatPage() {
   );
   provideShortcut(
     "chat.focusComposer",
-    () => c.focusComposer(),
+    // The person asks for the field: in Voice mode it takes the speak bar's place.
+    () => c.focusComposer({ typing: true }),
     () => c.showChatPane() && !c.chatReadonly(),
   );
   // Escape in the message field is for the details while they are open, on a phone too (where
