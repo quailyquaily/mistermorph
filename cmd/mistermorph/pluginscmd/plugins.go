@@ -118,10 +118,11 @@ func newListCmd() *cobra.Command {
 
 func newInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "install <folder | git URL>",
+		Use:   "install <folder | .zip | URL>",
 		Short: "Install a plugin",
-		Long: "Install a plugin from a local folder (linked: read in place) or a git URL. For a plugin kept in\n" +
-			"a folder of a GitHub repository, give the link to that folder (.../tree/<branch>/<folder>).\n\n" +
+		Long: "Install a plugin from a local folder (linked: read in place), a local or remote .zip archive,\n" +
+			"an HTTP(S) plugin manifest/directory URL, or a git URL. For a plugin kept in a folder of a\n" +
+			"GitHub repository, give the link to that folder (.../tree/<branch>/<folder>).\n\n" +
 			"The plugin is fetched and read first, and shown: its skills and every shell command its hooks\n" +
 			"run. It is installed only when you say yes (--yes says it beforehand).\n\n" +
 			"A plugin's hooks are shell commands that run with your user's rights whenever the agent\n" +

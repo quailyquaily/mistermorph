@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"sort"
 	"strings"
@@ -15,6 +17,10 @@ import (
 
 // installTimeout bounds an install or update asked for over HTTP (a git clone or fetch).
 const installTimeout = 2 * time.Minute
+
+// MaxArchiveUploadRequestBytes is the HTTP request body limit for POST /settings/plugins/preview-archive
+// (32 MiB ZIP archive plus multipart framing overhead).
+const MaxArchiveUploadRequestBytes = 34 << 20
 
 // HTTPHandlerOptions set up the routes the Console's Plugins page calls.
 type HTTPHandlerOptions struct {
@@ -48,16 +54,17 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 // Routes are the paths under a settings prefix, for the servers that register them.
 func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
-		"/settings/plugins":               h.List,
-		"/settings/plugins/preview":       h.Preview,
-		"/settings/plugins/install":       h.Install,
-		"/settings/plugins/update":        h.Update,
-		"/settings/plugins/remove":        h.Remove,
-		"/settings/plugins/enable":        h.Enable,
-		"/settings/plugins/config":        h.Config,
-		"/settings/plugins/canvas":        h.Canvas,
-		"/settings/plugins/canvas/state":  h.CanvasState,
-		"/settings/plugins/canvas/action": h.CanvasAction,
+		"/settings/plugins":                 h.List,
+		"/settings/plugins/preview":         h.Preview,
+		"/settings/plugins/preview-archive": h.PreviewArchive,
+		"/settings/plugins/install":         h.Install,
+		"/settings/plugins/update":          h.Update,
+		"/settings/plugins/remove":          h.Remove,
+		"/settings/plugins/enable":          h.Enable,
+		"/settings/plugins/config":          h.Config,
+		"/settings/plugins/canvas":          h.Canvas,
+		"/settings/plugins/canvas/state":    h.CanvasState,
+		"/settings/plugins/canvas/action":   h.CanvasAction,
 	}
 }
 
@@ -188,6 +195,98 @@ func (h *HTTPHandler) Preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeHTTPJSON(w, http.StatusOK, map[string]any{"ok": true, "preview": preview})
+}
+
+// PreviewArchive serves POST /settings/plugins/preview-archive: accepts a multipart/form-data
+// upload (file field "file") or a raw application/zip body up to 32 MiB, stages it, and answers
+// with {"ok": true, "preview": preview}.
+func (h *HTTPHandler) PreviewArchive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	data, filename, status, err := readArchiveUpload(w, r)
+	if err != nil {
+		writeHTTPError(w, status, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), installTimeout)
+	defer cancel()
+	preview, err := h.store.PreviewArchive(ctx, data, filename)
+	if err != nil {
+		writeHTTPError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeHTTPJSON(w, http.StatusOK, map[string]any{"ok": true, "preview": preview})
+}
+
+func readArchiveUpload(w http.ResponseWriter, r *http.Request) ([]byte, string, int, error) {
+	mediaType, _, _ := mime.ParseMediaType(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.EqualFold(mediaType, "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, MaxArchiveUploadRequestBytes)
+		mr, err := r.MultipartReader()
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				return nil, "", http.StatusRequestEntityTooLarge, errors.New("request body is too large")
+			}
+			return nil, "", http.StatusBadRequest, errors.New("invalid multipart form data")
+		}
+		for {
+			part, err := mr.NextPart()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				var maxErr *http.MaxBytesError
+				if errors.As(err, &maxErr) {
+					return nil, "", http.StatusRequestEntityTooLarge, errors.New("request body is too large")
+				}
+				return nil, "", http.StatusBadRequest, errors.New("invalid multipart upload")
+			}
+			if part.FormName() != "file" {
+				_ = part.Close()
+				continue
+			}
+			data, readErr := io.ReadAll(io.LimitReader(part, maxArchiveBytes+1))
+			_ = part.Close()
+			if readErr != nil {
+				var maxErr *http.MaxBytesError
+				if errors.As(readErr, &maxErr) {
+					return nil, "", http.StatusRequestEntityTooLarge, errors.New("request body is too large")
+				}
+				return nil, "", http.StatusBadRequest, errors.New("failed to read uploaded file")
+			}
+			if len(data) > maxArchiveBytes {
+				return nil, "", http.StatusRequestEntityTooLarge, errors.New("zip archive exceeds maximum size of 32 MiB")
+			}
+			return data, part.FileName(), http.StatusOK, nil
+		}
+		return nil, "", http.StatusBadRequest, errors.New("missing file field")
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return nil, "", http.StatusRequestEntityTooLarge, errors.New("zip archive exceeds maximum size of 32 MiB")
+		}
+		return nil, "", http.StatusBadRequest, errors.New("failed to read archive body")
+	}
+	filename := ""
+	if disp := strings.TrimSpace(r.Header.Get("Content-Disposition")); disp != "" {
+		if _, params, err := mime.ParseMediaType(disp); err == nil {
+			filename = params["filename"]
+		}
+	}
+	if filename == "" {
+		filename = strings.TrimSpace(r.Header.Get("X-Filename"))
+	}
+	if filename == "" {
+		filename = strings.TrimSpace(r.URL.Query().Get("filename"))
+	}
+	return data, filename, http.StatusOK, nil
 }
 
 // Install serves POST /settings/plugins/install with a preview the person said yes to:

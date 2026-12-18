@@ -47,7 +47,7 @@ func (t *PreviewTool) Name() string { return PreviewToolName }
 func (t *PreviewTool) Deferred() bool { return t.deps.Deferred }
 
 func (t *PreviewTool) Description() string {
-	return "Preview a plugin before installing it. Pass `source`: an https git URL, or the github.com link of the repository; for a plugin kept in a folder of a repository, the github.com link of that folder (.../tree/<branch>/<folder>). " +
+	return "Preview a plugin before installing it. Pass `source`: an https git URL, github.com repository or folder link (.../tree/<branch>/<folder>), an https .zip archive URL, or an https plugin manifest/directory URL. " +
 		"Fetches and pins the plugin and returns its skills, the shell commands its hooks run, and what it sets in the environment. Installs nothing. " +
 		"Use it only when the user asks to install a plugin. Then call plugin_install with the returned values: its approval card shows the user this preview, and approving installs the plugin. " +
 		"If the preview fails, tell the user why and stop: never install the plugin another way (git clone, bash, write_file, `mistermorph plugins install`), since that skips the user's approval. " +
@@ -55,7 +55,7 @@ func (t *PreviewTool) Description() string {
 }
 
 func (t *PreviewTool) ParameterSchema() string {
-	return `{"type":"object","properties":{"source":{"type":"string","description":"Https git URL to install from, or the github.com link of the repository or of the plugin's folder in it."}},"required":["source"]}`
+	return `{"type":"object","properties":{"source":{"type":"string","description":"Https URL to install from: a git repository or github.com folder link, a .zip archive URL, or a plugin manifest/directory URL."}},"required":["source"]}`
 }
 
 func (t *PreviewTool) Execute(ctx context.Context, params map[string]any) (string, error) {

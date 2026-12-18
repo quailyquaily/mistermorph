@@ -860,7 +860,7 @@ func daemonBodyReadTimeout(r *http.Request) time.Duration {
 // isUploadPath reports whether a request uploads a file and so gets the longer body read timeout.
 func isUploadPath(path string) bool {
 	path = strings.TrimPrefix(path, runtimeAPIPath)
-	return path == "/files/upload" || path == "/voice/transcribe"
+	return path == "/files/upload" || path == "/voice/transcribe" || path == "/settings/plugins/preview-archive"
 }
 
 func newDaemonHTTPServer(opts ServerOptions) *http.Server {

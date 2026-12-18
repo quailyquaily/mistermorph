@@ -29,6 +29,7 @@ func TestInsight_ConcurrentPreviewSweepsInFlightStaging(t *testing.T) {
 		}
 	}
 
+	stubPublicDNS(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	var sweptWhileCloning error
 	old := clonePreview
@@ -98,6 +99,7 @@ func TestInsight_ConcurrentPreviewSweepsInFlightStaging(t *testing.T) {
 
 // A preview that fails leaves no staging folder and no mark behind.
 func TestFailedPreviewLeavesNothingStaged(t *testing.T) {
+	stubPublicDNS(t)
 	old := clonePreview
 	clonePreview = func(context.Context, string, string) error { return fmt.Errorf("no such repository") }
 	t.Cleanup(func() { clonePreview = old })

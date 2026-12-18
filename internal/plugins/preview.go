@@ -108,14 +108,16 @@ func (s *Store) sweepPreviews(now time.Time) {
 }
 
 // Preview fetches a plugin and reads it without installing it: what a person is shown before they
-// say yes. A git source is cloned into a staging folder, and installing the preview installs those
-// very files. A local folder (opts.FromPerson only) is read where it is, and is linked on install.
+// say yes. Git repositories, ZIP archives, and HTTP manifest trees are staged into a staging folder,
+// and installing the preview installs those very files. A local folder (opts.FromPerson only) is
+// read where it is, and is linked on install.
 func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, error) {
 	records, err := s.List()
 	if err != nil {
 		return Preview{}, err
 	}
-	var from Source
+	var plan sourcePlan
+	var existingName string
 	if updateName := strings.TrimSpace(opts.UpdateName); updateName != "" {
 		i, err := find(records, updateName)
 		if err != nil {
@@ -128,24 +130,21 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 		if existing.Linked {
 			return Preview{}, fmt.Errorf("plugin %q is linked to %s and read in place", existing.Name, existing.Source)
 		}
-		from = Source{URL: existing.Source, Subdir: existing.Subdir}
-	} else {
-		if !opts.FromPerson && looksLikeLocalSource(strings.TrimSpace(opts.Source)) {
-			return Preview{}, errors.New("a plugin is installed here from a git URL, not from a folder on the agent's machine")
-		}
-		from, err = ParseSource(opts.Source)
+		plan, err = planForExistingRecord(existing)
 		if err != nil {
 			return Preview{}, err
 		}
-		if !opts.FromPerson {
-			if from.Local != "" {
-				return Preview{}, errors.New("a plugin is installed here from a git URL, not from a folder on the agent's machine")
-			}
-			if !strings.HasPrefix(from.URL, "https://") {
-				return Preview{}, errors.New("a plugin is installed here from an https git URL")
-			}
+		if !opts.FromPerson && plan.mode == sourceModeLocalZip {
+			return Preview{}, errors.New("a plugin is installed here from an https URL, not from a local path on the agent's machine")
+		}
+		existingName = existing.Name
+	} else {
+		plan, err = classifySource(opts.Source, opts.FromPerson)
+		if err != nil {
+			return Preview{}, err
 		}
 	}
+
 	now := time.Now().UTC()
 	id, err := newPreviewID()
 	if err != nil {
@@ -167,34 +166,126 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 		delete(previews.fetching, staging)
 		previews.Unlock()
 	}()
-	record := Record{Source: from.URL, Subdir: from.Subdir, Enabled: true}
-	checkout, commit := from.Local, ""
-	if from.Local != "" {
-		// Read where it is: nothing is staged for it.
-		record.Source, record.Linked = from.Local, true
-	} else {
+
+	if plan.mode != sourceModeLocalDir {
 		if err := os.MkdirAll(staging, 0o700); err != nil {
 			return Preview{}, err
 		}
-		checkout = filepath.Join(staging, "repo")
-		clone := clonePreview
-		if opts.FromPerson {
-			clone = clonePerson
-		}
-		if err := clone(ctx, record.Source, checkout); err != nil {
+	}
+	fetched, err := fetchPluginSource(ctx, plan, staging, opts.FromPerson)
+	if err != nil {
+		return Preview{}, err
+	}
+	record := Record{
+		Source:  fetched.sourceURL,
+		Kind:    fetched.kind,
+		Linked:  fetched.linked,
+		Subdir:  fetched.subdir,
+		Enabled: true,
+	}
+	if err := nameRecord(fetched.checkout, &record); err != nil {
+		return Preview{}, err
+	}
+	if existingName != "" {
+		record.Name = existingName
+	}
+	root := fetched.checkout
+	if record.Subdir != "" {
+		root = filepath.Join(fetched.checkout, filepath.FromSlash(record.Subdir))
+	}
+	commit := fetched.commit
+	if !fetched.linked && commit == "" {
+		commit, err = stagedDigest(fetched.checkout)
+		if err != nil {
 			return Preview{}, err
 		}
-		if commit, err = gitOutput(ctx, checkout, "rev-parse", "HEAD"); err != nil {
-			return Preview{}, err
+	}
+	preview, err := s.finishPreview(records, now, id, staging, fetched.checkout, root, record, commit)
+	if err != nil {
+		return Preview{}, err
+	}
+	keep = true
+	return preview, nil
+}
+
+// PreviewArchive stages an uploaded .zip archive without installing it, returning a Preview whose
+// Commit is a deterministic sha256 digest of the extracted plugin files.
+func (s *Store) PreviewArchive(ctx context.Context, data []byte, filename string) (Preview, error) {
+	if err := ctx.Err(); err != nil {
+		return Preview{}, err
+	}
+	records, err := s.List()
+	if err != nil {
+		return Preview{}, err
+	}
+	if len(data) == 0 {
+		return Preview{}, errors.New("zip archive is empty")
+	}
+	if len(data) > maxArchiveBytes {
+		return Preview{}, fmt.Errorf("zip archive exceeds maximum size of %d MiB", maxArchiveBytes>>20)
+	}
+	sourceName := cleanArchiveFilename(filename)
+
+	now := time.Now().UTC()
+	id, err := newPreviewID()
+	if err != nil {
+		return Preview{}, err
+	}
+	staging := filepath.Join(s.stagingDir(), id)
+	previews.Lock()
+	s.sweepPreviews(now)
+	previews.fetching[staging] = true
+	previews.Unlock()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(staging)
 		}
+		previews.Lock()
+		delete(previews.fetching, staging)
+		previews.Unlock()
+	}()
+
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		return Preview{}, err
+	}
+	checkout, err := extractZip(data, filepath.Join(staging, "archive"))
+	if err != nil {
+		return Preview{}, err
+	}
+	record := Record{
+		Source:  sourceName,
+		Kind:    KindArchive,
+		Enabled: true,
 	}
 	if err := nameRecord(checkout, &record); err != nil {
 		return Preview{}, err
 	}
-	root := checkout
-	if record.Subdir != "" {
-		root = filepath.Join(checkout, filepath.FromSlash(record.Subdir))
+	commit, err := stagedDigest(checkout)
+	if err != nil {
+		return Preview{}, err
 	}
+	preview, err := s.finishPreview(records, now, id, staging, checkout, checkout, record, commit)
+	if err != nil {
+		return Preview{}, err
+	}
+	keep = true
+	return preview, nil
+}
+
+func cleanArchiveFilename(name string) string {
+	name = strings.TrimSpace(strings.ReplaceAll(name, "\\", "/"))
+	if name == "" {
+		return "uploaded.zip"
+	}
+	base := filepath.Base(name)
+	if base == "" || base == "." || base == "/" || base == ".." {
+		return "uploaded.zip"
+	}
+	return base
+}
+
+func (s *Store) finishPreview(records []Record, now time.Time, id, staging, checkout, root string, record Record, commit string) (Preview, error) {
 	p, err := Load(root, LoadOptions{Name: record.Name, SkillDirs: record.Skills})
 	if err != nil {
 		return Preview{}, err
@@ -246,7 +337,6 @@ func (s *Store) Preview(ctx context.Context, opts InstallOptions) (Preview, erro
 	previews.Lock()
 	previews.byID[id] = &stagedPreview{preview: preview, storeDir: s.dir, staging: staging, checkout: checkout, record: record}
 	previews.Unlock()
-	keep = true
 	return preview, nil
 }
 
@@ -314,9 +404,52 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
-// clonePreview fetches a preview's source over https and nothing else (tests replace it).
-var clonePreview = func(ctx context.Context, url, dir string) error {
-	return git(ctx, "", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "clone", "--depth", "1", "--", url, dir)
+// clonePreview fetches a preview's source over https through an SSRF-checked CONNECT proxy (tests replace it).
+var clonePreview = clonePreviewWithSSRFProxy
+
+func clonePreviewWithSSRFProxy(ctx context.Context, rawURL, dir string) error {
+	proxy, err := startSSRFConnectProxy(nil)
+	if err != nil {
+		return err
+	}
+	defer proxy.Close()
+
+	cmd := exec.CommandContext(ctx, "git",
+		"-c", "protocol.allow=never",
+		"-c", "protocol.https.allow=always",
+		"-c", "http.proxy="+proxy.proxyURL,
+		"-c", "http.noProxy=",
+		"clone", "--depth", "1", "--", rawURL, dir,
+	)
+	cmd.Env = filteredGitPreviewEnv(os.Environ())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if ssrfErr := proxy.ssrfErr(); ssrfErr != nil {
+			return ssrfErr
+		}
+		msg := strings.TrimSpace(string(out))
+		msg = strings.ReplaceAll(msg, proxy.proxyURL, "<ssrf-proxy>")
+		return fmt.Errorf("git clone: %w: %s", err, msg)
+	}
+	return nil
+}
+
+func filteredGitPreviewEnv(base []string) []string {
+	out := make([]string, 0, len(base)+4)
+	for _, entry := range base {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT":
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out,
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"NO_PROXY=",
+		"no_proxy=",
+	)
 }
 
 // clonePerson fetches a source the person typed themselves, as their own git would.

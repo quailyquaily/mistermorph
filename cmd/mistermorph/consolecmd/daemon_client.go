@@ -120,6 +120,14 @@ func (c *daemonTaskClient) Health(ctx context.Context) (runtimeEndpointHealth, e
 }
 
 func (c *daemonTaskClient) Proxy(ctx context.Context, method, endpointPath string, body []byte, contentType string) (int, []byte, error) {
+	var header http.Header
+	if strings.TrimSpace(contentType) != "" {
+		header = http.Header{"Content-Type": []string{contentType}}
+	}
+	return c.ProxyWithHeaders(ctx, method, endpointPath, body, header)
+}
+
+func (c *daemonTaskClient) ProxyWithHeaders(ctx context.Context, method, endpointPath string, body []byte, header http.Header) (int, []byte, error) {
 	if err := c.ready(); err != nil {
 		return 0, nil, err
 	}
@@ -138,12 +146,26 @@ func (c *daemonTaskClient) Proxy(ctx context.Context, method, endpointPath strin
 	if err != nil {
 		return 0, nil, err
 	}
+	for k, vals := range header {
+		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, daemonruntime.RemoteHeader) || strings.EqualFold(k, "Content-Type") {
+			continue
+		}
+		for _, v := range vals {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				req.Header.Add(k, trimmed)
+			}
+		}
+	}
 	req.Header.Set("Authorization", "Bearer "+c.authToken)
 	if remote, ok := daemonruntime.ClientRemoteFromContext(ctx); ok {
 		req.Header.Set(daemonruntime.RemoteHeader, remote)
 	}
+	contentType := ""
+	if header != nil {
+		contentType = strings.TrimSpace(header.Get("Content-Type"))
+	}
 	if len(body) > 0 {
-		if strings.TrimSpace(contentType) == "" {
+		if contentType == "" {
 			contentType = "application/json"
 		}
 		req.Header.Set("Content-Type", contentType)
@@ -160,8 +182,8 @@ func (c *daemonTaskClient) Proxy(ctx context.Context, method, endpointPath strin
 		namingClient.Timeout = 0
 		client = &namingClient
 	}
-	if req.Method == http.MethodPost && proxyPath == "/voice/speech" {
-		// A clip of a few sentences can take longer to synthesize than an ordinary call may.
+	if req.Method == http.MethodPost && (proxyPath == "/voice/speech" || proxyPath == "/settings/plugins/preview-archive") {
+		// Speech synthesis and up-to-32 MiB plugin archive uploads can take longer than an ordinary call may.
 		client = c.uploadClient
 	}
 	resp, err := client.Do(req)
