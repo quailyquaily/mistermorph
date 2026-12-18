@@ -34,3 +34,12 @@ Scope: the canvas launch preference and its documentation; no change to the canv
 Cherry-picked the reference implementation and corrected an unavailable-plugin fallback that could expand the wrong canvas. Added manifest, claim and Console regression coverage. No unpinned installs.
 
 Go formatting, vet and full Go tests passed; Console type check passed. With pinned nsh 0.8.0, Console suite: 247 of 248 files passed. The existing failure also reproduces on master: `chat-solo-mode.test.tsx: expected [] to equal ["false"]`. Canvas tests passed. Real desktop shells and physical mobile devices were not checked interactively.
+
+## factory · review · 2026-12-18 15:05
+head: cf0af1ca278d0bd952875d3329a117dc1fd5294a
+verdict: pass
+notes:
+- [P2] web/console-nsh/pages/chat/topicCanvas.ts:118: Opening an existing canvas before the plugin list loads ignores its start_expanded preference; later list completion does not apply it.
+- [P2] web/console-nsh/pages/chat/topicCanvas.ts:179: When a completed reply switches from an open canvas to another plugin inferred from messages, the new plugin may be mistaken for the already-open plugin and its start_expanded preference is skipped.
+- [P2] web/console-nsh/pages/chat/chatController.ts:1657: A canvas page request that returns HTTP 500 can leave the panel expanded despite the plan's failed-launch layout invariant.
+- Go formatting, vet and full Go tests passed; Console check passed. Console tests: 247/248 files passed; chat-solo-mode.test.tsx also fails on master. Canvas tests passed. Real desktop and mobile devices were not checked interactively.
