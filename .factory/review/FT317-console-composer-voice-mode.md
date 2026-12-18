@@ -113,3 +113,23 @@ Say in the build notes which of these could not be checked on a real device.
 ### 10. Open with the owner
 
 Build the defaults above unless a later section here says otherwise: the time and discard inside the bar (with the live preview in its label), the narrow-screen changes, and the three wiring files.
+
+## factory · plan · 2026-12-18 09:26
+
+**Behaviour:** Persist a device-local Text/Voice choice. When the voice capability is available and the empty composer is not being edited or typed in, show a single-line speak bar; recording, cancellation, transcription and manual sending retain existing voice semantics. Fall back to text without changing the saved preference. Preserve drafts, automatic focus and topic transitions.
+
+**Design:** The preference store owns persistent mode; the controller gates capability; the composer owns transient typing and focus, and the speak bar only presents voice state. Keep the input mounted but inaccessible while hidden; never start recording without an explicit guarded press.
+
+**Scope:** Settings, shared mode card, composer/controller wiring, translations and tests; backend, voice implementation and full-screen voice conversation remain outside scope.
+
+**Decisions:** Use the owner-specified time/discard/preview bar, narrow-screen layout and wiring defaults. Touch transcription does not focus the field; desktop does.
+
+**Checking:** Store, composer, chat integration and settings tests; configured Go checks, nsh check and full Console suite. Real-device focus, keyboard, refusal, recorder and accessibility checks require devices.
+
+## factory · 2026-12-18 09:26
+
+Built and pushed `factory/FT317-console-composer-voice-mode` at `d1d01c10`. Implemented local preference, Settings, capability-gated speak bar, focus lifecycle, translations and tests. Recovered and committed unfinished work from a stopped build. No unpinned installs.
+
+Configured Go checks and `nsh check` pass. Full Console suite with pinned nsh 0.8.0: 247/248 files pass; `tests/chat-solo-mode.test.tsx:191: expected [] to equal ["false"]` and a second assertion at line 202 also fail on the base commit `22d6a452`.
+
+UI was checked in headless tests and Linux Chrome, not on real Android/iOS or desktop apps. Physical keyboard opening, iOS microphone refusal, desktop recorder detection, screen-reader announcements and native hidden-input focus remain unchecked.
