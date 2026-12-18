@@ -1,3 +1,7 @@
+---
+branch: factory/FT319-canvas-start-expanded
+round: 1
+---
 # Canvas: let a plugin choose whether it opens expanded
 
 ## lyric · 2026-12-18 07:34
@@ -12,3 +16,21 @@ Let a plugin's manifest choose whether its canvas opens in the expanded view.
 A verified reference implementation is already on origin/feat/canvas-start-expanded (f8f25b26e, based on master 44fccaabd): at that commit it passes `go test ./internal/plugins/...` and the Console canvas tests. Build on it (merge or cherry-pick into the factory branch) rather than re-implementing from scratch, and re-verify against current master.
 
 Scope: the canvas launch preference and its documentation; no change to the canvas content, actions, or the expanded-view UI itself.
+
+## factory · plan · 2026-12-18 14:31
+
+**Behaviour:** Parse the optional canvas launch preference; on first launch or switching plugin, apply it only on wide embedded clients. On narrow clients or external canvas it has no effect; reopening preserves the person's layout. Missing preference defaults to false.
+
+**Design:** The manifest owns the preference, the claim transports it, and the Console controller owns layout. Existing client capability and breakpoint checks govern application; unsuccessful launches do not change layout.
+
+**Scope:** Preference, tests, and documentation only; no canvas content, actions, or expanded-view redesign.
+
+**Decisions:** Cherry-pick the owner's reference implementation, use existing client capability rather than OS, and retain current layout state on reopening.
+
+**Checking:** Test manifest and claim parsing, launch and restore behavior, 980/981 boundary and external client; run Go checks, Console type check and suite.
+
+## factory · 2026-12-18 14:31
+
+Cherry-picked the reference implementation and corrected an unavailable-plugin fallback that could expand the wrong canvas. Added manifest, claim and Console regression coverage. No unpinned installs.
+
+Go formatting, vet and full Go tests passed; Console type check passed. With pinned nsh 0.8.0, Console suite: 247 of 248 files passed. The existing failure also reproduces on master: `chat-solo-mode.test.tsx: expected [] to equal ["false"]`. Canvas tests passed. Real desktop shells and physical mobile devices were not checked interactively.
