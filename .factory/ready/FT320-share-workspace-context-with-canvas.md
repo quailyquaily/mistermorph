@@ -82,3 +82,12 @@ Replan: the earlier design did not bind the page's initialized context, dispatch
 
 ## factory · 2026-12-18 18:30
 Fix round 2: bound initialization, actions and results to the same workspace generation, and added race regression tests. Added workspace name, corrected origin handling and safe.directory includes, and retained workspace_unavailable errors. Recovered and completed uncommitted work from the interrupted build. Installed nsh-extra 0.9.0 in shared cache via the available nsh 0.9.0; repository pins 0.8.0. Go formatting, vet and full Go tests passed after unsetting inherited MISTERMORPH_RUN_SOURCE; initial run failed TestAchievementsCanvas and TestAchievementsBadges because pre-existing achievement tests inherit cron run source. nsh check and targeted canvas tests passed. Full console suite: 231/248 files passed, with 17 failing files previously reproduced on master using nsh 0.9.0; pinned nsh 0.8.0 was not checked. No interactive browser, desktop or Android visual check, or live third-party plugin integration check.
+
+## factory · review · 2026-12-18 18:55
+head: 0b7a2a191fbe6ea37deae1ff81c8cf31aa07bd96
+verdict: pass
+notes:
+- [P2] web/console-nsh/lib/pluginCanvas.ts:468: a page refresh that discovers a changed workspace does not invalidate in-flight actions, so an earlier workspace's result may arrive after the new context.
+- [P2] web/console-nsh/lib/pluginCanvas.ts:457: overlapping automatic context retries can repeatedly invalidate slow successful requests, preventing recovery.
+- [P2] internal/plugins/workspace.go:146: safe.directory entries using ~/ fail to expand when HOME is absent from the Git subprocess environment.
+- Previous P1 topic-generation finding is fixed. Go formatting, vet and full Go tests passed; nsh check and 52 canvas tests passed. Console suite: 18 failing files reproduced on master with nsh 0.9.0; pinned nsh 0.8.0 was not checked. No interactive desktop or Android visual check or live third-party plugin integration check. No unpinned installs.
