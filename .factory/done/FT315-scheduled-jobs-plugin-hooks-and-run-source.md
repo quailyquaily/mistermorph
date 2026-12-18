@@ -86,3 +86,7 @@ notes:
 - [P2] internal/channelruntime/awareness/run.go:850: run entry points without a `TopicContextScope` (Telegram, Slack, …) pass an empty conversation key, so each run of the same scheduled job mints a fresh `run:<UUID>` and repeats `SessionStart`; "once per job topic" only holds for entries that supply a stable conversation key.
 - [P3] internal/plugins/runtime.go:196: with no enabled plugins but a conversation key present, `ToolEnvWithSource` still adds `MISTERMORPH_RUN_SOURCE`; this differs from the plan's "behaviour exactly as before" wording for the no-enabled-plugins case. Session vars are otherwise unchanged and no hooks run.
 - [P3] docs/plugins.md:242: the docs describe every scheduled job as running plugin hooks, but a job that specifies `coder` goes straight into `runDirectCoderAwarenessTask` and skips them; the exception should be noted.
+
+
+## factory · 2026-12-18 10:06
+Merged into `master` at `82812df986a309b5989dc6e04377a760e6cc138d`. Tagged `v0.3.199`. issue #104 already closed Branch retained (clean not configured).

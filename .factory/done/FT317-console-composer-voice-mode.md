@@ -140,3 +140,7 @@ verdict: pass
 notes:
 - [P3] web/console-nsh/lib/stores/composerModeStore.js:9: normalization accepts uppercase and whitespace-padded voice values, whereas the request specifies only the exact value "voice" enables voice mode.
 - Go checks and nsh check passed. Console suite: 247/248 files passed; chat-solo-mode.test.tsx failures reproduce on base. An artifact-preview failure passed on retry. Real-device focus, keyboard, microphone refusal, recorder detection and screen-reader behavior were not checked.
+
+
+## factory · 2026-12-18 10:06
+Merged into `master` at `11fde644b936a4b12414b44a654f878d041ac7cc`. Tagged `v0.3.199`. No linked issues or PRs. Branch retained (clean not configured).

@@ -244,3 +244,7 @@ head: 885865fb6e29ef8ee96a8290547bb8db0227c727
 verdict: pass
 notes:
 - [P2] internal/plugins/source.go:469: with `git` absent, the GitHub archive fallback fetches `…/archive/HEAD.zip` for a repo URL with no `/tree/` ref, and `defaultRecordName` then derives the plugin name from that URL (`KindZip` strips only a `.zip` suffix), so two manifest-less repository-root plugins both install as `HEAD`; the second silently replaces the first (CLI `--yes` included). The install name should stay the repository's identity across transports — e.g. carry the repo name on the fallback's record rather than the short-lived archive URL.
+
+
+## factory · 2026-12-18 10:06
+Merged into `master` at `2fdf7a4c043052fb0fabaa7847d5e0937dbd60f1`. Tagged `v0.3.199`. No linked issues or PRs. Branch retained (clean not configured).
