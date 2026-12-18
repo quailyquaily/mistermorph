@@ -1,14 +1,7 @@
----
-source: console design review
-branch: factory/FT318-android-login-error-presentation
-round: 1
----
 # Android login: show connection errors at the server field, not under the password field
 
 ## lyric · 2026-12-18 07:25
 The Android login screen shows a DNS failure as red text under the password field, with a red border on the password field, and the server field left unmarked. The message is the raw exception, the second line sits about 3dp above the Log in button, and there is no icon, so it reads as a password error when the server is the thing that failed.
-
-A full design mock of the intended result is `login_redesign.html` (four frames: connection failure and wrong password, light and dark). Render it in a browser to see the target; it is a design reference, not code to copy.
 
 ### Expected behavior
 - **Errors go where the cause is.** A connection-class failure (DNS, timeout, refused, TLS, 5xx) is shown under the server field and must not mark the password field. Only an empty or rejected password marks the password field, with a single line under it. An unrecognised failure falls back to the server field.
@@ -29,6 +22,6 @@ A full design mock of the intended result is `login_redesign.html` (four frames:
 
 Scope: the login screen's error presentation and layout, and the error classification it needs; no redesign of unrelated settings or the rest of the app.
 
-## Notes from the review
+### Notes from the review
 - The screenshot was 864x1920, host `nest.tail5e263.ts.net:10060`. It could not show whether a connection failure clears the password field: check that in code before deciding the current bug list.
 - The error mapping needs the backend to distinguish DNS, timeout, TLS, refused and 5xx from a 401; confirm it does, and if not, that is part of this item.
