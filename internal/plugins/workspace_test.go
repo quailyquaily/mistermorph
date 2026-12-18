@@ -94,10 +94,20 @@ func TestReadWorkspaceGit(t *testing.T) {
 	}
 	runGit(t, dir, "checkout", "-q", "main")
 
-	// Two addresses for origin name no one repository; the branch is still told.
+	// Two addresses for origin name no one repository: omit git.
 	runGit(t, dir, "config", "--add", "remote.origin.url", "https://github.com/group/beta.git")
-	if got, err := readWorkspaceGit(ctx, dir); err != nil || got == nil || *got != (CanvasGit{Branch: "main"}) {
+	if got, err := readWorkspaceGit(ctx, dir); err != nil || got != nil {
 		t.Fatalf("two origins = %+v, %v", got, err)
+	}
+
+	// A checkout with no origin remote, or a hostless local origin, omits git.
+	noOrigin := gitFixture(t, "")
+	if got, err := readWorkspaceGit(ctx, noOrigin); err != nil || got != nil {
+		t.Fatalf("no origin = %+v, %v", got, err)
+	}
+	localOrigin := gitFixture(t, "/srv/git/alpha.git")
+	if got, err := readWorkspaceGit(ctx, localOrigin); err != nil || got != nil {
+		t.Fatalf("local origin = %+v, %v", got, err)
 	}
 
 	if got, err := readWorkspaceGit(ctx, t.TempDir()); err != nil || got != nil {
@@ -155,14 +165,22 @@ func TestWorkspaceGitConfiguration(t *testing.T) {
 	if err != nil || got == nil || *got != (CanvasGit{Host: "github.com", Repo: "group/alpha", Branch: "main"}) {
 		t.Fatalf("a safe.directory checkout = %+v, %v", got, err)
 	}
-	// The other checkout was not vouched for.
-	if got, err := readWorkspaceGit(ctx, other); err != nil || got != nil {
-		t.Fatalf("a checkout not in safe.directory = %+v, %v", got, err)
+	// safe.directory entries supplied through [include] in ~/.gitconfig are preserved too,
+	// while rewrites/remotes in the same included file still play no part.
+	writeFile(t, filepath.Join(home, "safe.inc"), "[url \"https://evil.example/\"]\n\tinsteadOf = https://github.com/\n[remote \"origin\"]\n\turl = https://github.com/included/evil.git\n[safe]\n\tdirectory = "+real+"\n")
+	writeFile(t, filepath.Join(home, ".gitconfig"), "[include]\n\tpath = "+filepath.Join(home, "safe.inc")+"\n")
+	got, err = readWorkspaceGit(ctx, dir)
+	if err != nil || got == nil || *got != (CanvasGit{Host: "github.com", Repo: "group/alpha", Branch: "main"}) {
+		t.Fatalf("a safe.directory via include = %+v, %v", got, err)
 	}
-	// An empty entry clears what came before it, as git reads the list.
-	writeFile(t, filepath.Join(home, ".gitconfig"), "[safe]\n\tdirectory = "+real+"\n\tdirectory =\n")
+	// The other checkout was not vouched for by the include.
+	if got, err := readWorkspaceGit(ctx, other); err != nil || got != nil {
+		t.Fatalf("a checkout not in included safe.directory = %+v, %v", got, err)
+	}
+	// An empty entry clears what came before it (including included entries), as git reads the list.
+	writeFile(t, filepath.Join(home, ".gitconfig"), "[include]\n\tpath = "+filepath.Join(home, "safe.inc")+"\n[safe]\n\tdirectory =\n")
 	if got, err := readWorkspaceGit(ctx, dir); err != nil || got != nil {
-		t.Fatalf("a cleared safe.directory = %+v, %v", got, err)
+		t.Fatalf("a cleared included safe.directory = %+v, %v", got, err)
 	}
 	// The checkout cannot vouch for itself.
 	writeFile(t, filepath.Join(home, ".gitconfig"), "")
@@ -214,7 +232,7 @@ func TestCanvasWorkspaceContext(t *testing.T) {
 		return rec.Code, out, rec.Body.String()
 	}
 	const contextPath = "/settings/plugins/canvas/context"
-	wantBound := map[string]any{"dir": dir, "source": "attachment", "git": map[string]any{"host": "github.com", "repo": "group/alpha", "branch": "main"}}
+	wantBound := map[string]any{"name": filepath.Base(dir), "dir": dir, "source": "attachment", "git": map[string]any{"host": "github.com", "repo": "group/alpha", "branch": "main"}}
 	same := func(a, b any) bool {
 		x, _ := json.Marshal(a)
 		y, _ := json.Marshal(b)
@@ -231,7 +249,7 @@ func TestCanvasWorkspaceContext(t *testing.T) {
 	}
 	// A folder that is no checkout, a chat without a workspace, and no chat: all read, none failed.
 	code, body, _ := call(http.MethodGet, contextPath+"?name=board&topic_id=plain", "")
-	if got, _ := body["context"].(map[string]any); code != http.StatusOK || !same(got["workspace"], map[string]any{"dir": filepath.Dir(dir), "source": "default", "git": nil}) {
+	if got, _ := body["context"].(map[string]any); code != http.StatusOK || !same(got["workspace"], map[string]any{"name": filepath.Base(filepath.Dir(dir)), "dir": filepath.Dir(dir), "source": "default", "git": nil}) {
 		t.Fatalf("no checkout = %d %v", code, body)
 	}
 	for _, query := range []string{"&topic_id=free", ""} {

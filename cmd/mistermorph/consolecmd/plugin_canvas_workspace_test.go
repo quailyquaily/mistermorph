@@ -122,7 +122,8 @@ func TestPluginCanvasWorkspaceContext(t *testing.T) {
 				t.Errorf("%s: want a context without a workspace, got %s", tc.path, raw)
 			}
 		default:
-			if body.Context == nil || body.Context.Workspace == nil || body.Context.Workspace.Git == nil ||
+			if body.Context == nil || body.Context.Workspace == nil || body.Context.Workspace.Name != filepath.Base(body.Context.Workspace.Dir) ||
+				body.Context.Workspace.Git == nil ||
 				*body.Context.Workspace.Git != (plugins.CanvasGit{Host: "github.com", Repo: tc.repo, Branch: "trunk"}) {
 				t.Errorf("%s: want %s, got %s", tc.path, tc.repo, raw)
 			}

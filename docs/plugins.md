@@ -404,7 +404,7 @@ It talks to the Console through the web view's messages, as JSON:
 | `{"type":"state","state":…}` | after `refresh`, and whenever the state file changed |
 | `{"type":"sessions","sessions":{key:"running"\|"waiting"}}` | after `watch`, and whenever a watched session changes between running, waiting and idle (idle and unknown keys are omitted) |
 | `{"type":"action","action":…,"ok":true,"task_id":…,"session":…}` | the action's command ran (`task_id` is empty), or its task was started in `session` |
-| `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `context_changed` (the person answered the question after the conversation beside the page had changed: nothing was sent), `failed` (`error` says why) |
+| `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `context_changed` (the conversation beside the page changed while the action was being confirmed, or—for a `"workspace"` plugin—before the page heard of the current context or while the action was in flight), `workspace_unavailable` (the chat's workspace could not be read for a `"workspace"` command), `failed` (`error` says why) |
 | `{"type":"context_changed","context":{"workspace":…}}` | `"workspace"` capability only: the conversation beside the page changed, or its workspace did |
 | `{"type":"context_error","code":"workspace_unavailable","error":…}` | `"workspace"` capability only: the context could not be read |
 | `{"type":"voice","state":"idle"\|"recording"\|"transcribing"\|"thinking"\|"speaking","level":0..1,…}` | voice state, level, and turn transcripts (see **Voice turns** below) |
@@ -436,20 +436,22 @@ which workspace the conversation beside it has, so a page that shows work per re
 on the right one:
 
 ```json
-{ "workspace": { "dir": "/home/me/src/alpha", "source": "attachment",
+{ "workspace": { "name": "alpha", "dir": "/home/me/src/alpha", "source": "attachment",
                  "git": { "host": "github.com", "repo": "group/alpha", "branch": "main" } } }
 ```
 
 - `workspace` is `null` when the conversation has no workspace, when it is a draft with no message
-  yet, and when the page is open on its own. `source` says how the conversation came by the folder
-  (`attachment`, `default`, `todo`, …).
+  yet, and when the page is open on its own. `name` is the folder's base name, `dir` is its
+  absolute path, and `source` says how the conversation came by the folder (`attachment`,
+  `default`, `todo`, …).
 - `git` is `null` when the folder is in no checkout Git will read (Git's own `safe.directory`
-  setting is respected for a checkout another user owns). `host` and `repo` are taken from the
-  address of the one `origin` remote, without its user, password, port, query or `.git`; both are
-  empty when there is no such remote or its address names no host (a local path). `branch` is
-  empty on a detached HEAD, with `host` and `repo` still there. Everything is read from the
-  checkout: nothing is fetched and no remote is contacted. Matching a repository against what the
-  plugin knows (case, aliases, forks) is the plugin's job.
+  setting, including entries from config includes, is respected for a checkout another user owns)
+  or when the checkout has no unique hosted `origin` remote (no `origin`, multiple `origin`
+  addresses, or a local path). `host` and `repo` are taken from that one `origin` address, without
+  its user, password, port, query or `.git`. `branch` is empty on a detached HEAD, with `host` and
+  `repo` still there. Everything is read from the checkout: nothing is fetched and no remote is
+  contacted. Matching a repository against what the plugin knows (case, aliases, forks) is the
+  plugin's job.
 - `init` carries the context as `context`. When the conversation beside the page changes, or its
   workspace does, the page gets `context_changed` with the new one; the page itself is not
   reloaded.

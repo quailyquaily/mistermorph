@@ -22,8 +22,8 @@ import (
 // business: the agent only says which one it is.
 
 // CanvasGit is the local Git identity of a workspace. Host and Repo come from the address of the
-// one `origin` remote, without its user, password, port, query or `.git`; both are empty when the
-// checkout has no such remote or its address names no host. Branch is empty on a detached HEAD.
+// one `origin` remote, without its user, password, port, query or `.git`. Branch is empty on a
+// detached HEAD.
 type CanvasGit struct {
 	Host   string `json:"host"`
 	Repo   string `json:"repo"`
@@ -32,10 +32,11 @@ type CanvasGit struct {
 
 // CanvasWorkspace is the workspace of a chat, as a plugin's page and its commands get it.
 type CanvasWorkspace struct {
-	Dir string `json:"dir"`
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
 	// Source is how the chat came by the folder ("attachment", "default", ...).
 	Source string `json:"source,omitempty"`
-	// Git is nil when the folder is not in a checkout.
+	// Git is nil when the folder is not in a checkout or has no unique hosted origin remote.
 	Git *CanvasGit `json:"git"`
 }
 
@@ -76,7 +77,15 @@ func canvasContext(ctx context.Context, find CanvasWorkspaceFunc, topicID string
 	if err != nil {
 		return CanvasContext{}, unavailable(err)
 	}
-	return CanvasContext{Workspace: &CanvasWorkspace{Dir: dir, Source: strings.TrimSpace(source), Git: git}}, nil
+	return CanvasContext{Workspace: &CanvasWorkspace{Name: workspaceName(dir), Dir: dir, Source: strings.TrimSpace(source), Git: git}}, nil
+}
+
+func workspaceName(dir string) string {
+	name := filepath.Base(filepath.Clean(dir))
+	if name == "." || name == "" {
+		return ""
+	}
+	return name
 }
 
 // CanvasContext reads what an installed plugin's page is told about the chat topicID. A plugin
@@ -145,7 +154,9 @@ func workspaceGitEnv(ctx context.Context) []string {
 	var safe []string
 	for _, scope := range []string{"--system", "--global"} {
 		// Read beside no checkout: the folder asked about has no say in this.
-		out, exit, err := gitRun(ctx, string(filepath.Separator), person, "config", scope, "--null", "--get-all", "safe.directory")
+		// --includes preserves safe.directory entries declared via [include] directives
+		// (--system/--global disable includes by default in git config).
+		out, exit, err := gitRun(ctx, string(filepath.Separator), person, "config", scope, "--includes", "--null", "--get-all", "safe.directory")
 		if err != nil || exit != 0 || out == "" {
 			continue
 		}
@@ -162,8 +173,8 @@ func workspaceGitEnv(ctx context.Context) []string {
 }
 
 // readWorkspaceGit reads the Git identity of the checkout dir is in, from the checkout alone: no
-// remote is asked. nil when dir is in no checkout git will read (or git is not installed); an
-// error when git did not answer in time.
+// remote is asked. nil when dir is in no checkout git will read, has no unique hosted origin
+// remote (or git is not installed); an error when git did not answer in time.
 func readWorkspaceGit(ctx context.Context, dir string) (*CanvasGit, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, nil
@@ -188,25 +199,31 @@ func readWorkspaceGit(ctx context.Context, dir string) (*CanvasGit, error) {
 	} else if exit != 0 || strings.TrimSpace(out) != "true" {
 		return nil, nil
 	}
-	git := &CanvasGit{}
+	// The common and worktree configuration, without includes.
+	out, exit, err := gitRun(ctx, dir, env, "config", "--no-includes", "--null", "--get-all", "remote.origin.url")
+	if err != nil {
+		return slow(nil)
+	}
+	if exit != 0 {
+		return nil, nil
+	}
+	// Two addresses for origin name no one repository; omit git when origin is not unique.
+	origin, rest, ok := strings.Cut(out, "\x00")
+	if !ok || rest != "" {
+		return nil, nil
+	}
+	host, repo := gitRemoteIdentity(origin)
+	if host == "" || repo == "" {
+		return nil, nil
+	}
+	git := &CanvasGit{Host: host, Repo: repo}
 	// A detached HEAD names no branch (exit 1): the checkout is still the repository it is.
-	out, exit, err := gitRun(ctx, dir, env, "symbolic-ref", "--quiet", "--short", "HEAD")
+	out, exit, err = gitRun(ctx, dir, env, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
 		return slow(nil)
 	}
 	if exit == 0 {
 		git.Branch = strings.TrimSpace(out)
-	}
-	// The common and worktree configuration, without includes.
-	out, exit, err = gitRun(ctx, dir, env, "config", "--no-includes", "--null", "--get-all", "remote.origin.url")
-	if err != nil {
-		return slow(nil)
-	}
-	if exit == 0 {
-		// Two addresses for origin name no one repository.
-		if origin, rest, ok := strings.Cut(out, "\x00"); ok && rest == "" {
-			git.Host, git.Repo = gitRemoteIdentity(origin)
-		}
 	}
 	return git, nil
 }
