@@ -54,6 +54,13 @@
 // upload takes (128 MiB) is not read past that, nor a paste's images past 256 MiB together, and one
 // whose content URI cannot be read (an expired grant, a failing provider) no longer goes by with a
 // log line. Only the reason and how many are told.
+//
+// Why a connection failed is the native part's to tell as well (`morph.net.diagnose`,
+// android/src/.../ConnectionProbe.java): nsh's `fetch` rejects with the exception's words and
+// nothing else, and the console never reads an error's words to decide anything. The native part
+// tries the address once itself and answers by the exception's type ("dns", "timeout", "refused",
+// "tls"), which the login page words its error from (lib/core/request-error.js). An APK without it
+// and the iOS app do not answer, and a failed connection is then only "unreachable".
 import { effect, host, lifecycle, locale, Picker, signal, Storage, untracked } from "nsh";
 
 /** The saved address of the console server, `https://host[:port][/base]`. */
@@ -329,6 +336,26 @@ async function askKeyboard(): Promise<boolean> {
   }
   if (news === keyboardNews) keyboard.set(next);
   return answered;
+}
+
+/* ---------- why a connection failed (the native part) ---------- */
+
+/** How long the native part may take to say: its own attempt gives up before this. */
+const DIAGNOSE_TIMEOUT_MS = 12000;
+
+/**
+ * Asks the native part why nothing answers at `url` (`morph.net.diagnose`,
+ * android/src/.../ConnectionProbe.java): nsh's `fetch` fails with the exception's words alone, and
+ * the native part can tell the exception's type, by trying the address once itself. Its answer is
+ * `{ kind, status?, detail? }` (lib/core/request-error.js `connectionDiagnosis`); null when it does
+ * not answer (an APK without it, iOS) or takes too long.
+ */
+export async function diagnoseConnection(url: string): Promise<unknown> {
+  try {
+    return await host.call("morph.net.diagnose", { url }, { timeout: DIAGNOSE_TIMEOUT_MS });
+  } catch {
+    return null;
+  }
 }
 
 /* ---------- saving files (the native part) ---------- */

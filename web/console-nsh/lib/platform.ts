@@ -159,6 +159,16 @@ export type PhysicalKeyboard = mobileHost.PhysicalKeyboard;
  */
 export const physicalKeyboard = (): PhysicalKeyboard => (MOBILE ? mobileHost.physicalKeyboard() : "unknown");
 
+/* ---------- why a connection failed (phone app) ---------- */
+
+/**
+ * Why nothing answered at `url`, from a host that can tell the kinds of failure apart (the Android
+ * app's native part, which tries the address once itself): its answer for
+ * lib/core/request-error.js `connectionDiagnosis`, or null where no host tells (a browser, the
+ * desktop app, iOS, an APK without the native part).
+ */
+export const diagnoseConnection = (url: string): Promise<unknown> => (MOBILE ? mobileHost.diagnoseConnection(url) : Promise.resolve(null));
+
 /* ---------- the server (phone app) ---------- */
 
 /**

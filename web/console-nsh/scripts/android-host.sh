@@ -20,7 +20,8 @@
 #       The JVM tests (android/test) of the parts that need no Android: the recording's states,
 #       permission outcomes, cleanup and the upload; the task notifications' watcher; saving a file
 #       (the download, its failures and the cleanup after a failed save); the app's version answer; the hardware
-#       keyboard's state from the input devices; a pasted image's bounded read and its refusals.
+#       keyboard's state from the input devices; a pasted image's bounded read and its refusals; why a
+#       connection failed, by the exception's type.
 #
 # Needs a JDK (javac, jar, java); `dex` also the SDK's build tools (d8).
 set -euo pipefail
@@ -130,6 +131,7 @@ EOF
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.FileSaverTest
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.ShellInfoTest
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.HardwareKeyboardTest
+    "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.ConnectionProbeTest
     "${java_home_bin}java" -cp "$work/classes" com.longbridge.nsh.PasteReadsTest
     ;;
   *)

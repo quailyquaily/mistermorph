@@ -43,6 +43,9 @@ import java.util.concurrent.Executors;
  * <p>And pasted images the runtime could not read (too large, an expired grant; the patched
  * InputBox's {@link PasteNotices}): it tells the console (`morph.paste.refused`, the reason and how
  * many), which says so next to the composer.
+ *
+ * <p>And `morph.net.diagnose`: why nothing answers at an address ({@link ConnectionProbe}), told by
+ * the type of the exception its own attempt ends with, which the login page words its error from.
  */
 public final class MorphApplication extends Application implements Application.ActivityLifecycleCallbacks {
     private final Map<Activity, Attached> attached = new WeakHashMap<>();
@@ -57,8 +60,10 @@ public final class MorphApplication extends Application implements Application.A
         final ExecutorService saves;
         final AndroidHardwareKeyboard keyboard;
         final PasteNotices.Listener pastes;
+        // Connection attempts wait on the network: on threads of their own, never the UI's.
+        final ExecutorService probes;
 
-        Attached(VoiceController voice, AudioController audio, ExecutorService executor, NshView view, ExecutorService saves, AndroidHardwareKeyboard keyboard, PasteNotices.Listener pastes) {
+        Attached(VoiceController voice, AudioController audio, ExecutorService executor, NshView view, ExecutorService saves, AndroidHardwareKeyboard keyboard, PasteNotices.Listener pastes, ExecutorService probes) {
             this.voice = voice;
             this.audio = audio;
             this.executor = executor;
@@ -66,6 +71,7 @@ public final class MorphApplication extends Application implements Application.A
             this.saves = saves;
             this.keyboard = keyboard;
             this.pastes = pastes;
+            this.probes = probes;
         }
     }
 
@@ -160,7 +166,17 @@ public final class MorphApplication extends Application implements Application.A
             view.send("morph.paste.refused", refused);
         };
         PasteNotices.listen(pastes);
-        Attached result = new Attached(voice, audio, executor, view, saves, keyboard, pastes);
+        ExecutorService probes = Executors.newCachedThreadPool();
+        view.handle("morph.net.diagnose", (data, reply) -> {
+            String url = data instanceof Map ? MultipartUpload.text(((Map<?, ?>) data).get("url")) : "";
+            try {
+                // The reply may be given from any thread.
+                probes.execute(() -> reply.resolve(ConnectionProbe.diagnose(url, ConnectionProbe.TIMEOUT_MS)));
+            } catch (java.util.concurrent.RejectedExecutionException closing) {
+                reply.resolve(null);
+            }
+        });
+        Attached result = new Attached(voice, audio, executor, view, saves, keyboard, pastes, probes);
         attached.put(activity, result);
         return result;
     }
@@ -258,6 +274,7 @@ public final class MorphApplication extends Application implements Application.A
         current.keyboard.close();
         PasteNotices.stop(current.pastes);
         current.executor.shutdown();
+        current.probes.shutdown();
         // A save under way still finishes (its document is the user's); nothing new starts.
         current.saves.shutdown();
     }
