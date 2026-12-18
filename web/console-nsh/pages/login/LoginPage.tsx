@@ -1,17 +1,33 @@
 // The login page: the console's password, then on to setup or the page that sent us here.
 // Without a password the console logs in by itself and this page only passes through, except after
 // the user logged out by hand: then it stays until Log in is pressed, which needs no password there.
-import type { InputRef } from "nsh";
-import { effect, Image, signal, Text, untracked, View, windowSize } from "nsh";
+//
+// A login that fails says so where its cause is (lib/core/request-error.js `classifyLoginFailure`,
+// which goes by the error's type and never by its words): a password that is missing or was not
+// taken marks the password field, with one line under it; everything else (the server's name does
+// not resolve, nothing answers there, the connection is not trusted, the server answers with an
+// error, or something not recognised) is told under the server's address, in written words, with
+// the raw error folded away under Show details. A failed connection leaves the typed password as
+// it is. Logging in again clears what was said, a changed server clears what was said of the
+// server, and typing a password clears only the password's line.
+//
+// The card's spacing is this page's alone, in points: 8 from a label to what it names, 12 from the
+// address to its error, 24 between the server and the password, 6 from the password field to its
+// line and 20 above the button. Nothing has a fixed height: an error pushes what follows down, the
+// page scrolls, and the error is scrolled to when it appears.
+import type { InputRef, ViewRef } from "nsh";
+import { effect, Image, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 // The brand's 128px drawing (design/brand/icons/aojashin/icon-circle-128.svg): the logo here is
 // 48pt, 96 device pixels on most screens, where the app's 64px drawing looks coarse.
 import loginLogo from "../../assets/images/app_logo_128.svg";
 import { LanguageSelector } from "../../components/LanguageSelector";
 import { NetworkProxyEntry } from "../../components/settings/NetworkProxySetting";
-import { Button, TextField } from "../../components/ui";
+import { Button, Icon, TextField } from "../../components/ui";
 import { ObserveSection } from "../../components/observe/parts";
 import {
+  ApiError,
   apiFetch,
+  apiURL,
   authState,
   endpointState,
   ensureConsoleSession,
@@ -20,21 +36,60 @@ import {
 } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { rootEntryEndpoint } from "../../lib/core/endpoints.js";
+import { classifyLoginFailure, connectionDiagnosis, isTailscaleAddress } from "../../lib/core/request-error.js";
 import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
-import { canChooseServer, isMobile, origin, serverAddress } from "../../lib/platform";
+import { textScale } from "../../lib/stores/fontSizeStore.js";
+import { canChooseServer, diagnoseConnection, hasFeature, isMobile, origin, serverAddress } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { ServerDialog } from "./ServerDialog";
 
 /** A field's label on the card: mono caps, as the section's title. */
 const FIELD_LABEL = "font-mono text-(--text-11) font-medium uppercase leading-(--leading-15-4) tracking-[0.12em] text-muted-foreground";
 
+/** Why a login failed at the password: none typed, not taken (401), or none taken for a while (429). */
+type PasswordReason = "required" | "rejected" | "locked";
+/** Why a login failed at the server (lib/core/request-error.js). */
+type ServerReason = "dns" | "timeout" | "refused" | "tls" | "unreachable" | "server_error" | "unknown";
+/** A failed login: the field its cause is at, why, and for the server the raw error (the details). */
+export type LoginFault =
+  | { field: "password"; reason: PasswordReason }
+  | { field: "server"; reason: ServerReason; status: number; detail: string };
+
+const PASSWORD_LINES: Record<PasswordReason, string> = {
+  required: "login_required_password",
+  rejected: "login_password_rejected",
+  locked: "login_password_locked",
+};
+/** A server failure's title and the line that says what to do. */
+const SERVER_WORDS: Record<ServerReason, { title: string; hint: string }> = {
+  dns: { title: "login_error_dns_title", hint: "login_error_dns_hint" },
+  timeout: { title: "login_error_timeout_title", hint: "login_error_timeout_hint" },
+  refused: { title: "login_error_refused_title", hint: "login_error_refused_hint" },
+  tls: { title: "login_error_tls_title", hint: "login_error_tls_hint" },
+  unreachable: { title: "login_error_unreachable_title", hint: "login_error_unreachable_hint" },
+  server_error: { title: "login_error_server_title", hint: "login_error_server_hint" },
+  unknown: { title: "login_error_unknown_title", hint: "login_error_unknown_hint" },
+};
+/** The failures a Tailscale name (`*.ts.net`) most often has because Tailscale is not connected. */
+const TAILSCALE_REASONS: ServerReason[] = ["dns", "timeout", "refused", "unreachable"];
+/** The most of a raw error the details show: a proxy's error page is not read to its end. */
+const DETAIL_LIMIT = 2000;
+
+/** What a server failure says: its title and what to do, for the address it was at. */
+export function serverFaultWords(fault: { reason: ServerReason; status: number }, address: string): { title: string; hint: string } {
+  const words = SERVER_WORDS[fault.reason] ?? SERVER_WORDS.unknown;
+  const tailscale = TAILSCALE_REASONS.includes(fault.reason) && isTailscaleAddress(address);
+  return { title: t(words.title), hint: tailscale ? t("login_error_tailscale_hint") : t(words.hint, { status: fault.status }) };
+}
+
 type Frame = { origin: { x: number; y: number }; size: { width: number; height: number } };
 let loginWatcher: ((part: string, frame: Frame) => void) | null = null;
 
 /**
  * For tests: the frames of the card's parts, each in its parent, as they are laid out
- * ("column", "server", "server.change", "password.box", "password.end", "password.reveal",
- * "proxy", "language").
+ * ("column", "server", "server.head", "server.change", "server.address", "server.error",
+ * "server.details", "password", "password.box", "password.end", "password.reveal",
+ * "password.error", "submit", "foot", "proxy", "language").
  * Read as the page is made; null stops it.
  */
 export function watchLoginLayout(watcher: ((part: string, frame: Frame) => void) | null) {
@@ -44,9 +99,21 @@ export function watchLoginLayout(watcher: ((part: string, frame: Frame) => void)
 export function LoginPage() {
   const password = signal("");
   const busy = signal(false);
-  const err = signal("");
+  // What the last login failed of, until it is cleared (see the top of the file).
+  const fault = signal<LoginFault | null>(null);
+  const passwordFault = () => {
+    const now = fault();
+    return now?.field === "password" ? now : null;
+  };
+  const serverFault = () => {
+    const now = fault();
+    return now?.field === "server" ? now : null;
+  };
+  // The raw error under the server's message: folded away until asked for.
+  const detailsOpen = signal(false);
   const showPassword = signal(false);
   let passwordInput: InputRef | undefined;
+  let serverError: ViewRef | undefined;
   const hostOf = () => {
     try {
       return new URL(origin()).host;
@@ -70,6 +137,28 @@ export function LoginPage() {
   };
 
   const focusPassword = () => queueMicrotask(() => passwordInput?.focus());
+
+  function clearFault() {
+    fault.set(null);
+    detailsOpen.set(false);
+  }
+
+  /**
+   * Says what a login failed of. A connection that failed is first asked about where a host can
+   * tell why (the Android app's native part): the typed password stays as it is meanwhile and after.
+   */
+  async function failed(error: unknown) {
+    const offline = error instanceof ApiError && error.kind === "network";
+    const diagnosis = offline ? connectionDiagnosis(await diagnoseConnection(apiURL("/auth/config"))) : null;
+    const found = classifyLoginFailure(error, diagnosis);
+    detailsOpen.set(false);
+    if (found.field === "password") {
+      fault.set({ field: "password", reason: found.reason as PasswordReason });
+      focusPassword();
+      return;
+    }
+    fault.set({ field: "server", reason: found.reason as ServerReason, status: found.status || 0, detail: String(found.detail || "").slice(0, DETAIL_LIMIT) });
+  }
 
   async function finishLogin() {
     await loadEndpoints();
@@ -103,27 +192,26 @@ export function LoginPage() {
     if (!password().trim()) {
       // A console without a password needs none: pressing Log in is enough, also after a logout.
       busy.set(true);
-      err.set("");
+      clearFault();
       try {
         if (await ensureConsoleSession({ manual: true })) {
           await finishLogin();
           return;
         }
       } catch (e) {
-        err.set((e as Error)?.message || t("login_failed"));
-        busy.set(false);
+        await failed(e);
         return;
       } finally {
         busy.set(false);
       }
     }
     if (!password().trim()) {
-      err.set(t("login_required_password"));
+      fault.set({ field: "password", reason: "required" });
       focusPassword();
       return;
     }
     busy.set(true);
-    err.set("");
+    clearFault();
     try {
       const body = await apiFetch("/auth/login", { method: "POST", body: { password: password() }, noAuth: true });
       authState.token = body.access_token || "";
@@ -132,9 +220,8 @@ export function LoginPage() {
       authState.save();
       await finishLogin();
     } catch (e) {
-      err.set((e as Error)?.message || t("login_failed"));
+      await failed(e);
       busy.set(false);
-      focusPassword();
       return;
     }
     busy.set(false);
@@ -152,7 +239,6 @@ export function LoginPage() {
       return;
     }
     busy.set(true);
-    err.set("");
     try {
       if (await ensureConsoleSession()) {
         await finishLogin();
@@ -168,71 +254,129 @@ export function LoginPage() {
   // Vue: centred, 24/16 padding and 10vh under it; on phones (<=480) it sits 12vh from the top.
   const phone = () => windowSize().width <= 480;
   const probe = loginWatcher;
+  const words = () => {
+    const now = serverFault();
+    return now ? serverFaultWords(now, server()) : { title: "", hint: "" };
+  };
   return (
-    <View
-      class={`flex-1 items-center px-4 ${phone() ? "" : "justify-center"}`}
-      style={phone() ? { paddingTop: windowSize().height * 0.12 } : { paddingTop: 24, paddingBottom: windowSize().height * 0.1 }}
-    >
-      <View class="w-full gap-4" style={{ maxWidth: 400 }} onLayout={probe ? (event) => probe("column", event.bounds) : undefined}>
-        {/* The brand: the mark alone, centred over the card. Its name is what screen readers read. */}
-        <View class="items-center pb-2">
-          <Image
-            class="overflow-hidden"
-            src={loginLogo}
-            role="header"
-            accessibilityLabel="Mister Morph"
-            testID="login-logo"
-            style={{ width: 48, height: 48 }}
-          />
-        </View>
-        {/* On the card's fill, as the settings panels are, not the page's paper. */}
-        <ObserveSection variant="boxed" class="bg-card" title={t("login_subtitle")} gap={0}>
-          {/* The section's own 16pt padding, no more: the labels start on the title's edge, and the
-              body has as much room under it as above. */}
-          <View class="gap-4">
-            {/* The console this password is for: its address in full (This computer for the desktop
-                app's own local core), and where it can be chosen (the phone app, which has no
-                console of its own, and the desktop app) the button that sets or changes it. */}
-            <View class="gap-2" testID="login-server" onLayout={probe ? (event) => probe("server", event.bounds) : undefined}>
-              <Text class={FIELD_LABEL}>{t("login_server_label")}</Text>
-              <View class="flex-row items-center gap-3">
+    // The page scrolls: enlarged text, a long address or an error may make the card taller than the
+    // window (or than what the keyboard leaves of it).
+    <Scroll class="flex-1" contentClass="grow" testID="login-scroll">
+      <View
+        class={`grow items-center px-4 ${phone() ? "" : "justify-center"}`}
+        style={phone() ? { paddingTop: windowSize().height * 0.12, paddingBottom: 24 } : { paddingTop: 24, paddingBottom: windowSize().height * 0.1 }}
+      >
+        <View class="w-full gap-4" style={{ maxWidth: 400 }} onLayout={probe ? (event) => probe("column", event.bounds) : undefined}>
+          {/* The brand: the mark, and under it the product's name, the page's title. */}
+          <View class="items-center gap-2 pb-2">
+            <Image class="overflow-hidden" src={loginLogo} testID="login-logo" style={{ width: 48, height: 48 }} />
+            <Text role="header" class="text-center text-lg text-(--text-lg) font-semibold leading-(--leading-24) text-foreground" testID="login-title">
+              Mister Morph
+            </Text>
+          </View>
+          {/* On the card's fill, as the settings panels are, not the page's paper. */}
+          <ObserveSection variant="boxed" class="bg-card" title={t("login_subtitle")} gap={0}>
+            {/* The section's own 16pt padding, no more: the labels start on the title's edge, and the
+                body has as much room under it as above. The spaces between the parts are set here,
+                one by one (see the top of the file), not by a gap. */}
+            <View>
+              {/* The console this password is for: its address in full (This computer for the desktop
+                  app's own local core), and where it can be chosen (the phone app, which has no
+                  console of its own, and the desktop app) the button that sets or changes it, at the
+                  end of the label's row. What a login failed of at the server is told under it. */}
+              <View testID="login-server" onLayout={probe ? (event) => probe("server", event.bounds) : undefined}>
+                <View class="flex-row items-center justify-between gap-3" onLayout={probe ? (event) => probe("server.head", event.bounds) : undefined}>
+                  <Text class={`min-w-0 shrink ${FIELD_LABEL}`}>{t("login_server_label")}</Text>
+                  <If when={canChooseServer()}>
+                    <Button
+                      variant="plain"
+                      size="xs"
+                      label={t(server() || localCore() ? "login_server_change" : "login_server_set")}
+                      disabled={busy()}
+                      // A 48pt target round the 32pt button, which stands 8pt out of the label's row
+                      // above and below, so the row is as tall as the label.
+                      hitSlop={8}
+                      class="-my-2 -mr-[12.8px] shrink-0"
+                      testID="login-server-open"
+                      onLayout={probe ? (event) => probe("server.change", event.bounds) : undefined}
+                      onPress={() => serverOpen.set(true)}
+                    />
+                  </If>
+                </View>
+                {/* The whole width of the card, so an address stays on one line; one too long for the
+                    card wraps and is shown whole. */}
                 <Text
-                  class={`min-w-0 flex-1 text-xs text-(--text-xs) leading-(--leading-17-4) line-clamp-3 ${localCore() ? "" : "font-mono"} ${server() || localCore() ? "text-foreground" : "text-muted-foreground"}`}
+                  class={`mt-2 text-xs text-(--text-xs) leading-(--leading-17-4) ${localCore() ? "" : "font-mono"} ${server() || localCore() ? "text-foreground" : "text-muted-foreground"}`}
                   testID="login-server-address"
+                  onLayout={probe ? (event) => probe("server.address", event.bounds) : undefined}
                 >
                   {localCore() ? t("login_server_local") : server() || t("login_server_none")}
                 </Text>
-                <If when={canChooseServer()}>
-                  <Button
-                    variant="outlined"
-                    size="xs"
-                    label={t(server() || localCore() ? "login_server_change" : "login_server_set")}
-                    disabled={busy()}
-                    hitSlop={6}
-                    class="shrink-0"
-                    testID="login-server-open"
-                    onLayout={probe ? (event) => probe("server.change", event.bounds) : undefined}
-                    onPress={() => serverOpen.set(true)}
-                  />
+                <If when={serverFault()}>
+                  {/* A warning sign and a bold title, so it reads as an error without its colour. */}
+                  <View
+                    role="alert"
+                    class="mt-3 flex-row items-start gap-2"
+                    testID="login-server-error"
+                    ref={(node: ViewRef) => (serverError = node)}
+                    onLayout={(event) => {
+                      probe?.("server.error", event.bounds);
+                      // Into view, under the keyboard's edge or the window's.
+                      serverError?.reveal({ vertical: "nearest", animated: !reduceMotion() });
+                    }}
+                  >
+                    {/* Centred on the title's first line: 20pt, more with enlarged text. */}
+                    <View class="shrink-0 items-center justify-center" style={{ height: 20 * textScale() }}>
+                      <Icon name="PhWarning" size={18} color="danger" />
+                    </View>
+                    <View class="min-w-0 flex-1">
+                      <Text class="text-sm text-(--text-sm) font-bold leading-(--leading-20) text-danger" testID="login-server-error-title">
+                        {words().title}
+                      </Text>
+                      <Text class="text-sm text-(--text-sm) leading-(--leading-20) text-foreground" testID="login-server-error-hint">
+                        {words().hint}
+                      </Text>
+                      <If when={serverFault()?.detail}>
+                        <View class="flex-row">
+                          <Button
+                            variant="plain"
+                            size="xs"
+                            label={t(detailsOpen() ? "login_error_details_hide" : "login_error_details_show")}
+                            // A 48pt target round the 32pt button; its words start on the title's edge.
+                            hitSlop={8}
+                            class="mt-1 -ml-[12.8px]"
+                            testID="login-server-error-details"
+                            onLayout={probe ? (event) => probe("server.details", event.bounds) : undefined}
+                            onPress={() => detailsOpen.update((open) => !open)}
+                          />
+                        </View>
+                        <If when={detailsOpen()}>
+                          <View selectable class="mt-1" testID="login-server-error-raw">
+                            <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">
+                              {serverFault()?.detail}
+                            </Text>
+                          </View>
+                        </If>
+                      </If>
+                    </View>
+                  </View>
                 </If>
               </View>
-            </View>
-            <View>
-              <Text class={`mb-2 ${FIELD_LABEL}`}>{t("login_password_label")}</Text>
-              {/* A fixed slot under the field, so an error never shifts the button. */}
-              <View style={{ minHeight: 44 + 30 }}>
+              <View class="mt-6" onLayout={probe ? (event) => probe("password", event.bounds) : undefined}>
+                <Text class={`mb-2 ${FIELD_LABEL}`}>{t("login_password_label")}</Text>
                 <TextField
                   value={password()}
                   onChange={(value) => {
                     password.set(value);
-                    err.set("");
+                    // Only the password's own line: what was said of the server stays.
+                    if (passwordFault()) clearFault();
                   }}
                   onSubmit={() => void submit()}
                   // No placeholder: the label above already says Password, the card's title Console.
                   accessibilityLabel={t("login_password_label")}
                   masked={!showPassword()}
                   disabled={busy()}
-                  error={err()}
+                  invalid={Boolean(passwordFault())}
                   testID="login-password"
                   inputRef={(node) => (passwordInput = node)}
                   onBoxLayout={probe ? (event) => probe("password.box", event.bounds) : undefined}
@@ -261,21 +405,45 @@ export function LoginPage() {
                     </View>
                   }
                 />
+                <If when={passwordFault()}>
+                  {/* One line, with a sign and in a heavier weight than a hint's. */}
+                  <View
+                    role="alert"
+                    class="mt-1.5 flex-row items-start gap-1.5"
+                    testID="login-password-error"
+                    onLayout={probe ? (event) => probe("password.error", event.bounds) : undefined}
+                  >
+                    <View class="shrink-0 items-center justify-center" style={{ height: 17.4 * textScale() }}>
+                      <Icon name="PhWarningCircle" size={14} color="danger" />
+                    </View>
+                    <Text class="min-w-0 flex-1 text-xs text-(--text-xs) font-medium leading-(--leading-17-4) text-danger">
+                      {t(PASSWORD_LINES[passwordFault()!.reason])}
+                    </Text>
+                  </View>
+                </If>
               </View>
-              <Button variant="primary" size="md" block label={t("login_button")} loading={busy()} testID="login-submit" onPress={() => void submit()} />
+              <View class="mt-5" onLayout={probe ? (event) => probe("submit", event.bounds) : undefined}>
+                <Button variant="primary" size="md" block label={t("login_button")} loading={busy()} testID="login-submit" onPress={() => void submit()} />
+              </View>
             </View>
-          </View>
-        </ObserveSection>
-        {/* Outside the card, on the card's edge as the brand mark is: the word ends where the card
-            does, its hover pill (px-2) reaching past it. The desktop app's network proxy is the
-            same on the card's other edge (nothing there in a browser or the phone app): a proxy
-            may be what reaching the console needs, so it is set before logging in. */}
-        <View class="-mx-1.5 flex-row flex-wrap items-center justify-between gap-2">
-          <View class="shrink-0" onLayout={probe ? (event) => probe("proxy", event.bounds) : undefined}>
-            <NetworkProxyEntry />
-          </View>
-          <View class="ml-auto shrink-0" onLayout={probe ? (event) => probe("language", event.bounds) : undefined}>
-            <LanguageSelector />
+          </ObserveSection>
+          {/* Outside the card and centred under it: the language, and before it in the desktop app
+              its network proxy (nothing there in a browser or the phone app): a proxy may be what
+              reaching the console needs, so it is set before logging in. */}
+          <View
+            class="flex-row flex-wrap items-center justify-center gap-2"
+            testID="login-foot"
+            onLayout={probe ? (event) => probe("foot", event.bounds) : undefined}
+          >
+            {/* Only where there is one: an empty slot and the row's gap would push the language off centre. */}
+            <If when={hasFeature("networkProxy")}>
+              <View class="shrink-0" onLayout={probe ? (event) => probe("proxy", event.bounds) : undefined}>
+                <NetworkProxyEntry />
+              </View>
+            </If>
+            <View class="shrink-0" onLayout={probe ? (event) => probe("language", event.bounds) : undefined}>
+              <LanguageSelector />
+            </View>
           </View>
         </View>
       </View>
@@ -286,11 +454,13 @@ export function LoginPage() {
           onSaved={() => {
             serverOpen.set(false);
             server.set(serverOf());
+            // Another server (or the same one, looked at again): what was said of the last one is over.
+            if (serverFault()) clearFault();
             // A console without a password logs in by itself.
             void start();
           }}
         />
       </If>
-    </View>
+    </Scroll>
   );
 }
