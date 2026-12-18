@@ -223,7 +223,7 @@ test("the phone app has no automatic-updates switch, and keeps the versions, the
   expect(app.openedUrls()).toEqual([apk]);
 });
 
-test("on a remote server the desktop app hides its automatic-updates switch", async () => {
+test("on a remote server an older desktop app without desktopAutoUpdate hides its automatic-updates switch", async () => {
   const { app, calls } = await openConsole({
     runtime: "desktop",
     features: [...FEATURES, "remoteServer"],
@@ -240,4 +240,44 @@ test("on a remote server the desktop app hides its automatic-updates switch", as
   expect(app.count("id:settings-update-auto")).toBe(0);
   expect(app.texts()).not.toContain("Automatic updates");
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
+});
+
+test("with desktopAutoUpdate, the desktop app shows and saves automatic updates locally even on a remote server, and offers Restart to update", async () => {
+  let savedEnabled = false;
+  const { app, calls } = await openConsole({
+    runtime: "desktop",
+    features: [...FEATURES, "remoteServer", "desktopAutoUpdate"],
+    kv: { [MOBILE_SERVER_KEY]: "https://morph.example.com" },
+    location: "/e/default/settings/system",
+    host: {
+      "morph.desktop.getAutoUpdate": () => ({ enabled: savedEnabled, channel: "community" }),
+      "morph.desktop.setAutoUpdate": (data: unknown) => {
+        savedEnabled = Boolean((data as { enabled?: boolean })?.enabled);
+        return { enabled: savedEnabled, channel: "community" };
+      },
+      "morph.desktop.checkUpdate": INSTALLABLE,
+      "morph.desktop.installUpdate": { ok: true, version: "1.0.0" },
+    },
+    api: {
+      "GET /proxy:/todo/tasks": { body: { items: [] } },
+      "GET /proxy:/tasks": { body: { items: [] } },
+      "GET /proxy:/topics": { body: { items: [] } },
+      "GET /settings/auto-update": { body: { ...AUTO_UPDATE, auto_update: { enabled: true, channel: "community" } } },
+      "POST /settings/auto-update/check": { body: SERVER },
+    },
+  });
+  await app.waitFor("Installed: v0.9.0");
+  expect(app.count("id:settings-update-auto")).toBe(1);
+  expect(app.texts()).toContain("Automatic updates");
+
+  // Toggling persists via desktop host RPC and never sends PUT /settings/auto-update to the remote server.
+  await app.press("id:settings-update-auto");
+  await app.waitUntil(() => app.host.calls().some((call) => call.name === "morph.desktop.setAutoUpdate"));
+  expect(app.host.calls().find((call) => call.name === "morph.desktop.setAutoUpdate")?.data).toEqual({ enabled: true });
+  expect(calls.some((call) => call.method === "PUT" && call.path === "/settings/auto-update")).toBe(false);
+
+  // Manual Check for updates offers in-place Restart to update even while connected to a remote server.
+  await app.press("id:settings-update-check");
+  await app.waitFor("Restart to update");
+  expect(app.count("id:settings-update-shell-install")).toBe(1);
 });

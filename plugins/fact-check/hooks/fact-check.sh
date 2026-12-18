@@ -8,6 +8,8 @@
 #                          what is written to standard error as the reason
 set -u
 
+[ "${MISTERMORPH_RUN_SOURCE:-chat}" = "chat" ] || exit 0
+
 data="${MORPH_PLUGIN_DATA:-}"
 [ -n "$data" ] && [ -n "${MISTERMORPH_BIN:-}" ] || exit 0
 # One folder per conversation, named by its key with the awkward characters taken out.

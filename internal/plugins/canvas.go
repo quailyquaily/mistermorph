@@ -71,8 +71,10 @@ type Canvas struct {
 	// Entry is the page's path under the plugin's folder, with forward slashes.
 	Entry string `json:"entry"`
 	// Title names the page in the Console; the plugin's name when the manifest gives none.
-	Title        string         `json:"title"`
-	Capabilities []string       `json:"capabilities,omitempty"`
+	Title string `json:"title"`
+	// Capabilities mirrors the plugin's effective Capabilities (root capabilities merged with any
+	// legacy canvas.capabilities); JSON views serialize capabilities at the plugin root instead.
+	Capabilities []string       `json:"-"`
 	Actions      []CanvasAction `json:"actions,omitempty"`
 	// Instructions say how a task carries out the actions that have no command.
 	Instructions string `json:"-"`
@@ -135,7 +137,8 @@ func (p *Plugin) readCanvas(m manifest) {
 	if title == "" || len(title) > 64 || strings.ContainsAny(title, "\r\n") {
 		title = p.Name
 	}
-	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Capabilities: claim.Capabilities, Instructions: claim.Instructions, Actions: claim.Actions}
+	p.Capabilities = mergeCapabilities(p.Capabilities, claim.Capabilities)
+	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions}
 }
 
 var errCanvasFileMissing = errors.New("is not there")
@@ -267,7 +270,7 @@ func (s *Store) Canvas(name string) (CanvasView, error) {
 		HTML:         canvasDocument(string(page)),
 		CSP:          CanvasContentSecurityPolicy(),
 		Revision:     canvasRevision(page),
-		Capabilities: append([]string{}, p.Canvas.Capabilities...),
+		Capabilities: append([]string{}, p.Capabilities...),
 		Actions:      append([]CanvasAction{}, p.Canvas.Actions...),
 		CanvasState:  p.canvasState(),
 	}, nil

@@ -2,15 +2,38 @@
 //! where it is, and `auto_update`.
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use yaml_rust2::{Yaml, YamlLoader};
 
 pub const CHECK_UPDATE_ARG: &str = "--check-update";
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AutoUpdate {
     pub enabled: bool,
     /// The release channel to follow; empty means the build channel.
     pub channel: String,
+}
+
+/// Loads the desktop shell's own saved `auto-update.json` preference, when present.
+pub fn load_local_auto_update(path: Option<&Path>) -> Option<AutoUpdate> {
+    let path = path?;
+    let bytes = std::fs::read(path).ok()?;
+    let mut cfg: AutoUpdate = serde_json::from_slice(&bytes).ok()?;
+    cfg.channel = cfg.channel.trim().to_lowercase();
+    Some(cfg)
+}
+
+/// Atomically persists the desktop shell's `auto-update.json` preference.
+pub fn save_local_auto_update(path: Option<&Path>, cfg: &AutoUpdate) -> Result<(), String> {
+    let path = path.ok_or_else(|| "cannot resolve desktop config directory".to_owned())?;
+    let normalized = AutoUpdate {
+        enabled: cfg.enabled,
+        channel: cfg.channel.trim().to_lowercase(),
+    };
+    let mut bytes = serde_json::to_vec_pretty(&normalized).map_err(|e| format!("encode auto-update settings: {e}"))?;
+    bytes.push(b'\n');
+    crate::paths::write_atomic(path, &bytes).map_err(|e| format!("write auto-update settings: {e}"))
 }
 
 /// Reads `auto_update.enabled` and `auto_update.channel` from the YAML config at `path`.
@@ -329,5 +352,32 @@ mod tests {
         assert_eq!(parse_go_bool("True"), Some(true));
         assert_eq!(parse_go_bool("0"), Some(false));
         assert_eq!(parse_go_bool("yes"), None);
+    }
+
+    #[test]
+    fn saves_and_loads_local_auto_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("auto-update.json");
+        assert_eq!(load_local_auto_update(None), None);
+        assert_eq!(load_local_auto_update(Some(&file)), None);
+
+        save_local_auto_update(
+            Some(&file),
+            &AutoUpdate {
+                enabled: true,
+                channel: " Community ".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            load_local_auto_update(Some(&file)),
+            Some(AutoUpdate {
+                enabled: true,
+                channel: "community".into(),
+            })
+        );
+
+        std::fs::write(&file, b"not json").unwrap();
+        assert_eq!(load_local_auto_update(Some(&file)), None);
     }
 }

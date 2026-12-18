@@ -767,6 +767,23 @@ export async function checkDesktopUpdate(channel: string | null = null): Promise
   return await hostChannel.call("morph.desktop.checkUpdate", { channel }, { timeout: 0 });
 }
 /**
+ * Whether this desktop app stores its own local `auto_update` preference (`auto-update.json`) via
+ * `morph.desktop.getAutoUpdate` / `morph.desktop.setAutoUpdate` (available on remote servers too).
+ */
+export const hasDesktopAutoUpdate = () => isDesktop() && hasFeature("desktopAutoUpdate");
+export interface DesktopAutoUpdatePref {
+  enabled?: boolean;
+  channel?: string;
+}
+export async function getDesktopAutoUpdate(): Promise<DesktopAutoUpdatePref> {
+  const answer = await hostChannel.call("morph.desktop.getAutoUpdate", {}, { timeout: 5000 });
+  return answer && typeof answer === "object" ? (answer as DesktopAutoUpdatePref) : {};
+}
+export async function setDesktopAutoUpdate(next: DesktopAutoUpdatePref): Promise<DesktopAutoUpdatePref> {
+  const answer = await hostChannel.call("morph.desktop.setAutoUpdate", next, { timeout: 5000 });
+  return answer && typeof answer === "object" ? (answer as DesktopAutoUpdatePref) : {};
+}
+/**
  * Whether this desktop app installs a downloaded update itself and starts it
  * (`morph.desktop.installUpdate`). An older app does not: the Updates card keeps its download link.
  */

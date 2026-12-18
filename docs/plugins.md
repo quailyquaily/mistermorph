@@ -15,6 +15,9 @@ conversation starts, when a message arrives, around every tool call, and when a 
 
 ```bash
 mistermorph plugins install https://github.com/Innei/artideck   # a git URL
+mistermorph plugins install https://example.com/my-plugin.zip   # a remote .zip archive
+mistermorph plugins install https://example.com/my-plugin/      # an HTTP(S) manifest directory URL
+mistermorph plugins install ./my-plugin.zip                     # a local .zip archive
 mistermorph plugins install ./my-plugin                         # a local folder
 mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
 mistermorph plugins list
@@ -25,29 +28,49 @@ mistermorph plugins config <name>                    # view or edit plugin setti
 mistermorph plugins remove <name>
 ```
 
-- A git source is cloned into `file_state_dir/plugins/<name>` (usually `~/.morph/plugins`).
-  `update` moves it to the source's latest commit.
+- **Git URLs** are cloned into `file_state_dir/plugins/<name>` (usually `~/.morph/plugins`).
+  `update` moves a git plugin to its source's latest commit.
 - A git source is always taken at the newest commit of its default branch: there is no option
   for a tag, a branch or a commit. To stay on one version, check it out yourself and install
   that folder; `update` leaves a linked folder alone.
-- A local folder is linked, not copied: it is read in place, changes to it apply at once, and
-  `remove` leaves the folder alone. Home-relative paths (`~/...`) and `file://` URLs are accepted
-  alongside absolute and relative paths.
+- If `git` is not installed in `PATH` and the source is an HTTPS `github.com/<owner>/<repo>` or
+  `github.com/<owner>/<repo>/tree/<ref>/<folder>` link, `mistermorph` falls back to downloading
+  GitHub's HTTPS `.zip` archive for `<ref>` (or `HEAD`) and extracting the folder without `git`.
+- **`.zip` archives** (local paths, `file://` URLs, HTTP(S) URLs ending in `.zip`, or HTTP(S) URLs
+  answering with `Content-Type: application/zip` / `application/x-zip-compressed` or `PK\x03\x04`
+  bytes) are extracted in pure Go into `file_state_dir/plugins/<name>` (`linked: false`). If all
+  entries live inside a single top-level wrapper folder and the archive root has no manifest,
+  skills or hooks, that wrapper folder is unwrapped automatically. Safety limits reject path
+  traversal (`..`), absolute paths, symlinks, special device files, archives over 32 MiB, total
+  extracted output over 64 MiB, and archives with more than 500 entries. `.sh` files and entries
+  with owner-executable permission bits are extracted with mode `0700`; other files use `0600`.
+  `update` re-fetches remote (or local) `.zip` sources and replaces the installed files in place.
+- **HTTP(S) manifest / directory URLs** work without `git` or packaging a `.zip`: pass either a
+  direct URL to `.../.morph-plugin/plugin.json` or a base directory URL `<base>` where
+  `<base>/.morph-plugin/plugin.json` answers HTTP 200 with a valid JSON manifest. The manifest must
+  declare a non-empty `"files"` list of relative POSIX file paths; `mistermorph` downloads the
+  manifest and every listed file relative to `<base>` (enforcing the 64 MiB / 500-file limits and
+  `0700` on `.sh` files). `update` re-fetches from the stored base URL.
+- **Local folders** are linked, not copied: they are read in place, changes to them apply at once,
+  and `remove` leaves the folder alone. Home-relative paths (`~/...`) and `file://` URLs are
+  accepted alongside absolute and relative paths.
 - Installing a plugin whose name is already installed offers to replace it in place (keeping its
   data folder `file_state_dir/plugins/.data/<name>`), including when switching between a local
-  folder and a git URL (`--yes` or `--replace` skips the question; built-in plugins cannot be
-  replaced).
-- A source is a local folder or a git URL, nothing else: there is no list of plugins to pick one
-  from by name, and a Claude Code marketplace file (`.claude-plugin/marketplace.json`) is not read.
+  folder, archive, HTTP manifest, and git URL (`--yes` or `--replace` skips the question; built-in
+  plugins cannot be replaced).
+- A Claude Code marketplace file (`.claude-plugin/marketplace.json`) is not read: there is no list
+  of plugins to pick one from by name.
 - A plugin kept in a folder of a repository is named by the link to that folder on GitHub
   (`https://github.com/<owner>/<repo>/tree/<branch>/<folder>`). The repository is cloned and the
-  plugin read from the folder; the branch in the link is not used, the default branch is taken.
+  plugin read from the folder (or downloaded as a GitHub `.zip` archive when `git` is unavailable).
   A repository or folder with no manifest, no skills and no hooks is refused.
 - `install` fetches the plugin and reads its manifest first (`.morph-plugin/plugin.json`, else
   `.claude-plugin/plugin.json`), then shows it: name, version, description, where it comes from,
-  its skills, every shell command its hooks run and what it sets in the environment. It installs
-  only when you answer `y`. `--yes` skips the question; without a terminal to ask on, `install`
-  refuses unless `--yes` is given.
+  its skills, every shell command its hooks run and what it sets in the environment. For non-git
+  sources (`.zip`, HTTP manifest, uploaded archive), the preview pins a deterministic `sha256:<hex>`
+  digest over the staged files so approval installs those exact bytes. It installs only when you
+  answer `y`. `--yes` skips the question; without a terminal to ask on, `install` refuses unless
+  `--yes` is given.
 - Installed plugins are listed in `file_state_dir/plugins/plugins.json`. A running agent reads it
   again when it changes: conversations use a new or changed plugin from their next message. It
   also reads a linked folder again when its manifest, its hooks file or its skills change.
@@ -62,58 +85,72 @@ outside the bash tool's deny lists.** Install only plugins you trust, as you wou
 
 ### Built-in plugins
 
-One plugin comes inside the program and is on from the start:
-
-| Plugin | What it does |
-| --- | --- |
-| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one (switch off its `announce` setting in **Settings › Plugins** to keep collecting badges silently); ask it for your achievements to see them all. There are 64; one you have not earned yet is a secret, and the agent is not told what it is either. It has a [page](#a-page-in-the-console): a wall of paper medals you move by dragging, where pressing a medal brings it forward to be turned by hand, and one not yet earned is only its outline. The page shows and does nothing else: it declares no action. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
-
-A built-in plugin is listed with the others, with `built in` as its source. It can be switched
-off (`mistermorph plugins disable achievements`, or its switch in the Console) but not updated or
-removed: it changes with the program. Its files are written to `file_state_dir/plugins/.builtin`
-so its hooks can run. On a machine without `bash` there are no built-in plugins.
+No plugins come pre-installed by default. If a build embeds folders under
+`internal/plugins/builtin/`, each is listed with `built in` as its source (unpacked to
+`file_state_dir/plugins/.builtin` when `bash` is available) and can be switched off, but not
+updated or removed.
 
 ### Plugins in this repository
 
-The repository's `plugins/` folder keeps a few more, small enough to read in a minute and meant
-to be copied from. They are not installed by default:
+The repository's `plugins/` folder keeps example plugins, small enough to read quickly and meant to
+be installed on demand or copied from. None of them are installed by default:
 
 ```bash
-mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
+mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/achievements
 ```
 
 | Plugin | What it does |
 | --- | --- |
+| `achievements` | Counts what happens in your conversations and unlocks badges (your first message, a late night, seven days running, ...). The agent tells you when you earn one (switch off its `announce` setting in **Settings › Plugins** to keep collecting badges silently); ask it for your achievements to see them all. There are 64; one you have not earned yet is a secret, and the agent is not told what it is either. It has a [page](#a-page-in-the-console): a wall of paper medals you move by dragging, where pressing a medal brings it forward to be turned by hand, and one not yet earned is only its outline. The page shows and does nothing else: it declares no action. Its counts are plain text files in `file_state_dir/plugins/.data/achievements`. |
 | `fact-check` | When an answer states two or more figures (years, percentages, amounts) and the agent used no tool in that reply, the answer goes back once: check them or say which are unsure. Figures the person wrote themselves do not count. |
 | `daily-mood` | Gives the agent a mood for the day on top of its persona: the same in every conversation of a day, another one tomorrow. |
 | `take-care` | Tells the agent when it is between 1 and 5 at night on its machine, or when you have been talking for three hours without a pause, so it can suggest a break. Once a night, once a stretch. |
 
 ### In the Console
 
-**Settings › Plugins** does the same for the selected agent: the list with a switch per plugin,
-`+` to install (or upgrade an existing plugin in place, keeping its data) from a git URL or a folder on the agent's machine (typed, with `~/...` or `file://`, or picked with the folder browser), and a plugin's skills, hooks and unused parts with **Update** and
-**Remove** when it is opened. `+` asks for the source, then **Preview** has the agent fetch the
-plugin and shows it as a conversation's install card does, with every command its hooks run;
-**Install** (or **Update**, when a plugin of that name is already installed) installs exactly what was shown. Choosing **Update** on an installed git plugin previews the new commit and its hooks the same way before replacing it. A plugin that
-has a [page](#a-page-in-the-console) names it there, with **Open** to preview it. Each change is
-sent as it is made. An agent that is older than this page, or reached through one, answers with an
-error there.
+**Settings › Plugins** manages plugins for the selected agent: a list with a switch per plugin,
+`+` to install (or upgrade an existing plugin in place, keeping its data), and a plugin's skills,
+hooks, configuration and unused parts with **Update** and **Remove** when opened.
 
-The routes behind it are `GET /settings/plugins` and `POST /settings/plugins/preview` (a `source`, or `name` to preview an update of an installed git plugin;
-answers with the preview), `/install` (a preview's `preview_id`, `name`, `source` and `commit`, plus optional `replace` and `keep_enabled`:
-nothing is installed from a source alone), `/update`, `/remove`, `/enable` and `/config` (`{"name", "values"?, "secrets"?, "unset"?}`), and for a plugin's page `GET /settings/plugins/canvas` and
-`/canvas/state` and `POST /settings/plugins/canvas/action`, on the Console's API and on each runtime's.
+The **Add Plugin** drawer separates remote URLs from local loading:
+
+- **Plugin URL** accepts a Git repository, GitHub folder link, `.zip` archive URL, or HTTP(S)
+  plugin manifest/directory URL. Pressing Enter or **Preview** fetches the plugin and shows its
+  preview card (including every hook command) before installing.
+- **Upload ZIP file** picks a local `.zip` archive on your device, uploads it to
+  `POST /settings/plugins/preview-archive` (up to 32 MiB), and opens the preview card directly.
+  Installed uploads are stored with `kind: "archive"` and do not show **Update** because they have
+  no remote source URL.
+- **Load from folder** opens the folder picker on the agent's machine and previews the chosen
+  directory directly (installing it as a linked folder).
+
+Choosing **Update** on an installed git, remote `.zip`, or HTTP manifest plugin previews the new
+version and its hooks before replacing it. A plugin that has a [page](#a-page-in-the-console)
+names it there, with **Open** to preview it. Each change is sent as it is made. An agent that is
+older than this page, or reached through one, answers with an error there.
+
+The routes behind it are `GET /settings/plugins`, `POST /settings/plugins/preview` (a `source`, or
+`name` to preview an update of an installed updatable plugin; answers with the preview),
+`POST /settings/plugins/preview-archive` (accepts `multipart/form-data` with file field `"file"` or
+a raw `application/zip` body up to 32 MiB and answers `{"ok": true, "preview": ...}`),
+`/install` (a preview's `preview_id`, `name`, `source` and `commit`, plus optional `replace` and
+`keep_enabled`: nothing is installed from a source alone), `/update`, `/remove`, `/enable` and
+`/config` (`{"name", "values"?, "secrets"?, "unset"?}`), and for a plugin's page
+`GET /settings/plugins/canvas` and `/canvas/state` and `POST /settings/plugins/canvas/action`, on
+the Console's API and on each runtime's.
 
 ### In a conversation
 
 In the Console's chat, the agent can install a plugin from a URL, with the person approving what
 it read first. It has two tools for this, in the Console only:
 
-- `plugin_install_preview` takes `source` (an `https` git URL, or the github.com link of the
-  repository or of the plugin's folder in it; never a local folder). It fetches the plugin
-  into `<state>/plugins/.staging`, pins the commit, and returns the name, version, skills, every
-  hook command, the environment it sets, any canvas page and capabilities it claims, and the parts
-  not used. Nothing is installed.
+- `plugin_install_preview` takes `source` (an `https://` git URL, GitHub repository or folder link,
+  `https://` `.zip` URL, or `https://` plugin manifest/directory URL; never a local path or plain
+  `http://` URL, and private/loopback/link-local/CGNAT/internal targets are blocked on every
+  connection and redirect hop). It fetches the plugin into `<state>/plugins/.staging`, pins the
+  commit (or `sha256:<hex>` digest for non-git sources), and returns the name, version, skills,
+  every hook command, the environment it sets, any canvas page and capabilities it claims, and the
+  parts not used. Nothing is installed.
 - `plugin_install` takes the preview's `preview_id`, `name`, `source` and `commit`, plus optional
   `replace: true` when upgrading an already installed plugin (keeping its data). It always asks
   for approval, whatever the guard's settings. The approval card shows the preview; approving
@@ -179,6 +216,13 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
 {
   "name": "demo",
   "version": "1.0.0",
+  "files": [
+    "hooks/hooks-morph.json",
+    "hooks/run.sh",
+    "skills/greet/SKILL.md",
+    "canvas/index.html"
+  ],
+  "capabilities": ["voice"],
   "skills": "./skills/",
   "hooks": "./hooks/hooks-morph.json",
   "env": { "DEMO_CONFIG": "${MORPH_PLUGIN_ROOT}/config.json" },
@@ -186,6 +230,18 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
 }
 ```
 
+- `files` is an optional list of relative POSIX file paths inside the plugin root. Entries must not
+  be empty, start with `/`, contain `\`, `.` or `..` segments, control characters, duplicates, or
+  `.git/...` paths. Whenever a native manifest declares `files`, `mistermorph` verifies during
+  loading that every listed file exists as a regular file inside the plugin root; HTTP-hosted
+  plugin directories require a non-empty `files` array so the installer knows which files to fetch.
+- `capabilities` is an optional list of host bridges and context permissions the plugin requests at
+  the plugin root (legacy `canvas.capabilities` is still accepted for compatibility and merged into
+  the plugin's `capabilities`). Currently `"voice"` is supported: when declared and the plugin's
+  page is open on a conversation, the Console proxies button-driven voice turns (host microphone
+  recording, `/voice/transcribe`, task submission, and streaming `/voice/speech` playback with
+  real-time level events) over the web view's message bridge without exposing tokens or network
+  access to the page.
 - `hooks` names a hooks file in the same format as Claude Code's (or holds the hooks inline). When
   it is set, `hooks/hooks.json` is not read, so each agent keeps its own file.
 - `env` adds variables to the plugin's hooks and to the commands the agent runs with its shell
@@ -233,10 +289,12 @@ A native manifest can declare a `config` array of settings that the person fills
   - Any field that also declares `"env": "<VAR_NAME>"` (subject to the same reserved-variable rules as top-level `env`) sets `<VAR_NAME>` both in the plugin's hooks/Canvas commands and in the conversation's shell tools (`bash`), so helper scripts invoked by a plugin's skills can read it without exposing secrets in prompts.
   - Saving a plugin's configuration refreshes the plugin runtime stamp so active conversations re-run `SessionStart` hooks with the new values on their next message.
 
-Plugin hooks apply to the run that answers the person: subtasks (`spawn`) get neither plugin
-skills nor hooks, while awareness runs (heartbeat, `/poke` and scheduled jobs) get enabled
-plugins' skills (`$<plugin>:<skill>`), `MISTERMORPH_STATE_DIR` and `env` without running hooks
-(and `MISTERMORPH_SESSION_ID` when recorded under a topic).
+Plugin hooks and skills vary by run kind (`MISTERMORPH_RUN_SOURCE`):
+
+- **Interactive chat (`chat`)**: full plugin skills, tool `env`, and all hook events (`SessionStart` with `source: "startup"`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` / `PostToolUseFailure`, `Stop`).
+- **Scheduled jobs (`cron`) and `/poke` runs (`poke`)**: enabled plugins' skills (`$<plugin>:<skill>`), tool `env`, and `SessionStart` (`source: "cron"` or `"poke"` — un-matchered bootstrap hooks run once per job topic / poke session while `"matcher": "startup"` hooks are skipped), `PreToolUse`, `PostToolUse` / `PostToolUseFailure`, and `Stop` hooks. `UserPromptSubmit` is skipped because scheduled prompts and `/poke` payloads are not human chat messages.
+- **Heartbeat (`heartbeat`)**: stays hook-free — enabled plugins' skills (`$<plugin>:<skill>`), `MISTERMORPH_STATE_DIR`, plugin `env`, and `MISTERMORPH_RUN_SOURCE=heartbeat`, with zero hook subprocesses.
+- **Subtasks (`spawn`)**: neither plugin skills nor hooks.
 
 ### A page in the Console
 
@@ -247,7 +305,6 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 "canvas": {
   "entry": "canvas/index.html",
   "title": "Reading list",
-  "capabilities": ["voice"],
   "instructions": "ask {id}: tell the person in two sentences what the article with that id is about.",
   "actions": [
     {
@@ -263,17 +320,14 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 
 - `entry` is an HTML file inside the plugin's folder, of at most 1 MB (`1024 KB`). `title` names it in the
   Console; without one the plugin's name does. (The `state.json` file it reads stays at most 256 KB.)
-- `capabilities` is an optional list of host bridges the page may use. Currently `"voice"` is
-  supported: when declared and the page is open on a conversation, the Console proxies button-driven
-  voice turns (host microphone recording, `/voice/transcribe`, task submission, and streaming
-  `/voice/speech` playback with real-time level events) over the web view's message bridge without
-  exposing tokens or network access to the page.
+- Host capabilities (such as `"voice"`) are declared at the manifest root under `"capabilities"`
+  rather than inside `canvas` (legacy `canvas.capabilities` remains accepted as a fallback).
 - `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
   digits and underscores, starting with a letter), a JSON Schema for its arguments (`schema`;
   without one any object is taken), and `confirm` (default true: the Console asks the person
   first). It may also have a `command`, and a `timeout` for it in seconds (default 30, at most
-  120). A page that only shows declares none: the built-in `achievements` plugin claims just
-  `entry` and `title`.
+  120). A page that only shows declares none: the `achievements` plugin in `plugins/achievements`
+  claims just `entry` and `title`.
 - `instructions` say how a task carries out the actions that have no command, in at most 8 KB.
 - Without the claim there is no page: a plugin's folder is never searched for one. A claim that
   does not read (a path outside the plugin, a missing file, not an HTML file, an unknown capability,
@@ -482,9 +536,10 @@ without one). It gets a JSON object on standard input and these variables:
 | `CLAUDE_PLUGIN_ROOT` | The plugin's folder. Also replaced where a command writes `${CLAUDE_PLUGIN_ROOT}`. |
 | `CLAUDE_PLUGIN_DATA` | A folder the plugin may keep data in (`file_state_dir/plugins/.data/<name>`), kept across updates. |
 | `CLAUDE_PROJECT_DIR` | The conversation's workspace. |
-| `MISTERMORPH_SESSION_ID` | The conversation's key, such as `console:<topic id>`. |
+| `MISTERMORPH_SESSION_ID` | The conversation's key, such as `console:<topic id>` (or `console:_cron_<job id>` for a scheduled job topic). |
 | `MISTERMORPH_STATE_DIR` | The agent's state folder. |
 | `MISTERMORPH_BIN` | The running `mistermorph` program's own path, for a program that calls it back. |
+| `MISTERMORPH_RUN_SOURCE` | What kind of run started the hook or shell command: `chat` (interactive conversation), `cron` (scheduled job), `poke` (`/poke` run), or `heartbeat` (heartbeat shell tools; heartbeat runs no hooks). |
 
 The rest of the environment is the bash tool's (PATH, HOME and a short allowlist), not the
 agent's own.
@@ -502,8 +557,8 @@ Every input has `session_id` (a UUID that stays the same for the conversation), 
 
 | Event | When | Input | What its output does |
 | --- | --- | --- | --- |
-| `SessionStart` | The first message of a conversation since the agent started, or since the installed plugins changed. Matcher: `startup`. | `source: "startup"` | Its context is added to the system prompt of every run of the conversation. |
-| `UserPromptSubmit` | Each message that starts a run. | `prompt` | Its context is a note placed before the message. A block cannot stop the message here: its reason is given to the model as a note. |
+| `SessionStart` | The first run of a conversation (or scheduled job topic / `/poke` session) since the agent started, or since the installed plugins changed. Matcher: `startup` on interactive chats, `cron` on scheduled jobs, `poke` on `/poke` runs (an empty matcher matches all of them). | `source: "startup"`, `"cron"`, or `"poke"` | Its context is added to the system prompt of every run of the session. |
+| `UserPromptSubmit` | Each human message that starts an interactive chat run (skipped on scheduled jobs and `/poke` runs). | `prompt` | Its context is a note placed before the message. A block cannot stop the message here: its reason is given to the model as a note. |
 | `PreToolUse` | Before each tool call. Matcher: the tool's name. | `tool_name`, `tool_input`, `tool_use_id` | A block (`exit 2`, `decision: "block"`, or `permissionDecision: "deny"`) refuses the call; the model gets the reason. |
 | `PostToolUse`, `PostToolUseFailure` | After each tool call. Matcher: the tool's name. | the same, with `tool_response` or `error` | Context and a block's reason are added to what the model reads as the tool's result. |
 | `Stop` | When a run is about to end with its answer. | `stop_hook_active`, `last_assistant_message` | A block keeps the run going with the reason as a message, at most three times per run. |

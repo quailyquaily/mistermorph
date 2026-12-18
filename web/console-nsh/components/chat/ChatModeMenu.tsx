@@ -2,7 +2,7 @@
 // topics). One or the other, kept on this device (lib/stores/chatModeStore.js); the same choice is
 // in Settings › General and in Setup's appearance step, as the cards themselves (`ChatModeCards`; Settings folds them into a row and a dialog, components/settings/ChatModeSetting.tsx). Shown as a small caret beside the page's title, only where Solo exists.
 //
-// Each mode is a card: a small drawing of it (Solo: one conversation branching into threads;
+// Each mode is a card (components/shared/ModeCard.tsx): a small drawing of it (Solo: one conversation branching into threads;
 // Topics: a list of rows, one picked), its name and a line on what it is, and a tick at the end of the chosen one.
 // The chosen card is tinted, with a darker hairline and a soft halo round it. On the desktops the
 // cards are a menu's radio items in a popup with the dialogs' 18pt corners (the cards' 9pt nested
@@ -10,10 +10,11 @@
 // (`PopupSheet`), whose rows have the same nested corners, and the mode changes once the paper has
 // gone, so it does not vanish with the trigger it came from.
 import type { CanvasRenderingContext2D, JSX } from "nsh";
-import { Canvas, signal, Text, token, View } from "nsh";
+import { Canvas, signal, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem } from "nsh/base";
-import { Icon, MENU_POPUP_STYLE, MENU_STARTING, MenuIconTrigger, POPUP_ROW_RADIUS, PopupSheet, popupSheets, trackPopup } from "../ui";
+import { MENU_POPUP_STYLE, MENU_STARTING, MenuIconTrigger, PopupSheet, popupSheets, trackPopup } from "../ui";
 import { cornersClass, DIALOG_CORNERS } from "../corners";
+import { MODE_ART_HEIGHT, MODE_ART_WIDTH, ModeCardBody, modeCardClass as cardClass, modeCardHalo as halo } from "../shared/ModeCard";
 import { withAlpha } from "../motion/color";
 import { translate } from "../../lib/core/context.js";
 import { chatModeState } from "../../lib/stores/index.js";
@@ -30,13 +31,8 @@ const MODES: { id: ChatMode; label: () => string; note: () => string }[] = [
 const chosen = (mode: ChatMode) => (mode === "solo" ? chatModeState.mode === "solo" : chatModeState.mode !== "solo");
 
 /** The drawing's plate, in points; Settings' Theme row shows its picture at the same size (ThemePicker.tsx). */
-export const ART_WIDTH = 118;
-export const ART_HEIGHT = 66;
-
-const CARD_CORNERS = cornersClass(POPUP_ROW_RADIUS);
-const CARD_BOX = `flex-row items-center gap-4 ${CARD_CORNERS} border py-3.5 pl-3 pr-4 transition-colors duration-120`;
-// The chosen card's halo: 3pt round its hairline.
-const halo = (selected: boolean) => (selected ? { boxShadow: `0 0 0 3px ${String(token("selection-strong"))}` } : {});
+export const ART_WIDTH = MODE_ART_WIDTH;
+export const ART_HEIGHT = MODE_ART_HEIGHT;
 
 /** A pill of `h` points at (`x`, `y` its middle) `w` long: a line with round ends. */
 function bar(cx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string) {
@@ -137,29 +133,6 @@ export function currentChatMode() {
   return { id: mode.id, label: mode.label(), note: mode.note() };
 }
 
-/** A card's content: the drawing, the name and its line, the tick when chosen. */
-function ModeCardBody(props: { mode: ChatMode; label: string; note: string; selected: boolean }) {
-  return (
-    <>
-      <ChatModeArt mode={props.mode} />
-      <View class="flex-1 gap-0.5">
-        <Text class="text-(--text-15) leading-(--leading-22) font-semibold text-foreground">{props.label}</Text>
-        <Text class="text-(--text-13) leading-(--leading-21) text-muted-foreground">{props.note}</Text>
-      </View>
-      {/* The themes' tick (ThemePicker's cards): on the chosen card only, its place kept on the other. */}
-      <View
-        accessibilityElementsHidden
-        class={`size-5 shrink-0 items-center justify-center rounded-full bg-primary transition-opacity duration-120 ${props.selected ? "opacity-100" : "opacity-0"}`}
-      >
-        <Icon name="PhCheck" size={12} color="primary-foreground" />
-      </View>
-    </>
-  );
-}
-
-const cardClass = (selected: boolean) =>
-  `${CARD_BOX} ${selected ? "border-primary-line bg-selection" : "border-line-faint bg-card hover:bg-hover-soft"}`;
-
 /**
  * The two cards as a radio group on the page itself: Setup's appearance step shows it as it
  * is, Settings › General's Chat mode in its dialog, and the phone's paper holds it. A press changes the mode at
@@ -191,7 +164,7 @@ export function ChatModeCards(props: {
           class={`${cardClass(chosen(mode.id))} active:bg-hover`}
           style={halo(chosen(mode.id))}
         >
-          <ModeCardBody mode={mode.id} label={mode.label()} note={mode.note()} selected={chosen(mode.id)} />
+          <ModeCardBody art={<ChatModeArt mode={mode.id} />} label={mode.label()} note={mode.note()} selected={chosen(mode.id)} />
         </BaseButton>
       ))}
     </View>
@@ -265,7 +238,7 @@ export function ChatModeMenu(props: { testID?: string; trigger?: JSX.Element }) 
             // between the cards are their margins, so the chosen one's halo is inside the clip.
             class={`${cardClass(chosen(mode.id))} ${chosen(mode.id) ? "ring-3 ring-selection-strong" : "focus:bg-hover"} mx-2 ${index > 0 ? "mt-2.5 mb-2" : "mt-2"}`}
           >
-            <ModeCardBody mode={mode.id} label={mode.label()} note={mode.note()} selected={chosen(mode.id)} />
+            <ModeCardBody art={<ChatModeArt mode={mode.id} />} label={mode.label()} note={mode.note()} selected={chosen(mode.id)} />
           </MenuItem>
         ))}
       </Menu>

@@ -11,7 +11,10 @@
 //   and the primary action (Open, Preview, Install/Update) on the right.
 import type { JSX } from "nsh";
 import { batch, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
-import { endpointApiFetch } from "../../lib/core/context.js";
+import { API_BASE, authState, endpointApiFetch } from "../../lib/core/context.js";
+import { CONSOLE_LOCAL_ENDPOINT_REF } from "../../lib/core/endpoints";
+import { pickFiles, releaseFile, uploadFile } from "../../lib/platform";
+import { proxyURL } from "../chat/files";
 import { Button, Icon, MessageDialog, Modal, SidePane, Skeleton, TextField } from "../ui";
 import { SCROLLBAR } from "../motion";
 import { PluginCanvasView } from "../plugins/PluginCanvasView";
@@ -30,12 +33,15 @@ import { CARD_CORNERS } from "../corners";
 export interface PluginItem {
   name: string;
   source: string;
+  /** Transport kind: "" / "git", "zip", "manifest", or "archive" (uploaded one-shot ZIP). */
+  kind?: string;
   linked?: boolean;
   // Comes inside the program: switched on and off, never updated or removed here.
   builtin?: boolean;
   enabled: boolean;
   version?: string;
   description?: string;
+  capabilities?: string[];
   skills: { name: string; description?: string }[];
   hooks: string[];
   skipped?: string[];
@@ -206,8 +212,8 @@ export function PluginsPanel(props: PluginsPanelProps) {
     });
   };
 
-  async function previewSource() {
-    const from = untracked(source).trim();
+  async function previewSource(override?: string) {
+    const from = (override ?? untracked(source)).trim();
     if (!from) {
       paneError.set(t("settings_plugins_error_source_required"));
       return;
@@ -215,15 +221,66 @@ export function PluginsPanel(props: PluginsPanelProps) {
     if (untracked(busy)) return;
     const ref = props.endpointRef;
     batch(() => {
-      working.set("preview");
+      working.set(override !== undefined ? "folder" : "preview");
       paneError.set("");
     });
     try {
       const payload = await endpointApiFetch(ref, "/settings/plugins/preview", { method: "POST", body: { source: from } });
-      if (untracked(paneFor) === ADD && untracked(source).trim() === from) preview.set(payload?.preview ?? null);
+      if (untracked(paneFor) === ADD && (override !== undefined || untracked(source).trim() === from)) {
+        preview.set(payload?.preview ?? null);
+      }
     } catch (err: any) {
       if (untracked(paneFor) === ADD) paneError.set(String(err?.message || err));
     } finally {
+      working.set("");
+    }
+  }
+
+  async function uploadZipArchive() {
+    if (untracked(busy)) return;
+    const ref = props.endpointRef;
+    paneError.set("");
+    let picked;
+    try {
+      picked = await pickFiles({ accept: ".zip,application/zip", multiple: false });
+    } catch (err: any) {
+      if (untracked(paneFor) === ADD) paneError.set(String(err?.message || err));
+      return;
+    }
+    const file = picked[0];
+    if (!file) return;
+    batch(() => {
+      working.set("upload");
+      paneError.set("");
+    });
+    try {
+      const url =
+        String(ref || "").trim() === CONSOLE_LOCAL_ENDPOINT_REF
+          ? `${API_BASE}/settings/plugins/preview-archive`
+          : proxyURL(ref, "/settings/plugins/preview-archive");
+      const headers: Record<string, string> = authState.token ? { Authorization: `Bearer ${authState.token}` } : {};
+      const result = await uploadFile(file, {
+        url,
+        method: "POST",
+        headers,
+        field: "file",
+      });
+      let parsed: any = {};
+      try {
+        parsed = result.body ? JSON.parse(result.body) : {};
+      } catch {
+        parsed = {};
+      }
+      if (!result.ok) {
+        const message = String(parsed?.error || result.body?.trim() || result.statusText || `HTTP ${result.status}`);
+        if (untracked(paneFor) === ADD) paneError.set(message);
+        return;
+      }
+      if (untracked(paneFor) === ADD) preview.set(parsed?.preview ?? null);
+    } catch (err: any) {
+      if (untracked(paneFor) === ADD) paneError.set(String(err?.message || err));
+    } finally {
+      releaseFile(file);
       working.set("");
     }
   }
@@ -282,10 +339,13 @@ export function PluginsPanel(props: PluginsPanelProps) {
 
   const hasPage = () => paneFor() !== ADD && Boolean(opened()?.canvas && opened()?.enabled && active());
   const removable = () => paneFor() !== ADD && !preview() && Boolean(opened()) && !opened()?.builtin;
-  const updatable = () => removable() && !opened()?.linked;
+  const updatable = () => removable() && !opened()?.linked && opened()?.kind !== "archive";
+  const openedCapabilities = () =>
+    Array.from(new Set([...(opened()?.capabilities ?? []), ...(opened()?.canvas?.capabilities ?? [])].filter(Boolean)));
   const hasSpecs = () =>
     Boolean(
-      opened()?.skills.length ||
+      openedCapabilities().length ||
+        opened()?.skills.length ||
         opened()?.canvas ||
         opened()?.hooks.length ||
         opened()?.skipped?.length ||
@@ -401,43 +461,53 @@ export function PluginsPanel(props: PluginsPanelProps) {
                     else={
                       <View class="gap-3.5">
                         <TextField
-                          label={t("settings_plugins_source")}
+                          label={t("settings_plugins_source_url")}
                           value={source()}
                           clearable={Boolean(source())}
-                          placeholder="https://github.com/owner/repo"
+                          placeholder="https://..."
                           disabled={busy()}
                           onChange={(value) => {
                             source.set(value);
                             paneError.set("");
                           }}
                           onSubmit={() => void previewSource()}
-                          trailing={
-                            <Button
-                              variant="plain"
-                              size="sm"
-                              iconOnly
-                              icon="PhFolderOpen"
-                              title={t("todo_workspace_dir_browse")}
-                              disabled={busy()}
-                              testID="plugins-source-browse"
-                              onPress={() => {
-                                const cur = untracked(source);
-                                batch(() => {
-                                  dirPickerTarget.set({
-                                    initial: cur.startsWith("/") || cur.startsWith("~") ? cur : "",
-                                    apply: (dir) => {
-                                      source.set(dir);
-                                      paneError.set("");
-                                    },
-                                  });
-                                  dirPickerOpen.set(true);
-                                });
-                              }}
-                              class="mr-1"
-                            />
-                          }
                           testID="plugins-source"
                         />
+                        <View class="flex-row items-center gap-3 py-0.5">
+                          <View class="flex-1 border-t border-line-faint" />
+                          <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("settings_plugins_or")}</Text>
+                          <View class="flex-1 border-t border-line-faint" />
+                        </View>
+                        <View class="flex-row gap-2.5">
+                          <Button
+                            variant="outlined"
+                            label={t("settings_plugins_upload_zip")}
+                            loading={working() === "upload"}
+                            disabled={busy()}
+                            onPress={() => void uploadZipArchive()}
+                            class="flex-1 min-w-0"
+                            testID="plugins-upload-zip"
+                          />
+                          <Button
+                            variant="outlined"
+                            label={t("settings_plugins_load_folder")}
+                            loading={working() === "folder"}
+                            disabled={busy()}
+                            onPress={() => {
+                              batch(() => {
+                                dirPickerTarget.set({
+                                  initial: "",
+                                  apply: (dir) => {
+                                    void previewSource(dir);
+                                  },
+                                });
+                                dirPickerOpen.set(true);
+                              });
+                            }}
+                            class="flex-1 min-w-0"
+                            testID="plugins-load-folder"
+                          />
+                        </View>
                         <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">
                           {t("settings_plugins_trust_note")}
                         </Text>
@@ -520,18 +590,19 @@ export function PluginsPanel(props: PluginsPanelProps) {
                     </SpecRow>
                   </If>
 
+                  <If when={openedCapabilities().length}>
+                    <SpecRow label={t("settings_group_capabilities")} testID="plugins-capabilities">
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                        {openedCapabilities().join(", ")}
+                      </Text>
+                    </SpecRow>
+                  </If>
+
                   <If when={opened()?.canvas}>
                     <SpecRow label={t("chat_canvas_label")}>
-                      <View class="flex-row flex-wrap items-start gap-1.5">
-                        <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-subtle">
-                          {opened()?.canvas?.title || opened()?.canvas?.entry || ""}
-                        </Text>
-                        <If when={opened()?.canvas?.capabilities?.length}>
-                          <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground" testID="plugins-canvas-capabilities">
-                            {(opened()?.canvas?.capabilities ?? []).join(", ")}
-                          </Text>
-                        </If>
-                      </View>
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-subtle">
+                        {opened()?.canvas?.title || opened()?.canvas?.entry || ""}
+                      </Text>
                     </SpecRow>
                   </If>
 
@@ -661,10 +732,10 @@ export function PluginsPanel(props: PluginsPanelProps) {
             onConfirm={(dir) => {
               const target = untracked(dirPickerTarget);
               batch(() => {
-                target?.apply(dir);
                 dirPickerOpen.set(false);
                 dirPickerTarget.set(null);
               });
+              target?.apply(dir);
             }}
           />
         </View>

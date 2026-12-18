@@ -32,6 +32,12 @@ pub fn app_state_file() -> Option<PathBuf> {
     config_root().map(|dir| dir.join("app-state.json"))
 }
 
+/// The desktop shell's own automatic-update preference (`src/config.rs`), independent of any
+/// remote server the Console connects to.
+pub fn auto_update_file() -> Option<PathBuf> {
+    config_root().map(|dir| dir.join("auto-update.json"))
+}
+
 /// The network proxy setting (src/proxy.rs); its password is in the system's credential store.
 pub fn network_proxy_file() -> Option<PathBuf> {
     config_root().map(|dir| dir.join("network-proxy.json"))

@@ -55,6 +55,14 @@ func (c *inProcessRuntimeEndpointClient) Health(ctx context.Context) (runtimeEnd
 }
 
 func (c *inProcessRuntimeEndpointClient) Proxy(ctx context.Context, method, endpointPath string, body []byte, contentType string) (int, []byte, error) {
+	var header http.Header
+	if strings.TrimSpace(contentType) != "" {
+		header = http.Header{"Content-Type": []string{contentType}}
+	}
+	return c.ProxyWithHeaders(ctx, method, endpointPath, body, header)
+}
+
+func (c *inProcessRuntimeEndpointClient) ProxyWithHeaders(ctx context.Context, method, endpointPath string, body []byte, header http.Header) (int, []byte, error) {
 	endpointPath = strings.TrimSpace(endpointPath)
 	if endpointPath == "" {
 		endpointPath = "/"
@@ -62,7 +70,7 @@ func (c *inProcessRuntimeEndpointClient) Proxy(ctx context.Context, method, endp
 	if !strings.HasPrefix(endpointPath, "/") {
 		endpointPath = "/" + endpointPath
 	}
-	status, _, raw, err := c.roundTrip(ctx, method, endpointPath, body, true, contentType)
+	status, _, raw, err := c.roundTripWithHeaders(ctx, method, endpointPath, body, true, header)
 	return status, raw, err
 }
 
@@ -155,6 +163,14 @@ func (c *inProcessRuntimeEndpointClient) Download(ctx context.Context, endpointP
 }
 
 func (c *inProcessRuntimeEndpointClient) roundTrip(ctx context.Context, method, target string, body []byte, includeAuth bool, contentType string) (int, http.Header, []byte, error) {
+	var header http.Header
+	if strings.TrimSpace(contentType) != "" {
+		header = http.Header{"Content-Type": []string{contentType}}
+	}
+	return c.roundTripWithHeaders(ctx, method, target, body, includeAuth, header)
+}
+
+func (c *inProcessRuntimeEndpointClient) roundTripWithHeaders(ctx context.Context, method, target string, body []byte, includeAuth bool, header http.Header) (int, http.Header, []byte, error) {
 	view, err := c.currentView()
 	if err != nil {
 		return 0, nil, nil, err
@@ -173,11 +189,25 @@ func (c *inProcessRuntimeEndpointClient) roundTrip(ctx context.Context, method, 
 	if err != nil {
 		return 0, nil, nil, err
 	}
+	for k, vals := range header {
+		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Content-Type") {
+			continue
+		}
+		for _, v := range vals {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				req.Header.Add(k, trimmed)
+			}
+		}
+	}
 	if includeAuth {
 		req.Header.Set("Authorization", "Bearer "+view.authToken)
 	}
+	contentType := ""
+	if header != nil {
+		contentType = strings.TrimSpace(header.Get("Content-Type"))
+	}
 	if len(body) > 0 {
-		if strings.TrimSpace(contentType) == "" {
+		if contentType == "" {
 			contentType = "application/json"
 		}
 		req.Header.Set("Content-Type", contentType)

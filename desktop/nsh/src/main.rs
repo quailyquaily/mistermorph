@@ -61,7 +61,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (config_path, explicit) = config::resolve_config_path(&args);
     config::print_config_path(config_path.as_deref(), explicit);
-    let auto_update = config::load_auto_update(config_path.as_deref());
+    let local_auto_update = config::load_local_auto_update(paths::auto_update_file().as_deref());
+    let auto_update = match local_auto_update {
+        Some(local) => Ok(local),
+        None => config::load_auto_update(config_path.as_deref()),
+    };
 
     if config::has_check_update_arg(&args) {
         if let Some(blocked) = launch.blocked() {
@@ -154,14 +158,14 @@ fn main() -> ExitCode {
             // launch's settings (a `--config` file's, or the defaults).
             let mut checked = remote;
             if remote {
-                update::start_auto_check(desktop.auto_update.clone(), desktop.log.clone());
+                update::start_auto_check(desktop.auto_update(), desktop.log.clone());
             }
             while let Some(command) = ui_rx.next().await {
                 if let host::Ui::BackendReady(addr) = &command {
                     if !checked {
                         checked = true;
-                        if explicit {
-                            update::start_auto_check(desktop.auto_update.clone(), desktop.log.clone());
+                        if explicit || desktop.has_local_auto_update() {
+                            update::start_auto_check(desktop.auto_update(), desktop.log.clone());
                         } else {
                             // The config is in agent.db: read auto_update from the backend, logged
                             // in as the Console is. With a Console password and no valid login yet,
@@ -178,14 +182,13 @@ fn main() -> ExitCode {
                                         desktop.wait_console_token(refused, None)
                                     },
                                 );
-                                let cfg = match read {
-                                    Ok(cfg) => cfg,
+                                match read {
+                                    Ok(cfg) => desktop.seed_auto_update(cfg),
                                     Err(err) => {
                                         log.line(&format!("desktop_update auto_update_settings_unavailable error={err:?}"));
-                                        desktop.auto_update.clone()
                                     }
                                 };
-                                update::start_auto_check(cfg, log);
+                                update::start_auto_check(desktop.auto_update(), log);
                             });
                         }
                     }

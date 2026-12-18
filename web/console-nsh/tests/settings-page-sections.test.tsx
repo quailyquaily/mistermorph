@@ -714,6 +714,63 @@ test("General chooses the voice screen's visual: the vector scope until another 
   await app.waitFor("role:option[Voice screen visual]");
 });
 
+test("General chooses the composer's mode under Chat mode: a row, a popup with two cards, the choice kept on this device, and search finds it", async () => {
+  const { app } = await openConsole({ location: GENERAL });
+  await app.waitFor("id:settings-composer-mode-row");
+  // Directly under the Chat mode row, above the theme's.
+  const top = (id: string) => app.layout(`id:${id}`)!.y;
+  expect(top("settings-chat-mode") < top("settings-composer-mode")).toBe(true);
+  expect(top("settings-composer-mode") < top("settings-theme")).toBe(true);
+  // The row: the setting's name, the current mode and its line. Text until Voice is chosen.
+  expect(app.shows("id:settings-composer-mode-row >> text:Composer mode")).toBe(true);
+  expect(app.shows("id:settings-composer-mode-row >> text:/^Text$/")).toBe(true);
+  expect(app.shows("id:settings-composer-mode-row >> text:Type your message.")).toBe(true);
+  expect(app.accessibility("id:settings-composer-mode-row")).toMatchObject({ role: "button", name: "Composer mode, Text" });
+  expect(app.count("id:settings-composer-mode-option-voice")).toBe(0);
+
+  // The popup: two radio cards, both always there, the chosen one selected.
+  await app.press("id:settings-composer-mode-row");
+  await app.waitFor("id:settings-composer-mode-option-voice");
+  expect(app.accessibility("id:settings-composer-mode-cards")).toMatchObject({ role: "radiogroup", name: "Composer mode" });
+  expect(app.accessibility("id:settings-composer-mode-option-text")).toMatchObject({ role: "radio", name: "Text", description: "Type your message.", selected: true });
+  expect(app.accessibility("id:settings-composer-mode-option-voice")).toMatchObject({
+    role: "radio",
+    name: "Voice",
+    description: "Speak first, then check the words and send. Needs a transcription model.",
+    selected: false,
+  });
+  // A choice applies at once, the popup still open, and is saved under the mode's own key.
+  await app.press("id:settings-composer-mode-option-voice");
+  await app.waitUntil(() => app.accessibility("id:settings-composer-mode-option-voice")?.selected === true);
+  expect(app.accessibility("id:settings-composer-mode-option-text")?.selected).toBe(false);
+  const saved = () => app.host.calls().filter((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.composerMode").map((call) => (call.data as any)?.value);
+  expect(saved()).toEqual(["voice"]);
+  await app.press("id:settings-composer-modes >> label:Close");
+  await app.waitFor("id:settings-composer-modes", { state: "gone" });
+  expect(app.shows("id:settings-composer-mode-row >> text:/^Voice$/")).toBe(true);
+  expect(app.accessibility("id:settings-composer-mode-row")?.name).toBe("Composer mode, Voice");
+  // The chat's mode is another setting, and is as it was.
+  expect(app.shows("id:settings-chat-mode >> text:Topics")).toBe(true);
+  expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.chatMode")).toBe(false);
+
+  await app.type("id:settings-search", "Composer");
+  await app.waitFor("id:settings-search-results");
+  await app.waitFor("role:option[Composer mode]");
+});
+
+test("the composer's mode shows both cards where there is no voice input at all, and in every language's words", async () => {
+  // No transcription route, no recorder: the cards are the same, and Voice can still be chosen.
+  const { app } = await openConsole({ location: GENERAL, kv: { "quail-language": "zh" }, api: { "GET /proxy:/voice/transcribe": { body: { available: false } } } });
+  await app.waitFor("id:settings-composer-mode-row");
+  expect(app.shows("id:settings-composer-mode-row >> text:输入框模式")).toBe(true);
+  await app.press("id:settings-composer-mode-row");
+  await app.waitFor("id:settings-composer-mode-option-voice");
+  expect(app.accessibility("id:settings-composer-mode-option-text")).toMatchObject({ name: "文字", description: "打字输入消息。" });
+  expect(app.accessibility("id:settings-composer-mode-option-voice")).toMatchObject({ name: "语音", description: "先说话，确认文字后再发送。需要配置转写模型。", disabled: false });
+  await app.press("id:settings-composer-mode-option-voice");
+  await app.waitUntil(() => app.accessibility("id:settings-composer-mode-option-voice")?.selected === true);
+});
+
 test("the desktop and phone apps have no App card in General, and search does not offer it", async () => {
   const shell = { "morph.shell.info": { version: "0.3.80", build: "3080" } };
   const cases: [string, Parameters<typeof openConsole>[0]][] = [

@@ -15,11 +15,14 @@ import {
   checkDesktopUpdate,
   copyText,
   downloadTarget,
+  getDesktopAutoUpdate,
+  hasDesktopAutoUpdate,
   installDesktopUpdate,
   isDesktop,
   onRemoteServer,
   openExternal,
   origin,
+  setDesktopAutoUpdate,
   shellInfo,
 } from "../../lib/platform";
 import { shellCheck, shellReleaseAnswer } from "../../lib/updateTargets";
@@ -318,16 +321,31 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
     buildChannel.set("");
     checks.shell.reset();
     checks.server.reset();
+    const localAutoUpdate = hasDesktopAutoUpdate();
+    const desktopPrefPromise = localAutoUpdate ? getDesktopAutoUpdate().catch(() => null) : Promise.resolve(null);
     try {
-      const data = await endpointApiFetch(target, "/settings/auto-update");
+      const [data, desktopPref] = await Promise.all([
+        endpointApiFetch(target, "/settings/auto-update"),
+        desktopPrefPromise,
+      ]);
       if (!isCurrent(requestSeq, target)) return;
       const version = trim(data?.current_version);
       serverVersion.set(version);
       serverLookup.set(version ? "known" : "unknown");
       buildChannel.set(trim(data?.build_channel));
-      apply(data);
+      if (localAutoUpdate) {
+        const next = trim(data?.config_revision);
+        if (next) revision.set(next);
+        enabled.set(desktopPref ? desktopPref.enabled === true : data?.auto_update?.enabled === true);
+      } else {
+        apply(data);
+      }
     } catch (e) {
+      const desktopPref = await desktopPrefPromise;
       if (!isCurrent(requestSeq, target)) return;
+      if (localAutoUpdate && desktopPref) {
+        enabled.set(desktopPref.enabled === true);
+      }
       serverLookup.set("unknown");
       pushNotice({ type: "error", text: (e as Error)?.message || t("msg_load_failed") });
     } finally {
@@ -356,8 +374,28 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
     }
   }
 
+  async function saveDesktopAutoUpdate(value: boolean, previous: boolean) {
+    saving.set(true);
+    try {
+      const saved = await setDesktopAutoUpdate({ enabled: value });
+      enabled.set(saved?.enabled === true);
+    } catch (e) {
+      enabled.set(previous);
+      pushNotice({ type: "error", text: (e as Error)?.message || t("msg_save_failed") });
+    } finally {
+      saving.set(false);
+    }
+  }
+
   function setEnabled(value: boolean) {
-    if (onRemoteServer() || value === untracked(enabled)) return;
+    const previous = untracked(enabled);
+    if (value === previous) return;
+    if (hasDesktopAutoUpdate()) {
+      enabled.set(value);
+      void saveDesktopAutoUpdate(value, previous);
+      return;
+    }
+    if (onRemoteServer()) return;
     enabled.set(value);
     void save({ enabled: value });
   }
@@ -583,7 +621,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
             </Each>
           </View>
         </If>
-        <If when={isDesktop() && !onRemoteServer()}>
+        <If when={isDesktop() && (hasDesktopAutoUpdate() || !onRemoteServer())}>
           <Row inline title={t("settings_update_auto_title")} note={t("settings_update_auto_hint")}>
             <SettingSwitch
               checked={enabled()}
