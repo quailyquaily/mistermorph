@@ -1,3 +1,7 @@
+---
+branch: factory/FT318-android-login-error-presentation
+round: 1
+---
 # Android login: show connection errors at the server field, not under the password field
 
 ## lyric · 2026-12-18 07:25
@@ -25,3 +29,15 @@ Scope: the login screen's error presentation and layout, and the error classific
 ### Notes from the review
 - The screenshot was 864x1920, host `nest.tail5e263.ts.net:10060`. It could not show whether a connection failure clears the password field: check that in code before deciding the current bug list.
 - The error mapping needs the backend to distinguish DNS, timeout, TLS, refused and 5xx from a 401; confirm it does, and if not, that is part of this item.
+
+## factory · plan · 2026-12-18 17:07
+Behaviour: classify typed connection errors separately from empty or rejected passwords; show each by its field, retain typed password, clear only the appropriate error, and expose selectable details on demand.
+Design: request classification owns typed errors; login owns independent field error state and a naturally flowing scrollable layout.
+Scope: login presentation and the classification needed by it, not unrelated settings.
+Decisions: unknown failures go to the server field; ts.net gets Tailscale guidance.
+Checking: classification and login tests, configured Go and Console gates; check light/dark, languages, font scaling and greyscale on a device when available.
+
+## factory · 2026-12-18 17:07
+Built typed request failures and Android network diagnosis, field-specific accessible localized errors, details and layout. HTTP 429 is treated as a server error. Three commits ending at 72fb29e8. No unpinned installs reported.
+Go format, vet and tests passed with MISTERMORPH_RUN_SOURCE unset; the inherited cron value causes existing achievements tests to fail. nsh check passed. Console test suite failed: `tests/chat-solo-mode.test.tsx: 2 failures`; both also reproduce on base.
+Not checked: Android device/emulator, true 200% font scale, and refreshed visual/greyscale screenshots after the final change.
