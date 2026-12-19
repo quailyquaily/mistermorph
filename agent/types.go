@@ -113,13 +113,14 @@ func (r *AgentResponse) PlanPayload() *Plan {
 }
 
 type Step struct {
-	StepNumber  int
-	Thought     string
-	Action      string
-	ActionInput map[string]any
-	Observation string
-	Error       error
-	Duration    time.Duration
+	StepNumber     int
+	Thought        string
+	Action         string
+	ActionInput    map[string]any
+	InputUpdatedBy []string
+	Observation    string
+	Error          error
+	Duration       time.Duration
 }
 
 type RunOptions struct {

@@ -1065,11 +1065,23 @@ func beginAwarenessPlugins(d Dependencies, logger *slog.Logger, key, projectDir,
 func awarenessPluginEngineOptions(run *plugins.Run) []agent.Option {
 	return []agent.Option{
 		agent.WithToolHooks(agent.ToolHooks{
-			Before: func(ctx context.Context, tc agent.ToolCall) string {
-				return run.BeforeTool(ctx, tc.Name, tc.ID, tc.Params)
+			BeforeInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper) agent.ToolHookBeforeResult {
+				res := run.BeforeToolInput(ctx, tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
+					ToHookInput:  mapper.ToHookInput,
+					Canonicalize: mapper.Canonicalize,
+				})
+				return agent.ToolHookBeforeResult{
+					Refusal:   res.Refusal,
+					Updated:   res.Updated,
+					Params:    res.Params,
+					UpdatedBy: res.UpdatedBy,
+				}
 			},
-			After: func(ctx context.Context, tc agent.ToolCall, observation string, err error) string {
-				return run.AfterTool(ctx, tc.Name, tc.ID, tc.Params, observation, err)
+			AfterInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper, observation string, err error) string {
+				return run.AfterToolInput(ctx, tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
+					ToHookInput:  mapper.ToHookInput,
+					Canonicalize: mapper.Canonicalize,
+				}, observation, err)
 			},
 		}),
 		agent.WithStopHook(run.Stop),

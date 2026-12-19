@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -69,6 +70,14 @@ type Outcome struct {
 	// the end of a turn); Reason says why, for the model.
 	Block  bool
 	Reason string
+	// HasUpdatedInput is true when a non-blocking PreToolUse hook returned a valid
+	// hookSpecificOutput.updatedInput JSON object.
+	HasUpdatedInput bool
+	UpdatedInput    map[string]any
+	// InvalidInput is true when a non-blocking PreToolUse hook returned a non-object or
+	// otherwise invalid hookSpecificOutput.updatedInput; InvalidReason names the plugin.
+	InvalidInput  bool
+	InvalidReason string
 }
 
 func (o *Outcome) merge(other Outcome) {
@@ -85,13 +94,17 @@ type hookOutput struct {
 	Reason        string `json:"reason"`
 	SystemMessage string `json:"systemMessage"`
 	// AdditionalContext is where hooks written for other hosts put their context.
-	AdditionalContext string `json:"additionalContext"`
-	AdditionalSnake   string `json:"additional_context"`
-	Specific          struct {
-		AdditionalContext        string `json:"additionalContext"`
-		PermissionDecision       string `json:"permissionDecision"`
-		PermissionDecisionReason string `json:"permissionDecisionReason"`
-	} `json:"hookSpecificOutput"`
+	AdditionalContext string          `json:"additionalContext"`
+	AdditionalSnake   string          `json:"additional_context"`
+	Specific          json.RawMessage `json:"hookSpecificOutput"`
+}
+
+type hookSpecificOutput struct {
+	HookEventName            string          `json:"hookEventName"`
+	AdditionalContext        string          `json:"additionalContext"`
+	PermissionDecision       string          `json:"permissionDecision"`
+	PermissionDecisionReason string          `json:"permissionDecisionReason"`
+	UpdatedInput             json.RawMessage `json:"updatedInput"`
 }
 
 // run starts the event's matching hooks one after another and gathers what they ask for. A hook
@@ -128,6 +141,71 @@ func (p *Plugin) run(ctx context.Context, log *slog.Logger, event string, sessio
 		}
 	}
 	return out
+}
+
+// runPreTool runs matching PreToolUse handlers of one plugin sequentially so each handler sees
+// canonicalized updates from earlier handlers. Any block wins; invalid updatedInput or alias
+// canonicalization failure stops immediately and refuses the call naming this plugin.
+func (p *Plugin) runPreTool(
+	ctx context.Context,
+	log *slog.Logger,
+	session Session,
+	toolName string,
+	claudeName string,
+	toolUseID string,
+	matchValues []string,
+	params map[string]any,
+	toHookInput func(map[string]any) map[string]any,
+	canonicalize func(map[string]any) (map[string]any, error),
+) (nextParams map[string]any, updated bool, refusal string) {
+	current := params
+	groups := p.Hooks[EventPreToolUse]
+	if len(groups) == 0 {
+		return current, false, ""
+	}
+	for _, group := range groups {
+		if !group.matches(matchValues...) {
+			continue
+		}
+		for _, handler := range group.Handlers {
+			if ctx.Err() != nil {
+				return current, updated, ""
+			}
+			hookInput := toHookInput(current)
+			input := map[string]any{
+				"session_id":      session.ID,
+				"transcript_path": "",
+				"cwd":             p.workDir(session),
+				"permission_mode": "default",
+				"hook_event_name": EventPreToolUse,
+				"tool_name":       claudeName,
+				"tool_input":      hookInput,
+			}
+			if toolUseID != "" {
+				input["tool_use_id"] = toolUseID
+			}
+			stdin, err := json.Marshal(input)
+			if err != nil {
+				continue
+			}
+			out := p.runHandler(ctx, log, EventPreToolUse, session, handler, stdin)
+			if out.Block {
+				return nil, false, fmt.Sprintf("The plugin %s refused this %s call: %s", p.Name, toolName, out.Reason)
+			}
+			if out.InvalidInput {
+				return nil, false, fmt.Sprintf("The plugin %s returned invalid updatedInput for %s: %s", p.Name, toolName, out.InvalidReason)
+			}
+			if out.HasUpdatedInput {
+				canonical, err := canonicalize(out.UpdatedInput)
+				if err != nil {
+					return nil, false, fmt.Sprintf("The plugin %s returned invalid updatedInput for %s: %s", p.Name, toolName, err.Error())
+				}
+				current = canonical
+				updated = true
+			}
+		}
+	}
+	return current, updated, ""
 }
 
 func (p *Plugin) workDir(session Session) string {
@@ -317,8 +395,16 @@ func readOutcome(log *slog.Logger, plugin, event string, code int, stdout, stder
 		}
 		return Outcome{}
 	}
+	var spec hookSpecificOutput
+	specRaw := bytes.TrimSpace(parsed.Specific)
+	specValid := false
+	if len(specRaw) > 0 && !bytes.Equal(specRaw, []byte("null")) {
+		if specRaw[0] == '{' && json.Unmarshal(specRaw, &spec) == nil {
+			specValid = true
+		}
+	}
 	var out Outcome
-	for _, text := range []string{parsed.Specific.AdditionalContext, parsed.AdditionalContext, parsed.AdditionalSnake} {
+	for _, text := range []string{spec.AdditionalContext, parsed.AdditionalContext, parsed.AdditionalSnake} {
 		if text = strings.TrimSpace(text); text != "" {
 			out.Context = append(out.Context, clip(text, maxHookContext))
 			break
@@ -332,11 +418,26 @@ func readOutcome(log *slog.Logger, plugin, event string, code int, stdout, stder
 		if strings.EqualFold(parsed.Decision, "block") {
 			out.Block, out.Reason = true, strings.TrimSpace(parsed.Reason)
 		}
-		if event == EventPreToolUse && strings.EqualFold(parsed.Specific.PermissionDecision, "deny") {
-			out.Block, out.Reason = true, strings.TrimSpace(parsed.Specific.PermissionDecisionReason)
+		if event == EventPreToolUse && specValid && strings.EqualFold(spec.PermissionDecision, "deny") {
+			out.Block, out.Reason = true, strings.TrimSpace(spec.PermissionDecisionReason)
 		}
 		if out.Block && out.Reason == "" {
 			out.Reason = "a hook of the plugin " + plugin + " blocked this"
+		}
+		if event == EventPreToolUse && !out.Block && specValid {
+			eventName := strings.TrimSpace(spec.HookEventName)
+			if eventName == "" || strings.EqualFold(eventName, EventPreToolUse) {
+				if rawUpdated := bytes.TrimSpace(spec.UpdatedInput); len(rawUpdated) > 0 {
+					var updated map[string]any
+					if rawUpdated[0] != '{' || json.Unmarshal(rawUpdated, &updated) != nil || updated == nil {
+						out.InvalidInput = true
+						out.InvalidReason = "hookSpecificOutput.updatedInput must be a JSON object"
+					} else {
+						out.HasUpdatedInput = true
+						out.UpdatedInput = updated
+					}
+				}
+			}
 		}
 	}
 	return out
