@@ -106,6 +106,10 @@ const workspaceGitTimeout = 3 * time.Second
 // workspaceGitTestEnv is added to the environment a workspace is read with, for tests.
 var workspaceGitTestEnv []string
 
+// workspaceGitPersonTestEnv is added to the environment the person's safe directories are read
+// with, for tests: the machine's own system configuration must not decide what a test sees.
+var workspaceGitPersonTestEnv []string
+
 // gitRun runs one read-only git command and returns what it printed. exit is the command's exit
 // status when it ran and said no.
 func gitRun(ctx context.Context, dir string, env []string, args ...string) (out string, exit int, err error) {
@@ -145,7 +149,7 @@ func personGitEnv() []string {
 // still answers and one they did not is still refused.
 func workspaceGitEnv(ctx context.Context) []string {
 	env := []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"}
-	person := personGitEnv()
+	person := append(personGitEnv(), workspaceGitPersonTestEnv...)
 	for _, entry := range person {
 		if strings.HasPrefix(entry, "PATH=") || strings.HasPrefix(entry, "SYSTEMROOT=") {
 			env = append(env, entry)
