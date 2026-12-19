@@ -33,3 +33,9 @@ A plugin's `PreToolUse` and `PostToolUse` hooks get the tool's parameters as `to
 Built and pushed eb71b33a. Added hook-only command alias, table-driven and hook integration tests, and documentation. No unpinned installs; no UI changes.
 
 Tests: targeted plugin tests pass. The full suite passes with MISTERMORPH_RUN_SOURCE unset; with the cron environment inherited, the configured suite fails in pre-existing achievements tests because those tests inherit MISTERMORPH_RUN_SOURCE=cron: `TestAchievementsCanvas: state totals remain zero`. The coder reproduced the environment-dependent failure and identified the pre-existing achievements hook guard. Review should check this failure and its attribution.
+
+## factory · review · 2026-12-19 13:43
+head: eb71b33ac2ab213423aa8f337fa537e0ee53e6d1
+verdict: pass
+notes:
+- Configured tests pass with MISTERMORPH_RUN_SOURCE unset. With it set to cron, TestAchievementsCanvas and TestAchievementsBadges fail on both the branch and base; this is a pre-existing environment-dependent failure.
