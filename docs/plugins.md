@@ -81,7 +81,8 @@ mistermorph plugins remove <name>
 - `plugins.enabled: false` in the config turns all plugins off.
 
 **A plugin's hooks are shell commands that run with your user's rights, outside the guard and
-outside the bash tool's deny lists.** Install only plugins you trust, as you would any program.
+outside the bash tool's deny lists, and its `PreToolUse` hooks can rewrite tool call inputs before
+they are checked and run.** Install only plugins you trust, as you would any program.
 
 ### Built-in plugins
 
@@ -553,12 +554,12 @@ sequenceDiagram
     Note over A,T: Each tool call
     M-->>A: tool call
     A->>H: PreToolUse
-    H-->>A: allow, or block with a reason
-    A->>T: run the tool (unless blocked)
+    H-->>A: allow, updatedInput, or block with a reason
+    A->>T: validate, guard/approve, and run tool (unless blocked)
     T-->>A: result
-    A->>H: PostToolUse / PostToolUseFailure
+    A->>H: PostToolUse / PostToolUseFailure (with final tool_input)
     H-->>A: context added to the result
-    A->>M: result
+    A->>M: result (+ plugin input update note if rewritten)
 
     Note over U,H: The end of the run
     M-->>A: answer
@@ -609,17 +610,18 @@ Every input has `session_id` (a UUID that stays the same for the conversation), 
 | --- | --- | --- | --- |
 | `SessionStart` | The first run of a conversation (or scheduled job topic / `/poke` session) since the agent started, or since the installed plugins changed. Matcher: `startup` on interactive chats, `cron` on scheduled jobs, `poke` on `/poke` runs (an empty matcher matches all of them). | `source: "startup"`, `"cron"`, or `"poke"` | Its context is added to the system prompt of every run of the session. |
 | `UserPromptSubmit` | Each human message that starts an interactive chat run (skipped on scheduled jobs and `/poke` runs). | `prompt` | Its context is a note placed before the message. A block cannot stop the message here: its reason is given to the model as a note. |
-| `PreToolUse` | Before each tool call. Matcher: the tool's name. | `tool_name`, `tool_input`, `tool_use_id` | A block (`exit 2`, `decision: "block"`, or `permissionDecision: "deny"`) refuses the call; the model gets the reason. |
-| `PostToolUse`, `PostToolUseFailure` | After each tool call. Matcher: the tool's name. | the same, with `tool_response` or `error` | Context and a block's reason are added to what the model reads as the tool's result. |
+| `PreToolUse` | Before each tool call. Matcher: the tool's name. | `tool_name`, `tool_input`, `tool_use_id` | A block (`exit 2`, `decision: "block"`, or `permissionDecision: "deny"`) refuses the call (any block wins); otherwise `hookSpecificOutput.updatedInput` (a JSON object) replaces the tool's input before parameter validation, guard/approval checks, and execution. The tool name cannot change. |
+| `PostToolUse`, `PostToolUseFailure` | After each tool call. Matcher: the tool's name. | the same (with the final `tool_input` that ran), plus `tool_response` or `error` | Context and a block's reason are added to what the model reads as the tool's result. |
 | `Stop` | When a run is about to end with its answer. | `stop_hook_active`, `last_assistant_message` | A block keeps the run going with the reason as a message, at most three times per run. |
 
 Other events (`SessionEnd`, `PermissionRequest`, `PreCompact`, ...) never fire.
 
 Output is read as Claude Code reads it: exit 0 with a JSON object (`hookSpecificOutput.additionalContext`,
-`decision` and `reason`, `permissionDecision`), or plain text on `SessionStart` and
-`UserPromptSubmit`; exit 2 blocks with standard error as the reason; any other exit code is logged
-and ignored. `updatedInput`, `continue: false` and `systemMessage` have no effect. Context from one
-hook is cut at 32,000 characters.
+`hookSpecificOutput.updatedInput` on `PreToolUse`, `decision` and `reason`, `permissionDecision`),
+or plain text on `SessionStart` and `UserPromptSubmit`; exit 2 blocks with standard error as the
+reason; any other exit code is logged and ignored. `continue: false` and `systemMessage` have no
+effect (and `updatedInput` is ignored on events other than `PreToolUse`). Context from one hook is
+cut at 32,000 characters.
 
 Hooks of an event run one after another. A hook has 60 seconds (30 on `UserPromptSubmit`) unless
 its `timeout` says otherwise; one that runs out is stopped and ignored. A hook with `"async": true`
@@ -627,8 +629,56 @@ is started and not waited for.
 
 Tools are named for hooks as plugins know them: `bash` is `Bash`, `read_file` is `Read`,
 `write_file` is `Write`, `url_fetch` is `WebFetch`, `web_search` is `WebSearch`, `spawn` is
-`Task`. A matcher may use either name. `tool_input` is the tool's own parameters, with
-`file_path` added where the tool has `path`.
+`Task`. A matcher may use either name. `tool_input` is the tool's own parameters, enriched with
+hook aliases (`file_path` where the tool has `path`, `command` where the tool has `cmd`, and their
+inverses only when the tool declares the alias name).
+
+### `PreToolUse` `updatedInput` and differences from Claude Code
+
+A non-blocking `PreToolUse` hook may return the Claude Code shape:
+
+```json
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "updatedInput": {
+      "command": "echo safe"
+    }
+  }
+}
+```
+
+- **Replacement semantics**: `updatedInput` replaces the model's tool input object as a whole (an
+  empty object `{}` is treated as an actual replacement and validated normally). The tool name
+  cannot change.
+- **Alias mapping & validation**: `file_path`/`path` and `command`/`cmd` are mapped only when the
+  target tool's parameter schema supports the actual parameter name. Conflicting values for both an
+  alias and its canonical name, non-object `updatedInput` (including `null`, strings, numbers,
+  booleans, or arrays), unknown parameters, or schema violations reject the call naming the
+  responsible plugin, with no fallback to the model's original input.
+- **Same policy, guard, and approval path**: the final canonical input goes through identical tool
+  parameter validation, guard rules, deny lists, protected paths, forced approvals, and approval
+  cards. When an approval pauses a run, the actual rewritten arguments and ordered plugin
+  attribution are persisted across suspend/resume so `PreToolUse` hooks do not re-run and alter the
+  approved action.
+- **Visibility**: execution records and the Console (activity details and approval cards) show the
+  actual input and the ordered plugin(s) that changed it; the tool result returned to the model
+  notes which plugin(s) updated the input and what input ran; `PostToolUse` / `PostToolUseFailure`
+  receive the final input.
+- **Scope**: applies only to runs that already run plugin tool hooks (`chat`, `cron`, `poke`).
+  `heartbeat` and `spawn` subtasks remain unchanged, and all other hook events ignore
+  `updatedInput`.
+
+Differences from Claude Code's `PreToolUse` hooks:
+
+- **Sequential execution**: Claude Code executes matching hook handlers in parallel; `mistermorph`
+  executes matching `PreToolUse` plugins and handlers **sequentially**, so each hook sees the
+  current canonical input (with supported aliases) from earlier hooks, and any block wins.
+- **No approval bypass**: `permissionDecision: "allow"` does not bypass `mistermorph`'s guard
+  rules, deny lists, protected paths, or forced/guard approvals.
+- **Strict rejection without fallback**: invalid or non-object `updatedInput`, conflicting aliases,
+  and unknown or invalid parameters always refuse the call naming the plugin rather than ignoring
+  the hook or falling back to the original model arguments.
 
 ## What the model is told
 
