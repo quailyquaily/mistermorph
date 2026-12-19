@@ -155,6 +155,8 @@ func normalizeJournalTopic(topic TopicInfo) TopicInfo {
 	topic.ID = strings.TrimSpace(topic.ID)
 	topic.JobID = strings.TrimSpace(topic.JobID)
 	topic.Title = strings.TrimSpace(topic.Title)
+	topic.StartedFrom = strings.TrimSpace(topic.StartedFrom)
+	topic.ModelProfile = strings.TrimSpace(topic.ModelProfile)
 	if norm, err := NormalizeTopicCoder(topic.Coder); err == nil {
 		topic.Coder = norm
 	} else {

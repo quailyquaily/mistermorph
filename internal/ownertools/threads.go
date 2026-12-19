@@ -35,6 +35,9 @@ type ThreadRequest struct {
 	Role string
 	// Coder optionally starts a new thread directly as a coding-CLI session ("codex", "claude", "agy", "grok").
 	Coder string
+	// ModelProfile optionally assigns one of llm.profiles (or "default") to a new thread; "" leaves
+	// the thread on its role's profile or the default route.
+	ModelProfile string
 }
 
 // ThreadStarted is the thread's task as it was submitted.
@@ -46,6 +49,8 @@ type ThreadStarted struct {
 	Continued bool
 	// Helper is the name the thread's avatar goes by when it took a role ("Builder"), else "".
 	Helper string
+	// ModelProfile is the model profile the thread runs on when one applies, else "".
+	ModelProfile string
 }
 
 // ThreadStarter submits a work thread's task to the runtime's own task queue, records the thread's
@@ -80,6 +85,7 @@ func (t *WorkThreadTool) Description() string {
 		"Use it for work that needs a project folder or will take more than a short while. The thread does not see this conversation: task must say everything it needs. " +
 		"workspace is required: a workspace from workspace_list (or a folder inside one), or a folder the user named in this message; when it is not clear which one the work belongs to, ask the user instead of guessing. " +
 		"Pass topic_id (from an earlier work_thread or topic_search) to give an existing thread more work in its own workspace. " +
+		"Pass model_profile (from list_model_profiles) to run a new thread on a different model, cheaper or stronger than Solo's: it holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. " +
 		"It returns at once with the thread's topic and task IDs; the thread's card in Solo shows its state and its summary arrives here when it ends, so do not wait for it. " +
 		"The thread works in that workspace as its own, without a further approval for it: choosing the workspace is what authorizes it, so choose with care."
 }
@@ -95,6 +101,7 @@ func (t *WorkThreadTool) ParameterSchema() string {
 			"enum":        []string{taskdomain.TopicCoderCodex, taskdomain.TopicCoderClaude, taskdomain.TopicCoderAgy, taskdomain.TopicCoderGrok},
 			"description": "Optional direct coding CLI ('codex', 'claude', 'agy', or 'grok') for a new thread when the user explicitly asks to run a dedicated coding-CLI session.",
 		},
+		"model_profile": prop("string", "Optional model profile name (from list_model_profiles) to run the whole thread on a different model, cheaper or stronger than Solo's. Holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own."),
 	}
 	// With the avatars on a role set, a new non-coder thread takes a role. It is offered only then.
 	if roles := t.deps.threadRoles(); len(roles) > 0 {
@@ -109,7 +116,10 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	if err := checkCall(ctx, t.Name(), t.deps); err != nil {
 		return "", err
 	}
-	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id", "role", "coder"); err != nil {
+	if _, ok := params["model"]; ok {
+		return "", fmt.Errorf("param model is not supported; use model_profile with a profile name, or omit it to use the thread's default model")
+	}
+	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id", "role", "coder", "model_profile"); err != nil {
 		return "", err
 	}
 	if t.start == nil {
@@ -138,6 +148,10 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		}
 		coder = validCoder
 	}
+	modelProfile := stringParam(params, "model_profile")
+	if modelProfile != "" && coder != "" {
+		return "", fmt.Errorf("model_profile cannot be combined with coder; the coding CLI runs its own model")
+	}
 	// A new thread's avatar takes a role while the avatars are on a role set: a call without one,
 	// or with one the set does not have, fails and is told the roles. An existing thread keeps
 	// who it is, with the avatars on a name set a role is not used, and a direct coder thread does
@@ -155,7 +169,11 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		return "", err
 	}
 	if topicID != "" {
-		if err := t.deps.checkThreadTopic(ctx, topicID, dir, coder); err != nil {
+		if err := t.deps.checkThreadTopic(ctx, topicID, dir, coder, modelProfile); err != nil {
+			return "", err
+		}
+	} else if modelProfile != "" {
+		if err := t.deps.checkThreadModelProfile(modelProfile); err != nil {
 			return "", err
 		}
 	}
@@ -167,6 +185,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		OriginTaskID: strings.TrimSpace(t.deps.RunID),
 		Role:         roleID,
 		Coder:        coder,
+		ModelProfile: modelProfile,
 	})
 	if err != nil {
 		return "", err
@@ -182,6 +201,9 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	}
 	if started.Helper != "" {
 		out["works_as"] = started.Helper
+	}
+	if started.ModelProfile != "" {
+		out["model_profile"] = started.ModelProfile
 	}
 	return result(out)
 }
@@ -218,10 +240,17 @@ func (d *Deps) threadWorkspace(raw string) (string, error) {
 	return dir, nil
 }
 
+func (d *Deps) checkThreadModelProfile(profile string) error {
+	if d == nil || d.CheckThreadModelProfile == nil {
+		return fmt.Errorf("model_profile selection is unavailable here")
+	}
+	return d.CheckThreadModelProfile(profile)
+}
+
 // checkThreadTopic refuses an existing topic Solo may not give work to: one that is gone, one the
 // runtime keeps for itself (Solo, Awareness, TODO items', agents'), or one that works in another
 // workspace than the one asked for.
-func (d *Deps) checkThreadTopic(ctx context.Context, topicID, dir, coder string) error {
+func (d *Deps) checkThreadTopic(ctx context.Context, topicID, dir, coder, modelProfile string) error {
 	if daemonruntime.IsReservedTopicID(topicID) {
 		return fmt.Errorf("%s is not a topic a work thread can run in; start a new thread instead", topicID)
 	}
@@ -238,6 +267,18 @@ func (d *Deps) checkThreadTopic(ctx context.Context, topicID, dir, coder string)
 		}
 		if topic.Coder.Backend != coder {
 			return fmt.Errorf("topic %s runs %s, not %s; omit coder to continue it, or start a new thread", topicID, topic.Coder.Backend, coder)
+		}
+	}
+	if modelProfile != "" {
+		if topic.Coder != nil {
+			return fmt.Errorf("topic %s is a direct coder thread (runs %s) and does not use a model_profile; omit model_profile to continue it, or start a new thread", topicID, topic.Coder.Backend)
+		}
+		assigned := strings.TrimSpace(topic.ModelProfile)
+		if assigned == "" {
+			return fmt.Errorf("topic %s has no assigned model_profile; omit model_profile to continue it, or start a new thread", topicID)
+		}
+		if assigned != modelProfile {
+			return fmt.Errorf("topic %s runs on model_profile %q, not %q; omit model_profile to continue it, or start a new thread", topicID, assigned, modelProfile)
 		}
 	}
 	if d.TopicWorkspace == nil {

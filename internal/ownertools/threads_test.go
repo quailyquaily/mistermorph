@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/tools"
 )
@@ -24,7 +25,14 @@ func (s *startedThreads) start(_ context.Context, req ThreadRequest) (ThreadStar
 	if topicID == "" {
 		topicID = "new_topic"
 	}
-	return ThreadStarted{TopicID: topicID, TaskID: "thread_task", Title: req.Title, Workspace: req.WorkspaceDir, Continued: req.TopicID != ""}, nil
+	return ThreadStarted{
+		TopicID:      topicID,
+		TaskID:       "thread_task",
+		Title:        req.Title,
+		Workspace:    req.WorkspaceDir,
+		Continued:    req.TopicID != "",
+		ModelProfile: req.ModelProfile,
+	}, nil
 }
 
 func (f *fixture) workThread(userText string) (*WorkThreadTool, *startedThreads) {
@@ -82,7 +90,8 @@ func TestWorkThreadAsksInsteadOfGuessing(t *testing.T) {
 		"state folder":     {map[string]any{"title": "x", "task": "y", "workspace": f.state}, ""},
 		"no task":          {map[string]any{"title": "x", "workspace": f.topicWS}, "task is required"},
 		"no title":         {map[string]any{"task": "y", "workspace": f.topicWS}, "title is required"},
-		"unknown param":    {map[string]any{"title": "x", "task": "y", "workspace": f.topicWS, "model": "big"}, "unknown parameter"},
+		"unknown param":    {map[string]any{"title": "x", "task": "y", "workspace": f.topicWS, "bogus": "big"}, "unknown parameter"},
+		"model param":      {map[string]any{"title": "x", "task": "y", "workspace": f.topicWS, "model": "big"}, "model_profile"},
 		"solo as a thread": {map[string]any{"task": "y", "workspace": f.topicWS, "topic_id": daemonruntime.ConsoleSoloTopicID}, "not a topic a work thread can run in"},
 		"gone topic":       {map[string]any{"task": "y", "workspace": f.topicWS, "topic_id": "missing"}, "no topic missing"},
 	}
@@ -247,5 +256,169 @@ func TestWorkThreadReportsItsHelper(t *testing.T) {
 	out, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "x", "task": "y", "workspace": dir, "role": "builder"})
 	if err != nil || !strings.Contains(out, `"works_as":"Builder-2"`) {
 		t.Fatalf("result = %s, %v", out, err)
+	}
+}
+
+func TestWorkThreadModelProfile(t *testing.T) {
+	f := newFixture(t)
+	if err := f.ws.RecordUse(f.topicWS, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	values := llmutil.RuntimeValues{
+		Provider: "openai",
+		APIKey:   "sk-default",
+		Model:    "gpt-main",
+		Profiles: map[string]llmutil.ProfileConfig{
+			"cheap": {
+				Provider: "openai",
+				APIKey:   "sk-cheap",
+				Model:    "gpt-mini",
+			},
+			"painter": {
+				Provider:  "openai",
+				APIKey:    "sk-image",
+				Model:     "gpt-image",
+				Abilities: []string{"image"},
+			},
+		},
+	}
+	f.deps.CheckThreadModelProfile = func(profile string) error {
+		return llmutil.ValidateAgentProfile(values, profile)
+	}
+
+	profiledTopic, err := f.topics.CreateThreadTopicWithModelProfile("Audit", daemonruntime.ConsoleSoloTopicID, "", "cheap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainTopic, err := f.topics.CreateThreadTopic("Plain", daemonruntime.ConsoleSoloTopicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coderTopic, err := f.topics.CreateCoderTopic("Codex", daemonruntime.ConsoleSoloTopicID, "", daemonruntime.TopicCoder{
+		Backend:      "codex",
+		WorkspaceDir: f.topicWS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, topicID := range []string{profiledTopic.ID, plainTopic.ID, coderTopic.ID} {
+		if _, _, err := f.ws.Set(ConsoleScopePrefix+topicID, workspace.Attachment{WorkspaceDir: f.topicWS}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tool, started := f.workThread("go")
+	schema := tool.ParameterSchema()
+	if !strings.Contains(schema, `"model_profile"`) {
+		t.Fatalf("schema lacks model_profile: %s", schema)
+	}
+	if strings.Contains(schema, `"cheap"`) || strings.Contains(schema, `"painter"`) {
+		t.Fatalf("schema must not list configured profile names: %s", schema)
+	}
+	desc := tool.Description()
+	for _, want := range []string{"model_profile", "later tasks", "coder", "topic_id"} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("description lacks %q: %s", want, desc)
+		}
+	}
+
+	cases := []struct {
+		name        string
+		params      map[string]any
+		wantErr     []string
+		wantProfile string
+		wantTopicID string
+	}{
+		{
+			name:        "valid profile reaches ThreadRequest and result",
+			params:      map[string]any{"title": "Audit", "task": "check logs", "workspace": f.topicWS, "model_profile": " cheap "},
+			wantProfile: "cheap",
+		},
+		{
+			name:        "default profile is accepted",
+			params:      map[string]any{"title": "Audit", "task": "check logs", "workspace": f.topicWS, "model_profile": "default"},
+			wantProfile: "default",
+		},
+		{
+			name:    "unknown profile fails with usable names",
+			params:  map[string]any{"title": "Audit", "task": "check logs", "workspace": f.topicWS, "model_profile": "missing"},
+			wantErr: []string{"missing", "usable profiles: default, cheap"},
+		},
+		{
+			name:    "non-text profile fails with usable names",
+			params:  map[string]any{"title": "Audit", "task": "check logs", "workspace": f.topicWS, "model_profile": "painter"},
+			wantErr: []string{"text ability", "usable profiles: default, cheap"},
+		},
+		{
+			name:    "model param is refused pointing at model_profile",
+			params:  map[string]any{"title": "Audit", "task": "check logs", "workspace": f.topicWS, "model": "gpt-mini"},
+			wantErr: []string{"model", "model_profile"},
+		},
+		{
+			name:    "model_profile with coder is refused",
+			params:  map[string]any{"title": "Audit", "task": "check logs", "workspace": f.topicWS, "coder": "codex", "model_profile": "cheap"},
+			wantErr: []string{"model_profile", "coder"},
+		},
+		{
+			name:        "topic_id with own profile is accepted",
+			params:      map[string]any{"task": "next", "workspace": f.topicWS, "topic_id": profiledTopic.ID, "model_profile": "cheap"},
+			wantProfile: "cheap",
+			wantTopicID: profiledTopic.ID,
+		},
+		{
+			name:        "topic_id without profile is accepted",
+			params:      map[string]any{"task": "next", "workspace": f.topicWS, "topic_id": profiledTopic.ID},
+			wantProfile: "",
+			wantTopicID: profiledTopic.ID,
+		},
+		{
+			name:    "topic_id with different profile is refused naming thread profile",
+			params:  map[string]any{"task": "next", "workspace": f.topicWS, "topic_id": profiledTopic.ID, "model_profile": "default"},
+			wantErr: []string{profiledTopic.ID, `"cheap"`, `"default"`},
+		},
+		{
+			name:    "topic_id without assigned profile refuses assigning one",
+			params:  map[string]any{"task": "next", "workspace": f.topicWS, "topic_id": plainTopic.ID, "model_profile": "cheap"},
+			wantErr: []string{plainTopic.ID, "no assigned model_profile"},
+		},
+		{
+			name:    "topic_id of direct coder thread refuses model_profile",
+			params:  map[string]any{"task": "next", "workspace": f.topicWS, "topic_id": coderTopic.ID, "model_profile": "cheap"},
+			wantErr: []string{coderTopic.ID, "codex", "model_profile"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(started.reqs)
+			out, err := callThread(t, tool, ownerCtx(), tc.params)
+			if len(tc.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("Execute() succeeded with %s, want error", out)
+				}
+				for _, sub := range tc.wantErr {
+					if !strings.Contains(err.Error(), sub) {
+						t.Fatalf("error = %q, want substring %q", err.Error(), sub)
+					}
+				}
+				if len(started.reqs) != before {
+					t.Fatalf("started a thread on error: %+v", started.reqs[before:])
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			if len(started.reqs) != before+1 {
+				t.Fatalf("started %d threads, want 1", len(started.reqs)-before)
+			}
+			got := started.reqs[len(started.reqs)-1]
+			if got.ModelProfile != tc.wantProfile || got.TopicID != tc.wantTopicID {
+				t.Fatalf("ThreadRequest = %+v, want profile=%q topic=%q", got, tc.wantProfile, tc.wantTopicID)
+			}
+			if tc.wantProfile != "" && !strings.Contains(out, `"model_profile":"`+tc.wantProfile+`"`) {
+				t.Fatalf("result = %s, want model_profile %q", out, tc.wantProfile)
+			}
+		})
 	}
 }

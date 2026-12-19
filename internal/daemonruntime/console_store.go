@@ -231,10 +231,17 @@ func (s *ConsoleFileStore) CreateThreadTopic(title, startedFrom string) (TopicIn
 // roleID, when the avatars are on a role set (ConsoleFileStoreOptions.AvatarRoles). Without a role
 // set the ID is not used; an ID the set does not have gives its first role.
 func (s *ConsoleFileStore) CreateThreadTopicWithRole(title, startedFrom, roleID string) (TopicInfo, error) {
+	return s.CreateThreadTopicWithModelProfile(title, startedFrom, roleID, "")
+}
+
+// CreateThreadTopicWithModelProfile is CreateThreadTopicWithRole with an assigned model profile
+// stored with the thread's topic for every later task in it that names no profile of its own.
+func (s *ConsoleFileStore) CreateThreadTopicWithModelProfile(title, startedFrom, roleID, modelProfile string) (TopicInfo, error) {
 	return s.createTopicInfoWithRole(TopicInfo{
 		Title:           strings.TrimSpace(title),
 		TitleCustomized: strings.TrimSpace(title) != "",
 		StartedFrom:     strings.TrimSpace(startedFrom),
+		ModelProfile:    strings.TrimSpace(modelProfile),
 	}, roleID)
 }
 
@@ -2000,12 +2007,17 @@ func normalizeTopicInfo(topic TopicInfo) TopicInfo {
 		topic.Title = ConsoleSoloTopicTitle
 	}
 	topic.StartedFrom = strings.TrimSpace(topic.StartedFrom)
+	topic.ModelProfile = strings.TrimSpace(topic.ModelProfile)
 	if IsReservedTopicID(topic.ID) {
 		topic.Coder = nil
+		topic.ModelProfile = ""
 	} else if norm, err := taskdomain.NormalizeTopicCoder(topic.Coder); err == nil {
 		topic.Coder = norm
 	} else {
 		topic.Coder = nil
+	}
+	if topic.Coder != nil {
+		topic.ModelProfile = ""
 	}
 	topic.Avatar = taskdomain.NormalizeTopicAvatar(topic.ID, topic.Avatar)
 	if topic.LLMTitleGeneratedAt != nil {
