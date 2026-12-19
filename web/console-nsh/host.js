@@ -277,7 +277,58 @@ function pageAudio() {
 const LEVEL_SAMPLE_MS = 50;
 const LEVEL_EVERY = 2;
 
-function startLevelMeter(player, stream, stillRecording) {
+// The pitch of a voice in `samples` (one channel, -1 to 1, at `sampleRate`), in Hz, or 0 where no
+// voiced sound is: silence, breath, a consonant, noise. The normalized square difference of the
+// window against itself, moved by every lag from the highest pitch looked for to the lowest: a
+// periodic sound is like itself again one period on. The first peak near the best one is the
+// period (a later one is a multiple of it, an octave low), set between the lags by the parabola
+// through its neighbours. (McLeod and Wyvill, "A smarter way to find pitch".)
+const PITCH_MIN_HZ = 60;
+const PITCH_MAX_HZ = 800;
+const PITCH_QUIET = 0.01;
+const PITCH_CLARITY = 0.6;
+
+export function detectPitch(samples, sampleRate, minHz = PITCH_MIN_HZ, maxHz = PITCH_MAX_HZ) {
+  const n = samples.length;
+  if (!(sampleRate > 0) || n < 64) return 0;
+  let energy = 0;
+  for (let i = 0; i < n; i += 1) energy += samples[i] * samples[i];
+  if (Math.sqrt(energy / n) < PITCH_QUIET) return 0;
+  const minLag = Math.max(2, Math.floor(sampleRate / maxHz));
+  const maxLag = Math.min(Math.floor(sampleRate / minHz), (n >> 1) - 1);
+  if (maxLag <= minLag) return 0;
+  const nsdf = new Float32Array(maxLag + 2);
+  let best = 0;
+  for (let lag = minLag - 1; lag <= maxLag + 1; lag += 1) {
+    let both = 0;
+    let squares = 0;
+    for (let i = 0, end = n - lag; i < end; i += 1) {
+      const a = samples[i];
+      const b = samples[i + lag];
+      both += a * b;
+      squares += a * a + b * b;
+    }
+    const value = squares > 0 ? (2 * both) / squares : 0;
+    nsdf[lag] = value;
+    if (lag >= minLag && lag <= maxLag && value > best) best = value;
+  }
+  if (best < PITCH_CLARITY) return 0;
+  const enough = best * 0.9;
+  for (let lag = minLag; lag <= maxLag; lag += 1) {
+    const value = nsdf[lag];
+    if (value < enough || value < nsdf[lag - 1] || value < nsdf[lag + 1]) continue;
+    const left = nsdf[lag - 1];
+    const right = nsdf[lag + 1];
+    const bend = left - 2 * value + right;
+    const period = bend < 0 ? lag + (0.5 * (left - right)) / bend : lag;
+    return period > 0 ? sampleRate / period : 0;
+  }
+  return 0;
+}
+
+// With `pitch`, each level comes twice as often and with the pitch of the voice in it (0: none),
+// for a page that draws the line a voice sings (feature "voicePitch").
+function startLevelMeter(player, stream, stillRecording, pitch = false) {
   const context = pageAudio();
   if (!context) return () => {};
   let source;
@@ -300,8 +351,11 @@ function startLevelMeter(player, stream, stillRecording) {
       if (value > peak) peak = value;
     }
     ticks += 1;
-    if (ticks < LEVEL_EVERY) return;
-    if (stillRecording()) player.hostEvent("morph.voice.level", { level: Math.min(peak, 1) });
+    if (ticks < (pitch ? 1 : LEVEL_EVERY)) return;
+    if (stillRecording()) {
+      const level = Math.min(peak, 1);
+      player.hostEvent("morph.voice.level", pitch ? { level, pitch: detectPitch(samples, context.sampleRate) } : { level });
+    }
     peak = 0;
     ticks = 0;
   }, LEVEL_SAMPLE_MS);
@@ -430,7 +484,7 @@ function createVoiceRecorder(player) {
 
   return {
     support: () => voiceSupport(),
-    async start({ preview = true, lang = "", level = false } = {}) {
+    async start({ preview = true, lang = "", level = false, pitch = false } = {}) {
       const reason = voiceSupport();
       if (reason) return { ok: false, error: reason };
       if (current || starting) return { ok: false, error: "busy" };
@@ -459,7 +513,7 @@ function createVoiceRecorder(player) {
       current = rec;
       recorder.start();
       if (preview) startPreview(rec, lang || navigator.language || "");
-      if (level) rec.stopMeter = startLevelMeter(player, stream, () => current === rec);
+      if (level) rec.stopMeter = startLevelMeter(player, stream, () => current === rec, pitch === true);
       // It is a wish: where the browser cannot take the page's own sound out, the track says so.
       return { ok: true, echoCancelled: stream.getAudioTracks()[0]?.getSettings?.().echoCancellation !== false };
     },
@@ -969,7 +1023,7 @@ export function createHost(player) {
         languages: [...(navigator.languages || [navigator.language || "en"])],
         desktopVersion: "",
         secureContext: window.isSecureContext,
-        features: ["pickFile", "saveFile", "voiceRecord", "voicePreview", ...(window.AudioContext || window.webkitAudioContext ? ["voiceLevel", "audioPlay"] : []), ...(typeof Notification === "undefined" ? [] : ["notifications"]), ...(browserVm() ? ["vmStats"] : [])],
+        features: ["pickFile", "saveFile", "voiceRecord", "voicePreview", ...(window.AudioContext || window.webkitAudioContext ? ["voiceLevel", "voicePitch", "audioPlay"] : []), ...(typeof Notification === "undefined" ? [] : ["notifications"]), ...(browserVm() ? ["vmStats"] : [])],
       }),
     ],
     [

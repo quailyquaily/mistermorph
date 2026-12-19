@@ -63,7 +63,10 @@ function RoleSetRow(props: { s: SettingsStore; set: RoleSetDraft }) {
   const s = props.s;
   const active = () => s.roleSets.openKey() === props.set.key;
   const name = () => props.set.name || t("settings_role_set_new");
-  const summary = () => [roleCount(props.set.roles.length), roleSetUse(s, props.set.key)].filter(Boolean).join(" · ");
+  const summary = () =>
+    [roleCount(props.set.roles.length), props.set.plugin ? t("settings_role_set_plugin", { name: props.set.plugin }) : "", roleSetUse(s, props.set.key)]
+      .filter(Boolean)
+      .join(" · ");
   return (
     <BaseButton
       onPress={() => s.roleSets.open(props.set.key)}
@@ -173,7 +176,8 @@ function NameSetsPanel(props: { s: SettingsStore; disabled: boolean }) {
  */
 export function RoleSetPane(props: { s: SettingsStore }) {
   const s = props.s;
-  const locked = () => s.agentLoading() || s.agentSaving() || s.agentSettingsReadOnly();
+  // A plugin's set is read from the plugin: it is shown, and nothing of it is changed here.
+  const locked = () => s.agentLoading() || s.agentSaving() || s.agentSettingsReadOnly() || !!s.roleSets.opened()?.plugin;
   const profiles = () => [
     { title: t("settings_role_model_default"), value: "" },
     ...s.profileOptions().map((item) => ({ title: item.title, value: item.value })),
@@ -233,7 +237,7 @@ export function RoleSetPane(props: { s: SettingsStore }) {
                     <Each of={set()?.roles ?? []} key={(role) => role.key}>
                       {(role, index) => {
                         const id = (part: string) => `settings-role-${index()}-${part}`;
-                        const update = (field: "name" | "use_when" | "prompt" | "model_profile", value: string) =>
+                        const update = (field: "name" | "use_when" | "prompt" | "model_profile" | "tools", value: string) =>
                           s.roleSets.updateRole(untracked(key), untracked(role).key, field, value);
                         return (
                           <Fold
@@ -284,6 +288,16 @@ export function RoleSetPane(props: { s: SettingsStore }) {
                                 placeholder={t("settings_role_model_default")}
                                 disabled={locked()}
                                 testID={id("model-profile")}
+                              />
+                            </SettingField>
+                            <SettingField small label={t("settings_role_tools")}>
+                              <TextField
+                                value={role().tools}
+                                onChange={(value) => update("tools", value)}
+                                placeholder={t("settings_role_tools_placeholder")}
+                                accessibilityLabel={t("settings_role_tools")}
+                                disabled={locked()}
+                                testID={id("tools")}
                               />
                             </SettingField>
                             <Button

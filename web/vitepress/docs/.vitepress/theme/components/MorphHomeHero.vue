@@ -10,7 +10,7 @@ type HeroAction = {
   theme?: 'brand' | 'alt'
 }
 
-const { frontmatter, lang } = useData()
+const { frontmatter } = useData()
 
 const hero = computed(
   () =>
@@ -21,36 +21,10 @@ const hero = computed(
     }
 )
 
-const localeKey = computed(() => {
-  if (lang.value.startsWith('zh')) return 'zh'
-  if (lang.value.startsWith('ja')) return 'ja'
-  return 'en'
-})
-
-const copy = computed(() => {
-  const key = localeKey.value
-  if (key === 'zh') {
-    return {
-      helperCopy:
-        '先走最短路径，再按运行模式、配置或嵌入层级继续展开。',
-      helperTitle: 'Start'
-    }
-  }
-
-  if (key === 'ja') {
-    return {
-      helperCopy:
-        '最短ルートで入り、その後に runtime、config、embedding へ進む。',
-      helperTitle: 'Start'
-    }
-  }
-
-  return {
-    helperCopy:
-      'Take the shortest path first, then widen into runtime, config, or embedding.',
-    helperTitle: 'Start'
-  }
-})
+const copy = {
+  helperCopy: 'Take the shortest path first, then widen into runtime, config, or embedding.',
+  helperTitle: 'Start'
+}
 
 const primaryAction = computed(() => hero.value.actions?.[0] ?? null)
 

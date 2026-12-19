@@ -443,9 +443,11 @@ tools:
   agent_name_set: "scientists"
   # The role set new spawn subagents and coder workers take roles from, in place of
   # agent_name_set (which keeps its value): the id of a role set from the Console's Persona page
-  # ("engineering", "research", "writing", or one of the owner's own). While it is set, spawn and
+  # ("engineering", "research", "writing", one of the owner's own, or "plugin:<name>" for the
+  # agent files of an installed plugin). While it is set, spawn and
   # coder need a `role`: the worker goes by the role's name and reads the role's prompt, and a
-  # subagent runs on the role's model profile unless the call names one. Empty means the name
+  # subagent runs on the role's model profile unless the call names one. A role that lists tools
+  # limits its subagent to them, and is not given to a coder. Empty means the name
   # set. An id that names no set, or a set without roles, reads as empty. May be the same set as
   # avatars.role_set. See docs/agents.md (Roles).
   agent_role_set: ""

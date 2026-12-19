@@ -129,12 +129,20 @@ export interface CanvasVoiceSnapshot {
   available: boolean;
   can_record: boolean;
   can_speak: boolean;
+  /** The host can listen without a turn (`voice_start` with `meter`): it has a level meter. */
+  can_meter: boolean;
+  /** The host tells the pitch of the voice while it records. */
+  can_pitch: boolean;
   state: CanvasVoiceState;
 }
 
 export interface CanvasVoiceEvent {
   state: CanvasVoiceState;
   level: number;
+  /** While recording, on a host that tells it: the pitch of the voice in Hz, 0 where there is none. */
+  pitch?: number;
+  /** The recording is a listen-only one (`voice_start` with `meter`): nothing is transcribed or sent. */
+  meter?: boolean;
   turn?: number;
   user_text?: string;
   agent_text?: string;
@@ -142,6 +150,8 @@ export interface CanvasVoiceEvent {
   empty?: boolean;
   can_record?: boolean;
   can_speak?: boolean;
+  can_meter?: boolean;
+  can_pitch?: boolean;
 }
 
 export type CanvasVoiceErrorCode =
@@ -163,7 +173,8 @@ export interface CanvasVoiceError {
 export interface CanvasVoiceHost {
   snapshot: () => CanvasVoiceSnapshot;
   subscribe?: (onVoice: (event: CanvasVoiceEvent) => void, onError: (err: CanvasVoiceError) => void) => () => void;
-  start: () => void;
+  /** `meter`: listen only, for the level and the pitch; the recording is thrown away. */
+  start: (meter?: boolean) => void;
   stop: (send: boolean) => void;
   cancel: () => void;
   speak: (text: string) => void;
@@ -187,7 +198,7 @@ export type CanvasMessage =
   | { type: "open_session"; session: string }
   | { type: "action"; action: string; args: Record<string, unknown> }
   | { type: "refused"; action: string; code: "unknown_action" | "invalid_args" }
-  | { type: "voice_start" }
+  | { type: "voice_start"; meter: boolean }
   | { type: "voice_stop"; send: boolean }
   | { type: "voice_cancel" }
   | { type: "voice_speak"; text: string }
@@ -301,7 +312,7 @@ export function readCanvasMessage(data: unknown, actions: CanvasAction[]): Canva
       return session ? { type: "open_session", session } : null;
     }
     case "voice_start":
-      return { type: "voice_start" };
+      return { type: "voice_start", meter: message.meter === true };
     case "voice_stop": {
       if (message.send !== undefined && typeof message.send !== "boolean") return null;
       return { type: "voice_stop", send: message.send !== false };
@@ -559,7 +570,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
             voice:
               options.chat !== false && options.voice
                 ? options.voice.snapshot()
-                : { available: false, can_record: false, can_speak: false, state: "idle" },
+                : { available: false, can_record: false, can_speak: false, can_meter: false, can_pitch: false, state: "idle" },
           }
         : {}),
     });
@@ -621,7 +632,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
           void act(message.action, message.args);
           return;
         case "voice_start":
-          routeVoice((voice) => voice.start());
+          routeVoice((voice) => voice.start(message.meter));
           return;
         case "voice_stop":
           routeVoice((voice) => voice.stop(message.send));

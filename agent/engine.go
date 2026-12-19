@@ -122,7 +122,8 @@ func WithOnToolCallDone(fn func(*Context, ToolCall, string, error)) Option {
 	}
 }
 
-// ToolHooks run around every tool call of a run.
+// ToolHooks run around every tool call of a run, and around those of the subagents it starts
+// (SubtaskDepthFromContext tells a hook which it is in).
 type ToolHooks struct {
 	// Before runs before a call. A non-empty result refuses the call: the tool is not run and the
 	// model gets the text as the call's result.
@@ -140,6 +141,22 @@ type ToolHooks struct {
 // WithToolHooks adds hooks around the run's tool calls.
 func WithToolHooks(h ToolHooks) Option {
 	return func(e *Engine) { e.toolHooks = append(e.toolHooks, h) }
+}
+
+type inheritedToolHooksKey struct{}
+
+// withInheritedToolHooks gives the tool calls made under ctx the hooks of the run that made ctx:
+// a tool that starts a subagent passes its context on, and the subagent's engine reads them.
+func withInheritedToolHooks(ctx context.Context, hooks []ToolHooks) context.Context {
+	return context.WithValue(ctx, inheritedToolHooksKey{}, hooks)
+}
+
+func inheritedToolHooks(ctx context.Context) []ToolHooks {
+	if SubtaskDepthFromContext(ctx) == 0 {
+		return nil
+	}
+	hooks, _ := ctx.Value(inheritedToolHooksKey{}).([]ToolHooks)
+	return hooks
 }
 
 // StopHook runs when a run is about to end with its final answer. A non-empty result keeps the

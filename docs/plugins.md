@@ -9,7 +9,9 @@ conversation. `mistermorph` reads the Claude Code plugin format, so a plugin pub
 Code can be installed as it is. Its first use here is [Artideck](#artideck).
 
 A skill only adds instructions. A plugin can also act on its own: its hooks run when a
-conversation starts, when a message arrives, around every tool call, and when a reply ends.
+conversation starts, when a message arrives, around every tool call, and when a reply ends. It can
+also bring [roles](#roles-from-agent-files) for the agent's helpers and offer
+[scheduled jobs](#jobs-a-plugin-offers).
 
 ## Installing
 
@@ -25,6 +27,9 @@ mistermorph plugins update <name>
 mistermorph plugins disable <name>                   # keep it, stop using it
 mistermorph plugins enable <name>
 mistermorph plugins config <name>                    # view or edit plugin settings
+mistermorph plugins jobs [<name>]                    # the scheduled jobs plugins offer
+mistermorph plugins jobs add <name> <job>            # add one of them
+mistermorph plugins validate [<folder>]              # check a plugin's folder; installs nothing
 mistermorph plugins remove <name>
 ```
 
@@ -124,6 +129,11 @@ The **Add Plugin** drawer separates remote URLs from local loading:
   no remote source URL.
 - **Load from folder** opens the folder picker on the agent's machine and previews the chosen
   directory directly (installing it as a linked folder).
+- **Drag and drop**: a `.zip` file or a plugin's folder dropped on the Plugins section (or on its
+  open pane) opens the same preview card; nothing is installed before **Install** is pressed. One
+  item a drop. A ZIP file works in the browser and in the desktop app. A folder works only in the
+  desktop app with its own local agent, where the path is that machine's: a browser cannot say
+  where a dropped folder is, and an agent on another machine cannot read it.
 
 Choosing **Update** on an installed git, remote `.zip`, or HTTP manifest plugin previews the new
 version and its hooks before replacing it. A plugin that has a [page](#a-page-in-the-console)
@@ -201,12 +211,14 @@ as written, and the scripts they call are not shown. Approve a plugin only from 
 
 | Part | Where | Here |
 | --- | --- | --- |
-| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | `name`, `version`, `description`, `skills`, `hooks`; in the first also `env`, `config` and `canvas`. Optional: without either the folder's name is the plugin's. |
+| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | `name`, `version`, `description`, `skills`, `hooks`, `agents`; in the first also `env`, `config`, `canvas` and `jobs`. Optional: without either the folder's name is the plugin's. |
 | Configuration | The `config` list in `.morph-plugin/plugin.json` | User settings shown in **Settings › Plugins** and `mistermorph plugins config`. See [Plugin configuration](#plugin-configuration). |
 | Skills | `skills/<skill>/SKILL.md`, plus the manifest's `skills` paths | Listed with the agent's other skills as `<plugin>:<skill>`. |
 | Hooks | `hooks/hooks.json`, plus the manifest's `hooks` | Command hooks for the events below. |
 | Page | The file the morph manifest's `canvas` names | Shown in the Console beside a chat. See [A page in the Console](#a-page-in-the-console). |
-| Commands, agents, MCP servers, monitors, LSP servers, output styles | | Not read. `plugins list` names what a plugin has that is not used. |
+| Agents | `agents/<name>.md`, plus the manifest's `agents` paths | One role set, `plugin:<name>`, that the owner can put helpers on. See [Roles from agent files](#roles-from-agent-files). |
+| Jobs | The `jobs` list in `.morph-plugin/plugin.json` | Scheduled jobs the plugin offers; none is added by installing. See [Jobs a plugin offers](#jobs-a-plugin-offers). |
+| Commands, MCP servers, monitors, LSP servers, output styles | | Not read. `plugins list` names what a plugin has that is not used. |
 
 ### A manifest for morph
 
@@ -254,6 +266,9 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
   `PATH`, `HOME`, `LD_*`, or the `MISTERMORPH_*`, `MORPH_PLUGIN_*`, `MORPH_CANVAS_*` and `CLAUDE_*` variables.
 - `config` declares user-editable settings (up to 32 fields): see [Plugin configuration](#plugin-configuration).
 - `canvas` claims the plugin's page: see [A page in the Console](#a-page-in-the-console).
+- `agents` is a path or a list of paths to agent files or folders of them, read besides `agents/`:
+  see [Roles from agent files](#roles-from-agent-files). Claude Code's manifest may name them too.
+- `jobs` lists scheduled jobs the plugin offers: see [Jobs a plugin offers](#jobs-a-plugin-offers).
 - Such a plugin is expected to bring its own tool names; the note that maps Claude Code's tool
   names is added to the prompt only for plugins without this manifest.
 
@@ -299,7 +314,126 @@ Plugin hooks and skills vary by run kind (`MISTERMORPH_RUN_SOURCE`):
 - **Interactive chat (`chat`)**: full plugin skills, tool `env`, and all hook events (`SessionStart` with `source: "startup"`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` / `PostToolUseFailure`, `Stop`).
 - **Scheduled jobs (`cron`) and `/poke` runs (`poke`)**: enabled plugins' skills (`$<plugin>:<skill>`), tool `env`, and `SessionStart` (`source: "cron"` or `"poke"` — un-matchered bootstrap hooks run once per job topic / poke session while `"matcher": "startup"` hooks are skipped), `PreToolUse`, `PostToolUse` / `PostToolUseFailure`, and `Stop` hooks. `UserPromptSubmit` is skipped because scheduled prompts and `/poke` payloads are not human chat messages.
 - **Heartbeat (`heartbeat`)**: stays hook-free — enabled plugins' skills (`$<plugin>:<skill>`), `MISTERMORPH_STATE_DIR`, plugin `env`, and `MISTERMORPH_RUN_SOURCE=heartbeat`, with zero hook subprocesses.
-- **Subtasks (`spawn`)**: neither plugin skills nor hooks.
+- **Sub-agents (`spawn`)**: no plugin skills, and no `SessionStart`, `UserPromptSubmit` or `Stop`
+  hooks. Their tool calls do go through the `PreToolUse`, `PostToolUse` and `PostToolUseFailure`
+  hooks of the run that started them, with the same `session_id`, so a rule a hook sets cannot be
+  walked around by handing the work to a sub-agent. The hook's input then also has `agent_id` (the
+  sub-agent's run) and, when the sub-agent took a role, `agent_type` (the role's id). A coding CLI
+  the `coder` tool starts is a program of its own: its tool calls reach no hook here.
+
+### Roles from agent files
+
+A plugin's agent files are roles for the agent's helpers ([Roles](agents.md#roles)). The files are
+in the form Claude Code plugins use: Markdown with frontmatter, in `agents/`, or where the
+manifest's `agents` points.
+
+```markdown
+---
+name: auditor
+description: "Reviews a finished diff before it merges. Read-only."
+tools: Read, Bash
+model_profile: fast
+---
+You review. Change nothing. Report P0 and P1 findings only.
+```
+
+| In the file | Becomes |
+| --- | --- |
+| `name` (else the file's name) | The role's name, and its id: lower case, other characters as `-` |
+| `description` | The role's "use when" line, which the agent picks by (at most 300 characters) |
+| The body | The role's prompt (at most 20,000 characters) |
+| `tools` | The only tools a helper with the role may use. A comma-separated line or a list. Claude Code's names become the names here (`Read` is `read_file`, `Write` and `Edit` are `write_file`, `Bash` is `bash`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task` and `Agent` are `spawn`); a pattern such as `Bash(git *)` names the tool, and the pattern is not read. A name with no tool here (`Grep`, `Glob`) stays in the list and matches nothing. Without `tools` the role limits nothing. |
+| `model_profile` | The role's model profile, one of `llm.profiles` |
+| `model`, `disallowedTools` and other keys | Not read |
+
+All of a plugin's agents together are one role set, with the id `plugin:<plugin name>`. It is
+listed with the owner's role sets on the Console's Persona page while the plugin is installed and
+enabled, and can be picked for the avatars or for the sub-agents and coders there, or in the
+config:
+
+```yaml
+tools:
+  agent_role_set: "plugin:legion-13"
+```
+
+- The set is read from the plugin's folder each time. It is not stored, and cannot be edited or
+  deleted where role sets are edited: change the plugin, or copy its roles into a set of your own.
+- Disabling or removing the plugin takes the set away; a pick that names it then reads as no pick,
+  and the helpers go back to their name set.
+- At most 50 agent files of at most 64 KB each. A file whose frontmatter is not valid YAML, or
+  whose name another file already has, is left out; `plugins validate` and the install preview
+  say which.
+- A role's prompt is the plugin author's text, and a helper reads it as instructions: read it
+  before picking the set, as you read a plugin's hooks before installing it.
+
+### Jobs a plugin offers
+
+A native manifest can offer scheduled jobs:
+
+```json
+{
+  "jobs": [
+    {
+      "name": "sweep",
+      "title": "Ledger sweep",
+      "description": "Looks at the task ledger and tells you what waits for you.",
+      "cron": "*/30 * * * *",
+      "tz": "Asia/Tokyo",
+      "file": "references/sweep-cron.md",
+      "enabled": true
+    }
+  ]
+}
+```
+
+| Key | |
+| --- | --- |
+| `name` | Required. Lower-case letters, digits, `-` and `_`. The job it becomes has the id `plugin-<plugin>-<name>`. |
+| `cron` | Required. Five fields: minute, hour, day, month, weekday. |
+| `content` or `file` | Required, one of them: the job's prompt, or a file in the plugin that holds it (at most 32 KB). |
+| `title`, `description` | What the owner is shown. The title defaults to the name. |
+| `tz` | The schedule's time zone; the machine's when left out. |
+| `enabled` | `false` adds the job switched off: for a prompt the owner has to fill in first. |
+
+**Installing a plugin adds none of its jobs.** The install preview lists them, and the owner adds
+the ones they want:
+
+```bash
+mistermorph plugins jobs                      # every offer, and whether it was added
+mistermorph plugins jobs add legion-13 sweep  # add one
+mistermorph plugins jobs add legion-13 sweep --chat-id tg:-100123 --cron "0 * * * *" --disabled
+```
+
+- `--chat-id` says where the job's results go (the Console when left out); `--cron`, `--tz` and
+  `--workspace` replace the offer's schedule, time zone, or the folder its runs work in.
+- A plugin's skill can ask the agent to add a job the same way, with
+  `"$MISTERMORPH_BIN" plugins jobs add <plugin> <job>`, after the owner said yes. The agent's shell
+  command goes through the guard and approvals like any other.
+- An added job is the owner's: it is changed, switched off and deleted like any other job, and an
+  update of the plugin does not touch it. Adding the same offer twice fails. Removing the plugin
+  leaves the job.
+- At most 20 offers. A `jobs` list that does not read is skipped whole, the rest of the plugin
+  loads, and `plugins validate` says what is wrong.
+
+### Checking a plugin
+
+```bash
+mistermorph plugins validate ./my-plugin        # exits 1 when there is a problem
+mistermorph plugins validate ./my-plugin --json
+```
+
+`validate` reads a folder as an install would, prints what the plugin brings, and installs and
+runs nothing. It reports as **problems** what an install would otherwise skip quietly:
+
+- a manifest, `files` list or hooks file that does not load;
+- a `canvas`, `config` or `jobs` block that does not read, and a job the job store would refuse;
+- an agent file that is left out, and a skill whose frontmatter is not valid YAML (it would load
+  without a description; quote a value that holds `: `);
+- a hook matcher that is not a regular expression (its commands would never run);
+- a hook command that names a file under `${MORPH_PLUGIN_ROOT}` the plugin does not have.
+
+**Notes** do not fail the check: a skill or agent without a description, a tool name in an agent's
+`tools` that has no tool here, and the parts of the plugin this runtime does not read.
 
 ### A page in the Console
 
@@ -333,6 +467,8 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
   nothing: the page always has a full-width sheet there. The Linux desktop app does not follow it
   either: the page is in a window of its own (`morph-webview`), so expanding would only enlarge its
   status card. The composer is hidden while a page is expanded: keep this for immersive pages.
+- `media` lists the origins the page may play audio and video from, at most 8: see
+  **Audio and video from elsewhere** below. Without it the page plays only what it carries.
 - Host capabilities (such as `"voice"`) are declared at the manifest root under `"capabilities"`
   rather than inside `canvas` (legacy `canvas.capabilities` remains accepted as a fallback).
 - `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
@@ -391,6 +527,32 @@ object-src 'none'; form-action 'none'
 So everything is inline: scripts and styles in the one file, images and fonts as `data:` URLs. The
 page cannot fetch, open a socket, or load anything from the network or from the plugin's folder.
 
+**Audio and video from elsewhere (`canvas.media`).** The one exception: a page may play audio and
+video from the origins its plugin declares, with its own `<audio>` or `<video>` element (play,
+pause, seek and the position are the element's):
+
+```json
+"canvas": {
+  "entry": "canvas/index.html",
+  "media": ["https://media.example.com", { "config": "service" }]
+}
+```
+
+- An entry is an origin (`https://host[:port]`, no path, no wildcard), or `{"config": "<key>"}`
+  naming a `string` field of the plugin's [configuration](#configuration): the origin of the
+  address that setting holds, for a service whose address the person gives. At most 8 entries.
+- `https` to any host; plain `http` only to `localhost`, `127.0.0.1` and `[::1]`. That is the
+  machine the Console is open on, which is the agent's machine only when both are the same.
+- The agent adds the origins to `media-src` of the page's policy, and nothing else changes: the
+  page still cannot fetch or connect, so it learns what to play from its state (an action's
+  command can ask the service and write the list there). A setting that is empty or holds another
+  kind of address adds nothing.
+- The install approval card and `mistermorph plugins validate` list the media sources. A page can
+  put what it knows into the address of what it plays, so a declared origin can be told things:
+  declare only origins the plugin's own content comes from.
+- Checked in a browser. Whether the desktop app's and the phone apps' web views load media from
+  another origin was not checked.
+
 It talks to the Console through the web view's messages, as JSON:
 
 | Page → Console (`window.nsh.postMessage(JSON.stringify(…))`) | Answer |
@@ -401,7 +563,7 @@ It talks to the Console through the web view's messages, as JSON:
 | `{"type":"watch","sessions":[keys]}` | `sessions` (up to 32 `MISTERMORPH_SESSION_ID` keys) |
 | `{"type":"open_session","session":"…"}` | none: opens that session beside the page when the host shows it |
 | `{"action":"mark_read","args":{…}}` | `action` |
-| `{"type":"voice_start"}` | starts host recording (`"voice"` capability, beside a chat); streams `voice` |
+| `{"type":"voice_start","meter"?:true}` | starts host recording (`"voice"` capability, beside a chat); streams `voice`. With `meter`, a listen-only recording: levels and pitch, nothing transcribed or sent |
 | `{"type":"voice_stop","send"?:true}` | stops recording, transcribes, and submits the turn (`send: false` returns `user_text` without starting a task) |
 | `{"type":"voice_cancel"}` | drops an active recording and returns to `idle` |
 | `{"type":"voice_speak","text":"…"}` | reads one short line (at most 600 characters) aloud through the host speech route with `speaking` levels |
@@ -416,7 +578,7 @@ It talks to the Console through the web view's messages, as JSON:
 | `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `context_changed` (the conversation beside the page changed while the action was being confirmed, or—for a `"workspace"` plugin—before the page heard of the current context or while the action was in flight), `workspace_unavailable` (the chat's workspace could not be read for a `"workspace"` command), `failed` (`error` says why) |
 | `{"type":"context_changed","context":{"workspace":…}}` | `"workspace"` capability only: the conversation beside the page changed, or its workspace did |
 | `{"type":"context_error","code":"workspace_unavailable","error":…}` | `"workspace"` capability only: the context could not be read |
-| `{"type":"voice","state":"idle"\|"recording"\|"transcribing"\|"thinking"\|"speaking","level":0..1,…}` | voice state, level, and turn transcripts (see **Voice turns** below) |
+| `{"type":"voice","state":"idle"\|"recording"\|"transcribing"\|"thinking"\|"speaking","level":0..1,"pitch"?:Hz,…}` | voice state, level, pitch, and turn transcripts (see **Voice turns** below) |
 | `{"type":"voice_error","code":…,"error"?:…}` | `capability_not_declared`, `no_topic`, `busy`, `unsupported`, `permission`, `transcribe_failed`, `send_failed`, `speech_failed` |
 
 `chat` in `init` is false when the page is open on its own. An action without a command fails
@@ -427,11 +589,24 @@ need a conversation.
 spoken turns through the Console without ever holding an API key or opening the microphone inside
 its own web view:
 
-- `init.voice` is `{"available": bool, "can_record": bool, "can_speak": bool, "state": "idle"}`.
+- `init.voice` is `{"available": bool, "can_record": bool, "can_speak": bool, "can_meter": bool,
+  "can_pitch": bool, "state": "idle"}`.
   `can_record` requires a host recorder and the agent's `llm.routes.transcription` route;
   `can_speak` requires host audio playback and `llm.routes.speech` (see
-  [Voice conversation](console/voice-conversation.md)). When that route check finishes after
-  `init`, a `voice` event brings the updated `can_record` and `can_speak` flags.
+  [Voice conversation](console/voice-conversation.md)). `can_meter` requires only a host recorder
+  that tells its level, and `can_pitch` one that also tells the pitch (the browser and the desktop
+  app; not the phone apps yet). When the check finishes after `init`, a `voice` event brings the
+  updated flags. `available` is `can_record` or `can_speak`, as before.
+- **Listening without a turn.** `{"type":"voice_start","meter":true}` opens the microphone for the
+  level and the pitch only: a pronunciation drill, a tuner, a loudness meter. It needs `can_meter`
+  and no transcription route. Its `voice` events carry `meter: true`; `voice_stop` and
+  `voice_cancel` both end it, and the recording is thrown away: nothing is transcribed, and no
+  task starts.
+- **Pitch.** Where `can_pitch` is true, each `voice` event of a recording (a turn's or a
+  listen-only one) carries `pitch`: the pitch of the voice in about the last 50 ms, in Hz to one
+  decimal, between 60 and 800, or `0` where there is no voiced sound (silence, breath, a
+  consonant, noise). The events then come about 20 times a second instead of 10. The host works
+  it out; the page never gets the sound itself.
 - Each `voice` event carries `state` and `level` (`0..1`: microphone loudness while `recording`,
   WAV clip loudness every ~60 ms while `speaking`, `0` otherwise), plus optional fields as a turn
   progresses: `turn` (1-based counter), `user_text` (transcribed speech), `task_id` (the submitted
@@ -610,7 +785,7 @@ Every input has `session_id` (a UUID that stays the same for the conversation), 
 | --- | --- | --- | --- |
 | `SessionStart` | The first run of a conversation (or scheduled job topic / `/poke` session) since the agent started, or since the installed plugins changed. Matcher: `startup` on interactive chats, `cron` on scheduled jobs, `poke` on `/poke` runs (an empty matcher matches all of them). | `source: "startup"`, `"cron"`, or `"poke"` | Its context is added to the system prompt of every run of the session. |
 | `UserPromptSubmit` | Each human message that starts an interactive chat run (skipped on scheduled jobs and `/poke` runs). | `prompt` | Its context is a note placed before the message. A block cannot stop the message here: its reason is given to the model as a note. |
-| `PreToolUse` | Before each tool call. Matcher: the tool's name. | `tool_name`, `tool_input`, `tool_use_id` | A block (`exit 2`, `decision: "block"`, or `permissionDecision: "deny"`) refuses the call (any block wins); otherwise `hookSpecificOutput.updatedInput` (a JSON object) replaces the tool's input before parameter validation, guard/approval checks, and execution. The tool name cannot change. |
+| `PreToolUse` | Before each tool call, a sub-agent's included. Matcher: the tool's name. | `tool_name`, `tool_input`, `tool_use_id`; in a sub-agent also `agent_id` and, with a role, `agent_type` | A block (`exit 2`, `decision: "block"`, or `permissionDecision: "deny"`) refuses the call (any block wins); otherwise `hookSpecificOutput.updatedInput` (a JSON object) replaces the tool's input before parameter validation, guard/approval checks, and execution. The tool name cannot change. |
 | `PostToolUse`, `PostToolUseFailure` | After each tool call. Matcher: the tool's name. | the same (with the final `tool_input` that ran), plus `tool_response` or `error` | Context and a block's reason are added to what the model reads as the tool's result. |
 | `Stop` | When a run is about to end with its answer. | `stop_hook_active`, `last_assistant_message` | A block keeps the run going with the reason as a message, at most three times per run. |
 

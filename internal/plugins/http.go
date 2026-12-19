@@ -90,6 +90,12 @@ type View struct {
 	Hooks []string `json:"hooks"`
 	// Skipped names what the plugin has that is not read.
 	Skipped []string `json:"skipped,omitempty"`
+	// Roles are the names of the roles the plugin's agent files make, and RoleSet the id of the
+	// role set they are; Jobs are the titles of the scheduled jobs it offers (none is added by
+	// installing).
+	Roles   []string `json:"roles,omitempty"`
+	RoleSet string   `json:"role_set,omitempty"`
+	Jobs    []string `json:"jobs,omitempty"`
 	// Canvas is the page the plugin's manifest claims; CanvasProblem says why a claim does not read.
 	Canvas        *Canvas                      `json:"canvas,omitempty"`
 	CanvasProblem string                       `json:"canvas_problem,omitempty"`
@@ -112,6 +118,15 @@ func (h *HTTPHandler) view(r Record) View {
 		return v
 	}
 	v.Version, v.Description, v.Skipped = p.Version, p.Description, p.Skipped
+	for _, agent := range p.Agents {
+		v.Roles = append(v.Roles, agent.Name)
+	}
+	if len(p.Agents) > 0 {
+		v.RoleSet = RoleSetID(p.Name)
+	}
+	for _, job := range p.Jobs {
+		v.Jobs = append(v.Jobs, job.Title)
+	}
 	v.Capabilities = append([]string(nil), p.Capabilities...)
 	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
 	v.ConfigFields, v.ConfigProblem = p.Config, p.ConfigProblem

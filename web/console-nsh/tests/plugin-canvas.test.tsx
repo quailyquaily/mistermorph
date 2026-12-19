@@ -1455,7 +1455,9 @@ function makeWavBase64(samples: number[], rate = 8000): string {
 }
 
 test("voice messages validate strictly and require the voice capability beside a chat", () => {
-  expect(readCanvasMessage('{"type":"voice_start"}', ACTIONS)).toEqual({ type: "voice_start" });
+  expect(readCanvasMessage('{"type":"voice_start"}', ACTIONS)).toEqual({ type: "voice_start", meter: false });
+  expect(readCanvasMessage('{"type":"voice_start","meter":true}', ACTIONS)).toEqual({ type: "voice_start", meter: true });
+  expect(readCanvasMessage('{"type":"voice_start","meter":"yes"}', ACTIONS)).toEqual({ type: "voice_start", meter: false });
   expect(readCanvasMessage('{"type":"voice_stop"}', ACTIONS)).toEqual({ type: "voice_stop", send: true });
   expect(readCanvasMessage('{"type":"voice_stop","send":false}', ACTIONS)).toEqual({ type: "voice_stop", send: false });
   expect(readCanvasMessage('{"type":"voice_cancel"}', ACTIONS)).toEqual({ type: "voice_cancel" });
@@ -1488,7 +1490,7 @@ test("voice messages validate strictly and require the voice capability beside a
   });
   standalone.live.receive('{"type":"ready"}');
   expect(standalone.posted[0].capabilities).toEqual(["voice"]);
-  expect(standalone.posted[0].voice).toEqual({ available: false, can_record: false, can_speak: false, state: "idle" });
+  expect(standalone.posted[0].voice).toEqual({ available: false, can_record: false, can_speak: false, can_meter: false, can_pitch: false, state: "idle" });
   standalone.posted.length = 0;
   standalone.live.receive('{"type":"voice_start"}');
   expect(standalone.posted).toEqual([{ type: "voice_error", code: "no_topic" }]);
@@ -1593,6 +1595,116 @@ test("a voice-capable canvas runs a button-driven turn with mic levels, cues and
 
   s.live.close();
   controller.dispose();
+});
+
+test("a listen-only recording tells the level and the pitch, transcribes nothing, and needs no transcription route", async () => {
+  let onMic = null as ((level: number, pitch?: number) => void) | null;
+  const started: unknown[] = [];
+  let cancelled = 0;
+  let stopped = 0;
+  let transcribed = 0;
+  const make = (pitches: boolean) =>
+    createCanvasVoiceController({
+      endpointRef: () => "default",
+      // No transcription and no speech route: a turn cannot be recorded, a listen-only one can.
+      canTranscribe: async () => false,
+      canSpeak: async () => false,
+      transcribe: async () => {
+        transcribed += 1;
+        return "";
+      },
+      speak: async () => ({ data: "", type: "audio/wav" }),
+      send: async () => "",
+      reply: () => null,
+      recorder: {
+        available: () => true,
+        support: async () => "",
+        levels: () => true,
+        pitches: () => pitches,
+        start: async (options) => {
+          started.push(options);
+          return { ok: true };
+        },
+        stop: async () => {
+          stopped += 1;
+          return null;
+        },
+        cancel: () => {
+          cancelled += 1;
+        },
+        onLevel: (fn) => {
+          onMic = fn;
+          return () => {
+            onMic = null;
+          };
+        },
+        onEnded: () => () => {},
+      },
+      player: { available: () => false, play: async () => ({ ok: false }), stop: () => {} },
+    });
+
+  const controller = make(true);
+  const s = session({ canvas: normalizeCanvas({ ...CANVAS, capabilities: ["voice"] }), voice: controller });
+  s.live.receive('{"type":"ready"}');
+  await tick(10);
+  expect(s.posted.filter((msg) => msg.type === "voice").at(-1)).toEqual({
+    type: "voice",
+    state: "idle",
+    level: 0,
+    can_record: false,
+    can_speak: false,
+    can_meter: true,
+    can_pitch: true,
+  });
+  s.posted.length = 0;
+
+  // A turn is refused (nothing transcribes it); listening is not.
+  s.live.receive('{"type":"voice_start"}');
+  await tick(10);
+  expect(s.posted).toEqual([{ type: "voice_error", code: "unsupported" }]);
+  expect(started).toEqual([]);
+  s.posted.length = 0;
+
+  s.live.receive('{"type":"voice_start","meter":true}');
+  await tick(10);
+  expect(started).toEqual([{ preview: false, lang: "en-US", level: true, levelOnly: true, pitch: true }]);
+  onMic?.(0.4, 196.04);
+  onMic?.(0.02, 0);
+  onMic?.(0.5);
+  expect(s.posted).toEqual([
+    { type: "voice", state: "recording", level: 0, meter: true },
+    { type: "voice", state: "recording", level: 0.4, pitch: 196, meter: true },
+    { type: "voice", state: "recording", level: 0.02, pitch: 0, meter: true },
+    { type: "voice", state: "recording", level: 0.5, meter: true },
+  ]);
+  s.posted.length = 0;
+
+  // Stopping it lets go of the recording: nothing is transcribed, with or without `send`.
+  s.live.receive('{"type":"voice_stop"}');
+  await tick(10);
+  expect(s.posted).toEqual([{ type: "voice", state: "idle", level: 0 }]);
+  expect({ cancelled, stopped, transcribed }).toEqual({ cancelled: 1, stopped: 0, transcribed: 0 });
+  onMic?.(0.9, 220);
+  expect(s.posted.length).toBe(1);
+  s.live.close();
+  controller.dispose();
+
+  // A host that tells no pitch: the levels come without one, and it is not asked for.
+  started.length = 0;
+  const plain = make(false);
+  const p = session({ canvas: normalizeCanvas({ ...CANVAS, capabilities: ["voice"] }), voice: plain });
+  p.live.receive('{"type":"ready"}');
+  await tick(10);
+  expect(p.posted.filter((msg) => msg.type === "voice").at(-1)?.can_pitch).toBe(false);
+  p.posted.length = 0;
+  p.live.receive('{"type":"voice_start","meter":true}');
+  await tick(10);
+  onMic?.(0.3, 150);
+  expect(started).toEqual([{ preview: false, lang: "en-US", level: true, levelOnly: true }]);
+  expect(p.posted.at(-1)).toEqual({ type: "voice", state: "recording", level: 0.3, meter: true });
+  p.live.receive('{"type":"voice_cancel"}');
+  p.live.close();
+  plain.dispose();
 });
 
 test("the desktop canvas panel expands over the conversation and restores without unmounting", async () => {

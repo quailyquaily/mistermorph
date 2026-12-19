@@ -505,9 +505,10 @@ export const voiceRecording = {
    * Android's source for calls). A host that says nothing records the speaker too (the desktop app).
    * `level`: the host also says how loud the microphone is (`onLevel`). `levelOnly`: the recording is
    * there for nothing else and is thrown away, so its silence says nothing about the microphone (the
-   * Android app judges its sources by the others: android/src/.../DeafSource.java).
+   * Android app judges its sources by the others: android/src/.../DeafSource.java). `pitch`: each
+   * level comes with the pitch of the voice in it, and twice as often (feature "voicePitch").
    */
-  async start(options: { preview: boolean; lang: string; level?: boolean; levelOnly?: boolean }): Promise<{ ok: boolean; echoCancelled?: boolean; error?: string; message?: string }> {
+  async start(options: { preview: boolean; lang: string; level?: boolean; levelOnly?: boolean; pitch?: boolean }): Promise<{ ok: boolean; echoCancelled?: boolean; error?: string; message?: string }> {
     return ((await hostChannel.call("morph.voice.start", options, { timeout: 0 })) ?? { ok: false, error: "failed" }) as {
       ok: boolean;
       echoCancelled?: boolean;
@@ -524,14 +525,22 @@ export const voiceRecording = {
   },
   /** Whether the host says how loud the microphone is while it records (feature "voiceLevel"). */
   levels: () => hasFeature("voiceLevel"),
+  /** Whether the host also says the pitch of the voice with each level (feature "voicePitch"). */
+  pitches: () => hasFeature("voiceLevel") && hasFeature("voicePitch"),
   /**
    * How loud the microphone is, while a recording started with `level: true` runs: the largest
    * sample of about the last tenth of a second, 0 (silence) to 1 (full scale), about ten times a
-   * second. A voice conversation hears from it when the person began and stopped speaking.
+   * second. A voice conversation hears from it when the person began and stopped speaking. With
+   * `pitch: true` it comes about twenty times a second, and `pitch` is the pitch of the voice in
+   * it in Hz, 0 where there is none (silence, breath, noise); undefined from a host that tells no pitch.
    */
-  onLevel(listener: (level: number) => void) {
+  onLevel(listener: (level: number, pitch?: number) => void) {
     if (!hosted) return () => {};
-    return hostChannel.on("morph.voice.level", (data: unknown) => listener(Number((data as { level?: number })?.level) || 0));
+    return hostChannel.on("morph.voice.level", (data: unknown) => {
+      const told = (data || {}) as { level?: number; pitch?: number };
+      const pitch = Number(told.pitch);
+      listener(Number(told.level) || 0, told.pitch === undefined || !Number.isFinite(pitch) ? undefined : Math.max(0, pitch));
+    });
   },
   /** The live preview of the words while recording, where the browser recognizes speech. */
   onPreview(listener: (text: string) => void) {

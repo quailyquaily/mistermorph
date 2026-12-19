@@ -88,6 +88,7 @@ func (t *spawnTool) Execute(ctx context.Context, params map[string]any) (string,
 
 	subRegistry := tools.NewRegistry()
 	allowSpawn := false
+	var refused []string
 	for _, raw := range rawTools {
 		name, ok := raw.(string)
 		if !ok {
@@ -95,6 +96,11 @@ func (t *spawnTool) Execute(ctx context.Context, params map[string]any) (string,
 		}
 		name = strings.TrimSpace(name)
 		if name == "" {
+			continue
+		}
+		// A role that limits its tools gives the sub-agent no other: the call is refused and told the list.
+		if role != nil && !role.AllowsTool(name) {
+			refused = append(refused, name)
 			continue
 		}
 		// The sub-agent gets its own spawn tool from its runner, not this one.
@@ -110,6 +116,10 @@ func (t *spawnTool) Execute(ctx context.Context, params map[string]any) (string,
 				return "", fmt.Errorf("register subtask tool %q: %w", name, err)
 			}
 		}
+	}
+	if len(refused) > 0 {
+		return "", fmt.Errorf("the role %s may only use these tools: %s. Leave out %s, or pick another role",
+			role.ID, strings.Join(role.Tools, ", "), strings.Join(refused, ", "))
 	}
 	if len(subRegistry.All()) == 0 {
 		return "", fmt.Errorf("none of the requested tools are available in the parent registry")

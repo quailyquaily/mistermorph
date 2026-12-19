@@ -221,6 +221,7 @@ func (p *Plugin) runPreTool(
 			if toolUseID != "" {
 				input["tool_use_id"] = toolUseID
 			}
+			addSubagent(ctx, input)
 			stdin, err := json.Marshal(input)
 			if err != nil {
 				continue

@@ -272,8 +272,19 @@ func appendInputUpdatedBy(dst []string, plugins ...string) []string {
 	return dst
 }
 
+// effectiveToolHooks are the hooks around a tool call made under ctx: those of the run that
+// started this one (a subagent's calls go through its parent's hooks), then the run's own.
+func (e *Engine) effectiveToolHooks(ctx context.Context) []ToolHooks {
+	inherited := inheritedToolHooks(ctx)
+	if len(inherited) == 0 {
+		return e.toolHooks
+	}
+	return append(append([]ToolHooks(nil), inherited...), e.toolHooks...)
+}
+
 func (e *Engine) runBeforeToolHooks(ctx context.Context, tc ToolCall, tool tools.Tool) ToolHookBeforeResult {
-	if len(e.toolHooks) == 0 {
+	toolHooks := e.effectiveToolHooks(ctx)
+	if len(toolHooks) == 0 {
 		return ToolHookBeforeResult{}
 	}
 	schemaInfo := inspectToolSchema(tool)
@@ -286,7 +297,7 @@ func (e *Engine) runBeforeToolHooks(ctx context.Context, tc ToolCall, tool tools
 	updated := false
 	var updatedBy []string
 
-	for _, hooks := range e.toolHooks {
+	for _, hooks := range toolHooks {
 		stepCall := tc
 		stepCall.Params = cloneToolParams(current)
 		switch {
@@ -344,14 +355,15 @@ func (e *Engine) runBeforeToolHooks(ctx context.Context, tc ToolCall, tool tools
 }
 
 func (e *Engine) runAfterToolHooks(ctx context.Context, tc ToolCall, tool tools.Tool, observation string, toolErr error) string {
-	if len(e.toolHooks) == 0 {
+	toolHooks := e.effectiveToolHooks(ctx)
+	if len(toolHooks) == 0 {
 		return ""
 	}
 	schemaInfo := inspectToolSchema(tool)
 	mapper := schemaInfo.mapper()
 
 	var notes []string
-	for _, hooks := range e.toolHooks {
+	for _, hooks := range toolHooks {
 		callCopy := tc
 		callCopy.Params = cloneToolParams(tc.Params)
 		var note string

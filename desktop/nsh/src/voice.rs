@@ -16,6 +16,10 @@
 //! added to its file every tenth of a second and tells the largest sample of it. The recorders
 //! are asked for short periods, so their files grow several times in that tenth.
 //!
+//! A page that draws the line a voice sings also hears its pitch (feature "voicePitch"): a
+//! recording started with a [`Pitched`] to tell has the same meter, looking twice as often, which
+//! tells with each level the pitch of the last 64 ms of sound ([`detect_pitch`]).
+//!
 //! The recorder runs from a thread of its own that lives as long as the app, so on Linux it gets
 //! SIGTERM when the app goes (the parent-death signal follows the thread that forked).
 use std::{
@@ -113,6 +117,83 @@ pub fn support() -> &'static str {
 /// largest sample of about the last tenth of a second, about ten times a second.
 pub type Level = Arc<dyn Fn(f64) + Send + Sync>;
 
+/// Hears the level as a [`Level`] does, and with it the pitch of the voice in Hz, 0 where there is
+/// none (silence, breath, noise): about twenty times a second.
+pub type Pitched = Arc<dyn Fn(f64, f64) + Send + Sync>;
+
+/// What a recording's meter tells, and to whom.
+#[derive(Clone)]
+pub enum Hear {
+    Level(Level),
+    Pitched(Pitched),
+}
+
+/// How often a meter that tells the pitch looks at the recording.
+const PITCH_EVERY: Duration = Duration::from_millis(50);
+/// The sound a pitch is found in: the last 1024 samples, 64 ms at 16 kHz, which holds more than
+/// two periods of the lowest voice looked for.
+const PITCH_WINDOW: usize = 1024;
+/// The recorders' sample rate.
+const SAMPLE_RATE: f64 = 16000.0;
+const PITCH_MIN_HZ: f64 = 60.0;
+const PITCH_MAX_HZ: f64 = 800.0;
+/// Below this loudness (the root of the mean square, of full scale) a window has no pitch.
+const PITCH_QUIET: f64 = 0.01;
+/// How like itself a window must be, one period on, to count as voiced.
+const PITCH_CLARITY: f64 = 0.6;
+
+/// The pitch of a voice in `samples` (one channel, -1 to 1, at `rate`), in Hz, or 0 where no
+/// voiced sound is. The normalized square difference of the window against itself, moved by every
+/// lag from the highest pitch looked for to the lowest: a periodic sound is like itself again one
+/// period on. The first peak near the best one is the period (a later one is a multiple of it, an
+/// octave low), set between the lags by the parabola through its neighbours. The browser's host
+/// does the same (web/console-nsh/host.js `detectPitch`).
+pub fn detect_pitch(samples: &[f32], rate: f64) -> f64 {
+    let n = samples.len();
+    if rate <= 0.0 || n < 64 {
+        return 0.0;
+    }
+    let energy: f64 = samples.iter().map(|s| f64::from(*s) * f64::from(*s)).sum();
+    if (energy / n as f64).sqrt() < PITCH_QUIET {
+        return 0.0;
+    }
+    let min_lag = ((rate / PITCH_MAX_HZ).floor() as usize).max(2);
+    let max_lag = ((rate / PITCH_MIN_HZ).floor() as usize).min((n >> 1).saturating_sub(1));
+    if max_lag <= min_lag {
+        return 0.0;
+    }
+    let mut nsdf = vec![0.0f64; max_lag + 2];
+    let mut best = 0.0f64;
+    for lag in (min_lag - 1)..=(max_lag + 1) {
+        let (mut both, mut squares) = (0.0f64, 0.0f64);
+        for i in 0..(n - lag) {
+            let (a, b) = (f64::from(samples[i]), f64::from(samples[i + lag]));
+            both += a * b;
+            squares += a * a + b * b;
+        }
+        let value = if squares > 0.0 { 2.0 * both / squares } else { 0.0 };
+        nsdf[lag] = value;
+        if (min_lag..=max_lag).contains(&lag) && value > best {
+            best = value;
+        }
+    }
+    if best < PITCH_CLARITY {
+        return 0.0;
+    }
+    let enough = best * 0.9;
+    for lag in min_lag..=max_lag {
+        let value = nsdf[lag];
+        if value < enough || value < nsdf[lag - 1] || value < nsdf[lag + 1] {
+            continue;
+        }
+        let (left, right) = (nsdf[lag - 1], nsdf[lag + 1]);
+        let bend = left - 2.0 * value + right;
+        let period = if bend < 0.0 { lag as f64 + 0.5 * (left - right) / bend } else { lag as f64 };
+        return if period > 0.0 { rate / period } else { 0.0 };
+    }
+    0.0
+}
+
 /// How often the meter looks at the recording and tells its level.
 const LEVEL_EVERY: Duration = Duration::from_millis(100);
 /// The bytes of [`LEVEL_EVERY`] of sound: 16 kHz, 16-bit, mono.
@@ -174,7 +255,13 @@ impl Recorder {
     /// microphone) or "failed". With `level`, it is told how loud the microphone is from then
     /// until the recording is stopped or cancelled: never after either was answered.
     pub fn start(&self, level: Option<Level>, reply: impl FnOnce(Value) + Send + 'static) {
-        self.run(move |worker| reply(worker.start(level)));
+        self.start_hearing(level.map(Hear::Level), reply);
+    }
+
+    /// As [`Recorder::start`], with what the recording's meter tells: its level, or its level and
+    /// the pitch of the voice in it.
+    pub fn start_hearing(&self, hear: Option<Hear>, reply: impl FnOnce(Value) + Send + 'static) {
+        self.run(move |worker| reply(worker.start(hear)));
     }
 
     /// Stops recording; `reply` gets the recording, or None when nothing was recorded.
@@ -227,20 +314,37 @@ struct Meter {
 impl Meter {
     /// Starts telling `level` how loud the recording at `path` is. None when the file cannot be
     /// read or the thread cannot start: the recording goes on without levels.
-    fn start(path: &Path, level: Level) -> Option<Meter> {
+    fn start(path: &Path, hear: Hear) -> Option<Meter> {
         let mut file = File::open(path).ok()?;
         let (stop, stopped) = mpsc::channel::<()>();
+        let every = match hear {
+            Hear::Level(_) => LEVEL_EVERY,
+            Hear::Pitched(_) => PITCH_EVERY,
+        };
         let thread = std::thread::Builder::new()
             .name("voice-level".into())
             .spawn(move || {
                 // Where the next unread sample is, once the file has its header.
                 let mut at: Option<u64> = None;
-                let mut next = Instant::now() + LEVEL_EVERY;
+                // The last sound heard, for the pitch: more than one look's worth.
+                let mut window: Vec<f32> = Vec::with_capacity(PITCH_WINDOW * 2);
+                let mut next = Instant::now() + every;
                 // Nothing is ever sent: the wait ends early only when the meter is ended.
                 while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                    next += LEVEL_EVERY;
-                    if let Some(peak) = read_level(&mut file, &mut at) {
-                        level(peak);
+                    next += every;
+                    let Some(fresh) = read_fresh(&mut file, &mut at) else {
+                        continue;
+                    };
+                    let peak = level_of(&fresh);
+                    match &hear {
+                        Hear::Level(level) => level(peak),
+                        Hear::Pitched(pitched) => {
+                            window.extend(fresh.iter().map(|s| f32::from(*s) / 32768.0));
+                            if window.len() > PITCH_WINDOW {
+                                window.drain(..window.len() - PITCH_WINDOW);
+                            }
+                            pitched(peak, detect_pitch(&window, SAMPLE_RATE));
+                        }
                     }
                 }
             })
@@ -260,6 +364,18 @@ impl Meter {
 /// the first call skips all but the last tenth of a second). None when nothing was added, so a
 /// recorder that writes late is not taken for silence.
 fn read_level(file: &mut File, at: &mut Option<u64>) -> Option<f64> {
+    read_fresh(file, at).map(|fresh| level_of(&fresh))
+}
+
+/// The largest of `samples`, as a fraction of full scale.
+fn level_of(samples: &[i16]) -> f64 {
+    let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+    (f64::from(peak) / 32768.0).min(1.0)
+}
+
+/// The samples a recorder added to its WAV file since the last call ([`read_level`] says where
+/// from). None when nothing was added.
+fn read_fresh(file: &mut File, at: &mut Option<u64>) -> Option<Vec<i16>> {
     let len = file.metadata().ok()?.len();
     let from = match *at {
         Some(from) => from,
@@ -282,8 +398,7 @@ fn read_level(file: &mut File, at: &mut Option<u64>) -> Option<f64> {
     file.seek(SeekFrom::Start(from)).ok()?;
     file.read_exact(&mut sound).ok()?;
     *at = Some(from + fresh);
-    let peak = sound.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap_or(0);
-    Some((f64::from(peak) / 32768.0).min(1.0))
+    Some(sound.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]])).collect())
 }
 
 struct Worker {
@@ -334,7 +449,7 @@ impl Worker {
         Ok(self.dir.as_ref().map(|dir| dir.path().to_owned()).unwrap_or_default())
     }
 
-    fn start(&mut self, level: Option<Level>) -> Value {
+    fn start(&mut self, hear: Option<Hear>) -> Value {
         if self.session.is_some() {
             return json!({ "ok": false, "error": "busy" });
         }
@@ -381,7 +496,7 @@ impl Worker {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let meter = level.and_then(|level| Meter::start(&path, level));
+        let meter = hear.and_then(|hear| Meter::start(&path, hear));
         self.session = Some(Session { child, path, log, meter });
         json!({ "ok": true })
     }
@@ -704,6 +819,91 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    /// A window of a voice-like tone at 16 kHz: the fundamental and two quieter harmonics.
+    fn tone(hz: f64, size: usize, gain: f64) -> Vec<f32> {
+        (0..size)
+            .map(|i| {
+                let at = 2.0 * std::f64::consts::PI * hz * i as f64 / SAMPLE_RATE + 0.7;
+                (gain * (at.sin() + 0.5 * (2.0 * at).sin() + 0.25 * (3.0 * at).sin())) as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_pitch_of_a_voiced_window_is_its_fundamental() {
+        for hz in [82.4, 110.0, 147.0, 196.0, 220.0, 261.6, 330.0, 440.0, 587.0, 740.0] {
+            let heard = detect_pitch(&tone(hz, PITCH_WINDOW, 0.3), SAMPLE_RATE);
+            assert!((heard - hz).abs() / hz < 0.01, "{hz} Hz was heard as {heard}");
+        }
+        // Silence, a sound below the gate, noise, and a window too short have none.
+        assert_eq!(detect_pitch(&vec![0.0; PITCH_WINDOW], SAMPLE_RATE), 0.0);
+        assert_eq!(detect_pitch(&tone(196.0, PITCH_WINDOW, 0.002), SAMPLE_RATE), 0.0);
+        let mut seed: u32 = 12345;
+        let noise: Vec<f32> = (0..PITCH_WINDOW)
+            .map(|_| {
+                seed = seed.wrapping_mul(1103515245).wrapping_add(12345) & 0x7fff_ffff;
+                ((f64::from(seed) / f64::from(0x7fff_ffffu32) - 0.5) * 0.6) as f32
+            })
+            .collect();
+        assert_eq!(detect_pitch(&noise, SAMPLE_RATE), 0.0);
+        assert_eq!(detect_pitch(&tone(196.0, 32, 0.3), SAMPLE_RATE), 0.0);
+        assert_eq!(detect_pitch(&tone(30.0, PITCH_WINDOW, 0.3), SAMPLE_RATE), 0.0);
+    }
+
+    /// A recorder for the tests that hears a 200 Hz square wave at half of full scale: a WAV
+    /// header, then 20 ms of it (four periods of 80 samples) every 20 ms, until SIGINT.
+    #[cfg(target_os = "linux")]
+    fn humming_recorder(dir: &Path) -> Locate {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("arecord");
+        let mut period = Vec::new();
+        for i in 0..80 {
+            period.extend_from_slice(&(if i < 40 { 16384i16 } else { -16384i16 }).to_le_bytes());
+        }
+        let chunk = dir.join("hum.raw");
+        std::fs::write(&chunk, period.repeat(4)).unwrap();
+        let body = format!(
+            concat!(
+                "for a; do out=$a; done\n",
+                "printf 'RIFF\\044\\000\\000\\000WAVEfmt \\020\\000\\000\\000\\001\\000\\001\\000\\200\\076\\000\\000\\000\\175\\000\\000\\002\\000\\020\\000data\\000\\000\\000\\000' > \"$out\"\n",
+                "trap 'exit 0' INT TERM\n",
+                "while :; do cat '{}' >> \"$out\"; sleep 0.02; done\n",
+            ),
+            chunk.display()
+        );
+        std::fs::write(&exe, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Arc::new(move || Some((Program::Arecord, exe.clone())))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_recording_asked_for_its_pitch_tells_it_with_each_level_twice_as_often() {
+        let dir = scratch("pitch");
+        let recorder = Recorder::with_program(dir.clone(), humming_recorder(&dir));
+        let told: Arc<Mutex<Vec<(f64, f64)>>> = Arc::new(Mutex::new(Vec::new()));
+        let kept = told.clone();
+        let (tx, rx) = mpsc::channel();
+        recorder.start_hearing(Some(Hear::Pitched(Arc::new(move |level, pitch| kept.lock().unwrap().push((level, pitch))))), move |answer| tx.send(answer).unwrap());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), json!({ "ok": true }));
+        std::thread::sleep(Duration::from_millis(650));
+        let picked = stop(&recorder).unwrap().expect("a recording");
+        let heard = told.lock().unwrap().clone();
+        assert!((8..=16).contains(&heard.len()), "{heard:?}");
+        assert!(heard.iter().all(|(level, _)| *level == 0.5), "{heard:?}");
+        // Once the window holds enough of the hum, its pitch is told: 200 Hz.
+        let voiced: Vec<f64> = heard.iter().map(|(_, pitch)| *pitch).filter(|pitch| *pitch > 0.0).collect();
+        assert!(voiced.len() >= heard.len() / 2, "{heard:?}");
+        assert!(voiced.iter().all(|pitch| (pitch - 200.0).abs() < 4.0), "{heard:?}");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(told.lock().unwrap().len(), heard.len());
+        recorder.forget(&picked.path);
+        recorder.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_recording_tells_its_level_ten_times_a_second_until_it_ends() {
         let dir = scratch("meter");

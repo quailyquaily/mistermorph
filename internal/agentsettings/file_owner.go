@@ -326,6 +326,8 @@ func (o *FileOwner) Update(ctx context.Context, update AgentSettingsUpdate) (Age
 		if err != nil {
 			return AgentSettingsView{}, &StatusError{Status: http.StatusBadRequest, Message: err.Error()}
 		}
+		// The plugins' sets are there whatever the save lists, and can be picked.
+		roleSets = append(roleSets, roleStore.PluginSets()...)
 	}
 	if err := checkRoleSetPicks(serialized, snapshot.Data, roleSets, previousRoleSets); err != nil {
 		return AgentSettingsView{}, &StatusError{Status: http.StatusBadRequest, Message: err.Error()}
