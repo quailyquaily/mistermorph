@@ -121,11 +121,18 @@ func chatApprovalData(record guard.ApprovalRecord, supplied ...map[string]any) c
 		data.action = strings.Join(append(inline, block...), " · ")
 	}
 
-	data.reasons = make([]string, 0, len(record.Reasons))
+	data.reasons = make([]string, 0, len(record.Reasons)+1)
 	for _, reason := range record.Reasons {
 		if reason = strings.TrimSpace(reason); reason != "" {
 			data.reasons = append(data.reasons, escapeTerminalControls(reason))
 		}
+	}
+	if updatedBy := runtimecore.ApprovalInputUpdatedBy(record); len(updatedBy) > 0 {
+		label := "input updated by plugin: "
+		if len(updatedBy) > 1 {
+			label = "input updated by plugins: "
+		}
+		data.reasons = append(data.reasons, escapeTerminalControls(label+strings.Join(updatedBy, ", ")))
 	}
 	return data
 }

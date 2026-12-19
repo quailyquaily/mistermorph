@@ -17,6 +17,8 @@ type PendingApprovalTool struct {
 	// Display is what the tool says an approval card lists instead of Params (nil when it says
 	// nothing): Params may hold a secret the card must not show.
 	Display map[string]any
+	// InputUpdatedBy lists the plugins whose PreToolUse hooks updated Params before approval.
+	InputUpdatedBy []string
 }
 
 // PendingApprovalToolFromResumeState exposes only the pending tool invocation,
@@ -31,9 +33,10 @@ func PendingApprovalToolFromResumeState(data []byte) (PendingApprovalTool, bool)
 		return PendingApprovalTool{}, false
 	}
 	return PendingApprovalTool{
-		Name:    name,
-		Params:  state.PendingTool.ToolCall.Params,
-		Display: state.PendingTool.Display,
+		Name:           name,
+		Params:         state.PendingTool.ToolCall.Params,
+		Display:        state.PendingTool.Display,
+		InputUpdatedBy: append([]string(nil), state.PendingTool.InputUpdatedBy...),
 	}, true
 }
 

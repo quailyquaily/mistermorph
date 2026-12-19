@@ -4,7 +4,9 @@ import { authState, authValid, endpointState } from "../stores";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "./endpoints";
 import { loadResource, resourceKey } from "./resources";
 import { cacheClear } from "./resource-cache.js";
-import { basePath as hostBasePath, origin as hostOrigin } from "../platform";
+import { basePath as hostBasePath, isVisible, onUserActivity, origin as hostOrigin } from "../platform";
+import { ApiError, httpFailure, networkFailure } from "./request-error.js";
+import { createSessionActivityTracker } from "./session-activity.js";
 
 // Live bindings: configureApiBase() sets them from the host's boot data before the app mounts.
 // API_BASE is absolute, since the app's frame has no origin of its own to resolve a path against.
@@ -72,11 +74,43 @@ function handleUnauthorized(pathname, sentToken) {
   // says nothing about the session there is now.
   if (sentToken !== authState.token) return;
   authState.clear();
+  sessionActivity.markBaseline("");
   // The console no longer takes this session: what it answered before goes with it.
   cacheClear();
   if (pathname !== "/auth/me") {
     authExpiredHandler?.();
   }
+}
+
+const sessionActivity = createSessionActivityTracker({
+  getAuth: () => authState,
+  isVisible,
+  applyExpiry: (token, expiresAt) => authState.applyExpiry(token, expiresAt),
+  renew: () => apiFetch("/auth/renew", { method: "POST", body: {} }),
+});
+
+let sessionActivityStarted = false;
+
+function startSessionActivity() {
+  if (sessionActivityStarted) return;
+  sessionActivityStarted = true;
+  onUserActivity(() => sessionActivity.noteActivity());
+}
+
+function noteUserActivity() {
+  return sessionActivity.noteActivity();
+}
+
+function markSessionBaseline(token) {
+  sessionActivity.markBaseline(token);
+}
+
+function beginSessionLogout() {
+  sessionActivity.beginLogout();
+}
+
+function endSessionLogout() {
+  sessionActivity.endLogout();
 }
 
 async function apiFetch(pathname, options = {}) {
@@ -92,27 +126,34 @@ async function apiFetch(pathname, options = {}) {
     body = JSON.stringify(body);
   }
 
-  const resp = await fetch(`${API_BASE}${pathname}`, {
-    method,
-    headers,
-    body,
-    cache: "no-store",
-  });
-  const raw = await resp.text();
+  // What fails here is typed (./request-error.js): no answer at all is `kind: "network"`, an answer
+  // that is not a success `kind: "http"` with its `status`.
+  let resp;
+  let raw;
+  try {
+    resp = await fetch(`${API_BASE}${pathname}`, {
+      method,
+      headers,
+      body,
+      cache: "no-store",
+    });
+    raw = await resp.text();
+  } catch (cause) {
+    throw networkFailure(cause);
+  }
   const parsed = raw ? safeJSON(raw, { error: raw }) : {};
   if (!resp.ok) {
     if (resp.status === 401 && !options.noAuth && resp.headers.get("X-MisterMorph-Proxy-Upstream") !== "1") {
       handleUnauthorized(pathname, sentToken);
     }
-    const err = new Error(parsed.error || `HTTP ${resp.status}`);
-    err.status = resp.status;
-    // Some routes name the failure (for example "path_not_found"), so callers need not parse text.
-    if (typeof parsed.code === "string") {
-      err.code = parsed.code;
-    }
-    throw err;
+    throw httpFailure(resp.status, parsed);
   }
   return parsed;
+}
+
+/** The whole address of a console route (`/auth/config`), as `apiFetch` asks it. */
+function apiURL(pathname) {
+  return `${API_BASE}${pathname}`;
 }
 
 function isRawFetchBody(body) {
@@ -180,6 +221,7 @@ async function ensureConsoleSession({ manual = false } = {}) {
   authState.expiresAt = typeof body.expires_at === "string" ? body.expires_at : "";
   authState.account = typeof body.account === "string" ? body.account : "console";
   authState.save();
+  sessionActivity.markBaseline(authState.token);
   return Boolean(authState.token);
 }
 
@@ -503,9 +545,16 @@ export {
   authState,
   authValid,
   endpointState,
+  ApiError,
   apiFetch,
   apiFetchBlob,
+  apiURL,
   onAuthExpired,
+  startSessionActivity,
+  noteUserActivity,
+  markSessionBaseline,
+  beginSessionLogout,
+  endSessionLogout,
   ensureConsoleSession,
   loadEndpoints,
   ensureEndpointsLoaded,

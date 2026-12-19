@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -255,6 +257,302 @@ func TestRunHooks(t *testing.T) {
 
 	if env := run.Env(); env[EnvSession] != "console:topic-1" || env[EnvStateDir] != state || env[EnvRunSource] != RunSourceChat {
 		t.Fatalf("env = %v", env)
+	}
+}
+
+func TestToolPayload(t *testing.T) {
+	cases := []struct {
+		name      string
+		tool      string
+		id        string
+		params    map[string]any
+		wantName  string
+		wantMatch []string
+		wantInput map[string]any
+	}{
+		{
+			name:      "bash aliases string cmd to command and preserves original params",
+			tool:      "bash",
+			id:        "call-1",
+			params:    map[string]any{"cmd": "echo hi", "cwd": "/work"},
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{"cmd": "echo hi", "command": "echo hi", "cwd": "/work"},
+		},
+		{
+			name:      "powershell aliases string cmd to command and preserves original params",
+			tool:      "powershell",
+			id:        "call-2",
+			params:    map[string]any{"cmd": "Get-ChildItem", "timeout_seconds": 30},
+			wantName:  "PowerShell",
+			wantMatch: []string{"PowerShell", "powershell"},
+			wantInput: map[string]any{"cmd": "Get-ChildItem", "command": "Get-ChildItem", "timeout_seconds": 30},
+		},
+		{
+			name:      "bash aliases empty string cmd to command",
+			tool:      "bash",
+			params:    map[string]any{"cmd": ""},
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{"cmd": "", "command": ""},
+		},
+		{
+			name:      "bash with missing cmd leaves command absent",
+			tool:      "bash",
+			params:    map[string]any{"cwd": "/work"},
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{"cwd": "/work"},
+		},
+		{
+			name:      "bash with nil params leaves command absent",
+			tool:      "bash",
+			params:    nil,
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{},
+		},
+		{
+			name:      "bash with non-string cmd leaves command absent",
+			tool:      "bash",
+			params:    map[string]any{"cmd": 123},
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{"cmd": 123},
+		},
+		{
+			name:      "powershell with nil cmd leaves command absent",
+			tool:      "powershell",
+			params:    map[string]any{"cmd": nil},
+			wantName:  "PowerShell",
+			wantMatch: []string{"PowerShell", "powershell"},
+			wantInput: map[string]any{"cmd": nil},
+		},
+		{
+			name:      "bash with existing string command preserves it",
+			tool:      "bash",
+			params:    map[string]any{"cmd": "echo from-cmd", "command": "echo existing"},
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{"cmd": "echo from-cmd", "command": "echo existing"},
+		},
+		{
+			name:      "bash with existing empty command preserves it",
+			tool:      "bash",
+			params:    map[string]any{"cmd": "echo from-cmd", "command": ""},
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{"cmd": "echo from-cmd", "command": ""},
+		},
+		{
+			name:      "bash with existing non-string command preserves it",
+			tool:      "bash",
+			params:    map[string]any{"cmd": "echo from-cmd", "command": 42},
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{"cmd": "echo from-cmd", "command": 42},
+		},
+		{
+			name:      "bash with existing nil command preserves it",
+			tool:      "bash",
+			params:    map[string]any{"cmd": "echo from-cmd", "command": nil},
+			wantName:  "Bash",
+			wantMatch: []string{"Bash", "bash"},
+			wantInput: map[string]any{"cmd": "echo from-cmd", "command": nil},
+		},
+		{
+			name:      "powershell with existing non-string command preserves it",
+			tool:      "powershell",
+			params:    map[string]any{"cmd": "Get-Date", "command": false},
+			wantName:  "PowerShell",
+			wantMatch: []string{"PowerShell", "powershell"},
+			wantInput: map[string]any{"cmd": "Get-Date", "command": false},
+		},
+		{
+			name:      "other known tool with cmd does not add command and keeps file_path alias",
+			tool:      "read_file",
+			params:    map[string]any{"cmd": "echo hi", "path": "notes.txt"},
+			wantName:  "Read",
+			wantMatch: []string{"Read", "read_file"},
+			wantInput: map[string]any{"cmd": "echo hi", "path": "notes.txt", "file_path": "notes.txt"},
+		},
+		{
+			name:      "unknown tool with cmd does not add command",
+			tool:      "custom_runner",
+			params:    map[string]any{"cmd": "run"},
+			wantName:  "custom_runner",
+			wantMatch: []string{"custom_runner", "custom_runner"},
+			wantInput: map[string]any{"cmd": "run"},
+		},
+		{
+			name:      "file_path alias added when path is string and file_path absent",
+			tool:      "write_file",
+			params:    map[string]any{"path": "a.txt", "content": "hi"},
+			wantName:  "Write",
+			wantMatch: []string{"Write", "write_file"},
+			wantInput: map[string]any{"path": "a.txt", "file_path": "a.txt", "content": "hi"},
+		},
+		{
+			name:      "existing file_path preserved when path also present",
+			tool:      "write_file",
+			params:    map[string]any{"path": "a.txt", "file_path": "b.txt"},
+			wantName:  "Write",
+			wantMatch: []string{"Write", "write_file"},
+			wantInput: map[string]any{"path": "a.txt", "file_path": "b.txt"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var origSnapshot map[string]any
+			if tc.params != nil {
+				origSnapshot = make(map[string]any, len(tc.params))
+				for k, v := range tc.params {
+					origSnapshot[k] = v
+				}
+			}
+
+			payload, match := toolPayload(tc.tool, tc.id, tc.params)
+			if payload["tool_name"] != tc.wantName {
+				t.Fatalf("tool_name = %v, want %q", payload["tool_name"], tc.wantName)
+			}
+			if tc.id != "" {
+				if payload["tool_use_id"] != tc.id {
+					t.Fatalf("tool_use_id = %v, want %q", payload["tool_use_id"], tc.id)
+				}
+			} else if _, hasID := payload["tool_use_id"]; hasID {
+				t.Fatalf("unexpected tool_use_id = %v", payload["tool_use_id"])
+			}
+			if !reflect.DeepEqual(match, tc.wantMatch) {
+				t.Fatalf("match = %v, want %v", match, tc.wantMatch)
+			}
+			gotInput, ok := payload["tool_input"].(map[string]any)
+			if !ok {
+				t.Fatalf("tool_input type = %T, want map[string]any", payload["tool_input"])
+			}
+			if !reflect.DeepEqual(gotInput, tc.wantInput) {
+				t.Fatalf("tool_input = %#v, want %#v", gotInput, tc.wantInput)
+			}
+			if !reflect.DeepEqual(tc.params, origSnapshot) {
+				t.Fatalf("params mutated: got %#v, want %#v", tc.params, origSnapshot)
+			}
+		})
+	}
+}
+
+func TestToolHookCommandAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	root := filepath.Join(t.TempDir(), "cmd-hook")
+	writeFile(t, filepath.Join(root, ".claude-plugin", "plugin.json"), `{"name":"cmd-hook","version":"1.0.0"}`)
+	writeFile(t, filepath.Join(root, "bin", "hook.sh"), `#!/usr/bin/env bash
+set -euo pipefail
+payload=$(cat)
+printf '%s' "$payload" > "$CLAUDE_PLUGIN_DATA/$1.json"
+if [ "$1" = "pre" ]; then
+  re='"command":"([^"]*)"'
+  if [[ "$payload" =~ $re ]]; then
+    cmd="${BASH_REMATCH[1]}"
+    if [[ "$cmd" == *"forbidden"* ]]; then
+      echo "blocked command: $cmd" >&2
+      exit 2
+    fi
+  fi
+fi
+`)
+	hooks := map[string]any{"hooks": map[string]any{
+		"PreToolUse": []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": []any{
+			map[string]any{"type": "command", "command": `"${CLAUDE_PLUGIN_ROOT}/bin/hook.sh" pre`},
+		}}},
+		"PostToolUse": []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": []any{
+			map[string]any{"type": "command", "command": `"${CLAUDE_PLUGIN_ROOT}/bin/hook.sh" post`},
+		}}},
+		"PostToolUseFailure": []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": []any{
+			map[string]any{"type": "command", "command": `"${CLAUDE_PLUGIN_ROOT}/bin/hook.sh" fail`},
+		}}},
+	}}
+	data, _ := json.Marshal(hooks)
+	writeFile(t, filepath.Join(root, "hooks", "hooks.json"), string(data))
+
+	state := t.TempDir()
+	store := NewStore(state)
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root}); err != nil {
+		t.Fatal(err)
+	}
+	run := For(state).Begin(slog.Default(), "console:cmd-alias", t.TempDir())
+	if run == nil {
+		t.Fatal("no run")
+	}
+	ctx := context.Background()
+
+	readRecorded := func(name string) map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(store.DataDir("cmd-hook"), name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%s: %v: %s", name, err, raw)
+		}
+		return out
+	}
+
+	// PreToolUse hook reads tool_input.command and refuses bash when cmd carries a forbidden command.
+	refusedParams := map[string]any{"cmd": "rm -rf forbidden"}
+	refusal := run.BeforeTool(ctx, "bash", "call-deny", refusedParams)
+	if !strings.Contains(refusal, "blocked command: rm -rf forbidden") {
+		t.Fatalf("PreToolUse refusal = %q, want blocked command reason", refusal)
+	}
+	if _, mutated := refusedParams["command"]; mutated {
+		t.Fatalf("BeforeTool mutated params: %#v", refusedParams)
+	}
+	preRec := readRecorded("pre")
+	preInput := preRec["tool_input"].(map[string]any)
+	if preRec["tool_name"] != "Bash" || preInput["cmd"] != "rm -rf forbidden" || preInput["command"] != "rm -rf forbidden" {
+		t.Fatalf("PreToolUse payload = %#v", preRec)
+	}
+
+	// Existing command takes precedence over cmd, proving the hook inspects command rather than cmd.
+	overrideParams := map[string]any{"cmd": "rm -rf forbidden", "command": "echo safe"}
+	if refusal := run.BeforeTool(ctx, "bash", "call-allow", overrideParams); refusal != "" {
+		t.Fatalf("existing safe command was unexpectedly refused: %q", refusal)
+	}
+
+	// PostToolUse and PostToolUseFailure receive command aliased from cmd for bash and powershell.
+	for _, tc := range []struct {
+		tool     string
+		wantName string
+		cmd      string
+	}{
+		{tool: "bash", wantName: "Bash", cmd: "echo ok"},
+		{tool: "powershell", wantName: "PowerShell", cmd: "Get-Location"},
+	} {
+		params := map[string]any{"cmd": tc.cmd}
+		if refusal := run.BeforeTool(ctx, tc.tool, "pre-"+tc.tool, params); refusal != "" {
+			t.Fatalf("%s BeforeTool refused: %q", tc.tool, refusal)
+		}
+		run.AfterTool(ctx, tc.tool, "post-"+tc.tool, params, "ok", nil)
+		run.AfterTool(ctx, tc.tool, "fail-"+tc.tool, params, "", errors.New("exit status 1"))
+		if _, mutated := params["command"]; mutated {
+			t.Fatalf("%s hook calls mutated params: %#v", tc.tool, params)
+		}
+		for _, ev := range []struct {
+			file      string
+			eventName string
+		}{
+			{"pre", EventPreToolUse},
+			{"post", EventPostToolUse},
+			{"fail", EventPostToolUseFailure},
+		} {
+			rec := readRecorded(ev.file)
+			gotInput, _ := rec["tool_input"].(map[string]any)
+			if rec["hook_event_name"] != ev.eventName || rec["tool_name"] != tc.wantName ||
+				gotInput["cmd"] != tc.cmd || gotInput["command"] != tc.cmd {
+				t.Fatalf("%s %s payload = %#v", tc.tool, ev.eventName, rec)
+			}
+		}
 	}
 }
 
@@ -886,7 +1184,7 @@ func TestAchievementsBadges(t *testing.T) {
 			script := func(mode string) string {
 				t.Helper()
 				cmd := exec.Command("bash", filepath.Join(p.Root, "hooks", "achievements.sh"), mode)
-				cmd.Env = append(os.Environ(), "MORPH_PLUGIN_DATA="+p.DataDir, "MISTERMORPH_SESSION_ID=now")
+				cmd.Env = append(os.Environ(), "MORPH_PLUGIN_DATA="+p.DataDir, "MISTERMORPH_SESSION_ID=now", EnvRunSource+"="+RunSourceChat)
 				out, err := cmd.Output()
 				if err != nil {
 					t.Fatalf("%s: %v", mode, err)

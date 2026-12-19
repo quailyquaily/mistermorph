@@ -25,6 +25,19 @@ func ApprovalToolParams(rec guard.ApprovalRecord) map[string]any {
 	return pending.Params
 }
 
+// ApprovalInputUpdatedBy returns the ordered plugin names whose PreToolUse hooks updated the
+// invocation bound to this approval, or nil when unchanged.
+func ApprovalInputUpdatedBy(rec guard.ApprovalRecord) []string {
+	pending, ok := agent.PendingApprovalToolFromResumeState(rec.ResumeState)
+	if !ok || !strings.EqualFold(pending.Name, strings.TrimSpace(rec.ToolName)) {
+		return nil
+	}
+	if len(pending.InputUpdatedBy) == 0 {
+		return nil
+	}
+	return append([]string(nil), pending.InputUpdatedBy...)
+}
+
 // GetApprovalInfo returns the stored details for one approval without scanning tasks.
 func GetApprovalInfo(ctx context.Context, g *guard.Guard, approvalID, runtimeName string) (daemonruntime.ApprovalInfo, bool, error) {
 	if g == nil {
@@ -45,6 +58,7 @@ func GetApprovalInfo(ctx context.Context, g *guard.Guard, approvalID, runtimeNam
 		Status:                string(rec.Status),
 		ToolName:              strings.TrimSpace(rec.ToolName),
 		ToolParams:            ApprovalToolParams(rec),
+		InputUpdatedBy:        ApprovalInputUpdatedBy(rec),
 		ActionSummaryRedacted: strings.TrimSpace(rec.ActionSummaryRedacted),
 		Reasons:               append([]string(nil), rec.Reasons...),
 		Runtime:               strings.TrimSpace(runtimeName),
@@ -96,6 +110,7 @@ func ListPendingApprovals(ctx context.Context, store daemonruntime.TaskReader, g
 			Status:                string(rec.Status),
 			ToolName:              rec.ToolName,
 			ToolParams:            ApprovalToolParams(rec),
+			InputUpdatedBy:        ApprovalInputUpdatedBy(rec),
 			ActionSummaryRedacted: rec.ActionSummaryRedacted,
 			Reasons:               append([]string(nil), rec.Reasons...),
 			Runtime:               strings.TrimSpace(runtimeName),

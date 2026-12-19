@@ -196,6 +196,8 @@ Shell defaults are platform-specific:
 - `console.endpoints[].url`
 - `console.endpoints[].auth_token`
 
+`console.session_ttl` (default `168h`, 7 days) is the inactivity window for Console sign-in sessions. Genuine user activity in the Console renews a live session (keeping the same bearer token) via `POST /api/auth/renew`, with throttled, monotonic writes persisted to `agent.db`. Passive background polling and long-lived WebSockets alone do not extend the session; expired or logged-out tokens are never revived. Changing it requires a Console restart.
+
 `console.max_concurrency` (default 8) is how many Console topics run a task at once. Tasks in one topic always run one after another; further topics wait in order for a free slot. The limit is local to the Console's own runtime: each channel has its own `<channel>.max_concurrency` (default 8, one slot per chat or conversation), the TODO scheduler has `cron.max_concurrency` (default 8), and there is no process-wide total. Set `1` to run one topic at a time; values below 1 fall back to the default.
 
 `console.user_name` is how the Console's user is addressed, asked on the first page of Setup: one line of 1 to 80 characters, with the white space around it dropped. New Console tasks record it as the name of their sender; the identifiers `console:user` and `console` stay as they are, and tasks already recorded keep the name they had. Empty (the default) means "Console User". It is read again for every new task, so a change needs no restart.

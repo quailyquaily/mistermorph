@@ -112,6 +112,11 @@ choice.
 
 ### Logging out
 
+Active use in the desktop and phone apps renews the Console session (`console.session_ttl`, 7 days
+of inactivity by default) via `POST /api/auth/renew`, keeping the same bearer token; background
+update checks, Android background notification polling, and open notification sockets alone do not
+extend it.
+
 After **Log out**, the login page stays, also for a console without a password, which otherwise
 logs in by itself, and also after the app is opened again. Pressing **Log in** with an empty password
 logs in to such a console; the next login ends the hold (`mistermorph_console_logged_out_v1`,
@@ -266,6 +271,16 @@ Keyboard shortcuts are on in the Android app only while a hardware keyboard is c
 part reports it (`morph.keyboard.state`, `morph.keyboard.changed`) from Android's input devices, and
 an APK without the native part, or a state Android cannot tell, leaves them off. See
 [Keyboard shortcuts](console/keyboard-shortcuts.md#where-shortcuts-are-on).
+
+A login that fails says so where its cause is. A connection that failed (the server's name does not
+resolve, nothing answers, the connection is not trusted) or a server that answers with an error is
+told under the server's address, in a short title and one line of what to do, with the raw error
+folded away under "Show details"; only a missing or rejected password marks the password field. The
+Console goes by the error's type, never by its words: no answer at all or an answer's status, and
+for a failed connection what the native part found when it tried the address once itself
+(`morph.net.diagnose`: `dns`, `timeout`, `refused` or `tls`, by the type of the exception). An APK
+without the native part, and iOS, say only that the server could not be reached. A typed password
+stays in its field through a failed connection.
 
 Not available in the Android app yet: attaching files other than images, other system notifications
 (TODO items' opt-in notifications) and changing profile images.

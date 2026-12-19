@@ -100,21 +100,22 @@ const (
 )
 
 type consoleActivityEntry struct {
-	Worker     *agent.WorkerMetadata `json:"worker,omitempty"`
-	ID         string                `json:"id"`
-	Kind       string                `json:"kind"`
-	Name       string                `json:"name,omitempty"`
-	Status     string                `json:"status,omitempty"`
-	At         string                `json:"at,omitempty"`
-	Stream     string                `json:"stream,omitempty"`
-	Output     string                `json:"output,omitempty"`
-	Args       map[string]any        `json:"args,omitempty"`
-	Summary    string                `json:"summary,omitempty"`
-	Error      string                `json:"error,omitempty"`
-	TaskID     string                `json:"task_id,omitempty"`
-	Mode       string                `json:"mode,omitempty"`
-	Profile    string                `json:"profile,omitempty"`
-	OutputKind string                `json:"output_kind,omitempty"`
+	Worker         *agent.WorkerMetadata `json:"worker,omitempty"`
+	ID             string                `json:"id"`
+	Kind           string                `json:"kind"`
+	Name           string                `json:"name,omitempty"`
+	Status         string                `json:"status,omitempty"`
+	At             string                `json:"at,omitempty"`
+	Stream         string                `json:"stream,omitempty"`
+	Output         string                `json:"output,omitempty"`
+	Args           map[string]any        `json:"args,omitempty"`
+	InputUpdatedBy []string              `json:"input_updated_by,omitempty"`
+	Summary        string                `json:"summary,omitempty"`
+	Error          string                `json:"error,omitempty"`
+	TaskID         string                `json:"task_id,omitempty"`
+	Mode           string                `json:"mode,omitempty"`
+	Profile        string                `json:"profile,omitempty"`
+	OutputKind     string                `json:"output_kind,omitempty"`
 	// Children are the tool calls a codemode script made, most recent last; ChildrenOmitted
 	// counts earlier ones dropped to stay within consoleActivityChildLimit.
 	Children        []consoleActivityEntry `json:"children,omitempty"`
@@ -198,6 +199,9 @@ func cloneConsoleActivityEntry(entry *consoleActivityEntry) *consoleActivityEntr
 	out.Worker = mergeConsoleWorker(nil, entry.Worker)
 	if len(entry.Args) > 0 {
 		out.Args = cloneConsoleArgs(entry.Args)
+	}
+	if len(entry.InputUpdatedBy) > 0 {
+		out.InputUpdatedBy = append([]string(nil), entry.InputUpdatedBy...)
 	}
 	if len(entry.Children) > 0 {
 		out.Children = make([]consoleActivityEntry, 0, len(entry.Children))
@@ -432,17 +436,18 @@ func buildConsoleActivityEntry(event agent.Event) *consoleActivityEntry {
 	}
 
 	entry := &consoleActivityEntry{
-		ID:         id,
-		Worker:     mergeConsoleWorker(nil, event.Worker),
-		Status:     strings.TrimSpace(event.Status),
-		At:         time.Now().Format(time.RFC3339Nano),
-		Summary:    strings.TrimSpace(event.Summary),
-		Error:      strings.TrimSpace(event.Error),
-		TaskID:     strings.TrimSpace(event.TaskID),
-		Mode:       strings.TrimSpace(event.Mode),
-		Profile:    strings.TrimSpace(event.Profile),
-		OutputKind: strings.TrimSpace(event.OutputKind),
-		Args:       cloneConsoleArgs(event.Args),
+		ID:             id,
+		Worker:         mergeConsoleWorker(nil, event.Worker),
+		Status:         strings.TrimSpace(event.Status),
+		At:             time.Now().Format(time.RFC3339Nano),
+		Summary:        strings.TrimSpace(event.Summary),
+		Error:          strings.TrimSpace(event.Error),
+		TaskID:         strings.TrimSpace(event.TaskID),
+		Mode:           strings.TrimSpace(event.Mode),
+		Profile:        strings.TrimSpace(event.Profile),
+		OutputKind:     strings.TrimSpace(event.OutputKind),
+		Args:           cloneConsoleArgs(event.Args),
+		InputUpdatedBy: append([]string(nil), event.InputUpdatedBy...),
 	}
 
 	switch strings.TrimSpace(event.Kind) {
@@ -513,6 +518,9 @@ func mergeConsoleActivityEntry(base consoleActivityEntry, update consoleActivity
 	}
 	if len(update.Args) > 0 {
 		base.Args = cloneConsoleArgs(update.Args)
+	}
+	if len(update.InputUpdatedBy) > 0 {
+		base.InputUpdatedBy = append([]string(nil), update.InputUpdatedBy...)
 	}
 	if strings.TrimSpace(update.Summary) != "" {
 		base.Summary = strings.TrimSpace(update.Summary)

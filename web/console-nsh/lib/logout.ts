@@ -3,7 +3,7 @@
 // shown, then shows the login page in place of the page it left. Only the session and the router:
 // a page that offers it does not load another page's state to do so.
 import { signal } from "nsh";
-import { apiFetch, authState } from "./core/context.js";
+import { apiFetch, authState, beginSessionLogout, endSessionLogout, markSessionBaseline } from "./core/context.js";
 import { invalidateResource } from "./core/resources.js";
 import { forgetKeptComposerDrafts } from "./composerDrafts";
 import { useContactsStore } from "./stores/contactsStore.js";
@@ -30,14 +30,17 @@ export function forgetSession() {
  * after the app is opened again.
  */
 export async function logOut(): Promise<void> {
+  beginSessionLogout();
   try {
     await apiFetch("/auth/logout", { method: "POST" });
   } catch (error) {
     console.warn("logout:", (error as Error)?.message || error);
   } finally {
     authState.clear();
+    markSessionBaseline("");
     // Logged out by hand: the login page stays, even for a console without a password.
     authState.markLoggedOut();
+    endSessionLogout();
     // Logged out: nothing this account was shown stays on the device.
     forgetSession();
     await navigate("/login", { replace: true, force: true });

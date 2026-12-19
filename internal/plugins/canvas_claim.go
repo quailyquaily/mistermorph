@@ -24,6 +24,9 @@ const (
 	CapabilityVoice = "voice"
 	// CanvasCapabilityVoice is kept as an alias for CapabilityVoice.
 	CanvasCapabilityVoice = CapabilityVoice
+	// CapabilityWorkspace tells a plugin's page and its actions' commands about the workspace of the
+	// chat the page is open beside (workspace.go).
+	CapabilityWorkspace = "workspace"
 )
 
 var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -119,6 +122,8 @@ type canvasClaim struct {
 	Capabilities []string
 	Media        []CanvasMedia
 	Actions      []CanvasAction
+	// StartExpanded is `start_expanded`; false when the manifest leaves it out.
+	StartExpanded bool
 }
 
 // parseCanvasClaim reads the decoded `canvas` value of a manifest. A value that does not read is
@@ -153,6 +158,11 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 			return canvasClaim{}, err
 		}
 		claim.Media = media
+	}
+	if value, ok := fields["start_expanded"].(bool); ok {
+		claim.StartExpanded = value
+	} else if fields["start_expanded"] != nil {
+		return canvasClaim{}, fmt.Errorf("canvas.start_expanded must be true or false")
 	}
 	rawActions, _ := fields["actions"].([]any)
 	if fields["actions"] != nil && rawActions == nil {
@@ -189,7 +199,7 @@ func parseCapabilityList(raw any, field string) ([]string, error) {
 		if !ok || capName == "" {
 			return nil, fmt.Errorf("%s[%d]: capability must be a non-empty string", field, i)
 		}
-		if capName != CapabilityVoice {
+		if capName != CapabilityVoice && capName != CapabilityWorkspace {
 			return nil, fmt.Errorf("%s[%d]: unknown capability %q", field, i, capName)
 		}
 		if seenCaps[capName] {

@@ -70,13 +70,14 @@ func toolRecordText(result any) string {
 		Trace struct {
 			Entries []struct {
 				Event struct {
-					Kind     string         `json:"kind"`
-					Parent   string         `json:"parent_activity_id"`
-					ToolName string         `json:"tool_name"`
-					Status   string         `json:"status"`
-					Text     string         `json:"text"`
-					Error    string         `json:"error"`
-					Args     map[string]any `json:"args"`
+					Kind           string         `json:"kind"`
+					Parent         string         `json:"parent_activity_id"`
+					ToolName       string         `json:"tool_name"`
+					Status         string         `json:"status"`
+					Text           string         `json:"text"`
+					Error          string         `json:"error"`
+					Args           map[string]any `json:"args"`
+					InputUpdatedBy []string       `json:"input_updated_by"`
 				} `json:"event"`
 			} `json:"entries"`
 		} `json:"trace"`
@@ -98,6 +99,13 @@ func toolRecordText(result any) string {
 			if args, err := json.Marshal(event.Args); err == nil {
 				b.WriteString(" " + cutMiddle(string(args), toolRecordArgsMax, 0))
 			}
+		}
+		if len(event.InputUpdatedBy) > 0 {
+			label := "input updated by plugin: "
+			if len(event.InputUpdatedBy) > 1 {
+				label = "input updated by plugins: "
+			}
+			b.WriteString("\n" + label + strings.Join(event.InputUpdatedBy, ", "))
 		}
 		if failure := strings.TrimSpace(event.Error); failure != "" {
 			b.WriteString("\nfailed: " + cutMiddle(failure, toolRecordArgsMax, 0))

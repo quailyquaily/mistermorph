@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -219,17 +220,47 @@ func TestValidate(t *testing.T) {
 }
 
 func TestToolHooksAreToldTheSubagent(t *testing.T) {
-	payload, _ := toolPayload(context.Background(), "bash", "t1", map[string]any{"cmd": "ls"})
-	if _, ok := payload["agent_id"]; ok {
-		t.Fatalf("the run's own call names a subagent: %v", payload)
+	state := t.TempDir()
+	store := NewStore(state)
+	installTestPlugin(t, store, "watcher", map[string]any{
+		"PreToolUse": []any{map[string]any{"hooks": []any{
+			map[string]any{"type": "command", "command": `cat > "$CLAUDE_PLUGIN_DATA/pre.json"`},
+		}}},
+		"PostToolUse": []any{map[string]any{"hooks": []any{
+			map[string]any{"type": "command", "command": `cat > "$CLAUDE_PLUGIN_DATA/post.json"`},
+		}}},
+	}, nil)
+	run := For(state).Begin(slog.Default(), "console:sub-1", t.TempDir())
+	if run == nil {
+		t.Fatal("expected active plugin run")
 	}
-	ctx := WithSubagent(context.Background(), Subagent{ID: "sub_1", Type: "auditor"})
-	payload, _ = toolPayload(ctx, "bash", "t1", map[string]any{"cmd": "ls"})
-	if payload["agent_id"] != "sub_1" || payload["agent_type"] != "auditor" {
-		t.Fatalf("payload = %v", payload)
+	call := func(ctx context.Context) (map[string]any, map[string]any) {
+		t.Helper()
+		if res := run.BeforeToolInput(ctx, "bash", "t1", map[string]any{"cmd": "ls"}, ToolInputMapper{}); res.Refusal != "" {
+			t.Fatalf("BeforeToolInput = %+v", res)
+		}
+		run.AfterToolInput(ctx, "bash", "t1", map[string]any{"cmd": "ls"}, ToolInputMapper{}, "ok", nil)
+		return recordedForPlugin(t, store, "watcher", "pre"), recordedForPlugin(t, store, "watcher", "post")
 	}
-	payload, _ = toolPayload(WithSubagent(context.Background(), Subagent{ID: "sub_2"}), "bash", "", nil)
-	if _, ok := payload["agent_type"]; ok || payload["agent_id"] != "sub_2" {
-		t.Fatalf("payload = %v", payload)
+
+	// The run's own call names no subagent.
+	for _, input := range func() []map[string]any { pre, post := call(context.Background()); return []map[string]any{pre, post} }() {
+		if _, ok := input["agent_id"]; ok {
+			t.Fatalf("the run's own call names a subagent: %v", input)
+		}
+	}
+	// A subagent's call says which, and its role, before the tool and after it.
+	pre, post := call(WithSubagent(context.Background(), Subagent{ID: "sub_1", Type: "auditor"}))
+	for _, input := range []map[string]any{pre, post} {
+		if input["agent_id"] != "sub_1" || input["agent_type"] != "auditor" {
+			t.Fatalf("input = %v", input)
+		}
+	}
+	// Without a role, only the id.
+	pre, post = call(WithSubagent(context.Background(), Subagent{ID: "sub_2"}))
+	for _, input := range []map[string]any{pre, post} {
+		if _, ok := input["agent_type"]; ok || input["agent_id"] != "sub_2" {
+			t.Fatalf("input = %v", input)
+		}
 	}
 }

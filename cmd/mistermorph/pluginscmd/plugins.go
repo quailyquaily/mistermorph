@@ -133,8 +133,8 @@ func newInstallCmd() *cobra.Command {
 			"The plugin is fetched and read first, and shown: its skills and every shell command its hooks\n" +
 			"run. It is installed only when you say yes (--yes says it beforehand).\n\n" +
 			"A plugin's hooks are shell commands that run with your user's rights whenever the agent\n" +
-			"starts a conversation, gets a message, calls a tool or finishes a reply. Install only\n" +
-			"plugins you trust.",
+			"starts a conversation, gets a message, calls a tool or finishes a reply, and PreToolUse\n" +
+			"hooks can modify tool inputs before execution. Install only plugins you trust.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			yes, _ := cmd.Flags().GetBool("yes")
@@ -233,7 +233,7 @@ func printPreview(out io.Writer, p plugins.Preview) {
 		}
 	}
 	if len(p.Hooks) > 0 {
-		fmt.Fprintf(out, "\n  Hooks (%d): shell commands it runs by itself, with your user's rights\n", len(p.Hooks))
+		fmt.Fprintf(out, "\n  Hooks (%d): shell commands it runs by itself, with your user's rights (PreToolUse hooks can modify tool inputs)\n", len(p.Hooks))
 		for _, hook := range p.Hooks {
 			when := hook.Event
 			if hook.Matcher != "" {

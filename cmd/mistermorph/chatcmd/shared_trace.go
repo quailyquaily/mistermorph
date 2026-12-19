@@ -109,6 +109,13 @@ func (m *chatModel) renderSharedTrace(task string, snapshot chattrace.Snapshot, 
 				marker = chatErrorStyle.Render("×")
 			}
 			fmt.Fprintf(&out, "%s %s\n", marker, chatSecondaryStyle.Render(formatChatToolTranscript(call, m.contentWidth())))
+			if len(e.InputUpdatedBy) > 0 {
+				label := "input updated by plugin: "
+				if len(e.InputUpdatedBy) > 1 {
+					label = "input updated by plugins: "
+				}
+				fmt.Fprintln(&out, chatMutedStyle.Render(label+remoteDisplay(strings.Join(e.InputUpdatedBy, ", "))))
+			}
 			for _, line := range formatChatToolOutput(call, remoteDisplay(e.Text), m.contentWidth()) {
 				fmt.Fprintln(&out, chatMutedStyle.Render(line))
 			}

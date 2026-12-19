@@ -59,7 +59,7 @@ test("a wrong password says so, and the right one goes on to the page asked for"
   await app.waitFor("Please enter password");
   await app.type("id:login-password", "nope");
   await app.press("role:button[Log in]");
-  await app.waitFor("invalid password");
+  await app.waitFor("Incorrect password");
   await app.clear("id:login-password");
   await app.type("id:login-password", "secret");
   await app.press("role:button[Log in]");
@@ -120,7 +120,7 @@ for (const item of [
     await app.type("id:login-password", "nope");
     await app.press("role:button[Show password]");
     await app.press("id:login-submit");
-    await app.waitFor("invalid password");
+    await app.waitFor("Incorrect password");
     const failed = check(await probe.frames(parts), "with an error");
     expect({ x: failed.x, y: failed.y, box: failed.box }).toEqual({ x: masked.x, y: masked.y, box: masked.box });
     expect(app.value("id:login-password")).toBe("nope");

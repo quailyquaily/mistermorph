@@ -166,6 +166,10 @@ function defaults(options: ConsoleOptions): Record<string, ApiHandler> {
       request.headers.authorization || request.headers.Authorization
         ? { body: { account: "console", expires_at: expires } }
         : { status: 401, body: { error: "unauthorized" } },
+    "POST /auth/renew": (request) =>
+      request.headers.authorization || request.headers.Authorization
+        ? { body: { ok: true, authenticated: true, expires_at: new Date(Date.now() + DAY).toISOString() } }
+        : { status: 401, body: { error: "unauthorized" } },
     "POST /auth/logout": { body: {} },
     "GET /setup/integrity": { body: { items: [] } },
     "GET /endpoints": { body: { items: options.endpoints ?? [localEndpoint()] } },
@@ -245,7 +249,9 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         : options.glass
           ? "./glassConsole.tsx"
           : "../App.tsx";
-  const probe: Record<string, null> = options.loginProbe
+  const probe: Record<string, null> = options.canvasProbe
+    ? { "morph.fixture.canvas.posted": null }
+    : options.loginProbe
     ? { "morph.fixture.login": null, "morph.fixture.scans": null }
     : options.scrollProbe
       ? { "morph.fixture.scroll": null, "morph.fixture.saved": null }
@@ -349,6 +355,14 @@ export function popupMoves(app: App, name: string): string[] {
     .posts()
     .filter((post) => post.name === "morph.fixture.popup" && (post.data as any)?.name === name)
     .map((post) => String((post.data as any).move));
+}
+
+/** Every message a canvas page was sent so far, in order, as a console opened with `canvasProbe` reports it. */
+export function canvasPosts(app: App): any[] {
+  return app.host
+    .posts()
+    .filter((post) => post.name === "morph.fixture.canvas.posted")
+    .map((post) => post.data);
 }
 
 /** A scroller's content start under its bar, as a console opened with `barRooms` reports it (components/frame/glassBar.tsx `BarRoomFrame`). */

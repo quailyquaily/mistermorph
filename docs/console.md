@@ -475,9 +475,11 @@ Settings that only apply after a restart (`process_restart` and `runtime_restart
 ## API Surface (under `/api`)
 
 Auth:
+- `GET /auth/config` (`password_required`)
 - `POST /auth/login`
 - `POST /auth/logout`
-- `GET /auth/me` (the fixed `account`, plus `user_name`, the saved name of the Console's user or `""`, and `display_name`, the name to show)
+- `GET /auth/me` (the fixed `account`, `expires_at`, plus `user_name`, the saved name of the Console's user or `""`, and `display_name`, the name to show)
+- `POST /auth/renew`: renews a live Console session for another `console.session_ttl` inactivity window (keeping the same bearer token) and returns `{"ok", "authenticated", "expires_at"}`. Writes to `agent.db` are throttled (`min(10m, ttl/5)`, floor `1s`) and monotonic; expired, invalid, or logged-out tokens fail with `401` and are never revived.
 
 Console settings:
 - `GET /settings/agent`
@@ -566,11 +568,20 @@ Paginated runtime lists return `items`, `limit`, `has_next`, and optional `next_
 
 ## Security and Caching Notes
 
-- Console password is required (`console.password` or `console.password_hash`).
-- Protected APIs require Bearer token auth.
+- Console password is optional (`console.password` or `console.password_hash`); leave both empty only on loopback addresses. When unset, Console clients still obtain and renew a session token automatically unless the user explicitly logged out.
+- Protected APIs require Bearer token auth (in the `Authorization: Bearer <token>` header, never in URLs or logs) when a password is configured.
 - Anti-bruteforce protection is enabled in the backend.
 - JSON API responses use no-store cache headers.
 - SPA fetch requests use `cache: "no-store"`.
+
+### Sliding session expiration (`console.session_ttl`)
+
+- `console.session_ttl` (default `168h` / 7 days) is treated as a **sliding inactivity window**. Sessions are stored as SHA-256 token hashes in `agent.db` (`console_sessions`), so live sessions and their renewed expiry survive Console restarts.
+- **What counts as genuine activity:** visible-client interactions — pointer/touch presses, keyboard presses, browser wheel scrolling, user-initiated route navigations, and chat message submissions — trigger a throttled `POST /api/auth/renew` (`clamp(remaining/4, 1s, 15m)` client-side; `clamp(ttl/5, 1s, 10m)` server-side write threshold). The bearer token stays stable to avoid concurrent replacement races, and expiry updates are strictly monotonic.
+- **Multi-tab coordination:** in a browser, renewed expiry timestamps and logouts sync across tabs via `localStorage` (`mistermorph_console_auth_v1`) so active use in one tab keeps other open tabs signed in without duplicate requests, and logging out in one tab signs out all tabs.
+- **What does not renew a session:** passive polling (`GET /api/auth/me`, `GET /api/endpoints`, `/api/proxy` periodic refreshes, `GET /api/notifications/events` from Android's background watcher, desktop update checks, preview-ticket renewals) and long-lived connections (`POST /api/stream/ticket`, `/api/stream/ws`, `/api/notifications/ws`) do not extend a session on their own.
+- **Long-lived connections and limitations:** an already-open WebSocket does not extend `console.session_ttl`. When a session expires or is logged out, Console clients close their notification WebSocket immediately and any new `/api/stream/ticket` or API request fails with `401`; an already-established task stream socket stays open until it closes or disconnects, at which point reconnecting requires a live session. Passive reading without any click, tap, key press, scroll, or navigation (or cursor-only `mousemove` in a browser) does not trigger renewal; on desktop/mobile native text fields, typing alone without tapping, pressing a non-input key, navigating, or submitting a message does not trigger renewal until one of those interactions occurs.
+- **Revocation and expiry:** expired, unknown, or logged-out tokens are rejected with `401` by `POST /api/auth/renew` (including when password auth is disabled if a revoked/expired bearer token is sent) and are never revived.
 
 ## The user's name
 

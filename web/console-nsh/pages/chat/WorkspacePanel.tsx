@@ -638,7 +638,8 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
       if (!c.topics().some((topic) => String(topic?.id || "").trim() === id) && !topicActivity().has(id)) return;
       const activePlugin = c.canvas.plugin();
       c.selectTopic(id, { acknowledgeOpen: true });
-      if (activePlugin && !c.mobileMode()) c.canvas.open(activePlugin, false);
+      // The page asked for that conversation to be seen: it opens beside it, not over it.
+      if (activePlugin && !c.mobileMode()) c.canvas.open(activePlugin, false, { expand: false });
     },
   };
   const framed = () => !props.phone && !c.desktopCanvasMaximized();
@@ -693,6 +694,8 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         plugin={c.canvas.plugin()}
         topicId={c.workspaceTopicID()}
         inChat
+        workspaceKey={`${c.workspaceSource()}\n${c.workspaceDir()}`}
+        workspaceSaving={c.workspaceSaving()}
         onTaskStarted={(_taskId, startedTopic) => {
           c.showCanvasTask(startedTopic);
           void refreshTopicActivity();

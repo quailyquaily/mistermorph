@@ -111,6 +111,9 @@ export async function boot(overrides: Partial<Boot> = {}) {
       if (key === mobileHost.SERVER_KEY) touchServer();
       for (const listener of kvListeners) listener(key);
     });
+    hostChannel.on("morph.activity", () => {
+      for (const listener of activityListeners) listener();
+    });
   }
 }
 
@@ -158,6 +161,16 @@ export type PhysicalKeyboard = mobileHost.PhysicalKeyboard;
  * desktop app, which never need it (lib/shortcutPolicy.ts), an APK without the native part, iOS.
  */
 export const physicalKeyboard = (): PhysicalKeyboard => (MOBILE ? mobileHost.physicalKeyboard() : "unknown");
+
+/* ---------- why a connection failed (phone app) ---------- */
+
+/**
+ * Why nothing answered at `url`, from a host that can tell the kinds of failure apart (the Android
+ * app's native part, which tries the address once itself): its answer for
+ * lib/core/request-error.js `connectionDiagnosis`, or null where no host tells (a browser, the
+ * desktop app, iOS, an APK without the native part).
+ */
+export const diagnoseConnection = (url: string): Promise<unknown> => (MOBILE ? mobileHost.diagnoseConnection(url) : Promise.resolve(null));
 
 /* ---------- the server (phone app) ---------- */
 
@@ -225,6 +238,15 @@ export function onKvChange(listener: (key: string) => void) {
   kvListeners.add(listener);
   return () => {
     kvListeners.delete(listener);
+  };
+}
+
+const activityListeners = new Set<() => void>();
+/** Hears explicit user input reported by the host (e.g. web keyboard/pointer/wheel events). */
+export function onUserActivity(listener: () => void) {
+  activityListeners.add(listener);
+  return () => {
+    activityListeners.delete(listener);
   };
 }
 

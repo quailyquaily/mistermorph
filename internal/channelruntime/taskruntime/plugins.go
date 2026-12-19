@@ -51,11 +51,23 @@ func pluginEngineOptions(run *plugins.Run) []agent.Option {
 // hooks are told which subagent it is.
 func PluginToolHooks(run *plugins.Run) agent.ToolHooks {
 	return agent.ToolHooks{
-		Before: func(ctx context.Context, tc agent.ToolCall) string {
-			return run.BeforeTool(pluginToolContext(ctx), tc.Name, tc.ID, tc.Params)
+		BeforeInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper) agent.ToolHookBeforeResult {
+			res := run.BeforeToolInput(pluginToolContext(ctx), tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
+				ToHookInput:  mapper.ToHookInput,
+				Canonicalize: mapper.Canonicalize,
+			})
+			return agent.ToolHookBeforeResult{
+				Refusal:   res.Refusal,
+				Updated:   res.Updated,
+				Params:    res.Params,
+				UpdatedBy: res.UpdatedBy,
+			}
 		},
-		After: func(ctx context.Context, tc agent.ToolCall, observation string, err error) string {
-			return run.AfterTool(pluginToolContext(ctx), tc.Name, tc.ID, tc.Params, observation, err)
+		AfterInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper, observation string, err error) string {
+			return run.AfterToolInput(pluginToolContext(ctx), tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
+				ToHookInput:  mapper.ToHookInput,
+				Canonicalize: mapper.Canonicalize,
+			}, observation, err)
 		},
 	}
 }

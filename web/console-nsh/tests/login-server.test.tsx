@@ -44,9 +44,13 @@ test("the card names the server and a labeled button changes it; a typed address
   await app.waitFor("role:button[Change server]");
   // Nothing under the row describes the server: the label, the address and the button are the card.
   expect(app.texts().includes("The Morph console this app signs in to.")).toBe(false);
-  // The card ends with the address row: its 16pt label, 8pt, then the row as tall as its button.
-  const card = await loginProbe(app).frames(["server", "server.change"]);
-  expect(Math.round(card.server.h)).toBe(16 + 8 + Math.round(card["server.change"].h));
+  // The button ends the label's row, which is as tall as the label; 8pt under it the address has
+  // the card's whole width (tests/login-errors.test.tsx measures the rest).
+  const card = await loginProbe(app).frames(["server", "server.head", "server.change", "server.address"]);
+  expect(Math.round(card["server.head"].h)).toBeLessThan(Math.round(card["server.change"].h));
+  expect(Math.round(card["server.address"].y - card["server.head"].h)).toBe(8);
+  expect(Math.round(card["server.address"].w)).toBe(Math.round(card.server.w));
+  expect(Math.round(card.server.h)).toBe(Math.round(card["server.address"].y + card["server.address"].h));
 
   await openDialog(app);
   expect(app.value("id:login-server-input")).toBe(ORIGIN);

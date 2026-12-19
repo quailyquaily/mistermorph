@@ -359,6 +359,10 @@ function normalizeActivityEntry(raw) {
             .filter(([key]) => key)
         )
       : null;
+  const rawUpdatedBy = raw?.input_updated_by ?? raw?.inputUpdatedBy;
+  const inputUpdatedBy = Array.isArray(rawUpdatedBy)
+    ? rawUpdatedBy.map((item) => String(item || "").trim()).filter(Boolean)
+    : [];
   return {
     id,
     kind,
@@ -369,6 +373,7 @@ function normalizeActivityEntry(raw) {
     stream: String(raw?.stream || "").trim(),
     output: String(raw?.output || ""),
     args: args && Object.keys(args).length > 0 ? args : null,
+    inputUpdatedBy,
     summary: String(raw?.summary || "").trim(),
     error: String(raw?.error || "").trim(),
     taskId: String(raw?.task_id || raw?.taskId || "").trim(),

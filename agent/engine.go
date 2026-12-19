@@ -128,9 +128,14 @@ type ToolHooks struct {
 	// Before runs before a call. A non-empty result refuses the call: the tool is not run and the
 	// model gets the text as the call's result.
 	Before func(ctx context.Context, tc ToolCall) string
+	// BeforeInput, when set, runs instead of Before and may refuse the call or replace its input
+	// parameters using mapper to project and canonicalize tool-supported hook aliases.
+	BeforeInput func(ctx context.Context, tc ToolCall, mapper ToolInputMapper) ToolHookBeforeResult
 	// After runs after a call, also a failed one. A non-empty result is added to what the model
 	// reads as the call's result.
 	After func(ctx context.Context, tc ToolCall, observation string, err error) string
+	// AfterInput, when set, runs instead of After with mapper to project tool-supported hook aliases.
+	AfterInput func(ctx context.Context, tc ToolCall, mapper ToolInputMapper, observation string, err error) string
 }
 
 // WithToolHooks adds hooks around the run's tool calls.

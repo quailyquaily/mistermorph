@@ -967,6 +967,27 @@ export function browserVm(memory = globalThis.performance?.memory) {
   };
 }
 
+const USER_ACTIVITY_THROTTLE_MS = 5000;
+
+/**
+ * Forwards explicit browser interactions (clicks/taps, key presses including inside native inputs,
+ * and wheel scrolling) to the Console as throttled `morph.activity` events so active sessions renew.
+ * Passive cursor movement (`mousemove`) and hidden tabs are ignored.
+ */
+function watchUserActivity(player) {
+  let lastSent = 0;
+  const onActivity = () => {
+    if (document.visibilityState !== "visible") return;
+    const now = Date.now();
+    if (now - lastSent < USER_ACTIVITY_THROTTLE_MS) return;
+    lastSent = now;
+    player.hostEvent("morph.activity", {});
+  };
+  for (const type of ["pointerdown", "keydown", "wheel"]) {
+    addEventListener(type, onActivity, { capture: true, passive: true });
+  }
+}
+
 export function createHost(player) {
   const notifications = new Map();
   const voice = createVoiceRecorder(player);
@@ -987,6 +1008,7 @@ export function createHost(player) {
   watchPastes(player);
   watchTakenKeys(player);
   watchQuietTaps();
+  watchUserActivity(player);
 
   const functions = new Map([
     [
