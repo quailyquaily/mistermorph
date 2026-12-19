@@ -91,3 +91,6 @@ notes:
 - [P2] web/console-nsh/lib/pluginCanvas.ts:457: overlapping automatic context retries can repeatedly invalidate slow successful requests, preventing recovery.
 - [P2] internal/plugins/workspace.go:146: safe.directory entries using ~/ fail to expand when HOME is absent from the Git subprocess environment.
 - Previous P1 topic-generation finding is fixed. Go formatting, vet and full Go tests passed; nsh check and 52 canvas tests passed. Console suite: 18 failing files reproduced on master with nsh 0.9.0; pinned nsh 0.8.0 was not checked. No interactive desktop or Android visual check or live third-party plugin integration check. No unpinned installs.
+
+## factory · 2026-12-19 10:10
+Merged into master at 25f53991c546ef52e652363536db80a5f071a874; tag v0.3.200. PR #103 closed. Branch retained (clean not configured). Configured Go gate and targeted Console tests passed; Console used nsh 0.9.0, not pinned 0.8.0.

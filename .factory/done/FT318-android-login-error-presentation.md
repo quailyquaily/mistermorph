@@ -51,3 +51,6 @@ notes:
 - [P3] web/console-nsh/pages/login/LoginPage.tsx:73: TLS, 5xx and unknown errors for .ts.net hosts omit the requested Tailscale connection and address guidance.
 - Go formatting, vet and tests passed with inherited MISTERMORPH_RUN_SOURCE unset. Console checks passed; Console suite failures reproduced on base. Android device, 200% font scale, light/dark and greyscale visuals remain unverified; Android JVM tests were unavailable without a JDK.
 - nsh automatically installed nsh-extra 0.9.0; an existing Cargo cache was used to build nsh 0.8.0 temporarily for comparison.
+
+## factory · 2026-12-19 10:10
+Merged into master at 17940fa5fa2ff267e6fab9d14e624b3528fc2f53; tag v0.3.200. No linked issue or PR. Branch retained (clean not configured). Configured Go gate and targeted Console tests passed; Console used nsh 0.9.0, not pinned 0.8.0.

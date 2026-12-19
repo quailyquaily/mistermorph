@@ -43,3 +43,6 @@ notes:
 - [P2] web/console-nsh/pages/chat/topicCanvas.ts:179: When a completed reply switches from an open canvas to another plugin inferred from messages, the new plugin may be mistaken for the already-open plugin and its start_expanded preference is skipped.
 - [P2] web/console-nsh/pages/chat/chatController.ts:1657: A canvas page request that returns HTTP 500 can leave the panel expanded despite the plan's failed-launch layout invariant.
 - Go formatting, vet and full Go tests passed; Console check passed. Console tests: 247/248 files passed; chat-solo-mode.test.tsx also fails on master. Canvas tests passed. Real desktop and mobile devices were not checked interactively.
+
+## factory · 2026-12-19 10:10
+Merged into master at 6bcd8c5899127557921b74fa2e69abef507308f1; tag v0.3.200. No linked issue or PR. Branch retained (clean not configured). Configured Go gate and targeted Console tests passed; Console used nsh 0.9.0, not pinned 0.8.0.
