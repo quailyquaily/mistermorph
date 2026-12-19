@@ -58,3 +58,13 @@ notes:
 ## factory · 2026-12-19 15:00
 
 Fixed truncated or malformed PreToolUse output failing open: oversized output is rejected with plugin attribution, and valid large rewrites are supported within bounded capture limits. Added unit and end-to-end regression tests. No unpinned installs. Configured Go checks passed independently. Console files were not changed in this fix; Console checks were not rerun.
+
+## factory · review · 2026-12-19 15:20
+head: 35adb76943cab23e919506a259da1aefb32ec278
+verdict: pass
+notes:
+- [P2] agent/engine_loop.go:511: batch pre-hooks run before earlier tools execute, so later hooks can observe stale state.
+- [P2] agent/tool_hooks.go:326: a later hook can replace an invalid intermediate rewrite rather than refusing it with attribution.
+- [P2] agent/codemode.go:123: Code Mode subcalls omit the plugin and actual rewritten input from the model-visible result.
+- [P2] agent/engine_loop.go:692: Console and history summaries can omit rewritten arguments such as Bash cwd.
+- Previous P1 verified fixed using a 320 KiB end-to-end regression. Configured Go checks and nsh check passed. Console suite with existing nsh 0.9.0 passed 232/250 files; failures reproduced on base, with an additional transient failure passing on retry. Required pinned nsh 0.8.0 was not tested in this review. UI not inspected by hand. No unpinned installs.
