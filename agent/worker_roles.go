@@ -27,6 +27,38 @@ type WorkerRole struct {
 	Prompt string `json:"prompt,omitempty"`
 	// ModelProfile, when set, is the model profile a spawn worker runs on.
 	ModelProfile string `json:"model_profile,omitempty"`
+	// Tools, when set, are the only tools a worker with the role may use: a spawn worker gets no
+	// tool outside the list, whatever the call asks for, and a coder, whose tools are its own
+	// CLI's, cannot take the role.
+	Tools []string `json:"tools,omitempty"`
+}
+
+// LimitsTools reports whether the role limits its worker's tools.
+func (r WorkerRole) LimitsTools() bool { return len(r.Tools) > 0 }
+
+// AllowsTool reports whether a worker with the role may use the tool name.
+func (r WorkerRole) AllowsTool(name string) bool {
+	if !r.LimitsTools() {
+		return true
+	}
+	name = strings.TrimSpace(name)
+	for _, allowed := range r.Tools {
+		if strings.EqualFold(allowed, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// CoderRoles are the roles a coder can take: those that limit no tools.
+func CoderRoles(roles []WorkerRole) []WorkerRole {
+	out := make([]WorkerRole, 0, len(roles))
+	for _, role := range roles {
+		if !role.LimitsTools() {
+			out = append(out, role)
+		}
+	}
+	return out
 }
 
 // WorkerRoleSet is the role set a task's workers take their roles from.
@@ -55,18 +87,25 @@ func (s *WorkerRoleSet) clone() *WorkerRoleSet {
 		return nil
 	}
 	out := *s
-	out.Roles = append([]WorkerRole(nil), s.Roles...)
+	out.Roles = make([]WorkerRole, len(s.Roles))
+	for i, role := range s.Roles {
+		role.Tools = append([]string(nil), role.Tools...)
+		out.Roles[i] = role
+	}
 	return &out
 }
 
 // RoleList is what the agent is told of a set's roles: each one's id, name and "use when" line,
-// never its prompt.
+// and the tools it is limited to, never its prompt.
 func RoleList(roles []WorkerRole) string {
 	parts := make([]string, 0, len(roles))
 	for _, role := range roles {
 		line := fmt.Sprintf("%s (%s)", role.ID, role.Name)
 		if use := strings.TrimSpace(role.UseWhen); use != "" {
 			line += ": " + use
+		}
+		if role.LimitsTools() {
+			line += " [only these tools: " + strings.Join(role.Tools, ", ") + "]"
 		}
 		parts = append(parts, line)
 	}

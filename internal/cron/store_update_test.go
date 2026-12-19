@@ -361,3 +361,26 @@ func TestStoreDirectCoderRoundTripAndPatch(t *testing.T) {
 		t.Fatal("expected dual coder and llm_profile to be rejected")
 	}
 }
+
+// A task added switched off stays off; one added without a switch is on.
+func TestAddRecurringKeepsATaskSwitchedOff(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), DefaultFilename))
+	off := false
+	if _, err := store.AddRecurring(Task{ID: "off", Title: "Off", Content: "x", Cron: "0 9 * * *", Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	if _, err := store.AddRecurring(Task{ID: "on", Title: "On", Content: "x", Cron: "0 9 * * *", Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddRecurring(Task{ID: "plain", Title: "Plain", Content: "x", Cron: "0 9 * * *"}); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := store.Tasks(context.Background())
+	if err != nil || len(tasks) != 3 {
+		t.Fatalf("tasks = %+v, %v", tasks, err)
+	}
+	if TaskEnabled(tasks[0]) || !TaskEnabled(tasks[1]) || !TaskEnabled(tasks[2]) {
+		t.Fatalf("switches = %v %v %v", TaskEnabled(tasks[0]), TaskEnabled(tasks[1]), TaskEnabled(tasks[2]))
+	}
+}

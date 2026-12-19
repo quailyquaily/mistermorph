@@ -168,6 +168,19 @@ func (rt *Runtime) BeginWithSource(log *slog.Logger, key, projectDir, runSource 
 	}
 }
 
+// Enabled are the installed plugins that are switched on, as they read now. The plugins are the
+// runtime's own: read them, do not change them.
+func (rt *Runtime) Enabled(log *slog.Logger) []*Plugin {
+	if rt == nil {
+		return nil
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	plugins, _ := rt.current(log)
+	return plugins
+}
+
 // Skills are the plugins' skills, for the prompt's skill list.
 func (r *Run) Skills() []Skill {
 	var out []Skill
@@ -338,7 +351,23 @@ var claudeToolNames = map[string]string{
 	"spawn":      "Task",
 }
 
-func toolPayload(name, id string, params map[string]any) (map[string]any, []string) {
+// Subagent names the subagent a tool call is made by, for the tool hooks: a run's hooks also run
+// around the calls of the subagents it starts.
+type Subagent struct {
+	// ID tells the subagent's run from every other (agent_id in the hook's input).
+	ID string
+	// Type is the role the subagent took, "" without one (agent_type).
+	Type string
+}
+
+type subagentKey struct{}
+
+// WithSubagent marks ctx as a subagent's: the tool hooks run under it say so in their input.
+func WithSubagent(ctx context.Context, sub Subagent) context.Context {
+	return context.WithValue(ctx, subagentKey{}, sub)
+}
+
+func toolPayload(ctx context.Context, name, id string, params map[string]any) (map[string]any, []string) {
 	claude := claudeToolNames[name]
 	if claude == "" {
 		claude = name
@@ -355,13 +384,20 @@ func toolPayload(name, id string, params map[string]any) (map[string]any, []stri
 	if id != "" {
 		payload["tool_use_id"] = id
 	}
+	if sub, ok := ctx.Value(subagentKey{}).(Subagent); ok {
+		payload["agent_id"] = sub.ID
+		if sub.Type != "" {
+			payload["agent_type"] = sub.Type
+		}
+	}
 	return payload, []string{claude, name}
 }
 
 // BeforeTool runs the PreToolUse hooks. A non-empty result refuses the call: it is what the model
-// is told instead of the tool's output.
+// is told instead of the tool's output. Under a context WithSubagent marked, the call is a
+// subagent's.
 func (r *Run) BeforeTool(ctx context.Context, name, id string, params map[string]any) string {
-	payload, match := toolPayload(name, id, params)
+	payload, match := toolPayload(ctx, name, id, params)
 	for _, p := range r.plugins {
 		if out := p.run(ctx, r.log, EventPreToolUse, r.session, match, payload); out.Block {
 			return fmt.Sprintf("The plugin %s refused this %s call: %s", p.Name, name, out.Reason)
@@ -373,7 +409,7 @@ func (r *Run) BeforeTool(ctx context.Context, name, id string, params map[string
 // AfterTool runs the PostToolUse hooks (PostToolUseFailure for a failed call) and returns what
 // they add to the tool's output for the model; "" for nothing.
 func (r *Run) AfterTool(ctx context.Context, name, id string, params map[string]any, observation string, toolErr error) string {
-	payload, match := toolPayload(name, id, params)
+	payload, match := toolPayload(ctx, name, id, params)
 	event := EventPostToolUse
 	if toolErr != nil {
 		event = EventPostToolUseFailure

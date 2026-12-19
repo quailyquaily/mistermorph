@@ -1185,7 +1185,16 @@ func (e *Engine) executeFoundTool(ctx context.Context, st *engineLoopState, step
 	if len(e.toolEnv) > 0 {
 		toolCtx = shellenv.WithExtraEnv(toolCtx, e.toolEnv)
 	}
-	for _, hooks := range e.toolHooks {
+	// A subagent's tool calls also go through the hooks of the run that started it, ahead of any
+	// of its own, so a rule a hook sets holds for the work the run hands on.
+	toolHooks := e.toolHooks
+	if inherited := inheritedToolHooks(ctx); len(inherited) > 0 {
+		toolHooks = append(append([]ToolHooks(nil), inherited...), e.toolHooks...)
+	}
+	if len(toolHooks) > 0 {
+		toolCtx = withInheritedToolHooks(toolCtx, toolHooks)
+	}
+	for _, hooks := range toolHooks {
 		if hooks.Before == nil {
 			continue
 		}
@@ -1202,7 +1211,7 @@ func (e *Engine) executeFoundTool(ctx context.Context, st *engineLoopState, step
 			observation = fmt.Sprintf("%s\n\nerror: %s", observation, toolErr.Error())
 		}
 	}
-	for _, hooks := range e.toolHooks {
+	for _, hooks := range toolHooks {
 		if hooks.After == nil {
 			continue
 		}

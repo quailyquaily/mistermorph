@@ -257,6 +257,11 @@ function pluginInstallApproval(approval) {
     ),
     // The page the plugin brings to the Console, by its path in the plugin.
     canvas: isPlainObject(preview.canvas) ? String(preview.canvas.entry || "").trim() : "",
+    // Where its page may load audio and video from: an origin, or a setting whose address it is.
+    canvasMedia: (isPlainObject(preview.canvas) && Array.isArray(preview.canvas.media) ? preview.canvas.media : [])
+      .filter(isPlainObject)
+      .map((media) => ({ origin: String(media.origin || "").trim(), config: String(media.config || "").trim() }))
+      .filter((media) => media.origin || media.config),
     configFields: (Array.isArray(preview.config) ? preview.config : []).filter(isPlainObject).map((field) => ({
       key: String(field.key || "").trim(),
       type: String(field.type || "").trim(),

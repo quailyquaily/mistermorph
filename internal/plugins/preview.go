@@ -40,7 +40,7 @@ type PreviewSource struct {
 // Preview is a plugin fetched and read, not yet installed: what the person approves. Installing
 // it installs these very files.
 type Preview struct {
-	ID           string        `json:"preview_id"`
+	ID           string        `json:"preview_id,omitempty"`
 	Name         string        `json:"name"`
 	Version      string        `json:"version,omitempty"`
 	Description  string        `json:"description,omitempty"`
@@ -56,6 +56,15 @@ type Preview struct {
 	Config        []ConfigField `json:"config,omitempty"`
 	ConfigProblem string        `json:"config_problem,omitempty"`
 	Skipped       []string      `json:"skipped,omitempty"`
+	// Agents are the roles the plugin's agent files make: one role set, RoleSet, which the owner
+	// may put the helpers on. AgentProblems names the files left out; AgentNotes the caveats.
+	Agents        []Agent  `json:"agents,omitempty"`
+	RoleSet       string   `json:"role_set,omitempty"`
+	AgentProblems []string `json:"agent_problems,omitempty"`
+	AgentNotes    []string `json:"agent_notes,omitempty"`
+	// Jobs are the scheduled jobs the plugin offers. Installing adds none of them.
+	Jobs        []JobOffer `json:"jobs,omitempty"`
+	JobsProblem string     `json:"jobs_problem,omitempty"`
 	// Installed is set when a plugin of this name is installed already: installing requires Replace.
 	Installed bool `json:"installed,omitempty"`
 	// Builtin is set when the installed plugin of this name comes inside the program and cannot be replaced.
@@ -63,7 +72,7 @@ type Preview struct {
 	// InstalledSource and InstalledVersion describe the currently installed plugin when Installed is true.
 	InstalledSource  string    `json:"installed_source,omitempty"`
 	InstalledVersion string    `json:"installed_version,omitempty"`
-	ExpiresAt        time.Time `json:"expires_at"`
+	ExpiresAt        time.Time `json:"expires_at,omitzero"`
 }
 
 type stagedPreview struct {
@@ -290,37 +299,10 @@ func (s *Store) finishPreview(records []Record, now time.Time, id, staging, chec
 	if err != nil {
 		return Preview{}, err
 	}
-	preview := Preview{
-		ID:            id,
-		Name:          p.Name,
-		Version:       p.Version,
-		Description:   p.Description,
-		Source:        PreviewSource{URL: record.Source, Commit: commit, Subdir: record.Subdir, Linked: record.Linked},
-		Skills:        []SkillView{},
-		Capabilities:  append([]string(nil), p.Capabilities...),
-		Hooks:         []HookView{},
-		Env:           p.Env,
-		Canvas:        p.Canvas,
-		Config:        p.Config,
-		ConfigProblem: p.ConfigProblem,
-		Skipped:       p.Skipped,
-		ExpiresAt:     now.Add(previewTTL),
-	}
-	for _, skill := range p.Skills {
-		preview.Skills = append(preview.Skills, SkillView{Name: skill.Name, Description: skill.Description})
-	}
-	events := make([]string, 0, len(p.Hooks))
-	for event := range p.Hooks {
-		events = append(events, event)
-	}
-	sort.Strings(events)
-	for _, event := range events {
-		for _, group := range p.Hooks[event] {
-			for _, handler := range group.Handlers {
-				preview.Hooks = append(preview.Hooks, HookView{Event: event, Matcher: group.Matcher, Command: handler.Command, Async: handler.Async})
-			}
-		}
-	}
+	preview := PreviewOf(p)
+	preview.ID = id
+	preview.Source = PreviewSource{URL: record.Source, Commit: commit, Subdir: record.Subdir, Linked: record.Linked}
+	preview.ExpiresAt = now.Add(previewTTL)
 	for _, existing := range records {
 		if strings.EqualFold(existing.Name, record.Name) {
 			preview.Installed = true
@@ -338,6 +320,47 @@ func (s *Store) finishPreview(records []Record, now time.Time, id, staging, chec
 	previews.byID[id] = &stagedPreview{preview: preview, storeDir: s.dir, staging: staging, checkout: checkout, record: record}
 	previews.Unlock()
 	return preview, nil
+}
+
+// PreviewOf is what a loaded plugin brings, as a preview shows it: no source, no preview ID.
+func PreviewOf(p *Plugin) Preview {
+	preview := Preview{
+		Name:          p.Name,
+		Version:       p.Version,
+		Description:   p.Description,
+		Skills:        []SkillView{},
+		Capabilities:  append([]string(nil), p.Capabilities...),
+		Hooks:         []HookView{},
+		Env:           p.Env,
+		Canvas:        p.Canvas,
+		Config:        p.Config,
+		ConfigProblem: p.ConfigProblem,
+		Skipped:       p.Skipped,
+		Agents:        p.Agents,
+		AgentProblems: p.AgentProblems,
+		AgentNotes:    p.AgentNotes,
+		Jobs:          p.Jobs,
+		JobsProblem:   p.JobsProblem,
+	}
+	if len(p.Agents) > 0 {
+		preview.RoleSet = RoleSetID(p.Name)
+	}
+	for _, skill := range p.Skills {
+		preview.Skills = append(preview.Skills, SkillView{Name: skill.Name, Description: skill.Description})
+	}
+	events := make([]string, 0, len(p.Hooks))
+	for event := range p.Hooks {
+		events = append(events, event)
+	}
+	sort.Strings(events)
+	for _, event := range events {
+		for _, group := range p.Hooks[event] {
+			for _, handler := range group.Handlers {
+				preview.Hooks = append(preview.Hooks, HookView{Event: event, Matcher: group.Matcher, Command: handler.Command, Async: handler.Async})
+			}
+		}
+	}
+	return preview
 }
 
 // LookupPreview returns a preview that can still be installed.

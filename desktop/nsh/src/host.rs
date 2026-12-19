@@ -63,6 +63,7 @@ pub const FEATURES: &[&str] = &[
     "desktopAutoUpdate",
     "windowAttention",
     "voiceLevel",
+    "voicePitch",
     "audioPlay",
     "remoteServer",
     #[cfg(target_os = "linux")]
@@ -698,12 +699,21 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
     // sends it from its own thread, about ten times a second, until the recording ends.
     let d = desktop.clone();
     let channel = host.clone();
+    // A page that draws a voice's pitch asks for it too (`pitch: true`): the level then comes about
+    // twenty times a second, with the pitch of the voice in it.
     host.handle("morph.voice.start", move |call| {
-        let level: Option<crate::voice::Level> = if call.data().get("level").and_then(Value::as_bool).unwrap_or(false) {
+        let asks = |name: &str| call.data().get(name).and_then(Value::as_bool).unwrap_or(false);
+        let hear: Option<crate::voice::Hear> = if asks("level") {
             let channel = channel.clone();
-            Some(Arc::new(move |level| {
-                let _ = channel.send("morph.voice.level", json!({ "level": level }));
-            }))
+            Some(if asks("pitch") {
+                crate::voice::Hear::Pitched(Arc::new(move |level, pitch| {
+                    let _ = channel.send("morph.voice.level", json!({ "level": level, "pitch": pitch }));
+                }))
+            } else {
+                crate::voice::Hear::Level(Arc::new(move |level| {
+                    let _ = channel.send("morph.voice.level", json!({ "level": level }));
+                }))
+            })
         } else {
             None
         };
@@ -711,7 +721,7 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
             return;
         };
         let log = d.log.clone();
-        d.voice.start(level, move |answer| {
+        d.voice.start_hearing(hear, move |answer| {
             if answer["ok"] != json!(true) {
                 log.line(&format!("desktop_window voice recording failed to start: {answer}"));
             }
@@ -1210,6 +1220,7 @@ mod tests {
             "installUpdate",
             "desktopAutoUpdate",
             "voiceLevel",
+            "voicePitch",
             "audioPlay",
             "remoteServer",
         ] {

@@ -446,3 +446,132 @@ func TestCanvasSizeLimitsAndCapabilities(t *testing.T) {
 		t.Fatalf("oversized html: canvas=%+v, problem=%q", p.Canvas, p.CanvasProblem)
 	}
 }
+
+func TestCanvasMedia(t *testing.T) {
+	t.Run("origins", func(t *testing.T) {
+		for address, want := range map[string]string{
+			"https://media.example.com":            "https://media.example.com",
+			" HTTPS://Media.Example.com:8443/a?b ": "https://media.example.com:8443",
+			"http://127.0.0.1:3002/api":            "http://127.0.0.1:3002",
+			"http://localhost":                     "http://localhost",
+			"http://[::1]:9000/":                   "http://[::1]:9000",
+		} {
+			if got, err := canvasMediaOrigin(address); err != nil || got != want {
+				t.Errorf("%q = %q, %v; want %q", address, got, err, want)
+			}
+		}
+		for _, address := range []string{
+			"", "media.example.com", "http://media.example.com", "ftp://media.example.com", "https://*.example.com",
+			"https://user:pw@example.com", "https://example.com:0", "https://example.com:70000", "https://exa mple.com",
+			"https://example.com; script-src *", "https://example.com'", "data:", "*", "'self'", "https://[::2]", "http://127.0.0.2",
+		} {
+			if got, err := canvasMediaOrigin(address); err == nil {
+				t.Errorf("%q was taken as %q", address, got)
+			}
+		}
+	})
+
+	t.Run("claim", func(t *testing.T) {
+		claim := func(media string) error {
+			var raw any
+			if err := json.Unmarshal([]byte(`{"entry":"canvas/index.html","media":`+media+`}`), &raw); err != nil {
+				t.Fatal(err)
+			}
+			_, err := parseCanvasClaim(raw)
+			return err
+		}
+		if err := claim(`["https://a.example.com",{"config":"service"}]`); err != nil {
+			t.Fatal(err)
+		}
+		for _, media := range []string{
+			`"https://a.example.com"`, `["https://a.example.com/audio"]`, `["http://a.example.com"]`, `[{"config":""}]`, `[{"config":"a","x":1}]`, `[7]`,
+			`["https://a.example.com","https://a.example.com"]`,
+			`["https://1.example.com","https://2.example.com","https://3.example.com","https://4.example.com","https://5.example.com","https://6.example.com","https://7.example.com","https://8.example.com","https://9.example.com"]`,
+		} {
+			if err := claim(media); err == nil {
+				t.Errorf("canvas.media %s was accepted", media)
+			}
+		}
+	})
+
+	t.Run("policy", func(t *testing.T) {
+		install := func(name, manifest string) *Store {
+			t.Helper()
+			source := filepath.Join(t.TempDir(), name)
+			writeFile(t, filepath.Join(source, filepath.FromSlash(NativeManifest)), manifest)
+			writeFile(t, filepath.Join(source, "canvas", "index.html"), "<p>page</p>")
+			store := NewStore(t.TempDir())
+			if _, err := store.Install(context.Background(), InstallOptions{Source: source}); err != nil {
+				t.Fatal(err)
+			}
+			return store
+		}
+		mediaSrc := func(store *Store, name string) string {
+			t.Helper()
+			view, err := store.Canvas(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(view.HTML, `content="`+view.CSP+`"`) {
+				t.Fatalf("the page's policy is not the one reported: %q", view.CSP)
+			}
+			for _, part := range strings.Split(view.CSP, "; ") {
+				if strings.HasPrefix(part, "media-src ") {
+					return part
+				}
+			}
+			t.Fatalf("no media-src in %q", view.CSP)
+			return ""
+		}
+
+		// Without the claim, and for every other kind of content, the policy is what it was.
+		plain := install("plain", `{"name":"plain","canvas":{"entry":"canvas/index.html"}}`)
+		if got := mediaSrc(plain, "plain"); got != "media-src data: blob:" {
+			t.Fatalf("plain = %q", got)
+		}
+		if got := CanvasContentSecurityPolicy("https://a.example.com"); !strings.Contains(got, "connect-src 'none'") || !strings.Contains(got, "img-src data: blob:;") ||
+			strings.Count(got, "https://a.example.com") != 1 {
+			t.Fatalf("policy = %q", got)
+		}
+
+		radio := install("radio", `{"name":"radio","config":[{"key":"service","type":"string"}],
+			"canvas":{"entry":"canvas/index.html","media":["https://cdn.example.com",{"config":"service"}]}}`)
+		if got := mediaSrc(radio, "radio"); got != "media-src data: blob: https://cdn.example.com" {
+			t.Fatalf("unset setting = %q", got)
+		}
+		set := func(value string) {
+			t.Helper()
+			if err := radio.SetConfig(context.Background(), "radio", ConfigUpdate{Values: map[string]any{"service": value}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set("http://127.0.0.1:3002/api/")
+		if got := mediaSrc(radio, "radio"); got != "media-src data: blob: https://cdn.example.com http://127.0.0.1:3002" {
+			t.Fatalf("local service = %q", got)
+		}
+		// An address a page may not play from, or one that would add to the policy, adds nothing.
+		for _, value := range []string{"http://radio.example.com", "https://x.example.com; script-src *", "https://cdn.example.com/again"} {
+			set(value)
+			if got := mediaSrc(radio, "radio"); got != "media-src data: blob: https://cdn.example.com" {
+				t.Fatalf("%q = %q", value, got)
+			}
+		}
+
+		// A source that names no string setting of the plugin: the claim does not read.
+		for _, manifest := range []string{
+			`{"name":"lost","canvas":{"entry":"canvas/index.html","media":[{"config":"service"}]}}`,
+			`{"name":"lost","config":[{"key":"service","type":"secret"}],"canvas":{"entry":"canvas/index.html","media":[{"config":"service"}]}}`,
+		} {
+			root := filepath.Join(t.TempDir(), "lost")
+			writeFile(t, filepath.Join(root, filepath.FromSlash(NativeManifest)), manifest)
+			writeFile(t, filepath.Join(root, "canvas", "index.html"), "<p>page</p>")
+			p, err := Load(root, LoadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Canvas != nil || !strings.Contains(p.CanvasProblem, `"service"`) {
+				t.Fatalf("canvas = %v, problem = %q", p.Canvas, p.CanvasProblem)
+			}
+		}
+	})
+}

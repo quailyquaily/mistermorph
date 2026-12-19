@@ -13,6 +13,9 @@ const ADECK = {
   skills: [{ name: "adeck:deck", description: "Builds a deck." }],
   hooks: ["SessionStart", "Stop"],
   skipped: ["monitors"],
+  roles: ["auditor", "builder"],
+  role_set: "plugin:adeck",
+  jobs: ["Deck digest"],
 };
 const LOCAL = { name: "notes", source: "~/plugins/notes", linked: true, enabled: false, skills: [], hooks: [] };
 const list = (...items: unknown[]) => ({ status: 200, body: { ok: true, active: true, items } });
@@ -66,7 +69,7 @@ test("Plugins: an empty list says so; a source is previewed first, and Install i
   await app.waitFor("Builds a deck.");
   expect(installs().at(-1)?.json).toEqual({ preview_id: "pp_1", name: "adeck", source: PREVIEW.source.url, commit: PREVIEW.source.commit });
   const texts = app.texts();
-  for (const want of ["0.4.1", "voice", "adeck:deck", "Builds a deck.", "SessionStart, Stop", "monitors"]) {
+  for (const want of ["0.4.1", "voice", "adeck:deck", "Builds a deck.", "SessionStart, Stop", "monitors", "auditor, builder", "Deck digest"]) {
     expect(texts).toContain(want);
   }
   expect(app.shows("id:plugins-capabilities")).toBe(true);
@@ -535,4 +538,96 @@ test("Plugins: configuration fields render, flag missing required fields, save v
     values: {},
     secrets: { api_key: "" },
   });
+});
+
+test("Plugins: a ZIP file or a plugin folder dropped on the section opens the Add pane on its preview; anything else says why and changes nothing", async () => {
+  const DESKTOP = ["pickFile", "saveFile", "pickDirectory", "fileDrop"];
+  const ZIP = { id: "f-drop-1", name: "adeck.zip", size: 2048, type: "application/zip", preview: "" };
+  const TEXT = { id: "f-drop-2", name: "notes.txt", size: 12, type: "text/plain", preview: "" };
+  const answers: unknown[] = [
+    { ok: true, files: [ZIP], directory: "" },
+    { ok: true, files: [], directory: "/home/me/plugins/adeck" },
+    { ok: true, files: [TEXT], directory: "" },
+    { ok: false, reason: "unreadable", names: ["gone.zip"] },
+  ];
+  const released: string[] = [];
+  const { app, calls } = await openFixture({
+    view: "plugins",
+    runtime: "desktop",
+    features: DESKTOP,
+    api: {
+      "GET /settings/plugins": list(LOCAL),
+      "POST /settings/plugins/preview": { status: 200, body: { ok: true, preview: { ...PREVIEW, preview_id: "pp_dir", source: { url: "/home/me/plugins/adeck" } } } },
+      "POST /settings/plugins/install": list(ADECK, LOCAL),
+    },
+    host: {
+      "morph.file.drop": () => answers.shift(),
+      "morph.file.upload": { ok: true, status: 200, statusText: "OK", body: JSON.stringify({ ok: true, preview: PREVIEW }) },
+      "morph.file.release": (data: any) => {
+        released.push(data.id);
+        return null;
+      },
+    },
+  });
+  const hostCalls = (name: string) => app.host.calls().filter((call) => call.name === name);
+  const previews = () => calls.filter((call) => call.path === "/settings/plugins/preview");
+  await app.waitFor("label:notes");
+
+  // A ZIP file on the list: the Add pane opens on what the archive holds, and nothing is installed.
+  await app.dropFiles("label:notes", ["file:///home/me/Downloads/adeck.zip"]);
+  await app.waitFor("bash hooks/stop.sh");
+  expect(hostCalls("morph.file.drop").at(-1)?.data).toEqual({ uris: ["file:///home/me/Downloads/adeck.zip"] });
+  expect(hostCalls("morph.file.upload").at(-1)?.data).toEqual({
+    id: "f-drop-1",
+    url: "http://console.test/api/settings/plugins/preview-archive",
+    method: "POST",
+    headers: { Authorization: "Bearer token-1" },
+    field: "file",
+  });
+  expect(released).toEqual(["f-drop-1"]);
+  expect(calls.some((call) => call.path === "/settings/plugins/install")).toBe(false);
+
+  // A folder on the open pane: a new source, read in place as Load from folder reads it.
+  await app.dropFiles("id:plugins-pane", ["file:///home/me/plugins/adeck"]);
+  await app.waitFor("id:plugins-install");
+  expect(previews().at(-1)?.json).toEqual({ source: "/home/me/plugins/adeck" });
+  expect(hostCalls("morph.file.upload").length).toBe(1);
+
+  // A file that is no ZIP, items the host cannot read, and several items: the pane says why.
+  await app.dropFiles("id:plugins-pane", ["file:///home/me/notes.txt"]);
+  await app.waitFor("notes.txt is not a ZIP file. Drop a plugin's ZIP file or its folder.");
+  expect(released).toEqual(["f-drop-1", "f-drop-2"]);
+  expect(app.shows("id:plugins-upload-zip")).toBe(true);
+  await app.dropFiles("id:plugins-pane", ["file:///home/me/gone.zip"]);
+  await app.waitFor("Nothing was added: gone.zip could not be read. Check that it still exists and that this app may open it, then drop again.");
+  const asked = hostCalls("morph.file.drop").length;
+  await app.dropFiles("id:plugins-pane", ["file:///home/me/a.zip", "file:///home/me/b.zip"]);
+  await app.waitFor("Drop one ZIP file or one plugin folder.");
+  expect(hostCalls("morph.file.drop").length).toBe(asked);
+  expect(hostCalls("morph.file.upload").length).toBe(1);
+  expect(previews().length).toBe(1);
+
+  // An agent on another machine cannot read a folder of this computer; a ZIP still goes to it.
+  const remote = await openFixture({
+    view: "plugins",
+    runtime: "desktop",
+    features: DESKTOP,
+    params: { endpointRef: "ep_remote" },
+    api: { "GET /proxy": list() },
+    host: {
+      "morph.file.drop": { ok: true, files: [], directory: "/home/me/plugins/adeck" },
+      "morph.file.release": null,
+    },
+  });
+  await remote.app.waitFor("No plugins");
+  await remote.app.dropFiles("id:plugins-drop", ["file:///home/me/plugins/adeck"]);
+  await remote.app.waitFor("This agent runs on another machine and cannot read a folder of this computer. Drop the plugin's ZIP file, or use Load from folder.");
+  expect(remote.calls.some((call) => call.method === "POST")).toBe(false);
+
+  // A host that reads no drops (not the desktop app): nothing is asked of it.
+  const web = await openFixture({ view: "plugins", api: { "GET /settings/plugins": list() } });
+  await web.app.waitFor("No plugins");
+  await web.app.dropFiles("id:plugins-drop", ["file:///home/me/adeck.zip"]);
+  await web.app.waitFor("The dropped items could not be read.");
+  expect(web.app.host.calls().some((call) => call.name === "morph.file.drop")).toBe(false);
 });

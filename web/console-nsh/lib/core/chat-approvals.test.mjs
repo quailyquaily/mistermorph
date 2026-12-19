@@ -148,7 +148,7 @@ test("pluginInstallApproval reads the preview and refuses what the tool would re
     skills: [{ name: "adeck:route" }],
     hooks: [{ event: "Stop", command: "run stop" }],
     env: { A: "1" },
-    canvas: { entry: "canvas/index.html", title: "Deck", actions: [{ name: "pin", command: "run pin" }, { name: "ask" }] },
+    canvas: { entry: "canvas/index.html", title: "Deck", actions: [{ name: "pin", command: "run pin" }, { name: "ask" }], media: [{ origin: "https://cdn.example.com" }, { config: "service" }, {}, "x"] },
   };
   const toolParams = { preview_id: "pp_1", name: "adeck", source: preview.source.url, commit: preview.source.commit };
   assert.equal(pluginInstallApproval({ toolName: "skill_install", toolParams }), null);
@@ -161,6 +161,7 @@ test("pluginInstallApproval reads the preview and refuses what the tool would re
   assert.deepEqual(card.env, [{ name: "A", value: "1" }]);
   assert.equal(card.canvas, "canvas/index.html");
   assert.deepEqual(card.canvasCommands, [{ name: "pin", command: "run pin" }]);
+  assert.deepEqual(card.canvasMedia, [{ origin: "https://cdn.example.com", config: "" }, { origin: "", config: "service" }]);
   assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams, pluginPreview: { ...preview, canvas: undefined } }).canvas, "");
   assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams: { ...toolParams, commit: "other" }, pluginPreview: preview }).canApprove, false);
   assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams, pluginPreview: { ...preview, installed: true } }).canApprove, false);

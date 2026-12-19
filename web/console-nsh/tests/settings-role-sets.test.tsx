@@ -212,10 +212,10 @@ test("a row opens the set in the side pane; a role's edits and a removed role jo
   expect(sent.llm).toBeUndefined();
   expect(sent.role_sets.map((set: any) => set.id)).toEqual(["engineering", "research"]);
   expect(sent.role_sets[0].roles).toEqual([
-    { id: "lead", name: "Lead", use_when: "Coordinating work across several helpers.", prompt: "Coordinate work cleanly.", model_profile: "" },
-    { id: "architect", name: "Architect", use_when: "Designing systems.", prompt: "Favor simple, durable designs.", model_profile: "reasoning" },
+    { id: "lead", name: "Lead", use_when: "Coordinating work across several helpers.", prompt: "Coordinate work cleanly.", model_profile: "", tools: [] },
+    { id: "architect", name: "Architect", use_when: "Designing systems.", prompt: "Favor simple, durable designs.", model_profile: "reasoning", tools: [] },
     // A new role has no id: the runtime makes it from the name.
-    { id: "", name: "Tester", use_when: "", prompt: "", model_profile: "" },
+    { id: "", name: "Tester", use_when: "", prompt: "", model_profile: "", tools: [] },
   ]);
   await app.waitFor("id:settings-save-bar", { state: "gone" });
   // The pane stays on the set, with what the runtime now has.
@@ -314,4 +314,59 @@ test("on a phone the set opens as a sheet, and the save bar stays in reach over 
   await app.type("id:settings-role-0-name", "Chief");
   await app.waitFor("id:settings-save-bar");
   expect(app.shows("id:settings-save-bar-save")).toBe(true);
+});
+
+// A role's tools are a line of names; a plugin's set (its agent files) can be picked and read,
+// and nothing of it is edited or sent.
+test("a role's tools are saved as a list; a plugin's role set is read-only and never sent", async () => {
+  const LEGION = {
+    id: "plugin:legion-13",
+    name: "legion-13",
+    plugin: "legion-13",
+    roles: [
+      { id: "octavian", name: "octavian", use_when: "Design forks. Read-only.", prompt: "Decide.", tools: ["read_file"] },
+      { id: "vorenus", name: "vorenus", use_when: "Features and refactors.", prompt: "Build." },
+    ],
+  };
+  const w = world({ sets: [ENGINEERING, RESEARCH, LEGION] });
+  const { api, bodies } = runtime(w);
+  // The real runtime lists a plugin's set whatever a save sends.
+  const put = api["PUT /settings/agent"];
+  api["PUT /settings/agent"] = (request) => {
+    if (typeof put === "function") put(request);
+    w.sets = [...w.sets, LEGION];
+    return { body: settings(w) };
+  };
+  const { app } = await open(api);
+  await app.waitFor("id:settings-role-sets");
+  expect(app.shows("id:settings-role-set-plugin:legion-13 >> text:2 roles · From the plugin legion-13")).toBe(true);
+
+  // The plugin's set opens to read: every control is off, and no edit reaches the save bar.
+  await app.press("id:settings-role-set-plugin:legion-13");
+  await app.waitFor("id:settings-role-set-pane");
+  expect(app.enabled("id:settings-role-set-name")).toBe(false);
+  expect(app.enabled("id:settings-role-add")).toBe(false);
+  expect(app.enabled("id:settings-role-set-delete")).toBe(false);
+  await app.press("id:settings-role-0");
+  await app.waitFor("id:settings-role-0-tools");
+  expect(app.value("id:settings-role-0-tools")).toBe("read_file");
+  expect(app.enabled("id:settings-role-0-tools")).toBe(false);
+  expect(app.enabled("id:settings-role-0-remove")).toBe(false);
+  expect(app.shows("id:settings-save-bar")).toBe(false);
+
+  // One of the owner's sets: a role's tools are typed as a line.
+  await app.press("id:settings-role-set-engineering");
+  await app.waitFor("id:settings-role-set-name");
+  await app.press("id:settings-role-1");
+  await app.waitFor("id:settings-role-1-tools");
+  expect(app.value("id:settings-role-1-tools")).toBe("");
+  await app.type("id:settings-role-1-tools", "read_file,  web_search read_file");
+  await app.waitFor("id:settings-save-bar");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => bodies.length === 1);
+  expect(bodies[0].role_sets.map((set: any) => set.id)).toEqual(["engineering", "research"]);
+  expect(bodies[0].role_sets[0].roles[1].tools).toEqual(["read_file", "web_search"]);
+  expect(bodies[0].role_sets[0].roles[0].tools).toEqual([]);
+  await app.waitFor("id:settings-save-bar", { state: "gone" });
+  expect(app.shows("id:settings-role-set-plugin:legion-13")).toBe(true);
 });

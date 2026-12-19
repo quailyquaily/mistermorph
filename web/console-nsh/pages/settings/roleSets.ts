@@ -14,12 +14,16 @@ export interface RoleDraft {
   use_when: string;
   prompt: string;
   model_profile: string;
+  /** The tools the role's helper is limited to, as typed: names with commas between; "" for any. */
+  tools: string;
 }
 
 export interface RoleSetDraft {
   key: string;
   id: string;
   name: string;
+  /** The installed plugin whose agent files make the set; "" for the owner's own. Such a set is read-only. */
+  plugin: string;
   roles: RoleDraft[];
 }
 
@@ -29,6 +33,15 @@ export const ROLE_SET_OPTION_PREFIX = "role:";
 const MAX_ID_LENGTH = 48;
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
+/** The tool names of a typed list: split at commas and spaces, each once. */
+export function roleToolNames(typed: string) {
+  const out: string[] = [];
+  for (const name of String(typed ?? "").split(/[\s,]+/)) {
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
 
 /** An id from a name, as the runtime's rolesets.Slug: ASCII letters and digits, joined by "-". */
 export function roleSlug(name: string, fallback: string) {
@@ -71,15 +84,19 @@ export function roleSetsFromPayload(raw: unknown): RoleSetDraft[] {
         use_when: text(role?.use_when),
         prompt: typeof role?.prompt === "string" ? role.prompt : "",
         model_profile: text(role?.model_profile),
+        tools: Array.isArray(role?.tools) ? role.tools.filter((name: unknown) => typeof name === "string").join(", ") : "",
       });
     }
-    out.push({ key: id, id, name: text(entry?.name), roles });
+    out.push({ key: id, id, name: text(entry?.name), plugin: text(entry?.plugin), roles });
   }
   return out;
 }
 
+// A plugin's sets are not the owner's to change: they are in no comparison and no save.
+const own = (sets: RoleSetDraft[]) => sets.filter((set) => !set.plugin);
+
 const content = (sets: RoleSetDraft[]) =>
-  sets.map((set) => ({
+  own(sets).map((set) => ({
     key: set.key,
     name: set.name,
     roles: set.roles.map((role) => ({
@@ -88,6 +105,7 @@ const content = (sets: RoleSetDraft[]) =>
       use_when: role.use_when,
       prompt: role.prompt,
       model_profile: role.model_profile,
+      tools: roleToolNames(role.tools),
     })),
   }));
 
@@ -188,7 +206,7 @@ export function createRoleSets(deps: { readOnly: () => boolean; newSetName: () =
       keys,
     };
     if (withSets) {
-      out.role_sets = list.map((set) => ({
+      out.role_sets = own(list).map((set) => ({
         id: keys.get(set.key),
         name: set.name,
         roles: set.roles.map((role) => ({
@@ -197,6 +215,7 @@ export function createRoleSets(deps: { readOnly: () => boolean; newSetName: () =
           use_when: role.use_when,
           prompt: role.prompt,
           model_profile: role.model_profile,
+          tools: roleToolNames(role.tools),
         })),
       }));
     }
@@ -220,8 +239,10 @@ export function createRoleSets(deps: { readOnly: () => boolean; newSetName: () =
   const locked = () => untracked(deps.readOnly);
   const change = (key: string, edit: (set: RoleSetDraft) => RoleSetDraft) => {
     if (locked()) return;
-    sets.update((list) => list.map((set) => (set.key === key ? edit(set) : set)));
+    sets.update((list) => list.map((set) => (set.key === key && !set.plugin ? edit(set) : set)));
   };
+  /** A plugin's set is read from the plugin: nothing of it is changed here. */
+  const fromPlugin = (key: string) => !!untracked(() => find(key))?.plugin;
 
   function open(key: string) {
     batch(() => {
@@ -239,13 +260,13 @@ export function createRoleSets(deps: { readOnly: () => boolean; newSetName: () =
     openRoleKey.update((current) => (current === key ? "" : key));
   }
 
-  const blankRole = (): RoleDraft => ({ key: newKey("role"), id: "", name: deps.newRoleName(), use_when: "", prompt: "", model_profile: "" });
+  const blankRole = (): RoleDraft => ({ key: newKey("role"), id: "", name: deps.newRoleName(), use_when: "", prompt: "", model_profile: "", tools: "" });
 
   /** A new set with one role to fill in, opened in the pane. */
   function addSet() {
     if (locked()) return;
     const role = blankRole();
-    const set: RoleSetDraft = { key: newKey("set"), id: "", name: deps.newSetName(), roles: [role] };
+    const set: RoleSetDraft = { key: newKey("set"), id: "", name: deps.newSetName(), plugin: "", roles: [role] };
     batch(() => {
       sets.update((list) => [...list, set]);
       openKey.set(set.key);
@@ -253,7 +274,7 @@ export function createRoleSets(deps: { readOnly: () => boolean; newSetName: () =
     });
   }
   function removeSet(key: string) {
-    if (locked()) return;
+    if (locked() || fromPlugin(key)) return;
     batch(() => {
       sets.update((list) => list.filter((set) => set.key !== key));
       if (untracked(agentPick) === key) agentPick.set("");
@@ -265,20 +286,20 @@ export function createRoleSets(deps: { readOnly: () => boolean; newSetName: () =
     change(key, (set) => ({ ...set, name }));
   }
   function addRole(key: string) {
-    if (locked()) return;
+    if (locked() || fromPlugin(key)) return;
     const role = blankRole();
     batch(() => {
       change(key, (set) => ({ ...set, roles: [...set.roles, role] }));
       openRoleKey.set(role.key);
     });
   }
-  function updateRole(key: string, roleKey: string, field: "name" | "use_when" | "prompt" | "model_profile", value: string) {
+  function updateRole(key: string, roleKey: string, field: "name" | "use_when" | "prompt" | "model_profile" | "tools", value: string) {
     change(key, (set) => ({ ...set, roles: set.roles.map((role) => (role.key === roleKey ? { ...role, [field]: value } : role)) }));
   }
   /** A set a kind is on keeps one role at least: with none it could assign nothing. */
   const canRemoveRole = (key: string) => {
     const set = find(key);
-    return !!set && (set.roles.length > 1 || (agentPick() !== key && avatarPick() !== key));
+    return !!set && !set.plugin && (set.roles.length > 1 || (agentPick() !== key && avatarPick() !== key));
   };
   function removeRole(key: string, roleKey: string) {
     if (!untracked(() => canRemoveRole(key))) return;

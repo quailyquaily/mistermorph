@@ -76,6 +76,8 @@ type Canvas struct {
 	// legacy canvas.capabilities); JSON views serialize capabilities at the plugin root instead.
 	Capabilities []string       `json:"-"`
 	Actions      []CanvasAction `json:"actions,omitempty"`
+	// Media is where the page may load audio and video from, beside what it carries itself.
+	Media []CanvasMedia `json:"media,omitempty"`
 	// Instructions say how a task carries out the actions that have no command.
 	Instructions string `json:"-"`
 }
@@ -138,7 +140,7 @@ func (p *Plugin) readCanvas(m manifest) {
 		title = p.Name
 	}
 	p.Capabilities = mergeCapabilities(p.Capabilities, claim.Capabilities)
-	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions}
+	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, Media: claim.Media}
 }
 
 var errCanvasFileMissing = errors.New("is not there")
@@ -261,18 +263,53 @@ func (s *Store) Canvas(name string) (CanvasView, error) {
 	if err != nil {
 		return CanvasView{}, &canvasError{status: http.StatusUnprocessableEntity, message: "this plugin's canvas does not read: " + p.Canvas.Entry + " " + err.Error()}
 	}
+	media := s.canvasMediaOrigins(p)
 	return CanvasView{
 		ID:           p.Name,
 		Name:         p.Canvas.Title,
 		Entry:        p.Canvas.Entry,
 		Source:       CanvasSource,
-		HTML:         canvasDocument(string(page)),
-		CSP:          CanvasContentSecurityPolicy(),
+		HTML:         canvasDocument(string(page), media...),
+		CSP:          CanvasContentSecurityPolicy(media...),
 		Revision:     canvasRevision(page),
 		Capabilities: append([]string{}, p.Capabilities...),
 		Actions:      append([]CanvasAction{}, p.Canvas.Actions...),
 		CanvasState:  p.canvasState(),
 	}, nil
+}
+
+// canvasMediaOrigins is where p's page may load media from now: the origins its manifest names,
+// and those of the addresses its settings hold. A setting that is empty, or holds no address a
+// page may play from, adds nothing.
+func (s *Store) canvasMediaOrigins(p *Plugin) []string {
+	if p == nil || p.Canvas == nil || len(p.Canvas.Media) == 0 {
+		return nil
+	}
+	var values map[string]any
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range p.Canvas.Media {
+		origin := entry.Origin
+		if entry.Config != "" {
+			if values == nil {
+				values = s.ConfigSnapshotOf(p).Values
+				if values == nil {
+					values = map[string]any{}
+				}
+			}
+			text, _ := values[entry.Config].(string)
+			resolved, err := canvasMediaOrigin(text)
+			if err != nil {
+				continue
+			}
+			origin = resolved
+		}
+		if origin != "" && !seen[origin] {
+			seen[origin] = true
+			out = append(out, origin)
+		}
+	}
+	return out
 }
 
 // CanvasState reads the state of an installed plugin's canvas.
