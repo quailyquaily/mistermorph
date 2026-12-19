@@ -1,3 +1,7 @@
+---
+branch: factory/FT322-plugin-hook-command-alias
+round: 1
+---
 # Plugin hooks: give tool hooks the shell command as `command`
 
 ## lyric · 2026-12-19 12:20
@@ -13,3 +17,19 @@ A plugin's `PreToolUse` and `PostToolUse` hooks get the tool's parameters as `to
 - A test that a `PreToolUse` command hook reading `tool_input.command` can refuse a `bash` call.
 - `docs/plugins.md`: the sentence on `tool_input` in the Hooks section names `command` beside `file_path`, and says for which tools.
 - The repository's configured tests pass.
+
+## factory · plan · 2026-12-19 13:27
+**Behaviour:** For bash and powershell hooks, add command from a string cmd only when command is absent. Preserve cmd and existing command, and leave missing or non-string cmd unchanged; retain the path alias.
+
+**Design:** Construct the alias centrally on the copied hook input in toolPayload for all three tool events, without mutating the original tool call or changing validation, guard, approval, logs or storage.
+
+**Scope:** Hook payload implementation, tests and documentation only. No tool schema changes.
+
+**Decisions:** Existing command takes precedence regardless of value. Other tools remain unchanged.
+
+**Checking:** Table-driven payload and non-mutation tests, a real blocking PreToolUse hook, event coverage, documentation, and configured tests.
+
+## factory · 2026-12-19 13:38
+Built and pushed eb71b33a. Added hook-only command alias, table-driven and hook integration tests, and documentation. No unpinned installs; no UI changes.
+
+Tests: targeted plugin tests pass. The full suite passes with MISTERMORPH_RUN_SOURCE unset; with the cron environment inherited, the configured suite fails in pre-existing achievements tests because those tests inherit MISTERMORPH_RUN_SOURCE=cron: `TestAchievementsCanvas: state totals remain zero`. The coder reproduced the environment-dependent failure and identified the pre-existing achievements hook guard. Review should check this failure and its attribution.
