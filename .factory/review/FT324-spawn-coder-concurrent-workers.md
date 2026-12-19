@@ -1,3 +1,7 @@
+---
+branch: factory/FT324-spawn-coder-concurrent-workers
+round: 1
+---
 # Run `spawn` sub-agents and `coder` workers concurrently, up to a configurable limit (default 4)
 
 ## lyric · 2026-12-19 19:25
@@ -47,3 +51,19 @@ This is not built yet. Read the code first; where this item gives a default, it 
 - `assets/config/config.example.yaml`, the config defaults test and the field registry carry the new key with default 4.
 - If the Console's activity view or thread cards need changes to show concurrent workers, run its checks and tests as the repository's rules say.
 - The repository's configured tests pass.
+
+## factory · plan · 2026-12-19 20:14
+
+**Behaviour:** Snapshot the configured per-task worker limit, default 4, and share it between top-level spawn and coder calls; queue excess calls in order, preserve result order, cancellation, independent failures and existing sequential paths.
+
+**Design:** Task-owned worker limits and identity; serialize coder calls sharing a session, isolate concurrent worker approvals, and drain workers on cancellation. Sub-agent fan-out remains sequential.
+
+**Scope:** Scheduling, runtime plumbing, configuration, descriptions, documentation and tests; exclude bash subtasks, work threads and nesting-depth changes.
+
+**Decisions:** Use the requested configuration key and fallback; no artificial upper limit; preserve direct coder topic session behavior.
+
+**Checking:** Add concurrency, ordering, cancellation, session, configuration and identity coverage, run race tests, repository Go tests and Console checks and tests.
+
+## factory · 2026-12-19 20:14
+
+Implemented shared per-task concurrency, FIFO worker scheduling, session serialization, cancellation and worker question isolation, configuration, docs and tests. No unpinned installs reported. Go formatting, vet and full Go tests passed; selected race tests and Console nsh check passed. Console suite using pinned nsh 0.8.0: 250/251 test files passed; `tests/chat-solo-mode.test.tsx:191:26: expected [] to equal ["false"]` also fails on unmodified base d40aea6f. UI changes were tested automatically but not inspected visually.
