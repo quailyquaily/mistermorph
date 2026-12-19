@@ -15,3 +15,6 @@ Upgrade Morph's moejs dependency and add a JavaScript runtime memory limit to th
 
 ### Investigation notes
 cc tested 64 MiB as a starting point: retaining parsed 8 MiB results took roughly 32–48 MiB in its probe; more elaborate duplicate parsing can exceed the default. Its probe also found that existing interrupt handling can misreport a runtime memory limit as cancellation unless explicitly mapped. These are observations, not substitutes for tests against the implementation. An uncommitted experimental implementation exists at `/tmp/morph-moejs-memlimit`; it is optional reference material, not an accepted or reviewed solution.
+
+## factory · 2026-12-19 20:28
+Moved to backlog: the owner section signature lacks the required HH:MM time, so the item does not parse.
