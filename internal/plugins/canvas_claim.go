@@ -23,6 +23,9 @@ const (
 	CapabilityVoice = "voice"
 	// CanvasCapabilityVoice is kept as an alias for CapabilityVoice.
 	CanvasCapabilityVoice = CapabilityVoice
+	// CapabilityWorkspace tells a plugin's page and its actions' commands about the workspace of the
+	// chat the page is open beside (workspace.go).
+	CapabilityWorkspace = "workspace"
 )
 
 var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -103,7 +106,7 @@ func parseCapabilityList(raw any, field string) ([]string, error) {
 		if !ok || capName == "" {
 			return nil, fmt.Errorf("%s[%d]: capability must be a non-empty string", field, i)
 		}
-		if capName != CapabilityVoice {
+		if capName != CapabilityVoice && capName != CapabilityWorkspace {
 			return nil, fmt.Errorf("%s[%d]: unknown capability %q", field, i, capName)
 		}
 		if seenCaps[capName] {

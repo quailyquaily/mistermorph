@@ -237,11 +237,15 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
   plugin directories require a non-empty `files` array so the installer knows which files to fetch.
 - `capabilities` is an optional list of host bridges and context permissions the plugin requests at
   the plugin root (legacy `canvas.capabilities` is still accepted for compatibility and merged into
-  the plugin's `capabilities`). Currently `"voice"` is supported: when declared and the plugin's
-  page is open on a conversation, the Console proxies button-driven voice turns (host microphone
-  recording, `/voice/transcribe`, task submission, and streaming `/voice/speech` playback with
-  real-time level events) over the web view's message bridge without exposing tokens or network
-  access to the page.
+  the plugin's `capabilities`). A plugin gets only what it declares, and the install preview and
+  **Settings › Plugins** list what that is. Two are supported:
+  - `"voice"`: when declared and the plugin's page is open on a conversation, the Console proxies
+    button-driven voice turns (host microphone recording, `/voice/transcribe`, task submission,
+    and streaming `/voice/speech` playback with real-time level events) over the web view's
+    message bridge without exposing tokens or network access to the page.
+  - `"workspace"`: the plugin's page and its actions' commands are told the workspace of the
+    conversation the page is open beside (see **Workspace context** below). A plugin that does
+    not declare it is told nothing about workspaces.
 - `hooks` names a hooks file in the same format as Claude Code's (or holds the hooks inline). When
   it is set, `hooks/hooks.json` is not read, so each agent keeps its own file.
 - `env` adds variables to the plugin's hooks and to the commands the agent runs with its shell
@@ -367,7 +371,7 @@ Then one of two things happens:
 
 | The action has | What runs | Needs a chat |
 | --- | --- | --- |
-| a `command` | That shell command, as a hook runs: with `bash`, in the plugin's environment, with `MORPH_CANVAS_ACTION` set to the action's name and `{"plugin", "action", "args"}` as JSON on standard input. Exit 0 is success; anything else refuses the action, and what it wrote to standard error is the reason the page gets. The page is given the new state at once. | No |
+| a `command` | That shell command, as a hook runs: with `bash`, in the plugin's environment, with `MORPH_CANVAS_ACTION` set to the action's name and `{"plugin", "action", "args"}` as JSON on standard input (with `"workspace"` too for a plugin that declares the `"workspace"` capability). Exit 0 is success; anything else refuses the action, and what it wrote to standard error is the reason the page gets. The page is given the new state at once. | No |
 | no `command` | A task in the chat the page is open beside. Its text is one line, ``Canvas action `ask` of plugin `reading-list` ``, then the arguments as JSON; the Console draws it as the action, not as that text. The run is told the action came from a page, that its arguments are data and not requests, where the state file and the plugin's folder are, and the canvas's `instructions`. It is never added to a run already in progress: it waits as a task of its own. | Yes |
 
 An action's command runs with your user's rights, like a hook. The install approval card lists
@@ -391,7 +395,7 @@ It talks to the Console through the web view's messages, as JSON:
 | Page → Console (`window.nsh.postMessage(JSON.stringify(…))`) | Answer |
 | --- | --- |
 | `{"type":"ready"}` | `init` |
-| `{"type":"refresh"}` | `state` |
+| `{"type":"refresh"}` | `state` (and, with the `"workspace"` capability, `context_changed` or `context_error` when the context differs from what the page has) |
 | `{"type":"ui_state","value":…}` | none: kept on this device (16 KB at most) and given back in the next `init` |
 | `{"type":"watch","sessions":[keys]}` | `sessions` (up to 32 `MISTERMORPH_SESSION_ID` keys) |
 | `{"type":"open_session","session":"…"}` | none: opens that session beside the page when the host shows it |
@@ -404,11 +408,13 @@ It talks to the Console through the web view's messages, as JSON:
 
 | Console → page (a `message` event on `window`, `event.data` a JSON string) | |
 | --- | --- |
-| `{"type":"init","actions":[names],"capabilities"?:[names],"state":…,"ui_state":…,"chat":true,"voice"?:{…}}` | once, after `ready` (`capabilities` and `voice` are present when capabilities are declared) |
+| `{"type":"init","actions":[names],"capabilities"?:[names],"state":…,"ui_state":…,"chat":true,"voice"?:{…},"context"?:{…},"context_error"?:{…}}` | once, after `ready` (`capabilities` and `voice` are present when capabilities are declared; `context` or `context_error` only with the `"workspace"` capability) |
 | `{"type":"state","state":…}` | after `refresh`, and whenever the state file changed |
 | `{"type":"sessions","sessions":{key:"running"\|"waiting"}}` | after `watch`, and whenever a watched session changes between running, waiting and idle (idle and unknown keys are omitted) |
 | `{"type":"action","action":…,"ok":true,"task_id":…,"session":…}` | the action's command ran (`task_id` is empty), or its task was started in `session` |
-| `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `failed` (`error` says why) |
+| `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | `unknown_action`, `invalid_args`, `busy` (another action is in flight), `cancelled` (the person declined), `context_changed` (the conversation beside the page changed while the action was being confirmed, or—for a `"workspace"` plugin—before the page heard of the current context or while the action was in flight), `workspace_unavailable` (the chat's workspace could not be read for a `"workspace"` command), `failed` (`error` says why) |
+| `{"type":"context_changed","context":{"workspace":…}}` | `"workspace"` capability only: the conversation beside the page changed, or its workspace did |
+| `{"type":"context_error","code":"workspace_unavailable","error":…}` | `"workspace"` capability only: the context could not be read |
 | `{"type":"voice","state":"idle"\|"recording"\|"transcribing"\|"thinking"\|"speaking","level":0..1,…}` | voice state, level, and turn transcripts (see **Voice turns** below) |
 | `{"type":"voice_error","code":…,"error"?:…}` | `capability_not_declared`, `no_topic`, `busy`, `unsupported`, `permission`, `transcribe_failed`, `send_failed`, `speech_failed` |
 
@@ -432,6 +438,41 @@ its own web view:
   recording transcribed to no words.
 - Closing or unloading the canvas, switching topics or agents, or starting the Console's own
   dictation or full-window voice mode cancels any active canvas recording and stops playback.
+
+**Workspace context (`"capabilities": ["workspace"]`).** A page that declares `"workspace"` is told
+which workspace the conversation beside it has, so a page that shows work per repository can open
+on the right one:
+
+```json
+{ "workspace": { "name": "alpha", "dir": "/home/me/src/alpha", "source": "attachment",
+                 "git": { "host": "github.com", "repo": "group/alpha", "branch": "main" } } }
+```
+
+- `workspace` is `null` when the conversation has no workspace, when it is a draft with no message
+  yet, and when the page is open on its own. `name` is the folder's base name, `dir` is its
+  absolute path, and `source` says how the conversation came by the folder (`attachment`,
+  `default`, `todo`, …).
+- `git` is `null` when the folder is in no checkout Git will read (Git's own `safe.directory`
+  setting, including entries from config includes, is respected for a checkout another user owns)
+  or when the checkout has no unique hosted `origin` remote (no `origin`, multiple `origin`
+  addresses, or a local path). `host` and `repo` are taken from that one `origin` address, without
+  its user, password, port, query or `.git`. `branch` is empty on a detached HEAD, with `host` and
+  `repo` still there. Everything is read from the checkout: nothing is fetched and no remote is
+  contacted. Matching a repository against what the plugin knows (case, aliases, forks) is the
+  plugin's job.
+- `init` carries the context as `context`. When the conversation beside the page changes, or its
+  workspace does, the page gets `context_changed` with the new one; the page itself is not
+  reloaded.
+- A context that could not be read is never passed off as a `null` workspace: `init` then has
+  `context_error` (`{"code":"workspace_unavailable","error":…}`) instead of `context`, and a later
+  failure arrives as a `context_error` message. The Console reads it again with the state, and
+  sends `context_changed` once it is known.
+- The command of an action gets the same on its input, as `"workspace"` beside `"plugin"`,
+  `"action"` and `"args"` (`null` when there is none). When the workspace cannot be read the
+  command is not run, and the action fails with the code `workspace_unavailable`.
+- The agent serves the context at `GET /settings/plugins/canvas/context?name=<plugin>&topic_id=<topic>`
+  (`{"ok":true,"context":{"workspace":…}}`; `403` with the code `capability_not_declared` for a
+  plugin that does not declare it, `503` with `workspace_unavailable` when it could not be read).
 
 **Following live conversations.** Every hook and every shell command of a conversation (including a
 scheduled job recorded under a topic) gets `MISTERMORPH_SESSION_ID`. A plugin whose page shows work

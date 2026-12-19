@@ -694,6 +694,8 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         plugin={c.canvas.plugin()}
         topicId={c.workspaceTopicID()}
         inChat
+        workspaceKey={`${c.workspaceSource()}\n${c.workspaceDir()}`}
+        workspaceSaving={c.workspaceSaving()}
         onTaskStarted={(_taskId, startedTopic) => {
           c.showCanvasTask(startedTopic);
           void refreshTopicActivity();
