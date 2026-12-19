@@ -406,3 +406,66 @@ func TestSoloRunWithWorkThreadOffersListModelProfiles(t *testing.T) {
 		})
 	}
 }
+
+// The starter refuses on its own what the tool refuses, so a caller that skips the tool's checks
+// still starts nothing.
+func TestStartSoloThreadRefusesUnusableModelProfile(t *testing.T) {
+	h := newSoloHarnessWith(t, configureThreadProfiles)
+	dir := t.TempDir()
+	plain, err := h.rt.store.CreateThreadTopic("Plain", daemonruntime.ConsoleSoloTopicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		req  ownertools.ThreadRequest
+		want []string
+	}{
+		{
+			name: "with coder",
+			req:  ownertools.ThreadRequest{Title: "Audit", Task: "check logs", WorkspaceDir: dir, Coder: "codex", ModelProfile: "cheap"},
+			want: []string{"model_profile", "coder"},
+		},
+		{
+			name: "unknown profile",
+			req:  ownertools.ThreadRequest{Title: "Audit", Task: "check logs", WorkspaceDir: dir, ModelProfile: "missing"},
+			want: []string{`"missing"`, "usable profiles: default, cheap, deep, fast"},
+		},
+		{
+			name: "profile without text",
+			req:  ownertools.ThreadRequest{Title: "Audit", Task: "check logs", WorkspaceDir: dir, ModelProfile: "painter"},
+			want: []string{"text ability", "usable profiles: default, cheap, deep, fast"},
+		},
+		{
+			name: "thread without an assigned profile",
+			req:  ownertools.ThreadRequest{TopicID: plain.ID, Task: "more", WorkspaceDir: dir, ModelProfile: "cheap"},
+			want: []string{plain.ID, "no assigned model_profile"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := h.rt.startSoloThread(context.Background(), tc.req)
+			if err == nil {
+				t.Fatal("startSoloThread() succeeded, want error")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %q, want %q", err.Error(), want)
+				}
+			}
+			for _, task := range h.soloTasks() {
+				if rec, ok := solo.ThreadOf(task); ok {
+					t.Fatalf("a thread card was written: %+v", rec)
+				}
+			}
+			for _, topic := range h.rt.store.ListTopicsPage(daemonruntime.TopicListOptions{Limit: 50}) {
+				if topic.StartedFrom == daemonruntime.ConsoleSoloTopicID && topic.ID != plain.ID {
+					t.Fatalf("a thread topic was created: %+v", topic)
+				}
+			}
+			if got, ok := h.rt.store.GetTopic(plain.ID); !ok || got.ModelProfile != "" {
+				t.Fatalf("plain thread = %+v, want no model profile", got)
+			}
+		})
+	}
+}
