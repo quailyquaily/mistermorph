@@ -120,6 +120,7 @@ export function soloThreadOf(task) {
     taskID,
     title: String(raw.title || "").trim(),
     workspace: String(raw.workspace || "").trim(),
+    modelProfile: String(raw.model_profile ?? raw.modelProfile ?? "").trim(),
     state,
     summary: String(raw.summary || "").trim(),
     finishedAt: String(raw.finished_at ?? raw.finishedAt ?? "").trim(),

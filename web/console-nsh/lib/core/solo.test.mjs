@@ -13,13 +13,17 @@ test("a task's thread record", () => {
   assert.equal(soloThreadOf({ result: { final: { output: "x" } } }), null);
   assert.equal(soloThreadOf({ result: { solo_thread: { topic_id: "t1" } } }), null);
   const card = soloThreadOf({ result: { solo_thread: { kind: "card", topic_id: "t1", task_id: "k1", title: " Build ", workspace: "~/p", state: "bogus" } } });
-  assert.deepEqual(card, { kind: "card", topicID: "t1", taskID: "k1", title: "Build", workspace: "~/p", state: "running", summary: "", finishedAt: "", continued: false, participants: [], participantsOmitted: 0, avatar: null });
+  assert.deepEqual(card, { kind: "card", topicID: "t1", taskID: "k1", title: "Build", workspace: "~/p", modelProfile: "", state: "running", summary: "", finishedAt: "", continued: false, participants: [], participantsOmitted: 0, avatar: null });
+  const profiled = soloThreadOf({ result: { solo_thread: { kind: "card", topic_id: "t1", task_id: "k1", title: "Audit", workspace: "~/p", model_profile: " cheap ", state: "running" } } });
+  assert.equal(profiled.modelProfile, "cheap");
   const summary = soloThreadOf({ result: { solo_thread: { kind: "summary", topic_id: "t1", task_id: "k1", state: "failed", summary: "boom", continued: true } } });
   assert.equal(summary.kind, "summary");
   assert.equal(summary.state, "failed");
   assert.equal(summary.continued, true);
   // A history item already read reads the same.
-  assert.deepEqual(soloThreadOf({ soloThread: { topic_id: "t1", task_id: "k1", state: "done" } }).state, "done");
+  const reread = soloThreadOf({ soloThread: { topic_id: "t1", task_id: "k1", modelProfile: "fast", state: "done" } });
+  assert.equal(reread.state, "done");
+  assert.equal(reread.modelProfile, "fast");
 });
 
 test("a reply's sources: known kinds, once each, in order", () => {

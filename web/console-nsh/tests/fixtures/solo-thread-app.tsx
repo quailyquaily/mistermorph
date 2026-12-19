@@ -24,6 +24,7 @@ const state = signal<SoloThreadView["state"]>("running");
 const ended = signal<SoloThreadView["state"]>("done");
 const opened = signal<string[]>([]);
 const withAvatar = signal(false);
+const withModelProfile = signal(false);
 const tickets = signal(0);
 const previews = createArtifactPreviews({
   createTicket: () => {
@@ -41,6 +42,7 @@ function thread(kind: "card" | "summary"): SoloThreadView {
     taskID: "tt1",
     title: "Build report",
     workspace: "~/proj",
+    modelProfile: withModelProfile() ? "cheap" : "",
     state: kind === "card" ? state() : ended(),
     summary: kind === "summary" ? SUMMARY : "",
     continued: false,
@@ -77,6 +79,9 @@ mount(() => (
     <Text class="text-foreground">{`opened: ${opened().join(" ") || "none"}; tickets: ${tickets()}`}</Text>
     <Button testID="avatar" onPress={() => withAvatar.update((on) => !on)}>
       <Text class="text-foreground">avatar</Text>
+    </Button>
+    <Button testID="model-profile" onPress={() => withModelProfile.update((on) => !on)}>
+      <Text class="text-foreground">model profile</Text>
     </Button>
     <Button testID="before" onPress={() => opened.set([])}>
       <Text class="text-foreground">clear</Text>
