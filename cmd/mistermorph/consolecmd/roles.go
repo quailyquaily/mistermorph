@@ -156,7 +156,7 @@ func (r *consoleLocalRuntime) threadRoleModelProfile(generation *consoleLocalRun
 		return ""
 	}
 	route, err := generation.commonDeps.ResolveLLMRouteWithProfile(llmutil.RoutePurposeMainLoop, profile)
-	if err != nil || !llmutil.HasAbility(route.Values.Abilities, llmutil.AbilityText) || route.ClientConfig.EvaluateOnly {
+	if err != nil || !llmutil.HasAbility(route.Values.Abilities, llmutil.AbilityText) {
 		if logger := generation.logger; logger != nil {
 			logger.Warn("console_thread_role_model_profile_unavailable", "topic_id", topicID, "role", role.ID, "model_profile", profile)
 		}
